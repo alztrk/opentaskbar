@@ -237,10 +237,8 @@ impl NotificationMirror {
         if let Some(worker) = &self.worker {
             if worker.shared.fallback_to_shell.load(Ordering::Acquire) {
                 fallback = true;
-            } else if let Ok(mut queue) = worker.shared.pending.try_lock() {
-                while let Some(item) = queue.pop_front() {
-                    drained.push(item);
-                }
+            } else if let Some(mut queue) = try_lock_pending(&worker.shared.pending) {
+                drained.extend(queue.drain(..));
             }
         }
         if fallback {
@@ -468,21 +466,35 @@ fn msix_worker_loop(rx: Receiver<()>, shared: Arc<MsixWorkerShared>) {
         }
         fresh.sort_by_key(|candidate| candidate.timestamp_unix);
 
-        if let Ok(mut queue) = shared.pending.lock() {
-            for candidate in fresh {
-                while queue.len() >= MAX_NOTIFICATIONS {
-                    queue.pop_front();
-                }
-                queue.push_back(IslandNotification {
-                    id: 0,
-                    app_name: candidate.app_name,
-                    title: candidate.title,
-                    body: candidate.body,
-                    timestamp_unix: candidate.timestamp_unix,
-                    target_hwnd: 0,
-                });
+        let mut queue = shared
+            .pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for candidate in fresh {
+            while queue.len() >= MAX_NOTIFICATIONS {
+                queue.pop_front();
             }
+            queue.push_back(IslandNotification {
+                id: 0,
+                app_name: candidate.app_name,
+                title: candidate.title,
+                body: candidate.body,
+                timestamp_unix: candidate.timestamp_unix,
+                target_hwnd: 0,
+            });
         }
+    }
+}
+
+/// Non-blocking lock of the hand-off queue that recovers from a poisoned mutex (the queue only
+/// ever holds whole items, so the data is still consistent); `None` only when contended.
+fn try_lock_pending(
+    pending: &Mutex<VecDeque<IslandNotification>>,
+) -> Option<std::sync::MutexGuard<'_, VecDeque<IslandNotification>>> {
+    match pending.try_lock() {
+        Ok(guard) => Some(guard),
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
     }
 }
 
@@ -601,6 +613,28 @@ fn read_toast(item: &UserNotification) -> Option<Candidate> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn pending_queue_recovers_from_poison_and_reports_contention() {
+        let queue = Arc::new(Mutex::new(VecDeque::new()));
+        let poisoner = Arc::clone(&queue);
+        let _ = std::thread::spawn(move || {
+            let mut guard = poisoner.lock().unwrap();
+            guard.push_back(IslandNotification {
+                id: 0,
+                app_name: "app".to_owned(),
+                title: "t".to_owned(),
+                body: String::new(),
+                timestamp_unix: 0,
+                target_hwnd: 0,
+            });
+            panic!("poison the queue");
+        })
+        .join();
+        let mut guard = try_lock_pending(&queue).expect("poison is recovered");
+        assert_eq!(guard.drain(..).count(), 1);
+        assert!(try_lock_pending(&queue).is_none(), "held lock is contended");
+        drop(guard);
+    }
     fn enabled_settings() -> DockSettings {
         let mut settings = DockSettings::default();
         settings.set_island_notifications_enabled(true);

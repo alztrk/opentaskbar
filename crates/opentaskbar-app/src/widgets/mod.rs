@@ -38,7 +38,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use opentaskbar_core::i18n as loc;
 use opentaskbar_core::settings::{
-    AiUsageRing, AppTheme, AutoHideMode, ClockDateLayout, DockSettings, WidgetDensityMode,
+    AiUsageRing, AppTheme, AutoHideMode, ClockDateLayout, DockAppGroup, DockSettings,
+    WidgetDensityMode,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
@@ -47,8 +48,10 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use crate::design::{self, Rgb};
 use crate::dock::dcomp::{SystemStatColumn, WidgetChipSpec, WidgetIcon};
 use crate::dock::layout::resolve_motion_policy;
-use crate::platform::{pins, toast, wireless_battery};
-use crate::ui::flyout::{self, BarTone, FlyoutBlock, FlyoutSpec, LiveEvent, LiveOutcome};
+use crate::platform::{icon_cache, pins, toast, wireless_battery};
+use crate::ui::flyout::{
+    self, BarTone, FlyoutBlock, FlyoutIcon, FlyoutSpec, LiveEvent, LiveOutcome,
+};
 use crate::ui::menu::BorderStyle;
 use telemetry::{BluetoothBatteryDevice, BluetoothDeviceKind};
 
@@ -799,6 +802,218 @@ fn action_row(id: u32, title: impl Into<String>, badge: Option<String>) -> Flyou
     }
 }
 
+const GROUPS_FLYOUT_ACTION_BASE: u32 = 100;
+const GROUPS_FLYOUT_ICON_PX: u32 = 32;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum GroupFlyoutAction {
+    LaunchGroup(usize),
+    LaunchMember(String),
+}
+
+fn apps_folder_aumid_from_spec(spec: &str) -> Option<&str> {
+    const PREFIX: &str = "shell:appsfolder\\";
+    let trimmed = spec.trim();
+    if trimmed.len() > PREFIX.len()
+        && trimmed.as_bytes()[..PREFIX.len()].eq_ignore_ascii_case(PREFIX.as_bytes())
+    {
+        let id = trimmed[PREFIX.len()..].trim();
+        if !id.is_empty() {
+            return Some(id);
+        }
+    }
+    None
+}
+
+fn prettify_app_stem(stem: &str) -> String {
+    let mut chars = stem.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    if first.is_ascii_lowercase() && !stem.chars().any(|c| c.is_ascii_uppercase()) {
+        let mut out = String::with_capacity(stem.len());
+        out.push(first.to_ascii_uppercase());
+        out.push_str(chars.as_str());
+        out
+    } else {
+        stem.to_owned()
+    }
+}
+
+fn app_group_member_title(member_path: &str) -> String {
+    let trimmed = member_path.trim();
+    if let Some(aumid) = apps_folder_aumid_from_spec(trimmed) {
+        if let Some(packaged) = pins::resolve_packaged_app(aumid)
+            && !packaged.name.trim().is_empty()
+        {
+            return packaged.name;
+        }
+        let raw = aumid.split('!').next().unwrap_or(aumid);
+        let cleaned = raw.split('_').next().unwrap_or(raw);
+        let short = cleaned.rsplit('.').next().unwrap_or(cleaned).trim();
+        if !short.is_empty() {
+            return prettify_app_stem(short);
+        }
+    }
+    if trimmed.to_ascii_lowercase().contains(r"\windowsapps\")
+        && let Some(aumid) = pins::resolve_windowsapps_aumid(trimmed)
+        && let Some(packaged) = pins::resolve_packaged_app(&aumid)
+        && !packaged.name.trim().is_empty()
+    {
+        return packaged.name;
+    }
+    let stem = std::path::Path::new(trimmed)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(trimmed);
+    prettify_app_stem(stem)
+}
+
+fn resolve_app_group_member_icon(member_path: &str) -> Option<FlyoutIcon> {
+    let trimmed = member_path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut candidates = Vec::with_capacity(2);
+    if trimmed.to_ascii_lowercase().contains(r"\windowsapps\")
+        && let Some(aumid) = pins::resolve_windowsapps_aumid(trimmed)
+    {
+        candidates.push(format!("shell:AppsFolder\\{aumid}"));
+    }
+    candidates.push(trimmed.to_owned());
+
+    for cand in &candidates {
+        if let Some(raw) = icon_cache::read_cached_raw(cand) {
+            return Some(FlyoutIcon {
+                width: raw.width,
+                height: raw.height,
+                bgra: raw.pixels.to_vec(),
+            });
+        }
+    }
+    for cand in &candidates {
+        if let Some((width, height, bgra)) =
+            icon_cache::lookup_memory_cached(cand, GROUPS_FLYOUT_ICON_PX)
+        {
+            return Some(FlyoutIcon {
+                width,
+                height,
+                bgra,
+            });
+        }
+    }
+    icon_cache::resolve_first_valid(&candidates, GROUPS_FLYOUT_ICON_PX).map(
+        |(width, height, bgra)| FlyoutIcon {
+            width,
+            height,
+            bgra,
+        },
+    )
+}
+
+fn group_member_matches_running_window(
+    member_path: &str,
+    window: &opentaskbar_shell::tracker::RunningWindow,
+) -> bool {
+    let member = member_path.trim();
+    if member.is_empty() {
+        return false;
+    }
+    let w_exe = window.exe_path.trim();
+    let is_frame_host = w_exe
+        .to_ascii_lowercase()
+        .ends_with("applicationframehost.exe");
+    if !w_exe.is_empty() && !is_frame_host && w_exe.eq_ignore_ascii_case(member) {
+        return true;
+    }
+    let w_aumid = window.aumid.trim();
+    if let Some(member_aumid) = apps_folder_aumid_from_spec(member) {
+        if !w_aumid.is_empty() && w_aumid.eq_ignore_ascii_case(member_aumid) {
+            return true;
+        }
+        if !w_exe.is_empty()
+            && w_exe.to_ascii_lowercase().contains(r"\windowsapps\")
+            && pins::resolve_windowsapps_aumid(w_exe)
+                .is_some_and(|resolved| resolved.eq_ignore_ascii_case(member_aumid))
+        {
+            return true;
+        }
+    }
+    !w_aumid.is_empty()
+        && member.to_ascii_lowercase().contains(r"\windowsapps\")
+        && pins::resolve_windowsapps_aumid(member)
+            .is_some_and(|resolved| resolved.eq_ignore_ascii_case(w_aumid))
+}
+
+fn build_app_groups_flyout_spec(
+    groups: &[DockAppGroup],
+    running_windows: &[opentaskbar_shell::tracker::RunningWindow],
+    is_dark: bool,
+    mut resolve_icon: impl FnMut(&str) -> Option<FlyoutIcon>,
+) -> (FlyoutSpec, Vec<GroupFlyoutAction>) {
+    let pal = design::palette(is_dark);
+    let mut blocks = Vec::new();
+    let mut actions = Vec::new();
+
+    for (group_idx, group) in groups.iter().enumerate() {
+        if group_idx > 0 {
+            blocks.push(FlyoutBlock::Separator);
+        }
+        let has_members = !group.executable_paths.is_empty();
+        let launch_all_id = has_members.then(|| {
+            let id = GROUPS_FLYOUT_ACTION_BASE + actions.len() as u32;
+            actions.push(GroupFlyoutAction::LaunchGroup(group_idx));
+            id
+        });
+        let group_title = if group.name.trim().is_empty() {
+            loc::t("AppGroups")
+        } else {
+            group.name.clone()
+        };
+        blocks.push(FlyoutBlock::StatusHeader {
+            title: group_title,
+            status_label: loc::t_fmt(
+                "AppGroupAppsCount",
+                &[&group.executable_paths.len().to_string()],
+            ),
+            status_color: pal.widget_accent,
+            action_id: launch_all_id,
+            action_label: launch_all_id.map(|_| loc::t("Open")),
+        });
+        for member in &group.executable_paths {
+            let member_id = GROUPS_FLYOUT_ACTION_BASE + actions.len() as u32;
+            actions.push(GroupFlyoutAction::LaunchMember(member.clone()));
+            let is_running = running_windows
+                .iter()
+                .any(|w| group_member_matches_running_window(member, w));
+            blocks.push(FlyoutBlock::ActionRow {
+                id: member_id,
+                title: app_group_member_title(member),
+                subtitle: None,
+                badge: is_running.then(|| loc::t("Active")),
+                icon: resolve_icon(member),
+                destructive: false,
+            });
+        }
+    }
+
+    if blocks.is_empty() {
+        blocks.push(FlyoutBlock::Note(loc::t("WidgetGroupsHint")));
+    }
+
+    (
+        FlyoutSpec {
+            title: loc::t("AppGroups"),
+            subtitle: None,
+            width_dips: 316.0,
+            blocks,
+        },
+        actions,
+    )
+}
+
 /// Copies diagnostics text to the Windows clipboard without showing a console window.
 fn copy_to_clipboard(text: &str) {
     use std::os::windows::process::CommandExt;
@@ -1037,6 +1252,38 @@ fn shortcut_uri(id: u32) -> &'static str {
 /// Number of reference Control Center shortcut tiles in the Quick Settings flyout.
 pub const QUICK_SETTINGS_SHORTCUT_COUNT: u32 = 17;
 
+// Make a long resume tick cost at most two focus/break cycles. FocusSession::tick
+// still owns phase transitions and chime selection at the ends of the span.
+fn advance_focus(session: &mut FocusSession, elapsed_secs: u64) -> FocusEvent {
+    let cycle_secs = session
+        .focus_minutes
+        .saturating_add(session.break_minutes)
+        .saturating_mul(60);
+    if !session.running || cycle_secs == 0 || elapsed_secs <= cycle_secs {
+        return session.tick(elapsed_secs);
+    }
+    let first_event = session.tick(cycle_secs);
+    let left = elapsed_secs - cycle_secs;
+    // Leave one nonempty tail so tick handles exact phase boundaries, including zero breaks.
+    let cycles = (left - 1) / cycle_secs;
+    if cycles > 0 {
+        session.sessions_completed = session.sessions_completed.saturating_add(cycles);
+        session.focus_minutes_total = session
+            .focus_minutes_total
+            .saturating_add(session.focus_minutes.saturating_mul(cycles));
+        let completed_before_phase = session
+            .sessions_completed
+            .saturating_sub(u64::from(session.phase == FocusPhase::Break));
+        session.session_number = completed_before_phase % session.sessions_target.max(1) + 1;
+    }
+    let last_event = session.tick(left - cycles * cycle_secs);
+    if first_event == FocusEvent::None {
+        last_event
+    } else {
+        first_event
+    }
+}
+
 impl WidgetRuntime {
     /// Monotonic seconds on the media timeline clock.
     fn now_secs(&self) -> f64 {
@@ -1066,17 +1313,25 @@ impl WidgetRuntime {
     /// accumulator so paused centiseconds stay frozen instead of drifting with background ticks;
     /// countdown completion plays the native chime and shows a localized toast.
     fn advance_timers(&mut self, settings: &DockSettings, elapsed_secs: f64) {
-        let clamped = elapsed_secs.clamp(0.0, 60.0);
+        if !elapsed_secs.is_finite() || elapsed_secs <= 0.0 {
+            return;
+        }
+        let elapsed = elapsed_secs.floor() as u64;
+        let fractional = elapsed_secs.fract();
         if self.stopwatch_running {
-            self.stopwatch_debt_secs += clamped;
+            self.stopwatch_debt_secs += fractional;
             let sw_whole = self.stopwatch_debt_secs.trunc() as u64;
             self.stopwatch_debt_secs -= sw_whole as f64;
-            self.stopwatch_secs = self.stopwatch_secs.saturating_add(sw_whole);
+            self.stopwatch_secs = self
+                .stopwatch_secs
+                .saturating_add(elapsed)
+                .saturating_add(sw_whole);
             self.stopwatch_cs = ((self.stopwatch_debt_secs * 100.0).floor() as u32).min(99);
         }
-        self.tick_debt_secs += clamped;
-        let whole_secs = self.tick_debt_secs.trunc() as u64;
-        self.tick_debt_secs -= whole_secs as f64;
+        self.tick_debt_secs += fractional;
+        let carried = self.tick_debt_secs.trunc() as u64;
+        self.tick_debt_secs -= carried as f64;
+        let whole_secs = elapsed.saturating_add(carried);
         if whole_secs == 0 {
             return;
         }
@@ -1096,7 +1351,7 @@ impl WidgetRuntime {
         if settings.is_widget_enabled("focus") {
             let event = self
                 .focus
-                .with_mut(|s| s.tick(whole_secs))
+                .with_mut(|s| advance_focus(s, whole_secs))
                 .unwrap_or(FocusEvent::None);
             match event {
                 FocusEvent::PhaseEnded(FocusPhase::Focus) | FocusEvent::CycleCompleted => {
@@ -1296,6 +1551,22 @@ impl WidgetRuntime {
         self.advance_timers(settings, elapsed);
         self.sync_lazy_subsystems(settings);
 
+        let need_media = settings.is_widget_enabled("media");
+        let need_drives = settings.is_widget_enabled("storage");
+        let need_keyboard = settings.is_widget_enabled("keyboard");
+        self.poll_snapshot
+            .release_unused(need_drives, need_keyboard);
+        if !need_keyboard {
+            self.keyboard_override = None;
+        }
+        if !need_media {
+            telemetry::clear_media_session(&self.media_session);
+            self.media_timeline = MediaTimeline::default();
+        }
+        if !need_media || !settings.media_waveform_enabled() {
+            media_ext::release_audio_meter_cache();
+        }
+
         // Keep dynamic settings-driven chip widths current even between 1 Hz sensor polls.
         self.clock_width = clock_width_dips(settings);
         let weather_compact = setting_bool(settings, "WeatherCompactMode", false)
@@ -1323,7 +1594,7 @@ impl WidgetRuntime {
         self.last_poll = Some(now);
         // Single cached read of the expensive chip inputs. Every renderer below (including the
         // 144 Hz animation path) reads this snapshot instead of touching the disk / locale APIs.
-        self.poll_snapshot.refresh();
+        self.poll_snapshot.refresh_for(need_drives, need_keyboard);
         self.storage_width =
             storage_width_dips(self.poll_snapshot.fixed_drives().len(), storage_compact);
 
@@ -1375,15 +1646,20 @@ impl WidgetRuntime {
         {
             (self.audio_vol, self.audio_muted) = get_audio_state();
         }
-        if settings.is_widget_enabled("media") {
+        if need_media {
             telemetry::refresh_media_session(&self.media_session, false);
             // Re-anchor the extrapolated clock from the latest SMTC fetch. A repeated sample
             // leaves the anchor alone; a confirmed seek survives stale echoes (WS-6 contract).
+            let mut playing = false;
             if let Ok(guard) = self.media_session.lock() {
+                playing = guard.playing;
                 let now = self.now_secs();
                 let sample = media_ext::timeline_from_snapshot(&guard, self.timeline_epoch);
                 let rate = if guard.playing { 1.0 } else { 0.0 };
                 self.media_timeline.update(sample, rate, now, now);
+            }
+            if !playing {
+                media_ext::release_audio_meter_cache();
             }
             if settings.media_lyrics_enabled() {
                 let _ = self.current_lyric_line(settings);
@@ -6467,36 +6743,39 @@ impl WidgetRuntime {
                 }
             }
             "groups" => {
-                let mut blocks: Vec<FlyoutBlock> = settings
-                    .app_groups
-                    .iter()
-                    .enumerate()
-                    .map(|(i, g)| {
-                        action_row(
-                            100 + i as u32,
-                            g.name.clone(),
-                            Some(loc::t_fmt(
-                                "AppGroupAppsCount",
-                                &[&g.executable_paths.len().to_string()],
-                            )),
-                        )
-                    })
-                    .collect();
-                if blocks.is_empty() {
-                    blocks.push(FlyoutBlock::Note(loc::t("WidgetGroupsHint")));
-                }
-                let spec = FlyoutSpec {
-                    title: loc::t("AppGroups"),
-                    subtitle: None,
-                    width_dips: 276.0,
-                    blocks,
+                let running_windows = if settings.app_groups.is_empty() {
+                    Vec::new()
+                } else {
+                    opentaskbar_shell::tracker::enumerate_windows()
                 };
+                let (spec, actions) = build_app_groups_flyout_spec(
+                    &settings.app_groups,
+                    &running_windows,
+                    is_dark,
+                    resolve_app_group_member_icon,
+                );
                 if let Some(act) = show_primary(spec)
-                    && act >= 100
-                    && let Some(group) = settings.app_groups.get((act - 100) as usize)
+                    && act >= GROUPS_FLYOUT_ACTION_BASE
+                    && let Some(action) = actions.get((act - GROUPS_FLYOUT_ACTION_BASE) as usize)
                 {
-                    for member in &group.executable_paths {
-                        pins::launch(member.clone());
+                    match action {
+                        GroupFlyoutAction::LaunchGroup(group_idx) => {
+                            if let Some(group) = settings.app_groups.get(*group_idx) {
+                                for member in &group.executable_paths {
+                                    pins::launch_app(member.clone(), None, false);
+                                }
+                            }
+                        }
+                        GroupFlyoutAction::LaunchMember(path) => {
+                            if let Some(win) = running_windows
+                                .iter()
+                                .find(|w| group_member_matches_running_window(path, w))
+                            {
+                                opentaskbar_shell::tracker::activate_window(win.hwnd);
+                            } else {
+                                pins::launch_app(path.clone(), None, false);
+                            }
+                        }
                     }
                 }
             }
@@ -6806,6 +7085,46 @@ mod tests {
         // A subsequent refresh produces an empty drive list without touching the cache timestamp.
         snap.drives.clear();
         assert!(snap.keyboard_code == "EN");
+    }
+
+    #[test]
+    fn long_pause_advances_timers_by_real_elapsed_time() {
+        let mut runtime = WidgetRuntime::default();
+        let settings = DockSettings::default();
+        runtime.stopwatch_running = true;
+        runtime.countdown_running = true;
+        runtime.countdown_remaining_secs = 3600;
+        // Display off / session lock for 10 minutes, then a single resume tick.
+        runtime.advance_timers(&settings, 600.0);
+        assert_eq!(runtime.stopwatch_secs, 600);
+        assert_eq!(runtime.countdown_remaining_secs, 3000);
+        // Garbage input never advances anything.
+        runtime.advance_timers(&settings, f64::NAN);
+        runtime.advance_timers(&settings, -5.0);
+        assert_eq!(runtime.stopwatch_secs, 600);
+        runtime.advance_timers(&settings, f64::INFINITY);
+        assert_eq!(runtime.countdown_remaining_secs, 3000);
+    }
+
+    #[test]
+    fn long_focus_pause_matches_regular_progression() {
+        for break_minutes in [0, 5] {
+            let initial = FocusSession {
+                running: true,
+                break_minutes,
+                ..FocusSession::default()
+            };
+            let elapsed = (initial.focus_minutes + break_minutes) * 60 * 100 + 300;
+            let mut expected = initial.clone();
+            let event = expected.tick(elapsed);
+            let mut resumed = initial;
+            assert_eq!(advance_focus(&mut resumed, elapsed), event);
+            assert_eq!(resumed.phase, expected.phase);
+            assert_eq!(resumed.remaining_secs, expected.remaining_secs);
+            assert_eq!(resumed.sessions_completed, expected.sessions_completed);
+            assert_eq!(resumed.session_number, expected.session_number);
+            assert_eq!(resumed.focus_minutes_total, expected.focus_minutes_total);
+        }
     }
 
     #[test]
@@ -7680,5 +7999,110 @@ mod tests {
         settings.set_media_lyrics_enabled(false);
         runtime.tick(&settings);
         assert_eq!(runtime.lazy_subsystems_allocated(), 0);
+    }
+
+    #[test]
+    fn app_groups_flyout_renders_group_headers_member_rows_and_icons() {
+        let groups = vec![
+            DockAppGroup {
+                id: "g1".to_owned(),
+                name: "tarayıcı".to_owned(),
+                executable_paths: vec![
+                    r"C:\Program Files\Google\Chrome\Application\chrome.exe".to_owned(),
+                    r"C:\Program Files\LibreWolf\LibreWolf.exe".to_owned(),
+                ],
+            },
+            DockAppGroup {
+                id: "g2".to_owned(),
+                name: "Dev".to_owned(),
+                executable_paths: vec![r"C:\Tools\Code.exe".to_owned()],
+            },
+        ];
+        let running = vec![opentaskbar_shell::tracker::RunningWindow {
+            hwnd: 42,
+            pid: 100,
+            title: "Chrome".to_owned(),
+            exe_path: r"C:\Program Files\Google\Chrome\Application\chrome.exe".to_owned(),
+            aumid: String::new(),
+            is_foreground: false,
+        }];
+        let sample_icon = |path: &str| {
+            Some(FlyoutIcon {
+                width: 32,
+                height: 32,
+                bgra: vec![u8::try_from(path.len()).unwrap_or(1); 32 * 32 * 4],
+            })
+        };
+
+        let (spec, actions) = build_app_groups_flyout_spec(&groups, &running, true, sample_icon);
+        assert_eq!(spec.width_dips, 316.0);
+        assert_eq!(
+            actions,
+            vec![
+                GroupFlyoutAction::LaunchGroup(0),
+                GroupFlyoutAction::LaunchMember(groups[0].executable_paths[0].clone()),
+                GroupFlyoutAction::LaunchMember(groups[0].executable_paths[1].clone()),
+                GroupFlyoutAction::LaunchGroup(1),
+                GroupFlyoutAction::LaunchMember(groups[1].executable_paths[0].clone()),
+            ]
+        );
+        assert!(matches!(
+            &spec.blocks[0],
+            FlyoutBlock::StatusHeader {
+                title,
+                action_id: Some(100),
+                action_label: Some(_),
+                ..
+            } if title == "tarayıcı"
+        ));
+        assert!(matches!(
+            &spec.blocks[1],
+            FlyoutBlock::ActionRow {
+                id: 101,
+                title,
+                badge: Some(_),
+                icon: Some(_),
+                ..
+            } if title == "Chrome"
+        ));
+        assert!(matches!(
+            &spec.blocks[2],
+            FlyoutBlock::ActionRow {
+                id: 102,
+                title,
+                badge: None,
+                icon: Some(_),
+                ..
+            } if title == "LibreWolf"
+        ));
+        assert!(matches!(&spec.blocks[3], FlyoutBlock::Separator));
+        assert!(matches!(
+            &spec.blocks[4],
+            FlyoutBlock::StatusHeader {
+                title,
+                action_id: Some(103),
+                action_label: Some(_),
+                ..
+            } if title == "Dev"
+        ));
+        assert!(matches!(
+            &spec.blocks[5],
+            FlyoutBlock::ActionRow {
+                id: 104,
+                title,
+                badge: None,
+                icon: Some(_),
+                ..
+            } if title == "Code"
+        ));
+    }
+
+    #[test]
+    fn app_groups_flyout_handles_empty_groups_cleanly() {
+        let (spec, actions) = build_app_groups_flyout_spec(&[], &[], false, |_| None);
+        assert_eq!(spec.width_dips, 316.0);
+        assert!(actions.is_empty());
+        assert_eq!(spec.blocks.len(), 1);
+        assert!(matches!(&spec.blocks[0], FlyoutBlock::Note(_)));
     }
 }

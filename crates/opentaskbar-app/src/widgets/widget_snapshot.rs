@@ -63,9 +63,34 @@ impl WidgetPollSnapshot {
 
     /// Refreshes all snapshot fields from the real providers and stamps them atomically.
     pub fn refresh(&mut self) {
-        let drives = sample_drives();
-        let keyboard_code = active_keyboard_code();
+        self.refresh_for(true, true);
+    }
+
+    /// Demand-gated refresh: drive scans (`GetDiskFreeSpaceExW`) and keyboard-layout polling only
+    /// run when a visible consumer (`storage` / `keyboard` widget) needs them. A gated-off input
+    /// releases its retained reading (empty list / empty code) instead of keeping stale data.
+    pub fn refresh_for(&mut self, need_drives: bool, need_keyboard: bool) {
+        let drives = if need_drives {
+            sample_drives()
+        } else {
+            Vec::new()
+        };
+        let keyboard_code = if need_keyboard {
+            active_keyboard_code()
+        } else {
+            String::new()
+        };
         *self = Self::with_samples(drives, keyboard_code, Instant::now());
+    }
+
+    pub(crate) fn release_unused(&mut self, need_drives: bool, need_keyboard: bool) {
+        if !need_drives {
+            self.drives = Vec::new();
+            self.fixed_ready_drives = Vec::new();
+        }
+        if !need_keyboard {
+            self.keyboard_code = String::new();
+        }
     }
 
     /// Fixed + ready drives for chip renderers (zero per-frame disk/drive-type queries).
@@ -103,6 +128,20 @@ mod tests {
     #[test]
     fn empty_snapshot_is_never_fresh() {
         assert!(!WidgetPollSnapshot::default().is_fresh(Instant::now()));
+    }
+
+    #[test]
+    fn gated_refresh_skips_unneeded_inputs_and_releases_readings() {
+        let now = Instant::now();
+        let mut snap = WidgetPollSnapshot::with_samples(Vec::new(), "EN".to_owned(), now);
+        snap.refresh_for(false, false);
+        assert!(snap.drives.is_empty());
+        assert!(snap.fixed_drives().is_empty());
+        assert!(snap.keyboard_code.is_empty());
+        assert!(
+            snap.is_fresh(Instant::now()),
+            "still stamped so tick stays gated"
+        );
     }
 
     #[test]

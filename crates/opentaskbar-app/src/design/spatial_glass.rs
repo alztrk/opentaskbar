@@ -138,7 +138,7 @@ impl SpatialGlassConfig {
 
 #[cfg(windows)]
 mod imp {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::mem::size_of;
     use std::sync::{Mutex, OnceLock};
 
@@ -529,6 +529,16 @@ mod imp {
         config: SpatialGlassConfig,
         brush_dirty: bool,
         last_dpi: f32,
+        /// Last successfully committed root slide offset (`&self` setter → `Cell`).
+        last_root_offset: Cell<Option<(f32, f32)>>,
+        /// Last successfully committed point-light offset (pointer glow dedupe).
+        last_pointer: Option<(f32, f32, f32)>,
+        /// Last successfully committed visual size + position (`w, h, x, y`).
+        last_layout: Option<(f32, f32, f32, f32)>,
+        /// Last successfully committed clip geometry (`w, h, radius, top_flush`).
+        last_geom: Option<(u32, u32, u32, bool)>,
+        /// Last successfully committed root opacity.
+        last_opacity: f32,
     }
 
     impl SpatialGlassHost {
@@ -634,7 +644,76 @@ mod imp {
                 config,
                 brush_dirty: true,
                 last_dpi: 1.0,
+                last_root_offset: Cell::new(None),
+                last_pointer: Some((-1000.0, -1000.0, 58.0)),
+                last_layout: None,
+                last_geom: None,
+                last_opacity: 1.0,
             })
+        }
+
+        /// Drops every cached "last committed" value so the next setter call re-issues its
+        /// COM write (used after surface/geometry rebuilds or failed writes).
+        fn invalidate_committed_cache(&mut self) {
+            self.last_root_offset.set(None);
+            self.last_pointer = None;
+            self.last_layout = None;
+            self.last_geom = None;
+            self.last_opacity = f32::NAN;
+        }
+
+        /// Fades the whole glass tree (backdrop, shadows, rim) via `Visual::Opacity` with zero
+        /// surface reallocation. Clamped to `[0, 1]`; non-finite input is ignored.
+        /// Returns `true` when a new opacity was applied.
+        pub fn set_opacity(&mut self, alpha: f32) -> bool {
+            if !alpha.is_finite() {
+                return false;
+            }
+            let a = alpha.clamp(0.0, 1.0);
+            if a == self.last_opacity {
+                return false;
+            }
+            if self.root.SetOpacity(a).is_ok() {
+                self.last_opacity = a;
+                true
+            } else {
+                false
+            }
+        }
+
+        /// Applies the rounded clip geometry only when it changed (cheap, no surface work).
+        fn apply_geometry(&mut self, w_px: f32, h_px: f32, radius_px: f32) -> WinResult<()> {
+            let key = (
+                w_px as u32,
+                h_px as u32,
+                radius_px as u32,
+                self.config.top_flush,
+            );
+            if self.last_geom == Some(key) {
+                return Ok(());
+            }
+            self.last_geom = None;
+            if self.config.top_flush {
+                // Top-flush capsule (Dynamic Island): shift the rounded rect upward by `radius_px`
+                // so the top edge is crisp & flat against the monitor bezel while bottom corners curve.
+                self.geom.SetOffset(Vector2 {
+                    X: 0.0,
+                    Y: -radius_px,
+                })?;
+                self.geom.SetSize(Vector2 {
+                    X: w_px,
+                    Y: h_px + radius_px,
+                })?;
+            } else {
+                self.geom.SetOffset(Vector2 { X: 0.0, Y: 0.0 })?;
+                self.geom.SetSize(Vector2 { X: w_px, Y: h_px })?;
+            }
+            self.geom.SetCornerRadius(Vector2 {
+                X: radius_px,
+                Y: radius_px,
+            })?;
+            self.last_geom = Some(key);
+            Ok(())
         }
 
         pub fn is_enabled(&self) -> bool {
@@ -690,34 +769,33 @@ mod imp {
             if !self.config.enabled || !self.config.pointer_light {
                 return;
             }
-            let _ = self.point_light.SetOffset(Vector3 {
-                X: x_px,
-                Y: y_px,
-                Z: 58.0 * self.last_dpi.max(0.75),
-            });
+            self.move_light(x_px, y_px);
         }
-
-        /// Parks the cursor light off-capsule when the pointer leaves the window.
-        pub fn clear_pointer(&mut self) {
-            if !self.config.enabled {
-                return;
+        fn move_light(&mut self, x: f32, y: f32) {
+            let z = 58.0 * self.last_dpi.max(0.75);
+            if x.is_finite()
+                && y.is_finite()
+                && self.last_pointer != Some((x, y, z))
+                && self
+                    .point_light
+                    .SetOffset(Vector3 { X: x, Y: y, Z: z })
+                    .is_ok()
+            {
+                self.last_pointer = Some((x, y, z));
             }
-            let _ = self.point_light.SetOffset(Vector3 {
-                X: -2000.0,
-                Y: -2000.0,
-                Z: 58.0 * self.last_dpi.max(0.75),
-            });
         }
-
-        /// Updates only the root slide translation (safe from `&self` hide ticks).
-        pub fn set_root_offset(&self, offset_x_px: f32, offset_y_px: f32) {
-            let _ = self.root.SetOffset(Vector3 {
-                X: offset_x_px,
-                Y: offset_y_px,
-                Z: 0.0,
-            });
+        pub fn clear_pointer(&mut self) {
+            self.move_light(-2000.0, -2000.0);
         }
-
+        pub fn set_root_offset(&self, x: f32, y: f32) {
+            if x.is_finite()
+                && y.is_finite()
+                && self.last_root_offset.get() != Some((x, y))
+                && self.root.SetOffset(Vector3 { X: x, Y: y, Z: 0.0 }).is_ok()
+            {
+                self.last_root_offset.set(Some((x, y)));
+            }
+        }
         /// Synchronizes glass capsule geometry and root slide offset (`offset_x_px`, `offset_y_px`).
         /// Steady-state frames with unchanged dimensions do zero surface redraws.
         #[allow(clippy::too_many_arguments)]
@@ -732,13 +810,40 @@ mod imp {
             offset_x_px: f32,
             offset_y_px: f32,
         ) {
+            self.sync_rect_quantized(
+                x_px,
+                y_px,
+                w_px,
+                h_px,
+                radius_px,
+                dpi,
+                offset_x_px,
+                offset_y_px,
+                false,
+            );
+        }
+        #[allow(clippy::too_many_arguments)]
+        pub fn sync_rect_quantized(
+            &mut self,
+            x_px: f32,
+            y_px: f32,
+            w_px: f32,
+            h_px: f32,
+            radius_px: f32,
+            dpi: f32,
+            offset_x_px: f32,
+            offset_y_px: f32,
+            animating: bool,
+        ) {
+            if ![x_px, y_px, w_px, h_px, radius_px, dpi]
+                .iter()
+                .all(|n| n.is_finite())
+            {
+                return;
+            }
             self.last_dpi = dpi.max(0.5);
-            let _ = self.root.SetOffset(Vector3 {
-                X: offset_x_px,
-                Y: offset_y_px,
-                Z: 0.0,
-            });
             if !self.config.enabled || w_px < 2.0 || h_px < 2.0 {
+                self.set_root_offset(offset_x_px, offset_y_px);
                 return;
             }
 
@@ -752,16 +857,6 @@ mod imp {
                 Z: 0.0,
             };
 
-            for v in [
-                &self.shadow_lift_visual,
-                &self.shadow_contact_visual,
-                &self.glass_visual,
-                &self.rim_overlay_visual,
-            ] {
-                let _ = v.SetSize(size);
-                let _ = v.SetOffset(pos);
-            }
-
             let key = SurfaceKey {
                 w_px: rw as u32,
                 h_px: rh as u32,
@@ -770,7 +865,31 @@ mod imp {
                 top_flush: self.config.top_flush,
             };
 
-            if self.surface_key != Some(key) {
+            let rebuild = self.surface_key != Some(key) && !animating;
+            if rebuild {
+                self.invalidate_committed_cache();
+            }
+            self.set_root_offset(offset_x_px, offset_y_px);
+            let layout = (rw, rh, pos.X, pos.Y);
+            if self.last_layout != Some(layout) {
+                self.last_layout = None;
+                for v in [
+                    &self.shadow_lift_visual,
+                    &self.shadow_contact_visual,
+                    &self.glass_visual,
+                    &self.rim_overlay_visual,
+                ] {
+                    if v.SetSize(size).is_err() || v.SetOffset(pos).is_err() {
+                        return;
+                    }
+                }
+
+                self.last_layout = Some(layout);
+            }
+            if self.apply_geometry(rw, rh, rr).is_err() {
+                return;
+            }
+            if rebuild {
                 // Only mark the geometry as installed when it actually rebuilt:
                 // a transient surface/mask failure must be retried next tick.
                 if self.rebuild_geometry_surfaces(rw, rh, rr, dpi).is_ok() {
@@ -793,26 +912,6 @@ mod imp {
             radius_px: f32,
             dpi: f32,
         ) -> WinResult<()> {
-            if self.config.top_flush {
-                // Top-flush capsule (Dynamic Island): shift the rounded rect upward by `radius_px`
-                // so the top edge is crisp & flat against the monitor bezel while bottom corners curve.
-                self.geom.SetOffset(Vector2 {
-                    X: 0.0,
-                    Y: -radius_px,
-                })?;
-                self.geom.SetSize(Vector2 {
-                    X: w_px,
-                    Y: h_px + radius_px,
-                })?;
-            } else {
-                self.geom.SetOffset(Vector2 { X: 0.0, Y: 0.0 })?;
-                self.geom.SetSize(Vector2 { X: w_px, Y: h_px })?;
-            }
-            self.geom.SetCornerRadius(Vector2 {
-                X: radius_px,
-                Y: radius_px,
-            })?;
-
             let sz = Size {
                 Width: w_px,
                 Height: h_px,
@@ -1293,6 +1392,9 @@ mod imp {
         _target: windows::Win32::Graphics::DirectComposition::IDCompositionTarget,
         root: windows::Win32::Graphics::DirectComposition::IDCompositionVisual,
         surface: Option<windows::Win32::Graphics::DirectComposition::IDCompositionSurface>,
+        opacity: Option<windows::Win32::Graphics::DirectComposition::IDCompositionVisual3>,
+        alpha: Option<f32>,
+        spare: Option<windows::Win32::Graphics::DirectComposition::IDCompositionSurface>,
         surface_size: (u32, u32),
     }
 
@@ -1320,12 +1422,36 @@ mod imp {
             Ok(Self {
                 device,
                 _target: target,
+                opacity: root.cast().ok(),
+                alpha: Some(1.0),
                 root,
                 surface: None,
+                spare: None,
                 surface_size: (0, 0),
             })
         }
 
+        pub fn set_opacity(&mut self, alpha: f32) -> bool {
+            if !alpha.is_finite() {
+                return false;
+            }
+            let alpha = alpha.clamp(0.0, 1.0);
+            if self.alpha == Some(alpha) {
+                return false;
+            }
+            let Some(v) = &self.opacity else { return false };
+            unsafe {
+                if v.SetOpacity2(alpha).is_err() {
+                    return false;
+                }
+                self.alpha = None;
+                if self.device.Commit().is_err() {
+                    return false;
+                }
+            }
+            self.alpha = Some(alpha);
+            true
+        }
         /// Draws one premultiplied-alpha frame using `ID2D1DeviceContext` and commits to DWM.
         /// Keeps the device context DPI at `96.0` (matching `dock/dcomp.rs`) and applies `dpi`
         /// via the 2D transform matrix (`dpi` for DIP coordinates, or `1.0` for pixels) so
@@ -1342,23 +1468,18 @@ mod imp {
 
             let w = w_px.max(1);
             let h = h_px.max(1);
-            if self.surface.is_none() || self.surface_size != (w, h) {
-                let surface = unsafe {
+            let same_size = self.surface_size == (w, h);
+            let surface = if same_size && let Some(spare) = self.spare.take() {
+                spare
+            } else {
+                unsafe {
                     self.device.CreateSurface(
                         w,
                         h,
                         DXGI_FORMAT_B8G8R8A8_UNORM,
                         DXGI_ALPHA_MODE_PREMULTIPLIED,
                     )?
-                };
-                unsafe {
-                    self.root.SetContent(&surface)?;
                 }
-                self.surface = Some(surface);
-                self.surface_size = (w, h);
-            }
-            let Some(surface) = self.surface.as_ref() else {
-                return Ok(());
             };
             let mut offset = WinPoint { x: 0, y: 0 };
             let dc: ID2D1DeviceContext = unsafe { surface.BeginDraw(None, &mut offset)? };
@@ -1384,10 +1505,25 @@ mod imp {
             }
             let draw_res = draw_fn(&dc);
             unsafe {
-                let _ = surface.EndDraw();
-                self.device.Commit()?;
+                surface.EndDraw()?;
+                draw_res?;
+                self.root.SetContent(&surface)?;
+                if let Err(err) = self.device.Commit() {
+                    match self.surface.as_ref() {
+                        Some(old) => {
+                            let _ = self.root.SetContent(old);
+                        }
+                        None => {
+                            let _ = self.root.SetContent(None);
+                        }
+                    }
+                    return Err(err);
+                }
             }
-            draw_res
+            let previous = self.surface.replace(surface);
+            self.spare = if same_size { previous } else { None };
+            self.surface_size = (w, h);
+            Ok(())
         }
 
         /// Uploads an already-rendered 32-bit premultiplied BGRA pixel buffer onto the DComp
@@ -1402,11 +1538,14 @@ mod imp {
             };
             use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 
-            let expected = (w_px as usize)
-                .saturating_mul(h_px as usize)
-                .saturating_mul(4);
-            if pixels.len() < expected || w_px == 0 || h_px == 0 {
-                return Ok(());
+            let pitch = w_px
+                .checked_mul(4)
+                .ok_or(windows::Win32::Foundation::E_INVALIDARG)?;
+            let expected = (pitch as usize)
+                .checked_mul(h_px as usize)
+                .ok_or(windows::Win32::Foundation::E_INVALIDARG)?;
+            if expected == 0 || pixels.len() < expected {
+                return Err(windows::Win32::Foundation::E_INVALIDARG.into());
             }
             self.draw(w_px, h_px, 1.0, |dc| {
                 let rt: &windows::Win32::Graphics::Direct2D::ID2D1RenderTarget = dc;
@@ -1422,9 +1561,8 @@ mod imp {
                     width: w_px,
                     height: h_px,
                 };
-                let bmp = unsafe {
-                    rt.CreateBitmap(size, Some(pixels.as_ptr().cast()), w_px * 4, &props)?
-                };
+                let bmp =
+                    unsafe { rt.CreateBitmap(size, Some(pixels.as_ptr().cast()), pitch, &props)? };
                 let dst = D2D_RECT_F {
                     left: 0.0,
                     top: 0.0,
@@ -1454,6 +1592,9 @@ mod imp {
 
     pub struct DCompForeground;
     impl DCompForeground {
+        pub fn set_opacity(&mut self, _alpha: f32) -> bool {
+            false
+        }
         pub fn new(_hwnd: usize) -> Option<Self> {
             None
         }
@@ -1467,6 +1608,33 @@ mod imp {
     }
 
     impl SpatialGlassHost {
+        pub fn sync_rect_quantized(
+            &mut self,
+            x_px: f32,
+            y_px: f32,
+            w_px: f32,
+            h_px: f32,
+            radius_px: f32,
+            dpi: f32,
+            offset_x_px: f32,
+            offset_y_px: f32,
+            animating: bool,
+        ) {
+            let _ = (
+                x_px,
+                y_px,
+                w_px,
+                h_px,
+                radius_px,
+                dpi,
+                offset_x_px,
+                offset_y_px,
+                animating,
+            );
+        }
+        pub fn set_opacity(&mut self, _alpha: f32) -> bool {
+            false
+        }
         pub fn attach(_hwnd: usize, _is_topmost: bool, config: SpatialGlassConfig) -> Option<Self> {
             Some(Self { config })
         }

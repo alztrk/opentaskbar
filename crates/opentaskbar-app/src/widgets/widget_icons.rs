@@ -24,8 +24,6 @@ use crate::dock::dcomp::WidgetIcon;
 use super::catalog_ops::setting_value;
 
 const MAX_ICON_DIMENSION: u32 = 256;
-const MAX_ARTWORK_DIMENSION: u32 = 4096;
-const ARTWORK_TARGET_DIMENSION: u32 = 128;
 const MAX_DECODE_CACHE: usize = 64;
 const MAX_ICON_CACHE: usize = 64;
 const MAX_MANIFEST_BYTES: u64 = 128 * 1024;
@@ -229,17 +227,7 @@ pub fn load_bgra(path: &Path) -> Option<Arc<(u32, u32, Vec<u8>)>> {
     if w == 0 || h == 0 || w > MAX_ICON_DIMENSION || h > MAX_ICON_DIMENSION {
         return None;
     }
-    let mut bgra = Vec::with_capacity(w as usize * h as usize * 4);
-    for pixel in image.pixels() {
-        let [r, g, b, a] = pixel.0;
-        bgra.extend_from_slice(&[
-            (u16::from(b) * u16::from(a) / 255) as u8,
-            (u16::from(g) * u16::from(a) / 255) as u8,
-            (u16::from(r) * u16::from(a) / 255) as u8,
-            a,
-        ]);
-    }
-    let decoded = Arc::new((w, h, bgra));
+    let decoded = rgba_to_premultiplied_bgra(image);
     if let Ok(mut cache) = DECODE_CACHE.write() {
         if cache.len() >= MAX_DECODE_CACHE {
             cache.clear();
@@ -270,37 +258,64 @@ fn rgba_to_premultiplied_bgra(image: image::RgbaImage) -> Arc<(u32, u32, Vec<u8>
     Arc::new((w, h, bgra))
 }
 
-/// Decodes in-memory artwork into premultiplied BGRA32 pixels for Direct2D.
-pub fn decode_bgra_bytes(bytes: &[u8]) -> Option<Arc<(u32, u32, Vec<u8>)>> {
-    let image = image::load_from_memory(bytes).ok()?.to_rgba8();
-    let (w, h) = image.dimensions();
-    if w == 0 || h == 0 || w > MAX_ICON_DIMENSION || h > MAX_ICON_DIMENSION {
-        return None;
-    }
-    Some(rgba_to_premultiplied_bgra(image))
+/// Largest source edge (pixels) accepted *before* decoding SMTC artwork.
+pub const ARTWORK_MAX_SOURCE_EDGE: u32 = 4096;
+/// Largest source pixel count accepted before decoding (bounds the decoder allocation).
+pub const ARTWORK_MAX_SOURCE_PIXELS: u64 = 12_000_000;
+/// Decoded artwork is downsampled so neither edge exceeds this (covers 160 dip at 150% DPI).
+pub const ARTWORK_MAX_EDGE: u32 = 256;
+/// Hard decoder allocation ceiling handed to the `image` crate.
+const ARTWORK_MAX_ALLOC: u64 = 96 * 1024 * 1024;
+
+/// Pre-decode guard: rejects zero-sized, over-wide and over-budget images.
+pub fn artwork_dimensions_ok(w: u32, h: u32) -> bool {
+    w != 0
+        && h != 0
+        && w <= ARTWORK_MAX_SOURCE_EDGE
+        && h <= ARTWORK_MAX_SOURCE_EDGE
+        && u64::from(w) * u64::from(h) <= ARTWORK_MAX_SOURCE_PIXELS
 }
 
-/// Decodes SMTC media thumbnails (album art / browser favicons) of arbitrary
-/// resolution up to 4096px, downscaling large covers to 128px for Direct2D.
-pub fn decode_artwork_bgra_bytes(bytes: &[u8]) -> Option<Arc<(u32, u32, Vec<u8>)>> {
-    let image = image::load_from_memory(bytes).ok()?;
-    let w = image.width();
-    let h = image.height();
-    if w == 0 || h == 0 || w > MAX_ARTWORK_DIMENSION || h > MAX_ARTWORK_DIMENSION {
+/// Edge-capped target size preserving aspect ratio (never upscales, never zero).
+pub fn artwork_target_size(w: u32, h: u32, max_edge: u32) -> (u32, u32) {
+    let longest = w.max(h);
+    if longest <= max_edge || longest == 0 {
+        return (w.max(1), h.max(1));
+    }
+    let scale = f64::from(max_edge) / f64::from(longest);
+    (
+        ((f64::from(w) * scale).round() as u32).max(1),
+        ((f64::from(h) * scale).round() as u32).max(1),
+    )
+}
+
+/// Decodes untrusted in-memory artwork with strict pre-decode dimension/allocation bounds and
+/// downsamples it to at most [`ARTWORK_MAX_EDGE`] on the long edge (premultiplied BGRA32).
+pub fn decode_artwork_bounded(bytes: &[u8]) -> Option<Arc<(u32, u32, Vec<u8>)>> {
+    use image::ImageDecoder;
+    use std::io::Cursor;
+    let mut reader = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(ARTWORK_MAX_SOURCE_EDGE);
+    limits.max_image_height = Some(ARTWORK_MAX_SOURCE_EDGE);
+    limits.max_alloc = Some(ARTWORK_MAX_ALLOC);
+    reader.limits(limits.clone());
+    let mut decoder = reader.into_decoder().ok()?;
+    let (w, h) = decoder.dimensions();
+    if !artwork_dimensions_ok(w, h) {
         return None;
     }
-    let rgba = if w > ARTWORK_TARGET_DIMENSION || h > ARTWORK_TARGET_DIMENSION {
-        image
-            .resize(
-                ARTWORK_TARGET_DIMENSION,
-                ARTWORK_TARGET_DIMENSION,
-                image::imageops::FilterType::Triangle,
-            )
-            .to_rgba8()
-    } else {
-        image.to_rgba8()
-    };
-    Some(rgba_to_premultiplied_bgra(rgba))
+    limits.reserve(decoder.total_bytes()).ok()?;
+    decoder.set_limits(limits).ok()?;
+
+    let mut img = image::DynamicImage::from_decoder(decoder).ok()?;
+    let (tw, th) = artwork_target_size(w, h, ARTWORK_MAX_EDGE);
+    if (tw, th) != (w, h) {
+        img = img.thumbnail_exact(tw, th);
+    }
+    Some(rgba_to_premultiplied_bgra(img.into_rgba8()))
 }
 
 #[cfg(test)]
@@ -308,6 +323,43 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::UNIX_EPOCH;
+
+    #[test]
+    fn artwork_dimension_guard_rejects_oversize_and_zero() {
+        assert!(artwork_dimensions_ok(600, 600));
+        assert!(artwork_dimensions_ok(4096, 2048));
+        assert!(!artwork_dimensions_ok(0, 10));
+        assert!(!artwork_dimensions_ok(4097, 10));
+        assert!(!artwork_dimensions_ok(4096, 4096), "pixel budget exceeded");
+    }
+
+    #[test]
+    fn artwork_target_size_caps_long_edge() {
+        assert_eq!(artwork_target_size(1000, 500, 256), (256, 128));
+        assert_eq!(artwork_target_size(100, 50, 256), (100, 50));
+        assert_eq!(artwork_target_size(4000, 1, 256), (256, 1));
+    }
+
+    #[test]
+    fn artwork_decode_downsamples_and_rejects_garbage() {
+        let img = image::RgbaImage::from_pixel(600, 300, image::Rgba([10, 20, 30, 255]));
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let out = decode_artwork_bounded(&png).expect("valid png decodes");
+        assert_eq!((out.0, out.1), (256, 128));
+        assert_eq!(out.2.len(), 256 * 128 * 4);
+        assert!(decode_artwork_bounded(b"not an image").is_none());
+    }
+
+    #[test]
+    fn artwork_decode_rejects_oversized_image_header() {
+        let img = image::RgbaImage::new(ARTWORK_MAX_SOURCE_EDGE + 1, 1);
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        assert!(decode_artwork_bounded(&png).is_none());
+    }
 
     static TEST_UNIQUE: AtomicU64 = AtomicU64::new(0);
 
@@ -410,12 +462,9 @@ mod tests {
                 image::ImageFormat::Png,
             )
             .unwrap();
-        // `decode_bgra_bytes` rejects >256px icons, while `decode_artwork_bgra_bytes`
-        // accepts and downscales oversized SMTC thumbnails cleanly.
-        assert!(decode_bgra_bytes(&png_bytes).is_none());
-        let decoded = decode_artwork_bgra_bytes(&png_bytes).expect("artwork should decode");
-        assert!(decoded.0 <= ARTWORK_TARGET_DIMENSION);
-        assert!(decoded.1 <= ARTWORK_TARGET_DIMENSION);
+        let decoded = decode_artwork_bounded(&png_bytes).expect("artwork should decode");
+        assert!(decoded.0 <= ARTWORK_MAX_EDGE);
+        assert!(decoded.1 <= ARTWORK_MAX_EDGE);
         assert_eq!(decoded.2.len(), (decoded.0 * decoded.1 * 4) as usize);
     }
 

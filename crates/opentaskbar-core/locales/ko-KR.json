@@ -399,6 +399,7 @@
   "HotkeyConflict": "이 단축키는 이미 \"{0}\"에서 사용 중입니다. 다른 키 조합을 선택하세요.",
   "HotkeyModifierRequired": "단축키에 Ctrl 또는 Alt를 포함하세요(예: Ctrl+Shift+K).",
   "HotkeyWinNotAllowed": "Windows 키는 전역 단축키에서 사용할 수 없습니다. 대신 Ctrl, Alt 또는 Shift를 사용하세요.",
+  "HotkeyDisallowedKey": "이 키는 단축키에 사용할 수 없습니다.",
   "HotkeyCaptureHint": "단축키를 클릭하여 기록하세요. 취소하려면 Esc를, 끄려면 Backspace를 누르세요.",
   "StartButton": "시작 버튼",
   "StartButtonDescription": "시작 단추를 클릭할 때 열릴 항목을 선택합니다.",

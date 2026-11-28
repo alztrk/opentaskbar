@@ -5,8 +5,10 @@
 //! 2D affine transforms (`IDCompositionMatrixTransform`) are updated and committed to DWM
 //! (`IDCompositionDevice::Commit`) with zero D3D11 draw calls and ~0-1% GPU usage.
 
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
 
 use opentaskbar_core::dynamic_island::geometry as island_geo;
@@ -605,15 +607,59 @@ pub enum ShellGlyph {
     RecycleBinFull,
 }
 
+#[derive(Default)]
+struct NodeState {
+    matrix: Cell<Option<[f32; 4]>>,
+    alpha: Cell<Option<f32>>,
+    content: Cell<Option<usize>>,
+    clip: Cell<Option<usize>>,
+}
+struct ClipState {
+    dirty: Weak<Cell<bool>>,
+    bounds: [Option<f32>; 4],
+    radii: [Option<f32>; 8],
+}
+fn update_clip_value(
+    state: &mut Option<&mut ClipState>,
+    slot: impl Fn(&mut ClipState) -> &mut Option<f32>,
+    value: f32,
+    submit: impl FnOnce(f32) -> Result<()>,
+) {
+    if !value.is_finite() {
+        return;
+    }
+    if let Some(s) = state.as_deref_mut() {
+        if *slot(s) != Some(value) && submit(value).is_ok() {
+            *slot(s) = Some(value);
+            if let Some(dirty) = s.dirty.upgrade() {
+                dirty.set(true);
+            }
+        }
+    } else {
+        let _ = submit(value);
+    }
+}
+thread_local! {static CLIPS:RefCell<HashMap<usize,ClipState>>=RefCell::new(HashMap::new());}
+
 #[derive(Clone)]
 pub struct VisualNode {
     pub visual: IDCompositionVisual,
     pub transform: IDCompositionMatrixTransform,
+    dirty: Rc<Cell<bool>>,
+    state: Rc<NodeState>,
     opacity: Option<IDCompositionVisual3>,
 }
 
 impl VisualNode {
     pub fn set_transform(&self, sx: f32, sy: f32, tx: f32, ty: f32) {
+        if ![sx, sy, tx, ty].iter().all(|n| n.is_finite()) {
+            return;
+        }
+        let (sx, sy) = (sx.max(0.0), sy.max(0.0));
+        let key = [sx, sy, tx, ty];
+        if self.state.matrix.get() == Some(key) {
+            return;
+        }
         let mat = Matrix3x2 {
             M11: sx,
             M12: 0.0,
@@ -624,48 +670,84 @@ impl VisualNode {
         };
         // SAFETY: `self.transform` is a live COM object owned by the UI thread.
         unsafe {
-            let _ = self.transform.SetMatrix(&mat);
+            if self.transform.SetMatrix(&mat).is_ok() {
+                self.state.matrix.set(Some(key));
+                self.dirty.set(true);
+            }
         }
     }
 
+    /// Positions a surface using scale and pixel translation and updates its opacity.
+    pub fn set_rect_and_opacity(&self, sx: f32, sy: f32, tx: f32, ty: f32, opacity: f32) {
+        self.set_transform(sx, sy, tx, ty);
+        self.set_opacity(opacity);
+    }
     pub fn hide(&self) {
         self.set_transform(0.0, 0.0, -10000.0, -10000.0);
     }
 
     pub fn set_content(&self, surface: Option<&IDCompositionSurface>) {
+        let _ = self.try_set_content(surface);
+    }
+    pub(super) fn try_set_content(&self, surface: Option<&IDCompositionSurface>) -> Result<()> {
         // SAFETY: `self.visual` is a live COM object owned by the UI thread.
         unsafe {
-            let _ = match surface {
+            let key = surface.map_or(0, |s| s.as_raw() as usize);
+            if self.state.content.get() == Some(key) {
+                return Ok(());
+            }
+            match surface {
                 Some(s) => self.visual.SetContent(s),
                 None => self.visual.SetContent(None),
-            };
+            }?;
+            self.state.content.set(Some(key));
+            self.dirty.set(true);
+            Ok(())
         }
     }
 
     pub fn set_opacity(&self, opacity: f32) {
+        if !opacity.is_finite() {
+            return;
+        }
+        let opacity = opacity.clamp(0.0, 1.0);
+        if self.state.alpha.get() == Some(opacity) {
+            return;
+        }
         if let Some(visual) = &self.opacity {
             // SAFETY: The visual belongs to the UI thread and opacity is normalized by the caller.
             unsafe {
-                let _ = visual.SetOpacity2(opacity);
+                if visual.SetOpacity2(opacity).is_ok() {
+                    self.state.alpha.set(Some(opacity));
+                    self.dirty.set(true);
+                }
             }
         }
     }
 
     pub fn set_clip(&self, clip: &IDCompositionRectangleClip) {
         unsafe {
-            let _ = self.visual.SetClip(clip);
+            let key = clip.as_raw() as usize;
+            if self.state.clip.get() != Some(key) && self.visual.SetClip(clip).is_ok() {
+                self.state.clip.set(Some(key));
+                self.dirty.set(true);
+            }
         }
     }
 
     pub fn remove_all_children(&self) {
         unsafe {
-            let _ = self.visual.RemoveAllVisuals();
+            if self.visual.RemoveAllVisuals().is_ok() {
+                self.dirty.set(true);
+            }
         }
     }
 
     pub fn add_child(&self, child: &VisualNode) {
         unsafe {
-            let _ = self.visual.AddVisual(&child.visual, false, None);
+            if self.visual.AddVisual(&child.visual, false, None).is_ok() {
+                self.dirty.set(true);
+            }
         }
     }
 }
@@ -678,6 +760,11 @@ pub struct PillNodes {
 }
 
 pub struct DcompEngine {
+    dirty: Rc<Cell<bool>>,
+    root_alpha: Cell<Option<f32>>,
+    root_x: Cell<Option<f32>>,
+    root_y: Cell<Option<f32>>,
+    glyph_formats: RefCell<HashMap<u32, IDWriteTextFormat>>,
     _d3d_device: ID3D11Device,
     d2d_factory: ID2D1Factory1,
     _d2d_device: ID2D1Device,
@@ -694,6 +781,17 @@ pub struct DcompEngine {
     dcomp_device: IDCompositionDevice,
     _target: IDCompositionTarget,
     pub root: IDCompositionVisual,
+}
+
+impl Drop for DcompEngine {
+    fn drop(&mut self) {
+        let owner = Rc::downgrade(&self.dirty);
+        let _ = CLIPS.try_with(|clips| {
+            clips
+                .borrow_mut()
+                .retain(|_, state| !state.dirty.ptr_eq(&owner))
+        });
+    }
 }
 
 use crate::design::d2d::d2d_rect as rect;
@@ -766,6 +864,29 @@ fn chip_selection_colors(pal: &design::Palette, is_dark: bool) -> (D2D1_COLOR_F,
             stroke_a,
         ),
     )
+}
+
+/// Sentinel badge count representing an uncounted unread dot (e.g. `• Discord` / `• Slack`).
+const NOTIFICATION_BADGE_DOT_SENTINEL: u32 = u32::MAX;
+
+/// Computes notification badge surface dimensions (in DIPs) and optional display label.
+/// Returns `(10.0, 10.0, None)` for the unread-dot sentinel, or a height-18 capsule pill
+/// (`18`, `22`, or `26` DIP wide) for numbered counts (`1..=99+`).
+fn notification_badge_layout(count: u32) -> (f32, f32, Option<std::borrow::Cow<'static, str>>) {
+    if count == NOTIFICATION_BADGE_DOT_SENTINEL {
+        return (10.0, 10.0, None);
+    }
+    let label: std::borrow::Cow<'static, str> = if count > 99 {
+        std::borrow::Cow::Borrowed("99+")
+    } else {
+        std::borrow::Cow::Owned(count.to_string())
+    };
+    let width_dips = match label.len() {
+        0 | 1 => 18.0,
+        2 => 22.0,
+        _ => 26.0,
+    };
+    (width_dips, 18.0, Some(label))
 }
 
 unsafe fn set_dpi_transform(dc: &ID2D1DeviceContext, dpi: f32) -> Matrix3x2 {
@@ -983,6 +1104,11 @@ impl DcompEngine {
         }
 
         Ok(Self {
+            dirty: Rc::new(Cell::new(true)),
+            root_alpha: Cell::new(None),
+            root_x: Cell::new(None),
+            root_y: Cell::new(None),
+            glyph_formats: RefCell::new(HashMap::new()),
             _d3d_device: d3d_device,
             d2d_factory,
             _d2d_device: d2d_device,
@@ -1010,12 +1136,26 @@ impl DcompEngine {
                 visual,
                 transform,
                 opacity,
+                state: Rc::default(),
+                dirty: self.dirty.clone(),
             })
         }
     }
 
     pub fn create_rect_clip(&self) -> Result<IDCompositionRectangleClip> {
-        unsafe { self.dcomp_device.CreateRectangleClip() }
+        let clip = unsafe { self.dcomp_device.CreateRectangleClip()? };
+        CLIPS.with_borrow_mut(|clips| {
+            clips.retain(|_, v| v.dirty.strong_count() > 0);
+            clips.insert(
+                clip.as_raw() as usize,
+                ClipState {
+                    dirty: Rc::downgrade(&self.dirty),
+                    bounds: [None; 4],
+                    radii: [None; 8],
+                },
+            );
+        });
+        Ok(clip)
     }
 
     pub fn update_clip_rect(
@@ -1025,12 +1165,25 @@ impl DcompEngine {
         right: f32,
         bottom: f32,
     ) {
-        unsafe {
-            let _ = clip.SetLeft2(left);
-            let _ = clip.SetTop2(top);
-            let _ = clip.SetRight2(right.max(left));
-            let _ = clip.SetBottom2(bottom.max(top));
-        }
+        CLIPS.with_borrow_mut(|clips| {
+            let mut state = clips.get_mut(&(clip.as_raw() as usize));
+            unsafe {
+                update_clip_value(&mut state, |s| &mut s.bounds[0], left, |v| clip.SetLeft2(v));
+                update_clip_value(&mut state, |s| &mut s.bounds[1], top, |v| clip.SetTop2(v));
+                update_clip_value(
+                    &mut state,
+                    |s| &mut s.bounds[2],
+                    right.max(left),
+                    |v| clip.SetRight2(v),
+                );
+                update_clip_value(
+                    &mut state,
+                    |s| &mut s.bounds[3],
+                    bottom.max(top),
+                    |v| clip.SetBottom2(v),
+                );
+            }
+        });
     }
 
     /// Updates a DirectComposition clip to a rounded capsule matching the dock pill inner edge
@@ -1050,20 +1203,60 @@ impl DcompEngine {
         let max_r = (w * 0.5).min(h * 0.5);
         let tr = top_radius.clamp(0.0, max_r);
         let br = bottom_radius.clamp(0.0, max_r);
-        unsafe {
-            let _ = clip.SetLeft2(left);
-            let _ = clip.SetTop2(top);
-            let _ = clip.SetRight2(right.max(left));
-            let _ = clip.SetBottom2(bottom.max(top));
-            let _ = clip.SetTopLeftRadiusX2(tr);
-            let _ = clip.SetTopLeftRadiusY2(tr);
-            let _ = clip.SetTopRightRadiusX2(tr);
-            let _ = clip.SetTopRightRadiusY2(tr);
-            let _ = clip.SetBottomLeftRadiusX2(br);
-            let _ = clip.SetBottomLeftRadiusY2(br);
-            let _ = clip.SetBottomRightRadiusX2(br);
-            let _ = clip.SetBottomRightRadiusY2(br);
-        }
+        Self::update_clip_rect(clip, left, top, right, bottom);
+        CLIPS.with_borrow_mut(|clips| {
+            let mut state = clips.get_mut(&(clip.as_raw() as usize));
+            unsafe {
+                update_clip_value(
+                    &mut state,
+                    |s| &mut s.radii[0],
+                    tr,
+                    |v| clip.SetTopLeftRadiusX2(v),
+                );
+                update_clip_value(
+                    &mut state,
+                    |s| &mut s.radii[1],
+                    tr,
+                    |v| clip.SetTopLeftRadiusY2(v),
+                );
+                update_clip_value(
+                    &mut state,
+                    |s| &mut s.radii[2],
+                    tr,
+                    |v| clip.SetTopRightRadiusX2(v),
+                );
+                update_clip_value(
+                    &mut state,
+                    |s| &mut s.radii[3],
+                    tr,
+                    |v| clip.SetTopRightRadiusY2(v),
+                );
+                update_clip_value(
+                    &mut state,
+                    |s| &mut s.radii[4],
+                    br,
+                    |v| clip.SetBottomLeftRadiusX2(v),
+                );
+                update_clip_value(
+                    &mut state,
+                    |s| &mut s.radii[5],
+                    br,
+                    |v| clip.SetBottomLeftRadiusY2(v),
+                );
+                update_clip_value(
+                    &mut state,
+                    |s| &mut s.radii[6],
+                    br,
+                    |v| clip.SetBottomRightRadiusX2(v),
+                );
+                update_clip_value(
+                    &mut state,
+                    |s| &mut s.radii[7],
+                    br,
+                    |v| clip.SetBottomRightRadiusY2(v),
+                );
+            }
+        });
     }
 
     /// Creates a directional edge-fade scrim + crisp Fluent chevron button for overflowing dock scroll.
@@ -1149,7 +1342,7 @@ impl DcompEngine {
                 pal.text_primary
             };
             draw_fluent_str_d2d(
-                &self.dwrite_factory,
+                self,
                 dc,
                 glyph,
                 pill_rc,
@@ -1163,31 +1356,50 @@ impl DcompEngine {
 
     pub fn add_child(&self, parent: &IDCompositionVisual, child: &VisualNode) {
         unsafe {
-            let _ = parent.AddVisual(&child.visual, false, None);
+            if parent.AddVisual(&child.visual, false, None).is_ok() {
+                self.dirty.set(true);
+            }
         }
     }
 
     pub fn remove_all_children(&self, parent: &IDCompositionVisual) {
         unsafe {
-            let _ = parent.RemoveAllVisuals();
+            if parent.RemoveAllVisuals().is_ok() {
+                self.dirty.set(true);
+            }
         }
     }
 
+    pub fn mark_dirty(&mut self) {
+        self.dirty.set(true);
+    }
+    pub fn commit_if_dirty(&mut self) -> bool {
+        if !self.dirty.get() {
+            return false;
+        }
+        self.commit();
+        !self.dirty.get()
+    }
     pub fn commit(&self) {
         unsafe {
-            let _ = self.dcomp_device.Commit();
+            self.dirty.set(self.dcomp_device.Commit().is_err());
         }
     }
 
     pub fn set_root_offset_y(&self, offset_y_px: f32) {
         unsafe {
-            let _ = self.root.SetOffsetY2(offset_y_px);
+            let v = offset_y_px;
+            if v.is_finite() && self.root_y.get() != Some(v) && self.root.SetOffsetY2(v).is_ok() {
+                self.root_y.set(Some(v));
+                self.dirty.set(true);
+            }
         }
     }
 
     /// Drops every cached chip/island text format so `ui_font_family`, `ui_font_size` and
     /// `InterfaceFont` changes apply on the next redraw instead of after a restart.
     pub fn clear_text_format_cache(&self) {
+        self.glyph_formats.borrow_mut().clear();
         self.text_formats
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -1200,8 +1412,16 @@ impl DcompEngine {
         let Ok(visual) = self.root.cast::<IDCompositionVisual3>() else {
             return;
         };
+        if ![from, to, duration_secs].iter().all(|v| v.is_finite()) {
+            return;
+        }
         let from = from.clamp(0.0, 1.0);
         let to = to.clamp(0.0, 1.0);
+        if (duration_secs <= 0.001 || (to - from).abs() <= 0.001)
+            && self.root_alpha.get() == Some(to)
+        {
+            return;
+        }
         // SAFETY: the root visual and the device are live COM objects owned by the UI thread.
         unsafe {
             if duration_secs > 0.001
@@ -1213,9 +1433,14 @@ impl DcompEngine {
                 && animation.End(f64::from(duration_secs), to).is_ok()
                 && visual.SetOpacity(&animation).is_ok()
             {
+                self.root_alpha.set(None);
+                self.dirty.set(true);
                 return;
             }
-            let _ = visual.SetOpacity2(to);
+            if visual.SetOpacity2(to).is_ok() {
+                self.root_alpha.set(Some(to));
+                self.dirty.set(true);
+            }
         }
     }
 
@@ -1275,7 +1500,11 @@ impl DcompEngine {
     /// Horizontal auto-hide slide for left/right docks.
     pub fn set_root_offset_x(&self, offset_x_px: f32) {
         unsafe {
-            let _ = self.root.SetOffsetX2(offset_x_px);
+            let v = offset_x_px;
+            if v.is_finite() && self.root_x.get() != Some(v) && self.root.SetOffsetX2(v).is_ok() {
+                self.root_x.set(Some(v));
+                self.dirty.set(true);
+            }
         }
     }
 
@@ -1408,7 +1637,7 @@ impl DcompEngine {
                 )
             };
             let draw_glyph = |glyph: &str, r: D2D_RECT_F, sz: f32, col: Rgb, a: f32| {
-                draw_fluent_str_d2d(&self.dwrite_factory, dc, glyph, r, sz, col, a)
+                draw_fluent_str_d2d(self, dc, glyph, r, sz, col, a)
             };
             let draw_brand = |id: &str, r: D2D_RECT_F, col: Rgb| {
                 design::brand_paths::draw_brand_logo(&self.d2d_factory, dc, id, r, col, 0.98)
@@ -1529,7 +1758,7 @@ impl DcompEngine {
                     &well_b,
                 );
                 draw_chip_icon(
-                    &self.dwrite_factory,
+                    self,
                     &self.d2d_factory,
                     dc,
                     chip.icon,
@@ -3113,60 +3342,69 @@ impl DcompEngine {
         })
     }
 
-    /// Notification badge: red circular pill with a centered count (`TrackedWindow.HasNotification`).
+    /// Notification badge: red unread dot (`u32::MAX` sentinel) or numbered capsule pill
+    /// (`1..=99+`) with a subtle 1 DIP dark/light contrast rim (`TrackedWindow.HasNotification`).
     pub fn create_notification_badge_surface(
         &self,
         count: u32,
         is_dark: bool,
         dpi: f32,
     ) -> Result<IDCompositionSurface> {
-        let label: std::borrow::Cow<'_, str> = if count > 99 {
-            std::borrow::Cow::Borrowed("99+")
+        let (w_dips, h_dips, label) = notification_badge_layout(count);
+        let w_px = (w_dips * dpi).ceil().max(1.0) as u32;
+        let h_px = (h_dips * dpi).ceil().max(1.0) as u32;
+        let rim_color = if is_dark {
+            color_rgba(0x14, 0x18, 0x20, 0.88)
         } else {
-            std::borrow::Cow::Owned(count.to_string())
+            color_rgba(0xff, 0xff, 0xff, 0.92)
         };
-        let size_dips = if label.len() > 1 { 22.0 } else { 18.0 };
-        let px = (size_dips * dpi).ceil().max(1.0) as u32;
-        self.draw_surface(px, px, |dc, w, h| unsafe {
+        self.draw_surface(w_px, h_px, |dc, w, h| unsafe {
             let bg = dc.CreateSolidColorBrush(&color_rgba(0xe8, 0x11, 0x23, 1.0), None)?;
-            dc.FillEllipse(
-                &D2D1_ELLIPSE {
-                    point: Vector2 {
-                        X: w * 0.5,
-                        Y: h * 0.5,
-                    },
-                    radiusX: (w * 0.5 - dpi).max(1.0),
-                    radiusY: (h * 0.5 - dpi).max(1.0),
-                },
-                &bg,
-            );
-            let fmt = self.dwrite_factory.CreateTextFormat(
-                &HSTRING::from(design::fonts::dwrite_ui_family()),
-                None,
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                10.0 * dpi,
-                &HSTRING::from(design::fonts::ui_locale()),
-            )?;
-            fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
-            fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-            let fg = dc.CreateSolidColorBrush(&color_rgba(0xff, 0xff, 0xff, 1.0), None)?;
-            let text: windows::core::HSTRING = HSTRING::from(label.as_ref());
-            dc.DrawText(
-                &text,
-                &fmt,
-                &D2D_RECT_F {
-                    left: 0.0,
-                    top: 0.0,
-                    right: w,
-                    bottom: h,
-                },
-                &fg,
-                D2D1_DRAW_TEXT_OPTIONS_NONE,
-                windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL,
-            );
-            let _ = is_dark;
+            let rim = dc.CreateSolidColorBrush(&rim_color, None)?;
+            let rim_w = (1.0 * dpi).max(1.0);
+            let inset = rim_w * 0.5;
+            match label {
+                None => {
+                    let ell = D2D1_ELLIPSE {
+                        point: Vector2 {
+                            X: w * 0.5,
+                            Y: h * 0.5,
+                        },
+                        radiusX: (w * 0.5 - inset).max(1.0),
+                        radiusY: (h * 0.5 - inset).max(1.0),
+                    };
+                    dc.FillEllipse(&ell, &bg);
+                    dc.DrawEllipse(&ell, &rim, rim_w, None);
+                }
+                Some(text_label) => {
+                    let pill_h = (h - rim_w).max(2.0);
+                    let pill = rrect(
+                        inset,
+                        inset,
+                        (w - inset).max(inset + 2.0),
+                        (h - inset).max(inset + 2.0),
+                        pill_h * 0.5,
+                    );
+                    dc.FillRoundedRectangle(&pill, &bg);
+                    dc.DrawRoundedRectangle(&pill, &rim, rim_w, None);
+                    let fmt = self.cached_text_format(10.0 * dpi, true, 0)?;
+                    let fg = dc.CreateSolidColorBrush(&color_rgba(0xff, 0xff, 0xff, 1.0), None)?;
+                    let text: windows::core::HSTRING = HSTRING::from(text_label.as_ref());
+                    dc.DrawText(
+                        &text,
+                        &fmt,
+                        &D2D_RECT_F {
+                            left: 0.0,
+                            top: 0.0,
+                            right: w,
+                            bottom: h,
+                        },
+                        &fg,
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                        windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL,
+                    );
+                }
+            }
             Ok(())
         })
     }
@@ -3574,7 +3812,7 @@ impl DcompEngine {
             };
             let glyph_size = (w * 0.78).max(12.0);
             draw_fluent_glyph_d2d(
-                &self.dwrite_factory,
+                self,
                 dc,
                 app_icon,
                 D2D_RECT_F {
@@ -4020,7 +4258,7 @@ unsafe fn draw_chip_overlay(
 }
 
 unsafe fn draw_fluent_str_d2d(
-    dwrite: &IDWriteFactory,
+    engine: &DcompEngine,
     dc: &ID2D1DeviceContext,
     glyph_str: &str,
     dest: D2D_RECT_F,
@@ -4031,17 +4269,29 @@ unsafe fn draw_fluent_str_d2d(
     let glyph: Vec<u16> = glyph_str.encode_utf16().collect();
     let col = color_rgba(color.0, color.1, color.2, alpha);
     unsafe {
-        let fmt = dwrite.CreateTextFormat(
-            &HSTRING::from(design::icons::icon_font_family()),
-            None,
-            windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_NORMAL,
-            DWRITE_FONT_STYLE_NORMAL,
-            DWRITE_FONT_STRETCH_NORMAL,
-            font_size,
-            &HSTRING::from(design::fonts::ui_locale().as_str()),
-        )?;
-        fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
-        fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        let key = font_size.to_bits();
+        let cached = engine.glyph_formats.borrow().get(&key).cloned();
+        let fmt = if let Some(cached) = cached {
+            cached
+        } else {
+            let fmt = engine.dwrite_factory.CreateTextFormat(
+                &HSTRING::from(design::icons::icon_font_family()),
+                None,
+                windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                font_size,
+                &HSTRING::from(design::fonts::ui_locale().as_str()),
+            )?;
+            fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            let mut formats = engine.glyph_formats.borrow_mut();
+            if formats.len() >= 128 {
+                formats.clear();
+            }
+            formats.insert(key, fmt.clone());
+            fmt
+        };
         let brush = dc.CreateSolidColorBrush(&col, None)?;
         dc.DrawText(
             &glyph,
@@ -4056,7 +4306,7 @@ unsafe fn draw_fluent_str_d2d(
 }
 
 unsafe fn draw_fluent_glyph_d2d(
-    dwrite: &IDWriteFactory,
+    engine: &DcompEngine,
     dc: &ID2D1DeviceContext,
     icon: AppIcon,
     dest: D2D_RECT_F,
@@ -4066,7 +4316,7 @@ unsafe fn draw_fluent_glyph_d2d(
 ) -> Result<()> {
     unsafe {
         draw_fluent_str_d2d(
-            dwrite,
+            engine,
             dc,
             icons::fluent_glyph(icon),
             dest,
@@ -4079,7 +4329,7 @@ unsafe fn draw_fluent_glyph_d2d(
 
 #[allow(clippy::too_many_arguments)]
 unsafe fn draw_chip_icon(
-    dwrite: &IDWriteFactory,
+    engine: &DcompEngine,
     factory: &ID2D1Factory1,
     dc: &ID2D1DeviceContext,
     icon: &WidgetIcon,
@@ -4099,7 +4349,7 @@ unsafe fn draw_chip_icon(
         match icon {
             WidgetIcon::Glyph(code) => {
                 let glyph = char::from_u32(u32::from(*code)).unwrap_or('?').to_string();
-                draw_fluent_str_d2d(dwrite, dc, &glyph, dest, size_dips, color, 0.96)
+                draw_fluent_str_d2d(engine, dc, &glyph, dest, size_dips, color, 0.96)
             }
             WidgetIcon::PathData(data) => {
                 design::brand_paths::draw_path_data_logo(factory, dc, data, dest, color, 0.96)
@@ -4137,7 +4387,7 @@ unsafe fn draw_chip_icon(
                 } else {
                     // A missing or malformed asset must never blank the chip.
                     draw_fluent_str_d2d(
-                        dwrite,
+                        engine,
                         dc,
                         icons::glyph_for_icon(AppIcon::Layers),
                         dest,
@@ -4184,10 +4434,7 @@ pub struct IslandChromeRender<'a> {
     pub pinned: bool,
     /// N9 privacy dots: `bit 0` = microphone (amber), `bit 1` = camera (green).
     pub privacy_dots: u8,
-    /// N6 live audio waveform (`0..=100` per bar); all zero = not drawn.
-    pub waveform_bars: [u8; 4],
-    /// Where the Full-presentation waveform sits (the free pin slot next to the media chip).
-    pub waveform_rect: Option<(f32, f32, f32, f32)>,
+    pub waveform_active: bool,
     /// Slim resting capsule (`DynamicIslandIdleMode::Minimal`): no navigation chrome, only
     /// `lyric_pill` (lyric / clock / track / AI usage line), the waveform and privacy dots.
     pub minimal: bool,
@@ -4233,44 +4480,6 @@ pub struct IslandOverlayRender<'a> {
     pub is_dark: bool,
     pub hovered: Option<IslandOverlayButton>,
     pub pressed: Option<IslandOverlayButton>,
-}
-
-/// N6: four rounded live audio bars centered in `rect` (`0..=100` each, 2 DIP minimum).
-unsafe fn draw_waveform_bars(
-    dc: &ID2D1DeviceContext,
-    rect: D2D_RECT_F,
-    bars: [u8; 4],
-    color: Rgb,
-) -> Result<()> {
-    let w = (rect.right - rect.left).max(4.0);
-    let h = (rect.bottom - rect.top).max(4.0);
-    let bar_w = (w / 7.0).clamp(1.5, 3.5);
-    let gap = ((w - bar_w * 4.0) / 3.0).max(1.0);
-    let total = bar_w * 4.0 + gap * 3.0;
-    let mut x = rect.left + ((w - total) * 0.5).max(0.0);
-    let cy = rect.top + h * 0.5;
-    // SAFETY: `dc` is inside an active `BeginDraw` on the UI thread.
-    unsafe {
-        let brush = dc.CreateSolidColorBrush(&color_rgba(color.0, color.1, color.2, 0.92), None)?;
-        for value in bars {
-            let bh = (f32::from(value.min(100)) / 100.0 * h).max(2.0);
-            dc.FillRoundedRectangle(
-                &D2D1_ROUNDED_RECT {
-                    rect: D2D_RECT_F {
-                        left: x,
-                        top: cy - bh * 0.5,
-                        right: x + bar_w,
-                        bottom: cy + bh * 0.5,
-                    },
-                    radiusX: bar_w * 0.5,
-                    radiusY: bar_w * 0.5,
-                },
-                &brush,
-            );
-            x += bar_w + gap;
-        }
-    }
-    Ok(())
 }
 
 /// N9: crisp 6 DIP glowing privacy dots (microphone amber, camera green) starting at `cx`.
@@ -4452,7 +4661,7 @@ impl DcompEngine {
                         );
                     }
                     draw_fluent_str_d2d(
-                        &self.dwrite_factory,
+                        self,
                         dc,
                         glyph,
                         D2D_RECT_F {
@@ -4532,7 +4741,7 @@ impl DcompEngine {
                 );
             }
 
-            let wave_on = r.waveform_bars != [0; 4];
+            let wave_on = r.waveform_active;
             if r.minimal {
                 // Slim resting capsule: `[dots] line [waveform]`, symmetric side reserves.
                 let pad = (radius * 0.55).clamp(10.0, 16.0);
@@ -4551,19 +4760,6 @@ impl DcompEngine {
                             3.0
                         };
                     draw_privacy_dots(dc, first, h * 0.5, r.privacy_dots)?;
-                }
-                if wave_on {
-                    draw_waveform_bars(
-                        dc,
-                        D2D_RECT_F {
-                            left: w - pad - wave_w,
-                            top: h * 0.24,
-                            right: w - pad,
-                            bottom: h * 0.76,
-                        },
-                        r.waveform_bars,
-                        pal.widget_accent,
-                    )?;
                 }
                 if let (Some(text), Some(fmt)) = (r.lyric_pill, fmt_line.as_ref())
                     && !text.is_empty()
@@ -4593,22 +4789,15 @@ impl DcompEngine {
                     }
                 }
             } else {
-                if show_nav
-                    && wave_on
-                    && let Some((l, t, rr, b)) = r.waveform_rect
-                {
-                    let inset_y = ((b - t) * 0.22).max(2.0);
-                    draw_waveform_bars(
-                        dc,
-                        D2D_RECT_F {
-                            left: l + 3.0,
-                            top: t + inset_y,
-                            right: rr - 3.0,
-                            bottom: b - inset_y,
-                        },
-                        r.waveform_bars,
-                        pal.widget_accent,
-                    )?;
+                if r.privacy_dots & 0b11 != 0 {
+                    // Top-trailing capsule corner, inside the rounded edge.
+                    let cx = w - (radius * 0.62).max(14.0);
+                    let cy = if r.top_flush {
+                        8.0
+                    } else {
+                        9.0_f32.min(h * 0.5)
+                    };
+                    draw_privacy_dots(dc, cx, cy, r.privacy_dots)?;
                 }
             }
             dc.SetTransform(&prev);
@@ -4740,15 +4929,7 @@ impl DcompEngine {
                 } => {
                     let tint = accent_rgb.unwrap_or(accent);
                     icon_disc(tint, if r.is_dark { 0.22 } else { 0.16 })?;
-                    draw_fluent_str_d2d(
-                        &self.dwrite_factory,
-                        dc,
-                        icon,
-                        rect(layout.icon),
-                        15.0,
-                        tint,
-                        0.98,
-                    )?;
+                    draw_fluent_str_d2d(self, dc, icon, rect(layout.icon), 15.0, tint, 0.98)?;
                     draw_text(title, &fmt_title, rect(layout.title), &p_brush);
                     match (progress.filter(|p| p.is_finite()), layout.progress) {
                         (Some(level), Some(bar)) => {
@@ -4831,7 +5012,7 @@ impl DcompEngine {
                     icon_disc(pal.warning, if r.is_dark { 0.24 } else { 0.18 })?;
                     // Robot glyph (E99A).
                     draw_fluent_str_d2d(
-                        &self.dwrite_factory,
+                        self,
                         dc,
                         "\u{E99A}",
                         rect(layout.icon),
@@ -4897,7 +5078,7 @@ impl DcompEngine {
                     }
                     // Cancel glyph (E711).
                     draw_fluent_str_d2d(
-                        &self.dwrite_factory,
+                        self,
                         dc,
                         "\u{E711}",
                         rc,
@@ -5337,5 +5518,30 @@ mod tests {
         let (fill, stroke) = chip_selection_colors(&pal, true);
         assert!((fill.r - 0x12 as f32 / 255.0).abs() < 0.01);
         assert!((stroke.b - 0xbc as f32 / 255.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn notification_badge_layout_handles_unread_dot_and_numbered_pills() {
+        assert_eq!(notification_badge_layout(u32::MAX), (10.0, 10.0, None));
+        assert_eq!(
+            notification_badge_layout(1),
+            (18.0, 18.0, Some(std::borrow::Cow::Borrowed("1")))
+        );
+        assert_eq!(
+            notification_badge_layout(9),
+            (18.0, 18.0, Some(std::borrow::Cow::Borrowed("9")))
+        );
+        assert_eq!(
+            notification_badge_layout(42),
+            (22.0, 18.0, Some(std::borrow::Cow::Borrowed("42")))
+        );
+        assert_eq!(
+            notification_badge_layout(100),
+            (26.0, 18.0, Some(std::borrow::Cow::Borrowed("99+")))
+        );
+        assert_eq!(
+            notification_badge_layout(u32::MAX - 1),
+            (26.0, 18.0, Some(std::borrow::Cow::Borrowed("99+")))
+        );
     }
 }

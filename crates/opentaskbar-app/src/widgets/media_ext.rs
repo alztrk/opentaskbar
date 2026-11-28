@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use opentaskbar_core::i18n as loc;
 use opentaskbar_core::settings::DockSettings;
@@ -956,9 +956,11 @@ pub(crate) fn waveform_bars_from_peak(peak: f32, phase_secs: f32) -> [u8; 4] {
 /// Samples the default render endpoint's master audio peak via `IAudioMeterInformation::GetPeakValue()`
 /// and maps it into 4 balanced bar heights (`0..=100`).
 ///
-/// Returns `[0, 0, 0, 0]` immediately with zero COM calls when `!playing`.
+/// Returns silence and releases the endpoint meter when playback stops.
 pub fn sample_audio_waveform_bars(playing: bool) -> [u8; 4] {
     if !playing {
+        // Idle: release the cached endpoint meter so a stopped player holds no COM objects.
+        release_audio_meter_cache();
         return [0, 0, 0, 0];
     }
     let peak = read_master_output_peak().unwrap_or(0.0);
@@ -969,9 +971,34 @@ pub fn sample_audio_waveform_bars(playing: bool) -> [u8; 4] {
     waveform_bars_from_peak(peak, phase)
 }
 
-fn read_master_output_peak() -> Option<f32> {
-    let _com = ComInit::new();
-    // SAFETY: local COM interfaces are dropped before `_com` uninitializes the apartment.
+/// How long a bound endpoint meter is trusted before the default device is re-resolved
+/// (picks up default-endpoint switches that do not invalidate the old meter).
+const METER_REBIND_INTERVAL: Duration = Duration::from_secs(10);
+const METER_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Default-render-endpoint meter cached on the thread (COM apartment) that created it.
+/// Field order matters: the interface is released before the apartment is uninitialized.
+struct CachedMeter {
+    meter: IAudioMeterInformation,
+    bound_at: Instant,
+    _com: ComInit,
+}
+
+#[derive(Default)]
+struct OutputMeter {
+    bound: Option<CachedMeter>,
+    retry_at: Option<Instant>,
+}
+
+thread_local! {
+    static OUTPUT_METER: std::cell::RefCell<OutputMeter> = const {
+        std::cell::RefCell::new(OutputMeter { bound: None, retry_at: None })
+    };
+}
+
+fn bind_output_meter() -> Option<CachedMeter> {
+    let com = ComInit::new();
+    // SAFETY: interfaces created here are owned by the returned value (or dropped before `com`).
     unsafe {
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
@@ -979,9 +1006,52 @@ fn read_master_output_peak() -> Option<f32> {
             .GetDefaultAudioEndpoint(eRender, eMultimedia)
             .ok()?;
         let meter: IAudioMeterInformation = device.Activate(CLSCTX_ALL, None).ok()?;
-        let peak = meter.GetPeakValue().ok()?;
-        Some(peak)
+        Some(CachedMeter {
+            meter,
+            bound_at: Instant::now(),
+            _com: com,
+        })
     }
+}
+
+/// Reads the master peak from the cached endpoint meter. A failing `GetPeakValue`
+/// (e.g. `AUDCLNT_E_DEVICE_INVALIDATED`) drops the cache and rebinds once; no active endpoint
+/// yields `None` (callers fall back to silence).
+fn read_master_output_peak() -> Option<f32> {
+    OUTPUT_METER.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let now = Instant::now();
+        if slot.retry_at.is_some_and(|retry| now < retry) {
+            return None;
+        }
+        if slot
+            .bound
+            .as_ref()
+            .is_some_and(|c| c.bound_at.elapsed() >= METER_REBIND_INTERVAL)
+        {
+            slot.bound = None;
+        }
+        for _ in 0..2 {
+            if slot.bound.is_none() {
+                slot.bound = bind_output_meter();
+            }
+            let Some(cached) = &slot.bound else {
+                break;
+            };
+            // SAFETY: the meter is owned by this apartment's thread-local cache.
+            if let Ok(peak) = unsafe { cached.meter.GetPeakValue() } {
+                slot.retry_at = None;
+                return Some(peak);
+            }
+            slot.bound = None;
+        }
+        slot.retry_at = Some(Instant::now() + METER_RETRY_INTERVAL);
+        None
+    })
+}
+
+pub(crate) fn release_audio_meter_cache() {
+    OUTPUT_METER.with(|slot| *slot.borrow_mut() = OutputMeter::default());
 }
 
 /// Cycles to the next active/paused Windows SMTC media session (e.g. Spotify, Chrome/YouTube,

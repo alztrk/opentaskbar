@@ -13,10 +13,11 @@ use std::ops::Range;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Application, Bounds, Context, EntityInputHandler, FocusHandle,
-    InteractiveElement, KeyBinding, KeyDownEvent, MouseButton, ScrollAnchor, ScrollHandle,
-    SharedString, TitlebarOptions, UTF16Selection, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowControlArea, WindowOptions, actions, div, img, prelude::*, px, rgba, size,
+    Animation, AnimationExt, AnyElement, App, Application, Bounds, Context, EntityInputHandler,
+    FocusHandle, InteractiveElement, KeyBinding, KeyDownEvent, MouseButton, ScrollAnchor,
+    ScrollHandle, SharedString, TitlebarOptions, UTF16Selection, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowOptions, actions, div, img,
+    prelude::*, pulsating_between, px, rgba, size,
 };
 use opentaskbar_core::dynamic_island;
 use opentaskbar_core::hotkey;
@@ -27,7 +28,7 @@ use opentaskbar_core::settings::{
     DockContentAlignment, DockGapUnit, DockHeightMode, DockPosition, DockSettings, DockSize,
     DockWidthMode, DynamicIslandClosedDisplay, DynamicIslandIdleMode, DynamicIslandLayout,
     DynamicIslandStyle, DynamicIslandVisibilityMode, FisheyeIntensity, MiddleClickAction,
-    StartButtonPlacement, SurfaceBackground, TemperatureUnit, WidgetDensityMode,
+    SecondaryAppScope, StartButtonPlacement, SurfaceBackground, TemperatureUnit, WidgetDensityMode,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde_json::{Map, Value, json};
@@ -59,6 +60,7 @@ use crate::ui::components::{
     ios_switch, live_slider, searchable_dropdown, section_card, setting_row, setting_row_desc,
     setting_row_with_id, setting_row_with_id_desc, sidebar_nav_item, stepper,
 };
+use crate::ui::hotkey_capture::{self, CaptureEvent};
 use crate::ui::prompt;
 use crate::ui::settings_search::{self, SettingsSearchEntry};
 use crate::ui::text_input::{TextInput, apply_keystroke};
@@ -1759,6 +1761,13 @@ impl HotkeySlot {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct HotkeyRecording {
+    slot: HotkeySlot,
+    modifiers: u8,
+    generation: u64,
+}
+
 struct SettingsView {
     page: SettingsPage,
     focus: FocusHandle,
@@ -1808,7 +1817,9 @@ struct SettingsView {
     installed_fonts: Vec<String>,
     font_picker: SearchableDropdownState,
     font_picker_focus: FocusHandle,
-    hotkey_status: String,
+    recording_hotkey: Option<HotkeyRecording>,
+    recording_generation: u64,
+    hotkey_error: Option<(HotkeySlot, String)>,
     theme_status: String,
     /// True trailing-edge debounce: every edit bumps `save_generation` and only the latest
     /// timer flushes to disk + broadcasts reload.
@@ -1986,7 +1997,9 @@ impl SettingsView {
             installed_fonts,
             font_picker: SearchableDropdownState::new(),
             font_picker_focus: cx.focus_handle(),
-            hotkey_status: String::new(),
+            recording_hotkey: None,
+            recording_generation: 0,
+            hotkey_error: None,
             theme_status: String::new(),
             save_pending: false,
             save_generation: 0,
@@ -2861,6 +2874,7 @@ impl SettingsView {
     }
 
     fn open_search_result(&mut self, entry: SettingsSearchEntry, cx: &mut Context<Self>) {
+        self.cancel_hotkey_recording(0, cx);
         self.clear_search();
         self.open_dropdown = None;
         self.page = entry.page;
@@ -3873,7 +3887,7 @@ impl SettingsView {
             ("solid_flat", "ThemePresetSolidFlat", "\u{E81E}"),
             ("minimal", "ThemePresetMinimal", "\u{E738}"),
             ("vibrant", "ThemePresetVibrant", "\u{E790}"),
-            ("high_contrast", "ThemePresetHighContrast", "\u{E7A1}"),
+            ("high_contrast", "ThemePresetHighContrast", "\u{E793}"),
         ];
         let mut preset_wrap = div().w_full().flex().flex_wrap().gap(px(6.0));
         for (preset_id, label_key, glyph) in presets {
@@ -3943,8 +3957,9 @@ impl SettingsView {
         ];
         let mut swatch_bar = div()
             .w_full()
+            .min_h(px(24.0))
             .flex()
-            .flex_wrap()
+            .flex_row()
             .items_center()
             .gap(px(7.0));
         for (slug, hex) in accents {
@@ -5254,7 +5269,7 @@ impl SettingsView {
                 } else {
                     let mut row = hrow(7.0)
                         .child(icon_glyph(
-                            if is_rain { "\u{E9C4}" } else { "\u{E706}" },
+                            if is_rain { "\u{E753}" } else { "\u{E706}" },
                             15.0,
                             crate::design::gpui_rgba(icon_color, 0xff),
                         ))
@@ -5708,7 +5723,11 @@ impl SettingsView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(txt(13.5, pill_fg, glyph).font_family("Segoe Fluent Icons"))
+                        .child(
+                            txt(13.5, pill_fg, glyph)
+                                .font_family(crate::design::icons::icon_font_family())
+                                .font_weight(gpui::FontWeight::NORMAL),
+                        )
                 }),
             )),
             WidgetChipSpec::Keyboard { code } => chip(
@@ -5982,48 +6001,171 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn record_hotkey(&mut self, slot: HotkeySlot, cx: &mut Context<Self>) {
-        let title = loc::t(slot.title_key());
-        let hint = loc::t("HotkeyCaptureHint");
-        let current = slot
-            .binding(&self.settings)
-            .map(|binding| binding.display)
-            .unwrap_or_else(|| loc::t("HotkeyDisabled"));
-        let Some(text) = prompt::ask_name(0, self.is_dark(), &title, &hint, &current) else {
-            return;
-        };
-        let trimmed = text.trim();
-        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("Esc") {
+    fn start_hotkey_recording(
+        &mut self,
+        slot: HotkeySlot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.recording_hotkey.is_some_and(|rec| rec.slot == slot) {
             return;
         }
-        let value = if trimmed.eq_ignore_ascii_case("Backspace")
-            || trimmed.eq_ignore_ascii_case("Disabled")
-        {
-            "Disabled".to_owned()
-        } else {
-            let Some(binding) = hotkey::parse(trimmed) else {
-                self.hotkey_status = loc::t("HotkeyModifierRequired");
-                cx.notify();
-                return;
-            };
-            if let Some(conflict_slot) = HotkeySlot::ALL.into_iter().find(|other| {
-                *other != slot && other.binding(&self.settings).as_ref() == Some(&binding)
-            }) {
-                self.hotkey_status =
-                    loc::t_fmt("HotkeyConflict", &[&loc::t(conflict_slot.title_key())]);
-                cx.notify();
-                return;
+        let hwnd = Self::window_hwnd(window) as isize;
+        if self.recording_hotkey.is_some() {
+            self.cancel_hotkey_recording(hwnd, cx);
+        }
+        self.hotkey_error = None;
+        self.open_dropdown = None;
+        self.recording_generation = self.recording_generation.wrapping_add(1);
+        let generation = self.recording_generation;
+        self.recording_hotkey = Some(HotkeyRecording {
+            slot,
+            modifiers: 0,
+            generation,
+        });
+        hotkey_capture::begin(hwnd);
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let mut ticks: u32 = 0;
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+                ticks = ticks.wrapping_add(1);
+                let keep_going = this
+                    .update(cx, |view, cx| {
+                        let active = view.pump_hotkey_capture(generation, hwnd, cx);
+                        if active && ticks.is_multiple_of(31) {
+                            // ~496 ms watchdog heartbeat so the dock keeps global hotkeys
+                            // suspended while Settings is alive and auto-recovers within 2 s on a crash.
+                            hotkey_capture::heartbeat(true);
+                        }
+                        active
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
             }
-            binding.display
-        };
-        slot.set_value(&mut self.settings, value);
-        self.hotkey_status.clear();
-        self.auto_save(cx);
+        })
+        .detach();
     }
 
-    fn clear_hotkey(&mut self, slot: HotkeySlot, cx: &mut Context<Self>) {
+    fn cancel_hotkey_recording(&mut self, hwnd: isize, cx: &mut Context<Self>) {
+        if self.recording_hotkey.take().is_some() {
+            self.recording_generation = self.recording_generation.wrapping_add(1);
+            self.hotkey_error = None;
+            hotkey_capture::end(hwnd);
+            cx.notify();
+        }
+    }
+
+    fn pump_hotkey_capture(
+        &mut self,
+        generation: u64,
+        hwnd: isize,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(mut rec) = self.recording_hotkey else {
+            return false;
+        };
+        if rec.generation != generation {
+            return false;
+        }
+        let events = hotkey_capture::drain();
+        if events.is_empty() {
+            return true;
+        }
+
+        let mut dirty = false;
+        for event in events {
+            match event {
+                CaptureEvent::Modifiers(mods) => {
+                    if rec.modifiers != mods {
+                        rec.modifiers = mods;
+                        self.recording_hotkey = Some(rec);
+                        dirty = true;
+                    }
+                }
+                CaptureEvent::Cancel => {
+                    self.recording_hotkey = None;
+                    self.hotkey_error = None;
+                    hotkey_capture::end(hwnd);
+                    cx.notify();
+                    return false;
+                }
+                CaptureEvent::Chord { modifiers, vk } => {
+                    // Bare Esc cancels recording and keeps the previous binding intact.
+                    if vk == 0x1B && modifiers == 0 {
+                        self.recording_hotkey = None;
+                        self.hotkey_error = None;
+                        hotkey_capture::end(hwnd);
+                        cx.notify();
+                        return false;
+                    }
+                    // Bare Backspace or Delete clears the shortcut (Ctrl+Backspace / Ctrl+Delete
+                    // fall through and record as normal chords).
+                    if (vk == 0x08 || vk == 0x2E) && modifiers == 0 {
+                        rec.slot.set_value(&mut self.settings, "Disabled".to_owned());
+                        self.recording_hotkey = None;
+                        self.hotkey_error = None;
+                        hotkey_capture::end(hwnd);
+                        self.auto_save(cx);
+                        return false;
+                    }
+                    match hotkey::HotkeyBinding::try_from_key_event(hotkey::Modifiers(modifiers), vk)
+                    {
+                        Err(err) => {
+                            self.hotkey_error = Some((rec.slot, loc::t(err.error_key())));
+                            rec.modifiers = modifiers;
+                            self.recording_hotkey = Some(rec);
+                            dirty = true;
+                        }
+                        Ok(binding) => {
+                            if let Some(conflict_slot) = HotkeySlot::ALL.into_iter().find(|other| {
+                                *other != rec.slot
+                                    && hotkey::HotkeyBinding::equals_binding(
+                                        other.binding(&self.settings).as_ref(),
+                                        Some(&binding),
+                                    )
+                            }) {
+                                self.hotkey_error = Some((
+                                    rec.slot,
+                                    loc::t_fmt(
+                                        "HotkeyConflict",
+                                        &[&loc::t(conflict_slot.title_key())],
+                                    ),
+                                ));
+                                rec.modifiers = modifiers;
+                                self.recording_hotkey = Some(rec);
+                                dirty = true;
+                            } else {
+                                rec.slot.set_value(&mut self.settings, binding.display);
+                                self.recording_hotkey = None;
+                                self.hotkey_error = None;
+                                hotkey_capture::end(hwnd);
+                                self.auto_save(cx);
+                                return false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if dirty {
+            cx.notify();
+        }
+        true
+    }
+
+    fn clear_hotkey(&mut self, slot: HotkeySlot, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_hotkey_recording(Self::window_hwnd(window) as isize, cx);
         slot.set_value(&mut self.settings, "Disabled".to_owned());
-        self.hotkey_status.clear();
+        if self.hotkey_error.as_ref().is_some_and(|(s, _)| *s == slot) {
+            self.hotkey_error = None;
+        }
         self.auto_save(cx);
     }
 
@@ -6883,6 +7025,105 @@ impl SettingsView {
             ));
         }
 
+        let monitors = win32::enumerate_monitors();
+        let normalize_display =
+            |value: &str| value.trim().trim_start_matches(r"\\.\").trim().to_owned();
+        let display_matches = |saved: &str, mon: &win32::MonitorInfo| {
+            let trimmed = saved.trim();
+            if trimmed.is_empty() {
+                return false;
+            }
+            let label = mon.display_label();
+            if mon.device_name.eq_ignore_ascii_case(trimmed) || label.eq_ignore_ascii_case(trimmed)
+            {
+                return true;
+            }
+            let short = normalize_display(trimmed);
+            !short.is_empty()
+                && (normalize_display(&mon.device_name).eq_ignore_ascii_case(&short)
+                    || label.eq_ignore_ascii_case(&short))
+        };
+        let saved_target = self
+            .settings
+            .target_display
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let mut target_display_choices: Vec<(Option<String>, String, bool)> = vec![(
+            None,
+            loc::t("TargetDisplayPrimary"),
+            saved_target.is_none(),
+        )];
+        let mut matched_connected = false;
+        for mon in &monitors {
+            let selected = saved_target.is_some_and(|saved| display_matches(saved, mon));
+            if selected {
+                matched_connected = true;
+            }
+            target_display_choices.push((
+                Some(mon.device_name.clone()),
+                format!("{} ({}×{})", mon.display_label(), mon.width(), mon.height()),
+                selected,
+            ));
+        }
+        if let Some(saved) = saved_target
+            && !matched_connected
+        {
+            let short = normalize_display(saved);
+            let display_name = if short.is_empty() {
+                saved
+            } else {
+                short.as_str()
+            };
+            target_display_choices.push((
+                Some(saved.to_owned()),
+                format!(
+                    "{display_name} ({})",
+                    loc::t("DynamicIslandDisplayDisconnected")
+                ),
+                true,
+            ));
+        }
+        let target_display_opts: Vec<DropdownOption> = target_display_choices
+            .into_iter()
+            .map(|(choice, label, selected)| {
+                let entity = cx.entity().downgrade();
+                DropdownOption {
+                    label: SharedString::from(label),
+                    flag_path: None,
+                    glyph: None,
+                    selected,
+                    on_select: std::rc::Rc::new(move |_win, app| {
+                        let choice = choice.clone();
+                        let _ = entity.update(app, |this, cx| {
+                            this.open_dropdown = None;
+                            this.settings.target_display = choice;
+                            this.auto_save(cx);
+                        });
+                    }),
+                }
+            })
+            .collect();
+        let target_display_dd =
+            self.make_dropdown("dock-target-display", t, target_display_opts, cx);
+        let secondary_apps_dd = self.enum_dropdown(
+            "dock-secondary-apps",
+            t,
+            vec![
+                (
+                    loc::t("SecondaryAppsCurrent"),
+                    SecondaryAppScope::CurrentMonitorOnly,
+                ),
+                (loc::t("SecondaryAppsAll"), SecondaryAppScope::AllMonitors),
+            ],
+            self.settings.secondary_apps,
+            |this, scope, cx| {
+                this.settings.secondary_apps = scope;
+                this.auto_save(cx);
+            },
+            cx,
+        );
+
         vec![
             section_card(t, loc::t("SectionDockLayout"), layout_rows).into_any_element(),
             section_card(
@@ -6900,11 +7141,20 @@ impl SettingsView {
                         loc::t("AutoHide"),
                         autohide_dd,
                     ),
-                    self.target_row(
+                    self.target_row_desc(
+                        "TargetDisplay",
+                        t,
+                        Some("\u{E7F4}"),
+                        loc::t("TargetDisplay"),
+                        loc::t("TargetDisplayDescription"),
+                        target_display_dd,
+                    ),
+                    self.target_row_desc(
                         "AllMonitors",
                         t,
                         Some("\u{E7F4}"),
                         loc::t("AllMonitors"),
+                        loc::t("AllMonitorsDescription"),
                         self.bool_switch(
                             "sw-allmon",
                             t,
@@ -6913,6 +7163,54 @@ impl SettingsView {
                             cx,
                         ),
                     ),
+                    dim_when(
+                        !self.settings.show_on_all_monitors,
+                        self.target_row_desc(
+                            "MirrorMainDock",
+                            t,
+                            Some("\u{E7F4}"),
+                            loc::t("MirrorMainDock"),
+                            loc::t("MirrorMainDockDescription"),
+                            self.bool_switch(
+                                "sw-mirror-dock",
+                                t,
+                                self.settings.mirror_main_dock,
+                                |s| &mut s.mirror_main_dock,
+                                cx,
+                            ),
+                        ),
+                    )
+                    .into_any_element(),
+                    dim_when(
+                        !self.settings.show_on_all_monitors,
+                        self.target_row_desc(
+                            "SecondaryApps",
+                            t,
+                            Some("\u{E7C4}"),
+                            loc::t("SecondaryApps"),
+                            loc::t("SecondaryAppsDescription"),
+                            secondary_apps_dd,
+                        ),
+                    )
+                    .into_any_element(),
+                    dim_when(
+                        !self.settings.show_on_all_monitors,
+                        self.target_row_desc(
+                            "SecondaryWidgets",
+                            t,
+                            Some("\u{E74C}"),
+                            loc::t("SecondaryWidgets"),
+                            loc::t("SecondaryWidgetsDescription"),
+                            self.bool_switch(
+                                "sw-secondary-widgets",
+                                t,
+                                self.settings.secondary_widgets,
+                                |s| &mut s.secondary_widgets,
+                                cx,
+                            ),
+                        ),
+                    )
+                    .into_any_element(),
                     self.target_row_desc(
                         "PreviewsEnabled",
                         t,
@@ -11359,117 +11657,356 @@ impl SettingsView {
             })
             .collect();
 
+        let is_dark = self.resolve_is_dark();
+        let warn_fg = if is_dark { 0xfcd34dff } else { 0xb45309ff };
+        let warn_bg = if is_dark { 0xf59e0b24 } else { 0xf59e0b1f };
+        let warn_bd = if is_dark { 0xf59e0b66 } else { 0xd9770666 };
+        let hotkey_conflicts = self.settings.detect_hotkey_conflicts();
+        let conflict_for_slot = |slot: HotkeySlot| -> Option<String> {
+            hotkey_conflicts.iter().find_map(|(a, b)| {
+                let a_slot = HotkeySlot::from_settings_key(a)?;
+                let b_slot = HotkeySlot::from_settings_key(b)?;
+                let other = if a_slot == slot {
+                    b_slot
+                } else if b_slot == slot {
+                    a_slot
+                } else {
+                    return None;
+                };
+                Some(loc::t_fmt("HotkeyConflict", &[&loc::t(other.title_key())]))
+            })
+        };
+
+        let render_keycap = |label: String, accent_tinted: bool| {
+            div()
+                .px(px(6.0))
+                .py(px(2.0))
+                .min_w(px(22.0))
+                .rounded(px(5.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgba(if accent_tinted {
+                    t.accent_soft
+                } else {
+                    t.surface_muted
+                }))
+                .border_1()
+                .border_color(rgba(if accent_tinted {
+                    t.accent
+                } else {
+                    t.border
+                }))
+                .text_size(px(fonts::scaled_size(11.0)))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgba(if accent_tinted {
+                    t.accent
+                } else {
+                    t.text_primary
+                }))
+                .child(label)
+        };
+
+        let animations_enabled = self.settings.animations_enabled;
         let hotkey_control = |slot: HotkeySlot,
                               btn_id: &'static str,
                               clear_id: &'static str,
                               cx: &mut Context<Self>|
          -> AnyElement {
             let binding = slot.binding(&self.settings);
-            let label = binding
-                .as_ref()
-                .map(|b| b.display.clone())
-                .unwrap_or_else(|| loc::t("HotkeyDisabled"));
             let has_binding = binding.is_some();
+            let recording = self.recording_hotkey.filter(|rec| rec.slot == slot);
+            let has_error = self.hotkey_error.as_ref().is_some_and(|(s, _)| *s == slot);
+            let has_conflict = conflict_for_slot(slot).is_some();
+
+            let recorder_pill: AnyElement = if let Some(rec) = recording {
+                let live_caps = hotkey::keycap_labels(rec.modifiers as u32, None);
+                let pill = div()
+                    .id(btn_id)
+                    .min_w(px(140.0))
+                    .h(px(30.0))
+                    .px(px(8.0))
+                    .rounded(px(8.0))
+                    .bg(rgba(t.accent_soft))
+                    .border_1()
+                    .border_color(rgba(t.accent))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(4.0))
+                    .cursor_pointer()
+                    .on_mouse_down_out(cx.listener(
+                        move |this, _: &gpui::MouseDownEvent, window, cx| {
+                            this.cancel_hotkey_recording(Self::window_hwnd(window) as isize, cx);
+                        },
+                    ))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.start_hotkey_recording(slot, window, cx);
+                    }))
+                    .children(live_caps.into_iter().map(|cap| render_keycap(cap, true)))
+                    .child(
+                        div()
+                            .text_size(px(fonts::scaled_size(11.5)))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgba(t.accent))
+                            .child(loc::t("HotkeyRecording")),
+                    );
+
+                if animations_enabled {
+                    let accent_rgb = t.accent & 0xFFFF_FF00;
+                    pill.with_animation(
+                        SharedString::from(format!("{btn_id}-pulse")),
+                        Animation::new(Duration::from_millis(1400))
+                            .repeat()
+                            .with_easing(pulsating_between(0.42, 1.0)),
+                        move |el, delta| {
+                            let alpha = (delta.clamp(0.0, 1.0) * 255.0).round() as u32;
+                            el.border_color(rgba(accent_rgb | alpha))
+                        },
+                    )
+                    .into_any_element()
+                } else {
+                    pill.into_any_element()
+                }
+            } else {
+                let hover_bg = t.surface_hover;
+                let hover_border = t.accent;
+                let idle_border = if has_error {
+                    t.destructive
+                } else if has_conflict {
+                    warn_bd
+                } else {
+                    t.border
+                };
+                let mut pill = div()
+                    .id(btn_id)
+                    .min_w(px(140.0))
+                    .h(px(30.0))
+                    .px(px(8.0))
+                    .rounded(px(8.0))
+                    .bg(rgba(t.surface))
+                    .border_1()
+                    .border_color(rgba(idle_border))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(4.0))
+                    .cursor_pointer()
+                    .hover(move |style| {
+                        style.bg(rgba(hover_bg)).border_color(rgba(hover_border))
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.start_hotkey_recording(slot, window, cx);
+                    }));
+                if let Some(binding) = binding {
+                    let caps =
+                        hotkey::keycap_labels(binding.modifiers, Some(binding.virtual_key));
+                    pill = pill.children(caps.into_iter().map(|cap| render_keycap(cap, false)));
+                } else {
+                    pill = pill.child(
+                        div()
+                            .text_size(px(fonts::scaled_size(12.0)))
+                            .text_color(rgba(t.text_secondary))
+                            .child(loc::t("HotkeyDisabled")),
+                    );
+                }
+                pill.into_any_element()
+            };
+
+            let clear_hover_bg = t.destructive_soft;
+            let clear_hover_bd = t.destructive;
             div()
                 .flex()
                 .items_center()
                 .gap(px(6.0))
-                .child(button(
-                    btn_id,
-                    t,
-                    label,
-                    ButtonVariant::Secondary,
-                    cx.listener(move |this, _, _, cx| this.record_hotkey(slot, cx)),
-                ))
+                .child(recorder_pill)
                 .when(has_binding, |row| {
-                    row.child(button(
-                        clear_id,
-                        t,
-                        loc::t("HotkeyDisabled"),
-                        ButtonVariant::Secondary,
-                        cx.listener(move |this, _, _, cx| this.clear_hotkey(slot, cx)),
-                    ))
+                    row.child(
+                        div()
+                            .id(clear_id)
+                            .w(px(28.0))
+                            .h(px(28.0))
+                            .rounded(px(7.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(rgba(t.surface))
+                            .border_1()
+                            .border_color(rgba(t.border))
+                            .cursor_pointer()
+                            .hover(move |style| {
+                                style
+                                    .bg(rgba(clear_hover_bg))
+                                    .border_color(rgba(clear_hover_bd))
+                            })
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.clear_hotkey(slot, window, cx);
+                            }))
+                            .child(icon_glyph("\u{E711}", 10.0, t.text_secondary)),
+                    )
                 })
                 .into_any_element()
         };
 
-        let hotkey_conflicts = self.settings.detect_hotkey_conflicts();
+        let wrap_hotkey_row = |slot: HotkeySlot, row: AnyElement| -> AnyElement {
+            let notice = if let Some((_, msg)) =
+                self.hotkey_error.as_ref().filter(|(s, _)| *s == slot)
+            {
+                Some((msg.clone(), t.destructive, t.destructive_soft, t.destructive, "\u{E783}"))
+            } else {
+                conflict_for_slot(slot).map(|msg| (msg, warn_fg, warn_bg, warn_bd, "\u{E7BA}"))
+            };
+            if let Some((msg, fg, bg, bd, glyph)) = notice {
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(row)
+                    .child(
+                        div()
+                            .w_full()
+                            .px(px(16.0))
+                            .pb(px(10.0))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .px(px(10.0))
+                                    .py(px(5.0))
+                                    .rounded(px(7.0))
+                                    .bg(rgba(bg))
+                                    .border_1()
+                                    .border_color(rgba(bd))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(7.0))
+                                    .child(icon_glyph(glyph, 12.0, fg))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_size(px(fonts::scaled_size(11.5)))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rgba(fg))
+                                            .child(msg),
+                                    ),
+                            ),
+                    )
+                    .into_any_element()
+            } else {
+                row
+            }
+        };
+
         let mut hotkey_rows: Vec<AnyElement> = vec![
-            setting_row(
-                t,
-                Some("\u{E721}"),
-                loc::t("LauncherHotkey"),
-                hotkey_control(
-                    HotkeySlot::Launcher,
-                    "btn-hotkey-launcher",
-                    "btn-hotkey-launcher-clear",
-                    cx,
-                ),
-            )
-            .into_any_element(),
-            setting_row(
-                t,
-                Some("\u{E765}"),
-                loc::t("DockHotkey"),
-                hotkey_control(
-                    HotkeySlot::Dock,
-                    "btn-hotkey-dock",
-                    "btn-hotkey-dock-clear",
-                    cx,
-                ),
-            )
-            .into_any_element(),
-            self.target_row(
-                "HotkeyIslandToggle",
-                t,
-                Some("\u{E8A1}"),
-                loc::t("HotkeyIslandToggle"),
-                hotkey_control(
-                    HotkeySlot::IslandToggle,
-                    "btn-hotkey-island-toggle",
-                    "btn-hotkey-island-toggle-clear",
-                    cx,
+            div()
+                .w_full()
+                .px(px(16.0))
+                .py(px(10.0))
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(icon_glyph("\u{E946}", 12.0, t.text_secondary))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(fonts::scaled_size(11.5)))
+                        .text_color(rgba(t.text_secondary))
+                        .child(loc::t("HotkeyCaptureHint")),
+                )
+                .into_any_element(),
+            wrap_hotkey_row(
+                HotkeySlot::Launcher,
+                self.target_row(
+                    "LauncherHotkey",
+                    t,
+                    Some("\u{E721}"),
+                    loc::t("LauncherHotkey"),
+                    hotkey_control(
+                        HotkeySlot::Launcher,
+                        "btn-hotkey-launcher",
+                        "btn-hotkey-launcher-clear",
+                        cx,
+                    ),
                 ),
             ),
-            self.target_row(
-                "HotkeySmartOcr",
-                t,
-                Some("\u{E8C1}"),
-                loc::t("HotkeySmartOcr"),
-                hotkey_control(
-                    HotkeySlot::SmartOcr,
-                    "btn-hotkey-smart-ocr",
-                    "btn-hotkey-smart-ocr-clear",
-                    cx,
+            wrap_hotkey_row(
+                HotkeySlot::Dock,
+                self.target_row(
+                    "DockHotkey",
+                    t,
+                    Some("\u{E765}"),
+                    loc::t("DockHotkey"),
+                    hotkey_control(
+                        HotkeySlot::Dock,
+                        "btn-hotkey-dock",
+                        "btn-hotkey-dock-clear",
+                        cx,
+                    ),
                 ),
             ),
-            self.target_row(
-                "HotkeyQuickScreenshot",
-                t,
-                Some("\u{E722}"),
-                loc::t("HotkeyQuickScreenshot"),
-                hotkey_control(
-                    HotkeySlot::QuickScreenshot,
-                    "btn-hotkey-quick-screenshot",
-                    "btn-hotkey-quick-screenshot-clear",
-                    cx,
+            wrap_hotkey_row(
+                HotkeySlot::IslandToggle,
+                self.target_row(
+                    "HotkeyIslandToggle",
+                    t,
+                    Some("\u{E8A1}"),
+                    loc::t("HotkeyIslandToggle"),
+                    hotkey_control(
+                        HotkeySlot::IslandToggle,
+                        "btn-hotkey-island-toggle",
+                        "btn-hotkey-island-toggle-clear",
+                        cx,
+                    ),
                 ),
             ),
-            self.target_row(
-                "HotkeyClipboardHistory",
-                t,
-                Some("\u{E77F}"),
-                loc::t("HotkeyClipboardHistory"),
-                hotkey_control(
-                    HotkeySlot::ClipboardHistory,
-                    "btn-hotkey-clipboard-history",
-                    "btn-hotkey-clipboard-history-clear",
-                    cx,
+            wrap_hotkey_row(
+                HotkeySlot::SmartOcr,
+                self.target_row(
+                    "HotkeySmartOcr",
+                    t,
+                    Some("\u{E8C1}"),
+                    loc::t("HotkeySmartOcr"),
+                    hotkey_control(
+                        HotkeySlot::SmartOcr,
+                        "btn-hotkey-smart-ocr",
+                        "btn-hotkey-smart-ocr-clear",
+                        cx,
+                    ),
+                ),
+            ),
+            wrap_hotkey_row(
+                HotkeySlot::QuickScreenshot,
+                self.target_row(
+                    "HotkeyQuickScreenshot",
+                    t,
+                    Some("\u{E722}"),
+                    loc::t("HotkeyQuickScreenshot"),
+                    hotkey_control(
+                        HotkeySlot::QuickScreenshot,
+                        "btn-hotkey-quick-screenshot",
+                        "btn-hotkey-quick-screenshot-clear",
+                        cx,
+                    ),
+                ),
+            ),
+            wrap_hotkey_row(
+                HotkeySlot::ClipboardHistory,
+                self.target_row(
+                    "HotkeyClipboardHistory",
+                    t,
+                    Some("\u{E77F}"),
+                    loc::t("HotkeyClipboardHistory"),
+                    hotkey_control(
+                        HotkeySlot::ClipboardHistory,
+                        "btn-hotkey-clipboard-history",
+                        "btn-hotkey-clipboard-history-clear",
+                        cx,
+                    ),
                 ),
             ),
         ];
         if !hotkey_conflicts.is_empty() {
-            let is_dark = self.resolve_is_dark();
             let detail = hotkey_conflicts
                 .iter()
                 .map(|(a, b)| {
@@ -11483,9 +12020,6 @@ impl SettingsView {
                 })
                 .collect::<Vec<_>>()
                 .join(" · ");
-            let warn_fg = if is_dark { 0xfcd34dff } else { 0xb45309ff };
-            let warn_bg = if is_dark { 0xf59e0b24 } else { 0xf59e0b1f };
-            let warn_bd = if is_dark { 0xf59e0b66 } else { 0xd9770666 };
             hotkey_rows.push(
                 div()
                     .w_full()
@@ -11517,18 +12051,6 @@ impl SettingsView {
                                     )),
                             ),
                     )
-                    .into_any_element(),
-            );
-        }
-        if !self.hotkey_status.is_empty() {
-            hotkey_rows.push(
-                div()
-                    .w_full()
-                    .px(px(16.0))
-                    .py(px(6.0))
-                    .text_size(px(fonts::scaled_size(12.0)))
-                    .text_color(rgba(t.text_secondary))
-                    .child(self.hotkey_status.clone())
                     .into_any_element(),
             );
         }
@@ -11661,6 +12183,11 @@ impl SettingsView {
                                         .cursor_pointer()
                                         .child(label)
                                         .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.cancel_hotkey_recording(
+                                                Self::window_hwnd(window) as isize,
+                                                cx,
+                                            );
+                                            this.hotkey_error = None;
                                             if let Some(profile) = this
                                                 .settings
                                                 .profiles
@@ -11743,7 +12270,7 @@ impl SettingsView {
                     self.target_row(
                         "CheckUpdatesSetting",
                         t,
-                        Some("\u{E9C5}"),
+                        Some("\u{E895}"),
                         loc::t("CheckUpdatesSetting"),
                         self.bool_switch(
                             "sw-check-updates",
@@ -12160,8 +12687,9 @@ impl Render for SettingsView {
                 p.title(),
                 None,
                 self.page == p,
-                cx.listener(move |this, _, _, cx| {
+                cx.listener(move |this, _, window, cx| {
                     this.open_dropdown = None;
+                    this.cancel_hotkey_recording(Self::window_hwnd(window) as isize, cx);
                     if this.page != p {
                         this.page = p;
                         this.highlight_row = None;
@@ -12573,6 +13101,10 @@ impl Render for SettingsView {
                             .cursor_pointer()
                             .hover(move |s| s.bg(rgba(close_hover)))
                             .on_click(cx.listener(|this, _, window, cx| {
+                                this.cancel_hotkey_recording(
+                                    Self::window_hwnd(window) as isize,
+                                    cx,
+                                );
                                 this.flush_pending_save(cx);
                                 window.remove_window();
                             }))
@@ -13206,6 +13738,27 @@ mod tests {
             assert!(hits[0].page == SettingsPage::Dock);
             assert_eq!(hits[0].title, loc::t(row_id));
             assert_eq!(hits[0].section, loc::t("SectionInteractions"));
+        }
+        for row_id in [
+            "LauncherHotkey",
+            "DockHotkey",
+            "HotkeyIslandToggle",
+            "HotkeySmartOcr",
+            "HotkeyQuickScreenshot",
+            "HotkeyClipboardHistory",
+        ] {
+            assert!(
+                rendered_ids.contains(&row_id),
+                "{row_id} is not a rendered target_row id"
+            );
+            let hits: Vec<_> = catalog
+                .iter()
+                .filter(|entry| entry.row_id == row_id)
+                .collect();
+            assert_eq!(hits.len(), 1, "expected one search entry for {row_id}");
+            assert!(hits[0].page == SettingsPage::Preferences);
+            assert_eq!(hits[0].title, loc::t(row_id));
+            assert_eq!(hits[0].section, loc::t("SectionHotkeys"));
         }
     }
 

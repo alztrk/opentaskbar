@@ -7,8 +7,13 @@
 //! `NonPackaged` subtree are scanned.
 //!
 //! [`PrivacyProbe::poll`] makes zero registry calls while disabled and rescans at most every
-//! 1.5 s; every opened `HKEY` is closed by an RAII guard. No threads, no notifications.
+//! 1.5 s on one lazily spawned single-flight worker thread, so the UI thread never blocks on
+//! registry I/O; every opened `HKEY` is closed by an RAII guard. No notifications.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, FreeLibrary};
@@ -51,10 +56,90 @@ impl PrivacyState {
     }
 }
 
+/// Latest scan result shared with the background scanner.
+#[derive(Debug, Default)]
+struct Shared {
+    /// Bumped (under the `latest` lock) whenever the probe is disabled, so a scan that was in
+    /// flight at that moment cannot resurrect stale state.
+    epoch: AtomicU64,
+    in_flight: AtomicBool,
+    latest: Mutex<Option<PrivacyState>>,
+}
+
+impl Shared {
+    fn latest(&self) -> MutexGuard<'_, Option<PrivacyState>> {
+        // The slot always holds a whole value, so a poisoned lock is safe to reuse.
+        self.latest.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Claims the single in-flight slot; `None` when a scan is already running.
+    fn claim(self: &Arc<Self>) -> Option<Job> {
+        self.in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()?;
+        Some(Job {
+            shared: Arc::clone(self),
+            epoch: self.epoch.load(Ordering::Acquire),
+        })
+    }
+
+    fn invalidate(&self) {
+        let mut latest = self.latest();
+        self.epoch.fetch_add(1, Ordering::AcqRel);
+        *latest = None;
+    }
+}
+
+/// One claimed scan. Dropping it (finished, panicked or never queued) releases the
+/// single-flight slot.
+struct Job {
+    shared: Arc<Shared>,
+    epoch: u64,
+}
+
+impl Job {
+    fn run(self, scan: impl FnOnce() -> PrivacyState) {
+        if let Ok(state) = catch_unwind(AssertUnwindSafe(scan)) {
+            let mut latest = self.shared.latest();
+            if self.shared.epoch.load(Ordering::Acquire) == self.epoch {
+                *latest = Some(state);
+            }
+        }
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.shared.in_flight.store(false, Ordering::Release);
+    }
+}
+
+/// Queues `job` on the lazily spawned scanner thread (blocked in `recv` between scans).
+fn enqueue(job: Job) {
+    static WORKER: OnceLock<Option<SyncSender<Job>>> = OnceLock::new();
+    let worker = WORKER.get_or_init(|| {
+        let (tx, rx) = sync_channel::<Job>(1);
+        std::thread::Builder::new()
+            .name("privacy-scan".to_owned())
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    job.run(scan_consent_store);
+                }
+            })
+            .ok()
+            .map(|_| tx)
+    });
+    // On failure the returned job is dropped, which frees the in-flight slot.
+    if let Some(tx) = worker {
+        let _ = tx.try_send(job);
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct PrivacyProbe {
     last_scan: Option<Instant>,
     state: PrivacyState,
+    shared: Arc<Shared>,
 }
 
 impl PrivacyProbe {
@@ -63,20 +148,25 @@ impl PrivacyProbe {
     }
 
     /// Current camera/microphone use. Disabled: returns the default state with no registry
-    /// access and drops the cached app names.
+    /// access and drops the cached app names. Enabled: returns the newest finished scan and
+    /// kicks a background rescan when due; registry I/O never runs on the calling thread.
     pub fn poll(&mut self, enabled: bool) -> PrivacyState {
-        self.poll_with(enabled, Instant::now(), scan_consent_store)
+        self.poll_with(enabled, Instant::now(), enqueue)
     }
 
     fn poll_with(
         &mut self,
         enabled: bool,
         now: Instant,
-        scan: impl FnOnce() -> PrivacyState,
+        schedule: impl FnOnce(Job),
     ) -> PrivacyState {
         if !enabled {
             if self.last_scan.is_some() {
-                *self = Self::default();
+                self.shared.invalidate();
+                *self = Self {
+                    shared: Arc::clone(&self.shared),
+                    ..Self::default()
+                };
             }
             return PrivacyState::default();
         }
@@ -85,12 +175,16 @@ impl PrivacyProbe {
             .is_none_or(|last| now.saturating_duration_since(last) >= SCAN_INTERVAL);
         if due {
             self.last_scan = Some(now);
-            self.state = scan();
+            if let Some(job) = self.shared.claim() {
+                schedule(job);
+            }
+        }
+        if let Some(state) = self.shared.latest().clone() {
+            self.state = state;
         }
         self.state.clone()
     }
 }
-
 /// Locks the workstation (same as Win+L).
 pub fn lock_workstation() -> bool {
     // SAFETY: no arguments; returns nonzero on success.
@@ -356,7 +450,7 @@ mod tests {
     #[test]
     fn disabled_fast_path_never_scans() {
         let mut probe = PrivacyProbe::new();
-        let state = probe.poll_with(false, Instant::now(), || panic!("must not scan"));
+        let state = probe.poll_with(false, Instant::now(), |_| panic!("must not scan"));
         assert_eq!(state, PrivacyState::default());
         assert!(probe.last_scan.is_none());
         assert_eq!(probe.poll(false), PrivacyState::default());
@@ -377,20 +471,48 @@ mod tests {
             scans.set(scans.get() + 1);
             active.clone()
         };
-        assert_eq!(probe.poll_with(true, start, scan), active);
+        assert_eq!(probe.poll_with(true, start, |job| job.run(scan)), active);
         assert_eq!(
-            probe.poll_with(true, start + Duration::from_millis(500), scan),
+            probe.poll_with(true, start + Duration::from_millis(500), |job| job.run(scan)),
             active
         );
         assert_eq!(scans.get(), 1);
-        probe.poll_with(true, start + SCAN_INTERVAL, scan);
+        probe.poll_with(true, start + SCAN_INTERVAL, |job| job.run(scan));
         assert_eq!(scans.get(), 2);
 
         assert_eq!(
-            probe.poll_with(false, start + SCAN_INTERVAL * 2, || unreachable!()),
+            probe.poll_with(false, start + SCAN_INTERVAL * 2, |_| unreachable!()),
             PrivacyState::default()
         );
         assert!(probe.last_scan.is_none());
         assert_eq!(probe.state, PrivacyState::default());
+    }
+
+    #[test]
+    fn single_flight_and_epoch_guard() {
+        let shared = Arc::new(Shared::default());
+        let job = shared.claim().expect("first claim");
+        assert!(shared.claim().is_none());
+        // Disabling while the scan is in flight discards its late result.
+        shared.invalidate();
+        job.run(|| PrivacyState {
+            mic_active: true,
+            ..PrivacyState::default()
+        });
+        assert!(shared.latest().is_none());
+        // The slot is released after the job, even when the scan panics.
+        let job = shared.claim().expect("claim after release");
+        job.run(|| panic!("scan failed"));
+        assert!(shared.latest().is_none());
+        assert!(shared.claim().is_some());
+    }
+
+    #[test]
+    fn busy_scanner_keeps_cached_state() {
+        let mut probe = PrivacyProbe::new();
+        let start = Instant::now();
+        let _held = probe.shared.claim().expect("claim");
+        let state = probe.poll_with(true, start, |_| panic!("scan already in flight"));
+        assert_eq!(state, PrivacyState::default());
     }
 }

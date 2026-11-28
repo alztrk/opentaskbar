@@ -21,7 +21,8 @@
 
 use crate::platform::win32_helpers::set_window_long_ptr;
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::cmp::Ordering as CmpOrdering;
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -50,6 +51,10 @@ use windows_sys::Win32::Graphics::Gdi::{
     MONITOR_DEFAULTTONEAREST, MonitorFromWindow, ScreenToClient,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Power::{
+    HPOWERNOTIFY, POWERBROADCAST_SETTING, RegisterPowerSettingNotification,
+    UnregisterPowerSettingNotification,
+};
 use windows_sys::Win32::System::Threading::{
     AttachThreadInput, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
@@ -60,19 +65,20 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::Shell::DragAcceptFiles;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, CS_DBLCLKS, CallNextHookEx, ChangeWindowMessageFilterEx,
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetCursorPos,
+    ASFW_ANY, AllowSetForegroundWindow, CREATESTRUCTW, CS_DBLCLKS, CallNextHookEx,
+    ChangeWindowMessageFilterEx, CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW,
+    DeregisterShellHookWindow, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetCursorPos,
     GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
     GetWindowThreadProcessId, HHOOK, HTCLIENT, HTTRANSPARENT, HWND_BROADCAST, IDC_ARROW, IDC_HAND,
     IDC_SIZEWE, IsIconic, IsWindow, IsWindowVisible, IsZoomed, KillTimer, LoadCursorW, MSG,
-    MSGFLT_ALLOW, MSLLHOOKSTRUCT, PostMessageW, PostQuitMessage, RegisterClassExW,
-    RegisterWindowMessageW, SetCursor, SetForegroundWindow, SetTimer, SetWindowsHookExW,
-    TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_DESTROY,
-    WM_DROPFILES, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONDOWN, WM_RBUTTONUP,
-    WM_SETCURSOR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
-    WindowFromPoint,
+    MSGFLT_ALLOW, MSLLHOOKSTRUCT, PBT_POWERSETTINGCHANGE, PostMessageW, PostQuitMessage,
+    RegisterClassExW, RegisterShellHookWindow, RegisterWindowMessageW, SetCursor,
+    SetForegroundWindow, SetTimer, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
+    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_CREATE, WM_DESTROY, WM_DROPFILES, WM_KEYDOWN, WM_KEYUP,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCHITTEST, WM_POWERBROADCAST, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SYSKEYDOWN,
+    WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE, WindowFromPoint,
 };
 
 pub mod dcomp;
@@ -86,14 +92,17 @@ pub mod window_picker;
 use self::dcomp::{DcompEngine, PillNodes, ShellGlyph, VisualNode, WidgetInteraction};
 use self::dynamic_island::{InputDisposition, IslandInput, IslandState};
 use self::layout::{
-    CONTENT_EDGE_PAD_DIPS, MAX_FISHEYE_SCALE, anchor_from_window_rect, bounce_direction,
+    CONTENT_EDGE_PAD_DIPS, MAX_FISHEYE_SCALE, SPRING_HIDE_REVEAL, SPRING_HIDE_TUCK,
+    SPRING_INDICATOR_ACTIVE, SPRING_INDICATOR_PRESENCE, SPRING_PRESS_DOWN, SPRING_PRESS_RELEASE,
+    SPRING_SLIDE, SPRING_TRAILING_HOVER, anchor_from_window_rect, bounce_direction,
     capture_expansion_budget, centered_shell_rect, compute_preview_clearance, compute_safe_lift,
-    compute_slot_extras, content_alignment_offset, content_strip_width, drop_targets_recycle_bin,
-    effective_animations_enabled, effective_edge, escape_closes_transient, fisheye_enabled,
-    fisheye_target_scale, folder_stack_preview_cells, group_reorder, has_scroll_overflow,
-    hide_offset, insertion_index, is_full_screen_on_monitor, is_injected_key_event,
-    keyboard_next_index, magnification_expands_dock, revealed_guard_should_hide, section_width,
-    shell_gap, show_search_button, show_task_view_button, slot_gap, start_menu_hide_fallback,
+    compute_slot_extras, content_alignment_offset, content_strip_width, cubic_ease_out,
+    drop_targets_recycle_bin, effective_animations_enabled, effective_edge,
+    escape_closes_transient, fisheye_enabled, fisheye_target_scale, group_reorder,
+    has_scroll_overflow, hide_offset, insertion_index, is_full_screen_on_monitor,
+    is_injected_key_event, keyboard_next_index, launch_bounce_dips, magnification_expands_dock,
+    restore_hop_dips, revealed_guard_should_hide, section_width, shell_gap, show_search_button,
+    show_task_view_button, slot_gap, start_menu_hide_fallback, step_scalar_spring,
     step_shell_spring, use_hover_icon, vsync_tick_allowed, wheel_scroll_step, wheel_to_axis_delta,
     widget_gap, win_key_modifier_pressed, win_key_reveal_allowed, win_key_reveal_enabled,
 };
@@ -122,9 +131,18 @@ const TOOLTIP_HEADROOM: f32 = 36.0;
 const MAG_HEADROOM: f32 = 26.0;
 // The magnification peak is read from `settings.fisheye_intensity.peak()`;
 // WS-D's expansion budget trims it to the free pill space at runtime.
-const BOUNCE_DURATION_SECS: f32 = 0.42;
+const LAUNCH_BOUNCE_DURATION_SECS: f32 = 0.68;
+const RESTORE_HOP_DURATION_SECS: f32 = 0.26;
+const OPEN_DURATION: Duration = Duration::from_millis(220);
 const CLOSE_DURATION: Duration = Duration::from_millis(240);
+const ATTENTION_DURATION_SECS: f32 = 4.5;
 const DRAG_THRESHOLD_PX: f32 = 6.0;
+const DRAG_MERGE_HOLD_MS: u32 = 220;
+const MERGE_TARGET_SCALE: f32 = 1.16;
+/// Sentinel badge count rendered as a compact unread red dot (e.g. `• Discord`, `● Slack`).
+const UNREAD_DOT_BADGE: u32 = u32::MAX;
+/// Max inactive folder snapshots retained alongside active stack pins.
+const FOLDER_SNAPSHOT_RECENT_CAP: usize = 8;
 
 const TIMER_POLL: usize = 1;
 const TIMER_PREVIEW_SHOW: usize = 2;
@@ -138,6 +156,21 @@ const TIMER_DRAG_HOVER: usize = 9;
 const TIMER_HOVER_INTENT: usize = 10;
 /// `DockMetrics.AutoHideDelayMs`: delayed hide after the pointer leaves.
 const TIMER_HIDE_DELAY: usize = 11;
+/// Watchdog resuming suspended global hotkeys if the Settings hotkey recorder dies mid-capture.
+const TIMER_HOTKEY_CAPTURE: usize = 12;
+/// One-shot hold timer for dragging a pinned icon onto the center 40% merge zone of another pin.
+const TIMER_DRAG_MERGE: usize = 13;
+
+/// `GUID_SESSION_DISPLAY_STATUS` (`{2B84C20E-AD23-4DDF-93DB-05FFBD7EFCA5}`).
+const GUID_SESSION_DISPLAY_STATUS: windows_sys::core::GUID =
+    windows_sys::core::GUID::from_u128(0x2b84c20e_ad23_4ddf_93db_05ffbd7efca5);
+const HSHELL_WINDOWACTIVATED_CODE: usize = 0x0004;
+const HSHELL_RUDEAPPACTIVATED_CODE: usize = 0x8004;
+const HSHELL_FLASH_CODE: usize = 0x8006;
+
+fn guid_eq(a: windows_sys::core::GUID, b: windows_sys::core::GUID) -> bool {
+    a.data1 == b.data1 && a.data2 == b.data2 && a.data3 == b.data3 && a.data4 == b.data4
+}
 const RESIZE_EDGE_DIPS: f32 = 8.0;
 const SCROLL_EDGE_W_DIPS: f32 = 28.0;
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -443,13 +476,52 @@ fn profile_widget_flags(enabled_widgets: &[String]) -> (bool, bool) {
     (matches("Clock"), matches("SystemStats"))
 }
 
-/// Reads one folder stack: visible (non-hidden, non-system, non-temp) children.
-/// `None` when the folder cannot be read.
-fn read_stack_entries(path: &str) -> Option<Vec<layout::StackEntry>> {
+/// Max-heap wrapper matching `layout::order_stack_entries`'s comparator so a
+/// bounded streaming scan retains only the top `cap` entries while counting all
+/// visible files in O(cap) RAM.
+#[derive(Eq, PartialEq)]
+struct HeapStackEntry {
+    key_lower: String,
+    entry: layout::StackEntry,
+}
+
+impl Ord for HeapStackEntry {
+    fn cmp(&self, other: &Self) -> CmpOrdering {
+        other
+            .entry
+            .is_dir
+            .cmp(&self.entry.is_dir)
+            .then_with(|| {
+                if self.entry.is_dir {
+                    self.key_lower.cmp(&other.key_lower)
+                } else {
+                    other
+                        .entry
+                        .modified_secs
+                        .cmp(&self.entry.modified_secs)
+                        .then_with(|| self.key_lower.cmp(&other.key_lower))
+                }
+            })
+            .then_with(|| self.entry.name.cmp(&other.entry.name))
+            .then_with(|| self.entry.path.cmp(&other.entry.path))
+    }
+}
+
+impl PartialOrd for HeapStackEntry {
+    fn partial_cmp(&self, other: &Self) -> Option<CmpOrdering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// Streams a folder stack directory through a bounded top-`cap` selection while
+/// counting all eligible visible entries. Never allocates an unbounded `Vec` for
+/// huge directories. `None` when the folder cannot be read.
+fn read_stack_entries_bounded(path: &str, cap: usize) -> Option<(Vec<layout::StackEntry>, usize)> {
     use std::os::windows::fs::MetadataExt;
     let dir = Path::new(path);
     let entries = std::fs::read_dir(dir).ok()?;
-    let mut out = Vec::new();
+    let mut heap: BinaryHeap<HeapStackEntry> = BinaryHeap::with_capacity(cap.saturating_add(1));
+    let mut total_count = 0usize;
     for entry in entries.filter_map(Result::ok) {
         let name = entry.file_name().to_string_lossy().into_owned();
         let Ok(meta) = entry.metadata() else {
@@ -463,19 +535,45 @@ fn read_stack_entries(path: &str) -> Option<Vec<layout::StackEntry>> {
         ) {
             continue;
         }
+        total_count = total_count.saturating_add(1);
+        if cap == 0 {
+            continue;
+        }
         let modified_secs = meta
             .modified()
             .ok()
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |since| since.as_secs());
-        out.push(layout::StackEntry {
-            path: entry.path().to_string_lossy().into_owned(),
-            name,
-            is_dir: meta.is_dir(),
-            modified_secs,
-        });
+        let candidate = HeapStackEntry {
+            key_lower: name.to_lowercase(),
+            entry: layout::StackEntry {
+                path: entry.path().to_string_lossy().into_owned(),
+                name,
+                is_dir: meta.is_dir(),
+                modified_secs,
+            },
+        };
+        if heap.len() < cap {
+            heap.push(candidate);
+        } else if let Some(worst) = heap.peek()
+            && candidate < *worst
+        {
+            heap.pop();
+            heap.push(candidate);
+        }
     }
-    Some(out)
+    let ordered = heap
+        .into_sorted_vec()
+        .into_iter()
+        .map(|item| item.entry)
+        .collect();
+    Some((ordered, total_count))
+}
+
+/// Reads one folder stack: visible (non-hidden, non-system, non-temp) children,
+/// bounded to the top `STACK_FLYOUT_MAX_ITEMS` entries. `None` when unreadable.
+fn read_stack_entries(path: &str) -> Option<Vec<layout::StackEntry>> {
+    read_stack_entries_bounded(path, layout::STACK_FLYOUT_MAX_ITEMS).map(|(entries, _)| entries)
 }
 
 /// Canonical string key for a folder stack path (pure string normalization, zero disk I/O).
@@ -491,6 +589,7 @@ struct FolderSnapshot {
     total_count: Option<usize>,
     refreshed_at: Instant,
     in_flight: bool,
+    last_used_seq: u64,
 }
 
 impl FolderSnapshot {
@@ -508,15 +607,22 @@ struct FolderSnapshotResult {
 }
 
 /// In-memory cache of folder stack snapshots keyed by canonical folder path.
-/// Keeps hover tooltips and stack flyout opens 100% free of synchronous `read_dir`.
+/// Uses monotonic request IDs to discard stale completions and bounds inactive
+/// entries to a small recent cache alongside active stack pins.
 #[derive(Default)]
 struct FolderSnapshotCache {
     entries: HashMap<String, FolderSnapshot>,
     generations: HashMap<String, u64>,
     in_flight_gens: HashMap<String, u64>,
+    next_request_id: u64,
 }
 
 impl FolderSnapshotCache {
+    fn alloc_id(&mut self) -> u64 {
+        self.next_request_id = self.next_request_id.wrapping_add(1).max(1);
+        self.next_request_id
+    }
+
     fn generation(&self, path: &str) -> u64 {
         let key = canonical_folder_key(path);
         self.generations.get(&key).copied().unwrap_or(0)
@@ -529,13 +635,15 @@ impl FolderSnapshotCache {
 
     fn mark_in_flight(&mut self, path: &str) -> Option<u64> {
         let key = canonical_folder_key(path);
-        let scan_gen = self.generations.get(&key).copied().unwrap_or(0);
-        if self.in_flight_gens.get(&key).copied() == Some(scan_gen) {
+        if self.in_flight_gens.contains_key(&key) {
             return None;
         }
+        let scan_gen = self.alloc_id();
+        self.generations.insert(key.clone(), scan_gen);
         self.in_flight_gens.insert(key.clone(), scan_gen);
         if let Some(snap) = self.entries.get_mut(&key) {
             snap.in_flight = true;
+            snap.last_used_seq = scan_gen;
         }
         Some(scan_gen)
     }
@@ -562,6 +670,7 @@ impl FolderSnapshotCache {
             Some(entries) => (Some(entries), Some(result.total_count)),
             None => (None, None),
         };
+        let touch_seq = self.alloc_id();
         self.entries.insert(
             result.key,
             FolderSnapshot {
@@ -569,6 +678,7 @@ impl FolderSnapshotCache {
                 total_count,
                 refreshed_at: result.refreshed_at,
                 in_flight: false,
+                last_used_seq: touch_seq,
             },
         );
         true
@@ -576,15 +686,40 @@ impl FolderSnapshotCache {
 
     fn invalidate(&mut self, path: &str) {
         let key = canonical_folder_key(path);
-        let next_gen = self
-            .generations
-            .get(&key)
-            .copied()
-            .unwrap_or(0)
-            .wrapping_add(1);
+        let next_gen = self.alloc_id();
         self.generations.insert(key.clone(), next_gen);
         self.entries.remove(&key);
         self.in_flight_gens.remove(&key);
+    }
+
+    /// Retains snapshots for all active pins (and in-flight scans) plus at most
+    /// `FOLDER_SNAPSHOT_RECENT_CAP` recently used inactive folders.
+    fn prune(&mut self, active_paths: &[String]) {
+        let active: HashSet<String> = active_paths
+            .iter()
+            .map(|p| canonical_folder_key(p))
+            .filter(|k| !k.is_empty())
+            .collect();
+        let mut inactive: Vec<(u64, String)> = self
+            .entries
+            .iter()
+            .filter(|(k, _)| !active.contains(*k) && !self.in_flight_gens.contains_key(*k))
+            .map(|(k, snap)| (snap.last_used_seq, k.clone()))
+            .collect();
+        if inactive.len() > FOLDER_SNAPSHOT_RECENT_CAP {
+            inactive.sort_by_key(|(seq, _)| *seq);
+            let drop_count = inactive.len() - FOLDER_SNAPSHOT_RECENT_CAP;
+            for (_, key) in inactive.into_iter().take(drop_count) {
+                self.entries.remove(&key);
+            }
+        }
+        if self.generations.len() > active.len() + FOLDER_SNAPSHOT_RECENT_CAP * 4 {
+            self.generations.retain(|k, _| {
+                active.contains(k)
+                    || self.entries.contains_key(k)
+                    || self.in_flight_gens.contains_key(k)
+            });
+        }
     }
 }
 
@@ -699,6 +834,77 @@ fn open_folder_in_explorer(path: &str) {
 
 /// Registered `WM_APP_SETTINGS_RELOAD` value, shared by every dock window.
 static RELOAD_MSG: AtomicU32 = AtomicU32::new(0);
+/// Registered `OpenTaskBarHotkeyCapture` broadcast message (Settings hotkey recorder).
+static HOTKEY_CAPTURE_MSG: AtomicU32 = AtomicU32::new(0);
+/// Registered Win32 `"SHELLHOOK"` message for `HSHELL_FLASH` / `HSHELL_WINDOWACTIVATED`.
+static SHELLHOOK_MSG: AtomicU32 = AtomicU32::new(0);
+/// Set when monitor topology settings change live so `dock::run()` tears down
+/// and recreates dock windows on the new display set without restarting.
+static REBUILD_DOCKS: AtomicBool = AtomicBool::new(false);
+
+fn strip_display_prefix(value: &str) -> &str {
+    value.trim().trim_start_matches(r"\\.\").trim()
+}
+
+fn monitor_matches_target(monitor: &MonitorInfo, target: &str) -> bool {
+    let target_trimmed = target.trim();
+    if target_trimmed.is_empty() {
+        return false;
+    }
+    let label = monitor.display_label();
+    if monitor.device_name.eq_ignore_ascii_case(target_trimmed)
+        || label.eq_ignore_ascii_case(target_trimmed)
+    {
+        return true;
+    }
+    let target_short = strip_display_prefix(target_trimmed);
+    !target_short.is_empty()
+        && (strip_display_prefix(&monitor.device_name).eq_ignore_ascii_case(target_short)
+            || label.eq_ignore_ascii_case(target_short))
+}
+
+/// Resolves which monitors host dock windows and marks which one is the main dock.
+///
+/// The main dock is always placed FIRST in the returned vector so `created.first()`
+/// and the global hotkey owner always correspond to the user's chosen main display.
+fn resolve_dock_monitors(
+    all_monitors: &[MonitorInfo],
+    settings: &DockSettings,
+) -> Vec<(MonitorInfo, bool)> {
+    if all_monitors.is_empty() {
+        return Vec::new();
+    }
+    let main_idx = settings
+        .target_display
+        .as_deref()
+        .filter(|target| !target.trim().is_empty())
+        .and_then(|target| {
+            all_monitors
+                .iter()
+                .position(|monitor| monitor_matches_target(monitor, target))
+        })
+        .or_else(|| all_monitors.iter().position(|monitor| monitor.is_primary))
+        .unwrap_or(0);
+
+    if settings.show_on_all_monitors || settings.mirror_main_dock {
+        let mut resolved = Vec::with_capacity(all_monitors.len());
+        resolved.push((all_monitors[main_idx].clone(), true));
+        for (idx, monitor) in all_monitors.iter().enumerate() {
+            if idx != main_idx {
+                resolved.push((monitor.clone(), false));
+            }
+        }
+        resolved
+    } else {
+        vec![(all_monitors[main_idx].clone(), true)]
+    }
+}
+
+fn monitor_topology_changed(prev: &DockSettings, next: &DockSettings) -> bool {
+    prev.target_display != next.target_display
+        || prev.show_on_all_monitors != next.show_on_all_monitors
+        || prev.mirror_main_dock != next.mirror_main_dock
+}
 
 /// One dock window's shell-button rect, in physical screen coordinates. The
 /// `FlyoutKind` tag keeps Start/Search/ControlCenter anchors independent: each
@@ -1064,6 +1270,8 @@ struct StackVisual {
     bound_surface_gen: u64,
     scale: f32,
     scale_velocity: f32,
+    press_scale: f32,
+    press_vel: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1238,6 +1446,12 @@ impl ShellButton {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BounceKind {
+    Launch,
+    Restore,
+}
+
 #[derive(Clone)]
 struct DockSlot {
     key: String,
@@ -1253,9 +1467,24 @@ struct DockSlot {
     scale: f32,
     scale_velocity: f32,
     slide_x: f32,
+    slide_vel_x: f32,
+    press_scale: f32,
+    press_vel: f32,
     bounce_started: Option<Instant>,
+    bounce_kind: BounceKind,
+    open_started: Option<Instant>,
     close_started: Option<Instant>,
-    /// Notification badge count painted on the icon (settings gate: `NotificationBadgesEnabled`).
+    indicator_presence: f32,
+    indicator_presence_vel: f32,
+    indicator_active: f32,
+    indicator_active_vel: f32,
+    /// 4.5s attention pulse animation triggered by `HSHELL_FLASH`.
+    attention_started: Option<Instant>,
+    /// Static amber attention highlight retained after pulse finishes until focused or closed.
+    attention_active: bool,
+    /// `EVENT_SYSTEM_ALERT` count merged with window-title unread counts.
+    alert_badge: u32,
+    /// Notification badge count painted on the icon (`UNREAD_DOT_BADGE` = compact red dot).
     badge: u32,
     /// When `Some(gidx)`, this slot represents `settings.app_groups[gidx]`
     /// with the 1st member icon in front and the 2nd member icon stacked behind.
@@ -1278,6 +1507,8 @@ impl DockSlot {
     fn layout_fraction(&self, now: Instant) -> f32 {
         if self.is_exiting() {
             1.0 - close_progress(self.close_started, now)
+        } else if self.open_started.is_some() {
+            cubic_ease_out(open_progress(self.open_started, now))
         } else {
             1.0
         }
@@ -1291,12 +1522,17 @@ struct DragState {
     current_x: f32,
     grab_offset_x: f32,
     active: bool,
+    /// Pinned slot whose center 40% merge zone the pointer is currently inside.
+    merge_candidate: Option<usize>,
+    /// Confirmed merge target after holding inside the center 40% zone for ~220ms.
+    merge_target: Option<usize>,
 }
 
 struct SlotVisuals {
     secondary_icon: Option<VisualNode>,
     icon: VisualNode,
     dot: VisualNode,
+    dot_clip: Option<IDCompositionRectangleClip>,
     badge: Option<VisualNode>,
     badge_count: u32,
     bound_source: String,
@@ -1316,6 +1552,10 @@ struct TrayPinVisual {
     has_icon: bool,
     bound_surface_gen: u64,
     label: String,
+    hover_scale: f32,
+    hover_vel: f32,
+    press_scale: f32,
+    press_vel: f32,
 }
 
 struct TooltipCache {
@@ -1504,8 +1744,9 @@ struct DockState {
     /// shared by the pill surfaces, the glass host and the scroll clip.
     pill_radius_dips: f32,
     show_desktop_corner: Option<ShowDesktopCorner>,
-    dot_running: IDCompositionSurface,
     dot_active: IDCompositionSurface,
+    dot_attention: IDCompositionSurface,
+    badge_dot_surf: IDCompositionSurface,
     icon_surfaces: HashMap<String, LoadedIconSurface>,
     next_icon_surface_gen: u64,
     icon_retries: HashMap<String, IconRetryState>,
@@ -1577,9 +1818,29 @@ struct DockState {
     /// They share the app-icon spring and gate but have their own spring state.
     shell_scales: [f32; 3],
     shell_velocities: [f32; 3],
-    /// Spring scale/velocity for the Recycle Bin button (hover lift + press shrink).
-    bin_scale: f32,
-    bin_velocity: f32,
+    shell_press_scales: [f32; 3],
+    shell_press_vels: [f32; 3],
+    /// Trailing button (Tray / Recycle Bin) hover and tactile press springs.
+    tray_hover_scale: f32,
+    tray_hover_vel: f32,
+    tray_press_scale: f32,
+    tray_press_vel: f32,
+    bin_hover_scale: f32,
+    bin_hover_vel: f32,
+    bin_press_scale: f32,
+    bin_press_vel: f32,
+    /// Last applied scroll-chevron inset state so `square_inset_clip_corners` marks dirty only on change.
+    last_scroll_clip_inset: (bool, bool),
+    /// Tracks whether the 50 ms `TIMER_WINDOW_CLOSE` timer is currently armed.
+    window_close_timer_armed: bool,
+    /// Display power setting notification handle (`GUID_SESSION_DISPLAY_STATUS`).
+    power_notify: HPOWERNOTIFY,
+    /// True while the Windows session is locked (`WTS_SESSION_LOCK`).
+    session_locked: bool,
+    /// True while the monitor display is powered off (`GUID_SESSION_DISPLAY_STATUS == 0`).
+    display_off: bool,
+    /// True when `RegisterShellHookWindow` succeeded for this dock window.
+    shell_hook_registered: bool,
     /// 450 ms drag-hover bring-to-front gesture.
     drag_hover_started: Option<Instant>,
     /// Smart auto-hide rescans only on a genuine shell/foreground change, never
@@ -1610,8 +1871,10 @@ struct DockState {
     scroll_target: f32,
     scroll_pan: Option<(f32, f32, bool)>,
     tracking_mouse: bool,
-    /// Auto-hide smooth animation (`0.0` = fully shown, `1.0` = slid off bottom edge).
+    /// Auto-hide smooth animation (`0.0` = fully shown, `1.0` = slid off edge).
     hide_progress: f32,
+    hide_vel: f32,
+    hide_opacity_applied: f32,
     target_hidden: bool,
     /// Single Win-key grace deadline shared by the low-level hook, keyboard
     /// navigation and direct Win32 key paths (#164). Always armed through
@@ -1640,24 +1903,162 @@ fn exe_display_name(exe_path: &str, fallback_title: &str) -> String {
         .unwrap_or_else(|| fallback_title.to_owned())
 }
 
-/// Tooltip suffix for a folder-stack pin: number of visible files that fit in
-/// the reference 4x2 preview grid (`.crdownload` / `.part` files are hidden).
-fn folder_stack_preview_count(path: &str) -> Option<usize> {
-    let dir = Path::new(path);
-    if !dir.is_dir() {
+/// Parses leading unread notification counts from window titles such as
+/// `(3) Discord`, `(12) WhatsApp`, `(1) Slack`, `(99+) Telegram`, `[2] Teams`,
+/// or a leading unread dot (`• Discord` -> `UNREAD_DOT_BADGE`).
+fn parse_unread_badge_from_title(title: &str) -> u32 {
+    let trimmed = title.trim_start();
+    if trimmed.is_empty() {
+        return 0;
+    }
+    if let Some((open, close)) = trimmed
+        .starts_with('(')
+        .then_some(('(', ')'))
+        .or_else(|| trimmed.starts_with('[').then_some(('[', ']')))
+    {
+        let after_open = &trimmed[open.len_utf8()..];
+        if let Some(close_idx) = after_open.find(close)
+            && close_idx > 0
+            && close_idx <= 6
+            && after_open[close_idx + close.len_utf8()..].starts_with(' ')
+        {
+            let inner = after_open[..close_idx].trim();
+            let has_plus = inner.ends_with('+');
+            let digits = inner.strip_suffix('+').unwrap_or(inner);
+            if !digits.is_empty()
+                && digits.bytes().all(|b| b.is_ascii_digit())
+                && let Ok(count) = digits.parse::<u32>()
+                && count > 0
+                && (count <= 99 || has_plus)
+            {
+                return count.min(999);
+            }
+        }
+    }
+    if trimmed.starts_with("\u{2022} ") {
+        return UNREAD_DOT_BADGE;
+    }
+    0
+}
+
+fn title_badge_for_windows(windows: &[&RunningWindow]) -> u32 {
+    let mut max_numeric = 0u32;
+    let mut has_dot = false;
+    for win in windows {
+        let badge = parse_unread_badge_from_title(&win.title);
+        if badge == UNREAD_DOT_BADGE {
+            has_dot = true;
+        } else if badge > max_numeric {
+            max_numeric = badge;
+        }
+    }
+    if max_numeric > 0 {
+        max_numeric
+    } else if has_dot {
+        UNREAD_DOT_BADGE
+    } else {
+        0
+    }
+}
+
+fn title_badge_for_previews(windows: &[PreviewItem]) -> u32 {
+    let mut max_numeric = 0u32;
+    let mut has_dot = false;
+    for win in windows {
+        let badge = parse_unread_badge_from_title(&win.title);
+        if badge == UNREAD_DOT_BADGE {
+            has_dot = true;
+        } else if badge > max_numeric {
+            max_numeric = badge;
+        }
+    }
+    if max_numeric > 0 {
+        max_numeric
+    } else if has_dot {
+        UNREAD_DOT_BADGE
+    } else {
+        0
+    }
+}
+
+fn merge_slot_badge(title_badge: u32, alert_badge: u32) -> u32 {
+    if title_badge > 0 && title_badge != UNREAD_DOT_BADGE {
+        title_badge
+    } else if alert_badge > 0 {
+        alert_badge
+    } else {
+        title_badge
+    }
+}
+
+fn open_progress(started: Option<Instant>, now: Instant) -> f32 {
+    started.map_or(1.0, |started| {
+        (now.saturating_duration_since(started).as_secs_f32() / OPEN_DURATION.as_secs_f32())
+            .clamp(0.0, 1.0)
+    })
+}
+
+fn slot_bounce_offset_dips(
+    started: Option<Instant>,
+    kind: BounceKind,
+    now: Instant,
+) -> Option<f32> {
+    let started = started?;
+    let duration = match kind {
+        BounceKind::Launch => LAUNCH_BOUNCE_DURATION_SECS,
+        BounceKind::Restore => RESTORE_HOP_DURATION_SECS,
+    };
+    let tau = now.saturating_duration_since(started).as_secs_f32() / duration;
+    if !tau.is_finite() || tau >= 1.0 {
         return None;
     }
-    let visible = std::fs::read_dir(dir)
-        .ok()?
-        .filter_map(Result::ok)
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_str()
-                .is_some_and(layout::is_stack_visible_file)
-        })
-        .count();
-    Some(folder_stack_preview_cells(visible).len())
+    let dips = match kind {
+        BounceKind::Launch => launch_bounce_dips(tau),
+        BounceKind::Restore => restore_hop_dips(tau),
+    };
+    Some(dips)
+}
+
+/// 3 gentle pulse hops over `4.5s` (`1.5s` cadence, `0.55s` parabolic arc), then `0.0`.
+fn attention_hop_dips(started: Option<Instant>, now: Instant) -> f32 {
+    let Some(started) = started else {
+        return 0.0;
+    };
+    let elapsed = now.saturating_duration_since(started).as_secs_f32();
+    if !elapsed.is_finite() || elapsed <= 0.0 || elapsed >= ATTENTION_DURATION_SECS {
+        return 0.0;
+    }
+    let cycle = elapsed % 1.5;
+    if cycle < 0.55 {
+        let u = cycle / 0.55;
+        4.0 * 6.5 * u * (1.0 - u)
+    } else {
+        0.0
+    }
+}
+
+/// Returns `Some(target_idx)` when a dragged pinned icon's center sits inside
+/// the center 40% (`0.30..=0.70`) merge zone of another pinned slot; returns
+/// `None` in the outer 30%/30% reorder zones or for unpinned slots.
+fn drag_merge_zone_target(
+    spans: &[(f32, f32)],
+    pinned_flags: &[bool],
+    drag_idx: usize,
+    center_x: f32,
+) -> Option<usize> {
+    if !pinned_flags.get(drag_idx).copied().unwrap_or(false) {
+        return None;
+    }
+    for (idx, &(left, width)) in spans.iter().enumerate() {
+        if idx == drag_idx || width <= 0.0 || !pinned_flags.get(idx).copied().unwrap_or(false) {
+            continue;
+        }
+        let rel = (center_x - left) / width;
+        if (0.30..=0.70).contains(&rel) {
+            return Some(idx);
+        }
+    }
+    None
 }
 
 fn merge_user_pins(
@@ -2360,6 +2761,9 @@ fn build_slots_for(
 
     let mut next: Vec<DockSlot> = Vec::with_capacity(pins.len() + groups.len());
     let mut emitted_keys: HashSet<String> = HashSet::new();
+    let now = Instant::now();
+    let animate_new = !prev.is_empty()
+        && effective_animations_enabled(settings.animations_enabled, settings.focus_mode);
 
     for old in prev {
         if old.pinned {
@@ -2372,6 +2776,20 @@ fn build_slots_for(
                 let list = pin_matches[pin_idx].as_slice();
                 let (aumid, icon_source, icon_candidates, rep_hwnd) =
                     pinned_slot_identity(pin, list);
+                let is_foreground = list.iter().any(|w| w.is_foreground);
+                let no_windows = list.is_empty();
+                let clear_alerts = no_windows || is_foreground;
+                let alert_badge = if clear_alerts { 0 } else { old.alert_badge };
+                let title_badge = if no_windows {
+                    0
+                } else {
+                    title_badge_for_windows(list)
+                };
+                let badge = if no_windows {
+                    0
+                } else {
+                    merge_slot_badge(title_badge, alert_badge)
+                };
                 emitted_keys.insert(key.clone());
                 next.push(DockSlot {
                     key,
@@ -2390,13 +2808,33 @@ fn build_slots_for(
                             title: w.title.clone(),
                         })
                         .collect(),
-                    is_foreground: list.iter().any(|w| w.is_foreground),
+                    is_foreground,
                     scale: old.scale,
                     scale_velocity: old.scale_velocity,
                     slide_x: old.slide_x,
+                    slide_vel_x: old.slide_vel_x,
+                    press_scale: old.press_scale,
+                    press_vel: old.press_vel,
                     bounce_started: old.bounce_started,
+                    bounce_kind: old.bounce_kind,
+                    open_started: old.open_started,
                     close_started: None,
-                    badge: old.badge,
+                    indicator_presence: old.indicator_presence,
+                    indicator_presence_vel: old.indicator_presence_vel,
+                    indicator_active: old.indicator_active,
+                    indicator_active_vel: old.indicator_active_vel,
+                    attention_started: if clear_alerts {
+                        None
+                    } else {
+                        old.attention_started
+                    },
+                    attention_active: if clear_alerts {
+                        false
+                    } else {
+                        old.attention_active
+                    },
+                    alert_badge,
+                    badge,
                     group_index: None,
                     secondary_icon_source: None,
                     secondary_icon_candidates: Vec::new(),
@@ -2457,6 +2895,20 @@ fn build_slots_for(
                 } else {
                     (old.icon_source.clone(), old.icon_candidates.clone())
                 };
+                let is_foreground = list.iter().any(|w| w.is_foreground);
+                let no_windows = list.is_empty();
+                let clear_alerts = no_windows || is_foreground;
+                let alert_badge = if clear_alerts { 0 } else { old.alert_badge };
+                let title_badge = if no_windows {
+                    0
+                } else {
+                    title_badge_for_windows(list)
+                };
+                let badge = if no_windows {
+                    0
+                } else {
+                    merge_slot_badge(title_badge, alert_badge)
+                };
                 next.push(DockSlot {
                     key: group_key.clone(),
                     pinned: false,
@@ -2474,13 +2926,33 @@ fn build_slots_for(
                             title: w.title.clone(),
                         })
                         .collect(),
-                    is_foreground: list.iter().any(|w| w.is_foreground),
+                    is_foreground,
                     scale: old.scale,
                     scale_velocity: old.scale_velocity,
                     slide_x: old.slide_x,
+                    slide_vel_x: old.slide_vel_x,
+                    press_scale: old.press_scale,
+                    press_vel: old.press_vel,
                     bounce_started: old.bounce_started,
+                    bounce_kind: old.bounce_kind,
+                    open_started: old.open_started,
                     close_started: None,
-                    badge: old.badge,
+                    indicator_presence: old.indicator_presence,
+                    indicator_presence_vel: old.indicator_presence_vel,
+                    indicator_active: old.indicator_active,
+                    indicator_active_vel: old.indicator_active_vel,
+                    attention_started: if clear_alerts {
+                        None
+                    } else {
+                        old.attention_started
+                    },
+                    attention_active: if clear_alerts {
+                        false
+                    } else {
+                        old.attention_active
+                    },
+                    alert_badge,
+                    badge,
                     group_index: None,
                     secondary_icon_source: None,
                     secondary_icon_candidates: Vec::new(),
@@ -2498,6 +2970,13 @@ fn build_slots_for(
         }
         let list = pin_matches[pin_idx].as_slice();
         let (aumid, icon_source, icon_candidates, rep_hwnd) = pinned_slot_identity(pin, list);
+        let is_foreground = list.iter().any(|w| w.is_foreground);
+        let running = !list.is_empty();
+        let badge = if running {
+            title_badge_for_windows(list)
+        } else {
+            0
+        };
         emitted_keys.insert(key.clone());
         next.push(DockSlot {
             key,
@@ -2516,13 +2995,25 @@ fn build_slots_for(
                     title: w.title.clone(),
                 })
                 .collect(),
-            is_foreground: list.iter().any(|w| w.is_foreground),
+            is_foreground,
             scale: 1.0,
             scale_velocity: 0.0,
             slide_x: 0.0,
+            slide_vel_x: 0.0,
+            press_scale: 1.0,
+            press_vel: 0.0,
             bounce_started: None,
+            bounce_kind: BounceKind::Launch,
+            open_started: animate_new.then_some(now),
             close_started: None,
-            badge: 0,
+            indicator_presence: if running { 1.0 } else { 0.0 },
+            indicator_presence_vel: 0.0,
+            indicator_active: if running && is_foreground { 1.0 } else { 0.0 },
+            indicator_active_vel: 0.0,
+            attention_started: None,
+            attention_active: false,
+            alert_badge: 0,
+            badge,
             group_index: None,
             secondary_icon_source: None,
             secondary_icon_candidates: Vec::new(),
@@ -2538,6 +3029,13 @@ fn build_slots_for(
         emitted_keys.insert(key.clone());
         let (aumid, label, launch_path, icon_source, icon_candidates, rep_hwnd) =
             running_slot_identity(list);
+        let is_foreground = list.iter().any(|w| w.is_foreground);
+        let running = !list.is_empty();
+        let badge = if running {
+            title_badge_for_windows(list)
+        } else {
+            0
+        };
         next.push(DockSlot {
             key: key.clone(),
             pinned: false,
@@ -2555,13 +3053,35 @@ fn build_slots_for(
                     title: w.title.clone(),
                 })
                 .collect(),
-            is_foreground: list.iter().any(|w| w.is_foreground),
+            is_foreground,
             scale: 1.0,
             scale_velocity: 0.0,
             slide_x: 0.0,
+            slide_vel_x: 0.0,
+            press_scale: 1.0,
+            press_vel: 0.0,
             bounce_started: None,
+            bounce_kind: BounceKind::Launch,
+            open_started: animate_new.then_some(now),
             close_started: None,
-            badge: 0,
+            indicator_presence: if animate_new {
+                0.0
+            } else if running {
+                1.0
+            } else {
+                0.0
+            },
+            indicator_presence_vel: 0.0,
+            indicator_active: if running && is_foreground && !animate_new {
+                1.0
+            } else {
+                0.0
+            },
+            indicator_active_vel: 0.0,
+            attention_started: None,
+            attention_active: false,
+            alert_badge: 0,
+            badge,
             group_index: None,
             secondary_icon_source: None,
             secondary_icon_candidates: Vec::new(),
@@ -2689,6 +3209,10 @@ fn collapse_app_groups(
             .find(|s| s.key == group_key)
             .or_else(|| member_indices.first().map(|&i| &slots[i]));
 
+        let running = !combined_windows.is_empty();
+        let alert_badge = old
+            .filter(|_| running && !is_foreground)
+            .map_or(0, |o| o.alert_badge);
         let grouped_slot = DockSlot {
             key: group_key,
             pinned: true,
@@ -2709,7 +3233,24 @@ fn collapse_app_groups(
             slide_x: old.map_or(0.0, |o| o.slide_x),
             bounce_started: old.and_then(|o| o.bounce_started),
             close_started: None,
-            badge,
+            badge: merge_slot_badge(badge, alert_badge),
+            slide_vel_x: old.map_or(0.0, |o| o.slide_vel_x),
+            press_scale: old.map_or(1.0, |o| o.press_scale),
+            press_vel: old.map_or(0.0, |o| o.press_vel),
+            bounce_kind: old.map_or(BounceKind::Launch, |o| o.bounce_kind),
+            open_started: old.and_then(|o| o.open_started),
+            indicator_presence: old
+                .map_or(if running { 1.0 } else { 0.0 }, |o| o.indicator_presence),
+            indicator_presence_vel: old.map_or(0.0, |o| o.indicator_presence_vel),
+            indicator_active: old.map_or(if is_foreground { 1.0 } else { 0.0 }, |o| {
+                o.indicator_active
+            }),
+            indicator_active_vel: old.map_or(0.0, |o| o.indicator_active_vel),
+            attention_active: running && !is_foreground && old.is_some_and(|o| o.attention_active),
+            attention_started: old
+                .filter(|_| running && !is_foreground)
+                .and_then(|o| o.attention_started),
+            alert_badge,
             group_index: Some(gidx),
             secondary_icon_source: (!sec_icon_source.trim().is_empty()).then_some(sec_icon_source),
             secondary_icon_candidates: sec_candidates,
@@ -2769,12 +3310,20 @@ fn keep_closing_slots(
             if slot.windows.is_empty() {
                 slot.close_started = Some(started);
                 slot.bounce_started = None;
+                slot.open_started = None;
+                slot.attention_started = None;
+                slot.attention_active = false;
             }
         } else if !old.pinned {
             let mut exiting = old.clone();
             exiting.windows.clear();
             exiting.is_foreground = false;
             exiting.bounce_started = None;
+            exiting.open_started = None;
+            exiting.attention_started = None;
+            exiting.attention_active = false;
+            exiting.alert_badge = 0;
+            exiting.badge = 0;
             exiting.close_started = Some(started);
             next.insert(index.min(next.len()), exiting);
         }
@@ -2942,21 +3491,6 @@ fn compute_window_rect_with(
     (x, y, w, h)
 }
 
-fn bounce_offset_dips(started: Option<Instant>) -> Option<f32> {
-    let t = started?.elapsed().as_secs_f32() / BOUNCE_DURATION_SECS;
-    if t >= 1.0 {
-        return None;
-    }
-    let y = if t < 0.62 {
-        let u = t / 0.62;
-        (u * std::f32::consts::PI).sin() * 11.0
-    } else {
-        let u = (t - 0.62) / 0.38;
-        (u * std::f32::consts::PI).sin() * 4.5
-    };
-    Some(y)
-}
-
 /// Persisted `settings.extra` toggle (`1` = on, `0` = off). The default keeps
 /// the WS-10 picker available.
 fn extra_flag(settings: &DockSettings, key: &str, default: bool) -> bool {
@@ -3031,15 +3565,13 @@ impl DockState {
             .unwrap_or(profile.radius);
 
         let pal = design::palette(is_dark);
-        let (pill_rgb, bd_rgb, hover_rgb, press_rgb, div_rgb, dot_run_rgb, dot_act_rgb) = if is_dark
-        {
+        let (pill_rgb, bd_rgb, hover_rgb, press_rgb, div_rgb, dot_act_rgb) = if is_dark {
             (
                 pal.dock_pill,
                 (0xff, 0xff, 0xff, 0.11),
                 (0xff, 0xff, 0xff, 0.10),
                 (0xff, 0xff, 0xff, 0.16),
                 (0xff, 0xff, 0xff, 0.14),
-                (0xd4, 0xd4, 0xd8, 0.94),
                 (0xff, 0xff, 0xff, 1.0),
             )
         } else {
@@ -3049,7 +3581,6 @@ impl DockState {
                 (0x18, 0x18, 0x1b, 0.07),
                 (0x18, 0x18, 0x1b, 0.13),
                 (0x18, 0x18, 0x1b, 0.14),
-                (0x52, 0x52, 0x5b, 0.85),
                 (0x18, 0x18, 0x1b, 0.95),
             )
         };
@@ -3258,7 +3789,7 @@ impl DockState {
         let all_monitors = win32::enumerate_monitors();
         let mut widget_runtime = Box::<WidgetRuntime>::default();
         widget_runtime.tick(&settings);
-        let dynamic_island = if monitor.is_primary {
+        let dynamic_island = if !is_secondary {
             // SAFETY: the runtime is boxed (stable address), owned by this `DockState`
             // next to the manager, which is declared (and therefore dropped) first; both
             // live on this UI thread.
@@ -3279,17 +3810,24 @@ impl DockState {
         );
 
         let dot_h_px = (3.5 * dpi).ceil() as u32;
-        let dot_running = dcomp.create_rounded_rect_surface(
-            (6.0 * dpi).ceil() as u32,
-            dot_h_px,
-            2.0 * dpi,
-            dot_run_rgb,
-        )?;
         let dot_active = dcomp.create_rounded_rect_surface(
             (16.0 * dpi).ceil() as u32,
             dot_h_px,
-            2.0 * dpi,
+            1.75 * dpi,
             dot_act_rgb,
+        )?;
+        let dot_attention = dcomp.create_rounded_rect_surface(
+            (16.0 * dpi).ceil() as u32,
+            dot_h_px,
+            1.75 * dpi,
+            (0xff, 0x9f, 0x0a, 1.0),
+        )?;
+        let badge_dot_px = (10.0 * dpi).ceil().max(6.0) as u32;
+        let badge_dot_surf = dcomp.create_rounded_rect_surface(
+            badge_dot_px,
+            badge_dot_px,
+            badge_dot_px as f32 * 0.5,
+            (0xe8, 0x11, 0x23, 1.0),
         )?;
 
         let drag_ghost = dcomp.create_node()?;
@@ -3378,8 +3916,9 @@ impl DockState {
             burn_in_applied: (0, 0),
             pill_radius_dips: radius,
             show_desktop_corner,
-            dot_running,
             dot_active,
+            dot_attention,
+            badge_dot_surf,
             icon_surfaces: HashMap::new(),
             next_icon_surface_gen: 1,
             icon_retries: HashMap::new(),
@@ -3429,8 +3968,22 @@ impl DockState {
             keyboard_target_hwnd: 0,
             shell_scales: [1.0; 3],
             shell_velocities: [0.0; 3],
-            bin_scale: 1.0,
-            bin_velocity: 0.0,
+            shell_press_scales: [1.0; 3],
+            shell_press_vels: [0.0; 3],
+            tray_hover_scale: 1.0,
+            tray_hover_vel: 0.0,
+            tray_press_scale: 1.0,
+            tray_press_vel: 0.0,
+            bin_hover_scale: 1.0,
+            bin_hover_vel: 0.0,
+            bin_press_scale: 1.0,
+            bin_press_vel: 0.0,
+            last_scroll_clip_inset: (false, false),
+            window_close_timer_armed: false,
+            power_notify: 0,
+            session_locked: false,
+            display_off: false,
+            shell_hook_registered: false,
             drag_hover_started: None,
             overlap_dirty: true,
             last_overlap_scan: None,
@@ -3449,6 +4002,8 @@ impl DockState {
             scroll_pan: None,
             tracking_mouse: false,
             hide_progress: 0.0,
+            hide_vel: 0.0,
+            hide_opacity_applied: 1.0,
             target_hidden: false,
             win_key_reveal_until: None,
             last_frame: None,
@@ -3522,8 +4077,9 @@ impl DockState {
                         break;
                     }
                     if !tick_pending.swap(true, Ordering::AcqRel) {
-                        unsafe {
-                            let _ = PostMessageW(hwnd_val as HWND, WM_APP_VSYNC, 0, 0);
+                        let posted = unsafe { PostMessageW(hwnd_val as HWND, WM_APP_VSYNC, 0, 0) };
+                        if posted == 0 {
+                            tick_pending.store(false, Ordering::Release);
                         }
                     }
                 }
@@ -3547,28 +4103,295 @@ impl DockState {
         }
     }
 
+    /// True while the Windows session is locked or the display is powered off.
+    fn is_suspended(&self) -> bool {
+        self.session_locked || self.display_off
+    }
+
+    /// Arms `TIMER_WINDOW_CLOSE` (50 ms) ONLY when at least one slot has live windows
+    /// and the dock is not suspended; kills it immediately otherwise.
+    fn sync_window_close_timer(&mut self) {
+        let want = !self.is_suspended() && self.slots.iter().any(|slot| !slot.windows.is_empty());
+        if want == self.window_close_timer_armed {
+            return;
+        }
+        unsafe {
+            if want {
+                SetTimer(self.hwnd as HWND, TIMER_WINDOW_CLOSE, 50, None);
+            } else {
+                let _ = KillTimer(self.hwnd as HWND, TIMER_WINDOW_CLOSE);
+            }
+        }
+        self.window_close_timer_armed = want;
+    }
+
+    fn update_suspension_state(&mut self, session_locked: bool, display_off: bool) {
+        let was_suspended = self.is_suspended();
+        self.session_locked = session_locked;
+        self.display_off = display_off;
+        let now_suspended = self.is_suspended();
+        if was_suspended == now_suspended {
+            return;
+        }
+        if now_suspended {
+            self.pause_for_suspension();
+        } else {
+            self.resume_from_suspension();
+        }
+    }
+
+    fn pause_for_suspension(&mut self) {
+        self.set_animating(false);
+        self.last_frame = None;
+        self.last_animation_request = None;
+        self.hide_preview_now();
+        self.disarm_hover_intent();
+        unsafe {
+            let hwnd = self.hwnd as HWND;
+            let _ = KillTimer(hwnd, TIMER_POLL);
+            let _ = KillTimer(hwnd, TIMER_WINDOW_CLOSE);
+            let _ = KillTimer(hwnd, TIMER_WIDGETS);
+            let _ = KillTimer(hwnd, TIMER_WIDGET_ANIM);
+            let _ = KillTimer(hwnd, TIMER_REVEALED_GUARD);
+            let _ = KillTimer(hwnd, TIMER_DRAG_HOVER);
+            let _ = KillTimer(hwnd, TIMER_DRAG_MERGE);
+            let _ = KillTimer(hwnd, TIMER_HIDE_DELAY);
+        }
+        self.window_close_timer_armed = false;
+    }
+
+    fn resume_from_suspension(&mut self) {
+        unsafe {
+            let hwnd = self.hwnd as HWND;
+            SetTimer(hwnd, TIMER_POLL, 800, None);
+            SetTimer(hwnd, TIMER_WIDGETS, 2000, None);
+        }
+        self.overlap_dirty = true;
+        self.sync_slots(false);
+        self.sync_window_close_timer();
+        let _ = self.refresh_widgets();
+        self.display_care_tick();
+        self.evaluate_auto_hide();
+        self.update_visuals();
+        if self.has_pending_motion(Instant::now()) {
+            self.ensure_animation();
+        }
+    }
+
     /// One gate for all motion decisions: the app toggle plus Focus Mode.
     fn animations_effective(&self) -> bool {
         effective_animations_enabled(self.settings.animations_enabled, self.settings.focus_mode)
     }
 
+    /// True ONLY when at least one visual channel genuinely still needs to step
+    /// toward its target. Stationary drags and settled states return `false` so
+    /// the VSync thread stays parked at strict 0 FPS.
+    fn has_pending_motion(&self, now: Instant) -> bool {
+        if self.scroll_pan.is_none() && (self.scroll_target - self.scroll_offset).abs() > 0.3 {
+            return true;
+        }
+        let hide_target = if self.target_hidden { 1.0 } else { 0.0 };
+        if (self.hide_progress - hide_target).abs() > SPRING_HIDE_REVEAL.pos_eps
+            || self.hide_vel.abs() > SPRING_HIDE_REVEAL.vel_eps
+        {
+            return true;
+        }
+        let active_drag = self.drag.filter(|d| d.active);
+        let merge_target = active_drag.and_then(|d| d.merge_target);
+        let fisheye_on = fisheye_enabled(&self.settings) && active_drag.is_none();
+        let rest_sm = self.rest_scroll_metrics();
+        let budget = self.fisheye_budget_at(now);
+        let resting_centers = self.slot_centers(&rest_sm, true);
+
+        for (idx, slot) in self.slots.iter().enumerate() {
+            if slot.open_started.is_some()
+                || slot.close_started.is_some()
+                || slot.bounce_started.is_some()
+                || slot.attention_started.is_some()
+            {
+                return true;
+            }
+            if slot.slide_x.abs() > SPRING_SLIDE.pos_eps
+                || slot.slide_vel_x.abs() > SPRING_SLIDE.vel_eps
+            {
+                return true;
+            }
+            let dragging_this = active_drag.is_some_and(|d| d.idx == idx);
+            let press_target = if self.pressed_idx == Some(idx) && !dragging_this {
+                0.86
+            } else {
+                1.0
+            };
+            if (slot.press_scale - press_target).abs() > SPRING_PRESS_DOWN.pos_eps
+                || slot.press_vel.abs() > SPRING_PRESS_DOWN.vel_eps
+            {
+                return true;
+            }
+            let pres_t = if !slot.windows.is_empty() && !slot.is_exiting() {
+                1.0
+            } else {
+                0.0
+            };
+            let act_t = if (slot.is_foreground || slot.attention_active)
+                && !slot.windows.is_empty()
+                && !slot.is_exiting()
+            {
+                1.0
+            } else {
+                0.0
+            };
+            if (slot.indicator_presence - pres_t).abs() > SPRING_INDICATOR_PRESENCE.pos_eps
+                || slot.indicator_presence_vel.abs() > SPRING_INDICATOR_PRESENCE.vel_eps
+                || (slot.indicator_active - act_t).abs() > SPRING_INDICATOR_ACTIVE.pos_eps
+                || slot.indicator_active_vel.abs() > SPRING_INDICATOR_ACTIVE.vel_eps
+            {
+                return true;
+            }
+            let scale_target = if merge_target == Some(idx) {
+                MERGE_TARGET_SCALE
+            } else if fisheye_on {
+                resting_centers
+                    .get(idx)
+                    .map_or(1.0, |&c| self.target_scale_with(c, &budget))
+            } else {
+                1.0
+            };
+            if (slot.scale - scale_target).abs() >= 0.004 || slot.scale_velocity.abs() >= 0.02 {
+                return true;
+            }
+        }
+
+        let rest_apps_w = self.app_strip_width_at(now, true);
+        for kind in ShellButton::ALL {
+            let i = kind.index();
+            let scale_target = if !fisheye_on
+                || (kind == ShellButton::Start
+                    && layout::start_strip_group(&self.settings) != layout::StartStripGroup::Head)
+            {
+                1.0
+            } else {
+                let center = self.shell_center_x_with(kind, &rest_sm, rest_apps_w);
+                self.target_scale_with(center, &budget)
+            };
+            if (self.shell_scales[i] - scale_target).abs() >= 0.004
+                || self.shell_velocities[i].abs() >= 0.02
+            {
+                return true;
+            }
+            let press_t = if self.pressed_shell == Some(kind) {
+                0.86
+            } else {
+                1.0
+            };
+            if (self.shell_press_scales[i] - press_t).abs() > SPRING_PRESS_DOWN.pos_eps
+                || self.shell_press_vels[i].abs() > SPRING_PRESS_DOWN.vel_eps
+            {
+                return true;
+            }
+        }
+
+        if !self.stack_visuals.is_empty() {
+            let profile = layout::size_profile(&self.settings);
+            let stack_peak = layout::compute_no_overlap_max_scale(
+                profile.cell + widget_gap(&self.settings),
+                profile.icon,
+                profile_max_scale(&self.settings),
+            );
+            let hover_x = if active_drag.is_some() {
+                None
+            } else {
+                self.stack_hover_x
+            };
+            let centers: Vec<f32> = self
+                .stack_rects_dips()
+                .iter()
+                .map(|&(l, _, r, _)| (l + r) * 0.5)
+                .collect();
+            for (idx, sv) in self.stack_visuals.iter().enumerate() {
+                let target = centers.get(idx).map_or(1.0, |&c| {
+                    fisheye_target_scale(&self.settings, hover_x, c, stack_peak, 0.0)
+                });
+                if (sv.scale - target).abs() >= 0.004 || sv.scale_velocity.abs() >= 0.02 {
+                    return true;
+                }
+                let press_t = if self.pressed_stack == Some(idx) {
+                    0.86
+                } else {
+                    1.0
+                };
+                if (sv.press_scale - press_t).abs() > SPRING_PRESS_DOWN.pos_eps
+                    || sv.press_vel.abs() > SPRING_PRESS_DOWN.vel_eps
+                {
+                    return true;
+                }
+            }
+        }
+
+        let tray_ht = if self.hovered_tray { 1.08 } else { 1.0 };
+        let tray_pt = if self.pressed_tray { 0.86 } else { 1.0 };
+        let bin_ht = if self.hovered_bin { 1.08 } else { 1.0 };
+        let bin_pt = if self.pressed_bin { 0.86 } else { 1.0 };
+        if (self.tray_hover_scale - tray_ht).abs() > SPRING_TRAILING_HOVER.pos_eps
+            || self.tray_hover_vel.abs() > SPRING_TRAILING_HOVER.vel_eps
+            || (self.tray_press_scale - tray_pt).abs() > SPRING_PRESS_DOWN.pos_eps
+            || self.tray_press_vel.abs() > SPRING_PRESS_DOWN.vel_eps
+            || (self.bin_hover_scale - bin_ht).abs() > SPRING_TRAILING_HOVER.pos_eps
+            || self.bin_hover_vel.abs() > SPRING_TRAILING_HOVER.vel_eps
+            || (self.bin_press_scale - bin_pt).abs() > SPRING_PRESS_DOWN.pos_eps
+            || self.bin_press_vel.abs() > SPRING_PRESS_DOWN.vel_eps
+        {
+            return true;
+        }
+        for (idx, pin) in self.tray_pin_visuals.iter().enumerate() {
+            let ht = if self.hovered_tray_pin == Some(idx) {
+                1.08
+            } else {
+                1.0
+            };
+            let pt = if self
+                .settings
+                .user_pinned_background_apps
+                .get(idx)
+                .is_some_and(|p| self.pressed_tray_pin.as_deref() == Some(p.as_str()))
+            {
+                0.86
+            } else {
+                1.0
+            };
+            if (pin.hover_scale - ht).abs() > SPRING_TRAILING_HOVER.pos_eps
+                || pin.hover_vel.abs() > SPRING_TRAILING_HOVER.vel_eps
+                || (pin.press_scale - pt).abs() > SPRING_PRESS_DOWN.pos_eps
+                || pin.press_vel.abs() > SPRING_PRESS_DOWN.vel_eps
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     fn ensure_animation(&mut self) {
+        if self.is_suspended() {
+            self.set_animating(false);
+            self.last_frame = None;
+            self.last_animation_request = None;
+            return;
+        }
         // `EffectiveAnimationsEnabled` gate. With the toggle off (or in Focus
-        // Mode) the VSync producer must stay parked at its condvar, and auto-hide
-        // must snap instantly instead of waiting for frames that never arrive.
+        // Mode) the VSync producer must stay parked at its condvar, and every
+        // animated channel must snap instantly in one pass.
         if !self.animations_effective() {
             self.set_animating(false);
             self.last_frame = None;
             self.last_animation_request = None;
-            let snapped = if self.target_hidden { 1.0 } else { 0.0 };
-            if (self.hide_progress - snapped).abs() > f32::EPSILON {
-                self.hide_progress = snapped;
-                self.update_visuals();
-            }
+            let _ = self.step_animations(Instant::now());
+            self.update_visuals();
             return;
         }
 
         let now = Instant::now();
+        if !self.has_pending_motion(now) {
+            return;
+        }
         // Rate-limit repeated wake-ups only while the VSync loop is already running;
         // if VSync is idle, never drop a wake-up (e.g. a window close right after hover).
         if self.is_animating() && !layout::animation_request_due(self.last_animation_request, now) {
@@ -3610,6 +4433,10 @@ impl DockState {
                 self.dcomp.create_node(),
             ) {
                 secondary_icon.hide();
+                let dot_clip = self.dcomp.create_rect_clip().ok();
+                if let Some(ref clip) = dot_clip {
+                    dot.set_clip(clip);
+                }
                 icon.hide();
                 dot.hide();
                 badge.hide();
@@ -3617,6 +4444,7 @@ impl DockState {
                     secondary_icon: Some(secondary_icon),
                     icon,
                     dot,
+                    dot_clip,
                     badge: Some(badge),
                     badge_count: 0,
                     bound_source: String::new(),
@@ -3677,6 +4505,10 @@ impl DockState {
                 has_icon: false,
                 bound_surface_gen: 0,
                 label: String::new(),
+                hover_scale: 1.0,
+                hover_vel: 0.0,
+                press_scale: 1.0,
+                press_vel: 0.0,
             });
         }
         for pin in &self.tray_pin_visuals {
@@ -3742,8 +4574,11 @@ impl DockState {
                 bound_surface_gen: 0,
                 scale: 1.0,
                 scale_velocity: 0.0,
+                press_scale: 1.0,
+                press_vel: 0.0,
             });
         }
+        self.folder_snapshots.prune(&self.settings.stack_folders);
         let count = self.stack_visuals.len();
         if self.hovered_stack.is_some_and(|index| index >= count) {
             self.hovered_stack = None;
@@ -4285,9 +5120,14 @@ impl DockState {
         } else {
             0.25
         };
-        self.dcomp
-            .animate_root_opacity(self.ambient_opacity, target, duration);
-        self.dcomp.commit();
+        let hide_opacity = (1.0 - self.hide_progress * 0.85).clamp(0.0, 1.0);
+        let from = (self.ambient_opacity * hide_opacity).clamp(0.0, 1.0);
+        let to = (target * hide_opacity).clamp(0.0, 1.0);
+        self.dcomp.animate_root_opacity(from, to, duration);
+        if let Some(ref mut glass) = self.spatial_glass {
+            glass.set_opacity(to);
+        }
+        self.dcomp.commit_if_dirty();
         self.ambient_opacity = target;
     }
 
@@ -4344,13 +5184,12 @@ impl DockState {
             .map(|color| (color.r, color.g, color.b))
             .unwrap_or_else(|| themed_rgb("DockMaterial", design::palette(is_dark).dock_pill));
         let rgba = |rgb: design::Rgb, alpha: f32| (rgb.0, rgb.1, rgb.2, alpha);
-        let (bd_rgb, hover_rgb, press_rgb, div_rgb, dot_run_rgb, dot_act_rgb) = if is_dark {
+        let (bd_rgb, hover_rgb, press_rgb, div_rgb, dot_act_rgb) = if is_dark {
             (
                 rgba(themed_rgb("DockBorderMaterial", (0xff, 0xff, 0xff)), 0.11),
                 rgba(themed_rgb("WidgetCardHover", (0xff, 0xff, 0xff)), 0.10),
                 rgba(themed_rgb("WidgetCardPressed", (0xff, 0xff, 0xff)), 0.16),
                 rgba(themed_rgb("DockHighlight", (0xff, 0xff, 0xff)), 0.14),
-                (0xd4, 0xd4, 0xd8, 0.94),
                 (0xff, 0xff, 0xff, 1.0),
             )
         } else {
@@ -4359,12 +5198,10 @@ impl DockState {
                 rgba(themed_rgb("WidgetCardHover", (0x18, 0x18, 0x1b)), 0.07),
                 rgba(themed_rgb("WidgetCardPressed", (0x18, 0x18, 0x1b)), 0.13),
                 rgba(themed_rgb("DockHighlight", (0x18, 0x18, 0x1b)), 0.14),
-                (0x52, 0x52, 0x5b, 0.85),
                 (0x18, 0x18, 0x1b, 0.95),
             )
         };
-        let dot_run_rgb = dot_run_theme.unwrap_or(dot_run_rgb);
-        let dot_act_rgb = dot_act_theme.unwrap_or(dot_act_rgb);
+        let dot_act_rgb = dot_act_theme.or(dot_run_theme).unwrap_or(dot_act_rgb);
 
         let mut glass_cfg = design::spatial_glass::SpatialGlassConfig::from_settings(
             &self.settings,
@@ -4572,23 +5409,33 @@ impl DockState {
         }));
         let dot_h_px = (3.5 * dpi).ceil() as u32;
         if let Ok(s) = self.dcomp.create_rounded_rect_surface(
-            (6.0 * dpi).ceil() as u32,
-            dot_h_px,
-            2.0 * dpi,
-            dot_run_rgb,
-        ) {
-            self.dot_running = s;
-        }
-        if let Ok(s) = self.dcomp.create_rounded_rect_surface(
             (16.0 * dpi).ceil() as u32,
             dot_h_px,
-            2.0 * dpi,
+            1.75 * dpi,
             dot_act_rgb,
         ) {
             self.dot_active = s;
         }
+        if let Ok(s) = self.dcomp.create_rounded_rect_surface(
+            (16.0 * dpi).ceil() as u32,
+            dot_h_px,
+            1.75 * dpi,
+            (0xff, 0x9f, 0x0a, 1.0),
+        ) {
+            self.dot_attention = s;
+        }
+        let badge_dot_px = (10.0 * dpi).ceil().max(6.0) as u32;
+        if let Ok(s) = self.dcomp.create_rounded_rect_surface(
+            badge_dot_px,
+            badge_dot_px,
+            badge_dot_px as f32 * 0.5,
+            (0xe8, 0x11, 0x23, 1.0),
+        ) {
+            self.badge_dot_surf = s;
+        }
         for sv in &mut self.slot_visuals {
             sv.bound_dot_state = 255;
+            sv.badge_count = 0;
         }
         if let Some(surf) = icon_cache::extract_default_folder_icon()
             .and_then(|raw| self.dcomp.create_app_icon_surface(&raw).ok())
@@ -4632,6 +5479,18 @@ impl DockState {
         // modal picker instead of leaving a stale snapshot on screen.
         window_picker::request_close_all();
         let next = settings::load_from(&settings::settings_path());
+        if monitor_topology_changed(&self.settings, &next)
+            || ((self.settings.show_on_all_monitors || !self.monitor.is_primary)
+                && (self.settings.auto_hide != next.auto_hide))
+        {
+            self.settings = next;
+            if !REBUILD_DOCKS.swap(true, Ordering::SeqCst) {
+                unsafe {
+                    PostQuitMessage(0);
+                }
+            }
+            return;
+        }
         // Re-resolve WS-1 effective geometry/density for this monitor before any
         // rebuild; the cached values feed every subsequent hot-path frame.
         self.effective = EffectiveMetrics::for_monitor(&next, self.mon_w_dips(), self.dpi);
@@ -4665,7 +5524,9 @@ impl DockState {
         if !self.settings.ambient_mode_enabled {
             self.set_ambient_dim(false);
         }
-        register_global_hotkeys(self.hwnd as HWND, &self.settings);
+        if !self.is_secondary {
+            register_global_hotkeys(self.hwnd as HWND, &self.settings);
+        }
         let registry_icons = tray_host::enumerate_tray_icons();
         let pinned_paths: Vec<String> = self
             .settings
@@ -4718,7 +5579,7 @@ impl DockState {
                 self.settings.show_desktop_button,
             );
         }
-        if self.monitor.is_primary {
+        if !self.is_secondary {
             let auto_hide = self.settings.auto_hide != AutoHideMode::Disabled;
             let desired_total_dips = self
                 .effective
@@ -4734,7 +5595,11 @@ impl DockState {
             opentaskbar_shell::taskbar::update_appbar_height(
                 self.hwnd,
                 auto_hide,
-                desired_total_px,
+                if self.monitor.is_primary {
+                    desired_total_px
+                } else {
+                    0
+                },
             );
         } else if self.appbar_registered && self.settings.auto_hide != AutoHideMode::Disabled {
             opentaskbar_shell::appbar::unregister(self.hwnd, self.appbar_reason);
@@ -5024,19 +5889,17 @@ impl DockState {
         let spawned = std::thread::Builder::new()
             .name("dock-folder-snap".to_owned())
             .spawn(move || {
-                let result = match read_stack_entries(&folder_path) {
-                    Some(raw) => {
-                        let total_count = raw.len();
-                        let entries =
-                            layout::order_stack_entries(raw, layout::STACK_FLYOUT_MAX_ITEMS);
-                        FolderSnapshotResult {
-                            key,
-                            generation: scan_gen,
-                            entries: Some(entries),
-                            total_count,
-                            refreshed_at: Instant::now(),
-                        }
-                    }
+                let result = match read_stack_entries_bounded(
+                    &folder_path,
+                    layout::STACK_FLYOUT_MAX_ITEMS,
+                ) {
+                    Some((entries, total_count)) => FolderSnapshotResult {
+                        key,
+                        generation: scan_gen,
+                        entries: Some(entries),
+                        total_count,
+                        refreshed_at: Instant::now(),
+                    },
                     None => FolderSnapshotResult {
                         key,
                         generation: scan_gen,
@@ -5071,6 +5934,7 @@ impl DockState {
         for update in updates {
             any_applied |= self.folder_snapshots.complete(update);
         }
+        self.folder_snapshots.prune(&self.settings.stack_folders);
         if any_applied && self.hovered_stack.is_some() {
             self.tooltip_cache = None;
             self.update_visuals();
@@ -5139,12 +6003,21 @@ impl DockState {
             );
         }
         let len_changed = next.len() != self.slots.len();
+        let mut indicator_or_state_changed = false;
         let changed = len_changed
             || next.iter().zip(self.slots.iter()).any(|(a, b)| {
+                let ind_changed = a.is_foreground != b.is_foreground
+                    || a.windows.is_empty() != b.windows.is_empty()
+                    || a.attention_active != b.attention_active;
+                if ind_changed {
+                    indicator_or_state_changed = true;
+                }
                 a.key != b.key
-                    || a.is_foreground != b.is_foreground
+                    || ind_changed
                     || a.windows.len() != b.windows.len()
+                    || a.open_started != b.open_started
                     || a.close_started != b.close_started
+                    || a.badge != b.badge
                     || a.icon_source != b.icon_source
                     || a.icon_candidates != b.icon_candidates
                     || a.aumid != b.aumid
@@ -5152,6 +6025,23 @@ impl DockState {
                     || a.group_index != b.group_index
                     || a.secondary_icon_source != b.secondary_icon_source
             });
+        // Purge cached EVENT_SYSTEM_ALERT counts for any slot that became foreground or closed
+        // so stale counts cannot reappear on the next alert.
+        if let Ok(mut counts) = NOTIFICATION_COUNTS.lock() {
+            for slot in &next {
+                if slot.is_foreground || slot.windows.is_empty() {
+                    let real_exe = slot_real_exe_path(slot, &self.pins, &running);
+                    counts.retain(|(exe, _)| {
+                        !exe.eq_ignore_ascii_case(&slot.launch_path)
+                            && real_exe.is_none_or(|re| !exe.eq_ignore_ascii_case(re))
+                            && !slot
+                                .icon_candidates
+                                .iter()
+                                .any(|c| c.eq_ignore_ascii_case(exe))
+                    });
+                }
+            }
+        }
         // Reset icon retry backoff immediately whenever a slot's identity or candidates improved.
         for slot in &next {
             if let Some(icon_key) = slot_icon_key(slot) {
@@ -5185,9 +6075,16 @@ impl DockState {
             self.update_hovered_index_from_mouse();
             self.sync_preview_hover();
         }
-        if self.slots.iter().any(|slot| slot.close_started.is_some()) {
+        if indicator_or_state_changed
+            || self.slots.iter().any(|slot| {
+                slot.close_started.is_some()
+                    || slot.open_started.is_some()
+                    || slot.attention_started.is_some()
+            })
+        {
             self.ensure_animation();
         }
+        self.sync_window_close_timer();
         self.request_missing_icons();
         self.prune_icon_surfaces();
         changed
@@ -5482,17 +6379,19 @@ impl DockState {
             .collect()
     }
 
-    /// `ComputeSafeLift` + launch bounce, capped at 1 DIP by `MAX_LIFT_DIPS`.
+    /// `ComputeSafeLift` unchoked by `pill_top` headroom when `!magnification_expands_dock`.
+    /// Deliberately excludes transient bounce/press/attention offsets so hit-testing stays rock-solid.
     fn slot_lift(&self, slot: &DockSlot) -> f32 {
         let profile = layout::size_profile(&self.settings);
         let max_scale = profile_max_scale(&self.settings).min(self.session_max_scale);
-        let pill_h = self
-            .effective
-            .height_dips
-            .unwrap_or_else(|| pill_height_dips(&self.settings));
-        let headroom = (pill_h - profile.icon - 4.0).max(0.0);
+        let (_, pill_top, _, pill_h) = self.live_pill_geometry();
+        let (icon_top, _, _) = app_icon_vertical_metrics(pill_top, pill_h, profile.icon);
+        let headroom = if magnification_expands_dock(&self.settings) {
+            (pill_h - profile.icon - 4.0).max(0.0)
+        } else {
+            (icon_top - 4.0).max(0.0)
+        };
         compute_safe_lift(slot.scale, max_scale, profile.icon, headroom)
-            + bounce_offset_dips(slot.bounce_started).unwrap_or(0.0)
     }
 
     /// Same as `live_scroll_metrics`, but reuses pill geometry the caller has already computed.
@@ -6084,7 +6983,7 @@ impl DockState {
                 continue;
             }
             let dim = icon_size * slot.scale;
-            let cx = centers[idx] + slot.slide_x;
+            let cx = centers[idx];
             let lift = self.slot_lift(slot);
             let top = icon_base_bottom - lift - dim;
             if mx >= cx - dim * 0.5 && mx <= cx + dim * 0.5 && my >= top && my <= icon_base_bottom {
@@ -6209,7 +7108,7 @@ impl DockState {
     fn step_animations(&mut self, now: Instant) -> bool {
         // With animations disabled there must be no spring/fisheye/bounce math on
         // the VSync path, and no exiting slots waiting for a close animation that
-        // will never be ticked. Snap to the final state in one pass.
+        // will never be ticked. Snap EVERY animated channel to target in one pass.
         if !self.animations_effective() {
             let previous_count = self.slots.len();
             self.slots.retain(|slot| !slot.is_exiting());
@@ -6220,22 +7119,87 @@ impl DockState {
                 self.sync_preview_hover();
                 self.request_missing_icons();
             }
-            for slot in &mut self.slots {
+            let active_drag = self.drag.filter(|d| d.active);
+            let merge_target = active_drag.and_then(|d| d.merge_target);
+            for (idx, slot) in self.slots.iter_mut().enumerate() {
+                let running = !slot.windows.is_empty();
+                slot.open_started = None;
                 slot.close_started = None;
-                slot.scale = 1.0;
+                slot.scale = if merge_target == Some(idx) {
+                    MERGE_TARGET_SCALE
+                } else {
+                    1.0
+                };
                 slot.scale_velocity = 0.0;
                 slot.slide_x = 0.0;
+                slot.slide_vel_x = 0.0;
+                let dragging_this = active_drag.is_some_and(|d| d.idx == idx);
+                slot.press_scale = if self.pressed_idx == Some(idx) && !dragging_this {
+                    0.86
+                } else {
+                    1.0
+                };
+                slot.press_vel = 0.0;
                 slot.bounce_started = None;
+                slot.attention_started = None;
+                slot.indicator_presence = if running { 1.0 } else { 0.0 };
+                slot.indicator_presence_vel = 0.0;
+                slot.indicator_active = if running && (slot.is_foreground || slot.attention_active)
+                {
+                    1.0
+                } else {
+                    0.0
+                };
+                slot.indicator_active_vel = 0.0;
             }
             self.shell_scales = [1.0; 3];
             self.shell_velocities = [0.0; 3];
-            for sv in &mut self.stack_visuals {
+            for kind in ShellButton::ALL {
+                let i = kind.index();
+                self.shell_press_scales[i] = if self.pressed_shell == Some(kind) {
+                    0.86
+                } else {
+                    1.0
+                };
+                self.shell_press_vels[i] = 0.0;
+            }
+            for (idx, sv) in self.stack_visuals.iter_mut().enumerate() {
                 sv.scale = 1.0;
                 sv.scale_velocity = 0.0;
+                sv.press_scale = if self.pressed_stack == Some(idx) {
+                    0.86
+                } else {
+                    1.0
+                };
+                sv.press_vel = 0.0;
+            }
+            self.tray_hover_scale = if self.hovered_tray { 1.08 } else { 1.0 };
+            self.tray_hover_vel = 0.0;
+            self.tray_press_scale = if self.pressed_tray { 0.86 } else { 1.0 };
+            self.tray_press_vel = 0.0;
+            self.bin_hover_scale = if self.hovered_bin { 1.08 } else { 1.0 };
+            self.bin_hover_vel = 0.0;
+            self.bin_press_scale = if self.pressed_bin { 0.86 } else { 1.0 };
+            self.bin_press_vel = 0.0;
+            for (idx, pin) in self.tray_pin_visuals.iter_mut().enumerate() {
+                pin.hover_scale = if self.hovered_tray_pin == Some(idx) {
+                    1.08
+                } else {
+                    1.0
+                };
+                pin.hover_vel = 0.0;
+                let pressed = self
+                    .settings
+                    .user_pinned_background_apps
+                    .get(idx)
+                    .is_some_and(|p| self.pressed_tray_pin.as_deref() == Some(p.as_str()));
+                pin.press_scale = if pressed { 0.86 } else { 1.0 };
+                pin.press_vel = 0.0;
             }
             self.fisheye_shift = 0.0;
             self.fisheye_anchor_x = None;
             self.hide_progress = if self.target_hidden { 1.0 } else { 0.0 };
+            self.hide_vel = 0.0;
             self.scroll_offset = self
                 .scroll_target
                 .clamp(0.0, self.live_scroll_metrics().max_scroll);
@@ -6260,11 +7224,10 @@ impl DockState {
             .clamp(0.001, 0.05);
         self.last_frame = Some(now);
 
-        let slide_k = 1.0 - (-24.0 * dt).exp();
-        let hide_k = 1.0 - (-16.0 * dt).exp();
         // Continuous inertial scrolling matching reference DockScrollViewer (`tau = 0.045s`).
         let scroll_k = 1.0 - (-dt / 0.045).exp();
-        let mut moving = self.drag.is_some_and(|d| d.active);
+        // Stationary drag must NOT keep `moving = true` when no transition is running.
+        let mut moving = false;
 
         let scroll_metrics = self.live_scroll_metrics();
         let max_scroll = scroll_metrics.max_scroll;
@@ -6281,29 +7244,56 @@ impl DockState {
             self.scroll_offset = self.scroll_offset.clamp(0.0, max_scroll);
         }
 
+        // Asymmetric critically damped auto-hide (brisk reveal, gentle tuck).
         let hide_target = if self.target_hidden { 1.0 } else { 0.0 };
-        let hide_diff = hide_target - self.hide_progress;
-        if hide_diff.abs() > 0.004 {
-            self.hide_progress += hide_diff * hide_k;
+        let hide_params = if self.target_hidden {
+            SPRING_HIDE_TUCK
+        } else {
+            SPRING_HIDE_REVEAL
+        };
+        if step_scalar_spring(
+            &mut self.hide_progress,
+            &mut self.hide_vel,
+            hide_target,
+            dt,
+            hide_params,
+        ) {
             moving = true;
-        } else if (self.hide_progress - hide_target).abs() > 0.0 {
-            self.hide_progress = hide_target;
         }
 
         // Fisheye targets come from the *resting* layout (frozen per hover
         // session) and the budget is computed once per frame: O(N), and the
         // arch cannot feed back into its own targets.
+        let active_drag = self.drag.filter(|d| d.active);
+        let merge_target = active_drag.and_then(|d| d.merge_target);
         let rest_sm = self.rest_scroll_metrics();
         let budget = self.fisheye_budget_at(now);
         let resting_centers = self.slot_centers(&rest_sm, true);
         let scale_targets: Vec<f32> = resting_centers
             .iter()
-            .map(|&center| self.target_scale_with(center, &budget))
+            .enumerate()
+            .map(|(idx, &center)| {
+                if merge_target == Some(idx) {
+                    MERGE_TARGET_SCALE
+                } else {
+                    self.target_scale_with(center, &budget)
+                }
+            })
             .collect();
         // Crisp critically damped tracking while hovering, softer decay on exit.
-        let (stiffness, damping) = layout::fisheye_spring_params(self.hover_mouse_x.is_some());
-        let max_scale = profile_max_scale(&self.settings).min(self.session_max_scale);
+        let (stiffness, damping) =
+            layout::fisheye_spring_params(self.hover_mouse_x.is_some() || merge_target.is_some());
+        let max_scale = profile_max_scale(&self.settings)
+            .min(self.session_max_scale)
+            .max(MERGE_TARGET_SCALE);
         for (idx, slot) in self.slots.iter_mut().enumerate() {
+            if let Some(started) = slot.open_started {
+                if open_progress(Some(started), now) < 1.0 {
+                    moving = true;
+                } else {
+                    slot.open_started = None;
+                }
+            }
             if slot.close_started.is_some() {
                 if slot.is_exiting() || close_progress(slot.close_started, now) < 1.0 {
                     moving = true;
@@ -6311,9 +7301,42 @@ impl DockState {
                     slot.close_started = None;
                 }
             }
+            let pres_target = if !slot.windows.is_empty() && !slot.is_exiting() {
+                1.0
+            } else {
+                0.0
+            };
+            let act_target = if (slot.is_foreground || slot.attention_active)
+                && !slot.windows.is_empty()
+                && !slot.is_exiting()
+            {
+                1.0
+            } else {
+                0.0
+            };
+            if step_scalar_spring(
+                &mut slot.indicator_presence,
+                &mut slot.indicator_presence_vel,
+                pres_target,
+                dt,
+                SPRING_INDICATOR_PRESENCE,
+            ) {
+                moving = true;
+            }
+            if step_scalar_spring(
+                &mut slot.indicator_active,
+                &mut slot.indicator_active_vel,
+                act_target,
+                dt,
+                SPRING_INDICATOR_ACTIVE,
+            ) {
+                moving = true;
+            }
+
             if slot.is_exiting() {
                 continue;
             }
+
             let target = scale_targets[idx];
             let (scale, velocity, settled) = layout::step_spring_with(
                 slot.scale,
@@ -6330,19 +7353,53 @@ impl DockState {
                 moving = true;
             }
 
-            let sx = slot.slide_x;
-            if sx.abs() > 0.35 {
-                slot.slide_x = sx * (1.0 - slide_k);
+            // Reorder & seamless drag-landing slide spring (`SPRING_SLIDE`).
+            if step_scalar_spring(
+                &mut slot.slide_x,
+                &mut slot.slide_vel_x,
+                0.0,
+                dt,
+                SPRING_SLIDE,
+            ) {
                 moving = true;
-            } else if sx != 0.0 {
-                slot.slide_x = 0.0;
+            }
+
+            // Tactile press-down squish + springy release.
+            let dragging_this = active_drag.is_some_and(|d| d.idx == idx);
+            let press_target = if self.pressed_idx == Some(idx) && !dragging_this {
+                0.86
+            } else {
+                1.0
+            };
+            let press_params = if press_target < 0.99 {
+                SPRING_PRESS_DOWN
+            } else {
+                SPRING_PRESS_RELEASE
+            };
+            if step_scalar_spring(
+                &mut slot.press_scale,
+                &mut slot.press_vel,
+                press_target,
+                dt,
+                press_params,
+            ) {
+                moving = true;
             }
 
             if let Some(started) = slot.bounce_started {
-                if bounce_offset_dips(Some(started)).is_some() {
+                if slot_bounce_offset_dips(Some(started), slot.bounce_kind, now).is_some() {
                     moving = true;
                 } else {
                     slot.bounce_started = None;
+                }
+            }
+
+            if let Some(started) = slot.attention_started {
+                if now.saturating_duration_since(started).as_secs_f32() < ATTENTION_DURATION_SECS {
+                    moving = true;
+                } else {
+                    // Stop pulsing after 4.5s (0 FPS idle!) while keeping static amber highlight.
+                    slot.attention_started = None;
                 }
             }
         }
@@ -6368,37 +7425,30 @@ impl DockState {
             stiffness * 1.15,
             damping * 1.1,
         );
-
-        // Recycle Bin button: same spring constants as the shell buttons so the
-        // feel is consistent, but driven by its own hover/press state.
-        if self.settings.show_recycle_bin {
-            let bin_target = if self.pressed_bin {
-                0.92_f32
-            } else if self.hovered_bin {
-                1.07
+        for kind in ShellButton::ALL {
+            let i = kind.index();
+            let press_target = if self.pressed_shell == Some(kind) {
+                0.86
             } else {
                 1.0
             };
-            let (new_scale, new_vel, settled) = layout::step_spring_with(
-                self.bin_scale,
-                bin_target,
-                self.bin_velocity,
+            let press_params = if press_target < 0.99 {
+                SPRING_PRESS_DOWN
+            } else {
+                SPRING_PRESS_RELEASE
+            };
+            if step_scalar_spring(
+                &mut self.shell_press_scales[i],
+                &mut self.shell_press_vels[i],
+                press_target,
                 dt,
-                1.10,
-                stiffness * 1.15,
-                damping * 1.1,
-            );
-            self.bin_scale = new_scale;
-            self.bin_velocity = new_vel;
-            moving |= !settled;
-        } else if (self.bin_scale - 1.0).abs() > 0.001 {
-            // Widget hidden mid-animation: snap to rest so stale state never
-            // wakes the VSync producer when the bin is re-enabled.
-            self.bin_scale = 1.0;
-            self.bin_velocity = 0.0;
+                press_params,
+            ) {
+                moving = true;
+            }
         }
 
-        // Folder stacks magnify in place (fixed cells, no-overlap peak).
+        // Folder stacks magnify in place (fixed cells, no-overlap peak) + tactile press spring.
         if !self.stack_visuals.is_empty() {
             let profile = layout::size_profile(&self.settings);
             let stack_peak = layout::compute_no_overlap_max_scale(
@@ -6411,13 +7461,13 @@ impl DockState {
                 .iter()
                 .map(|&(l, _, r, _)| (l + r) * 0.5)
                 .collect();
-            let hover_x = if self.drag.is_some_and(|d| d.active) {
+            let hover_x = if active_drag.is_some() {
                 None
             } else {
                 self.stack_hover_x
             };
             let (stack_k, stack_c) = layout::fisheye_spring_params(hover_x.is_some());
-            for (sv, center) in self.stack_visuals.iter_mut().zip(centers) {
+            for (idx, (sv, center)) in self.stack_visuals.iter_mut().zip(centers).enumerate() {
                 let target = fisheye_target_scale(&self.settings, hover_x, center, stack_peak, 0.0);
                 let (scale, velocity, settled) = layout::step_spring_with(
                     sv.scale,
@@ -6431,7 +7481,97 @@ impl DockState {
                 sv.scale = scale;
                 sv.scale_velocity = velocity;
                 moving |= !settled;
+                let press_target = if self.pressed_stack == Some(idx) {
+                    0.86
+                } else {
+                    1.0
+                };
+                let press_params = if press_target < 0.99 {
+                    SPRING_PRESS_DOWN
+                } else {
+                    SPRING_PRESS_RELEASE
+                };
+                moving |= step_scalar_spring(
+                    &mut sv.press_scale,
+                    &mut sv.press_vel,
+                    press_target,
+                    dt,
+                    press_params,
+                );
             }
+        }
+
+        // Trailing button subtle hover & press springs (`tray_node`, `bin_node`, `tray_pin_visuals`).
+        let tray_ht = if self.hovered_tray { 1.08 } else { 1.0 };
+        moving |= step_scalar_spring(
+            &mut self.tray_hover_scale,
+            &mut self.tray_hover_vel,
+            tray_ht,
+            dt,
+            SPRING_TRAILING_HOVER,
+        );
+        let tray_pt = if self.pressed_tray { 0.86 } else { 1.0 };
+        moving |= step_scalar_spring(
+            &mut self.tray_press_scale,
+            &mut self.tray_press_vel,
+            tray_pt,
+            dt,
+            if tray_pt < 0.99 {
+                SPRING_PRESS_DOWN
+            } else {
+                SPRING_PRESS_RELEASE
+            },
+        );
+        let bin_ht = if self.hovered_bin { 1.08 } else { 1.0 };
+        moving |= step_scalar_spring(
+            &mut self.bin_hover_scale,
+            &mut self.bin_hover_vel,
+            bin_ht,
+            dt,
+            SPRING_TRAILING_HOVER,
+        );
+        let bin_pt = if self.pressed_bin { 0.86 } else { 1.0 };
+        moving |= step_scalar_spring(
+            &mut self.bin_press_scale,
+            &mut self.bin_press_vel,
+            bin_pt,
+            dt,
+            if bin_pt < 0.99 {
+                SPRING_PRESS_DOWN
+            } else {
+                SPRING_PRESS_RELEASE
+            },
+        );
+        for (idx, pin) in self.tray_pin_visuals.iter_mut().enumerate() {
+            let ht = if self.hovered_tray_pin == Some(idx) {
+                1.08
+            } else {
+                1.0
+            };
+            moving |= step_scalar_spring(
+                &mut pin.hover_scale,
+                &mut pin.hover_vel,
+                ht,
+                dt,
+                SPRING_TRAILING_HOVER,
+            );
+            let pressed = self
+                .settings
+                .user_pinned_background_apps
+                .get(idx)
+                .is_some_and(|p| self.pressed_tray_pin.as_deref() == Some(p.as_str()));
+            let pt = if pressed { 0.86 } else { 1.0 };
+            moving |= step_scalar_spring(
+                &mut pin.press_scale,
+                &mut pin.press_vel,
+                pt,
+                dt,
+                if pt < 0.99 {
+                    SPRING_PRESS_DOWN
+                } else {
+                    SPRING_PRESS_RELEASE
+                },
+            );
         }
 
         // macOS fixed-point anchoring for expanding docks: the strip shifts so the
@@ -6484,29 +7624,141 @@ impl DockState {
                 .iter()
                 .map(|&center| (center - cell_w * 0.5, cell_w))
                 .collect();
-            // Hysteresis stops the insertion caret flickering between neighbours.
-            let target = insertion_index(&spans, center_x, drag.idx as isize, DRAG_THRESHOLD_PX)
-                .min(self.slots.len().saturating_sub(1));
-            if target != drag.idx && target < self.slots.len() && drag.idx < self.slots.len() {
-                let step = layout::size_profile(&self.settings).cell + slot_gap(&self.settings);
-                let old_idx = drag.idx;
-                self.reorder_group_members(old_idx, target);
-                let item = self.slots.remove(old_idx);
-                self.slots.insert(target, item);
-                if target > old_idx {
-                    for slot in &mut self.slots[old_idx..target] {
-                        slot.slide_x += step;
-                    }
-                } else {
-                    for slot in &mut self.slots[(target + 1)..=old_idx] {
-                        slot.slide_x -= step;
+            let pinned_flags: Vec<bool> = self
+                .slots
+                .iter()
+                .map(|slot| slot.pinned && !slot.is_exiting())
+                .collect();
+            // Center 40% of another pinned slot enters the merge-to-group hold zone;
+            // left/right 30% zones perform normal reorder.
+            if let Some(cand) = drag_merge_zone_target(&spans, &pinned_flags, drag.idx, center_x) {
+                if drag.merge_candidate != Some(cand) {
+                    drag.merge_candidate = Some(cand);
+                    drag.merge_target = None;
+                    unsafe {
+                        SetTimer(
+                            self.hwnd as HWND,
+                            TIMER_DRAG_MERGE,
+                            DRAG_MERGE_HOLD_MS,
+                            None,
+                        );
                     }
                 }
-                drag.idx = target;
-                self.pressed_idx = Some(target);
+            } else {
+                if drag.merge_candidate.is_some() || drag.merge_target.is_some() {
+                    drag.merge_candidate = None;
+                    drag.merge_target = None;
+                    unsafe {
+                        let _ = KillTimer(self.hwnd as HWND, TIMER_DRAG_MERGE);
+                    }
+                }
+                // Hysteresis stops the insertion caret flickering between neighbours.
+                let target =
+                    insertion_index(&spans, center_x, drag.idx as isize, DRAG_THRESHOLD_PX)
+                        .min(self.slots.len().saturating_sub(1));
+                if target != drag.idx && target < self.slots.len() && drag.idx < self.slots.len() {
+                    let step = layout::size_profile(&self.settings).cell + slot_gap(&self.settings);
+                    let old_idx = drag.idx;
+                    self.reorder_group_members(old_idx, target);
+                    let item = self.slots.remove(old_idx);
+                    self.slots.insert(target, item);
+                    if target > old_idx {
+                        for slot in &mut self.slots[old_idx..target] {
+                            slot.slide_x += step;
+                        }
+                    } else {
+                        for slot in &mut self.slots[(target + 1)..=old_idx] {
+                            slot.slide_x -= step;
+                        }
+                    }
+                    drag.idx = target;
+                    self.pressed_idx = Some(target);
+                }
             }
         }
         self.drag = Some(drag);
+    }
+
+    /// Creates a new `DockAppGroup` (or appends to an existing group containing
+    /// the target app) when a pinned icon is dropped onto the center 40% merge
+    /// zone of another pinned icon.
+    fn merge_slots_into_app_group(&mut self, dragged_idx: usize, target_idx: usize) -> bool {
+        if dragged_idx == target_idx {
+            return false;
+        }
+        let (Some(dragged), Some(target)) = (
+            self.slots.get(dragged_idx).cloned(),
+            self.slots.get(target_idx).cloned(),
+        ) else {
+            return false;
+        };
+        if !dragged.pinned || !target.pinned {
+            return false;
+        }
+        let dragged_path = dragged.launch_path.clone();
+        let target_path = target.launch_path.clone();
+
+        if let Some(group) = self.settings.app_groups.iter_mut().find(|g| {
+            g.executable_paths
+                .iter()
+                .any(|p| group_member_matches_slot(p, &target, &self.pins, &self.running_windows))
+        }) {
+            if !group
+                .executable_paths
+                .iter()
+                .any(|p| group_member_matches_slot(p, &dragged, &self.pins, &self.running_windows))
+            {
+                group.executable_paths.push(dragged_path);
+            }
+        } else if let Some(group) = self.settings.app_groups.iter_mut().find(|g| {
+            g.executable_paths
+                .iter()
+                .any(|p| group_member_matches_slot(p, &dragged, &self.pins, &self.running_windows))
+        }) {
+            if !group
+                .executable_paths
+                .iter()
+                .any(|p| group_member_matches_slot(p, &target, &self.pins, &self.running_windows))
+            {
+                group.executable_paths.push(target_path);
+            }
+        } else {
+            let name = match (target.label.trim(), dragged.label.trim()) {
+                ("", "") => format!("Group {}", self.settings.app_groups.len() + 1),
+                (a, "") => a.to_owned(),
+                ("", b) => b.to_owned(),
+                (a, b) => format!("{a} + {b}"),
+            };
+            let base_id = name
+                .to_lowercase()
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                .collect::<String>();
+            let mut id = if base_id.trim_matches('-').is_empty() {
+                format!("group-{}", self.settings.app_groups.len() + 1)
+            } else {
+                base_id
+            };
+            let mut suffix = 2usize;
+            while self
+                .settings
+                .app_groups
+                .iter()
+                .any(|g| g.id.eq_ignore_ascii_case(&id))
+            {
+                id = format!("group-{suffix}");
+                suffix += 1;
+            }
+            self.settings
+                .app_groups
+                .push(opentaskbar_core::settings::DockAppGroup {
+                    id,
+                    name,
+                    executable_paths: vec![target_path, dragged_path],
+                });
+        }
+        self.save_and_reload_settings();
+        true
     }
 
     /// Keeps a group's persisted member order in sync when a drag reorders two
@@ -6577,17 +7829,38 @@ impl DockState {
     }
 
     fn finish_drag(&mut self) -> bool {
-        let Some(drag) = self.drag.take() else {
+        let Some(drag) = self.drag else {
             return false;
         };
-        if drag.active {
-            self.persist_pin_order();
+        unsafe {
+            let _ = KillTimer(self.hwnd as HWND, TIMER_DRAG_HOVER);
+            let _ = KillTimer(self.hwnd as HWND, TIMER_DRAG_MERGE);
         }
         self.drag_hover_started = None;
-        unsafe {
-            KillTimer(self.hwnd as HWND, TIMER_DRAG_HOVER);
+        if drag.active {
+            if let Some(target_idx) = drag.merge_target {
+                self.drag = None;
+                self.merge_slots_into_app_group(drag.idx, target_idx);
+                return true;
+            }
+            // Seed seamless drag landing before clearing `self.drag` so the real
+            // icon glides smoothly from the floating ghost's position & scale into
+            // its slot with zero teleport.
+            let target_center_x = self.live_slot_center_x(drag.idx);
+            let ghost_center_x = drag.current_x - drag.grab_offset_x;
+            let animate = self.animations_effective();
+            if animate && let Some(slot) = self.slots.get_mut(drag.idx) {
+                slot.slide_x = (ghost_center_x - target_center_x).clamp(-600.0, 600.0);
+                slot.slide_vel_x = 0.0;
+                slot.scale = 1.14;
+                slot.scale_velocity = 0.0;
+            }
+            self.drag = None;
+            self.persist_pin_order();
+            return true;
         }
-        drag.active
+        self.drag = None;
+        false
     }
 
     fn fallback_surface_for(&mut self, label: &str) -> Option<IDCompositionSurface> {
@@ -6657,13 +7930,14 @@ impl DockState {
             } else {
                 visual.bg.hide();
             }
-            let dim = base * if pressed { 0.56 } else { 0.64 };
+            let dim = base * 0.64 * visual.hover_scale * visual.press_scale;
+            let press_dip = (1.0 - visual.press_scale) * 8.0;
             let scale = dim * dpi / icon_cache::ICON_PX as f32;
             visual.icon.set_transform(
                 scale,
                 scale,
                 (center - dim * 0.5) * dpi,
-                (icon_top + (base - dim) * 0.5) * dpi,
+                (icon_top + (base - dim) * 0.5 + press_dip) * dpi,
             );
         }
     }
@@ -6716,14 +7990,14 @@ impl DockState {
             } else {
                 visual.bg.hide();
             }
-            let press = if pressed { 0.88 } else { 1.0 };
-            let dim = icon_size * visual.scale.max(1.0) * press;
+            let dim = icon_size * visual.scale.max(1.0) * visual.press_scale;
+            let press_dip = (1.0 - visual.press_scale) * 14.0;
             let center = (left + right) * 0.5;
             visual.icon.set_transform(
                 dim * dpi / icon_px,
                 dim * dpi / icon_px,
                 (center - dim * 0.5) * dpi,
-                (icon_base_bottom - dim) * dpi,
+                (icon_base_bottom - dim + press_dip) * dpi,
             );
         }
         for visual in self.stack_visuals.iter().skip(rects.len()) {
@@ -6784,6 +8058,16 @@ impl DockState {
         let hide_y_px = hide_y_px + (burn_dy as f32 * dpi).round();
         self.dcomp.set_root_offset_x(hide_x_px);
         self.dcomp.set_root_offset_y(hide_y_px);
+        let hide_opacity = (1.0 - self.hide_progress * 0.85).clamp(0.0, 1.0);
+        if (hide_opacity - self.hide_opacity_applied).abs() > f32::EPSILON {
+            let target_alpha = (self.ambient_opacity * hide_opacity).clamp(0.0, 1.0);
+            self.dcomp
+                .animate_root_opacity(target_alpha, target_alpha, 0.0);
+            if let Some(ref mut glass) = self.spatial_glass {
+                glass.set_opacity(target_alpha);
+            }
+            self.hide_opacity_applied = hide_opacity;
+        }
 
         // 1. 3-piece pill transform + Clear Crystal Spatial Glass host sync (Glass mode only).
         let cap_w_px = self.pill.cap_w_px;
@@ -6792,8 +8076,9 @@ impl DockState {
         let pill_w_px = (pill_w * dpi).round().max(cap_w_px * 2.0 + 1.0);
         let pill_h_px = (pill_h * dpi).round().max(1.0);
         let center_w_px = (pill_w_px - cap_w_px * 2.0).max(1.0);
+        let glass_animating = self.is_animating() || self.resize_drag.is_some();
         if let Some(ref mut glass) = self.spatial_glass {
-            glass.sync_rect(
+            glass.sync_rect_quantized(
                 pill_left_px,
                 pill_top_px,
                 pill_w_px,
@@ -6802,6 +8087,7 @@ impl DockState {
                 dpi,
                 hide_x_px,
                 hide_y_px,
+                glass_animating,
             );
         }
         self.pill
@@ -6854,12 +8140,9 @@ impl DockState {
                 self.shell_bgs[i].hide();
             }
 
-            // Centered micro-lift on hover and tactile settle on press (no bottom-anchored fisheye).
-            let scale = if pressed {
-                0.92
-            } else {
-                self.shell_scales[i].clamp(0.92, 1.07)
-            };
+            let press_scale = self.shell_press_scales[i];
+            let scale = self.shell_scales[i] * press_scale;
+            let press_dip_px = (1.0 - press_scale) * 10.0 * dpi;
             let drawn_px = glyph_surf_px * scale;
             let lift_px = if pressed {
                 0.6 * dpi
@@ -6867,7 +8150,7 @@ impl DockState {
                 -1.8 * hover_t * dpi
             };
             let gx_px = box_x_px + (box_sz_px - drawn_px) * 0.5;
-            let gy_px = box_y_px + (box_sz_px - drawn_px) * 0.5 + lift_px;
+            let gy_px = box_y_px + (box_sz_px - drawn_px) * 0.5 + lift_px + press_dip_px;
             self.shell_icons[i].set_transform(scale, scale, gx_px, gy_px);
         }
 
@@ -6924,31 +8207,38 @@ impl DockState {
         );
         // An inset edge sits inside the pill's straight section: give it a crisp
         // vertical cut instead of a second rounded cap next to the chevron.
-        square_inset_clip_corners(
-            &self.pill_scroll_clip,
-            chevron_left_dips > 0.0,
-            chevron_right_dips > 0.0,
-        );
-        square_inset_clip_corners(
-            &self.scroll_clip,
-            chevron_left_dips > 0.0,
-            chevron_right_dips > 0.0,
-        );
+        let inset_pair = (chevron_left_dips > 0.0, chevron_right_dips > 0.0);
+        if inset_pair.0 || inset_pair.1 {
+            square_inset_clip_corners(&self.pill_scroll_clip, inset_pair.0, inset_pair.1);
+            square_inset_clip_corners(&self.scroll_clip, inset_pair.0, inset_pair.1);
+        }
+        if inset_pair != self.last_scroll_clip_inset {
+            self.last_scroll_clip_inset = inset_pair;
+            self.dcomp.mark_dirty();
+        }
 
         // 3. Unified app slots (inside clipped scroll container).
         let active_drag = self.drag.filter(|d| d.active);
         let mut cursor_x = sm.apps_start_x;
         let slot_count = self.slots.len().min(self.slot_visuals.len());
         let slot_widths = self.slot_widths(now);
+        let dot_surf_w_px = (16.0 * dpi).ceil();
+        let dot_surf_h_px = (3.5 * dpi).ceil();
         for (idx, &slot_w) in slot_widths.iter().enumerate().take(slot_count) {
             let dragging_this = active_drag.is_some_and(|d| d.idx == idx);
-            let pressed = self.pressed_idx == Some(idx) && !dragging_this;
-            let press_factor = if pressed { 0.88 } else { 1.0 };
+            let press_factor = self.slots[idx].press_scale;
+            let press_dip_dips = (1.0 - press_factor) * 14.0;
             // Icon artwork is smaller than the cell (reference icon 28/34/38 vs cell 38/44/50).
             let dim = icon_size * self.slots[idx].scale * press_factor;
-            let bounce = bounce_offset_dips(self.slots[idx].bounce_started).unwrap_or(0.0);
-            let lift =
-                (self.slot_lift(&self.slots[idx]) - if pressed { 2.0 } else { 0.0 }).max(0.0);
+            let bounce = slot_bounce_offset_dips(
+                self.slots[idx].bounce_started,
+                self.slots[idx].bounce_kind,
+                now,
+            )
+            .unwrap_or(0.0);
+            let attn_hop = attention_hop_dips(self.slots[idx].attention_started, now);
+            let total_hop = bounce + attn_hop;
+            let lift = self.slot_lift(&self.slots[idx]);
             let slide_x = self.slots[idx].slide_x;
             // `ApplicationIconProvider.UseHoverIcon`: only swap when a hover
             // variant actually exists and the icon is magnified by the pointer.
@@ -6967,17 +8257,31 @@ impl DockState {
                 base_source
             };
             let source_ref = source_key.as_str();
-            let running = !self.slots[idx].windows.is_empty();
-            let active = self.slots[idx].is_foreground;
             let close = close_progress(self.slots[idx].close_started, now);
             let exiting = self.slots[idx].is_exiting();
-            if exiting || self.slot_visuals[idx].fading {
-                self.slot_visuals[idx].icon.set_opacity(if exiting {
-                    1.0 - close.powi(2)
-                } else {
-                    1.0
-                });
-                self.slot_visuals[idx].fading = exiting;
+            let open_p = open_progress(self.slots[idx].open_started, now);
+            let opening = self.slots[idx].open_started.is_some() && !exiting;
+            let open_eased = cubic_ease_out(open_p);
+            let open_scale = if opening {
+                0.45 + 0.55 * open_eased
+            } else {
+                1.0
+            };
+            let open_rise = if opening {
+                (1.0 - open_eased) * 8.0
+            } else {
+                0.0
+            };
+            let desired_opacity = if exiting {
+                1.0 - close.powi(2)
+            } else if opening {
+                (open_p * 1.4).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            if exiting || opening || self.slot_visuals[idx].fading {
+                self.slot_visuals[idx].icon.set_opacity(desired_opacity);
+                self.slot_visuals[idx].fading = exiting || opening;
             }
 
             let loaded_icon = self.icon_surfaces.get(source_ref);
@@ -7000,12 +8304,16 @@ impl DockState {
                 self.slot_visuals[idx].bound_surface_gen = surface_gen;
             }
 
+            let layout_frac = self.slots[idx].layout_fraction(now);
             if dragging_this {
                 if let Some(sec) = &self.slot_visuals[idx].secondary_icon {
                     sec.hide();
                 }
                 self.slot_visuals[idx].icon.hide();
                 self.slot_visuals[idx].dot.hide();
+                if let Some(badge) = &self.slot_visuals[idx].badge {
+                    badge.hide();
+                }
             } else {
                 let pulse = (close * std::f32::consts::PI).sin().max(0.0);
                 let (width, height, sink) = if exiting {
@@ -7013,18 +8321,15 @@ impl DockState {
                     let remaining = (1.0 - close).max(0.0);
                     (dim * remaining, dim * remaining, dim * 0.22 * close)
                 } else {
-                    (
-                        dim * (1.0 - 0.16 * pulse),
-                        dim * (1.0 - 0.16 * pulse),
-                        dim * 0.08 * pulse,
-                    )
+                    let s = dim * open_scale * (1.0 - 0.16 * pulse);
+                    (s, s, dim * 0.08 * pulse)
                 };
-                let slot_center = cursor_x + slot_w * self.slots[idx].layout_fraction(now) * 0.5;
-                // Side docks bounce away from their screen edge, bottom docks bounce upward.
-                let bounce_dx = if vertical {
-                    bounce_direction(edge) * bounce
+                let slot_center = cursor_x + slot_w * layout_frac * 0.5;
+                // Inward bounce away from the screen edge on every dock edge.
+                let (bounce_dx, bounce_dy) = if vertical {
+                    (bounce_direction(edge) * total_hop, 0.0)
                 } else {
-                    0.0
+                    (0.0, bounce_direction(edge) * total_hop)
                 };
                 let has_secondary = self.slots[idx].secondary_icon_source.is_some();
                 let (pri_w, pri_h, pri_dx, pri_dy) = if has_secondary {
@@ -7033,7 +8338,11 @@ impl DockState {
                     (width, height, 0.0, 0.0)
                 };
                 let ix = slot_center + slide_x + bounce_dx - pri_w * 0.5 + pri_dx;
-                let iy = icon_base_bottom - lift * self.slots[idx].layout_fraction(now) + sink
+                let iy = icon_base_bottom - lift * layout_frac
+                    + bounce_dy
+                    + press_dip_dips
+                    + open_rise
+                    + sink
                     - pri_h
                     + pri_dy;
                 let icon_px = icon_cache::ICON_PX as f32;
@@ -7066,10 +8375,8 @@ impl DockState {
                         let sec_w = width * 0.86;
                         let sec_h = height * 0.86;
                         let sec_x = slot_center + slide_x + bounce_dx - sec_w * 0.5 + width * 0.13;
-                        let sec_y = icon_base_bottom - lift * self.slots[idx].layout_fraction(now)
-                            + sink
-                            - height * 0.98;
-                        sec_node.set_opacity(if exiting { 1.0 - close.powi(2) } else { 0.94 });
+                        let sec_y = iy + pri_h - pri_dy - height * 0.98;
+                        sec_node.set_opacity(0.94 * desired_opacity);
                         sec_node.set_transform(
                             sec_w * dpi / icon_px,
                             sec_h * dpi / icon_px,
@@ -7088,37 +8395,61 @@ impl DockState {
                     iy * dpi,
                 );
 
-                let desired_dot = if !running {
-                    0
-                } else if active {
-                    2
-                } else {
-                    1
-                };
-                if self.slot_visuals[idx].bound_dot_state != desired_dot {
-                    match desired_dot {
-                        2 => self.slot_visuals[idx]
-                            .dot
-                            .set_content(Some(&self.dot_active)),
-                        1 => self.slot_visuals[idx]
-                            .dot
-                            .set_content(Some(&self.dot_running)),
-                        _ => self.slot_visuals[idx].dot.set_content(None),
-                    }
-                    self.slot_visuals[idx].bound_dot_state = desired_dot;
-                }
-                if desired_dot == 0 {
+                // Distortion-free active indicator morph (symmetric rounded clip on 16 DIP pill).
+                let presence = self.slots[idx].indicator_presence;
+                let active_t = self.slots[idx].indicator_active;
+                let attention = self.slots[idx].attention_active;
+                if presence <= 0.01 {
                     self.slot_visuals[idx].dot.hide();
                 } else {
-                    let dot_w = if desired_dot == 2 { 16.0 } else { 6.0 };
-                    // Same layout fraction as the icon center, so a closing slot's
-                    // dot stays centered under its shrinking icon.
-                    let dx = slot_center + slide_x - dot_w * 0.5;
-                    self.slot_visuals[idx].dot.set_transform(
-                        1.0,
-                        1.0,
-                        (dx * dpi).round(),
-                        (dot_top * dpi).round(),
+                    let desired_dot = if attention { 2 } else { 1 };
+                    if self.slot_visuals[idx].bound_dot_state != desired_dot {
+                        match desired_dot {
+                            2 => self.slot_visuals[idx]
+                                .dot
+                                .set_content(Some(&self.dot_attention)),
+                            _ => self.slot_visuals[idx]
+                                .dot
+                                .set_content(Some(&self.dot_active)),
+                        }
+                        self.slot_visuals[idx].bound_dot_state = desired_dot;
+                    }
+                    let vis_w_px = (6.0 + 10.0 * active_t) * dpi;
+                    let clip_l = (dot_surf_w_px - vis_w_px) * 0.5;
+                    let clip_r = clip_l + vis_w_px;
+                    if let Some(ref clip) = self.slot_visuals[idx].dot_clip {
+                        DcompEngine::update_rounded_clip_rect(
+                            clip,
+                            clip_l,
+                            0.0,
+                            clip_r,
+                            dot_surf_h_px,
+                            1.75 * dpi,
+                            1.75 * dpi,
+                        );
+                    }
+                    let dot_scale = 0.5 + 0.5 * presence;
+                    let dot_opacity = if attention {
+                        if let Some(started) = self.slots[idx].attention_started {
+                            let phase = (now.saturating_duration_since(started).as_secs_f32()
+                                * std::f32::consts::TAU
+                                / 1.5)
+                                .cos();
+                            (0.85 + 0.15 * phase) * presence
+                        } else {
+                            presence
+                        }
+                    } else {
+                        (0.55 + 0.45 * active_t) * presence
+                    };
+                    let dx_px = (slot_center + slide_x) * dpi - dot_surf_w_px * 0.5 * dot_scale;
+                    let dy_px = (dot_top + 1.75) * dpi - dot_surf_h_px * 0.5 * dot_scale;
+                    self.slot_visuals[idx].dot.set_rect_and_opacity(
+                        dot_scale,
+                        dot_scale,
+                        dx_px,
+                        dy_px,
+                        dot_opacity,
                     );
                 }
 
@@ -7127,34 +8458,40 @@ impl DockState {
                 } else {
                     0
                 };
-                let badge_surface =
-                    if badge_count > 0 && self.slot_visuals[idx].badge_count != badge_count {
-                        self.dcomp
-                            .create_notification_badge_surface(badge_count, self.is_dark, dpi)
-                            .ok()
-                    } else {
-                        None
-                    };
+                let badge_surface = if badge_count > 0
+                    && badge_count != UNREAD_DOT_BADGE
+                    && self.slot_visuals[idx].badge_count != badge_count
+                {
+                    self.dcomp
+                        .create_notification_badge_surface(badge_count, self.is_dark, dpi)
+                        .ok()
+                } else {
+                    None
+                };
                 if let Some(badge) = &self.slot_visuals[idx].badge {
                     if badge_count == 0 {
                         badge.hide();
+                    } else if badge_count == UNREAD_DOT_BADGE {
+                        if self.slot_visuals[idx].badge_count != badge_count {
+                            badge.set_content(Some(&self.badge_dot_surf));
+                        }
+                        let bx = slot_center + slide_x + bounce_dx + width * 0.5 - 7.0;
+                        let by = iy - 2.0;
+                        badge.set_transform(1.0, 1.0, (bx * dpi).round(), (by * dpi).round());
                     } else {
                         if let Some(ref surface) = badge_surface {
                             badge.set_content(Some(surface));
                         }
                         let badge_px = if badge_count > 99 { 22.0 } else { 18.0 };
-                        let bx = slot_center + slide_x + width * 0.5 - badge_px * 0.6;
-                        let by = icon_base_bottom
-                            - lift * self.slots[idx].layout_fraction(now)
-                            - height
-                            - 4.0;
+                        let bx = slot_center + slide_x + bounce_dx + width * 0.5 - badge_px * 0.6;
+                        let by = iy - 4.0;
                         badge.set_transform(1.0, 1.0, (bx * dpi).round(), (by * dpi).round());
                     }
                 }
                 self.slot_visuals[idx].badge_count = badge_count;
             }
 
-            cursor_x += (slot_w + gap) * self.slots[idx].layout_fraction(now);
+            cursor_x += (slot_w + gap) * layout_frac;
         }
 
         let stack_rects = self.stack_rects_in(&sm, pill_top, pill_h);
@@ -7186,7 +8523,7 @@ impl DockState {
                 let box_y_px = (shell_top * dpi).round();
                 // Spring-driven hover/press: fade-in the pill background and
                 // apply a centered micro-lift scale identical to shell buttons.
-                let hover_t = ((self.bin_scale - 1.0) / 0.07).clamp(0.0, 1.0);
+                let hover_t = ((self.bin_hover_scale - 1.0) / 0.07).clamp(0.0, 1.0);
                 if self.pressed_bin {
                     let bg_s = 0.94_f32;
                     let bg_off = box_sz_px * (1.0 - bg_s) * 0.5;
@@ -7206,18 +8543,17 @@ impl DockState {
                 } else {
                     self.bin_bg.hide();
                 }
-                // Icon scale: spring scale modulates the optical icon size so the
-                // lift/shrink animates smoothly rather than snapping.
-                let icon_base_px = if self.bin_surf_px >= 63.0 {
-                    // Native Windows 64x64 Recycle Bin icon: match app icon optical size.
-                    (base * 0.86 * dpi).round()
+                let bin_s = self.bin_hover_scale * self.bin_press_scale;
+                let bin_dip_px = (1.0 - self.bin_press_scale) * 10.0 * dpi;
+                let target_px = if self.bin_surf_px >= 63.0 {
+                    // Native Windows 64x64 Recycle Bin icon: match app icon optical size inside button.
+                    base * 0.86 * dpi * bin_s
                 } else {
-                    glyph_surf_px
+                    glyph_surf_px * bin_s
                 };
-                let target_px = icon_base_px * self.bin_scale.clamp(0.88, 1.10);
                 let scale = target_px / self.bin_surf_px;
-                let bx_px = (box_x_px + (box_sz_px - target_px) * 0.5).round();
-                let by_px = (box_y_px + (box_sz_px - target_px) * 0.5).round();
+                let bx_px = box_x_px + (box_sz_px - target_px) * 0.5;
+                let by_px = box_y_px + (box_sz_px - target_px) * 0.5 + bin_dip_px;
                 self.bin_node.set_transform(scale, scale, bx_px, by_px);
                 right_cursor -= base + wg;
             } else {
@@ -7238,10 +8574,11 @@ impl DockState {
                 } else {
                     self.tray_bg.hide();
                 }
-                let scale = if self.pressed_tray { 0.88 } else { 1.0 };
+                let scale = self.tray_hover_scale * self.tray_press_scale;
+                let tray_dip_px = (1.0 - self.tray_press_scale) * 10.0 * dpi;
                 let drawn_px = glyph_surf_px * scale;
-                let tx_px = (box_x_px + (box_sz_px - drawn_px) * 0.5).round();
-                let ty_px = (box_y_px + (box_sz_px - drawn_px) * 0.5).round();
+                let tx_px = box_x_px + (box_sz_px - drawn_px) * 0.5;
+                let ty_px = box_y_px + (box_sz_px - drawn_px) * 0.5 + tray_dip_px;
                 self.tray_node.set_transform(scale, scale, tx_px, ty_px);
                 let tray_rect = (
                     tx_box,
@@ -7395,12 +8732,14 @@ impl DockState {
                     .tray_pin_visuals
                     .get(index)
                     .map_or("", |pin| pin.label.as_str());
-                let stack_count = self
+                // Zero synchronous filesystem I/O in `update_visuals`: read only cached count if any.
+                let cached_count = self
                     .settings
                     .user_pinned_background_apps
                     .get(index)
-                    .and_then(|path| folder_stack_preview_count(path));
-                let tooltip = stack_count.map_or_else(
+                    .and_then(|path| self.folder_snapshots.get(path))
+                    .and_then(|snap| snap.total_count);
+                let tooltip = cached_count.map_or_else(
                     || Cow::Borrowed(label),
                     |count| Cow::Owned(format!("{label} ({count})")),
                 );
@@ -7484,7 +8823,7 @@ impl DockState {
             self.tooltip_node.hide();
         }
 
-        self.dcomp.commit();
+        self.dcomp.commit_if_dirty();
     }
 
     fn cancel_preview_timers(&self) {
@@ -7758,7 +9097,55 @@ impl DockState {
     fn hide_tooltip_for_flyout(&mut self) {
         self.tooltip_node.hide();
         self.tooltip_cache = None;
-        self.dcomp.commit();
+        self.dcomp.commit_if_dirty();
+    }
+
+    /// Resolves a crisp `FlyoutIcon` for a group member path from cached raw icons
+    /// (falling back to `icon_cache::resolve_first_valid`).
+    fn resolve_group_member_flyout_icon(&self, member_path: &str) -> Option<FlyoutIcon> {
+        let mut candidates: Vec<String> = Vec::new();
+        if let Some(slot) = self.slots.iter().find(|slot| {
+            group_member_matches_slot(member_path, slot, &self.pins, &self.running_windows)
+        }) {
+            for cand in &slot.icon_candidates {
+                if !cand.trim().is_empty()
+                    && !candidates.iter().any(|c| c.eq_ignore_ascii_case(cand))
+                {
+                    candidates.push(cand.clone());
+                }
+            }
+            if !slot.icon_source.trim().is_empty()
+                && !candidates
+                    .iter()
+                    .any(|c| c.eq_ignore_ascii_case(&slot.icon_source))
+            {
+                candidates.push(slot.icon_source.clone());
+            }
+        }
+        let trimmed = member_path.trim();
+        if !trimmed.is_empty() && !candidates.iter().any(|c| c.eq_ignore_ascii_case(trimmed)) {
+            if let Some(aumid) = apps_folder_aumid_from_spec(trimmed) {
+                for cand in pins::icon_candidates_for_app(Some(aumid), "", Some(trimmed)) {
+                    if !candidates.iter().any(|c| c.eq_ignore_ascii_case(&cand)) {
+                        candidates.push(cand);
+                    }
+                }
+            }
+            if !candidates.iter().any(|c| c.eq_ignore_ascii_case(trimmed)) {
+                candidates.push(trimmed.to_owned());
+            }
+        }
+        for cand in &candidates {
+            if let Some(raw) = icon_cache::read_cached_raw(cand) {
+                return Some(FlyoutIcon {
+                    width: raw.width,
+                    height: raw.height,
+                    bgra: raw.pixels.to_vec(),
+                });
+            }
+        }
+        icon_cache::resolve_first_valid(&candidates, icon_cache::ICON_PX)
+            .map(flyout_icon_from_tuple)
     }
 
     /// WS-10: a group flyout row with several live windows opens the picker
@@ -7784,12 +9171,7 @@ impl DockState {
                 })
                 .collect();
             live_total += live.len();
-            let icon = icon_cache::lookup_memory_cached(path, icon_cache::ICON_PX)
-                .map(flyout_icon_from_tuple)
-                .or_else(|| {
-                    icon_cache::instant_generic_icon_for_path(Path::new(path), false)
-                        .map(flyout_icon_from_tuple)
-                });
+            let icon = self.resolve_group_member_flyout_icon(path);
             blocks.push(FlyoutBlock::ActionRow {
                 id: GROUP_FLYOUT_ROW_ID_BASE + offset as u32,
                 title: group_member_title(path, &self.slots),
@@ -7981,8 +9363,14 @@ impl DockState {
 
         let now = Instant::now();
         let cached_snap = self.folder_snapshots.get(&path).cloned();
-        let scan_gen = self.folder_snapshots.generation(&path);
         let needs_scan = cached_snap.as_ref().is_none_or(|snap| !snap.is_fresh(now));
+        let scan_gen = if needs_scan {
+            self.folder_snapshots
+                .mark_in_flight(&path)
+                .unwrap_or_else(|| self.folder_snapshots.generation(&path))
+        } else {
+            self.folder_snapshots.generation(&path)
+        };
         let mut current_entries: Option<Vec<layout::StackEntry>> = match cached_snap.as_ref() {
             Some(snap) => snap
                 .entries
@@ -8028,12 +9416,10 @@ impl DockState {
             .name("dock-stack-hydrate".to_owned())
             .spawn(move || {
                 let entries = if needs_scan {
-                    let scanned = read_stack_entries(&worker_path);
+                    let scanned =
+                        read_stack_entries_bounded(&worker_path, layout::STACK_FLYOUT_MAX_ITEMS);
                     let (ordered, snap_result) = match scanned {
-                        Some(raw) => {
-                            let total_count = raw.len();
-                            let ordered =
-                                layout::order_stack_entries(raw, layout::STACK_FLYOUT_MAX_ITEMS);
+                        Some((ordered, total_count)) => {
                             let res = FolderSnapshotResult {
                                 key: worker_key,
                                 generation: scan_gen,
@@ -8517,6 +9903,7 @@ impl DockState {
             self.hide_preview_now();
             self.update_drag(mx);
             self.cancel_widget_hover();
+            self.update_visuals();
             self.ensure_animation();
             return;
         }
@@ -8813,7 +10200,7 @@ impl DockState {
             self.handle_mouse_leave();
         } else if (self.slots.iter().any(|s| (s.scale - 1.0).abs() > 0.004)
             || self.shell_scales.iter().any(|s| (s - 1.0).abs() > 0.004)
-            || (self.bin_scale - 1.0).abs() > 0.004
+            || (self.bin_hover_scale - 1.0).abs() > 0.004
             || self
                 .stack_visuals
                 .iter()
@@ -8899,6 +10286,7 @@ impl DockState {
             }
         }
         self.pressed_shell = Some(shell);
+        self.ensure_animation();
         self.update_visuals();
     }
 
@@ -8941,6 +10329,7 @@ impl DockState {
         let (tray_rc, bin_rc, wrects) = self.right_widget_rects_dips();
         if let Some(index) = self.hit_stack(mx, my) {
             self.pressed_stack = Some(index);
+            self.ensure_animation();
             self.update_visuals();
             return;
         }
@@ -8950,16 +10339,19 @@ impl DockState {
                 .user_pinned_background_apps
                 .get(index)
                 .cloned();
+            self.ensure_animation();
             self.update_visuals();
             return;
         }
         if Self::hit_rect_in_vp(&sm, tray_rc, mx, my) {
             self.pressed_tray = true;
+            self.ensure_animation();
             self.update_visuals();
             return;
         }
         if Self::hit_rect_in_vp(&sm, bin_rc, mx, my) {
             self.pressed_bin = true;
+            self.ensure_animation();
             self.update_visuals();
             return;
         }
@@ -8991,7 +10383,10 @@ impl DockState {
                 current_x: mx,
                 grab_offset_x: mx - center,
                 active: false,
+                merge_candidate: None,
+                merge_target: None,
             });
+            self.ensure_animation();
             self.update_visuals();
         }
     }
@@ -9048,6 +10443,8 @@ impl DockState {
                 &opentaskbar_core::settings::settings_path(),
                 &self.settings,
             );
+            // Snap quantized SpatialGlass surfaces to the final resized pill width.
+            self.update_visuals();
             return;
         }
         if let Some(is_next) = self.pressed_scroll.take() {
@@ -9060,6 +10457,12 @@ impl DockState {
         // Shell buttons are resolved before widgets/tray so a trailing Start
         // button cannot be swallowed by an overlapping widget chip.
         if let Some(shell) = self.pressed_shell.take() {
+            if self.animations_effective() {
+                let i = shell.index();
+                self.shell_press_scales[i] = self.shell_press_scales[i].min(0.92);
+                self.shell_press_vels[i] = self.shell_press_vels[i].min(-1.8);
+            }
+            self.ensure_animation();
             self.update_visuals();
             if self.hit_shell_button(mx, my) == Some(shell) {
                 // Re-publish the resting-layout anchors so the Start/Search flyout
@@ -9079,6 +10482,13 @@ impl DockState {
         let sm = self.live_scroll_metrics();
         let (tray_rc, bin_rc, wrects) = self.right_widget_rects_dips();
         if let Some(index) = self.pressed_stack.take() {
+            if self.animations_effective()
+                && let Some(sv) = self.stack_visuals.get_mut(index)
+            {
+                sv.press_scale = sv.press_scale.min(0.92);
+                sv.press_vel = sv.press_vel.min(-1.8);
+            }
+            self.ensure_animation();
             self.update_visuals();
             if self.hit_stack(mx, my) == Some(index) {
                 self.open_stack_flyout(index);
@@ -9086,6 +10496,18 @@ impl DockState {
             return;
         }
         if let Some(path) = self.pressed_tray_pin.take() {
+            if self.animations_effective()
+                && let Some(pos) = self
+                    .settings
+                    .user_pinned_background_apps
+                    .iter()
+                    .position(|p| p.eq_ignore_ascii_case(&path))
+                && let Some(pin) = self.tray_pin_visuals.get_mut(pos)
+            {
+                pin.press_scale = pin.press_scale.min(0.92);
+                pin.press_vel = pin.press_vel.min(-1.8);
+            }
+            self.ensure_animation();
             self.update_visuals();
             if self.hit_tray_pin(tray_rc, mx, my).is_some_and(|index| {
                 self.settings.user_pinned_background_apps[index].eq_ignore_ascii_case(&path)
@@ -9096,6 +10518,11 @@ impl DockState {
         }
         if self.pressed_tray {
             self.pressed_tray = false;
+            if self.animations_effective() {
+                self.tray_press_scale = self.tray_press_scale.min(0.92);
+                self.tray_press_vel = self.tray_press_vel.min(-1.8);
+            }
+            self.ensure_animation();
             self.update_visuals();
             if !self.hover_flyout_open
                 && let Some(rc) = tray_rc
@@ -9128,6 +10555,11 @@ impl DockState {
         }
         if self.pressed_bin {
             self.pressed_bin = false;
+            if self.animations_effective() {
+                self.bin_press_scale = self.bin_press_scale.min(0.92);
+                self.bin_press_vel = self.bin_press_vel.min(-1.8);
+            }
+            self.ensure_animation();
             self.update_visuals();
             if Self::hit_rect_in_vp(&sm, bin_rc, mx, my) {
                 pins::launch("shell:RecycleBinFolder".to_owned());
@@ -9202,15 +10634,35 @@ impl DockState {
         if let Some(idx) = clicked_idx
             && let Some(slot) = self.slots.get_mut(idx)
         {
-            slot.bounce_started = Some(Instant::now());
             let group_index = slot.group_index;
+            let shift = win32::is_shift_down();
+            let ctrl = win32::is_ctrl_down();
             let hwnds = slot.hwnds();
             let slot_windows = slot.windows.clone();
             let launch_path = slot.launch_path.clone();
-            let shift = win32::is_shift_down();
-            let ctrl = win32::is_ctrl_down();
             let identities: Vec<(usize, u32)> =
                 slot.windows.iter().map(|w| (w.hwnd, w.pid)).collect();
+            let animations_on = effective_animations_enabled(
+                self.settings.animations_enabled,
+                self.settings.focus_mode,
+            );
+            if animations_on {
+                // Inject crisp tap impulse so ultra-fast clicks always feel tactile.
+                slot.press_scale = slot.press_scale.min(0.92);
+                slot.press_vel = slot.press_vel.min(-1.8);
+                if hwnds.is_empty() || shift {
+                    // Cold launch or Shift+click new instance: 2-arc parabolic gravity bounce.
+                    slot.bounce_started = Some(Instant::now());
+                    slot.bounce_kind = BounceKind::Launch;
+                } else if hwnds.len() == 1 && unsafe { IsIconic(hwnds[0] as HWND) != 0 } {
+                    // Restoring a minimized window: crisp 0.26s hop.
+                    slot.bounce_started = Some(Instant::now());
+                    slot.bounce_kind = BounceKind::Restore;
+                } else {
+                    // Already-running visible window click: no full launch bounce.
+                    slot.bounce_started = None;
+                }
+            }
             self.ensure_animation();
             self.update_visuals();
 
@@ -9279,7 +10731,13 @@ impl DockState {
         {
             match self.settings.middle_click_action {
                 MiddleClickAction::NewWindow => {
-                    slot.bounce_started = Some(Instant::now());
+                    if effective_animations_enabled(
+                        self.settings.animations_enabled,
+                        self.settings.focus_mode,
+                    ) {
+                        slot.bounce_started = Some(Instant::now());
+                        slot.bounce_kind = BounceKind::Launch;
+                    }
                     let launch_path = slot.launch_path.clone();
                     let window = slot.windows.first().map(|window| window.hwnd);
                     self.ensure_animation();
@@ -9398,16 +10856,152 @@ impl DockState {
         self.set_dock_pin(&pin_target, !slot.pinned);
     }
 
-    /// Entry point for notification aggregation (`RunningAppProjection.HasNotification`).
-    fn set_notification_badge(&mut self, launch_path: &str, count: u32) {
-        if let Some(slot) = self
-            .slots
-            .iter_mut()
-            .find(|s| s.launch_path.eq_ignore_ascii_case(launch_path))
-        {
-            slot.badge = count;
+    /// Matches a live or pinned slot by HWND first, then by executable path
+    /// against running windows, `launch_path`, `icon_candidates`, and real exe.
+    fn find_slot_index_for_hwnd(&self, target_hwnd: usize) -> Option<usize> {
+        if target_hwnd == 0 {
+            return None;
         }
-        self.update_visuals();
+        if let Some(idx) = self.slots.iter().position(|slot| {
+            slot.windows.iter().any(|w| w.hwnd == target_hwnd)
+                || slot.rep_hwnd == Some(target_hwnd as isize)
+        }) {
+            return Some(idx);
+        }
+        let exe = exe_path_from_hwnd(target_hwnd as HWND);
+        if exe.is_empty() || is_frame_host_exe(&exe) {
+            return None;
+        }
+        self.find_slot_index_for_path(&exe)
+    }
+
+    fn find_slot_index_for_path(&self, exe_or_launch: &str) -> Option<usize> {
+        let target = exe_or_launch.trim();
+        if target.is_empty() {
+            return None;
+        }
+        self.slots.iter().position(|slot| {
+            slot.launch_path.eq_ignore_ascii_case(target)
+                || slot
+                    .icon_candidates
+                    .iter()
+                    .any(|cand| cand.eq_ignore_ascii_case(target))
+                || slot_real_exe_path(slot, &self.pins, &self.running_windows)
+                    .is_some_and(|real| real.eq_ignore_ascii_case(target))
+                || slot.windows.iter().any(|w| {
+                    self.running_windows
+                        .iter()
+                        .find(|rw| rw.hwnd == w.hwnd)
+                        .is_some_and(|rw| {
+                            !is_frame_host_exe(&rw.exe_path)
+                                && rw.exe_path.eq_ignore_ascii_case(target)
+                        })
+                })
+        })
+    }
+
+    /// Handles Win32 `"SHELLHOOK"` messages (`HSHELL_FLASH` / `HSHELL_WINDOWACTIVATED` /
+    /// `HSHELL_RUDEAPPACTIVATED`) for app attention blink and auto-clear on focus.
+    fn handle_shell_hook(&mut self, event: usize, target_hwnd: usize) {
+        if target_hwnd == 0 {
+            return;
+        }
+        match event {
+            HSHELL_FLASH_CODE => {
+                // Ignore if the flashing window is already the foreground window.
+                if unsafe { GetForegroundWindow() } as usize == target_hwnd {
+                    return;
+                }
+                let Some(idx) = self.find_slot_index_for_hwnd(target_hwnd) else {
+                    return;
+                };
+                let animate = self.animations_effective();
+                if let Some(slot) = self.slots.get_mut(idx) {
+                    if slot.is_foreground {
+                        return;
+                    }
+                    slot.attention_active = true;
+                    slot.attention_started = if animate { Some(Instant::now()) } else { None };
+                }
+                if !self.is_suspended() {
+                    self.ensure_animation();
+                    self.update_visuals();
+                }
+            }
+            HSHELL_WINDOWACTIVATED_CODE | HSHELL_RUDEAPPACTIVATED_CODE => {
+                let Some(idx) = self.find_slot_index_for_hwnd(target_hwnd) else {
+                    return;
+                };
+                let mut changed = false;
+                let (launch_path, real_exe, candidates) = {
+                    let slot = &self.slots[idx];
+                    (
+                        slot.launch_path.clone(),
+                        slot_real_exe_path(slot, &self.pins, &self.running_windows)
+                            .map(str::to_owned),
+                        slot.icon_candidates.clone(),
+                    )
+                };
+                if let Some(slot) = self.slots.get_mut(idx)
+                    && (slot.attention_started.is_some()
+                        || slot.attention_active
+                        || slot.alert_badge > 0)
+                {
+                    slot.attention_started = None;
+                    slot.attention_active = false;
+                    slot.alert_badge = 0;
+                    let title_badge = title_badge_for_previews(&slot.windows);
+                    let next_badge = merge_slot_badge(title_badge, 0);
+                    if slot.badge != next_badge {
+                        slot.badge = next_badge;
+                    }
+                    changed = true;
+                }
+                if let Ok(mut counts) = NOTIFICATION_COUNTS.lock() {
+                    counts.retain(|(exe, _)| {
+                        !exe.eq_ignore_ascii_case(&launch_path)
+                            && real_exe
+                                .as_deref()
+                                .is_none_or(|re| !exe.eq_ignore_ascii_case(re))
+                            && !candidates.iter().any(|c| c.eq_ignore_ascii_case(exe))
+                    });
+                }
+                if changed && !self.is_suspended() {
+                    self.ensure_animation();
+                    self.update_visuals();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Entry point for notification aggregation (`RunningAppProjection.HasNotification`).
+    /// Matches by HWND first, then executable/launch/candidate path.
+    fn set_notification_badge_for(&mut self, launch_path: &str, hwnd: usize, count: u32) {
+        let idx = (hwnd != 0)
+            .then(|| self.find_slot_index_for_hwnd(hwnd))
+            .flatten()
+            .or_else(|| self.find_slot_index_for_path(launch_path));
+        let mut updated = false;
+        if let Some(idx) = idx
+            && let Some(slot) = self.slots.get_mut(idx)
+        {
+            if slot.is_foreground {
+                return;
+            }
+            slot.alert_badge = count;
+            let title_badge = title_badge_for_previews(&slot.windows);
+            slot.badge = merge_slot_badge(title_badge, count);
+            updated = true;
+        }
+        if updated && !self.is_suspended() {
+            self.update_visuals();
+        }
+    }
+
+    #[allow(dead_code)]
+    fn set_notification_badge(&mut self, launch_path: &str, count: u32) {
+        self.set_notification_badge_for(launch_path, 0, count);
     }
 
     /// O5 portable fallback: forwards flashing / alerting background windows to the
@@ -9564,7 +11158,7 @@ impl DockState {
         if self.dynamic_island.is_some() {
             self.forward_island_alerts();
         }
-        let alerts: Vec<String> = NOTIFICATION_ALERTS
+        let alerts: Vec<(String, usize)> = NOTIFICATION_ALERTS
             .lock()
             .map(|mut queue| std::mem::take(&mut *queue))
             .unwrap_or_default();
@@ -9576,23 +11170,21 @@ impl DockState {
         {
             return;
         }
-        let counts = NOTIFICATION_COUNTS.lock();
-        let mut seen: HashSet<String> = HashSet::new();
-        for path in alerts {
-            if !seen.insert(path.clone()) {
+        let counts_snapshot: Vec<(String, u32)> = NOTIFICATION_COUNTS
+            .lock()
+            .map(|entries| entries.clone())
+            .unwrap_or_default();
+        let mut seen: HashSet<(String, usize)> = HashSet::new();
+        for (path, alert_hwnd) in alerts {
+            if !seen.insert((path.clone(), alert_hwnd)) {
                 continue;
             }
-            let count = counts
-                .as_ref()
-                .ok()
-                .and_then(|entries| {
-                    entries
-                        .iter()
-                        .find(|(exe, _)| exe == &path)
-                        .map(|(_, count)| *count)
-                })
+            let count = counts_snapshot
+                .iter()
+                .find(|(exe, _)| exe.eq_ignore_ascii_case(&path))
+                .map(|(_, count)| *count)
                 .unwrap_or(1);
-            self.set_notification_badge(&path, count);
+            self.set_notification_badge_for(&path, alert_hwnd, count);
         }
     }
 
@@ -10291,6 +11883,7 @@ impl DockState {
             ContextAction::ShowDesktop => opentaskbar_shell::taskbar::show_desktop(),
             ContextAction::RestoreTaskbar => opentaskbar_shell::taskbar::restore_from_journal(),
             ContextAction::Exit => {
+                REBUILD_DOCKS.store(false, Ordering::SeqCst);
                 opentaskbar_shell::taskbar::end_replacement();
                 unsafe { PostQuitMessage(0) };
             }
@@ -10327,14 +11920,27 @@ impl DockState {
         let Some(idx) = self.keyboard_idx else {
             return;
         };
+        let animations_on = self.animations_effective();
         let Some(slot) = self.slots.get_mut(idx) else {
             return;
         };
-        slot.bounce_started = Some(Instant::now());
         let slot_windows = slot.windows.clone();
         let identities: Vec<(usize, u32)> = slot.windows.iter().map(|w| (w.hwnd, w.pid)).collect();
         let launch_path = slot.launch_path.clone();
         let hwnds = slot.hwnds();
+        if animations_on {
+            slot.press_scale = slot.press_scale.min(0.92);
+            slot.press_vel = slot.press_vel.min(-1.8);
+            if hwnds.is_empty() {
+                slot.bounce_started = Some(Instant::now());
+                slot.bounce_kind = BounceKind::Launch;
+            } else if hwnds.len() == 1 && unsafe { IsIconic(hwnds[0] as HWND) != 0 } {
+                slot.bounce_started = Some(Instant::now());
+                slot.bounce_kind = BounceKind::Restore;
+            } else {
+                slot.bounce_started = None;
+            }
+        }
         self.ensure_animation();
         self.update_visuals();
         // Keyboard activation of a secondary dock slot uses the same picker path.
@@ -10439,6 +12045,10 @@ impl DockState {
         self.resize_drag = None;
         self.scroll_pan = None;
         self.drag_hover_started = None;
+        unsafe {
+            let _ = KillTimer(self.hwnd as HWND, TIMER_DRAG_HOVER);
+            let _ = KillTimer(self.hwnd as HWND, TIMER_DRAG_MERGE);
+        }
         self.session_max_scale = layout::HOVER_SCALE;
         self.hide_preview_now();
         self.hovered_shell = None;
@@ -10466,26 +12076,36 @@ impl DockState {
         // Session switch/lock is a genuine shell change: request a rescan, still
         // subject to the 1 s minimum interval.
         self.overlap_dirty = true;
-        self.evaluate_auto_hide();
-        self.ensure_animation();
-        self.update_visuals();
+        if !self.is_suspended() {
+            self.evaluate_auto_hide();
+            self.ensure_animation();
+            self.update_visuals();
+        }
     }
 }
 
 impl Drop for DockState {
     fn drop(&mut self) {
+        if self.power_notify != 0 {
+            unsafe {
+                let _ = UnregisterPowerSettingNotification(self.power_notify);
+            }
+            self.power_notify = 0;
+        }
         self.shutdown.store(true, Ordering::Relaxed);
         let (lock, cvar) = &*self.anim_signal;
-        if let Ok(mut guard) = lock.lock() {
-            *guard = true;
-            cvar.notify_all();
-        }
+        // Notify VSync condvar during teardown even if its mutex was poisoned.
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = true;
+        cvar.notify_all();
     }
 }
 
 thread_local! {
-    /// HWND currently owning the two global hotkeys (only the primary dock registers).
+    /// HWND currently owning the global hotkeys (only the primary dock registers).
     static HOTKEY_OWNER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// True while the GPUI Settings hotkey recorder has suspended global hotkeys.
+    static HOTKEYS_SUSPENDED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Releases every global hotkey id this process may have registered on `hwnd`.
@@ -10507,6 +12127,9 @@ fn register_global_hotkeys(hwnd: HWND, settings: &DockSettings) {
         unregister_global_hotkeys(previous as HWND);
     }
     unregister_global_hotkeys(hwnd);
+    if HOTKEYS_SUSPENDED.get() {
+        return;
+    }
     unsafe {
         let launcher = settings.launcher_binding();
         let dock = settings.dock_binding();
@@ -10749,10 +12372,10 @@ unsafe extern "system" {
     fn UnhookWinEvent(hook: HANDLE) -> i32;
 }
 
-/// Alert queue and per-executable counts shared by the WinEvent callback and
-/// the dock UI threads. The callback only records a path and posts a message;
-/// no badge surface is created off-thread.
-static NOTIFICATION_ALERTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Alert queue `(exe_path, hwnd)` and per-executable counts shared by the WinEvent
+/// callback and the dock UI threads. The callback only records a path/hwnd and posts
+/// a message; no badge surface is created off-thread.
+static NOTIFICATION_ALERTS: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
 static NOTIFICATION_COUNTS: Mutex<Vec<(String, u32)>> = Mutex::new(Vec::new());
 /// `(executable path, alerting window)` for the Dynamic Island notification pills; filled
 /// only while `ISLAND_ALERTS_ENABLED` and bounded by `MAX_ISLAND_ALERTS`.
@@ -10795,12 +12418,18 @@ unsafe extern "system" fn notification_alert_hook(
     if id_object != OBJID_WINDOW || hwnd.is_null() {
         return;
     }
+    if unsafe { GetForegroundWindow() } == hwnd {
+        return;
+    }
     let path = exe_path_from_hwnd(hwnd);
     if path.is_empty() {
         return;
     }
     if let Ok(mut counts) = NOTIFICATION_COUNTS.lock() {
-        if let Some(entry) = counts.iter_mut().find(|(exe, _)| exe == &path) {
+        if let Some(entry) = counts
+            .iter_mut()
+            .find(|(exe, _)| exe.eq_ignore_ascii_case(&path))
+        {
             entry.1 = layout::notification_badge_count(entry.1, 1);
         } else {
             counts.push((path.clone(), 1));
@@ -10815,7 +12444,7 @@ unsafe extern "system" fn notification_alert_hook(
         queue.push((path.clone(), hwnd as isize));
     }
     if let Ok(mut queue) = NOTIFICATION_ALERTS.lock() {
-        queue.push(path);
+        queue.push((path, hwnd as usize));
     }
     DOCK_HWNDS.with(|list| {
         for dock in list.borrow().iter() {
@@ -11024,6 +12653,21 @@ unsafe extern "system" fn wnd_proc(
         }
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     };
+    if msg == WM_CREATE {
+        if lparam != 0 {
+            let cs = unsafe { &*(lparam as *const CREATESTRUCTW) };
+            if !cs.lpCreateParams.is_null() {
+                if SHELLHOOK_MSG.load(Ordering::Relaxed) == 0 {
+                    let shell_msg = unsafe { RegisterWindowMessageW(wide("SHELLHOOK").as_ptr()) };
+                    SHELLHOOK_MSG.store(shell_msg, Ordering::Relaxed);
+                }
+                unsafe {
+                    let _ = RegisterShellHookWindow(hwnd);
+                }
+            }
+        }
+        return 0;
+    }
     let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut DockState };
     if ptr.is_null() {
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
@@ -11034,6 +12678,30 @@ unsafe extern "system" fn wnd_proc(
         if wparam != state.hwnd {
             state.reload_settings_live();
         }
+        return 0;
+    }
+    let hotkey_capture_msg = HOTKEY_CAPTURE_MSG.load(Ordering::Relaxed);
+    if msg != 0 && msg == hotkey_capture_msg {
+        if HOTKEY_OWNER.get() == state.hwnd {
+            if wparam != 0 {
+                HOTKEYS_SUSPENDED.set(true);
+                unregister_global_hotkeys(hwnd);
+                unsafe {
+                    SetTimer(hwnd, TIMER_HOTKEY_CAPTURE, 2000, None);
+                }
+            } else {
+                HOTKEYS_SUSPENDED.set(false);
+                unsafe {
+                    let _ = KillTimer(hwnd, TIMER_HOTKEY_CAPTURE);
+                }
+                register_global_hotkeys(hwnd, &state.settings);
+            }
+        }
+        return 0;
+    }
+    let shellhook_msg = SHELLHOOK_MSG.load(Ordering::Relaxed);
+    if msg != 0 && msg == shellhook_msg {
+        state.handle_shell_hook(wparam, lparam as usize);
         return 0;
     }
 
@@ -11199,15 +12867,26 @@ unsafe extern "system" fn wnd_proc(
         WM_APP_VSYNC => {
             VSYNC_REPOST_PENDING.with(|pending| pending.set(false));
             state.tick_pending.store(false, Ordering::Release);
-            let moving = state.step_animations(Instant::now());
-            state.update_visuals();
+            if state.is_suspended() {
+                state.set_animating(false);
+                state.last_frame = None;
+                return 0;
+            }
+            let now = Instant::now();
+            if !state.is_animating() && !state.has_pending_motion(now) {
+                return 0;
+            }
+            let moving = state.step_animations(now);
             let effective = effective_animations_enabled(
                 state.settings.animations_enabled,
                 state.settings.focus_mode,
             );
             if !vsync_tick_allowed(effective, moving) {
+                // Park BEFORE submitting the final snapped frame so `sync_rect_quantized`
+                // sees `is_animating() == false` and snaps glass surfaces cleanly once.
                 state.set_animating(false);
             }
+            state.update_visuals();
             0
         }
         WM_APP_ICONS => {
@@ -11299,12 +12978,30 @@ unsafe extern "system" fn wnd_proc(
             state.handle_key_down(wparam as u16);
             0
         }
+        WM_POWERBROADCAST => {
+            if wparam as u32 == PBT_POWERSETTINGCHANGE && lparam != 0 {
+                let setting = unsafe { &*(lparam as *const POWERBROADCAST_SETTING) };
+                if guid_eq(setting.PowerSetting, GUID_SESSION_DISPLAY_STATUS) {
+                    let status = if setting.DataLength >= 4 {
+                        let ptr = std::ptr::addr_of!(setting.Data) as *const u32;
+                        unsafe { ptr.read_unaligned() }
+                    } else if setting.DataLength >= 1 {
+                        u32::from(setting.Data[0])
+                    } else {
+                        1
+                    };
+                    state.update_suspension_state(state.session_locked, status == 0);
+                }
+            }
+            1
+        }
         WM_WTSSESSION_CHANGE => {
             let event = wparam as u32;
             if matches!(event, WTS_SESSION_LOGOFF | WTS_SESSION_LOCK) {
                 // A keyup lost across the secure desktop can leave a synthetic
                 // modifier held down; release before the session is suspended.
                 opentaskbar_shell::taskbar::release_held_keys();
+                state.update_suspension_state(true, state.display_off);
             }
             if matches!(
                 event,
@@ -11319,20 +13016,60 @@ unsafe extern "system" fn wnd_proc(
                 // re-register both hotkeys and resync the cached state.
                 crate::platform::shell_shortcuts_ex::release_stuck_modifiers();
                 opentaskbar_shell::taskbar::release_held_keys();
-                if state.monitor.is_primary {
+                if !state.is_secondary {
                     register_global_hotkeys(hwnd, &state.settings);
                 }
                 state.resync_foreground_after_session();
+                state.update_suspension_state(false, state.display_off);
+            }
+            0
+        }
+        WM_TIMER if wparam == TIMER_HOTKEY_CAPTURE => {
+            HOTKEYS_SUSPENDED.set(false);
+            unsafe {
+                let _ = KillTimer(hwnd, TIMER_HOTKEY_CAPTURE);
+            }
+            if HOTKEY_OWNER.get() == state.hwnd {
+                register_global_hotkeys(hwnd, &state.settings);
+            }
+            0
+        }
+        WM_TIMER if wparam == TIMER_DRAG_MERGE => {
+            unsafe {
+                let _ = KillTimer(hwnd, TIMER_DRAG_MERGE);
+            }
+            if state.is_suspended() {
+                return 0;
+            }
+            if let Some(mut drag) = state.drag
+                && drag.active
+                && let Some(cand) = drag.merge_candidate
+                && cand != drag.idx
+                && state
+                    .slots
+                    .get(cand)
+                    .is_some_and(|s| s.pinned && !s.is_exiting())
+            {
+                drag.merge_target = Some(cand);
+                state.drag = Some(drag);
+                state.ensure_animation();
+                state.update_visuals();
             }
             0
         }
         WM_TIMER if wparam == TIMER_REVEALED_GUARD => {
+            if state.is_suspended() {
+                return 0;
+            }
             // Never mark overlap dirty here: the 200 ms tick must not turn into a
             // cross-process window scan (nor a Start-process validation).
             state.evaluate_auto_hide_guard();
             0
         }
         WM_TIMER if wparam == TIMER_HOVER_INTENT => {
+            if state.is_suspended() {
+                return 0;
+            }
             state.tick_widget_hover();
             state.open_pending_hover_flyout();
             0
@@ -11340,12 +13077,19 @@ unsafe extern "system" fn wnd_proc(
         WM_TIMER if wparam == TIMER_HIDE_DELAY => {
             // Pointer stayed outside for the full `AutoHideDelayMs` window.
             unsafe { KillTimer(hwnd, TIMER_HIDE_DELAY) };
+            if state.is_suspended() {
+                return 0;
+            }
             state.evaluate_auto_hide();
             0
         }
         WM_TIMER if wparam == TIMER_DRAG_HOVER => {
             unsafe {
                 KillTimer(hwnd, TIMER_DRAG_HOVER);
+            }
+            if state.is_suspended() {
+                state.drag_hover_started = None;
+                return 0;
             }
             if let Some(drag) = state.drag
                 && drag.active
@@ -11361,6 +13105,10 @@ unsafe extern "system" fn wnd_proc(
             unsafe {
                 let _ = KillTimer(hwnd, TIMER_PREVIEW_SHOW);
             }
+            if state.is_suspended() {
+                state.preview_pending_idx = None;
+                return 0;
+            }
             if let Some(idx) = state.preview_pending_idx.take()
                 && state.hovered_idx == Some(idx)
             {
@@ -11371,6 +13119,9 @@ unsafe extern "system" fn wnd_proc(
         WM_TIMER if wparam == TIMER_PREVIEW_HIDE => {
             unsafe {
                 let _ = KillTimer(hwnd, TIMER_PREVIEW_HIDE);
+            }
+            if state.is_suspended() {
+                return 0;
             }
             if !state.is_cursor_over_dock_or_preview() {
                 state.hide_preview_now();
@@ -11383,6 +13134,12 @@ unsafe extern "system" fn wnd_proc(
             0
         }
         WM_TIMER if wparam == TIMER_PREVIEW_WATCH => {
+            if state.is_suspended() {
+                unsafe {
+                    let _ = KillTimer(hwnd, TIMER_PREVIEW_WATCH);
+                }
+                return 0;
+            }
             if state.preview.as_deref().is_some_and(|p| p.is_visible()) {
                 if !state.is_cursor_over_dock_or_preview() {
                     state.hide_preview_now();
@@ -11400,7 +13157,7 @@ unsafe extern "system" fn wnd_proc(
             0
         }
         WM_TIMER if wparam == TIMER_WIDGETS => {
-            if dynamic_island::is_modal_flyout_active() {
+            if state.is_suspended() || dynamic_island::is_modal_flyout_active() {
                 return 0;
             }
             if state.refresh_widgets() {
@@ -11424,7 +13181,7 @@ unsafe extern "system" fn wnd_proc(
             0
         }
         WM_TIMER if wparam == TIMER_WIDGET_ANIM => {
-            if dynamic_island::is_modal_flyout_active() {
+            if state.is_suspended() || dynamic_island::is_modal_flyout_active() {
                 return 0;
             }
             if effective_animations_enabled(
@@ -11443,7 +13200,10 @@ unsafe extern "system" fn wnd_proc(
             0
         }
         WM_TIMER if wparam == TIMER_POLL => {
-            if state.monitor.is_primary {
+            if state.is_suspended() {
+                return 0;
+            }
+            if !state.is_secondary {
                 let _ = opentaskbar_shell::taskbar::ensure_hidden();
             }
             // Track the user's real target app for the Keyboard Layout widget.
@@ -11457,6 +13217,9 @@ unsafe extern "system" fn wnd_proc(
             0
         }
         WM_TIMER if wparam == TIMER_WINDOW_CLOSE => {
+            if state.is_suspended() {
+                return 0;
+            }
             if state.drag.is_none()
                 && state
                     .slots
@@ -11472,6 +13235,7 @@ unsafe extern "system" fn wnd_proc(
             // Alt+F4 / the Exit menu must end the message loop and hand Explorer's
             // taskbar back even when a flyout/context menu currently owns the
             // foreground. Never wait on a modal loop here.
+            REBUILD_DOCKS.store(false, Ordering::SeqCst);
             opentaskbar_shell::taskbar::end_replacement();
             unsafe {
                 PostQuitMessage(0);
@@ -11491,29 +13255,29 @@ unsafe extern "system" fn wnd_proc(
                 KillTimer(hwnd, TIMER_DRAG_HOVER);
                 KillTimer(hwnd, TIMER_HOVER_INTENT);
                 KillTimer(hwnd, TIMER_HIDE_DELAY);
+                KillTimer(hwnd, TIMER_HOTKEY_CAPTURE);
+                KillTimer(hwnd, TIMER_DRAG_MERGE);
                 WTSUnRegisterSessionNotification(hwnd);
+                if state.power_notify != 0 {
+                    let _ = UnregisterPowerSettingNotification(state.power_notify);
+                    state.power_notify = 0;
+                }
+                if state.shell_hook_registered {
+                    let _ = DeregisterShellHookWindow(hwnd);
+                    state.shell_hook_registered = false;
+                }
             }
+            state.window_close_timer_armed = false;
             0
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
 }
 
-pub fn run(settings: DockSettings) {
-    let startup_t0 = Instant::now();
+pub fn run(mut settings: DockSettings) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
-    window_picker::set_picker_enabled(settings.previews_enabled);
-
-    let auto_hide = settings.auto_hide != AutoHideMode::Disabled;
-    let initial_pins = load_effective_pins(&settings);
-    let mut initial_running = tracker::enumerate_windows();
-    if settings.current_desktop_only {
-        initial_running.retain(|window| tracker::is_on_current_desktop(window.hwnd));
-    }
-    let initial_slots = build_slots_for(&initial_pins, &initial_running, &[], &settings);
-    let t_pins_ms = startup_t0.elapsed().as_millis();
 
     let class_name = wide("OpenTaskBarDock");
     let hinstance = unsafe { GetModuleHandleW(std::ptr::null()) };
@@ -11532,129 +13296,177 @@ pub fn run(settings: DockSettings) {
 
     let reload_msg = unsafe { RegisterWindowMessageW(wide(settings_ui::RELOAD_MSG_NAME).as_ptr()) };
     RELOAD_MSG.store(reload_msg, Ordering::Relaxed);
-
-    let all_monitors = win32::enumerate_monitors();
-    let target_monitors: Vec<MonitorInfo> = if let Some(ref target) = settings.target_display {
-        let named: Vec<MonitorInfo> = all_monitors
-            .iter()
-            .filter(|monitor| monitor.device_name.eq_ignore_ascii_case(target))
-            .cloned()
-            .collect();
-        if named.is_empty() {
-            all_monitors.iter().take(1).cloned().collect()
-        } else {
-            named
-        }
-    } else if settings.show_on_all_monitors || settings.mirror_main_dock {
-        all_monitors.clone()
-    } else {
-        all_monitors.iter().take(1).cloned().collect()
+    let hotkey_capture_msg = unsafe {
+        RegisterWindowMessageW(wide(crate::ui::hotkey_capture::HOTKEY_CAPTURE_MSG_NAME).as_ptr())
     };
+    HOTKEY_CAPTURE_MSG.store(hotkey_capture_msg, Ordering::Relaxed);
+    let shellhook_msg = unsafe { RegisterWindowMessageW(wide("SHELLHOOK").as_ptr()) };
+    SHELLHOOK_MSG.store(shellhook_msg, Ordering::Relaxed);
 
+    REBUILD_DOCKS.store(false, Ordering::SeqCst);
     let ex_style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
-    let mut created: Vec<(HWND, *mut DockState)> = Vec::new();
 
-    for monitor in target_monitors {
-        let is_primary = monitor.is_primary;
-        let dpi_scale = monitor.dpi_scale;
-        let mon_handle = monitor.handle;
-        let dock_layout = layout::secondary_dock_layout(&settings, is_primary);
-        let light_strip = dock_layout == layout::SecondaryLayout::LightStrip;
-        let initial_count = if light_strip { 0 } else { initial_slots.len() };
-        let monitor_effective =
-            EffectiveMetrics::for_monitor(&settings, monitor.width() as f32 / dpi_scale, dpi_scale);
-        let rect = compute_window_rect_with(
-            &settings,
-            initial_count,
-            monitor.clone(),
-            &monitor_effective,
-        );
-        let hwnd = unsafe {
-            CreateWindowExW(
-                ex_style,
-                class_name.as_ptr(),
-                wide("OpenTaskBar").as_ptr(),
-                WS_POPUP | WS_VISIBLE,
-                rect.0,
-                rect.1,
-                rect.2,
-                rect.3,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                hinstance,
-                std::ptr::null(),
-            )
-        };
-        if hwnd.is_null() {
-            continue;
+    loop {
+        let startup_t0 = Instant::now();
+        window_picker::set_picker_enabled(settings.previews_enabled);
+        set_win_key_reveal_gate(&settings);
+
+        let auto_hide = settings.auto_hide != AutoHideMode::Disabled;
+        let initial_pins = load_effective_pins(&settings);
+        let mut initial_running = tracker::enumerate_windows();
+        if settings.current_desktop_only {
+            initial_running.retain(|window| tracker::is_on_current_desktop(window.hwnd));
         }
-        let hwnd_val = hwnd as usize;
-        let monitor_width_dips = monitor.width() as f32 / dpi_scale;
-        win32::configure_native_dock_hwnd(hwnd_val);
-        unsafe {
-            DragAcceptFiles(hwnd, 1);
-            let _ = WTSRegisterSessionNotification(hwnd, 0);
-            // Allow the registered settings-reload message from lower-integrity
-            // processes (the Settings UI runs without elevation). Without this,
-            // UIPI blocks `SendNotifyMessageW(HWND_BROADCAST, reload_msg, ...)`.
-            if reload_msg != 0 {
-                ChangeWindowMessageFilterEx(hwnd, reload_msg, MSGFLT_ALLOW, std::ptr::null_mut());
+        let initial_slots = build_slots_for(&initial_pins, &initial_running, &[], &settings);
+        let t_pins_ms = startup_t0.elapsed().as_millis();
+
+        let all_monitors = win32::enumerate_monitors();
+        let target_monitors = resolve_dock_monitors(&all_monitors, &settings);
+
+        let mut created: Vec<(HWND, *mut DockState)> = Vec::new();
+
+        for (monitor, is_main) in target_monitors {
+            let dpi_scale = monitor.dpi_scale;
+            let mon_handle = monitor.handle;
+            let monitor_is_primary = monitor.is_primary;
+            let dock_layout = layout::secondary_dock_layout(&settings, is_main);
+            let light_strip = dock_layout == layout::SecondaryLayout::LightStrip;
+            let initial_count = if light_strip { 0 } else { initial_slots.len() };
+            let monitor_effective = EffectiveMetrics::for_monitor(
+                &settings,
+                monitor.width() as f32 / dpi_scale,
+                dpi_scale,
+            );
+            let rect = compute_window_rect_with(
+                &settings,
+                initial_count,
+                monitor.clone(),
+                &monitor_effective,
+            );
+            let create_param: *const std::ffi::c_void = if is_main {
+                1usize as *const std::ffi::c_void
+            } else {
+                std::ptr::null()
+            };
+            let hwnd = unsafe {
+                CreateWindowExW(
+                    ex_style,
+                    class_name.as_ptr(),
+                    wide("OpenTaskBar").as_ptr(),
+                    WS_POPUP | WS_VISIBLE,
+                    rect.0,
+                    rect.1,
+                    rect.2,
+                    rect.3,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    hinstance,
+                    create_param,
+                )
+            };
+            if hwnd.is_null() {
+                continue;
             }
-        }
+            let hwnd_val = hwnd as usize;
+            let monitor_width_dips = monitor.width() as f32 / dpi_scale;
+            win32::configure_native_dock_hwnd(hwnd_val);
+            let power_notify = unsafe {
+                DragAcceptFiles(hwnd, 1);
+                let _ = WTSRegisterSessionNotification(hwnd, 0);
+                if reload_msg != 0 {
+                    ChangeWindowMessageFilterEx(
+                        hwnd,
+                        reload_msg,
+                        MSGFLT_ALLOW,
+                        std::ptr::null_mut(),
+                    );
+                }
+                RegisterPowerSettingNotification(
+                    hwnd as HANDLE,
+                    &GUID_SESSION_DISPLAY_STATUS,
+                    DEVICE_NOTIFY_WINDOW_HANDLE,
+                )
+            };
 
-        // Paint and commit the first DirectComposition frame immediately BEFORE synchronous
-        // Explorer AppBar RPCs so the dock appears on screen without waiting on shell IPC.
-        match DockState::new(
-            hwnd_val,
-            monitor,
-            reload_msg,
-            settings.clone(),
-            initial_pins.clone(),
-            if light_strip {
-                Vec::new()
-            } else {
-                initial_slots.clone()
-            },
-            if light_strip {
-                Vec::new()
-            } else {
-                initial_running.clone()
-            },
-            rect,
-            !is_primary,
-            light_strip,
-        ) {
-            Ok(mut state) => {
+            // Paint and commit the first DirectComposition frame immediately BEFORE synchronous
+            // Explorer AppBar RPCs so the dock appears on screen without waiting on shell IPC.
+            match DockState::new(
+                hwnd_val,
+                monitor,
+                reload_msg,
+                settings.clone(),
+                initial_pins.clone(),
                 if light_strip {
-                    // Reuse Explorer's existing shelf when it is tall enough;
-                    // otherwise register an AppBar for the profile's secondary
-                    // shelf (52/60/68 DIP) and let Explorer trim the rect.
-                    let shelf_dips = layout::size_profile(&settings).secondary_shelf;
-                    if layout::needs_own_shelf(0, dpi_scale, shelf_dips) {
-                        let edge = layout::appbar_position_flags(layout::effective_edge(&settings));
-                        opentaskbar_shell::appbar::register(hwnd_val, 0, "secondary-light-strip");
-                        let missing = layout::missing_shelf_pixels(shelf_dips, 0, dpi_scale);
-                        let top = rect.1 - missing.min(rect.3.max(0));
-                        let requested = RECT {
-                            left: rect.0,
-                            top,
-                            right: rect.0 + rect.2,
-                            bottom: rect.1 + rect.3,
+                    Vec::new()
+                } else {
+                    initial_slots.clone()
+                },
+                if light_strip {
+                    Vec::new()
+                } else {
+                    initial_running.clone()
+                },
+                rect,
+                !is_main,
+                light_strip,
+            ) {
+                Ok(mut state) => {
+                    let main_desired_total_px = if is_main {
+                        let desired_total_dips = if settings.dock_height_mode
+                            == DockHeightMode::Fill
+                        {
+                            EffectiveMetrics::for_monitor(&settings, monitor_width_dips, dpi_scale)
+                                .height_dips
+                                .unwrap_or_else(|| pill_height_dips(&settings))
+                        } else {
+                            pill_height_dips(&settings)
+                                + settings::effective_bottom_gap(&settings).max(0) as f32
+                                + VERTICAL_EDGE_GAP
                         };
-                        opentaskbar_shell::appbar::set_position(
-                            hwnd_val,
-                            edge,
-                            requested,
-                            true,
-                            "secondary-light-strip",
-                        );
-                        state.appbar_registered = true;
-                    }
-                } else if !is_primary && settings.mirror_main_dock {
-                    // #178: a mirror dock is a full-size secondary taskbar, so
-                    // Explorer must reserve its edge too (unless auto-hide is on).
-                    let auto_hide = settings.auto_hide != AutoHideMode::Disabled;
-                    if !auto_hide {
+                        (desired_total_dips * dpi_scale).ceil() as i32
+                    } else {
+                        0
+                    };
+                    if light_strip && !auto_hide {
+                        // Reuse Explorer's existing shelf when it is tall enough;
+                        // otherwise register an AppBar for the profile's secondary
+                        // shelf (52/60/68 DIP) and let Explorer trim the rect.
+                        let shelf_dips = layout::size_profile(&settings).secondary_shelf;
+                        let existing_px = if monitor_is_primary {
+                            opentaskbar_shell::taskbar::native_bottom_taskbar_height_px()
+                        } else {
+                            0
+                        };
+                        if layout::needs_own_shelf(existing_px, dpi_scale, shelf_dips) {
+                            let edge =
+                                layout::appbar_position_flags(layout::effective_edge(&settings));
+                            opentaskbar_shell::appbar::register(
+                                hwnd_val,
+                                0,
+                                "secondary-light-strip",
+                            );
+                            let missing =
+                                layout::missing_shelf_pixels(shelf_dips, existing_px, dpi_scale);
+                            let top = rect.1 - missing.min(rect.3.max(0));
+                            let requested = RECT {
+                                left: rect.0,
+                                top,
+                                right: rect.0 + rect.2,
+                                bottom: rect.1 + rect.3,
+                            };
+                            opentaskbar_shell::appbar::set_position(
+                                hwnd_val,
+                                edge,
+                                requested,
+                                true,
+                                "secondary-light-strip",
+                            );
+                            state.appbar_registered = true;
+                        }
+                    } else if !is_main && settings.mirror_main_dock && !auto_hide {
+                        // #178: a mirror dock is a full-size secondary taskbar, so
+                        // Explorer must reserve its edge too. Without this the
+                        // mirrored strip overlaps maximised windows on that monitor.
                         let reason = "secondary-mirror-dock";
                         let registered = opentaskbar_shell::appbar::register(hwnd_val, 0, reason);
                         if registered != 0 {
@@ -11672,123 +13484,190 @@ pub fn run(settings: DockSettings) {
                             state.appbar_registered = true;
                             state.appbar_reason = reason;
                         }
+                    } else if is_main && !monitor_is_primary && !auto_hide {
+                        // Main dock placed on a non-primary target display: reserve a
+                        // per-monitor AppBar on that display's edge instead of Monitor 1.
+                        let reason = "main-target-display";
+                        let registered = opentaskbar_shell::appbar::register(hwnd_val, 0, reason);
+                        if registered != 0 {
+                            let edge_kind = layout::effective_edge(&settings);
+                            let edge = layout::appbar_position_flags(edge_kind);
+                            let requested = match edge_kind {
+                                DockEdge::Left => RECT {
+                                    left: state.monitor.left,
+                                    top: state.monitor.top,
+                                    right: state.monitor.left + rect.2,
+                                    bottom: state.monitor.bottom,
+                                },
+                                DockEdge::Right => RECT {
+                                    left: state.monitor.right - rect.2,
+                                    top: state.monitor.top,
+                                    right: state.monitor.right,
+                                    bottom: state.monitor.bottom,
+                                },
+                                DockEdge::Bottom => RECT {
+                                    left: state.monitor.left,
+                                    top: (state.monitor.bottom - main_desired_total_px)
+                                        .max(state.monitor.top),
+                                    right: state.monitor.right,
+                                    bottom: state.monitor.bottom,
+                                },
+                            };
+                            opentaskbar_shell::appbar::set_position_pinned(
+                                hwnd_val, edge, requested, reason,
+                            );
+                            state.appbar_registered = true;
+                            state.appbar_reason = reason;
+                        }
+                    }
+                    state.power_notify = power_notify;
+                    state.shell_hook_registered = is_main;
+                    state.sync_window_close_timer();
+                    let ptr = Box::into_raw(Box::new(state));
+                    unsafe {
+                        set_window_long_ptr(hwnd, GWLP_USERDATA, ptr as isize);
+                        SetTimer(hwnd, TIMER_POLL, 800, None);
+                        SetTimer(hwnd, TIMER_WIDGETS, 2000, None);
+                    }
+                    created.push((hwnd, ptr));
+                    if is_main {
+                        let replacement_appbar_px = if monitor_is_primary {
+                            main_desired_total_px
+                        } else {
+                            // Main dock lives on a non-primary monitor; its own per-monitor
+                            // AppBar was registered above (when !auto_hide), so pass 0 to
+                            // avoid reserving a bottom AppBar on Monitor 1.
+                            0
+                        };
+                        opentaskbar_shell::taskbar::begin_replacement(
+                            hwnd_val,
+                            auto_hide,
+                            replacement_appbar_px,
+                        );
                     }
                 }
-                let ptr = Box::into_raw(Box::new(state));
-                unsafe {
-                    set_window_long_ptr(hwnd, GWLP_USERDATA, ptr as isize);
-                    SetTimer(hwnd, TIMER_POLL, 800, None);
-                    SetTimer(hwnd, TIMER_WINDOW_CLOSE, 50, None);
-                    SetTimer(hwnd, TIMER_WIDGETS, 2000, None);
-                }
-                created.push((hwnd, ptr));
-                if is_primary {
-                    let desired_total_dips = if settings.dock_height_mode == DockHeightMode::Fill {
-                        EffectiveMetrics::for_monitor(&settings, monitor_width_dips, dpi_scale)
-                            .height_dips
-                            .unwrap_or_else(|| pill_height_dips(&settings))
-                    } else {
-                        pill_height_dips(&settings)
-                            + settings::effective_bottom_gap(&settings).max(0) as f32
-                            + VERTICAL_EDGE_GAP
-                    };
-                    let desired_total_px = (desired_total_dips * dpi_scale).ceil() as i32;
-                    opentaskbar_shell::taskbar::begin_replacement(
-                        hwnd_val,
-                        auto_hide,
-                        desired_total_px,
-                    );
-                }
-            }
-            Err(err) => {
-                opentaskbar_core::log::error(format!(
-                    "Failed to initialize DirectComposition on monitor {mon_handle}: {err}",
-                ));
-                unsafe {
-                    DestroyWindow(hwnd);
+                Err(err) => {
+                    opentaskbar_core::log::error(format!(
+                        "Failed to initialize DirectComposition on monitor {mon_handle}: {err}",
+                    ));
+                    unsafe {
+                        WTSUnRegisterSessionNotification(hwnd);
+                        if power_notify != 0 {
+                            let _ = UnregisterPowerSettingNotification(power_notify);
+                        }
+                        if is_main {
+                            let _ = DeregisterShellHookWindow(hwnd);
+                        }
+                        DestroyWindow(hwnd);
+                    }
                 }
             }
         }
-    }
 
-    opentaskbar_core::log::info(format!(
-        "Dock ready in {} ms (pins+windows: {} ms, monitors: {}).",
-        startup_t0.elapsed().as_millis(),
-        t_pins_ms,
-        created.len()
-    ));
+        opentaskbar_core::log::info(format!(
+            "Dock ready in {} ms (pins+windows: {} ms, monitors: {}).",
+            startup_t0.elapsed().as_millis(),
+            t_pins_ms,
+            created.len()
+        ));
 
-    if created.is_empty() {
-        opentaskbar_core::log::error("No dock windows could be created.");
-        unsafe { CoUninitialize() };
-        return;
-    }
-
-    win32::trim_working_set();
-
-    DOCK_HWNDS.with(|list| {
-        let mut guard = list.borrow_mut();
-        guard.clear();
-        guard.extend(created.iter().map(|(hwnd, _)| *hwnd as usize));
-    });
-    if let Some((primary_hwnd, _)) = created.first() {
-        register_global_hotkeys(*primary_hwnd as HWND, &settings);
-    }
-    let wheel_hook: HHOOK =
-        unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_wheel_hook), hinstance, 0) };
-    let key_hook: HHOOK =
-        unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(win_key_hook), hinstance, 0) };
-    let alert_hook = install_notification_alert_hook();
-
-    let mut msg: MSG = unsafe { std::mem::zeroed() };
-    loop {
-        let ret = unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) };
-        if ret <= 0 {
+        if created.is_empty() {
+            opentaskbar_core::log::error("No dock windows could be created.");
             break;
         }
-        unsafe {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
 
-    // The Settings UI is a separate `--settings` process; quitting the dock from the Exit
-    // menu must close it as reference MainWindow.Window_Closed does with
-    // SettingsWindow.CloseForShutdown(), otherwise its window stays on screen.
-    settings_ui::close_spawned_settings_windows();
+        win32::trim_working_set();
 
-    if !wheel_hook.is_null() {
-        unsafe {
-            let _ = UnhookWindowsHookEx(wheel_hook);
+        DOCK_HWNDS.with(|list| {
+            let mut guard = list.borrow_mut();
+            guard.clear();
+            guard.extend(created.iter().map(|(hwnd, _)| *hwnd as usize));
+        });
+        if let Some((main_hwnd, _)) = created.first() {
+            register_global_hotkeys(*main_hwnd as HWND, &settings);
         }
-    }
-    if !key_hook.is_null() {
-        unsafe {
-            let _ = UnhookWindowsHookEx(key_hook);
-        }
-    }
-    if !alert_hook.is_null() {
-        unsafe {
-            let _ = UnhookWinEvent(alert_hook);
-        }
-    }
-    let owner = HOTKEY_OWNER.take();
-    if owner != 0 {
-        unregister_global_hotkeys(owner as HWND);
-    }
-    tray_host::stop_host();
-    DOCK_HWNDS.with(|list| list.borrow_mut().clear());
+        let wheel_hook: HHOOK =
+            unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_wheel_hook), hinstance, 0) };
+        let key_hook: HHOOK =
+            unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(win_key_hook), hinstance, 0) };
+        let alert_hook = install_notification_alert_hook();
 
-    for (hwnd, ptr) in created {
-        unsafe {
-            if (*ptr).appbar_registered {
-                opentaskbar_shell::appbar::unregister(hwnd as usize, (*ptr).appbar_reason);
+        let mut msg: MSG = unsafe { std::mem::zeroed() };
+        loop {
+            let ret = unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) };
+            if ret <= 0 {
+                break;
             }
-            set_window_long_ptr(hwnd, GWLP_USERDATA, 0);
-            DestroyWindow(hwnd);
-            drop(Box::from_raw(ptr));
+            unsafe {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
         }
+
+        let rebuilding = REBUILD_DOCKS.swap(false, Ordering::SeqCst);
+        if !rebuilding {
+            // The Settings UI is a separate `--settings` process; quitting the dock from the Exit
+            // menu must close it as reference MainWindow.Window_Closed does with
+            // SettingsWindow.CloseForShutdown(), otherwise its window stays on screen.
+            settings_ui::close_spawned_settings_windows();
+        }
+
+        if !wheel_hook.is_null() {
+            unsafe {
+                let _ = UnhookWindowsHookEx(wheel_hook);
+            }
+        }
+        if !key_hook.is_null() {
+            unsafe {
+                let _ = UnhookWindowsHookEx(key_hook);
+            }
+        }
+        if !alert_hook.is_null() {
+            unsafe {
+                let _ = UnhookWinEvent(alert_hook);
+            }
+        }
+        HOTKEYS_SUSPENDED.set(false);
+        let owner = HOTKEY_OWNER.take();
+        if owner != 0 {
+            unregister_global_hotkeys(owner as HWND);
+        }
+        if !rebuilding {
+            tray_host::stop_host();
+        }
+        DOCK_HWNDS.with(|list| list.borrow_mut().clear());
+        if let Ok(mut anchors) = SHELL_BUTTON_ANCHORS.lock() {
+            anchors.clear();
+        }
+        if rebuilding {
+            opentaskbar_shell::taskbar::clear_appbar_registration();
+        }
+
+        for (hwnd, ptr) in created {
+            unsafe {
+                if (*ptr).appbar_registered {
+                    opentaskbar_shell::appbar::unregister(hwnd as usize, (*ptr).appbar_reason);
+                }
+                if (*ptr).shell_hook_registered {
+                    let _ = DeregisterShellHookWindow(hwnd);
+                    (*ptr).shell_hook_registered = false;
+                }
+                WTSUnRegisterSessionNotification(hwnd);
+                set_window_long_ptr(hwnd, GWLP_USERDATA, 0);
+                DestroyWindow(hwnd);
+                drop(Box::from_raw(ptr));
+            }
+        }
+
+        if !rebuilding {
+            break;
+        }
+        opentaskbar_core::log::info("Rebuilding dock windows after display topology change.");
+        settings = settings::load_from(&settings::settings_path());
+        loc::set_language(&settings.language);
+        design::fonts::apply_settings(&settings);
     }
+
     unsafe {
         CoUninitialize();
     }
@@ -12422,7 +14301,7 @@ mod tests {
         let src = include_str!("mod.rs");
         for needle in [
             "layout::size_profile(&settings).secondary_shelf",
-            "layout::needs_own_shelf(0, dpi_scale, shelf_dips)",
+            "layout::needs_own_shelf(existing_px, dpi_scale, shelf_dips)",
             "win32::is_any_fullscreen_on_monitor(&self.monitor)",
             "!self.settings.mirror_main_dock",
             "self.fullscreen_on_own_monitor",
@@ -12444,7 +14323,7 @@ mod tests {
     fn mirror_dock_registers_and_releases_its_own_appbar() {
         let src = include_str!("mod.rs");
         for needle in [
-            "} else if !is_primary && settings.mirror_main_dock {",
+            "} else if !is_main && settings.mirror_main_dock && !auto_hide {",
             "opentaskbar_shell::appbar::register(hwnd_val, 0, reason)",
             "opentaskbar_shell::appbar::set_position_pinned(",
             "\"secondary-mirror-dock\"",
@@ -13675,5 +15554,250 @@ mod tests {
             1,
             "legacy packaged exe pin must not duplicate existing AUMID pin"
         );
+    }
+
+    #[test]
+    fn unread_badge_title_parser_handles_counts_dots_and_merge() {
+        assert_eq!(parse_unread_badge_from_title("(3) Discord"), 3);
+        assert_eq!(parse_unread_badge_from_title("[12] WhatsApp"), 12);
+        assert_eq!(parse_unread_badge_from_title("(12) WhatsApp"), 12);
+        assert_eq!(parse_unread_badge_from_title("(1) Slack"), 1);
+        assert_eq!(parse_unread_badge_from_title("(99+) Slack"), 99);
+        assert_eq!(parse_unread_badge_from_title("(99+) Telegram"), 99);
+        assert_eq!(parse_unread_badge_from_title("[5] Teams"), 5);
+        assert_eq!(
+            parse_unread_badge_from_title("\u{2022} Discord"),
+            UNREAD_DOT_BADGE
+        );
+        // Reject VS Code dirty-file dot, bare 4-digit years, and non-space-delimited prefixes.
+        assert_eq!(
+            parse_unread_badge_from_title("\u{25CF} main.rs - Visual Studio Code"),
+            0
+        );
+        assert_eq!(parse_unread_badge_from_title("\u{25CF} Slack"), 0);
+        assert_eq!(parse_unread_badge_from_title("\u{2022}Discord"), 0);
+        assert_eq!(parse_unread_badge_from_title("[2026] Budget.xlsx"), 0);
+        assert_eq!(parse_unread_badge_from_title("(2025) Notes"), 0);
+        assert_eq!(parse_unread_badge_from_title("(1)file.txt"), 0);
+        assert_eq!(parse_unread_badge_from_title("Discord"), 0);
+        assert_eq!(parse_unread_badge_from_title("(0) Empty"), 0);
+        assert_eq!(merge_slot_badge(3, 1), 3);
+        assert_eq!(merge_slot_badge(UNREAD_DOT_BADGE, 0), UNREAD_DOT_BADGE);
+        assert_eq!(merge_slot_badge(0, 2), 2);
+        assert_eq!(merge_slot_badge(0, 0), 0);
+    }
+
+    #[test]
+    fn drag_merge_zone_target_uses_center_40_percent_for_pinned_slots_only() {
+        let spans = [(0.0, 40.0), (50.0, 40.0), (100.0, 40.0)];
+        let pinned = [true, true, false];
+        // Left 30% of slot 1 (50..62) -> reorder zone (None).
+        assert_eq!(drag_merge_zone_target(&spans, &pinned, 0, 55.0), None);
+        // Center 40% of slot 1 (62..78) -> merge zone (Some(1)).
+        assert_eq!(drag_merge_zone_target(&spans, &pinned, 0, 70.0), Some(1));
+        // Right 30% of slot 1 (78..90) -> reorder zone (None).
+        assert_eq!(drag_merge_zone_target(&spans, &pinned, 0, 85.0), None);
+        // Center of unpinned slot 2 -> never merges.
+        assert_eq!(drag_merge_zone_target(&spans, &pinned, 0, 120.0), None);
+        // Unpinned dragged slot -> never merges.
+        assert_eq!(drag_merge_zone_target(&spans, &pinned, 2, 70.0), None);
+    }
+
+    #[test]
+    fn attention_hop_pulses_within_window_and_stops_cleanly_at_zero_fps() {
+        let t0 = Instant::now();
+        assert_eq!(attention_hop_dips(Some(t0), t0), 0.0);
+        assert!(attention_hop_dips(Some(t0), t0 + Duration::from_millis(275)) > 5.0);
+        assert_eq!(
+            attention_hop_dips(Some(t0), t0 + Duration::from_millis(900)),
+            0.0
+        );
+        assert!(attention_hop_dips(Some(t0), t0 + Duration::from_millis(1775)) > 5.0);
+        assert_eq!(
+            attention_hop_dips(Some(t0), t0 + Duration::from_millis(4500)),
+            0.0
+        );
+    }
+
+    #[test]
+    fn bounded_folder_scan_counts_all_entries_and_cache_prunes_inactive() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let dir =
+            std::env::temp_dir().join(format!("otb-bounded-stack-{}-{stamp}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        for i in 0..45 {
+            std::fs::write(dir.join(format!("file_{i:02}.txt")), b"x").expect("write file");
+        }
+        let path = dir.to_string_lossy().into_owned();
+        let (top, total) = read_stack_entries_bounded(&path, layout::STACK_FLYOUT_MAX_ITEMS)
+            .expect("bounded scan");
+        assert_eq!(total, 45);
+        assert_eq!(top.len(), layout::STACK_FLYOUT_MAX_ITEMS);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let mut cache = FolderSnapshotCache::default();
+        let now = Instant::now();
+        let active = vec![r"C:\ActivePin".to_owned()];
+        for i in 0..15 {
+            let p = if i == 0 {
+                r"C:\ActivePin".to_owned()
+            } else {
+                format!(r"C:\OldFolder{i}")
+            };
+            let req_gen = cache.mark_in_flight(&p).expect("monotonic id");
+            assert!(cache.complete(FolderSnapshotResult {
+                key: canonical_folder_key(&p),
+                generation: req_gen,
+                entries: Some(Vec::new()),
+                total_count: i,
+                refreshed_at: now,
+            }));
+        }
+        cache.prune(&active);
+        assert!(cache.get(r"C:\ActivePin").is_some());
+        assert_eq!(cache.entries.len(), 1 + FOLDER_SNAPSHOT_RECENT_CAP);
+    }
+
+    fn test_monitor(handle: usize, device_name: &str, left: i32, is_primary: bool) -> MonitorInfo {
+        MonitorInfo {
+            handle,
+            device_name: device_name.to_owned(),
+            left,
+            top: 0,
+            right: left + 1920,
+            bottom: 1080,
+            dpi_scale: 1.0,
+            is_primary,
+        }
+    }
+
+    #[test]
+    fn resolve_dock_monitors_handles_primary_default_and_all_monitors() {
+        let m1 = test_monitor(1, r"\\.\DISPLAY1", 0, true);
+        let m2 = test_monitor(2, r"\\.\DISPLAY2", 1920, false);
+        let monitors = vec![m1.clone(), m2.clone()];
+
+        let single = DockSettings {
+            target_display: None,
+            show_on_all_monitors: false,
+            mirror_main_dock: false,
+            ..DockSettings::default()
+        };
+        assert_eq!(
+            resolve_dock_monitors(&monitors, &single),
+            vec![(m1.clone(), true)]
+        );
+
+        let all = DockSettings {
+            target_display: None,
+            show_on_all_monitors: true,
+            mirror_main_dock: false,
+            ..DockSettings::default()
+        };
+        assert_eq!(
+            resolve_dock_monitors(&monitors, &all),
+            vec![(m1.clone(), true), (m2.clone(), false)]
+        );
+
+        let mirror_only = DockSettings {
+            target_display: None,
+            show_on_all_monitors: false,
+            mirror_main_dock: true,
+            ..DockSettings::default()
+        };
+        assert_eq!(
+            resolve_dock_monitors(&monitors, &mirror_only),
+            vec![(m1, true), (m2, false)]
+        );
+        assert!(resolve_dock_monitors(&[], &all).is_empty());
+    }
+
+    #[test]
+    fn resolve_dock_monitors_matches_target_display_with_or_without_prefix() {
+        let m1 = test_monitor(1, r"\\.\DISPLAY1", 0, true);
+        let m2 = test_monitor(2, r"\\.\DISPLAY2", 1920, false);
+        let monitors = vec![m1, m2.clone()];
+
+        for target in [r"\\.\DISPLAY2", "DISPLAY2", "display2", r"\\.\display2"] {
+            let settings = DockSettings {
+                target_display: Some(target.to_owned()),
+                show_on_all_monitors: false,
+                mirror_main_dock: false,
+                ..DockSettings::default()
+            };
+            assert_eq!(
+                resolve_dock_monitors(&monitors, &settings),
+                vec![(m2.clone(), true)],
+                "target {target:?} must select Monitor 2 as main"
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_dock_monitors_places_chosen_main_monitor_first_with_all_monitors() {
+        let m1 = test_monitor(1, r"\\.\DISPLAY1", 0, true);
+        let m2 = test_monitor(2, r"\\.\DISPLAY2", 1920, false);
+        let m3 = test_monitor(3, r"\\.\DISPLAY3", 3840, false);
+        let monitors = vec![m1.clone(), m2.clone(), m3.clone()];
+
+        let settings = DockSettings {
+            target_display: Some(r"\\.\DISPLAY2".to_owned()),
+            show_on_all_monitors: true,
+            mirror_main_dock: false,
+            ..DockSettings::default()
+        };
+        assert_eq!(
+            resolve_dock_monitors(&monitors, &settings),
+            vec![(m2, true), (m1, false), (m3, false)]
+        );
+    }
+
+    #[test]
+    fn resolve_dock_monitors_falls_back_to_primary_when_target_is_disconnected() {
+        let m1 = test_monitor(1, r"\\.\DISPLAY1", 0, false);
+        let m2 = test_monitor(2, r"\\.\DISPLAY2", 1920, true);
+        let monitors = vec![m1.clone(), m2.clone()];
+
+        let settings = DockSettings {
+            target_display: Some(r"\\.\DISPLAY9".to_owned()),
+            show_on_all_monitors: false,
+            mirror_main_dock: false,
+            ..DockSettings::default()
+        };
+        assert_eq!(
+            resolve_dock_monitors(&monitors, &settings),
+            vec![(m2, true)]
+        );
+
+        let no_primary = vec![m1.clone()];
+        assert_eq!(
+            resolve_dock_monitors(&no_primary, &settings),
+            vec![(m1, true)]
+        );
+    }
+
+    #[test]
+    fn monitor_topology_changed_tracks_display_layout_fields_only() {
+        let base = DockSettings::default();
+        assert!(!monitor_topology_changed(&base, &base));
+
+        let mut other = base.clone();
+        other.dock_scale = 1.25;
+        assert!(!monitor_topology_changed(&base, &other));
+
+        let mut target = base.clone();
+        target.target_display = Some(r"\\.\DISPLAY2".to_owned());
+        assert!(monitor_topology_changed(&base, &target));
+
+        let mut all = base.clone();
+        all.show_on_all_monitors = !base.show_on_all_monitors;
+        assert!(monitor_topology_changed(&base, &all));
+
+        let mut mirror = base.clone();
+        mirror.mirror_main_dock = !base.mirror_main_dock;
+        assert!(monitor_topology_changed(&base, &mirror));
     }
 }

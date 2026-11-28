@@ -503,7 +503,7 @@ fn registered_package_roots(family: &str) -> Vec<PathBuf> {
             return Vec::new();
         }
         let mut names = vec![null_mut(); count as usize];
-        let mut buffer = vec![0; length as usize];
+        let mut buffer = vec![0u16; length as usize];
         if GetPackagesByPackageFamily(
             family.as_ptr(),
             &mut count,
@@ -514,29 +514,51 @@ fn registered_package_roots(family: &str) -> Vec<PathBuf> {
         {
             return Vec::new();
         }
+        // The second call may report smaller sizes; never trust them beyond our allocations.
+        let (Some(names), Some(buffer)) = (
+            names.get(..count as usize),
+            buffer.get(..length as usize),
+        ) else {
+            return Vec::new();
+        };
+        let base = buffer.as_ptr().addr();
         names
-            .into_iter()
-            .take(count as usize)
-            .filter_map(|name| {
-                // The package name points into the still-live buffer above.
-                let mut length = 0;
-                if name.is_null()
-                    || GetPackagePathByFullName(name, &mut length, null_mut())
-                        != INSUFFICIENT_BUFFER
-                    || length == 0
-                    || length > 32_768
+            .iter()
+            .filter_map(|&name| {
+                // Re-derive the name pointer from the validated slice of the live buffer.
+                let name = package_name_in_buffer(buffer, base, name.addr())?.as_ptr();
+                let mut path_len = 0;
+                if GetPackagePathByFullName(name, &mut path_len, null_mut()) != INSUFFICIENT_BUFFER
+                    || !(1..=32_768).contains(&path_len)
                 {
                     return None;
                 }
-                let mut path = vec![0; length as usize];
-                if GetPackagePathByFullName(name, &mut length, path.as_mut_ptr()) != 0 {
+                let mut path = vec![0u16; path_len as usize];
+                if GetPackagePathByFullName(name, &mut path_len, path.as_mut_ptr()) != 0 {
                     return None;
                 }
+                let path = path.get(..path_len as usize)?;
                 let end = path.iter().position(|&c| c == 0).unwrap_or(path.len());
                 Some(PathBuf::from(std::ffi::OsString::from_wide(&path[..end])))
             })
             .collect()
     }
+}
+
+/// Maps the address of a package full name returned by `GetPackagesByPackageFamily` back to a
+/// NUL-terminated slice (terminator included) inside `buffer`, whose first unit lives at
+/// address `base`. Rejects out-of-range, misaligned and empty or unterminated names.
+fn package_name_in_buffer(buffer: &[u16], base: usize, name_addr: usize) -> Option<&[u16]> {
+    let offset = name_addr.checked_sub(base)?;
+    if offset % std::mem::size_of::<u16>() != 0 {
+        return None;
+    }
+    let tail = buffer.get(offset / std::mem::size_of::<u16>()..)?;
+    let end = tail
+        .iter()
+        .position(|&unit| unit == 0)
+        .filter(|&n| n != 0)?;
+    Some(&tail[..=end])
 }
 
 /// Registered paths first, then inbox and installation-directory fallbacks.
@@ -837,6 +859,31 @@ pub fn pin_from_path(raw_path: &str) -> Option<PinnedApp> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn package_name_in_buffer_validates_offsets() {
+        let buffer: Vec<u16> = "ab\0\0cd\0".encode_utf16().collect();
+        let base = buffer.as_ptr().addr();
+        let unit = std::mem::size_of::<u16>();
+        assert_eq!(
+            package_name_in_buffer(&buffer, base, base),
+            Some(&buffer[..3])
+        );
+        assert_eq!(
+            package_name_in_buffer(&buffer, base, base + 4 * unit),
+            Some(&buffer[4..7])
+        );
+        // Empty name, misaligned, before the buffer, past the end, unterminated tail.
+        assert_eq!(package_name_in_buffer(&buffer, base, base + 2 * unit), None);
+        assert_eq!(package_name_in_buffer(&buffer, base, base + 1), None);
+        assert_eq!(package_name_in_buffer(&buffer, base, base - 1), None);
+        assert_eq!(package_name_in_buffer(&buffer, base, 0), None);
+        assert_eq!(package_name_in_buffer(&buffer, base, base + 7 * unit), None);
+        assert_eq!(package_name_in_buffer(&buffer, base, base + 100 * unit), None);
+        let unterminated = [1u16, 2, 3];
+        let b = unterminated.as_ptr().addr();
+        assert_eq!(package_name_in_buffer(&unterminated, b, b), None);
+    }
 
     #[test]
     fn legacy_pin_json_defaults_aumid_and_omits_it_when_serializing() {

@@ -9,7 +9,7 @@
 
 use std::ffi::c_void;
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::mem::size_of;
 use std::path::{Path, PathBuf};
 use std::ptr;
@@ -37,6 +37,7 @@ pub const DEFAULT_MAX_ITEMS: usize = 16;
 pub const MAX_TEXT_BYTES: usize = 4096;
 /// Maximum character count for a 1-line text preview label.
 pub const MAX_LABEL_CHARS: usize = 48;
+const MAX_SHELF_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
 const CF_UNICODETEXT: u32 = 13;
 const CF_HDROP: u32 = 15;
@@ -153,10 +154,26 @@ impl FileShelfState {
 
     /// Loads shelf state from an explicit file path and enforces all memory bounds.
     pub fn load_from(path: &Path) -> Self {
-        let Ok(raw) = fs::read_to_string(path) else {
+        let Ok(file) = fs::File::open(path) else {
             return Self::default();
         };
-        let Ok(parsed) = serde_json::from_str::<PersistedShelf>(&raw) else {
+        if file
+            .metadata()
+            .map_or(true, |metadata| metadata.len() > MAX_SHELF_FILE_BYTES)
+        {
+            return Self::default();
+        }
+        let mut raw = Vec::new();
+        // The limit still applies if the file grows after the metadata check.
+        if file
+            .take(MAX_SHELF_FILE_BYTES + 1)
+            .read_to_end(&mut raw)
+            .is_err()
+            || raw.len() as u64 > MAX_SHELF_FILE_BYTES
+        {
+            return Self::default();
+        }
+        let Ok(parsed) = serde_json::from_slice::<PersistedShelf>(&raw) else {
             return Self::default();
         };
         let mut state = Self::default();

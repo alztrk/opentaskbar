@@ -399,6 +399,7 @@
   "HotkeyConflict": "このショートカットは既に「{0}」で使用されています。別のキーの組み合わせを選択してください。",
   "HotkeyModifierRequired": "ショートカットに Ctrl または Alt を含めてください（例: Ctrl+Shift+K）。",
   "HotkeyWinNotAllowed": "Windows キーはグローバル ショートカットでは使用できません。代わりに Ctrl、Alt、または Shift を使用してください。",
+  "HotkeyDisallowedKey": "このキーはショートカットに使用できません。",
   "HotkeyCaptureHint": "ショートカットをクリックして記録します。Esc でキャンセル、Backspace で無効にできます。",
   "StartButton": "スタート ボタン",
   "StartButtonDescription": "スタート ボタンをクリックしたときに開く項目を選択します。",

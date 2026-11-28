@@ -180,6 +180,8 @@ pub struct HudMonitor {
     /// Generation of the last brightness probe result consumed by this monitor.
     brightness_seen_generation: u32,
     last_network_poll: Option<Instant>,
+    /// Generation of the last network probe result consumed by this monitor.
+    network_seen_generation: u32,
     pending: VecDeque<HudEvent>,
     active: bool,
 }
@@ -254,9 +256,19 @@ impl HudMonitor {
         if flags.power {
             sample.power = win::power_sample();
         }
-        if flags.network && is_due(self.last_network_poll, NETWORK_POLL_INTERVAL, now) {
-            self.last_network_poll = Some(now);
-            sample.network = win::network_sample();
+        if flags.network {
+            if self.last_network_poll.is_none() {
+                // Fresh baseline: never consume a cached sample from before (re-)enabling.
+                self.network_seen_generation = network_probe::generation();
+            }
+            // Consume a finished probe first: a lock + clone, never `GetIfTable2` on this thread.
+            if let Some(result) = network_probe::take(&mut self.network_seen_generation) {
+                sample.network = result;
+            }
+            if is_due(self.last_network_poll, NETWORK_POLL_INTERVAL, now) {
+                self.last_network_poll = Some(now);
+                network_probe::request();
+            }
         }
         if flags.brightness {
             // Consume a finished probe first: two atomic loads, never DDC/CI on this thread.
@@ -481,6 +493,89 @@ mod brightness_probe {
     }
 }
 
+/// Off-thread, single-flight network sampler.
+///
+/// `GetIfTable2` allocates and walks every interface, so it runs on one lazily spawned worker
+/// that blocks in `recv` between requests. The UI thread only does an atomic claim, a
+/// non-blocking `try_send` and a short mutex-guarded clone of the latest result.
+mod network_probe {
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::mpsc::{SyncSender, sync_channel};
+    use std::sync::{Mutex, MutexGuard, OnceLock};
+
+    use super::NetworkSample;
+
+    static LATEST: Mutex<Option<NetworkSample>> = Mutex::new(None);
+    static GENERATION: AtomicU32 = AtomicU32::new(0);
+    static IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+    /// Clears the in-flight flag on every exit path, including a panic in the probe.
+    struct InFlightGuard;
+
+    impl Drop for InFlightGuard {
+        fn drop(&mut self) {
+            IN_FLIGHT.store(false, Ordering::Release);
+        }
+    }
+
+    fn latest() -> MutexGuard<'static, Option<NetworkSample>> {
+        // A poisoned slot only ever holds a whole `Option<NetworkSample>`; reuse it.
+        LATEST.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn worker() -> Option<&'static SyncSender<()>> {
+        static WORKER: OnceLock<Option<SyncSender<()>>> = OnceLock::new();
+        WORKER
+            .get_or_init(|| {
+                let (tx, rx) = sync_channel::<()>(1);
+                std::thread::Builder::new()
+                    .name("hud-network".to_owned())
+                    .spawn(move || {
+                        while rx.recv().is_ok() {
+                            let guard = InFlightGuard;
+                            let result = std::panic::catch_unwind(super::win::network_sample)
+                                .ok()
+                                .flatten();
+                            *latest() = result;
+                            GENERATION.fetch_add(1, Ordering::AcqRel);
+                            drop(guard);
+                        }
+                    })
+                    .ok()
+                    .map(|_| tx)
+            })
+            .as_ref()
+    }
+
+    /// Queues one probe unless one is already running. Never blocks.
+    pub(super) fn request() {
+        if IN_FLIGHT
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let queued = worker().is_some_and(|tx| tx.try_send(()).is_ok());
+        if !queued {
+            IN_FLIGHT.store(false, Ordering::Release);
+        }
+    }
+
+    pub(super) fn generation() -> u32 {
+        GENERATION.load(Ordering::Acquire)
+    }
+
+    /// Returns the newest finished probe (`Some(None)` = it failed) when `seen` is stale.
+    pub(super) fn take(seen: &mut u32) -> Option<Option<NetworkSample>> {
+        let generation = generation();
+        if generation == *seen {
+            return None;
+        }
+        *seen = generation;
+        Some(latest().clone())
+    }
+}
+
 /// Plain toast-style HUD for Smart OCR, screenshots, reminders and similar one-shot messages.
 pub fn make_toast_hud(
     icon: &'static str,
@@ -702,6 +797,8 @@ fn bluetooth_event(name: &str, battery: u8) -> HudEvent {
 /// [`win::brightness_percent`], which only runs on the brightness probe worker.
 mod win {
     use std::ffi::{CStr, c_void};
+    use std::mem::{offset_of, size_of};
+    use std::ptr::NonNull;
     use std::sync::OnceLock;
 
     use super::{KeyboardSample, MAX_LABEL_CHARS, NetworkSample, PowerSample, truncate_chars};
@@ -796,29 +893,63 @@ mod win {
         })
     }
 
-    struct MibTable(*mut MIB_IF_TABLE2);
+    /// Owns a table allocated by `GetIfTable2`; freed with `FreeMibTable` on drop.
+    struct MibTable(NonNull<MIB_IF_TABLE2>);
+
+    /// Whether `count` rows of `row_size` bytes starting `offset` bytes into an allocation fit
+    /// in a Rust slice (total span at most `isize::MAX`).
+    pub(super) fn rows_span_valid(count: usize, offset: usize, row_size: usize) -> bool {
+        count
+            .checked_mul(row_size)
+            .and_then(|bytes| offset.checked_add(bytes))
+            .is_some_and(|end| end <= isize::MAX as usize)
+    }
+
+    impl MibTable {
+        fn query() -> Option<Self> {
+            let mut raw: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
+            // SAFETY: `raw` receives a table allocated by iphlpapi, freed by `MibTable`.
+            if unsafe { GetIfTable2(&mut raw) } != 0 {
+                return None;
+            }
+            NonNull::new(raw).map(Self)
+        }
+
+        fn rows(&self) -> Option<&[MIB_IF_ROW2]> {
+            let base = self.0.as_ptr().cast::<u8>();
+            // SAFETY: the table header is valid for the table's lifetime; `NumEntries` is read
+            // through a raw field offset without forming a reference to the flexible array.
+            let count = unsafe {
+                base.add(offset_of!(MIB_IF_TABLE2, NumEntries))
+                    .cast::<u32>()
+                    .read()
+            } as usize;
+            if count == 0 {
+                return Some(&[]);
+            }
+            let offset = offset_of!(MIB_IF_TABLE2, Table);
+            if !rows_span_valid(count, offset, size_of::<MIB_IF_ROW2>()) {
+                return None;
+            }
+            // SAFETY: iphlpapi allocated `NumEntries` contiguous rows at `Table`; the span was
+            // validated above and the slice borrows `self`, so the table outlives it.
+            Some(unsafe {
+                std::slice::from_raw_parts(base.add(offset).cast::<MIB_IF_ROW2>(), count)
+            })
+        }
+    }
 
     impl Drop for MibTable {
         fn drop(&mut self) {
             // SAFETY: the pointer came from a successful `GetIfTable2`.
-            unsafe { FreeMibTable(self.0.cast_const().cast::<c_void>()) };
+            unsafe { FreeMibTable(self.0.as_ptr().cast_const().cast::<c_void>()) };
         }
     }
 
     /// Any physical Ethernet/Wi-Fi adapter that is up and media-connected.
     pub(super) fn network_sample() -> Option<NetworkSample> {
-        let mut raw: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
-        // SAFETY: `raw` receives a table allocated by iphlpapi, freed by `MibTable`.
-        if unsafe { GetIfTable2(&mut raw) } != 0 || raw.is_null() {
-            return None;
-        }
-        let table = MibTable(raw);
-        // SAFETY: the table holds `NumEntries` contiguous rows starting at `Table`.
-        let rows: &[MIB_IF_ROW2] = unsafe {
-            let count = (*table.0).NumEntries as usize;
-            let first = std::ptr::addr_of!((*table.0).Table).cast::<MIB_IF_ROW2>();
-            std::slice::from_raw_parts(first, count)
-        };
+        let table = MibTable::query()?;
+        let rows: &[MIB_IF_ROW2] = table.rows()?;
         let mut sample = NetworkSample {
             connected: false,
             wireless: false,
@@ -981,6 +1112,22 @@ mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mib_rows_span_bounds() {
+        let row = 1352;
+        assert!(win::rows_span_valid(0, 8, row));
+        assert!(win::rows_span_valid(64, 8, row));
+        assert!(!win::rows_span_valid(usize::MAX, 8, row));
+        assert!(!win::rows_span_valid(isize::MAX as usize / row + 1, 8, row));
+        assert!(!win::rows_span_valid(1, usize::MAX, row));
+    }
+
+    #[test]
+    fn network_probe_take_is_once_per_generation() {
+        let mut seen = network_probe::generation();
+        assert!(network_probe::take(&mut seen).is_none());
+    }
 
     fn tick(monitor: &mut HudMonitor, flags: HudFlags, sample: HudSample<'_>) -> Option<HudEvent> {
         monitor.evaluate(flags, sample)

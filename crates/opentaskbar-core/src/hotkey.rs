@@ -122,8 +122,9 @@ impl HotkeyError {
         match self {
             Self::WinNotAllowed => "HotkeyWinNotAllowed",
             Self::ModifierRequired => "HotkeyModifierRequired",
-            Self::DisallowedKey => "HotkeyDisallowedKey",
-            Self::InvalidVirtualKey => "HotkeyInvalidKey",
+            // Both map to one message: the user only needs to know the key cannot be part of a
+            // shortcut, and only `HotkeyDisallowedKey` exists in the catalogs.
+            Self::DisallowedKey | Self::InvalidVirtualKey => "HotkeyDisallowedKey",
         }
     }
 }
@@ -316,6 +317,11 @@ impl TryFrom<KeyEvent> for HotkeyBinding {
         if !is_valid_virtual_key(vk as u32) {
             return Err(HotkeyError::DisallowedKey);
         }
+        // A key without a parseable name would persist as e.g. `Ctrl+Vk93`, which `try_parse`
+        // rejects, silently reverting the slot to its preset on the next load.
+        if !is_recordable_virtual_key(vk as u32) {
+            return Err(HotkeyError::InvalidVirtualKey);
+        }
         let modifiers = modifiers.0 as u32;
         let text = format_display_text(modifiers, vk as u32);
         Ok(Self {
@@ -490,7 +496,37 @@ pub fn format_display_text(modifiers: u32, vk: u32) -> String {
     parts.join("+")
 }
 
-fn format_key_name(vk: u32) -> String {
+/// True when `vk` is allowed in a hotkey and its display name parses back to the same key,
+/// so a recorded binding survives the persisted-string round trip.
+pub fn is_recordable_virtual_key(vk: u32) -> bool {
+    is_valid_virtual_key(vk) && parse_key_token(&format_key_name(vk)) == Some(vk)
+}
+
+/// Keycap labels for a (possibly partial) chord: `Ctrl`, `Alt`, `Shift`, `Win` for the set
+/// modifier bits, then the key name. Built from the parts directly; a display string must
+/// never be split on `+` because the plus key itself is named `+`.
+pub fn keycap_labels(modifiers: u32, vk: Option<u32>) -> Vec<String> {
+    let mut labels = Vec::with_capacity(5);
+    if modifiers & MOD_CONTROL != 0 {
+        labels.push("Ctrl".to_owned());
+    }
+    if modifiers & MOD_ALT != 0 {
+        labels.push("Alt".to_owned());
+    }
+    if modifiers & MOD_SHIFT != 0 {
+        labels.push("Shift".to_owned());
+    }
+    if modifiers & Modifiers::WIN.0 as u32 != 0 {
+        labels.push("Win".to_owned());
+    }
+    if let Some(vk) = vk {
+        labels.push(format_key_name(vk));
+    }
+    labels
+}
+
+/// Display name of a virtual key; the inverse of `parse_key_token` for every recordable key.
+pub fn format_key_name(vk: u32) -> String {
     match vk {
         0x41..=0x5A => ((b'A' + (vk as u8 - 0x41)) as char).to_string(),
         0x30..=0x39 => ((b'0' + (vk as u8 - 0x30)) as char).to_string(),
@@ -521,6 +557,13 @@ fn format_key_name(vk: u32) -> String {
         0xDD => "]".to_owned(),
         0xDC => "\\".to_owned(),
         0xC0 => "`".to_owned(),
+        0x6A => "Multiply".to_owned(),
+        0x6B => "Add".to_owned(),
+        0x6D => "Subtract".to_owned(),
+        0x6E => "Decimal".to_owned(),
+        0x6F => "Divide".to_owned(),
+        0x14 => "CapsLock".to_owned(),
+        0x13 => "Pause".to_owned(),
         _ => format!("Vk{vk}"),
     }
 }
@@ -616,6 +659,73 @@ mod tests {
             resolver.as_ref(),
             HotkeyBinding::from_choice(HotkeyChoice::CtrlAltD).as_ref()
         ));
+    }
+
+    #[test]
+    fn every_named_virtual_key_round_trips_through_its_display_name() {
+        for vk in 1u32..=0xFE {
+            let name = format_key_name(vk);
+            if name.starts_with("Vk") {
+                assert!(!is_recordable_virtual_key(vk), "{vk:#x}");
+                continue;
+            }
+            if !is_valid_virtual_key(vk) {
+                continue;
+            }
+            assert_eq!(parse_key_token(&name), Some(vk), "{vk:#x} -> {name}");
+            assert!(is_recordable_virtual_key(vk), "{vk:#x}");
+            let binding = HotkeyBinding::try_from_key_event(Modifiers::CONTROL, vk as u16)
+                .unwrap_or_else(|e| panic!("{vk:#x}: {e}"));
+            let reparsed = HotkeyBinding::try_parse(&binding.display_text)
+                .unwrap_or_else(|| panic!("{vk:#x}: {}", binding.display_text));
+            assert_eq!(reparsed.virtual_key, vk, "{}", binding.display_text);
+        }
+        for (vk, name) in [
+            (0x6A, "Multiply"),
+            (0x6B, "Add"),
+            (0x6D, "Subtract"),
+            (0x6E, "Decimal"),
+            (0x6F, "Divide"),
+            (0x14, "CapsLock"),
+            (0x13, "Pause"),
+        ] {
+            assert_eq!(format_key_name(vk), name);
+            assert!(is_recordable_virtual_key(vk), "{name}");
+        }
+    }
+
+    #[test]
+    fn unnamed_keys_are_rejected_instead_of_persisting_vk_strings() {
+        // VK_APPS has no parseable name; it must not become an unparseable "Ctrl+Vk93".
+        let err = HotkeyBinding::try_from_key_event(Modifiers::CONTROL, 0x5D).unwrap_err();
+        assert_eq!(err, HotkeyError::InvalidVirtualKey);
+        assert_eq!(err.error_key(), "HotkeyDisallowedKey");
+        assert_eq!(
+            HotkeyError::DisallowedKey.error_key(),
+            HotkeyError::InvalidVirtualKey.error_key()
+        );
+        assert_eq!(
+            HotkeyBinding::try_from_key_event(Modifiers::CONTROL, 0x1B).unwrap_err(),
+            HotkeyError::DisallowedKey
+        );
+        assert!(!is_recordable_virtual_key(0x1B));
+        assert!(!is_recordable_virtual_key(0x10));
+    }
+
+    #[test]
+    fn keycap_labels_follow_modifier_order_and_keep_the_plus_key() {
+        assert_eq!(
+            keycap_labels(MOD_CONTROL | MOD_SHIFT, Some(0x4F)),
+            vec!["Ctrl", "Shift", "O"]
+        );
+        assert_eq!(
+            keycap_labels(MOD_SHIFT | MOD_ALT | MOD_CONTROL, Some(0xBB)),
+            vec!["Ctrl", "Alt", "Shift", "+"]
+        );
+        assert_eq!(keycap_labels(MOD_CONTROL, Some(0xBB)), vec!["Ctrl", "+"]);
+        assert_eq!(keycap_labels(0x8 | MOD_ALT, None), vec!["Alt", "Win"]);
+        assert!(keycap_labels(0, None).is_empty());
+        assert_eq!(keycap_labels(0, Some(0x6B)), vec!["Add"]);
     }
 
     #[test]

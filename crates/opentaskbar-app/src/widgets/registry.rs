@@ -512,14 +512,14 @@ pub const BUILTINS: &[WidgetDescriptor] = &[
         "Folder Stacks",
         "FolderStacks",
         "System & Hardware",
-        98.0,
+        116.0,
     ),
     dock_wd(
         "groups",
         "App Groups",
         "AppGroups",
         "System & Hardware",
-        98.0,
+        116.0,
     ),
     // Shell action exposed through the catalog resolver, with no chip of its own.
     shell_wd(
@@ -697,13 +697,13 @@ pub fn clock_width_dips(settings: &DockSettings) -> f32 {
     }
     let date_w: f32 = match settings.date_style {
         ClockDateStyle::Hidden => 0.0,
-        ClockDateStyle::ShortDateOnly => 54.0,
-        ClockDateStyle::DayAndShortDate => 66.0,
-        ClockDateStyle::NumericDate => 74.0,
+        ClockDateStyle::ShortDateOnly => 60.0,
+        ClockDateStyle::DayAndShortDate => 78.0,
+        ClockDateStyle::NumericDate => 78.0,
     };
     match settings.clock_date_layout {
-        ClockDateLayout::Below => (32.0 + time_w.max(date_w) + 12.0).clamp(92.0, 122.0),
-        ClockDateLayout::Beside => (32.0 + time_w + 12.0 + date_w + 8.0).clamp(138.0, 212.0),
+        ClockDateLayout::Below => (32.0 + time_w.max(date_w) + 12.0).clamp(92.0, 128.0),
+        ClockDateLayout::Beside => (32.0 + time_w + 12.0 + date_w + 8.0).clamp(142.0, 224.0),
     }
 }
 

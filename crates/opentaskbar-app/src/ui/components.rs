@@ -250,7 +250,8 @@ pub fn icon_glyph(glyph: &'static str, size_px: f32, color: u32) -> Div {
 /// code point read from a custom widget manifest).
 pub fn icon_glyph_owned(glyph: impl Into<SharedString>, size_px: f32, color: u32) -> Div {
     div()
-        .font_family("Segoe Fluent Icons")
+        .font_family(crate::design::icons::icon_font_family())
+        .font_weight(gpui::FontWeight::NORMAL)
         .text_size(px(size_px))
         .text_color(rgba(color))
         .flex()

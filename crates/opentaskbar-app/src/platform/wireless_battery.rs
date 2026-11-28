@@ -5232,6 +5232,62 @@ fn claim_epoch() -> u64 {
     start.elapsed().as_millis().min(u128::from(u64::MAX - 1)) as u64 + 1
 }
 
+/// Counts probe threads that have not exited yet; replaces sleep-polling `is_finished`.
+#[derive(Default)]
+struct ProbeCompletion {
+    pending: Mutex<usize>,
+    exited: std::sync::Condvar,
+}
+
+impl ProbeCompletion {
+    fn lock(&self) -> MutexGuard<'_, usize> {
+        self.pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn register(&self) {
+        *self.lock() += 1;
+    }
+
+    /// Blocks until every registered probe exited or `deadline` passes; `true` = all exited.
+    fn wait_all(&self, deadline: Instant) -> bool {
+        let mut pending = self.lock();
+        while *pending > 0 {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            pending = match self.exited.wait_timeout(pending, remaining) {
+                Ok((guard, _)) => guard,
+                Err(poisoned) => poisoned.into_inner().0,
+            };
+        }
+        true
+    }
+}
+
+/// Reports one probe exit on drop (normal return, panic or failed spawn).
+struct ProbeDone(Arc<ProbeCompletion>);
+
+impl Drop for ProbeDone {
+    fn drop(&mut self) {
+        let mut pending = self.0.lock();
+        *pending = pending.saturating_sub(1);
+        self.0.exited.notify_all();
+    }
+}
+
+/// Drops every retained last-known reading (cache, expiry tombstones, aggregate snapshot).
+/// Used when every source is disabled so nothing lingers in RAM or on screen.
+fn clear_retained_readings() {
+    lock_cache().clear();
+    lock_tombstones().clear();
+    *LAST_AGGREGATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+}
+
 fn source_slot(source: BatterySource) -> usize {
     let slot = source as usize;
     debug_assert!(slot < SOURCE_IN_FLIGHT.len());
@@ -5280,6 +5336,7 @@ fn read_all_raw(policy: &ProbePolicy) -> Option<Vec<WirelessReading>> {
     let devices = Arc::new(enumerate_hid_devices());
     let policy = Arc::new(policy.clone());
     let (sender, receiver) = mpsc::channel::<Vec<WirelessReading>>();
+    let completion = Arc::new(ProbeCompletion::default());
     let mut cancellations = Vec::with_capacity(ALL_SOURCES.len());
     let mut threads = Vec::with_capacity(ALL_SOURCES.len());
     for source in ALL_SOURCES {
@@ -5294,9 +5351,14 @@ fn read_all_raw(policy: &ProbePolicy) -> Option<Vec<WirelessReading>> {
         let policy = Arc::clone(&policy);
         let cancel = Arc::new(AtomicBool::new(false));
         cancellations.push(Arc::clone(&cancel));
+        completion.register();
+        let done = ProbeDone(Arc::clone(&completion));
         if let Ok(handle) = std::thread::Builder::new()
             .name(format!("ot-wb-{source:?}"))
             .spawn(move || {
+                // Dropped last (declared first): the source claim is released before the
+                // coordinator is told this probe exited, so a claim outlives its probe.
+                let _done = done;
                 let _in_flight_guard = in_flight_guard;
                 let emit = |item: WirelessReading| {
                     let _ = sender.send(vec![item]);
@@ -5327,23 +5389,20 @@ fn read_all_raw(policy: &ProbePolicy) -> Option<Vec<WirelessReading>> {
     for cancel in &cancellations {
         cancel.store(true, Ordering::Relaxed);
     }
-    // WS-4: give cancelled probes a bounded grace period, then join every finished thread.
-    let join_deadline = Instant::now() + Duration::from_millis(400);
-    while Instant::now() < join_deadline && threads.iter().any(|handle| !handle.is_finished()) {
-        // Completed devices that arrive during the grace period are still published.
-        while let Ok(items) = receiver.try_recv() {
-            fresh.extend(items);
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    // WS-4: give cancelled probes a bounded grace period (woken by each probe's exit, no
+    // polling), then join every finished thread.
+    let all_exited = completion.wait_all(Instant::now() + Duration::from_millis(400));
+    // Completed devices that arrived during the grace period are still published.
     while let Ok(items) = receiver.try_recv() {
         fresh.extend(items);
     }
     for handle in threads {
-        if handle.is_finished() {
+        // Once every probe signalled exit the remaining thread teardown is instantaneous.
+        if all_exited || handle.is_finished() {
             let _ = handle.join();
         }
     }
+
     Some(fresh)
 }
 
@@ -5364,6 +5423,26 @@ pub fn read_all() -> Vec<WirelessReading> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn probe_completion_wakes_on_exit_and_honours_deadline() {
+        let completion = Arc::new(ProbeCompletion::default());
+        assert!(completion.wait_all(Instant::now()), "nothing registered");
+
+        completion.register();
+        let done = ProbeDone(Arc::clone(&completion));
+        let started = Instant::now();
+        let handle = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            drop(done);
+        });
+        assert!(completion.wait_all(Instant::now() + Duration::from_secs(5)));
+        assert!(started.elapsed() < Duration::from_secs(4), "woken, not timed out");
+        handle.join().unwrap();
+
+        completion.register();
+        let _held = ProbeDone(Arc::clone(&completion));
+        assert!(!completion.wait_all(Instant::now() + Duration::from_millis(20)));
+    }
     #[test]
     fn try_claim_source_prevents_duplicates_and_releases_on_drop() {
         let first = try_claim_source(BatterySource::SteelSeriesGg);
@@ -7022,6 +7101,20 @@ pub(crate) fn read_all_with_settings_forced_outcome(
     let agg_settings = AggregatorSettings::from(settings);
     let interval = Duration::from_secs(agg_settings.poll_seconds_clamped() as u64);
 
+    // Every source disabled (vendor policy): nothing to poll, so drop all retained readings.
+    // A forced refresh still polls whatever the policy allows, so it is unaffected.
+    let policy = ProbePolicy::from(&agg_settings);
+    if !ALL_SOURCES
+        .iter()
+        .any(|source| policy.allows_source(*source))
+    {
+        clear_retained_readings();
+        return WirelessPollOutcome {
+            readings: Vec::new(),
+            had_native_bluetooth: false,
+        };
+    }
+
     if let Ok(last) = LAST_AGGREGATE.lock()
         && let Some((sampled_at, readings, had_native_bluetooth)) = last.as_ref()
         && aggregate_is_reusable(*sampled_at, interval, force)
@@ -7050,7 +7143,6 @@ pub(crate) fn read_all_with_settings_forced_outcome(
         };
     }
 
-    let policy = ProbePolicy::from(&agg_settings);
     let Some(raw_fresh) = read_all_raw(&policy) else {
         return cached_aggregate_outcome().unwrap_or_else(|| WirelessPollOutcome {
             readings: cached_snapshot(),

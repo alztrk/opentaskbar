@@ -399,6 +399,7 @@
   "HotkeyConflict": "Questa combinazione è già usata da \"{0}\". Scegli un'altra combinazione di tasti.",
   "HotkeyModifierRequired": "Includi Ctrl o Alt nella combinazione (ad esempio Ctrl+Maiusc+K).",
   "HotkeyWinNotAllowed": "Il tasto Windows non può essere usato nelle combinazioni globali. Usa invece Ctrl, Alt o Maiusc.",
+  "HotkeyDisallowedKey": "Questo tasto non può essere usato in una scorciatoia.",
   "HotkeyCaptureHint": "Fai clic su una combinazione per registrarla. Premi Esc per annullare o Backspace per disattivarla.",
   "StartButton": "Pulsante Start",
   "StartButtonDescription": "Scegli cosa aprire facendo clic sul pulsante Start.",

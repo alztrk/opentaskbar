@@ -399,6 +399,7 @@
   "HotkeyConflict": "Ten skrót jest już używany przez \"{0}\". Wybierz inną kombinację klawiszy.",
   "HotkeyModifierRequired": "Uwzględnij Ctrl lub Alt w skrócie (na przykład Ctrl+Shift+K).",
   "HotkeyWinNotAllowed": "Klawisza Windows nie można używać w skrótach globalnych. Użyj zamiast niego Ctrl, Alt lub Shift.",
+  "HotkeyDisallowedKey": "Tego klawisza nie można użyć w skrócie.",
   "HotkeyCaptureHint": "Kliknij skrót, aby go nagrać. Naciśnij Esc, aby anulować, lub Backspace, aby go wyłączyć.",
   "StartButton": "Przycisk Start",
   "StartButtonDescription": "Wybierz, co ma się otwierać po kliknięciu przycisku Start.",

@@ -10,7 +10,8 @@
 //! - Mouse-wheel vertical scrolling + thin scrollbar thumb + toggle-close suppression.
 
 use crate::design::d2d::{
-    D2dIconBitmapCache, DcD2d, TextAlign, d2d_color as d2d_rgba, d2d_rect, paint_dib_d2d,
+    D2dIconBitmapCache, DcD2d, DibBuffer, TextAlign, d2d_color as d2d_rgba, d2d_rect,
+    paint_buffered_d2d,
 };
 use crate::platform::win32_helpers::{pt_in_rect, set_dwm_u32, set_window_long_ptr};
 use opentaskbar_core::i18n as loc;
@@ -88,9 +89,9 @@ const HOVER_LEAVE_GRACE: Duration = Duration::from_millis(240);
 /// dismissed it. 350 ms covers the release side of a double-click and the reference
 /// `DockFlyout` toggle-close window without swallowing a genuine later click.
 const REOPEN_SUPPRESSION_WINDOW: Duration = Duration::from_millis(350);
-const OPEN_ANIM_MS: f32 = 175.0;
-const CLOSE_ANIM_MS: f32 = 95.0;
-const SLIDE_OFFSET_DIPS: f32 = 7.0;
+const OPEN_ANIM_MS: f32 = 180.0;
+const CLOSE_ANIM_MS: f32 = 130.0;
+const SLIDE_OFFSET_DIPS: f32 = 8.0;
 /// Private message posted by the WH_MOUSE_LL hook for every button click. The
 /// hook itself must never call `WindowFromPoint`/`GetClassNameW`: a hung foreign
 /// window would block the low-level hook and freeze the whole system's input.
@@ -461,7 +462,7 @@ fn weekday_short_label(day_of_week: u32) -> String {
 }
 
 /// Straight BGRA32 icon payload for `FlyoutBlock::ActionRow` / `AppRow`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FlyoutIcon {
     pub width: u32,
     pub height: u32,
@@ -544,7 +545,7 @@ pub enum BarTone {
 }
 
 /// Declarative content block rendered inside the shared reference parity `DockFlyout`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum FlyoutBlock {
     /// Prominent hero metric (Clock 28px, Focus 44px, Weather 24px) with optional right metadata.
     Hero {
@@ -701,7 +702,7 @@ pub enum FlyoutBlock {
     Note(String),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FlyoutSpec {
     pub title: String,
     pub subtitle: Option<String>,
@@ -871,6 +872,8 @@ struct FlyoutState<'a> {
     target_y_px: i32,
     slide_px: i32,
     anim_start: Instant,
+    opacity: f32,
+    close_from: f32,
     closing: bool,
     animating: bool,
     suppress_blur: bool,
@@ -893,6 +896,7 @@ struct FlyoutState<'a> {
     spatial_glass: Option<SpatialGlassHost>,
     dcomp_fg: Option<DCompForeground>,
     /// Per-target premultiplied `ID2D1Bitmap` cache for `ActionRow` / `AppRow` icons.
+    buffer: Option<DibBuffer>,
     icon_bitmaps: D2dIconBitmapCache,
     content_top_px: i32,
     viewport_h_px: i32,
@@ -1036,6 +1040,38 @@ fn toggle_grid_layout(content_w: i32, gap: i32, min_tile_w: i32) -> (usize, i32)
     } else {
         (1, content_w.max(1))
     }
+}
+
+/// Computes the right-hand badge column width (in physical pixels) for
+/// `FlyoutBlock::ActionRow`, clamped to `[52 DIP, content_wf * 0.44]` so
+/// localized count labels (e.g. `"2 uygulama"`, `"2 applications"`,
+/// `"2 aplicaciones"`) render without ellipsis while keeping the title bounded.
+#[must_use]
+fn action_row_badge_width(badge: &str, content_wf: f32, dpi: f32) -> f32 {
+    let min_w = 52.0 * dpi;
+    let max_w = (content_wf * 0.44).max(min_w);
+    let font_px = design::fonts::scaled_size(11.0 * dpi).max(9.0);
+    let mut advance_em = 0.0_f32;
+    for ch in badge.chars() {
+        advance_em += if ch.is_ascii_whitespace() {
+            0.34
+        } else if matches!(
+            ch,
+            'i' | 'l' | 'I' | '!' | '.' | ',' | ':' | ';' | '|' | '\'' | '1'
+        ) {
+            0.42
+        } else if matches!(ch, 'm' | 'w' | 'M' | 'W' | '@' | '%' | '—') {
+            0.85
+        } else if ch.is_ascii() {
+            0.62
+        } else if (ch as u32) >= 0x2E80 {
+            1.05
+        } else {
+            0.66
+        };
+    }
+    let estimated = advance_em * font_px + 10.0 * dpi;
+    estimated.clamp(min_w, max_w)
 }
 
 /// Vertical advance (physical px) of one `FlyoutBlock` in both `layout_flyout` and `paint`.
@@ -1877,9 +1913,9 @@ fn show_flyout_impl<'a>(
         pos
     };
 
-    let animate = win32::client_area_animations_enabled()
-        && FLYOUT_ANIMATIONS_ENABLED.load(Ordering::Relaxed);
+    let animate = FLYOUT_ANIMATIONS_ENABLED.load(Ordering::Relaxed);
     let slide_px = if animate { s(SLIDE_OFFSET_DIPS) } else { 0 };
+    let (dx, dy) = slide_offset(options.edge, slide_px);
     let use_glass_backdrop = border.glass_config.enabled;
     let ex_style = WS_EX_TOOLWINDOW
         | WS_EX_TOPMOST
@@ -1894,8 +1930,8 @@ fn show_flyout_impl<'a>(
             class_name.as_ptr(),
             wide(if is_tray { &spec.title } else { "" }).as_ptr(),
             WS_POPUP,
-            x,
-            top_y + slide_px,
+            x + dx,
+            top_y + dy,
             width_px,
             height_px,
             std::ptr::null_mut(),
@@ -1981,6 +2017,8 @@ fn show_flyout_impl<'a>(
         target_y_px: top_y,
         slide_px,
         anim_start: Instant::now(),
+        opacity: if animate { 0.0 } else { 1.0 },
+        close_from: 1.0,
         closing: false,
         animating: animate,
         suppress_blur: false,
@@ -1995,6 +2033,7 @@ fn show_flyout_impl<'a>(
         border,
         spatial_glass,
         dcomp_fg,
+        buffer: None,
         icon_bitmaps: D2dIconBitmapCache::default(),
         content_top_px,
         viewport_h_px,
@@ -2014,24 +2053,37 @@ fn show_flyout_impl<'a>(
         recorded_close: false,
         done: AtomicBool::new(false),
     });
+    if animate {
+        state.apply_alpha(0.0);
+    }
     let ptr = (&mut *state) as *mut FlyoutState<'_> as isize;
     unsafe {
         set_window_long_ptr(hwnd, GWLP_USERDATA, ptr);
         SetWindowPos(
             hwnd,
             HWND_TOPMOST,
-            x,
-            top_y + slide_px,
+            x + dx,
+            top_y + dy,
             width_px,
             height_px,
             SWP_SHOWWINDOW,
         );
         ShowWindow(hwnd, SW_SHOW);
         SetForegroundWindow(hwnd);
-        if animate {
-            SetTimer(hwnd, TIMER_ANIM, flyout_anim_interval_ms(), None);
+        if animate && SetTimer(hwnd, TIMER_ANIM, flyout_anim_interval_ms(), None) == 0 {
+            state.animating = false;
+            state.apply_alpha(1.0);
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                x,
+                top_y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
         }
-        SetTimer(hwnd, TIMER_DISMISS, DISMISS_POLL_MS, None);
+        state.sync_dismiss_timer();
         if tick_enabled {
             SetTimer(hwnd, TIMER_LIVE, LIVE_TICK_MS, None);
         }
@@ -2104,12 +2156,42 @@ fn show_flyout_impl<'a>(
 }
 
 /// `m:ss` caption for `FlyoutBlock::SeekSlider`.
+fn slide_offset(edge: FlyoutEdge, n: i32) -> (i32, i32) {
+    match edge {
+        FlyoutEdge::Bottom => (0, n),
+        FlyoutEdge::Top => (0, -n),
+        FlyoutEdge::Left => (-n, 0),
+        FlyoutEdge::Right => (n, 0),
+    }
+}
+
 fn format_clock(secs: u32) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
 }
 
 impl FlyoutState<'_> {
     fn apply_live_spec(&mut self, next: FlyoutSpec) {
+        if let Some((editing, _)) = &self.editing {
+            for block in &next.blocks {
+                if let FlyoutBlock::TextInput { id, value, .. } = block
+                    && *id == *editing
+                    && let Some(previous) = self.spec.blocks.iter_mut().find_map(|b| match b {
+                        FlyoutBlock::TextInput { id: old, value, .. } if old == editing => {
+                            Some(value)
+                        }
+                        _ => None,
+                    })
+                {
+                    if previous != value {
+                        previous.clone_from(value);
+                    }
+                }
+            }
+        }
+        if self.spec == next {
+            return;
+        }
+        self.icon_bitmaps.end_revision();
         let focused = self
             .keyboard_index
             .and_then(|index| self.targets.get(index))
@@ -2155,20 +2237,21 @@ impl FlyoutState<'_> {
                 let max_y = (self.screen.bottom - new_height_px - margin).max(top);
                 self.target_y_px = self.target_y_px.clamp(top, max_y);
             }
-            let cur_y = if self.animating && !self.closing && self.slide_px != 0 {
+            let offset = if self.animating && !self.closing && self.slide_px != 0 {
                 let elapsed = self.anim_start.elapsed().as_secs_f32() * 1000.0;
                 let t = (elapsed / OPEN_ANIM_MS).clamp(0.0, 1.0);
                 let eased = 1.0 - (1.0 - t).powi(3);
-                self.target_y_px + ((1.0 - eased) * self.slide_px as f32).round() as i32
+                ((1.0 - eased) * self.slide_px as f32).round() as i32
             } else {
-                self.target_y_px
+                0
             };
+            let (dx, dy) = slide_offset(self.edge, offset);
             unsafe {
                 SetWindowPos(
                     self.hwnd,
                     std::ptr::null_mut(),
-                    self.x_px,
-                    cur_y,
+                    self.x_px + dx,
+                    self.target_y_px + dy,
                     width_px,
                     new_height_px,
                     SWP_NOZORDER | SWP_NOACTIVATE,
@@ -2306,7 +2389,12 @@ impl FlyoutState<'_> {
         if self.closing {
             return;
         }
+        self.close_from = self.opacity;
         self.closing = true;
+        self.sync_dismiss_timer();
+        unsafe {
+            KillTimer(self.hwnd, TIMER_LIVE);
+        }
         if let Some(ref handle) = self.live_update {
             handle.detach();
         }
@@ -2316,71 +2404,97 @@ impl FlyoutState<'_> {
             record_closed(&self.tag);
             self.recorded_close = true;
         }
-        if self.slide_px == 0 {
+        if self.close_from <= 0.0
+            || self.slide_px == 0
+            || !FLYOUT_ANIMATIONS_ENABLED.load(Ordering::Relaxed)
+        {
+            unsafe {
+                KillTimer(self.hwnd, TIMER_ANIM);
+            }
             self.done.store(true, Ordering::Release);
             return;
         }
         self.animating = true;
         self.anim_start = Instant::now();
         unsafe {
-            SetTimer(self.hwnd, TIMER_ANIM, flyout_anim_interval_ms(), None);
+            if SetTimer(self.hwnd, TIMER_ANIM, flyout_anim_interval_ms(), None) == 0 {
+                self.animating = false;
+                self.done.store(true, Ordering::Release);
+            }
         }
     }
 
+    fn sync_dismiss_timer(&self) {
+        unsafe {
+            if !self.closing
+                && !self.stays_open
+                && !self.suppress_blur
+                && self.dragging_slider.is_none()
+            {
+                SetTimer(self.hwnd, TIMER_DISMISS, DISMISS_POLL_MS, None);
+            } else {
+                KillTimer(self.hwnd, TIMER_DISMISS);
+            }
+        }
+    }
+    fn apply_alpha(&mut self, alpha: f32) {
+        if !alpha.is_finite() {
+            return;
+        }
+        let alpha = alpha.clamp(0.0, 1.0);
+        self.opacity = alpha;
+        if let Some(glass) = &mut self.spatial_glass {
+            glass.set_opacity(alpha);
+        }
+        if let Some(fg) = &mut self.dcomp_fg {
+            fg.set_opacity(alpha);
+        } else {
+            unsafe {
+                SetLayeredWindowAttributes(self.hwnd, 0, (255.0 * alpha).round() as u8, LWA_ALPHA);
+            }
+        }
+    }
     fn step_animation(&mut self) {
         if !self.animating {
             return;
         }
-        let elapsed = self.anim_start.elapsed().as_secs_f32() * 1000.0;
-        if !self.closing {
-            let t = (elapsed / OPEN_ANIM_MS).clamp(0.0, 1.0);
-            let eased = 1.0 - (1.0 - t).powi(3);
-            let alpha = (eased * 255.0).round() as u8;
-            let cur_y = self.target_y_px + ((1.0 - eased) * self.slide_px as f32).round() as i32;
-            unsafe {
-                if self.dcomp_fg.is_none() {
-                    let _ = SetLayeredWindowAttributes(self.hwnd, 0, alpha, LWA_ALPHA);
-                }
-                SetWindowPos(
-                    self.hwnd,
-                    std::ptr::null_mut(),
-                    self.x_px,
-                    cur_y,
-                    0,
-                    0,
-                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-                );
-            }
-            if t >= 1.0 {
-                self.animating = false;
-                unsafe {
-                    KillTimer(self.hwnd, TIMER_ANIM);
-                }
-            }
+        let ms = if self.closing {
+            CLOSE_ANIM_MS
         } else {
-            let t = (elapsed / CLOSE_ANIM_MS).clamp(0.0, 1.0);
-            let eased = t * t;
-            let alpha = ((1.0 - eased) * 255.0).round() as u8;
-            let cur_y = self.target_y_px + (eased * (self.slide_px as f32 * 0.75)).round() as i32;
+            OPEN_ANIM_MS
+        };
+        let t = if FLYOUT_ANIMATIONS_ENABLED.load(Ordering::Relaxed) {
+            (self.anim_start.elapsed().as_secs_f32() * 1000.0 / ms).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let alpha = if self.closing {
+            self.close_from * (1.0 - t * t)
+        } else {
+            1.0 - (1.0 - t).powi(3)
+        };
+        let (dx, dy) = slide_offset(
+            self.edge,
+            ((1.0 - alpha) * self.slide_px as f32).round() as i32,
+        );
+        self.apply_alpha(alpha);
+        unsafe {
+            SetWindowPos(
+                self.hwnd,
+                std::ptr::null_mut(),
+                self.x_px + dx,
+                self.target_y_px + dy,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        if t >= 1.0 {
+            self.animating = false;
             unsafe {
-                if self.dcomp_fg.is_none() {
-                    let _ = SetLayeredWindowAttributes(self.hwnd, 0, alpha, LWA_ALPHA);
-                }
-                SetWindowPos(
-                    self.hwnd,
-                    std::ptr::null_mut(),
-                    self.x_px,
-                    cur_y,
-                    0,
-                    0,
-                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-                );
+                KillTimer(self.hwnd, TIMER_ANIM);
             }
-            if t >= 1.0 {
-                self.animating = false;
-                unsafe {
-                    KillTimer(self.hwnd, TIMER_ANIM);
-                }
+            if self.closing {
                 self.done.store(true, Ordering::Release);
             }
         }
@@ -2547,7 +2661,7 @@ impl FlyoutState<'_> {
         let thumb_core = d2d_rgba((0xff, 0xff, 0xff), 1.0);
         let thumb_halo = d2d_rgba(pal.widget_accent, 0.22);
 
-        paint_dib_d2d(self.hwnd, self.dcomp_fg.as_mut(), |d2d, w, h| {
+        let draw = |d2d: &mut DcD2d, w: i32, h: i32| {
             let wf = w as f32;
             let content_w = (w - pad - right_pad).max(s(120.0));
             let content_wf = content_w as f32;
@@ -3887,7 +4001,7 @@ impl FlyoutState<'_> {
                         if let Some(ic) = icon {
                             let isz = sf(18.0);
                             let iy = yf + (hf - isz) * 0.5;
-                            icon_bitmaps.draw_bgra(
+                            icon_bitmaps.draw_revision_icon(
                                 d2d,
                                 ic.width,
                                 ic.height,
@@ -3896,10 +4010,15 @@ impl FlyoutState<'_> {
                             );
                             text_left = pad_f + sf(35.0);
                         }
-                        let right_limit = if badge.is_some() {
-                            pad_f + content_wf - sf(62.0)
-                        } else {
-                            pad_f + content_wf - sf(10.0)
+                        let right_edge = pad_f + content_wf - sf(10.0);
+                        let badge_text = badge.as_deref().filter(|b| !b.is_empty());
+                        let badge_left = badge_text.map(|b| {
+                            let badge_w = action_row_badge_width(b, content_wf, dpi);
+                            (right_edge - badge_w).max(text_left + sf(48.0))
+                        });
+                        let right_limit = match badge_left {
+                            Some(bl) => (bl - sf(8.0)).max(text_left + sf(40.0)),
+                            None => right_edge,
                         };
                         d2d.draw_text(
                             title,
@@ -3926,10 +4045,10 @@ impl FlyoutState<'_> {
                                 false,
                             );
                         }
-                        if let Some(b) = badge {
+                        if let (Some(b), Some(bl)) = (badge_text, badge_left) {
                             d2d.draw_text(
                                 b,
-                                d2d_rect(right_limit, yf, pad_f + content_wf - sf(10.0), yf + hf),
+                                d2d_rect(bl, yf, right_edge, yf + hf),
                                 sf(11.0),
                                 DWRITE_FONT_WEIGHT_MEDIUM,
                                 TextAlign::Right,
@@ -3968,7 +4087,7 @@ impl FlyoutState<'_> {
                         let icon_x = app.left as f32;
                         let icon_y = yf + ((app.bottom - y) as f32 - icon_size) * 0.5;
                         if let Some(icon) = icon {
-                            icon_bitmaps.draw_bgra(
+                            icon_bitmaps.draw_revision_icon(
                                 d2d,
                                 icon.width,
                                 icon.height,
@@ -4456,7 +4575,8 @@ impl FlyoutState<'_> {
                     (border.width_dips * dpi).round(),
                 );
             }
-        });
+        };
+        paint_buffered_d2d(self.hwnd, &mut self.buffer, self.dcomp_fg.as_mut(), draw);
     }
 }
 
@@ -4643,6 +4763,7 @@ unsafe extern "system" fn flyout_wnd_proc(
                 // The native menu owns focus now; keep the flyout alive through
                 // the resulting WM_KILLFOCUS instead of dismissing underneath it.
                 state.stays_open = stays_open_for_external_menu(true, state.base_stays_open);
+                state.sync_dismiss_timer();
             } else if EXTERNAL_MENU_ACTIVE.swap(false, Ordering::AcqRel) {
                 state.stays_open = stays_open_for_external_menu(false, state.base_stays_open);
                 state.begin_close();
@@ -4669,6 +4790,7 @@ unsafe extern "system" fn flyout_wnd_proc(
                             SetCapture(hwnd);
                         }
                         state.dragging_slider = Some((target.id, target.rect, target.is_seek));
+                        state.sync_dismiss_timer();
                         let w = (target.rect.right - target.rect.left).max(1) as f32;
                         let ratio = ((x - target.rect.left) as f32 / w).clamp(0.0, 1.0);
                         let event = if target.is_seek {
@@ -4692,8 +4814,15 @@ unsafe extern "system" fn flyout_wnd_proc(
             }
             0
         }
+        windows_sys::Win32::UI::WindowsAndMessaging::WM_CAPTURECHANGED => {
+            if state.dragging_slider.take().is_some() {
+                state.sync_dismiss_timer();
+            }
+            0
+        }
         WM_LBUTTONUP => {
             if state.dragging_slider.take().is_some() {
+                state.sync_dismiss_timer();
                 unsafe {
                     let _ = ReleaseCapture();
                 }
@@ -4724,8 +4853,12 @@ unsafe extern "system" fn flyout_wnd_proc(
                 if let Some(id) = state.hit_at(x, y).map(|target| target.menu_id) {
                     if let Some(cb) = state.on_secondary.as_deref_mut() {
                         state.suppress_blur = true;
+                        unsafe {
+                            KillTimer(hwnd, TIMER_DISMISS);
+                        }
                         let should_close = cb(id);
                         state.suppress_blur = false;
+                        state.sync_dismiss_timer();
                         if should_close {
                             state.begin_close();
                         } else {
@@ -5622,5 +5755,38 @@ mod tests {
             assert_eq!(cols, 2, "content_w={content_w}");
             assert!(tw * 2 + 8 <= content_w);
         }
+    }
+
+    #[test]
+    fn action_row_badge_width_fits_localized_labels_and_clamps() {
+        let content_wf = 288.0;
+        let dpi = 1.0;
+        let short = super::action_row_badge_width("2", content_wf, dpi);
+        assert!(
+            (short - 52.0).abs() < 0.01,
+            "short badges clamp to minimum 52 DIP, got {short}"
+        );
+
+        let tr = super::action_row_badge_width("2 uygulama", content_wf, dpi);
+        assert!(
+            tr >= 68.0 && tr <= content_wf * 0.44,
+            "Turkish badge must fit without ellipsis within 44% cap, got {tr}"
+        );
+
+        let fr = super::action_row_badge_width("2 applications", content_wf, dpi);
+        assert!(
+            fr > tr && fr <= content_wf * 0.44,
+            "French badge must grow beyond Turkish width and stay within 44% cap, got {fr}"
+        );
+
+        let huge = super::action_row_badge_width(
+            "999 localized background applications running",
+            content_wf,
+            dpi,
+        );
+        assert!(
+            (huge - content_wf * 0.44).abs() < 0.01,
+            "oversized badge must clamp to 44% of content width, got {huge}"
+        );
     }
 }

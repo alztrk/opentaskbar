@@ -19,16 +19,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_IO_PENDING, ERROR_MORE_DATA, ERROR_PIPE_CONNECTED, GetLastError, HANDLE,
-    HWND, INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0,
+    CloseHandle, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_OPERATION_ABORTED,
+    ERROR_PIPE_CONNECTED, ERROR_PIPE_NOT_CONNECTED, GetLastError, HANDLE, HWND,
+    INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0,
 };
-use windows_sys::Win32::Storage::FileSystem::{
-    FILE_FLAG_OVERLAPPED, FlushFileBuffers, ReadFile, WriteFile,
-};
+use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_OVERLAPPED, ReadFile, WriteFile};
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Threading::{
     AttachThreadInput, CreateEventW, GetCurrentProcess, INFINITE, ResetEvent, SetEvent,
-    WaitForMultipleObjects,
+    WaitForMultipleObjects, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
@@ -52,6 +51,12 @@ pub const APPROVAL_TIMEOUT_SECS: u64 = 120;
 const MAX_INFLIGHT_PIPE_CLIENTS: usize = 16;
 const MAX_PIPE_LINE_BYTES: usize = 64 * 1024;
 const PIPE_BUFFER_BYTES: u32 = 16 * 1024;
+/// Longest a client may take to deliver its request line before the read is cancelled.
+const PIPE_READ_DEADLINE_MS: u32 = 15_000;
+/// Hard bound on writing the approval reply to a (possibly stalled) client.
+const PIPE_WRITE_DEADLINE_MS: u32 = 3_000;
+/// Bound on waiting for the client to close after receiving the reply.
+const PIPE_CLOSE_DRAIN_MS: u32 = 1_500;
 
 // Win32 Named Pipe / Security constants (declared locally so extra `windows-sys` features are not needed).
 const PIPE_ACCESS_DUPLEX: u32 = 0x0000_0003;
@@ -432,13 +437,146 @@ enum InboxItem {
         event: AgentHookEvent,
         request: AgentApprovalRequest,
         reply_tx: SyncSender<String>,
+        created_at: Instant,
     },
-    ApprovalTimedOut(String),
 }
 
+/// Maximum queued inbox entries while the UI thread is busy.
+const MAX_INBOX_ITEMS: usize = 128;
+/// Maximum retained item and string bytes across all queued inbox entries.
+const MAX_INBOX_BYTES: usize = 1024 * 1024;
+
+impl AgentHookEvent {
+    /// Pure status update (no tool step / summary payload): a newer one for the same session
+    /// fully supersedes an older queued one, so the inbox coalesces them.
+    fn is_replaceable(&self) -> bool {
+        self.tool.is_none()
+            && self.summary.is_none()
+            && self.request_id.is_none()
+            && self.diff_stats.is_none()
+            && self.diff_preview.is_none()
+            && !self.is_approval_request()
+    }
+
+    fn string_bytes(&self) -> usize {
+        let opt = |o: &Option<String>| o.as_ref().map_or(0, String::capacity);
+        self.event.capacity()
+            + self.agent.capacity()
+            + self.session_id.capacity()
+            + self.project.capacity()
+            + opt(&self.headline)
+            + opt(&self.tool)
+            + opt(&self.summary)
+            + opt(&self.diff_stats)
+            + opt(&self.request_id)
+            + opt(&self.action_title)
+            + opt(&self.detail)
+            + opt(&self.diff_preview)
+    }
+}
+
+impl InboxItem {
+    fn retained_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + match self {
+                Self::Event(ev) => ev.string_bytes(),
+                Self::Approval { event, request, .. } => {
+                    event.string_bytes()
+                        + request.request_id.capacity()
+                        + request.agent.capacity()
+                        + request.session_id.capacity()
+                        + request.project.capacity()
+                        + request.action_title.capacity()
+                        + request.detail.capacity()
+                        + request.diff_preview.capacity()
+                }
+            }
+    }
+
+    fn session_id(&self) -> &str {
+        match self {
+            Self::Event(event) | Self::Approval { event, .. } => &event.session_id,
+        }
+    }
+}
+
+/// Bounded producer/consumer queue between pipe worker threads and the UI thread.
 #[derive(Default)]
 struct SharedInbox {
     items: VecDeque<InboxItem>,
+    bytes: usize,
+    /// Set once the monitor is stopping/disabled: every later push is refused so racing
+    /// producers drop their `reply_tx` (waking blocked approval workers) instead of queueing.
+    closed: bool,
+}
+
+impl SharedInbox {
+    // Preserve approval senders under pressure. Refusing an approval drops its sender,
+    // letting its pipe worker fall back to the terminal.
+    fn push(&mut self, item: InboxItem) -> bool {
+        let size = item.retained_bytes();
+        if self.closed || size > MAX_INBOX_BYTES {
+            return false;
+        }
+        if let InboxItem::Event(new) = &item
+            && new.is_replaceable()
+            && let Some(pos) = self
+                .items
+                .iter()
+                .rposition(|old| old.session_id() == new.session_id)
+            && let InboxItem::Event(old) = &self.items[pos]
+            && old.is_replaceable()
+            && (old.project.is_empty() || !new.project.is_empty())
+            && (old.agent.is_empty() || !new.agent.is_empty())
+            && (old.terminal_hwnd == 0 || new.terminal_hwnd != 0)
+        {
+            // Keep the new update in arrival order and send it through the same size checks.
+            self.remove(pos);
+        }
+        while self.items.len() >= MAX_INBOX_ITEMS || self.bytes + size > MAX_INBOX_BYTES {
+            let Some(pos) = self
+                .items
+                .iter()
+                .position(|queued| matches!(queued, InboxItem::Event(_)))
+            else {
+                return false;
+            };
+            self.remove(pos);
+        }
+        self.bytes += size;
+        self.items.push_back(item);
+        true
+    }
+
+    fn remove(&mut self, pos: usize) {
+        if let Some(item) = self.items.remove(pos) {
+            self.bytes -= item.retained_bytes();
+        }
+    }
+
+    fn expire_approvals(&mut self) {
+        let timeout = Duration::from_secs(APPROVAL_TIMEOUT_SECS);
+        self.items.retain(|item| {
+            if matches!(item, InboxItem::Approval { created_at, .. } if created_at.elapsed() >= timeout) {
+                self.bytes -= item.retained_bytes();
+                false
+            } else {
+                true
+            }
+        });
+    }
+
+    fn drain_all(&mut self) -> Vec<InboxItem> {
+        self.bytes = 0;
+        self.items.drain(..).collect()
+    }
+
+    /// Closes the inbox and drops everything queued (releasing every pending reply sender).
+    fn close(&mut self) {
+        self.closed = true;
+        self.bytes = 0;
+        self.items.clear();
+    }
 }
 
 /// Event-driven Win32 Named Pipe monitor and in-memory session/approval state.
@@ -539,7 +677,7 @@ impl AgentMonitorState {
     pub fn poll_events(&mut self) -> bool {
         let mut changed = false;
         let drained: Vec<InboxItem> = if let Ok(mut guard) = self.shared.lock() {
-            guard.items.drain(..).collect()
+            guard.drain_all()
         } else {
             Vec::new()
         };
@@ -554,17 +692,17 @@ impl AgentMonitorState {
                     event,
                     request,
                     reply_tx,
+                    created_at,
                 } => {
-                    self.ingest_event(event);
-                    self.push_pending_approval(request, reply_tx);
-                }
-                InboxItem::ApprovalTimedOut(req_id) => {
-                    self.remove_pending_approval(&req_id);
+                    if created_at.elapsed() < Duration::from_secs(APPROVAL_TIMEOUT_SECS) {
+                        self.ingest_event(event);
+                        self.push_pending_approval_at(request, reply_tx, created_at);
+                    }
                 }
             }
         }
 
-        // Prune approvals that exceeded the 120s timeout even if their worker notification raced.
+        // Use enqueue time so UI stalls do not extend a displayed approval deadline.
         let timeout = Duration::from_secs(APPROVAL_TIMEOUT_SECS);
         let before = self.pending_approvals.len();
         self.pending_approvals
@@ -661,8 +799,17 @@ impl AgentMonitorState {
     /// Registers a pending approval request and its reply channel directly (also used in tests).
     pub fn push_pending_approval(
         &mut self,
+        request: AgentApprovalRequest,
+        reply_tx: SyncSender<String>,
+    ) {
+        self.push_pending_approval_at(request, reply_tx, Instant::now());
+    }
+
+    fn push_pending_approval_at(
+        &mut self,
         mut request: AgentApprovalRequest,
         reply_tx: SyncSender<String>,
+        created_at: Instant,
     ) {
         request.diff_preview = truncate_utf8_bytes(&request.diff_preview, MAX_DIFF_PREVIEW_BYTES);
         self.pending_approvals
@@ -673,7 +820,7 @@ impl AgentMonitorState {
         self.pending_approvals.push_back(PendingApprovalEntry {
             request,
             reply_tx,
-            created_at: Instant::now(),
+            created_at,
         });
     }
 
@@ -1154,11 +1301,13 @@ impl Drop for AgentMonitorState {
         if let Some(ev) = &self.stop_event {
             ev.signal();
         }
-        // Drop all pending SyncSenders immediately so any blocked pipe approval workers wake cleanly.
+        // Close the inbox first so racing producers can no longer enqueue approvals, then drop all
+        // pending SyncSenders so every blocked pipe approval worker wakes cleanly.
+        self.shared
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .close();
         self.pending_approvals.clear();
-        if let Ok(mut guard) = self.shared.lock() {
-            guard.items.clear();
-        }
         if let Some(handle) = self.acceptor_thread.take() {
             let _ = handle.join();
         }
@@ -1627,32 +1776,8 @@ fn pipe_acceptor_loop(
             if err == ERROR_PIPE_CONNECTED {
                 true
             } else if err == ERROR_IO_PENDING {
-                let wait_handles = [stop_event.raw(), connect_event.raw()];
-                // SAFETY: both event handles are valid for the duration of the wait.
-                let wait = unsafe { WaitForMultipleObjects(2, wait_handles.as_ptr(), 0, INFINITE) };
-                if wait == WAIT_OBJECT_0 {
-                    // Stop event fired: cancel pending overlapped connect and wait for cancellation
-                    // to settle before dropping stack-allocated `overlapped`.
-                    let mut transferred = 0u32;
-                    unsafe {
-                        let _ = CancelIoEx(pipe, &overlapped);
-                        let _ = GetOverlappedResult(pipe, &overlapped, &mut transferred, 1);
-                        let _ = DisconnectNamedPipe(pipe);
-                        let _ = CloseHandle(pipe);
-                    }
-                    drop(connect_event);
-                    break;
-                } else if wait == WAIT_OBJECT_0 + 1 {
-                    let mut transferred = 0u32;
-                    unsafe { GetOverlappedResult(pipe, &overlapped, &mut transferred, 0) != 0 }
-                } else {
-                    let mut transferred = 0u32;
-                    unsafe {
-                        let _ = CancelIoEx(pipe, &overlapped);
-                        let _ = GetOverlappedResult(pipe, &overlapped, &mut transferred, 1);
-                    }
-                    false
-                }
+                // SAFETY: the pipe and event outlive the observed completion.
+                unsafe { finish_overlapped(pipe, &overlapped, &stop_event, INFINITE).is_ok() }
             } else {
                 false
             }
@@ -1722,7 +1847,7 @@ fn handle_pipe_client(
                 .clone()
                 .unwrap_or_else(|| format!("req-{}", now_unix()));
             let request = AgentApprovalRequest {
-                request_id: req_id.clone(),
+                request_id: req_id,
                 agent: event.agent.clone(),
                 session_id: event.session_id.clone(),
                 project: event.project.clone(),
@@ -1740,20 +1865,25 @@ fn handle_pipe_client(
                 terminal_hwnd: event.terminal_hwnd,
             };
             let (tx, rx) = mpsc::sync_channel::<String>(1);
-            if let Ok(mut guard) = shared.lock() {
-                guard.items.push_back(InboxItem::Approval {
+            let created_at = Instant::now();
+            // A refused push (inbox full/closed) drops `tx`, so `rx` resolves immediately.
+            let queued = shared.lock().map_or(false, |mut guard| {
+                guard.push(InboxItem::Approval {
                     event,
                     request,
                     reply_tx: tx,
-                });
-            }
+                    created_at,
+                })
+            });
 
-            let decision = if running.load(Ordering::Acquire) {
-                match rx.recv_timeout(Duration::from_secs(APPROVAL_TIMEOUT_SECS)) {
+            let decision = if queued && running.load(Ordering::Acquire) {
+                match rx.recv_timeout(
+                    Duration::from_secs(APPROVAL_TIMEOUT_SECS).saturating_sub(created_at.elapsed()),
+                ) {
                     Ok(dec) => dec,
                     Err(RecvTimeoutError::Timeout) => {
                         if let Ok(mut guard) = shared.lock() {
-                            guard.items.push_back(InboxItem::ApprovalTimedOut(req_id));
+                            guard.expire_approvals();
                         }
                         "terminal".to_owned()
                     }
@@ -1764,87 +1894,111 @@ fn handle_pipe_client(
             };
 
             let reply = format!("{}\n", json!({ "decision": decision }));
-            write_all_pipe(handle, reply.as_bytes());
+            if write_all_pipe(handle, reply.as_bytes(), stop_event) {
+                // Let the client consume the reply (it closes its end) before we disconnect,
+                // without the unbounded `FlushFileBuffers` wait on a stalled client.
+                wait_for_client_close(handle, stop_event);
+            }
         } else if let Ok(mut guard) = shared.lock() {
-            guard.items.push_back(InboxItem::Event(event));
+            let _ = guard.push(InboxItem::Event(event));
         }
     }
 
-    // SAFETY: `handle` is exclusively owned here; disconnect and close once.
+    // SAFETY: `handle` is exclusively owned here; disconnect and close once. All overlapped I/O
+    // issued on it has completed or been cancelled-and-observed by this point.
     unsafe {
-        let _ = FlushFileBuffers(handle);
         let _ = DisconnectNamedPipe(handle);
         let _ = CloseHandle(handle);
     }
 }
 
+/// Observes completion of pending I/O. On stop or timeout, request cancellation and wait
+/// for the kernel to release the caller's OVERLAPPED and buffer before returning.
+///
+/// # Safety
+/// The handle, OVERLAPPED and buffer must belong to the same pending operation and remain live.
+unsafe fn finish_overlapped(
+    handle: HANDLE,
+    overlapped: &OVERLAPPED,
+    stop_event: &SharedEventHandle,
+    deadline_ms: u32,
+) -> Result<u32, u32> {
+    let events = [stop_event.raw(), overlapped.hEvent];
+    let wait = unsafe { WaitForMultipleObjects(2, events.as_ptr(), 0, deadline_ms) };
+    let mut transferred = 0;
+    if wait == WAIT_OBJECT_0 + 1 {
+        if unsafe { GetOverlappedResult(handle, overlapped, &mut transferred, 0) } != 0 {
+            return Ok(transferred);
+        }
+        return Err(unsafe { GetLastError() });
+    }
+    unsafe {
+        let _ = CancelIoEx(handle, overlapped);
+        let _ = GetOverlappedResult(handle, overlapped, &mut transferred, 1);
+    }
+    Err(ERROR_OPERATION_ABORTED)
+}
+
 fn read_pipe_line(handle: HANDLE, stop_event: &SharedEventHandle) -> Option<String> {
     let io_event = OwnedHandle::new_manual_reset_event()?;
+    let started = Instant::now();
     let mut buf = Vec::with_capacity(1024);
     let mut chunk = [0u8; 4096];
-    while buf.len() < MAX_PIPE_LINE_BYTES {
-        // SAFETY: reset our manual-reset event before issuing the next overlapped `ReadFile`.
-        unsafe {
-            let _ = ResetEvent(io_event.raw());
+    loop {
+        let elapsed = started.elapsed().as_millis() as u64;
+        if elapsed >= u64::from(PIPE_READ_DEADLINE_MS)
+            || unsafe { WaitForSingleObject(stop_event.raw(), 0) } == WAIT_OBJECT_0
+        {
+            return None;
         }
-        // SAFETY: zero-initialized `OVERLAPPED` with valid manual-reset event.
-        let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
-        overlapped.hEvent = io_event.raw();
-        let mut read = 0u32;
-
-        // SAFETY: `chunk` and `overlapped` remain live until completion or cancellation settles.
-        let ok = unsafe {
-            ReadFile(
+        let remaining_ms = PIPE_READ_DEADLINE_MS - elapsed as u32;
+        let chunk_len = chunk.len().min(MAX_PIPE_LINE_BYTES - buf.len() + 1);
+        // SAFETY: byte-mode pipe, valid manual-reset event and live overlapped buffer.
+        let result = unsafe {
+            let _ = ResetEvent(io_event.raw());
+            let mut overlapped = OVERLAPPED {
+                hEvent: io_event.raw(),
+                ..std::mem::zeroed()
+            };
+            let mut read = 0;
+            if ReadFile(
                 handle,
                 chunk.as_mut_ptr(),
-                chunk.len() as u32,
-                std::ptr::null_mut(),
+                chunk_len as u32,
+                &mut read,
                 &mut overlapped,
-            )
-        };
-        if ok != 0 {
-            let res = unsafe { GetOverlappedResult(handle, &overlapped, &mut read, 0) };
-            if res == 0 && (unsafe { GetLastError() } != ERROR_MORE_DATA || read == 0) {
-                break;
-            }
-        } else {
-            let err = unsafe { GetLastError() };
-            if err == ERROR_IO_PENDING {
-                let wait_handles = [stop_event.raw(), io_event.raw()];
-                let wait = unsafe { WaitForMultipleObjects(2, wait_handles.as_ptr(), 0, INFINITE) };
-                if wait == WAIT_OBJECT_0 + 1 {
-                    let res = unsafe { GetOverlappedResult(handle, &overlapped, &mut read, 0) };
-                    if res == 0 && (unsafe { GetLastError() } != ERROR_MORE_DATA || read == 0) {
-                        break;
-                    }
-                } else {
-                    let mut cancelled = 0u32;
-                    unsafe {
-                        let _ = CancelIoEx(handle, &overlapped);
-                        let _ = GetOverlappedResult(handle, &overlapped, &mut cancelled, 1);
-                    }
-                    break;
-                }
-            } else if err == ERROR_MORE_DATA {
-                unsafe {
-                    let _ = GetOverlappedResult(handle, &overlapped, &mut read, 0);
-                }
-                if read == 0 {
-                    break;
-                }
+            ) != 0
+            {
+                Ok(read)
             } else {
-                break;
+                match GetLastError() {
+                    ERROR_IO_PENDING => {
+                        finish_overlapped(handle, &overlapped, stop_event, remaining_ms)
+                    }
+                    error => Err(error),
+                }
             }
-        }
-        if read == 0 {
-            break;
-        }
+        };
+        let read = match result {
+            Ok(0) | Err(ERROR_BROKEN_PIPE | ERROR_NO_DATA | ERROR_PIPE_NOT_CONNECTED) => break,
+            Ok(read) => read,
+            Err(_) => return None,
+        };
         let slice = &chunk[..read as usize];
-        if let Some(nl) = slice.iter().position(|&b| b == b'\n') {
-            buf.extend_from_slice(&slice[..nl]);
+        let newline = slice.iter().position(|&b| b == b'\n');
+        let line_bytes = newline.unwrap_or(slice.len());
+        let total = buf.len() + line_bytes;
+        if total > MAX_PIPE_LINE_BYTES {
+            return None;
+        }
+        if total > buf.capacity() {
+            let capacity = (buf.capacity() * 2).max(total).min(MAX_PIPE_LINE_BYTES);
+            buf.reserve_exact(capacity - buf.len());
+        }
+        buf.extend_from_slice(&slice[..line_bytes]);
+        if newline.is_some() {
             break;
         }
-        buf.extend_from_slice(slice);
     }
     if buf.is_empty() {
         return None;
@@ -1852,47 +2006,85 @@ fn read_pipe_line(handle: HANDLE, stop_event: &SharedEventHandle) -> Option<Stri
     String::from_utf8(buf).ok()
 }
 
-fn write_all_pipe(handle: HANDLE, mut bytes: &[u8]) {
+/// Writes `bytes` to the pipe with a hard overall deadline and stop awareness. Returns whether
+/// everything was written. Never blocks indefinitely on a stalled client.
+fn write_all_pipe(handle: HANDLE, mut bytes: &[u8], stop_event: &SharedEventHandle) -> bool {
     let Some(io_event) = OwnedHandle::new_manual_reset_event() else {
-        return;
+        return false;
     };
+    let started = Instant::now();
     while !bytes.is_empty() {
+        let elapsed = started.elapsed().as_millis() as u64;
+        if elapsed >= u64::from(PIPE_WRITE_DEADLINE_MS)
+            || unsafe { WaitForSingleObject(stop_event.raw(), 0) } == WAIT_OBJECT_0
+        {
+            return false;
+        }
+        let remaining_ms = PIPE_WRITE_DEADLINE_MS - elapsed as u32;
         unsafe {
             let _ = ResetEvent(io_event.raw());
         }
         let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
         overlapped.hEvent = io_event.raw();
         let mut written = 0u32;
-        // SAFETY: `bytes` and `overlapped` remain live until the overlapped `WriteFile` completes.
+        // SAFETY: `bytes` and `overlapped` remain live until the overlapped `WriteFile`
+        // completes or its cancellation is observed.
         let ok = unsafe {
             WriteFile(
                 handle,
                 bytes.as_ptr(),
                 bytes.len() as u32,
-                std::ptr::null_mut(),
+                &mut written,
                 &mut overlapped,
             )
         };
-        if ok != 0 {
-            let res = unsafe { GetOverlappedResult(handle, &overlapped, &mut written, 0) };
-            if res == 0 || written == 0 {
-                break;
-            }
-        } else {
+        if ok == 0 {
             let err = unsafe { GetLastError() };
-            if err == ERROR_IO_PENDING {
-                let res = unsafe { GetOverlappedResult(handle, &overlapped, &mut written, 1) };
-                if res == 0 || written == 0 {
-                    break;
-                }
-            } else {
-                break;
+            if err != ERROR_IO_PENDING {
+                return false;
             }
+            let finished =
+                unsafe { finish_overlapped(handle, &overlapped, stop_event, remaining_ms) };
+            match finished {
+                Ok(n) => written = n,
+                _ => return false,
+            }
+        }
+        if written == 0 {
+            return false;
         }
         bytes = &bytes[written as usize..];
     }
+    true
 }
 
+/// After the reply is written, waits (bounded, stop-aware) for the client to close its end so
+/// `DisconnectNamedPipe` does not discard unread reply bytes. Replaces `FlushFileBuffers`, which
+/// blocks without any bound while a client is not reading.
+fn wait_for_client_close(handle: HANDLE, stop_event: &SharedEventHandle) {
+    if unsafe { WaitForSingleObject(stop_event.raw(), 0) } == WAIT_OBJECT_0 {
+        return;
+    }
+    let Some(io_event) = OwnedHandle::new_manual_reset_event() else {
+        return;
+    };
+    let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+    overlapped.hEvent = io_event.raw();
+    let mut byte = [0u8; 1];
+    // SAFETY: `byte` and `overlapped` stay live until completion or observed cancellation.
+    let ok = unsafe {
+        ReadFile(
+            handle,
+            byte.as_mut_ptr(),
+            1,
+            std::ptr::null_mut(),
+            &mut overlapped,
+        )
+    };
+    if ok == 0 && unsafe { GetLastError() } == ERROR_IO_PENDING {
+        let _ = unsafe { finish_overlapped(handle, &overlapped, stop_event, PIPE_CLOSE_DRAIN_MS) };
+    }
+}
 fn push_bounded_step(steps: &mut VecDeque<AgentStep>, step: AgentStep) {
     if steps.len() >= MAX_STEPS_PER_SESSION {
         steps.pop_front();
@@ -1972,6 +2164,139 @@ fn now_unix() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn raw_event(session: &str, tool: Option<&str>, diff_len: usize) -> AgentHookEvent {
+        AgentHookEvent {
+            event: "status".to_owned(),
+            agent: "claude".to_owned(),
+            session_id: session.to_owned(),
+            project: "p".to_owned(),
+            state: None,
+            headline: None,
+            tool: tool.map(str::to_owned),
+            summary: None,
+            diff_stats: None,
+            request_id: None,
+            action_title: None,
+            detail: None,
+            diff_preview: (diff_len > 0).then(|| "x".repeat(diff_len)),
+            terminal_hwnd: 0,
+            timestamp_unix: 0,
+        }
+    }
+
+    fn approval_item(id: &str) -> (InboxItem, mpsc::Receiver<String>) {
+        let (tx, rx) = mpsc::sync_channel::<String>(1);
+        let mut event = raw_event("s", None, 0);
+        event.event = "approval_request".to_owned();
+        event.request_id = Some(id.to_owned());
+        let request = AgentApprovalRequest {
+            request_id: id.to_owned(),
+            agent: "claude".to_owned(),
+            session_id: "s".to_owned(),
+            project: "p".to_owned(),
+            action_title: "t".to_owned(),
+            detail: String::new(),
+            diff_preview: String::new(),
+            terminal_hwnd: 0,
+        };
+        (
+            InboxItem::Approval {
+                event,
+                request,
+                reply_tx: tx,
+                created_at: Instant::now(),
+            },
+            rx,
+        )
+    }
+
+    #[test]
+    fn inbox_coalesces_status_updates_per_session() {
+        let mut inbox = SharedInbox::default();
+        for _ in 0..1000 {
+            assert!(inbox.push(InboxItem::Event(raw_event("a", None, 0))));
+        }
+        assert_eq!(inbox.items.len(), 1);
+        assert!(inbox.push(InboxItem::Event(raw_event("b", None, 0))));
+        assert_eq!(inbox.items.len(), 2);
+    }
+
+    #[test]
+    fn inbox_enforces_count_and_byte_bounds() {
+        let mut inbox = SharedInbox::default();
+        for i in 0..(MAX_INBOX_ITEMS * 4) {
+            inbox.push(InboxItem::Event(raw_event(
+                &format!("s{i}"),
+                Some("tool"),
+                0,
+            )));
+        }
+        assert!(inbox.items.len() <= MAX_INBOX_ITEMS);
+        let mut inbox = SharedInbox::default();
+        for i in 0..64 {
+            inbox.push(InboxItem::Event(raw_event(
+                &format!("s{i}"),
+                Some("tool"),
+                64 * 1024,
+            )));
+        }
+        assert!(inbox.bytes <= MAX_INBOX_BYTES);
+        let tracked: usize = inbox.items.iter().map(InboxItem::retained_bytes).sum();
+        assert_eq!(tracked, inbox.bytes, "byte accounting stays exact");
+        assert!(!inbox.drain_all().is_empty());
+        assert_eq!(inbox.bytes, 0);
+    }
+
+    #[test]
+    fn coalesced_replacement_obeys_byte_limit() {
+        let mut inbox = SharedInbox::default();
+        assert!(inbox.push(InboxItem::Event(raw_event("first", None, 0))));
+        let mut other = raw_event("other", Some("tool"), 0);
+        other.detail = Some("x".repeat(MAX_INBOX_BYTES / 2));
+        assert!(inbox.push(InboxItem::Event(other)));
+        let mut replacement = raw_event("first", None, 0);
+        replacement.detail = Some("y".repeat(MAX_INBOX_BYTES / 2));
+        assert!(inbox.push(InboxItem::Event(replacement)));
+        assert_eq!(inbox.items.len(), 1);
+        assert_eq!(inbox.items.front().unwrap().session_id(), "first");
+        assert!(inbox.bytes <= MAX_INBOX_BYTES);
+    }
+
+    #[test]
+    fn closed_inbox_refuses_approvals_and_wakes_waiters() {
+        let mut inbox = SharedInbox::default();
+        let (item, rx) = approval_item("r1");
+        assert!(inbox.push(item));
+        inbox.close();
+        assert!(inbox.items.is_empty());
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_millis(200)),
+            Err(RecvTimeoutError::Disconnected)
+        ));
+        let (late, late_rx) = approval_item("r2");
+        assert!(!inbox.push(late), "racing producer must be refused");
+        assert!(matches!(
+            late_rx.recv_timeout(Duration::from_millis(200)),
+            Err(RecvTimeoutError::Disconnected)
+        ));
+    }
+
+    #[test]
+    fn full_inbox_keeps_approvals_over_plain_events() {
+        let mut inbox = SharedInbox::default();
+        let (item, _rx) = approval_item("keep");
+        assert!(inbox.push(item));
+        for i in 0..(MAX_INBOX_ITEMS * 2) {
+            inbox.push(InboxItem::Event(raw_event(&format!("s{i}"), Some("t"), 0)));
+        }
+        assert!(
+            inbox
+                .items
+                .iter()
+                .any(|i| matches!(i, InboxItem::Approval { .. }))
+        );
+    }
 
     fn make_step_event(session_id: &str, tool: &str, ts: u64) -> AgentHookEvent {
         AgentHookEvent::from_value(&json!({

@@ -399,6 +399,7 @@
   "HotkeyConflict": "Ce raccourci est déjà utilisé par \"{0}\". Choisissez une autre combinaison de touches.",
   "HotkeyModifierRequired": "Incluez Ctrl ou Alt dans votre raccourci (par exemple Ctrl+Maj+K).",
   "HotkeyWinNotAllowed": "La touche Windows ne peut pas être utilisée dans les raccourcis globaux. Utilisez plutôt Ctrl, Alt ou Maj.",
+  "HotkeyDisallowedKey": "Cette touche ne peut pas être utilisée dans un raccourci.",
   "HotkeyCaptureHint": "Cliquez sur un raccourci pour l’enregistrer. Appuyez sur Échap pour annuler ou Retour arrière pour le désactiver.",
   "StartButton": "Bouton Démarrer",
   "StartButtonDescription": "Choisissez ce qui s’ouvre lors du clic sur le bouton Démarrer.",

@@ -253,7 +253,7 @@ pub fn has_scroll_overflow(max_scroll: f32) -> bool {
 
 // `DockFisheyeLayout` constants.
 pub const SLOT_EXPANSION_FACTOR: f32 = 0.95;
-pub const MAX_LIFT_DIPS: f32 = 1.0;
+pub const MAX_LIFT_DIPS: f32 = 4.0;
 pub const MIN_NO_OVERLAP_GAP_DIPS: f32 = 4.0;
 pub const SPRING_STIFFNESS: f32 = 280.0;
 pub const SPRING_DAMPING: f32 = 30.0;
@@ -347,9 +347,15 @@ pub fn icon_scale_origin(edge: DockEdge) -> (f32, f32) {
     }
 }
 
-/// Launch bounce always runs away from the screen edge.
+/// Sign that turns a positive bounce height into motion away from the screen
+/// edge, inward onto the desktop: `-Y` on a bottom dock, `+X` on a left dock and
+/// `-X` on a right dock.
 pub fn bounce_direction(edge: DockEdge) -> f32 {
-    if edge == DockEdge::Left { -1.0 } else { 1.0 }
+    match edge {
+        DockEdge::Bottom => -1.0,
+        DockEdge::Left => 1.0,
+        DockEdge::Right => -1.0,
+    }
 }
 
 /// Signed off-screen offset used by auto-hide (negative hides to the left).
@@ -824,6 +830,246 @@ pub fn step_spring_with(
     }
 }
 
+// ---------------------------------------------------------------------------
+// General-purpose scalar spring (press, slide, auto-hide, indicators, hover).
+// ---------------------------------------------------------------------------
+
+/// Tuning of one [`step_scalar_spring`] animation channel.
+#[derive(Clone, Copy, Debug)]
+pub struct ScalarSpringParams {
+    /// Natural angular frequency in rad/s (e.g. 22.0..32.0).
+    pub omega: f32,
+    /// Damping ratio: below `0.999` is under-damped, otherwise critically damped.
+    pub zeta: f32,
+    /// Lowest value the spring may report.
+    pub min_bound: f32,
+    /// Highest value the spring may report.
+    pub max_bound: f32,
+    /// Strict finite settle position cutoff.
+    pub pos_eps: f32,
+    /// Strict finite settle velocity cutoff.
+    pub vel_eps: f32,
+}
+
+/// Icon squish while a button is held down.
+pub const SPRING_PRESS_DOWN: ScalarSpringParams = ScalarSpringParams {
+    omega: 32.0,
+    zeta: 1.0,
+    min_bound: 0.75,
+    max_bound: 1.12,
+    pos_eps: 0.002,
+    vel_eps: 0.015,
+};
+
+/// Springy return to rest after a press, with a small overshoot.
+pub const SPRING_PRESS_RELEASE: ScalarSpringParams = ScalarSpringParams {
+    omega: 26.0,
+    zeta: 0.58,
+    min_bound: 0.75,
+    max_bound: 1.12,
+    pos_eps: 0.002,
+    vel_eps: 0.015,
+};
+
+/// Neighbour slide while items are reordered (DIPs).
+pub const SPRING_SLIDE: ScalarSpringParams = ScalarSpringParams {
+    omega: 26.0,
+    zeta: 1.0,
+    min_bound: -2000.0,
+    max_bound: 2000.0,
+    pos_eps: 0.04,
+    vel_eps: 0.2,
+};
+
+/// Auto-hide reveal progress.
+pub const SPRING_HIDE_REVEAL: ScalarSpringParams = ScalarSpringParams {
+    omega: 22.0,
+    zeta: 1.0,
+    min_bound: 0.0,
+    max_bound: 1.0,
+    pos_eps: 0.0008,
+    vel_eps: 0.005,
+};
+
+/// Auto-hide tuck progress, slower than the reveal.
+pub const SPRING_HIDE_TUCK: ScalarSpringParams = ScalarSpringParams {
+    omega: 16.0,
+    zeta: 1.0,
+    min_bound: 0.0,
+    max_bound: 1.0,
+    pos_eps: 0.0008,
+    vel_eps: 0.005,
+};
+
+/// Running indicator appearing or disappearing.
+pub const SPRING_INDICATOR_PRESENCE: ScalarSpringParams = ScalarSpringParams {
+    omega: 26.0,
+    zeta: 1.0,
+    min_bound: 0.0,
+    max_bound: 1.0,
+    pos_eps: 0.004,
+    vel_eps: 0.02,
+};
+
+/// Running indicator morphing between idle and active.
+pub const SPRING_INDICATOR_ACTIVE: ScalarSpringParams = ScalarSpringParams {
+    omega: 28.0,
+    zeta: 0.85,
+    min_bound: 0.0,
+    max_bound: 1.0,
+    pos_eps: 0.004,
+    vel_eps: 0.02,
+};
+
+/// Hover scale of the trailing (tray/bin) buttons.
+pub const SPRING_TRAILING_HOVER: ScalarSpringParams = ScalarSpringParams {
+    omega: 24.0,
+    zeta: 0.85,
+    min_bound: 0.9,
+    max_bound: 1.2,
+    pos_eps: 0.002,
+    vel_eps: 0.015,
+};
+
+/// Advances `(value, vel)` toward `target` over `dt`, returning `true` while still moving.
+/// Snaps to rest and returns `false` once within `(pos_eps, vel_eps)` or when
+/// the state, target, or tuning is invalid. Non-finite frame times use 16 ms.
+///
+/// The step is the exact closed-form solution, so it is frame-rate independent.
+/// Ratios of `0.999` and above use the critically damped form; lower ones are
+/// under-damped and floored at `0.05`. A target outside the bounds is clamped to
+/// them so the spring can still settle, and velocity pushing into a bound is
+/// dropped on contact. A NaN `target` holds the current finite value, or uses zero
+/// if the current value is also non-finite. Invalid bounds use the full finite
+/// `f32` range for the snap.
+pub fn step_scalar_spring(
+    value: &mut f32,
+    vel: &mut f32,
+    target: f32,
+    dt: f32,
+    params: ScalarSpringParams,
+) -> bool {
+    let dt = if dt.is_finite() {
+        dt.clamp(0.001, 0.05)
+    } else {
+        0.016
+    };
+    let valid_bounds = params.min_bound.is_finite()
+        && params.max_bound.is_finite()
+        && params.min_bound <= params.max_bound;
+    let (min_bound, max_bound) = if valid_bounds {
+        (params.min_bound, params.max_bound)
+    } else {
+        (f32::MIN, f32::MAX)
+    };
+    let bounded = |v: f32| v.clamp(min_bound, max_bound);
+
+    let inputs_finite = [
+        *value,
+        *vel,
+        target,
+        params.omega,
+        params.zeta,
+        params.pos_eps,
+        params.vel_eps,
+    ]
+    .iter()
+    .all(|v| v.is_finite());
+    if !valid_bounds
+        || !inputs_finite
+        || params.omega <= 0.0
+        || params.pos_eps < 0.0
+        || params.vel_eps < 0.0
+    {
+        let rest = if !target.is_nan() {
+            target
+        } else if value.is_finite() {
+            *value
+        } else {
+            0.0
+        };
+        *value = bounded(rest);
+        *vel = 0.0;
+        return false;
+    }
+
+    let goal = bounded(target);
+    let omega = params.omega;
+    let offset = *value - goal;
+    let velocity = *vel;
+    let (next_offset, next_velocity) = if params.zeta < 0.999 {
+        let zeta = params.zeta.max(0.05);
+        let sigma = zeta * omega;
+        let omega_d = omega * (1.0 - zeta * zeta).sqrt();
+        let decay = (-sigma * dt).exp();
+        let (sin, cos) = (omega_d * dt).sin_cos();
+        let c = (velocity + sigma * offset) / omega_d;
+        (
+            decay * (offset * cos + c * sin),
+            decay * (velocity * cos - (omega_d * offset + sigma * c) * sin),
+        )
+    } else {
+        // x(t) = (x0 + (v0 + omega*x0) t) e^(-omega t).
+        let decay = (-omega * dt).exp();
+        let b = velocity + omega * offset;
+        (
+            (offset + b * dt) * decay,
+            (velocity - omega * b * dt) * decay,
+        )
+    };
+
+    let raw = goal + next_offset;
+    // Extreme but finite inputs can still overflow the intermediate terms.
+    if !raw.is_finite() || !next_velocity.is_finite() {
+        *value = goal;
+        *vel = 0.0;
+        return false;
+    }
+    let next = bounded(raw);
+    let into_bound = (raw > next && next_velocity > 0.0) || (raw < next && next_velocity < 0.0);
+    *value = next;
+    *vel = if into_bound { 0.0 } else { next_velocity };
+
+    if (*value - goal).abs() <= params.pos_eps && vel.abs() <= params.vel_eps {
+        *value = goal;
+        *vel = 0.0;
+        return false;
+    }
+    true
+}
+
+// ---------------------------------------------------------------------------
+// Time-based icon hops (heights in DIPs, positive = away from the screen edge).
+// ---------------------------------------------------------------------------
+
+/// Height at `u` of a constant-gravity arc spanning `0..=1` that peaks at `peak`.
+fn parabolic_arc(u: f32, peak: f32) -> f32 {
+    let u = u.clamp(0.0, 1.0);
+    4.0 * peak * u * (1.0 - u)
+}
+
+/// Two-arc launch bounce over normalized time `tau`: a 13 DIP jump for the first
+/// 62 %, then a 4.8 DIP rebound. Exactly `0.0` outside `(0, 1)` and for NaN.
+pub fn launch_bounce_dips(tau: f32) -> f32 {
+    if !tau.is_finite() || tau <= 0.0 || tau >= 1.0 {
+        0.0
+    } else if tau < 0.62 {
+        parabolic_arc(tau / 0.62, 13.0)
+    } else {
+        parabolic_arc((tau - 0.62) / 0.38, 4.8)
+    }
+}
+
+/// Single 3 DIP hop over normalized time `tau`, used when a window is restored.
+/// Exactly `0.0` outside `(0, 1)` and for NaN.
+pub fn restore_hop_dips(tau: f32) -> f32 {
+    if !tau.is_finite() || tau <= 0.0 || tau >= 1.0 {
+        0.0
+    } else {
+        parabolic_arc(tau, 3.0)
+    }
+}
+
 /// Distributes slot expansions without ever exceeding the available budget.
 pub fn compute_slot_extras(scales: &[f32], base_sizes: &[f32], available: f32) -> Vec<f32> {
     let count = scales.len().min(base_sizes.len());
@@ -1295,8 +1541,10 @@ pub fn is_stack_visible_file(name: &str) -> bool {
 // ---------------------------------------------------------------------------
 
 /// `CubicEase.EaseOut` / `EaseInOut` as plain functions.
+/// `t` is clamped to `0..=1`; NaN counts as the start of the animation.
 pub fn cubic_ease_out(t: f32) -> f32 {
-    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+    let t = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
+    1.0 - (1.0 - t).powi(3)
 }
 
 pub fn cubic_ease_in_out(t: f32) -> f32 {
@@ -2072,10 +2320,19 @@ mod tests {
     fn scale_origin_bounce_and_hide_follow_edge() {
         assert_eq!(icon_scale_origin(DockEdge::Bottom), (0.5, 1.0));
         assert_eq!(icon_scale_origin(DockEdge::Right), (0.5, 0.5));
-        assert_eq!(bounce_direction(DockEdge::Left), -1.0);
-        assert_eq!(bounce_direction(DockEdge::Right), 1.0);
         assert!(hide_offset(DockEdge::Left, 60.0) < 0.0);
         assert!(hide_offset(DockEdge::Bottom, 60.0) > 0.0);
+    }
+
+    #[test]
+    fn bounce_direction_points_inward_on_every_edge() {
+        assert_eq!(bounce_direction(DockEdge::Bottom), -1.0);
+        assert_eq!(bounce_direction(DockEdge::Left), 1.0);
+        assert_eq!(bounce_direction(DockEdge::Right), -1.0);
+        // Inward is always the opposite of the side auto-hide leaves through.
+        for edge in [DockEdge::Bottom, DockEdge::Left, DockEdge::Right] {
+            assert!(bounce_direction(edge) * hide_offset(edge, 60.0) < 0.0);
+        }
     }
 
     #[test]
@@ -2337,6 +2594,307 @@ mod tests {
         assert_eq!(compute_slot_extras(&[1.5], &[40.0], 0.0), vec![0.0]);
         assert!(compute_safe_lift(1.5, 1.5, 40.0, 24.0) >= 0.0);
         assert!(compute_preview_clearance(40.0, 1.5) > 0.0);
+    }
+
+    #[test]
+    fn safe_lift_peaks_at_max_lift_and_respects_headroom() {
+        assert_eq!(MAX_LIFT_DIPS, 4.0);
+        assert_eq!(compute_safe_lift(1.5, 1.5, 40.0, 40.0), 4.0);
+        assert!((compute_safe_lift(1.25, 1.5, 40.0, 40.0) - 2.0).abs() < 0.0001);
+        assert_eq!(compute_safe_lift(1.0, 1.5, 40.0, 40.0), 0.0);
+        // 40 DIP icon at 1.5x grows 20 DIP, leaving 2 DIP of a 23 DIP headroom.
+        assert_eq!(compute_safe_lift(1.5, 1.5, 40.0, 23.0), 2.0);
+        assert_eq!(compute_safe_lift(1.5, 1.5, 40.0, 10.0), 0.0);
+        // Preview clearance reserves the same peak lift: 20 + 4 + 10 - 18.
+        assert_eq!(compute_preview_clearance(40.0, 1.5), 16.0);
+    }
+
+    const SPRING_PRESETS: [(&str, ScalarSpringParams); 8] = [
+        ("press_down", SPRING_PRESS_DOWN),
+        ("press_release", SPRING_PRESS_RELEASE),
+        ("slide", SPRING_SLIDE),
+        ("hide_reveal", SPRING_HIDE_REVEAL),
+        ("hide_tuck", SPRING_HIDE_TUCK),
+        ("indicator_presence", SPRING_INDICATOR_PRESENCE),
+        ("indicator_active", SPRING_INDICATOR_ACTIVE),
+        ("trailing_hover", SPRING_TRAILING_HOVER),
+    ];
+
+    fn assert_in_bounds(value: f32, vel: f32, params: ScalarSpringParams) {
+        assert!(value.is_finite() && vel.is_finite(), "{value} {vel}");
+        assert!(
+            (params.min_bound..=params.max_bound).contains(&value),
+            "{value} outside {params:?}"
+        );
+    }
+
+    #[test]
+    fn every_spring_preset_settles_exactly_within_120_frames() {
+        for (name, params) in SPRING_PRESETS {
+            let mid = (params.min_bound + params.max_bound) * 0.5;
+            for (start, target) in [
+                (params.min_bound, params.max_bound),
+                (params.max_bound, params.min_bound),
+                (params.min_bound, mid),
+                (params.max_bound, mid),
+            ] {
+                let (mut value, mut vel) = (start, 0.0);
+                let mut moving = true;
+                for frame in 0..120 {
+                    moving = step_scalar_spring(&mut value, &mut vel, target, 1.0 / 60.0, params);
+                    assert_in_bounds(value, vel, params);
+                    if !moving {
+                        break;
+                    }
+                    assert!(frame < 119, "{name} {start}->{target} never settled");
+                }
+                assert!(!moving, "{name} {start}->{target}");
+                assert_eq!(value, target, "{name}");
+                assert_eq!(vel, 0.0, "{name}");
+                // A settled spring stays settled.
+                assert!(!step_scalar_spring(
+                    &mut value,
+                    &mut vel,
+                    target,
+                    1.0 / 60.0,
+                    params
+                ));
+                assert_eq!((value, vel), (target, 0.0), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn scalar_spring_damping_regimes_and_frame_rate_independence() {
+        // Critically damped presets approach from below without overshoot.
+        let (mut value, mut vel) = (0.0, 0.0);
+        for _ in 0..120 {
+            let moving =
+                step_scalar_spring(&mut value, &mut vel, 0.5, 1.0 / 60.0, SPRING_HIDE_REVEAL);
+            assert!(value <= 0.5, "{value}");
+            if !moving {
+                break;
+            }
+        }
+        assert_eq!((value, vel), (0.5, 0.0));
+        // The release preset is under-damped: it overshoots, then comes back.
+        let (mut value, mut vel) = (0.8, 0.0);
+        let mut peak: f32 = value;
+        for _ in 0..120 {
+            let moving =
+                step_scalar_spring(&mut value, &mut vel, 1.0, 1.0 / 60.0, SPRING_PRESS_RELEASE);
+            peak = peak.max(value);
+            if !moving {
+                break;
+            }
+        }
+        assert!(peak > 1.005 && peak <= SPRING_PRESS_RELEASE.max_bound);
+        assert_eq!(value, 1.0);
+        // Closed form: one 32 ms step equals two 16 ms steps.
+        for params in [SPRING_PRESS_RELEASE, SPRING_HIDE_REVEAL] {
+            let (mut a, mut a_vel) = (0.8, 0.3);
+            let (mut b, mut b_vel) = (0.8, 0.3);
+            step_scalar_spring(&mut a, &mut a_vel, 1.0, 0.032, params);
+            step_scalar_spring(&mut b, &mut b_vel, 1.0, 0.016, params);
+            step_scalar_spring(&mut b, &mut b_vel, 1.0, 0.016, params);
+            assert!((a - b).abs() < 0.0001, "{a} {b}");
+            assert!((a_vel - b_vel).abs() < 0.001, "{a_vel} {b_vel}");
+        }
+    }
+
+    #[test]
+    fn scalar_spring_bounds_clamp_target_and_stop_outward_velocity() {
+        let (mut value, mut vel) = (0.9, 50.0);
+        let moving = step_scalar_spring(&mut value, &mut vel, 5.0, 1.0 / 60.0, SPRING_HIDE_REVEAL);
+        assert!(!moving);
+        assert_eq!((value, vel), (1.0, 0.0));
+        // An unreachable target still settles, on the bound.
+        let (mut value, mut vel) = (0.5, 0.0);
+        let mut frames = 0;
+        while step_scalar_spring(&mut value, &mut vel, -3.0, 1.0 / 60.0, SPRING_HIDE_TUCK) {
+            frames += 1;
+            assert!(frames < 120);
+        }
+        assert_eq!((value, vel), (0.0, 0.0));
+    }
+
+    #[test]
+    fn scalar_spring_survives_hostile_input() {
+        let hostile = [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::MAX,
+            f32::MIN,
+        ];
+        let steps = [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            999.0,
+            -1.0,
+            0.0,
+            1.0 / 60.0,
+        ];
+        for (_, params) in SPRING_PRESETS {
+            for dt in steps {
+                for bad in hostile {
+                    for slot in 0..3 {
+                        let mut input = [params.min_bound, 0.0, params.max_bound];
+                        input[slot] = bad;
+                        let [mut value, mut vel, target] = input;
+                        let moving = step_scalar_spring(&mut value, &mut vel, target, dt, params);
+                        assert_in_bounds(value, vel, params);
+                        if !bad.is_finite() {
+                            assert!(!moving);
+                            assert_eq!(vel, 0.0);
+                        }
+                    }
+                }
+                // A bad frame time alone must not break a healthy spring.
+                let (mut value, mut vel) = (params.min_bound, 0.0);
+                step_scalar_spring(&mut value, &mut vel, params.max_bound, dt, params);
+                assert_in_bounds(value, vel, params);
+            }
+        }
+        // A NaN target holds the current value.
+        let (mut value, mut vel) = (0.4, 1.0);
+        assert!(!step_scalar_spring(
+            &mut value,
+            &mut vel,
+            f32::NAN,
+            0.016,
+            SPRING_HIDE_REVEAL
+        ));
+        assert_eq!((value, vel), (0.4, 0.0));
+        // Unusable tuning snaps straight to the target.
+        for omega in [f32::NAN, f32::INFINITY, 0.0, -5.0] {
+            let params = ScalarSpringParams {
+                omega,
+                ..SPRING_HIDE_REVEAL
+            };
+            let (mut value, mut vel) = (0.0, 2.0);
+            assert!(!step_scalar_spring(
+                &mut value, &mut vel, 1.0, 0.016, params
+            ));
+            assert_eq!((value, vel), (1.0, 0.0));
+        }
+        let params = ScalarSpringParams {
+            zeta: f32::NAN,
+            ..SPRING_HIDE_REVEAL
+        };
+        let (mut value, mut vel) = (0.0, 2.0);
+        assert!(!step_scalar_spring(
+            &mut value, &mut vel, 1.0, 0.016, params
+        ));
+        assert_eq!((value, vel), (1.0, 0.0));
+    }
+
+    #[test]
+    fn scalar_spring_clamps_frame_times_and_defaults_non_finite_times() {
+        let step = |dt| {
+            let (mut value, mut vel) = (0.0, 0.0);
+            let moving = step_scalar_spring(&mut value, &mut vel, 1.0, dt, SPRING_HIDE_REVEAL);
+            (value, vel, moving)
+        };
+        assert_eq!(step(999.0), step(0.05));
+        assert_eq!(step(-1.0), step(0.001));
+        for dt in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(step(dt), step(0.016));
+        }
+    }
+
+    #[test]
+    fn scalar_spring_snaps_with_invalid_bounds_or_tolerances() {
+        for (min_bound, max_bound) in [
+            (f32::NAN, 1.0),
+            (0.0, f32::INFINITY),
+            (f32::NEG_INFINITY, 1.0),
+            (1.0, 0.0),
+        ] {
+            let params = ScalarSpringParams {
+                min_bound,
+                max_bound,
+                ..SPRING_HIDE_REVEAL
+            };
+            let (mut value, mut vel) = (0.0, 1.0);
+            assert!(!step_scalar_spring(
+                &mut value, &mut vel, 0.5, 0.016, params
+            ));
+            assert_eq!((value, vel), (0.5, 0.0));
+            assert!(!step_scalar_spring(
+                &mut value,
+                &mut vel,
+                f32::INFINITY,
+                0.016,
+                params
+            ));
+            assert_eq!((value, vel), (f32::MAX, 0.0));
+        }
+        for (pos_eps, vel_eps) in [(f32::NAN, 0.005), (0.001, -1.0)] {
+            let params = ScalarSpringParams {
+                pos_eps,
+                vel_eps,
+                ..SPRING_HIDE_REVEAL
+            };
+            let (mut value, mut vel) = (0.0, 1.0);
+            assert!(!step_scalar_spring(
+                &mut value, &mut vel, 0.5, 0.016, params
+            ));
+            assert_eq!((value, vel), (0.5, 0.0));
+        }
+    }
+
+    #[test]
+    fn launch_bounce_is_two_parabolic_arcs_with_exact_rest() {
+        for tau in [
+            -1.0,
+            0.0,
+            1.0,
+            2.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ] {
+            assert_eq!(launch_bounce_dips(tau), 0.0, "{tau}");
+        }
+        for (apex, expected_height) in [(0.31, 13.0), (0.81, 4.8)] {
+            let height = launch_bounce_dips(apex);
+            let before = launch_bounce_dips(apex - 0.01);
+            let after = launch_bounce_dips(apex + 0.01);
+            assert!((height - expected_height).abs() < 0.001);
+            assert!(before < height && after < height);
+            assert!((before - after).abs() < 0.0001);
+        }
+        assert_eq!(launch_bounce_dips(0.62), 0.0);
+        let mut previous = 0.0;
+        for i in 0..=1000 {
+            let height = launch_bounce_dips(i as f32 / 1000.0);
+            assert!((0.0..=13.0001).contains(&height), "{height}");
+            // No jumps: the steepest slope is about 0.084 DIP per 1/1000.
+            assert!((height - previous).abs() < 0.15);
+            previous = height;
+        }
+        assert_eq!(previous, 0.0);
+    }
+
+    #[test]
+    fn restore_hop_is_one_short_arc() {
+        for tau in [-0.5, 0.0, 1.0, 1.5, f32::NAN, f32::INFINITY] {
+            assert_eq!(restore_hop_dips(tau), 0.0, "{tau}");
+        }
+        assert_eq!(restore_hop_dips(0.5), 3.0);
+        assert!((restore_hop_dips(0.25) - 2.25).abs() < 0.0001);
+        assert!((restore_hop_dips(0.75) - 2.25).abs() < 0.0001);
+    }
+
+    #[test]
+    fn cubic_ease_out_clamps_and_ignores_nan() {
+        assert_eq!(cubic_ease_out(-1.0), 0.0);
+        assert_eq!(cubic_ease_out(2.0), 1.0);
+        assert_eq!(cubic_ease_out(f32::NAN), 0.0);
+        assert_eq!(cubic_ease_out(f32::INFINITY), 1.0);
+        assert_eq!(cubic_ease_out(f32::NEG_INFINITY), 0.0);
     }
 
     #[test]

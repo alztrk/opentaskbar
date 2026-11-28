@@ -399,6 +399,7 @@
   "HotkeyConflict": "This shortcut is already used by \"{0}\". Choose another key combination.",
   "HotkeyModifierRequired": "Include Ctrl or Alt in your shortcut (for example Ctrl+Shift+K).",
   "HotkeyWinNotAllowed": "The Windows key cannot be used in global shortcuts. Use Ctrl, Alt, or Shift instead.",
+  "HotkeyDisallowedKey": "This key can't be used in a shortcut.",
   "HotkeyCaptureHint": "Click a shortcut to record. Press Esc to cancel or Backspace to turn it off.",
   "StartButton": "Start button",
   "StartButtonDescription": "Choose what opens when clicking the start button.",

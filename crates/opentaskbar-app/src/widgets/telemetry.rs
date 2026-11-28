@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use opentaskbar_core::i18n as loc;
 use opentaskbar_core::settings::{ClockDateFormat, ClockDateStyle, DockSettings};
@@ -169,117 +169,227 @@ pub struct MediaSessionSnapshot {
     pub playing: bool,
     pub position_secs: u64,
     pub duration_secs: u64,
+    /// Decoded, downsampled (<= `widget_icons::ARTWORK_MAX_EDGE`) artwork shared by every
+    /// consumer; cloning the snapshot only bumps the `Arc` refcount.
     pub cover_pixels: Option<Arc<(u32, u32, Vec<u8>)>>,
+    /// Monotonic revision bumped whenever `cover_pixels` is replaced or cleared, so consumers can
+    /// cheaply detect "same artwork" without comparing pixels.
+    pub artwork_revision: u64,
     pub fetched_at: Option<Instant>,
     pub in_flight: bool,
-}
-
-/// Queries the active Windows SMTC media session on a background thread (non-blocking).
-pub fn refresh_media_session(cache: &Arc<Mutex<MediaSessionSnapshot>>, force: bool) {
-    let should_fetch = if let Ok(mut guard) = cache.lock() {
-        if guard.in_flight
-            || (!force && guard.fetched_at.is_some_and(|t| t.elapsed().as_secs() < 3))
-        {
-            false
-        } else {
-            guard.in_flight = true;
-            true
-        }
-    } else {
-        false
-    };
-    if !should_fetch {
-        return;
-    }
-
-    let cache_clone = cache.clone();
-    std::thread::Builder::new()
-        .name("media-smtc".to_owned())
-        .spawn(move || {
-            let next = query_smtc_session();
-            if let Ok(mut guard) = cache_clone.lock() {
-                if let Some((title, artist, source_app_id, playing, pos, dur, cover_pixels)) = next
-                {
-                    guard.title = title;
-                    guard.artist = artist;
-                    guard.source_app_id = source_app_id.clone();
-                    guard.playing = playing;
-                    guard.position_secs = pos;
-                    guard.duration_secs = dur;
-                    guard.cover_pixels = cover_pixels;
-                    // LibreWolf often publishes a frozen SMTC timeline. The real UIA reader is
-                    // the authoritative source for its progress bar (WS-6 contract).
-                    if !guard.title.is_empty()
-                        && let Some((uia_pos, uia_dur)) =
-                            super::media_ext::librewolf_timeline(&source_app_id, &guard.title)
-                    {
-                        guard.position_secs = uia_pos.round().max(0.0) as u64;
-                        guard.duration_secs = uia_dur.round().max(0.0) as u64;
-                    }
-                } else {
-                    guard.title.clear();
-                    guard.artist.clear();
-                    guard.source_app_id.clear();
-                    guard.playing = false;
-                    guard.position_secs = 0;
-                    guard.duration_secs = 0;
-                    guard.cover_pixels = None;
-                }
-                guard.fetched_at = Some(Instant::now());
-                guard.in_flight = false;
-            }
-        })
-        .ok();
+    pub(crate) artwork: ArtworkState,
+    pub(crate) refresh_generation: u64,
 }
 
 type SmtcCoverPixels = Arc<(u32, u32, Vec<u8>)>;
-type SmtcSessionTuple = (
-    String,
-    String,
-    String,
-    bool,
-    u64,
-    u64,
-    Option<SmtcCoverPixels>,
-);
+type SmtcSession = windows::Media::Control::GlobalSystemMediaTransportControlsSession;
 
-fn query_smtc_session() -> Option<SmtcSessionTuple> {
-    use windows::Media::Control::{
-        GlobalSystemMediaTransportControlsSessionManager,
-        GlobalSystemMediaTransportControlsSessionPlaybackStatus,
+const ARTWORK_RECHECK_INTERVAL: Duration = Duration::from_secs(30);
+const ARTWORK_MISSING_RETRY: Duration = Duration::from_secs(3);
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ArtworkState {
+    session: Option<Arc<SmtcSession>>,
+    checked_at: Option<Instant>,
+    thumbnail_hash: Option<u64>,
+}
+
+impl MediaSessionSnapshot {
+    fn apply_artwork(&mut self, cover: Option<SmtcCoverPixels>, state: ArtworkState) {
+        let same_pixels = match (&self.cover_pixels, &cover) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        if !same_pixels {
+            self.cover_pixels = cover;
+            self.artwork_revision = self.artwork_revision.saturating_add(1);
+        }
+        self.artwork = state;
+    }
+
+    fn publish(&mut self, next: Self) {
+        self.apply_artwork(next.cover_pixels, next.artwork);
+        self.title = next.title;
+        self.artist = next.artist;
+        self.source_app_id = next.source_app_id;
+        self.playing = next.playing;
+        self.position_secs = next.position_secs;
+        self.duration_secs = next.duration_secs;
+        self.fetched_at = Some(Instant::now());
+    }
+}
+
+pub(crate) fn clear_media_session(cache: &Mutex<MediaSessionSnapshot>) {
+    let mut snapshot = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if !snapshot.in_flight && snapshot.fetched_at.is_none() && snapshot.cover_pixels.is_none() {
+        return;
+    }
+    let empty = MediaSessionSnapshot {
+        artwork_revision: snapshot
+            .artwork_revision
+            .saturating_add(u64::from(snapshot.cover_pixels.is_some())),
+        refresh_generation: snapshot.refresh_generation.wrapping_add(1),
+        in_flight: snapshot.in_flight,
+        ..MediaSessionSnapshot::default()
     };
-    let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
-        .ok()?
-        .join()
-        .ok()?;
-    let session = manager.GetCurrentSession().ok()?;
+    let previous = std::mem::replace(&mut *snapshot, empty);
+    drop(snapshot);
+    drop(previous);
+}
+
+/// RAII reset of `in_flight`: runs on thread-spawn failure (closure dropped), early return and
+/// panic unwinding, so the media refresh can never stay wedged.
+struct MediaInFlightGuard(Arc<Mutex<MediaSessionSnapshot>>);
+
+impl Drop for MediaInFlightGuard {
+    fn drop(&mut self) {
+        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        guard.in_flight = false;
+    }
+}
+
+/// Queries the active Windows SMTC media session on a background thread (non-blocking).
+///
+/// The worker computes the *entire* snapshot (SMTC, thumbnail decode and the LibreWolf UIA
+/// fallback) without holding the cache mutex; the lock is taken only briefly to claim the
+/// in-flight slot and to publish the result, so UI snapshot reads never wait on UIA walks.
+pub fn refresh_media_session(cache: &Arc<Mutex<MediaSessionSnapshot>>, force: bool) {
+    let (guard, previous) = {
+        let mut snapshot = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if snapshot.in_flight
+            || (!force
+                && snapshot
+                    .fetched_at
+                    .is_some_and(|t| t.elapsed().as_secs() < 3))
+        {
+            return;
+        }
+        let previous = snapshot.clone();
+        snapshot.in_flight = true;
+        (MediaInFlightGuard(cache.clone()), previous)
+    };
+
+    // If spawn fails, dropping the closure also resets the slot.
+    let _ = std::thread::Builder::new()
+        .name("media-smtc".to_owned())
+        .spawn(move || {
+            let guard = guard;
+            use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
+            let next = match GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+                .and_then(|op| op.join())
+            {
+                Ok(manager) => {
+                    let session = manager.GetCurrentSession().ok();
+                    let mut next = session
+                        .as_ref()
+                        .and_then(|session| query_smtc_session(session, &previous))
+                        .unwrap_or_default();
+                    // LibreWolf can publish a frozen SMTC timeline. Keep the UIA fallback and
+                    // the final WinRT identity check off the snapshot mutex.
+                    if !next.title.is_empty()
+                        && let Some((pos, dur)) =
+                            super::media_ext::librewolf_timeline(&next.source_app_id, &next.title)
+                    {
+                        next.position_secs = pos.round().max(0.0) as u64;
+                        next.duration_secs = dur.round().max(0.0) as u64;
+                    }
+                    if manager.GetCurrentSession().ok() != session {
+                        return;
+                    }
+                    next
+                }
+                Err(_) => MediaSessionSnapshot::default(),
+            };
+            let mut snapshot = guard.0.lock().unwrap_or_else(|e| e.into_inner());
+            if snapshot.refresh_generation == previous.refresh_generation {
+                // The worker holds an extra reference to the previous session until unlock.
+                snapshot.publish(next);
+            }
+        });
+}
+
+/// Reads at most 5 MiB of compressed thumbnail data.
+fn read_smtc_thumbnail(
+    props: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties,
+) -> Option<Vec<u8>> {
+    use windows::Storage::Streams::DataReader;
+    let stream = props.Thumbnail().ok()?.OpenReadAsync().ok()?.join().ok()?;
+    let size = stream.Size().ok()?;
+    if size == 0 || size > 5 * 1024 * 1024 {
+        return None;
+    }
+    let input = stream.GetInputStreamAt(0).ok()?;
+    let reader = DataReader::CreateDataReader(&input).ok()?;
+    let loaded = reader.LoadAsync(size as u32).ok()?.join().ok()?;
+    if u64::from(loaded) != size {
+        return None;
+    }
+    let mut bytes = vec![0; size as usize];
+    reader.ReadBytes(&mut bytes).ok()?;
+    Some(bytes)
+}
+
+fn query_smtc_session(
+    session: &SmtcSession,
+    previous: &MediaSessionSnapshot,
+) -> Option<MediaSessionSnapshot> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    use windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus;
     let props = session.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
     let title = props.Title().map(|s| s.to_string()).unwrap_or_default();
     let artist = props.Artist().map(|s| s.to_string()).unwrap_or_default();
     if title.is_empty() && artist.is_empty() {
         return None;
     }
-    let cover_pixels = props
-        .Thumbnail()
-        .ok()
-        .and_then(|reference| reference.OpenReadAsync().ok()?.join().ok())
-        .and_then(|stream| {
-            use windows::Storage::Streams::DataReader;
-            let size = stream.Size().ok()?;
-            if size == 0 || size > 5 * 1024 * 1024 {
-                return None;
-            }
-            let input = stream.GetInputStreamAt(0).ok()?;
-            let reader = DataReader::CreateDataReader(&input).ok()?;
-            reader.LoadAsync(size as u32).ok()?.join().ok()?;
-            let mut bytes = vec![0; size as usize];
-            reader.ReadBytes(&mut bytes).ok()?;
-            super::widget_icons::decode_artwork_bgra_bytes(&bytes)
-        });
     let source_app_id = session
         .SourceAppUserModelId()
         .map(|s| s.to_string())
         .unwrap_or_default();
+    let same_track = title == previous.title
+        && artist == previous.artist
+        && source_app_id == previous.source_app_id
+        && previous.artwork.session.as_deref() == Some(session);
+    let recheck = if previous.artwork.thumbnail_hash.is_some() {
+        ARTWORK_RECHECK_INTERVAL
+    } else {
+        ARTWORK_MISSING_RETRY
+    };
+    let (artwork, cover_pixels) = if same_track
+        && previous
+            .artwork
+            .checked_at
+            .is_some_and(|at| at.elapsed() < recheck)
+    {
+        (previous.artwork.clone(), previous.cover_pixels.clone())
+    } else {
+        let bytes = read_smtc_thumbnail(&props);
+        let thumbnail_hash = bytes.as_ref().map(|bytes| {
+            let mut hasher = DefaultHasher::new();
+            bytes.hash(&mut hasher);
+            hasher.finish()
+        });
+        let cover = if same_track && thumbnail_hash == previous.artwork.thumbnail_hash {
+            previous.cover_pixels.clone()
+        } else {
+            bytes
+                .as_deref()
+                .and_then(super::widget_icons::decode_artwork_bounded)
+        };
+        let session = if same_track {
+            previous.artwork.session.clone()
+        } else {
+            Some(Arc::new(session.clone()))
+        };
+        (
+            ArtworkState {
+                session,
+                checked_at: Some(Instant::now()),
+                thumbnail_hash,
+            },
+            cover,
+        )
+    };
     let playing = session
         .GetPlaybackInfo()
         .ok()
@@ -300,15 +410,17 @@ fn query_smtc_session() -> Option<SmtcSessionTuple> {
             (pos.min(end), end)
         })
         .unwrap_or((0, 0));
-    Some((
+    Some(MediaSessionSnapshot {
         title,
         artist,
         source_app_id,
         playing,
-        pos_secs,
-        dur_secs,
+        position_secs: pos_secs,
+        duration_secs: dur_secs,
+        artwork,
         cover_pixels,
-    ))
+        ..MediaSessionSnapshot::default()
+    })
 }
 
 fn ft_to_u64(ft: FILETIME) -> u64 {
@@ -5973,5 +6085,56 @@ mod sweep_parity_tests {
         assert!(!unknown.cli_installed);
         assert!(unknown.secret_key.is_empty());
         assert!(ai_secret_key_for_provider("unknown_ai_provider").is_none());
+    }
+}
+
+#[cfg(test)]
+mod media_snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn artwork_revision_bumps_only_on_real_change() {
+        let mut snap = MediaSessionSnapshot::default();
+        let art = Arc::new((2u32, 2u32, vec![0u8; 16]));
+        snap.apply_artwork(Some(art.clone()), ArtworkState::default());
+        assert_eq!(snap.artwork_revision, 1);
+        snap.apply_artwork(Some(art), ArtworkState::default());
+        assert_eq!(snap.artwork_revision, 1);
+        snap.apply_artwork(None, ArtworkState::default());
+        assert_eq!(snap.artwork_revision, 2);
+        assert!(snap.cover_pixels.is_none());
+        snap.apply_artwork(None, ArtworkState::default());
+        assert_eq!(snap.artwork_revision, 2);
+    }
+
+    #[test]
+    fn clearing_media_invalidates_in_flight_publication() {
+        let cache = Mutex::new(MediaSessionSnapshot {
+            in_flight: true,
+            cover_pixels: Some(Arc::new((1, 1, vec![0; 4]))),
+            ..Default::default()
+        });
+        clear_media_session(&cache);
+        let snapshot = cache.into_inner().unwrap();
+        assert!(snapshot.in_flight);
+        assert_ne!(snapshot.refresh_generation, 0);
+        assert_eq!(snapshot.artwork_revision, 1);
+        assert!(snapshot.cover_pixels.is_none());
+    }
+
+    #[test]
+    fn in_flight_guard_resets_on_drop_even_after_poison() {
+        let cache = Arc::new(Mutex::new(MediaSessionSnapshot {
+            in_flight: true,
+            ..Default::default()
+        }));
+        let c2 = cache.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = MediaInFlightGuard(c2.clone());
+            let _held = c2.lock().unwrap();
+            panic!("worker panic");
+        })
+        .join();
+        assert!(!cache.lock().unwrap_or_else(|e| e.into_inner()).in_flight);
     }
 }

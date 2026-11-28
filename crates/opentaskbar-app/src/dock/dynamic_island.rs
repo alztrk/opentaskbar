@@ -141,8 +141,9 @@ const TIMER_AUTO_CLOSE: usize = 7;
 const TIMER_WAVEFORM: usize = 8;
 /// Short "gulp" bounce after files were dropped on the island.
 const TIMER_GULP: usize = 9;
-/// Smooth morph animation for expand/collapse (maximize/minimize) transitions.
-const TIMER_MORPH: usize = 10;
+/// Advances both the entrance fade and the expand/collapse morph.
+const TIMER_TRANSITION: usize = 10;
+
 const WAVEFORM_INTERVAL_MS: u32 = 66;
 /// Minimal (slim resting) capsule geometry.
 pub const MINIMAL_HEIGHT_DIPS: f32 = 30.0;
@@ -1498,6 +1499,15 @@ struct DynamicIslandWindow {
     runtime: SharedRuntime,
     dcomp: DcompEngine,
     spatial_glass: Option<design::spatial_glass::SpatialGlassHost>,
+    entrance_node: VisualNode,
+    entrance: Option<Instant>,
+    entrance_center: f32,
+    wave_nodes: [VisualNode; 4],
+    wave_color: Option<Rgb>,
+    wave_rect: Option<DipRect>,
+    modal_paused: bool,
+    overlay_deadline: Option<Instant>,
+    paused_overlay_ms: Option<u32>,
     chrome_node: VisualNode,
     viewport_node: VisualNode,
     viewport_clip: IDCompositionRectangleClip,
@@ -1551,6 +1561,8 @@ struct DynamicIslandWindow {
     /// changed nothing skips `IDCompositionDevice::Commit`.
     page_keys: Vec<String>,
     page_pos: Vec<(f32, f32)>,
+    page_base: Vec<(f32, f32)>,
+    window_bounds: Option<(i32, i32, i32, i32)>,
     chrome_key: String,
     detail_key: String,
     fast_tick: bool,
@@ -1683,17 +1695,32 @@ impl DynamicIslandWindow {
             }
         };
 
+        let entrance_node = dcomp.create_node().ok()?;
+        dcomp.add_child(&dcomp.root, &entrance_node);
+        let wave_nodes = [
+            dcomp.create_node().ok()?,
+            dcomp.create_node().ok()?,
+            dcomp.create_node().ok()?,
+            dcomp.create_node().ok()?,
+        ];
         let chrome_node = dcomp.create_node().ok()?;
         let viewport_node = dcomp.create_node().ok()?;
         let viewport_clip = dcomp.create_rect_clip().ok()?;
         unsafe {
             let _ = viewport_node.visual.SetClip(&viewport_clip);
         }
-        dcomp.add_child(&dcomp.root, &chrome_node);
-        dcomp.add_child(&dcomp.root, &viewport_node);
+        entrance_node.add_child(&chrome_node);
+        let bar_clip = dcomp.create_rect_clip().ok()?;
+        DcompEngine::update_clip_rect(&bar_clip, 0.0, 0.0, 8.0, 16.0);
+        for node in &wave_nodes {
+            node.set_clip(&bar_clip);
+            chrome_node.add_child(node);
+            node.hide();
+        }
+        entrance_node.add_child(&viewport_node);
         let details_node = dcomp.create_node().ok()?;
         details_node.hide();
-        dcomp.add_child(&dcomp.root, &details_node);
+        entrance_node.add_child(&details_node);
 
         let top_flush = settings.dynamic_island_style() == DynamicIslandStyle::Notch;
         let (tint, rim) = island_theme_tint(settings);
@@ -1722,6 +1749,15 @@ impl DynamicIslandWindow {
             runtime,
             dcomp,
             spatial_glass,
+            entrance_node,
+            entrance: None,
+            entrance_center: 0.0,
+            wave_nodes,
+            wave_color: None,
+            wave_rect: None,
+            modal_paused: false,
+            overlay_deadline: None,
+            paused_overlay_ms: None,
             chrome_node,
             viewport_node,
             viewport_clip,
@@ -1762,6 +1798,8 @@ impl DynamicIslandWindow {
             fullscreen_cached: false,
             page_keys: Vec::new(),
             page_pos: Vec::new(),
+            page_base: Vec::new(),
+            window_bounds: None,
             chrome_key: String::new(),
             detail_key: String::new(),
             fast_tick: false,
@@ -1886,7 +1924,12 @@ impl DynamicIslandWindow {
         self.slide_offset_px = -(self.current_page as f32) * self.viewport_width_px();
         self.position_window();
         self.render_all();
-        let vis_interval_ms = if settings.dynamic_island_auto_hide {
+        let vis_interval_ms = if settings.dynamic_island_auto_hide
+            || settings.dynamic_island_follow_mouse()
+            || self.idle_mode == DynamicIslandIdleMode::Closed
+            || (self.idle_mode == DynamicIslandIdleMode::Minimal
+                && self.closed_display == DynamicIslandClosedDisplay::Hidden)
+        {
             120
         } else {
             400
@@ -2048,12 +2091,14 @@ impl DynamicIslandWindow {
         self.page_nodes.clear();
         self.page_keys.clear();
         self.page_pos.clear();
+        self.page_base.clear();
         for _ in &self.page_ids {
             if let Ok(node) = self.dcomp.create_node() {
                 self.dcomp.add_child(&self.viewport_node.visual, &node);
                 self.page_nodes.push(node);
                 self.page_keys.push(String::new());
                 self.page_pos.push((f32::NAN, f32::NAN));
+                self.page_base.push((0.0, 0.0));
             }
         }
     }
@@ -2181,14 +2226,21 @@ impl DynamicIslandWindow {
     }
 
     fn header_layout(&self) -> IslandHeaderLayout {
-        island_header_layout_with_controls(
+        let mut header = island_header_layout_with_controls(
             self.width_dips,
             COMPACT_HEIGHT_DIPS,
             self.groups.len(),
             self.current_page,
             has_expandable_content(self.page_ids.first().map(String::as_str)),
             self.controls_visible(),
-        )
+        );
+        if self.waveform_timer
+            && self.waveform_slot_visible()
+            && self.current_presentation() == Presentation::Full
+        {
+            header.content_left = (header.content_left + 24.0).min(header.content_right - 1.0);
+        }
+        header
     }
 
     fn viewport_width_dips(&self) -> f32 {
@@ -2217,16 +2269,21 @@ impl DynamicIslandWindow {
         let (win_w, win_h) = self.window_size_px();
         let x = self.monitor.left + (self.monitor.width() - win_w) / 2;
         let y = self.monitor.top;
-        unsafe {
-            SetWindowPos(
-                self.hwnd as HWND,
-                HWND_TOPMOST,
-                x,
-                y,
-                win_w,
-                win_h,
-                SWP_NOACTIVATE | SWP_NOZORDER,
-            );
+        let bounds = (x, y, win_w, win_h);
+        if self.window_bounds != Some(bounds)
+            && unsafe {
+                SetWindowPos(
+                    self.hwnd as HWND,
+                    HWND_TOPMOST,
+                    x,
+                    y,
+                    win_w,
+                    win_h,
+                    SWP_NOACTIVATE | SWP_NOZORDER,
+                )
+            } != 0
+        {
+            self.window_bounds = Some(bounds);
         }
         self.update_viewport_clip();
         if self.slide_anim.is_none() && !self.is_dragging {
@@ -2280,25 +2337,25 @@ impl DynamicIslandWindow {
             return;
         }
         let presentation = self.current_presentation();
-        let mut dirty = self.sync_presentation_nodes(presentation);
+        self.sync_presentation_nodes(presentation);
         // Hover / expanded / pinned change the content viewport width; keep the
         // clip and page offsets in lockstep with the layout used for drawing.
         self.update_viewport_clip();
         if self.slide_anim.is_none() && !self.is_dragging {
             self.slide_offset_px = -(self.current_page as f32) * self.viewport_width_px();
         }
-        dirty |= self.render_chrome();
+        self.render_chrome();
         match presentation {
             Presentation::Full => {
-                dirty |= self.render_pages(true);
-                dirty |= self.render_details();
+                self.render_pages(true);
+                self.render_details();
             }
             Presentation::Minimal => {}
-            Presentation::Overlay => dirty |= self.render_overlay(),
+            Presentation::Overlay => {
+                self.render_overlay();
+            }
         }
-        if dirty {
-            self.dcomp.commit();
-        }
+        self.dcomp.commit_if_dirty();
     }
 
     /// Attaches the visuals of `presentation`: page viewport + detail card for Full, the
@@ -2314,6 +2371,10 @@ impl DynamicIslandWindow {
             self.viewport_node.hide();
             self.details_node.set_content(None);
             self.details_node.set_opacity(0.0);
+            for (node, key) in self.page_nodes.iter().zip(&mut self.page_keys) {
+                node.set_content(None);
+                key.clear();
+            }
             self.details_node.hide();
             self.details_visible = false;
             self.detail_key.clear();
@@ -2370,7 +2431,7 @@ impl DynamicIslandWindow {
                 return false;
             };
             // Added last: always above chrome, pages and the detail card.
-            self.dcomp.add_child(&self.dcomp.root, &node);
+            self.entrance_node.add_child(&node);
             self.overlay_node = Some(node);
         }
         let Some(overlay) = self.active_overlay.as_deref() else {
@@ -2415,7 +2476,9 @@ impl DynamicIslandWindow {
         };
         match result {
             Ok(surface) => {
-                node.set_content(Some(&surface));
+                if node.try_set_content(Some(&surface)).is_err() {
+                    return false;
+                }
                 node.set_transform(1.0, 1.0, 0.0, 0.0);
                 self.overlay_key = key;
             }
@@ -2462,6 +2525,8 @@ impl DynamicIslandWindow {
             self.overlay_max_width(),
         );
         let duration = overlay.duration_ms(&self.settings);
+        self.overlay_deadline =
+            duration.map(|ms| Instant::now() + Duration::from_millis(u64::from(ms.max(500))));
         let geometry_changed =
             self.active_overlay.is_none() || self.overlay_layout.as_ref() != Some(&layout);
         self.overlay_layout = Some(layout);
@@ -2483,6 +2548,7 @@ impl DynamicIslandWindow {
             self.render_all();
         }
         self.refresh_visibility();
+        self.start_entrance();
     }
 
     /// Ends the active overlay; the next queued one (if any) takes its place, otherwise the
@@ -2492,6 +2558,7 @@ impl DynamicIslandWindow {
         unsafe {
             KillTimer(self.hwnd as HWND, TIMER_OVERLAY);
         }
+        self.overlay_deadline = None;
         if self.active_overlay.take().is_none() {
             return;
         }
@@ -2512,6 +2579,8 @@ impl DynamicIslandWindow {
             .as_ref()
             .is_none_or(|o| o.kind() == IslandOverlayKind::AgentApproval);
         if self.pointer_inside && !sticky {
+            self.overlay_deadline =
+                Some(Instant::now() + Duration::from_millis(u64::from(OVERLAY_HOVER_RECHECK_MS)));
             // Never yank a pill away from under the pointer; look again shortly.
             // SAFETY: `self.hwnd` is this island's live window.
             unsafe {
@@ -2767,7 +2836,6 @@ impl DynamicIslandWindow {
             }
             Presentation::Full => {
                 !self.pin_visible()
-                    && self.header_layout().pin.is_some()
                     && self
                         .current_widget_id()
                         .is_some_and(|id| registry::canonical_widget_id(id) == "media")
@@ -2782,6 +2850,10 @@ impl DynamicIslandWindow {
         let wanted = self.is_visible
             && !self.flyout_open
             && !is_modal_flyout_active()
+            && effective_animations_enabled(
+                self.settings.animations_enabled,
+                self.settings.focus_mode,
+            )
             && self.settings.media_waveform_enabled()
             && self.waveform_slot_visible()
             && self.runtime.get().is_media_playing();
@@ -2820,9 +2892,30 @@ impl DynamicIslandWindow {
         let bars = self.runtime.get().media_waveform_bars(&self.settings);
         if bars != self.waveform_bars {
             self.waveform_bars = bars;
-            if self.render_chrome() {
-                self.dcomp.commit();
+            self.position_waveform();
+            self.dcomp.commit_if_dirty();
+        }
+    }
+
+    fn position_waveform(&self) {
+        let Some((l, t, r, b)) = self.wave_rect else {
+            for n in &self.wave_nodes {
+                n.hide();
             }
+            return;
+        };
+        let dpi = self.dpi();
+        let w = (r - l).max(4.0);
+        let bw = (w / 7.0).clamp(1.5, 3.5);
+        let step = bw + ((w - 4.0 * bw) / 3.0).max(1.0);
+        for (i, node) in self.wave_nodes.iter().enumerate() {
+            let h = (f32::from(self.waveform_bars[i].min(100)) * (b - t) / 100.0).max(2.0);
+            node.set_transform(
+                bw * dpi / 8.0,
+                h * dpi / 16.0,
+                (l + step * i as f32) * dpi,
+                (t + b - h) * 0.5 * dpi,
+            );
         }
     }
 
@@ -2902,6 +2995,7 @@ impl DynamicIslandWindow {
         }
         self.on_geometry_changed();
         self.refresh_visibility();
+        self.start_entrance();
     }
 
     fn auto_close_delay_ms(&self) -> Option<u32> {
@@ -3093,7 +3187,11 @@ impl DynamicIslandWindow {
             return;
         };
         let t = start.elapsed().as_secs_f32() / GULP_DURATION_SECS;
-        let done = t >= 1.0;
+        let done = t >= 1.0
+            || !effective_animations_enabled(
+                self.settings.animations_enabled,
+                self.settings.focus_mode,
+            );
         let scale = if done {
             1.0
         } else {
@@ -3119,7 +3217,7 @@ impl DynamicIslandWindow {
                 KillTimer(self.hwnd as HWND, TIMER_GULP);
             }
         }
-        self.dcomp.commit();
+        self.dcomp.commit_if_dirty();
     }
 
     fn details_resting_origin_px(&self) -> (f32, f32) {
@@ -3190,20 +3288,39 @@ impl DynamicIslandWindow {
             return;
         }
         self.morph_anim = Some((Instant::now(), expanding));
-        self.step_morph_animation();
-        let interval_ms = self.anim_interval_ms();
-        // SAFETY: `self.hwnd` is this island's live window.
-        unsafe {
-            SetTimer(self.hwnd as HWND, TIMER_MORPH, interval_ms, None);
+        self.arm_transition_timer();
+        self.step_transition();
+    }
+
+    fn arm_transition_timer(&mut self) {
+        if unsafe {
+            SetTimer(
+                self.hwnd as HWND,
+                TIMER_TRANSITION,
+                self.anim_interval_ms(),
+                None,
+            )
+        } == 0
+        {
+            self.morph_anim = None;
+            self.entrance = None;
+            self.apply_capsule_transform(1.0, 1.0, 1.0, true);
         }
+    }
+
+    fn step_transition(&mut self) {
+        self.step_morph_animation();
+        self.step_entrance();
+        if self.morph_anim.is_none() && self.entrance.is_none() {
+            unsafe {
+                KillTimer(self.hwnd as HWND, TIMER_TRANSITION);
+            }
+        }
+        self.dcomp.commit_if_dirty();
     }
 
     fn step_morph_animation(&mut self) {
         let Some((start, expanding)) = self.morph_anim else {
-            // SAFETY: `self.hwnd` is this island's live window.
-            unsafe {
-                KillTimer(self.hwnd as HWND, TIMER_MORPH);
-            }
             return;
         };
         let t = (start.elapsed().as_secs_f32() / MORPH_DURATION_SECS).clamp(0.0, 1.0);
@@ -3222,12 +3339,7 @@ impl DynamicIslandWindow {
         self.apply_capsule_transform(sx, sy, alpha, true);
         if done {
             self.morph_anim = None;
-            // SAFETY: `self.hwnd` is this island's live window.
-            unsafe {
-                KillTimer(self.hwnd as HWND, TIMER_MORPH);
-            }
         }
-        self.dcomp.commit();
     }
 
     /// Overlay buttons under the pointer.
@@ -3321,16 +3433,41 @@ impl DynamicIslandWindow {
         let presentation = self.current_presentation();
         let controls_visible = self.controls_visible();
         let show_pin = self.pin_visible();
-        let waveform_bars = if self.waveform_timer {
-            self.waveform_bars
-        } else {
-            [0; 4]
-        };
-        let waveform_rect = if presentation == Presentation::Full && !show_pin {
-            header.pin
-        } else {
+        let waveform_active = self.waveform_timer && self.waveform_slot_visible();
+        self.wave_rect = if !waveform_active {
             None
+        } else if presentation == Presentation::Minimal {
+            let right = self.capsule_width() - (self.corner_radius_dips() * 0.55).clamp(10.0, 16.0);
+            let h = self.height_dips();
+            Some((right - 22.0, h * 0.24, right, h * 0.76))
+        } else {
+            let right = header.content_left - 2.0;
+            Some((
+                right - 22.0,
+                COMPACT_HEIGHT_DIPS * 0.28,
+                right,
+                COMPACT_HEIGHT_DIPS * 0.72,
+            ))
         };
+        if waveform_active {
+            let color = design::active_palette(self.is_dark).widget_accent;
+            if self.wave_color != Some(color)
+                && let Ok(surface) = self.dcomp.create_rounded_rect_surface(
+                    8,
+                    16,
+                    4.0,
+                    (color.0, color.1, color.2, 0.92),
+                )
+            {
+                for node in &self.wave_nodes {
+                    if node.try_set_content(Some(&surface)).is_err() {
+                        return false;
+                    }
+                }
+                self.wave_color = Some(color);
+            }
+        }
+        self.position_waveform();
         let minimal = presentation == Presentation::Minimal;
         let lyric_pill = if minimal {
             self.minimal_text.as_deref()
@@ -3340,7 +3477,7 @@ impl DynamicIslandWindow {
         let mut key = String::with_capacity(320);
         let _ = write!(
             key,
-            "{presentation:?}|{controls_visible}|{show_pin}|{}|{}|{waveform_bars:?}|{waveform_rect:?}|{lyric_pill:?}|",
+            "{presentation:?}|{controls_visible}|{show_pin}|{}|{}|{waveform_active}|{lyric_pill:?}|",
             self.pinned, self.privacy_dots,
         );
         let _ = write!(
@@ -3384,15 +3521,16 @@ impl DynamicIslandWindow {
             show_pin,
             pinned: self.pinned,
             privacy_dots: self.privacy_dots,
-            waveform_bars,
-            waveform_rect,
+            waveform_active,
             minimal,
             lyric_pill,
             bare: presentation == Presentation::Overlay,
         };
         match self.dcomp.create_island_chrome_surface(&render) {
             Ok(surf) => {
-                self.chrome_node.set_content(Some(&surf));
+                if self.chrome_node.try_set_content(Some(&surf)).is_err() {
+                    return false;
+                }
                 self.chrome_key = key;
                 true
             }
@@ -3452,13 +3590,22 @@ impl DynamicIslandWindow {
             let rects = self.group_chip_rects(page, &widths, &header);
             let near =
                 page == self.current_page || (animating && page.abs_diff(self.current_page) <= 1);
-            let page_shift_px = (page as f32) * vp_w_px + self.slide_offset_px;
+            let page_base_px = (page as f32) * vp_w_px;
             for (idx, (l, t, r, b)) in rects {
                 if idx >= self.page_nodes.len() {
                     continue;
                 }
-                let pos = ((l * dpi + page_shift_px).round(), (t * dpi).round());
+                let base = (l * dpi + page_base_px, (t * dpi).round());
+                self.page_base[idx] = base;
+                let pos = ((base.0 + self.slide_offset_px).round(), base.1);
                 if !near {
+                    if !animating && !self.page_keys[idx].is_empty() {
+                        if self.page_nodes[idx].try_set_content(None).is_err() {
+                            continue;
+                        }
+                        self.page_keys[idx].clear();
+                        dirty = true;
+                    }
                     // Off-screen pages stay parked; they are drawn when they slide in.
                     if self.page_pos[idx] != pos {
                         self.page_nodes[idx].set_transform(1.0, 1.0, pos.0, pos.1);
@@ -3496,7 +3643,9 @@ impl DynamicIslandWindow {
                             ChipChrome::Bare,
                         )
                     {
-                        self.page_nodes[idx].set_content(Some(&surf));
+                        if self.page_nodes[idx].try_set_content(Some(&surf)).is_err() {
+                            continue;
+                        }
                         self.page_keys[idx].clone_from(&key);
                         dirty = true;
                     }
@@ -3512,9 +3661,18 @@ impl DynamicIslandWindow {
     }
 
     fn update_page_positions_only(&mut self) {
-        if self.render_pages(false) {
-            self.dcomp.commit();
+        for (idx, node) in self.page_nodes.iter().enumerate() {
+            if self.page_keys[idx].is_empty() {
+                continue;
+            }
+            let (x, y) = self.page_base[idx];
+            let pos = ((x + self.slide_offset_px).round(), y);
+            if self.page_pos[idx] != pos {
+                node.set_transform(1.0, 1.0, pos.0, pos.1);
+                self.page_pos[idx] = pos;
+            }
         }
+        self.dcomp.commit_if_dirty();
     }
 
     /// Expanded live detail card (rebuilt from `island_detail_spec` on every tick, cached
@@ -3563,7 +3721,9 @@ impl DynamicIslandWindow {
                 };
                 match self.dcomp.create_island_detail_surface(&render) {
                     Ok(surf) => {
-                        self.details_node.set_content(Some(&surf));
+                        if self.details_node.try_set_content(Some(&surf)).is_err() {
+                            return false;
+                        }
                         self.details_node.set_opacity(1.0);
                         self.details_node.set_transform(
                             1.0,
@@ -3609,7 +3769,9 @@ impl DynamicIslandWindow {
                 dpi,
                 self.is_dark,
             ) {
-                self.details_node.set_content(Some(&text));
+                if self.details_node.try_set_content(Some(&text)).is_err() {
+                    return false;
+                }
                 self.details_node.set_opacity(1.0);
                 self.details_node.set_transform(
                     1.0,
@@ -3652,10 +3814,7 @@ impl DynamicIslandWindow {
         if self.current_presentation() != Presentation::Full {
             return false;
         }
-        if self.island.expanded {
-            return true;
-        }
-        let Some(group) = self.groups.get(self.current_page).cloned() else {
+        let Some(group) = self.groups.get(self.current_page) else {
             return false;
         };
         group.iter().any(|idx| {
@@ -3666,7 +3825,8 @@ impl DynamicIslandWindow {
                 .runtime
                 .get()
                 .chip_spec(id, &self.settings, self.is_dark);
-            chip_is_time_sensitive(&spec, &self.settings)
+            (matches!(spec, WidgetChipSpec::Media { .. }) && self.runtime.get().is_media_playing())
+                || chip_is_time_sensitive(&spec, &self.settings)
         })
     }
 
@@ -3703,7 +3863,7 @@ impl DynamicIslandWindow {
         (1000 / fps.max(15)).max(4)
     }
 
-    fn apply_hide_offset(&self) {
+    fn apply_hide_offset(&mut self) {
         let dpi = self.dpi();
         let (ox, oy) = self.origin_dips();
         let offset_y = -(self.hide_progress * self.hide_slide_px()).round();
@@ -3717,7 +3877,7 @@ impl DynamicIslandWindow {
         if let Some(ref glass) = self.spatial_glass {
             glass.set_root_offset(0.0, offset_y);
         }
-        self.dcomp.commit();
+        self.dcomp.commit_if_dirty();
     }
 
     fn step_hide_animation(&mut self) {
@@ -3726,11 +3886,17 @@ impl DynamicIslandWindow {
             .hide_last_tick
             .map_or(1.0 / 60.0, |prev| now.duration_since(prev).as_secs_f32())
             .clamp(0.001, 0.05);
+        let dt = if dt.is_finite() { dt } else { 1.0 / 60.0 };
         self.hide_last_tick = Some(now);
         let target = if self.target_hidden { 1.0 } else { 0.0 };
         let k = 1.0 - (-18.0 * dt).exp();
         let diff = target - self.hide_progress;
-        if diff.abs() <= 0.005 {
+        if diff.abs() <= 0.005
+            || !effective_animations_enabled(
+                self.settings.animations_enabled,
+                self.settings.focus_mode,
+            )
+        {
             self.hide_progress = target;
             self.hide_last_tick = None;
             self.apply_hide_offset();
@@ -3773,6 +3939,7 @@ impl DynamicIslandWindow {
         let from_px = rebase_slide_offset(prev_slide_offset, prev_page, prev_vp_px, new_vp_px);
         let target_offset = -(target as f32) * new_vp_px;
         if animate
+            && prev_page.abs_diff(target) <= 1
             && effective_animations_enabled(
                 self.settings.animations_enabled,
                 self.settings.focus_mode,
@@ -3790,6 +3957,9 @@ impl DynamicIslandWindow {
             }
         } else {
             self.slide_anim = None;
+            unsafe {
+                KillTimer(self.hwnd as HWND, TIMER_ANIM);
+            }
             self.slide_offset_px = target_offset;
         }
         self.render_all();
@@ -3827,7 +3997,14 @@ impl DynamicIslandWindow {
             }
             return;
         };
-        let t = anim.start.elapsed().as_secs_f32() / SLIDE_DURATION_SECS;
+        let t = if effective_animations_enabled(
+            self.settings.animations_enabled,
+            self.settings.focus_mode,
+        ) {
+            anim.start.elapsed().as_secs_f32() / SLIDE_DURATION_SECS
+        } else {
+            1.0
+        };
         if t >= 1.0 {
             self.slide_offset_px = anim.to_px;
             self.slide_anim = None;
@@ -3845,6 +4022,42 @@ impl DynamicIslandWindow {
 
     /// In-place expand/collapse: the window grows from 50 to 246 DIP and shows the
     /// live detail card of the current widget.
+    fn start_entrance(&mut self) {
+        self.entrance_center = 0.5 * self.capsule_width() * self.dpi();
+        let animate = self.is_visible
+            && effective_animations_enabled(
+                self.settings.animations_enabled,
+                self.settings.focus_mode,
+            )
+            && !is_modal_flyout_active();
+        self.entrance = animate.then(Instant::now);
+        if animate {
+            self.arm_transition_timer();
+        }
+        self.step_transition();
+    }
+    fn step_entrance(&mut self) {
+        let t = self.entrance.map_or(1.0, |start| {
+            (start.elapsed().as_secs_f32() * 1000.0 / ISLAND_ANIM_MS as f32).clamp(0.0, 1.0)
+        });
+        let t = if effective_animations_enabled(
+            self.settings.animations_enabled,
+            self.settings.focus_mode,
+        ) {
+            t
+        } else {
+            1.0
+        };
+        let a = cubic_ease_out(t);
+        let scale = 0.94 + 0.06 * a;
+        self.entrance_node
+            .set_transform(scale, scale, (1.0 - scale) * self.entrance_center, 0.0);
+        self.entrance_node.set_opacity(a);
+        if t >= 1.0 {
+            self.entrance = None;
+        }
+    }
+
     fn set_expanded(&mut self, expanded: bool) {
         if !self.island.set_expanded(expanded) {
             return;
@@ -3859,6 +4072,7 @@ impl DynamicIslandWindow {
         self.render_all();
         self.start_morph_animation(expanded);
         self.update_fast_tick();
+        self.start_entrance();
     }
 
     fn tick(&mut self) {
@@ -3908,6 +4122,81 @@ impl DynamicIslandWindow {
         self.fullscreen_cached
     }
 
+    fn pause_modal_timers(&mut self) {
+        if self.modal_paused {
+            return;
+        }
+        self.modal_paused = true;
+        self.paused_overlay_ms = self.overlay_deadline.take().map(|end| {
+            end.saturating_duration_since(Instant::now())
+                .as_millis()
+                .clamp(1, u32::MAX as u128) as u32
+        });
+        for id in [
+            TIMER_WIDGETS,
+            TIMER_ANIM,
+            TIMER_HIDE_ANIM,
+            TIMER_TRANSITION,
+            TIMER_GULP,
+            TIMER_WAVEFORM,
+            TIMER_HOVER_EXPAND,
+            TIMER_AUTO_CLOSE,
+            TIMER_OVERLAY,
+        ] {
+            unsafe {
+                KillTimer(self.hwnd as HWND, id);
+            }
+        }
+        self.fast_tick = false;
+        self.waveform_timer = false;
+        self.hide_last_tick = None;
+        if let Some(slide) = self.slide_anim.take() {
+            self.slide_offset_px = slide.to_px;
+        }
+        if self.gulp_start.take().is_some() {
+            self.chrome_node.set_transform(1.0, 1.0, 0.0, 0.0);
+            if self.presentation == Presentation::Full {
+                self.viewport_node.set_transform(1.0, 1.0, 0.0, 0.0);
+            }
+            if let Some(n) = &self.overlay_node {
+                n.set_transform(1.0, 1.0, 0.0, 0.0);
+            }
+        }
+        self.entrance = None;
+        if self.morph_anim.take().is_some() {
+            self.apply_capsule_transform(1.0, 1.0, 1.0, true);
+        }
+        self.step_transition();
+    }
+    fn resume_modal_timers(&mut self) {
+        if !self.modal_paused {
+            return;
+        }
+        self.modal_paused = false;
+        if let Some(ms) = self.paused_overlay_ms.take()
+            && self.active_overlay.is_some()
+        {
+            self.overlay_deadline = Some(Instant::now() + Duration::from_millis(u64::from(ms)));
+            unsafe {
+                SetTimer(self.hwnd as HWND, TIMER_OVERLAY, ms, None);
+            }
+        }
+        if self.is_visible
+            && let Some(pt) = cursor_pos()
+        {
+            let rect = self.visible_island_rect();
+            self.pointer_inside =
+                pt.x >= rect.left && pt.x < rect.right && pt.y >= rect.top && pt.y < rect.bottom;
+        }
+        if self.pointer_inside {
+            self.on_pointer_enter();
+        } else {
+            self.arm_auto_close();
+        }
+        self.update_fast_tick();
+        self.render_all();
+        self.refresh_visibility();
+    }
     fn refresh_visibility(&mut self) {
         if self.settings.dynamic_island_follow_mouse() {
             self.follow_cursor_monitor();
@@ -4164,7 +4453,7 @@ impl DynamicIslandWindow {
             dpi,
         );
         self.flyout_open = true;
-        self.update_fast_tick();
+        self.pause_modal_timers();
         // Dispatches to the real `widgets::WidgetRuntime::open_widget_flyout_on_edge`
         // implementation (calendar, mixer, stats, AI quotas, custom widgets, ...).
         // `FlyoutEdge::Top` opens the popup downward, directly below the island.
@@ -4181,6 +4470,7 @@ impl DynamicIslandWindow {
             )
         };
         self.flyout_open = false;
+        self.resume_modal_timers();
         if changed {
             self.save_and_broadcast();
         } else {
@@ -4349,9 +4639,13 @@ impl DynamicIslandWindow {
         {
             self.is_dragging = true;
             self.slide_anim = None;
+            unsafe {
+                KillTimer(self.hwnd as HWND, TIMER_ANIM);
+            }
             self.pressed_chip = None;
             self.hovered_chip = None;
             self.chrome_key.clear();
+            self.render_all();
             return;
         }
 
@@ -4910,6 +5204,7 @@ impl DynamicIslandWindow {
     fn destroy(self) {
         super::unregister_island_wheel_hwnd(self.hwnd);
         unsafe {
+            KillTimer(self.hwnd as HWND, TIMER_TRANSITION);
             KillTimer(self.hwnd as HWND, TIMER_VISIBILITY);
             KillTimer(self.hwnd as HWND, TIMER_WIDGETS);
             KillTimer(self.hwnd as HWND, TIMER_ANIM);
@@ -5066,7 +5361,12 @@ unsafe extern "system" fn island_wnd_proc(
             0
         }
         WM_TIMER => {
-            if is_modal_flyout_active() {
+            if is_modal_flyout_active() || state.flyout_open {
+                state.pause_modal_timers();
+                return 0;
+            }
+            if state.modal_paused {
+                state.resume_modal_timers();
                 return 0;
             }
             match wparam {
@@ -5078,8 +5378,8 @@ unsafe extern "system" fn island_wnd_proc(
                 TIMER_HOVER_EXPAND => state.on_hover_expand_timer(),
                 TIMER_AUTO_CLOSE => state.on_auto_close_timer(),
                 TIMER_WAVEFORM => state.step_waveform(),
+                TIMER_TRANSITION => state.step_transition(),
                 TIMER_GULP => state.step_gulp(),
-                TIMER_MORPH => state.step_morph_animation(),
                 _ => {}
             }
             0

@@ -399,6 +399,7 @@
   "HotkeyConflict": "Bu kısayol zaten \"{0}\" tarafından kullanılıyor. Başka bir tuş kombinasyonu seçin.",
   "HotkeyModifierRequired": "Kısayola Ctrl veya Alt ekleyin (örneğin Ctrl+Shift+K).",
   "HotkeyWinNotAllowed": "Windows tuşu genel kısayollarda kullanılamaz. Bunun yerine Ctrl, Alt veya Shift kullanın.",
+  "HotkeyDisallowedKey": "Bu tuş kısayolda kullanılamaz.",
   "HotkeyCaptureHint": "Kaydetmek için bir kısayola tıklayın. İptal için Esc, kapatmak için Backspace tuşuna basın.",
   "StartButton": "Başlat düğmesi",
   "StartButtonDescription": "Başlat simgesine tıklandığında açılacak menüyü seçin.",

@@ -2,10 +2,11 @@
 //!
 //! Multi-tier extraction pipeline:
 //! - For `shell:AppsFolder\<AUMID>` (Store/MSIX/inbox apps):
-//!   1. `IShellItemImageFactory::GetImage(SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)` -> retry without
+//!   1. Registered package root / `AppxManifest.xml` -> MRT qualified PNG asset selection
+//!      (prefers `targetsize-*_altform-unplated` over plated Start-menu tiles).
+//!   2. `IShellItemImageFactory::GetImage(SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)` -> retry without
 //!      `SIIGBF_ICONONLY` if blank/failed.
-//!   2. AppsFolder PIDL -> `SHGetFileInfoW(SHGFI_PIDL | SHGFI_ICON | SHGFI_LARGEICON)`.
-//!   3. Registered package root / `AppxManifest.xml` -> MRT qualified PNG asset selection.
+//!   3. AppsFolder PIDL -> `SHGetFileInfoW(SHGFI_PIDL | SHGFI_ICON | SHGFI_LARGEICON)`.
 //! - For classic filesystem specs (`.exe`/`.ico`/`.dll`/`.lnk`):
 //!   1. `PrivateExtractIconsW`
 //!   2. `IShellItemImageFactory`
@@ -61,10 +62,12 @@ pub const ICON_PX: u32 = 64;
 /// surface by this value instead of [`ICON_PX`].
 pub const RECYCLE_BIN_ICON_PX: u32 = 128;
 
-const CACHE_MAGIC: &[u8; 8] = b"OTICON06";
+const CACHE_MAGIC: &[u8; 8] = b"OTICON07";
 const CACHE_HEADER_LEN: usize = 24;
 const MAX_DIM: u32 = 256;
 const MEMORY_CACHE_CAPACITY: usize = 256;
+/// Upper bound on BGRA payload bytes held by the memory cache (high-DPI churn guard).
+const MEMORY_CACHE_MAX_BYTES: usize = 24 * 1024 * 1024;
 const GENERIC_ICON_CACHE_CAPACITY: usize = 256;
 const WORKER_REQUEST_DEADLINE: Duration = Duration::from_millis(1500);
 const HWND_ICON_TIMEOUT_MS: u32 = 150;
@@ -96,6 +99,65 @@ struct MemoryCacheEntry {
 
 struct MemoryIconCache {
     entries: HashMap<MemoryCacheKey, MemoryCacheEntry>,
+    /// Sum of `pixels.len()` over `entries`; kept in step by `insert` / `recompute_bytes`.
+    bytes: usize,
+}
+
+impl MemoryIconCache {
+    fn recompute_bytes(&mut self) {
+        self.bytes = self
+            .entries
+            .values()
+            .map(|entry| entry.icon.pixels.len())
+            .sum();
+    }
+
+    fn evict_oldest(&mut self) -> bool {
+        let Some(oldest) = self
+            .entries
+            .iter()
+            .min_by_key(|(_, entry)| entry.last_used.load(Ordering::Relaxed))
+            .map(|(key, _)| key.clone())
+        else {
+            return false;
+        };
+        if let Some(entry) = self.entries.remove(&oldest) {
+            self.bytes = self.bytes.saturating_sub(entry.icon.pixels.len());
+        }
+        true
+    }
+
+    /// Inserts `icon`, evicting least-recently-used entries until both the entry cap and the
+    /// byte budget hold. A payload larger than the whole budget is not cached.
+    fn insert(
+        &mut self,
+        key: MemoryCacheKey,
+        icon: &RawIcon,
+        tick: u64,
+        max_entries: usize,
+        max_bytes: usize,
+    ) {
+        let size = icon.pixels.len();
+        if size > max_bytes || max_entries == 0 {
+            return;
+        }
+        if let Some(previous) = self.entries.remove(&key) {
+            self.bytes = self.bytes.saturating_sub(previous.icon.pixels.len());
+        }
+        while self.entries.len() >= max_entries || self.bytes.saturating_add(size) > max_bytes {
+            if !self.evict_oldest() {
+                break;
+            }
+        }
+        self.bytes += size;
+        self.entries.insert(
+            key,
+            MemoryCacheEntry {
+                icon: icon.clone(),
+                last_used: AtomicU64::new(tick),
+            },
+        );
+    }
 }
 
 static MEMORY_CACHE: OnceLock<RwLock<MemoryIconCache>> = OnceLock::new();
@@ -106,6 +168,7 @@ fn memory_cache() -> &'static RwLock<MemoryIconCache> {
     MEMORY_CACHE.get_or_init(|| {
         RwLock::new(MemoryIconCache {
             entries: HashMap::with_capacity(64),
+            bytes: 0,
         })
     })
 }
@@ -170,28 +233,21 @@ fn insert_memory_cache(spec: &str, size: u32, icon: &RawIcon) {
     }
     let key = memory_cache_key(spec, size, current_pack_rev());
     let tick = MEMORY_CACHE_TICK.fetch_add(1, Ordering::Relaxed);
-    let mut guard = memory_cache()
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if guard.entries.len() >= MEMORY_CACHE_CAPACITY
-        && !guard.entries.contains_key(&key)
-        && let Some(evict_key) = guard
-            .entries
-            .iter()
-            .min_by_key(|(_, entry)| entry.last_used.load(Ordering::Relaxed))
-            .map(|(k, _)| k.clone())
-    {
-        guard.entries.remove(&evict_key);
-    }
-    guard.entries.insert(
+    let mut guard = memory_cache().write().unwrap_or_else(|poisoned| {
+        // A panic mid-update may have left `bytes` out of step with `entries`.
+        let mut guard = poisoned.into_inner();
+        guard.recompute_bytes();
+        memory_cache().clear_poison();
+        guard
+    });
+    guard.insert(
         key,
-        MemoryCacheEntry {
-            icon: icon.clone(),
-            last_used: AtomicU64::new(tick),
-        },
+        icon,
+        tick,
+        MEMORY_CACHE_CAPACITY,
+        MEMORY_CACHE_MAX_BYTES,
     );
 }
-
 /// Pure in-memory LRU lookup (zero disk I/O, zero IPC).
 pub fn lookup_memory_cached(spec: &str, size: u32) -> Option<(u32, u32, Vec<u8>)> {
     lookup_memory_cached_raw(spec, size).map(raw_to_tuple)
@@ -1215,9 +1271,9 @@ fn extract_best_sized(spec: &str, size: u32) -> Option<RawIcon> {
 
     if let Some(aumid) = apps_folder_id(trimmed) {
         let canonical = format!("shell:AppsFolder\\{aumid}");
-        return extract_shell_image_factory(&canonical, size)
-            .or_else(|| extract_shell_icon_pidl(&canonical, size))
-            .or_else(|| extract_manifest_mrt_icon(aumid, size));
+        return extract_manifest_mrt_icon(aumid, size)
+            .or_else(|| extract_shell_image_factory(&canonical, size))
+            .or_else(|| extract_shell_icon_pidl(&canonical, size));
     }
 
     if is_shell_spec(trimmed) {
@@ -2050,7 +2106,7 @@ mod tests {
     }
 
     #[test]
-    fn oticon06_invalidates_oticon05_and_rejects_zero_alpha_payloads() {
+    fn oticon07_invalidates_oticon06_and_rejects_zero_alpha_payloads() {
         let valid = RawIcon {
             width: 2,
             height: 2,
@@ -2059,13 +2115,13 @@ mod tests {
             ]),
         };
         let encoded = encode_cache_bytes(&valid, 42).expect("encode valid");
-        assert_eq!(&encoded[..8], b"OTICON06");
+        assert_eq!(&encoded[..8], b"OTICON07");
         let decoded = decode_cache_bytes(encoded.clone(), 42, Some(2)).expect("decode valid");
         assert_eq!((decoded.width, decoded.height), (2, 2));
 
-        // Legacy OTICON05 magic must be rejected.
+        // Legacy OTICON06 magic must be rejected so cached plated UWP tiles re-extract unplated.
         let mut legacy = encoded.clone();
-        legacy[..8].copy_from_slice(b"OTICON05");
+        legacy[..8].copy_from_slice(b"OTICON06");
         assert!(decode_cache_bytes(legacy, 42, Some(2)).is_none());
 
         // Zero-alpha payload must be rejected on both encode and decode.
@@ -2109,8 +2165,60 @@ mod tests {
         assert_eq!((w, h), (4, 4));
         assert_eq!(px.len(), 64);
     }
-}
 
+    fn test_icon(bytes: usize) -> RawIcon {
+        RawIcon {
+            width: 1,
+            height: 1,
+            pixels: Arc::from(vec![255u8; bytes]),
+        }
+    }
+
+    fn test_key(name: &str) -> MemoryCacheKey {
+        memory_cache_key(name, 4, 0)
+    }
+
+    #[test]
+    fn memory_cache_evicts_oldest_by_byte_budget() {
+        let mut cache = MemoryIconCache {
+            entries: HashMap::new(),
+            bytes: 0,
+        };
+        for (tick, name) in ["a", "b", "c"].into_iter().enumerate() {
+            cache.insert(test_key(name), &test_icon(40), tick as u64 + 1, 16, 100);
+        }
+        assert_eq!((cache.entries.len(), cache.bytes), (2, 80));
+        assert!(!cache.entries.contains_key(&test_key("a")));
+        // Touching `b` makes `c` the oldest.
+        cache.entries[&test_key("b")]
+            .last_used
+            .store(10, Ordering::Relaxed);
+        cache.insert(test_key("d"), &test_icon(50), 11, 16, 100);
+        assert!(cache.entries.contains_key(&test_key("b")));
+        assert!(!cache.entries.contains_key(&test_key("c")));
+        assert_eq!(cache.bytes, 90);
+        // Oversized payloads are rejected without disturbing the cache.
+        cache.insert(test_key("huge"), &test_icon(101), 12, 16, 100);
+        assert_eq!((cache.entries.len(), cache.bytes), (2, 90));
+    }
+
+    #[test]
+    fn memory_cache_replace_and_entry_cap_keep_bytes_exact() {
+        let mut cache = MemoryIconCache {
+            entries: HashMap::new(),
+            bytes: 0,
+        };
+        cache.insert(test_key("a"), &test_icon(30), 1, 2, 1000);
+        cache.insert(test_key("a"), &test_icon(10), 2, 2, 1000);
+        assert_eq!((cache.entries.len(), cache.bytes), (1, 10));
+        cache.insert(test_key("b"), &test_icon(20), 3, 2, 1000);
+        cache.insert(test_key("c"), &test_icon(5), 4, 2, 1000);
+        assert_eq!((cache.entries.len(), cache.bytes), (2, 25));
+        cache.bytes = 0;
+        cache.recompute_bytes();
+        assert_eq!(cache.bytes, 25);
+    }
+}
 #[cfg(test)]
 mod icon_provider_tests {
     use super::*;

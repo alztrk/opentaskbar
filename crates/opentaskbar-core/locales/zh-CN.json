@@ -399,6 +399,7 @@
   "HotkeyConflict": "此快捷键已被“{0}”使用。请选择其他按键组合。",
   "HotkeyModifierRequired": "快捷键中需包含 Ctrl 或 Alt（例如 Ctrl+Shift+K）。",
   "HotkeyWinNotAllowed": "Windows 键不能用于全局快捷键。请改用 Ctrl、Alt 或 Shift。",
+  "HotkeyDisallowedKey": "此键不能用于快捷键。",
   "HotkeyCaptureHint": "单击某个快捷键即可录制。按 Esc 取消，按 Backspace 关闭。",
   "StartButton": "开始按钮",
   "StartButtonDescription": "选择单击“开始”按钮时打开的内容。",

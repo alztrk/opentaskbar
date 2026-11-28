@@ -595,7 +595,7 @@ fn create_menu_formats() -> Option<MenuTextFormats> {
         let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
         // Single verified installed family name for DirectWrite (never a CSS comma list).
         let ui_font = HSTRING::from(fonts::dwrite_ui_family().as_str());
-        let icon_font = HSTRING::from("Segoe Fluent Icons");
+        let icon_font = HSTRING::from(crate::design::icons::icon_font_family());
         let locale = HSTRING::from(fonts::ui_locale().as_str());
 
         let text_fmt = dwrite

@@ -399,6 +399,7 @@
   "HotkeyConflict": "Deze sneltoets wordt al gebruikt door \"{0}\". Kies een andere toetscombinatie.",
   "HotkeyModifierRequired": "Neem Ctrl of Alt op in je sneltoets (bijvoorbeeld Ctrl+Shift+K).",
   "HotkeyWinNotAllowed": "De Windows-toets kan niet worden gebruikt in algemene sneltoetsen. Gebruik in plaats daarvan Ctrl, Alt of Shift.",
+  "HotkeyDisallowedKey": "Deze toets kan niet in een sneltoets worden gebruikt.",
   "HotkeyCaptureHint": "Klik op een sneltoets om deze op te nemen. Druk op Esc om te annuleren of op Backspace om deze uit te schakelen.",
   "StartButton": "Startknop",
   "StartButtonDescription": "Kies wat er opent bij klikken op de startknop.",

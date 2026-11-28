@@ -399,6 +399,7 @@
   "HotkeyConflict": "Este atalho já é usado por \"{0}\". Escolha outra combinação de teclas.",
   "HotkeyModifierRequired": "Inclua Ctrl ou Alt no atalho (por exemplo, Ctrl+Shift+K).",
   "HotkeyWinNotAllowed": "A tecla Windows não pode ser usada em atalhos globais. Use Ctrl, Alt ou Shift.",
+  "HotkeyDisallowedKey": "Esta tecla não pode ser usada em um atalho.",
   "HotkeyCaptureHint": "Clique em um atalho para gravá-lo. Pressione Esc para cancelar ou Backspace para desativá-lo.",
   "StartButton": "Botão Iniciar",
   "StartButtonDescription": "Escolha o que abre ao clicar no botão Iniciar.",

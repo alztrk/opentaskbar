@@ -399,6 +399,7 @@
   "HotkeyConflict": "Este atajo ya lo usa \"{0}\". Elija otra combinación de teclas.",
   "HotkeyModifierRequired": "Incluya Ctrl o Alt en el atajo (por ejemplo, Ctrl+Mayús+K).",
   "HotkeyWinNotAllowed": "La tecla Windows no se puede usar en atajos globales. Use Ctrl, Alt o Mayús en su lugar.",
+  "HotkeyDisallowedKey": "Esta tecla no se puede usar en un atajo.",
   "HotkeyCaptureHint": "Haga clic en un atajo para grabarlo. Presione Esc para cancelar o Retroceso para desactivarlo.",
   "StartButton": "Botón de Inicio",
   "StartButtonDescription": "Elige qué se abre al hacer clic en el botón de inicio.",

@@ -12,7 +12,7 @@
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::ptr;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use opentaskbar_core::settings::DockSettings;
 
@@ -39,6 +39,7 @@ pub const SENSITIVE_CLIPBOARD_FORMATS: [&str; 3] = [
     "Clipboard Viewer Ignore",
 ];
 
+const CLIPBOARD_OPEN_RETRY: Duration = Duration::from_millis(150);
 const CF_UNICODETEXT: u32 = 13;
 const GMEM_MOVEABLE: u32 = 0x0002;
 const GMEM_ZEROINIT: u32 = 0x0040;
@@ -98,6 +99,7 @@ pub struct ClipboardStore {
     entries: Vec<ClipboardEntry>,
     next_id: u64,
     last_seq: u32,
+    retry_at: Option<Instant>,
     sensitive_format_ids: Option<[u32; 3]>,
 }
 
@@ -115,6 +117,7 @@ impl ClipboardStore {
             entries: Vec::new(),
             next_id: 1,
             last_seq: current_clipboard_seq(),
+            retry_at: None,
             sensitive_format_ids: None,
         }
     }
@@ -136,6 +139,11 @@ impl ClipboardStore {
     ///
     /// Returns `true` when the store's entries changed.
     pub fn poll(&mut self, settings: &DockSettings) -> bool {
+        let now = Instant::now();
+        if self.retry_at.is_some_and(|retry| now < retry) {
+            return false;
+        }
+        self.retry_at = None;
         let seq = current_clipboard_seq();
         if seq == 0 || seq == self.last_seq {
             return false;
@@ -149,10 +157,16 @@ impl ClipboardStore {
         };
 
         let Some(guard) = ClipboardGuard::open() else {
-            // Another process transiently holds the clipboard; keep `last_seq` so we retry next tick.
+            // Back off across UI ticks. The retry reads the latest sequence, coalescing copies.
+            self.retry_at = Some(now + CLIPBOARD_OPEN_RETRY);
             return false;
         };
-        self.last_seq = seq;
+        // The clipboard can change between the unlocked poll and acquiring the guard.
+        let opened_seq = current_clipboard_seq();
+        if opened_seq == self.last_seq {
+            return false;
+        }
+        self.last_seq = if opened_seq == 0 { seq } else { opened_seq };
 
         if ignore_sensitive && has_any_clipboard_format(&sensitive_ids) {
             drop(guard);
@@ -230,6 +244,7 @@ impl ClipboardStore {
             return false;
         }
         self.last_seq = current_clipboard_seq();
+        self.retry_at = None;
         true
     }
 
@@ -604,6 +619,7 @@ mod tests {
             entries: Vec::new(),
             next_id: 1,
             last_seq: 0,
+            retry_at: None,
             sensitive_format_ids: None,
         };
 
@@ -636,6 +652,7 @@ mod tests {
             entries: Vec::new(),
             next_id: 1,
             last_seq: 0,
+            retry_at: None,
             sensitive_format_ids: None,
         };
 
@@ -660,6 +677,7 @@ mod tests {
             entries: Vec::new(),
             next_id: 1,
             last_seq: 0,
+            retry_at: None,
             sensitive_format_ids: None,
         };
         // 3-byte UTF-8 characters ("€") exceeding 16 KB.
@@ -704,6 +722,7 @@ mod tests {
             entries: Vec::new(),
             next_id: 1,
             last_seq: 0,
+            retry_at: None,
             sensitive_format_ids: None,
         };
         store.ingest_text("first clip", 15, 1);

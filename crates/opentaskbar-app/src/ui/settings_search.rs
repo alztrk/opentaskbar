@@ -124,7 +124,27 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
         &dock_behavior,
         &[
             ("AutoHide", "", "hide smart always never"),
+            (
+                "TargetDisplay",
+                "",
+                "main dock display monitor screen 2 secondary ekran ikinci",
+            ),
             ("AllMonitors", "", "multi monitor displays all screens"),
+            (
+                "MirrorMainDock",
+                "",
+                "mirror main dock secondary display monitor duplicate ekran",
+            ),
+            (
+                "SecondaryApps",
+                "",
+                "secondary monitor apps windows current all ekran",
+            ),
+            (
+                "SecondaryWidgets",
+                "",
+                "secondary monitor widgets clock stats ekran",
+            ),
             ("FocusMode", "", "focus mode minimal widgets"),
             ("RevealDockOnWinKey", "", "windows key reveal show hotkey"),
             ("CurrentDesktopOnly", "", "virtual desktop current only"),
@@ -678,6 +698,16 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
         "SectionHotkeys",
         &[
             (
+                "LauncherHotkey",
+                "",
+                "hotkey shortcut launcher search open",
+            ),
+            (
+                "DockHotkey",
+                "",
+                "hotkey shortcut dock focus keyboard",
+            ),
+            (
                 "HotkeyIslandToggle",
                 "",
                 "hotkey shortcut dynamic island toggle show hide",
@@ -956,6 +986,12 @@ mod tests {
             "WindowPickerTitle",
             "ShowSearchButton",
             "ShowTaskViewButton",
+            "LauncherHotkey",
+            "DockHotkey",
+            "HotkeyIslandToggle",
+            "HotkeySmartOcr",
+            "HotkeyQuickScreenshot",
+            "HotkeyClipboardHistory",
         ] {
             assert!(
                 catalog.iter().any(|entry| entry.row_id == row_id),
@@ -989,6 +1025,25 @@ mod tests {
             search(&catalog, needle).is_empty(),
             "the {needle} alias must not surface in search results"
         );
+        for row_id in [
+            "TargetDisplay",
+            "MirrorMainDock",
+            "SecondaryApps",
+            "SecondaryWidgets",
+        ] {
+            assert!(
+                catalog.iter().any(|entry| entry.row_id == row_id),
+                "missing display search entry {row_id}"
+            );
+        }
+        for query in ["ekran", "monitor", "2", "display"] {
+            let hits = search(&catalog, query);
+            assert!(
+                hits.iter().any(|entry| entry.row_id == "TargetDisplay"),
+                "query {query:?} must find TargetDisplay: {:?}",
+                hit_ids(&hits)
+            );
+        }
     }
 }
 
@@ -1046,7 +1101,10 @@ settings_rows! {
     ("Dock", "SearchSectionBehaviorDisplays") => [
         ("SearchLabelAutoHide", "AutoHideMode", &["hide", "smart", "always"]),
         ("SearchLabelAllMonitors", "ShowOnAllMonitors", &["display", "multi monitor"]),
-        ("SearchLabelTargetDisplay", "TargetDisplay", &["monitor", "screen"]),
+        ("SearchLabelTargetDisplay", "TargetDisplay", &["main dock", "display", "monitor", "screen", "2", "secondary", "ekran", "ikinci"]),
+        ("MirrorMainDock", "MirrorMainDock", &["mirror", "secondary", "display", "monitor", "duplicate"]),
+        ("SecondaryApps", "SecondaryApps", &["secondary", "monitor", "apps", "current", "all"]),
+        ("SecondaryWidgets", "SecondaryWidgets", &["secondary", "monitor", "widgets"]),
         ("SearchLabelFocusMode", "FocusMode", &["distraction"]),
         ("SearchLabelRevealOnWinKey", "RevealDockOnWinKey", &["winkey", "windows key"]),
         ("SearchLabelCurrentDesktopOnly", "CurrentDesktopOnly", &["virtual desktop"]),

@@ -70,7 +70,9 @@ pub fn d2d_color_channels(
 }
 
 #[cfg(windows)]
-pub use dc_renderer::{D2dIconBitmapCache, DcD2d, TextAlign, d2d_rect, paint_dib_d2d};
+pub use dc_renderer::{
+    D2dIconBitmapCache, DcD2d, DibBuffer, TextAlign, d2d_rect, paint_buffered_d2d, paint_dib_d2d,
+};
 
 #[cfg(windows)]
 mod dc_renderer {
@@ -155,7 +157,8 @@ mod dc_renderer {
         target_generation: u64,
         tabular: Option<IDWriteTypography>,
         formats: HashMap<(bool, u16, u16, u8, String), IDWriteTextFormat>,
-        covers: HashMap<String, Option<ID2D1Bitmap>>,
+        covers: HashMap<String, (u64, Option<ID2D1Bitmap>)>,
+        cover_clock: u64,
     }
 
     thread_local! {
@@ -198,6 +201,7 @@ mod dc_renderer {
                     tabular,
                     formats: HashMap::new(),
                     covers: HashMap::new(),
+                    cover_clock: 0,
                 })
             }
         }
@@ -518,7 +522,7 @@ mod dc_renderer {
                             height: h,
                         },
                         Some(premul.as_ptr().cast()),
-                        w * 4,
+                        w.checked_mul(4)?,
                         &props,
                     )
                     .ok()
@@ -583,7 +587,8 @@ mod dc_renderer {
             if w == 0 || h == 0 {
                 return None;
             }
-            let mut premul = Vec::with_capacity(w as usize * h as usize * 4);
+            let mut premul =
+                Vec::with_capacity((w as usize).checked_mul(h as usize)?.checked_mul(4)?);
             for px in img.as_raw().as_chunks::<4>().0 {
                 let a = u16::from(px[3]);
                 premul.push(((u16::from(px[2]) * a + 127) / 255) as u8);
@@ -595,11 +600,26 @@ mod dc_renderer {
         }
 
         pub fn draw_cover_image(&mut self, path: &str, dst: D2D_RECT_F) {
+            self.cover_clock = self.cover_clock.wrapping_add(1);
             if !self.covers.contains_key(path) {
                 let bitmap = self.load_cover_bitmap(path);
-                self.covers.insert(path.to_owned(), bitmap);
+                if self.covers.len() >= 64
+                    && let Some(old) = self
+                        .covers
+                        .iter()
+                        .min_by_key(|(_, v)| v.0)
+                        .map(|(k, _)| k.clone())
+                {
+                    self.covers.remove(&old);
+                }
+                self.covers
+                    .insert(path.to_owned(), (self.cover_clock, bitmap));
             }
-            let Some(Some(bitmap)) = self.covers.get(path) else {
+            let Some((stamp, bitmap)) = self.covers.get_mut(path) else {
+                return;
+            };
+            *stamp = self.cover_clock;
+            let Some(bitmap) = bitmap.as_ref() else {
                 return;
             };
             unsafe {
@@ -637,13 +657,18 @@ mod dc_renderer {
     #[derive(Default)]
     pub struct D2dIconBitmapCache {
         target_gen: u64,
-        entries: HashMap<(u64, u32, u32), ID2D1Bitmap>,
+        entries: HashMap<(u64, u32, u32), (u64, usize, ID2D1Bitmap)>,
+        bytes: usize,
+        clock: u64,
+        revision_keys: HashMap<usize, u64>,
     }
 
     impl D2dIconBitmapCache {
         pub fn clear(&mut self) {
             self.entries.clear();
             self.target_gen = 0;
+            self.bytes = 0;
+            self.revision_keys.clear();
         }
 
         pub fn draw_bgra(
@@ -654,6 +679,31 @@ mod dc_renderer {
             straight_bgra: &[u8],
             dst: D2D_RECT_F,
         ) {
+            self.draw_impl(d2d, width, height, straight_bgra, dst, false);
+        }
+        /// Discard identities before replacing the owning immutable flyout specification.
+        pub fn end_revision(&mut self) {
+            self.revision_keys.clear();
+        }
+        pub fn draw_revision_icon(
+            &mut self,
+            d2d: &DcD2d,
+            width: u32,
+            height: u32,
+            straight_bgra: &[u8],
+            dst: D2D_RECT_F,
+        ) {
+            self.draw_impl(d2d, width, height, straight_bgra, dst, true);
+        }
+        fn draw_impl(
+            &mut self,
+            d2d: &DcD2d,
+            width: u32,
+            height: u32,
+            straight_bgra: &[u8],
+            dst: D2D_RECT_F,
+            stable: bool,
+        ) {
             let expected = match (width as usize)
                 .checked_mul(height as usize)
                 .and_then(|n| n.checked_mul(4))
@@ -663,21 +713,47 @@ mod dc_renderer {
             };
             let target_gen = d2d.target_generation();
             if self.target_gen != target_gen {
-                self.entries.clear();
+                self.clear();
                 self.target_gen = target_gen;
             }
             let pixels = &straight_bgra[..expected];
-            let key = (bgra_content_hash(width, height, pixels), width, height);
-            if let Some(bitmap) = self.entries.get(&key) {
+            let hash = if stable {
+                *self
+                    .revision_keys
+                    .entry(pixels.as_ptr() as usize)
+                    .or_insert_with(|| bgra_content_hash(width, height, pixels))
+            } else {
+                bgra_content_hash(width, height, pixels)
+            };
+            let key = (hash, width, height);
+            self.clock = self.clock.wrapping_add(1);
+            if let Some((stamp, _, bitmap)) = self.entries.get_mut(&key) {
+                *stamp = self.clock;
                 d2d.draw_bitmap(bitmap, dst);
                 return;
             }
             if let Some(bitmap) = d2d.create_bgra_bitmap(width, height, pixels) {
                 d2d.draw_bitmap(&bitmap, dst);
-                if self.entries.len() >= MAX_CACHED_ICON_BITMAPS {
-                    self.entries.clear();
+                const LIMIT: usize = 16 * 1024 * 1024;
+                if expected > LIMIT {
+                    return;
                 }
-                self.entries.insert(key, bitmap);
+                while self.entries.len() >= MAX_CACHED_ICON_BITMAPS || self.bytes + expected > LIMIT
+                {
+                    let Some(old) = self
+                        .entries
+                        .iter()
+                        .min_by_key(|(_, v)| v.0)
+                        .map(|(k, _)| *k)
+                    else {
+                        break;
+                    };
+                    if let Some((_, size, _)) = self.entries.remove(&old) {
+                        self.bytes -= size;
+                    }
+                }
+                self.entries.insert(key, (self.clock, expected, bitmap));
+                self.bytes += expected;
             }
         }
     }
@@ -690,60 +766,132 @@ mod dc_renderer {
         dcomp_fg: Option<&mut DCompForeground>,
         draw: impl FnOnce(&mut DcD2d, i32, i32),
     ) {
-        let mut ps: PAINTSTRUCT = unsafe { std::mem::zeroed() };
+        paint_buffered_d2d(hwnd, &mut None, dcomp_fg, draw);
+    }
+
+    struct Paint(HWND, PAINTSTRUCT);
+    impl Drop for Paint {
+        fn drop(&mut self) {
+            unsafe {
+                EndPaint(self.0, &self.1);
+            }
+        }
+    }
+
+    pub struct DibBuffer {
+        dc: windows_sys::Win32::Graphics::Gdi::HDC,
+        bitmap: windows_sys::Win32::Graphics::Gdi::HBITMAP,
+        old: windows_sys::Win32::Graphics::Gdi::HGDIOBJ,
+        bits: *mut std::ffi::c_void,
+        size: (i32, i32),
+        bytes: usize,
+    }
+    impl Drop for DibBuffer {
+        fn drop(&mut self) {
+            unsafe {
+                if !self.old.is_null() {
+                    SelectObject(self.dc, self.old);
+                }
+                DeleteDC(self.dc);
+                DeleteObject(self.bitmap);
+            }
+        }
+    }
+    impl DibBuffer {
+        fn new(
+            screen_hdc: windows_sys::Win32::Graphics::Gdi::HDC,
+            cw: i32,
+            ch: i32,
+        ) -> Option<Self> {
+            let bytes = (cw as usize).checked_mul(ch as usize)?.checked_mul(4)?;
+            if bytes > isize::MAX as usize {
+                return None;
+            }
+            let mem_dc = unsafe { CreateCompatibleDC(screen_hdc) };
+            if mem_dc.is_null() {
+                return None;
+            }
+            let bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: cw,
+                    biHeight: -ch,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB,
+                    ..unsafe { std::mem::zeroed() }
+                },
+                ..unsafe { std::mem::zeroed() }
+            };
+            let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+            let mem_bmp = unsafe {
+                CreateDIBSection(
+                    mem_dc,
+                    &bmi,
+                    DIB_RGB_COLORS,
+                    &mut bits,
+                    std::ptr::null_mut(),
+                    0,
+                )
+            };
+            let mut buffer = Self {
+                dc: mem_dc,
+                bitmap: mem_bmp,
+                old: std::ptr::null_mut(),
+                bits,
+                size: (cw, ch),
+                bytes,
+            };
+            if mem_bmp.is_null() || bits.is_null() {
+                return None;
+            }
+            let old = unsafe { SelectObject(mem_dc, mem_bmp) };
+            if old.is_null() || old as isize == -1 {
+                return None;
+            }
+            buffer.old = old;
+            Some(buffer)
+        }
+    }
+    pub fn paint_buffered_d2d(
+        hwnd: HWND,
+        buffer: &mut Option<DibBuffer>,
+        dcomp_fg: Option<&mut DCompForeground>,
+        draw: impl FnOnce(&mut DcD2d, i32, i32),
+    ) {
+        let mut ps = unsafe { std::mem::zeroed() };
         let screen_hdc = unsafe { BeginPaint(hwnd, &mut ps) };
+        let paint = Paint(hwnd, ps);
         if screen_hdc.is_null() {
             return;
         }
         let mut client = RECT::default();
-        unsafe { GetClientRect(hwnd, &mut client) };
-        let cw = (client.right - client.left).max(1);
-        let ch = (client.bottom - client.top).max(1);
-
-        let mem_dc = unsafe { CreateCompatibleDC(screen_hdc) };
-        if mem_dc.is_null() {
-            unsafe { EndPaint(hwnd, &ps) };
+        if unsafe { GetClientRect(hwnd, &mut client) } == 0 {
             return;
         }
-        let bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: cw,
-                biHeight: -ch,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB,
-                ..unsafe { std::mem::zeroed() }
-            },
-            ..unsafe { std::mem::zeroed() }
-        };
-        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
-        let mem_bmp = unsafe {
-            CreateDIBSection(
-                mem_dc,
-                &bmi,
-                DIB_RGB_COLORS,
-                &mut bits,
-                std::ptr::null_mut(),
-                0,
-            )
-        };
-        if mem_bmp.is_null() {
-            unsafe {
-                DeleteDC(mem_dc);
-                EndPaint(hwnd, &ps);
-            }
+        let (cw, ch) = (client.right, client.bottom);
+        if cw <= 0 || ch <= 0 {
             return;
         }
-        let old_bmp = unsafe { SelectObject(mem_dc, mem_bmp as _) };
-
-        DC_D2D.with(|slot| {
-            let mut guard = slot.borrow_mut();
+        if buffer.as_ref().map(|b| b.size) != Some((cw, ch)) {
+            let Some(next) = DibBuffer::new(screen_hdc, cw, ch) else {
+                return;
+            };
+            *buffer = Some(next);
+        }
+        let Some(buffer) = buffer else {
+            return;
+        };
+        let mem_dc = buffer.dc;
+        let result = DC_D2D.with(|slot| {
+            let Ok(mut guard) = slot.try_borrow_mut() else {
+                return None;
+            };
             if guard.is_none() {
                 *guard = DcD2d::create();
             }
             let Some(d2d) = guard.as_mut() else {
-                return;
+                return Some(false);
             };
             let win_rc = WinRect {
                 left: 0,
@@ -753,32 +901,35 @@ mod dc_renderer {
             };
             if unsafe { d2d.target.BindDC(WinHdc(mem_dc as _), &win_rc) }.is_err() {
                 *guard = None;
-                return;
+                return Some(false);
             }
             unsafe { d2d.target.BeginDraw() };
             draw(d2d, cw, ch);
             if unsafe { d2d.target.EndDraw(None, None) }.is_err() {
                 *guard = None;
+                return Some(false);
             }
+            Some(true)
         });
 
-        if let Some(fg) = dcomp_fg
-            && !bits.is_null()
-        {
-            let byte_len = (cw as usize).saturating_mul(ch as usize).saturating_mul(4);
-            let pixels = unsafe { std::slice::from_raw_parts(bits.cast::<u8>(), byte_len) };
+        if result.is_none() {
+            drop(paint);
+            unsafe {
+                windows_sys::Win32::Graphics::Gdi::InvalidateRect(hwnd, std::ptr::null(), 0);
+            }
+            return;
+        }
+        if result != Some(true) {
+            return;
+        }
+        if let Some(fg) = dcomp_fg {
+            let pixels =
+                unsafe { std::slice::from_raw_parts(buffer.bits.cast::<u8>(), buffer.bytes) };
             let _ = fg.upload_bgra(cw as u32, ch as u32, pixels);
         } else {
             unsafe {
-                let _ = BitBlt(screen_hdc, 0, 0, cw, ch, mem_dc, 0, 0, SRCCOPY);
+                BitBlt(screen_hdc, 0, 0, cw, ch, mem_dc, 0, 0, SRCCOPY);
             }
-        }
-
-        unsafe {
-            SelectObject(mem_dc, old_bmp);
-            DeleteObject(mem_bmp as _);
-            DeleteDC(mem_dc);
-            EndPaint(hwnd, &ps);
         }
     }
 }

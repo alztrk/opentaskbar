@@ -399,6 +399,7 @@
   "HotkeyConflict": "Diese Tastenkombination wird bereits von \"{0}\" verwendet. Wählen Sie eine andere Tastenkombination.",
   "HotkeyModifierRequired": "Fügen Sie Strg oder Alt in Ihre Tastenkombination ein (z. B. Strg+Umschalt+K).",
   "HotkeyWinNotAllowed": "Die Windows-Taste kann nicht in globalen Tastenkombinationen verwendet werden. Verwenden Sie stattdessen Strg, Alt oder Umschalt.",
+  "HotkeyDisallowedKey": "Diese Taste kann nicht in einer Tastenkombination verwendet werden.",
   "HotkeyCaptureHint": "Klicken Sie auf eine Tastenkombination, um sie aufzuzeichnen. Drücken Sie Esc zum Abbrechen oder Rücktaste, um sie zu deaktivieren.",
   "StartButton": "Start-Taste",
   "StartButtonDescription": "Auswählen, was beim Klicken auf die Starttaste geöffnet wird.",

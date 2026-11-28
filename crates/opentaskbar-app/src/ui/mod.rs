@@ -2,6 +2,7 @@
 
 pub mod components;
 pub mod flyout;
+pub mod hotkey_capture;
 pub mod menu;
 pub mod prompt;
 pub mod settings;
