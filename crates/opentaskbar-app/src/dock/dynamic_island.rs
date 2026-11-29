@@ -1678,6 +1678,33 @@ impl DynamicIslandWindow {
         if hwnd.is_null() {
             return None;
         }
+        let state = Self::initialize(
+            hwnd,
+            monitor,
+            widget_ids,
+            settings,
+            all_monitors,
+            is_dark,
+            reload_msg,
+            runtime,
+        );
+        if state.is_none() {
+            unsafe { DestroyWindow(hwnd) };
+        }
+        state
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn initialize(
+        hwnd: HWND,
+        monitor: MonitorInfo,
+        widget_ids: Vec<String>,
+        settings: &DockSettings,
+        all_monitors: &[MonitorInfo],
+        is_dark: bool,
+        reload_msg: u32,
+        runtime: SharedRuntime,
+    ) -> Option<Box<Self>> {
         let hwnd_val = hwnd as usize;
         win32::configure_native_dock_hwnd(hwnd_val);
 
@@ -1688,9 +1715,6 @@ impl DynamicIslandWindow {
                     "DynamicIsland DcompEngine init failed on {}: {err}",
                     monitor.device_name
                 ));
-                unsafe {
-                    DestroyWindow(hwnd);
-                }
                 return None;
             }
         };

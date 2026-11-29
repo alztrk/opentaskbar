@@ -38,10 +38,11 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow,
     DispatchMessageW, GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, HWND_TOPMOST, IDC_ARROW,
-    IDC_HAND, IsWindow, LoadCursorW, MSG, PostMessageW, SW_HIDE, SW_SHOW, SWP_NOACTIVATE,
-    SetCursor, SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage, WA_INACTIVE,
-    WM_ACTIVATE, WM_APP, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    IDC_HAND, IsWindow, LoadCursorW, MSG, PostMessageW, PostQuitMessage, SW_HIDE, SW_SHOW,
+    SWP_NOACTIVATE, SetCursor, SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage,
+    WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
+    WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 
 /// Modal picker close signal. Broadcast by the settings process and posted to
@@ -1001,7 +1002,13 @@ pub fn show(monitor: usize, windows: Vec<RunningWindow>, anchor: (i32, i32, i32,
             break;
         }
         let status = unsafe { GetMessageW(&mut msg, hwnd, 0, 0) };
-        if status <= 0 {
+        if status == 0 {
+            // The picker consumed the thread's WM_QUIT. Forward its exit code
+            // to the dock's outer message loop.
+            unsafe { PostQuitMessage(msg.wParam as i32) };
+            break;
+        }
+        if status < 0 {
             break;
         }
         unsafe {

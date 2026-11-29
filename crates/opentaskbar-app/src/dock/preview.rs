@@ -753,8 +753,8 @@ impl PreviewPopup {
     /// Shared by the `X` button and middle-click so neither leaves a dead card
     /// (and its DWM thumbnail) on screen.
     fn close_card_and_reflow(&mut self, idx: usize) {
-        let target_hwnd = self.cards[idx].item.hwnd;
-        tracker::close_window(target_hwnd);
+        let target = &self.cards[idx].item;
+        tracker::close_window_verified(target.hwnd, target.pid);
         self.hovered_card = None;
         self.hovered_close = None;
         if self.cards.len() <= 1 {

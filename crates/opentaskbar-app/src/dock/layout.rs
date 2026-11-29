@@ -1881,12 +1881,6 @@ pub fn unpack_cursor_point(packed: isize) -> (i32, i32) {
     (bits as u32 as i32, (bits >> 32) as u32 as i32)
 }
 
-/// A reentrant `WM_APP_VSYNC` may be re-posted at most once. A second re-entry
-/// must drop the tick or the guard/ping-pong would spin forever.
-pub fn vsync_repost_allowed(already_reposted: bool) -> bool {
-    !already_reposted
-}
-
 /// Minimum age of a cross-process window snapshot. `sync_slots` runs on the
 /// 800 ms TIMER_POLL; it reuses the last snapshot between due deadlines and
 /// never performs `EnumWindows + OpenProcess` directly on the UI thread.
@@ -3470,12 +3464,6 @@ mod tests {
         for &(x, y) in &[(0, 0), (120, 40), (-1920, 1080), (3839, -12)] {
             assert_eq!(unpack_cursor_point(pack_cursor_point(x, y)), (x, y));
         }
-    }
-
-    #[test]
-    fn vsync_repost_is_single_shot() {
-        assert!(vsync_repost_allowed(false));
-        assert!(!vsync_repost_allowed(true));
     }
 
     #[test]

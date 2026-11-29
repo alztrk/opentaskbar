@@ -22,7 +22,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use opentaskbar_core::log;
 
-use crate::{appbar, native_tray, taskbar};
+use crate::{native_tray, taskbar};
 
 pub const MAX_DEGRADED_RECONCILE_ATTEMPTS: u32 = 45;
 pub const NORMAL_HIDE_REQUIRED_CLEAN_PASSES: u32 = 2;
@@ -298,15 +298,12 @@ pub fn reconcile_once(
         log::result("Reconcile", reason, false, false, &[]);
         return false;
     };
-    let previous = taskbar::active_state();
-    // Verified state publication (GetState -> SETSTATE -> GetState) replaces the
-    // old blind send so a failed Explorer reply cannot silently leave auto-hide off.
-    let _ = appbar::set_and_verify_state(previous, &format!("{reason}/SetState"));
-    if auto_hide {
-        taskbar::set_taskbar_state(previous | 0x1);
-    } else if dock_hwnd != 0 && desired_total_px > 0 {
-        taskbar::register_bottom_appbar(dock_hwnd, desired_total_px, previous);
-    }
+    taskbar::apply_appbar_height(
+        dock_hwnd,
+        auto_hide,
+        desired_total_px,
+        taskbar::replacement_baseline(),
+    );
     taskbar::ensure_hidden();
     log::result(
         "Reconcile",
@@ -434,6 +431,21 @@ pub fn configure_replacement(dock_hwnd: usize, auto_hide: bool, desired_total_px
     state.hide_clean = 0;
     state.degraded_attempts = 0;
     REPLACEMENT_ACTIVE.store(dock_hwnd != 0, Ordering::SeqCst);
+}
+
+/// Keeps Explorer recovery in sync with a live reload without resetting retry budgets.
+pub(crate) fn update_replacement_config(
+    dock_hwnd: usize,
+    auto_hide: bool,
+    desired_total_px: i32,
+) -> bool {
+    let mut state = runtime();
+    if !replacement_active() || state.config.dock_hwnd != dock_hwnd {
+        return false;
+    }
+    state.config.auto_hide = auto_hide;
+    state.config.desired_total_px = desired_total_px;
+    true
 }
 
 /// Drops the HWND/PID bound to the *old* Explorer instance. A recycled HWND
@@ -1015,6 +1027,29 @@ mod tests {
         );
         // Leave no dock configured for other tests / the shipped process.
         configure_replacement(0, false, 0);
+    }
+
+    #[test]
+    fn live_appbar_update_changes_reconcile_config_for_the_active_dock() {
+        let _serial = serial();
+        configure_replacement(0x1234, false, 64);
+        runtime().degraded_attempts = 3;
+        assert!(!update_replacement_config(0x5678, true, 78));
+        assert!(update_replacement_config(0x1234, true, 78));
+        {
+            let state = runtime();
+            assert_eq!(
+                state.config,
+                ReplacementConfig {
+                    dock_hwnd: 0x1234,
+                    auto_hide: true,
+                    desired_total_px: 78,
+                }
+            );
+            assert_eq!(state.degraded_attempts, 3);
+        }
+        configure_replacement(0, false, 0);
+        assert!(!update_replacement_config(0x1234, false, 64));
     }
 
     #[test]

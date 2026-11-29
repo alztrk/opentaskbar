@@ -1863,6 +1863,8 @@ struct DockState {
     last_mouse_move: Option<(f32, f32)>,
     /// `WM_APP_SETTINGS_RELOAD` is posted once; the idle message performs the save + reload.
     settings_reload_pending: bool,
+    /// Disk reload deferred while a flyout holds the island or shared widget runtime.
+    live_settings_reload_pending: bool,
     /// Rate-limits animation wake-ups to one per VSync frame (>=8 ms).
     last_animation_request: Option<Instant>,
     /// Dynamic Island page/expanded state (headless policy, shared with the dock host).
@@ -3995,6 +3997,7 @@ impl DockState {
             last_start_menu_open: false,
             last_mouse_move: None,
             settings_reload_pending: false,
+            live_settings_reload_pending: false,
             last_animation_request: None,
             island: IslandState::new(Vec::new()),
             scroll_offset: 0.0,
@@ -4401,9 +4404,8 @@ impl DockState {
         if self.last_frame.is_none() {
             self.last_frame = Some(now);
         }
-        // `tick_pending` belongs to the VSync producer and is cleared ONLY by the
-        // `WM_APP_VSYNC` handler. Clearing it here would make the VSync thread post
-        // a fresh message for every animation request on the mouse hot path.
+        // Leave `tick_pending` to the VSync dispatch path. Clearing it here would make
+        // the producer post a fresh message for every animation request on the mouse hot path.
         self.set_animating(true);
     }
 
@@ -5475,6 +5477,11 @@ impl DockState {
     }
 
     fn reload_settings_live(&mut self) {
+        if dynamic_island::is_modal_flyout_active() {
+            self.live_settings_reload_pending = true;
+            return;
+        }
+        self.live_settings_reload_pending = false;
         // A settings change may disable previews or reorder the dock: close any
         // modal picker instead of leaving a stale snapshot on screen.
         window_picker::request_close_all();
@@ -11007,6 +11014,9 @@ impl DockState {
     /// O5 portable fallback: forwards flashing / alerting background windows to the
     /// Dynamic Island as notification pills (only the primary dock owns the island).
     fn forward_island_alerts(&mut self) {
+        if dynamic_island::is_modal_flyout_active() {
+            return;
+        }
         let alerts: Vec<(String, isize)> = ISLAND_ALERTS
             .lock()
             .map(|mut queue| std::mem::take(&mut *queue))
@@ -12320,11 +12330,7 @@ thread_local! {
     /// blocked by the first one's modal loop.
     static DOCK_WNDPROC_ACTIVE: std::cell::RefCell<Vec<usize>> =
         const { std::cell::RefCell::new(Vec::new()) };
-    /// A VSync tick re-entering the guard is re-posted at most once; a second
-    /// re-entry must be dropped instead of ping-ponging forever, and recorded here
-    /// so the outermost `DockWndProcGuard::drop` delivers one recovery tick and
-    /// `tick_pending` can never wedge `true` after a modal menu or flyout.
-    static VSYNC_REPOST_PENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Reentrant ticks wait for the corresponding window's outer dispatch to return.
     static VSYNC_DROPPED_HWNDS: std::cell::RefCell<Vec<usize>> =
         const { std::cell::RefCell::new(Vec::new()) };
     /// Active dock window handles on this UI thread for `WH_MOUSE_LL` wheel routing.
@@ -12550,9 +12556,14 @@ impl Drop for DockWndProcGuard {
             active.borrow_mut().retain(|&h| h != hwnd);
         });
         if take_vsync_dropped(hwnd) {
-            VSYNC_REPOST_PENDING.with(|pending| pending.set(false));
-            unsafe {
-                let _ = PostMessageW(hwnd as HWND, WM_APP_VSYNC, 0, 0);
+            let hwnd = hwnd as HWND;
+            if unsafe { PostMessageW(hwnd, WM_APP_VSYNC, 0, 0) } == 0 {
+                // The outer handler no longer borrows the state. If the window is
+                // still bound, release the pending bit so the producer can retry.
+                let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const DockState;
+                if !ptr.is_null() {
+                    unsafe { (*ptr).tick_pending.store(false, Ordering::Release) };
+                }
             }
         }
     }
@@ -12634,22 +12645,15 @@ unsafe extern "system" fn wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     let Some(_guard) = DockWndProcGuard::try_enter(hwnd as usize) else {
-        // A reentrant call must not consume the VSync pending flag: it is cleared
-        // only in the normal WM_APP_VSYNC handler. Re-post at most once so the
-        // VSync producer cannot stall with `tick_pending` stuck true, and a
-        // re-post loop can never spin forever.
         if msg == WM_APP_VSYNC {
-            let repost = VSYNC_REPOST_PENDING
-                .with(|pending| layout::vsync_repost_allowed(pending.replace(true)));
-            if repost {
-                unsafe {
-                    let _ = PostMessageW(hwnd, msg, wparam, lparam);
-                }
-            } else {
-                // Record the dropped VSync tick so exiting the modal guard recovers
-                // `tick_pending` with one fresh WM_APP_VSYNC instead of stalling permanently.
-                mark_vsync_dropped(hwnd as usize);
-            }
+            mark_vsync_dropped(hwnd as usize);
+            return 0;
+        }
+        if msg == WM_CLOSE {
+            // DefWindowProc would destroy the dock while its outer handler is still active.
+            REBUILD_DOCKS.store(false, Ordering::SeqCst);
+            unsafe { PostQuitMessage(0) };
+            return 0;
         }
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     };
@@ -12865,7 +12869,6 @@ unsafe extern "system" fn wnd_proc(
             0
         }
         WM_APP_VSYNC => {
-            VSYNC_REPOST_PENDING.with(|pending| pending.set(false));
             state.tick_pending.store(false, Ordering::Release);
             if state.is_suspended() {
                 state.set_animating(false);
@@ -13160,6 +13163,9 @@ unsafe extern "system" fn wnd_proc(
             if state.is_suspended() || dynamic_island::is_modal_flyout_active() {
                 return 0;
             }
+            if state.dynamic_island.is_some() {
+                state.forward_island_alerts();
+            }
             if state.refresh_widgets() {
                 state.update_visuals();
             }
@@ -13201,6 +13207,10 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_TIMER if wparam == TIMER_POLL => {
             if state.is_suspended() {
+                return 0;
+            }
+            if state.live_settings_reload_pending && !dynamic_island::is_modal_flyout_active() {
+                state.reload_settings_live();
                 return 0;
             }
             if !state.is_secondary {
@@ -14201,11 +14211,18 @@ mod tests {
     #[test]
     fn vsync_dropped_during_reentry_is_marked_and_cleared_once() {
         let hwnd = 0xDEAD_BEEFusize;
+        let other = 0xCAFE_BABEusize;
+        let _guard = DockWndProcGuard::try_enter(hwnd).expect("outer dock dispatch");
+        let _other_guard = DockWndProcGuard::try_enter(other).expect("outer second dock dispatch");
         assert!(!take_vsync_dropped(hwnd));
-        mark_vsync_dropped(hwnd);
-        mark_vsync_dropped(hwnd);
+        unsafe {
+            assert_eq!(wnd_proc(hwnd as HWND, WM_APP_VSYNC, 0, 0), 0);
+            assert_eq!(wnd_proc(hwnd as HWND, WM_APP_VSYNC, 0, 0), 0);
+            assert_eq!(wnd_proc(other as HWND, WM_APP_VSYNC, 0, 0), 0);
+        }
         assert!(take_vsync_dropped(hwnd));
         assert!(!take_vsync_dropped(hwnd));
+        assert!(take_vsync_dropped(other));
     }
 
     #[test]
@@ -14782,6 +14799,11 @@ mod tests {
             .expect("reload handler");
         let body = &code[reload..];
         let body = &body[..body.find("\n    fn ").unwrap_or(body.len())];
+        let defer = body
+            .find("self.live_settings_reload_pending = true;")
+            .expect("modal reload deferral");
+        let island = body.find("island.apply(").expect("island reload");
+        assert!(defer < island);
         let widgets = body
             .find("self.sync_widget_visuals()")
             .expect("widget sync");
