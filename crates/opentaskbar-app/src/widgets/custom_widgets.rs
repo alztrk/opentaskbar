@@ -265,6 +265,23 @@ static REGISTRY: LazyLock<RwLock<CustomRegistry>> =
 static SIDECARS: LazyLock<Mutex<HashMap<String, Arc<Sidecar>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// Acquires a mutex, recovering the guard when the lock is poisoned.
+///
+/// These locks are long-lived process-wide state. With `expect`, one panic in any thread while
+/// holding one poisoned it forever, so every later acquisition panicked too and the whole
+/// custom-widget subsystem (chips, flyouts, sidecar replies) stayed dead for the session.
+fn lock_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// [`lock_recover`] for the write half of an [`RwLock`].
+fn write_recover<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
+    lock.write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn leak(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
 }
@@ -533,7 +550,7 @@ pub fn reload() -> usize {
         .filter(|(_, spec)| hash_changed(&old, spec))
         .map(|(id, _)| id.clone())
         .collect();
-    *REGISTRY.write().expect("custom widget registry poisoned") = CustomRegistry {
+    *write_recover(&*REGISTRY) = CustomRegistry {
         descriptors: Arc::new(descriptors),
         specs,
         loaded: true,
@@ -634,9 +651,7 @@ pub fn display_name(id: &str) -> String {
 }
 
 fn sidecar(id: &str) -> Arc<Sidecar> {
-    SIDECARS
-        .lock()
-        .expect("sidecar registry poisoned")
+    lock_recover(&*SIDECARS)
         .entry(id.to_owned())
         .or_insert_with(|| Arc::new(Sidecar::new()))
         .clone()
@@ -1218,7 +1233,7 @@ fn apply_reply(
 ) -> Option<Value> {
     // A reply from a killed worker (timeout / manifest change / removal) must never
     // overwrite a newer snapshot or reset its failure counter.
-    let mut snapshot = sidecar.snapshot.write().expect("sidecar snapshot poisoned");
+    let mut snapshot = write_recover(&sidecar.snapshot);
     if sidecar.generation.load(Ordering::Acquire) != generation {
         return None;
     }
@@ -1439,6 +1454,33 @@ mod tests {
             std::process::id(),
             TEST_UNIQUE.fetch_add(1, Ordering::Relaxed)
         )
+    }
+
+    #[test]
+    fn poisoned_locks_still_yield_a_usable_guard() {
+        // A panicking worker that held the registry mutex poisons it. `lock_recover` must still
+        // hand out the guard instead of panicking on every later call.
+        let registry = Arc::new(Mutex::new(7u32));
+        let worker = Arc::clone(&registry);
+        let joined = std::thread::spawn(move || {
+            let _guard = worker.lock().expect("first lock");
+            panic!("poison the registry mutex");
+        })
+        .join();
+        assert!(joined.is_err(), "worker must have panicked while holding");
+        assert!(registry.lock().is_err(), "mutex must be poisoned");
+        assert_eq!(*lock_recover(&*registry), 7);
+
+        let snapshot = Arc::new(RwLock::new(String::from("ok")));
+        let worker = Arc::clone(&snapshot);
+        let joined = std::thread::spawn(move || {
+            let _guard = worker.write().expect("first write");
+            panic!("poison the snapshot rwlock");
+        })
+        .join();
+        assert!(joined.is_err(), "worker must have panicked while holding");
+        write_recover(&*snapshot).push_str("-recovered");
+        assert_eq!(write_recover(&*snapshot).as_str(), "ok-recovered");
     }
 
     /// Private `%TEMP%` directory for a test; removed on drop (also after a panic).

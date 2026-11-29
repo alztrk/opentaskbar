@@ -222,11 +222,7 @@ pub fn load_bgra(path: &Path) -> Option<Arc<(u32, u32, Vec<u8>)>> {
         return Some(cached.pixels.clone());
     }
 
-    let image = image::open(path).ok()?.to_rgba8();
-    let (w, h) = image.dimensions();
-    if w == 0 || h == 0 || w > MAX_ICON_DIMENSION || h > MAX_ICON_DIMENSION {
-        return None;
-    }
+    let image = decode_icon_rgba(path)?;
     let decoded = rgba_to_premultiplied_bgra(image);
     if let Ok(mut cache) = DECODE_CACHE.write() {
         if cache.len() >= MAX_DECODE_CACHE {
@@ -241,6 +237,30 @@ pub fn load_bgra(path: &Path) -> Option<Arc<(u32, u32, Vec<u8>)>> {
         );
     }
     Some(decoded)
+}
+
+/// Hard decoder allocation ceiling for widget icons (covers every format the `image` crate
+/// may need for a [`MAX_ICON_DIMENSION`]-square source).
+const ICON_MAX_ALLOC: u64 = 8 * 1024 * 1024;
+
+/// Decodes a widget icon with the dimension limits applied *before* pixel data is read.
+///
+/// `image::open` decoded the whole file first, so an oversized `icon.png` (a stray screenshot,
+/// or a hostile theme pack) allocated `w * h * 4` bytes before the [`MAX_ICON_DIMENSION`] check
+/// could reject it — enough to abort the dock process on allocation failure.
+fn decode_icon_rgba(path: &Path) -> Option<image::RgbaImage> {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_ICON_DIMENSION);
+    limits.max_image_height = Some(MAX_ICON_DIMENSION);
+    limits.max_alloc = Some(ICON_MAX_ALLOC);
+    let mut reader = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?;
+    reader.limits(limits);
+    let image = reader.decode().ok()?.to_rgba8();
+    let (w, h) = image.dimensions();
+    (w != 0 && h != 0 && w <= MAX_ICON_DIMENSION && h <= MAX_ICON_DIMENSION).then_some(image)
 }
 
 fn rgba_to_premultiplied_bgra(image: image::RgbaImage) -> Arc<(u32, u32, Vec<u8>)> {
@@ -466,6 +486,39 @@ mod tests {
         assert!(decoded.0 <= ARTWORK_MAX_EDGE);
         assert!(decoded.1 <= ARTWORK_MAX_EDGE);
         assert_eq!(decoded.2.len(), (decoded.0 * decoded.1 * 4) as usize);
+    }
+
+    #[test]
+    fn load_bgra_rejects_oversized_icons_before_decoding() {
+        let temp = TempDir::new("icon-bounds");
+        let small = temp.path().join("small.png");
+        image::RgbaImage::from_pixel(32, 32, image::Rgba([1, 2, 3, 255]))
+            .write_to(
+                &mut fs::File::create(&small).expect("create small png"),
+                image::ImageFormat::Png,
+            )
+            .expect("write small png");
+        let decoded = load_bgra(&small).expect("32px icon decodes");
+        assert_eq!((decoded.0, decoded.1), (32, 32));
+        assert_eq!(decoded.2.len(), 32 * 32 * 4);
+
+        // One pixel over the cap: the dimension limits must reject it without materializing
+        // `w * h * 4` bytes of RGBA first.
+        let huge = temp.path().join("huge.png");
+        image::RgbaImage::from_pixel(
+            MAX_ICON_DIMENSION + 1,
+            MAX_ICON_DIMENSION + 1,
+            image::Rgba([0, 0, 0, 255]),
+        )
+        .write_to(
+            &mut fs::File::create(&huge).expect("create huge png"),
+            image::ImageFormat::Png,
+        )
+        .expect("write huge png");
+        assert!(
+            load_bgra(&huge).is_none(),
+            "icons wider or taller than MAX_ICON_DIMENSION must be rejected"
+        );
     }
 
     #[test]

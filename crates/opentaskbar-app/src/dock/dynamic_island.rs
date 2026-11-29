@@ -717,6 +717,10 @@ pub fn overlay_preempts(active: Option<IslandOverlayKind>, incoming: IslandOverl
     active.is_none_or(|kind| incoming.priority() >= kind.priority())
 }
 
+fn overlay_timer_due(deadline: Option<Instant>, now: Instant) -> bool {
+    deadline.is_some_and(|end| now >= end)
+}
+
 /// One transient island overlay.
 #[derive(Clone, Debug, PartialEq)]
 pub enum IslandOverlay {
@@ -2598,13 +2602,14 @@ impl DynamicIslandWindow {
     }
 
     fn on_overlay_timer(&mut self) {
-        let sticky = self
-            .active_overlay
-            .as_ref()
-            .is_none_or(|o| o.kind() == IslandOverlayKind::AgentApproval);
-        if self.pointer_inside && !sticky {
+        // A queued WM_TIMER can outlive KillTimer or a replacement overlay.
+        let now = Instant::now();
+        if !overlay_timer_due(self.overlay_deadline, now) {
+            return;
+        }
+        if self.pointer_inside {
             self.overlay_deadline =
-                Some(Instant::now() + Duration::from_millis(u64::from(OVERLAY_HOVER_RECHECK_MS)));
+                Some(now + Duration::from_millis(u64::from(OVERLAY_HOVER_RECHECK_MS)));
             // Never yank a pill away from under the pointer; look again shortly.
             // SAFETY: `self.hwnd` is this island's live window.
             unsafe {
@@ -6303,6 +6308,18 @@ mod tests {
         assert!(overlay_preempts(Some(Hud), AgentApproval));
         assert!(!overlay_preempts(Some(AgentApproval), Hud));
         assert!(!overlay_preempts(Some(Hud), Notification));
+    }
+
+    #[test]
+    fn queued_overlay_timer_cannot_expire_sticky_or_replacement_overlay() {
+        let now = Instant::now();
+        let replacement_deadline = now + Duration::from_millis(500);
+        assert!(!overlay_timer_due(None, now));
+        assert!(!overlay_timer_due(Some(replacement_deadline), now));
+        assert!(overlay_timer_due(
+            Some(replacement_deadline),
+            replacement_deadline
+        ));
     }
 
     #[test]

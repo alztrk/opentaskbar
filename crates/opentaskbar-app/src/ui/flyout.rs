@@ -107,6 +107,20 @@ const WM_APP_LIVE_UPDATE: u32 = 0x800A;
 /// Tracks the native `WM_COMMAND`/`#32768` context menu opened from a flyout.
 static EXTERNAL_MENU_ACTIVE: AtomicBool = AtomicBool::new(false);
 static HOOK_TARGET: AtomicUsize = AtomicUsize::new(0);
+
+/// Clears the low-level-hook target only when `session_hwnd` still owns it.
+/// A nested flyout session runs its whole modal loop inside the outer session's
+/// loop (the flyout loop pumps every thread message), so its teardown would
+/// otherwise zero a target it never armed and orphan the outer tray flyout's
+/// still-installed `WH_MOUSE_LL` hook: the hook would keep firing but its
+/// `WM_APP_MENU_CANDIDATE` posts would go to target `0`, killing #32768
+/// retention for the rest of the outer session. Returns `true` when the
+/// session's registration was actually the one cleared.
+fn release_hook_target(target: &AtomicUsize, session_hwnd: usize) -> bool {
+    target
+        .compare_exchange(session_hwnd, 0, Ordering::Release, Ordering::Relaxed)
+        .is_ok()
+}
 static FLYOUT_ANIMATIONS_ENABLED: AtomicBool = AtomicBool::new(true);
 /// Target FPS (`0` = auto / monitor refresh rate).
 static FLYOUT_TARGET_FPS: AtomicU32 = AtomicU32::new(0);
@@ -2123,8 +2137,14 @@ fn show_flyout_impl<'a>(
             UnhookWindowsHookEx(hook);
         }
     }
-    HOOK_TARGET.store(0, Ordering::Release);
-    EXTERNAL_MENU_ACTIVE.store(false, Ordering::Release);
+    // Only the session that armed the #32768 retention hook owns these globals.
+    // A nested flyout (e.g. a hover-opened stack running inside this session's
+    // modal loop) must not orphan an outer tray flyout's hook by zeroing
+    // `HOOK_TARGET`, and must not drop its "native menu open" flag mid-session.
+    if options.retain_for_external_context_menu {
+        release_hook_target(&HOOK_TARGET, hwnd as usize);
+        EXTERNAL_MENU_ACTIVE.store(false, Ordering::Release);
+    }
     if let Some(ref handle) = state.live_update {
         handle.detach();
     }
@@ -5048,6 +5068,26 @@ mod tests {
         assert!(FlyoutDispatchGuard::try_enter(second, WM_PAINT).is_some());
         drop(guard);
         assert!(FlyoutDispatchGuard::try_enter(first, WM_PAINT).is_some());
+    }
+
+    #[test]
+    fn nested_flyout_teardown_never_orphans_the_outer_hook_target() {
+        use super::release_hook_target;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        // The outer tray session armed the hook for its own HWND...
+        let target = AtomicUsize::new(0xAAAA);
+        // ...and a nested (non-retaining) flyout closes first: its teardown
+        // must not zero a target it never armed.
+        assert!(!release_hook_target(&target, 0xBBBB));
+        assert_eq!(target.load(Ordering::Acquire), 0xAAAA);
+        // The owning session then releases its own registration.
+        assert!(release_hook_target(&target, 0xAAAA));
+        assert_eq!(target.load(Ordering::Acquire), 0);
+        // A stale second release must not clobber a newer owner either.
+        target.store(0xCCCC, Ordering::Release);
+        assert!(!release_hook_target(&target, 0xAAAA));
+        assert_eq!(target.load(Ordering::Acquire), 0xCCCC);
     }
 
     #[test]

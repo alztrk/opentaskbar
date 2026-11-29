@@ -861,7 +861,15 @@ fn parse_ics_datetime(value: &str, params: &[&str], local_offset_secs: i64) -> O
         .any(|p| p.trim().eq_ignore_ascii_case("VALUE=DATE"));
     let tzid = params.iter().find_map(|p| {
         let p = p.trim();
-        (p.len() > 5 && p[..5].eq_ignore_ascii_case("TZID=")).then(|| p[5..].trim_matches('"'))
+        if p.len() <= 5 {
+            return None;
+        }
+        // `get()` keeps the prefix probe panic-free when byte 5 lands inside a multi-byte
+        // character (a calendar from a provider using a non-ASCII parameter name).
+        p.get(..5)
+            .filter(|prefix| prefix.eq_ignore_ascii_case("TZID="))
+            .and_then(|_| p.get(5..))
+            .map(|value| value.trim_matches('"'))
     });
 
     if is_date_param || value.len() == 8 {
@@ -911,12 +919,14 @@ fn parse_tzid_offset_secs(tzid: &str) -> Option<i64> {
         return Some(0);
     }
     // Support explicit `UTC+03:00` / `GMT-05:00` / `UTC+3` offsets.
-    let rest = if t.len() >= 4
-        && (t[..3].eq_ignore_ascii_case("UTC") || t[..3].eq_ignore_ascii_case("GMT"))
-    {
-        &t[3..]
-    } else {
-        return None;
+    // `get()` avoids the panic a `&t[..3]` probe raises when byte 3 splits a multi-byte char.
+    let rest = match t.get(..3) {
+        Some(prefix)
+            if prefix.eq_ignore_ascii_case("UTC") || prefix.eq_ignore_ascii_case("GMT") =>
+        {
+            t.get(3..)?
+        }
+        _ => return None,
     };
     let (sign, digits) = if let Some(r) = rest.strip_prefix('+') {
         (1i64, r)
@@ -1164,6 +1174,31 @@ mod tests {
             civil_to_unix_secs(2026, 11, 28, 21, 0, 0).unwrap() as u64
         );
         assert_eq!(events[2].end_unix - events[2].start_unix, 86_400);
+    }
+
+    #[test]
+    fn ics_timezone_probes_are_utf8_boundary_safe() {
+        // `&t[..3]` and `&p[..5]` used to panic whenever the probe offset split a multi-byte
+        // character. Both must degrade to "no offset information" instead.
+        assert_eq!(parse_tzid_offset_secs("ÜÜÜ"), None);
+        assert_eq!(
+            parse_ics_datetime("20261128T170000", &["ÜÜÜ"], 0),
+            Some((
+                civil_to_unix_secs(2026, 11, 28, 17, 0, 0).unwrap() as u64,
+                false
+            ))
+        );
+
+        // Valid explicit offsets keep resolving.
+        assert_eq!(parse_tzid_offset_secs("UTC+03:00"), Some(10_800));
+        assert_eq!(parse_tzid_offset_secs("GMT-5"), Some(-18_000));
+        assert_eq!(
+            parse_ics_datetime("20261128T170000", &["TZID=UTC+03:00"], 0),
+            Some((
+                civil_to_unix_secs(2026, 11, 28, 14, 0, 0).unwrap() as u64,
+                false
+            ))
+        );
     }
 
     #[test]

@@ -17,6 +17,8 @@ use crate::platform::win32_helpers::{
 use crate::ui::register_popup_class;
 use opentaskbar_core::wide;
 use opentaskbar_shell::tracker;
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::OnceLock;
 use windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_MEDIUM;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, SIZE, WPARAM};
@@ -32,11 +34,12 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetWindowLongPtrW, HWND_TOPMOST,
-    IDC_ARROW, IDC_HAND, LoadCursorW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_SHOWWINDOW,
-    SetCursor, SetWindowPos, ShowWindow, WM_ERASEBKGND, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE,
-    WM_PAINT, WM_SETCURSOR, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetWindowLongPtrW,
+    GetWindowThreadProcessId, HWND_TOPMOST, IDC_ARROW, IDC_HAND, LoadCursorW, PostMessageW,
+    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetCursor, SetWindowPos,
+    ShowWindow, WM_CLOSE, WM_ERASEBKGND, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
+    WM_SETCURSOR, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP,
 };
 
 use crate::platform::win32;
@@ -64,11 +67,11 @@ fn dwm_live_preview_fns() -> (Option<DwmActivateFn>, Option<DwmDeactivateFn>) {
 }
 
 /// Activates Aero Peek on the first thumbnail's source window when the export is present.
-pub fn activate_live_preview(hwnd: usize) -> bool {
+pub fn activate_live_preview(item: &PreviewItem) -> bool {
     let Some(f) = dwm_live_preview_fns().0 else {
         return false;
     };
-    unsafe { f(hwnd as HWND, 0, 0, 0) == 0 }
+    item.is_current() && unsafe { f(item.hwnd as HWND, 0, 0, 0) == 0 }
 }
 
 pub fn deactivate_live_preview() {
@@ -173,6 +176,15 @@ pub struct PreviewItem {
     pub title: String,
 }
 
+impl PreviewItem {
+    pub(super) fn is_current(&self) -> bool {
+        let mut pid = 0;
+        self.pid != 0
+            && unsafe { GetWindowThreadProcessId(self.hwnd as HWND, &mut pid) } != 0
+            && pid == self.pid
+    }
+}
+
 struct RegisteredCard {
     item: PreviewItem,
     thumb: isize,
@@ -211,9 +223,13 @@ fn unregister_unusable_thumbnail(thumb: isize) {
 
 /// Registers one live DWM thumbnail inside `bounds` (letterboxed, never upscaled).
 /// Returns `0` when DWM cannot provide it so callers can render a fallback.
-pub(super) fn register_dwm_thumbnail(dest_hwnd: HWND, src_hwnd: usize, bounds: RECT) -> isize {
+pub(super) fn register_dwm_thumbnail(dest_hwnd: HWND, item: &PreviewItem, bounds: RECT) -> isize {
+    if !item.is_current() {
+        return 0;
+    }
     let mut thumb: isize = 0;
-    if unsafe { DwmRegisterThumbnail(dest_hwnd, src_hwnd as HWND, &mut thumb) } != 0 || thumb == 0 {
+    if unsafe { DwmRegisterThumbnail(dest_hwnd, item.hwnd as HWND, &mut thumb) } != 0 || thumb == 0
+    {
         return 0;
     }
     let mut src = SIZE { cx: 0, cy: 0 };
@@ -259,7 +275,7 @@ pub(super) fn register_dwm_thumbnail(dest_hwnd: HWND, src_hwnd: usize, bounds: R
 }
 
 impl PreviewPopup {
-    pub fn new(on_pointer_leave: impl FnMut() + 'static) -> Option<Box<Self>> {
+    pub fn new(on_pointer_leave: impl FnMut() + 'static) -> Option<Rc<RefCell<Self>>> {
         let hinstance = unsafe { GetModuleHandleW(std::ptr::null()) };
         register_popup_class("OpenTaskBarPreview", preview_wnd_proc, hinstance, 0);
         let class_name = wide("OpenTaskBarPreview");
@@ -292,7 +308,7 @@ impl PreviewPopup {
         set_dwm_u32(hwnd, DWMWA_EXCLUDED_FROM_PEEK, 1);
 
         let dpi = win32::dpi_scale(hwnd as usize);
-        let mut popup = Box::new(Self {
+        let popup = Rc::new(RefCell::new(Self {
             hwnd,
             dpi,
             card_w_dips: CARD_W_DIPS,
@@ -312,9 +328,8 @@ impl PreviewPopup {
             hovered_card: None,
             hovered_close: None,
             on_pointer_leave: Box::new(on_pointer_leave),
-        });
-        let ptr = (&mut *popup) as *mut Self as isize;
-        set_window_long_ptr(hwnd, GWLP_USERDATA, ptr);
+        }));
+        set_window_long_ptr(hwnd, GWLP_USERDATA, Rc::as_ptr(&popup) as isize);
         Some(popup)
     }
 
@@ -508,7 +523,7 @@ impl PreviewPopup {
                 right: card_rect.right - inner_pad,
                 bottom: card_rect.bottom - inner_pad,
             };
-            let thumb_handle = register_dwm_thumbnail(self.hwnd, item.hwnd, thumb_bounds);
+            let thumb_handle = register_dwm_thumbnail(self.hwnd, item, thumb_bounds);
 
             self.cards.push(RegisteredCard {
                 item: item.clone(),
@@ -789,9 +804,11 @@ impl PreviewPopup {
         if pt_in_rect(&self.cards[idx].close_rect, x, y) {
             self.close_card_and_reflow(idx);
         } else {
-            let target_hwnd = self.cards[idx].item.hwnd;
+            let target = self.cards[idx].item.clone();
             self.hide();
-            tracker::activate_window(target_hwnd);
+            if target.is_current() {
+                tracker::activate_window(target.hwnd);
+            }
         }
     }
 
@@ -809,12 +826,12 @@ impl PreviewPopup {
 
 impl Drop for PreviewPopup {
     fn drop(&mut self) {
+        set_window_long_ptr(self.hwnd, GWLP_USERDATA, 0);
         self.clear_thumbnails();
         self.dcomp_fg = None;
         self.spatial_glass = None;
         if !self.hwnd.is_null() {
             unsafe {
-                set_window_long_ptr(self.hwnd, GWLP_USERDATA, 0);
                 DestroyWindow(self.hwnd);
             }
         }
@@ -827,15 +844,26 @@ unsafe extern "system" fn preview_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut PreviewPopup };
+    let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<PreviewPopup> };
     if ptr.is_null() {
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
-    let popup = unsafe { &mut *ptr };
+    // Dock calls and this procedure can both reenter through User32.
+    let Ok(mut popup) = (unsafe { &*ptr }).try_borrow_mut() else {
+        if msg == WM_CLOSE {
+            unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
+            return 0;
+        }
+        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    };
     match msg {
         WM_ERASEBKGND => 1,
         WM_PAINT => {
             popup.paint();
+            0
+        }
+        WM_CLOSE => {
+            popup.hide();
             0
         }
         WM_SETCURSOR => {
@@ -887,7 +915,16 @@ mod tests {
             right: 100,
             bottom: 100,
         };
-        assert_eq!(register_dwm_thumbnail(std::ptr::null_mut(), 0, bounds), 0);
+        let item = PreviewItem {
+            hwnd: 0,
+            pid: std::process::id(),
+            title: String::new(),
+        };
+        assert!(!item.is_current());
+        assert_eq!(
+            register_dwm_thumbnail(std::ptr::null_mut(), &item, bounds),
+            0
+        );
     }
 
     #[test]

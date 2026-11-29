@@ -469,28 +469,27 @@ fn backup_entries_reject_traversal_executables_and_unsafe_theme_ids() {
     );
 }
 
-/// Production bridge: `import_backup_into` now stages every theme payload in a
-/// unique `.staging-*` folder, commits it, and removes the folder on success,
-/// write failure and target conflict. The app crate's own unit tests call that
-/// real API against a temp directory; this bridge keeps the source contract
-/// anchored from core and exercises the same cleanup on a local staging dir.
+/// `import_backup_into` delegates theme staging, rollback, and cleanup to
+/// `restore_backup_themes`. The app tests exercise success and rollback against
+/// a temp directory. This bridge also checks cleanup on a local staging dir.
 #[test]
 fn production_import_cleans_staging_directory() {
     common::assert_source_has(
         "crates/opentaskbar-app/src/ui/settings.rs",
         &[
             "fn import_backup_into(",
+            "restore_backup_themes(root,",
             "fn staging_dir(",
             "THEME_STAGING_PREFIX",
-            "remove_dir_all",
-            "std::fs::create_dir_all(&staging)",
+            "fs::create_dir(&staging)",
+            "fs::remove_dir_all(&staging)",
         ],
     );
     common::assert_source_has(
         "crates/opentaskbar-app/src/ui/settings.rs",
         &[
             "import_backup_stages_themes_and_cleans_staging_on_success",
-            "import_backup_cleans_staging_when_commit_fails",
+            "import_backup_rolls_back_overwritten_and_new_files_when_commit_fails",
         ],
     );
 

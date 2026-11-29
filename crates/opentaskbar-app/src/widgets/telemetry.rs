@@ -1613,7 +1613,7 @@ static RECYCLE_BIN_QUERYING: AtomicBool = AtomicBool::new(false);
 /// thread so slow/sleeping drives never stall dock startup or UI frames.
 pub fn is_recycle_bin_non_empty() -> bool {
     if !RECYCLE_BIN_QUERYING.swap(true, Ordering::AcqRel) {
-        let _ = std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name("opentaskbar-bin-query".into())
             .spawn(|| {
                 let mut info: SHQUERYRBINFO = unsafe { std::mem::zeroed() };
@@ -1623,7 +1623,11 @@ pub fn is_recycle_bin_non_empty() -> bool {
                 };
                 RECYCLE_BIN_FULL.store(full, Ordering::Release);
                 RECYCLE_BIN_QUERYING.store(false, Ordering::Release);
-            });
+            })
+            .is_ok();
+        if !spawned {
+            RECYCLE_BIN_QUERYING.store(false, Ordering::Release);
+        }
     }
     RECYCLE_BIN_FULL.load(Ordering::Acquire)
 }
@@ -3330,7 +3334,7 @@ pub fn refresh_weather(cache: &Arc<Mutex<WeatherCache>>, city: &str, force: bool
     if !should {
         return;
     }
-    let cache = Arc::clone(cache);
+    let worker_cache = Arc::clone(cache);
     let city_owned = city.to_owned();
     let lang_prefix = loc::language()
         .split(['-', '_'])
@@ -3338,7 +3342,7 @@ pub fn refresh_weather(cache: &Arc<Mutex<WeatherCache>>, city: &str, force: bool
         .filter(|s| s.len() == 2)
         .unwrap_or("en")
         .to_ascii_lowercase();
-    let _ = std::thread::Builder::new()
+    let spawned = std::thread::Builder::new()
         .name("opentaskbar-weather".into())
         .spawn(move || {
             let (geo_path, country_hint) = build_weather_geocode_path(&city_owned, &lang_prefix);
@@ -3445,7 +3449,7 @@ pub fn refresh_weather(cache: &Arc<Mutex<WeatherCache>>, city: &str, force: bool
                 ))
             });
 
-            if let Ok(mut g) = cache.lock() {
+            if let Ok(mut g) = worker_cache.lock() {
                 g.loading = false;
                 // A failed fetch must stay retryable and must not relabel stale data with a new city.
                 if let Some((
@@ -3486,7 +3490,12 @@ pub fn refresh_weather(cache: &Arc<Mutex<WeatherCache>>, city: &str, force: bool
                     g.forecast_hi_lo_c = fc_hi_lo;
                 }
             }
-        });
+        })
+        .is_ok();
+    // A failed spawn must not leave `loading = true` forever (the chip would never refresh again).
+    if !spawned && let Ok(mut g) = cache.lock() {
+        g.loading = false;
+    }
 }
 
 // --- AI Provider Usage & Balance (exact `AiSecretStore.cs` DPAPI + `AiUsageService.cs`) ---
@@ -4372,8 +4381,10 @@ fn format_reset_iso(iso: &str) -> String {
     }
     if let Some((date_part, time_part)) = iso.split_once('T') {
         let hm: String = time_part.chars().take(5).collect();
-        if date_part.len() >= 10 {
-            return format!("{} {hm}", &date_part[5..10]);
+        // `get` returns `None` unless bytes 5..10 are full UTF-8 characters, so a
+        // localized/non-ASCII server date falls back to the time instead of panicking.
+        if let Some(mid) = date_part.get(5..10) {
+            return format!("{mid} {hm}");
         }
         return hm;
     }
@@ -4656,15 +4667,23 @@ pub fn refresh_ai_provider(
     if !should {
         return;
     }
-    let cache = Arc::clone(cache);
-    let _ = std::thread::Builder::new()
+    let worker_cache = Arc::clone(cache);
+    let spawned = std::thread::Builder::new()
         .name(format!("otb-{provider_id}"))
         .spawn(move || {
             let snap = fetch_ai_snapshot(provider_id);
-            if let Ok(mut g) = cache.lock() {
+            if let Ok(mut g) = worker_cache.lock() {
                 g.providers.insert(provider_id.to_owned(), snap);
             }
-        });
+        })
+        .is_ok();
+    // A failed spawn must not leave `loading = true` forever (the chip would never refresh again).
+    if !spawned && let Ok(mut g) = cache.lock() {
+        g.providers
+            .entry(provider_id.to_owned())
+            .or_default()
+            .loading = false;
+    }
 }
 
 /// Checks whether credentials or a CLI installation exist for `provider_id`.
@@ -4865,6 +4884,22 @@ mod tests {
             Some("Ankara".to_owned())
         );
         assert!(parse_reverse_geocode("{}", 0.0, 0.0).is_none());
+    }
+
+    #[test]
+    fn reset_iso_fallback_never_panics_on_non_ascii_server_dates() {
+        // A well-formed ISO date parses into a countdown; the slicing fallback below
+        // only runs for non-parseable (e.g. localized) server strings.
+        assert!(parse_reset_ms(Some("2026-11-26T16:30:00Z")).is_some());
+        // ASCII fallback: bytes 5..10 of the date part plus the hh:mm prefix.
+        assert_eq!(format_reset_iso("abcdefghijT12:34:56Z"), "fghij 12:34");
+        // Short date part: time only.
+        assert_eq!(format_reset_iso("abcT12:34:56Z"), "12:34");
+        // Multibyte (localized) dates must not panic on the char-boundary slice.
+        assert_eq!(format_reset_iso("Октября2026T10:00:00Z"), "10:00");
+        assert_eq!(format_reset_iso("abcdéfghijT10:00:00Z"), "10:00");
+        // No `T` separator at all.
+        assert_eq!(format_reset_iso("no-date-here"), "—");
     }
 }
 

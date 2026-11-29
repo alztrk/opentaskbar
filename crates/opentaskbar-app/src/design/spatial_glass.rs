@@ -200,20 +200,15 @@ mod imp {
         static THREAD_DISPATCHER: RefCell<Option<DispatcherQueueController>> = const { RefCell::new(None) };
     }
 
-    static D3D11_DEVICE: OnceLock<Mutex<Option<ID3D11Device>>> = OnceLock::new();
-    static D2D_RESOURCES: OnceLock<Mutex<Option<(ID2D1Factory1, ID2D1Device)>>> = OnceLock::new();
+    struct RenderingResources {
+        d3d: ID3D11Device,
+        factory: ID2D1Factory1,
+        d2d: ID2D1Device,
+    }
 
-    /// Returns the process-wide D3D11 device used by every DirectComposition surface.
-    /// Per-window devices make GPU drivers allocate a worker pool for every popup and dock.
-    pub(crate) fn shared_d3d11_device() -> WinResult<ID3D11Device> {
-        let device_slot = D3D11_DEVICE.get_or_init(|| Mutex::new(None));
-        let mut device_guard = device_slot
-            .lock()
-            .map_err(|_| windows::Win32::Foundation::E_FAIL)?;
-        if let Some(device) = device_guard.as_ref() {
-            return Ok(device.clone());
-        }
+    static RENDERING_RESOURCES: OnceLock<Mutex<Option<RenderingResources>>> = OnceLock::new();
 
+    fn create_d3d11_device() -> WinResult<ID3D11Device> {
         let levels = [
             D3D_FEATURE_LEVEL_11_1,
             D3D_FEATURE_LEVEL_11_0,
@@ -233,27 +228,35 @@ mod imp {
                 None,
             )?;
         }
-        let device = device.ok_or(windows::Win32::Foundation::E_FAIL)?;
-        *device_guard = Some(device.clone());
-        Ok(device)
+        device.ok_or_else(|| windows::Win32::Foundation::E_FAIL.into())
     }
 
     /// Returns the process-wide multithreaded Direct2D factory and device.
     pub(crate) fn shared_d2d_resources() -> WinResult<(ID2D1Factory1, ID2D1Device)> {
-        let resource_slot = D2D_RESOURCES.get_or_init(|| Mutex::new(None));
+        let resource_slot = RENDERING_RESOURCES.get_or_init(|| Mutex::new(None));
         let mut resource_guard = resource_slot
             .lock()
             .map_err(|_| windows::Win32::Foundation::E_FAIL)?;
-        if let Some((factory, device)) = resource_guard.as_ref() {
-            return Ok((factory.clone(), device.clone()));
+        if let Some(resources) = resource_guard.as_ref()
+            && unsafe { resources.d3d.GetDeviceRemovedReason() }.is_ok()
+        {
+            return Ok((resources.factory.clone(), resources.d2d.clone()));
         }
 
+        // Keep the D3D and D2D devices from the same generation. A new host must
+        // never inherit the removed device from a previous graphics session.
+        *resource_guard = None;
+        let d3d = create_d3d11_device()?;
         let factory: ID2D1Factory1 =
             unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, None)? };
-        let dxgi_device: IDXGIDevice = shared_d3d11_device()?.cast()?;
-        let device = unsafe { factory.CreateDevice(&dxgi_device)? };
-        *resource_guard = Some((factory.clone(), device.clone()));
-        Ok((factory, device))
+        let dxgi_device: IDXGIDevice = d3d.cast()?;
+        let d2d = unsafe { factory.CreateDevice(&dxgi_device)? };
+        *resource_guard = Some(RenderingResources {
+            d3d,
+            factory: factory.clone(),
+            d2d: d2d.clone(),
+        });
+        Ok((factory, d2d))
     }
 
     fn ensure_dispatcher_queue() -> WinResult<()> {
@@ -1663,9 +1666,9 @@ mod imp {
     }
 }
 
-pub use imp::{DCompForeground, SpatialGlassHost, configure_host_backdrop_window};
 #[cfg(windows)]
-pub(crate) use imp::{shared_d2d_resources, shared_d3d11_device};
+pub(crate) use imp::shared_d2d_resources;
+pub use imp::{DCompForeground, SpatialGlassHost, configure_host_backdrop_window};
 
 #[cfg(test)]
 mod tests {

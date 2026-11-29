@@ -923,7 +923,11 @@ fn zip_unstore(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
             return Err(loc::t("BackupCompressedEntriesUnsupported"));
         }
         let name = file.name().map_err(|e| e.to_string())?.into_owned();
-        let mut data = Vec::with_capacity(file.size() as usize);
+        // Stored entries cannot be larger than the archive. Do not allocate from ZIP metadata.
+        if file.size() > bytes.len() as u64 {
+            return Err(loc::t("BackupInvalidArchive"));
+        }
+        let mut data = Vec::new();
         file.read_to_end(&mut data).map_err(|e| e.to_string())?;
         out.insert(name, data);
     }
@@ -1083,8 +1087,7 @@ fn inspect_backup(bytes: &[u8]) -> BackupPreview {
 }
 
 /// Prefix of the temporary staging folder used while importing theme files.
-/// A `.otbackup` is unpacked here first so a failure can never leave a
-/// half-written theme file in the live theme folder.
+/// Incoming files and rollback copies share the live theme folder's filesystem.
 const THEME_STAGING_PREFIX: &str = ".staging-";
 
 fn staging_dir(root: &std::path::Path) -> std::path::PathBuf {
@@ -1113,9 +1116,102 @@ fn import_backup(bytes: &[u8]) -> Result<DockSettings, String> {
     import_backup_into(bytes, &theme_folder())
 }
 
-/// Real import path with an injectable theme root. All theme payloads land in
-/// a unique staging directory first, are committed with a second pass, and the
-/// staging directory is removed on success, failure and cancellation alike.
+fn restore_backup_themes(
+    root: &Path,
+    themes: &[(std::path::PathBuf, &[u8])],
+) -> Result<(), String> {
+    use std::fs;
+    use std::io::{self, Write as _};
+
+    if themes.is_empty() {
+        return Ok(());
+    }
+    fs::create_dir_all(root).map_err(|err| err.to_string())?;
+    let staging = staging_dir(root);
+    fs::create_dir(&staging).map_err(|err| err.to_string())?;
+    let incoming = staging.join("incoming");
+    let previous = staging.join("previous");
+    let mut created_dirs = Vec::new();
+    let mut replaced = Vec::new();
+    let result = (|| -> io::Result<()> {
+        fs::create_dir(&previous)?;
+        for (rel, data) in themes {
+            let target = incoming.join(rel);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let mut staged = fs::File::create_new(target)?;
+            staged.write_all(data)?;
+            staged.sync_all()?;
+        }
+
+        for (rel, _) in themes {
+            if let Some(parent) = rel.parent() {
+                let mut dir = root.to_path_buf();
+                for component in parent.components() {
+                    dir.push(component);
+                    match fs::create_dir(&dir) {
+                        Ok(()) => created_dirs.push(dir.clone()),
+                        Err(err)
+                            if err.kind() == io::ErrorKind::AlreadyExists
+                                && fs::symlink_metadata(&dir)?.is_dir() => {}
+                        Err(err) => return Err(err),
+                    }
+                }
+            }
+            let target = root.join(rel);
+            let original = match fs::symlink_metadata(&target) {
+                Ok(metadata) if metadata.is_file() => {
+                    let original = previous.join(rel);
+                    if let Some(parent) = original.parent() {
+                        fs::create_dir_all(parent)?;
+                    }
+                    fs::copy(&target, &original)?;
+                    Some(original)
+                }
+                Ok(_) => {
+                    return Err(io::Error::other(format!(
+                        "Invalid theme file: {}",
+                        target.display()
+                    )));
+                }
+                Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+                Err(err) => return Err(err),
+            };
+            fs::rename(incoming.join(rel), &target)?;
+            replaced.push((target, original));
+        }
+        Ok(())
+    })();
+
+    if let Err(err) = &result {
+        let mut rollback_error = None;
+        for (target, original) in replaced.into_iter().rev() {
+            let restored = match original {
+                Some(original) => fs::rename(original, &target),
+                None => fs::remove_file(&target),
+            };
+            if let Err(error) = restored {
+                rollback_error.get_or_insert(error);
+            }
+        }
+        for dir in created_dirs.into_iter().rev() {
+            let _ = fs::remove_dir(dir);
+        }
+        if let Some(error) = rollback_error {
+            return Err(format!(
+                "{err}. Rollback failed ({error}). Recovery files remain at {}",
+                staging.display()
+            ));
+        }
+    }
+    if let Err(err) = fs::remove_dir_all(&staging) {
+        opentaskbar_core::log::warn(format!("Theme restore staging cleanup failed: {err}"));
+    }
+    result.map_err(|err| err.to_string())
+}
+
+/// Real import path with an injectable theme root.
 fn import_backup_into(bytes: &[u8], root: &std::path::Path) -> Result<DockSettings, String> {
     let preview = inspect_backup(bytes);
     if !preview.valid {
@@ -1153,44 +1249,19 @@ fn import_backup_into(bytes: &[u8], root: &std::path::Path) -> Result<DockSettin
         });
     }
 
-    std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
-    let staging = staging_dir(root);
-    std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
-    let cleanup = || {
-        let _ = std::fs::remove_dir_all(&staging);
-    };
-
-    let themes = theme_entries(&entries);
-    let staged = (|| -> Result<(), String> {
-        for (rel, data) in &themes {
-            let target = staging.join(rel);
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            std::fs::write(&target, data).map_err(|e| e.to_string())?;
-        }
-        Ok(())
-    })();
-    if let Err(err) = staged {
-        cleanup();
-        return Err(err);
-    }
-
-    let committed = (|| -> Result<(), String> {
-        for (rel, _) in &themes {
-            let source = staging.join(rel);
-            let target = root.join(rel);
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            let data = std::fs::read(&source).map_err(|e| e.to_string())?;
-            std::fs::write(&target, data).map_err(|e| e.to_string())?;
-        }
-        Ok(())
-    })();
-    cleanup();
-    committed?;
+    restore_backup_themes(root, &theme_entries(&entries))?;
     Ok(next)
+}
+
+fn manual_update_error(outcome: &update::UpdateOutcome) -> String {
+    match (outcome.error_key, outcome.http_status) {
+        (Some("ErrorUpdateHttp"), Some(status)) => {
+            loc::t_fmt("ErrorUpdateHttp", &[&status.to_string()])
+        }
+        // Download, staging and helper launch failures share this platform error key.
+        (None | Some("" | "ErrorUpdateFailed" | "ErrorUpdateHttp"), _) => loc::t("UpdateFailed"),
+        (Some(key), _) => loc::t(key),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1908,6 +1979,14 @@ impl SettingsView {
         window_chrome::apply_window_chrome(hwnd);
         window_chrome::apply_app_icon(hwnd);
         window_chrome::mark_settings_window(hwnd);
+        let view = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, app| {
+            let _ = view.update(app, |this, cx| {
+                this.cancel_hotkey_recording(Self::window_hwnd(window) as isize, cx);
+                this.flush_pending_save(cx);
+            });
+            true
+        });
         let initial_glass_hwnd_state = Some((is_dark, glass_cfg.enabled));
         let mut spatial_glass = if glass_cfg.enabled {
             SpatialGlassHost::attach(hwnd, false, glass_cfg)
@@ -3558,6 +3637,7 @@ impl SettingsView {
                                 {
                                     Ok(settings) => {
                                         this.settings = settings;
+                                        this.sync_text_buffers_from_settings();
                                         fonts::apply_settings(&this.settings);
                                         loc::set_language(&this.settings.language);
                                         sync_from_settings(&this.settings);
@@ -6590,21 +6670,17 @@ impl SettingsView {
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
+                view.update_pending = false;
                 if result.success {
+                    // The helper closes Settings after acquiring its lock and staging the
+                    // payload. Keep Settings usable if the launched helper stops before then.
+                    view.update_status.clear();
                     let title = loc::t("UpdateAvailableTitle");
                     let body = loc::t_fmt("UpdateToastBody", &[&release.version]);
                     let action = loc::t_fmt("UpdateDownload", &[&release.version]);
                     toast::show_update_toast(&title, &body, &action, &release.url);
-                    // Release this process's lock so the updater can replace the executable.
-                    std::process::exit(0);
                 } else {
-                    view.update_pending = false;
-                    let key = result.error_key.unwrap_or("UpdateFailed");
-                    view.update_status = if key.is_empty() {
-                        loc::t("UpdateFailed")
-                    } else {
-                        loc::t(key)
-                    };
+                    view.update_status = manual_update_error(&result);
                 }
                 cx.notify();
             });
@@ -13220,10 +13296,10 @@ mod tests {
         ai_cli_sign_in_command, brush_to_json, build_backup, build_brush, city_list,
         civil_from_days, close_spawned_settings_windows, field_cell_hsv, fit_settings_size,
         gradient_stop_at, import_backup_into, inspect_backup, location_auto_fill_value,
-        persist_theme_tokens, read_density_override, reorder_gradient_stop, resolve_startup_toggle,
-        safe_backup_path, settings_corner_radius, settings_root_draws_border, settings_search,
-        settings_window_options, weather_country_for, widget_glyph, write_density_override,
-        zip_store, zip_unstore,
+        manual_update_error, persist_theme_tokens, read_density_override, reorder_gradient_stop,
+        resolve_startup_toggle, safe_backup_path, settings_corner_radius,
+        settings_root_draws_border, settings_search, settings_window_options, weather_country_for,
+        widget_glyph, write_density_override, zip_store, zip_unstore,
     };
     use crate::design::brush::Hsv;
     use crate::design::theme::{
@@ -13576,6 +13652,8 @@ mod tests {
     #[test]
     fn import_backup_stages_themes_and_cleans_staging_on_success() {
         let root = temp_theme_root("success");
+        std::fs::write(root.join("current.json"), b"old current theme").unwrap();
+        std::fs::write(root.join("untouched.json"), b"unrelated theme").unwrap();
         let bytes = backup_with_themes(&[
             ("current.json", br#"{"Id":"catppuccin"}"#),
             ("nested/accent.json", br##"{"Accent":"#A0B0C0"}"##),
@@ -13595,6 +13673,10 @@ mod tests {
             std::fs::read(root.join("nested").join("accent.json")).unwrap(),
             br##"{"Accent":"#A0B0C0"}"##
         );
+        assert_eq!(
+            std::fs::read(root.join("untouched.json")).unwrap(),
+            b"unrelated theme"
+        );
         assert!(!root.join("escape.json").exists());
         assert!(
             staging_folders(&root).is_empty(),
@@ -13604,22 +13686,59 @@ mod tests {
     }
 
     #[test]
-    fn import_backup_cleans_staging_when_commit_fails() {
+    fn import_backup_rolls_back_overwritten_and_new_files_when_commit_fails() {
         let root = temp_theme_root("failure");
-        // A directory at the target path makes the commit pass fail after staging succeeded.
-        std::fs::create_dir(root.join("blocked.json")).unwrap();
-        let bytes = backup_with_themes(&[("blocked.json", b"theme payload")]);
+        std::fs::write(root.join("a-current.json"), b"original theme").unwrap();
+        // This entry sorts after both successful replacements.
+        std::fs::create_dir(root.join("z-blocked.json")).unwrap();
+        let bytes = backup_with_themes(&[
+            ("a-current.json", b"replacement"),
+            ("b-new/nested/accent.json", b"new theme"),
+            ("z-blocked.json", b"blocked"),
+        ]);
 
         assert!(import_backup_into(&bytes, &root).is_err());
+        assert_eq!(
+            std::fs::read(root.join("a-current.json")).unwrap(),
+            b"original theme"
+        );
+        assert!(!root.join("b-new").exists());
         assert!(
             staging_folders(&root).is_empty(),
             "staging directory must be removed when a theme write fails"
         );
-        assert!(
-            std::fs::read(root.join("blocked.json")).is_err(),
-            "the commit must not turn a target directory into a file"
-        );
+        assert!(root.join("z-blocked.json").is_dir());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn stored_backup_rejects_entry_with_impossible_size() {
+        let mut bytes = zip_store(&[("theme/current.json".to_owned(), b"theme".to_vec())]);
+        let central_header = bytes
+            .windows(4)
+            .position(|bytes| bytes == b"PK\x01\x02")
+            .unwrap();
+        let uncompressed_size = central_header + 24;
+        bytes[uncompressed_size..uncompressed_size + 4]
+            .copy_from_slice(&(u32::MAX - 1).to_le_bytes());
+        assert!(zip_unstore(&bytes).is_err());
+    }
+
+    #[test]
+    fn manual_update_failures_show_generic_launch_error_and_format_http_status() {
+        let generic = crate::platform::update::UpdateOutcome {
+            success: false,
+            error_key: Some("ErrorUpdateFailed"),
+            http_status: None,
+        };
+        assert_eq!(manual_update_error(&generic), loc::t("UpdateFailed"));
+
+        let http = crate::platform::update::UpdateOutcome {
+            error_key: Some("ErrorUpdateHttp"),
+            http_status: Some(503),
+            ..generic
+        };
+        assert!(manual_update_error(&http).contains("503"));
     }
 
     #[test]

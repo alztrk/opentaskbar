@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use opentaskbar_core::dynamic_island::geometry as island_geo;
 use opentaskbar_core::i18n as loc;
 use opentaskbar_core::settings::SurfaceBackground;
-use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Foundation::{E_INVALIDARG, HWND, POINT};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F,
     D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
@@ -24,11 +24,11 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_BUFFER_PRECISION_8BPC_UNORM, D2D1_CAP_STYLE_ROUND,
     D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED, D2D1_COLOR_SPACE_SRGB,
     D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
-    D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LINE_JOIN_ROUND, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
-    D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES1, D2D1_SWEEP_DIRECTION_CLOCKWISE, ID2D1Device,
-    ID2D1DeviceContext, ID2D1Factory1, ID2D1LinearGradientBrush, ID2D1StrokeStyle,
+    D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LAYER_PARAMETERS1, D2D1_LINE_JOIN_ROUND,
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES1,
+    D2D1_SWEEP_DIRECTION_CLOCKWISE, ID2D1Device, ID2D1DeviceContext, ID2D1Factory1,
+    ID2D1LinearGradientBrush, ID2D1StrokeStyle,
 };
-use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 use windows::Win32::Graphics::DirectComposition::{
     DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR, DCOMPOSITION_BORDER_MODE_SOFT,
     DCompositionCreateDevice2, IDCompositionDevice, IDCompositionMatrixTransform,
@@ -759,13 +759,41 @@ pub struct PillNodes {
     pub cap_w_px: f32,
 }
 
+struct DrawingLayer<'a> {
+    dc: &'a ID2D1DeviceContext,
+    params: D2D1_LAYER_PARAMETERS1,
+}
+
+impl<'a> DrawingLayer<'a> {
+    /// `dc` must be in an active draw that outlives the layer.
+    unsafe fn push(dc: &'a ID2D1DeviceContext, params: D2D1_LAYER_PARAMETERS1) -> Self {
+        unsafe { dc.PushLayer(&params, None) };
+        Self { dc, params }
+    }
+}
+
+impl Drop for DrawingLayer<'_> {
+    fn drop(&mut self) {
+        unsafe {
+            self.dc.PopLayer();
+            std::mem::ManuallyDrop::drop(&mut self.params.geometricMask);
+            std::mem::ManuallyDrop::drop(&mut self.params.opacityBrush);
+        }
+    }
+}
+
+fn bgra_upload_pitch(width: u32, height: u32, buffer_len: usize) -> Option<u32> {
+    let pitch = width.checked_mul(4)?;
+    let needed = (pitch as usize).checked_mul(height as usize)?;
+    (needed != 0 && needed <= buffer_len).then_some(pitch)
+}
+
 pub struct DcompEngine {
     dirty: Rc<Cell<bool>>,
     root_alpha: Cell<Option<f32>>,
     root_x: Cell<Option<f32>>,
     root_y: Cell<Option<f32>>,
     glyph_formats: RefCell<HashMap<u32, IDWriteTextFormat>>,
-    _d3d_device: ID3D11Device,
     d2d_factory: ID2D1Factory1,
     _d2d_device: ID2D1Device,
     dwrite_factory: IDWriteFactory,
@@ -1024,7 +1052,6 @@ unsafe fn draw_arc_ring(
 
 impl DcompEngine {
     pub fn new(hwnd: usize) -> Result<Self> {
-        let d3d_device = design::spatial_glass::shared_d3d11_device()?;
         // Stroke styles and device contexts must use the shared device's factory or EndDraw can
         // fail with D2DERR_WRONG_FACTORY.
         let (d2d_factory, d2d_device) = design::spatial_glass::shared_d2d_resources()?;
@@ -1109,7 +1136,6 @@ impl DcompEngine {
             root_x: Cell::new(None),
             root_y: Cell::new(None),
             glyph_formats: RefCell::new(HashMap::new()),
-            _d3d_device: d3d_device,
             d2d_factory,
             _d2d_device: d2d_device,
             dwrite_factory,
@@ -2488,7 +2514,7 @@ impl DcompEngine {
                             .d2d_factory
                             .CreateRoundedRectangleGeometry(&chamber_rr)?
                             .into();
-                        let layer_params = windows::Win32::Graphics::Direct2D::D2D1_LAYER_PARAMETERS1 {
+                        let layer_params = D2D1_LAYER_PARAMETERS1 {
                             contentBounds: chamber_rr.rect,
                             geometricMask: std::mem::ManuallyDrop::new(Some(chamber_mask)),
                             maskAntialiasMode: windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
@@ -2497,7 +2523,7 @@ impl DcompEngine {
                             opacityBrush: std::mem::ManuallyDrop::new(None),
                             layerOptions: windows::Win32::Graphics::Direct2D::D2D1_LAYER_OPTIONS1_NONE,
                         };
-                        dc.PushLayer(&layer_params, None);
+                        let chamber_layer = DrawingLayer::push(dc, layer_params);
 
                         // 1. Soft ambient glow halo along the meniscus into the empty side.
                         if *percent > 4 && *percent < 98 {
@@ -2645,8 +2671,7 @@ impl DcompEngine {
                             }
 
                         }
-                        dc.PopLayer();
-                        let _ = std::mem::ManuallyDrop::into_inner(layer_params.geometricMask);
+                        drop(chamber_layer);
 
                         // Recessed inner hairline stroke around the capsule chamber.
                         let chamber_rim_b = dc.CreateSolidColorBrush(
@@ -2797,8 +2822,9 @@ impl DcompEngine {
                         })
                     });
                     let mut drew_cover = false;
-                    if let Some(decoded) = decoded_cover {
-                        let (bw, bh, pixels) = &*decoded;
+                    if let Some((bw, bh, pixels)) = decoded_cover.as_deref()
+                        && let Some(pitch) = bgra_upload_pitch(*bw, *bh, pixels.len())
+                    {
                         let props = D2D1_BITMAP_PROPERTIES1 {
                             pixelFormat: D2D1_PIXEL_FORMAT {
                                 format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -2811,14 +2837,14 @@ impl DcompEngine {
                         if let Ok(bitmap) = dc.CreateBitmap(
                             D2D_SIZE_U { width: *bw, height: *bh },
                             Some(pixels.as_ptr().cast()),
-                            *bw * 4,
+                            pitch,
                             &props,
                         ) {
                             let mask: windows::Win32::Graphics::Direct2D::ID2D1Geometry = self
                                 .d2d_factory
                                 .CreateRoundedRectangleGeometry(&art_rr)?
                                 .into();
-                            let lp = windows::Win32::Graphics::Direct2D::D2D1_LAYER_PARAMETERS1 {
+                            let lp = D2D1_LAYER_PARAMETERS1 {
                                 contentBounds: art_rect,
                                 geometricMask: std::mem::ManuallyDrop::new(Some(mask)),
                                 maskAntialiasMode: windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
@@ -2827,10 +2853,8 @@ impl DcompEngine {
                                 opacityBrush: std::mem::ManuallyDrop::new(None),
                                 layerOptions: windows::Win32::Graphics::Direct2D::D2D1_LAYER_OPTIONS1_NONE,
                             };
-                            dc.PushLayer(&lp, None);
+                            let _cover_layer = DrawingLayer::push(dc, lp);
                             dc.DrawBitmap(&bitmap, Some(&art_rect), 1.0, D2D1_INTERPOLATION_MODE_LINEAR, None, None);
-                            dc.PopLayer();
-                            let _ = std::mem::ManuallyDrop::into_inner(lp.geometricMask);
                             drew_cover = true;
                         }
                     }
@@ -3830,6 +3854,8 @@ impl DcompEngine {
     }
 
     pub fn create_app_icon_surface(&self, raw: &RawIcon) -> Result<IDCompositionSurface> {
+        let (w, h) = (raw.width, raw.height);
+        let pitch = bgra_upload_pitch(w, h, raw.pixels.len()).ok_or(E_INVALIDARG)?;
         // Convert straight BGRA32 to premultiplied BGRA32 once at upload time.
         let mut premul = raw.pixels.to_vec();
         for px in premul.as_chunks_mut::<4>().0 {
@@ -3845,8 +3871,6 @@ impl DcompEngine {
             }
         }
 
-        let w = raw.width.max(1);
-        let h = raw.height.max(1);
         self.draw_surface(w, h, |dc, fw, fh| unsafe {
             let props = D2D1_BITMAP_PROPERTIES1 {
                 pixelFormat: D2D1_PIXEL_FORMAT {
@@ -3863,7 +3887,7 @@ impl DcompEngine {
                     height: h,
                 },
                 Some(premul.as_ptr().cast()),
-                w * 4,
+                pitch,
                 &props,
             )?;
             dc.DrawBitmap(
@@ -4355,8 +4379,10 @@ unsafe fn draw_chip_icon(
                 design::brand_paths::draw_path_data_logo(factory, dc, data, dest, color, 0.96)
             }
             WidgetIcon::Asset(path) => {
-                if let Some(decoded) = crate::widgets::widget_icons::load_bgra(path) {
-                    let (w, h, pixels) = &*decoded;
+                if let Some((w, h, pixels)) =
+                    crate::widgets::widget_icons::load_bgra(path).as_deref()
+                    && let Some(pitch) = bgra_upload_pitch(*w, *h, pixels.len())
+                {
                     let props = D2D1_BITMAP_PROPERTIES1 {
                         pixelFormat: D2D1_PIXEL_FORMAT {
                             format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -4372,7 +4398,7 @@ unsafe fn draw_chip_icon(
                             height: *h,
                         },
                         Some(pixels.as_ptr().cast()),
-                        *w * 4,
+                        pitch,
                         &props,
                     )?;
                     dc.DrawBitmap(
@@ -5366,6 +5392,15 @@ impl DcompEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bgra_upload_rejects_invalid_pixel_buffers() {
+        assert_eq!(bgra_upload_pitch(2, 3, 24), Some(8));
+        assert_eq!(bgra_upload_pitch(2, 3, 23), None);
+        assert_eq!(bgra_upload_pitch(0, 3, 24), None);
+        assert_eq!(bgra_upload_pitch(2, 0, 24), None);
+        assert_eq!(bgra_upload_pitch(u32::MAX / 4 + 1, 1, usize::MAX), None);
+    }
 
     #[test]
     fn widget_card_radius_respects_surface_and_custom_geometry() {

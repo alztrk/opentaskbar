@@ -21,10 +21,12 @@
 
 use crate::platform::win32_helpers::set_window_long_ptr;
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::cmp::Ordering as CmpOrdering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
@@ -74,11 +76,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     MSGFLT_ALLOW, MSLLHOOKSTRUCT, PBT_POWERSETTINGCHANGE, PostMessageW, PostQuitMessage,
     RegisterClassExW, RegisterShellHookWindow, RegisterWindowMessageW, SetCursor,
     SetForegroundWindow, SetTimer, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
-    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_CREATE, WM_DESTROY, WM_DROPFILES, WM_KEYDOWN, WM_KEYUP,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCHITTEST, WM_POWERBROADCAST, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SYSKEYDOWN,
-    WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE, WindowFromPoint,
+    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_CREATE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    WM_DROPFILES, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_POWERBROADCAST, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW,
+    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WS_VISIBLE, WindowFromPoint,
 };
 
 pub mod dcomp;
@@ -841,6 +844,12 @@ static SHELLHOOK_MSG: AtomicU32 = AtomicU32::new(0);
 /// Set when monitor topology settings change live so `dock::run()` tears down
 /// and recreates dock windows on the new display set without restarting.
 static REBUILD_DOCKS: AtomicBool = AtomicBool::new(false);
+
+fn request_dock_rebuild() {
+    if !REBUILD_DOCKS.swap(true, Ordering::SeqCst) {
+        unsafe { PostQuitMessage(0) };
+    }
+}
 
 fn strip_display_prefix(value: &str) -> &str {
     value.trim().trim_start_matches(r"\\.\").trim()
@@ -1758,7 +1767,7 @@ struct DockState {
     drag_ghost_source: Option<(String, u64)>,
     tooltip_node: VisualNode,
     tooltip_cache: Option<TooltipCache>,
-    preview: Option<Box<PreviewPopup>>,
+    preview: Option<Rc<RefCell<PreviewPopup>>>,
     preview_pending_idx: Option<usize>,
     hover_mouse_x: Option<f32>,
     hovered_idx: Option<usize>,
@@ -3286,6 +3295,10 @@ fn close_progress(started: Option<Instant>, now: Instant) -> f32 {
     })
 }
 
+fn close_needs_tick(started: Option<Instant>, now: Instant, remove_on_next_frame: bool) -> bool {
+    started.is_some() && (remove_on_next_frame || close_progress(started, now) < 1.0)
+}
+
 fn last_window_closed(slot: &DockSlot, is_visible: impl Fn(usize) -> bool) -> bool {
     !slot.windows.is_empty() && slot.windows.iter().all(|window| !is_visible(window.hwnd))
 }
@@ -3400,7 +3413,7 @@ fn compute_window_dips_with(
         MAG_HEADROOM
     };
     let width_dips = (resting_w + mag_extra + 24.0)
-        .clamp(160.0, mon_w_dips)
+        .clamp(160.0_f32.min(mon_w_dips), mon_w_dips)
         .ceil();
     let pill_h = effective
         .height_dips
@@ -4076,8 +4089,12 @@ impl DockState {
                             1_000_000_000u64 / u64::from(fps.max(15)),
                         ));
                     }
+                    let active = lock.lock().unwrap_or_else(|e| e.into_inner());
                     if shutdown.load(Ordering::Relaxed) {
                         break;
+                    }
+                    if !*active {
+                        continue;
                     }
                     if !tick_pending.swap(true, Ordering::AcqRel) {
                         let posted = unsafe { PostMessageW(hwnd_val as HWND, WM_APP_VSYNC, 0, 0) };
@@ -4088,6 +4105,14 @@ impl DockState {
                 }
             })
             .ok();
+    }
+
+    fn stop_vsync_thread(&self) {
+        let (lock, cvar) = &*self.anim_signal;
+        // Serialize shutdown with the producer's HWND post.
+        let _active = lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.shutdown.store(true, Ordering::Relaxed);
+        cvar.notify_all();
     }
 
     fn is_animating(&self) -> bool {
@@ -4207,6 +4232,12 @@ impl DockState {
         let resting_centers = self.slot_centers(&rest_sm, true);
 
         for (idx, slot) in self.slots.iter().enumerate() {
+            if slot.is_exiting() {
+                if close_needs_tick(slot.close_started, now, self.drag.is_none()) {
+                    return true;
+                }
+                continue;
+            }
             if slot.open_started.is_some()
                 || slot.close_started.is_some()
                 || slot.bounce_started.is_some()
@@ -4894,6 +4925,7 @@ impl DockState {
             || self
                 .preview
                 .as_deref()
+                .and_then(|p| p.try_borrow().ok())
                 .is_some_and(|p| p.is_visible() || p.is_pointer_inside());
 
         let win_key_hold = win_key_reveal_enabled(
@@ -5491,11 +5523,7 @@ impl DockState {
                 && (self.settings.auto_hide != next.auto_hide))
         {
             self.settings = next;
-            if !REBUILD_DOCKS.swap(true, Ordering::SeqCst) {
-                unsafe {
-                    PostQuitMessage(0);
-                }
-            }
+            request_dock_rebuild();
             return;
         }
         // Re-resolve WS-1 effective geometry/density for this monitor before any
@@ -7302,9 +7330,9 @@ impl DockState {
                 }
             }
             if slot.close_started.is_some() {
-                if slot.is_exiting() || close_progress(slot.close_started, now) < 1.0 {
+                if close_needs_tick(slot.close_started, now, false) {
                     moving = true;
-                } else {
+                } else if !slot.is_exiting() {
                     slot.close_started = None;
                 }
             }
@@ -8694,8 +8722,8 @@ impl DockState {
         let stack_tip = self
             .hovered_stack
             .and_then(|index| self.stack_tooltip_text(index));
-        let preview_showing_for = self
-            .preview
+        let preview = self.preview.as_deref().and_then(|p| p.try_borrow().ok());
+        let preview_showing_for = preview
             .as_deref()
             .filter(|p| p.is_visible())
             .and_then(|p| p.owner_key());
@@ -8841,6 +8869,13 @@ impl DockState {
         }
     }
 
+    fn preview_visible(&self) -> bool {
+        self.preview
+            .as_deref()
+            .and_then(|p| p.try_borrow().ok())
+            .is_some_and(|p| p.is_visible())
+    }
+
     fn is_cursor_over_dock_or_preview(&self) -> bool {
         let mut pt = POINT { x: 0, y: 0 };
         unsafe {
@@ -8848,7 +8883,11 @@ impl DockState {
                 return false;
             }
         }
-        if let Some(rc) = self.preview.as_deref().and_then(|p| p.window_rect())
+        if let Some(rc) = self
+            .preview
+            .as_deref()
+            .and_then(|p| p.try_borrow().ok())
+            .and_then(|p| p.window_rect())
             && pt.x >= rc.left
             && pt.x < rc.right
             && pt.y >= rc.top
@@ -8874,7 +8913,11 @@ impl DockState {
         self.cancel_preview_timers();
         self.preview_pending_idx = None;
         preview::deactivate_live_preview();
-        if let Some(ref mut preview) = self.preview {
+        if let Some(mut preview) = self
+            .preview
+            .as_deref()
+            .and_then(|p| p.try_borrow_mut().ok())
+        {
             preview.hide();
         }
     }
@@ -8904,13 +8947,17 @@ impl DockState {
             unsafe {
                 let _ = KillTimer(self.hwnd as HWND, TIMER_PREVIEW_HIDE);
             }
-            let already_showing_this = self.preview.as_deref().is_some_and(|p| {
-                p.is_visible() && p.owner_key() == Some(self.slots[idx].key.as_str())
-            });
+            let already_showing_this = self
+                .preview
+                .as_deref()
+                .and_then(|p| p.try_borrow().ok())
+                .is_some_and(|p| {
+                    p.is_visible() && p.owner_key() == Some(self.slots[idx].key.as_str())
+                });
             if already_showing_this {
                 return;
             }
-            let preview_open = self.preview.as_deref().is_some_and(|p| p.is_visible());
+            let preview_open = self.preview_visible();
             self.preview_pending_idx = Some(idx);
             if preview_open {
                 self.show_preview_for_slot(idx);
@@ -8924,7 +8971,7 @@ impl DockState {
                     );
                 }
             }
-        } else if self.preview.as_deref().is_some_and(|p| p.is_visible()) {
+        } else if self.preview_visible() {
             self.schedule_preview_hide();
         } else {
             self.preview_pending_idx = None;
@@ -8971,7 +9018,11 @@ impl DockState {
         let anchor_x = win_x + (self.rest_slot_center_x(idx) * self.dpi).round() as i32;
         let anchor_bottom_y = win_y + ((top_edge - 10.0) * self.dpi).round() as i32;
 
-        if let Some(ref mut preview) = self.preview {
+        if let Some(mut preview) = self
+            .preview
+            .as_deref()
+            .and_then(|p| p.try_borrow_mut().ok())
+        {
             // reference size-profile card dimensions (228x154 / 250x180 DIP).
             preview.set_card_size(profile.preview_card.0, profile.preview_card.1);
             // Clear Crystal optical glass config (strictly active in Glass mode).
@@ -8990,7 +9041,7 @@ impl DockState {
             if preview::aero_peek_enabled()
                 && let Some(first) = items.first()
             {
-                preview::activate_live_preview(first.hwnd);
+                preview::activate_live_preview(first);
             }
             unsafe {
                 SetTimer(
@@ -9892,12 +9943,12 @@ impl DockState {
                 scroll_min_pill_width(&self.settings).min(natural_w)
             };
             let max_w = if vertical {
-                self.monitor.height() as f32 / self.dpi - 24.0
+                (self.monitor.height() as f32 / self.dpi - 24.0).max(1.0)
             } else {
                 (self.mon_w_dips() - 16.0).max(min_w)
             };
             let next_w = (rdrag.start_width_dips + signed)
-                .clamp(min_w, max_w)
+                .clamp(min_w.min(max_w), max_w)
                 .round();
             self.settings.dock_custom_width_dips = Some(next_w);
             self.sync_window_bounds();
@@ -10184,6 +10235,7 @@ impl DockState {
         let over_preview = self
             .preview
             .as_deref()
+            .and_then(|p| p.try_borrow().ok())
             .and_then(|p| p.window_rect())
             .is_some_and(|rc| {
                 pt.x >= rc.left && pt.x < rc.right && pt.y >= rc.top && pt.y < rc.bottom
@@ -12102,12 +12154,7 @@ impl Drop for DockState {
             }
             self.power_notify = 0;
         }
-        self.shutdown.store(true, Ordering::Relaxed);
-        let (lock, cvar) = &*self.anim_signal;
-        // Notify VSync condvar during teardown even if its mutex was poisoned.
-        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = true;
-        cvar.notify_all();
+        self.stop_vsync_thread();
     }
 }
 
@@ -12644,6 +12691,14 @@ unsafe extern "system" fn wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if matches!(msg, WM_DISPLAYCHANGE | WM_DPICHANGED)
+        && unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } != 0
+    {
+        // These notifications can arrive during synchronous window positioning.
+        // The rebuild re-enumerates displays and recreates DPI-dependent surfaces.
+        request_dock_rebuild();
+        return 0;
+    }
     let Some(_guard) = DockWndProcGuard::try_enter(hwnd as usize) else {
         if msg == WM_APP_VSYNC {
             mark_vsync_dropped(hwnd as usize);
@@ -13097,9 +13152,10 @@ unsafe extern "system" fn wnd_proc(
             if let Some(drag) = state.drag
                 && drag.active
                 && let Some(slot) = state.slots.get(drag.idx)
-                && let Some(hwnd_target) = slot.windows.first().map(|w| w.hwnd)
+                && let Some(target) = slot.windows.first()
+                && target.is_current()
             {
-                tracker::activate_window(hwnd_target);
+                tracker::activate_window(target.hwnd);
             }
             state.drag_hover_started = None;
             0
@@ -13143,7 +13199,7 @@ unsafe extern "system" fn wnd_proc(
                 }
                 return 0;
             }
-            if state.preview.as_deref().is_some_and(|p| p.is_visible()) {
+            if state.preview_visible() {
                 if !state.is_cursor_over_dock_or_preview() {
                     state.hide_preview_now();
                     state.hover_mouse_x = None;
@@ -13253,6 +13309,7 @@ unsafe extern "system" fn wnd_proc(
             0
         }
         WM_DESTROY => {
+            state.stop_vsync_thread();
             unsafe {
                 KillTimer(hwnd, TIMER_POLL);
                 KillTimer(hwnd, TIMER_WINDOW_CLOSE);
@@ -13655,6 +13712,7 @@ pub fn run(mut settings: DockSettings) {
 
         for (hwnd, ptr) in created {
             unsafe {
+                (*ptr).stop_vsync_thread();
                 if (*ptr).appbar_registered {
                     opentaskbar_shell::appbar::unregister(hwnd as usize, (*ptr).appbar_reason);
                 }
@@ -13886,6 +13944,24 @@ mod tests {
         assert!(w > 0 && w <= 3840);
         assert!(h > 0 && y + h == 2160);
         assert_eq!(x, (3840 - w) / 2);
+    }
+
+    #[test]
+    fn narrow_display_caps_dock_width_below_normal_minimum() {
+        let settings = DockSettings::default();
+        let (width, _) =
+            compute_window_dips_with(&settings, 8, 120.0, &EffectiveMetrics::default());
+        assert_eq!(width, 120.0);
+    }
+
+    #[test]
+    fn completed_close_parks_animation_until_drag_releases_slot() {
+        let started = Instant::now();
+        let finished = started + CLOSE_DURATION;
+        assert!(close_needs_tick(Some(started), started, false));
+        assert!(!close_needs_tick(Some(started), finished, false));
+        assert!(close_needs_tick(Some(started), finished, true));
+        assert!(!close_needs_tick(None, finished, true));
     }
 
     #[test]
