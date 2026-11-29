@@ -473,7 +473,8 @@ mod tests {
         };
         assert_eq!(probe.poll_with(true, start, |job| job.run(scan)), active);
         assert_eq!(
-            probe.poll_with(true, start + Duration::from_millis(500), |job| job.run(scan)),
+            probe.poll_with(true, start + Duration::from_millis(500), |job| job
+                .run(scan)),
             active
         );
         assert_eq!(scans.get(), 1);

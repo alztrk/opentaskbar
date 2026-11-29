@@ -697,16 +697,8 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
         SettingsPage::Preferences,
         "SectionHotkeys",
         &[
-            (
-                "LauncherHotkey",
-                "",
-                "hotkey shortcut launcher search open",
-            ),
-            (
-                "DockHotkey",
-                "",
-                "hotkey shortcut dock focus keyboard",
-            ),
+            ("LauncherHotkey", "", "hotkey shortcut launcher search open"),
+            ("DockHotkey", "", "hotkey shortcut dock focus keyboard"),
             (
                 "HotkeyIslandToggle",
                 "",

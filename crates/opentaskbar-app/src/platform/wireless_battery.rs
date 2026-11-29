@@ -5436,7 +5436,10 @@ mod tests {
             drop(done);
         });
         assert!(completion.wait_all(Instant::now() + Duration::from_secs(5)));
-        assert!(started.elapsed() < Duration::from_secs(4), "woken, not timed out");
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "woken, not timed out"
+        );
         handle.join().unwrap();
 
         completion.register();

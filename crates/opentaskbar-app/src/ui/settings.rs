@@ -6107,15 +6107,18 @@ impl SettingsView {
                     // Bare Backspace or Delete clears the shortcut (Ctrl+Backspace / Ctrl+Delete
                     // fall through and record as normal chords).
                     if (vk == 0x08 || vk == 0x2E) && modifiers == 0 {
-                        rec.slot.set_value(&mut self.settings, "Disabled".to_owned());
+                        rec.slot
+                            .set_value(&mut self.settings, "Disabled".to_owned());
                         self.recording_hotkey = None;
                         self.hotkey_error = None;
                         hotkey_capture::end(hwnd);
                         self.auto_save(cx);
                         return false;
                     }
-                    match hotkey::HotkeyBinding::try_from_key_event(hotkey::Modifiers(modifiers), vk)
-                    {
+                    match hotkey::HotkeyBinding::try_from_key_event(
+                        hotkey::Modifiers(modifiers),
+                        vk,
+                    ) {
                         Err(err) => {
                             self.hotkey_error = Some((rec.slot, loc::t(err.error_key())));
                             rec.modifiers = modifiers;
@@ -7049,11 +7052,8 @@ impl SettingsView {
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty());
-        let mut target_display_choices: Vec<(Option<String>, String, bool)> = vec![(
-            None,
-            loc::t("TargetDisplayPrimary"),
-            saved_target.is_none(),
-        )];
+        let mut target_display_choices: Vec<(Option<String>, String, bool)> =
+            vec![(None, loc::t("TargetDisplayPrimary"), saved_target.is_none())];
         let mut matched_connected = false;
         for mon in &monitors {
             let selected = saved_target.is_some_and(|saved| display_matches(saved, mon));
@@ -11692,11 +11692,7 @@ impl SettingsView {
                     t.surface_muted
                 }))
                 .border_1()
-                .border_color(rgba(if accent_tinted {
-                    t.accent
-                } else {
-                    t.border
-                }))
+                .border_color(rgba(if accent_tinted { t.accent } else { t.border }))
                 .text_size(px(fonts::scaled_size(11.0)))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgba(if accent_tinted {
@@ -11792,15 +11788,12 @@ impl SettingsView {
                     .justify_center()
                     .gap(px(4.0))
                     .cursor_pointer()
-                    .hover(move |style| {
-                        style.bg(rgba(hover_bg)).border_color(rgba(hover_border))
-                    })
+                    .hover(move |style| style.bg(rgba(hover_bg)).border_color(rgba(hover_border)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.start_hotkey_recording(slot, window, cx);
                     }));
                 if let Some(binding) = binding {
-                    let caps =
-                        hotkey::keycap_labels(binding.modifiers, Some(binding.virtual_key));
+                    let caps = hotkey::keycap_labels(binding.modifiers, Some(binding.virtual_key));
                     pill = pill.children(caps.into_iter().map(|cap| render_keycap(cap, false)));
                 } else {
                     pill = pill.child(
@@ -11849,13 +11842,18 @@ impl SettingsView {
         };
 
         let wrap_hotkey_row = |slot: HotkeySlot, row: AnyElement| -> AnyElement {
-            let notice = if let Some((_, msg)) =
-                self.hotkey_error.as_ref().filter(|(s, _)| *s == slot)
-            {
-                Some((msg.clone(), t.destructive, t.destructive_soft, t.destructive, "\u{E783}"))
-            } else {
-                conflict_for_slot(slot).map(|msg| (msg, warn_fg, warn_bg, warn_bd, "\u{E7BA}"))
-            };
+            let notice =
+                if let Some((_, msg)) = self.hotkey_error.as_ref().filter(|(s, _)| *s == slot) {
+                    Some((
+                        msg.clone(),
+                        t.destructive,
+                        t.destructive_soft,
+                        t.destructive,
+                        "\u{E783}",
+                    ))
+                } else {
+                    conflict_for_slot(slot).map(|msg| (msg, warn_fg, warn_bg, warn_bd, "\u{E7BA}"))
+                };
             if let Some((msg, fg, bg, bd, glyph)) = notice {
                 div()
                     .w_full()
@@ -11863,33 +11861,29 @@ impl SettingsView {
                     .flex_col()
                     .child(row)
                     .child(
-                        div()
-                            .w_full()
-                            .px(px(16.0))
-                            .pb(px(10.0))
-                            .child(
-                                div()
-                                    .w_full()
-                                    .px(px(10.0))
-                                    .py(px(5.0))
-                                    .rounded(px(7.0))
-                                    .bg(rgba(bg))
-                                    .border_1()
-                                    .border_color(rgba(bd))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(7.0))
-                                    .child(icon_glyph(glyph, 12.0, fg))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .text_size(px(fonts::scaled_size(11.5)))
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(rgba(fg))
-                                            .child(msg),
-                                    ),
-                            ),
+                        div().w_full().px(px(16.0)).pb(px(10.0)).child(
+                            div()
+                                .w_full()
+                                .px(px(10.0))
+                                .py(px(5.0))
+                                .rounded(px(7.0))
+                                .bg(rgba(bg))
+                                .border_1()
+                                .border_color(rgba(bd))
+                                .flex()
+                                .items_center()
+                                .gap(px(7.0))
+                                .child(icon_glyph(glyph, 12.0, fg))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_size(px(fonts::scaled_size(11.5)))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(rgba(fg))
+                                        .child(msg),
+                                ),
+                        ),
                     )
                     .into_any_element()
             } else {

@@ -92,8 +92,7 @@ fn is_modifier_vk(vk: u16) -> bool {
 /// Returns true for system/accessibility navigation chords that must never be trapped:
 /// `Alt+F4` (close window) and bare or `Shift+Tab` (keyboard focus traversal).
 fn is_passthrough_navigation(vk: u16, modifiers: u8) -> bool {
-    (vk == VK_F4 && modifiers == MOD_ALT_BIT)
-        || (vk == VK_TAB && (modifiers & !MOD_SHIFT_BIT) == 0)
+    (vk == VK_F4 && modifiers == MOD_ALT_BIT) || (vk == VK_TAB && (modifiers & !MOD_SHIFT_BIT) == 0)
 }
 
 /// Reads the live held modifier state from the calling thread's Win32 message queue.

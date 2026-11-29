@@ -2181,10 +2181,9 @@ impl FlyoutState<'_> {
                         }
                         _ => None,
                     })
+                    && previous != value
                 {
-                    if previous != value {
-                        previous.clone_from(value);
-                    }
+                    previous.clone_from(value);
                 }
             }
         }

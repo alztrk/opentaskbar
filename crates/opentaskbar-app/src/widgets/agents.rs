@@ -431,14 +431,16 @@ struct PendingApprovalEntry {
     created_at: Instant,
 }
 
+struct ApprovalItem {
+    event: AgentHookEvent,
+    request: AgentApprovalRequest,
+    reply_tx: SyncSender<String>,
+    created_at: Instant,
+}
+
 enum InboxItem {
-    Event(AgentHookEvent),
-    Approval {
-        event: AgentHookEvent,
-        request: AgentApprovalRequest,
-        reply_tx: SyncSender<String>,
-        created_at: Instant,
-    },
+    Event(Box<AgentHookEvent>),
+    Approval(Box<ApprovalItem>),
 }
 
 /// Maximum queued inbox entries while the UI thread is busy.
@@ -480,22 +482,23 @@ impl InboxItem {
         std::mem::size_of::<Self>()
             + match self {
                 Self::Event(ev) => ev.string_bytes(),
-                Self::Approval { event, request, .. } => {
-                    event.string_bytes()
-                        + request.request_id.capacity()
-                        + request.agent.capacity()
-                        + request.session_id.capacity()
-                        + request.project.capacity()
-                        + request.action_title.capacity()
-                        + request.detail.capacity()
-                        + request.diff_preview.capacity()
+                Self::Approval(a) => {
+                    a.event.string_bytes()
+                        + a.request.request_id.capacity()
+                        + a.request.agent.capacity()
+                        + a.request.session_id.capacity()
+                        + a.request.project.capacity()
+                        + a.request.action_title.capacity()
+                        + a.request.detail.capacity()
+                        + a.request.diff_preview.capacity()
                 }
             }
     }
 
     fn session_id(&self) -> &str {
         match self {
-            Self::Event(event) | Self::Approval { event, .. } => &event.session_id,
+            Self::Event(event) => &event.session_id,
+            Self::Approval(a) => &a.event.session_id,
         }
     }
 }
@@ -557,7 +560,7 @@ impl SharedInbox {
     fn expire_approvals(&mut self) {
         let timeout = Duration::from_secs(APPROVAL_TIMEOUT_SECS);
         self.items.retain(|item| {
-            if matches!(item, InboxItem::Approval { created_at, .. } if created_at.elapsed() >= timeout) {
+            if matches!(item, InboxItem::Approval(a) if a.created_at.elapsed() >= timeout) {
                 self.bytes -= item.retained_bytes();
                 false
             } else {
@@ -686,15 +689,16 @@ impl AgentMonitorState {
             changed = true;
             match item {
                 InboxItem::Event(ev) => {
-                    self.ingest_event(ev);
+                    self.ingest_event(*ev);
                 }
-                InboxItem::Approval {
-                    event,
-                    request,
-                    reply_tx,
-                    created_at,
-                } => {
-                    if created_at.elapsed() < Duration::from_secs(APPROVAL_TIMEOUT_SECS) {
+                InboxItem::Approval(approval) => {
+                    if approval.created_at.elapsed() < Duration::from_secs(APPROVAL_TIMEOUT_SECS) {
+                        let ApprovalItem {
+                            event,
+                            request,
+                            reply_tx,
+                            created_at,
+                        } = *approval;
                         self.ingest_event(event);
                         self.push_pending_approval_at(request, reply_tx, created_at);
                     }
@@ -1867,13 +1871,13 @@ fn handle_pipe_client(
             let (tx, rx) = mpsc::sync_channel::<String>(1);
             let created_at = Instant::now();
             // A refused push (inbox full/closed) drops `tx`, so `rx` resolves immediately.
-            let queued = shared.lock().map_or(false, |mut guard| {
-                guard.push(InboxItem::Approval {
+            let queued = shared.lock().is_ok_and(|mut guard| {
+                guard.push(InboxItem::Approval(Box::new(ApprovalItem {
                     event,
                     request,
                     reply_tx: tx,
                     created_at,
-                })
+                })))
             });
 
             let decision = if queued && running.load(Ordering::Acquire) {
@@ -1900,7 +1904,7 @@ fn handle_pipe_client(
                 wait_for_client_close(handle, stop_event);
             }
         } else if let Ok(mut guard) = shared.lock() {
-            let _ = guard.push(InboxItem::Event(event));
+            let _ = guard.push(InboxItem::Event(Box::new(event)));
         }
     }
 
@@ -2201,12 +2205,12 @@ mod tests {
             terminal_hwnd: 0,
         };
         (
-            InboxItem::Approval {
+            InboxItem::Approval(Box::new(ApprovalItem {
                 event,
                 request,
                 reply_tx: tx,
                 created_at: Instant::now(),
-            },
+            })),
             rx,
         )
     }
@@ -2215,10 +2219,10 @@ mod tests {
     fn inbox_coalesces_status_updates_per_session() {
         let mut inbox = SharedInbox::default();
         for _ in 0..1000 {
-            assert!(inbox.push(InboxItem::Event(raw_event("a", None, 0))));
+            assert!(inbox.push(InboxItem::Event(Box::new(raw_event("a", None, 0)))));
         }
         assert_eq!(inbox.items.len(), 1);
-        assert!(inbox.push(InboxItem::Event(raw_event("b", None, 0))));
+        assert!(inbox.push(InboxItem::Event(Box::new(raw_event("b", None, 0)))));
         assert_eq!(inbox.items.len(), 2);
     }
 
@@ -2226,20 +2230,20 @@ mod tests {
     fn inbox_enforces_count_and_byte_bounds() {
         let mut inbox = SharedInbox::default();
         for i in 0..(MAX_INBOX_ITEMS * 4) {
-            inbox.push(InboxItem::Event(raw_event(
+            inbox.push(InboxItem::Event(Box::new(raw_event(
                 &format!("s{i}"),
                 Some("tool"),
                 0,
-            )));
+            ))));
         }
         assert!(inbox.items.len() <= MAX_INBOX_ITEMS);
         let mut inbox = SharedInbox::default();
         for i in 0..64 {
-            inbox.push(InboxItem::Event(raw_event(
+            inbox.push(InboxItem::Event(Box::new(raw_event(
                 &format!("s{i}"),
                 Some("tool"),
                 64 * 1024,
-            )));
+            ))));
         }
         assert!(inbox.bytes <= MAX_INBOX_BYTES);
         let tracked: usize = inbox.items.iter().map(InboxItem::retained_bytes).sum();
@@ -2251,13 +2255,13 @@ mod tests {
     #[test]
     fn coalesced_replacement_obeys_byte_limit() {
         let mut inbox = SharedInbox::default();
-        assert!(inbox.push(InboxItem::Event(raw_event("first", None, 0))));
+        assert!(inbox.push(InboxItem::Event(Box::new(raw_event("first", None, 0)))));
         let mut other = raw_event("other", Some("tool"), 0);
         other.detail = Some("x".repeat(MAX_INBOX_BYTES / 2));
-        assert!(inbox.push(InboxItem::Event(other)));
+        assert!(inbox.push(InboxItem::Event(Box::new(other))));
         let mut replacement = raw_event("first", None, 0);
         replacement.detail = Some("y".repeat(MAX_INBOX_BYTES / 2));
-        assert!(inbox.push(InboxItem::Event(replacement)));
+        assert!(inbox.push(InboxItem::Event(Box::new(replacement))));
         assert_eq!(inbox.items.len(), 1);
         assert_eq!(inbox.items.front().unwrap().session_id(), "first");
         assert!(inbox.bytes <= MAX_INBOX_BYTES);
@@ -2288,13 +2292,17 @@ mod tests {
         let (item, _rx) = approval_item("keep");
         assert!(inbox.push(item));
         for i in 0..(MAX_INBOX_ITEMS * 2) {
-            inbox.push(InboxItem::Event(raw_event(&format!("s{i}"), Some("t"), 0)));
+            inbox.push(InboxItem::Event(Box::new(raw_event(
+                &format!("s{i}"),
+                Some("t"),
+                0,
+            ))));
         }
         assert!(
             inbox
                 .items
                 .iter()
-                .any(|i| matches!(i, InboxItem::Approval { .. }))
+                .any(|i| matches!(i, InboxItem::Approval(_)))
         );
     }
 

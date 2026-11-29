@@ -520,7 +520,9 @@ mod network_probe {
 
     fn latest() -> MutexGuard<'static, Option<NetworkSample>> {
         // A poisoned slot only ever holds a whole `Option<NetworkSample>`; reuse it.
-        LATEST.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        LATEST
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn worker() -> Option<&'static SyncSender<()>> {

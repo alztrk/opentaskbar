@@ -515,10 +515,9 @@ fn registered_package_roots(family: &str) -> Vec<PathBuf> {
             return Vec::new();
         }
         // The second call may report smaller sizes; never trust them beyond our allocations.
-        let (Some(names), Some(buffer)) = (
-            names.get(..count as usize),
-            buffer.get(..length as usize),
-        ) else {
+        let (Some(names), Some(buffer)) =
+            (names.get(..count as usize), buffer.get(..length as usize))
+        else {
             return Vec::new();
         };
         let base = buffer.as_ptr().addr();
@@ -879,7 +878,10 @@ mod tests {
         assert_eq!(package_name_in_buffer(&buffer, base, base - 1), None);
         assert_eq!(package_name_in_buffer(&buffer, base, 0), None);
         assert_eq!(package_name_in_buffer(&buffer, base, base + 7 * unit), None);
-        assert_eq!(package_name_in_buffer(&buffer, base, base + 100 * unit), None);
+        assert_eq!(
+            package_name_in_buffer(&buffer, base, base + 100 * unit),
+            None
+        );
         let unterminated = [1u16, 2, 3];
         let b = unterminated.as_ptr().addr();
         assert_eq!(package_name_in_buffer(&unterminated, b, b), None);

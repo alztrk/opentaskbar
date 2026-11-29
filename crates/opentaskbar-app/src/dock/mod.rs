@@ -13344,7 +13344,7 @@ pub fn run(mut settings: DockSettings) {
                 &monitor_effective,
             );
             let create_param: *const std::ffi::c_void = if is_main {
-                1usize as *const std::ffi::c_void
+                std::ptr::dangling::<std::ffi::c_void>()
             } else {
                 std::ptr::null()
             };
