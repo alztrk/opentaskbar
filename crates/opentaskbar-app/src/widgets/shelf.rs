@@ -25,6 +25,8 @@ use crate::platform::win32_helpers::wide;
 use crate::ui::flyout::{FlyoutBlock, FlyoutSpec};
 use crate::widgets::{IslandDetailAction, IslandDetailRow, IslandDetailSpec};
 
+use super::clipboard::write_clipboard_unicode_text;
+
 /// File name under `%LOCALAPPDATA%\OpenTaskbar`.
 pub const SHELF_FILE_NAME: &str = "shelf.json";
 /// Lower bound for configurable shelf capacity.
@@ -79,9 +81,7 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 unsafe extern "system" {
     fn OpenClipboard(hwnd_new_owner: *mut c_void) -> i32;
     fn CloseClipboard() -> i32;
-    fn EmptyClipboard() -> i32;
     fn GetClipboardData(format: u32) -> *mut c_void;
-    fn SetClipboardData(format: u32, mem: *mut c_void) -> *mut c_void;
 }
 
 #[link(name = "kernel32")]
@@ -366,7 +366,7 @@ impl FileShelfState {
         };
         match item.kind {
             ShelfKind::File => shell_open_path(&item.payload),
-            ShelfKind::Text => set_clipboard_unicode_text(&item.payload),
+            ShelfKind::Text => write_clipboard_unicode_text(&item.payload),
         }
     }
 
@@ -375,7 +375,7 @@ impl FileShelfState {
         let Some(item) = self.items.iter().find(|item| item.id == id) else {
             return false;
         };
-        set_clipboard_unicode_text(&item.payload)
+        write_clipboard_unicode_text(&item.payload)
     }
 
     /// Starts a Win32 OLE outbound drag (`DoDragDrop`) for `ids` (or all selected items when
@@ -415,7 +415,7 @@ impl FileShelfState {
                 DragOutcome::Cancelled => return false,
                 DragOutcome::Failed => {
                     let joined = files.join("\r\n");
-                    let _ = set_clipboard_unicode_text(&joined);
+                    let _ = write_clipboard_unicode_text(&joined);
                     return false;
                 }
             }
@@ -434,7 +434,7 @@ impl FileShelfState {
             DragOutcome::Dropped => true,
             DragOutcome::Cancelled => false,
             DragOutcome::Failed => {
-                let _ = set_clipboard_unicode_text(&joined);
+                let _ = write_clipboard_unicode_text(&joined);
                 false
             }
         }
@@ -805,32 +805,6 @@ fn alloc_hglobal_bytes(bytes: &[u8]) -> *mut c_void {
         ptr::copy_nonoverlapping(bytes.as_ptr(), locked.cast::<u8>(), bytes.len());
         let _ = GlobalUnlock(hmem);
         hmem
-    }
-}
-
-fn set_clipboard_unicode_text(text: &str) -> bool {
-    let utf16 = wide(text);
-    let byte_len = utf16.len() * size_of::<u16>();
-    // SAFETY: utf16 is contiguous u16 memory of `byte_len` bytes.
-    let raw_bytes = unsafe { std::slice::from_raw_parts(utf16.as_ptr().cast::<u8>(), byte_len) };
-    let hmem = alloc_hglobal_bytes(raw_bytes);
-    if hmem.is_null() {
-        return false;
-    }
-    // SAFETY: OpenClipboard/EmptyClipboard/SetClipboardData/CloseClipboard are paired cleanly;
-    // on SetClipboardData failure we free `hmem` because ownership did not transfer to Windows.
-    unsafe {
-        if OpenClipboard(ptr::null_mut()) == 0 {
-            let _ = GlobalFree(hmem);
-            return false;
-        }
-        let _ = EmptyClipboard();
-        let ok = !SetClipboardData(CF_UNICODETEXT, hmem).is_null();
-        let _ = CloseClipboard();
-        if !ok {
-            let _ = GlobalFree(hmem);
-        }
-        ok
     }
 }
 

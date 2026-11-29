@@ -119,9 +119,9 @@ fn current_modifiers() -> u8 {
 
 /// Installs the capture subclass on `hwnd` if not already installed. Never holds a `RefCell`
 /// borrow across any Win32 subclass call.
-fn ensure_subclass_installed(hwnd: HWND) {
+fn ensure_subclass_installed(hwnd: HWND) -> bool {
     if hwnd.is_null() {
-        return;
+        return false;
     }
     let hwnd_usize = hwnd as usize;
     let prev_hwnd = STATE.with(|state| state.borrow().installed_hwnd);
@@ -151,12 +151,13 @@ fn ensure_subclass_installed(hwnd: HWND) {
     if !already_installed {
         // SAFETY: installing our subclass on the live GPUI Settings window on its owning thread.
         if unsafe { SetWindowSubclass(hwnd, Some(capture_subclass_proc), SUBCLASS_ID, 0) } == 0 {
-            return;
+            return false;
         }
     }
     STATE.with(|state| {
         state.borrow_mut().installed_hwnd = hwnd_usize;
     });
+    true
 }
 
 unsafe extern "system" fn capture_subclass_proc(
@@ -265,6 +266,9 @@ unsafe extern "system" fn capture_subclass_proc(
                 s.active = false;
                 s.swallowed.clear();
                 s.queue.clear();
+                if active {
+                    s.queue.push_back(CaptureEvent::Cancel);
+                }
                 if s.installed_hwnd == hwnd as usize {
                     s.installed_hwnd = 0;
                 }
@@ -285,9 +289,9 @@ unsafe extern "system" fn capture_subclass_proc(
 }
 
 /// Starts capturing raw key chords on `hwnd` and suspends global hotkeys in the dock process.
-pub fn begin(hwnd: isize) {
-    if hwnd != 0 {
-        ensure_subclass_installed(hwnd as HWND);
+pub fn begin(hwnd: isize) -> bool {
+    if !ensure_subclass_installed(hwnd as HWND) {
+        return false;
     }
     let initial_mods = current_modifiers();
     STATE.with(|state| {
@@ -300,6 +304,7 @@ pub fn begin(hwnd: isize) {
         }
     });
     notify_dock(true);
+    true
 }
 
 /// Sends a watchdog heartbeat (`suspend = true`) or resume (`suspend = false`) to the dock process.
@@ -333,6 +338,13 @@ pub fn drain() -> Vec<CaptureEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_window_does_not_start_capture() {
+        assert!(!begin(0));
+        assert!(!STATE.with(|state| state.borrow().active));
+        assert!(drain().is_empty());
+    }
 
     #[test]
     fn modifier_vk_classification_covers_generic_and_sided_keys() {

@@ -1828,6 +1828,7 @@ struct SettingsView {
     saved_widget_state: (Vec<String>, Vec<String>, bool, bool, bool),
     update_status: String,
     update_release: Option<update::Release>,
+    update_pending: bool,
     // Search (reference SettingsWindow.Search.cs parity)
     // WidgetPanelHost (Escape / focus return / 300 ms suppress / preview toggle)
     widget_panel: Option<&'static str>,
@@ -2006,6 +2007,7 @@ impl SettingsView {
             saved_widget_state,
             update_status: String::new(),
             update_release: None,
+            update_pending: false,
             widget_panel: None,
             panel_opened_at: None,
             flyout_preview: true,
@@ -6016,6 +6018,11 @@ impl SettingsView {
         }
         self.hotkey_error = None;
         self.open_dropdown = None;
+        if !hotkey_capture::begin(hwnd) {
+            opentaskbar_core::log::warn("Could not install Settings hotkey capture");
+            cx.notify();
+            return;
+        }
         self.recording_generation = self.recording_generation.wrapping_add(1);
         let generation = self.recording_generation;
         self.recording_hotkey = Some(HotkeyRecording {
@@ -6023,7 +6030,6 @@ impl SettingsView {
             modifiers: 0,
             generation,
         });
-        hotkey_capture::begin(hwnd);
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -6534,6 +6540,10 @@ impl SettingsView {
     }
 
     fn check_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.update_pending {
+            return;
+        }
+        self.update_pending = true;
         self.update_status = loc::t("QuickLoading");
         self.update_release = None;
         cx.notify();
@@ -6543,6 +6553,7 @@ impl SettingsView {
                 .spawn(async { update::find_newer_packaged_guard() })
                 .await;
             let _ = this.update(cx, |view, cx| {
+                view.update_pending = false;
                 match result {
                     Ok(Some(release)) => {
                         view.update_status = loc::t_fmt("UpdateAvailable", &[&release.version]);
@@ -6561,9 +6572,13 @@ impl SettingsView {
     }
 
     fn download_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.update_pending {
+            return;
+        }
         let Some(release) = self.update_release.clone() else {
             return;
         };
+        self.update_pending = true;
         self.update_status = loc::t_fmt("UpdateDownloading", &[&release.version]);
         cx.notify();
         let task_release = release.clone();
@@ -6583,6 +6598,7 @@ impl SettingsView {
                     // Release this process's lock so the updater can replace the executable.
                     std::process::exit(0);
                 } else {
+                    view.update_pending = false;
                     let key = result.error_key.unwrap_or("UpdateFailed");
                     view.update_status = if key.is_empty() {
                         loc::t("UpdateFailed")
@@ -12295,19 +12311,22 @@ impl SettingsView {
                         .child(self.update_status.clone())
                         .into_any_element(),
                     {
-                        let mut controls = div().w_full().flex().gap(px(6.0)).child(button(
-                            "btn-check-update",
-                            t,
-                            loc::t("CheckForUpdates"),
-                            ButtonVariant::Secondary,
-                            cx.listener(|this, _, window, cx| this.check_updates(window, cx)),
-                        ));
+                        let mut controls =
+                            div().w_full().flex().gap(px(6.0)).child(button_with_state(
+                                "btn-check-update",
+                                t,
+                                loc::t("CheckForUpdates"),
+                                ButtonVariant::Secondary,
+                                !self.update_pending,
+                                cx.listener(|this, _, window, cx| this.check_updates(window, cx)),
+                            ));
                         if let Some(release) = &self.update_release {
-                            controls = controls.child(button(
+                            controls = controls.child(button_with_state(
                                 "btn-download-update",
                                 t,
                                 loc::t_fmt("UpdateDownload", &[&release.version]),
                                 ButtonVariant::Secondary,
+                                !self.update_pending,
                                 cx.listener(|this, _, window, cx| this.download_update(window, cx)),
                             ));
                         }

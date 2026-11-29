@@ -49,7 +49,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    GWLP_USERDATA, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow, GetMessageW,
+    GWLP_USERDATA, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow,
     GetWindowLongPtrW, GetWindowRect, HC_ACTION, HHOOK, HWND_TOPMOST, IDC_ARROW, IDC_HAND,
     IsWindow, KillTimer, LWA_ALPHA, LoadCursorW, MSG, MSLLHOOKSTRUCT, PostMessageW,
     RegisterClassExW, SW_SHOW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetCursor,
@@ -62,6 +62,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::menu::BorderStyle;
+use super::next_modal_message;
 use crate::design::spatial_glass::{
     DCompForeground, SpatialGlassHost, configure_host_backdrop_window,
 };
@@ -359,16 +360,19 @@ fn stays_open_for_external_menu(menu_active: bool, base_stays_open: bool) -> boo
 /// close animation (which owns the modal-loop exit). A repeated close is ignored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WmCloseAction {
+    Forward,
     Ignore,
     BeginClose,
 }
 
 #[must_use]
 fn wm_close_action(msg: u32, already_closing: bool) -> WmCloseAction {
-    if msg == WM_CLOSE && !already_closing {
-        WmCloseAction::BeginClose
-    } else {
+    if msg != WM_CLOSE {
+        WmCloseAction::Forward
+    } else if already_closing {
         WmCloseAction::Ignore
+    } else {
+        WmCloseAction::BeginClose
     }
 }
 
@@ -2106,11 +2110,7 @@ fn show_flyout_impl<'a>(
     }
 
     let mut msg: MSG = unsafe { std::mem::zeroed() };
-    while !state.done.load(Ordering::Acquire) {
-        let ret = unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) };
-        if ret <= 0 {
-            break;
-        }
+    while !state.done.load(Ordering::Acquire) && next_modal_message(&mut msg) {
         unsafe {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
@@ -4579,6 +4579,61 @@ impl FlyoutState<'_> {
     }
 }
 
+#[derive(Default)]
+struct ActiveFlyoutDispatch {
+    hwnd: usize,
+    close_pending: bool,
+    update_pending: bool,
+}
+
+thread_local! {
+    static ACTIVE_FLYOUT_DISPATCHES: RefCell<Vec<ActiveFlyoutDispatch>> = const { RefCell::new(Vec::new()) };
+}
+
+struct FlyoutDispatchGuard(usize);
+
+impl FlyoutDispatchGuard {
+    fn try_enter(hwnd: HWND, msg: u32) -> Option<Self> {
+        let hwnd = hwnd as usize;
+        ACTIVE_FLYOUT_DISPATCHES.with(|active| {
+            let mut active = active.borrow_mut();
+            // SetWindowPos and callbacks that open menus or drag-and-drop loops can dispatch
+            // this window again while the original handler still holds &mut FlyoutState.
+            if let Some(dispatch) = active.iter_mut().find(|dispatch| dispatch.hwnd == hwnd) {
+                dispatch.close_pending |= msg == WM_CLOSE;
+                dispatch.update_pending |= msg == WM_APP_LIVE_UPDATE;
+                return None;
+            }
+            active.push(ActiveFlyoutDispatch {
+                hwnd,
+                ..Default::default()
+            });
+            Some(Self(hwnd))
+        })
+    }
+}
+
+impl Drop for FlyoutDispatchGuard {
+    fn drop(&mut self) {
+        let dispatch = ACTIVE_FLYOUT_DISPATCHES.with(|active| {
+            let mut active = active.borrow_mut();
+            let index = active.iter().position(|dispatch| dispatch.hwnd == self.0)?;
+            Some(active.swap_remove(index))
+        });
+        if let Some(dispatch) = dispatch {
+            let hwnd = dispatch.hwnd as HWND;
+            unsafe {
+                if dispatch.close_pending {
+                    PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                }
+                if dispatch.update_pending {
+                    PostMessageW(hwnd, WM_APP_LIVE_UPDATE, 0, 0);
+                }
+            }
+        }
+    }
+}
+
 unsafe extern "system" fn flyout_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -4589,16 +4644,25 @@ unsafe extern "system" fn flyout_wnd_proc(
     if ptr.is_null() {
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
+    let Some(_guard) = FlyoutDispatchGuard::try_enter(hwnd, msg) else {
+        return match msg {
+            WM_CLOSE | WM_APP_LIVE_UPDATE => 0,
+            WM_ERASEBKGND => 1,
+            _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+        };
+    };
     let state = unsafe { &mut *ptr };
-    match msg {
-        // WM_CLOSE must never reach `DefWindowProcW`: that would destroy the HWND
-        // while the modal loop still owns a state pointer to it. Commit any open
-        // editor and let the close animation end the loop via `state.done`.
-        msg if wm_close_action(msg, state.closing) == WmCloseAction::BeginClose => {
+    // DefWindowProcW would destroy the HWND and its animation timer before the loop can exit.
+    match wm_close_action(msg, state.closing) {
+        WmCloseAction::BeginClose => {
             state.commit_editing();
             state.begin_close();
-            0
+            return 0;
         }
+        WmCloseAction::Ignore => return 0,
+        WmCloseAction::Forward => {}
+    }
+    match msg {
         WM_ERASEBKGND => 1,
         WM_PAINT => {
             state.paint();
@@ -4972,6 +5036,19 @@ mod tests {
     };
     use windows_sys::Win32::Graphics::Gdi::{CreateCompatibleDC, DeleteDC};
     use windows_sys::Win32::UI::WindowsAndMessaging::{WM_CLOSE, WM_KEYDOWN, WM_PAINT};
+
+    #[test]
+    fn flyout_dispatch_guard_blocks_only_reentry_to_the_same_window() {
+        use super::{FlyoutDispatchGuard, HWND};
+
+        let first = 0x1234 as HWND;
+        let second = 0x5678 as HWND;
+        let guard = FlyoutDispatchGuard::try_enter(first, WM_PAINT).unwrap();
+        assert!(FlyoutDispatchGuard::try_enter(first, WM_KEYDOWN).is_none());
+        assert!(FlyoutDispatchGuard::try_enter(second, WM_PAINT).is_some());
+        drop(guard);
+        assert!(FlyoutDispatchGuard::try_enter(first, WM_PAINT).is_some());
+    }
 
     #[test]
     fn keyboard_actions_respect_target_type_and_live_slider_values() {
@@ -5378,8 +5455,8 @@ mod tests {
     fn wm_close_commits_and_begins_close_but_is_not_double_applied() {
         assert_eq!(wm_close_action(WM_CLOSE, false), WmCloseAction::BeginClose);
         assert_eq!(wm_close_action(WM_CLOSE, true), WmCloseAction::Ignore);
-        assert_eq!(wm_close_action(WM_PAINT, false), WmCloseAction::Ignore);
-        assert_eq!(wm_close_action(WM_KEYDOWN, false), WmCloseAction::Ignore);
+        assert_eq!(wm_close_action(WM_PAINT, false), WmCloseAction::Forward);
+        assert_eq!(wm_close_action(WM_KEYDOWN, false), WmCloseAction::Forward);
     }
 
     #[test]

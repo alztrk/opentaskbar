@@ -705,31 +705,31 @@ pub fn ask_name(
         SendMessageW(edit_hwnd, EM_SETSEL, 0, -1);
     }
 
-    modal_loop(|msg| {
-        if done.get() {
-            return ModalStep::Break;
-        }
-        // Only keys delivered to this prompt (or its edit control) may confirm
-        // or cancel it. Another window on the same thread must not steer it.
-        if msg.message == WM_KEYDOWN
-            && (msg.hwnd == hwnd || msg.hwnd == edit_hwnd)
-            && matches!(msg.wParam as u16, VK_RETURN | VK_ESCAPE)
-        {
-            let command = if msg.wParam as u16 == VK_RETURN {
-                ID_OK
-            } else {
-                ID_CANCEL
-            };
-            unsafe {
-                SendMessageW(hwnd, WM_COMMAND, command, 0);
+    modal_loop(
+        || done.get(),
+        |msg| {
+            // Only keys delivered to this prompt (or its edit control) may confirm
+            // or cancel it. Another window on the same thread must not steer it.
+            if msg.message == WM_KEYDOWN
+                && (msg.hwnd == hwnd || msg.hwnd == edit_hwnd)
+                && matches!(msg.wParam as u16, VK_RETURN | VK_ESCAPE)
+            {
+                let command = if msg.wParam as u16 == VK_RETURN {
+                    ID_OK
+                } else {
+                    ID_CANCEL
+                };
+                unsafe {
+                    SendMessageW(hwnd, WM_COMMAND, command, 0);
+                }
+                return ModalStep::Skip;
             }
-            return ModalStep::Skip;
-        }
-        if unsafe { IsDialogMessageW(hwnd, msg) } != 0 {
-            return ModalStep::Skip;
-        }
-        ModalStep::Continue
-    });
+            if unsafe { IsDialogMessageW(hwnd, msg) } != 0 {
+                return ModalStep::Skip;
+            }
+            ModalStep::Continue
+        },
+    );
 
     let out = state.result.take();
     unsafe {

@@ -81,8 +81,8 @@ if ($gccCmd) {
 if ($gcc) {
     $gccArch = if ($Architecture -eq 'x86') { '-m32' } else { '' }
     $built = Invoke-Compiler -Label "GCC $gcc" -Compile {
-        if ($gccArch) { & $gcc -O2 -s $gccArch -municode -mwindows $source -o $outputExe -luser32 -lshell32 }
-        else { & $gcc -O2 -s -municode -mwindows $source -o $outputExe -luser32 -lshell32 }
+        if ($gccArch) { & $gcc -O2 -s $gccArch -municode -mwindows $source -o $outputExe -luser32 -lshell32 -lbcrypt }
+        else { & $gcc -O2 -s -municode -mwindows $source -o $outputExe -luser32 -lshell32 -lbcrypt }
     }
     if ($built) { exit 0 }
 }
@@ -97,7 +97,7 @@ if (Test-Path $vswhere) {
 @echo off
 call "$vcvarsall" $Architecture
 if errorlevel 1 exit /b 1
-cl.exe /nologo /O2 /W4 /Brepro /Fo:"$objectFile" /Fe:"$outputExe" "$source" user32.lib shell32.lib /link /subsystem:windows
+cl.exe /nologo /O2 /W4 /Brepro /Fo:"$objectFile" /Fe:"$outputExe" "$source" user32.lib shell32.lib bcrypt.lib /link /subsystem:windows
 exit /b %errorlevel%
 "@
         try {

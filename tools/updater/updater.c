@@ -1,15 +1,18 @@
 #define UNICODE
 #define _UNICODE
 #include <windows.h>
+#include <bcrypt.h>
 #include <shellapi.h>
 #include <wchar.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define UPDATER_PATH_CAP 2048
 #define GRACEFUL_WAIT_MS 12000
-#define FORCE_WAIT_MS    3000
 #define SWAP_RETRIES     25
 #define SWAP_SLEEP_MS    200
+#define SHA256_SIZE      32
+#define MAX_PAYLOAD_SIZE (128LL * 1024 * 1024)
 
 typedef struct {
     DWORD pid;
@@ -25,52 +28,106 @@ static BOOL CALLBACK ClosePidWindowsProc(HWND hwnd, LPARAM lParam) {
     return TRUE;
 }
 
-static void CloseAndWaitPid(DWORD pid) {
-    if (pid == 0 || pid == GetCurrentProcessId()) {
-        return;
+static BOOL CloseAndWaitPid(DWORD pid, LPCWSTR exePath) {
+    if (pid == 0) {
+        return TRUE;
     }
-    HANDLE hProc = OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE, FALSE, pid);
+    HANDLE hProc = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!hProc) {
-        return;
+        return GetLastError() == ERROR_INVALID_PARAMETER;
     }
-    CloseEnumCtx ctx;
-    ctx.pid = pid;
-    EnumWindows(ClosePidWindowsProc, (LPARAM)&ctx);
-
-    DWORD wait = WaitForSingleObject(hProc, GRACEFUL_WAIT_MS);
-    if (wait == WAIT_TIMEOUT) {
-        TerminateProcess(hProc, 0);
-        WaitForSingleObject(hProc, FORCE_WAIT_MS);
+    WCHAR imagePath[UPDATER_PATH_CAP];
+    DWORD len = UPDATER_PATH_CAP;
+    DWORD wait = WaitForSingleObject(hProc, 0);
+    if (wait == WAIT_TIMEOUT &&
+        QueryFullProcessImageNameW(hProc, 0, imagePath, &len) &&
+        CompareStringOrdinal(imagePath, -1, exePath, -1, TRUE) == CSTR_EQUAL) {
+        CloseEnumCtx ctx = {pid};
+        EnumWindows(ClosePidWindowsProc, (LPARAM)&ctx);
+        wait = WaitForSingleObject(hProc, GRACEFUL_WAIT_MS);
+    } else if (wait == WAIT_TIMEOUT) {
+        // A Settings process can exit before the image query completes.
+        wait = WaitForSingleObject(hProc, 0);
     }
     CloseHandle(hProc);
+    return wait == WAIT_OBJECT_0;
 }
 
-static BOOL IsPeFile(LPCWSTR path) {
-    HANDLE hFile = CreateFileW(
-        path,
-        GENERIC_READ,
-        FILE_SHARE_READ,
-        NULL,
-        OPEN_EXISTING,
-        FILE_ATTRIBUTE_NORMAL,
-        NULL
-    );
-    if (hFile == INVALID_HANDLE_VALUE) {
+static int HexDigit(WCHAR digit) {
+    if (digit >= L'0' && digit <= L'9') return digit - L'0';
+    if (digit >= L'a' && digit <= L'f') return digit - L'a' + 10;
+    if (digit >= L'A' && digit <= L'F') return digit - L'A' + 10;
+    return -1;
+}
+
+static BOOL ParseDigest(LPCWSTR text, BYTE digest[SHA256_SIZE]) {
+    if (!text || wcslen(text) != 2 * SHA256_SIZE) {
         return FALSE;
     }
-    BYTE header[2] = {0, 0};
-    DWORD read = 0;
-    BOOL ok = ReadFile(hFile, header, 2, &read, NULL) && read == 2 && header[0] == 'M' && header[1] == 'Z';
-    CloseHandle(hFile);
+    for (size_t i = 0; i < SHA256_SIZE; ++i) {
+        int high = HexDigit(text[2 * i]);
+        int low = HexDigit(text[2 * i + 1]);
+        if (high < 0 || low < 0) {
+            return FALSE;
+        }
+        digest[i] = (BYTE)((high << 4) | low);
+    }
+    return TRUE;
+}
+
+// Verify the exact bytes installed, including across the elevation boundary.
+// The new file inherits the installation directory's security descriptor.
+static BOOL StagePayload(HANDLE source, HANDLE output, const BYTE expected[SHA256_SIZE]) {
+    LARGE_INTEGER len;
+    if (!GetFileSizeEx(source, &len) || len.QuadPart < 2 || len.QuadPart > MAX_PAYLOAD_SIZE) {
+        return FALSE;
+    }
+    BCRYPT_ALG_HANDLE algorithm = NULL;
+    BCRYPT_HASH_HANDLE hash = NULL;
+    BOOL ok = FALSE;
+    if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, NULL, 0) < 0 ||
+        BCryptCreateHash(algorithm, &hash, NULL, 0, NULL, 0, 0) < 0) {
+        goto cleanup;
+    }
+
+    BYTE buffer[64 * 1024];
+    BYTE digest[SHA256_SIZE];
+    LONGLONG remaining = len.QuadPart;
+    while (remaining > 0) {
+        DWORD count = remaining > (LONGLONG)sizeof(buffer) ? sizeof(buffer) : (DWORD)remaining;
+        DWORD read = 0, written = 0;
+        if (!ReadFile(source, buffer, count, &read, NULL) || read != count ||
+            (remaining == len.QuadPart && (buffer[0] != 'M' || buffer[1] != 'Z')) ||
+            BCryptHashData(hash, buffer, read, 0) < 0 ||
+            !WriteFile(output, buffer, read, &written, NULL) || written != read) {
+            goto cleanup;
+        }
+        remaining -= read;
+    }
+    if (BCryptFinishHash(hash, digest, sizeof(digest), 0) >= 0 &&
+        memcmp(digest, expected, sizeof(digest)) == 0) {
+        // Ask Windows to validate the image before closing any app windows.
+        HANDLE image = CreateFileMappingW(source, NULL, PAGE_READONLY | SEC_IMAGE_NO_EXECUTE, 0, 0, NULL);
+        if (image) {
+            CloseHandle(image);
+            ok = FlushFileBuffers(output);
+        }
+    }
+
+cleanup:
+    if (hash) BCryptDestroyHash(hash);
+    if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
     return ok;
 }
 
 static BOOL LaunchExecutable(LPCWSTR exePath) {
     WCHAR dir[UPDATER_PATH_CAP];
-    wcsncpy_s(dir, UPDATER_PATH_CAP, exePath, _TRUNCATE);
+    if (wcsncpy_s(dir, UPDATER_PATH_CAP, exePath, _TRUNCATE) != 0) {
+        return FALSE;
+    }
     WCHAR *lastSlash = wcsrchr(dir, L'\\');
-    if (lastSlash) {
-        *lastSlash = L'\0';
+    if (lastSlash && lastSlash[1]) {
+        lastSlash[1] = L'\0';
     }
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
@@ -83,7 +140,7 @@ static BOOL LaunchExecutable(LPCWSTR exePath) {
         NULL,
         NULL,
         FALSE,
-        DETACHED_PROCESS,
+        DETACHED_PROCESS | CREATE_DEFAULT_ERROR_MODE,
         NULL,
         lastSlash ? dir : NULL,
         &si,
@@ -101,6 +158,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
     (void)hPrevInstance;
     (void)lpCmdLine;
     (void)nCmdShow;
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
 
     int argc = 0;
     LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -112,6 +170,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
     DWORD settingsPid = 0;
     LPCWSTR srcPath = NULL;
     LPCWSTR dstPath = NULL;
+    LPCWSTR sha256 = NULL;
 
     for (int i = 1; i < argc; i++) {
         if (wcsncmp(argv[i], L"--pid=", 6) == 0) {
@@ -122,80 +181,109 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
             srcPath = argv[i] + 6;
         } else if (wcsncmp(argv[i], L"--dst=", 6) == 0) {
             dstPath = argv[i] + 6;
+        } else if (wcsncmp(argv[i], L"--sha256=", 9) == 0) {
+            sha256 = argv[i] + 9;
         }
     }
 
-    if (!srcPath || !dstPath || srcPath[0] == L'\0' || dstPath[0] == L'\0') {
+    BYTE expected[SHA256_SIZE];
+    if (!srcPath || !dstPath || !srcPath[0] || !dstPath[0] || !ParseDigest(sha256, expected)) {
         LocalFree(argv);
         return 2;
     }
 
-    if (!IsPeFile(srcPath)) {
-        LocalFree(argv);
-        return 3;
-    }
-
-    // Close Settings first (if open), then gracefully close the running dock so
-    // it restores Explorer's taskbar cleanly and signals the watchdog clean-exit.
-    if (settingsPid != 0) {
-        CloseAndWaitPid(settingsPid);
-    }
-    if (dockPid != 0) {
-        CloseAndWaitPid(dockPid);
-    }
-    Sleep(200);
-
-    WCHAR bakPath[UPDATER_PATH_CAP];
-    if (_snwprintf_s(bakPath, UPDATER_PATH_CAP, _TRUNCATE, L"%s.bak", dstPath) < 0) {
+    WCHAR bakPath[UPDATER_PATH_CAP], newPath[UPDATER_PATH_CAP], lockPath[UPDATER_PATH_CAP];
+    unsigned long pid = GetCurrentProcessId();
+    if (_snwprintf_s(bakPath, UPDATER_PATH_CAP, _TRUNCATE, L"%ls.bak.%lu", dstPath, pid) < 0 ||
+        _snwprintf_s(newPath, UPDATER_PATH_CAP, _TRUNCATE, L"%ls.new.%lu", dstPath, pid) < 0 ||
+        _snwprintf_s(lockPath, UPDATER_PATH_CAP, _TRUNCATE, L"%ls.update-lock", dstPath) < 0) {
         LocalFree(argv);
         return 4;
     }
 
-    DeleteFileW(bakPath);
-    BOOL backedUp = FALSE;
+    // Serialize all updaters for this destination, including Settings and the watcher.
+    HANDLE lock = CreateFileW(lockPath, GENERIC_WRITE, 0, NULL, CREATE_NEW,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (lock == INVALID_HANDLE_VALUE) {
+        LocalFree(argv);
+        return 4;
+    }
+
+    int result = 3;
+    BOOL staged = FALSE;
+    HANDLE source = CreateFileW(srcPath, GENERIC_READ | DELETE, FILE_SHARE_READ, NULL,
+        OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (source == INVALID_HANDLE_VALUE) {
+        goto cleanup;
+    }
+    // Preserve any recovery backup left by a previous failed transaction.
+    if (GetFileAttributesW(bakPath) != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND) {
+        result = 4;
+        goto cleanup;
+    }
+    HANDLE output = CreateFileW(newPath, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (output == INVALID_HANDLE_VALUE) {
+        goto cleanup;
+    }
+    staged = TRUE;
+    BOOL verified = StagePayload(source, output, expected);
+    CloseHandle(output);
+    if (!verified) {
+        goto cleanup;
+    }
+
+    // Give the dock a chance to restore Explorer and signal a clean exit to its watchdog.
+    // A hung dock or PID mismatch must abort installation.
+    if (!CloseAndWaitPid(settingsPid, dstPath) || !CloseAndWaitPid(dockPid, dstPath)) {
+        result = 7;
+        goto cleanup;
+    }
+
+    result = 5;
     for (int attempt = 0; attempt < SWAP_RETRIES; attempt++) {
-        if (MoveFileExW(dstPath, bakPath, MOVEFILE_REPLACE_EXISTING)) {
-            backedUp = TRUE;
+        if (ReplaceFileW(dstPath, newPath, bakPath, 0, NULL, NULL)) {
+            staged = FALSE;
+            if (LaunchExecutable(dstPath)) {
+                DeleteFileW(bakPath);
+                result = 0;
+                goto cleanup;
+            }
+            result = 6;
+            if (!MoveFileExW(bakPath, dstPath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+                result = 8;
+                goto cleanup;
+            }
             break;
         }
-        if (GetLastError() == ERROR_FILE_NOT_FOUND) {
+        DWORD error = GetLastError();
+        if (error == ERROR_UNABLE_TO_MOVE_REPLACEMENT_2) {
+            // ReplaceFile can move the original to the backup before reporting failure.
+            if (!MoveFileExW(bakPath, dstPath, MOVEFILE_WRITE_THROUGH)) {
+                result = 8;
+                goto cleanup;
+            }
+            break;
+        }
+        if (error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION &&
+            error != ERROR_ACCESS_DENIED && error != ERROR_USER_MAPPED_FILE) {
             break;
         }
         Sleep(SWAP_SLEEP_MS);
     }
+    LaunchExecutable(dstPath);
 
-    BOOL copied = FALSE;
-    for (int attempt = 0; attempt < SWAP_RETRIES; attempt++) {
-        if (CopyFileW(srcPath, dstPath, FALSE)) {
-            copied = TRUE;
-            break;
+cleanup:
+    if (staged) {
+        DeleteFileW(newPath);
+    }
+    if (source != INVALID_HANDLE_VALUE) {
+        if (result == 0) {
+            FILE_DISPOSITION_INFO disposition = {TRUE};
+            SetFileInformationByHandle(source, FileDispositionInfo, &disposition, sizeof(disposition));
         }
-        Sleep(SWAP_SLEEP_MS);
+        CloseHandle(source);
     }
-
-    if (!copied) {
-        if (backedUp) {
-            MoveFileExW(bakPath, dstPath, MOVEFILE_REPLACE_EXISTING);
-            LaunchExecutable(dstPath);
-        }
-        LocalFree(argv);
-        return 5;
-    }
-
-    if (!LaunchExecutable(dstPath)) {
-        if (backedUp) {
-            MoveFileExW(bakPath, dstPath, MOVEFILE_REPLACE_EXISTING);
-            LaunchExecutable(dstPath);
-        }
-        LocalFree(argv);
-        return 6;
-    }
-
-    // Best-effort cleanup of backup and staged payload.
-    if (backedUp) {
-        DeleteFileW(bakPath);
-    }
-    DeleteFileW(srcPath);
+    CloseHandle(lock);
     LocalFree(argv);
-    return 0;
+    return result;
 }

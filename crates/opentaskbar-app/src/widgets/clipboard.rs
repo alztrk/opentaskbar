@@ -15,6 +15,7 @@ use std::ptr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use opentaskbar_core::settings::DockSettings;
+use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, HWND_MESSAGE};
 
 use crate::design;
 use crate::platform::win32_helpers::wide;
@@ -536,7 +537,7 @@ fn has_any_clipboard_format(format_ids: &[u32; 3]) -> bool {
         .any(|&id| id != 0 && unsafe { IsClipboardFormatAvailable(id) } != 0)
 }
 
-fn write_clipboard_unicode_text(text: &str) -> bool {
+pub(super) fn write_clipboard_unicode_text(text: &str) -> bool {
     let utf16 = wide(text);
     let byte_len = utf16.len() * size_of::<u16>();
     // SAFETY: GlobalAlloc/GlobalLock/SetClipboardData ownership transfers on success.
@@ -552,13 +553,30 @@ fn write_clipboard_unicode_text(text: &str) -> bool {
         }
         ptr::copy_nonoverlapping(utf16.as_ptr().cast::<u8>(), locked.cast::<u8>(), byte_len);
         let _ = GlobalUnlock(hmem);
-        if OpenClipboard(ptr::null_mut()) == 0 {
-            let _ = GlobalFree(hmem);
-            return false;
+        // EmptyClipboard requires an owner HWND for publishing data. A temporary message-only
+        // window works even if the dock or flyout could not take foreground focus.
+        let owner = CreateWindowExW(
+            0,
+            wide("STATIC").as_ptr(),
+            ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null(),
+        );
+        let mut ok = false;
+        if !owner.is_null() {
+            if OpenClipboard(owner) != 0 {
+                ok = EmptyClipboard() != 0 && !SetClipboardData(CF_UNICODETEXT, hmem).is_null();
+                let _ = CloseClipboard();
+            }
+            let _ = DestroyWindow(owner);
         }
-        let _ = EmptyClipboard();
-        let ok = !SetClipboardData(CF_UNICODETEXT, hmem).is_null();
-        let _ = CloseClipboard();
         if !ok {
             let _ = GlobalFree(hmem);
         }

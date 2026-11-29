@@ -1230,13 +1230,10 @@ pub fn show_popup_menu_with_anchor(
     )?;
     session.root = (&mut *root) as *mut MenuPane;
 
-    modal_loop(|_| {
-        if session.done.load(Ordering::Acquire) {
-            ModalStep::Break
-        } else {
-            ModalStep::Continue
-        }
-    });
+    modal_loop(
+        || session.done.load(Ordering::Acquire),
+        |_| ModalStep::Continue,
+    );
 
     let selected = session.selected_id;
     if let Some(mut sub) = session.submenu.take() {

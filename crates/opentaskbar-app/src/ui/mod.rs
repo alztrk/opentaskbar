@@ -14,8 +14,8 @@ use std::collections::HashSet;
 
 use windows_sys::Win32::Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, IDC_ARROW, LoadCursorW, MSG, RegisterClassExW, TranslateMessage,
-    WNDCLASSEXW,
+    DispatchMessageW, GetMessageW, IDC_ARROW, LoadCursorW, MSG, PostQuitMessage, RegisterClassExW,
+    TranslateMessage, WNDCLASSEXW,
 };
 
 /// Result of one iteration of a modal message loop.
@@ -24,8 +24,6 @@ pub(crate) enum ModalStep {
     Continue,
     /// Consume the message without native dispatch (handled by the owner).
     Skip,
-    /// Leave the loop (the window is done).
-    Break,
 }
 
 /// Registers a popup window class once per thread. Repeated calls are no-ops,
@@ -64,18 +62,88 @@ pub(crate) fn register_popup_class(
     });
 }
 
-/// Shared modal `GetMessageW` loop. The callback can filter messages for its
-/// own window before native translation/dispatch, and can end the loop.
-pub(crate) fn modal_loop(mut step: impl FnMut(&MSG) -> ModalStep) {
+/// Receives one message for a nested loop, preserving shutdown for the outer loop.
+pub(crate) fn next_modal_message(msg: &mut MSG) -> bool {
+    let status = unsafe { GetMessageW(msg, std::ptr::null_mut(), 0, 0) };
+    if status == 0 {
+        unsafe { PostQuitMessage(msg.wParam as i32) };
+    }
+    status > 0
+}
+
+/// Checks for completion before fetching another message so closing a popup never consumes
+/// an unrelated message or waits for one to arrive.
+pub(crate) fn modal_loop(
+    mut is_done: impl FnMut() -> bool,
+    mut step: impl FnMut(&MSG) -> ModalStep,
+) {
     let mut msg: MSG = unsafe { std::mem::zeroed() };
-    while unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) } > 0 {
+    while !is_done() && next_modal_message(&mut msg) {
         match step(&msg) {
             ModalStep::Continue => unsafe {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             },
             ModalStep::Skip => {}
-            ModalStep::Break => break,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        PM_NOREMOVE, PM_REMOVE, PeekMessageW, PostThreadMessageW, WM_APP, WM_QUIT,
+    };
+
+    #[test]
+    fn nested_loop_propagates_quit_with_its_exit_code() {
+        unsafe { PostQuitMessage(42) };
+        modal_loop(|| false, |_| panic!("quit must bypass message dispatch"));
+
+        let mut msg = MSG::default();
+        assert_ne!(
+            unsafe { PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) },
+            0
+        );
+        assert_eq!(msg.message, WM_QUIT);
+        assert_eq!(msg.wParam, 42);
+    }
+
+    #[test]
+    fn closing_a_popup_leaves_the_next_thread_message_queued() {
+        let mut msg = MSG::default();
+        let done = Cell::new(false);
+        unsafe {
+            PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_NOREMOVE);
+            assert_ne!(PostThreadMessageW(GetCurrentThreadId(), WM_APP, 0, 0), 0);
+            assert_ne!(
+                PostThreadMessageW(GetCurrentThreadId(), WM_APP + 1, 0, 0),
+                0
+            );
+        }
+
+        modal_loop(
+            || done.get(),
+            |msg| {
+                assert_eq!(msg.message, WM_APP);
+                done.set(true);
+                ModalStep::Skip
+            },
+        );
+        assert_ne!(
+            unsafe {
+                PeekMessageW(
+                    &mut msg,
+                    std::ptr::null_mut(),
+                    WM_APP + 1,
+                    WM_APP + 1,
+                    PM_REMOVE,
+                )
+            },
+            0
+        );
     }
 }
