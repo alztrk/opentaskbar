@@ -653,8 +653,8 @@ pub struct DockState {
     pub(crate) settings_reload_pending: bool,
     /// A live resize is in progress; `TIMER_SIZE_SETTLE` finishes it.
     pub(crate) size_settle_pending: bool,
-    /// Mouse-over effect of the icon under the pointer.
-    pub(crate) hover_effect: Option<HoverEffect>,
+    /// Mouse-over effects: the hovered icon's, plus any still playing out.
+    pub(crate) hover_effects: Vec<HoverEffect>,
     /// Rate-limits animation wake-ups to one per VSync frame (>=8 ms).
     pub(crate) last_animation_request: Option<Instant>,
     /// Dynamic Island page/expanded state (headless policy, shared with the dock host).
@@ -1150,7 +1150,7 @@ impl DockState {
             last_mouse_move: None,
             settings_reload_pending: false,
             size_settle_pending: false,
-            hover_effect: None,
+            hover_effects: Vec::new(),
             last_animation_request: None,
             island: IslandState::new(Vec::new()),
             scroll_offset: 0.0,

@@ -257,7 +257,7 @@ pub fn appear_duration(anim: &AppearAnimation) -> Duration {
     }
 }
 
-/// The mouse-over effect playing on one icon.
+/// The mouse-over effect of one icon.
 #[derive(Clone, Debug)]
 pub struct HoverEffect {
     pub(crate) key: String,
@@ -269,6 +269,22 @@ pub struct HoverEffect {
 }
 
 impl HoverEffect {
+    /// The pointer left the icon. A looping effect makes its current play the
+    /// last one; any other effect already has an end and keeps running.
+    fn release(&mut self, anim: &EventAnimation, now: Instant) {
+        self.held = false;
+        if !self.looping {
+            return;
+        }
+        self.looping = false;
+        let play = Duration::from_millis(u64::from(anim.duration_ms.max(1).unsigned_abs()));
+        let into = now.saturating_duration_since(self.started).as_nanos() % play.as_nanos();
+        let into = Duration::from_nanos(u64::try_from(into).unwrap_or(0));
+        // Move the clock so that this play is the last of the repeat count.
+        let earlier = play * (anim.repeat.max(1).unsigned_abs() - 1) + into;
+        self.started = now.checked_sub(earlier).unwrap_or(now);
+    }
+
     /// Current pose, or `None` once the effect has played out.
     pub fn pose(&self, anim: &EventAnimation, now: Instant) -> Option<IconPose> {
         if anim.effect == IconEffect::None {
@@ -293,52 +309,43 @@ impl HoverEffect {
     }
 }
 
-/// Moves the mouse-over effect to the `hovered` icon. Entering an icon starts
-/// it; staying on it never restarts it; leaving a looping effect lets the
-/// current play finish. Returns `true` when an effect starts.
-pub fn advance_hover_effect(
-    state: &mut Option<HoverEffect>,
+/// Follows the pointer across icons. Each icon has its own effect, which always
+/// plays out: moving on never cuts it off. Entering an icon starts one unless
+/// that icon's effect is still playing, and resting on an icon never replays it.
+/// A looping effect finishes its current play once the pointer leaves. Returns
+/// `true` when an effect starts.
+pub fn advance_hover_effects(
+    effects: &mut Vec<HoverEffect>,
     hovered: Option<&str>,
     anim: &EventAnimation,
     loops: bool,
     now: Instant,
 ) -> bool {
-    if let Some(key) = hovered {
-        if state
-            .as_ref()
-            .is_some_and(|hover| hover.held && hover.key == key)
-        {
-            return false;
-        }
-        *state = Some(HoverEffect {
-            key: key.to_owned(),
-            started: now,
-            looping: loops,
-            held: true,
-        });
-        return true;
-    }
-    if let Some(hover) = state {
-        if hover.looping {
-            let play = Duration::from_millis(u64::from(anim.duration_ms.max(1).unsigned_abs()));
-            let into = now.saturating_duration_since(hover.started).as_nanos() % play.as_nanos();
-            // Restart the clock inside the current play, which becomes the last.
-            let into = Duration::from_nanos(u64::try_from(into).unwrap_or(0));
-            hover.started = now.checked_sub(into).unwrap_or(now);
-            hover.looping = false;
-            // A single last play, whatever the repeat count says.
-            let repeats = anim.repeat.max(1).unsigned_abs();
-            hover.started = hover
-                .started
-                .checked_sub(play * (repeats - 1))
-                .unwrap_or(hover.started);
-        }
-        hover.held = false;
-        if hover.pose(anim, now).is_none() {
-            *state = None;
+    for effect in effects.iter_mut() {
+        if effect.held && hovered != Some(effect.key.as_str()) {
+            effect.release(anim, now);
         }
     }
-    false
+    effects.retain(|effect| effect.held || effect.pose(anim, now).is_some());
+
+    let Some(key) = hovered else {
+        return false;
+    };
+    if let Some(effect) = effects.iter_mut().find(|effect| effect.key == key) {
+        if !effect.held {
+            // Back before it finished: carry on from the same point.
+            effect.held = true;
+            effect.looping = loops;
+        }
+        return false;
+    }
+    effects.push(HoverEffect {
+        key: key.to_owned(),
+        started: now,
+        looping: loops,
+        held: true,
+    });
+    true
 }
 
 /// `(scale ceiling, velocity)` of the squish a click gives an icon, for a

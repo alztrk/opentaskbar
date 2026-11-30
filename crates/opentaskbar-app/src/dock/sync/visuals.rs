@@ -55,7 +55,7 @@ impl DockState {
                 slot.indicator_active_vel = 0.0;
             }
             self.step_chip_expansion(None);
-            self.hover_effect = None;
+            self.hover_effects.clear();
             self.shell_scales = [1.0; 3];
             self.shell_velocities = [0.0; 3];
             for kind in ShellButton::ALL {

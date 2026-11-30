@@ -187,7 +187,7 @@ impl DockState {
     /// Takes new animation settings without rebuilding anything.
     fn apply_animations_live(&mut self, next: DockSettings) {
         self.settings = next;
-        self.hover_effect = None;
+        self.hover_effects.clear();
         // A larger magnification needs more room above the dock.
         self.sync_window_bounds();
         self.update_visuals();

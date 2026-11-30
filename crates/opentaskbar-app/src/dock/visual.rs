@@ -223,9 +223,9 @@ impl DockState {
         let click = slot_click_pose(animations, slot.bounce_started, slot.bounce_kind, now);
         let attention = slot_attention_pose(animations, slot.attention_started, now);
         let hover = self
-            .hover_effect
-            .as_ref()
-            .filter(|hover| hover.key == slot.key)
+            .hover_effects
+            .iter()
+            .find(|hover| hover.key == slot.key)
             .and_then(|hover| hover.pose(&animations.mouseover, now));
         [click, attention, hover]
             .into_iter()
@@ -238,7 +238,7 @@ impl DockState {
     pub(crate) fn sync_hover_effect(&mut self, now: Instant) -> bool {
         let animations = self.settings.icon_animations.sanitized();
         if animations.mouseover.effect == IconEffect::None || !self.animations_effective() {
-            self.hover_effect = None;
+            self.hover_effects.clear();
             return false;
         }
         let hovered = self
@@ -246,8 +246,8 @@ impl DockState {
             .and_then(|idx| self.slots.get(idx))
             .filter(|slot| !slot.is_exiting())
             .map(|slot| slot.key.as_str());
-        advance_hover_effect(
-            &mut self.hover_effect,
+        advance_hover_effects(
+            &mut self.hover_effects,
             hovered,
             &animations.mouseover,
             animations.mouseover_loops,
@@ -257,9 +257,9 @@ impl DockState {
 
     pub(crate) fn has_pending_hover_effect(&self, now: Instant) -> bool {
         let animations = self.settings.icon_animations.sanitized();
-        self.hover_effect
-            .as_ref()
-            .is_some_and(|hover| hover.pose(&animations.mouseover, now).is_some())
+        self.hover_effects
+            .iter()
+            .any(|hover| hover.pose(&animations.mouseover, now).is_some())
     }
 
     pub(crate) fn has_pending_motion(&self, now: Instant) -> bool {

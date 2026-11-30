@@ -3244,62 +3244,147 @@ fn strength_and_repeat_scale_an_effect() {
     );
 }
 
+/// Height of `key`'s mouse-over effect, `None` when it is not playing.
+fn hover_lift(
+    effects: &[HoverEffect],
+    key: &str,
+    anim: &opentaskbar_core::settings::EventAnimation,
+    now: Instant,
+) -> Option<f32> {
+    effects
+        .iter()
+        .find(|effect| effect.key == key)
+        .and_then(|effect| effect.pose(anim, now))
+        .map(|pose| pose.lift)
+}
+
 #[test]
 fn mouse_over_effect_starts_once_per_visit() {
     let anim = event(IconEffect::Hop, 100);
     let t0 = Instant::now();
     let ms = |ms| t0 + Duration::from_millis(ms);
-    let mut state = None;
-    assert!(advance_hover_effect(
-        &mut state,
+    let mut effects = Vec::new();
+    assert!(advance_hover_effects(
+        &mut effects,
         Some("a"),
         &anim,
         false,
         t0
     ));
     // Resting on the icon neither restarts nor, once played, replays it.
-    assert!(!advance_hover_effect(
-        &mut state,
+    assert!(!advance_hover_effects(
+        &mut effects,
         Some("a"),
         &anim,
         false,
         ms(300)
     ));
-    assert!(!advance_hover_effect(
-        &mut state,
+    assert!(!advance_hover_effects(
+        &mut effects,
         Some("a"),
         &anim,
         false,
         ms(900)
     ));
-    assert!(
-        state
-            .as_ref()
-            .is_some_and(|h| h.pose(&anim, ms(900)).is_none())
-    );
-    // Leaving and returning plays it again; so does moving to another icon.
-    assert!(!advance_hover_effect(
-        &mut state,
+    assert_eq!(hover_lift(&effects, "a", &anim, ms(900)), None);
+    // Leaving a finished effect forgets it, so returning plays it again.
+    assert!(!advance_hover_effects(
+        &mut effects,
         None,
         &anim,
         false,
         ms(1000)
     ));
-    assert!(state.is_none());
-    assert!(advance_hover_effect(
-        &mut state,
+    assert!(effects.is_empty());
+    assert!(advance_hover_effects(
+        &mut effects,
         Some("a"),
         &anim,
         false,
         ms(1100)
     ));
-    assert!(advance_hover_effect(
-        &mut state,
+}
+
+#[test]
+fn moving_to_another_icon_never_cuts_an_effect_off() {
+    let anim = event(IconEffect::Hop, 100);
+    let t0 = Instant::now();
+    let ms = |ms| t0 + Duration::from_millis(ms);
+    // What `a` does when the pointer stays on it for the whole 600 ms play.
+    let mut alone = Vec::new();
+    advance_hover_effects(&mut alone, Some("a"), &anim, false, t0);
+
+    let mut effects = Vec::new();
+    advance_hover_effects(&mut effects, Some("a"), &anim, false, t0);
+    assert!(advance_hover_effects(
+        &mut effects,
         Some("b"),
         &anim,
         false,
-        ms(1200)
+        ms(100)
     ));
+    assert!(advance_hover_effects(
+        &mut effects,
+        Some("c"),
+        &anim,
+        false,
+        ms(200)
+    ));
+    advance_hover_effects(&mut effects, None, &anim, false, ms(250));
+    for at in [260, 300, 450, 590] {
+        assert_eq!(
+            hover_lift(&effects, "a", &anim, ms(at)),
+            hover_lift(&alone, "a", &anim, ms(at)),
+            "{at} ms"
+        );
+    }
+    // Every icon the pointer crossed is still mid-effect, each on its own clock.
+    for key in ["a", "b", "c"] {
+        assert!(
+            hover_lift(&effects, key, &anim, ms(590)).is_some_and(|lift| lift > 0.0),
+            "{key}"
+        );
+    }
+    // Each is dropped only after its own play has finished.
+    advance_hover_effects(&mut effects, None, &anim, false, ms(650));
+    assert_eq!(effects.len(), 2);
+    advance_hover_effects(&mut effects, None, &anim, false, ms(900));
+    assert!(effects.is_empty());
+}
+
+#[test]
+fn sweeping_back_does_not_restart_a_playing_effect() {
+    let anim = event(IconEffect::Hop, 100);
+    let t0 = Instant::now();
+    let ms = |ms| t0 + Duration::from_millis(ms);
+    let mut effects = Vec::new();
+    advance_hover_effects(&mut effects, Some("a"), &anim, false, t0);
+    advance_hover_effects(&mut effects, Some("b"), &anim, false, ms(150));
+    let before = hover_lift(&effects, "a", &anim, ms(300));
+    assert!(!advance_hover_effects(
+        &mut effects,
+        Some("a"),
+        &anim,
+        false,
+        ms(300)
+    ));
+    assert_eq!(hover_lift(&effects, "a", &anim, ms(300)), before);
+    assert_eq!(effects.len(), 2);
+    assert_eq!(hover_lift(&effects, "a", &anim, ms(600)), None);
+}
+
+#[test]
+fn every_repeat_plays_after_the_pointer_leaves() {
+    let mut anim = event(IconEffect::Hop, 100);
+    anim.repeat = 3;
+    let t0 = Instant::now();
+    let ms = |ms| t0 + Duration::from_millis(ms);
+    let mut effects = Vec::new();
+    advance_hover_effects(&mut effects, Some("a"), &anim, false, t0);
+    advance_hover_effects(&mut effects, Some("b"), &anim, false, ms(100));
+    // Middle of the third play.
+    assert!(hover_lift(&effects, "a", &anim, ms(1500)).is_some_and(|lift| lift > 0.0));
+    assert_eq!(hover_lift(&effects, "a", &anim, ms(1800)), None);
 }
 
 #[test]
@@ -3308,22 +3393,30 @@ fn looping_mouse_over_effect_finishes_its_play_after_the_pointer_leaves() {
     anim.repeat = 4;
     let t0 = Instant::now();
     let ms = |ms| t0 + Duration::from_millis(ms);
-    let mut state = None;
-    advance_hover_effect(&mut state, Some("a"), &anim, true, t0);
-    let looping = state.as_ref().expect("started");
-    assert!(
-        looping
-            .pose(&anim, ms(60_300))
-            .is_some_and(|p| p.lift > 0.0)
-    );
-    // Leave 150 ms into a play: the same pose continues, then it ends.
-    let before = looping.pose(&anim, ms(6150)).expect("looping").lift;
-    advance_hover_effect(&mut state, None, &anim, true, ms(6150));
-    let leaving = state.as_ref().expect("finishing");
-    let after = leaving.pose(&anim, ms(6150)).expect("finishing").lift;
+    let mut effects = Vec::new();
+    advance_hover_effects(&mut effects, Some("a"), &anim, true, t0);
+    assert!(hover_lift(&effects, "a", &anim, ms(60_300)).is_some_and(|lift| lift > 0.0));
+    // Leave for another icon 150 ms into a play: it continues, then ends.
+    let before = hover_lift(&effects, "a", &anim, ms(6150)).expect("looping");
+    advance_hover_effects(&mut effects, Some("b"), &anim, true, ms(6150));
+    let after = hover_lift(&effects, "a", &anim, ms(6150)).expect("finishing");
     assert!((before - after).abs() < 0.01, "{before} -> {after}");
-    assert!(leaving.pose(&anim, ms(6590)).is_some());
-    assert!(leaving.pose(&anim, ms(6600)).is_none());
+    assert!(hover_lift(&effects, "a", &anim, ms(6590)).is_some());
+    assert_eq!(hover_lift(&effects, "a", &anim, ms(6600)), None);
+
+    // Returning while a loop is finishing resumes it without a jump.
+    advance_hover_effects(&mut effects, None, &anim, true, ms(6750));
+    let leaving = hover_lift(&effects, "b", &anim, ms(6800)).expect("finishing");
+    assert!(!advance_hover_effects(
+        &mut effects,
+        Some("b"),
+        &anim,
+        true,
+        ms(6800)
+    ));
+    let resumed = hover_lift(&effects, "b", &anim, ms(6800)).expect("looping again");
+    assert!((leaving - resumed).abs() < 0.01, "{leaving} -> {resumed}");
+    assert!(hover_lift(&effects, "b", &anim, ms(30_300)).is_some());
 }
 
 #[test]
