@@ -146,7 +146,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     fs::create_dir_all(&output).map_err(|error| error.to_string())?;
     let staging = output.join(format!("transform-build-{arch}-{}", std::process::id()));
     fs::create_dir(&staging).map_err(|error| error.to_string())?;
-    let result = (|| {
+    let result: Result<(), String> = (|| {
         let license = root.join("LICENSE");
         let rtf = staging.join("License.rtf");
         let license_text = fs::read_to_string(&license).map_err(|error| error.to_string())?;
