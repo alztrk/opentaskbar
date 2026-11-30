@@ -39,7 +39,9 @@ fn checksums(directory: &Path) -> Result<BTreeMap<String, String>, String> {
             && hash
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
-        if !valid_hash || asset.is_empty() || asset.contains(['/', '\\', ':'])
+        if !valid_hash
+            || asset.is_empty()
+            || asset.contains(['/', '\\', ':'])
             || map.insert(asset.to_owned(), hash.to_owned()).is_some()
         {
             return Err(format!("invalid or duplicate checksum row: {line}"));
@@ -183,7 +185,11 @@ pub fn run(tag: Option<String>, output_dir: Option<String>) -> Result<String, Ve
     }
     for ((url, hash), arch) in urls.iter().zip(sha_lines.iter()).zip(["x64", "x86"]) {
         let asset = asset_name(url);
-        if url != &format!("https://github.com/alztrk/opentaskbar/releases/download/{tag}/OpenTaskbar-{tag}-win-{arch}.msi") {
+        if url
+            != &format!(
+                "https://github.com/alztrk/opentaskbar/releases/download/{tag}/OpenTaskbar-{tag}-win-{arch}.msi"
+            )
+        {
             failures.push(format!(
                 "winget installer URL must point at the {tag} release: {asset}"
             ));
@@ -221,7 +227,11 @@ pub fn run(tag: Option<String>, output_dir: Option<String>) -> Result<String, Ve
             continue;
         };
         let asset = asset_name(url);
-        if url != format!("https://github.com/alztrk/opentaskbar/releases/download/{tag}/OpenTaskbar-{tag}-win-{arch}.zip") {
+        if url
+            != format!(
+                "https://github.com/alztrk/opentaskbar/releases/download/{tag}/OpenTaskbar-{tag}-win-{arch}.zip"
+            )
+        {
             failures.push(format!(
                 "Scoop URL must point at the {tag} release: {asset}"
             ));

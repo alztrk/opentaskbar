@@ -65,7 +65,10 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         }
     }
     if !dry_run {
-        println!("Release completed in {:.2}s", started.elapsed().as_secs_f64());
+        println!(
+            "Release completed in {:.2}s",
+            started.elapsed().as_secs_f64()
+        );
     }
     Ok(())
 }

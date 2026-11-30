@@ -13,7 +13,12 @@ pub(super) fn validate(command: &str, args: &[String]) -> Result<(), String> {
         ),
         "all" => (
             &["--tag", "--commit"],
-            &["--install-tool", "--skip-target-install", "--prerelease", "--dry-run"],
+            &[
+                "--install-tool",
+                "--skip-target-install",
+                "--prerelease",
+                "--dry-run",
+            ],
         ),
         "manifests" | "validate-manifests" => (&["--tag"], &[]),
         "clean" => (&[], &["--yes", "--dry-run"]),
@@ -31,7 +36,9 @@ pub(super) fn validate(command: &str, args: &[String]) -> Result<(), String> {
             return Err(format!("duplicate option: {arg}"));
         }
         if values.contains(&arg.as_str()) {
-            let value = iter.next().ok_or_else(|| format!("{arg} requires a value"))?;
+            let value = iter
+                .next()
+                .ok_or_else(|| format!("{arg} requires a value"))?;
             if value.is_empty() || value.starts_with('-') {
                 return Err(format!("{arg} requires a value"));
             }

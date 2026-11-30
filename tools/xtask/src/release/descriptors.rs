@@ -52,9 +52,8 @@ pub(super) fn generate(output: &Path, tag: &str) -> Result<(), String> {
         "{common}PackageLocale: en-US\nPublisher: alztrk\nPackageName: OpenTaskbar\nLicense: MIT\nShortDescription: A customizable Windows desktop dock.\nManifestVersion: 1.10.0\n"
     );
     let default = format!("{locale}ManifestType: defaultLocale\n");
-    let version_manifest = format!(
-        "{common}DefaultLocale: en-US\nManifestType: version\nManifestVersion: 1.10.0\n"
-    );
+    let version_manifest =
+        format!("{common}DefaultLocale: en-US\nManifestType: version\nManifestVersion: 1.10.0\n");
     let mut architectures = serde_json::Map::new();
     for (key, arch) in [("64bit", "x64"), ("32bit", "x86")] {
         let name = format!("OpenTaskbar-{tag}-win-{arch}.zip");
@@ -87,8 +86,11 @@ pub(super) fn generate(output: &Path, tag: &str) -> Result<(), String> {
         fs::write(output.join(format!("OpenTaskbar-{tag}-{suffix}")), content)
             .map_err(|error| error.to_string())?;
     }
-    let message =
-        crate::manifests::run(Some(tag.to_owned()), Some(output.to_string_lossy().into_owned())).map_err(|errors| errors.join("\n"))?;
+    let message = crate::manifests::run(
+        Some(tag.to_owned()),
+        Some(output.to_string_lossy().into_owned()),
+    )
+    .map_err(|errors| errors.join("\n"))?;
     println!("{message}");
     Ok(())
 }
@@ -107,15 +109,30 @@ pub(super) fn validate_command(args: &[String]) -> Result<(), String> {
     let stage = super::workspace::Stage::new(&root.join("artifacts"), "winget-validate")?;
     for (suffix, name) in [
         ("winget-version.yaml", "OpenTaskbar.OpenTaskbar.yaml"),
-        ("winget-installer.yaml", "OpenTaskbar.OpenTaskbar.installer.yaml"),
-        ("winget-default.yaml", "OpenTaskbar.OpenTaskbar.locale.en-US.yaml"),
+        (
+            "winget-installer.yaml",
+            "OpenTaskbar.OpenTaskbar.installer.yaml",
+        ),
+        (
+            "winget-default.yaml",
+            "OpenTaskbar.OpenTaskbar.locale.en-US.yaml",
+        ),
     ] {
-        fs::copy(output.join(format!("OpenTaskbar-{tag}-{suffix}")), stage.path().join(name))
-            .map_err(|error| error.to_string())?;
+        fs::copy(
+            output.join(format!("OpenTaskbar-{tag}-{suffix}")),
+            stage.path().join(name),
+        )
+        .map_err(|error| error.to_string())?;
     }
     super::execute(
         &root,
         Path::new("winget"),
-        &["validate", stage.path().to_str().ok_or("invalid validation directory")?],
+        &[
+            "validate",
+            stage
+                .path()
+                .to_str()
+                .ok_or("invalid validation directory")?,
+        ],
     )
 }

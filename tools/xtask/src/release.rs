@@ -116,7 +116,15 @@ fn build(options: &Options) -> Result<(), String> {
     execute(
         &root,
         Path::new("cargo"),
-        &["build", "--locked", "-p", "opentaskbar-app", "--release", "--target", target],
+        &[
+            "build",
+            "--locked",
+            "-p",
+            "opentaskbar-app",
+            "--release",
+            "--target",
+            target,
+        ],
     )?;
     let source = root
         .join("artifacts/cargo")
@@ -172,8 +180,13 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     {
         cli::validate(command, &args[1..])?;
     }
-    let read_only = args.iter().any(|arg| matches!(arg.as_str(), "--help" | "-h" | "--dry-run"))
-        || matches!(args.first().map(String::as_str), None | Some("help" | "doctor" | "verify" | "tag"));
+    let read_only = args
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "--help" | "-h" | "--dry-run"))
+        || matches!(
+            args.first().map(String::as_str),
+            None | Some("help" | "doctor" | "verify" | "tag")
+        );
     if read_only {
         return dispatch(args);
     }

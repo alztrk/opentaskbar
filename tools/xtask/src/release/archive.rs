@@ -96,7 +96,9 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
 
 pub(super) fn package(args: &[String]) -> Result<(), String> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("Usage: cargo xtask release package --tag TAG [--commit SHA] [--complete] [--prerelease] [--dry-run]");
+        println!(
+            "Usage: cargo xtask release package --tag TAG [--commit SHA] [--complete] [--prerelease] [--dry-run]"
+        );
         return Ok(());
     }
     let tag = crate::option(args, "tag").ok_or("--tag is required")?;
@@ -110,7 +112,10 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
     crate::version::run(Some(&tag)).map_err(|errors| errors.join("\n"))?;
     let root = crate::repo_root();
     let commit = super::provenance::commit(&root)?;
-    if requested_commit.as_ref().is_some_and(|value| value != &commit) {
+    if requested_commit
+        .as_ref()
+        .is_some_and(|value| value != &commit)
+    {
         return Err("--commit does not match the source checkout".to_owned());
     }
     let live = root.join("artifacts/release");
@@ -155,7 +160,10 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
                 };
                 let kind = if name == format!("{base}.msi") {
                     "rust-installer"
-                } else if cultures.iter().filter(|culture| culture.as_str() != "en-US").any(|culture| name == format!("{base}-{culture}.mst"))
+                } else if cultures
+                    .iter()
+                    .filter(|culture| culture.as_str() != "en-US")
+                    .any(|culture| name == format!("{base}-{culture}.mst"))
                 {
                     "rust-installer-transform"
                 } else {
@@ -325,7 +333,8 @@ pub(super) fn verify_command(args: &[String]) -> Result<(), String> {
     verify(&output)?;
     let manifest: Value = serde_json::from_slice(
         &fs::read(output.join("release-manifest.json")).map_err(|error| error.to_string())?,
-    ).map_err(|error| error.to_string())?;
+    )
+    .map_err(|error| error.to_string())?;
     for (option, field) in [("tag", "tag"), ("commit", "commit")] {
         if let Some(value) = crate::option(args, option)
             && manifest[field].as_str() != Some(value.as_str())
@@ -343,15 +352,26 @@ pub(super) fn verify_command(args: &[String]) -> Result<(), String> {
             for ext in ["exe", "zip", "msi"] {
                 expected.insert(format!("{base}.{ext}"));
             }
-            for culture in cultures.iter().filter(|culture| culture.as_str() != "en-US") {
+            for culture in cultures
+                .iter()
+                .filter(|culture| culture.as_str() != "en-US")
+            {
                 expected.insert(format!("{base}-{culture}.mst"));
             }
             expected.insert(format!("OpenTaskbar_{version}.0_{arch}.msix"));
         }
-        let entries = manifest["assets"].as_array().ok_or("missing manifest assets")?;
-        let actual = entries.iter().map(|entry| {
-            entry["name"].as_str().map(str::to_owned).ok_or("missing asset name")
-        }).collect::<Result<std::collections::BTreeSet<_>, _>>()?;
+        let entries = manifest["assets"]
+            .as_array()
+            .ok_or("missing manifest assets")?;
+        let actual = entries
+            .iter()
+            .map(|entry| {
+                entry["name"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or("missing asset name")
+            })
+            .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
         if actual != expected {
             return Err("release asset inventory is incomplete or unexpected".to_owned());
         }
@@ -407,7 +427,8 @@ mod tests {
         write(
             &path.join("release-manifest.json"),
             &json!({"assets": [entry]}).to_string(),
-        ).expect("manifest");
+        )
+        .expect("manifest");
         assert!(verify(path).is_ok());
         write(&path.join("checksums.txt"), &row.repeat(2)).expect("duplicate");
         assert!(verify(path).is_err());
@@ -415,5 +436,4 @@ mod tests {
         fs::write(&file, b"modified").expect("tamper fixture");
         assert!(verify(path).is_err());
     }
-
 }

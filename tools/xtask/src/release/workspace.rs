@@ -53,7 +53,10 @@ impl Stage {
     pub(super) fn promote(&self, live: &Path) -> Result<(), String> {
         let backup = live.with_extension("backup");
         if backup.exists() {
-            return Err(format!("recover or remove {} before packaging", backup.display()));
+            return Err(format!(
+                "recover or remove {} before packaging",
+                backup.display()
+            ));
         }
         if live.exists() {
             fs::rename(live, &backup).map_err(|error| error.to_string())?;
@@ -62,7 +65,10 @@ impl Stage {
             if backup.exists()
                 && let Err(restore) = fs::rename(&backup, live)
             {
-                return Err(format!("promotion failed: {error}; restore {} manually: {restore}", backup.display()));
+                return Err(format!(
+                    "promotion failed: {error}; restore {} manually: {restore}",
+                    backup.display()
+                ));
             }
             return Err(format!("promotion failed: {error}"));
         }
@@ -111,8 +117,8 @@ mod tests {
 
     #[test]
     fn promotion_replaces_old_bundle_and_lock_is_exclusive() {
-        let directory = Stage::new(&std::env::temp_dir(), "release-workspace-test")
-            .expect("test directory");
+        let directory =
+            Stage::new(&std::env::temp_dir(), "release-workspace-test").expect("test directory");
         let root = directory.path();
         let lock = Lock::acquire(root).expect("first lock");
         assert!(Lock::acquire(root).is_err());
