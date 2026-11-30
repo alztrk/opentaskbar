@@ -13,6 +13,10 @@
     clippy::let_underscore_untyped
 )]
 
+// The existing workspace ZIP and JSON dependencies transitively require two syn
+// majors. cargo-deny still reports multiple versions and checks advisories.
+#![allow(clippy::multiple_crate_versions)]
+
 mod guards;
 mod i18n_lint;
 mod locale;

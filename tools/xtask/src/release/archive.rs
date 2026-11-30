@@ -143,7 +143,11 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
                 };
                 let kind = if name == format!("{base}.msi") {
                     "rust-installer"
-                } else if name.starts_with(&format!("{base}-")) && name.ends_with(".mst") {
+                } else if name.starts_with(&format!("{base}-"))
+                    && path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("mst"))
+                {
                     "rust-installer-transform"
                 } else {
                     continue;
@@ -193,10 +197,11 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
         let digest = asset["sha256"].as_str().ok_or("missing asset hash")?;
         checksums.insert(name, digest);
     }
-    let lines = checksums
-        .iter()
-        .map(|(name, digest)| format!("{digest} *{name}\n"))
-        .collect::<String>();
+    use std::fmt::Write as _;
+    let mut lines = String::new();
+    for (name, digest) in &checksums {
+        writeln!(&mut lines, "{digest} *{name}").map_err(|error| error.to_string())?;
+    }
     write(&output.join("checksums.txt"), &lines)?;
     let has_msi = assets.iter().any(|asset| asset["kind"] == "rust-installer");
     let mut manifest = json!({

@@ -1,5 +1,6 @@
 //! Generate package-manager descriptors from verified release checksums.
 
+use std::fmt::Write as _;
 use std::fs;
 
 use serde_json::json;
@@ -35,7 +36,11 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     for arch in ["x64", "x86"] {
         let name = format!("OpenTaskbar-{tag}-win-{arch}.msi");
         let hash = lookup(&name)?;
-        installer.push_str(&format!("- Architecture: {arch}\n  InstallerUrl: {base}/{tag}/{name}\n  InstallerSha256: {hash}\n"));
+        writeln!(
+            installer,
+            "- Architecture: {arch}\n  InstallerUrl: {base}/{tag}/{name}\n  InstallerSha256: {hash}"
+        )
+        .map_err(|error| error.to_string())?;
     }
     installer.push_str("ManifestType: installer\nManifestVersion: 1.10.0\n");
     let locale = format!(

@@ -47,7 +47,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
                 if !matches!(value.as_str(), "x64" | "x86") {
                     return Err(format!("unsupported architecture: {value}"));
                 }
-                options.arch = value.clone();
+                options.arch.clone_from(value);
             }
             "--skip-target-install" => options.skip_target_install = true,
             "--dry-run" => options.dry_run = true,
