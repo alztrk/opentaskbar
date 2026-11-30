@@ -1319,7 +1319,8 @@ pub fn show_app_context_menu(
     // Keep the command map and session local to this popup, including cancellation.
     let mut jump_commands = HashMap::new();
     let mut jump_session = None;
-    let identity_hwnd = app_window.unwrap_or(hwnd);
+    // A closed pinned app must resolve its shortcut, not the dock's own HWND.
+    let identity_hwnd = app_window.unwrap_or(0);
     if let Some(list) =
         crate::platform::jumplist::read_jump_list(identity_hwnd, Some(app_launch_path))
     {
