@@ -787,11 +787,7 @@ impl DockState {
         self.update_widget_shrink();
         let mut changed = false;
         let mut width_changed = false;
-        let widget_h = design::widget_height_dips(
-            self.effective
-                .height_dips
-                .unwrap_or_else(|| pill_height_dips(&self.settings)),
-        );
+        let widget_h = layout::size_profile(&self.settings).cell;
         let mut key_scratch = String::with_capacity(256);
         let chrome = dcomp::ChipChrome::for_dock(&self.settings);
         let live_widths: Vec<f32> = self
