@@ -103,7 +103,8 @@ pub fn fisheye_target_scale(
         return 1.0;
     };
     let cell = size_profile(settings).cell + slot_gap(settings);
-    let radius = influence_radius_for_expansion(cell, expansion_fraction);
+    let reach = settings.icon_animations.sanitized().magnify_range as f32 / 100.0;
+    let radius = influence_radius_for_expansion(cell, expansion_fraction) * reach;
     compute_target_scale((mx - center_x).abs(), radius, configured_max)
 }
 

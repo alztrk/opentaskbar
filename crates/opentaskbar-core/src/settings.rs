@@ -20,12 +20,14 @@ use serde_json::{Map, Value, json};
 
 // ---- WIP helpers kept from the pre-integration port ----
 
+mod animation;
 mod flags;
 mod helpers;
 mod model;
 mod schema;
 mod validate;
 
+pub use self::animation::*;
 pub use self::flags::*;
 pub use self::helpers::*;
 pub use self::model::*;

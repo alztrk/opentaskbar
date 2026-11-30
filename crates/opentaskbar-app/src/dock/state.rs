@@ -225,6 +225,9 @@ pub struct DockSlot {
     pub(crate) bounce_kind: BounceKind,
     pub(crate) open_started: Option<Instant>,
     pub(crate) close_started: Option<Instant>,
+    /// Lengths of this slot's arrival and departure animations.
+    pub(crate) open_duration: Duration,
+    pub(crate) close_duration: Duration,
     pub(crate) indicator_presence: f32,
     pub(crate) indicator_presence_vel: f32,
     pub(crate) indicator_active: f32,
@@ -257,9 +260,9 @@ impl DockSlot {
 
     pub(crate) fn layout_fraction(&self, now: Instant) -> f32 {
         if self.is_exiting() {
-            1.0 - close_progress(self.close_started, now)
+            1.0 - close_progress(self.close_started, self.close_duration, now)
         } else if self.open_started.is_some() {
-            cubic_ease_out(open_progress(self.open_started, now))
+            cubic_ease_out(open_progress(self.open_started, self.open_duration, now))
         } else {
             1.0
         }
@@ -650,6 +653,8 @@ pub struct DockState {
     pub(crate) settings_reload_pending: bool,
     /// A live resize is in progress; `TIMER_SIZE_SETTLE` finishes it.
     pub(crate) size_settle_pending: bool,
+    /// Mouse-over effect of the icon under the pointer.
+    pub(crate) hover_effect: Option<HoverEffect>,
     /// Rate-limits animation wake-ups to one per VSync frame (>=8 ms).
     pub(crate) last_animation_request: Option<Instant>,
     /// Dynamic Island page/expanded state (headless policy, shared with the dock host).
@@ -1108,7 +1113,7 @@ impl DockState {
             stack_drag: None,
             resize_drag: None,
             keyboard_idx: None,
-            session_max_scale: layout::HOVER_SCALE,
+            session_max_scale: layout::MAX_FISHEYE_SCALE,
             hover_rest_sm: None,
             fisheye_shift: 0.0,
             fisheye_anchor_x: None,
@@ -1145,6 +1150,7 @@ impl DockState {
             last_mouse_move: None,
             settings_reload_pending: false,
             size_settle_pending: false,
+            hover_effect: None,
             last_animation_request: None,
             island: IslandState::new(Vec::new()),
             scroll_offset: 0.0,

@@ -58,8 +58,8 @@ pub const SMALL_DOCK_SHELF_DIPS: f32 = 48.0;
 /// Shelf height an icon cannot use on a regular dock: the inset above it plus
 /// the indicator below, less half a DIP of tolerated overlap.
 pub const ICON_RESERVED_SHELF_DIPS: f32 = 11.0;
-/// `DockMetrics.HoverScale` ceiling — magnification never exceeds 1.5x.
-pub const MAX_FISHEYE_SCALE: f32 = 1.5;
+/// Magnification never exceeds 2x (the presets stop at `HOVER_SCALE`).
+pub const MAX_FISHEYE_SCALE: f32 = 2.0;
 /// `DockMetrics.AutoHideDelayMs`: delayed hide after the pointer leaves the dock.
 pub const AUTOHIDE_DELAY_MS: u64 = 400;
 /// `DockScrollViewer`: one wheel notch advances two cells.

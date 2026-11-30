@@ -475,7 +475,9 @@ impl DockState {
         } else {
             (icon_top - 4.0).max(0.0)
         };
-        compute_safe_lift(slot.scale, max_scale, profile.icon, headroom)
+        let max_lift = self.settings.icon_animations.sanitized().magnify_lift as f32
+            * layout::small_dock_factor(pill_h);
+        layout::compute_safe_lift_with(max_lift, slot.scale, max_scale, profile.icon, headroom)
     }
 
     /// Same as `live_scroll_metrics`, but reuses pill geometry the caller has already computed.

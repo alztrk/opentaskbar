@@ -105,50 +105,40 @@ pub fn merge_slot_badge(title_badge: u32, alert_badge: u32) -> u32 {
     }
 }
 
-pub fn open_progress(started: Option<Instant>, now: Instant) -> f32 {
+pub fn open_progress(started: Option<Instant>, duration: Duration, now: Instant) -> f32 {
     started.map_or(1.0, |started| {
-        (now.saturating_duration_since(started).as_secs_f32() / OPEN_DURATION.as_secs_f32())
+        (now.saturating_duration_since(started).as_secs_f32() / duration.as_secs_f32().max(0.001))
             .clamp(0.0, 1.0)
     })
 }
 
-pub fn slot_bounce_offset_dips(
+/// Pose of the launch or restore effect on a slot, `None` when it is over.
+pub fn slot_click_pose(
+    animations: &IconAnimationSettings,
     started: Option<Instant>,
     kind: BounceKind,
     now: Instant,
-) -> Option<f32> {
-    let started = started?;
-    let duration = match kind {
-        BounceKind::Launch => LAUNCH_BOUNCE_DURATION_SECS,
-        BounceKind::Restore => RESTORE_HOP_DURATION_SECS,
+) -> Option<IconPose> {
+    let (anim, jump) = match kind {
+        BounceKind::Launch => (&animations.launch, LAUNCH_JUMP_DIPS),
+        BounceKind::Restore => (&animations.restore, RESTORE_JUMP_DIPS),
     };
-    let tau = now.saturating_duration_since(started).as_secs_f32() / duration;
-    if !tau.is_finite() || tau >= 1.0 {
-        return None;
-    }
-    let dips = match kind {
-        BounceKind::Launch => launch_bounce_dips(tau),
-        BounceKind::Restore => restore_hop_dips(tau),
-    };
-    Some(dips)
+    event_pose(anim, jump, Duration::ZERO, started, now)
 }
 
-/// 3 gentle pulse hops over `4.5s` (`1.5s` cadence, `0.55s` parabolic arc), then `0.0`.
-pub fn attention_hop_dips(started: Option<Instant>, now: Instant) -> f32 {
-    let Some(started) = started else {
-        return 0.0;
-    };
-    let elapsed = now.saturating_duration_since(started).as_secs_f32();
-    if !elapsed.is_finite() || elapsed <= 0.0 || elapsed >= ATTENTION_DURATION_SECS {
-        return 0.0;
-    }
-    let cycle = elapsed % 1.5;
-    if cycle < 0.55 {
-        let u = cycle / 0.55;
-        4.0 * 6.5 * u * (1.0 - u)
-    } else {
-        0.0
-    }
+/// Pose of the attention effect on a slot, `None` when it is over.
+pub fn slot_attention_pose(
+    animations: &IconAnimationSettings,
+    started: Option<Instant>,
+    now: Instant,
+) -> Option<IconPose> {
+    event_pose(
+        &animations.attention,
+        ATTENTION_JUMP_DIPS,
+        ATTENTION_PAUSE,
+        started,
+        now,
+    )
 }
 
 /// Returns `Some(target_idx)` when a dragged pinned icon's center sits inside
@@ -995,6 +985,8 @@ pub fn build_slots_for(
                     bounce_kind: old.bounce_kind,
                     open_started: old.open_started,
                     close_started: None,
+                    open_duration: appear_duration(&settings.icon_animations.appear),
+                    close_duration: vanish_duration(&settings.icon_animations.vanish),
                     indicator_presence: old.indicator_presence,
                     indicator_presence_vel: old.indicator_presence_vel,
                     indicator_active: old.indicator_active,
@@ -1113,6 +1105,8 @@ pub fn build_slots_for(
                     bounce_kind: old.bounce_kind,
                     open_started: old.open_started,
                     close_started: None,
+                    open_duration: appear_duration(&settings.icon_animations.appear),
+                    close_duration: vanish_duration(&settings.icon_animations.vanish),
                     indicator_presence: old.indicator_presence,
                     indicator_presence_vel: old.indicator_presence_vel,
                     indicator_active: old.indicator_active,
@@ -1182,6 +1176,8 @@ pub fn build_slots_for(
             bounce_kind: BounceKind::Launch,
             open_started: animate_new.then_some(now),
             close_started: None,
+            open_duration: appear_duration(&settings.icon_animations.appear),
+            close_duration: vanish_duration(&settings.icon_animations.vanish),
             indicator_presence: if running { 1.0 } else { 0.0 },
             indicator_presence_vel: 0.0,
             indicator_active: if running && is_foreground { 1.0 } else { 0.0 },
@@ -1240,6 +1236,8 @@ pub fn build_slots_for(
             bounce_kind: BounceKind::Launch,
             open_started: animate_new.then_some(now),
             close_started: None,
+            open_duration: appear_duration(&settings.icon_animations.appear),
+            close_duration: vanish_duration(&settings.icon_animations.vanish),
             indicator_presence: if animate_new {
                 0.0
             } else if running {
@@ -1409,6 +1407,8 @@ pub fn collapse_app_groups(
             slide_x: old.map_or(0.0, |o| o.slide_x),
             bounce_started: old.and_then(|o| o.bounce_started),
             close_started: None,
+            open_duration: appear_duration(&settings.icon_animations.appear),
+            close_duration: vanish_duration(&settings.icon_animations.vanish),
             badge: merge_slot_badge(badge, alert_badge),
             slide_vel_x: old.map_or(0.0, |o| o.slide_vel_x),
             press_scale: old.map_or(1.0, |o| o.press_scale),
@@ -1454,10 +1454,10 @@ pub fn build_slots(
     build_slots_for(pins, running, prev, &DockSettings::default())
 }
 
-pub fn close_progress(started: Option<Instant>, now: Instant) -> f32 {
+pub fn close_progress(started: Option<Instant>, duration: Duration, now: Instant) -> f32 {
     started.map_or(0.0, |started| {
         let time = (now.saturating_duration_since(started).as_secs_f32()
-            / CLOSE_DURATION.as_secs_f32())
+            / duration.as_secs_f32().max(0.001))
         .min(1.0);
         // Smooth cubic ease-out so app-close shrink/fade decelerates naturally.
         1.0 - (1.0 - time).powi(3)
@@ -1468,10 +1468,11 @@ pub fn close_progress(started: Option<Instant>, now: Instant) -> f32 {
 /// after a `remove_on_next_frame` request so the slot can be dropped cleanly.
 pub fn close_needs_tick(
     started: Option<Instant>,
+    duration: Duration,
     now: Instant,
     remove_on_next_frame: bool,
 ) -> bool {
-    started.is_some() && (remove_on_next_frame || close_progress(started, now) < 1.0)
+    started.is_some() && (remove_on_next_frame || close_progress(started, duration, now) < 1.0)
 }
 
 pub fn last_window_closed(slot: &DockSlot, is_visible: impl Fn(usize) -> bool) -> bool {
@@ -1491,7 +1492,7 @@ pub fn keep_closing_slots(
 ) {
     for (index, old) in previous.iter().enumerate() {
         let started = match old.close_started {
-            Some(started) if now.saturating_duration_since(started) < CLOSE_DURATION => started,
+            Some(started) if now.saturating_duration_since(started) < old.close_duration => started,
             Some(_) => continue,
             None if last_window_closed(old, &is_visible) => now,
             None => continue,
@@ -1580,8 +1581,9 @@ pub fn compute_window_dips_with(
             0.0
         };
     let mag_headroom = if expands {
-        // `MagnificationExpandsDock` grows the surface itself: no headroom strip.
-        0.0
+        // `MagnificationExpandsDock` grows the surface itself: no headroom strip,
+        // beyond what a large custom magnification outgrows.
+        (profile.icon * peak - TOOLTIP_HEADROOM).max(0.0)
     } else if settings.magnification_enabled {
         (profile.icon * peak + 14.0).max(MAG_HEADROOM)
     } else {
@@ -1600,10 +1602,14 @@ pub fn compute_window_dips_with(
 
 /// Fisheye extra-scale ceiling above 1.0: never above `DockMetrics.HoverScale - 1.0 = 0.5`.
 pub fn profile_peak(settings: &DockSettings) -> f32 {
-    settings
-        .fisheye_intensity
-        .peak()
-        .clamp(0.0, MAX_FISHEYE_SCALE - 1.0)
+    match settings.icon_animations.sanitized().magnify_size {
+        Some(percent) => ((percent - 100) as f32 / 100.0).clamp(0.0, MAX_FISHEYE_SCALE - 1.0),
+        // The Low / Normal / Strong presets keep their original 1.5x ceiling.
+        None => settings
+            .fisheye_intensity
+            .peak()
+            .clamp(0.0, layout::HOVER_SCALE - 1.0),
+    }
 }
 
 /// Absolute fisheye peak scale factor (`1.0..=MAX_FISHEYE_SCALE`, e.g. 1.20 / 1.42 / 1.50).

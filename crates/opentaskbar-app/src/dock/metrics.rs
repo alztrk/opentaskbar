@@ -104,6 +104,16 @@ pub fn is_sizing_only_change(current: &DockSettings, next: &DockSettings) -> boo
     probe == *next
 }
 
+/// `true` when only the icon animation settings differ, which need no rebuild.
+pub fn is_animation_only_change(current: &DockSettings, next: &DockSettings) -> bool {
+    if current.icon_animations == next.icon_animations {
+        return false;
+    }
+    let mut probe = current.clone();
+    probe.icon_animations = next.icon_animations;
+    probe == *next
+}
+
 /// `DockSettings::extra` key of the "Compact AI usage" option.
 pub const AI_COMPACT_SETTING: &str = "AiUsageCompact";
 /// Width range of a collapsed AI usage chip, in chip layout DIPs.

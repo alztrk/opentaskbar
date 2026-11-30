@@ -572,7 +572,7 @@ pub enum ShellGlyph {
 
 #[derive(Default)]
 pub struct NodeState {
-    pub(crate) matrix: Cell<Option<[f32; 4]>>,
+    pub(crate) matrix: Cell<Option<[f32; 7]>>,
     pub(crate) alpha: Cell<Option<f32>>,
     pub(crate) content: Cell<Option<usize>>,
     pub(crate) clip: Cell<Option<usize>>,
@@ -612,23 +612,73 @@ pub struct VisualNode {
     pub(crate) opacity: Option<IDCompositionVisual3>,
 }
 
+/// `[M11, M12, M21, M22, M31, M32]` of a scale, then a translation, then a turn
+/// of `angle_degrees` about `center` (row vectors, as Direct2D uses them).
+pub fn rotated_matrix(
+    sx: f32,
+    sy: f32,
+    tx: f32,
+    ty: f32,
+    angle_degrees: f32,
+    center: (f32, f32),
+) -> [f32; 6] {
+    if angle_degrees == 0.0 {
+        return [sx, 0.0, 0.0, sy, tx, ty];
+    }
+    let (sin, cos) = angle_degrees.to_radians().sin_cos();
+    let (dx, dy) = (tx - center.0, ty - center.1);
+    [
+        sx * cos,
+        sx * sin,
+        -sy * sin,
+        sy * cos,
+        center.0 + dx * cos - dy * sin,
+        center.1 + dx * sin + dy * cos,
+    ]
+}
+
 impl VisualNode {
     pub fn set_transform(&self, sx: f32, sy: f32, tx: f32, ty: f32) {
-        if ![sx, sy, tx, ty].iter().all(|n| n.is_finite()) {
+        self.set_rotated_transform(sx, sy, tx, ty, 0.0, (0.0, 0.0));
+    }
+
+    /// Scales and positions the surface, then turns it `angle_degrees` about
+    /// `center` (parent pixels).
+    pub fn set_rotated_transform(
+        &self,
+        sx: f32,
+        sy: f32,
+        tx: f32,
+        ty: f32,
+        angle_degrees: f32,
+        center: (f32, f32),
+    ) {
+        if ![sx, sy, tx, ty, angle_degrees, center.0, center.1]
+            .iter()
+            .all(|n| n.is_finite())
+        {
             return;
         }
         let (sx, sy) = (sx.max(0.0), sy.max(0.0));
-        let key = [sx, sy, tx, ty];
+        // An upright node does not depend on the centre.
+        let upright = angle_degrees.rem_euclid(360.0) == 0.0;
+        let (angle, center) = if upright {
+            (0.0, (0.0, 0.0))
+        } else {
+            (angle_degrees, center)
+        };
+        let key = [sx, sy, tx, ty, angle, center.0, center.1];
         if self.state.matrix.get() == Some(key) {
             return;
         }
+        let [m11, m12, m21, m22, m31, m32] = rotated_matrix(sx, sy, tx, ty, angle, center);
         let mat = Matrix3x2 {
-            M11: sx,
-            M12: 0.0,
-            M21: 0.0,
-            M22: sy,
-            M31: tx,
-            M32: ty,
+            M11: m11,
+            M12: m12,
+            M21: m21,
+            M22: m22,
+            M31: m31,
+            M32: m32,
         };
         // SAFETY: `self.transform` is a live COM object owned by the UI thread.
         unsafe {

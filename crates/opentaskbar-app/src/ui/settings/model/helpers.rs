@@ -134,6 +134,7 @@ pub fn close_spawned_settings_windows() {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SettingsPage {
     Dock,
+    Animations,
     Widgets,
     DynamicIsland,
     Themes,
@@ -142,13 +143,19 @@ pub enum SettingsPage {
 }
 
 impl SettingsPage {
-    pub(crate) const TOP: [Self; 4] =
-        [Self::Dock, Self::Widgets, Self::DynamicIsland, Self::Themes];
+    pub(crate) const TOP: [Self; 5] = [
+        Self::Dock,
+        Self::Animations,
+        Self::Widgets,
+        Self::DynamicIsland,
+        Self::Themes,
+    ];
     pub(crate) const BOTTOM: [Self; 2] = [Self::Preferences, Self::About];
 
     pub(crate) fn title(self) -> String {
         match self {
             Self::Dock => loc::t("Dock"),
+            Self::Animations => loc::t("Animations"),
             Self::Widgets => loc::t("Widgets"),
             Self::DynamicIsland => loc::t("DynamicIslandTitle"),
             Self::Themes => loc::t("Themes"),
@@ -160,6 +167,7 @@ impl SettingsPage {
     pub(crate) fn icon(self) -> crate::design::icons::AppIcon {
         match self {
             Self::Dock => crate::design::icons::AppIcon::NavDock,
+            Self::Animations => crate::design::icons::AppIcon::Activity,
             Self::Widgets => crate::design::icons::AppIcon::NavWidgets,
             Self::DynamicIsland => crate::design::icons::AppIcon::NavDynamicIsland,
             Self::Themes => crate::design::icons::AppIcon::NavThemes,
@@ -175,6 +183,7 @@ impl SettingsPage {
     pub(crate) fn description(self) -> String {
         match self {
             Self::Dock => loc::t("SettingsPageDockDescription"),
+            Self::Animations => loc::t("SettingsPageAnimationsDescription"),
             Self::Widgets => loc::t("SettingsPageWidgetsDescription"),
             Self::DynamicIsland => loc::t("DynamicIslandEnableDescription"),
             Self::Themes => loc::t("SettingsPageThemesDescription"),

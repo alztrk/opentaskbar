@@ -91,6 +91,23 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
         }
     };
 
+    // Animations
+    add(
+        SettingsPage::Animations,
+        "Animations",
+        &[
+            (
+                "Magnification",
+                "AnimMagnifySwitch",
+                "magnify zoom hover size spread speed lift",
+            ),
+            (
+                "AnimResetAll",
+                "",
+                "animation effect mouse-over launch bounce restore attention press close reset",
+            ),
+        ],
+    );
     // Dock — layout & dimensions
     add(
         SettingsPage::Dock,

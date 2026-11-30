@@ -182,6 +182,7 @@ fn every_shell_flyout_open_path_posts_the_anchor_request() {
         include_str!("../../../src/dock/slots.rs"),
         include_str!("../../../src/dock/visual.rs"),
         include_str!("../../../src/dock/autohide.rs"),
+        include_str!("../../../src/dock/effects.rs"),
         include_str!("../../../src/dock/sync.rs"),
         include_str!("../../../src/dock/sync/geometry.rs"),
         include_str!("../../../src/dock/sync/helpers.rs"),
@@ -703,6 +704,7 @@ fn wm_close_path_restores_taskbar_and_quits() {
         include_str!("../../../src/dock/slots.rs"),
         include_str!("../../../src/dock/visual.rs"),
         include_str!("../../../src/dock/autohide.rs"),
+        include_str!("../../../src/dock/effects.rs"),
         include_str!("../../../src/dock/sync.rs"),
         include_str!("../../../src/dock/sync/geometry.rs"),
         include_str!("../../../src/dock/sync/helpers.rs"),
@@ -802,6 +804,7 @@ fn dock_hotkey_starts_keyboard_navigation_not_focus_mode_toggle() {
         include_str!("../../../src/dock/slots.rs"),
         include_str!("../../../src/dock/visual.rs"),
         include_str!("../../../src/dock/autohide.rs"),
+        include_str!("../../../src/dock/effects.rs"),
         include_str!("../../../src/dock/sync.rs"),
         include_str!("../../../src/dock/sync/geometry.rs"),
         include_str!("../../../src/dock/sync/helpers.rs"),
@@ -864,6 +867,7 @@ fn gesture_timers_and_input_guards_are_wired_to_their_policies() {
         include_str!("../../../src/dock/slots.rs"),
         include_str!("../../../src/dock/visual.rs"),
         include_str!("../../../src/dock/autohide.rs"),
+        include_str!("../../../src/dock/effects.rs"),
         include_str!("../../../src/dock/sync.rs"),
         include_str!("../../../src/dock/sync/geometry.rs"),
         include_str!("../../../src/dock/sync/helpers.rs"),
@@ -935,6 +939,7 @@ fn secondary_docks_use_profile_shelf_and_fullscreen_guard() {
         include_str!("../../../src/dock/slots.rs"),
         include_str!("../../../src/dock/visual.rs"),
         include_str!("../../../src/dock/autohide.rs"),
+        include_str!("../../../src/dock/effects.rs"),
         include_str!("../../../src/dock/sync.rs"),
         include_str!("../../../src/dock/sync/geometry.rs"),
         include_str!("../../../src/dock/sync/helpers.rs"),
@@ -1011,6 +1016,7 @@ fn mirror_dock_registers_and_releases_its_own_appbar() {
         include_str!("../../../src/dock/slots.rs"),
         include_str!("../../../src/dock/visual.rs"),
         include_str!("../../../src/dock/autohide.rs"),
+        include_str!("../../../src/dock/effects.rs"),
         include_str!("../../../src/dock/sync.rs"),
         include_str!("../../../src/dock/sync/geometry.rs"),
         include_str!("../../../src/dock/sync/helpers.rs"),
@@ -1078,6 +1084,7 @@ fn window_picker_is_wired_to_app_click_group_row_and_secondary_slot() {
         include_str!("../../../src/dock/slots.rs"),
         include_str!("../../../src/dock/visual.rs"),
         include_str!("../../../src/dock/autohide.rs"),
+        include_str!("../../../src/dock/effects.rs"),
         include_str!("../../../src/dock/sync.rs"),
         include_str!("../../../src/dock/sync/geometry.rs"),
         include_str!("../../../src/dock/sync/helpers.rs"),
@@ -1148,6 +1155,7 @@ fn native_app_menu_wrappers_are_wired_into_the_context_menu() {
         include_str!("../../../src/dock/slots.rs"),
         include_str!("../../../src/dock/visual.rs"),
         include_str!("../../../src/dock/autohide.rs"),
+        include_str!("../../../src/dock/effects.rs"),
         include_str!("../../../src/dock/sync.rs"),
         include_str!("../../../src/dock/sync/geometry.rs"),
         include_str!("../../../src/dock/sync/helpers.rs"),
@@ -1227,6 +1235,7 @@ fn picker_is_gated_and_closed_on_session_settings_and_fullscreen() {
             include_str!("../../../src/dock/slots.rs"),
             include_str!("../../../src/dock/visual.rs"),
             include_str!("../../../src/dock/autohide.rs"),
+            include_str!("../../../src/dock/effects.rs"),
             include_str!("../../../src/dock/sync.rs"),
             include_str!("../../../src/dock/sync/geometry.rs"),
             include_str!("../../../src/dock/sync/helpers.rs"),
@@ -1300,6 +1309,7 @@ fn session_unlock_releases_physical_modifiers() {
         include_str!("../../../src/dock/slots.rs"),
         include_str!("../../../src/dock/visual.rs"),
         include_str!("../../../src/dock/autohide.rs"),
+        include_str!("../../../src/dock/effects.rs"),
         include_str!("../../../src/dock/sync.rs"),
         include_str!("../../../src/dock/sync/geometry.rs"),
         include_str!("../../../src/dock/sync/helpers.rs"),
@@ -1614,6 +1624,7 @@ fn dock_production_sources() -> String {
         include_str!("../../../src/dock/slots.rs"),
         include_str!("../../../src/dock/visual.rs"),
         include_str!("../../../src/dock/autohide.rs"),
+        include_str!("../../../src/dock/effects.rs"),
         include_str!("../../../src/dock/sync.rs"),
         include_str!("../../../src/dock/sync/geometry.rs"),
         include_str!("../../../src/dock/sync/helpers.rs"),
@@ -2688,18 +2699,17 @@ fn drag_merge_zone_target_uses_center_40_percent_for_pinned_slots_only() {
 
 #[test]
 fn attention_hop_pulses_within_window_and_stops_cleanly_at_zero_fps() {
+    let stock = IconAnimationSettings::default();
     let t0 = Instant::now();
-    assert_eq!(attention_hop_dips(Some(t0), t0), 0.0);
-    assert!(attention_hop_dips(Some(t0), t0 + Duration::from_millis(275)) > 5.0);
-    assert_eq!(
-        attention_hop_dips(Some(t0), t0 + Duration::from_millis(900)),
-        0.0
-    );
-    assert!(attention_hop_dips(Some(t0), t0 + Duration::from_millis(1775)) > 5.0);
-    assert_eq!(
-        attention_hop_dips(Some(t0), t0 + Duration::from_millis(4500)),
-        0.0
-    );
+    let lift = |ms| {
+        slot_attention_pose(&stock, Some(t0), t0 + Duration::from_millis(ms)).map(|pose| pose.lift)
+    };
+    assert_eq!(lift(0), Some(0.0));
+    assert!(lift(275).expect("first hop") > 5.0);
+    assert_eq!(lift(900), Some(0.0));
+    assert!(lift(1775).expect("second hop") > 5.0);
+    // Over: no pose, so no more frames are requested.
+    assert_eq!(lift(4500), None);
 }
 
 #[test]
@@ -3134,4 +3144,246 @@ fn compact_ai_usage_is_off_until_chosen() {
         .extra
         .insert(AI_COMPACT_SETTING.to_owned(), serde_json::json!(true));
     assert!(compact_ai_enabled(&settings));
+}
+
+fn event(effect: IconEffect, strength: i32) -> opentaskbar_core::settings::EventAnimation {
+    let mut anim = opentaskbar_core::settings::EventAnimation::new(effect, 600, 1);
+    anim.strength = strength;
+    anim
+}
+
+#[test]
+fn default_effects_reproduce_the_stock_motion() {
+    let stock = IconAnimationSettings::default();
+    let t0 = Instant::now();
+    let click = |kind, ms| slot_click_pose(&stock, Some(t0), kind, t0 + Duration::from_millis(ms));
+    // The two-arc launch bounce over 680 ms and the 3 DIP restore hop.
+    for ms in [60, 200, 330, 500, 640] {
+        let expected = layout::launch_bounce_dips(ms as f32 / 680.0);
+        let lift = click(BounceKind::Launch, ms).expect("launching").lift;
+        assert!((lift - expected).abs() < 0.01, "{ms}: {lift} != {expected}");
+    }
+    let hop = click(BounceKind::Restore, 130).expect("restoring").lift;
+    assert!((hop - 3.0).abs() < 0.01, "{hop}");
+    assert_eq!(click(BounceKind::Launch, 680), None);
+    assert_eq!(click(BounceKind::Restore, 260), None);
+    assert_eq!(stock.mouseover.effect, IconEffect::None);
+    assert_eq!(appear_duration(&stock.appear), Duration::from_millis(220));
+    assert_eq!(vanish_duration(&stock.vanish), CLOSE_DURATION);
+    assert_eq!(press_scale_for(stock.press_depth), 0.86);
+    let (squish, push) = tap_impulse(stock.press_depth);
+    assert!((squish - 0.92).abs() < 0.001 && (push + 1.8).abs() < 0.001);
+
+    // New icons grow from 45% and rise 8 DIP; closing ones shrink and sink.
+    let first = appear_pose(&stock.appear, 0.0);
+    assert!((first.scale_x - 0.45).abs() < 0.001 && first.lift == -8.0);
+    assert_eq!(appear_pose(&stock.appear, 1.0), IconPose::REST);
+    let half = vanish_pose(&stock.vanish, 0.5);
+    assert_eq!((half.scale_x, half.sink, half.opacity), (0.5, 0.11, 0.75));
+    let pinned = pinned_close_pose(&stock.vanish, 0.5);
+    assert!((pinned.scale_x - 0.84).abs() < 0.001 && (pinned.sink - 0.08).abs() < 0.001);
+}
+
+#[test]
+fn every_effect_starts_and_ends_at_rest() {
+    for effect in IconEffect::ALL {
+        let anim = event(effect, 100);
+        for t in [0.0, 1.0, -1.0, 2.0, f32::NAN] {
+            assert_eq!(
+                effect_pose(&anim, 13.0, t),
+                IconPose::REST,
+                "{effect:?} {t}"
+            );
+        }
+        // No visible jump into or out of the effect.
+        for t in [0.0005, 0.9995] {
+            let pose = effect_pose(&anim, 13.0, t);
+            let turn = pose.angle_degrees.rem_euclid(360.0);
+            assert!(turn.min(360.0 - turn) < 2.0, "{effect:?} {t}: {pose:?}");
+            assert!(
+                pose.lift.abs() < 0.1 && pose.shift.abs() < 0.2,
+                "{effect:?}: {pose:?}"
+            );
+            assert!((pose.scale_x - 1.0).abs() < 0.02, "{effect:?}: {pose:?}");
+            assert!((pose.opacity - 1.0).abs() < 0.02, "{effect:?}: {pose:?}");
+        }
+        let moves = (1..100).any(|i| effect_pose(&anim, 13.0, i as f32 / 100.0) != IconPose::REST);
+        assert_eq!(moves, effect != IconEffect::None, "{effect:?}");
+    }
+}
+
+#[test]
+fn strength_and_repeat_scale_an_effect() {
+    let peak = |strength| effect_pose(&event(IconEffect::Hop, strength), 10.0, 0.5).lift;
+    assert_eq!((peak(50), peak(100), peak(200)), (5.0, 10.0, 20.0));
+    // Spin strength counts whole turns.
+    let turned = |strength| effect_pose(&event(IconEffect::Spin, strength), 0.0, 0.5).angle_degrees;
+    assert_eq!((turned(100), turned(300)), (180.0, 540.0));
+
+    let mut anim = event(IconEffect::Hop, 100);
+    anim.repeat = 3;
+    assert_eq!(
+        event_total(&anim, Duration::ZERO),
+        Duration::from_millis(1800)
+    );
+    let t0 = Instant::now();
+    let at = |ms| {
+        event_pose(
+            &anim,
+            10.0,
+            Duration::ZERO,
+            Some(t0),
+            t0 + Duration::from_millis(ms),
+        )
+    };
+    assert!(at(1500).is_some_and(|pose| pose.lift > 9.0));
+    assert_eq!(at(1800), None);
+    assert_eq!(
+        event_total(&event(IconEffect::None, 100), Duration::ZERO),
+        Duration::ZERO
+    );
+}
+
+#[test]
+fn mouse_over_effect_starts_once_per_visit() {
+    let anim = event(IconEffect::Hop, 100);
+    let t0 = Instant::now();
+    let ms = |ms| t0 + Duration::from_millis(ms);
+    let mut state = None;
+    assert!(advance_hover_effect(
+        &mut state,
+        Some("a"),
+        &anim,
+        false,
+        t0
+    ));
+    // Resting on the icon neither restarts nor, once played, replays it.
+    assert!(!advance_hover_effect(
+        &mut state,
+        Some("a"),
+        &anim,
+        false,
+        ms(300)
+    ));
+    assert!(!advance_hover_effect(
+        &mut state,
+        Some("a"),
+        &anim,
+        false,
+        ms(900)
+    ));
+    assert!(
+        state
+            .as_ref()
+            .is_some_and(|h| h.pose(&anim, ms(900)).is_none())
+    );
+    // Leaving and returning plays it again; so does moving to another icon.
+    assert!(!advance_hover_effect(
+        &mut state,
+        None,
+        &anim,
+        false,
+        ms(1000)
+    ));
+    assert!(state.is_none());
+    assert!(advance_hover_effect(
+        &mut state,
+        Some("a"),
+        &anim,
+        false,
+        ms(1100)
+    ));
+    assert!(advance_hover_effect(
+        &mut state,
+        Some("b"),
+        &anim,
+        false,
+        ms(1200)
+    ));
+}
+
+#[test]
+fn looping_mouse_over_effect_finishes_its_play_after_the_pointer_leaves() {
+    let mut anim = event(IconEffect::Hop, 100);
+    anim.repeat = 4;
+    let t0 = Instant::now();
+    let ms = |ms| t0 + Duration::from_millis(ms);
+    let mut state = None;
+    advance_hover_effect(&mut state, Some("a"), &anim, true, t0);
+    let looping = state.as_ref().expect("started");
+    assert!(
+        looping
+            .pose(&anim, ms(60_300))
+            .is_some_and(|p| p.lift > 0.0)
+    );
+    // Leave 150 ms into a play: the same pose continues, then it ends.
+    let before = looping.pose(&anim, ms(6150)).expect("looping").lift;
+    advance_hover_effect(&mut state, None, &anim, true, ms(6150));
+    let leaving = state.as_ref().expect("finishing");
+    let after = leaving.pose(&anim, ms(6150)).expect("finishing").lift;
+    assert!((before - after).abs() < 0.01, "{before} -> {after}");
+    assert!(leaving.pose(&anim, ms(6590)).is_some());
+    assert!(leaving.pose(&anim, ms(6600)).is_none());
+}
+
+#[test]
+fn rotated_icon_matrix_keeps_its_centre_still() {
+    use dcomp::rotated_matrix;
+    assert_eq!(
+        rotated_matrix(2.0, 3.0, 10.0, 20.0, 0.0, (5.0, 5.0)),
+        [2.0, 0.0, 0.0, 3.0, 10.0, 20.0]
+    );
+    // A 64 px surface drawn at half size with its middle at (26, 36).
+    let [m11, m12, m21, m22, m31, m32] = rotated_matrix(0.5, 0.5, 10.0, 20.0, 90.0, (26.0, 36.0));
+    let map = |x: f32, y: f32| (x * m11 + y * m21 + m31, x * m12 + y * m22 + m32);
+    let centre = map(32.0, 32.0);
+    assert!((centre.0 - 26.0).abs() < 0.001 && (centre.1 - 36.0).abs() < 0.001);
+    // A quarter turn clockwise moves the top-left corner to the top right.
+    let corner = map(0.0, 0.0);
+    assert!((corner.0 - 42.0).abs() < 0.001 && (corner.1 - 20.0).abs() < 0.001);
+}
+
+#[test]
+fn custom_magnification_overrides_the_preset_and_may_exceed_it() {
+    let mut settings = DockSettings::default();
+    let stock = profile_max_scale(&settings);
+    settings.fisheye_intensity = opentaskbar_core::settings::FisheyeIntensity::Strong;
+    assert_eq!(
+        profile_max_scale(&settings),
+        1.5,
+        "presets keep their ceiling"
+    );
+    settings.icon_animations.magnify_size = Some(185);
+    assert!((profile_max_scale(&settings) - 1.85).abs() < 0.001);
+    settings.icon_animations.magnify_size = Some(900);
+    assert_eq!(profile_max_scale(&settings), 2.0);
+    settings.icon_animations.magnify_size = None;
+    settings.fisheye_intensity = opentaskbar_core::settings::FisheyeIntensity::default();
+    assert_eq!(profile_max_scale(&settings), stock);
+}
+
+#[test]
+fn animation_edits_apply_live_and_survive_the_settings_file() {
+    use opentaskbar_core::settings::{VanishEffect, load_from, save_to};
+
+    let dir = std::env::temp_dir().join(format!("opentaskbar-anim-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("settings.json");
+    save_to(&path, &DockSettings::default()).expect("save");
+    let current = load_from(&path);
+
+    let mut edited = current.clone();
+    edited.icon_animations.magnify_size = Some(170);
+    edited.icon_animations.launch.set_effect(IconEffect::Spin);
+    edited.icon_animations.vanish.effect = VanishEffect::Drop;
+    edited.icon_animations.mouseover_loops = true;
+    save_to(&path, &edited).expect("save");
+    let next = load_from(&path);
+    assert_eq!(next.icon_animations, edited.icon_animations);
+    assert!(is_animation_only_change(&current, &next));
+    assert!(!is_animation_only_change(&current, &current.clone()));
+    let mut mixed = next.clone();
+    mixed.dock_scale = 0.7;
+    assert!(!is_animation_only_change(&current, &mixed));
+    let _ = std::fs::remove_dir_all(&dir);
 }

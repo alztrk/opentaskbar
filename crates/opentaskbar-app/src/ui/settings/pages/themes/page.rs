@@ -762,6 +762,7 @@ impl SettingsView {
                                 self.settings.fisheye_intensity,
                                 |this, level, cx| {
                                     this.settings.fisheye_intensity = level;
+                                    this.settings.icon_animations.magnify_size = None;
                                     this.auto_save(cx);
                                 },
                                 cx,

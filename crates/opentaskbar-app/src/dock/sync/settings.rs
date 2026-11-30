@@ -26,6 +26,10 @@ impl DockState {
         }
         // A dragged slider reloads many times a second. Redraw only what depends
         // on size, and ignore a queued broadcast for a value already applied.
+        if is_animation_only_change(&self.settings, &next) {
+            self.apply_animations_live(next);
+            return;
+        }
         if is_sizing_only_change(&self.settings, &next) {
             self.apply_sizing_live(next);
             return;
@@ -174,6 +178,20 @@ impl DockState {
         self.scroll_target = clamped_scroll;
         self.update_visuals();
         // Re-arming the same timer id pushes the deadline back on every step.
+        self.size_settle_pending = true;
+        unsafe {
+            SetTimer(self.hwnd as HWND, TIMER_SIZE_SETTLE, SIZE_SETTLE_MS, None);
+        }
+    }
+
+    /// Takes new animation settings without rebuilding anything.
+    fn apply_animations_live(&mut self, next: DockSettings) {
+        self.settings = next;
+        self.hover_effect = None;
+        // A larger magnification needs more room above the dock.
+        self.sync_window_bounds();
+        self.update_visuals();
+        // Shares the settle timer, which also absorbs duplicate broadcasts.
         self.size_settle_pending = true;
         unsafe {
             SetTimer(self.hwnd as HWND, TIMER_SIZE_SETTLE, SIZE_SETTLE_MS, None);

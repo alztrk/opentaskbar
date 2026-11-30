@@ -1112,8 +1112,9 @@ impl DockState {
             );
             if animations_on {
                 // Inject crisp tap impulse so ultra-fast clicks always feel tactile.
-                slot.press_scale = slot.press_scale.min(0.92);
-                slot.press_vel = slot.press_vel.min(-1.8);
+                let (squish, push) = tap_impulse(self.settings.icon_animations.press_depth);
+                slot.press_scale = slot.press_scale.min(squish);
+                slot.press_vel = slot.press_vel.min(push);
                 if hwnds.is_empty() || shift {
                     // Cold launch or Shift+click new instance: 2-arc parabolic gravity bounce.
                     slot.bounce_started = Some(Instant::now());

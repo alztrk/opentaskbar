@@ -35,7 +35,8 @@ use std::time::{Duration, Instant};
 use opentaskbar_core::i18n as loc;
 use opentaskbar_core::settings::{
     self, AppTheme, AutoHideMode, DockContentAlignment, DockEdge, DockHeightMode, DockSettings,
-    DockWidthMode, MiddleClickAction, StartButtonAction, StartButtonPlacement, SurfaceBackground,
+    DockWidthMode, IconAnimationSettings, IconEffect, MiddleClickAction, StartButtonAction,
+    StartButtonPlacement, SurfaceBackground,
 };
 use opentaskbar_shell::flyout_reposition::FlyoutKind;
 use opentaskbar_shell::tracker::{self, RunningWindow};
@@ -132,6 +133,7 @@ use opentaskbar_core::wide;
 // Imported names above are shared with the submodules via `use crate::dock::*`.
 
 mod autohide;
+mod effects;
 mod flyouts;
 mod messages;
 mod metrics;
@@ -144,6 +146,7 @@ mod state;
 mod sync;
 mod visual;
 
+pub use self::effects::*;
 pub use self::messages::*;
 pub use self::metrics::*;
 pub use self::monitors::*;
@@ -159,11 +162,10 @@ const TOOLTIP_HEADROOM: f32 = 36.0;
 const MAG_HEADROOM: f32 = 26.0;
 // The magnification peak is read from `settings.fisheye_intensity.peak()`;
 // WS-D's expansion budget trims it to the free pill space at runtime.
-const LAUNCH_BOUNCE_DURATION_SECS: f32 = 0.68;
-const RESTORE_HOP_DURATION_SECS: f32 = 0.26;
-const OPEN_DURATION: Duration = Duration::from_millis(220);
+/// Stock new-icon and closing-icon lengths. The live values come from
+/// `DockSettings::icon_animations` and ride on each slot.
+#[cfg(test)]
 const CLOSE_DURATION: Duration = Duration::from_millis(240);
-const ATTENTION_DURATION_SECS: f32 = 4.5;
 const DRAG_THRESHOLD_PX: f32 = 6.0;
 const DRAG_MERGE_HOLD_MS: u32 = 220;
 const MERGE_TARGET_SCALE: f32 = 1.16;

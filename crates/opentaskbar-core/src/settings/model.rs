@@ -734,6 +734,8 @@ pub struct DockSettings {
     pub dock_scale: f64,
     /// Icon artwork size relative to the size preset (`1.0` = preset proportions).
     pub dock_icon_scale: f64,
+    /// Per-event dock icon effects and magnification tuning.
+    pub icon_animations: IconAnimationSettings,
     pub animations_enabled: bool,
     /// Target animation frame rate (`None` = monitor VSync/Hz, `Some(fps)` = `15..=monitor_hz`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -985,6 +987,7 @@ impl Default for DockSettings {
             dock_icon_padding: 0,
             dock_scale: 1.0,
             dock_icon_scale: 1.0,
+            icon_animations: IconAnimationSettings::default(),
             animations_enabled: true,
             animation_fps: None,
             magnification_enabled: true,

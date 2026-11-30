@@ -177,6 +177,7 @@ impl Render for SettingsView {
         } else {
             match self.page {
                 SettingsPage::Dock => self.render_dock(&t, cx),
+                SettingsPage::Animations => self.render_animations(&t, cx),
                 SettingsPage::Widgets => {
                     let columns = if content_width < px(WIDGET_COLUMNS_BREAKPOINT) {
                         1

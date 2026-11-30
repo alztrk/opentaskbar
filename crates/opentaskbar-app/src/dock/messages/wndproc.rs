@@ -1519,8 +1519,9 @@ impl DockState {
         let launch_path = slot.launch_path.clone();
         let hwnds = slot.hwnds();
         if animations_on {
-            slot.press_scale = slot.press_scale.min(0.92);
-            slot.press_vel = slot.press_vel.min(-1.8);
+            let (squish, push) = tap_impulse(self.settings.icon_animations.press_depth);
+            slot.press_scale = slot.press_scale.min(squish);
+            slot.press_vel = slot.press_vel.min(push);
             if hwnds.is_empty() {
                 slot.bounce_started = Some(Instant::now());
                 slot.bounce_kind = BounceKind::Launch;
@@ -1553,8 +1554,9 @@ impl DockState {
         let identities: Vec<(usize, u32)> = slot.windows.iter().map(|w| (w.hwnd, w.pid)).collect();
         let launch_path = slot.launch_path.clone();
         if animations_on {
-            slot.press_scale = slot.press_scale.min(0.92);
-            slot.press_vel = slot.press_vel.min(-1.8);
+            let (squish, push) = tap_impulse(self.settings.icon_animations.press_depth);
+            slot.press_scale = slot.press_scale.min(squish);
+            slot.press_vel = slot.press_vel.min(push);
             if hwnds.is_empty() || shift {
                 slot.bounce_started = Some(Instant::now());
                 slot.bounce_kind = BounceKind::Launch;
@@ -1669,7 +1671,7 @@ impl DockState {
                     self.update_hovered_index_from_mouse();
                     self.sync_preview_hover();
                     self.ensure_animation();
-                    self.session_max_scale = layout::HOVER_SCALE;
+                    self.session_max_scale = layout::MAX_FISHEYE_SCALE;
                 }
                 self.update_visuals();
             }

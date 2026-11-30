@@ -13,6 +13,10 @@ use crate::dock::*;
 impl DockState {
     pub(crate) fn update_visuals(&mut self) {
         let now = Instant::now();
+        if self.sync_hover_effect(now) {
+            self.ensure_animation();
+        }
+        let animations = self.settings.icon_animations.sanitized();
         let dpi = self.dpi;
         let profile = layout::size_profile(&self.settings);
         let base = profile.cell;
@@ -218,14 +222,7 @@ impl DockState {
             let press_dip_dips = (1.0 - press_factor) * 14.0;
             // Icon artwork is smaller than the cell (reference icon 28/34/38 vs cell 38/44/50).
             let dim = icon_size * self.slots[idx].scale * press_factor;
-            let bounce = slot_bounce_offset_dips(
-                self.slots[idx].bounce_started,
-                self.slots[idx].bounce_kind,
-                now,
-            )
-            .unwrap_or(0.0);
-            let attn_hop = attention_hop_dips(self.slots[idx].attention_started, now);
-            let total_hop = bounce + attn_hop;
+            let events = self.slot_event_pose(idx, &animations, now);
             let lift = self.slot_lift(&self.slots[idx]);
             let slide_x = self.slots[idx].slide_x;
             // `ApplicationIconProvider.UseHoverIcon`: only swap when a hover
@@ -245,31 +242,36 @@ impl DockState {
                 base_source
             };
             let source_ref = source_key.as_str();
-            let close = close_progress(self.slots[idx].close_started, now);
+            let close = close_progress(
+                self.slots[idx].close_started,
+                self.slots[idx].close_duration,
+                now,
+            );
             let exiting = self.slots[idx].is_exiting();
-            let open_p = open_progress(self.slots[idx].open_started, now);
             let opening = self.slots[idx].open_started.is_some() && !exiting;
-            let open_eased = cubic_ease_out(open_p);
-            let open_scale = if opening {
-                0.45 + 0.55 * open_eased
+            let arrival = if opening {
+                let progress = open_progress(
+                    self.slots[idx].open_started,
+                    self.slots[idx].open_duration,
+                    now,
+                );
+                appear_pose(&animations.appear, progress)
             } else {
-                1.0
+                IconPose::REST
             };
-            let open_rise = if opening {
-                (1.0 - open_eased) * 8.0
+            // An unpinned icon leaves the dock; a pinned one only dips.
+            let departure = if exiting {
+                vanish_pose(&animations.vanish, close)
+            } else if self.slots[idx].close_started.is_some() {
+                pinned_close_pose(&animations.vanish, close)
             } else {
-                0.0
+                IconPose::REST
             };
-            let desired_opacity = if exiting {
-                1.0 - close.powi(2)
-            } else if opening {
-                (open_p * 1.4).clamp(0.0, 1.0)
-            } else {
-                1.0
-            };
-            if exiting || opening || self.slot_visuals[idx].fading {
+            let pose = events.combine(arrival).combine(departure);
+            let desired_opacity = pose.opacity;
+            if desired_opacity < 1.0 || self.slot_visuals[idx].fading {
                 self.slot_visuals[idx].icon.set_opacity(desired_opacity);
-                self.slot_visuals[idx].fading = exiting || opening;
+                self.slot_visuals[idx].fading = desired_opacity < 1.0;
             }
 
             let loaded_icon = self.icon_surfaces.get(source_ref);
@@ -303,21 +305,17 @@ impl DockState {
                     badge.hide();
                 }
             } else {
-                let pulse = (close * std::f32::consts::PI).sin().max(0.0);
-                let (width, height, sink) = if exiting {
-                    // Uniform aspect-ratio shrink with gentle downward ease-out fade.
-                    let remaining = (1.0 - close).max(0.0);
-                    (dim * remaining, dim * remaining, dim * 0.22 * close)
-                } else {
-                    let s = dim * open_scale * (1.0 - 0.16 * pulse);
-                    (s, s, dim * 0.08 * pulse)
-                };
+                let (width, height, sink) =
+                    (dim * pose.scale_x, dim * pose.scale_y, dim * pose.sink);
                 let slot_center = cursor_x + slot_w * layout_frac * 0.5;
-                // Inward bounce away from the screen edge on every dock edge.
+                // Effects scale with the dock; positive lift moves away from the
+                // screen edge on every dock edge, shift runs along the dock.
+                let lift_away = bounce_direction(edge) * pose.lift * small;
+                let shift = pose.shift * small;
                 let (bounce_dx, bounce_dy) = if vertical {
-                    (bounce_direction(edge) * total_hop, 0.0)
+                    (lift_away, shift)
                 } else {
-                    (0.0, bounce_direction(edge) * total_hop)
+                    (shift, lift_away)
                 };
                 let has_secondary = self.slots[idx].secondary_icon_source.is_some();
                 let (pri_w, pri_h, pri_dx, pri_dy) = if has_secondary {
@@ -326,11 +324,7 @@ impl DockState {
                     (width, height, 0.0, 0.0)
                 };
                 let ix = slot_center + slide_x + bounce_dx - pri_w * 0.5 + pri_dx;
-                let iy = icon_base_bottom - lift * layout_frac
-                    + bounce_dy
-                    + press_dip_dips
-                    + open_rise
-                    + sink
+                let iy = icon_base_bottom - lift * layout_frac + bounce_dy + press_dip_dips + sink
                     - pri_h
                     + pri_dy;
                 let icon_px = icon_cache::ICON_PX as f32;
@@ -365,22 +359,26 @@ impl DockState {
                         let sec_x = slot_center + slide_x + bounce_dx - sec_w * 0.5 + width * 0.13;
                         let sec_y = iy + pri_h - pri_dy - height * 0.98;
                         sec_node.set_opacity(0.94 * desired_opacity);
-                        sec_node.set_transform(
+                        sec_node.set_rotated_transform(
                             sec_w * dpi / icon_px,
                             sec_h * dpi / icon_px,
                             sec_x * dpi,
                             sec_y * dpi,
+                            pose.angle_degrees,
+                            ((ix + pri_w * 0.5) * dpi, (iy + pri_h * 0.5) * dpi),
                         );
                     }
                 } else if let Some(sec_node) = &self.slot_visuals[idx].secondary_icon {
                     sec_node.hide();
                 }
 
-                self.slot_visuals[idx].icon.set_transform(
+                self.slot_visuals[idx].icon.set_rotated_transform(
                     pri_w * dpi / icon_px,
                     pri_h * dpi / icon_px,
                     ix * dpi,
                     iy * dpi,
+                    pose.angle_degrees,
+                    ((ix + pri_w * 0.5) * dpi, (iy + pri_h * 0.5) * dpi),
                 );
 
                 // Distortion-free active indicator morph (symmetric rounded clip on 16 DIP pill).

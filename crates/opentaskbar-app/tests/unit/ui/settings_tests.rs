@@ -539,6 +539,7 @@ fn dock_hide_toggle_target_rows_match_search_row_ids() {
         include_str!("../../../src/ui/settings/pages/mod.rs"),
         include_str!("../../../src/ui/settings/pages/about.rs"),
         include_str!("../../../src/ui/settings/pages/ai_auth.rs"),
+        include_str!("../../../src/ui/settings/pages/animations.rs"),
         include_str!("../../../src/ui/settings/pages/backup_ui.rs"),
         include_str!("../../../src/ui/settings/pages/dock.rs"),
         include_str!("../../../src/ui/settings/pages/island.rs"),
@@ -892,5 +893,33 @@ fn size_controls_take_the_height_back_from_a_fixed_value() {
         };
         super::let_size_controls_set_height(&mut settings);
         assert_eq!(settings.dock_height_mode, DockHeightMode::Auto);
+    }
+}
+
+#[test]
+fn animation_sliders_cover_their_whole_range() {
+    use crate::ui::settings::pages::animations::range_slider_position;
+    use opentaskbar_core::settings::animation_limits as limits;
+
+    for ((min, max), step) in [
+        (limits::MAGNIFY_SIZE, 1),
+        (limits::MAGNIFY_RANGE, 5),
+        (limits::MAGNIFY_SPEED, 5),
+        (limits::MAGNIFY_LIFT, 1),
+        (limits::PRESS_DEPTH, 1),
+        (limits::STRENGTH, 5),
+        (limits::SPIN_STRENGTH, 100),
+        (limits::EVENT_DURATION_MS, 20),
+        (limits::TRANSITION_DURATION_MS, 20),
+    ] {
+        let (low, steps) = range_slider_position(min, (min, max), step);
+        let (high, _) = range_slider_position(max, (min, max), step);
+        assert_eq!((low, high), (0.0, 1.0), "{min}..{max}");
+        // The last step lands exactly on the maximum.
+        assert_eq!(
+            min + (steps as i32 - 1) * step,
+            max,
+            "{min}..{max} by {step}"
+        );
     }
 }

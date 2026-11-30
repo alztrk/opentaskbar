@@ -37,7 +37,7 @@ impl DockState {
             let _ = KillTimer(self.hwnd as HWND, TIMER_DRAG_HOVER);
             let _ = KillTimer(self.hwnd as HWND, TIMER_DRAG_MERGE);
         }
-        self.session_max_scale = layout::HOVER_SCALE;
+        self.session_max_scale = layout::MAX_FISHEYE_SCALE;
         self.hide_preview_now();
         self.hovered_shell = None;
         self.hovered_tray = false;

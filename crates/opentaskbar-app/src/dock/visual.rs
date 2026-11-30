@@ -210,7 +210,62 @@ impl DockState {
     /// True ONLY when at least one visual channel genuinely still needs to step
     /// toward its target. Stationary drags and settled states return `false` so
     /// the VSync thread stays parked at strict 0 FPS.
+    /// Everything the click, attention and mouse-over effects add to slot `idx`.
+    pub(crate) fn slot_event_pose(
+        &self,
+        idx: usize,
+        animations: &IconAnimationSettings,
+        now: Instant,
+    ) -> IconPose {
+        let Some(slot) = self.slots.get(idx) else {
+            return IconPose::REST;
+        };
+        let click = slot_click_pose(animations, slot.bounce_started, slot.bounce_kind, now);
+        let attention = slot_attention_pose(animations, slot.attention_started, now);
+        let hover = self
+            .hover_effect
+            .as_ref()
+            .filter(|hover| hover.key == slot.key)
+            .and_then(|hover| hover.pose(&animations.mouseover, now));
+        [click, attention, hover]
+            .into_iter()
+            .flatten()
+            .fold(IconPose::REST, IconPose::combine)
+    }
+
+    /// Follows the pointer onto and off icons. Returns `true` when a mouse-over
+    /// effect starts, so the caller can wake the animation loop.
+    pub(crate) fn sync_hover_effect(&mut self, now: Instant) -> bool {
+        let animations = self.settings.icon_animations.sanitized();
+        if animations.mouseover.effect == IconEffect::None || !self.animations_effective() {
+            self.hover_effect = None;
+            return false;
+        }
+        let hovered = self
+            .hovered_idx
+            .and_then(|idx| self.slots.get(idx))
+            .filter(|slot| !slot.is_exiting())
+            .map(|slot| slot.key.as_str());
+        advance_hover_effect(
+            &mut self.hover_effect,
+            hovered,
+            &animations.mouseover,
+            animations.mouseover_loops,
+            now,
+        )
+    }
+
+    pub(crate) fn has_pending_hover_effect(&self, now: Instant) -> bool {
+        let animations = self.settings.icon_animations.sanitized();
+        self.hover_effect
+            .as_ref()
+            .is_some_and(|hover| hover.pose(&animations.mouseover, now).is_some())
+    }
+
     pub(crate) fn has_pending_motion(&self, now: Instant) -> bool {
+        if self.has_pending_hover_effect(now) {
+            return true;
+        }
         if self.has_pending_chip_motion() {
             return true;
         }
@@ -245,7 +300,7 @@ impl DockState {
             }
             let dragging_this = active_drag.is_some_and(|d| d.idx == idx);
             let press_target = if self.pressed_idx == Some(idx) && !dragging_this {
-                0.86
+                press_scale_for(self.settings.icon_animations.press_depth)
             } else {
                 1.0
             };

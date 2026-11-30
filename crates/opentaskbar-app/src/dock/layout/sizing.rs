@@ -458,11 +458,22 @@ pub fn compute_slot_extras(scales: &[f32], base_sizes: &[f32], available: f32) -
 }
 
 pub fn compute_safe_lift(scale: f32, max_scale: f32, icon_size: f32, headroom: f32) -> f32 {
+    compute_safe_lift_with(MAX_LIFT_DIPS, scale, max_scale, icon_size, headroom)
+}
+
+/// `compute_safe_lift` for a chosen full-magnification lift.
+pub fn compute_safe_lift_with(
+    max_lift: f32,
+    scale: f32,
+    max_scale: f32,
+    icon_size: f32,
+    headroom: f32,
+) -> f32 {
     if scale <= 1.001 || max_scale <= 1.0 {
         return 0.0;
     }
     let progress = ((scale - 1.0) / (max_scale - 1.0)).clamp(0.0, 1.0);
-    let desired = MAX_LIFT_DIPS * progress;
+    let desired = max_lift.max(0.0) * progress;
     let growth = icon_size.max(0.0) * (scale - 1.0);
     let remaining = (headroom - growth - 1.0).max(0.0);
     desired.min(remaining)
