@@ -21,7 +21,12 @@ fn hash(mut reader: impl Read) -> Result<String, String> {
         }
         digest.update(&buffer[..count]);
     }
-    Ok(format!("{:x}", digest.finalize()))
+    use std::fmt::Write as _;
+    let mut hex = String::with_capacity(64);
+    for byte in digest.finalize() {
+        write!(&mut hex, "{byte:02x}").map_err(|error| error.to_string())?;
+    }
+    Ok(hex)
 }
 
 fn file_hash(path: &Path) -> Result<String, String> {
