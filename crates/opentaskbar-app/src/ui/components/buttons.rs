@@ -594,7 +594,11 @@ pub fn sidebar_nav_item(
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
-                .child(div().flex_shrink_0().child(icon_glyph(glyph, 14.0, icon_col)))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .child(icon_glyph(glyph, 14.0, icon_col)),
+                )
                 .child(
                     div()
                         .min_w_0()
