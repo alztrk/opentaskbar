@@ -800,6 +800,7 @@ impl DockState {
         });
         layout::widget_chip_rects(
             (self.widget_start_x(sm, apps_w), pill_top, pill_h),
+            layout::size_profile(&self.settings).cell,
             gap,
             inserted_start,
             self.dpi,
