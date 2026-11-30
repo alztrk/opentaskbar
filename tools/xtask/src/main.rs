@@ -2,8 +2,8 @@
 //!
 //! Cross-cutting repository checks live here so they share one source of truth
 //! with the Rust workspace: locale parity, release version, portable EXE,
-//! package-manager manifests and the MSI installer contract. Publishing and
-//! packaging orchestration stays in PowerShell.
+//! package-manager manifests and the MSI installer contract. The release
+//! command handles native packaging; CI controls publication.
 // Gate tooling deliberately fails fast on malformed manifests/input files and ignores
 // best-effort cleanup Results; library crates keep the stricter panic-free policy.
 #![allow(
