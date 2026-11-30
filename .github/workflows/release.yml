@@ -128,7 +128,7 @@ jobs:
         shell: pwsh
         run: |
           $tag = '${{ steps.release_info.outputs.tag_name }}'
-          $arguments = @('xtask', 'release', 'package', '--tag', $tag, '--commit', $env:GITHUB_SHA)
+          $arguments = @('xtask', 'release', 'package', '--tag', $tag, '--commit', $env:GITHUB_SHA, '--complete')
           if ('${{ steps.release_info.outputs.is_prerelease }}' -eq 'true') { $arguments += '--prerelease' }
           cargo @arguments
           if ($LASTEXITCODE -ne 0) { throw 'Release packaging failed' }
