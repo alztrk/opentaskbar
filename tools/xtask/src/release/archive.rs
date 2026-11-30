@@ -159,6 +159,26 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
             assets.push(asset(&destination, arch, "rust-msix")?);
         }
     }
+    // A full release must contain exactly one MSI and 13 transforms per architecture.
+    if crate::flag(args, "complete") {
+        for arch in ["x64", "x86"] {
+            for (kind, expected) in [
+                ("rust-executable", 1),
+                ("rust-archive", 1),
+                ("rust-installer", 1),
+                ("rust-installer-transform", 13),
+                ("rust-msix", 1),
+            ] {
+                let count = assets.iter().filter(|asset| {
+                    asset["architecture"].as_str() == Some(arch)
+                        && asset["kind"].as_str() == Some(kind)
+                }).count();
+                if count != expected {
+                    return Err(format!("{arch}: expected {expected} {kind}, found {count}"));
+                }
+            }
+        }
+    }
     let mut checksums = BTreeMap::new();
     for asset in &assets {
         let name = asset["name"].as_str().ok_or("missing asset name")?;
@@ -170,7 +190,8 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
         .map(|(name, digest)| format!("{digest} *{name}\n"))
         .collect::<String>();
     write(&output.join("checksums.txt"), &lines)?;
-    let manifest = json!({
+    let has_msi = assets.iter().any(|asset| asset["kind"] == "rust-installer");
+    let mut manifest = json!({
         "schemaVersion": 3, "tag": tag, "version": version, "channel": channel,
         "prerelease": channel != "stable" || crate::flag(args, "prerelease"), "commit": commit,
         "checksumsFile": "checksums.txt", "assets": assets,
@@ -180,8 +201,24 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
             "watchdog": { "embedded": true, "architectureValidatedBy": "crates/opentaskbar-shell/build.rs",
                 "runtimeExtraction": "shared app-data directory for crash recovery" }
         },
-        "verification": { "checksums": "checksums.txt (verified before attestation)" }
+        "verification": {
+            "checksums": "checksums.txt (verified before attestation)",
+            "slsa": "actions/attest@v4 Sigstore provenance; subjects from checksums.txt",
+            "virusTotal": "optional report-only scan of release ZIPs (VIRUSTOTAL_API_KEY)"
+        }
     });
+    if has_msi {
+        manifest["rustInstaller"] = json!({
+            "format": "msi", "authoring": "packaging/msi/OpenTaskbar.wxs (WiX v5 .NET tool)",
+            "scope": "per-user; no elevation required",
+            "folderSelection": "WixUI_InstallDir Destination Folder with Browse",
+            "defaultDirectory": "%LOCALAPPDATA%\\Programs\\OpenTaskbar",
+            "startMenu": "Start Menu and desktop shortcuts; removable from Settings > Apps",
+            "localization": "en-US MSI plus 13 language transforms (.mst)",
+            "upgrade": "AllowSameVersionUpgrades: newer dev/stable builds replace older ones"
+        });
+        manifest["verification"]["msi"] = json!("wix msi validate ICEs plus cargo xtask gate msi dialog/payload check");
+    }
     write(
         &output.join("release-manifest.json"),
         &serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?,
@@ -196,7 +233,7 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
 
 pub(super) fn verify(output: &Path) -> Result<(), String> {
     let text = fs::read_to_string(output.join("checksums.txt")).map_err(|e| e.to_string())?;
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = BTreeMap::new();
     for line in text.lines() {
         let (digest, name) = line.split_once(" *").ok_or("malformed checksum row")?;
         if digest.len() != 64
@@ -204,7 +241,7 @@ pub(super) fn verify(output: &Path) -> Result<(), String> {
             || name.is_empty()
             || name.contains(['/', '\\', ':'])
             || matches!(name, "." | "..")
-            || !seen.insert(name)
+            || seen.insert(name, digest).is_some()
         {
             return Err(format!("invalid or duplicate checksum entry: {name}"));
         }
@@ -214,6 +251,25 @@ pub(super) fn verify(output: &Path) -> Result<(), String> {
     }
     if seen.is_empty() {
         return Err("no checksums found".to_owned());
+    }
+    let manifest_text = fs::read_to_string(output.join("release-manifest.json"))
+        .map_err(|error| error.to_string())?;
+    let manifest: Value = serde_json::from_str(&manifest_text)
+        .map_err(|error| error.to_string())?;
+    let entries = manifest["assets"].as_array().ok_or("missing manifest assets")?;
+    let mut inventory = BTreeMap::new();
+    for entry in entries {
+        let name = entry["name"].as_str().ok_or("missing asset name")?;
+        let digest = entry["sha256"].as_str().ok_or("missing asset hash")?;
+        if seen.get(name).copied() != Some(digest) || inventory.insert(name, digest).is_some() {
+            return Err(format!("manifest/checksum mismatch: {name}"));
+        }
+        if entry["size"].as_u64() != Some(fs::metadata(output.join(name)).map_err(|e| e.to_string())?.len()) {
+            return Err(format!("manifest size mismatch: {name}"));
+        }
+    }
+    if inventory != seen {
+        return Err("manifest and checksum inventories differ".to_owned());
     }
     println!("Verified {} release assets", seen.len());
     Ok(())
