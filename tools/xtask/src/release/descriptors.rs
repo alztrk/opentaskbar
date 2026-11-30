@@ -30,9 +30,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
             .ok_or_else(|| format!("missing checksum: {name}"))
     };
     let base = "https://github.com/alztrk/opentaskbar/releases/download";
-    let common = format!(
-        "PackageIdentifier: OpenTaskbar.OpenTaskbar\nPackageVersion: {version}\n"
-    );
+    let common = format!("PackageIdentifier: OpenTaskbar.OpenTaskbar\nPackageVersion: {version}\n");
     let mut installer = format!("{common}InstallerType: wix\nScope: user\nInstallers:\n");
     for arch in ["x64", "x86"] {
         let name = format!("OpenTaskbar-{tag}-win-{arch}.msi");
@@ -40,16 +38,21 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         installer.push_str(&format!("- Architecture: {arch}\n  InstallerUrl: {base}/{tag}/{name}\n  InstallerSha256: {hash}\n"));
     }
     installer.push_str("ManifestType: installer\nManifestVersion: 1.10.0\n");
-    let locale = format!("{common}PackageLocale: en-US\nPublisher: alztrk\nPackageName: OpenTaskbar\nLicense: MIT\nShortDescription: A customizable Windows desktop dock.\nManifestVersion: 1.10.0\n");
+    let locale = format!(
+        "{common}PackageLocale: en-US\nPublisher: alztrk\nPackageName: OpenTaskbar\nLicense: MIT\nShortDescription: A customizable Windows desktop dock.\nManifestVersion: 1.10.0\n"
+    );
     let default = format!("{locale}ManifestType: defaultLocale\n");
     let localized = format!("{locale}ManifestType: locale\n");
     let mut architectures = serde_json::Map::new();
     for (key, arch) in [("64bit", "x64"), ("32bit", "x86")] {
         let name = format!("OpenTaskbar-{tag}-win-{arch}.zip");
-        architectures.insert(key.to_owned(), json!({
-            "url": format!("{base}/{tag}/{name}"),
-            "hash": lookup(&name)?
-        }));
+        architectures.insert(
+            key.to_owned(),
+            json!({
+                "url": format!("{base}/{tag}/{name}"),
+                "hash": lookup(&name)?
+            }),
+        );
     }
     let scoop = json!({
         "version": version,
@@ -64,13 +67,16 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         ("winget-installer.yaml", installer),
         ("winget-default.yaml", default),
         ("winget-locale-en-US.yaml", localized),
-        ("scoop.json", serde_json::to_string_pretty(&scoop).map_err(|error| error.to_string())?),
+        (
+            "scoop.json",
+            serde_json::to_string_pretty(&scoop).map_err(|error| error.to_string())?,
+        ),
     ] {
         fs::write(output.join(format!("OpenTaskbar-{tag}-{suffix}")), content)
             .map_err(|error| error.to_string())?;
     }
-    let message = crate::manifests::run(Some(tag.clone()), None)
-        .map_err(|errors| errors.join("\n"))?;
+    let message =
+        crate::manifests::run(Some(tag.clone()), None).map_err(|errors| errors.join("\n"))?;
     println!("{message}");
     Ok(())
 }

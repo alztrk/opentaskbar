@@ -174,10 +174,13 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
                 ("rust-installer-transform", 13),
                 ("rust-msix", 1),
             ] {
-                let count = assets.iter().filter(|asset| {
-                    asset["architecture"].as_str() == Some(arch)
-                        && asset["kind"].as_str() == Some(kind)
-                }).count();
+                let count = assets
+                    .iter()
+                    .filter(|asset| {
+                        asset["architecture"].as_str() == Some(arch)
+                            && asset["kind"].as_str() == Some(kind)
+                    })
+                    .count();
                 if count != expected {
                     return Err(format!("{arch}: expected {expected} {kind}, found {count}"));
                 }
@@ -222,7 +225,8 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
             "localization": "en-US MSI plus 13 language transforms (.mst)",
             "upgrade": "AllowSameVersionUpgrades: newer dev/stable builds replace older ones"
         });
-        manifest["verification"]["msi"] = json!("wix msi validate ICEs plus cargo xtask gate msi dialog/payload check");
+        manifest["verification"]["msi"] =
+            json!("wix msi validate ICEs plus cargo xtask gate msi dialog/payload check");
     }
     write(
         &output.join("release-manifest.json"),
@@ -259,9 +263,11 @@ pub(super) fn verify(output: &Path) -> Result<(), String> {
     }
     let manifest_text = fs::read_to_string(output.join("release-manifest.json"))
         .map_err(|error| error.to_string())?;
-    let manifest: Value = serde_json::from_str(&manifest_text)
-        .map_err(|error| error.to_string())?;
-    let entries = manifest["assets"].as_array().ok_or("missing manifest assets")?;
+    let manifest: Value =
+        serde_json::from_str(&manifest_text).map_err(|error| error.to_string())?;
+    let entries = manifest["assets"]
+        .as_array()
+        .ok_or("missing manifest assets")?;
     let mut inventory = BTreeMap::new();
     for entry in entries {
         let name = entry["name"].as_str().ok_or("missing asset name")?;
@@ -269,7 +275,13 @@ pub(super) fn verify(output: &Path) -> Result<(), String> {
         if seen.get(name).copied() != Some(digest) || inventory.insert(name, digest).is_some() {
             return Err(format!("manifest/checksum mismatch: {name}"));
         }
-        if entry["size"].as_u64() != Some(fs::metadata(output.join(name)).map_err(|e| e.to_string())?.len()) {
+        if entry["size"].as_u64()
+            != Some(
+                fs::metadata(output.join(name))
+                    .map_err(|e| e.to_string())?
+                    .len(),
+            )
+        {
             return Err(format!("manifest size mismatch: {name}"));
         }
     }
