@@ -3,6 +3,10 @@ name: Manual Packaging
 on:
   workflow_dispatch:
     inputs:
+      full_release:
+        description: 'Full Rust release pipeline smoke test (no publication)'
+        type: boolean
+        default: false
       release_x64:
         description: 'Windows x64 release build'
         type: boolean
@@ -177,4 +181,36 @@ jobs:
         with:
           name: msix-${{ matrix.runtime }}
           path: artifacts/msix-rust/*.msix
+          if-no-files-found: error
+
+  full-release:
+    needs: authorize
+    if: inputs.full_release
+    name: Native release pipeline (no publication)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: native-release-full
+      - name: Build and verify complete release
+        shell: pwsh
+        run: |
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq 'opentaskbar-xtask' | Select-Object -ExpandProperty version
+          $tag = "v$version"
+          cargo xtask release all --tag $tag --install-tool --commit $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Native release pipeline failed' }
+          foreach ($arch in @('x64', 'x86')) {
+            cargo xtask gate portable --output-dir artifacts/release --executable-name "OpenTaskbar-$arch.exe"
+            if ($LASTEXITCODE -ne 0) { throw "Portable gate failed for $arch" }
+            cargo xtask gate msi --msi-path "artifacts/msi-rust/OpenTaskbar-$tag-win-$arch.msi" --architecture $arch --smoke-install --transform "artifacts/msi-rust/OpenTaskbar-$tag-win-$arch-tr-TR.mst"
+            if ($LASTEXITCODE -ne 0) { throw "MSI smoke test failed for $arch" }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-release-smoke
+          path: artifacts/release/
           if-no-files-found: error
