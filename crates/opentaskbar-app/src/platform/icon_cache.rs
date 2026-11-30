@@ -77,7 +77,7 @@ pub const ICON_PX: u32 = 64;
 /// surface by this value instead of [`ICON_PX`].
 pub const RECYCLE_BIN_ICON_PX: u32 = 128;
 
-const CACHE_MAGIC: &[u8; 8] = b"OTICON08";
+const CACHE_MAGIC: &[u8; 8] = b"OTICON09";
 const CACHE_HEADER_LEN: usize = 24;
 const MAX_DIM: u32 = 256;
 const MEMORY_CACHE_CAPACITY: usize = 256;
@@ -391,7 +391,7 @@ fn has_visible_pixels(pixels: &[u8], width: u32, height: u32) -> bool {
 }
 
 /// Normalizes a validated straight-BGRA icon onto a `target_size x target_size` square canvas,
-/// preserving aspect ratio and rejecting blank outputs.
+/// cropping transparent outer padding, preserving aspect ratio and rejecting blank outputs.
 fn normalize_to_square(icon: RawIcon, target_size: u32) -> Option<RawIcon> {
     if target_size == 0
         || target_size > MAX_DIM
@@ -399,18 +399,35 @@ fn normalize_to_square(icon: RawIcon, target_size: u32) -> Option<RawIcon> {
     {
         return None;
     }
-    if icon.width == target_size && icon.height == target_size {
+    // Scan the alpha channel even for already-square icons. Transparent padding
+    // is not part of the glyph's visual size.
+    let mut left = icon.width;
+    let mut top = icon.height;
+    let mut right = 0;
+    let mut bottom = 0;
+    for (index, pixel) in icon.pixels.as_chunks::<4>().0.iter().enumerate() {
+        if pixel[3] != 0 {
+            let x = index as u32 % icon.width;
+            let y = index as u32 / icon.width;
+            left = left.min(x);
+            top = top.min(y);
+            right = right.max(x + 1);
+            bottom = bottom.max(y + 1);
+        }
+    }
+    let width = right - left;
+    let height = bottom - top;
+    if width == target_size && height == target_size && icon.width == width && icon.height == height
+    {
         return Some(icon);
     }
 
-    let (scaled_w, scaled_h) = if icon.width >= icon.height {
-        let h = ((f64::from(icon.height) * f64::from(target_size) / f64::from(icon.width)).round()
-            as u32)
+    let (scaled_w, scaled_h) = if width >= height {
+        let h = ((f64::from(height) * f64::from(target_size) / f64::from(width)).round() as u32)
             .clamp(1, target_size);
         (target_size, h)
     } else {
-        let w = ((f64::from(icon.width) * f64::from(target_size) / f64::from(icon.height)).round()
-            as u32)
+        let w = ((f64::from(width) * f64::from(target_size) / f64::from(height)).round() as u32)
             .clamp(1, target_size);
         (w, target_size)
     };
@@ -432,8 +449,9 @@ fn normalize_to_square(icon: RawIcon, target_size: u32) -> Option<RawIcon> {
     }
 
     let src = image::RgbaImage::from_raw(icon.width, icon.height, premul_rgba)?;
+    let cropped = image::imageops::crop_imm(&src, left, top, width, height);
     let resized = image::imageops::resize(
-        &src,
+        &*cropped,
         scaled_w,
         scaled_h,
         image::imageops::FilterType::Lanczos3,
@@ -479,7 +497,7 @@ fn normalize_to_square(icon: RawIcon, target_size: u32) -> Option<RawIcon> {
 }
 
 // ============================================================================================
-// Disk cache (`OTICON06`)
+// Disk cache (`OTICON09`)
 // ============================================================================================
 
 fn cache_dir() -> PathBuf {
