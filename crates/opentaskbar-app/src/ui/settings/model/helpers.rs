@@ -20,7 +20,7 @@ pub const RELOAD_MSG_NAME: &str = "OpenTaskBarReloadSettings";
 pub const WIN_W: f32 = 1040.0;
 pub const WIN_H: f32 = 740.0;
 pub const SIDEBAR_BREAKPOINT: f32 = 680.0;
-pub const SIDEBAR_WIDTH: f32 = 196.0;
+pub const SIDEBAR_WIDTH: f32 = 224.0;
 pub const WIDGET_COLUMNS_BREAKPOINT: f32 = 520.0;
 /// Focus timer bounds exposed for the Widgets page steppers and their regression tests.
 pub const FOCUS_MINUTES_MAX: i32 = 90;
