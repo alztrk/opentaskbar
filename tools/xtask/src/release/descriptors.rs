@@ -1,0 +1,71 @@
+//! Generate package-manager descriptors from verified release checksums.
+
+use std::fs;
+
+use serde_json::json;
+
+pub(super) fn run(args: &[String]) -> Result<(), String> {
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!("Usage: cargo xtask release manifests --tag TAG");
+        return Ok(());
+    }
+    let [flag, tag] = args else {
+        return Err("expected --tag TAG".to_owned());
+    };
+    if flag != "--tag" {
+        return Err("expected --tag TAG".to_owned());
+    }
+    let (version, _) = crate::version::parse_tag(tag).ok_or("invalid release tag")?;
+    let output = crate::repo_root().join("artifacts/release");
+    super::archive::verify(&output)?;
+    let checksums = fs::read_to_string(output.join("checksums.txt"))
+        .map_err(|error| error.to_string())?;
+    let lookup = |name: &str| {
+        checksums.lines().find_map(|line| {
+            let (hash, asset) = line.split_once(" *")?;
+            (asset == name).then_some(hash)
+        }).ok_or_else(|| format!("missing checksum: {name}"))
+    };
+    let base = "https://github.com/alztrk/opentaskbar/releases/download";
+    let common = format!("PackageIdentifier: OpenTaskbar.OpenTaskbar\nPackageVersion: {version}\n");
+    let mut installer = format!("{common}InstallerType: wix\nScope: user\nInstallers:\n");
+    for arch in ["x64", "x86"] {
+        let name = format!("OpenTaskbar-{tag}-win-{arch}.msi");
+        let hash = lookup(&name)?;
+        installer.push_str(&format!("- Architecture: {arch}\n  InstallerUrl: {base}/{tag}/{name}\n  InstallerSha256: {hash}\n"));
+    }
+    installer.push_str("ManifestType: installer\nManifestVersion: 1.10.0\n");
+    let locale = format!("{common}PackageLocale: en-US\nPublisher: alztrk\nPackageName: OpenTaskbar\nLicense: MIT\nShortDescription: A customizable Windows desktop dock.\nManifestVersion: 1.10.0\n");
+    let default = format!("{locale}ManifestType: defaultLocale\n");
+    let localized = format!("{locale}ManifestType: locale\n");
+    let mut architectures = serde_json::Map::new();
+    for (key, arch) in [("64bit", "x64"), ("32bit", "x86")] {
+        let name = format!("OpenTaskbar-{tag}-win-{arch}.zip");
+        architectures.insert(key.to_owned(), json!({
+            "url": format!("{base}/{tag}/{name}"),
+            "hash": lookup(&name)?
+        }));
+    }
+    let scoop = json!({
+        "version": version,
+        "description": "A customizable Windows desktop dock",
+        "homepage": "https://github.com/alztrk/opentaskbar",
+        "license": "MIT",
+        "architecture": architectures,
+        "bin": "OpenTaskBar.exe",
+        "shortcuts": [["OpenTaskBar.exe", "OpenTaskbar"]]
+    });
+    for (suffix, content) in [
+        ("winget-installer.yaml", installer),
+        ("winget-default.yaml", default),
+        ("winget-locale-en-US.yaml", localized),
+        ("scoop.json", serde_json::to_string_pretty(&scoop).map_err(|error| error.to_string())?),
+    ] {
+        fs::write(output.join(format!("OpenTaskbar-{tag}-{suffix}")), content)
+            .map_err(|error| error.to_string())?;
+    }
+    let message = crate::manifests::run(Some(tag.clone()), None)
+        .map_err(|errors| errors.join("\n"))?;
+    println!("{message}");
+    Ok(())
+}
