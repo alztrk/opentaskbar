@@ -151,8 +151,8 @@ fn build(options: &Options) -> Result<(), String> {
 mod archive;
 mod descriptors;
 mod installer;
-
 mod pipeline;
+mod store;
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
