@@ -654,27 +654,27 @@ impl DockState {
                         (sm.vp_right - dim * 0.5).max(sm.vp_left),
                     );
                     visual.icon.set_transform(
-                        dim * dpi / icon_px,
-                        dim * dpi / icon_px,
-                        (drag_cx - dim * 0.5) * dpi,
-                        (icon_base_bottom - dim - 4.0) * dpi,
+                        dim * glyph_scale * dpi / icon_px,
+                        dim * glyph_scale * dpi / icon_px,
+                        (drag_cx - dim * glyph_scale * 0.5) * dpi,
+                        (icon_base_bottom - dim - 4.0 + dim * (1.0 - glyph_scale) * 0.5) * dpi,
                     );
                 } else {
                     visual.bg.hide();
                     let dim = icon_size * visual.scale.max(1.0) * visual.press_scale;
                     let center = (left + right) * 0.5;
                     visual.icon.set_transform(
-                        dim * dpi / icon_px,
-                        dim * dpi / icon_px,
-                        (center - dim * 0.5) * dpi,
-                        (icon_base_bottom - dim) * dpi,
+                        dim * glyph_scale * dpi / icon_px,
+                        dim * glyph_scale * dpi / icon_px,
+                        (center - dim * glyph_scale * 0.5) * dpi,
+                        (icon_base_bottom - dim + dim * (1.0 - glyph_scale) * 0.5) * dpi,
                     );
                 }
             }
         }
 
         // 4. Widgets inline right after apps and folder shortcuts.
-        let widget_h = design::widget_height_dips(pill_h);
+        let widget_h = base;
         let wg = widget_gap(&self.settings);
         let active_widget_drag = self.widget_drag.filter(|d| d.active);
         let mut widget_order: Vec<usize> = (0..self.widget_visuals.len()).collect();
@@ -2148,11 +2148,7 @@ impl DockState {
             self.widget_runtime.last_tick = now;
             self.widget_runtime.advance_timers(&self.settings, elapsed);
         }
-        let widget_h = design::widget_height_dips(
-            self.effective
-                .height_dips
-                .unwrap_or_else(|| pill_height_dips(&self.settings)),
-        );
+        let widget_h = layout::size_profile(&self.settings).cell;
         let border_rgb = self
             .settings
             .widget_border_color
