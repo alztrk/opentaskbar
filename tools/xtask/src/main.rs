@@ -12,7 +12,6 @@
     clippy::let_underscore_must_use,
     clippy::let_underscore_untyped
 )]
-
 // The existing workspace ZIP and JSON dependencies transitively require two syn
 // majors. cargo-deny still reports multiple versions and checks advisories.
 #![allow(clippy::multiple_crate_versions)]
