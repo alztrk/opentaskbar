@@ -18,16 +18,23 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     let (version, _) = crate::version::parse_tag(tag).ok_or("invalid release tag")?;
     let output = crate::repo_root().join("artifacts/release");
     super::archive::verify(&output)?;
-    let checksums = fs::read_to_string(output.join("checksums.txt"))
-        .map_err(|error| error.to_string())?;
+    let checksums =
+        fs::read_to_string(output.join("checksums.txt")).map_err(|error| error.to_string())?;
     let lookup = |name: &str| {
-        checksums.lines().find_map(|line| {
-            let (hash, asset) = line.split_once(" *")?;
-            (asset == name).then_some(hash)
-        }).ok_or_else(|| format!("missing checksum: {name}"))
+        checksums
+            .lines()
+            .find_map(|line| {
+                let (hash, asset) = line.split_once(" *")?;
+                (asset == name).then_some(hash)
+            })
+            .ok_or_else(|| format!("missing checksum: {name}"))
     };
     let base = "https://github.com/alztrk/opentaskbar/releases/download";
-    let common = format!("PackageIdentifier: OpenTaskbar.OpenTaskbar\nPackageVersion: {version}\n");
+    let common = format!(
+        "PackageIdentifier: OpenTaskbar.OpenTaskbar\
+PackageVersion: {version}\
+"
+    );
     let mut installer = format!("{common}InstallerType: wix\nScope: user\nInstallers:\n");
     for arch in ["x64", "x86"] {
         let name = format!("OpenTaskbar-{tag}-win-{arch}.msi");
