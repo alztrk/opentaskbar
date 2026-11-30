@@ -1,0 +1,200 @@
+//! Native portable release build and CLI; installers remain in PowerShell.
+
+use std::path::Path;
+use std::process::Command;
+
+const HELP: &str = "\
+Usage: cargo xtask release <command> [options]
+
+Commands:
+  build    Build a portable Windows executable
+  doctor   Check build tools
+  help     Show help
+
+Build options:
+  --arch <x64|x86>       Target architecture (default: x64)
+  --skip-target-install  Skip rustup target installation
+  --dry-run              Print commands without building
+  -h, --help             Show help
+
+MSI, MSIX and publication still use scripts/release.ps1.
+";
+
+#[derive(Debug, PartialEq, Eq)]
+struct Options {
+    arch: String,
+    skip_target_install: bool,
+    dry_run: bool,
+}
+
+fn parse(args: &[String]) -> Result<Options, String> {
+    let mut options = Options {
+        arch: "x64".to_owned(),
+        skip_target_install: false,
+        dry_run: false,
+    };
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--arch" => {
+                let value = args.next().ok_or("--arch requires x64 or x86")?;
+                if !matches!(value.as_str(), "x64" | "x86") {
+                    return Err(format!("unsupported architecture: {value}"));
+                }
+                options.arch = value.clone();
+            }
+            "--skip-target-install" => options.skip_target_install = true,
+            "--dry-run" => options.dry_run = true,
+            _ => return Err(format!("unknown option: {arg}")),
+        }
+    }
+    Ok(options)
+}
+
+fn execute(root: &Path, program: &Path, args: &[&str]) -> Result<(), String> {
+    let status = Command::new(program)
+        .args(args)
+        .current_dir(root)
+        .status()
+        .map_err(|error| format!("cannot start {}: {error}", program.display()))?;
+    if !status.success() {
+        return Err(format!("{} failed: {status}", program.display()));
+    }
+    Ok(())
+}
+
+fn pe_machine(bytes: &[u8]) -> Option<u16> {
+    if bytes.get(..2)? != b"MZ" {
+        return None;
+    }
+    let offset = u32::from_le_bytes(bytes.get(60..64)?.try_into().ok()?) as usize;
+    let header = bytes.get(offset..)?.get(..6)?;
+    if header.get(..4)? != b"PE\0\0" {
+        return None;
+    }
+    Some(u16::from_le_bytes(header.get(4..6)?.try_into().ok()?))
+}
+
+fn validate(path: &Path, expected: u16) -> Result<(), String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if pe_machine(&bytes) != Some(expected) {
+        return Err(format!("invalid PE architecture: {}", path.display()));
+    }
+    Ok(())
+}
+
+fn build(options: &Options) -> Result<(), String> {
+    let (target, machine) = if options.arch == "x64" {
+        ("x86_64-pc-windows-msvc", 0x8664)
+    } else {
+        ("i686-pc-windows-msvc", 0x014c)
+    };
+    if !options.skip_target_install {
+        println!("rustup target add {target}");
+    }
+    println!("cargo build --locked --release --target {target}");
+    if options.dry_run {
+        return Ok(());
+    }
+    if !cfg!(windows) {
+        return Err("portable release builds require Windows".to_owned());
+    }
+    let root = crate::repo_root();
+    if !options.skip_target_install {
+        execute(&root, Path::new("rustup"), &["target", "add", target])?;
+    }
+    execute(
+        &root,
+        Path::new("cargo"),
+        &["build", "--locked", "--release", "--target", target],
+    )?;
+    let source = root
+        .join("artifacts/cargo")
+        .join(target)
+        .join("release/OpenTaskBar.exe");
+    validate(&source, machine)?;
+    let output = root.join("artifacts/release");
+    std::fs::create_dir_all(&output).map_err(|error| error.to_string())?;
+    let destination = output.join(format!("OpenTaskbar-{}.exe", options.arch));
+    let staging = output.join(format!(
+        ".portable-{}-{}.tmp.exe",
+        options.arch,
+        std::process::id()
+    ));
+    let result: Result<(), String> = (|| {
+        std::fs::copy(&source, &staging).map_err(|error| error.to_string())?;
+        let upx = root.join("tools/upx/upx.exe");
+        if upx.is_file() {
+            let payload = staging.to_str().ok_or("staging path is not UTF-8")?;
+            execute(&root, &upx, &["--best", payload])?;
+        } else {
+            eprintln!("warning: UPX not found; skipping compression");
+        }
+        validate(&staging, machine)?;
+        std::fs::rename(&staging, &destination).map_err(|error| error.to_string())?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&staging);
+    }
+    result?;
+    println!("Portable executable: {}", destination.display());
+    Ok(())
+}
+
+pub(crate) fn run(args: &[String]) -> Result<(), String> {
+    match args.first().map(String::as_str) {
+        None | Some("help" | "--help" | "-h") => {
+            print!("{HELP}");
+            Ok(())
+        }
+        Some("build") if args[1..].iter().any(|arg| arg == "--help" || arg == "-h") => {
+            print!("{HELP}");
+            Ok(())
+        }
+        Some("build") => build(&parse(&args[1..])?),
+        Some("doctor") if args.len() == 1 => {
+            let root = crate::repo_root();
+            execute(&root, Path::new("cargo"), &["--version"])?;
+            execute(&root, Path::new("rustup"), &["--version"])?;
+            println!("Windows build host: {}", cfg!(windows));
+            println!(
+                "UPX available: {}",
+                root.join("tools/upx/upx.exe").is_file()
+            );
+            Ok(())
+        }
+        Some(command) => Err(format!("unknown release command: {command}; use --help")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_options() {
+        let args = ["--arch", "x86", "--dry-run"].map(str::to_owned);
+        assert_eq!(
+            parse(&args),
+            Ok(Options {
+                arch: "x86".to_owned(),
+                skip_target_install: false,
+                dry_run: true,
+            })
+        );
+        assert!(parse(&["--arch".to_owned()]).is_err());
+        assert!(parse(&["--unknown".to_owned()]).is_err());
+    }
+
+    #[test]
+    fn checks_pe_header() {
+        assert_eq!(pe_machine(b"MZ"), None);
+        let mut bytes = [0_u8; 70];
+        bytes[..2].copy_from_slice(b"MZ");
+        bytes[60..64].copy_from_slice(&64_u32.to_le_bytes());
+        bytes[64..68].copy_from_slice(b"PE\0\0");
+        bytes[68..70].copy_from_slice(&0x8664_u16.to_le_bytes());
+        assert_eq!(pe_machine(&bytes), Some(0x8664));
+    }
+}
