@@ -98,7 +98,7 @@ fn build(options: &Options) -> Result<(), String> {
     if !options.skip_target_install {
         println!("rustup target add {target}");
     }
-    println!("cargo build --locked --release --target {target}");
+    println!("cargo build --locked -p opentaskbar-app --release --target {target}");
     if options.dry_run {
         return Ok(());
     }
@@ -106,13 +106,14 @@ fn build(options: &Options) -> Result<(), String> {
         return Err("portable release builds require Windows".to_owned());
     }
     let root = crate::repo_root();
+    let commit = provenance::commit(&root)?;
     if !options.skip_target_install {
         execute(&root, Path::new("rustup"), &["target", "add", target])?;
     }
     execute(
         &root,
         Path::new("cargo"),
-        &["build", "--locked", "--release", "--target", target],
+        &["build", "--locked", "-p", "opentaskbar-app", "--release", "--target", target],
     )?;
     let source = root
         .join("artifacts/cargo")
@@ -144,6 +145,10 @@ fn build(options: &Options) -> Result<(), String> {
         let _ = std::fs::remove_file(&staging);
     }
     result?;
+    if provenance::commit(&root)? != commit {
+        return Err("source changed during portable build".to_owned());
+    }
+    provenance::record(&root, &destination, &commit, None)?;
     println!("Portable executable: {}", destination.display());
     Ok(())
 }
@@ -152,6 +157,7 @@ mod archive;
 mod descriptors;
 mod installer;
 mod pipeline;
+mod provenance;
 mod store;
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {

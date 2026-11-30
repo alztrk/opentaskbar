@@ -29,7 +29,7 @@ fn hash(mut reader: impl Read) -> Result<String, String> {
     Ok(hex)
 }
 
-fn file_hash(path: &Path) -> Result<String, String> {
+pub(super) fn file_hash(path: &Path) -> Result<String, String> {
     hash(File::open(path).map_err(|error| format!("{}: {error}", path.display()))?)
 }
 
@@ -101,16 +101,23 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
     }
     let tag = crate::option(args, "tag").ok_or("--tag is required")?;
     let (version, channel) = crate::version::parse_tag(&tag).ok_or("invalid release tag")?;
-    let commit = crate::option(args, "commit").unwrap_or_default();
+    let requested_commit = crate::option(args, "commit");
     if crate::flag(args, "dry-run") {
         println!("Package x64 and x86 executables and available MSI transforms for {tag}");
         return Ok(());
     }
     crate::locale::run().map_err(|errors| errors.join("\n"))?;
+    crate::version::run(Some(&tag)).map_err(|errors| errors.join("\n"))?;
     let root = crate::repo_root();
+    let commit = super::provenance::commit(&root)?;
+    if requested_commit.as_ref().is_some_and(|value| value != &commit) {
+        return Err("--commit does not match the source checkout".to_owned());
+    }
     let output = root.join("artifacts/release");
     for (arch, machine) in [("x64", 0x8664), ("x86", 0x014c)] {
-        super::validate(&output.join(format!("OpenTaskbar-{arch}.exe")), machine)?;
+        let payload = output.join(format!("OpenTaskbar-{arch}.exe"));
+        super::validate(&payload, machine)?;
+        super::provenance::check(&root, &payload, &commit, None)?;
     }
     let mut assets = Vec::new();
     for arch in ["x64", "x86"] {
@@ -152,6 +159,7 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
                 } else {
                     continue;
                 };
+                super::provenance::check(&root, &path, &commit, Some(&source))?;
                 let destination = output.join(name);
                 fs::copy(&path, &destination).map_err(|e| e.to_string())?;
                 assets.push(asset(&destination, arch, kind)?);
@@ -163,6 +171,8 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
         let name = format!("OpenTaskbar_{version}.0_{arch}.msix");
         let source = root.join("artifacts/msix-rust").join(&name);
         if source.is_file() {
+            let payload = output.join(format!("OpenTaskbar-{arch}.exe"));
+            super::provenance::check(&root, &source, &commit, Some(&payload))?;
             let destination = output.join(name);
             fs::copy(&source, &destination).map_err(|error| error.to_string())?;
             assets.push(asset(&destination, arch, "rust-msix")?);
