@@ -9,6 +9,8 @@ Usage: cargo xtask release <command> [options]
 Commands:
   build    Build a portable Windows executable
   doctor   Check build tools
+  package    Create release archives, checksums and metadata
+  verify     Verify release checksums
   manifests  Verify winget and Scoop manifests
   msi        Build unsigned MSI and language transforms
   msix       Build unsigned Microsoft Store MSIX
@@ -20,7 +22,7 @@ Build options:
   --dry-run              Print commands without building
   -h, --help             Show help
 
-Archive creation and publication still use scripts/release.ps1.
+Publication workflows still use scripts/release.ps1.
 MSIX is unsigned for Microsoft Store submission.
 ";
 
@@ -146,6 +148,7 @@ fn build(options: &Options) -> Result<(), String> {
     Ok(())
 }
 
+mod archive;
 mod installer;
 mod store;
 
@@ -160,6 +163,8 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("build") => build(&parse(&args[1..])?),
+        Some("package") => archive::package(&args[1..]),
+        Some("verify") => archive::verify_command(&args[1..]),
         Some("msi") => installer::run(&args[1..]),
         Some("msix") => store::run(&args[1..]),
         Some("manifests") => {
