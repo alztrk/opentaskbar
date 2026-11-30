@@ -92,8 +92,7 @@ fn run_smoke_install(
     fs::create_dir_all(install_dir)
         .map_err(|error| format!("Cannot create {}: {error}", install_dir.display()))?;
     // Windows Installer rejects a directory property containing ".." segments.
-    let canonical = install_dir
-        .canonicalize()
+    let canonical = dunce::canonicalize(install_dir)
         .map_err(|error| format!("Cannot resolve {}: {error}", install_dir.display()))?;
     let transform_arg = transform.map(|path| format!("TRANSFORMS=\"{}\"", path.display()));
     let msi_text = msi.to_string_lossy();

@@ -33,9 +33,9 @@ use std::process::ExitCode;
 
 /// Anchored to the crate manifest so gates work from any working directory.
 fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
+    // std::fs::canonicalize returns a Windows verbatim path (\\\\?\\).
+    // Legacy tools such as UPX and Windows Installer need ordinary DOS paths.
+    dunce::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .expect("repository root must exist")
 }
 
@@ -43,7 +43,7 @@ fn repo_root() -> PathBuf {
 fn repo_path(value: &str) -> PathBuf {
     let path = Path::new(value);
     if path.is_absolute() {
-        path.to_path_buf()
+        dunce::simplified(path).to_path_buf()
     } else {
         repo_root().join(path)
     }
@@ -148,5 +148,22 @@ fn main() -> ExitCode {
             eprintln!("Gate failed with {} problem(s).", failures.len());
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod path_tests {
+    use super::*;
+
+    #[test]
+    fn external_tools_receive_regular_drive_paths() {
+        let path = Path::new(r"\\?\D:\projects\Open Taskbar\artifacts\release\payload.exe");
+        assert_eq!(
+            repo_path(path.to_str().expect("test path")),
+            PathBuf::from(r"D:\projects\Open Taskbar\artifacts\release\payload.exe")
+        );
+        let root = repo_root();
+        assert!(root.is_absolute());
+        assert!(root.join("Cargo.toml").is_file());
     }
 }

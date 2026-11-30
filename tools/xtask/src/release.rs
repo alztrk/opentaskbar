@@ -151,8 +151,14 @@ fn build(options: &Options, tag: &str) -> Result<(), String> {
         std::fs::copy(&source, &staging).map_err(|error| error.to_string())?;
         let upx = root.join("tools/upx/upx.exe");
         if upx.is_file() {
-            let payload = staging.to_str().ok_or("staging path is not UTF-8")?;
-            execute(&root, &upx, &["--best", payload])?;
+            // UPX does not reliably accept Windows verbatim paths. Use the
+            // staging directory as cwd and pass only the local file name.
+            let payload = staging
+                .file_name()
+                .and_then(std::ffi::OsStr::to_str)
+                .ok_or("invalid UPX staging filename")?;
+            execute(&output, &upx, &["--best", payload])?;
+            execute(&output, &upx, &["-t", payload])?;
         } else {
             eprintln!("warning: UPX not found; skipping compression");
         }
