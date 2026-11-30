@@ -62,7 +62,7 @@ fn attribute(xml: &str, name: &str, value: &str) -> Result<String, String> {
 
 pub(super) fn run(args: &[String]) -> Result<(), String> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("Usage: cargo xtask release msix --tag TAG [--arch x64|x86] [--dry-run]");
+        println!("Usage: cargo xtask release msix [--tag TAG] [--arch x64|x86] [--dry-run]");
         return Ok(());
     }
     let mut build_args = Vec::new();

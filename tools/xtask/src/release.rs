@@ -20,6 +20,9 @@ Commands:
   msix       Build unsigned Microsoft Store MSIX
   help       Show help
 
+Version options:
+  --tag <TAG>            Defaults to Cargo workspace version
+
 Build options:
   --arch <x64|x86>       Target architecture (default: x64)
   --skip-target-install  Skip rustup target installation
@@ -175,11 +178,8 @@ mod store;
 mod workspace;
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
-    if let Some(command) = args.first()
-        && !matches!(command.as_str(), "help" | "--help" | "-h")
-    {
-        cli::validate(command, &args[1..])?;
-    }
+    let resolved = cli::normalize(args)?;
+    let args = resolved.as_slice();
     let read_only = args
         .iter()
         .any(|arg| matches!(arg.as_str(), "--help" | "-h" | "--dry-run"))
@@ -223,7 +223,9 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("tag") => {
-            println!("v{}", env!("CARGO_PKG_VERSION"));
+            let tag = cli::workspace_tag()?;
+            crate::version::run(Some(&tag)).map_err(|errors| errors.join("\n"))?;
+            println!("{tag}");
             Ok(())
         }
         Some(command) => Err(format!("unknown release command: {command}; use --help")),

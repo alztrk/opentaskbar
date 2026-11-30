@@ -46,10 +46,33 @@ pub(super) fn validate(command: &str, args: &[String]) -> Result<(), String> {
             return Err(format!("unknown option for {command}: {arg}"));
         }
     }
-    if command != "verify" && values.contains(&"--tag") && !seen.contains("--tag") {
-        return Err(format!("{command} requires --tag TAG"));
-    }
     Ok(())
+}
+
+/// The workspace version is already compiled into xtask by Cargo.
+pub(super) fn workspace_tag() -> Result<String, String> {
+    let tag = format!("v{}", env!("CARGO_PKG_VERSION"));
+    crate::version::parse_tag(&tag).ok_or("invalid Cargo workspace release version")?;
+    Ok(tag)
+}
+
+pub(super) fn normalize(args: &[String]) -> Result<Vec<String>, String> {
+    let mut resolved = args.to_vec();
+    if let Some(command) = args.first()
+        && !matches!(command.as_str(), "help" | "--help" | "-h")
+    {
+        validate(command, &args[1..])?;
+        if matches!(
+            command.as_str(),
+            "all" | "msi" | "msix" | "package" | "manifests" | "validate-manifests"
+        ) && !args[1..]
+            .iter()
+            .any(|arg| matches!(arg.as_str(), "--tag" | "--help" | "-h"))
+        {
+            resolved.extend(["--tag".to_owned(), workspace_tag()?]);
+        }
+    }
+    Ok(resolved)
 }
 
 #[cfg(test)]
@@ -66,6 +89,32 @@ mod tests {
         ] {
             let args = args.into_iter().map(str::to_owned).collect::<Vec<_>>();
             assert!(validate("package", &args).is_err());
+        }
+    }
+
+    #[test]
+    fn defaults_to_workspace_tag_only_for_tagged_commands() {
+        let expected = workspace_tag().expect("workspace release tag");
+        for command in [
+            "all",
+            "msi",
+            "msix",
+            "package",
+            "manifests",
+            "validate-manifests",
+        ] {
+            let args = [command.to_owned()];
+            let normalized = normalize(&args).expect("default tag");
+            assert_eq!(
+                normalized,
+                [command.to_owned(), "--tag".to_owned(), expected.clone()]
+            );
+            let explicit = [command, "--tag", "v1.2.3-stable"].map(str::to_owned);
+            assert_eq!(normalize(&explicit).as_deref(), Ok(explicit.as_slice()));
+        }
+        for args in [vec!["verify"], vec!["build"], vec!["all", "--help"]] {
+            let args = args.into_iter().map(str::to_owned).collect::<Vec<_>>();
+            assert_eq!(normalize(&args).as_deref(), Ok(args.as_slice()));
         }
     }
 }

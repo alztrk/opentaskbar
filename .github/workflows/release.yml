@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Tag name for the release (e.g. v0.3.5-dev or v0.3.5-stable)'
-        required: true
+        description: 'Optional release tag (blank = current Cargo workspace version)'
+        required: false
         type: string
       prerelease:
         description: 'Mark the release as a prerelease'
@@ -14,7 +14,7 @@ on:
         default: false
 
 concurrency:
-  group: release-${{ inputs.tag_name }}
+  group: release-master
   cancel-in-progress: false
 
 jobs:
@@ -53,6 +53,13 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      - name: Set up Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc
+
       # The version gate runs as soon as the Rust toolchain is available and
       # before any build: tag <-> Cargo workspace version <-> Rust MSIX.
       - name: Determine release tag
@@ -63,24 +70,20 @@ jobs:
         shell: bash
         run: |
           tag="$INPUT_TAG"
+          if [[ -z "$tag" ]]; then tag=$(cargo xtask release tag); fi
           if [[ ! "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-(dev(\.[0-9]+)?|stable)$ ]]; then
             echo "Invalid release tag: $tag" >&2
             exit 1
           fi
           version="${BASH_REMATCH[1]}"
           channel="${BASH_REMATCH[2]}"
+          cargo xtask gate version --tag "$tag"
+          printf "Selected release tag: %s\n" "$tag"
           is_pre=false
           if [[ "$channel" != stable || "$INPUT_PRERELEASE" == true ]]; then
             is_pre=true
           fi
           printf 'tag_name=%s\nversion=%s\nis_prerelease=%s\n' "$tag" "$version" "$is_pre" >> "$GITHUB_OUTPUT"
-
-      - name: Set up Rust toolchain
-        shell: bash
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-          rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc
 
       - name: Run Rust workspace tests
         shell: bash

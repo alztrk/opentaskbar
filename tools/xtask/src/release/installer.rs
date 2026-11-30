@@ -106,7 +106,7 @@ pub(super) fn cultures(root: &Path) -> Result<Vec<String>, String> {
 pub(super) fn run(args: &[String]) -> Result<(), String> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         println!(
-            "Usage: cargo xtask release msi --tag TAG [--arch x64|x86] [--install-tool] [--dry-run]"
+            "Usage: cargo xtask release msi [--tag TAG] [--arch x64|x86] [--install-tool] [--dry-run]"
         );
         return Ok(());
     }

@@ -3,7 +3,7 @@
 pub(super) fn run(args: &[String]) -> Result<(), String> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         println!(
-            "Usage: cargo xtask release all --tag TAG [--install-tool] [--skip-target-install] [--prerelease] [--dry-run] [--commit SHA]"
+            "Usage: cargo xtask release all [--tag TAG] [--install-tool] [--skip-target-install] [--prerelease] [--dry-run] [--commit SHA]"
         );
         return Ok(());
     }

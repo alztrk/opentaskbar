@@ -94,8 +94,8 @@ Building needs Rust 1.95+ (edition 2024, MSVC on Windows) and WiX 5.0.2 / Window
 cargo xtask release --help
 cargo xtask release doctor
 cargo xtask release tag
-cargo xtask release all --tag v0.3.5-dev.1 --install-tool --dry-run
-cargo xtask release all --tag v0.3.5-dev.1 --install-tool
+cargo xtask release all --install-tool --dry-run
+cargo xtask release all --install-tool
 
 # Individual operations (build the portable payload before MSI/MSIX).
 cargo xtask release build --arch x64
@@ -109,7 +109,7 @@ cargo xtask release clean --dry-run
 # cargo xtask release clean --yes  # removes release outputs, not Cargo cache
 ```
 
-The native release CLI fails fast and writes outputs under artifacts/. Both architectures are built by all. MSI includes 13 language transforms per architecture; MSIX remains unsigned for Microsoft Store submission. Portable EXEs and MSI installers are unsigned. The manifest generator derives package-manager hashes from verified release checksums. Publication is still an owner-authorized GitHub Actions operation; the CLI does not publish releases. A clean Git checkout is required: the release tool records the commit and payload SHA-256 in artifacts/release-provenance/. Packaging checks every artifact and promotes a verified staging directory; on failure the previous tagged release bundle is kept. Do not run concurrent release commands. If an interrupted run leaves artifacts/release.backup or artifacts/release.lock, verify that no release process is active before recovering the backup or removing the stale lock. Test the full pipeline without publishing via Actions → Manual Packaging → full_release on the branch under review. WinGet validation uses the installed winget client; if unavailable on CI, run validate-manifests locally. The old PowerShell packaging scripts have been retired.
+When `--tag` is omitted, the release CLI uses the current `[workspace.package].version` in `Cargo.toml` with a `v` prefix. The Release workflow also accepts an empty tag input. Explicit tags must match the workspace version and MSIX identity; no source version is automatically incremented or changed. The native release CLI fails fast and writes outputs under artifacts/. Both architectures are built by all. MSI includes 13 language transforms per architecture; MSIX remains unsigned for Microsoft Store submission. Portable EXEs and MSI installers are unsigned. The manifest generator derives package-manager hashes from verified release checksums. Publication is still an owner-authorized GitHub Actions operation; the CLI does not publish releases. A clean Git checkout is required: the release tool records the commit and payload SHA-256 in artifacts/release-provenance/. Packaging checks every artifact and promotes a verified staging directory; on failure the previous tagged release bundle is kept. Do not run concurrent release commands. If an interrupted run leaves artifacts/release.backup or artifacts/release.lock, verify that no release process is active before recovering the backup or removing the stale lock. Test the full pipeline without publishing via Actions → Manual Packaging → full_release on the branch under review. WinGet validation uses the installed winget client; if unavailable on CI, run validate-manifests locally. The old PowerShell packaging scripts have been retired.
 
 Tests cover deterministic settings/i18n/shell-recovery logic; real Windows behavior needs the manual checks in [docs/development/windows-reliability-audit.md](docs/development/windows-reliability-audit.md). Design notes: [docs/development/windows-taskbar-model.md](docs/development/windows-taskbar-model.md).
 

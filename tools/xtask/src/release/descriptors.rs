@@ -8,7 +8,7 @@ use serde_json::json;
 
 pub(super) fn run(args: &[String]) -> Result<(), String> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("Usage: cargo xtask release manifests --tag TAG");
+        println!("Usage: cargo xtask release manifests [--tag TAG]");
         return Ok(());
     }
     let [flag, tag] = args else {
@@ -118,7 +118,7 @@ pub(super) fn generate(output: &Path, tag: &str) -> Result<(), String> {
 
 pub(super) fn validate_command(args: &[String]) -> Result<(), String> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("Usage: cargo xtask release validate-manifests --tag TAG");
+        println!("Usage: cargo xtask release validate-manifests [--tag TAG]");
         return Ok(());
     }
     let tag = crate::option(args, "tag").ok_or("--tag is required")?;

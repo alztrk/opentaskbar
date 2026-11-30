@@ -192,6 +192,7 @@ jobs:
         run: |
           cargo test --locked -p opentaskbar-xtask release::
           cargo xtask release --help
+          cargo xtask release all --dry-run
           cargo xtask release all --tag "$(cargo xtask release tag)" --dry-run
           cargo xtask release clean --dry-run
       - run: cargo fmt --all -- --check
