@@ -13,7 +13,10 @@ fn wix_output(root: &Path, tool: &Path, args: &[&str]) -> Result<String, String>
         .output()
         .map_err(|error| error.to_string())?;
     if !output.status.success() {
-        return Err(format!("WiX failed: {}", String::from_utf8_lossy(&output.stderr)));
+        return Err(format!(
+            "WiX failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
@@ -27,9 +30,8 @@ fn resolve_wix(root: &Path, install: bool) -> Result<PathBuf, String> {
     let mut candidates = vec![local.clone(), PathBuf::from("wix.exe")];
     candidates.extend(global);
     let correct_version = |tool: &Path| {
-        wix_output(root, tool, &["--version"]).is_ok_and(|version| {
-            version.trim().split('+').next() == Some(WIX_VERSION)
-        })
+        wix_output(root, tool, &["--version"])
+            .is_ok_and(|version| version.trim().split('+').next() == Some(WIX_VERSION))
     };
     let tool = if let Some(tool) = candidates.into_iter().find(|tool| correct_version(tool)) {
         tool
@@ -38,7 +40,15 @@ fn resolve_wix(root: &Path, install: bool) -> Result<PathBuf, String> {
         super::execute(
             root,
             Path::new("dotnet"),
-            &["tool", "install", "--tool-path", directory, "wix", "--version", WIX_VERSION],
+            &[
+                "tool",
+                "install",
+                "--tool-path",
+                directory,
+                "wix",
+                "--version",
+                WIX_VERSION,
+            ],
         )?;
         if !correct_version(&local) {
             return Err("installed WiX version does not match".to_owned());
@@ -79,7 +89,9 @@ fn cultures(root: &Path) -> Result<Vec<String>, String> {
     {
         let path = entry.map_err(|error| error.to_string())?.path();
         if path.extension().and_then(|value| value.to_str()) == Some("json") {
-            let name = path.file_stem().and_then(|value| value.to_str())
+            let name = path
+                .file_stem()
+                .and_then(|value| value.to_str())
                 .ok_or("invalid locale filename")?;
             names.push(name.to_owned());
         }
@@ -93,7 +105,9 @@ fn cultures(root: &Path) -> Result<Vec<String>, String> {
 
 pub(super) fn run(args: &[String]) -> Result<(), String> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("Usage: cargo xtask release msi --tag TAG [--arch x64|x86] [--install-tool] [--dry-run]");
+        println!(
+            "Usage: cargo xtask release msi --tag TAG [--arch x64|x86] [--install-tool] [--dry-run]"
+        );
         return Ok(());
     }
     let mut tag = None;
@@ -150,12 +164,23 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         ];
         let wxs = root.join("packaging/msi/OpenTaskbar.wxs");
         let build = |culture: &str, destination: &Path| {
-            let mut args = vec!["build", "-nologo", "-arch", arch.as_str(), "-ext", "WixToolset.UI.wixext"];
+            let mut args = vec![
+                "build",
+                "-nologo",
+                "-arch",
+                arch.as_str(),
+                "-ext",
+                "WixToolset.UI.wixext",
+            ];
             for definition in &definitions {
                 args.extend(["-d", definition.as_str()]);
             }
             args.extend([
-                "-pdbtype", "none", "-culture", culture, "-out",
+                "-pdbtype",
+                "none",
+                "-culture",
+                culture,
+                "-out",
                 destination.to_str().ok_or("invalid MSI output path")?,
                 wxs.to_str().ok_or("invalid WiX source path")?,
             ]);
@@ -170,16 +195,28 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
             let localized = staging.join(format!("{culture}.msi"));
             let transform = staging.join(format!("{base}-{culture}.mst"));
             build(culture, &localized)?;
-            super::execute(&root, &wix, &[
-                "msi", "transform", msi_path,
-                localized.to_str().ok_or("invalid localized MSI path")?,
-                "-out", transform.to_str().ok_or("invalid transform path")?,
-                "-t", "language",
-            ])?;
+            super::execute(
+                &root,
+                &wix,
+                &[
+                    "msi",
+                    "transform",
+                    msi_path,
+                    localized.to_str().ok_or("invalid localized MSI path")?,
+                    "-out",
+                    transform.to_str().ok_or("invalid transform path")?,
+                    "-t",
+                    "language",
+                ],
+            )?;
             outputs.push(transform);
         }
         // Preserve the existing intentional ICE61 and ICE91 exceptions.
-        super::execute(&root, &wix, &["msi", "validate", msi_path, "-sice", "61", "-sice", "91"])?;
+        super::execute(
+            &root,
+            &wix,
+            &["msi", "validate", msi_path, "-sice", "61", "-sice", "91"],
+        )?;
         for path in &outputs {
             if !path.is_file() {
                 return Err(format!("missing WiX output: {}", path.display()));
