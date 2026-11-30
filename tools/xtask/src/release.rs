@@ -9,6 +9,8 @@ Usage: cargo xtask release <command> [options]
 Commands:
   build    Build a portable Windows executable
   doctor   Check build tools
+  manifests  Verify winget and Scoop manifests
+  msix       Build unsigned Microsoft Store MSIX
   help     Show help
 
 Build options:
@@ -17,7 +19,8 @@ Build options:
   --dry-run              Print commands without building
   -h, --help             Show help
 
-MSI, MSIX and publication still use scripts/release.ps1.
+MSI and publication still use scripts/release.ps1.
+MSIX is unsigned for Microsoft Store submission.
 ";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -142,6 +145,8 @@ fn build(options: &Options) -> Result<(), String> {
     Ok(())
 }
 
+mod store;
+
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
         None | Some("help" | "--help" | "-h") => {
@@ -153,6 +158,15 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("build") => build(&parse(&args[1..])?),
+        Some("msix") => store::run(&args[1..]),
+        Some("manifests") => {
+            let tag = crate::option(&args[1..], "tag");
+            let output = crate::option(&args[1..], "output-dir");
+            let message = crate::manifests::run(tag, output)
+                .map_err(|errors| errors.join("\n"))?;
+            println!("{message}");
+            Ok(())
+        }
         Some("doctor") if args.len() == 1 => {
             let root = crate::repo_root();
             execute(&root, Path::new("cargo"), &["--version"])?;
