@@ -10,6 +10,7 @@ Commands:
   build    Build a portable Windows executable
   doctor   Check build tools
   manifests  Verify winget and Scoop manifests
+  msi        Build unsigned MSI and language transforms
   msix       Build unsigned Microsoft Store MSIX
   help     Show help
 
@@ -19,7 +20,7 @@ Build options:
   --dry-run              Print commands without building
   -h, --help             Show help
 
-MSI and publication still use scripts/release.ps1.
+Archive creation and publication still use scripts/release.ps1.
 MSIX is unsigned for Microsoft Store submission.
 ";
 
@@ -145,6 +146,7 @@ fn build(options: &Options) -> Result<(), String> {
     Ok(())
 }
 
+mod installer;
 mod store;
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
@@ -158,6 +160,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("build") => build(&parse(&args[1..])?),
+        Some("msi") => installer::run(&args[1..]),
         Some("msix") => store::run(&args[1..]),
         Some("manifests") => {
             let tag = crate::option(&args[1..], "tag");
