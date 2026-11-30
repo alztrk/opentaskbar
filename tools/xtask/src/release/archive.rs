@@ -113,13 +113,18 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
     if requested_commit.as_ref().is_some_and(|value| value != &commit) {
         return Err("--commit does not match the source checkout".to_owned());
     }
-    let output = root.join("artifacts/release");
+    let live = root.join("artifacts/release");
+    let stage = super::workspace::Stage::new(&root.join("artifacts"), "release-stage")?;
+    let output = stage.path();
     for (arch, machine) in [("x64", 0x8664), ("x86", 0x014c)] {
-        let payload = output.join(format!("OpenTaskbar-{arch}.exe"));
+        let name = format!("OpenTaskbar-{arch}.exe");
+        let payload = live.join(&name);
         super::validate(&payload, machine)?;
         super::provenance::check(&root, &payload, &commit, None)?;
+        fs::copy(&payload, output.join(name)).map_err(|error| error.to_string())?;
     }
     let mut assets = Vec::new();
+    let cultures = super::installer::cultures(&root)?;
     for arch in ["x64", "x86"] {
         let source = output.join(format!("OpenTaskbar-{arch}.exe"));
         let base = format!("OpenTaskbar-{tag}-win-{arch}");
@@ -150,10 +155,7 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
                 };
                 let kind = if name == format!("{base}.msi") {
                     "rust-installer"
-                } else if name.starts_with(&format!("{base}-"))
-                    && path
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("mst"))
+                } else if cultures.iter().filter(|culture| culture.as_str() != "en-US").any(|culture| name == format!("{base}-{culture}.mst"))
                 {
                     "rust-installer-transform"
                 } else {
@@ -252,7 +254,14 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
         &output.join("release-notes.md"),
         &notes(&changelog, &tag, version),
     )?;
-    verify(&output)
+    verify(output)?;
+    if crate::flag(args, "complete") {
+        super::descriptors::generate(output, &tag)?;
+    }
+    if super::provenance::commit(&root)? != commit {
+        return Err("source changed during packaging".to_owned());
+    }
+    stage.promote(&live)
 }
 
 pub(super) fn verify(output: &Path) -> Result<(), String> {

@@ -10,6 +10,7 @@ Commands:
   all        Build and package both architectures
   build      Build a portable Windows executable
   doctor     Check build tools
+  clean      Remove generated release outputs (requires --yes)
   package    Create release archives, checksums and metadata
   verify     Verify release checksums
   manifests  Generate and verify winget and Scoop manifests
@@ -159,8 +160,19 @@ mod installer;
 mod pipeline;
 mod provenance;
 mod store;
+mod workspace;
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
+    let read_only = args.iter().any(|arg| matches!(arg.as_str(), "--help" | "-h" | "--dry-run"))
+        || matches!(args.first().map(String::as_str), None | Some("help" | "doctor" | "verify"));
+    if read_only {
+        return dispatch(args);
+    }
+    let _lock = workspace::Lock::acquire(&crate::repo_root())?;
+    dispatch(args)
+}
+
+fn dispatch(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
         None | Some("help" | "--help" | "-h") => {
             print!("{HELP}");
@@ -171,6 +183,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("all") => pipeline::run(&args[1..]),
+        Some("clean") => workspace::clean(&args[1..]),
         Some("build") => build(&parse(&args[1..])?),
         Some("package") => archive::package(&args[1..]),
         Some("verify") => archive::verify_command(&args[1..]),

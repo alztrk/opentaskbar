@@ -1,0 +1,106 @@
+//! Serialize writes and stage complete release bundles before replacing live output.
+
+use std::fs::{self, OpenOptions};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub(super) struct Lock(PathBuf);
+
+impl Lock {
+    pub(super) fn acquire(root: &Path) -> Result<Self, String> {
+        let artifacts = root.join("artifacts");
+        fs::create_dir_all(&artifacts).map_err(|error| error.to_string())?;
+        let path = artifacts.join("release.lock");
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|error| {
+                format!("cannot acquire {}: {error}; if no release process is running, remove the stale lock", path.display())
+            })?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+pub(super) struct Stage {
+    path: PathBuf,
+}
+
+impl Stage {
+    pub(super) fn new(parent: &Path, label: &str) -> Result<Self, String> {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|error| error.to_string())?
+            .as_nanos();
+        let path = parent.join(format!(".{label}-{}-{nanos}", std::process::id()));
+        fs::create_dir(&path).map_err(|error| error.to_string())?;
+        Ok(Self { path })
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Promote a fully verified bundle on the same filesystem. Keep the last
+    /// successful release until promotion succeeds; never delete a backup
+    /// left by an interrupted promotion automatically.
+    pub(super) fn promote(&self, live: &Path) -> Result<(), String> {
+        let backup = live.with_extension("backup");
+        if backup.exists() {
+            return Err(format!("recover or remove {} before packaging", backup.display()));
+        }
+        if live.exists() {
+            fs::rename(live, &backup).map_err(|error| error.to_string())?;
+        }
+        if let Err(error) = fs::rename(&self.path, live) {
+            if backup.exists()
+                && let Err(restore) = fs::rename(&backup, live)
+            {
+                return Err(format!("promotion failed: {error}; restore {} manually: {restore}", backup.display()));
+            }
+            return Err(format!("promotion failed: {error}"));
+        }
+        if backup.exists()
+            && let Err(error) = fs::remove_dir_all(&backup)
+        {
+            eprintln!("warning: could not remove {}: {error}", backup.display());
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        if self.path.exists() {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+pub(super) fn clean(args: &[String]) -> Result<(), String> {
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!("Usage: cargo xtask release clean [--dry-run|--yes]");
+        return Ok(());
+    }
+    let [mode] = args else {
+        return Err("clean requires --dry-run or --yes".to_owned());
+    };
+    if !matches!(mode.as_str(), "--dry-run" | "--yes") {
+        return Err("clean requires --dry-run or --yes".to_owned());
+    }
+    let artifacts = crate::repo_root().join("artifacts");
+    for name in ["release", "msi-rust", "msix-rust", "release-provenance"] {
+        let path = artifacts.join(name);
+        println!("Remove {}", path.display());
+        if mode == "--yes" && path.exists() {
+            fs::remove_dir_all(&path).map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}

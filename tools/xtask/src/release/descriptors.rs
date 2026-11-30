@@ -2,6 +2,7 @@
 
 use std::fmt::Write as _;
 use std::fs;
+use std::path::Path;
 
 use serde_json::json;
 
@@ -16,9 +17,13 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     if flag != "--tag" {
         return Err("expected --tag TAG".to_owned());
     }
-    let (version, _) = crate::version::parse_tag(tag).ok_or("invalid release tag")?;
     let output = crate::repo_root().join("artifacts/release");
-    super::archive::verify(&output)?;
+    generate(&output, tag)
+}
+
+pub(super) fn generate(output: &Path, tag: &str) -> Result<(), String> {
+    let (version, _) = crate::version::parse_tag(tag).ok_or("invalid release tag")?;
+    super::archive::verify(output)?;
     let checksums =
         fs::read_to_string(output.join("checksums.txt")).map_err(|error| error.to_string())?;
     let lookup = |name: &str| {
@@ -83,7 +88,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
             .map_err(|error| error.to_string())?;
     }
     let message =
-        crate::manifests::run(Some(tag.clone()), None).map_err(|errors| errors.join("\n"))?;
+        crate::manifests::run(Some(tag.to_owned()), Some(output.to_string_lossy().into_owned())).map_err(|errors| errors.join("\n"))?;
     println!("{message}");
     Ok(())
 }

@@ -43,12 +43,18 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     commands.push(package);
     commands.push(vec!["verify"]);
     commands.push(vec!["manifests", "--tag", tag]);
+    let started = std::time::Instant::now();
     for command in commands {
         println!("==> cargo xtask release {}", command.join(" "));
         if !dry_run {
             let args = command.into_iter().map(str::to_owned).collect::<Vec<_>>();
-            super::run(&args)?;
+            let step = std::time::Instant::now();
+            super::dispatch(&args)?;
+            println!("OK ({:.2}s)", step.elapsed().as_secs_f64());
         }
+    }
+    if !dry_run {
+        println!("Release completed in {:.2}s", started.elapsed().as_secs_f64());
     }
     Ok(())
 }
