@@ -21,9 +21,8 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     generate(&output, tag)
 }
 
-pub(super) fn generate(output: &Path, tag: &str) -> Result<(), String> {
+fn render(output: &Path, tag: &str) -> Result<[(&'static str, String); 4], String> {
     let (version, _) = crate::version::parse_tag(tag).ok_or("invalid release tag")?;
-    super::archive::verify(output)?;
     let checksums =
         fs::read_to_string(output.join("checksums.txt")).map_err(|error| error.to_string())?;
     let lookup = |name: &str| {
@@ -74,7 +73,7 @@ pub(super) fn generate(output: &Path, tag: &str) -> Result<(), String> {
         "bin": "OpenTaskBar.exe",
         "shortcuts": [["OpenTaskBar.exe", "OpenTaskbar"]]
     });
-    for (suffix, content) in [
+    Ok([
         ("winget-installer.yaml", installer),
         ("winget-default.yaml", default),
         ("winget-version.yaml", version_manifest),
@@ -82,10 +81,29 @@ pub(super) fn generate(output: &Path, tag: &str) -> Result<(), String> {
             "scoop.json",
             serde_json::to_string_pretty(&scoop).map_err(|error| error.to_string())?,
         ),
-    ] {
-        fs::write(output.join(format!("OpenTaskbar-{tag}-{suffix}")), content)
-            .map_err(|error| error.to_string())?;
+    ])
+}
+
+pub(super) fn verify_expected(output: &Path, tag: &str) -> Result<(), String> {
+    for (suffix, expected) in render(output, tag)? {
+        let path = output.join(format!("OpenTaskbar-{tag}-{suffix}"));
+        let actual = fs::read_to_string(&path).map_err(|error| error.to_string())?;
+        if actual != expected {
+            return Err(format!("descriptor differs from generated content: {}", path.display()));
+        }
     }
+    Ok(())
+}
+
+pub(super) fn generate(output: &Path, tag: &str) -> Result<(), String> {
+    super::archive::verify(output)?;
+    for (suffix, content) in render(output, tag)? {
+        let path = output.join(format!("OpenTaskbar-{tag}-{suffix}"));
+        let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+        fs::write(&temp, content).map_err(|error| error.to_string())?;
+        fs::rename(&temp, &path).map_err(|error| error.to_string())?;
+    }
+    verify_expected(output, tag)?;
     let message = crate::manifests::run(
         Some(tag.to_owned()),
         Some(output.to_string_lossy().into_owned()),
@@ -105,6 +123,7 @@ pub(super) fn validate_command(args: &[String]) -> Result<(), String> {
     let root = crate::repo_root();
     let output = root.join("artifacts/release");
     super::archive::verify(&output)?;
+    verify_expected(&output, &tag)?;
     crate::manifests::run(Some(tag.clone()), None).map_err(|errors| errors.join("\n"))?;
     let stage = super::workspace::Stage::new(&root.join("artifacts"), "winget-validate")?;
     for (suffix, name) in [

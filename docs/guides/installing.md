@@ -69,8 +69,8 @@ Stable releases include three generated winget manifests (`*-winget-installer.ya
 `*-scoop.json`, all with hashes taken from `checksums.txt`. The winget files
 match the `installer` / `defaultLocale` / `version` layout expected by
 [winget-pkgs](https://github.com/microsoft/winget-pkgs); rename them to
-`OpenTaskbar.OpenTaskbar.installer.yaml`, `OpenTaskbar.OpenTaskbar.yaml` and
-`OpenTaskbar.OpenTaskbar.locale.en-US.yaml` when submitting. Submission to
+`OpenTaskbar.OpenTaskbar.installer.yaml`, `OpenTaskbar.OpenTaskbar.locale.en-US.yaml` and
+`OpenTaskbar.OpenTaskbar.yaml`, respectively when submitting. Submission to
 winget-pkgs and a Scoop bucket is manual; until it is accepted, the commands
 below are not yet available:
 
@@ -81,9 +81,8 @@ scoop install opentaskbar
 
 ## Troubleshooting
 
-- **Windows SmartScreen warns about an unsigned installer.** The project signs
-  MSIX packages for the Store but does not code-sign the community MSI yet.
-  Check the SHA-256 in `checksums.txt` and choose "More info → Run anyway".
+- **Windows SmartScreen warns about an unsigned installer.** The project generates unsigned MSIX packages for Store submission; Microsoft Store signs distributed packages. Community MSI and portable EXE files are unsigned.
+  Verify the download source and compare its SHA-256 with `checksums.txt` before deciding whether to run it.
 - **"Destination Folder" is greyed out during repair/uninstall.** That is
   expected; the folder is restored from the recorded value. To move the app,
   uninstall it and install again into the new folder.

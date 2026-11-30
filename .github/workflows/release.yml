@@ -173,6 +173,19 @@ jobs:
             fi
           done
 
+      - name: Refuse a tag pointing to a different commit
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.build.outputs.tag_name }}
+        run: |
+          refs=$(git ls-remote origin "refs/tags/$RELEASE_TAG" "refs/tags/$RELEASE_TAG^{}")
+          if [[ -n "$refs" ]]; then
+            commit=$(printf "%s\n" "$refs" | tail -n 1 | cut -f 1)
+            if [[ "$commit" != "$GITHUB_SHA" ]]; then
+              echo "Existing tag points to a different commit" >&2; exit 1
+            fi
+          fi
+
       - name: Create GitHub Release and Upload Assets
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
         with:
@@ -201,8 +214,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.build.outputs.tag_name }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
-          jq -r '.assets[].name' "$RUNNER_TEMP/release.json" | sort > "$RUNNER_TEMP/actual.txt"
+          release_id=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq .id)
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$release_id/assets?per_page=100" | jq -s add > "$RUNNER_TEMP/release-assets.json"
+          jq -r '.[].name' "$RUNNER_TEMP/release-assets.json" | sort > "$RUNNER_TEMP/actual.txt"
           (cd artifacts/release && find . -maxdepth 1 -type f ! -name release-notes.md -printf "%f\n" | sort) > "$RUNNER_TEMP/expected.txt"
           missing=$(comm -23 "$RUNNER_TEMP/expected.txt" "$RUNNER_TEMP/actual.txt")
           if [[ -n "$missing" ]]; then printf "Missing release assets:\n%s\n" "$missing" >&2; exit 1; fi
@@ -213,4 +227,4 @@ jobs:
                   gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$id" ;;
               esac
             fi
-          done < <(jq -r '.assets[] | [.id,.name] | @tsv' "$RUNNER_TEMP/release.json")
+          done < <(jq -r '.[] | [.id,.name] | @tsv' "$RUNNER_TEMP/release-assets.json")

@@ -218,6 +218,10 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("doctor") => doctor::run(),
+        Some("tag") if args[1..].iter().any(|arg| arg == "--help" || arg == "-h") => {
+            println!("Usage: cargo xtask release tag");
+            Ok(())
+        }
         Some("tag") => {
             println!("v{}", env!("CARGO_PKG_VERSION"));
             Ok(())

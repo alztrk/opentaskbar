@@ -375,7 +375,27 @@ pub(super) fn verify_command(args: &[String]) -> Result<(), String> {
         if actual != expected {
             return Err("release asset inventory is incomplete or unexpected".to_owned());
         }
+        super::descriptors::verify_expected(&output, tag)?;
         crate::manifests::run(Some(tag.to_owned()), None).map_err(|errors| errors.join("\n"))?;
+        for suffix in ["winget-version.yaml", "winget-installer.yaml", "winget-default.yaml", "scoop.json"] {
+            expected.insert(format!("OpenTaskbar-{tag}-{suffix}"));
+        }
+        for name in ["checksums.txt", "release-manifest.json", "release-notes.md"] {
+            expected.insert(name.to_owned());
+        }
+        for entry in fs::read_dir(&output).map_err(|error| error.to_string())? {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if matches!(name.as_str(), "OpenTaskbar-x64.exe" | "OpenTaskbar-x86.exe") {
+                continue;
+            }
+            if !entry.file_type().map_err(|error| error.to_string())?.is_file() || !expected.remove(&name) {
+                return Err(format!("unexpected release output: {name}"));
+            }
+        }
+        if !expected.is_empty() {
+            return Err(format!("missing release outputs: {expected:?}"));
+        }
     }
     Ok(())
 }
