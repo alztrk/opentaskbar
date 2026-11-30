@@ -1973,3 +1973,43 @@ fn icon_scale_changes_only_the_icon() {
         assert_eq!((other.shelf, other.cell), (base.shelf, base.cell));
     }
 }
+
+#[test]
+fn negative_spacing_tightens_icons_without_letting_them_touch() {
+    let spaced = |size, dock_scale, dock_icon_padding| DockSettings {
+        size,
+        dock_scale,
+        dock_icon_padding,
+        ..DockSettings::default()
+    };
+    // On the standard dock each step below zero closes the gap by one DIP.
+    let standard = |padding| slot_gap(&spaced(DockSize::Compact, 1.0, padding));
+    assert_eq!(standard(0), 9.0);
+    assert_eq!(standard(-4), 5.0);
+    assert_eq!(standard(-9), 0.0);
+    assert!(standard(-16) < 0.0);
+
+    for size in ALL_DOCK_SIZES {
+        for scale in [0.5, 0.62, 1.0, 1.5] {
+            let mut previous = f32::MIN;
+            for padding in -16..=12 {
+                let settings = spaced(size, scale, padding);
+                let profile = size_profile(&settings);
+                let case = format!("{size:?} x{scale} spacing {padding}");
+                let apps = slot_gap(&settings);
+                assert!(
+                    profile.cell + apps - profile.icon >= MIN_ICON_SEPARATION_DIPS,
+                    "{case}: icons too close"
+                );
+                assert!(widget_gap(&settings) >= MIN_CARD_GAP_DIPS, "{case}");
+                assert!(apps >= previous, "{case}: gap must not shrink going up");
+                previous = apps;
+            }
+        }
+    }
+    // Values outside the slider range are clamped.
+    assert_eq!(
+        icon_padding_dips(&spaced(DockSize::Compact, 1.0, -99)),
+        -16.0
+    );
+}

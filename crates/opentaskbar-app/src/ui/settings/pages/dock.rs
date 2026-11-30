@@ -1,7 +1,7 @@
 // Best-effort filesystem/registration cleanup; failures are intentionally ignored.
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
 use crate::ui::settings::*;
-use opentaskbar_core::settings::dock_metrics;
+use opentaskbar_core::settings::{MAX_ICON_PADDING, MIN_ICON_PADDING, dock_metrics};
 
 /// `(first percent, step count)` of a one-percent-per-step slider over a ratio range.
 fn percent_slider_range(min: f64, max: f64) -> (i32, usize) {
@@ -431,14 +431,16 @@ impl SettingsView {
                 self.setting_slider(
                     "pad",
                     t,
-                    self.settings.dock_icon_padding as f32 / 12.0,
-                    13,
+                    (self.settings.dock_icon_padding - MIN_ICON_PADDING) as f32
+                        / (MAX_ICON_PADDING - MIN_ICON_PADDING) as f32,
+                    (MAX_ICON_PADDING - MIN_ICON_PADDING) as usize + 1,
                     loc::t_fmt(
                         "PixelsValue",
                         &[&self.settings.dock_icon_padding.to_string()],
                     ),
                     |this, i, _, cx| {
-                        let next = (i as i32).clamp(0, 12);
+                        let next =
+                            (MIN_ICON_PADDING + i as i32).clamp(MIN_ICON_PADDING, MAX_ICON_PADDING);
                         if this.settings.dock_icon_padding != next {
                             this.settings.dock_icon_padding = next;
                             this.live_save(cx);

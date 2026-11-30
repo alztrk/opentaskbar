@@ -1,7 +1,7 @@
 // Legacy lint debt in this module; new code must satisfy the workspace lints.
 #![allow(clippy::redundant_closure_for_method_calls)]
 use crate::dock::layout::*;
-use opentaskbar_core::settings::dock_metrics;
+use opentaskbar_core::settings::{MAX_ICON_PADDING, MIN_ICON_PADDING, dock_metrics};
 
 // `DockMetrics` constants.
 pub const HEADROOM_DIPS: f32 = 24.0;
@@ -221,9 +221,23 @@ pub fn size_profile(settings: &DockSettings) -> SizeProfile {
     }
 }
 
-/// The only place `dock_icon_padding` enters horizontal layout (0..=12 DIP).
+/// Closest two neighbouring icons may come, edge to edge.
+pub const MIN_ICON_SEPARATION_DIPS: f32 = 2.0;
+/// Closest two widget cards may come.
+pub const MIN_CARD_GAP_DIPS: f32 = 2.0;
+
+/// The only place `dock_icon_padding` enters horizontal layout.
 pub fn icon_padding_dips(settings: &DockSettings) -> f32 {
-    settings.dock_icon_padding.clamp(0, 12) as f32
+    settings
+        .dock_icon_padding
+        .clamp(MIN_ICON_PADDING, MAX_ICON_PADDING) as f32
+}
+
+/// Lowest gap between icon cells. A cell is wider than its icon, so cells may
+/// overlap (a negative gap) while the icons themselves stay apart.
+pub fn min_icon_gap(settings: &DockSettings) -> f32 {
+    let profile = size_profile(settings);
+    (profile.icon + MIN_ICON_SEPARATION_DIPS - profile.cell).min(0.0)
 }
 
 /// Single gap function: a baseline gap plus the user spacing, applied once.
@@ -241,15 +255,16 @@ pub fn gap_for(settings: &DockSettings, baseline: f32) -> f32 {
 }
 
 pub fn slot_gap(settings: &DockSettings) -> f32 {
-    gap_for(settings, BASE_CELL_GAP_DIPS)
+    gap_for(settings, BASE_CELL_GAP_DIPS).max(min_icon_gap(settings))
 }
 
 pub fn shell_gap(settings: &DockSettings) -> f32 {
-    gap_for(settings, SHELL_GAP_DIPS)
+    gap_for(settings, SHELL_GAP_DIPS).max(min_icon_gap(settings))
 }
 
 pub fn widget_gap(settings: &DockSettings) -> f32 {
-    gap_for(settings, WIDGET_GAP_DIPS)
+    // Widget cards fill their cells, so they cannot overlap like icon cells.
+    gap_for(settings, WIDGET_GAP_DIPS).max(MIN_CARD_GAP_DIPS)
 }
 
 /// Width of `count` equal cells separated by `gap` (no trailing gap).

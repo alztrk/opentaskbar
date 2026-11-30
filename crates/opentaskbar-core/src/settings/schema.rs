@@ -330,7 +330,7 @@ pub fn normalize_legacy_json(raw: &str) -> String {
     if let Some(padding) = root
         .get("DockIconPaddingX")
         .and_then(Value::as_i64)
-        .map(|value| value.clamp(0, i64::from(MAX_ICON_PADDING)) as i32)
+        .map(|value| value.clamp(i64::from(MIN_ICON_PADDING), i64::from(MAX_ICON_PADDING)) as i32)
     {
         root.insert("DockIconPadding".to_owned(), Value::from(padding));
         root.remove("DockIconPaddingX");

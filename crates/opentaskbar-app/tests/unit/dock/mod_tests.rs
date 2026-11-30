@@ -3060,7 +3060,7 @@ fn saved_size_edits_still_take_the_live_resize_path_after_a_reload() {
     let edits: [fn(&mut DockSettings); 5] = [
         |s| s.dock_scale = 0.57,
         |s| s.dock_icon_scale = 0.83,
-        |s| s.dock_icon_padding = 7,
+        |s| s.dock_icon_padding = -9,
         |s| s.dock_bottom_gap_pixels = 18,
         |s| s.size = DockSize::ExtraSmall,
     ];

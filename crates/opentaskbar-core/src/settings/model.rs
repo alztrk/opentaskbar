@@ -559,6 +559,8 @@ pub const RETIRED_WIDGET_IDS: [&str; 10] = [
 pub const MAX_PINNED_TRAY_ICONS: usize = 64;
 pub const MAX_PINNED_TRAY_KEY_LEN: usize = 512;
 pub const MAX_ICON_PADDING: i32 = 12;
+/// Negative spacing pulls dock icons closer than the standard gap.
+pub const MIN_ICON_PADDING: i32 = -16;
 
 /// Validates and returns the slug of a user-created widget ID. The prefix is ASCII
 /// case-insensitive so older files written as `CUSTOM:...` stay supported; the slug itself is
