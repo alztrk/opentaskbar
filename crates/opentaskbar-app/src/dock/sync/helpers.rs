@@ -73,6 +73,11 @@ impl DockState {
     ) {
         let dpi = self.dpi;
         let icon_px = icon_cache::ICON_PX as f32;
+        let glyph_scale = if self.icon_bubble.is_some() {
+            BUBBLE_GLYPH_SCALE
+        } else {
+            1.0
+        };
         for (index, &(left, _, right, _)) in rects.iter().enumerate().take(self.stack_visuals.len())
         {
             let path = self.stack_visuals[index].path.clone();
@@ -114,10 +119,10 @@ impl DockState {
             let press_dip = (1.0 - visual.press_scale) * 14.0;
             let center = (left + right) * 0.5;
             visual.icon.set_transform(
-                dim * dpi / icon_px,
-                dim * dpi / icon_px,
-                (center - dim * 0.5) * dpi,
-                (icon_base_bottom - dim + press_dip) * dpi,
+                dim * glyph_scale * dpi / icon_px,
+                dim * glyph_scale * dpi / icon_px,
+                (center - dim * glyph_scale * 0.5) * dpi,
+                (icon_base_bottom - dim + press_dip + dim * (1.0 - glyph_scale) * 0.5) * dpi,
             );
         }
         for visual in self.stack_visuals.iter().skip(rects.len()) {
