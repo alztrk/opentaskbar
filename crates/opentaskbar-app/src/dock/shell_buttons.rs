@@ -194,7 +194,7 @@ pub fn base_trail_width_for(settings: &DockSettings) -> f32 {
 }
 
 pub fn tray_pin_cell(base: f32) -> f32 {
-    (base * 0.78).max(base.min(24.0))
+    (base * 0.78).max(14.0)
 }
 
 pub fn visible_tray_pin_count(

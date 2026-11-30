@@ -214,6 +214,12 @@ pub fn unit_suffix(percent: bool) -> &'static str {
     if percent { "%" } else { " px" }
 }
 
+/// A fixed, percentage or fill height overrides the size preset and scale, so
+/// using either control hands the height back to them.
+pub fn let_size_controls_set_height(settings: &mut DockSettings) {
+    settings.dock_height_mode = DockHeightMode::Auto;
+}
+
 /// Minimum spacing between the writes of a dragged sizing slider.
 pub const LIVE_SAVE_INTERVAL: Duration = Duration::from_millis(33);
 
@@ -289,6 +295,7 @@ pub fn setting_description_key(id: &str) -> Option<&'static str> {
         "DockScale" => "SettingDescDockScale",
         "DockBottomGap" => "DockBottomGapDescription",
         "DockIconScale" => "SettingDescDockIconScale",
+        "AiUsageCompact" => "SettingDescAiUsageCompact",
         "DockIconPadding" => "SettingDescDockIconPadding",
         "LayoutFullWidth" => "SettingDescLayoutFullWidth",
         "AutoHide" => "SettingDescAutoHide",

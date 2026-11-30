@@ -41,6 +41,7 @@ impl SettingsView {
             self.settings.size,
             |this, sz, cx| {
                 this.settings.size = sz;
+                let_size_controls_set_height(&mut this.settings);
                 this.auto_save(cx);
             },
             cx,
@@ -370,6 +371,7 @@ impl SettingsView {
                         let next = f64::from(scale_min + i as i32) / 100.0;
                         if (this.settings.dock_scale - next).abs() > 0.001 {
                             this.settings.dock_scale = next;
+                            let_size_controls_set_height(&mut this.settings);
                             this.live_save(cx);
                         }
                     },
@@ -444,6 +446,13 @@ impl SettingsView {
                     },
                     cx,
                 ),
+            ),
+            self.target_row(
+                "AiUsageCompact",
+                t,
+                Some("\u{E9D9}"),
+                loc::t("AiUsageCompact"),
+                self.extra_bool_switch("sw-ai-compact", t, "AiUsageCompact", false, cx),
             ),
             setting_row_desc(
                 t,

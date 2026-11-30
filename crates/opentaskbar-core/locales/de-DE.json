@@ -174,6 +174,7 @@
     "SettingDescStartWidgetIndex": "Widget-Position wählen, an der die Start-Schaltfläche eingefügt wird.",
     "SettingDescDockScale": "Gesamtgröße des Docks und seiner Symbole anpassen.",
     "SettingDescDockIconScale": "Dock-Symbole vergrößern oder verkleinern, ohne das Dock selbst zu ändern.",
+    "SettingDescAiUsageCompact": "KI-Limits als Logo mit 5-Stunden-Nutzung anzeigen. Zum Aufklappen mit der Maus darauf zeigen.",
     "SettingDescDockIconPadding": "Horizontalen Abstand zwischen Symbolen im Dock anpassen.",
     "SettingDescResetDockWidth": "Dock-Breite auf die automatische Standardgröße zurücksetzen.",
     "SettingDescLayoutFullWidth": "Dock über die gesamte Breite des Monitors strecken.",
@@ -716,6 +717,7 @@
     "AutoUpdateSettingDescription": "Lädt neue Versionen im Hintergrund herunter, prüft sie und startet die App aktualisiert neu."
   },
   "widgets": {
+    "AiUsageCompact": "Kompakte KI-Nutzung",
     "DynamicIslandReplaceVolumeOsd": "Windows-Lautstärkeanzeige ersetzen",
     "Widgets": "Widgets",
     "WidgetsDescription": "Wählen Sie die Widgets aus, die im Dock angezeigt werden sollen.",
@@ -1438,7 +1440,7 @@
     "Start": "Start",
     "PinnedDestinations": "Angeheftete Ziele",
     "DockSize": "Größe",
-    "DockSizeDescription": "Grundgröße des Docks, von Sehr klein bis Sehr groß. Kompakt entspricht der Höhe der Windows-Taskleiste.",
+    "DockSizeDescription": "Kompakt entspricht der Höhe der Windows-Taskleiste. Mittel und Groß beanspruchen mehr Bildschirmfläche.",
     "DockIconScale": "Symbolgröße",
     "DockIconPadding": "Symbolabstand",
     "DockIconPaddingHelp": "Fügt zusätzlichen Abstand (0 bis 12 px) zwischen den Symbolen im Dock hinzu.",

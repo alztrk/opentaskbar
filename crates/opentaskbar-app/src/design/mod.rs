@@ -309,20 +309,20 @@ pub fn level_color(p: &Palette, ratio: f32) -> Rgb {
 pub fn widget_height_dips(pill_h_dips: f32) -> f32 {
     let fit = widget_fit_scale(pill_h_dips);
     if fit < 1.0 {
-        WIDGET_MIN_LAYOUT_HEIGHT_DIPS * fit
+        (WIDGET_REFERENCE_PILL_DIPS - 10.0) * fit
     } else {
-        (pill_h_dips - 10.0).clamp(WIDGET_MIN_LAYOUT_HEIGHT_DIPS, 56.0)
+        (pill_h_dips - 10.0).clamp(32.0, 56.0)
     }
 }
 
-/// Shortest height the widget chips can be laid out at.
-pub const WIDGET_MIN_LAYOUT_HEIGHT_DIPS: f32 = 32.0;
+/// Pill thickness the widget chips are designed for.
+pub const WIDGET_REFERENCE_PILL_DIPS: f32 = 48.0;
 
-/// Uniform zoom applied to widget chips on docks too thin for their minimum
-/// layout: chips are laid out at full size, then drawn, spaced and hit-tested at
-/// this scale. `1.0` for pills of 36 DIP and up.
+/// Uniform zoom applied to widget chips on docks thinner than the standard one:
+/// chips are laid out at standard size, then drawn, spaced and hit-tested at
+/// this scale.
 pub fn widget_fit_scale(pill_h_dips: f32) -> f32 {
-    ((pill_h_dips - 4.0) / WIDGET_MIN_LAYOUT_HEIGHT_DIPS).clamp(0.4, 1.0)
+    (pill_h_dips / WIDGET_REFERENCE_PILL_DIPS).clamp(0.4, 1.0)
 }
 
 #[cfg(test)]

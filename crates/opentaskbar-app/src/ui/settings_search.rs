@@ -110,6 +110,11 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
             ("StartWidgetIndex", "", "start widget index position order"),
             ("DockScale", "", "zoom scale percentage"),
             ("DockIconScale", "", "icon size scale percentage"),
+            (
+                "AiUsageCompact",
+                "",
+                "ai usage limit compact collapse hover expand",
+            ),
             ("DockBottomGap", "", "bottom margin distance pixels"),
             ("DockIconPadding", "", "icon spacing padding pixels"),
             ("LayoutFullWidth", "", "fill screen edge to edge width"),

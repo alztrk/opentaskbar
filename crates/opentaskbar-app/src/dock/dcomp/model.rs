@@ -312,6 +312,17 @@ pub enum WidgetChipSpec {
 
 pub type AiQuotaRow = (String, Option<f32>, Rgb, String);
 
+/// A chip drawn between its compact summary and its full layout.
+#[derive(Clone, Copy, Debug)]
+pub struct ChipCollapse<'a> {
+    /// `0.0` collapsed, `1.0` fully expanded.
+    pub progress: f32,
+    /// Width the full layout is drawn at; the card clips it while narrower.
+    pub full_width_dips: f32,
+    pub caption: &'a str,
+    pub value: &'a str,
+}
+
 impl WidgetChipSpec {
     /// Writes the spec and any side-channel chip visual hints into a reusable buffer so per-widget
     /// refresh invalidates cached surfaces without extra allocations.

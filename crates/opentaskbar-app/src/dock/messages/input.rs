@@ -366,6 +366,8 @@ impl DockState {
                 self.hovered_widget_sub = None;
                 if had_widget {
                     self.refresh_widgets_throttled();
+                    // Lets a chip that was open close again.
+                    self.ensure_animation();
                 }
                 self.update_visuals();
             }

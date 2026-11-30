@@ -174,6 +174,7 @@
     "SettingDescStartWidgetIndex": "スタートボタンを挿入するウィジェット位置を選びます。",
     "SettingDescDockScale": "ドックとアイコン全体のサイズを調整します。",
     "SettingDescDockIconScale": "ドックの大きさを変えずに、ドックのアイコンを拡大または縮小します。",
+    "SettingDescAiUsageCompact": "AI の上限をロゴと 5 時間の使用率で表示します。ポインターを合わせると展開します。",
     "SettingDescDockIconPadding": "ドック上のアイコン間の横間隔を調整します。",
     "SettingDescResetDockWidth": "ドック幅を自動の既定サイズに戻します。",
     "SettingDescLayoutFullWidth": "ドックをモニター全幅に広げます。",
@@ -716,6 +717,7 @@
     "AutoUpdateSettingDescription": "新しいバージョンをバックグラウンドでダウンロード・検証し、自動的に適用して再起動します。"
   },
   "widgets": {
+    "AiUsageCompact": "AI 使用状況をコンパクト表示",
     "DynamicIslandReplaceVolumeOsd": "Windows の音量表示を置き換える",
     "Widgets": "ウィジェット",
     "WidgetsDescription": "ドックに表示したいウィジェットをインストールします。",
@@ -1438,7 +1440,7 @@
     "Start": "起動",
     "PinnedDestinations": "ピン留め",
     "DockSize": "ドック サイズ",
-    "DockSizeDescription": "ドックの基本サイズを特小から特大まで選びます。コンパクトは Windows タスクバーと同じ高さです。",
+    "DockSizeDescription": "コンパクトは Windows タスクバーと同じ高さです。中と大は追加の画面領域を確保します。",
     "DockIconScale": "アイコン サイズ",
     "DockIconPadding": "アイコン間隔",
     "DockIconPaddingHelp": "ドック上のアイコン間に追加の余白（0〜12 px）を設定します。",

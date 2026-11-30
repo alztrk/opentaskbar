@@ -52,10 +52,9 @@ pub const PROFILE_RADIUS_DIPS: [f32; 6] = [11.0, 13.0, 16.0, 19.0, 22.0, 25.0];
 pub const PROFILE_SECONDARY_SHELF_DIPS: [f32; 6] = [36.0, 44.0, 52.0, 60.0, 68.0, 78.0];
 /// Full dock window height (headroom + shelf) per profile.
 pub const PROFILE_HEADROOM_DIPS: [f32; 6] = [60.0, 68.0, 76.0, 84.0, 92.0, 102.0];
-/// Shelves thinner than this tighten their fixed vertical insets proportionally.
-pub const SMALL_DOCK_SHELF_DIPS: f32 = 36.0;
-/// Cells narrower than this tighten the baseline gaps proportionally.
-pub const SMALL_DOCK_CELL_DIPS: f32 = 29.0;
+/// The standard dock (Compact at 100%). A thinner shelf is drawn as this one
+/// scaled down: spacing, corners, indicators and widgets shrink together.
+pub const SMALL_DOCK_SHELF_DIPS: f32 = 48.0;
 /// Shelf height an icon cannot use on a regular dock: the inset above it plus
 /// the indicator below, less half a DIP of tolerated overlap.
 pub const ICON_RESERVED_SHELF_DIPS: f32 = 11.0;
@@ -111,26 +110,26 @@ pub fn profile_index(size: DockSize) -> usize {
     }
 }
 
-/// `1.0` for shelves of at least `SMALL_DOCK_SHELF_DIPS`, shrinking below that.
-/// Applied to dots, badges and insets that were sized for a taller dock.
+/// `1.0` for shelves of at least `SMALL_DOCK_SHELF_DIPS`, shrinking in
+/// proportion below that.
 pub fn small_dock_factor(shelf_dips: f32) -> f32 {
-    (shelf_dips / SMALL_DOCK_SHELF_DIPS).clamp(0.5, 1.0)
+    (shelf_dips / SMALL_DOCK_SHELF_DIPS).clamp(0.4, 1.0)
 }
 
 /// Top/bottom inset of widget, stack and tray hit cells inside the pill (6 DIP
 /// on a regular dock).
 pub fn cell_inset_dips(shelf_dips: f32) -> f32 {
-    ((shelf_dips - 24.0) * 0.5).clamp(1.0, 6.0)
+    6.0 * small_dock_factor(shelf_dips)
 }
 
-/// Smallest shell glyph: 22 DIP, or less when the cell itself is tiny.
-pub fn shell_glyph_floor_dips(cell: f32) -> f32 {
-    22.0_f32.min(cell * 0.8)
+/// Smallest shell glyph: 22 DIP on a standard dock.
+pub fn shell_glyph_floor_dips(shelf_dips: f32) -> f32 {
+    22.0 * small_dock_factor(shelf_dips)
 }
 
 /// Height of the section dividers (26 DIP on a regular dock).
 pub fn divider_height_dips(shelf_dips: f32) -> f32 {
-    (shelf_dips - 10.0).clamp(8.0, 26.0)
+    26.0 * small_dock_factor(shelf_dips)
 }
 
 /// The typed `DockSettings::magnification_expands_dock` field is the single
@@ -232,9 +231,9 @@ pub fn icon_padding_dips(settings: &DockSettings) -> f32 {
 /// Every section uses this helper (apps `9`, shell `4`, widgets/trail `6`), so a
 /// spacing change grows all strides by exactly `padding` and never by `2*padding`.
 pub fn gap_for(settings: &DockSettings, baseline: f32) -> f32 {
-    let cell_factor = size_profile(settings).cell / SMALL_DOCK_CELL_DIPS;
-    let baseline = if cell_factor < 1.0 {
-        (baseline * cell_factor).round()
+    let factor = small_dock_factor(size_profile(settings).shelf);
+    let baseline = if factor < 1.0 {
+        (baseline * factor).round()
     } else {
         baseline
     };

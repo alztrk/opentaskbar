@@ -9,6 +9,9 @@ use crate::widgets::{
     STOPWATCH_TEXT_GAP_DIPS, STOPWATCH_TEXT_LEFT_DIPS, TIMED_CHIP_BUTTON_INSET_DIPS,
     TIMED_CHIP_BUTTON_MAX_DIPS,
 };
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1,
+};
 
 impl DcompEngine {
     /// Renders one of the 1-to-1 reference dock widget modules at automatic `height_dips`
@@ -52,6 +55,63 @@ impl DcompEngine {
         border_rgb: Option<Rgb>,
         border_width_dips: f32,
         chrome: ChipChrome,
+    ) -> Result<IDCompositionSurface> {
+        self.paint_widget_chip_surface(
+            spec,
+            width_dips,
+            height_dips,
+            dpi,
+            is_dark,
+            interaction,
+            border_rgb,
+            border_width_dips,
+            chrome,
+            None,
+        )
+    }
+
+    /// An AI usage chip part way between its summary and its full layout.
+    /// `width_dips` is the current card width.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_collapsible_chip_surface(
+        &self,
+        spec: &WidgetChipSpec,
+        width_dips: f32,
+        height_dips: f32,
+        dpi: f32,
+        is_dark: bool,
+        interaction: WidgetInteraction,
+        border_rgb: Option<Rgb>,
+        border_width_dips: f32,
+        collapse: ChipCollapse<'_>,
+    ) -> Result<IDCompositionSurface> {
+        self.paint_widget_chip_surface(
+            spec,
+            width_dips,
+            height_dips,
+            dpi,
+            is_dark,
+            interaction,
+            border_rgb,
+            border_width_dips,
+            ChipChrome::Card,
+            Some(collapse),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_widget_chip_surface(
+        &self,
+        spec: &WidgetChipSpec,
+        width_dips: f32,
+        height_dips: f32,
+        dpi: f32,
+        is_dark: bool,
+        interaction: WidgetInteraction,
+        border_rgb: Option<Rgb>,
+        border_width_dips: f32,
+        chrome: ChipChrome,
+        collapse: Option<ChipCollapse<'_>>,
     ) -> Result<IDCompositionSurface> {
         let pal = design::active_palette_with_border(is_dark, border_rgb);
         let card_style = ChipCardStyle::resolve(chrome);
@@ -294,6 +354,166 @@ impl DcompEngine {
                 }
                 Ok(())
             };
+
+            // AI usage content without its card. `width_dips` is the layout width,
+            // which exceeds the card's while a collapsible chip is opening.
+            let draw_ai_body = |width_dips: f32| -> Result<()> {
+                match spec {
+                WidgetChipSpec::AiDual {
+                    provider_id,
+                    brand_color,
+                    rows,
+                } => {
+                    draw_brand(provider_id, rect(10.0, cy - 8.0, 26.0, cy + 8.0), brand_color.unwrap_or(pal.text_primary))?;
+                    draw_vdiv(32.0, 18.0);
+                    let rx = 38.0;
+                    let (lbl_r, bl, bw, reset_span) = ai_dual_row_geometry(width_dips);
+                    let muted_tr = dc.CreateSolidColorBrush(
+                        &if is_dark {
+                            color_rgba(0x7c, 0x86, 0x98, 0.35)
+                        } else {
+                            color_rgba(pal.text_secondary.0, pal.text_secondary.1, pal.text_secondary.2, 0.28)
+                        },
+                        None,
+                    )?;
+                    let n = rows.len().max(1);
+                    let (row_h, row_gap) = (13.0_f32, 2.0_f32);
+                    let start_y = cy - (n as f32 * row_h + (n.saturating_sub(1) as f32) * row_gap) * 0.5;
+                    for (idx, (lbl, used, bar_col, reset_txt)) in rows.iter().enumerate() {
+                        let y1 = start_y + idx as f32 * (row_h + row_gap);
+                        let y2 = y1 + row_h;
+                        draw_text(lbl, &fmt_10_b_l, rect(rx, y1, lbl_r, y2), &s_brush);
+                        if bw >= 4.0 {
+                            if let Some(used) = used {
+                                draw_bar(dc, bl, (y1 + y2) * 0.5 - 2.0, bw, 4.0, 2.0, *used, 1.0, &muted_tr, *bar_col, 0.98)?;
+                            } else {
+                                draw_text("—", &fmt_10_l, rect(bl, y1, bl + bw, y2), &s_brush);
+                            }
+                        }
+                        if let Some((rl, rr)) = reset_span {
+                            draw_text(reset_txt, &fmt_10_l, rect(rl, y1, rr, y2), &p_brush);
+                        }
+                    }
+                }
+                WidgetChipSpec::AiOpenCode { columns } => {
+                    let brand_col = crate::widgets::ai_provider_color_for_theme("aiusage_opencode", is_dark);
+                    draw_brand("aiusage_opencode", rect(10.0, cy - 8.0, 26.0, cy + 8.0), brand_col)?;
+                    draw_vdiv(32.0, 18.0);
+                    let (start_x, col_gap) = (39.0, 7.0);
+                    let col_w = ai_opencode_column_width(width_dips);
+                    let top_y = cy - 28.0_f32.min(height_dips - 6.0) * 0.5;
+                    for (ci, (lbl, pct_txt, used, bar_col, reset_txt)) in columns.iter().take(3).enumerate() {
+                        let cx_l = start_x + ci as f32 * (col_w + col_gap);
+                        let lbl_r = cx_l + col_w * 0.45;
+                        let pct_l = (lbl_r + 1.0).min(cx_l + col_w);
+                        draw_text(lbl, &fmt_10_l, rect(cx_l, top_y, lbl_r, top_y + 12.0), &s_brush);
+                        draw_text(pct_txt, &fmt_11_b_r, rect(pct_l, top_y, cx_l + col_w, top_y + 12.0), &p_brush);
+                        let by = top_y + 13.5;
+                        if let Some(used) = used {
+                            draw_bar(dc, cx_l, by, col_w, 3.0, 1.5, *used, 1.0, &tr_brush, *bar_col, 0.98)?;
+                        }
+                        draw_text(reset_txt, &fmt_9_l, rect(cx_l, by + 4.0, cx_l + col_w, (by + 15.0).min(height_dips - 2.0)), &s_brush);
+                    }
+                }
+                WidgetChipSpec::AiCopilot {
+                    value_text,
+                    meta_text,
+                    used,
+                    bar_color,
+                } => {
+                    let brand_col = crate::widgets::ai_provider_color_for_theme("aiusage_copilot", is_dark);
+                    draw_brand("aiusage_copilot", rect(10.0, cy - 8.0, 26.0, cy + 8.0), brand_col)?;
+                    draw_vdiv(32.0, 18.0);
+                    let tx = 39.0;
+                    if let Some(used) = used {
+                        let bw = (width_dips * 0.24).clamp(24.0, 36.0);
+                        let bl = (width_dips - bw - 8.0).max(tx + 34.0);
+                        let mid = height_dips * 0.50;
+                        draw_text(value_text, &fmt_12_b_l, rect(tx, (mid - 13.5).max(2.0), bl - 5.0, mid + 1.0), &p_brush);
+                        draw_text(meta_text, &fmt_10_l, rect(tx, mid - 0.5, bl - 5.0, (mid + 12.5).min(height_dips - 2.0)), &s_brush);
+                        draw_bar(dc, bl, cy - 2.0, bw, 4.0, 2.0, *used, 1.0, &tr_brush, *bar_color, 0.98)?;
+                    } else {
+                        let status = if meta_text.is_empty() { value_text.as_str() } else { meta_text.as_str() };
+                        let avail_w = (width_dips - tx - 8.0).max(24.0);
+                        let status_fmt = if measure_text_w(status, &fmt_11_l) <= avail_w {
+                            &fmt_11_l
+                        } else if measure_text_w(status, &fmt_10_l) <= avail_w {
+                            &fmt_10_l
+                        } else {
+                            &fmt_9_l
+                        };
+                        draw_text(status, status_fmt, rect(tx, 0.0, width_dips - 8.0, height_dips), &s_brush);
+                    }
+                }
+                WidgetChipSpec::AiBalance {
+                    provider_id,
+                    name,
+                    brand_color,
+                    value_text,
+                } => {
+                    draw_brand(provider_id, rect(10.0, cy - 8.0, 26.0, cy + 8.0), *brand_color)?;
+                    draw_vdiv(32.0, 18.0);
+                    let tx = 39.0;
+                    let mid = height_dips * 0.49;
+                    draw_text(name, &fmt_10_b_l, rect(tx, (mid - 13.0).max(2.0), width_dips - 8.0, mid), &s_brush);
+                    draw_text(value_text, &fmt_12_b_l, rect(tx, mid - 0.5, width_dips - 8.0, (mid + 14.0).min(height_dips - 4.0)), &p_brush);
+                    if *provider_id == "aiusage_openrouter"
+                        && let Some(credit_ratio) = crate::widgets::chip_openrouter_ratio()
+                    {
+                        draw_chip_ratio(credit_ratio, *brand_color)?;
+                    }
+                }
+                _ => {}
+                }
+                Ok(())
+            };
+            // Runs `draw` clipped to `left..right` at `opacity`.
+            let in_layer = |left: f32,
+                            right: f32,
+                            opacity: f32,
+                            draw: &dyn Fn() -> Result<()>|
+             -> Result<()> {
+                if opacity <= 0.0 || right <= left {
+                    return Ok(());
+                }
+                let layer = D2D1_LAYER_PARAMETERS1 {
+                    contentBounds: rect(left, 0.0, right, height_dips),
+                    geometricMask: std::mem::ManuallyDrop::new(None),
+                    maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                    maskTransform: Matrix3x2::identity(),
+                    opacity: opacity.min(1.0),
+                    opacityBrush: std::mem::ManuallyDrop::new(None),
+                    layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+                };
+                dc.PushLayer(&layer, None);
+                let drawn = draw();
+                dc.PopLayer();
+                drawn
+            };
+
+            if let Some(collapse) = collapse {
+                draw_card(border_rgb)?;
+                let full = || draw_ai_body(collapse.full_width_dips);
+                let summary = || -> Result<()> {
+                    let tx = 39.0;
+                    let right = width_dips - 6.0;
+                    if collapse.caption.is_empty() {
+                        draw_text(collapse.value, &fmt_12_b_l, rect(tx, 0.0, right, height_dips), &p_brush);
+                    } else {
+                        let mid = height_dips * 0.49;
+                        draw_text(collapse.caption, &fmt_10_b_l, rect(tx, (mid - 13.0).max(2.0), right, mid), &s_brush);
+                        draw_text(collapse.value, &fmt_12_b_l, rect(tx, mid - 0.5, right, (mid + 14.0).min(height_dips - 2.0)), &p_brush);
+                    }
+                    Ok(())
+                };
+                // Logo and divider sit at the same place in both states.
+                let text_left = 33.0_f32;
+                in_layer(0.0, text_left.min(width_dips), 1.0, &full)?;
+                // The summary is gone by half way; the full rows fade in behind it.
+                in_layer(text_left, width_dips - 2.0, (collapse.progress - 0.25) / 0.75, &full)?;
+                in_layer(text_left, width_dips, 1.0 - collapse.progress * 2.0, &summary)?;
+                return Ok(());
+            }
 
             match spec {
                 WidgetChipSpec::Clock {
@@ -1638,113 +1858,12 @@ impl DcompEngine {
                     draw_card(border_rgb)?;
                     draw_text(code, &fmt_11_b_c, rect(0.0, 0.0, width_dips, height_dips), &p_brush);
                 }
-                WidgetChipSpec::AiDual {
-                    provider_id,
-                    brand_color,
-                    rows,
-                } => {
+                WidgetChipSpec::AiDual { .. }
+                | WidgetChipSpec::AiOpenCode { .. }
+                | WidgetChipSpec::AiCopilot { .. }
+                | WidgetChipSpec::AiBalance { .. } => {
                     draw_card(border_rgb)?;
-                    draw_brand(provider_id, rect(10.0, cy - 8.0, 26.0, cy + 8.0), brand_color.unwrap_or(pal.text_primary))?;
-                    draw_vdiv(32.0, 18.0);
-                    let rx = 38.0;
-                    let (lbl_r, bl, bw, reset_span) = ai_dual_row_geometry(width_dips);
-                    let muted_tr = dc.CreateSolidColorBrush(
-                        &if is_dark {
-                            color_rgba(0x7c, 0x86, 0x98, 0.35)
-                        } else {
-                            color_rgba(pal.text_secondary.0, pal.text_secondary.1, pal.text_secondary.2, 0.28)
-                        },
-                        None,
-                    )?;
-                    let n = rows.len().max(1);
-                    let (row_h, row_gap) = (13.0_f32, 2.0_f32);
-                    let start_y = cy - (n as f32 * row_h + (n.saturating_sub(1) as f32) * row_gap) * 0.5;
-                    for (idx, (lbl, used, bar_col, reset_txt)) in rows.iter().enumerate() {
-                        let y1 = start_y + idx as f32 * (row_h + row_gap);
-                        let y2 = y1 + row_h;
-                        draw_text(lbl, &fmt_10_b_l, rect(rx, y1, lbl_r, y2), &s_brush);
-                        if bw >= 4.0 {
-                            if let Some(used) = used {
-                                draw_bar(dc, bl, (y1 + y2) * 0.5 - 2.0, bw, 4.0, 2.0, *used, 1.0, &muted_tr, *bar_col, 0.98)?;
-                            } else {
-                                draw_text("—", &fmt_10_l, rect(bl, y1, bl + bw, y2), &s_brush);
-                            }
-                        }
-                        if let Some((rl, rr)) = reset_span {
-                            draw_text(reset_txt, &fmt_10_l, rect(rl, y1, rr, y2), &p_brush);
-                        }
-                    }
-                }
-                WidgetChipSpec::AiOpenCode { columns } => {
-                    draw_card(border_rgb)?;
-                    let brand_col = crate::widgets::ai_provider_color_for_theme("aiusage_opencode", is_dark);
-                    draw_brand("aiusage_opencode", rect(10.0, cy - 8.0, 26.0, cy + 8.0), brand_col)?;
-                    draw_vdiv(32.0, 18.0);
-                    let (start_x, col_gap) = (39.0, 7.0);
-                    let col_w = ai_opencode_column_width(width_dips);
-                    let top_y = cy - 28.0_f32.min(height_dips - 6.0) * 0.5;
-                    for (ci, (lbl, pct_txt, used, bar_col, reset_txt)) in columns.iter().take(3).enumerate() {
-                        let cx_l = start_x + ci as f32 * (col_w + col_gap);
-                        let lbl_r = cx_l + col_w * 0.45;
-                        let pct_l = (lbl_r + 1.0).min(cx_l + col_w);
-                        draw_text(lbl, &fmt_10_l, rect(cx_l, top_y, lbl_r, top_y + 12.0), &s_brush);
-                        draw_text(pct_txt, &fmt_11_b_r, rect(pct_l, top_y, cx_l + col_w, top_y + 12.0), &p_brush);
-                        let by = top_y + 13.5;
-                        if let Some(used) = used {
-                            draw_bar(dc, cx_l, by, col_w, 3.0, 1.5, *used, 1.0, &tr_brush, *bar_col, 0.98)?;
-                        }
-                        draw_text(reset_txt, &fmt_9_l, rect(cx_l, by + 4.0, cx_l + col_w, (by + 15.0).min(height_dips - 2.0)), &s_brush);
-                    }
-                }
-                WidgetChipSpec::AiCopilot {
-                    value_text,
-                    meta_text,
-                    used,
-                    bar_color,
-                } => {
-                    draw_card(border_rgb)?;
-                    let brand_col = crate::widgets::ai_provider_color_for_theme("aiusage_copilot", is_dark);
-                    draw_brand("aiusage_copilot", rect(10.0, cy - 8.0, 26.0, cy + 8.0), brand_col)?;
-                    draw_vdiv(32.0, 18.0);
-                    let tx = 39.0;
-                    if let Some(used) = used {
-                        let bw = (width_dips * 0.24).clamp(24.0, 36.0);
-                        let bl = (width_dips - bw - 8.0).max(tx + 34.0);
-                        let mid = height_dips * 0.50;
-                        draw_text(value_text, &fmt_12_b_l, rect(tx, (mid - 13.5).max(2.0), bl - 5.0, mid + 1.0), &p_brush);
-                        draw_text(meta_text, &fmt_10_l, rect(tx, mid - 0.5, bl - 5.0, (mid + 12.5).min(height_dips - 2.0)), &s_brush);
-                        draw_bar(dc, bl, cy - 2.0, bw, 4.0, 2.0, *used, 1.0, &tr_brush, *bar_color, 0.98)?;
-                    } else {
-                        let status = if meta_text.is_empty() { value_text.as_str() } else { meta_text.as_str() };
-                        let avail_w = (width_dips - tx - 8.0).max(24.0);
-                        let status_fmt = if measure_text_w(status, &fmt_11_l) <= avail_w {
-                            &fmt_11_l
-                        } else if measure_text_w(status, &fmt_10_l) <= avail_w {
-                            &fmt_10_l
-                        } else {
-                            &fmt_9_l
-                        };
-                        draw_text(status, status_fmt, rect(tx, 0.0, width_dips - 8.0, height_dips), &s_brush);
-                    }
-                }
-                WidgetChipSpec::AiBalance {
-                    provider_id,
-                    name,
-                    brand_color,
-                    value_text,
-                } => {
-                    draw_card(border_rgb)?;
-                    draw_brand(provider_id, rect(10.0, cy - 8.0, 26.0, cy + 8.0), *brand_color)?;
-                    draw_vdiv(32.0, 18.0);
-                    let tx = 39.0;
-                    let mid = height_dips * 0.49;
-                    draw_text(name, &fmt_10_b_l, rect(tx, (mid - 13.0).max(2.0), width_dips - 8.0, mid), &s_brush);
-                    draw_text(value_text, &fmt_12_b_l, rect(tx, mid - 0.5, width_dips - 8.0, (mid + 14.0).min(height_dips - 4.0)), &p_brush);
-                    if *provider_id == "aiusage_openrouter"
-                        && let Some(credit_ratio) = crate::widgets::chip_openrouter_ratio()
-                    {
-                        draw_chip_ratio(credit_ratio, *brand_color)?;
-                    }
+                    draw_ai_body(width_dips)?;
                 }
                 WidgetChipSpec::Simple {
                     icon,

@@ -174,6 +174,7 @@
     "SettingDescStartWidgetIndex": "Choose the widget position where the Start button is inserted.",
     "SettingDescDockScale": "Adjust the overall size of the dock and its icons.",
     "SettingDescDockIconScale": "Make dock icons larger or smaller without changing the dock itself.",
+    "SettingDescAiUsageCompact": "Show AI limits as the logo and 5 hour usage. Hover over one to expand it.",
     "SettingDescDockIconPadding": "Adjust horizontal spacing between icons on the dock.",
     "SettingDescResetDockWidth": "Restore the dock width to its automatic default size.",
     "SettingDescLayoutFullWidth": "Stretch the dock across the full width of the monitor.",
@@ -716,6 +717,7 @@
     "AutoUpdateSettingDescription": "Download, verify, and apply updates automatically in the background."
   },
   "widgets": {
+    "AiUsageCompact": "Compact AI usage",
     "DynamicIslandReplaceVolumeOsd": "Replace Windows volume overlay",
     "Widgets": "Widgets",
     "WidgetsDescription": "Install the widgets you want on the dock.",
@@ -1438,7 +1440,7 @@
     "Start": "Start",
     "PinnedDestinations": "Pinned",
     "DockSize": "Dock size",
-    "DockSizeDescription": "Base size of the dock, from Extra small to Extra large. Compact matches the Windows taskbar height.",
+    "DockSizeDescription": "Compact matches the Windows taskbar height. Medium and Large reserve extra screen space.",
     "DockIconScale": "Icon size",
     "DockIconPadding": "Icon spacing",
     "DockIconPaddingHelp": "Adds extra space (0 to 12 px) between icons on the dock.",

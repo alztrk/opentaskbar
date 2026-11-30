@@ -876,3 +876,21 @@ fn sizing_ranges_match_core_validation() {
     assert!(errors.contains(&"DockScaleOutOfRange"), "{errors:?}");
     assert!(errors.contains(&"DockIconScaleOutOfRange"), "{errors:?}");
 }
+
+#[test]
+fn size_controls_take_the_height_back_from_a_fixed_value() {
+    use opentaskbar_core::settings::DockHeightMode;
+
+    for mode in [
+        DockHeightMode::Pixels,
+        DockHeightMode::Percent,
+        DockHeightMode::Fill,
+    ] {
+        let mut settings = DockSettings {
+            dock_height_mode: mode,
+            ..Default::default()
+        };
+        super::let_size_controls_set_height(&mut settings);
+        assert_eq!(settings.dock_height_mode, DockHeightMode::Auto);
+    }
+}

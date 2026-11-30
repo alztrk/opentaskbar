@@ -4,6 +4,7 @@
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
 // Legacy lint debt in this module; new code must satisfy the workspace lints.
 #![allow(clippy::map_unwrap_or, clippy::redundant_closure_for_method_calls)]
+use crate::dock::dcomp::ChipCollapse;
 use crate::dock::*;
 
 impl DockState {
@@ -210,6 +211,9 @@ impl DockState {
     /// toward its target. Stationary drags and settled states return `false` so
     /// the VSync thread stays parked at strict 0 FPS.
     pub(crate) fn has_pending_motion(&self, now: Instant) -> bool {
+        if self.has_pending_chip_motion() {
+            return true;
+        }
         if self.scroll_pan.is_none() && (self.scroll_target - self.scroll_offset).abs() > 0.3 {
             return true;
         }
@@ -639,9 +643,163 @@ impl DockState {
             .collect()
     }
 
-    /// Live chip width: settings-driven dynamic width times the density override.
+    /// Live chip width: settings-driven dynamic width times the density override,
+    /// narrowed while a collapsible chip is closed.
     pub(crate) fn widget_width_for(&self, id: &str) -> f32 {
+        let open = self.widget_open_width_for(id);
+        match self.widget_visuals.iter().find(|wv| wv.id == id) {
+            Some(wv) if wv.compact_dips > 0.0 => {
+                collapsible_width(wv.compact_dips * self.widget_fit_scale(), open, wv.expand)
+            }
+            _ => open,
+        }
+    }
+
+    /// Chip width when fully expanded.
+    pub(crate) fn widget_open_width_for(&self, id: &str) -> f32 {
         self.widget_full_width_for(id) * self.widget_shrink.get(id).copied().unwrap_or(1.0)
+    }
+
+    /// Collapsed layout width for `id`, or `0.0` when it does not collapse.
+    fn widget_compact_dips_for(&self, id: &str) -> f32 {
+        if !compact_ai_enabled(&self.settings) || widgets::telemetry::ai_provider_meta(id).is_none()
+        {
+            return 0.0;
+        }
+        let spec = self
+            .widget_runtime
+            .chip_spec(id, &self.settings, self.is_dark);
+        compact_ai_summary(&spec).map_or(0.0, |(_, value)| compact_ai_width(&value))
+    }
+
+    fn chip_expand_target(&self, id: &str) -> f32 {
+        if self.hovered_widget == Some(id) {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    pub(crate) fn has_pending_chip_motion(&self) -> bool {
+        self.widget_visuals.iter().any(|wv| {
+            wv.compact_dips > 0.0
+                && ((wv.expand - self.chip_expand_target(wv.id)).abs() > SPRING_CHIP_EXPAND.pos_eps
+                    || wv.expand_velocity.abs() > SPRING_CHIP_EXPAND.vel_eps)
+        })
+    }
+
+    /// Advances every opening or closing chip by `dt` and redraws the ones that
+    /// moved. `None` snaps them to rest (animations disabled).
+    pub(crate) fn step_chip_expansion(&mut self, dt: Option<f32>) -> bool {
+        let mut moving = false;
+        for index in 0..self.widget_visuals.len() {
+            let wv = &self.widget_visuals[index];
+            if wv.compact_dips <= 0.0 {
+                continue;
+            }
+            let id = wv.id;
+            let target = self.chip_expand_target(id);
+            let before = wv.expand;
+            let wv = &mut self.widget_visuals[index];
+            if let Some(dt) = dt {
+                moving |= step_scalar_spring(
+                    &mut wv.expand,
+                    &mut wv.expand_velocity,
+                    target,
+                    dt,
+                    SPRING_CHIP_EXPAND,
+                );
+            } else {
+                wv.expand = target;
+                wv.expand_velocity = 0.0;
+            }
+            if (self.widget_visuals[index].expand - before).abs() > f32::EPSILON {
+                let width = self.widget_width_for(id);
+                self.widget_visuals[index].width_dips = width;
+                self.paint_dock_widget_chip(index);
+            }
+        }
+        moving
+    }
+
+    /// Draws widget `index` if its content, size or interaction changed since
+    /// its last surface. Returns `true` when it was redrawn.
+    pub(crate) fn paint_dock_widget_chip(&mut self, index: usize) -> bool {
+        let widget_h = design::widget_height_dips(self.effective_pill_height());
+        let fit = self.widget_fit_scale();
+        let Some(wv) = self.widget_visuals.get(index) else {
+            return false;
+        };
+        let (id, width, compact, expand) = (wv.id, wv.width_dips, wv.compact_dips, wv.expand);
+        let open_width = self.widget_open_width_for(id);
+        let interaction = if self.pressed_widget == Some(id) {
+            WidgetInteraction::Pressed(self.hovered_widget_sub)
+        } else if self.hovered_widget == Some(id) {
+            WidgetInteraction::Hovered(self.hovered_widget_sub)
+        } else {
+            WidgetInteraction::Idle
+        };
+        let spec = self
+            .widget_runtime
+            .chip_spec(id, &self.settings, self.is_dark);
+        // A fully open chip is drawn exactly like one that cannot collapse.
+        let summary = (compact > 0.0 && expand < 1.0)
+            .then(|| compact_ai_summary(&spec))
+            .flatten();
+        let border_rgb = self
+            .settings
+            .widget_border_color
+            .as_deref()
+            .and_then(design::parse_hex_rgb);
+        let border_width = self.settings.widget_border_thickness.clamp(0.0, 8.0) as f32;
+        let mut key = String::with_capacity(256);
+        spec.write_cache_key(&mut key);
+        let _ = write!(
+            key,
+            "|{width:.1}|{widget_h:.1}|{}|{border_rgb:?}|{border_width}|{interaction:?}",
+            self.is_dark,
+        );
+        if summary.is_some() {
+            let _ = write!(key, "|collapse={expand:.3}:{open_width:.1}");
+        }
+        if key == self.widget_visuals[index].last_key {
+            return false;
+        }
+        let surface = match &summary {
+            Some((caption, value)) => self.dcomp.create_collapsible_chip_surface(
+                &spec,
+                width / fit,
+                widget_h / fit,
+                self.dpi * fit,
+                self.is_dark,
+                interaction,
+                border_rgb,
+                border_width,
+                ChipCollapse {
+                    progress: expand,
+                    full_width_dips: open_width / fit,
+                    caption,
+                    value,
+                },
+            ),
+            None => self.dcomp.create_widget_chip_surface(
+                &spec,
+                width / fit,
+                widget_h / fit,
+                self.dpi * fit,
+                self.is_dark,
+                interaction,
+                border_rgb,
+                border_width,
+            ),
+        };
+        let Ok(surface) = surface else {
+            return false;
+        };
+        let wv = &mut self.widget_visuals[index];
+        wv.node.set_content(Some(&surface));
+        wv.last_key = key;
+        true
     }
 
     /// Live chip width before any ShrinkPriority overflow compaction.
@@ -679,7 +837,17 @@ impl DockState {
                 .collect();
             let full_sum: f32 = full.iter().map(|(_, w)| *w).sum();
             let current_sum: f32 = self.widget_visuals.iter().map(|wv| wv.width_dips).sum();
-            let natural = self.rest_content_width_at(Instant::now()) - current_sum + full_sum;
+            let fit = self.widget_fit_scale();
+            // Chips that can collapse take their closed width at rest.
+            let closed_saving: f32 = self
+                .widget_visuals
+                .iter()
+                .zip(&full)
+                .filter(|(wv, _)| wv.compact_dips > 0.0)
+                .map(|(wv, (_, open))| open - collapsible_width(wv.compact_dips * fit, *open, 0.0))
+                .sum();
+            let natural =
+                self.rest_content_width_at(Instant::now()) - current_sum + full_sum - closed_saving;
             let mon_w = self.mon_w_dips();
             let available = self
                 .effective
@@ -716,13 +884,22 @@ impl DockState {
         for wd in active {
             if let (Ok(bg), Ok(node)) = (self.dcomp.create_node(), self.dcomp.create_node()) {
                 bg.hide();
-                let width_dips = self.widget_width_for(wd.id);
+                let compact_dips = self.widget_compact_dips_for(wd.id);
+                let open = self.widget_open_width_for(wd.id);
+                let width_dips = if compact_dips > 0.0 {
+                    collapsible_width(compact_dips * self.widget_fit_scale(), open, 0.0)
+                } else {
+                    open
+                };
                 self.widget_visuals.push(WidgetVisual {
                     id: wd.id,
                     width_dips,
                     bg,
                     node,
                     last_key: String::new(),
+                    compact_dips,
+                    expand: 0.0,
+                    expand_velocity: 0.0,
                 });
             }
         }
@@ -767,59 +944,28 @@ impl DockState {
         self.update_widget_shrink();
         let mut changed = false;
         let mut width_changed = false;
-        let widget_h = design::widget_height_dips(self.effective_pill_height());
-        let fit = self.widget_fit_scale();
-        let mut key_scratch = String::with_capacity(256);
+        // A new reading can change how wide a collapsed chip must be.
+        let compact: Vec<f32> = self
+            .widget_visuals
+            .iter()
+            .map(|wv| self.widget_compact_dips_for(wv.id))
+            .collect();
+        for (wv, compact_dips) in self.widget_visuals.iter_mut().zip(compact) {
+            wv.compact_dips = compact_dips;
+        }
         let live_widths: Vec<f32> = self
             .widget_visuals
             .iter()
             .map(|wv| self.widget_width_for(wv.id))
             .collect();
-        for (wv, live_w) in self.widget_visuals.iter_mut().zip(live_widths) {
+        for (index, live_w) in live_widths.into_iter().enumerate() {
+            let wv = &mut self.widget_visuals[index];
             if (live_w - wv.width_dips).abs() > 0.5 {
                 wv.width_dips = live_w;
                 wv.last_key.clear();
                 width_changed = true;
             }
-            let interaction = if self.pressed_widget == Some(wv.id) {
-                WidgetInteraction::Pressed(self.hovered_widget_sub)
-            } else if self.hovered_widget == Some(wv.id) {
-                WidgetInteraction::Hovered(self.hovered_widget_sub)
-            } else {
-                WidgetInteraction::Idle
-            };
-            let spec = self
-                .widget_runtime
-                .chip_spec(wv.id, &self.settings, self.is_dark);
-            spec.write_cache_key(&mut key_scratch);
-            let border_rgb = self
-                .settings
-                .widget_border_color
-                .as_deref()
-                .and_then(design::parse_hex_rgb);
-            let border_width = self.settings.widget_border_thickness.clamp(0.0, 8.0) as f32;
-            let _ = write!(
-                key_scratch,
-                "|{:.1}|{widget_h:.1}|{}|{:?}|{}|{:?}",
-                wv.width_dips, self.is_dark, border_rgb, border_width, interaction,
-            );
-            let key = key_scratch.as_str();
-            if key != wv.last_key
-                && let Ok(surf) = self.dcomp.create_widget_chip_surface(
-                    &spec,
-                    wv.width_dips / fit,
-                    widget_h / fit,
-                    self.dpi * fit,
-                    self.is_dark,
-                    interaction,
-                    border_rgb,
-                    border_width,
-                )
-            {
-                wv.node.set_content(Some(&surf));
-                wv.last_key.clone_from(&key_scratch);
-                changed = true;
-            }
+            changed |= self.paint_dock_widget_chip(index);
         }
         if width_changed || structure_changed {
             self.sync_window_bounds();
@@ -953,8 +1099,8 @@ impl DockState {
                 .map(|value| value.clamp(0.0, 32.0))
                 .unwrap_or_else(|| self.settings.corner_radius_dips())
         };
-        // A thin shelf cannot hold a corner wider than half its height.
-        let radius = radius.min(pill_h * 0.5);
+        // Corners shrink with the dock and never exceed half its height.
+        let radius = (radius * layout::small_dock_factor(pill_h)).min(pill_h * 0.5);
         self.pill_radius_dips = radius;
         // OLED care can force `TrueBlack` (low battery / Night Light triggers).
         let dock_background = self.effective_background();
@@ -1068,7 +1214,7 @@ impl DockState {
         let shell_accent = design::palette(is_dark).accent;
         if let Ok(s) = self.dcomp.create_shell_pill_surface(
             shell_px,
-            10.0_f32.min(base * 0.35) * dpi,
+            10.0 * layout::small_dock_factor(pill_h) * dpi,
             hover_rgb,
             is_dark,
             false,
@@ -1078,7 +1224,7 @@ impl DockState {
         }
         if let Ok(s) = self.dcomp.create_shell_pill_surface(
             shell_px,
-            10.0_f32.min(base * 0.35) * dpi,
+            10.0 * layout::small_dock_factor(pill_h) * dpi,
             press_rgb,
             is_dark,
             true,
@@ -1087,7 +1233,7 @@ impl DockState {
             self.shell_bg_press = s;
         }
         let glyph_px =
-            ((base * 0.68).max(layout::shell_glyph_floor_dips(base)) * dpi).ceil() as u32;
+            ((base * 0.68).max(layout::shell_glyph_floor_dips(pill_h)) * dpi).ceil() as u32;
         for (idx, glyph) in [ShellGlyph::Start, ShellGlyph::Search, ShellGlyph::TaskView]
             .into_iter()
             .enumerate()

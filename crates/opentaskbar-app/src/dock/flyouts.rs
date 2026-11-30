@@ -93,7 +93,7 @@ impl DockState {
         // 2. Shell buttons + divider share the horizontally clipped content coordinate space.
         let shell_top = pill_top + (pill_h - base) * 0.5;
         let box_sz_px = (base * dpi).ceil();
-        let glyph_dips = (icon_size * 0.95).max(layout::shell_glyph_floor_dips(base));
+        let glyph_dips = (icon_size * 0.95).max(layout::shell_glyph_floor_dips(pill_h));
         let small = layout::small_dock_factor(pill_h);
         let glyph_surf_px = (glyph_dips * dpi).ceil();
         for kind in ShellButton::ALL {

@@ -3075,3 +3075,63 @@ fn saved_size_edits_still_take_the_live_resize_path_after_a_reload() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn ai_rows(rows: &[(&str, Option<f32>)]) -> dcomp::WidgetChipSpec {
+    dcomp::WidgetChipSpec::AiDual {
+        provider_id: "aiusage_claude",
+        brand_color: None,
+        rows: rows
+            .iter()
+            .map(|(label, used)| ((*label).to_owned(), *used, (0, 0, 0), String::new()))
+            .collect(),
+    }
+}
+
+#[test]
+fn collapsed_ai_chip_reports_the_five_hour_limit() {
+    // The 5 hour row wins even when the full chip leads with the weekly one.
+    let (caption, value) =
+        compact_ai_summary(&ai_rows(&[("7d", Some(0.91)), ("5h", Some(0.374))])).expect("ai chip");
+    assert_eq!(caption, "5h");
+    assert!(value.contains("37"), "{value}");
+
+    // No reading yet is a dash, never a made-up zero.
+    let (_, value) = compact_ai_summary(&ai_rows(&[("5h", None)])).expect("ai chip");
+    assert_eq!(value, "\u{2014}");
+
+    // A provider without a 5 hour window shows its own leading figure.
+    let (caption, _) = compact_ai_summary(&ai_rows(&[("30d", Some(0.2))])).expect("ai chip");
+    assert_eq!(caption, "30d");
+
+    let clock = dcomp::WidgetChipSpec::Clock {
+        time: String::new(),
+        date: String::new(),
+        weekday: String::new(),
+    };
+    assert!(compact_ai_summary(&clock).is_none());
+}
+
+#[test]
+fn collapsed_ai_chip_width_moves_between_summary_and_full() {
+    assert_eq!(compact_ai_width("37%"), AI_COMPACT_MIN_WIDTH_DIPS);
+    assert!(compact_ai_width("$1,234.56") > AI_COMPACT_MIN_WIDTH_DIPS);
+    assert_eq!(
+        compact_ai_width("a very long balance"),
+        AI_COMPACT_MAX_WIDTH_DIPS
+    );
+    assert_eq!(collapsible_width(78.0, 178.0, 0.0), 78.0);
+    assert_eq!(collapsible_width(78.0, 178.0, 0.5), 128.0);
+    assert_eq!(collapsible_width(78.0, 178.0, 1.0), 178.0);
+    // A chip already shrunk below the summary width never grows when closed.
+    assert_eq!(collapsible_width(78.0, 60.0, 0.0), 60.0);
+}
+
+#[test]
+fn compact_ai_usage_is_off_until_chosen() {
+    let mut settings = DockSettings::default();
+    assert!(!compact_ai_enabled(&settings));
+    settings
+        .extra
+        .insert(AI_COMPACT_SETTING.to_owned(), serde_json::json!(true));
+    assert!(compact_ai_enabled(&settings));
+}

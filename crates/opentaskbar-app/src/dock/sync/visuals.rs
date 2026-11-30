@@ -52,6 +52,7 @@ impl DockState {
                 };
                 slot.indicator_active_vel = 0.0;
             }
+            self.step_chip_expansion(None);
             self.shell_scales = [1.0; 3];
             self.shell_velocities = [0.0; 3];
             for kind in ShellButton::ALL {
@@ -473,6 +474,8 @@ impl DockState {
                 },
             );
         }
+
+        moving |= self.step_chip_expansion(Some(dt));
 
         // macOS fixed-point anchoring for expanding docks: the strip shifts so the
         // hovered point stays under the cursor and growth splits left and right.

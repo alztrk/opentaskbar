@@ -1921,17 +1921,40 @@ fn presets_grow_strictly_and_regular_docks_keep_their_spacing() {
         assert!(pair[0].cell < pair[1].cell);
         assert!(pair[0].icon < pair[1].icon);
     }
-    // Compact at the old 75% minimum is untouched by the small-dock rules.
-    let old_minimum = DockSettings {
-        dock_scale: 0.75,
-        ..DockSettings::default()
-    };
-    assert_eq!(slot_gap(&old_minimum), BASE_CELL_GAP_DIPS);
-    let shelf = size_profile(&old_minimum).shelf;
+    // The standard dock keeps its exact metrics.
+    let standard = DockSettings::default();
+    assert_eq!(slot_gap(&standard), BASE_CELL_GAP_DIPS);
+    let shelf = size_profile(&standard).shelf;
     assert_eq!(small_dock_factor(shelf), 1.0);
     assert_eq!(cell_inset_dips(shelf), 6.0);
     assert_eq!(divider_height_dips(shelf), 26.0);
+    assert_eq!(shell_glyph_floor_dips(shelf), 22.0);
     assert_eq!(crate::design::widget_fit_scale(shelf), 1.0);
+    assert_eq!(crate::design::widget_height_dips(shelf), 38.0);
+}
+
+#[test]
+fn a_smaller_dock_is_the_standard_one_scaled_down() {
+    let half = DockSettings {
+        dock_scale: 0.5,
+        ..DockSettings::default()
+    };
+    let shelf = size_profile(&half).shelf;
+    assert_eq!(shelf, 24.0);
+    assert_eq!(small_dock_factor(shelf), 0.5);
+    assert_eq!(slot_gap(&half), (BASE_CELL_GAP_DIPS * 0.5).round());
+    assert_eq!(cell_inset_dips(shelf), 3.0);
+    assert_eq!(divider_height_dips(shelf), 13.0);
+    // Widgets shrink with the bar instead of keeping their full size.
+    assert_eq!(crate::design::widget_fit_scale(shelf), 0.5);
+    assert_eq!(crate::design::widget_height_dips(shelf), 19.0);
+    // Every step down shrinks the widgets, with no flat stretch.
+    let mut previous = 0.0;
+    for pill in 20..=48 {
+        let height = crate::design::widget_height_dips(pill as f32);
+        assert!(height > previous, "{pill}: {height}");
+        previous = height;
+    }
 }
 
 #[test]

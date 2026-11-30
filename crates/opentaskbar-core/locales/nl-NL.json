@@ -174,6 +174,7 @@
     "SettingDescStartWidgetIndex": "Kies de widgetpositie waar de Startknop wordt geplaatst.",
     "SettingDescDockScale": "Pas de totale grootte van het dock en de pictogrammen aan.",
     "SettingDescDockIconScale": "Maak dockpictogrammen groter of kleiner zonder het dock zelf te wijzigen.",
+    "SettingDescAiUsageCompact": "Toon AI-limieten als logo met het gebruik over 5 uur. Beweeg eroverheen om uit te vouwen.",
     "SettingDescDockIconPadding": "Pas de horizontale ruimte tussen pictogrammen op het dock aan.",
     "SettingDescResetDockWidth": "Herstel de dockbreedte naar de automatische standaardgrootte.",
     "SettingDescLayoutFullWidth": "Rek het dock uit over de volledige breedte van het scherm.",
@@ -716,6 +717,7 @@
     "AutoUpdateSettingDescription": "Downloadt, controleert en installeert nieuwe versies automatisch op de achtergrond."
   },
   "widgets": {
+    "AiUsageCompact": "Compact AI-gebruik",
     "DynamicIslandReplaceVolumeOsd": "De volume-indicator van Windows vervangen",
     "Widgets": "Widgets",
     "WidgetsDescription": "Kies en orden de widgets die in het dock worden weergegeven.",
@@ -1438,7 +1440,7 @@
     "Start": "Start",
     "PinnedDestinations": "Vastgemaakt",
     "DockSize": "Dockgrootte",
-    "DockSizeDescription": "Basisgrootte van het dock, van Extra klein tot Extra groot. Compact komt overeen met de hoogte van de Windows-taakbalk.",
+    "DockSizeDescription": "Compact komt overeen met de hoogte van de Windows-taakbalk. Middel en groot nemen meer schermruimte in.",
     "DockIconScale": "Pictogramgrootte",
     "DockIconPadding": "Pictogramafstand",
     "DockIconPaddingHelp": "Voegt extra ruimte (0 tot 12 px) toe tussen pictogrammen in het dock.",

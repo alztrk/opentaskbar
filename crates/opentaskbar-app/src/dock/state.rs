@@ -14,6 +14,11 @@ pub struct WidgetVisual {
     pub(crate) bg: VisualNode,
     pub(crate) node: VisualNode,
     pub(crate) last_key: String,
+    /// Collapsed width in chip layout DIPs; `0.0` for a chip that never collapses.
+    pub(crate) compact_dips: f32,
+    /// `0.0` collapsed to `1.0` fully expanded.
+    pub(crate) expand: f32,
+    pub(crate) expand_velocity: f32,
 }
 
 /// One folder stack drawn as its own native folder icon in the trailing group.
@@ -783,7 +788,7 @@ impl DockState {
         let shell_accent = design::palette(is_dark).accent;
         let shell_bg_hover = dcomp.create_shell_pill_surface(
             shell_px,
-            10.0_f32.min(base * 0.35) * dpi,
+            10.0 * layout::small_dock_factor(pill_h) * dpi,
             hover_rgb,
             is_dark,
             false,
@@ -791,7 +796,7 @@ impl DockState {
         )?;
         let shell_bg_press = dcomp.create_shell_pill_surface(
             shell_px,
-            10.0_f32.min(base * 0.35) * dpi,
+            10.0 * layout::small_dock_factor(pill_h) * dpi,
             press_rgb,
             is_dark,
             true,
@@ -803,7 +808,7 @@ impl DockState {
             dcomp.create_node()?,
         ];
         let glyph_px =
-            ((base * 0.68).max(layout::shell_glyph_floor_dips(base)) * dpi).ceil() as u32;
+            ((base * 0.68).max(layout::shell_glyph_floor_dips(pill_h)) * dpi).ceil() as u32;
         let shell_icons = [
             {
                 let n = dcomp.create_node()?;
