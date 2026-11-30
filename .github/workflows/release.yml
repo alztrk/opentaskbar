@@ -93,21 +93,25 @@ jobs:
       - name: Build and verify Rust portable executables (x64 + x86)
         shell: pwsh
         run: |
-          & "scripts/release.ps1" -Step portable -Runtime win-x64 -OutputDir artifacts/release
+          cargo xtask release build --arch x64 --skip-target-install
+          if ($LASTEXITCODE -ne 0) { throw 'Portable build failed' }
           cargo xtask gate portable --output-dir artifacts/release --executable-name OpenTaskbar-x64.exe
-          & "scripts/release.ps1" -Step portable -Runtime win-x86 -OutputDir artifacts/release
+          cargo xtask release build --arch x86 --skip-target-install
+          if ($LASTEXITCODE -ne 0) { throw 'Portable build failed' }
           cargo xtask gate portable --output-dir artifacts/release --executable-name OpenTaskbar-x86.exe
 
-      # WiX is a pinned .NET tool; -InstallTool adds the tool and its UI
+      # WiX is a pinned .NET tool; --install-tool adds the tool and its UI
       # extension on the fresh runner. The MSI is per-user and the InstallDir
       # dialog lets users choose any destination folder.
       - name: Build and verify Rust MSI installers (x64 + x86)
         shell: pwsh
         run: |
           $tag = '${{ steps.release_info.outputs.tag_name }}'
-          & "scripts/release.ps1" -Step msi -Runtime win-x64 -Tag $tag -MsiDir artifacts/msi-rust -InstallTool
+          cargo xtask release msi --arch x64 --tag $tag --install-tool
+          if ($LASTEXITCODE -ne 0) { throw 'MSI build failed' }
           cargo xtask gate msi --msi-path "artifacts/msi-rust/OpenTaskbar-$tag-win-x64.msi" --architecture x64 --smoke-install --transform "artifacts/msi-rust/OpenTaskbar-$tag-win-x64-tr-TR.mst"
-          & "scripts/release.ps1" -Step msi -Runtime win-x86 -Tag $tag -MsiDir artifacts/msi-rust -InstallTool
+          cargo xtask release msi --arch x86 --tag $tag --install-tool
+          if ($LASTEXITCODE -ne 0) { throw 'MSI build failed' }
           cargo xtask gate msi --msi-path "artifacts/msi-rust/OpenTaskbar-$tag-win-x86.msi" --architecture x86 --smoke-install --transform "artifacts/msi-rust/OpenTaskbar-$tag-win-x86-tr-TR.mst"
 
       - name: Package Rust release artifacts, notes, checksums and manifest
@@ -166,10 +170,18 @@ jobs:
       # finally builds the payload the manifest describes instead of leaving
       # "Store-ready MSIX" as an untested claim.
       - name: Package unsigned MSIX for both architectures
+        env:
+          RELEASE_TAG: ${{ needs.build.outputs.tag_name }}
         shell: pwsh
         run: |
-          & "scripts/release.ps1" -Step msix -Runtime win-x64 -MsixDir artifacts/msix-rust
-          & "scripts/release.ps1" -Step msix -Runtime win-x86 -MsixDir artifacts/msix-rust
+          cargo xtask release build --arch x64 --skip-target-install
+          if ($LASTEXITCODE -ne 0) { throw 'Portable build failed' }
+          cargo xtask release msix --arch x64 --tag $env:RELEASE_TAG
+          if ($LASTEXITCODE -ne 0) { throw 'MSIX build failed' }
+          cargo xtask release build --arch x86 --skip-target-install
+          if ($LASTEXITCODE -ne 0) { throw 'Portable build failed' }
+          cargo xtask release msix --arch x86 --tag $env:RELEASE_TAG
+          if ($LASTEXITCODE -ne 0) { throw 'MSIX build failed' }
           $packages = @(Get-ChildItem -LiteralPath artifacts/msix-rust -Filter '*.msix' -File)
           if ($packages.Count -ne 2) { throw "Expected two Rust MSIX packages, found $($packages.Count)." }
 
