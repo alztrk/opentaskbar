@@ -1,4 +1,4 @@
-//! Native portable release build and CLI; installers remain in PowerShell.
+//! Native release command dispatcher and portable build.
 
 use std::path::Path;
 use std::process::Command;
@@ -7,14 +7,15 @@ const HELP: &str = "\
 Usage: cargo xtask release <command> [options]
 
 Commands:
-  build    Build a portable Windows executable
-  doctor   Check build tools
+  all        Build and package both architectures
+  build      Build a portable Windows executable
+  doctor     Check build tools
   package    Create release archives, checksums and metadata
   verify     Verify release checksums
   manifests  Verify winget and Scoop manifests
   msi        Build unsigned MSI and language transforms
   msix       Build unsigned Microsoft Store MSIX
-  help     Show help
+  help       Show help
 
 Build options:
   --arch <x64|x86>       Target architecture (default: x64)
@@ -22,7 +23,6 @@ Build options:
   --dry-run              Print commands without building
   -h, --help             Show help
 
-Publication workflows still use scripts/release.ps1.
 MSIX is unsigned for Microsoft Store submission.
 ";
 
@@ -151,6 +151,7 @@ fn build(options: &Options) -> Result<(), String> {
 mod archive;
 mod installer;
 mod store;
+mod pipeline;
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
@@ -162,6 +163,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             print!("{HELP}");
             Ok(())
         }
+        Some("all") => pipeline::run(&args[1..]),
         Some("build") => build(&parse(&args[1..])?),
         Some("package") => archive::package(&args[1..]),
         Some("verify") => archive::verify_command(&args[1..]),
