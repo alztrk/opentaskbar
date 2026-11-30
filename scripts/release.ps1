@@ -8,10 +8,46 @@
 
     Steps: portable, msi, msix, package, manifests, all.
 
+.PARAMETER Step
+    Operations to run in dependency order. Defaults to all.
+.PARAMETER Runtime
+    Target architecture for individual build steps. All builds both architectures.
+.PARAMETER Tag
+    Release tag, e.g. v0.3.5-dev.2 or v0.3.5-stable.
+.PARAMETER RepoRoot
+    Override the repository root.
+.PARAMETER OutputDir
+    Override the portable and release artifact directory.
+.PARAMETER MsiDir
+    Override the MSI output directory.
+.PARAMETER MsixDir
+    Override the MSIX output directory.
+.PARAMETER WixVersion
+    Required WiX tool version (default 5.0.2).
+.PARAMETER Version
+    Legacy MSIX version argument retained for compatibility.
+.PARAMETER Commit
+    Commit identifier recorded in release metadata.
+.PARAMETER SkipTargetInstall
+    Do not install missing Rust targets.
+.PARAMETER InstallTool
+    Allow installation of the required WiX tool and extension.
+.PARAMETER SignForLocalTest
+    Sign MSIX for local testing only.
+.PARAMETER Prerelease
+    Mark the release as prerelease; dev tags also imply this.
+.PARAMETER Help
+    Show usage without creating directories or building.
+.PARAMETER Plan
+    Print selected operations without executing them.
 .EXAMPLE
-    ./release.ps1 -Step portable -Runtime win-x64 -SkipTargetInstall
-    ./release.ps1 -Step msi -Runtime win-x64 -InstallTool
-    ./release.ps1 -Step all -Tag v0.3.5-stable
+    ./scripts/release.ps1 --help
+.EXAMPLE
+    ./scripts/release.ps1 -Step portable -Runtime win-x64 -SkipTargetInstall
+.EXAMPLE
+    ./scripts/release.ps1 -Step msi -Runtime win-x64 -InstallTool
+.EXAMPLE
+    ./scripts/release.ps1 -Step all -Tag v0.3.5-stable -Plan
 #>
 [CmdletBinding()]
 param (
@@ -30,8 +66,18 @@ param (
     [switch]$SkipTargetInstall,
     [switch]$InstallTool,
     [switch]$SignForLocalTest,
-    [switch]$Prerelease
+    [switch]$Prerelease,
+    [Alias('-help', 'h', '?')]
+    [switch]$Help,
+    [Alias('-plan')]
+    [switch]$Plan
 )
+
+# Help is deliberately handled before loading modules or resolving paths.
+if ($Help) {
+    Get-Help -Name $PSCommandPath -Full
+    return
+}
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression -ErrorAction SilentlyContinue
@@ -67,8 +113,14 @@ function Get-Operations {
     return $operations
 }
 
+# Resolve the execution plan before creating output directories.
+$operations = @(Get-Operations -Steps $Step -FallbackRuntime $Runtime -RunAll ($Step -contains 'all'))
+if ($Plan) {
+    $operations | Format-Table Name, Step, Runtime -AutoSize
+    return
+}
+
 $context = New-ReleaseContext
-$operations = Get-Operations -Steps $Step -FallbackRuntime $Runtime -RunAll ($Step -contains 'all')
 $handlers = @{
     portable  = { param($op) Invoke-PortableStep -Context $context -TargetRuntime $op.Runtime }
     msi       = { param($op) Invoke-MsiStep -Context $context -TargetRuntime $op.Runtime }
@@ -77,6 +129,7 @@ $handlers = @{
     manifests = { param($op) Invoke-ManifestsStep -Context $context }
 }
 
+# Skip dependent operations after a prerequisite failure.
 foreach ($operation in $operations) {
     $blocked = @($script:StepResults | Where-Object {
         $_.Status -ne 'OK' -and (
