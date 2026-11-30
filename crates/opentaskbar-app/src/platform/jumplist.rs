@@ -184,9 +184,20 @@ pub struct JumpListEntry {
     pub is_separator: bool,
 }
 
+/// Source category, independent of its localized display title.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JumpListGroupKind {
+    Tasks,
+    Pinned,
+    Recent,
+    Frequent,
+    Custom,
+}
+
 /// A named category (Tasks, Recent, Frequent, Pinned, or a custom category).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JumpListGroup {
+    pub kind: JumpListGroupKind,
     pub title: String,
     pub entries: Vec<JumpListEntry>,
 }
@@ -834,7 +845,12 @@ fn read_inner(
                 })?;
                 if !array_ptr.is_null() {
                     let array = unsafe { ComPtr::from_raw(array_ptr) };
-                    add_group(&title, &array, groups, commands, &mut next_command)?;
+                    let kind = if category.category_type == 2 {
+                        JumpListGroupKind::Tasks
+                    } else {
+                        JumpListGroupKind::Custom
+                    };
+                    add_group(kind, &title, &array, groups, commands, &mut next_command)?;
                 }
             }
             _ => {}
@@ -892,10 +908,17 @@ fn add_automatic(
     let array = unsafe { ComPtr::from_raw(array_ptr) };
     // Errors in optional automatic categories are ignored; the main list is
     // still useful without them.
-    let _ = add_group(title, &array, groups, commands, next_command);
+    let group_kind = match kind {
+        0 => JumpListGroupKind::Pinned,
+        1 => JumpListGroupKind::Recent,
+        2 => JumpListGroupKind::Frequent,
+        _ => return,
+    };
+    let _ = add_group(group_kind, title, &array, groups, commands, next_command);
 }
 
 fn add_group(
+    kind: JumpListGroupKind,
     title: &str,
     array: &ComPtr,
     groups: &mut Vec<JumpListGroup>,
@@ -1005,6 +1028,7 @@ fn add_group(
     }
     if !entries.is_empty() && !title.trim().is_empty() {
         groups.push(JumpListGroup {
+            kind,
             title: title.to_owned(),
             entries,
         });
