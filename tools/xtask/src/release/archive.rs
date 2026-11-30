@@ -225,7 +225,8 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
     write(&output.join("checksums.txt"), &lines)?;
     let has_msi = assets.iter().any(|asset| asset["kind"] == "rust-installer");
     let mut manifest = json!({
-        "schemaVersion": 3, "tag": tag, "version": version, "channel": channel,
+        "schemaVersion": 3, "tag": tag, "version": version,
+        "channel": if crate::version::is_commit_suffix(channel) { "dev" } else { channel },
         "prerelease": channel != "stable" || crate::flag(args, "prerelease"), "commit": commit,
         "checksumsFile": "checksums.txt", "assets": assets,
         "rustPort": {

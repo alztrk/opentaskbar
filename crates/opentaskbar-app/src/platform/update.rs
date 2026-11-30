@@ -22,9 +22,9 @@ use super::http::{self, Proxy};
 pub const REPOSITORY: &str = "alztrk/opentaskbar";
 pub const RELEASES_PAGE: &str = "https://github.com/alztrk/opentaskbar/releases/latest";
 /// Single source of truth for the shipped version (e.g. `0.3.5-dev` or `0.3.5-stable`).
-pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const CURRENT_VERSION: &str = env!("OT_RELEASE_VERSION");
 /// User-facing version label shown in Settings → About and update status text.
-pub const DISPLAY_VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
+pub const DISPLAY_VERSION: &str = env!("OT_DISPLAY_VERSION");
 const MAX_METADATA_BYTES: usize = 512 * 1024;
 const MAX_PAYLOAD_BYTES: usize = 128 * 1024 * 1024;
 
@@ -115,7 +115,7 @@ fn select_asset<'a>(assets: &'a [Value], architecture: &str) -> Option<&'a Value
     matching.or(legacy).or(first_exe)
 }
 
-fn parse_release_value(root: &Value, current: Version) -> Option<(Version, Release)> {
+fn parse_release_candidate(root: &Value) -> Option<(Version, Release)> {
     if root.get("draft").and_then(Value::as_bool).unwrap_or(false) {
         return None;
     }
@@ -125,9 +125,6 @@ fn parse_release_value(root: &Value, current: Version) -> Option<(Version, Relea
         .unwrap_or("")
         .to_owned();
     let parsed = Version::parse(&tag)?;
-    if !parsed.is_update_for(current) {
-        return None;
-    }
     let url = root
         .get("html_url")
         .and_then(Value::as_str)
@@ -161,21 +158,80 @@ fn parse_release_value(root: &Value, current: Version) -> Option<(Version, Relea
     ))
 }
 
+fn is_prerelease(root: &Value) -> bool {
+    root.get("prerelease").and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn published_at(root: &Value) -> Option<&str> {
+    let date = root.get("published_at")?.as_str()?;
+    // GitHub timestamps are UTC RFC3339, with second precision.
+    (date.len() == 20 && date.ends_with('Z') && date.is_ascii()).then_some(date)
+}
+
+fn same_base_commits(candidate: Version, current: Version) -> bool {
+    candidate.padded() == current.padded()
+        && matches!(candidate.channel, ReleaseChannel::Commit(_))
+        && matches!(current.channel, ReleaseChannel::Commit(_))
+}
+
+fn installed_publication(items: &[Value], current: Version) -> Option<&str> {
+    items.iter().find_map(|item| {
+        let (version, _) = parse_release_candidate(item)?;
+        (version == current).then(|| published_at(item)).flatten()
+    })
+}
+
 /// Parses a single GitHub release JSON document for a specific installed version.
 pub fn parse_release_for(json: &str, current: Version) -> Option<Release> {
     let root: Value = serde_json::from_str(json).ok()?;
-    parse_release_value(&root, current).map(|(_, release)| release)
+    let (version, release) = parse_release_candidate(&root)?;
+    if current.channel == ReleaseChannel::Stable && is_prerelease(&root) {
+        return None;
+    }
+    version.is_update_for(current).then_some(release)
 }
 
-/// Parses a GitHub `/releases` array and picks the highest eligible non-draft release.
+/// Parses a GitHub release list, comparing same-base commit builds by publication
+/// time, never by the numerical or lexical order of the SHA.
 pub fn parse_releases_list(json: &str, current: Version) -> Option<Release> {
+    parse_releases_list_with_date(json, current, None)
+}
+
+fn parse_releases_list_with_date(
+    json: &str,
+    current: Version,
+    installed_date: Option<&str>,
+) -> Option<Release> {
     let items = serde_json::from_str::<Value>(json).ok()?;
     let array = items.as_array()?;
+    let installed_date = installed_publication(array, current).or(installed_date);
     array
         .iter()
-        .filter_map(|item| parse_release_value(item, current))
-        .max_by_key(|(version, _)| version.cmp_key())
-        .map(|(_, release)| release)
+        .filter_map(|item| {
+            let (version, release) = parse_release_candidate(item)?;
+            if current.channel == ReleaseChannel::Stable && is_prerelease(item) {
+                return None;
+            }
+            let date = published_at(item);
+            let eligible = if same_base_commits(version, current) {
+                version != current
+                    && installed_date.zip(date).is_some_and(|(old, new)| new > old)
+            } else {
+                version.is_update_for(current)
+            };
+            if !eligible {
+                return None;
+            }
+            let mut rank = version;
+            if matches!(rank.channel, ReleaseChannel::Commit(_)) {
+                rank.channel = ReleaseChannel::Commit(0);
+            }
+            Some((rank.cmp_key(), date, release))
+        })
+        .max_by(|(left, left_date, _), (right, right_date, _)| {
+            left.cmp(right).then_with(|| left_date.cmp(right_date))
+        })
+        .map(|(_, _, release)| release)
 }
 
 /// Parses a GitHub release JSON document and returns it only when it is newer.
@@ -216,10 +272,32 @@ fn find_newer_github() -> Result<Option<Release>, ()> {
     } else {
         format!("/repos/{REPOSITORY}/releases?per_page=20")
     };
+    let json = fetch_release_json(&endpoint)?;
+    if current.channel == ReleaseChannel::Stable {
+        return Ok(parse_release_for(&json, current));
+    }
+    // Older installed builds may have fallen outside the recent-release window.
+    // Retrieve the exact installed tag before comparing same-base commit builds.
+    let items: Value = serde_json::from_str(&json).map_err(|_| ())?;
+    if matches!(current.channel, ReleaseChannel::Commit(_))
+        && items.as_array().and_then(|items| installed_publication(items, current)).is_none()
+    {
+        let endpoint = format!("/repos/{REPOSITORY}/releases/tags/v{current}");
+        if let Ok(old) = fetch_release_json(&endpoint)
+            && let Ok(value) = serde_json::from_str::<Value>(&old)
+            && parse_release_candidate(&value).is_some_and(|(version, _)| version == current)
+        {
+            return Ok(parse_releases_list_with_date(&json, current, published_at(&value)));
+        }
+    }
+    Ok(parse_releases_list(&json, current))
+}
+
+fn fetch_release_json(endpoint: &str) -> Result<String, ()> {
     let mut body = Vec::new();
     let status = http_get(
         "api.github.com",
-        &endpoint,
+        endpoint,
         &[
             ("User-Agent", &format!("OpenTaskbar/{CURRENT_VERSION}")),
             ("Accept", "application/vnd.github+json"),
@@ -235,12 +313,7 @@ fn find_newer_github() -> Result<Option<Release>, ()> {
     if !(200..300).contains(&status) {
         return Err(());
     }
-    let json = String::from_utf8(body).map_err(|_| ())?;
-    if current.channel == ReleaseChannel::Stable {
-        Ok(parse_release_for(&json, current))
-    } else {
-        Ok(parse_releases_list(&json, current))
-    }
+    String::from_utf8(body).map_err(|_| ())
 }
 
 fn valid_digest(digest: Option<&str>) -> bool {
@@ -279,13 +352,16 @@ pub fn releases_page() -> String {
 
 /// Release channel derived from the tag suffix (`-dev`, `-dev.N`, `-stable`, or legacy unsuffixed).
 ///
-/// Ordering guarantees `Dev(0) < Dev(N) < Prerelease(_) < Stable` for identical numeric versions.
+/// Legacy channels precede commit builds; stable supersedes all development builds.
+/// SHA ordering is never used to decide upgrades between commit builds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ReleaseChannel {
     /// Development channel (`-dev` or `-dev.N`).
     Dev(u32),
     /// Legacy prerelease suffixes such as `-beta.1` or `-rc.1`.
     Prerelease(u32),
+    /// Eight hexadecimal characters identifying a development build.
+    Commit(u32),
     /// Stable channel (`-stable` or legacy unsuffixed tags such as `v0.3.4`).
     #[default]
     Stable,
@@ -310,6 +386,9 @@ impl ReleaseChannel {
         if let Some(rest) = lower.strip_prefix("dev.") {
             let seq = rest.parse::<u32>().ok()?;
             return Some(Self::Dev(seq));
+        }
+        if lower.len() == 8 && lower.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return u32::from_str_radix(&lower, 16).ok().map(Self::Commit);
         }
         let seq = lower
             .rsplit('.')
@@ -356,7 +435,7 @@ impl Version {
     }
 
     pub fn current() -> Self {
-        Self::parse(env!("CARGO_PKG_VERSION")).unwrap_or_default()
+        Self::parse(CURRENT_VERSION).unwrap_or_default()
     }
 
     pub fn padded(self) -> (u32, u32, u32, u32) {
@@ -379,6 +458,9 @@ impl Version {
         if current.channel == ReleaseChannel::Stable && self.channel != ReleaseChannel::Stable {
             return false;
         }
+        if same_base_commits(self, current) {
+            return false;
+        }
         self.cmp_key() > current.cmp_key()
     }
 }
@@ -399,6 +481,7 @@ impl std::fmt::Display for Version {
             ReleaseChannel::Dev(n) => write!(f, "-dev.{n}"),
             ReleaseChannel::Prerelease(0) => f.write_str("-pre"),
             ReleaseChannel::Prerelease(n) => write!(f, "-pre.{n}"),
+            ReleaseChannel::Commit(sha) => write!(f, "-{sha:08x}"),
             ReleaseChannel::Stable => f.write_str("-stable"),
         }
     }
@@ -535,6 +618,11 @@ pub fn parse_release_detailed(
         .unwrap_or_default()
         .to_owned();
     let version = Version::parse(&tag)?;
+    if root.get("draft").and_then(Value::as_bool).unwrap_or(false)
+        || (current.channel == ReleaseChannel::Stable && is_prerelease(&root))
+    {
+        return None;
+    }
     let url = root
         .get("html_url")
         .and_then(Value::as_str)

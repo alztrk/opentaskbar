@@ -6,6 +6,8 @@ gated against it by `cargo xtask gate version`.
 
 ## Unreleased
 
+- Development release tags now default to the first eight characters of Git HEAD (e.g. `v0.3.5-0123abcd`). Stable tags remain `vX.Y.Z-stable`; legacy `dev` and `dev.N` tags remain supported. Release binaries embed their exact tag, and the updater compares same-base commit builds by publication date rather than hash order.
+
 - Hardened the Rust release CLI with clean-commit provenance, staged package promotion, strict options, doctor/clean commands, validated WinGet manifests and native release workflows. Removed the superseded PowerShell release scripts.
 
 ### Packaging and build outputs

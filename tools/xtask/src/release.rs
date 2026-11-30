@@ -21,7 +21,7 @@ Commands:
   help       Show help
 
 Version options:
-  --tag <TAG>            Defaults to Cargo workspace version
+  --tag <TAG>            Defaults to Git HEAD (dev) or workspace stable tag
 
 Build options:
   --arch <x64|x86>       Target architecture (default: x64)
@@ -207,7 +207,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             let tag = crate::option(&args[1..], "tag").ok_or("missing build tag")?;
             let mut options = args[1..].to_vec();
             let index = options.iter().position(|arg| arg == "--tag").ok_or("missing build tag")?;
-            options.drain(index..index + 2);
+            drop(options.drain(index..index + 2));
             build(&parse(&options)?, &tag)
         }
         Some("package") => archive::package(&args[1..]),
