@@ -2,7 +2,9 @@
 
 pub(super) fn run(args: &[String]) -> Result<(), String> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("Usage: cargo xtask release all --tag TAG [--install-tool] [--dry-run] [--commit SHA]");
+        println!(
+            "Usage: cargo xtask release all --tag TAG [--install-tool] [--dry-run] [--commit SHA]"
+        );
         return Ok(());
     }
     let mut tag = None;
