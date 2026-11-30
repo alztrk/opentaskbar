@@ -849,6 +849,33 @@ mod split_island_tests {
     }
 
     #[test]
+    fn widget_height_matches_app_cell_across_profiles_and_dpi() {
+        for size in [DockSize::Compact, DockSize::Medium, DockSize::Large] {
+            for dock_scale in [0.75, 1.0, 1.5] {
+                let settings = DockSettings {
+                    size,
+                    dock_scale,
+                    ..DockSettings::default()
+                };
+                let profile = size_profile(&settings);
+                for dpi in [1.0, 1.25, 1.5, 2.0] {
+                    let rect = widget_chip_rects(
+                        (0.0, 0.0, profile.shelf),
+                        profile.cell,
+                        6.0,
+                        None,
+                        dpi,
+                        std::iter::once(80.0),
+                    )
+                    .next()
+                    .expect("widget rect");
+                    assert_eq!(((rect.3 - rect.1) * dpi).round(), (profile.cell * dpi).ceil());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn bare_shell_hides_dock_separators() {
         use opentaskbar_core::settings::DockShellStyle;
 
