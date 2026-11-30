@@ -31,9 +31,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     };
     let base = "https://github.com/alztrk/opentaskbar/releases/download";
     let common = format!(
-        "PackageIdentifier: OpenTaskbar.OpenTaskbar\
-PackageVersion: {version}\
-"
+        "PackageIdentifier: OpenTaskbar.OpenTaskbar\nPackageVersion: {version}\n"
     );
     let mut installer = format!("{common}InstallerType: wix\nScope: user\nInstallers:\n");
     for arch in ["x64", "x86"] {
