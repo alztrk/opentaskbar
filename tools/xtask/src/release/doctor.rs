@@ -27,13 +27,14 @@ fn show(label: &str, result: Result<String, String>, failures: &mut Vec<String>)
 pub(super) fn run() -> Result<(), String> {
     let root = crate::repo_root();
     let mut failures = Vec::new();
-    for (name, arg) in [
-        ("cargo", "--version"),
-        ("rustup", "--version"),
-    ] {
+    for (name, arg) in [("cargo", "--version"), ("rustup", "--version")] {
         show(name, probe(Path::new(name), &[arg]), &mut failures);
     }
-    show("Git", crate::git::resolve().map(crate::git::Git::description), &mut failures);
+    show(
+        "Git",
+        crate::git::resolve().map(crate::git::Git::description),
+        &mut failures,
+    );
     println!(
         "UPX (optional): {}",
         root.join("tools/upx/upx.exe").is_file()

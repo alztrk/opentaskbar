@@ -16,7 +16,10 @@ pub(crate) struct Git {
 impl Git {
     fn probe(path: PathBuf) -> Result<Self, String> {
         if !path.is_absolute() || !path.is_file() {
-            return Err(format!("not an absolute executable path: {}", path.display()));
+            return Err(format!(
+                "not an absolute executable path: {}",
+                path.display()
+            ));
         }
         let output = Command::new(&path)
             .arg("--version")
@@ -84,7 +87,8 @@ fn windows_candidates() -> Vec<PathBuf> {
     for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
         let key = RegKey::predef(hive);
         for view in [KEY_WOW64_64KEY, KEY_WOW64_32KEY] {
-            if let Ok(install) = key.open_subkey_with_flags(r"SOFTWARE\GitForWindows", KEY_READ | view)
+            if let Ok(install) =
+                key.open_subkey_with_flags(r"SOFTWARE\GitForWindows", KEY_READ | view)
                 && let Ok(path) = install.get_value::<String, _>("InstallPath")
             {
                 add_installation(&mut candidates, Path::new(&path));
@@ -138,10 +142,16 @@ fn windows_candidates() -> Vec<PathBuf> {
         );
     }
     if let Some(scoop) = env::var_os("SCOOP") {
-        add_installation(&mut candidates, &PathBuf::from(scoop).join("apps/git/current"));
+        add_installation(
+            &mut candidates,
+            &PathBuf::from(scoop).join("apps/git/current"),
+        );
     }
     if let Some(scoop) = env::var_os("SCOOP_GLOBAL") {
-        add_installation(&mut candidates, &PathBuf::from(scoop).join("apps/git/current"));
+        add_installation(
+            &mut candidates,
+            &PathBuf::from(scoop).join("apps/git/current"),
+        );
     }
     if let Some(chocolatey) = env::var_os("ChocolateyInstall") {
         candidates.push(PathBuf::from(chocolatey).join("bin/git.exe"));
@@ -181,7 +191,10 @@ fn discover() -> Result<Git, String> {
     #[cfg(windows)]
     candidates.extend(windows_candidates());
     #[cfg(not(windows))]
-    candidates.extend([PathBuf::from("/usr/bin/git"), PathBuf::from("/usr/local/bin/git")]);
+    candidates.extend([
+        PathBuf::from("/usr/bin/git"),
+        PathBuf::from("/usr/local/bin/git"),
+    ]);
     select(override_path, candidates, Git::probe)
 }
 
@@ -228,12 +241,7 @@ mod tests {
         let mut visits = 0;
         let result = select(
             None,
-            vec![
-                PathBuf::from("git.exe"),
-                other,
-                exe.clone(),
-                exe.clone(),
-            ],
+            vec![PathBuf::from("git.exe"), other, exe.clone(), exe.clone()],
             |candidate| {
                 assert_eq!(candidate, exe);
                 visits += 1;
@@ -241,6 +249,41 @@ mod tests {
             },
         );
         assert_eq!(visits, 1);
-        assert!(result.err().is_some_and(|error| error.contains("invalid version")));
+        assert!(
+            result
+                .err()
+                .is_some_and(|error| error.contains("invalid version"))
+        );
+    }
+
+    #[test]
+    fn falls_back_after_an_unusable_git() {
+        let first = crate::repo_root().join("Cargo.toml");
+        let second = env::current_exe().expect("test executable");
+        let git = select(None, vec![first.clone(), second.clone()], |path| {
+            if path == first {
+                return Err("unusable executable".to_owned());
+            }
+            Ok(Git {
+                path,
+                version: "git version test".to_owned(),
+            })
+        })
+        .expect("fallback executable");
+        assert_eq!(git.path, second);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn finds_installed_git_without_path_on_github_runner() {
+        if env::var_os("GITHUB_ACTIONS").is_none() {
+            return;
+        }
+        let git = select(None, windows_candidates(), Git::probe)
+            .expect("Windows runner Git installation outside PATH");
+        let sha = git
+            .run(&crate::repo_root(), &["rev-parse", "HEAD"])
+            .expect("Git HEAD using the resolved executable");
+        assert_eq!(sha.len(), 40);
     }
 }
