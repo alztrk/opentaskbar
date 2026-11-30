@@ -12,7 +12,7 @@ Commands:
   doctor     Check build tools
   package    Create release archives, checksums and metadata
   verify     Verify release checksums
-  manifests  Verify winget and Scoop manifests
+  manifests  Generate and verify winget and Scoop manifests
   msi        Build unsigned MSI and language transforms
   msix       Build unsigned Microsoft Store MSIX
   help       Show help
@@ -149,6 +149,7 @@ fn build(options: &Options) -> Result<(), String> {
 }
 
 mod archive;
+mod descriptors;
 mod installer;
 mod store;
 mod pipeline;
@@ -169,14 +170,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         Some("verify") => archive::verify_command(&args[1..]),
         Some("msi") => installer::run(&args[1..]),
         Some("msix") => store::run(&args[1..]),
-        Some("manifests") => {
-            let tag = crate::option(&args[1..], "tag");
-            let output = crate::option(&args[1..], "output-dir");
-            let message = crate::manifests::run(tag, output)
-                .map_err(|errors| errors.join("\n"))?;
-            println!("{message}");
-            Ok(())
-        }
+        Some("manifests") => descriptors::run(&args[1..]),
         Some("doctor") if args.len() == 1 => {
             let root = crate::repo_root();
             execute(&root, Path::new("cargo"), &["--version"])?;
