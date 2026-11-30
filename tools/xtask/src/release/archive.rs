@@ -128,6 +128,16 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
             }
         }
     }
+    // Include Store packages when produced by the same local pipeline.
+    for arch in ["x64", "x86"] {
+        let name = format!("OpenTaskbar_{version}.0_{arch}.msix");
+        let source = root.join("artifacts/msix-rust").join(&name);
+        if source.is_file() {
+            let destination = output.join(name);
+            fs::copy(&source, &destination).map_err(|error| error.to_string())?;
+            assets.push(asset(&destination, arch, "rust-msix")?);
+        }
+    }
     let mut checksums = BTreeMap::new();
     for asset in &assets {
         let name = asset["name"].as_str().ok_or("missing asset name")?;
