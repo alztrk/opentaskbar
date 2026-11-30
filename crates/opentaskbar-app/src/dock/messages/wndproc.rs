@@ -581,6 +581,10 @@ pub unsafe extern "system" fn wnd_proc(
             }
             0
         }
+        WM_TIMER if wparam == TIMER_SIZE_SETTLE => {
+            state.settle_live_resize();
+            0
+        }
         WM_TIMER if wparam == TIMER_DRAG_MERGE => {
             unsafe {
                 let _ = KillTimer(hwnd, TIMER_DRAG_MERGE);

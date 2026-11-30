@@ -3024,3 +3024,54 @@ fn same_app_windows_group_under_one_slot_by_default() {
         .insert("AggregateByExecutablePath".into(), serde_json::json!(false));
     assert!(!super::layout::aggregate_by_executable_path(&settings));
 }
+
+#[test]
+fn only_size_edits_take_the_live_resize_path() {
+    let current = DockSettings::default();
+    assert!(!is_sizing_only_change(&current, &current.clone()));
+
+    let mut sized = current.clone();
+    sized.size = opentaskbar_core::settings::DockSize::ExtraSmall;
+    sized.dock_scale = 0.5;
+    sized.dock_icon_scale = 1.1;
+    sized.dock_icon_padding = 4;
+    sized.dock_bottom_gap_pixels = 12;
+    assert!(is_sizing_only_change(&current, &sized));
+
+    // Anything else alongside a size edit needs the full reload.
+    let mut mixed = sized.clone();
+    mixed.show_recycle_bin = !mixed.show_recycle_bin;
+    assert!(!is_sizing_only_change(&current, &mixed));
+}
+
+/// The settings file repeats some values under legacy alias keys. A stale alias
+/// surviving a reload would make a slider step look like an unrelated change and
+/// send every step of a drag through the full reload.
+#[test]
+fn saved_size_edits_still_take_the_live_resize_path_after_a_reload() {
+    use opentaskbar_core::settings::{DockSize, load_from, save_to};
+
+    let dir = std::env::temp_dir().join(format!("opentaskbar-live-size-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("settings.json");
+
+    save_to(&path, &DockSettings::default()).expect("save");
+    let mut current = load_from(&path);
+    let edits: [fn(&mut DockSettings); 5] = [
+        |s| s.dock_scale = 0.57,
+        |s| s.dock_icon_scale = 0.83,
+        |s| s.dock_icon_padding = 7,
+        |s| s.dock_bottom_gap_pixels = 18,
+        |s| s.size = DockSize::ExtraSmall,
+    ];
+    for (step, edit) in edits.into_iter().enumerate() {
+        let mut edited = current.clone();
+        edit(&mut edited);
+        save_to(&path, &edited).expect("save");
+        let next = load_from(&path);
+        assert!(is_sizing_only_change(&current, &next), "edit {step}");
+        assert_eq!(next, edited, "edit {step} must survive the round trip");
+        current = next;
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

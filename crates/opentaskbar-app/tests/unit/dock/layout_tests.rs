@@ -1845,3 +1845,108 @@ fn order_stack_entries_precomputed_keys_cap_40_deterministically() {
     }
     assert!(order_stack_entries(top_a, 0).is_empty());
 }
+
+const ALL_DOCK_SIZES: [DockSize; 6] = [
+    DockSize::ExtraSmall,
+    DockSize::Small,
+    DockSize::Compact,
+    DockSize::Medium,
+    DockSize::Large,
+    DockSize::ExtraLarge,
+];
+
+#[test]
+fn every_size_combination_keeps_content_inside_the_shelf() {
+    for size in ALL_DOCK_SIZES {
+        for scale_pct in 50..=150 {
+            for icon_pct in [70, 100, 120] {
+                let settings = DockSettings {
+                    size,
+                    dock_scale: f64::from(scale_pct) / 100.0,
+                    dock_icon_scale: f64::from(icon_pct) / 100.0,
+                    ..DockSettings::default()
+                };
+                let profile = size_profile(&settings);
+                let case = format!("{size:?} {scale_pct}% icons {icon_pct}%: {profile:?}");
+                assert!(profile.icon <= profile.cell - 2.0, "{case}");
+                let (top, bottom, dot_top) =
+                    crate::dock::app_icon_vertical_metrics(0.0, profile.shelf, profile.icon);
+                let dot_height = 3.5 * small_dock_factor(profile.shelf);
+                assert!(top >= 0.0 && bottom <= profile.shelf, "{case}");
+                assert!(dot_top + dot_height <= profile.shelf, "{case}");
+                // The indicator may touch the icon but never cover it by a DIP.
+                assert!(dot_top > bottom - 1.0, "{case}");
+                assert!(
+                    crate::design::widget_height_dips(profile.shelf) <= profile.shelf,
+                    "{case}"
+                );
+                assert!(slot_gap(&settings) >= 0.0, "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn smallest_dock_is_well_below_the_old_minimum() {
+    let smallest = size_profile(&DockSettings {
+        size: DockSize::ExtraSmall,
+        dock_scale: 0.5,
+        ..DockSettings::default()
+    });
+    assert_eq!(
+        (smallest.shelf, smallest.cell, smallest.icon),
+        (20.0, 18.0, 12.0)
+    );
+    // The previous minimum was Compact at 75%: a 36 DIP shelf.
+    let compact_half = size_profile(&DockSettings {
+        dock_scale: 0.5,
+        ..DockSettings::default()
+    });
+    assert_eq!(compact_half.shelf, 24.0);
+}
+
+#[test]
+fn presets_grow_strictly_and_regular_docks_keep_their_spacing() {
+    let profiles: Vec<SizeProfile> = ALL_DOCK_SIZES
+        .into_iter()
+        .map(|size| {
+            size_profile(&DockSettings {
+                size,
+                ..DockSettings::default()
+            })
+        })
+        .collect();
+    for pair in profiles.windows(2) {
+        assert!(pair[0].shelf < pair[1].shelf);
+        assert!(pair[0].cell < pair[1].cell);
+        assert!(pair[0].icon < pair[1].icon);
+    }
+    // Compact at the old 75% minimum is untouched by the small-dock rules.
+    let old_minimum = DockSettings {
+        dock_scale: 0.75,
+        ..DockSettings::default()
+    };
+    assert_eq!(slot_gap(&old_minimum), BASE_CELL_GAP_DIPS);
+    let shelf = size_profile(&old_minimum).shelf;
+    assert_eq!(small_dock_factor(shelf), 1.0);
+    assert_eq!(cell_inset_dips(shelf), 6.0);
+    assert_eq!(divider_height_dips(shelf), 26.0);
+    assert_eq!(crate::design::widget_fit_scale(shelf), 1.0);
+}
+
+#[test]
+fn icon_scale_changes_only_the_icon() {
+    let base = size_profile(&DockSettings::default());
+    let smaller = size_profile(&DockSettings {
+        dock_icon_scale: 0.7,
+        ..DockSettings::default()
+    });
+    let larger = size_profile(&DockSettings {
+        dock_icon_scale: 1.2,
+        ..DockSettings::default()
+    });
+    assert!(smaller.icon < base.icon && base.icon < larger.icon);
+    for other in [smaller, larger] {
+        assert_eq!((other.shelf, other.cell), (base.shelf, base.cell));
+    }
+}

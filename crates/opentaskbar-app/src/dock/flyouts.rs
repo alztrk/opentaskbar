@@ -93,7 +93,8 @@ impl DockState {
         // 2. Shell buttons + divider share the horizontally clipped content coordinate space.
         let shell_top = pill_top + (pill_h - base) * 0.5;
         let box_sz_px = (base * dpi).ceil();
-        let glyph_dips = (icon_size * 0.95).max(22.0);
+        let glyph_dips = (icon_size * 0.95).max(layout::shell_glyph_floor_dips(base));
+        let small = layout::small_dock_factor(pill_h);
         let glyph_surf_px = (glyph_dips * dpi).ceil();
         for kind in ShellButton::ALL {
             let i = kind.index();
@@ -141,7 +142,7 @@ impl DockState {
             self.shell_icons[i].set_transform(scale, scale, gx_px, gy_px);
         }
 
-        let div_y = pill_top + (pill_h - 26.0) * 0.5;
+        let div_y = pill_top + (pill_h - layout::divider_height_dips(pill_h)) * 0.5;
         let lead_count = lead_shell_count(&self.settings);
         if lead_count == 0 {
             self.divider.hide();
@@ -415,7 +416,7 @@ impl DockState {
                             1.75 * dpi,
                         );
                     }
-                    let dot_scale = 0.5 + 0.5 * presence;
+                    let dot_scale = (0.5 + 0.5 * presence) * small;
                     let dot_opacity = if attention {
                         if let Some(started) = self.slots[idx].attention_started {
                             let phase = (now.saturating_duration_since(started).as_secs_f32()
@@ -430,7 +431,7 @@ impl DockState {
                         (0.55 + 0.45 * active_t) * presence
                     };
                     let dx_px = (slot_center + slide_x) * dpi - dot_surf_w_px * 0.5 * dot_scale;
-                    let dy_px = (dot_top + 1.75) * dpi - dot_surf_h_px * 0.5 * dot_scale;
+                    let dy_px = (dot_top + 1.75 * small) * dpi - dot_surf_h_px * 0.5 * dot_scale;
                     self.slot_visuals[idx].dot.set_rect_and_opacity(
                         dot_scale,
                         dot_scale,
@@ -462,17 +463,17 @@ impl DockState {
                         if self.slot_visuals[idx].badge_count != badge_count {
                             badge.set_content(Some(&self.badge_dot_surf));
                         }
-                        let bx = slot_center + slide_x + bounce_dx + width * 0.5 - 7.0;
-                        let by = iy - 2.0;
-                        badge.set_transform(1.0, 1.0, (bx * dpi).round(), (by * dpi).round());
+                        let bx = slot_center + slide_x + bounce_dx + width * 0.5 - 7.0 * small;
+                        let by = iy - 2.0 * small;
+                        badge.set_transform(small, small, (bx * dpi).round(), (by * dpi).round());
                     } else {
                         if let Some(ref surface) = badge_surface {
                             badge.set_content(Some(surface));
                         }
-                        let badge_px = if badge_count > 99 { 22.0 } else { 18.0 };
+                        let badge_px = if badge_count > 99 { 22.0 } else { 18.0 } * small;
                         let bx = slot_center + slide_x + bounce_dx + width * 0.5 - badge_px * 0.6;
-                        let by = iy - 4.0;
-                        badge.set_transform(1.0, 1.0, (bx * dpi).round(), (by * dpi).round());
+                        let by = iy - 4.0 * small;
+                        badge.set_transform(small, small, (bx * dpi).round(), (by * dpi).round());
                     }
                 }
                 self.slot_visuals[idx].badge_count = badge_count;
@@ -656,11 +657,12 @@ impl DockState {
                 let tx_px = box_x_px + (box_sz_px - drawn_px) * 0.5;
                 let ty_px = box_y_px + (box_sz_px - drawn_px) * 0.5 + tray_dip_px;
                 self.tray_node.set_transform(scale, scale, tx_px, ty_px);
+                let inset = layout::cell_inset_dips(pill_h);
                 let tray_rect = (
                     tx_box,
-                    pill_top + 6.0,
+                    pill_top + inset,
                     right_cursor,
-                    pill_top + pill_h - 6.0,
+                    pill_top + pill_h - inset,
                 );
                 self.update_tray_pin_visuals(tray_rect, shell_top);
                 right_cursor -= base + wg;
@@ -1966,11 +1968,8 @@ impl DockState {
             self.widget_runtime.last_tick = now;
             self.widget_runtime.advance_timers(&self.settings, elapsed);
         }
-        let widget_h = design::widget_height_dips(
-            self.effective
-                .height_dips
-                .unwrap_or_else(|| pill_height_dips(&self.settings)),
-        );
+        let widget_h = design::widget_height_dips(self.effective_pill_height());
+        let fit = self.widget_fit_scale();
         let border_rgb = self
             .settings
             .widget_border_color
@@ -2003,9 +2002,9 @@ impl DockState {
             if key_scratch != wv.last_key
                 && let Ok(surf) = self.dcomp.create_widget_chip_surface(
                     &spec,
-                    wv.width_dips,
-                    widget_h,
-                    self.dpi,
+                    wv.width_dips / fit,
+                    widget_h / fit,
+                    self.dpi * fit,
                     self.is_dark,
                     interaction,
                     border_rgb,

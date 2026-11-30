@@ -1,6 +1,14 @@
 // Best-effort filesystem/registration cleanup; failures are intentionally ignored.
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
 use crate::ui::settings::*;
+use opentaskbar_core::settings::dock_metrics;
+
+/// `(first percent, step count)` of a one-percent-per-step slider over a ratio range.
+fn percent_slider_range(min: f64, max: f64) -> (i32, usize) {
+    let first = (min * 100.0).round() as i32;
+    let last = (max * 100.0).round() as i32;
+    (first, (last - first) as usize + 1)
+}
 
 impl SettingsView {
     pub(crate) fn render_dock(&self, t: &UiTheme, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -23,9 +31,12 @@ impl SettingsView {
             "dock-size",
             t,
             vec![
+                (loc::t("SizeExtraSmall"), DockSize::ExtraSmall),
+                (loc::t("SizeSmall"), DockSize::Small),
                 (loc::t("SizeCompact"), DockSize::Compact),
                 (loc::t("SizeMedium"), DockSize::Medium),
                 (loc::t("SizeLarge"), DockSize::Large),
+                (loc::t("SizeExtraLarge"), DockSize::ExtraLarge),
             ],
             self.settings.size,
             |this, sz, cx| {
@@ -70,6 +81,12 @@ impl SettingsView {
         );
 
         let scale_pct = (self.settings.dock_scale * 100.0).round() as i32;
+        let icon_scale_pct = (self.settings.dock_icon_scale * 100.0).round() as i32;
+        // Percent sliders with one step per percent.
+        let (scale_min, scale_steps) =
+            percent_slider_range(dock_metrics::MIN_DOCK_SCALE, dock_metrics::MAX_DOCK_SCALE);
+        let (icon_min, icon_steps) =
+            percent_slider_range(dock_metrics::MIN_ICON_SCALE, dock_metrics::MAX_ICON_SCALE);
         let width_label = self.settings.dock_custom_width_dips.map_or_else(
             || loc::t("DockWidthAuto"),
             |w| {
@@ -346,14 +363,35 @@ impl SettingsView {
                 self.setting_slider(
                     "sc",
                     t,
-                    ((self.settings.dock_scale as f32) - 0.75) / 0.75,
-                    16,
+                    (scale_pct - scale_min) as f32 / (scale_steps - 1) as f32,
+                    scale_steps,
                     loc::t_fmt("OpacityPercent", &[&scale_pct.to_string()]),
-                    |this, i, _, cx| {
-                        let next = (0.75 + (i as f64) * 0.05).clamp(0.75, 1.50);
+                    move |this, i, _, cx| {
+                        let next = f64::from(scale_min + i as i32) / 100.0;
                         if (this.settings.dock_scale - next).abs() > 0.001 {
                             this.settings.dock_scale = next;
-                            this.auto_save(cx);
+                            this.live_save(cx);
+                        }
+                    },
+                    cx,
+                ),
+            ),
+            self.target_row(
+                "DockIconScale",
+                t,
+                Some("\u{E8A3}"),
+                loc::t("DockIconScale"),
+                self.setting_slider(
+                    "isc",
+                    t,
+                    (icon_scale_pct - icon_min) as f32 / (icon_steps - 1) as f32,
+                    icon_steps,
+                    loc::t_fmt("OpacityPercent", &[&icon_scale_pct.to_string()]),
+                    move |this, i, _, cx| {
+                        let next = f64::from(icon_min + i as i32) / 100.0;
+                        if (this.settings.dock_icon_scale - next).abs() > 0.001 {
+                            this.settings.dock_icon_scale = next;
+                            this.live_save(cx);
                         }
                     },
                     cx,
@@ -377,7 +415,7 @@ impl SettingsView {
                         let next = ((i as i32) * 2).clamp(0, 32);
                         if this.settings.dock_bottom_gap_pixels != next {
                             this.settings.dock_bottom_gap_pixels = next;
-                            this.auto_save(cx);
+                            this.live_save(cx);
                         }
                     },
                     cx,
@@ -401,7 +439,7 @@ impl SettingsView {
                         let next = (i as i32).clamp(0, 12);
                         if this.settings.dock_icon_padding != next {
                             this.settings.dock_icon_padding = next;
-                            this.auto_save(cx);
+                            this.live_save(cx);
                         }
                     },
                     cx,

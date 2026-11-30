@@ -307,7 +307,22 @@ pub fn level_color(p: &Palette, ratio: f32) -> Rgb {
 
 /// Computes dock widget chip height automatically from the live dock pill height (`WidgetHeight = 46`).
 pub fn widget_height_dips(pill_h_dips: f32) -> f32 {
-    (pill_h_dips - 10.0).clamp(32.0, 56.0)
+    let fit = widget_fit_scale(pill_h_dips);
+    if fit < 1.0 {
+        WIDGET_MIN_LAYOUT_HEIGHT_DIPS * fit
+    } else {
+        (pill_h_dips - 10.0).clamp(WIDGET_MIN_LAYOUT_HEIGHT_DIPS, 56.0)
+    }
+}
+
+/// Shortest height the widget chips can be laid out at.
+pub const WIDGET_MIN_LAYOUT_HEIGHT_DIPS: f32 = 32.0;
+
+/// Uniform zoom applied to widget chips on docks too thin for their minimum
+/// layout: chips are laid out at full size, then drawn, spaced and hit-tested at
+/// this scale. `1.0` for pills of 36 DIP and up.
+pub fn widget_fit_scale(pill_h_dips: f32) -> f32 {
+    ((pill_h_dips - 4.0) / WIDGET_MIN_LAYOUT_HEIGHT_DIPS).clamp(0.4, 1.0)
 }
 
 #[cfg(test)]

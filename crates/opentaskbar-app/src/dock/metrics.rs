@@ -86,6 +86,21 @@ impl EffectiveMetrics {
     }
 }
 
+/// `true` when `next` differs from `current` only in the settings the size
+/// sliders and presets edit, so the dock can resize without a full reload.
+pub fn is_sizing_only_change(current: &DockSettings, next: &DockSettings) -> bool {
+    if current == next {
+        return false;
+    }
+    let mut probe = current.clone();
+    probe.size = next.size;
+    probe.dock_scale = next.dock_scale;
+    probe.dock_icon_scale = next.dock_icon_scale;
+    probe.dock_icon_padding = next.dock_icon_padding;
+    probe.dock_bottom_gap_pixels = next.dock_bottom_gap_pixels;
+    probe == *next
+}
+
 /// Vertically centers app icons inside the dock pill (matching shell buttons), while reserving
 /// clean room at the bottom for the running/active indicator dot inside the pill clip.
 /// `AnimationFpsCap` (`0` = unlimited, `30`/`60`/`120`): clamps an effective frame rate.
@@ -246,11 +261,12 @@ fn compact_stopwatch_has_room_for_minutes_and_seconds() {
 }
 
 pub fn app_icon_vertical_metrics(pill_top: f32, pill_h: f32, icon_size: f32) -> (f32, f32, f32) {
-    let top = pill_top + ((pill_h - icon_size) * 0.5 - 1.5).max(4.0);
+    let k = layout::small_dock_factor(pill_h);
+    let top = pill_top + ((pill_h - icon_size) * 0.5 - 1.5 * k).max(4.0 * k);
     let bottom = top + icon_size;
     // Running/active indicator sits 2 DIP higher than before so it never hugs
     // (or gets clipped by) the pill's rounded bottom edge.
-    let dot_top = (bottom + 3.0).min(pill_top + pill_h - 7.5);
+    let dot_top = (bottom + 3.0 * k).min(pill_top + pill_h - 7.5 * k);
     (top, bottom, dot_top)
 }
 

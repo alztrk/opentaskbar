@@ -700,7 +700,12 @@ pub fn try_load_from(path: &Path) -> io::Result<DockSettings> {
     })?;
     settings.migrate_legacy();
     settings.dock_opacity = settings.dock_opacity.clamp(0.0, 1.0);
-    settings.dock_scale = settings.dock_scale.clamp(0.75, 1.5);
+    settings.dock_scale = settings
+        .dock_scale
+        .clamp(dock_metrics::MIN_DOCK_SCALE, dock_metrics::MAX_DOCK_SCALE);
+    settings.dock_icon_scale = settings
+        .dock_icon_scale
+        .clamp(dock_metrics::MIN_ICON_SCALE, dock_metrics::MAX_ICON_SCALE);
     settings.dynamic_island_opacity = settings.dynamic_island_opacity.clamp(0.1, 1.0);
     settings.surface_opacity = settings.surface_opacity.clamp(0.1, 1.0);
     settings.glass_blur_sigma = settings.glass_blur_sigma.clamp(0.0, 36.0);

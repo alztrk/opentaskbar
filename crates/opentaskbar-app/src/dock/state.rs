@@ -643,6 +643,8 @@ pub struct DockState {
     pub(crate) last_mouse_move: Option<(f32, f32)>,
     /// `WM_APP_SETTINGS_RELOAD` is posted once; the idle message performs the save + reload.
     pub(crate) settings_reload_pending: bool,
+    /// A live resize is in progress; `TIMER_SIZE_SETTLE` finishes it.
+    pub(crate) size_settle_pending: bool,
     /// Rate-limits animation wake-ups to one per VSync frame (>=8 ms).
     pub(crate) last_animation_request: Option<Instant>,
     /// Dynamic Island page/expanded state (headless policy, shared with the dock host).
@@ -698,7 +700,8 @@ impl DockState {
         let radius = settings
             .dock_corner_radius
             .map(|r| r.clamp(0, 32) as f32)
-            .unwrap_or(profile.radius);
+            .unwrap_or(profile.radius)
+            .min(pill_h * 0.5);
 
         let pal = design::palette(is_dark);
         let (pill_rgb, bd_rgb, hover_rgb, press_rgb, div_rgb, dot_act_rgb) = if is_dark {
@@ -780,7 +783,7 @@ impl DockState {
         let shell_accent = design::palette(is_dark).accent;
         let shell_bg_hover = dcomp.create_shell_pill_surface(
             shell_px,
-            10.0 * dpi,
+            10.0_f32.min(base * 0.35) * dpi,
             hover_rgb,
             is_dark,
             false,
@@ -788,7 +791,7 @@ impl DockState {
         )?;
         let shell_bg_press = dcomp.create_shell_pill_surface(
             shell_px,
-            10.0 * dpi,
+            10.0_f32.min(base * 0.35) * dpi,
             press_rgb,
             is_dark,
             true,
@@ -799,7 +802,8 @@ impl DockState {
             dcomp.create_node()?,
             dcomp.create_node()?,
         ];
-        let glyph_px = ((base * 0.68).max(22.0) * dpi).ceil() as u32;
+        let glyph_px =
+            ((base * 0.68).max(layout::shell_glyph_floor_dips(base)) * dpi).ceil() as u32;
         let shell_icons = [
             {
                 let n = dcomp.create_node()?;
@@ -824,7 +828,7 @@ impl DockState {
 
         let div_surf = dcomp.create_rounded_rect_surface(
             (1.5 * dpi).ceil() as u32,
-            (26.0 * dpi).ceil() as u32,
+            (layout::divider_height_dips(pill_h) * dpi).ceil() as u32,
             0.75 * dpi,
             div_rgb,
         )?;
@@ -1135,6 +1139,7 @@ impl DockState {
             last_start_menu_open: false,
             last_mouse_move: None,
             settings_reload_pending: false,
+            size_settle_pending: false,
             last_animation_request: None,
             island: IslandState::new(Vec::new()),
             scroll_offset: 0.0,

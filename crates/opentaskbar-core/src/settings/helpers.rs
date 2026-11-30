@@ -860,11 +860,17 @@ impl DockSettings {
     /// Icon resting size in DIPs for the active size profile.
     pub fn icon_dips(&self) -> f32 {
         let base = match self.size {
+            DockSize::ExtraSmall => 24.0,
+            DockSize::Small => 30.0,
             DockSize::Compact => 36.0,
             DockSize::Medium => 44.0,
             DockSize::Large => 52.0,
+            DockSize::ExtraLarge => 60.0,
         };
-        (base * self.dock_scale.clamp(0.75, 1.5) as f32).round()
+        let scale = self
+            .dock_scale
+            .clamp(dock_metrics::MIN_DOCK_SCALE, dock_metrics::MAX_DOCK_SCALE);
+        (base * scale as f32).round()
     }
 
     /// Corner radius in DIPs.
@@ -872,9 +878,12 @@ impl DockSettings {
         match self.dock_corner_radius {
             Some(r) => r.clamp(0, 32) as f32,
             None => match self.size {
+                DockSize::ExtraSmall => 11.0,
+                DockSize::Small => 14.0,
                 DockSize::Compact => 16.0,
                 DockSize::Medium => 18.0,
                 DockSize::Large => 20.0,
+                DockSize::ExtraLarge => 22.0,
             },
         }
     }

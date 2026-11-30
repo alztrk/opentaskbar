@@ -24,6 +24,18 @@ impl DockState {
             }
             return;
         }
+        // A dragged slider reloads many times a second. Redraw only what depends
+        // on size, and ignore a queued broadcast for a value already applied.
+        if is_sizing_only_change(&self.settings, &next) {
+            self.apply_sizing_live(next);
+            return;
+        }
+        if self.size_settle_pending {
+            if self.settings == next {
+                return;
+            }
+            self.cancel_size_settle();
+        }
         // Re-resolve WS-1 effective geometry/density for this monitor before any
         // rebuild; the cached values feed every subsequent hot-path frame.
         self.effective = EffectiveMetrics::for_monitor(&next, self.mon_w_dips(), self.dpi);
@@ -90,6 +102,105 @@ impl DockState {
         }
         self.tooltip_cache = None;
         self.rebuild_theme_surfaces();
+        self.sync_shell_reservation();
+        // Preserve the user's current scroll position across widget additions/removals so
+        // removing a widget never snaps the taskbar back to the leading edge; clamp safely
+        // to the updated strip bounds after visuals and window size are synced.
+        let preserved_scroll = self.scroll_target.max(0.0);
+        self.hovered_widget = None;
+        self.hovered_widget_sub = None;
+        self.hovered_stack = None;
+        self.hovered_idx = None;
+        self.hovered_scroll = None;
+        self.tooltip_cache = None;
+        self.tooltip_node.hide();
+        self.sync_slots(false);
+        // Bring widget and folder-stack visuals in line with the new settings
+        // *before* sizing the window. Sizing first measured the previous
+        // widget/stack set, and the later `sync_widget_visuals` rebuild never
+        // re-sized, so enabling widgets left the window (and the pill clamped
+        // to it) at the old width with a scrolling strip.
+        let widgets_rebuilt = self.sync_widget_visuals();
+        if !widgets_rebuilt && self.stack_visuals_stale() {
+            self.rebuild_visual_tree();
+        }
+        self.sync_window_bounds();
+        let max_scroll = self.live_scroll_metrics().max_scroll;
+        let clamped_scroll = preserved_scroll.clamp(0.0, max_scroll);
+        self.scroll_offset = clamped_scroll;
+        self.scroll_target = clamped_scroll;
+        // Settings reload is a deliberate full rebuild, not a hot-path wake-up.
+        let _ = self.refresh_widgets();
+        self.evaluate_auto_hide();
+        self.update_visuals();
+        // The rebuild settled: reclaim the transient D2D/DComp/GDI working-set pages
+        // it touched (throttled to once per WORKING_SET_TRIM_INTERVAL).
+        maybe_trim_working_set();
+    }
+
+    /// Resizes the dock in place. Every surface is prepared before the window
+    /// moves, so the move and the new frame reach the screen together. Slow
+    /// shell work waits for `settle_live_resize`.
+    pub(crate) fn apply_sizing_live(&mut self, next: DockSettings) {
+        self.effective = EffectiveMetrics::for_monitor(&next, self.mon_w_dips(), self.dpi);
+        self.settings = next;
+        self.hovered_widget = None;
+        self.hovered_widget_sub = None;
+        self.hovered_stack = None;
+        self.hovered_idx = None;
+        self.hovered_scroll = None;
+        self.tooltip_cache = None;
+        self.tooltip_node.hide();
+        let preserved_scroll = self.scroll_target.max(0.0);
+        self.rebuild_theme_surfaces();
+        self.sync_widget_visuals();
+        self.update_widget_shrink();
+        // Assign the new widths up front so `refresh_widgets` does not move the
+        // window while it is still redrawing the chips.
+        let widths: Vec<f32> = self
+            .widget_visuals
+            .iter()
+            .map(|wv| self.widget_width_for(wv.id))
+            .collect();
+        for (wv, width) in self.widget_visuals.iter_mut().zip(widths) {
+            wv.width_dips = width;
+            wv.last_key.clear();
+        }
+        let _ = self.refresh_widgets();
+        self.sync_window_bounds();
+        let max_scroll = self.live_scroll_metrics().max_scroll;
+        let clamped_scroll = preserved_scroll.clamp(0.0, max_scroll);
+        self.scroll_offset = clamped_scroll;
+        self.scroll_target = clamped_scroll;
+        self.update_visuals();
+        // Re-arming the same timer id pushes the deadline back on every step.
+        self.size_settle_pending = true;
+        unsafe {
+            SetTimer(self.hwnd as HWND, TIMER_SIZE_SETTLE, SIZE_SETTLE_MS, None);
+        }
+    }
+
+    fn cancel_size_settle(&mut self) {
+        self.size_settle_pending = false;
+        unsafe {
+            let _ = KillTimer(self.hwnd as HWND, TIMER_SIZE_SETTLE);
+        }
+    }
+
+    /// The size stopped changing: reserve the new work area and catch up.
+    pub(crate) fn settle_live_resize(&mut self) {
+        self.cancel_size_settle();
+        self.sync_shell_reservation();
+        self.request_missing_icons();
+        self.evaluate_auto_hide();
+        self.update_visuals();
+        maybe_trim_working_set();
+    }
+
+    /// Matches the show-desktop corner and the reserved work area to the dock's
+    /// current thickness. Changing the work area makes Windows re-lay out every
+    /// maximized window.
+    fn sync_shell_reservation(&mut self) {
         if let Some(ref corner) = self.show_desktop_corner {
             let corner_h = self
                 .effective
@@ -134,38 +245,5 @@ impl DockState {
             opentaskbar_shell::appbar::unregister(self.hwnd, self.appbar_reason);
             self.appbar_registered = false;
         }
-        // Preserve the user's current scroll position across widget additions/removals so
-        // removing a widget never snaps the taskbar back to the leading edge; clamp safely
-        // to the updated strip bounds after visuals and window size are synced.
-        let preserved_scroll = self.scroll_target.max(0.0);
-        self.hovered_widget = None;
-        self.hovered_widget_sub = None;
-        self.hovered_stack = None;
-        self.hovered_idx = None;
-        self.hovered_scroll = None;
-        self.tooltip_cache = None;
-        self.tooltip_node.hide();
-        self.sync_slots(false);
-        // Bring widget and folder-stack visuals in line with the new settings
-        // *before* sizing the window. Sizing first measured the previous
-        // widget/stack set, and the later `sync_widget_visuals` rebuild never
-        // re-sized, so enabling widgets left the window (and the pill clamped
-        // to it) at the old width with a scrolling strip.
-        let widgets_rebuilt = self.sync_widget_visuals();
-        if !widgets_rebuilt && self.stack_visuals_stale() {
-            self.rebuild_visual_tree();
-        }
-        self.sync_window_bounds();
-        let max_scroll = self.live_scroll_metrics().max_scroll;
-        let clamped_scroll = preserved_scroll.clamp(0.0, max_scroll);
-        self.scroll_offset = clamped_scroll;
-        self.scroll_target = clamped_scroll;
-        // Settings reload is a deliberate full rebuild, not a hot-path wake-up.
-        let _ = self.refresh_widgets();
-        self.evaluate_auto_hide();
-        self.update_visuals();
-        // The rebuild settled: reclaim the transient D2D/DComp/GDI working-set pages
-        // it touched (throttled to once per WORKING_SET_TRIM_INTERVAL).
-        maybe_trim_working_set();
     }
 }

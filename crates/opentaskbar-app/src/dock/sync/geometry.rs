@@ -713,6 +713,7 @@ impl DockState {
         Vec<(&'static str, DipRect)>,
     ) {
         let (_, pill_top, _, pill_h) = self.live_pill_geometry();
+        let inset = layout::cell_inset_dips(pill_h);
         let sm = self.live_scroll_metrics();
         // Widgets live in the same main strip right after the apps (matching `RebuildDockOrder`),
         // while Background Apps (`tray`) and Recycle Bin (`bin`) stay pinned to the trailing edge.
@@ -731,7 +732,7 @@ impl DockState {
             }
             let l = wx;
             let r = wx + wv.width_dips;
-            widget_rects.push((wv.id, (l, pill_top + 6.0, r, pill_top + pill_h - 6.0)));
+            widget_rects.push((wv.id, (l, pill_top + inset, r, pill_top + pill_h - inset)));
             wx = r + gap;
         }
         let _ = wx;
@@ -741,7 +742,7 @@ impl DockState {
             let l = right_cursor - bw;
             let r = right_cursor;
             right_cursor -= bw + gap;
-            Some((l, pill_top + 6.0, r, pill_top + pill_h - 6.0))
+            Some((l, pill_top + inset, r, pill_top + pill_h - inset))
         } else {
             None
         };
@@ -749,7 +750,7 @@ impl DockState {
             let tw = layout::size_profile(&self.settings).cell;
             let l = right_cursor - tw;
             let r = right_cursor;
-            Some((l, pill_top + 6.0, r, pill_top + pill_h - 6.0))
+            Some((l, pill_top + inset, r, pill_top + pill_h - inset))
         } else {
             None
         };
@@ -784,13 +785,14 @@ impl DockState {
         if !self.slots.is_empty() {
             left_cursor += gap;
         }
+        let inset = layout::cell_inset_dips(pill_h);
         let mut rects = Vec::with_capacity(count);
         for _ in 0..count {
             rects.push((
                 left_cursor,
-                pill_top + 6.0,
+                pill_top + inset,
                 left_cursor + base,
-                pill_top + pill_h - 6.0,
+                pill_top + pill_h - inset,
             ));
             left_cursor += base + gap;
         }

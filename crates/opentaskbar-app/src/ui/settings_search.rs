@@ -101,7 +101,7 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
                 "",
                 "position edge bottom left right top alignment",
             ),
-            ("DockSize", "", "icon size compact medium large"),
+            ("DockSize", "", "icon size tiny small compact medium large"),
             (
                 "StartPlacement",
                 "",
@@ -109,6 +109,7 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
             ),
             ("StartWidgetIndex", "", "start widget index position order"),
             ("DockScale", "", "zoom scale percentage"),
+            ("DockIconScale", "", "icon size scale percentage"),
             ("DockBottomGap", "", "bottom margin distance pixels"),
             ("DockIconPadding", "", "icon spacing padding pixels"),
             ("LayoutFullWidth", "", "fill screen edge to edge width"),
@@ -816,7 +817,7 @@ settings_rows! {
     ("Dock", "SearchSectionLayoutDimensions") => [
         ("SearchLabelAlignment", "Position", &["dock", "left", "center", "right"]),
         ("SearchLabelDockEdge", "Edge", &["vertical", "left", "right", "side"]),
-        ("SearchLabelDockSize", "Size", &["compact", "medium", "large"]),
+        ("SearchLabelDockSize", "Size", &["tiny", "small", "compact", "medium", "large"]),
         ("SearchLabelScale", "DockScale", &["zoom", "icon size"]),
         ("SearchLabelBottomMargin", "DockBottomGapPixels", &["gap", "margin", "bottom"]),
         ("SearchLabelTopGap", "DockTopGapPixels", &["top gap", "DockTopGapUnit", "DockTopGapPercent"]),

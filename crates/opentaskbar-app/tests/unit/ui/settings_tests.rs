@@ -56,13 +56,13 @@ fn dock_stepper_bounds_match_core_validation() {
     let (w_px_min, w_px_max, w_px_step) = super::dock_width_stepper_bounds(DockWidthMode::Pixels);
     let (w_pct_min, w_pct_max, w_pct_step) =
         super::dock_width_stepper_bounds(DockWidthMode::Percent);
-    assert_eq!((w_px_min, w_px_max, w_px_step), (100, 5000, 10));
+    assert_eq!((w_px_min, w_px_max, w_px_step), (72, 5000, 10));
     assert_eq!((w_pct_min, w_pct_max, w_pct_step), (10, 100, 1));
 
     let (h_px_min, h_px_max, h_px_step) = super::dock_height_stepper_bounds(DockHeightMode::Pixels);
     let (h_pct_min, h_pct_max, h_pct_step) =
         super::dock_height_stepper_bounds(DockHeightMode::Percent);
-    assert_eq!((h_px_min, h_px_max, h_px_step), (24, 400, 2));
+    assert_eq!((h_px_min, h_px_max, h_px_step), (20, 400, 2));
     assert_eq!((h_pct_min, h_pct_max, h_pct_step), (2, 25, 1));
 
     let (g_px_min, g_px_max, g_px_step) = super::dock_top_gap_stepper_bounds(DockGapUnit::Pixels);
@@ -834,4 +834,45 @@ fn widget_has_card_drawer_covers_all_7_ai_and_22_builtin_widgets() {
             widget.id
         );
     }
+}
+
+#[test]
+fn live_save_writes_at_once_then_paces_a_drag() {
+    let start = std::time::Instant::now();
+    let interval = super::LIVE_SAVE_INTERVAL;
+    assert!(super::live_save_delay(None, start).is_zero());
+    assert_eq!(super::live_save_delay(Some(start), start), interval);
+    let part = interval / 3;
+    assert_eq!(
+        super::live_save_delay(Some(start), start + part),
+        interval.saturating_sub(part)
+    );
+    assert!(super::live_save_delay(Some(start), start + interval).is_zero());
+}
+
+#[test]
+fn sizing_ranges_match_core_validation() {
+    use opentaskbar_core::settings::dock_metrics::{
+        MAX_DOCK_SCALE, MAX_ICON_SCALE, MIN_DOCK_SCALE, MIN_ICON_SCALE,
+    };
+
+    for (dock_scale, dock_icon_scale) in [
+        (MIN_DOCK_SCALE, MIN_ICON_SCALE),
+        (MAX_DOCK_SCALE, MAX_ICON_SCALE),
+    ] {
+        let settings = DockSettings {
+            dock_scale,
+            dock_icon_scale,
+            ..Default::default()
+        };
+        assert!(settings.validate().is_empty(), "{:?}", settings.validate());
+    }
+    let outside = DockSettings {
+        dock_scale: MIN_DOCK_SCALE - 0.01,
+        dock_icon_scale: MAX_ICON_SCALE + 0.01,
+        ..Default::default()
+    };
+    let errors = outside.validate();
+    assert!(errors.contains(&"DockScaleOutOfRange"), "{errors:?}");
+    assert!(errors.contains(&"DockIconScaleOutOfRange"), "{errors:?}");
 }

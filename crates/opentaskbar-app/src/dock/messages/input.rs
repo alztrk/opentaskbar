@@ -376,9 +376,10 @@ impl DockState {
             .find(|(_, rc)| Self::hit_rect_in_vp(&sm, Some(*rc), mx, my))
             .copied();
         let over_widget = over_widget_hit.map(|(id, _)| id);
+        let fit = self.widget_fit_scale();
         let over_widget_sub = over_widget_hit.and_then(|(id, rc)| {
-            let rel_x = mx - rc.0;
-            let w = (rc.2 - rc.0).max(1.0);
+            let rel_x = (mx - rc.0) / fit;
+            let w = ((rc.2 - rc.0) / fit).max(1.0);
             match id {
                 "media" => {
                     let controls_l = w - 88.0;
@@ -1035,10 +1036,11 @@ impl DockState {
                 .iter()
                 .find(|(id, rc)| *id == wid && Self::hit_rect_in_vp(&sm, Some(*rc), mx, my))
             {
-                let rel_x = mx - rc.0;
-                let width = (rc.2 - rc.0).max(1.0);
+                let fit = self.widget_fit_scale();
+                let rel_x = (mx - rc.0) / fit;
+                let width = ((rc.2 - rc.0) / fit).max(1.0);
                 // N6: the Media chip's album art cycles between SMTC sessions.
-                if dynamic_island::media_album_art_hit(wid, rel_x, rc.3 - rc.1) {
+                if dynamic_island::media_album_art_hit(wid, rel_x, (rc.3 - rc.1) / fit) {
                     dynamic_island::cycle_media_session_async();
                     self.refresh_widgets_throttled();
                     self.update_visuals();

@@ -135,9 +135,10 @@ pub fn widgets_strip_width(settings: &DockSettings, has_apps: bool) -> f32 {
         return 0.0;
     }
     let gap_before = if has_apps { 8.0 } else { 0.0 };
+    let fit = design::widget_fit_scale(pill_height_dips(settings));
     let cards_w: f32 = active
         .iter()
-        .map(|wd| wd.width_dips + widget_gap(settings))
+        .map(|wd| wd.width_dips * fit + widget_gap(settings))
         .sum();
     gap_before
         + cards_w
@@ -193,7 +194,7 @@ pub fn base_trail_width_for(settings: &DockSettings) -> f32 {
 }
 
 pub fn tray_pin_cell(base: f32) -> f32 {
-    (base * 0.78).max(24.0)
+    (base * 0.78).max(base.min(24.0))
 }
 
 pub fn visible_tray_pin_count(

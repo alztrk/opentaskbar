@@ -323,7 +323,11 @@ pub(crate) fn slider_step_from_ratio(ratio: f32, steps: usize) -> usize {
     ((clamped * max_idx as f32).round() as usize).min(max_idx)
 }
 
+/// Drag payload of a slider track, so one slider never reacts to another's drag.
+struct SliderDrag(&'static str);
+
 /// Interactive live slider supporting click, continuous drag, and keyboard arrow adjustments.
+/// A drag keeps tracking the pointer after it leaves the track.
 pub fn live_slider<F>(
     id_prefix: &'static str,
     theme: &UiTheme,
@@ -354,19 +358,13 @@ where
             slider_step_from_ratio(s as f32 / (slices - 1) as f32, count)
         };
         let cb_down = make_handler(mapped_idx);
-        let cb_move = cb_down.clone();
         stops = stops.child(
             div()
                 .id(SharedString::from(format!("{id_prefix}-{s}")))
                 .flex_1()
                 .h_full()
                 .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, move |_, win, cx| cb_down(win, cx))
-                .on_mouse_move(move |ev, win, cx| {
-                    if ev.pressed_button == Some(MouseButton::Left) {
-                        cb_move(win, cx);
-                    }
-                }),
+                .on_mouse_down(MouseButton::Left, move |_, win, cx| cb_down(win, cx)),
         );
     }
 
@@ -374,6 +372,10 @@ where
     let cb_inc = make_handler((cur_idx + 1).min(max_idx));
     let cb_min = make_handler(0);
     let cb_max = make_handler(max_idx);
+    // Built up front: the drag listener outlives this call, `make_handler` may not.
+    let drag_handlers: Vec<_> = (0..count).map(&make_handler).collect();
+    // The step last sent by this drag; moves inside one step are ignored.
+    let dragged_step = std::cell::Cell::new(None);
 
     div()
         .flex()
@@ -403,6 +405,18 @@ where
                         _ => {}
                     },
                 )
+                .on_drag(SliderDrag(id_prefix), |_, _, _, cx| cx.new(|_| gpui::Empty))
+                .on_drag_move::<SliderDrag>(move |ev, win, cx| {
+                    if ev.drag(cx).0 != id_prefix {
+                        return;
+                    }
+                    let width = f32::from(ev.bounds.size.width).max(1.0);
+                    let offset = f32::from(ev.event.position.x - ev.bounds.origin.x);
+                    let step = slider_step_from_ratio(offset / width, count);
+                    if dragged_step.replace(Some(step)) != Some(step) {
+                        drag_handlers[step](win, cx);
+                    }
+                })
                 .flex()
                 .items_center()
                 .child(

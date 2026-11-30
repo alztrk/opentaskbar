@@ -132,7 +132,7 @@ impl DockSettings {
         for (value, lo, hi, code) in [
             (
                 self.dock_width_pixels,
-                100,
+                72,
                 5000,
                 "DockWidthPixelsOutOfRange",
             ),
@@ -144,7 +144,7 @@ impl DockSettings {
             ),
             (
                 self.dock_height_pixels,
-                24,
+                20,
                 400,
                 "DockHeightPixelsOutOfRange",
             ),
@@ -235,8 +235,17 @@ impl DockSettings {
                 break;
             }
         }
-        if !is_finite(self.dock_scale) || !(0.75..=1.5).contains(&self.dock_scale) {
+        if !is_finite(self.dock_scale)
+            || !(dock_metrics::MIN_DOCK_SCALE..=dock_metrics::MAX_DOCK_SCALE)
+                .contains(&self.dock_scale)
+        {
             errors.push("DockScaleOutOfRange");
+        }
+        if !is_finite(self.dock_icon_scale)
+            || !(dock_metrics::MIN_ICON_SCALE..=dock_metrics::MAX_ICON_SCALE)
+                .contains(&self.dock_icon_scale)
+        {
+            errors.push("DockIconScaleOutOfRange");
         }
 
         // Pin order.

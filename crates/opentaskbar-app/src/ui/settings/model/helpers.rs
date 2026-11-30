@@ -214,11 +214,22 @@ pub fn unit_suffix(percent: bool) -> &'static str {
     if percent { "%" } else { " px" }
 }
 
+/// Minimum spacing between the writes of a dragged sizing slider.
+pub const LIVE_SAVE_INTERVAL: Duration = Duration::from_millis(33);
+
+/// How long a live edit made at `now` must wait before it may be written.
+/// `Duration::ZERO` means write immediately.
+pub fn live_save_delay(last: Option<Instant>, now: Instant) -> Duration {
+    last.map_or(Duration::ZERO, |last| {
+        LIVE_SAVE_INTERVAL.saturating_sub(now.saturating_duration_since(last))
+    })
+}
+
 /// `(min, max, step)` bounds for the dock width stepper, matching `DockSettings::validate`.
 pub fn dock_width_stepper_bounds(mode: DockWidthMode) -> (i32, i32, i32) {
     match mode {
         DockWidthMode::Percent => (10, 100, 1),
-        _ => (100, 5000, 10),
+        _ => (72, 5000, 10),
     }
 }
 
@@ -226,7 +237,7 @@ pub fn dock_width_stepper_bounds(mode: DockWidthMode) -> (i32, i32, i32) {
 pub fn dock_height_stepper_bounds(mode: DockHeightMode) -> (i32, i32, i32) {
     match mode {
         DockHeightMode::Percent => (2, 25, 1),
-        _ => (24, 400, 2),
+        _ => (20, 400, 2),
     }
 }
 
@@ -277,6 +288,7 @@ pub fn setting_description_key(id: &str) -> Option<&'static str> {
         "StartWidgetIndex" => "SettingDescStartWidgetIndex",
         "DockScale" => "SettingDescDockScale",
         "DockBottomGap" => "DockBottomGapDescription",
+        "DockIconScale" => "SettingDescDockIconScale",
         "DockIconPadding" => "SettingDescDockIconPadding",
         "LayoutFullWidth" => "SettingDescLayoutFullWidth",
         "AutoHide" => "SettingDescAutoHide",
@@ -740,6 +752,8 @@ pub struct SettingsView {
     /// timer flushes to disk + broadcasts reload.
     pub save_pending: bool,
     pub save_generation: u64,
+    /// When `live_save` last wrote, which paces the writes of a dragged slider.
+    pub last_live_save: Option<Instant>,
     pub saved_settings: DockSettings,
     pub update_status: String,
     pub update_release: Option<update::Release>,

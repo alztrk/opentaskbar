@@ -650,7 +650,19 @@ impl DockState {
             id,
             &self.settings,
             self.effective.widget_density(id),
-        )
+        ) * self.widget_fit_scale()
+    }
+
+    /// Visible pill thickness for this monitor.
+    pub(crate) fn effective_pill_height(&self) -> f32 {
+        self.effective
+            .height_dips
+            .unwrap_or_else(|| pill_height_dips(&self.settings))
+    }
+
+    /// See [`design::widget_fit_scale`].
+    pub(crate) fn widget_fit_scale(&self) -> f32 {
+        design::widget_fit_scale(self.effective_pill_height())
     }
 
     /// Recomputes ShrinkPriority compaction from the resting overflow. Widgets that do
@@ -755,11 +767,8 @@ impl DockState {
         self.update_widget_shrink();
         let mut changed = false;
         let mut width_changed = false;
-        let widget_h = design::widget_height_dips(
-            self.effective
-                .height_dips
-                .unwrap_or_else(|| pill_height_dips(&self.settings)),
-        );
+        let widget_h = design::widget_height_dips(self.effective_pill_height());
+        let fit = self.widget_fit_scale();
         let mut key_scratch = String::with_capacity(256);
         let live_widths: Vec<f32> = self
             .widget_visuals
@@ -798,9 +807,9 @@ impl DockState {
             if key != wv.last_key
                 && let Ok(surf) = self.dcomp.create_widget_chip_surface(
                     &spec,
-                    wv.width_dips,
-                    widget_h,
-                    self.dpi,
+                    wv.width_dips / fit,
+                    widget_h / fit,
+                    self.dpi * fit,
                     self.is_dark,
                     interaction,
                     border_rgb,
@@ -944,6 +953,8 @@ impl DockState {
                 .map(|value| value.clamp(0.0, 32.0))
                 .unwrap_or_else(|| self.settings.corner_radius_dips())
         };
+        // A thin shelf cannot hold a corner wider than half its height.
+        let radius = radius.min(pill_h * 0.5);
         self.pill_radius_dips = radius;
         // OLED care can force `TrueBlack` (low battery / Night Light triggers).
         let dock_background = self.effective_background();
@@ -1057,7 +1068,7 @@ impl DockState {
         let shell_accent = design::palette(is_dark).accent;
         if let Ok(s) = self.dcomp.create_shell_pill_surface(
             shell_px,
-            10.0 * dpi,
+            10.0_f32.min(base * 0.35) * dpi,
             hover_rgb,
             is_dark,
             false,
@@ -1067,7 +1078,7 @@ impl DockState {
         }
         if let Ok(s) = self.dcomp.create_shell_pill_surface(
             shell_px,
-            10.0 * dpi,
+            10.0_f32.min(base * 0.35) * dpi,
             press_rgb,
             is_dark,
             true,
@@ -1075,7 +1086,8 @@ impl DockState {
         ) {
             self.shell_bg_press = s;
         }
-        let glyph_px = ((base * 0.68).max(22.0) * dpi).ceil() as u32;
+        let glyph_px =
+            ((base * 0.68).max(layout::shell_glyph_floor_dips(base)) * dpi).ceil() as u32;
         for (idx, glyph) in [ShellGlyph::Start, ShellGlyph::Search, ShellGlyph::TaskView]
             .into_iter()
             .enumerate()
@@ -1089,7 +1101,7 @@ impl DockState {
         }
         if let Ok(s) = self.dcomp.create_rounded_rect_surface(
             (1.5 * dpi).ceil() as u32,
-            (26.0 * dpi).ceil() as u32,
+            (layout::divider_height_dips(pill_h) * dpi).ceil() as u32,
             0.75 * dpi,
             div_rgb,
         ) {
