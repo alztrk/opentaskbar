@@ -16,6 +16,7 @@
 // majors. cargo-deny still reports multiple versions and checks advisories.
 #![allow(clippy::multiple_crate_versions)]
 
+mod git;
 mod guards;
 mod i18n_lint;
 mod locale;

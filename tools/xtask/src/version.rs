@@ -2,7 +2,6 @@
 //! Formerly `scripts/check-release-version.ps1`.
 
 use std::fs;
-use std::process::Command;
 
 use crate::repo_root;
 
@@ -32,19 +31,7 @@ pub(crate) fn is_commit_suffix(suffix: &str) -> bool {
 }
 
 pub(crate) fn head_commit() -> Result<String, String> {
-    let output = Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .current_dir(repo_root())
-        .output()
-        .map_err(|error| format!("Git is required for development tags: {error}"))?;
-    if !output.status.success() {
-        return Err("cannot resolve Git HEAD".to_owned());
-    }
-    let sha = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if sha.len() != 40 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err("invalid Git commit SHA".to_owned());
-    }
-    Ok(sha)
+    crate::git::head(&repo_root())
 }
 
 pub(crate) fn tag_for_workspace(version: &str, commit: &str) -> Result<String, String> {

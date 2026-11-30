@@ -2,26 +2,14 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde_json::{Value, json};
 
 pub(super) fn commit(root: &Path) -> Result<String, String> {
-    let git = |args: &[&str]| {
-        let result = Command::new("git")
-            .args(args)
-            .current_dir(root)
-            .output()
-            .map_err(|error| format!("Git is required: {error}"))?;
-        if !result.status.success() {
-            return Err(String::from_utf8_lossy(&result.stderr).into_owned());
-        }
-        Ok(String::from_utf8_lossy(&result.stdout).trim().to_owned())
-    };
-    if !git(&["status", "--porcelain", "--untracked-files=normal"])?.is_empty() {
+    if !crate::git::run(root, &["status", "--porcelain", "--untracked-files=normal"])?.is_empty() {
         return Err("release production requires a clean Git checkout".to_owned());
     }
-    git(&["rev-parse", "HEAD"])
+    crate::git::head(root)
 }
 
 fn stamp(root: &Path, artifact: &Path) -> Result<PathBuf, String> {

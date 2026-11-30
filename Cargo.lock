@@ -3048,6 +3048,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.2",
  "toml 1.2.2+spec-1.1.0",
+ "winreg",
  "zip",
 ]
 

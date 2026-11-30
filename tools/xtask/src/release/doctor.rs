@@ -30,10 +30,10 @@ pub(super) fn run() -> Result<(), String> {
     for (name, arg) in [
         ("cargo", "--version"),
         ("rustup", "--version"),
-        ("git", "--version"),
     ] {
         show(name, probe(Path::new(name), &[arg]), &mut failures);
     }
+    show("Git", crate::git::resolve().map(crate::git::Git::description), &mut failures);
     println!(
         "UPX (optional): {}",
         root.join("tools/upx/upx.exe").is_file()
