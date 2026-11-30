@@ -445,5 +445,12 @@ fn normalize_square_removes_asymmetric_transparent_padding() {
     };
     let normalized = normalize_to_square(icon, 16).expect("visible icon");
     assert_eq!((normalized.width, normalized.height), (16, 16));
-    assert!(normalized.pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+    assert!(
+        normalized
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p[3] == 255)
+    );
 }
