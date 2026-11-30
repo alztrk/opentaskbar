@@ -591,10 +591,15 @@ pub fn sidebar_nav_item(
                 .flex()
                 .items_center()
                 .gap(px(9.0))
+                .flex_1()
                 .min_w_0()
-                .child(icon_glyph(glyph, 14.0, icon_col))
+                .overflow_hidden()
+                .child(div().flex_shrink_0().child(icon_glyph(glyph, 14.0, icon_col)))
                 .child(
                     div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
                         .text_size(px(fonts::scaled_size(13.0)))
                         .font_weight(if active {
                             gpui::FontWeight::SEMIBOLD
