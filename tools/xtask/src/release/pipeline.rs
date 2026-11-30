@@ -36,7 +36,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         commands.push(msi);
         commands.push(vec!["msix", "--tag", tag, "--arch", arch]);
     }
-    let mut package = vec!["package", "--tag", tag];
+    let mut package = vec!["package", "--tag", tag, "--complete"];
     if let Some(commit) = commit {
         package.extend(["--commit", commit]);
     }
