@@ -4,7 +4,10 @@ use std::collections::BTreeSet;
 
 pub(super) fn validate(command: &str, args: &[String]) -> Result<(), String> {
     let (values, flags): (&[&str], &[&str]) = match command {
-        "build" => (&["--arch", "--tag"], &["--skip-target-install", "--dry-run"]),
+        "build" => (
+            &["--arch", "--tag"],
+            &["--skip-target-install", "--dry-run"],
+        ),
         "msi" => (&["--arch", "--tag"], &["--install-tool", "--dry-run"]),
         "msix" => (&["--arch", "--tag"], &["--dry-run"]),
         "package" => (

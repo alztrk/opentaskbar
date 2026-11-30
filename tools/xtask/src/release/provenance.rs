@@ -34,7 +34,12 @@ fn stamp(root: &Path, artifact: &Path) -> Result<PathBuf, String> {
         .join(format!("{name}.json")))
 }
 
-fn metadata(artifact: &Path, commit: &str, tag: &str, payload: Option<&Path>) -> Result<Value, String> {
+fn metadata(
+    artifact: &Path,
+    commit: &str,
+    tag: &str,
+    payload: Option<&Path>,
+) -> Result<Value, String> {
     Ok(json!({
         "commit": commit,
         "tag": tag,
@@ -100,10 +105,44 @@ mod tests {
         let installer = root.join("installer.msi");
         fs::write(&payload, b"payload").expect("fixture");
         fs::write(&installer, b"installer").expect("fixture");
-        record(root, &installer, "commit-one", "v1.2.3-0123abcd", Some(&payload)).expect("stamp");
-        assert!(check(root, &installer, "commit-one", "v1.2.3-0123abcd", Some(&payload)).is_ok());
-        assert!(check(root, &installer, "commit-two", "v1.2.3-0123abcd", Some(&payload)).is_err());
+        record(
+            root,
+            &installer,
+            "commit-one",
+            "v1.2.3-0123abcd",
+            Some(&payload),
+        )
+        .expect("stamp");
+        assert!(
+            check(
+                root,
+                &installer,
+                "commit-one",
+                "v1.2.3-0123abcd",
+                Some(&payload)
+            )
+            .is_ok()
+        );
+        assert!(
+            check(
+                root,
+                &installer,
+                "commit-two",
+                "v1.2.3-0123abcd",
+                Some(&payload)
+            )
+            .is_err()
+        );
         fs::write(&payload, b"other").expect("modified payload");
-        assert!(check(root, &installer, "commit-one", "v1.2.3-0123abcd", Some(&payload)).is_err());
+        assert!(
+            check(
+                root,
+                &installer,
+                "commit-one",
+                "v1.2.3-0123abcd",
+                Some(&payload)
+            )
+            .is_err()
+        );
     }
 }

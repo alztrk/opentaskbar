@@ -118,7 +118,15 @@ fn build(options: &Options, tag: &str) -> Result<(), String> {
         execute(&root, Path::new("rustup"), &["target", "add", target])?;
     }
     let status = Command::new("cargo")
-        .args(["build", "--locked", "-p", "opentaskbar-app", "--release", "--target", target])
+        .args([
+            "build",
+            "--locked",
+            "-p",
+            "opentaskbar-app",
+            "--release",
+            "--target",
+            target,
+        ])
         .env("OPENTASKBAR_RELEASE_TAG", tag)
         .current_dir(&root)
         .status()
@@ -206,7 +214,10 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         Some("build") => {
             let tag = crate::option(&args[1..], "tag").ok_or("missing build tag")?;
             let mut options = args[1..].to_vec();
-            let index = options.iter().position(|arg| arg == "--tag").ok_or("missing build tag")?;
+            let index = options
+                .iter()
+                .position(|arg| arg == "--tag")
+                .ok_or("missing build tag")?;
             drop(options.drain(index..index + 2));
             build(&parse(&options)?, &tag)
         }

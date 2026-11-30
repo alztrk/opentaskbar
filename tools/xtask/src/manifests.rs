@@ -236,7 +236,7 @@ pub fn run(tag: Option<String>, output_dir: Option<String>) -> Result<String, Ve
                 "Scoop URL must point at the {tag} release: {asset}"
             ));
         }
-        if hashes.get(asset).is_none()
+        if !hashes.contains_key(asset)
             || get_str(block, "hash") != hashes.get(asset).map(String::as_str)
         {
             failures.push(format!("Scoop hash mismatch for {asset}."));

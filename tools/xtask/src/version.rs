@@ -25,9 +25,10 @@ pub(crate) fn parse_tag(tag: &str) -> Option<(&str, &str)> {
 }
 
 pub(crate) fn is_commit_suffix(suffix: &str) -> bool {
-    suffix.len() == 8 && suffix.bytes().all(|byte| {
-        byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
-    })
+    suffix.len() == 8
+        && suffix
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 pub(crate) fn head_commit() -> Result<String, String> {
@@ -52,7 +53,9 @@ pub(crate) fn tag_for_workspace(version: &str, commit: &str) -> Result<String, S
     if channel == "stable" {
         return Ok(tag);
     }
-    let short = commit.get(..8).filter(|suffix| is_commit_suffix(suffix))
+    let short = commit
+        .get(..8)
+        .filter(|suffix| is_commit_suffix(suffix))
         .ok_or("invalid Git commit SHA")?;
     Ok(format!("v{base}-{short}"))
 }
@@ -155,8 +158,14 @@ mod tests {
         assert_eq!(parse_tag("v0.3.5-0123abcd"), Some(("0.3.5", "0123abcd")));
         assert_eq!(parse_tag("v0.3.5-12345678"), Some(("0.3.5", "12345678")));
         assert_eq!(parse_tag("v0.3.5-xyz12345"), None);
-        assert_eq!(tag_for_workspace("0.3.5-dev.2", "0123abcd1234").as_deref(), Ok("v0.3.5-0123abcd"));
-        assert_eq!(tag_for_workspace("0.3.5-stable", "").as_deref(), Ok("v0.3.5-stable"));
+        assert_eq!(
+            tag_for_workspace("0.3.5-dev.2", "0123abcd1234").as_deref(),
+            Ok("v0.3.5-0123abcd")
+        );
+        assert_eq!(
+            tag_for_workspace("0.3.5-stable", "").as_deref(),
+            Ok("v0.3.5-stable")
+        );
         assert_eq!(parse_tag("0.3.5-dev"), None);
         assert_eq!(parse_tag("v0.3-dev"), None);
         assert_eq!(parse_tag("v0.3.5-dev.1.2"), None);

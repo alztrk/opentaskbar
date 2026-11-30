@@ -159,7 +159,9 @@ fn parse_release_candidate(root: &Value) -> Option<(Version, Release)> {
 }
 
 fn is_prerelease(root: &Value) -> bool {
-    root.get("prerelease").and_then(Value::as_bool).unwrap_or(false)
+    root.get("prerelease")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
 }
 
 fn published_at(root: &Value) -> Option<&str> {
@@ -214,8 +216,7 @@ fn parse_releases_list_with_date(
             }
             let date = published_at(item);
             let eligible = if same_base_commits(version, current) {
-                version != current
-                    && installed_date.zip(date).is_some_and(|(old, new)| new > old)
+                version != current && installed_date.zip(date).is_some_and(|(old, new)| new > old)
             } else {
                 version.is_update_for(current)
             };
@@ -280,14 +281,21 @@ fn find_newer_github() -> Result<Option<Release>, ()> {
     // Retrieve the exact installed tag before comparing same-base commit builds.
     let items: Value = serde_json::from_str(&json).map_err(|_| ())?;
     if matches!(current.channel, ReleaseChannel::Commit(_))
-        && items.as_array().and_then(|items| installed_publication(items, current)).is_none()
+        && items
+            .as_array()
+            .and_then(|items| installed_publication(items, current))
+            .is_none()
     {
         let endpoint = format!("/repos/{REPOSITORY}/releases/tags/v{current}");
         if let Ok(old) = fetch_release_json(&endpoint)
             && let Ok(value) = serde_json::from_str::<Value>(&old)
             && parse_release_candidate(&value).is_some_and(|(version, _)| version == current)
         {
-            return Ok(parse_releases_list_with_date(&json, current, published_at(&value)));
+            return Ok(parse_releases_list_with_date(
+                &json,
+                current,
+                published_at(&value),
+            ));
         }
     }
     Ok(parse_releases_list(&json, current))
