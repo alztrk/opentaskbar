@@ -65,9 +65,9 @@ per-user, so it must be run as the user who will use the dock.
 ## Package managers
 
 Stable releases include three generated winget manifests (`*-winget-installer.yaml`,
-`*-winget-default.yaml`, `*-winget-locale-en-US.yaml`) and a
+`*-winget-default.yaml`, `*-winget-version.yaml`) and a
 `*-scoop.json`, all with hashes taken from `checksums.txt`. The winget files
-match the `installer` / `defaultLocale` / `locale` layout expected by
+match the `installer` / `defaultLocale` / `version` layout expected by
 [winget-pkgs](https://github.com/microsoft/winget-pkgs); rename them to
 `OpenTaskbar.OpenTaskbar.installer.yaml`, `OpenTaskbar.OpenTaskbar.yaml` and
 `OpenTaskbar.OpenTaskbar.locale.en-US.yaml` when submitting. Submission to

@@ -47,7 +47,9 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         "{common}PackageLocale: en-US\nPublisher: alztrk\nPackageName: OpenTaskbar\nLicense: MIT\nShortDescription: A customizable Windows desktop dock.\nManifestVersion: 1.10.0\n"
     );
     let default = format!("{locale}ManifestType: defaultLocale\n");
-    let localized = format!("{locale}ManifestType: locale\n");
+    let version_manifest = format!(
+        "{common}DefaultLocale: en-US\nManifestType: version\nManifestVersion: 1.10.0\n"
+    );
     let mut architectures = serde_json::Map::new();
     for (key, arch) in [("64bit", "x64"), ("32bit", "x86")] {
         let name = format!("OpenTaskbar-{tag}-win-{arch}.zip");
@@ -71,7 +73,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     for (suffix, content) in [
         ("winget-installer.yaml", installer),
         ("winget-default.yaml", default),
-        ("winget-locale-en-US.yaml", localized),
+        ("winget-version.yaml", version_manifest),
         (
             "scoop.json",
             serde_json::to_string_pretty(&scoop).map_err(|error| error.to_string())?,

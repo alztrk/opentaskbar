@@ -268,7 +268,7 @@ jobs:
             "OpenTaskbar_${{ needs.build.outputs.version }}.0_x86.msix",
             "OpenTaskbar-$env:RELEASE_TAG-winget-installer.yaml",
             "OpenTaskbar-$env:RELEASE_TAG-winget-default.yaml",
-            "OpenTaskbar-$env:RELEASE_TAG-winget-locale-en-US.yaml",
+            "OpenTaskbar-$env:RELEASE_TAG-winget-version.yaml",
             "OpenTaskbar-$env:RELEASE_TAG-scoop.json",
             'checksums.txt',
             'release-manifest.json'
