@@ -1350,7 +1350,11 @@ pub fn show_app_context_menu(
                     continue;
                 }
                 jump_commands.insert(next_id, entry.command_id);
-                items.push(MenuEntry::item(next_id, MenuIcon::None, entry.title.clone()));
+                items.push(MenuEntry::item(
+                    next_id,
+                    MenuIcon::None,
+                    entry.title.clone(),
+                ));
                 next_id += 1;
             }
             if matches!(items.last(), Some(MenuEntry::Separator)) {
