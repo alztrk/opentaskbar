@@ -1,10 +1,9 @@
 use super::{
     ContextAction, MENU_CONTROL_CENTER, MENU_EXIT, MENU_FOCUS_MODE, MENU_NOTIFICATION_CENTER,
-    MENU_PROFILE_SAVE_NEW, MENU_RESTORE, MENU_SEARCH, MENU_SETTINGS, MENU_SHOW_DESKTOP,
-    MENU_STACK_ADD_CUSTOM, MENU_STACK_ADD_DESKTOP, MENU_STACK_ADD_DOCUMENTS,
-    MENU_STACK_ADD_DOWNLOADS, MENU_TASKMGR, MENU_WIDGET_REMOVE, MENU_WIDGET_SETTINGS, MenuEntry,
-    MenuIcon, MonitorInfo, STACK_MENU_ADD, STACK_MENU_MANAGE, STACK_MENU_OPEN, STACK_MENU_REMOVE,
-    WS_CAPTION, WS_THICKFRAME, WidgetContextAction, build_dock_menu_entries, dock_menu_entries,
+    MENU_RESTORE, MENU_SEARCH, MENU_SETTINGS, MENU_SHOW_DESKTOP, MENU_STACK_ADD_CUSTOM,
+    MENU_TASKMGR, MENU_WIDGET_REMOVE, MENU_WIDGET_SETTINGS, MenuEntry, MenuIcon, MonitorInfo,
+    STACK_MENU_ADD, STACK_MENU_MANAGE, STACK_MENU_OPEN, STACK_MENU_REMOVE, WS_CAPTION,
+    WS_THICKFRAME, WidgetContextAction, build_dock_menu_entries, dock_menu_entries,
     folder_stack_menu_entries, is_borderless_fullscreen_candidate, map_context_action,
     map_widget_context_action, monitor_from_raw, order_monitors, widget_menu_entries,
 };
@@ -99,10 +98,6 @@ fn dock_menu_places_extra_entries_in_quick_access_and_keeps_exit_last() {
         "expected separator immediately before MENU_EXIT"
     );
 
-    let notif_idx = entries
-        .iter()
-        .position(|e| matches!(e, MenuEntry::Item { id, .. } if *id == MENU_NOTIFICATION_CENTER))
-        .expect("notification center entry");
     let extra_one_idx = entries
         .iter()
         .position(|e| matches!(e, MenuEntry::Item { id, .. } if *id == extra_one_id))
@@ -116,27 +111,42 @@ fn dock_menu_places_extra_entries_in_quick_access_and_keeps_exit_last() {
         .position(|e| {
             matches!(
                 e,
-                MenuEntry::Item {
+                MenuEntry::Submenu {
                     icon: MenuIcon::Layers,
                     label,
                     ..
                 } if *label == loc::t("Profiles")
             )
         })
-        .expect("profiles header");
+        .expect("profiles submenu");
+    let settings_idx = entries
+        .iter()
+        .position(|e| matches!(e, MenuEntry::Item { id, .. } if *id == MENU_SETTINGS))
+        .expect("settings entry");
+    let search_idx = entries
+        .iter()
+        .position(|e| matches!(e, MenuEntry::Item { id, .. } if *id == MENU_SEARCH))
+        .expect("search entry");
+    let notif_idx = entries
+        .iter()
+        .position(|e| matches!(e, MenuEntry::Item { id, .. } if *id == MENU_NOTIFICATION_CENTER))
+        .expect("notification center entry");
     let first_sep_idx = entries
         .iter()
         .position(|e| matches!(e, MenuEntry::Separator))
-        .expect("group 1 separator");
+        .expect("extra separator");
 
-    // Extra entries sit right after Notification Center; Profiles and folder
-    // stacks follow inline before the group separator (no nested submenus).
-    assert_eq!(extra_one_idx, notif_idx + 1);
-    assert_eq!(extra_two_idx, notif_idx + 2);
-    assert!(extra_two_idx < profiles_idx);
-    assert!(profiles_idx < first_sep_idx);
+    // Extra entries lead before the first separator; Dock & Workspace (Profiles, FolderStacks,
+    // FocusMode, Settings) come above Quick System Access (Search, Control Center, Notifications).
+    assert_eq!(extra_one_idx, 0);
+    assert_eq!(extra_two_idx, 1);
+    assert!(extra_two_idx < first_sep_idx);
+    assert!(first_sep_idx < profiles_idx);
+    assert!(profiles_idx < settings_idx);
+    assert!(settings_idx < search_idx);
+    assert!(search_idx < notif_idx);
 
-    // 4 separators: 3 group partitions + the inline jump-list separator.
+    // 4 separators when extra entries are present (3 in base menu).
     let sep_count = entries
         .iter()
         .filter(|e| matches!(e, MenuEntry::Separator))
@@ -186,10 +196,10 @@ fn dock_menu_assigns_distinct_icons_to_notifications_taskmgr_focus_and_profiles(
     let profiles_icon = entries
         .iter()
         .find_map(|e| match e {
-            MenuEntry::Item { icon, label, .. } if *label == loc::t("Profiles") => Some(*icon),
+            MenuEntry::Submenu { icon, label, .. } if *label == loc::t("Profiles") => Some(*icon),
             _ => None,
         })
-        .expect("profiles header");
+        .expect("profiles submenu");
 
     assert_eq!(notif_icon, MenuIcon::Bell);
     assert_eq!(taskmgr_icon, MenuIcon::Activity);
@@ -237,19 +247,11 @@ fn dock_menu_assigns_distinct_icons_to_notifications_taskmgr_focus_and_profiles(
     assert_eq!(
         ordered_ids,
         vec![
+            MENU_FOCUS_MODE,
+            MENU_SETTINGS,
             MENU_SEARCH,
             MENU_CONTROL_CENTER,
             MENU_NOTIFICATION_CENTER,
-            // Profiles / folder stacks and their commands are now inline.
-            0,
-            MENU_PROFILE_SAVE_NEW,
-            0,
-            MENU_STACK_ADD_CUSTOM,
-            MENU_STACK_ADD_DOWNLOADS,
-            MENU_STACK_ADD_DESKTOP,
-            MENU_STACK_ADD_DOCUMENTS,
-            MENU_FOCUS_MODE,
-            MENU_SETTINGS,
             MENU_TASKMGR,
             MENU_SHOW_DESKTOP,
             MENU_RESTORE,
@@ -265,15 +267,16 @@ fn folder_stack_context_menu_and_dock_submenu_expose_add_and_destructive_remove(
         ContextAction::AddCustomFolderStack
     );
     let entries = dock_menu_entries(&DockSettings::default());
-    // Folder-stack commands are inline after the `FolderStacks` header, never
-    // inside a submenu.
-    let header_index = entries
+    let stack_submenu = entries
         .iter()
-        .position(
-            |e| matches!(e, MenuEntry::Item { label, .. } if *label == loc::t("FolderStacks")),
-        )
-        .expect("FolderStacks header");
-    assert!(entries[header_index + 1..].iter().any(|e| matches!(
+        .find_map(|e| match e {
+            MenuEntry::Submenu { label, items, .. } if *label == loc::t("FolderStacks") => {
+                Some(items)
+            }
+            _ => None,
+        })
+        .expect("FolderStacks submenu");
+    assert!(stack_submenu.iter().any(|e| matches!(
         e,
         MenuEntry::Item {
             id,
