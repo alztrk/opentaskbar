@@ -58,7 +58,7 @@ fn find_wix(root: &Path, explicit: Option<String>, version: &str) -> Result<Path
         return Ok(global);
     }
     Err(format!(
-        "WiX v{version} is required to verify the MSI (run scripts/release.ps1 -Step msi -InstallTool first)."
+        "WiX v{version} is required to verify the MSI (run cargo xtask release msi --tag TAG --install-tool first)."
     ))
 }
 
