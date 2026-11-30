@@ -13,7 +13,9 @@ fn hash(mut reader: impl Read) -> Result<String, String> {
     let mut digest = Sha256::new();
     let mut buffer = vec![0_u8; 64 * 1024];
     loop {
-        let count = reader.read(&mut buffer).map_err(|error| error.to_string())?;
+        let count = reader
+            .read(&mut buffer)
+            .map_err(|error| error.to_string())?;
         if count == 0 {
             break;
         }
@@ -32,7 +34,9 @@ fn archive(path: &Path, entries: &[(&str, &Path)]) -> Result<(), String> {
         .compression_method(zip::CompressionMethod::Deflated)
         .last_modified_time(zip::DateTime::default());
     for (name, source) in entries {
-        writer.start_file(*name, options).map_err(|e| e.to_string())?;
+        writer
+            .start_file(*name, options)
+            .map_err(|e| e.to_string())?;
         let mut file = File::open(source).map_err(|e| e.to_string())?;
         io::copy(&mut file, &mut writer).map_err(|e| e.to_string())?;
     }
@@ -61,14 +65,24 @@ fn asset(path: &Path, arch: &str, kind: &str) -> Result<Value, String> {
 
 fn notes(text: &str, tag: &str, version: &str) -> String {
     for heading in [tag.trim_start_matches('v'), version, "Unreleased"] {
-        let section = text.lines().skip_while(|line| {
-            line.strip_prefix("## ").and_then(|title| title.split_whitespace().next()) != Some(heading)
-        }).skip(1).take_while(|line| !line.starts_with("## ")).collect::<Vec<_>>().join("\n");
+        let section = text
+            .lines()
+            .skip_while(|line| {
+                line.strip_prefix("## ")
+                    .and_then(|title| title.split_whitespace().next())
+                    != Some(heading)
+            })
+            .skip(1)
+            .take_while(|line| !line.starts_with("## "))
+            .collect::<Vec<_>>()
+            .join("\n");
         if !section.trim().is_empty() {
             return format!("## OpenTaskbar {tag}\n\n{}\n", section.trim());
         }
     }
-    format!("## OpenTaskbar {tag}\n\nNo changelog entry found for this version; see the commit history.\n")
+    format!(
+        "## OpenTaskbar {tag}\n\nNo changelog entry found for this version; see the commit history.\n"
+    )
 }
 
 fn write(path: &Path, text: &str) -> Result<(), String> {
@@ -100,21 +114,28 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
         let exe = output.join(format!("{base}.exe"));
         let zip = output.join(format!("{base}.zip"));
         fs::copy(&source, &exe).map_err(|e| e.to_string())?;
-        archive(&zip, &[
-            ("OpenTaskBar.exe", &source),
-            ("README.md", &root.join("README.md")),
-            ("LICENSE", &root.join("LICENSE")),
-        ])?;
+        archive(
+            &zip,
+            &[
+                ("OpenTaskBar.exe", &source),
+                ("README.md", &root.join("README.md")),
+                ("LICENSE", &root.join("LICENSE")),
+            ],
+        )?;
         assets.push(asset(&exe, arch, "rust-executable")?);
         assets.push(asset(&zip, arch, "rust-archive")?);
         let msi_dir = root.join("artifacts/msi-rust");
         if msi_dir.is_dir() {
-            let mut paths = fs::read_dir(&msi_dir).map_err(|e| e.to_string())?
+            let mut paths = fs::read_dir(&msi_dir)
+                .map_err(|e| e.to_string())?
                 .map(|entry| entry.map(|entry| entry.path()))
-                .collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
             paths.sort();
             for path in paths {
-                let Some(name) = path.file_name().and_then(|name| name.to_str()) else { continue };
+                let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                    continue;
+                };
                 let kind = if name == format!("{base}.msi") {
                     "rust-installer"
                 } else if name.starts_with(&format!("{base}-")) && name.ends_with(".mst") {
@@ -144,7 +165,10 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
         let digest = asset["sha256"].as_str().ok_or("missing asset hash")?;
         checksums.insert(name, digest);
     }
-    let lines = checksums.iter().map(|(name, digest)| format!("{digest} *{name}\n")).collect::<String>();
+    let lines = checksums
+        .iter()
+        .map(|(name, digest)| format!("{digest} *{name}\n"))
+        .collect::<String>();
     write(&output.join("checksums.txt"), &lines)?;
     let manifest = json!({
         "schemaVersion": 3, "tag": tag, "version": version, "channel": channel,
@@ -158,9 +182,15 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
         },
         "verification": { "checksums": "checksums.txt (verified before attestation)" }
     });
-    write(&output.join("release-manifest.json"), &serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?)?;
+    write(
+        &output.join("release-manifest.json"),
+        &serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?,
+    )?;
     let changelog = fs::read_to_string(root.join("CHANGELOG.md")).unwrap_or_default();
-    write(&output.join("release-notes.md"), &notes(&changelog, &tag, version))?;
+    write(
+        &output.join("release-notes.md"),
+        &notes(&changelog, &tag, version),
+    )?;
     verify(&output)
 }
 
@@ -169,9 +199,13 @@ pub(super) fn verify(output: &Path) -> Result<(), String> {
     let mut seen = std::collections::BTreeSet::new();
     for line in text.lines() {
         let (digest, name) = line.split_once(" *").ok_or("malformed checksum row")?;
-        if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) ||
-            name.is_empty() || name.contains(['/', '\\', ':']) || matches!(name, "." | "..") ||
-            !seen.insert(name) {
+        if digest.len() != 64
+            || !digest.bytes().all(|b| b.is_ascii_hexdigit())
+            || name.is_empty()
+            || name.contains(['/', '\\', ':'])
+            || matches!(name, "." | "..")
+            || !seen.insert(name)
+        {
             return Err(format!("invalid or duplicate checksum entry: {name}"));
         }
         if file_hash(&output.join(name))? != digest {
@@ -202,11 +236,16 @@ mod tests {
 
     #[test]
     fn known_sha256() {
-        assert_eq!(hash(&b"abc"[..]).as_deref(), Ok("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+        assert_eq!(
+            hash(&b"abc"[..]).as_deref(),
+            Ok("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
     }
 
     #[test]
     fn empty_changelog_section_falls_back() {
-        assert!(notes("## 1.0.0\n\n## Unreleased\nFix\n", "v1.0.0-stable", "1.0.0").contains("Fix"));
+        assert!(
+            notes("## 1.0.0\n\n## Unreleased\nFix\n", "v1.0.0-stable", "1.0.0").contains("Fix")
+        );
     }
 }
