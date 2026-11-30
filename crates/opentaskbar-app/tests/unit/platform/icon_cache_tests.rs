@@ -276,7 +276,7 @@ fn mrt_asset_selection_prefers_unplated_targetsize_then_scale() {
 }
 
 #[test]
-fn oticon08_invalidates_legacy_magics_and_rejects_zero_alpha_payloads() {
+fn oticon09_invalidates_legacy_magics_and_rejects_zero_alpha_payloads() {
     let valid = RawIcon {
         width: 2,
         height: 2,
@@ -285,12 +285,12 @@ fn oticon08_invalidates_legacy_magics_and_rejects_zero_alpha_payloads() {
         ]),
     };
     let encoded = encode_cache_bytes(&valid, 42).expect("encode valid");
-    assert_eq!(&encoded[..8], b"OTICON08");
+    assert_eq!(&encoded[..8], b"OTICON09");
     let decoded = decode_cache_bytes(encoded.clone(), 42, Some(2)).expect("decode valid");
     assert_eq!((decoded.width, decoded.height), (2, 2));
 
-    // Legacy OTICON07 / OTICON06 magics must be rejected so cached Win10 plated tiles re-extract.
-    for old_magic in [b"OTICON07", b"OTICON06"] {
+    // Reject legacy entries so icons are extracted using the new alpha bounds.
+    for old_magic in [b"OTICON08", b"OTICON07", b"OTICON06"] {
         let mut legacy = encoded.clone();
         legacy[..8].copy_from_slice(old_magic);
         assert!(decode_cache_bytes(legacy, 42, Some(2)).is_none());
@@ -427,4 +427,23 @@ fn concurrent_disk_cache_writes_publish_one_intact_entry() {
     let _ = fs::remove_file(cache_path_for_size(&spec, 16));
     let _ = fs::remove_file(cache_path_for_size(&spec, 16).with_extension("tmp"));
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn normalize_square_removes_asymmetric_transparent_padding() {
+    let mut pixels = vec![0; 16 * 16 * 4];
+    for y in 3..11 {
+        for x in 1..9 {
+            let offset = (y * 16 + x) * 4;
+            pixels[offset..offset + 4].copy_from_slice(&[0, 255, 0, 255]);
+        }
+    }
+    let icon = RawIcon {
+        width: 16,
+        height: 16,
+        pixels: Arc::from(pixels),
+    };
+    let normalized = normalize_to_square(icon, 16).expect("visible icon");
+    assert_eq!((normalized.width, normalized.height), (16, 16));
+    assert!(normalized.pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
 }
