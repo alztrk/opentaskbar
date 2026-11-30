@@ -1,0 +1,202 @@
+//! Deterministic release archives and checksum verification.
+
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::path::Path;
+
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use zip::write::SimpleFileOptions;
+
+fn hash(mut reader: impl Read) -> Result<String, String> {
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0_u8; 64 * 1024];
+    loop {
+        let count = reader.read(&mut buffer).map_err(|error| error.to_string())?;
+        if count == 0 {
+            break;
+        }
+        digest.update(&buffer[..count]);
+    }
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+fn file_hash(path: &Path) -> Result<String, String> {
+    hash(File::open(path).map_err(|error| format!("{}: {error}", path.display()))?)
+}
+
+fn archive(path: &Path, entries: &[(&str, &Path)]) -> Result<(), String> {
+    let mut writer = zip::ZipWriter::new(File::create(path).map_err(|e| e.to_string())?);
+    let options = SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .last_modified_time(zip::DateTime::default());
+    for (name, source) in entries {
+        writer.start_file(*name, options).map_err(|e| e.to_string())?;
+        let mut file = File::open(source).map_err(|e| e.to_string())?;
+        io::copy(&mut file, &mut writer).map_err(|e| e.to_string())?;
+    }
+    writer.finish().map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(File::open(path).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    for (name, source) in entries {
+        let entry = zip.by_name(name).map_err(|e| e.to_string())?;
+        if hash(entry)? != file_hash(source)? {
+            return Err(format!("ZIP integrity failure: {name}"));
+        }
+    }
+    Ok(())
+}
+
+fn asset(path: &Path, arch: &str, kind: &str) -> Result<Value, String> {
+    Ok(json!({
+        "name": path.file_name().and_then(|name| name.to_str()).ok_or("invalid asset name")?,
+        "architecture": arch,
+        "kind": kind,
+        "size": fs::metadata(path).map_err(|e| e.to_string())?.len(),
+        "sha256": file_hash(path)?,
+        "port": "rust"
+    }))
+}
+
+fn notes(text: &str, tag: &str, version: &str) -> String {
+    for heading in [tag.trim_start_matches('v'), version, "Unreleased"] {
+        let section = text.lines().skip_while(|line| {
+            line.strip_prefix("## ").and_then(|title| title.split_whitespace().next()) != Some(heading)
+        }).skip(1).take_while(|line| !line.starts_with("## ")).collect::<Vec<_>>().join("\n");
+        if !section.trim().is_empty() {
+            return format!("## OpenTaskbar {tag}\n\n{}\n", section.trim());
+        }
+    }
+    format!("## OpenTaskbar {tag}\n\nNo changelog entry found for this version; see the commit history.\n")
+}
+
+fn write(path: &Path, text: &str) -> Result<(), String> {
+    fs::write(path, text).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+pub(super) fn package(args: &[String]) -> Result<(), String> {
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!("Usage: cargo xtask release package --tag TAG [--commit SHA] [--dry-run]");
+        return Ok(());
+    }
+    let tag = crate::option(args, "tag").ok_or("--tag is required")?;
+    let (version, channel) = crate::version::parse_tag(&tag).ok_or("invalid release tag")?;
+    let commit = crate::option(args, "commit").unwrap_or_default();
+    if crate::flag(args, "dry-run") {
+        println!("Package x64 and x86 executables and available MSI transforms for {tag}");
+        return Ok(());
+    }
+    crate::locale::run().map_err(|errors| errors.join("\n"))?;
+    let root = crate::repo_root();
+    let output = root.join("artifacts/release");
+    for (arch, machine) in [("x64", 0x8664), ("x86", 0x014c)] {
+        super::validate(&output.join(format!("OpenTaskbar-{arch}.exe")), machine)?;
+    }
+    let mut assets = Vec::new();
+    for arch in ["x64", "x86"] {
+        let source = output.join(format!("OpenTaskbar-{arch}.exe"));
+        let base = format!("OpenTaskbar-{tag}-win-{arch}");
+        let exe = output.join(format!("{base}.exe"));
+        let zip = output.join(format!("{base}.zip"));
+        fs::copy(&source, &exe).map_err(|e| e.to_string())?;
+        archive(&zip, &[
+            ("OpenTaskBar.exe", &source),
+            ("README.md", &root.join("README.md")),
+            ("LICENSE", &root.join("LICENSE")),
+        ])?;
+        assets.push(asset(&exe, arch, "rust-executable")?);
+        assets.push(asset(&zip, arch, "rust-archive")?);
+        let msi_dir = root.join("artifacts/msi-rust");
+        if msi_dir.is_dir() {
+            let mut paths = fs::read_dir(&msi_dir).map_err(|e| e.to_string())?
+                .map(|entry| entry.map(|entry| entry.path()))
+                .collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+            paths.sort();
+            for path in paths {
+                let Some(name) = path.file_name().and_then(|name| name.to_str()) else { continue };
+                let kind = if name == format!("{base}.msi") {
+                    "rust-installer"
+                } else if name.starts_with(&format!("{base}-")) && name.ends_with(".mst") {
+                    "rust-installer-transform"
+                } else {
+                    continue;
+                };
+                let destination = output.join(name);
+                fs::copy(&path, &destination).map_err(|e| e.to_string())?;
+                assets.push(asset(&destination, arch, kind)?);
+            }
+        }
+    }
+    let mut checksums = BTreeMap::new();
+    for asset in &assets {
+        let name = asset["name"].as_str().ok_or("missing asset name")?;
+        let digest = asset["sha256"].as_str().ok_or("missing asset hash")?;
+        checksums.insert(name, digest);
+    }
+    let lines = checksums.iter().map(|(name, digest)| format!("{digest} *{name}\n")).collect::<String>();
+    write(&output.join("checksums.txt"), &lines)?;
+    let manifest = json!({
+        "schemaVersion": 3, "tag": tag, "version": version, "channel": channel,
+        "prerelease": channel != "stable", "commit": commit,
+        "checksumsFile": "checksums.txt", "assets": assets,
+        "rustPort": {
+            "manifest": "Cargo.toml", "crateVersion": env!("CARGO_PKG_VERSION"),
+            "locales": 14, "keyParity": true,
+            "watchdog": { "embedded": true, "architectureValidatedBy": "crates/opentaskbar-shell/build.rs",
+                "runtimeExtraction": "shared app-data directory for crash recovery" }
+        },
+        "verification": { "checksums": "checksums.txt (verified before attestation)" }
+    });
+    write(&output.join("release-manifest.json"), &serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?)?;
+    let changelog = fs::read_to_string(root.join("CHANGELOG.md")).unwrap_or_default();
+    write(&output.join("release-notes.md"), &notes(&changelog, &tag, version))?;
+    verify(&output)
+}
+
+fn verify(output: &Path) -> Result<(), String> {
+    let text = fs::read_to_string(output.join("checksums.txt")).map_err(|e| e.to_string())?;
+    let mut seen = std::collections::BTreeSet::new();
+    for line in text.lines() {
+        let (digest, name) = line.split_once(" *").ok_or("malformed checksum row")?;
+        if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) ||
+            name.is_empty() || name.contains(['/', '\\', ':']) || matches!(name, "." | "..") ||
+            !seen.insert(name) {
+            return Err(format!("invalid or duplicate checksum entry: {name}"));
+        }
+        if file_hash(&output.join(name))? != digest {
+            return Err(format!("checksum mismatch: {name}"));
+        }
+    }
+    if seen.is_empty() {
+        return Err("no checksums found".to_owned());
+    }
+    println!("Verified {} release assets", seen.len());
+    Ok(())
+}
+
+pub(super) fn verify_command(args: &[String]) -> Result<(), String> {
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!("Usage: cargo xtask release verify");
+        return Ok(());
+    }
+    if !args.is_empty() {
+        return Err("verify accepts no options".to_owned());
+    }
+    verify(&crate::repo_root().join("artifacts/release"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn known_sha256() {
+        assert_eq!(hash(&b"abc"[..]).as_deref(), Ok("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    }
+
+    #[test]
+    fn empty_changelog_section_falls_back() {
+        assert!(notes("## 1.0.0\n\n## Unreleased\nFix\n", "v1.0.0-stable", "1.0.0").contains("Fix"));
+    }
+}
