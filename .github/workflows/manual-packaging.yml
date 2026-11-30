@@ -45,12 +45,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Require repository owner
+        shell: bash
         env:
           ACTOR: ${{ github.actor }}
           TRIGGERING_ACTOR: ${{ github.triggering_actor }}
           OWNER: ${{ github.repository_owner }}
         run: |
-          test "$ACTOR" = "$OWNER" && test "$TRIGGERING_ACTOR" = "$OWNER"
+          if [[ "$ACTOR" != "$OWNER" || "$TRIGGERING_ACTOR" != "$OWNER" ]]; then
+            echo "Only the repository owner may run this workflow" >&2
+            exit 1
+          fi
 
   watchdog-arch:
     needs: authorize

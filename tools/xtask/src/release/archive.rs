@@ -257,7 +257,8 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
         &output.join("release-manifest.json"),
         &serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?,
     )?;
-    let changelog = fs::read_to_string(root.join("CHANGELOG.md")).unwrap_or_default();
+    let changelog = fs::read_to_string(root.join("CHANGELOG.md"))
+        .map_err(|error| error.to_string())?;
     write(
         &output.join("release-notes.md"),
         &notes(&changelog, &tag, version),
@@ -377,7 +378,19 @@ pub(super) fn verify_command(args: &[String]) -> Result<(), String> {
         }
         super::descriptors::verify_expected(&output, tag)?;
         crate::manifests::run(Some(tag.to_owned()), None).map_err(|errors| errors.join("\n"))?;
-        for suffix in ["winget-version.yaml", "winget-installer.yaml", "winget-default.yaml", "scoop.json"] {
+        let changelog = fs::read_to_string(crate::repo_root().join("CHANGELOG.md"))
+            .map_err(|error| error.to_string())?;
+        let actual_notes = fs::read_to_string(output.join("release-notes.md"))
+            .map_err(|error| error.to_string())?;
+        if actual_notes != notes(&changelog, tag, version) {
+            return Err("release notes differ from the source changelog".to_owned());
+        }
+        for suffix in [
+            "winget-version.yaml",
+            "winget-installer.yaml",
+            "winget-default.yaml",
+            "scoop.json",
+        ] {
             expected.insert(format!("OpenTaskbar-{tag}-{suffix}"));
         }
         for name in ["checksums.txt", "release-manifest.json", "release-notes.md"] {
@@ -389,7 +402,12 @@ pub(super) fn verify_command(args: &[String]) -> Result<(), String> {
             if matches!(name.as_str(), "OpenTaskbar-x64.exe" | "OpenTaskbar-x86.exe") {
                 continue;
             }
-            if !entry.file_type().map_err(|error| error.to_string())?.is_file() || !expected.remove(&name) {
+            if !entry
+                .file_type()
+                .map_err(|error| error.to_string())?
+                .is_file()
+                || !expected.remove(&name)
+            {
                 return Err(format!("unexpected release output: {name}"));
             }
         }

@@ -89,7 +89,10 @@ pub(super) fn verify_expected(output: &Path, tag: &str) -> Result<(), String> {
         let path = output.join(format!("OpenTaskbar-{tag}-{suffix}"));
         let actual = fs::read_to_string(&path).map_err(|error| error.to_string())?;
         if actual != expected {
-            return Err(format!("descriptor differs from generated content: {}", path.display()));
+            return Err(format!(
+                "descriptor differs from generated content: {}",
+                path.display()
+            ));
         }
     }
     Ok(())
@@ -154,4 +157,47 @@ pub(super) fn validate_command(args: &[String]) -> Result<(), String> {
                 .ok_or("invalid validation directory")?,
         ],
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renders_required_descriptors_and_detects_changes() {
+        let stage = super::super::workspace::Stage::new(&std::env::temp_dir(), "descriptor-test")
+            .expect("test directory");
+        let output = stage.path();
+        let tag = "v1.2.3-stable";
+        let mut checksums = String::new();
+        for arch in ["x64", "x86"] {
+            for ext in ["zip", "msi"] {
+                writeln!(
+                    checksums,
+                    "{} *OpenTaskbar-{tag}-win-{arch}.{ext}",
+                    "a".repeat(64)
+                )
+                .expect("checksum row");
+            }
+        }
+        fs::write(output.join("checksums.txt"), checksums).expect("checksums");
+        let generated = render(output, tag).expect("render descriptors");
+        for (suffix, content) in generated {
+            fs::write(output.join(format!("OpenTaskbar-{tag}-{suffix}")), content)
+                .expect("descriptor fixture");
+        }
+        assert!(verify_expected(output, tag).is_ok());
+        assert!(crate::manifests::run(
+            Some(tag.to_owned()),
+            Some(output.to_string_lossy().into_owned()),
+        )
+        .is_ok());
+        let path = output.join(format!("OpenTaskbar-{tag}-winget-version.yaml"));
+        let content = fs::read_to_string(&path).expect("version manifest");
+        assert!(content.contains("ManifestType: version"));
+        assert!(content.contains("DefaultLocale: en-US"));
+        fs::write(path, content.replace("DefaultLocale: en-US", "DefaultLocale: tr-TR"))
+            .expect("modified manifest");
+        assert!(verify_expected(output, tag).is_err());
+    }
 }

@@ -85,7 +85,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
 cargo xtask gate locale
-cargo xtask gate version --tag v0.3.5-dev
+cargo xtask gate version --tag v0.3.5-dev.1
 ```
 
 Building needs Rust 1.95+ (edition 2024, MSVC on Windows) and WiX 5.0.2 / Windows SDK for installers. Generated build and package files are kept under `artifacts/`: Cargo intermediates in `artifacts/cargo/`, portable and versioned release files in `artifacts/release/`, MSI packages in `artifacts/msi-rust/`, and MSIX work and packages in `artifacts/msix-rust/`.
