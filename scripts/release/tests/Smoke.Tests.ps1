@@ -28,3 +28,12 @@ try {
     if ((Get-Sha256 $zip) -ne $first) { throw 'ZIP is not deterministic.' }
 } finally { Remove-Item -LiteralPath $temp -Recurse -Force }
 Write-Host 'Release regression checks passed.'
+
+# Exercise the public CLI without invoking any packaging tools.
+$entry = Join-Path $root '../release.ps1'
+$helpText = (& $entry --help | Out-String)
+if ($helpText -notmatch 'SkipTargetInstall' -or $helpText -notmatch 'Plan') { throw 'CLI help is incomplete.' }
+$planText = (& $entry -Step all -Plan | Out-String)
+foreach ($name in @('portable:x64', 'portable:x86', 'msi:x64', 'msix:x86', 'package', 'manifests')) {
+    if ($planText -notmatch [regex]::Escape($name)) { throw "Missing planned operation: $name" }
+}
