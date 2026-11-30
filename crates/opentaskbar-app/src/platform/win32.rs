@@ -1021,8 +1021,30 @@ fn build_dock_menu_entries(settings: &DockSettings, extra: Vec<MenuEntry>) -> Ve
         loc::t("Documents"),
     ));
 
-    // Group 1: Quick System Access
-    let mut entries = vec![
+    // Group 1: Dock & Workspace (extra contextual entries first, when present)
+    let mut entries = Vec::new();
+    if !extra.is_empty() {
+        entries.extend(extra);
+        entries.push(MenuEntry::Separator);
+    }
+    entries.extend([
+        MenuEntry::submenu(MenuIcon::Layers, loc::t("Profiles"), profile_items),
+        MenuEntry::submenu(MenuIcon::Folder, loc::t("FolderStacks"), stack_items),
+        MenuEntry::item(
+            MENU_FOCUS_MODE,
+            MenuIcon::Focus,
+            if settings.focus_mode {
+                format!("{} ({})", loc::t("FocusMode"), loc::t("QuickOn"))
+            } else {
+                loc::t("FocusMode")
+            },
+        ),
+        MenuEntry::item(MENU_SETTINGS, MenuIcon::Settings, loc::t("Settings")),
+    ]);
+
+    // Group 2: Quick System Access
+    entries.extend([
+        MenuEntry::Separator,
         MenuEntry::item(MENU_SEARCH, MenuIcon::Search, loc::t("SearchApps")),
         MenuEntry::with_shortcut(
             MENU_CONTROL_CENTER,
@@ -1036,31 +1058,6 @@ fn build_dock_menu_entries(settings: &DockSettings, extra: Vec<MenuEntry>) -> Ve
             loc::t("NotificationCenter"),
             "Win+N",
         ),
-    ];
-    entries.extend(extra);
-    // Profiles and folder stacks appear inline; no extra submenu level.
-    if !profile_items.is_empty() {
-        entries.push(MenuEntry::item(0, MenuIcon::Layers, loc::t("Profiles")));
-        entries.extend(profile_items);
-    }
-    if !stack_items.is_empty() {
-        entries.push(MenuEntry::item(0, MenuIcon::Folder, loc::t("FolderStacks")));
-        entries.extend(stack_items);
-    }
-
-    // Group 2: Dock & Workspace
-    entries.extend([
-        MenuEntry::Separator,
-        MenuEntry::item(
-            MENU_FOCUS_MODE,
-            MenuIcon::Focus,
-            if settings.focus_mode {
-                format!("{} ({})", loc::t("FocusMode"), loc::t("QuickOn"))
-            } else {
-                loc::t("FocusMode")
-            },
-        ),
-        MenuEntry::item(MENU_SETTINGS, MenuIcon::Settings, loc::t("Settings")),
     ]);
 
     // Group 3: Windows Tools
@@ -1349,10 +1346,11 @@ pub fn show_app_context_menu(
             }
         }
         if !jump_items.is_empty() {
-            // Jump-list destinations appear directly in this menu, never in a
-            // nested "Pinned destinations" submenu.
-            entries.push(MenuEntry::Separator);
-            entries.extend(jump_items);
+            entries.push(MenuEntry::submenu(
+                MenuIcon::Layers,
+                loc::t("PinnedDestinations"),
+                jump_items,
+            ));
         }
     }
     // Merge the clicked application's own menu commands into the normal
