@@ -188,15 +188,21 @@ mod tests {
         }
         assert!(verify_expected(output, tag).is_ok());
         assert!(
-            crate::manifests::run(Some(tag.to_owned()), Some(output.to_string_lossy().into_owned()))
-                .is_ok()
+            crate::manifests::run(
+                Some(tag.to_owned()),
+                Some(output.to_string_lossy().into_owned())
+            )
+            .is_ok()
         );
         let path = output.join(format!("OpenTaskbar-{tag}-winget-version.yaml"));
         let content = fs::read_to_string(&path).expect("version manifest");
         assert!(content.contains("ManifestType: version"));
         assert!(content.contains("DefaultLocale: en-US"));
-        fs::write(path, content.replace("DefaultLocale: en-US", "DefaultLocale: tr-TR"))
-            .expect("modified manifest");
+        fs::write(
+            path,
+            content.replace("DefaultLocale: en-US", "DefaultLocale: tr-TR"),
+        )
+        .expect("modified manifest");
         assert!(verify_expected(output, tag).is_err());
     }
 }

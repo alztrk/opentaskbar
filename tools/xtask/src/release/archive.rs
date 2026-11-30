@@ -257,8 +257,8 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
         &output.join("release-manifest.json"),
         &serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?,
     )?;
-    let changelog = fs::read_to_string(root.join("CHANGELOG.md"))
-        .map_err(|error| error.to_string())?;
+    let changelog =
+        fs::read_to_string(root.join("CHANGELOG.md")).map_err(|error| error.to_string())?;
     write(
         &output.join("release-notes.md"),
         &notes(&changelog, &tag, version),
