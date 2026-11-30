@@ -151,7 +151,7 @@ fn build(options: &Options) -> Result<(), String> {
 mod archive;
 mod descriptors;
 mod installer;
-mod store;
+
 mod pipeline;
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
