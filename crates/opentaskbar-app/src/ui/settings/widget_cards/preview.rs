@@ -7,8 +7,7 @@ impl SettingsView {
         let pal = crate::design::active_palette(is_dark);
         let c_rgba = |c: (u8, u8, u8), a: u8| rgba(crate::design::gpui_rgba(c, a));
         let widget_surface = ThemeManager::get_surface(SurfaceKind::Widget);
-        let chip_height =
-            crate::design::widget_height_dips(settings::effective_height(&self.settings));
+        let chip_height = crate::dock::layout::size_profile(&self.settings).cell;
         let chip_radius = crate::dock::dcomp::preview_chip_radius(chip_height);
         let chip_width = self.widget_runtime.widget_width_dips_for_density(
             id,
