@@ -114,14 +114,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'MSI build failed' }
           cargo xtask gate msi --msi-path "artifacts/msi-rust/OpenTaskbar-$tag-win-x86.msi" --architecture x86 --smoke-install --transform "artifacts/msi-rust/OpenTaskbar-$tag-win-x86-tr-TR.mst"
 
+      - name: Package unsigned Microsoft Store MSIX
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.release_info.outputs.tag_name }}
+        run: |
+          foreach ($arch in @('x64', 'x86')) {
+            cargo xtask release msix --arch $arch --tag $env:RELEASE_TAG
+            if ($LASTEXITCODE -ne 0) { throw "MSIX failed for $arch" }
+          }
+
       - name: Package Rust release artifacts, notes, checksums and manifest
         shell: pwsh
         run: |
-          & "scripts/release.ps1" -Step package `
-              -Tag '${{ steps.release_info.outputs.tag_name }}' `
-              -Commit '${{ github.sha }}' `
-              -Prerelease:('${{ steps.release_info.outputs.is_prerelease }}' -eq 'true') `
-              -OutputDir artifacts/release
+          $tag = '${{ steps.release_info.outputs.tag_name }}'
+          $arguments = @('xtask', 'release', 'package', '--tag', $tag, '--commit', $env:GITHUB_SHA)
+          if ('${{ steps.release_info.outputs.is_prerelease }}' -eq 'true') { $arguments += '--prerelease' }
+          cargo @arguments
+          if ($LASTEXITCODE -ne 0) { throw 'Release packaging failed' }
 
       # winget/Scoop descriptors are derived from checksums.txt, never from a
       # hand-maintained copy, so hashes stay in lockstep with the release.
@@ -129,7 +139,8 @@ jobs:
         shell: pwsh
         run: |
           $tag = '${{ steps.release_info.outputs.tag_name }}'
-          & "scripts/release.ps1" -Step manifests -Tag $tag -OutputDir artifacts/release
+          cargo xtask release manifests --tag $tag
+          if ($LASTEXITCODE -ne 0) { throw 'Manifest generation failed' }
           cargo xtask gate manifests --tag $tag
 
       - name: Upload release assets
@@ -137,6 +148,7 @@ jobs:
         with:
           name: release-assets
           path: |
+            artifacts/release/*.msix
             artifacts/release/OpenTaskbar-v*-win-*.exe
             artifacts/release/OpenTaskbar-v*-win-*.zip
             artifacts/release/OpenTaskbar-v*-win-*.msi
@@ -149,53 +161,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  msix:
-    name: Build and verify Rust MSIX packages
-    needs: build
-    runs-on: windows-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Set up Rust toolchain (x64 + x86)
-        shell: pwsh
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-          rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc
-
-      # The package gate validates tag <-> Cargo <-> MSIX manifest; this job
-      # finally builds the payload the manifest describes instead of leaving
-      # "Store-ready MSIX" as an untested claim.
-      - name: Package unsigned MSIX for both architectures
-        env:
-          RELEASE_TAG: ${{ needs.build.outputs.tag_name }}
-        shell: pwsh
-        run: |
-          cargo xtask release build --arch x64 --skip-target-install
-          if ($LASTEXITCODE -ne 0) { throw 'Portable build failed' }
-          cargo xtask release msix --arch x64 --tag $env:RELEASE_TAG
-          if ($LASTEXITCODE -ne 0) { throw 'MSIX build failed' }
-          cargo xtask release build --arch x86 --skip-target-install
-          if ($LASTEXITCODE -ne 0) { throw 'Portable build failed' }
-          cargo xtask release msix --arch x86 --tag $env:RELEASE_TAG
-          if ($LASTEXITCODE -ne 0) { throw 'MSIX build failed' }
-          $packages = @(Get-ChildItem -LiteralPath artifacts/msix-rust -Filter '*.msix' -File)
-          if ($packages.Count -ne 2) { throw "Expected two Rust MSIX packages, found $($packages.Count)." }
-
-      - name: Upload MSIX packages
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: msix-packages
-          path: artifacts/msix-rust/*.msix
-          if-no-files-found: error
-          retention-days: 7
-
   publish:
     name: Attest and publish GitHub Release
-    needs: [build, msix]
+    needs: build
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -214,20 +182,11 @@ jobs:
           name: release-assets
           path: artifacts/downloaded
 
-      - name: Download MSIX packages
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: msix-packages
-          path: artifacts/downloaded-msix
-
       - name: Restore artifacts/release layout
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path artifacts/release -Force | Out-Null
           Get-ChildItem -LiteralPath artifacts/downloaded -Recurse -File | ForEach-Object {
-            Copy-Item -LiteralPath $_.FullName -Destination (Join-Path artifacts/release $_.Name) -Force
-          }
-          Get-ChildItem -LiteralPath artifacts/downloaded-msix -Recurse -File | ForEach-Object {
             Copy-Item -LiteralPath $_.FullName -Destination (Join-Path artifacts/release $_.Name) -Force
           }
           $required = @('checksums.txt', 'release-manifest.json', 'release-notes.md')
@@ -240,33 +199,10 @@ jobs:
             throw 'No Rust release ZIPs were downloaded.'
           }
 
-      - name: Include MSIX packages in verified release inventory
-        shell: pwsh
-        env:
-          RELEASE_VERSION: ${{ needs.build.outputs.version }}
-        run: |
-          $root = 'artifacts/release'
-          $manifestPath = Join-Path $root 'release-manifest.json'
-          $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json -AsHashtable
-          foreach ($arch in @('x64', 'x86')) {
-            $name = "OpenTaskbar_$($env:RELEASE_VERSION).0_${arch}.msix"
-            $path = Join-Path $root $name
-            $manifest.assets += @{
-              name = $name; architecture = $arch; kind = 'rust-msix'
-              size = (Get-Item -LiteralPath $path).Length
-              sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
-              port = 'rust'
-            }
-          }
-          foreach ($asset in $manifest.assets) {
-            $path = Join-Path $root $asset.name
-            if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $asset.sha256) {
-              throw "Release asset hash mismatch: $($asset.name)"
-            }
-          }
-          $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $manifestPath -Encoding utf8NoBOM
-          $manifest.assets | Sort-Object name | ForEach-Object { "$($_.sha256) *$($_.name)" } |
-            Set-Content -LiteralPath (Join-Path $root 'checksums.txt') -Encoding utf8NoBOM
+      - name: Verify downloaded checksums before attestation
+        shell: bash
+        working-directory: artifacts/release
+        run: sha256sum --strict --check checksums.txt
 
       # Sigstore-backed SLSA provenance. The checksums file already uses the
       # `<sha256> *<name>` format expected by actions/attest's subject-checksums input.
