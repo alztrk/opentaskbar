@@ -32,7 +32,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     }
     let mut commands = Vec::new();
     for arch in ["x64", "x86"] {
-        let mut build = vec!["build", "--arch", arch];
+        let mut build = vec!["build", "--arch", arch, "--tag", tag];
         if skip_target_install {
             build.push("--skip-target-install");
         }

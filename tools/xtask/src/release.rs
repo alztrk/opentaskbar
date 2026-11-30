@@ -95,7 +95,7 @@ fn validate(path: &Path, expected: u16) -> Result<(), String> {
     Ok(())
 }
 
-fn build(options: &Options) -> Result<(), String> {
+fn build(options: &Options, tag: &str) -> Result<(), String> {
     let (target, machine) = if options.arch == "x64" {
         ("x86_64-pc-windows-msvc", 0x8664)
     } else {
@@ -111,24 +111,21 @@ fn build(options: &Options) -> Result<(), String> {
     if !cfg!(windows) {
         return Err("portable release builds require Windows".to_owned());
     }
+    crate::version::run(Some(tag)).map_err(|errors| errors.join("\n"))?;
     let root = crate::repo_root();
     let commit = provenance::commit(&root)?;
     if !options.skip_target_install {
         execute(&root, Path::new("rustup"), &["target", "add", target])?;
     }
-    execute(
-        &root,
-        Path::new("cargo"),
-        &[
-            "build",
-            "--locked",
-            "-p",
-            "opentaskbar-app",
-            "--release",
-            "--target",
-            target,
-        ],
-    )?;
+    let status = Command::new("cargo")
+        .args(["build", "--locked", "-p", "opentaskbar-app", "--release", "--target", target])
+        .env("OPENTASKBAR_RELEASE_TAG", tag)
+        .current_dir(&root)
+        .status()
+        .map_err(|error| error.to_string())?;
+    if !status.success() {
+        return Err(format!("Cargo build failed: {status}"));
+    }
     let source = root
         .join("artifacts/cargo")
         .join(target)
@@ -162,7 +159,7 @@ fn build(options: &Options) -> Result<(), String> {
     if provenance::commit(&root)? != commit {
         return Err("source changed during portable build".to_owned());
     }
-    provenance::record(&root, &destination, &commit, None)?;
+    provenance::record(&root, &destination, &commit, tag, None)?;
     println!("Portable executable: {}", destination.display());
     Ok(())
 }
@@ -206,7 +203,13 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         }
         Some("all") => pipeline::run(&args[1..]),
         Some("clean") => workspace::clean(&args[1..]),
-        Some("build") => build(&parse(&args[1..])?),
+        Some("build") => {
+            let tag = crate::option(&args[1..], "tag").ok_or("missing build tag")?;
+            let mut options = args[1..].to_vec();
+            let index = options.iter().position(|arg| arg == "--tag").ok_or("missing build tag")?;
+            options.drain(index..index + 2);
+            build(&parse(&options)?, &tag)
+        }
         Some("package") => archive::package(&args[1..]),
         Some("verify") => archive::verify_command(&args[1..]),
         Some("msi") => installer::run(&args[1..]),

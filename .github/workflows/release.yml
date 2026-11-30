@@ -71,7 +71,7 @@ jobs:
         run: |
           tag="$INPUT_TAG"
           if [[ -z "$tag" ]]; then tag=$(cargo xtask release tag); fi
-          if [[ ! "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-(dev(\.[0-9]+)?|stable)$ ]]; then
+          if [[ ! "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-([0-9a-f]{8}|dev(\.[0-9]+)?|stable)$ ]]; then
             echo "Invalid release tag: $tag" >&2
             exit 1
           fi

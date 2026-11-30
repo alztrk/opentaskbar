@@ -2,6 +2,7 @@
 //! Formerly `scripts/check-release-version.ps1`.
 
 use std::fs;
+use std::process::Command;
 
 use crate::repo_root;
 
@@ -13,7 +14,7 @@ pub(crate) fn parse_tag(tag: &str) -> Option<(&str, &str)> {
     if parts.len() != 3 || !parts.iter().all(|part| numeric(part)) {
         return None;
     }
-    let channel_ok = if channel == "stable" {
+    let channel_ok = if channel == "stable" || is_commit_suffix(channel) {
         true
     } else {
         channel.strip_prefix("dev").is_some_and(|suffix| {
@@ -21,6 +22,39 @@ pub(crate) fn parse_tag(tag: &str) -> Option<(&str, &str)> {
         })
     };
     channel_ok.then_some((base, channel))
+}
+
+pub(crate) fn is_commit_suffix(suffix: &str) -> bool {
+    suffix.len() == 8 && suffix.bytes().all(|byte| {
+        byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+    })
+}
+
+pub(crate) fn head_commit() -> Result<String, String> {
+    let output = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(repo_root())
+        .output()
+        .map_err(|error| format!("Git is required for development tags: {error}"))?;
+    if !output.status.success() {
+        return Err("cannot resolve Git HEAD".to_owned());
+    }
+    let sha = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if sha.len() != 40 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("invalid Git commit SHA".to_owned());
+    }
+    Ok(sha)
+}
+
+pub(crate) fn tag_for_workspace(version: &str, commit: &str) -> Result<String, String> {
+    let tag = format!("v{version}");
+    let (base, channel) = parse_tag(&tag).ok_or("invalid workspace version")?;
+    if channel == "stable" {
+        return Ok(tag);
+    }
+    let short = commit.get(..8).filter(|suffix| is_commit_suffix(suffix))
+        .ok_or("invalid Git commit SHA")?;
+    Ok(format!("v{base}-{short}"))
 }
 
 fn cargo_workspace_version(text: &str) -> Option<String> {
@@ -58,7 +92,7 @@ pub fn run(tag_override: Option<&str>) -> Result<String, Vec<String>> {
         })?;
     let Some((base, channel)) = parse_tag(&tag) else {
         return Err(vec![format!(
-            "Tag must look like v0.3.5-dev, v0.3.5-dev.2 or v0.3.5-stable (got: {tag})."
+            "Tag must look like v0.3.5-0123abcd or v0.3.5-stable (legacy dev/dev.N accepted) (got: {tag})."
         )]);
     };
 
@@ -80,10 +114,21 @@ pub fn run(tag_override: Option<&str>) -> Result<String, Vec<String>> {
 
     let expected_cargo = format!("{base}-{channel}");
     let expected_msix = format!("{base}.0");
-    if cargo_version != expected_cargo {
+    let cargo_tag = format!("v{cargo_version}");
+    let compatible = parse_tag(&cargo_tag).is_some_and(|(cargo_base, cargo_channel)| {
+        cargo_base == base && (cargo_channel == "stable") == (channel == "stable")
+    });
+    if !compatible {
         failures.push(format!(
             "Tag version {expected_cargo} does not match Cargo workspace version {cargo_version}."
         ));
+    }
+    if is_commit_suffix(channel) {
+        match head_commit() {
+            Ok(commit) if commit.starts_with(channel) => {}
+            Ok(_) => failures.push("Release tag does not match Git HEAD".to_owned()),
+            Err(error) => failures.push(error),
+        }
     }
     if msix_version != expected_msix {
         failures.push(format!(
@@ -107,6 +152,11 @@ mod tests {
         assert_eq!(parse_tag("v0.3.5-dev"), Some(("0.3.5", "dev")));
         assert_eq!(parse_tag("v0.3.5-dev.2"), Some(("0.3.5", "dev.2")));
         assert_eq!(parse_tag("v0.3.5-stable"), Some(("0.3.5", "stable")));
+        assert_eq!(parse_tag("v0.3.5-0123abcd"), Some(("0.3.5", "0123abcd")));
+        assert_eq!(parse_tag("v0.3.5-12345678"), Some(("0.3.5", "12345678")));
+        assert_eq!(parse_tag("v0.3.5-xyz12345"), None);
+        assert_eq!(tag_for_workspace("0.3.5-dev.2", "0123abcd1234").as_deref(), Ok("v0.3.5-0123abcd"));
+        assert_eq!(tag_for_workspace("0.3.5-stable", "").as_deref(), Ok("v0.3.5-stable"));
         assert_eq!(parse_tag("0.3.5-dev"), None);
         assert_eq!(parse_tag("v0.3-dev"), None);
         assert_eq!(parse_tag("v0.3.5-dev.1.2"), None);

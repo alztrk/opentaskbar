@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 pub(super) fn validate(command: &str, args: &[String]) -> Result<(), String> {
     let (values, flags): (&[&str], &[&str]) = match command {
-        "build" => (&["--arch"], &["--skip-target-install", "--dry-run"]),
+        "build" => (&["--arch", "--tag"], &["--skip-target-install", "--dry-run"]),
         "msi" => (&["--arch", "--tag"], &["--install-tool", "--dry-run"]),
         "msix" => (&["--arch", "--tag"], &["--dry-run"]),
         "package" => (
@@ -51,9 +51,11 @@ pub(super) fn validate(command: &str, args: &[String]) -> Result<(), String> {
 
 /// The workspace version is already compiled into xtask by Cargo.
 pub(super) fn workspace_tag() -> Result<String, String> {
-    let tag = format!("v{}", env!("CARGO_PKG_VERSION"));
-    crate::version::parse_tag(&tag).ok_or("invalid Cargo workspace release version")?;
-    Ok(tag)
+    let version = env!("CARGO_PKG_VERSION");
+    if version.ends_with("-stable") {
+        return crate::version::tag_for_workspace(version, "");
+    }
+    crate::version::tag_for_workspace(version, &crate::version::head_commit()?)
 }
 
 pub(super) fn normalize(args: &[String]) -> Result<Vec<String>, String> {
@@ -64,7 +66,7 @@ pub(super) fn normalize(args: &[String]) -> Result<Vec<String>, String> {
         validate(command, &args[1..])?;
         if matches!(
             command.as_str(),
-            "all" | "msi" | "msix" | "package" | "manifests" | "validate-manifests"
+            "all" | "build" | "msi" | "msix" | "package" | "manifests" | "validate-manifests"
         ) && !args[1..]
             .iter()
             .any(|arg| matches!(arg.as_str(), "--tag" | "--help" | "-h"))
@@ -97,6 +99,7 @@ mod tests {
         let expected = workspace_tag().expect("workspace release tag");
         for command in [
             "all",
+            "build",
             "msi",
             "msix",
             "package",
@@ -112,7 +115,7 @@ mod tests {
             let explicit = [command, "--tag", "v1.2.3-stable"].map(str::to_owned);
             assert_eq!(normalize(&explicit).as_deref(), Ok(explicit.as_slice()));
         }
-        for args in [vec!["verify"], vec!["build"], vec!["all", "--help"]] {
+        for args in [vec!["verify"], vec!["all", "--help"]] {
             let args = args.into_iter().map(str::to_owned).collect::<Vec<_>>();
             assert_eq!(normalize(&args).as_deref(), Ok(args.as_slice()));
         }

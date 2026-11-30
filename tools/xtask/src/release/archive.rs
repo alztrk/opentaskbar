@@ -125,7 +125,7 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
         let name = format!("OpenTaskbar-{arch}.exe");
         let payload = live.join(&name);
         super::validate(&payload, machine)?;
-        super::provenance::check(&root, &payload, &commit, None)?;
+        super::provenance::check(&root, &payload, &commit, &tag, None)?;
         fs::copy(&payload, output.join(name)).map_err(|error| error.to_string())?;
     }
     let mut assets = Vec::new();
@@ -169,7 +169,7 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
                 } else {
                     continue;
                 };
-                super::provenance::check(&root, &path, &commit, Some(&source))?;
+                super::provenance::check(&root, &path, &commit, &tag, Some(&source))?;
                 let destination = output.join(name);
                 fs::copy(&path, &destination).map_err(|e| e.to_string())?;
                 assets.push(asset(&destination, arch, kind)?);
@@ -182,7 +182,7 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
         let source = root.join("artifacts/msix-rust").join(&name);
         if source.is_file() {
             let payload = output.join(format!("OpenTaskbar-{arch}.exe"));
-            super::provenance::check(&root, &source, &commit, Some(&payload))?;
+            super::provenance::check(&root, &source, &commit, &tag, Some(&payload))?;
             let destination = output.join(name);
             fs::copy(&source, &destination).map_err(|error| error.to_string())?;
             assets.push(asset(&destination, arch, "rust-msix")?);

@@ -34,10 +34,10 @@ fn stamp(root: &Path, artifact: &Path) -> Result<PathBuf, String> {
         .join(format!("{name}.json")))
 }
 
-fn metadata(artifact: &Path, commit: &str, payload: Option<&Path>) -> Result<Value, String> {
+fn metadata(artifact: &Path, commit: &str, tag: &str, payload: Option<&Path>) -> Result<Value, String> {
     Ok(json!({
         "commit": commit,
-        "tag": concat!("v", env!("CARGO_PKG_VERSION")),
+        "tag": tag,
         "sha256": super::archive::file_hash(artifact)?,
         "payloadSha256": payload.map(super::archive::file_hash).transpose()?,
     }))
@@ -47,12 +47,13 @@ pub(super) fn record(
     root: &Path,
     artifact: &Path,
     commit: &str,
+    tag: &str,
     payload: Option<&Path>,
 ) -> Result<(), String> {
     let path = stamp(root, artifact)?;
     let parent = path.parent().ok_or("missing provenance directory")?;
     fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    let value = metadata(artifact, commit, payload)?;
+    let value = metadata(artifact, commit, tag, payload)?;
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
     fs::write(
         &temp,
@@ -66,6 +67,7 @@ pub(super) fn check(
     root: &Path,
     artifact: &Path,
     commit: &str,
+    tag: &str,
     payload: Option<&Path>,
 ) -> Result<(), String> {
     let path = stamp(root, artifact)?;
@@ -76,7 +78,7 @@ pub(super) fn check(
         )
     })?;
     let actual: Value = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-    if actual != metadata(artifact, commit, payload)? {
+    if actual != metadata(artifact, commit, tag, payload)? {
         return Err(format!(
             "stale or modified artifact: {}; rebuild it",
             artifact.display()
@@ -98,10 +100,10 @@ mod tests {
         let installer = root.join("installer.msi");
         fs::write(&payload, b"payload").expect("fixture");
         fs::write(&installer, b"installer").expect("fixture");
-        record(root, &installer, "commit-one", Some(&payload)).expect("stamp");
-        assert!(check(root, &installer, "commit-one", Some(&payload)).is_ok());
-        assert!(check(root, &installer, "commit-two", Some(&payload)).is_err());
+        record(root, &installer, "commit-one", "v1.2.3-0123abcd", Some(&payload)).expect("stamp");
+        assert!(check(root, &installer, "commit-one", "v1.2.3-0123abcd", Some(&payload)).is_ok());
+        assert!(check(root, &installer, "commit-two", "v1.2.3-0123abcd", Some(&payload)).is_err());
         fs::write(&payload, b"other").expect("modified payload");
-        assert!(check(root, &installer, "commit-one", Some(&payload)).is_err());
+        assert!(check(root, &installer, "commit-one", "v1.2.3-0123abcd", Some(&payload)).is_err());
     }
 }

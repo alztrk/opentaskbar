@@ -64,7 +64,7 @@ pub fn run(tag: Option<String>, output_dir: Option<String>) -> Result<String, Ve
     };
     let Some((version, _)) = version::parse_tag(&tag) else {
         return Err(vec![format!(
-            "Tag must look like v0.3.5-dev, v0.3.5-dev.2 or v0.3.5-stable (got: {tag})."
+            "Tag must look like v0.3.5-0123abcd or v0.3.5-stable (legacy dev/dev.N accepted) (got: {tag})."
         )]);
     };
     let directory: PathBuf = output_dir.map_or_else(

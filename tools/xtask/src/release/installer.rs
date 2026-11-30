@@ -143,7 +143,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     let cultures = cultures(&root)?;
     let payload = root.join(format!("artifacts/release/OpenTaskbar-{arch}.exe"));
     super::validate(&payload, if arch == "x64" { 0x8664 } else { 0x014c })?;
-    super::provenance::check(&root, &payload, &commit, None)?;
+    super::provenance::check(&root, &payload, &commit, tag, None)?;
     let wix = resolve_wix(&root, install)?;
     let output = root.join("artifacts/msi-rust");
     fs::create_dir_all(&output).map_err(|error| error.to_string())?;
@@ -228,12 +228,12 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         if super::provenance::commit(&root)? != commit {
             return Err("source changed during MSI build".to_owned());
         }
-        super::provenance::check(&root, &payload, &commit, None)?;
+        super::provenance::check(&root, &payload, &commit, tag, None)?;
         for path in outputs {
             let name = path.file_name().ok_or("invalid MSI artifact filename")?;
             let destination = output.join(name);
             fs::rename(&path, &destination).map_err(|error| error.to_string())?;
-            super::provenance::record(&root, &destination, &commit, Some(&payload))?;
+            super::provenance::record(&root, &destination, &commit, tag, Some(&payload))?;
         }
         Ok(())
     })();
