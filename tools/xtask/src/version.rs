@@ -25,7 +25,12 @@ pub(crate) fn parse_tag(tag: &str) -> Option<(&str, &str)> {
 
 fn cargo_workspace_version(text: &str) -> Option<String> {
     let table = text.parse::<toml::Table>().ok()?;
-    table.get("workspace")?.get("package")?.get("version")?.as_str().map(str::to_owned)
+    table
+        .get("workspace")?
+        .get("package")?
+        .get("version")?
+        .as_str()
+        .map(str::to_owned)
 }
 
 fn msix_identity_version(text: &str) -> Option<String> {
@@ -69,7 +74,8 @@ pub fn run(tag_override: Option<&str>) -> Result<String, Vec<String>> {
         Ok(text) => text,
         Err(error) => return Err(vec![error]),
     };
-    let cargo_version = cargo_workspace_version(&cargo_text).unwrap_or_else(|| "<missing>".to_owned());
+    let cargo_version =
+        cargo_workspace_version(&cargo_text).unwrap_or_else(|| "<missing>".to_owned());
     let msix_version = msix_identity_version(&msix_text).unwrap_or_else(|| "<missing>".to_owned());
 
     let expected_cargo = format!("{base}-{channel}");
@@ -111,7 +117,10 @@ mod tests {
     fn version_sources_are_read_from_their_declared_sections() {
         let cargo =
             "[workspace]\nversion = \"9.9.9\"\n\n[workspace.package]\nversion = \"0.3.5-dev.1\"\n";
-        assert_eq!(cargo_workspace_version(cargo).as_deref(), Some("0.3.5-dev.1"));
+        assert_eq!(
+            cargo_workspace_version(cargo).as_deref(),
+            Some("0.3.5-dev.1")
+        );
         let msix =
             "<Identity\n Name=\"X\"\n Version=\"0.3.5.0\"\n ProcessorArchitecture=\"x64\" />";
         assert_eq!(msix_identity_version(msix).as_deref(), Some("0.3.5.0"));

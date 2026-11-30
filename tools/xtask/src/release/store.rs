@@ -45,11 +45,15 @@ fn copy_tree(source: &Path, destination: &Path) -> std::io::Result<()> {
 
 fn attribute(xml: &str, name: &str, value: &str) -> Result<String, String> {
     let doc = roxmltree::Document::parse(xml).map_err(|error| error.to_string())?;
-    let identity = doc.root_element().children()
+    let identity = doc
+        .root_element()
+        .children()
         .find(|node| node.has_tag_name("Identity"))
         .ok_or("missing MSIX Identity")?;
-    let range = identity.attribute_node(name)
-        .ok_or_else(|| format!("missing Identity {name}"))?.range_value();
+    let range = identity
+        .attribute_node(name)
+        .ok_or_else(|| format!("missing Identity {name}"))?
+        .range_value();
     let mut updated = xml.to_owned();
     updated.replace_range(range, value);
     roxmltree::Document::parse(&updated).map_err(|error| error.to_string())?;
