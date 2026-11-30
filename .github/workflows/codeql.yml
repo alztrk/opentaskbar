@@ -1,11 +1,12 @@
 name: CodeQL
 
-# No branch filter: every push, PR and the weekly schedule scan the Rust
-# workspace and the native C watchdog used by the Rust shell.
+# Fast default queries on PRs; extended security queries on master, scheduled
+# and manual runs. Keep both language categories stable for code scanning.
 on:
   push:
     branches: [master]
   pull_request:
+  workflow_dispatch:
   schedule:
     - cron: '27 4 * * 1'
 
@@ -19,7 +20,7 @@ permissions:
 jobs:
   analyze-rust:
     name: Analyze (Rust)
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       actions: read
@@ -30,17 +31,11 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Set up Rust toolchain
-        shell: pwsh
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-
       - name: Initialize CodeQL
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: rust
-          queries: security-extended
+          queries: ${{ github.event_name != 'pull_request' && 'security-extended' || '' }}
           build-mode: none
 
       - name: Perform CodeQL analysis
@@ -65,7 +60,7 @@ jobs:
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: c-cpp
-          queries: security-extended
+          queries: ${{ github.event_name != 'pull_request' && 'security-extended' || '' }}
           build-mode: manual
 
       - name: Build native watchdog (x64, no fallback)
