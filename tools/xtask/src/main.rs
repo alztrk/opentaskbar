@@ -21,6 +21,7 @@ mod manifests;
 mod msi;
 mod policy;
 mod portable;
+mod release;
 mod version;
 
 use std::path::{Path, PathBuf};
@@ -66,6 +67,7 @@ fn flag(args: &[String], name: &str) -> bool {
 }
 
 fn usage() {
+    eprintln!("Usage: cargo xtask release --help");
     eprintln!(
         "Usage: cargo xtask gate <locale|i18n|version|portable|manifests|msi|policy> [options]"
     );
@@ -114,6 +116,15 @@ fn run_gate(args: &[String]) -> Result<String, Vec<String>> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("release") {
+        return match release::run(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("release: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if args.first().map(String::as_str) != Some("gate") {
         usage();
         return ExitCode::FAILURE;
