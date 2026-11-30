@@ -75,7 +75,8 @@ jobs:
         working-directory: .
         shell: pwsh
         run: |
-          & 'scripts/release.ps1' -Step portable -Runtime win-x86 -OutputDir artifacts/release -SkipTargetInstall
+          cargo xtask release build --arch x86 --skip-target-install
+          if ($LASTEXITCODE -ne 0) { throw 'Portable build failed' }
           cargo xtask gate portable --output-dir artifacts/release --executable-name OpenTaskbar-x86.exe
 
   msi-installer:
@@ -110,8 +111,12 @@ jobs:
         run: |
           foreach ($runtime in @('${{ matrix.runtime }}')) {
             $arch = ($runtime -split '-')[-1]
-            & 'scripts/release.ps1' -Step portable -Runtime $runtime -OutputDir artifacts/release
-            & 'scripts/release.ps1' -Step msi -Runtime $runtime -OutputDir artifacts/release -MsiDir artifacts/msi-rust -InstallTool
+            $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq 'opentaskbar-xtask' | Select-Object -ExpandProperty version
+            $tag = "v$version"
+            cargo xtask release build --arch $arch
+            if ($LASTEXITCODE -ne 0) { throw 'Portable build failed' }
+            cargo xtask release msi --arch $arch --tag $tag --install-tool
+            if ($LASTEXITCODE -ne 0) { throw 'MSI build failed' }
             $packages = @(Get-ChildItem -LiteralPath artifacts/msi-rust -Filter "OpenTaskbar-*-win-$arch.msi" -File)
             if ($packages.Count -ne 1) { throw "Expected one $arch MSI, found $($packages.Count)." }
             $transforms = @(Get-ChildItem -LiteralPath artifacts/msi-rust -Filter "OpenTaskbar-*-win-$arch-tr-TR.mst" -File)
@@ -161,7 +166,12 @@ jobs:
           key: msix-${{ matrix.runtime }}
       - shell: pwsh
         run: |
-          & 'scripts/release.ps1' -Step msix -Runtime '${{ matrix.runtime }}' -MsixDir artifacts/msix-rust
+          $arch = ('${{ matrix.runtime }}' -split '-')[-1]
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq 'opentaskbar-xtask' | Select-Object -ExpandProperty version
+          cargo xtask release build --arch $arch
+          if ($LASTEXITCODE -ne 0) { throw 'Portable build failed' }
+          cargo xtask release msix --arch $arch --tag "v$version"
+          if ($LASTEXITCODE -ne 0) { throw 'MSIX build failed' }
           if (-not (Get-ChildItem artifacts/msix-rust -Filter '*.msix' -File)) { throw 'MSIX missing' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
