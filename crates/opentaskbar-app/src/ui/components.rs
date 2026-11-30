@@ -1,4 +1,4 @@
-//! Reusable iOS + shadcn/ui GPUI design system components for OpenTaskBar.
+//! Shared desktop controls for OpenTaskBar settings.
 //!
 //! Features:
 //! - Semantic Light/Dark tokens
@@ -24,8 +24,8 @@ use opentaskbar_core::i18n as loc;
 
 use crate::design::{self, fonts, gpui_rgba};
 
-const PANEL_RADIUS: f32 = 14.0;
-const CONTROL_RADIUS: f32 = 8.0;
+const PANEL_RADIUS: f32 = 4.0;
+const CONTROL_RADIUS: f32 = 4.0;
 const ROW_INSET: f32 = 16.0;
 /// Shared width of right-column controls (dropdown triggers, steppers) so a card's
 /// controls form one aligned vertical rail.
@@ -64,6 +64,9 @@ pub struct UiTheme {
     pub border: u32,
     pub border_width: f32,
     pub separator: u32,
+    /// Focus rings, selections, carets and slider fills. Neutral grey, so
+    /// no theme can turn the window's lines coloured.
+    pub line_strong: u32,
     pub text_primary: u32,
     pub text_secondary: u32,
     pub accent: u32,
@@ -86,13 +89,7 @@ impl UiTheme {
     /// Accent foreground and interaction colors are derived from the live accent.
     pub fn new(is_dark: bool) -> Self {
         let p = design::active_palette(is_dark);
-        let themed = design::theme::has_active_theme_customization();
-        let mut t = Self::from_palette(&p, is_dark);
-        if themed {
-            t.border = gpui_rgba(p.border_rgb, 0xff);
-            t.separator = gpui_rgba(p.sep_rgb, 0xff);
-        }
-        t
+        Self::from_palette(&p, is_dark)
     }
 
     fn from_palette(p: &design::Palette, is_dark: bool) -> Self {
@@ -124,6 +121,7 @@ impl UiTheme {
             border: if is_dark { 0xffffff16 } else { 0x00000014 },
             border_width: 1.0,
             separator: if is_dark { 0xffffff10 } else { 0x0000000e },
+            line_strong: if is_dark { 0xffffff73 } else { 0x00000066 },
             text_primary: gpui_rgba(p.text_primary, 0xff),
             text_secondary: gpui_rgba(p.text_secondary, 0xff),
             accent: gpui_rgba(p.accent, 0xff),
@@ -197,10 +195,10 @@ impl UiTheme {
                     // Themed glass: translucent palette tints over the transparent canvas
                     // so the tinted `SpatialGlassHost` keeps shining through.
                     let p = design::active_palette(is_dark);
-                    let (sidebar_a, surface_a, muted_a, hover_a, popover_a, line_a) = if is_dark {
-                        (0x40, 0x66, 0x80, 0xa0, 0xf2, 0xcc)
+                    let (sidebar_a, surface_a, muted_a, hover_a, popover_a) = if is_dark {
+                        (0x40, 0xe8, 0xee, 0xf2, 0xff)
                     } else {
-                        (0x50, 0x80, 0x90, 0xb0, 0xf5, 0xdd)
+                        (0x50, 0xee, 0xf2, 0xf5, 0xff)
                     };
                     t.canvas_bg = 0x0000_0000;
                     t.sidebar_bg = gpui_rgba(p.sidebar, sidebar_a);
@@ -208,32 +206,26 @@ impl UiTheme {
                     t.surface_muted = gpui_rgba(p.elevated, muted_a);
                     t.surface_hover = gpui_rgba(p.hover, hover_a);
                     t.popover_bg = gpui_rgba(p.surface, popover_a);
-                    t.border = gpui_rgba(p.border_rgb, line_a);
-                    t.separator = gpui_rgba(p.sep_rgb, line_a);
                     t.text_primary = gpui_rgba(p.text_primary, 0xff);
                     t.text_secondary = gpui_rgba(p.text_secondary, 0xff);
                     t.switch_off = gpui_rgba(p.switch_off, muted_a);
                 } else if is_dark {
                     t.canvas_bg = 0x0000_0000;
                     t.sidebar_bg = 0x0000_001e;
-                    t.surface = 0xffff_ff0f;
-                    t.surface_muted = 0xffff_ff18;
-                    t.surface_hover = 0xffff_ff28;
-                    t.popover_bg = 0x1216_20f2;
-                    t.border = 0xffff_ff26;
-                    t.separator = 0xffff_ff18;
+                    t.surface = 0x2020_20ee;
+                    t.surface_muted = 0x2b2b_2bf2;
+                    t.surface_hover = 0x3333_33f5;
+                    t.popover_bg = 0x2424_24ff;
                     t.text_primary = 0xffff_ffff;
                     t.text_secondary = 0xe2e8_f0dc;
                     t.switch_off = 0xffff_ff36;
                 } else {
                     t.canvas_bg = 0x0000_0000;
                     t.sidebar_bg = 0xffff_ff28;
-                    t.surface = 0xffff_ff4c;
-                    t.surface_muted = 0x0000_0010;
-                    t.surface_hover = 0x0000_001b;
-                    t.popover_bg = 0xf8fa_fcf5;
-                    t.border = 0x0000_001f;
-                    t.separator = 0x0000_0015;
+                    t.surface = 0xffff_ffee;
+                    t.surface_muted = 0xf2f2_f2f2;
+                    t.surface_hover = 0xe8e8_e8f5;
+                    t.popover_bg = 0xffff_ffff;
                     t.text_primary = 0x0f17_2aff;
                     t.text_secondary = 0x2632_45eb;
                     t.switch_off = 0x0000_002e;

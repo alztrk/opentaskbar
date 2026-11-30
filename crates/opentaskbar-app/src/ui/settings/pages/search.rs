@@ -91,7 +91,7 @@ impl SettingsView {
         ];
 
         let hover_bg = t.surface_hover;
-        let hover_border = t.accent;
+        let hover_border = t.line_strong;
         for (index, entry) in matches.into_iter().enumerate() {
             let target = entry.clone();
             let title = entry.title.clone();
@@ -117,7 +117,6 @@ impl SettingsView {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.open_search_result(target.clone(), cx);
                     }))
-                    .child(icon_glyph("\u{E721}", 13.0, t.accent))
                     .child(
                         div()
                             .flex_1()

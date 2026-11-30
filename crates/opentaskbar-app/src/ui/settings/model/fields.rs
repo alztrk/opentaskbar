@@ -286,7 +286,9 @@ impl SettingsView {
     /// underneath GPUI's premultiplied DComp swapchain strictly when `settings_background == Glass`.
     pub(crate) fn sync_settings_glass(&mut self, window: &Window) {
         let is_dark = self.resolve_is_dark();
-        let (tint_rgb, rim_rgb) = theme_surface_tint("SettingsBackground", "AccentBrush");
+        // The theme tints the glass, but its edge stays neutral: an accent rim
+        // draws a coloured line around the whole window.
+        let (tint_rgb, _) = theme_surface_tint("SettingsBackground", "AccentBrush");
         let glass_cfg = SpatialGlassConfig::from_settings(
             &self.settings,
             self.settings.settings_background,
@@ -294,7 +296,7 @@ impl SettingsView {
             is_dark,
             false,
         )
-        .with_theme_tint(tint_rgb, rim_rgb);
+        .with_theme_tint(tint_rgb, None);
         let hwnd = if self.last_glass_hwnd_state != Some((is_dark, glass_cfg.enabled)) {
             self.last_glass_hwnd_state = Some((is_dark, glass_cfg.enabled));
             let hwnd = configure_settings_glass_hwnd(window, is_dark, glass_cfg.enabled);

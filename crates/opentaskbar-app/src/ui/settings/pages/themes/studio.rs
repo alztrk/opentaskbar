@@ -125,7 +125,7 @@ impl SettingsView {
             ("high_contrast", "ThemePresetHighContrast", "\u{E793}"),
         ];
         let mut preset_wrap = div().w_full().flex().flex_wrap().gap(px(6.0));
-        for (preset_id, label_key, glyph) in presets {
+        for (preset_id, label_key, _glyph) in presets {
             let pid: &'static str = preset_id;
             let hover_bg = t.surface_hover;
             let hover_bd = t.accent;
@@ -134,7 +134,7 @@ impl SettingsView {
                     .id(SharedString::from(format!("theme-preset-{preset_id}")))
                     .px(px(10.0))
                     .py(px(6.0))
-                    .rounded(px(8.0))
+                    .rounded(px(4.0))
                     .bg(rgba(t.surface_muted))
                     .border_1()
                     .border_color(rgba(t.border))
@@ -147,7 +147,6 @@ impl SettingsView {
                     .on_click(cx.listener(move |this, _, win, cx| {
                         this.apply_theme_preset(pid, win, cx);
                     }))
-                    .child(icon_glyph(glyph, 11.5, t.accent))
                     .child(
                         div()
                             .text_size(px(fonts::scaled_size(11.5)))
@@ -205,7 +204,7 @@ impl SettingsView {
                     .id(SharedString::from(format!("studio-accent-{slug}")))
                     .size(px(24.0))
                     .flex_shrink_0()
-                    .rounded(px(12.0))
+                    .rounded(px(3.0))
                     .bg(rgba(color_u32))
                     .border_2()
                     .border_color(rgba(t.border))
@@ -225,18 +224,13 @@ impl SettingsView {
                 .flex_col()
                 .gap(px(8.0))
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(icon_glyph("\u{E790}", 14.0, t.text_secondary))
-                        .child(
-                            div()
-                                .text_size(px(fonts::scaled_size(13.0)))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(rgba(t.text_primary))
-                                .child(loc::t("ColorSwatchAccent")),
-                        ),
+                    div().flex().items_center().gap(px(8.0)).child(
+                        div()
+                            .text_size(px(fonts::scaled_size(13.0)))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgba(t.text_primary))
+                            .child(loc::t("ColorSwatchAccent")),
+                    ),
                 )
                 .child(swatch_bar)
                 .into_any_element(),
@@ -269,7 +263,7 @@ impl SettingsView {
                         .min_w_0()
                         .px(px(10.0))
                         .py(px(7.0))
-                        .rounded(px(8.0))
+                        .rounded(px(4.0))
                         .bg(rgba(t.surface_muted))
                         .border_1()
                         .border_color(rgba(t.border))
@@ -359,7 +353,7 @@ impl SettingsView {
                             .flex_shrink_0()
                             .w(px(1.0))
                             .h(px(13.0))
-                            .bg(rgba(t.accent)),
+                            .bg(rgba(t.text_primary)),
                     )
                 })
                 .child(
@@ -377,10 +371,14 @@ impl SettingsView {
             .min_w(px(160.0))
             .h(px(30.0))
             .px(px(10.0))
-            .rounded(px(8.0))
+            .rounded(px(4.0))
             .bg(rgba(t.surface_muted))
             .border_1()
-            .border_color(rgba(if name_focused { t.accent } else { t.border }))
+            .border_color(rgba(if name_focused {
+                t.line_strong
+            } else {
+                t.border
+            }))
             .flex()
             .items_center()
             .cursor_text()
@@ -473,7 +471,6 @@ impl SettingsView {
                             .flex()
                             .items_center()
                             .gap(px(8.0))
-                            .child(icon_glyph("\u{E790}", 13.0, t.accent))
                             .child(
                                 div()
                                     .text_size(px(fonts::scaled_size(12.5)))
@@ -570,7 +567,7 @@ impl SettingsView {
                 .id("btn-open-brush-picker")
                 .h(px(32.0))
                 .px(px(10.0))
-                .rounded(px(8.0))
+                .rounded(px(4.0))
                 .bg(rgba(t.surface_muted))
                 .border_1()
                 .border_color(rgba(t.border))

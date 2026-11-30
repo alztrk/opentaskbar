@@ -87,12 +87,7 @@ impl SettingsView {
         let enabled = self.settings.is_widget_enabled(wid);
         let has_inline = widget_has_card_drawer(wid);
         let expanded = has_inline && self.expanded_widget == Some(wid);
-        let preview = self.render_widget_preview(wid, t, is_dark);
-        let border_col = if enabled || expanded {
-            t.accent
-        } else {
-            t.border
-        };
+        let border_col = t.border;
         let card_hover = if expanded { t.surface } else { t.surface_hover };
         let target_id = format!("widget-{wid}");
         let highlighted = self.highlight_row.as_deref() == Some(target_id.as_str());
@@ -101,7 +96,6 @@ impl SettingsView {
         } else {
             None
         };
-        let stage_bg = if is_dark { 0x0d0d10ff } else { 0xe9ecf1ff };
         let summary = self.widget_summary(wid);
 
         let cfg_button = if has_inline {
@@ -247,20 +241,19 @@ impl SettingsView {
             }),
         );
 
-        let preview_box = div()
-            .h(px(80.0))
-            .px(px(12.0))
-            .rounded(px(10.0))
-            .bg(rgba(stage_bg))
-            .border_1()
-            .border_color(rgba(t.border))
-            .flex()
-            .items_center()
-            .justify_center()
-            .overflow_hidden()
-            .when(expanded, |b| b.min_w(px(260.0)).flex_shrink_0())
-            .when(!expanded, |b| b.w_full())
-            .child(preview);
+        // Only render a live sample while its settings are open. The widget list stays compact.
+        let preview_box = expanded.then(|| {
+            div()
+                .h(px(56.0))
+                .px(px(8.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .overflow_hidden()
+                .when(expanded, |b| b.min_w(px(260.0)).flex_shrink_0())
+                .when(!expanded, |b| b.w_full())
+                .child(self.render_widget_preview(wid, t, is_dark))
+        });
 
         let mut meta = div()
             .flex_1()
@@ -269,40 +262,21 @@ impl SettingsView {
             .gap(px(2.0))
             .min_w_0()
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(7.0))
-                    .min_w_0()
-                    // AI Usage cards carry the provider's real brand mark instead of the shared
-                    // robot glyph, so the header matches the preview chip and the dock.
-                    .child(if wid.starts_with("aiusage_") {
-                        ai_brand_badge(wid, widgets::ai_provider_color(wid), is_dark)
-                            .into_any_element()
-                    } else {
-                        icon_glyph(
-                            widget_glyph(wid),
-                            13.5,
-                            if enabled { t.accent } else { t.text_secondary },
-                        )
-                        .into_any_element()
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(fonts::scaled_size(12.5)))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgba(t.text_primary))
-                            .child(widgets::widget_name(w.id)),
-                    ),
+                div().flex().items_center().gap(px(7.0)).min_w_0().child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(fonts::scaled_size(12.5)))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgba(t.text_primary))
+                        .child(widgets::widget_name(w.id)),
+                ),
             );
         if let Some(sub) = summary {
             meta = meta.child(
                 div()
                     .w_full()
                     .min_w_0()
-                    .pl(px(21.0))
                     .text_size(px(fonts::scaled_size(11.0)))
                     .text_color(rgba(t.text_secondary))
                     .child(sub),
@@ -319,7 +293,6 @@ impl SettingsView {
                     div()
                         .w_full()
                         .min_w_0()
-                        .pl(px(21.0))
                         .text_size(px(fonts::scaled_size(10.0)))
                         .text_color(rgba(t.text_secondary))
                         .child(status),
@@ -359,16 +332,10 @@ impl SettingsView {
                 .items_center()
                 .justify_between()
                 .gap(px(14.0))
-                .child(preview_box)
+                .children(preview_box)
                 .child(footer)
         } else {
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(10.0))
-                .child(preview_box)
-                .child(footer)
+            div().w_full().flex().flex_col().child(footer)
         };
 
         let mut card = div()
@@ -378,7 +345,7 @@ impl SettingsView {
             .flex_col()
             .gap(px(10.0))
             .p(px(13.0))
-            .rounded(px(13.0))
+            .rounded(px(4.0))
             .bg(rgba(t.surface))
             .border_1()
             .border_color(rgba(border_col))
@@ -405,7 +372,8 @@ impl SettingsView {
         }
 
         let card = if highlighted {
-            card.bg(rgba(t.accent_soft)).border_color(rgba(t.accent))
+            card.bg(rgba(t.surface_hover))
+                .border_color(rgba(t.line_strong))
         } else {
             card
         };

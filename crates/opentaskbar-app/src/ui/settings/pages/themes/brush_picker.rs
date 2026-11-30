@@ -224,18 +224,13 @@ impl SettingsView {
                 .items_center()
                 .justify_between()
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(icon_glyph("\u{E790}", 14.0, t.accent))
-                        .child(
-                            div()
-                                .text_size(px(fonts::scaled_size(14.0)))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(rgba(t.text_primary))
-                                .child(modal_title),
-                        ),
+                    div().flex().items_center().gap(px(8.0)).child(
+                        div()
+                            .text_size(px(fonts::scaled_size(14.0)))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgba(t.text_primary))
+                            .child(modal_title),
+                    ),
                 )
                 .child(
                     div()
@@ -387,7 +382,7 @@ impl SettingsView {
                         .h(px(24.0))
                         .rounded(px(4.0))
                         .border_2()
-                        .border_color(rgba(if selected { t.accent } else { 0xFFFF_FFFF }))
+                        .border_color(rgba(if selected { t.text_primary } else { t.border }))
                         .bg(rgba(color.to_gpui())),
                 );
             }

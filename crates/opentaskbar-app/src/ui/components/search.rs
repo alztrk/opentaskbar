@@ -202,9 +202,13 @@ pub fn searchable_dropdown(
     } else {
         theme.surface_muted
     };
-    let trigger_border = if open { theme.accent } else { theme.border };
+    let trigger_border = if open {
+        theme.line_strong
+    } else {
+        theme.border
+    };
     let hover_bg = theme.surface_hover;
-    let accent = theme.accent;
+    let ring = theme.line_strong;
 
     let mut trigger_left = div()
         .flex()
@@ -248,7 +252,7 @@ pub fn searchable_dropdown(
         .gap(px(10.0))
         .cursor_pointer()
         .tab_index(0)
-        .focus(move |style| style.border_color(rgba(accent)))
+        .focus(move |style| style.border_color(rgba(ring)))
         .hover(move |s| s.bg(rgba(hover_bg)))
         .active(|s| s.opacity(0.88))
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -472,7 +476,7 @@ pub fn searchable_dropdown(
                 opt_index,
                 opt,
                 is_active,
-                accent,
+                ring,
                 on_close.clone(),
             ));
         }

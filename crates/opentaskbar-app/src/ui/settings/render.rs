@@ -108,13 +108,7 @@ impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_dark = self.resolve_is_dark();
         self.sync_settings_glass(window);
-        let mut t = UiTheme::for_settings_background(is_dark, self.settings.settings_background);
-        t.border_width = self.settings.settings_border_thickness.clamp(0.0, 8.0) as f32;
-        if let Some(value) = &self.settings.settings_border_color
-            && let Some(color) = parse_hex_color(value)
-        {
-            t.border = color;
-        }
+        let t = UiTheme::for_settings_background(is_dark, self.settings.settings_background);
         // Outer chrome: 8 DIP rounded surface on Windows 11 (matching DWMWCP_ROUND and the
         // SpatialGlassHost clip), square on Windows 10. Exactly one crisp border: the glass
         // host's optical rim when it is active, otherwise a GPUI border on the root.
@@ -130,11 +124,17 @@ impl Render for SettingsView {
             cfg.enabled && cfg.edge_glow > 0.0
         };
         let root_border_width = if settings_root_draws_border(glass_rim_active) {
-            Some(t.border_width.max(1.0))
+            Some(self.settings.settings_border_thickness.clamp(1.0, 8.0) as f32)
         } else {
             None
         };
-        let root_border_color = t.border;
+        // The window border preference applies to the frame, not every control and divider.
+        let root_border_color = self
+            .settings
+            .settings_border_color
+            .as_deref()
+            .and_then(parse_hex_color)
+            .unwrap_or(t.border);
         let width = window.viewport_size().width;
         let narrow = width < px(SIDEBAR_BREAKPOINT);
         let inset = px(if narrow { 20.0 } else { 32.0 });
@@ -382,7 +382,7 @@ impl Render for SettingsView {
                             .flex_shrink_0()
                             .w(px(1.0))
                             .h(px(13.0))
-                            .bg(rgba(t.accent)),
+                            .bg(rgba(t.text_primary)),
                     )
                 })
                 .child(
@@ -408,11 +408,15 @@ impl Render for SettingsView {
             .rounded(px(7.0))
             .bg(rgba(t.surface))
             .border_1()
-            .border_color(rgba(if search_focused { t.accent } else { t.border }))
+            .border_color(rgba(if search_focused {
+                t.line_strong
+            } else {
+                t.border
+            }))
             .cursor_text()
             .focus({
-                let accent = t.accent;
-                move |style| style.border_color(rgba(accent))
+                let ring = t.line_strong;
+                move |style| style.border_color(rgba(ring))
             })
             .on_click(cx.listener(|this: &mut Self, _, window, cx| {
                 this.search_focus.focus(window);
@@ -508,7 +512,6 @@ impl Render for SettingsView {
                     .on_mouse_down(MouseButton::Left, |_, window, _| {
                         crate::platform::win32::start_native_window_drag(window);
                     })
-                    .child(icon_glyph("\u{E713}", 13.0, t.text_secondary))
                     .child(
                         div()
                             .text_size(px(fonts::scaled_size(12.0)))

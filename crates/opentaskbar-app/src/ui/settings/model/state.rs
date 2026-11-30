@@ -752,7 +752,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let id = self.widget_panel?;
-        let accent = t.accent;
+        let ring = t.line_strong;
         Some(
             div()
                 .id("widget-panel-host")
@@ -775,7 +775,7 @@ impl SettingsView {
                         .rounded(px(14.0))
                         .bg(rgba(t.surface))
                         .border_1()
-                        .border_color(rgba(accent))
+                        .border_color(rgba(ring))
                         .child(
                             div()
                                 .w_full()

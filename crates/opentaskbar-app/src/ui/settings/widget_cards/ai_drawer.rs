@@ -288,7 +288,7 @@ impl SettingsView {
                                 .flex_shrink_0()
                                 .w(px(1.0))
                                 .h(px(13.0))
-                                .bg(rgba(t.accent)),
+                                .bg(rgba(t.text_primary)),
                         )
                     })
             } else {
@@ -322,7 +322,7 @@ impl SettingsView {
                 .rounded(px(7.0))
                 .bg(rgba(t.surface))
                 .border_1()
-                .border_color(rgba(if is_focused { t.accent } else { t.border }))
+                .border_color(rgba(if is_focused { t.line_strong } else { t.border }))
                 .cursor_text()
                 .on_click(cx.listener(move |_, _, window, cx| {
                     focus_for_click.focus(window);

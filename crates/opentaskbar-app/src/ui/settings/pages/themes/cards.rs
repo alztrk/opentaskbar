@@ -25,83 +25,14 @@ impl SettingsView {
             Some(pack_id) => self.settings.theme_pack.eq_ignore_ascii_case(pack_id),
         };
         let card_id = id.as_deref().unwrap_or("windows-default").to_owned();
-        let border_col = if active { t.accent } else { t.border };
         let card_hover = t.surface_hover;
 
-        // Mini dock preview bar computed from the theme's 5 swatches
-        let mini_dock = div()
-            .w_full()
-            .h(px(46.0))
-            .rounded(px(9.0))
-            .bg(rgba(swatches.card.to_gpui()))
-            .border_1()
-            .border_color(rgba(swatches.border.to_gpui()))
+        // Actual palette samples, without a decorative mock dock or nested preview card.
+        let swatch_strip = div()
+            .flex_shrink_0()
             .flex()
             .items_center()
-            .justify_center()
-            .px(px(10.0))
-            .child(
-                div()
-                    .h(px(26.0))
-                    .px(px(8.0))
-                    .rounded(px(8.0))
-                    .bg(rgba(swatches.surface.to_gpui()))
-                    .border_1()
-                    .border_color(rgba(swatches.border.to_gpui()))
-                    .flex()
-                    .items_center()
-                    .gap(px(5.0))
-                    .child(
-                        div()
-                            .size(px(10.0))
-                            .rounded(px(3.0))
-                            .bg(rgba(swatches.accent.to_gpui())),
-                    )
-                    .child(
-                        div()
-                            .size(px(10.0))
-                            .rounded(px(3.0))
-                            .bg(rgba(swatches.text.with_alpha(0x55).to_gpui())),
-                    )
-                    .child(
-                        div()
-                            .size(px(10.0))
-                            .rounded(px(3.0))
-                            .bg(rgba(swatches.text.with_alpha(0x33).to_gpui())),
-                    )
-                    .child(
-                        div()
-                            .w(px(1.0))
-                            .h(px(12.0))
-                            .bg(rgba(swatches.border.to_gpui())),
-                    )
-                    .child(
-                        div()
-                            .px(px(5.0))
-                            .h(px(14.0))
-                            .rounded(px(4.0))
-                            .bg(rgba(swatches.card.to_gpui()))
-                            .flex()
-                            .items_center()
-                            .child(
-                                div()
-                                    .w(px(18.0))
-                                    .h(px(3.0))
-                                    .rounded(px(1.5))
-                                    .bg(rgba(swatches.text.to_gpui())),
-                            ),
-                    ),
-            );
-
-        // 5-color swatch strip
-        let swatch_strip = div()
-            .w_full()
-            .h(px(7.0))
-            .rounded(px(3.5))
-            .overflow_hidden()
-            .border_1()
-            .border_color(rgba(t.border))
-            .flex()
+            .gap(px(3.0))
             .children(
                 [
                     swatches.surface,
@@ -111,12 +42,23 @@ impl SettingsView {
                     swatches.border,
                 ]
                 .into_iter()
-                .map(|c| div().flex_1().h_full().bg(rgba(c.to_gpui()))),
+                .map(|color| {
+                    div()
+                        .size(px(14.0))
+                        .rounded(px(2.0))
+                        .bg(rgba(color.to_gpui()))
+                        .border_1()
+                        .border_color(rgba(t.border))
+                }),
             );
 
         // Direct one-click Apply / Active control
         let apply_control: AnyElement = if active {
-            badge(t, format!("✓ {}", loc::t("ThemeActive")), true).into_any_element()
+            div()
+                .text_size(px(fonts::scaled_size(11.0)))
+                .text_color(rgba(t.text_secondary))
+                .child(loc::t("ThemeActive"))
+                .into_any_element()
         } else {
             let apply_id = id.clone();
             let apply_title = title.clone();
@@ -124,7 +66,7 @@ impl SettingsView {
                 SharedString::from(format!("theme-apply-{card_id}")),
                 t,
                 loc::t("ThemeApply"),
-                true,
+                false,
                 cx.listener(move |this, _, win, cx| {
                     this.open_dropdown = None;
                     this.settings.theme_pack = apply_id.clone().unwrap_or_default();
@@ -257,60 +199,57 @@ impl SettingsView {
 
         div()
             .id(SharedString::from(format!("theme-card-{card_id}")))
-            .flex_1()
+            .w_full()
             .min_w_0()
-            .p(px(11.0))
-            .rounded(px(11.0))
-            .bg(rgba(t.surface))
-            .border_1()
-            .border_color(rgba(border_col))
-            .hover(move |s| s.bg(rgba(card_hover)))
+            .px(px(16.0))
+            .py(px(11.0))
+            .border_b_1()
+            .border_color(rgba(t.separator))
+            .hover(move |style| style.bg(rgba(card_hover)))
             .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(mini_dock)
-            .child(swatch_strip)
+            .flex_wrap()
+            .items_center()
+            .gap(px(16.0))
             .child(
                 div()
-                    .w_full()
+                    .flex_1()
+                    .min_w(px(150.0))
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(6.0))
+                    .flex_col()
+                    .gap(px(2.0))
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .child(
-                                div()
-                                    .text_size(px(fonts::scaled_size(12.5)))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgba(t.text_primary))
-                                    .child(title),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(fonts::scaled_size(10.0)))
-                                    .text_color(rgba(t.text_secondary))
-                                    .child(loc::t(if is_built_in {
-                                        "ThemeBuiltInBadge"
-                                    } else {
-                                        "ThemeCustomBadge"
-                                    })),
-                            ),
+                            .text_size(px(fonts::scaled_size(13.0)))
+                            .font_weight(if active {
+                                gpui::FontWeight::SEMIBOLD
+                            } else {
+                                gpui::FontWeight::NORMAL
+                            })
+                            .text_color(rgba(t.text_primary))
+                            .child(title),
                     )
                     .child(
                         div()
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .gap(px(5.0))
-                            .child(apply_control)
-                            .when_some(menu_control, |row, menu| row.child(menu)),
+                            .text_size(px(fonts::scaled_size(11.0)))
+                            .text_color(rgba(t.text_secondary))
+                            .child(loc::t(if is_built_in {
+                                "ThemeBuiltInBadge"
+                            } else {
+                                "ThemeCustomBadge"
+                            })),
                     ),
+            )
+            .child(swatch_strip)
+            .child(
+                div()
+                    .min_w(px(100.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(8.0))
+                    .child(apply_control)
+                    .when_some(menu_control, |row, menu| row.child(menu)),
             )
             .into_any_element()
     }

@@ -158,7 +158,11 @@ pub fn card_button(
     } else {
         theme.surface_muted
     };
-    let border = if selected { theme.accent } else { theme.border };
+    let border = if selected {
+        theme.line_strong
+    } else {
+        theme.border
+    };
     let fg = if selected {
         theme.accent
     } else {
@@ -174,7 +178,7 @@ pub fn card_button(
         .min_h(px(fonts::control_min_height(28.0, 11.5, 4.0)))
         .px(px(9.0))
         .py(px(4.0))
-        .rounded(px(7.0))
+        .rounded(px(CONTROL_RADIUS))
         .bg(rgba(bg))
         .border_1()
         .border_color(rgba(border))
@@ -222,7 +226,7 @@ pub fn compact_card_button(
         .min_h(px(fonts::control_min_height(24.0, 10.5, 3.0)))
         .px(px(7.0))
         .py(px(4.0))
-        .rounded(px(6.0))
+        .rounded(px(CONTROL_RADIUS))
         .bg(rgba(bg))
         .border_1()
         .border_color(rgba(theme.border))
@@ -301,8 +305,8 @@ pub fn segmented_item(
         .cursor_pointer()
         .tab_index(0)
         .focus({
-            let accent = theme.accent;
-            move |style| style.border_color(rgba(accent))
+            let ring = theme.line_strong;
+            move |style| style.border_color(rgba(ring))
         })
         .hover(move |s| s.bg(rgba(hover_bg)))
         .active(|s| s.opacity(0.84))
@@ -393,8 +397,8 @@ where
                 .border_color(rgba(0))
                 .tab_index(0)
                 .focus({
-                    let accent = theme.accent;
-                    move |style| style.border_color(rgba(accent))
+                    let ring = theme.line_strong;
+                    move |style| style.border_color(rgba(ring))
                 })
                 .on_key_down(
                     move |ev: &KeyDownEvent, win, cx| match ev.keystroke.key.as_str() {
@@ -431,7 +435,7 @@ where
                                 .w(px(fill_w))
                                 .h_full()
                                 .rounded(px(3.0))
-                                .bg(rgba(theme.accent)),
+                                .bg(rgba(theme.line_strong)),
                         ),
                 )
                 .child(
@@ -443,7 +447,7 @@ where
                         .rounded(px(7.0))
                         .bg(rgba(theme.switch_thumb))
                         .border_1()
-                        .border_color(rgba(theme.accent)),
+                        .border_color(rgba(theme.line_strong)),
                 )
                 .child(stops),
         )
@@ -496,8 +500,8 @@ pub fn stepper(
                 .border_color(rgba(0))
                 .tab_index(0)
                 .focus({
-                    let accent = theme.accent;
-                    move |style| style.border_color(rgba(accent))
+                    let ring = theme.line_strong;
+                    move |style| style.border_color(rgba(ring))
                 })
                 .text_size(px(fonts::scaled_size(13.0)))
                 .text_color(rgba(theme.text_primary))
@@ -533,8 +537,8 @@ pub fn stepper(
                 .border_color(rgba(0))
                 .tab_index(0)
                 .focus({
-                    let accent = theme.accent;
-                    move |style| style.border_color(rgba(accent))
+                    let ring = theme.line_strong;
+                    move |style| style.border_color(rgba(ring))
                 })
                 .text_size(px(fonts::scaled_size(13.0)))
                 .text_color(rgba(theme.text_primary))
@@ -549,7 +553,7 @@ pub fn stepper(
 pub fn sidebar_nav_item(
     id: impl Into<gpui::ElementId>,
     theme: &UiTheme,
-    glyph: &'static str,
+    _glyph: &'static str,
     label: impl Into<SharedString>,
     count_badge: Option<String>,
     active: bool,
@@ -562,11 +566,6 @@ pub fn sidebar_nav_item(
     };
     let fg = if active {
         theme.text_primary
-    } else {
-        theme.text_secondary
-    };
-    let icon_col = if active {
-        theme.accent
     } else {
         theme.text_secondary
     };
@@ -591,9 +590,7 @@ pub fn sidebar_nav_item(
         .bg(rgba(bg))
         .tab_index(0)
         .focus({
-            // Subtle keyboard ring: a clicked (and therefore focused) active tab must not look
-            // stuck in a bright focus state; the accent pill carries the selection instead.
-            let ring = theme.accent_soft;
+            let ring = theme.line_strong;
             move |style| style.border_color(rgba(ring))
         })
         .cursor_pointer()
@@ -601,39 +598,21 @@ pub fn sidebar_nav_item(
         .active(|s| s.opacity(0.86))
         .on_click(on_click)
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(9.0))
-                .min_w_0()
-                .child(icon_glyph(glyph, 14.0, icon_col))
-                .child(
-                    div()
-                        .text_size(px(fonts::scaled_size(13.0)))
-                        .font_weight(if active {
-                            gpui::FontWeight::SEMIBOLD
-                        } else {
-                            gpui::FontWeight::MEDIUM
-                        })
-                        .text_color(rgba(fg))
-                        .child(label.into()),
-                ),
+            div().flex().items_center().gap(px(9.0)).min_w_0().child(
+                div()
+                    .text_size(px(fonts::scaled_size(13.0)))
+                    .font_weight(if active {
+                        gpui::FontWeight::SEMIBOLD
+                    } else {
+                        gpui::FontWeight::MEDIUM
+                    })
+                    .text_color(rgba(fg))
+                    .child(label.into()),
+            ),
         );
 
     if let Some(cnt) = count_badge {
         row = row.child(badge(theme, cnt, active));
-    }
-    if active {
-        row = row.child(
-            div()
-                .absolute()
-                .left(px(1.0))
-                .top(px(11.0))
-                .bottom(px(11.0))
-                .w(px(3.0))
-                .rounded(px(1.5))
-                .bg(rgba(theme.accent)),
-        );
     }
     row
 }
