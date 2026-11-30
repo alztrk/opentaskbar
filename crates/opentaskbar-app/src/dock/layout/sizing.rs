@@ -869,7 +869,10 @@ mod split_island_tests {
                     )
                     .next()
                     .expect("widget rect");
-                    assert_eq!(((rect.3 - rect.1) * dpi).round(), (profile.cell * dpi).ceil());
+                    assert_eq!(
+                        ((rect.3 - rect.1) * dpi).round(),
+                        (profile.cell * dpi).ceil()
+                    );
                 }
             }
         }
