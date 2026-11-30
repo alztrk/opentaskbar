@@ -31,6 +31,7 @@ fn entries_and_groups_preserve_titles_and_separators() {
         is_separator: true,
     };
     let group = JumpListGroup {
+        kind: JumpListGroupKind::Tasks,
         title: "Tasks".to_owned(),
         entries: vec![entry.clone(), separator.clone()],
     };
