@@ -40,6 +40,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     }
     commands.push(package);
     commands.push(vec!["verify"]);
+    commands.push(vec!["manifests", "--tag", tag]);
     for command in commands {
         println!("==> cargo xtask release {}", command.join(" "));
         if !dry_run {
