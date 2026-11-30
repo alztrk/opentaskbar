@@ -88,28 +88,24 @@ cargo xtask gate locale
 cargo xtask gate version --tag v0.3.5-dev
 ```
 
-Building needs Rust 1.95+ (edition 2024, MSVC on Windows) and PowerShell 7+ for packaging. Generated build and package files are kept under `artifacts/`: Cargo intermediates in `artifacts/cargo/`, portable and versioned release files in `artifacts/release/`, MSI packages in `artifacts/msi-rust/`, and MSIX work and packages in `artifacts/msix-rust/`.
+Building needs Rust 1.95+ (edition 2024, MSVC on Windows) and WiX 5.0.2 / Windows SDK for installers. Generated build and package files are kept under `artifacts/`: Cargo intermediates in `artifacts/cargo/`, portable and versioned release files in `artifacts/release/`, MSI packages in `artifacts/msi-rust/`, and MSIX work and packages in `artifacts/msix-rust/`.
 
-```powershell
-# One entry point; -Step selects portable, msi, msix, package, manifests or all.
-# -Tag and -OutputDir are shared by every step; each step reports its own output
-# and the script ends with a consolidated summary.
-.\scripts\release.ps1 -Step portable -Runtime win-x64
-cargo xtask gate portable --executable-name OpenTaskbar-x64.exe
+```bash
+cargo xtask release --help
+cargo xtask release doctor
+cargo xtask release all --tag v0.3.5-dev.1 --install-tool --dry-run
+cargo xtask release all --tag v0.3.5-dev.1 --install-tool
 
-# Per-user MSI installer with a custom install folder
-.\scripts\release.ps1 -Step msi -Runtime win-x64 -InstallTool
-cargo xtask gate msi --msi-path artifacts/msi-rust/OpenTaskbar-v0.3.5-dev-win-x64.msi --architecture x64
-
-# MSIX package (identity 0.3.5.0)
-.\scripts\release.ps1 -Step msix -Runtime win-x64
-
-# Versioned release artifacts (`vX.Y.Z-dev` for prereleases, `vX.Y.Z-stable` for stable)
-.\scripts\release.ps1 -Step package -Tag v0.3.5-dev
-.\scripts\release.ps1 -Step manifests -Tag v0.3.5-dev
+# Individual operations (build the portable payload before MSI/MSIX).
+cargo xtask release build --arch x64
+cargo xtask release msi --arch x64 --tag v0.3.5-dev.1 --install-tool
+cargo xtask release msix --arch x64 --tag v0.3.5-dev.1
+cargo xtask release package --tag v0.3.5-dev.1
+cargo xtask release manifests --tag v0.3.5-dev.1
+cargo xtask release verify
 ```
 
-`scripts/release.ps1` is the single release entry point: each `-Step` prints its own output and the script finishes with a summary of every step that ran (status, detail, failure count). Its `portable` step builds one self-contained EXE per architecture with the matching watchdog embedded; `build.rs` validates the embedded watchdog's architecture, and at runtime the app materializes it in its shared app-data directory for crash recovery. `cargo xtask gate portable` verifies the EXE architecture and icon worker. The `msi` step wraps that EXE in a WiX v5 MSI whose **Destination Folder** page lets users choose the install directory; it defaults to `%LOCALAPPDATA%\Programs\OpenTaskbar`, needs no elevation, and adds Start Menu and desktop shortcuts plus an optional launch checkbox. Each MSI also gets 13 small `.mst` language transforms built from the same package. `-InstallTool` installs the pinned WiX tool and UI extension; `cargo xtask gate msi` runs MSI ICE validation, asserts the dialog and payload, and with `--smoke-install` performs a silent install into a custom folder followed by uninstall (optionally with a `--transform`); CI runs that smoke test for both architectures. The `package` step writes the x64/x86 EXEs, ZIPs, MSIs and transforms, `checksums.txt`, a schemaVersion 3 `release-manifest.json` and `release-notes.md`; the `manifests` step derives winget/Scoop manifests from those checksums.
+The native release CLI fails fast and writes outputs under artifacts/. Both architectures are built by all. MSI includes 13 language transforms per architecture; MSIX remains unsigned for Microsoft Store submission. Portable EXEs and MSI installers are unsigned. The manifest generator derives package-manager hashes from verified release checksums. Publication is still an owner-authorized GitHub Actions operation; the CLI does not publish releases. The legacy PowerShell entry point is retained temporarily until Windows packaging parity is verified.
 
 Tests cover deterministic settings/i18n/shell-recovery logic; real Windows behavior needs the manual checks in [docs/development/windows-reliability-audit.md](docs/development/windows-reliability-audit.md). Design notes: [docs/development/windows-taskbar-model.md](docs/development/windows-taskbar-model.md).
 
