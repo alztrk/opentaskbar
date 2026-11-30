@@ -148,7 +148,7 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
     write(&output.join("checksums.txt"), &lines)?;
     let manifest = json!({
         "schemaVersion": 3, "tag": tag, "version": version, "channel": channel,
-        "prerelease": channel != "stable", "commit": commit,
+        "prerelease": channel != "stable" || crate::flag(args, "prerelease"), "commit": commit,
         "checksumsFile": "checksums.txt", "assets": assets,
         "rustPort": {
             "manifest": "Cargo.toml", "crateVersion": env!("CARGO_PKG_VERSION"),
@@ -164,7 +164,7 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
     verify(&output)
 }
 
-fn verify(output: &Path) -> Result<(), String> {
+pub(super) fn verify(output: &Path) -> Result<(), String> {
     let text = fs::read_to_string(output.join("checksums.txt")).map_err(|e| e.to_string())?;
     let mut seen = std::collections::BTreeSet::new();
     for line in text.lines() {
