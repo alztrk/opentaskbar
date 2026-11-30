@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-fn sdk_tool() -> Result<PathBuf, String> {
+pub(super) fn sdk_tool() -> Result<PathBuf, String> {
     let base = std::env::var_os("ProgramFiles(x86)").ok_or("ProgramFiles(x86) is unavailable")?;
     let bin = PathBuf::from(base).join("Windows Kits/10/bin");
     let mut candidates = Vec::new();

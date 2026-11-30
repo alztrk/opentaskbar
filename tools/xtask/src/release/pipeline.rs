@@ -3,13 +3,15 @@
 pub(super) fn run(args: &[String]) -> Result<(), String> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         println!(
-            "Usage: cargo xtask release all --tag TAG [--install-tool] [--dry-run] [--commit SHA]"
+            "Usage: cargo xtask release all --tag TAG [--install-tool] [--skip-target-install] [--prerelease] [--dry-run] [--commit SHA]"
         );
         return Ok(());
     }
     let mut tag = None;
     let mut commit = None;
     let mut install = false;
+    let mut skip_target_install = false;
+    let mut prerelease = false;
     let mut dry_run = false;
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -17,6 +19,8 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
             "--tag" => tag = Some(iter.next().ok_or("--tag requires a value")?),
             "--commit" => commit = Some(iter.next().ok_or("--commit requires a value")?),
             "--install-tool" => install = true,
+            "--skip-target-install" => skip_target_install = true,
+            "--prerelease" => prerelease = true,
             "--dry-run" => dry_run = true,
             _ => return Err(format!("unknown pipeline option: {arg}")),
         }
@@ -28,7 +32,11 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     }
     let mut commands = Vec::new();
     for arch in ["x64", "x86"] {
-        commands.push(vec!["build", "--arch", arch]);
+        let mut build = vec!["build", "--arch", arch];
+        if skip_target_install {
+            build.push("--skip-target-install");
+        }
+        commands.push(build);
         let mut msi = vec!["msi", "--tag", tag, "--arch", arch];
         if install {
             msi.push("--install-tool");
@@ -40,9 +48,12 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     if let Some(commit) = commit {
         package.extend(["--commit", commit]);
     }
+    if prerelease {
+        package.push("--prerelease");
+    }
     commands.push(package);
     commands.push(vec!["verify"]);
-    commands.push(vec!["manifests", "--tag", tag]);
+
     let started = std::time::Instant::now();
     for command in commands {
         println!("==> cargo xtask release {}", command.join(" "));

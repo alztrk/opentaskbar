@@ -21,7 +21,7 @@ fn wix_output(root: &Path, tool: &Path, args: &[&str]) -> Result<String, String>
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-fn resolve_wix(root: &Path, install: bool) -> Result<PathBuf, String> {
+pub(super) fn resolve_wix(root: &Path, install: bool) -> Result<PathBuf, String> {
     let directory = root.join(format!("artifacts/tools/wix-{WIX_VERSION}"));
     let local = directory.join("wix.exe");
     let global = std::env::var_os("USERPROFILE")

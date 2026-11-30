@@ -92,3 +92,30 @@ pub(super) fn generate(output: &Path, tag: &str) -> Result<(), String> {
     println!("{message}");
     Ok(())
 }
+
+pub(super) fn validate_command(args: &[String]) -> Result<(), String> {
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!("Usage: cargo xtask release validate-manifests --tag TAG");
+        return Ok(());
+    }
+    let tag = crate::option(args, "tag").ok_or("--tag is required")?;
+    crate::version::parse_tag(&tag).ok_or("invalid release tag")?;
+    let root = crate::repo_root();
+    let output = root.join("artifacts/release");
+    super::archive::verify(&output)?;
+    crate::manifests::run(Some(tag.clone()), None).map_err(|errors| errors.join("\n"))?;
+    let stage = super::workspace::Stage::new(&root.join("artifacts"), "winget-validate")?;
+    for (suffix, name) in [
+        ("winget-version.yaml", "OpenTaskbar.OpenTaskbar.yaml"),
+        ("winget-installer.yaml", "OpenTaskbar.OpenTaskbar.installer.yaml"),
+        ("winget-default.yaml", "OpenTaskbar.OpenTaskbar.locale.en-US.yaml"),
+    ] {
+        fs::copy(output.join(format!("OpenTaskbar-{tag}-{suffix}")), stage.path().join(name))
+            .map_err(|error| error.to_string())?;
+    }
+    super::execute(
+        &root,
+        Path::new("winget"),
+        &["validate", stage.path().to_str().ok_or("invalid validation directory")?],
+    )
+}

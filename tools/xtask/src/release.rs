@@ -14,6 +14,7 @@ Commands:
   package    Create release archives, checksums and metadata
   verify     Verify release checksums
   manifests  Generate and verify winget and Scoop manifests
+  validate-manifests  Validate generated YAML with winget
   msi        Build unsigned MSI and language transforms
   msix       Build unsigned Microsoft Store MSIX
   help       Show help
@@ -155,7 +156,9 @@ fn build(options: &Options) -> Result<(), String> {
 }
 
 mod archive;
+mod cli;
 mod descriptors;
+mod doctor;
 mod installer;
 mod pipeline;
 mod provenance;
@@ -163,6 +166,11 @@ mod store;
 mod workspace;
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
+    if let Some(command) = args.first()
+        && !matches!(command.as_str(), "help" | "--help" | "-h")
+    {
+        cli::validate(command, &args[1..])?;
+    }
     let read_only = args.iter().any(|arg| matches!(arg.as_str(), "--help" | "-h" | "--dry-run"))
         || matches!(args.first().map(String::as_str), None | Some("help" | "doctor" | "verify"));
     if read_only {
@@ -190,17 +198,12 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         Some("msi") => installer::run(&args[1..]),
         Some("msix") => store::run(&args[1..]),
         Some("manifests") => descriptors::run(&args[1..]),
-        Some("doctor") if args.len() == 1 => {
-            let root = crate::repo_root();
-            execute(&root, Path::new("cargo"), &["--version"])?;
-            execute(&root, Path::new("rustup"), &["--version"])?;
-            println!("Windows build host: {}", cfg!(windows));
-            println!(
-                "UPX available: {}",
-                root.join("tools/upx/upx.exe").is_file()
-            );
+        Some("validate-manifests") => descriptors::validate_command(&args[1..]),
+        Some("doctor") if args[1..].iter().any(|arg| arg == "--help" || arg == "-h") => {
+            println!("Usage: cargo xtask release doctor");
             Ok(())
         }
+        Some("doctor") => doctor::run(),
         Some(command) => Err(format!("unknown release command: {command}; use --help")),
     }
 }

@@ -96,7 +96,7 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
 
 pub(super) fn package(args: &[String]) -> Result<(), String> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("Usage: cargo xtask release package --tag TAG [--commit SHA] [--dry-run]");
+        println!("Usage: cargo xtask release package --tag TAG [--commit SHA] [--complete] [--prerelease] [--dry-run]");
         return Ok(());
     }
     let tag = crate::option(args, "tag").ok_or("--tag is required")?;

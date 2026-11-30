@@ -33,14 +33,16 @@ fn checksums(directory: &Path) -> Result<BTreeMap<String, String>, String> {
     let mut map = BTreeMap::new();
     for line in lines {
         let Some((hash, asset)) = line.split_once(" *") else {
-            continue;
+            return Err(format!("malformed checksum row: {line}"));
         };
         let valid_hash = hash.len() == 64
             && hash
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
-        if valid_hash && !asset.is_empty() {
-            map.insert(asset.to_owned(), hash.to_owned());
+        if !valid_hash || asset.is_empty() || asset.contains(['/', '\\', ':'])
+            || map.insert(asset.to_owned(), hash.to_owned()).is_some()
+        {
+            return Err(format!("invalid or duplicate checksum row: {line}"));
         }
     }
     Ok(map)
@@ -179,11 +181,9 @@ pub fn run(tag: Option<String>, output_dir: Option<String>) -> Result<String, Ve
     if urls.len() != 2 || sha_lines.len() != 2 {
         failures.push("winget must have one URL and hash per architecture.".to_owned());
     }
-    for (url, hash) in urls.iter().zip(sha_lines.iter()) {
+    for ((url, hash), arch) in urls.iter().zip(sha_lines.iter()).zip(["x64", "x86"]) {
         let asset = asset_name(url);
-        if !url.starts_with(&format!(
-            "https://github.com/alztrk/opentaskbar/releases/download/{tag}/"
-        )) {
+        if url != &format!("https://github.com/alztrk/opentaskbar/releases/download/{tag}/OpenTaskbar-{tag}-win-{arch}.msi") {
             failures.push(format!(
                 "winget installer URL must point at the {tag} release: {asset}"
             ));
@@ -211,7 +211,7 @@ pub fn run(tag: Option<String>, output_dir: Option<String>) -> Result<String, Ve
         failures.push("Scoop must create an OpenTaskbar shortcut.".to_owned());
     }
     let architectures = scoop.get("architecture");
-    for key in ["64bit", "32bit"] {
+    for (key, arch) in [("64bit", "x64"), ("32bit", "x86")] {
         let Some(block) = architectures.and_then(|value| value.get(key)) else {
             failures.push(format!("Scoop is missing the {key} architecture."));
             continue;
@@ -221,7 +221,7 @@ pub fn run(tag: Option<String>, output_dir: Option<String>) -> Result<String, Ve
             continue;
         };
         let asset = asset_name(url);
-        if !url.contains(&format!("/{tag}/")) {
+        if url != format!("https://github.com/alztrk/opentaskbar/releases/download/{tag}/OpenTaskbar-{tag}-win-{arch}.zip") {
             failures.push(format!(
                 "Scoop URL must point at the {tag} release: {asset}"
             ));
