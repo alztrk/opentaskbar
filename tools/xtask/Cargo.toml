@@ -11,6 +11,8 @@ publish = false
 workspace = true
 
 [dependencies]
+roxmltree = "0.21"
 serde_json.workspace = true
 sha2.workspace = true
+toml = "1"
 zip.workspace = true

@@ -411,11 +411,45 @@ fn read_catalog(path: &Path) -> Result<Catalog, String> {
     Ok(catalog)
 }
 
+fn validate_msix_languages(root: &Path) -> Result<(), String> {
+    use std::collections::BTreeSet;
+    let xml = fs::read_to_string(root.join("packaging/msix/AppxManifest.Rust.xml"))
+        .map_err(|error| error.to_string())?;
+    let doc = roxmltree::Document::parse(&xml).map_err(|error| error.to_string())?;
+    let resources = doc.root_element().children()
+        .find(|node| node.has_tag_name("Resources")).ok_or("missing MSIX Resources")?;
+    let mut declared = BTreeSet::new();
+    for node in resources.children().filter(|node| node.has_tag_name("Resource")) {
+        let language = node.attribute("Language").ok_or("MSIX Resource has no language")?;
+        if !declared.insert(language.to_ascii_lowercase()) {
+            return Err(format!("duplicate MSIX language: {language}"));
+        }
+    }
+    let mut embedded = BTreeSet::new();
+    for entry in fs::read_dir(root.join("crates/opentaskbar-core/locales"))
+        .map_err(|error| error.to_string())?
+    {
+        let path = entry.map_err(|error| error.to_string())?.path();
+        if path.extension().and_then(|extension| extension.to_str()) == Some("json") {
+            let name = path.file_stem().and_then(|name| name.to_str()).ok_or("invalid locale filename")?;
+            embedded.insert(name.to_ascii_lowercase());
+        }
+    }
+    let expected = LANGS.iter().map(|language| language.to_ascii_lowercase()).collect::<BTreeSet<_>>();
+    if declared != expected || embedded != expected {
+        return Err(format!("MSIX and embedded locale mismatch: declared={declared:?}, embedded={embedded:?}"));
+    }
+    Ok(())
+}
+
 pub fn run() -> Result<String, Vec<String>> {
     let root = repo_root();
     let reference_dir = root.join("tests/reference/locales");
     let rust_dir = root.join("crates/opentaskbar-core/locales");
     let mut failures = Vec::new();
+    if let Err(error) = validate_msix_languages(&root) {
+        failures.push(error);
+    }
     let mut reference = BTreeMap::new();
     let mut rust = BTreeMap::new();
 

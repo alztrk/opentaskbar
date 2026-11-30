@@ -23,37 +23,20 @@ pub(crate) fn parse_tag(tag: &str) -> Option<(&str, &str)> {
     channel_ok.then_some((base, channel))
 }
 
-fn cargo_workspace_version(text: &str) -> Option<&str> {
-    let mut in_section = false;
-    for line in text.lines() {
-        let line = line.trim();
-        if line.starts_with('[') {
-            in_section = line == "[workspace.package]";
-            continue;
-        }
-        if !in_section {
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("version")
-            && let Some(value) = rest.trim_start().strip_prefix('=')
-            && let Some(version) = value
-                .trim()
-                .strip_prefix('"')
-                .and_then(|v| v.strip_suffix('"'))
-        {
-            return Some(version);
-        }
-    }
-    None
+fn cargo_workspace_version(text: &str) -> Option<String> {
+    let table = text.parse::<toml::Table>().ok()?;
+    table.get("workspace")?.get("package")?.get("version")?.as_str().map(str::to_owned)
 }
 
-fn msix_identity_version(text: &str) -> Option<&str> {
-    let start = text.find("<Identity")?;
-    let end = start + text[start..].find('>')?;
-    let tag = &text[start..end];
-    let marker = "Version=\"";
-    let at = tag.find(marker)? + marker.len();
-    tag[at..].split('"').next()
+fn msix_identity_version(text: &str) -> Option<String> {
+    let doc = roxmltree::Document::parse(text).ok()?;
+    let root = doc.root_element();
+    let identity = if root.has_tag_name("Identity") {
+        root
+    } else {
+        root.children().find(|node| node.has_tag_name("Identity"))?
+    };
+    identity.attribute("Version").map(str::to_owned)
 }
 
 fn read(path: &std::path::Path) -> Result<String, String> {
@@ -86,8 +69,8 @@ pub fn run(tag_override: Option<&str>) -> Result<String, Vec<String>> {
         Ok(text) => text,
         Err(error) => return Err(vec![error]),
     };
-    let cargo_version = cargo_workspace_version(&cargo_text).unwrap_or("<missing>");
-    let msix_version = msix_identity_version(&msix_text).unwrap_or("<missing>");
+    let cargo_version = cargo_workspace_version(&cargo_text).unwrap_or_else(|| "<missing>".to_owned());
+    let msix_version = msix_identity_version(&msix_text).unwrap_or_else(|| "<missing>".to_owned());
 
     let expected_cargo = format!("{base}-{channel}");
     let expected_msix = format!("{base}.0");
@@ -128,9 +111,9 @@ mod tests {
     fn version_sources_are_read_from_their_declared_sections() {
         let cargo =
             "[workspace]\nversion = \"9.9.9\"\n\n[workspace.package]\nversion = \"0.3.5-dev.1\"\n";
-        assert_eq!(cargo_workspace_version(cargo), Some("0.3.5-dev.1"));
+        assert_eq!(cargo_workspace_version(cargo).as_deref(), Some("0.3.5-dev.1"));
         let msix =
             "<Identity\n Name=\"X\"\n Version=\"0.3.5.0\"\n ProcessorArchitecture=\"x64\" />";
-        assert_eq!(msix_identity_version(msix), Some("0.3.5.0"));
+        assert_eq!(msix_identity_version(msix).as_deref(), Some("0.3.5.0"));
     }
 }

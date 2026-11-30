@@ -44,16 +44,16 @@ fn copy_tree(source: &Path, destination: &Path) -> std::io::Result<()> {
 }
 
 fn attribute(xml: &str, name: &str, value: &str) -> Result<String, String> {
-    let identity = xml.find("<Identity").ok_or("missing MSIX Identity")?;
-    let end = xml[identity..].find('>').ok_or("invalid Identity")? + identity;
-    let marker = format!("{name}=\"");
-    let start = xml[identity..end]
-        .find(&marker)
-        .ok_or_else(|| format!("missing Identity {name}"))?
-        + identity
-        + marker.len();
-    let finish = xml[start..end].find('"').ok_or("invalid attribute")? + start;
-    Ok(format!("{}{value}{}", &xml[..start], &xml[finish..]))
+    let doc = roxmltree::Document::parse(xml).map_err(|error| error.to_string())?;
+    let identity = doc.root_element().children()
+        .find(|node| node.has_tag_name("Identity"))
+        .ok_or("missing MSIX Identity")?;
+    let range = identity.attribute_node(name)
+        .ok_or_else(|| format!("missing Identity {name}"))?.range_value();
+    let mut updated = xml.to_owned();
+    updated.replace_range(range, value);
+    roxmltree::Document::parse(&updated).map_err(|error| error.to_string())?;
+    Ok(updated)
 }
 
 pub(super) fn run(args: &[String]) -> Result<(), String> {
