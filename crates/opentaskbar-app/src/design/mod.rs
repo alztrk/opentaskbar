@@ -306,11 +306,6 @@ pub fn level_color(p: &Palette, ratio: f32) -> Rgb {
     }
 }
 
-/// Computes dock widget chip height automatically from the live dock pill height (`WidgetHeight = 46`).
-pub fn widget_height_dips(pill_h_dips: f32) -> f32 {
-    (pill_h_dips - 10.0).clamp(32.0, 56.0)
-}
-
 #[cfg(test)]
 #[path = "../../tests/unit/design/mod_tests.rs"]
 mod tests;
