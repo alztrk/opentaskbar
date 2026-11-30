@@ -318,13 +318,46 @@ pub(super) fn verify(output: &Path) -> Result<(), String> {
 
 pub(super) fn verify_command(args: &[String]) -> Result<(), String> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("Usage: cargo xtask release verify");
+        println!("Usage: cargo xtask release verify [--tag TAG] [--commit SHA] [--complete]");
         return Ok(());
     }
-    if !args.is_empty() {
-        return Err("verify accepts no options".to_owned());
+    let output = crate::repo_root().join("artifacts/release");
+    verify(&output)?;
+    let manifest: Value = serde_json::from_slice(
+        &fs::read(output.join("release-manifest.json")).map_err(|error| error.to_string())?,
+    ).map_err(|error| error.to_string())?;
+    for (option, field) in [("tag", "tag"), ("commit", "commit")] {
+        if let Some(value) = crate::option(args, option)
+            && manifest[field].as_str() != Some(value.as_str())
+        {
+            return Err(format!("release manifest {field} mismatch"));
+        }
     }
-    verify(&crate::repo_root().join("artifacts/release"))
+    if crate::flag(args, "complete") {
+        let tag = manifest["tag"].as_str().ok_or("missing manifest tag")?;
+        let (version, _) = crate::version::parse_tag(tag).ok_or("invalid manifest tag")?;
+        let mut expected = std::collections::BTreeSet::new();
+        let cultures = super::installer::cultures(&crate::repo_root())?;
+        for arch in ["x64", "x86"] {
+            let base = format!("OpenTaskbar-{tag}-win-{arch}");
+            for ext in ["exe", "zip", "msi"] {
+                expected.insert(format!("{base}.{ext}"));
+            }
+            for culture in cultures.iter().filter(|culture| culture.as_str() != "en-US") {
+                expected.insert(format!("{base}-{culture}.mst"));
+            }
+            expected.insert(format!("OpenTaskbar_{version}.0_{arch}.msix"));
+        }
+        let entries = manifest["assets"].as_array().ok_or("missing manifest assets")?;
+        let actual = entries.iter().map(|entry| {
+            entry["name"].as_str().map(str::to_owned).ok_or("missing asset name")
+        }).collect::<Result<std::collections::BTreeSet<_>, _>>()?;
+        if actual != expected {
+            return Err("release asset inventory is incomplete or unexpected".to_owned());
+        }
+        crate::manifests::run(Some(tag.to_owned()), None).map_err(|errors| errors.join("\n"))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

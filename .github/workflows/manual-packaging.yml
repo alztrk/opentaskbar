@@ -63,7 +63,7 @@ jobs:
 
       - name: Toolchain (i686 target)
         working-directory: .
-        shell: pwsh
+        shell: bash
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
@@ -77,10 +77,9 @@ jobs:
       # for this target, validates its PE machine, and embeds it in the app EXE.
       - name: Verify x86 portable EXE (embedded watchdog included)
         working-directory: .
-        shell: pwsh
+        shell: bash
         run: |
           cargo xtask release build --arch x86 --skip-target-install
-          if ($LASTEXITCODE -ne 0) { throw 'Portable build failed' }
           cargo xtask gate portable --output-dir artifacts/release --executable-name OpenTaskbar-x86.exe
 
   msi-installer:
@@ -97,7 +96,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Toolchain
-        shell: pwsh
+        shell: bash
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
@@ -110,23 +109,16 @@ jobs:
       # ICEs, Destination Folder dialog, per-user scope and a real silent
       # install/uninstall into a custom directory.
       - name: Build and verify MSI installers
-        shell: pwsh
+        shell: bash
         working-directory: .
         run: |
-          foreach ($runtime in @('${{ matrix.runtime }}')) {
-            $arch = ($runtime -split '-')[-1]
-            $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq 'opentaskbar-xtask' | Select-Object -ExpandProperty version
-            $tag = "v$version"
-            cargo xtask release build --arch $arch
-            if ($LASTEXITCODE -ne 0) { throw 'Portable build failed' }
-            cargo xtask release msi --arch $arch --tag $tag --install-tool
-            if ($LASTEXITCODE -ne 0) { throw 'MSI build failed' }
-            $packages = @(Get-ChildItem -LiteralPath artifacts/msi-rust -Filter "OpenTaskbar-*-win-$arch.msi" -File)
-            if ($packages.Count -ne 1) { throw "Expected one $arch MSI, found $($packages.Count)." }
-            $transforms = @(Get-ChildItem -LiteralPath artifacts/msi-rust -Filter "OpenTaskbar-*-win-$arch-tr-TR.mst" -File)
-            if ($transforms.Count -ne 1) { throw "Expected one $arch tr-TR transform, found $($transforms.Count)." }
-            cargo xtask gate msi --msi-path "$($packages[0].FullName)" --architecture $arch --smoke-install --transform "$($transforms[0].FullName)"
-          }
+          runtime='${{ matrix.runtime }}'
+          arch="${runtime#win-}"
+          tag=$(cargo xtask release tag)
+          cargo xtask release build --arch "$arch"
+          cargo xtask release msi --arch "$arch" --tag "$tag" --install-tool
+          cargo xtask gate msi --msi-path "artifacts/msi-rust/OpenTaskbar-$tag-win-$arch.msi" --architecture "$arch" --smoke-install --transform "artifacts/msi-rust/OpenTaskbar-$tag-win-$arch-tr-TR.mst"
+
 
   msi-gate:
     name: MSI installer (selected architectures)
@@ -148,11 +140,13 @@ jobs:
         target: ${{ fromJSON(inputs.release_x64 && inputs.release_x86 && '["x86_64-pc-windows-msvc","i686-pc-windows-msvc"]' || inputs.release_x64 && '["x86_64-pc-windows-msvc"]' || '["i686-pc-windows-msvc"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - run: rustup target add ${{ matrix.target }}
+      - shell: bash
+        run: rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: release-${{ matrix.target }}
-      - run: cargo build --workspace --release --target ${{ matrix.target }}
+      - shell: bash
+        run: cargo build --locked -p opentaskbar-app --release --target ${{ matrix.target }}
 
   msix:
     needs: authorize
@@ -168,15 +162,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: msix-${{ matrix.runtime }}
-      - shell: pwsh
+      - shell: bash
         run: |
-          $arch = ('${{ matrix.runtime }}' -split '-')[-1]
-          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq 'opentaskbar-xtask' | Select-Object -ExpandProperty version
-          cargo xtask release build --arch $arch
-          if ($LASTEXITCODE -ne 0) { throw 'Portable build failed' }
-          cargo xtask release msix --arch $arch --tag "v$version"
-          if ($LASTEXITCODE -ne 0) { throw 'MSIX build failed' }
-          if (-not (Get-ChildItem artifacts/msix-rust -Filter '*.msix' -File)) { throw 'MSIX missing' }
+          runtime='${{ matrix.runtime }}'
+          arch="${runtime#win-}"
+          tag=$(cargo xtask release tag)
+          cargo xtask release build --arch "$arch"
+          cargo xtask release msix --arch "$arch" --tag "$tag"
+          compgen -G 'artifacts/msix-rust/*.msix' > /dev/null
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: msix-${{ matrix.runtime }}
@@ -192,23 +185,28 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Rust toolchain
-        run: rustup toolchain install stable --profile minimal
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: native-release-full
       - name: Build and verify complete release
-        shell: pwsh
+        shell: bash
         run: |
-          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq 'opentaskbar-xtask' | Select-Object -ExpandProperty version
-          $tag = "v$version"
-          cargo xtask release all --tag $tag --install-tool --commit $env:GITHUB_SHA
-          if ($LASTEXITCODE -ne 0) { throw 'Native release pipeline failed' }
-          foreach ($arch in @('x64', 'x86')) {
-            cargo xtask gate portable --output-dir artifacts/release --executable-name "OpenTaskbar-$arch.exe"
-            if ($LASTEXITCODE -ne 0) { throw "Portable gate failed for $arch" }
-            cargo xtask gate msi --msi-path "artifacts/msi-rust/OpenTaskbar-$tag-win-$arch.msi" --architecture $arch --smoke-install --transform "artifacts/msi-rust/OpenTaskbar-$tag-win-$arch-tr-TR.mst"
-            if ($LASTEXITCODE -ne 0) { throw "MSI smoke test failed for $arch" }
-          }
+          tag=$(cargo xtask release tag)
+          cargo xtask release all --tag "$tag" --install-tool --commit "$GITHUB_SHA"
+          for arch in x64 x86; do
+            cargo xtask gate portable --output-dir artifacts/release --executable-name "OpenTaskbar-$arch.exe" --architecture "$arch"
+            cargo xtask gate msi --msi-path "artifacts/msi-rust/OpenTaskbar-$tag-win-$arch.msi" --architecture "$arch" --smoke-install --transform "artifacts/msi-rust/OpenTaskbar-$tag-win-$arch-tr-TR.mst"
+          done
+          cargo xtask release verify --complete --tag "$tag" --commit "$GITHUB_SHA"
+          if command -v winget >/dev/null 2>&1; then
+            cargo xtask release validate-manifests --tag "$tag"
+          else
+            echo "::warning::WinGet unavailable on runner; run release validate-manifests on a Windows PC."
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: native-release-smoke

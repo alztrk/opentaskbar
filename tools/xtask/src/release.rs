@@ -10,6 +10,7 @@ Commands:
   all        Build and package both architectures
   build      Build a portable Windows executable
   doctor     Check build tools
+  tag        Print the current workspace release tag
   clean      Remove generated release outputs (requires --yes)
   package    Create release archives, checksums and metadata
   verify     Verify release checksums
@@ -172,7 +173,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         cli::validate(command, &args[1..])?;
     }
     let read_only = args.iter().any(|arg| matches!(arg.as_str(), "--help" | "-h" | "--dry-run"))
-        || matches!(args.first().map(String::as_str), None | Some("help" | "doctor" | "verify"));
+        || matches!(args.first().map(String::as_str), None | Some("help" | "doctor" | "verify" | "tag"));
     if read_only {
         return dispatch(args);
     }
@@ -204,6 +205,10 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("doctor") => doctor::run(),
+        Some("tag") => {
+            println!("v{}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         Some(command) => Err(format!("unknown release command: {command}; use --help")),
     }
 }

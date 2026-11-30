@@ -17,7 +17,8 @@ pub(super) fn validate(command: &str, args: &[String]) -> Result<(), String> {
         ),
         "manifests" | "validate-manifests" => (&["--tag"], &[]),
         "clean" => (&[], &["--yes", "--dry-run"]),
-        "verify" | "doctor" => (&[], &[]),
+        "verify" => (&["--tag", "--commit"], &["--complete"]),
+        "doctor" | "tag" => (&[], &[]),
         _ => return Err(format!("unknown release command: {command}; use --help")),
     };
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
@@ -38,7 +39,7 @@ pub(super) fn validate(command: &str, args: &[String]) -> Result<(), String> {
             return Err(format!("unknown option for {command}: {arg}"));
         }
     }
-    if values.contains(&"--tag") && !seen.contains("--tag") {
+    if command != "verify" && values.contains(&"--tag") && !seen.contains("--tag") {
         return Err(format!("{command} requires --tag TAG"));
     }
     Ok(())
