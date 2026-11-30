@@ -8,7 +8,7 @@
   WixUI_InstallDir gives the user a Destination Folder page with Browse, so
   any writable directory can be chosen. No elevation is required.
 
-  Build-time variables (supplied by scripts/release.ps1 -Step msi):
+  Build-time variables (supplied by cargo xtask release msi):
     Platform  - x64 or x86 (selects the matching upgrade/component GUIDs)
     Version   - numeric X.Y.Z.N from the tag (N: 0 dev, 1 stable)
     Payload   - full path to the portable EXE to embed

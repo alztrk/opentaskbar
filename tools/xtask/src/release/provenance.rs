@@ -65,3 +65,24 @@ pub(super) fn check(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_wrong_commit_and_changed_payload() {
+        let stage = super::super::workspace::Stage::new(&std::env::temp_dir(), "provenance-test")
+            .expect("temporary test directory");
+        let root = stage.path();
+        let payload = root.join("payload.exe");
+        let installer = root.join("installer.msi");
+        fs::write(&payload, b"payload").expect("fixture");
+        fs::write(&installer, b"installer").expect("fixture");
+        record(root, &installer, "commit-one", Some(&payload)).expect("stamp");
+        assert!(check(root, &installer, "commit-one", Some(&payload)).is_ok());
+        assert!(check(root, &installer, "commit-two", Some(&payload)).is_err());
+        fs::write(&payload, b"other").expect("modified payload");
+        assert!(check(root, &installer, "commit-one", Some(&payload)).is_err());
+    }
+}

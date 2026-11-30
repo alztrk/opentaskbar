@@ -378,4 +378,42 @@ mod tests {
             notes("## 1.0.0\n\n## Unreleased\nFix\n", "v1.0.0-stable", "1.0.0").contains("Fix")
         );
     }
+
+    #[test]
+    fn deterministic_zip_and_entry_integrity() {
+        let stage = super::super::workspace::Stage::new(&std::env::temp_dir(), "zip-test")
+            .expect("temporary test directory");
+        let path = stage.path();
+        let input = path.join("input.txt");
+        fs::write(&input, "release payload").expect("fixture");
+        let first = path.join("first.zip");
+        let second = path.join("second.zip");
+        archive(&first, &[("payload.txt", &input)]).expect("first archive");
+        archive(&second, &[("payload.txt", &input)]).expect("second archive");
+        assert_eq!(file_hash(&first), file_hash(&second));
+    }
+
+    #[test]
+    fn rejects_tampered_and_duplicate_checksum_inventory() {
+        let stage = super::super::workspace::Stage::new(&std::env::temp_dir(), "inventory-test")
+            .expect("temporary test directory");
+        let path = stage.path();
+        let file = path.join("payload.exe");
+        fs::write(&file, b"payload").expect("fixture");
+        let entry = asset(&file, "x64", "rust-executable").expect("asset");
+        let digest = file_hash(&file).expect("hash");
+        let row = format!("{digest} *payload.exe\n");
+        write(&path.join("checksums.txt"), &row).expect("checksum");
+        write(
+            &path.join("release-manifest.json"),
+            &json!({"assets": [entry]}).to_string(),
+        ).expect("manifest");
+        assert!(verify(path).is_ok());
+        write(&path.join("checksums.txt"), &row.repeat(2)).expect("duplicate");
+        assert!(verify(path).is_err());
+        write(&path.join("checksums.txt"), &row).expect("restore checksum");
+        fs::write(&file, b"modified").expect("tamper fixture");
+        assert!(verify(path).is_err());
+    }
+
 }

@@ -188,14 +188,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: linux-xtask
-      - name: Release script regression checks
-        shell: pwsh
-        run: ./scripts/release/tests/Smoke.Tests.ps1
       - name: Native release CLI regression checks
         run: |
           cargo test --locked -p opentaskbar-xtask release::
           cargo xtask release --help
-          cargo xtask release all --tag v0.3.5-dev.1 --dry-run
+          cargo xtask release all --tag "$(cargo xtask release tag)" --dry-run
+          cargo xtask release clean --dry-run
       - run: cargo fmt --all -- --check
       - run: cargo xtask gate policy
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2

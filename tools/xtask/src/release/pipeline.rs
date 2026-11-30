@@ -52,7 +52,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         package.push("--prerelease");
     }
     commands.push(package);
-    commands.push(vec!["verify"]);
+    commands.push(vec!["verify", "--complete", "--tag", tag]);
 
     let started = std::time::Instant::now();
     for command in commands {

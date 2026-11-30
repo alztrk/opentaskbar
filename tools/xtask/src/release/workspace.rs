@@ -104,3 +104,28 @@ pub(super) fn clean(args: &[String]) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn promotion_replaces_old_bundle_and_lock_is_exclusive() {
+        let directory = Stage::new(&std::env::temp_dir(), "release-workspace-test")
+            .expect("test directory");
+        let root = directory.path();
+        let lock = Lock::acquire(root).expect("first lock");
+        assert!(Lock::acquire(root).is_err());
+        drop(lock);
+        assert!(Lock::acquire(root).is_ok());
+        let live = root.join("artifacts/release");
+        fs::create_dir(&live).expect("existing release");
+        fs::write(live.join("old"), b"old").expect("old bundle");
+        let stage = Stage::new(&root.join("artifacts"), "new-bundle").expect("stage");
+        fs::write(stage.path().join("new"), b"new").expect("new bundle");
+        stage.promote(&live).expect("promotion");
+        assert!(live.join("new").is_file());
+        assert!(!live.join("old").exists());
+        assert!(!live.with_extension("backup").exists());
+    }
+}
