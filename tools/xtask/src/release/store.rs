@@ -4,8 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn sdk_tool() -> Result<PathBuf, String> {
-    let base = std::env::var_os("ProgramFiles(x86)")
-        .ok_or("ProgramFiles(x86) is unavailable")?;
+    let base = std::env::var_os("ProgramFiles(x86)").ok_or("ProgramFiles(x86) is unavailable")?;
     let bin = PathBuf::from(base).join("Windows Kits/10/bin");
     let mut candidates = Vec::new();
     for entry in fs::read_dir(bin).map_err(|error| error.to_string())? {
@@ -102,7 +101,11 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         let xml = fs::read_to_string(root.join("packaging/msix/AppxManifest.Rust.xml"))
             .map_err(|e| e.to_string())?;
-        let xml = attribute(&attribute(&xml, "Version", &version)?, "ProcessorArchitecture", arch)?;
+        let xml = attribute(
+            &attribute(&xml, "Version", &version)?,
+            "ProcessorArchitecture",
+            arch,
+        )?;
         fs::write(staging.join("AppxManifest.xml"), xml).map_err(|e| e.to_string())?;
         let destination = output.join(format!("OpenTaskbar_{version}_{arch}.msix"));
         super::execute(
