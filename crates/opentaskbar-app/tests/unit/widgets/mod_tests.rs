@@ -1,21 +1,72 @@
 use super::*;
 
+const EXPECTED_BUILTIN_CATALOG_WIDGETS: &[(&str, &str)] = &[
+    ("clock", "Time & Weather"),
+    ("weather", "Time & Weather"),
+    ("dayprogress", "Time & Weather"),
+    ("stopwatch", "Time & Weather"),
+    ("countdown", "Time & Weather"),
+    ("stats", "System & Hardware"),
+    ("netspeed", "System & Hardware"),
+    ("battery", "System & Hardware"),
+    ("bluetoothbattery", "System & Hardware"),
+    ("storage", "System & Hardware"),
+    ("aiusage_claude", "AI Quotas"),
+    ("aiusage_codex", "AI Quotas"),
+    ("aiusage_opencode", "AI Quotas"),
+    ("aiusage_copilot", "AI Quotas"),
+    ("aiusage_deepseek", "AI Quotas"),
+    ("aiusage_openrouter", "AI Quotas"),
+    ("aiusage_cursor", "AI Quotas"),
+    ("media", "Media & Controls"),
+    ("audio", "Media & Controls"),
+    ("quicksettings", "Media & Controls"),
+    ("keyboard", "Media & Controls"),
+    ("focus", "Productivity"),
+    ("screenshot", "Productivity"),
+];
+
 #[test]
-fn all_22_widgets_registered_with_valid_categories() {
+fn builtin_catalog_entries_have_valid_categories() {
+    let catalog: Vec<_> = registry::BUILTINS
+        .iter()
+        .filter(|widget| widget.catalog)
+        .collect();
+    let expected_ids: std::collections::HashSet<_> = EXPECTED_BUILTIN_CATALOG_WIDGETS
+        .iter()
+        .map(|(id, _)| *id)
+        .collect();
+    let actual_ids: std::collections::HashSet<_> = catalog.iter().map(|widget| widget.id).collect();
+
     assert_eq!(
-        catalog().len(),
-        opentaskbar_core::settings::CATALOG_WIDGET_COUNT
+        catalog.len(),
+        actual_ids.len(),
+        "built-in catalog contains duplicate IDs"
     );
-    let mut seen = std::collections::HashSet::new();
-    for w in catalog() {
-        assert!(seen.insert(w.id), "duplicate widget id {}", w.id);
-        assert!(
-            WIDGET_CATEGORIES.contains(&w.category),
-            "unknown category {} for {}",
-            w.category,
-            w.id
+    assert_eq!(
+        actual_ids, expected_ids,
+        "built-in catalog IDs differ from the expected inventory"
+    );
+
+    for &(id, expected_category) in EXPECTED_BUILTIN_CATALOG_WIDGETS {
+        let widget = registry::BUILTINS
+            .iter()
+            .find(|widget| widget.id == id)
+            .expect("expected built-in descriptor must exist");
+        assert!(widget.catalog, "{id} must be a catalog entry");
+        assert!(widget.dock_descriptor, "{id} must have a dock descriptor");
+        assert!(!widget.virtual_widget, "{id} must be a standard widget");
+        assert_eq!(
+            widget.category, expected_category,
+            "wrong category for {id}"
         );
-        assert!(w.width_dips >= 48.0);
+        assert!(
+            WIDGET_CATEGORIES.contains(&widget.category),
+            "unknown category {} for {}",
+            widget.category,
+            widget.id
+        );
+        assert!(widget.width_dips >= 48.0);
     }
     assert!(widget_descriptor("clock").is_some());
     assert!(widget_descriptor("aiusage_claude").is_some());
@@ -342,7 +393,7 @@ fn stats_top_processes_back_off_while_the_flyout_is_closed() {
 fn bluetooth_summary_pairs_reuse_the_cache_until_the_revision_moves() {
     let runtime = WidgetRuntime::default();
     let first = runtime.wireless_battery_summary_pairs();
-    assert!(first.is_empty());
+    assert_eq!(first, [] as [(std::string::String, u8); 0]);
     // Same (empty) revision: the cached Vec is reused verbatim.
     assert_eq!(runtime.wireless_battery_summary_pairs(), first);
 }
@@ -550,9 +601,9 @@ fn live_spec_rebuilds_clock_and_stats_from_current_state() {
             .any(|b| matches!(b, FlyoutBlock::Chart { .. }))
     );
     let stopwatch = runtime.live_spec("stopwatch", &settings, true);
-    assert!(!stopwatch.blocks.is_empty());
+    assert_ne!(stopwatch.blocks, [] as [FlyoutBlock; 0]);
     let countdown = runtime.live_spec("countdown", &settings, true);
-    assert!(!countdown.blocks.is_empty());
+    assert_ne!(countdown.blocks, [] as [FlyoutBlock; 0]);
 }
 
 #[test]
@@ -648,10 +699,16 @@ fn direct_clicks_open_flyout_for_all_flyout_widgets() {
             "{id} should open its flyout on direct click"
         );
     }
+    assert!(!widget_has_flyout("bluetoothbattery"));
     assert_eq!(
-        runtime.handle_direct_click("bluetoothbattery", 20.0, 244.0, &mut settings),
-        DirectClickOutcome::OpenFlyout,
-        "bluetoothbattery should open its flyout on body click"
+        runtime.handle_direct_click_with_launcher(
+            "bluetoothbattery",
+            20.0,
+            244.0,
+            &mut settings,
+            |uri| assert_eq!(uri, "ms-settings:bluetooth"),
+        ),
+        DirectClickOutcome::Handled
     );
     // Media is flyout-free: a body click is handled in place.
     assert!(!widget_has_flyout("media"));
@@ -706,7 +763,7 @@ fn middle_click_records_lap_when_running_and_resets_when_stopped() {
     assert!(runtime.handle_middle_click("stopwatch", &settings));
     assert_eq!(runtime.stopwatch_secs, 0);
     assert_eq!(runtime.stopwatch_cs, 0);
-    assert!(runtime.stopwatch_laps.is_empty());
+    assert_eq!(runtime.stopwatch_laps, [] as [(u64, u32); 0]);
     assert!(!runtime.handle_middle_click("unknown_widget", &settings));
 }
 
@@ -1070,14 +1127,14 @@ fn widget_width_applies_density_without_preview_floor() {
 }
 
 #[test]
-fn island_detail_spec_covers_all_22_builtin_widgets_with_localized_titles() {
+fn island_detail_spec_covers_builtin_catalog_widgets_with_localized_titles() {
     let mut runtime = WidgetRuntime::default();
     let settings = DockSettings::default();
-    let builtins: Vec<&str> = catalog().iter().map(|w| w.id).collect();
-    assert_eq!(
-        builtins.len(),
-        opentaskbar_core::settings::CATALOG_WIDGET_COUNT
-    );
+    let builtins: Vec<&str> = registry::BUILTINS
+        .iter()
+        .filter(|widget| widget.catalog)
+        .map(|widget| widget.id)
+        .collect();
     for id in builtins {
         let spec = runtime.island_detail_spec(id, &settings);
         assert_eq!(spec.widget_id, id);
@@ -1100,7 +1157,7 @@ fn island_detail_spec_covers_all_22_builtin_widgets_with_localized_titles() {
     assert_eq!(runtime.stopwatch_laps.len(), 1);
     assert!(runtime.handle_island_detail_action("stopwatch", "reset", &settings));
     assert!(!runtime.stopwatch_running);
-    assert!(runtime.stopwatch_laps.is_empty());
+    assert_eq!(runtime.stopwatch_laps, [] as [(u64, u32); 0]);
 
     let prev_cd = runtime.countdown_remaining_secs;
     assert!(runtime.handle_island_detail_action("countdown", "add_1m", &settings));
@@ -1223,7 +1280,7 @@ fn app_groups_flyout_renders_group_headers_member_rows_and_icons() {
 fn app_groups_flyout_handles_empty_groups_cleanly() {
     let (spec, actions) = build_app_groups_flyout_spec(&[], &[], false, |_| None);
     assert_eq!(spec.width_dips, 316.0);
-    assert!(actions.is_empty());
+    assert_eq!(actions, [] as [GroupFlyoutAction; 0]);
     assert_eq!(spec.blocks.len(), 1);
     assert!(matches!(&spec.blocks[0], FlyoutBlock::Note(_)));
 }

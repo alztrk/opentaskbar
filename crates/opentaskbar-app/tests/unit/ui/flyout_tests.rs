@@ -391,7 +391,7 @@ fn deferred_menu_candidate_carries_exact_screen_point() {
     post_menu_candidate(0, POINT { x: 5, y: 6 }, |hwnd, msg, x, y| {
         calls.push((hwnd, msg, unpack_point(x, y)));
     });
-    assert!(calls.is_empty());
+    assert_eq!(calls, [] as [(*mut std::ffi::c_void, u32, (i32, i32)); 0]);
 }
 
 #[test]
@@ -713,7 +713,7 @@ fn calendar_headers_and_leading_blanks_follow_the_culture() {
     assert_eq!(calendar_leading_blanks(1, 1), 0);
     assert_eq!(calendar_leading_blanks(0, 1), 1);
     assert_eq!(calendar_leading_blanks(6, 1), 2);
-    assert!(!weekday_short_label(1).is_empty());
+    assert_ne!(weekday_short_label(1), "");
     assert!(weekday_short_label(1).chars().count() <= 3);
 
     // The culture setting actually reaches the header order and labels.

@@ -82,6 +82,9 @@ pub fn clamp_scroll_top(top: usize, len: usize, viewport: usize) -> usize {
 /// Mirrors GPUI's `ScrollDelta::pixel_delta(px(SEARCH_ROW_H_PX))` followed by
 /// the same row rounding and clamp used by the wheel event handler, but stays
 /// free of window/app state so it can be unit tested exhaustively.
+///
+/// GPUI delivers negative `delta_px` when scrolling down (moving toward later
+/// rows) and positive `delta_px` when scrolling up (moving toward row 0).
 #[must_use]
 pub fn scroll_top_from_wheel(
     scroll_top: usize,
@@ -92,7 +95,7 @@ pub fn scroll_top_from_wheel(
     if delta_px == 0.0 {
         return clamp_scroll_top(scroll_top, len, viewport);
     }
-    let rows = (delta_px / SEARCH_ROW_H_PX).round() as isize;
+    let rows = (-delta_px / SEARCH_ROW_H_PX).round() as isize;
     clamp_scroll_top((scroll_top as isize + rows).max(0) as usize, len, viewport)
 }
 
@@ -229,7 +232,7 @@ pub fn searchable_dropdown(
     }
     trigger_left = trigger_left.child(
         div()
-            .text_size(px(fonts::scaled_size(12.0)))
+            .text_size(px(fonts::scaled_size(CONTROL_FONT_SIZE)))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(rgba(theme.text_primary))
             .overflow_hidden()
@@ -279,7 +282,7 @@ pub fn searchable_dropdown(
         let now = Instant::now();
         let scroll_id = id.clone();
         let fingerprint = options_fingerprint(options);
-        let (filtered, range) = SEARCH_LISTS.with(|lists| {
+        let (filtered, range, scroll_top) = SEARCH_LISTS.with(|lists| {
             let mut lists = lists.borrow_mut();
             let slot = lists.entry(scroll_id.clone()).or_default();
             let changed = slot.debounce.observe(&state.query, now);
@@ -313,6 +316,7 @@ pub fn searchable_dropdown(
                     SEARCH_VIEWPORT_ROWS,
                     SEARCH_OVERSCAN_ROWS,
                 ),
+                slot.scroll_top,
             )
         });
         let active_option_index = filtered.get(state.active).copied();
@@ -373,7 +377,7 @@ pub fn searchable_dropdown(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(fonts::scaled_size(12.0)))
+                .text_size(px(fonts::scaled_size(CONTROL_FONT_SIZE)))
                 .text_color(rgba(theme.text_secondary))
                 .child(placeholder)
         } else {
@@ -381,18 +385,19 @@ pub fn searchable_dropdown(
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
-                .text_size(px(fonts::scaled_size(12.0)))
+                .text_size(px(fonts::scaled_size(CONTROL_FONT_SIZE)))
                 .text_color(rgba(theme.text_primary))
                 .child(state.query.clone())
         };
 
         let menu_base = div()
+            .relative()
             .w(px(240.0))
             // Fixed viewport: only the virtualized slice exists in the tree.
             .h(px(SEARCH_MENU_H))
             .overflow_hidden()
             .p(px(4.0))
-            .rounded(px(10.0))
+            .rounded(px(POPOVER_RADIUS))
             .bg(rgba(theme.popover_bg))
             .border_1()
             .border_color(rgba(theme.border))
@@ -481,6 +486,21 @@ pub fn searchable_dropdown(
             ));
         }
 
+        if filtered.len() > SEARCH_VIEWPORT_ROWS {
+            let track = SEARCH_MENU_H - 46.0;
+            let thumb = (track * SEARCH_VIEWPORT_ROWS as f32 / filtered.len() as f32).max(16.0);
+            let fraction = scroll_top as f32 / (filtered.len() - SEARCH_VIEWPORT_ROWS) as f32;
+            menu_list = menu_list.child(
+                div()
+                    .absolute()
+                    .right(px(3.0))
+                    .top(px(39.0 + fraction * (track - thumb)))
+                    .w(px(3.0))
+                    .h(px(thumb))
+                    .rounded(px(2.0))
+                    .bg(rgba(theme.scrollbar_thumb)),
+            );
+        }
         wrap = wrap.child(dropdown_popover(menu_list, 32.0));
     }
 

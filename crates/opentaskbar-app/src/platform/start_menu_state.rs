@@ -56,6 +56,7 @@ const WINEVENT_SKIPOWNPROCESS: u32 = 0x0002;
 const OBJID_WINDOW: i32 = 0;
 const START_MENU_EXE: &str = "startmenuexperiencehost.exe";
 const SHELL_HOST_EXE: &str = "shellexperiencehost.exe";
+const SEARCH_EXES: [&str; 3] = ["searchhost.exe", "searchapp.exe", "searchui.exe"];
 const CORE_WINDOW_CLASS: &str = "windows.ui.core.corewindow";
 
 /// A press and its click belong to the same gesture for at most this long.
@@ -117,7 +118,23 @@ enum HostKind {
     None,
     StartExperience,
     ShellExperience,
+    SearchHost,
 }
+
+#[derive(Default)]
+struct SearchInner {
+    is_open: bool,
+    closed_at: Option<Instant>,
+    pressed_at: Option<Instant>,
+    window: usize,
+}
+
+static SEARCH_STATE: Mutex<SearchInner> = Mutex::new(SearchInner {
+    is_open: false,
+    closed_at: None,
+    pressed_at: None,
+    window: 0,
+});
 
 #[derive(Default)]
 struct Inner {
@@ -145,12 +162,11 @@ static PRESSED_ORIGIN: Mutex<(usize, (i32, i32, i32, i32))> = Mutex::new((0, (0,
 static CLOAK_HOOK: AtomicIsize = AtomicIsize::new(0);
 static FOREGROUND_HOOK: AtomicIsize = AtomicIsize::new(0);
 static INSTALL: Mutex<()> = Mutex::new(());
-type OpenedCallback = fn(usize, usize);
+type OpenedCallback = fn(usize, usize) -> bool;
 static ON_OPENED: Mutex<Option<OpenedCallback>> = Mutex::new(None);
-/// Debounce window for `EVENT_OBJECT_UNCLOAKED` bursts on the same Start HWND
-/// (e.g. rapid Windows-key spamming).
-const OPENED_DEBOUNCE: Duration = Duration::from_millis(100);
-static LAST_OPENED_NOTIFY: Mutex<Option<(usize, Instant)>> = Mutex::new(None);
+/// One notification per HWND in an open session. Foreground and uncloak can
+/// arrive in either order, including more than 100 ms apart.
+static LAST_OPENED_NOTIFY: Mutex<Option<usize>> = Mutex::new(None);
 
 /// Host identity is stable per PID, so the expensive process query is cached
 /// for a short window. `is_open_now()` walks host windows from a WinEvent hook,
@@ -171,9 +187,11 @@ fn exe_file_name(path: &str) -> &str {
 }
 
 fn host_kind_from_exe(path: &str) -> HostKind {
-    match exe_file_name(path).to_ascii_lowercase().as_str() {
+    let lower = exe_file_name(path).to_ascii_lowercase();
+    match lower.as_str() {
         START_MENU_EXE => HostKind::StartExperience,
         SHELL_HOST_EXE => HostKind::ShellExperience,
+        name if SEARCH_EXES.contains(&name) => HostKind::SearchHost,
         _ => HostKind::None,
     }
 }
@@ -368,13 +386,19 @@ fn host_kind_for_pid(pid: u32) -> HostKind {
 /// True when `pid` belongs to a Start / Shell host process. Exposed for
 /// `win32_ex::is_shell_overlay`, which must not treat every CoreWindow as Start.
 pub fn is_start_host_pid(pid: u32) -> bool {
-    host_kind_for_pid(pid) != HostKind::None
+    matches!(
+        host_kind_for_pid(pid),
+        HostKind::StartExperience | HostKind::ShellExperience
+    )
 }
 
 /// True when an executable path names a Start / Shell host (exact file name,
 /// not a bare path suffix). Works with the exe path already held by callers.
 pub fn is_start_host_exe(exe_path: &str) -> bool {
-    host_kind_from_exe(exe_path) != HostKind::None
+    matches!(
+        host_kind_from_exe(exe_path),
+        HostKind::StartExperience | HostKind::ShellExperience
+    )
 }
 
 fn window_class(hwnd: HWND) -> String {
@@ -408,13 +432,23 @@ fn is_start_menu_process(hwnd: HWND) -> bool {
         return false;
     }
     match host_kind_for_pid(pid) {
-        HostKind::None => false,
+        HostKind::None | HostKind::SearchHost => false,
         HostKind::StartExperience => true,
         // Win10: the host also owns Action Center and other flyouts.
         HostKind::ShellExperience => {
             is_win10_start_window(&window_class(hwnd), &window_title(hwnd))
         }
     }
+}
+
+fn is_search_menu_process(hwnd: HWND) -> bool {
+    if hwnd.is_null() {
+        return false;
+    }
+    let mut pid = 0u32;
+    // SAFETY: querying the PID of a live window supplied by the OS.
+    unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+    pid != 0 && host_kind_for_pid(pid) == HostKind::SearchHost
 }
 
 fn is_cloaked(hwnd: HWND) -> bool {
@@ -574,39 +608,56 @@ fn remember_start_window(hwnd: HWND) {
 /// Registers the callback fired on UNCLOAKED (used to reposition the flyout).
 /// The second argument is the dock HWND that owned the clicked Start button, so
 /// the anchor can be selected from the right dock on multi-monitor setups.
-pub fn on_opened(cb: fn(usize, usize)) {
+pub fn on_opened(cb: fn(usize, usize) -> bool) {
     if let Ok(mut callback) = ON_OPENED.lock() {
         *callback = Some(cb);
     }
 }
 
-/// Coalesces rapid `EVENT_OBJECT_UNCLOAKED` bursts for the same Start HWND within
-/// `OPENED_DEBOUNCE` (100 ms) so spamming the Windows key does not trigger repeated
-/// flyout-reposition work. Different HWNDs or timestamps at/past 100 ms pass through.
+/// Coalesce the two open signals until a genuine dismissal resets the session.
 #[must_use]
-fn should_notify_opened(last: &mut Option<(usize, Instant)>, hwnd: usize, now: Instant) -> bool {
-    if let Some((prev_hwnd, prev_at)) = *last
-        && prev_hwnd == hwnd
-        && now.saturating_duration_since(prev_at) < OPENED_DEBOUNCE
-    {
+fn should_notify_opened(last: &mut Option<usize>, hwnd: usize) -> bool {
+    if *last == Some(hwnd) {
         return false;
     }
-    *last = Some((hwnd, now));
+    *last = Some(hwnd);
     true
 }
 
-fn notify_opened(hwnd: usize, dock_hwnd: usize) {
+fn clear_open_notification() {
+    if let Ok(mut last) = LAST_OPENED_NOTIFY.lock() {
+        *last = None;
+    }
+}
+
+pub(crate) fn clear_pressed_origin() {
+    if let Ok(mut origin) = PRESSED_ORIGIN.lock() {
+        *origin = (0, (0, 0, 0, 0));
+    }
+}
+
+fn notify_opened(hwnd: usize) {
     let allowed = LAST_OPENED_NOTIFY
         .lock()
-        .map(|mut last| should_notify_opened(&mut last, hwnd, Instant::now()))
-        .unwrap_or(true);
+        .map(|mut last| should_notify_opened(&mut last, hwnd))
+        .unwrap_or(false);
     if !allowed {
         return;
     }
+    let (dock_hwnd, _) = pressed_start_anchor();
     let callback = ON_OPENED.lock().ok().and_then(|slot| *slot);
-    if let Some(callback) = callback {
-        // Never let a managed callback panic across the WinEvent boundary.
-        let _ = catch_unwind(|| callback(hwnd, dock_hwnd));
+    let scheduled = callback.is_some_and(|cb| {
+        // Never unwind across the WinEvent boundary.
+        catch_unwind(|| cb(hwnd, dock_hwnd)).unwrap_or(false)
+    });
+    if scheduled {
+        // The callback reads the press-time rect synchronously. Consume it
+        // afterwards so the next keyboard open cannot inherit it.
+        clear_pressed_origin();
+    } else {
+        // If the dock has not published its anchor yet, let the other open
+        // signal retry instead of permanently deduplicating a failed request.
+        clear_open_notification();
     }
 }
 
@@ -620,15 +671,32 @@ unsafe extern "system" fn on_cloak_event(
     _time: u32,
 ) {
     unsafe {
-        if object_id != OBJID_WINDOW || hwnd.is_null() || !is_start_menu_process(hwnd) {
+        if object_id != OBJID_WINDOW || hwnd.is_null() {
+            return;
+        }
+        if is_search_menu_process(hwnd) {
+            if event_type == EVENT_OBJECT_UNCLOAKED {
+                if let Ok(mut state) = SEARCH_STATE.lock() {
+                    state.is_open = true;
+                    state.closed_at = None;
+                    state.window = hwnd as usize;
+                }
+            } else if event_type == EVENT_OBJECT_CLOAKED
+                && let Ok(mut state) = SEARCH_STATE.lock()
+            {
+                state.is_open = false;
+                state.closed_at = Some(Instant::now());
+            }
+            return;
+        }
+        if !is_start_menu_process(hwnd) {
             return;
         }
         if event_type == EVENT_OBJECT_UNCLOAKED {
             // Win10 animates from a tiny rect: accept the event on PID/class
             // identity alone instead of discarding it via a rect>100 filter.
             remember_start_window(hwnd);
-            let dock_hwnd = PRESSED_ORIGIN.lock().map(|origin| origin.0).unwrap_or(0);
-            notify_opened(hwnd as usize, dock_hwnd);
+            notify_opened(hwnd as usize);
             mark_open();
             return;
         }
@@ -649,6 +717,9 @@ unsafe extern "system" fn on_cloak_event(
                 });
             if let Some(hwnd) = other {
                 remember_start_window(hwnd as HWND);
+            } else {
+                clear_open_notification();
+                clear_pressed_origin();
             }
             if let Ok(mut state) = STATE.lock() {
                 state.is_open = is_open;
@@ -673,9 +744,24 @@ unsafe extern "system" fn on_foreground_event(
     if event_type != EVENT_SYSTEM_FOREGROUND || object_id != OBJID_WINDOW || hwnd.is_null() {
         return;
     }
+    if is_search_menu_process(hwnd) && is_on_screen(hwnd) {
+        if let Ok(mut state) = SEARCH_STATE.lock() {
+            state.is_open = true;
+            state.closed_at = None;
+            state.window = hwnd as usize;
+        }
+    } else if let Ok(mut state) = SEARCH_STATE.lock()
+        && state.is_open
+        && opentaskbar_shell::flyout_reposition::find_search_window().is_none()
+    {
+        state.is_open = false;
+    }
     let is_start = is_start_menu_process(hwnd) && is_on_screen(hwnd);
     if is_start {
         remember_start_window(hwnd);
+        // Some shell builds show Start without a matching uncloak event.
+        // The same session gate prevents a later uncloak cancelling this work.
+        notify_opened(hwnd as usize);
     }
     on_foreground_changed(is_start);
 }
@@ -762,6 +848,7 @@ pub fn on_foreground_changed(is_start_menu: bool) {
         mark_open();
     } else if !is_start_menu_open_now() {
         mark_foreground_inactive();
+        clear_open_notification();
     }
 }
 
@@ -804,10 +891,19 @@ pub fn note_press_with_owner(now: Instant, dock_hwnd: usize, button_anchor: (i32
 /// Anchors are only meaningful while a Start press is in flight; callers must
 /// validate the rect before using it.
 pub fn pressed_start_anchor() -> (usize, (i32, i32, i32, i32)) {
+    let now = Instant::now();
+    let pressed_at = STATE.lock().ok().and_then(|state| state.pressed_at);
+    if !press_origin_is_fresh(pressed_at, now) {
+        return (0, (0, 0, 0, 0));
+    }
     PRESSED_ORIGIN
         .lock()
         .map(|origin| *origin)
         .unwrap_or((0, (0, 0, 0, 0)))
+}
+
+fn press_origin_is_fresh(pressed_at: Option<Instant>, now: Instant) -> bool {
+    pressed_at.is_some_and(|at| now.saturating_duration_since(at) <= PRESS_GESTURE_MAX)
 }
 
 /// Pure anchor choice for `on_opened`: a valid clicked-button rect always wins
@@ -860,17 +956,51 @@ pub fn reset() {
     }
     // A Win-key open has no dock press; do not reuse a stale clicked-dock
     // anchor from an earlier gesture.
-    if let Ok(mut origin) = PRESSED_ORIGIN.lock() {
-        *origin = (0, (0, 0, 0, 0));
-    }
-    if let Ok(mut last) = LAST_OPENED_NOTIFY.lock() {
-        *last = None;
-    }
+    clear_pressed_origin();
+    clear_open_notification();
 }
 
 /// Last known Start window handle (0 when none has been observed).
 pub fn start_window() -> usize {
     STATE.lock().map(|state| state.start_window).unwrap_or(0)
+}
+
+/// Cached open state for the native Windows Search flyout.
+pub fn search_is_open() -> bool {
+    SEARCH_STATE.lock().is_ok_and(|state| state.is_open)
+}
+
+/// Snapshots the Search button press time so a cloak triggered by clicking the
+/// dock is attributed to the dismiss gesture rather than reopening Search.
+pub fn note_search_press(now: Instant) {
+    if let Ok(mut state) = SEARCH_STATE.lock() {
+        state.pressed_at = Some(now);
+    }
+}
+
+/// True when a Search button press should close rather than reopen Search.
+pub fn search_was_open_at_press(now: Instant) -> bool {
+    let (is_open, closed_at, pressed_at) = SEARCH_STATE
+        .lock()
+        .map(|state| (state.is_open, state.closed_at, state.pressed_at))
+        .unwrap_or((false, None, None));
+    let press = resolve_press_at(pressed_at, now);
+    let open_now = opentaskbar_shell::flyout_reposition::find_search_window().is_some();
+    was_open_at_press_impl(is_open, open_now, closed_at, press)
+}
+
+/// Last known Search window handle (0 when none has been observed).
+pub fn search_window() -> usize {
+    SEARCH_STATE.lock().map(|state| state.window).unwrap_or(0)
+}
+
+pub fn reset_search() {
+    if let Ok(mut state) = SEARCH_STATE.lock() {
+        state.is_open = false;
+        state.closed_at = None;
+        state.pressed_at = None;
+        state.window = 0;
+    }
 }
 
 /// True while the Start menu is still logically open. A cloaked-but-live host

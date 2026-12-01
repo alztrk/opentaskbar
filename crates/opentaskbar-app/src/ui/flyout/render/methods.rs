@@ -356,13 +356,17 @@ pub fn show_flyout_impl<'a>(
     state.buffer = None;
     state.dcomp_fg = None;
     state.spatial_glass = None;
+    // Never steal focus from the window that caused the popup to dismiss
+    // (including Windows screen capture). Only restore if we still own it.
+    let owns_foreground = unsafe { GetForegroundWindow() } == hwnd;
     unsafe {
         DestroyWindow(hwnd);
     }
     // Focus return: best effort, only when the original window still exists.
     // Foreground-lock may refuse the request; leaving focus alone is still
     // preferable to stranding it on a destroyed popup HWND.
-    if !previous_foreground.is_null()
+    if owns_foreground
+        && !previous_foreground.is_null()
         && previous_foreground != hwnd
         && unsafe { IsWindow(previous_foreground) } != 0
     {

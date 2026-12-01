@@ -1156,6 +1156,22 @@ pub fn refresh_ai_provider(
     provider_id: &'static str,
     force: bool,
 ) {
+    refresh_ai_provider_with_spawner(cache, provider_id, force, |name, work| {
+        std::thread::Builder::new()
+            .name(name)
+            .spawn(work)
+            .map(|_| ())
+    });
+}
+
+pub(crate) fn refresh_ai_provider_with_spawner<S>(
+    cache: &Arc<Mutex<AiUsageCache>>,
+    provider_id: &'static str,
+    force: bool,
+    spawn: S,
+) where
+    S: FnOnce(String, Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()>,
+{
     let should = if let Ok(mut g) = cache.lock() {
         let entry = g.providers.entry(provider_id.to_owned()).or_default();
         let stale = entry
@@ -1173,15 +1189,27 @@ pub fn refresh_ai_provider(
     if !should {
         return;
     }
-    let cache = Arc::clone(cache);
-    let _ = std::thread::Builder::new()
-        .name(format!("otb-{provider_id}"))
-        .spawn(move || {
+    let worker_cache = Arc::clone(cache);
+    let spawned = spawn(
+        format!("otb-{provider_id}"),
+        Box::new(move || {
             let snap = fetch_ai_snapshot(provider_id);
-            if let Ok(mut g) = cache.lock() {
+            if let Ok(mut g) = worker_cache.lock() {
                 g.providers.insert(provider_id.to_owned(), snap);
             }
-        });
+        }),
+    )
+    .is_ok();
+    if !spawned
+        && let Ok(mut g) = cache.lock()
+        && let Some(entry) = g.providers.get_mut(provider_id)
+    {
+        // Clear `loading` so future refreshes are not permanently wedged, and stamp
+        // `last_fetch` so 1 Hz polling respects the 300 s cooldown while `force = true`
+        // can still retry immediately.
+        entry.loading = false;
+        entry.last_fetch = Some(Instant::now());
+    }
 }
 
 /// Checks whether credentials or a CLI installation exist for `provider_id`.

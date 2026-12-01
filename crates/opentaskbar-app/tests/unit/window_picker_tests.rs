@@ -149,7 +149,7 @@ fn grid_cells_second_page_uses_absolute_indices() {
             col: 1
         }
     );
-    assert!(grid_cells(14, 2, 9, 3).is_empty());
+    assert_eq!(grid_cells(14, 2, 9, 3), [] as [GridCell; 0]);
 }
 
 #[test]

@@ -79,6 +79,12 @@ fn build_native_updater() {
 }
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=OPENTASKBAR_RELEASE_TAG");
+    let tag = env::var("OPENTASKBAR_RELEASE_TAG")
+        .unwrap_or_else(|_| format!("v{}", env!("CARGO_PKG_VERSION")));
+    let version = tag.strip_prefix('v').unwrap_or(&tag);
+    println!("cargo:rustc-env=OT_RELEASE_VERSION={version}");
+    println!("cargo:rustc-env=OT_DISPLAY_VERSION=v{version}");
     println!("cargo:rerun-if-changed=resources/opentaskbar.rc");
     println!("cargo:rerun-if-changed=resources/OpenTaskBar.ico");
 

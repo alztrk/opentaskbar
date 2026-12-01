@@ -74,6 +74,15 @@ fn registry_icons_are_listed_even_when_the_app_has_a_visible_window() {
 }
 
 #[test]
+fn registry_icon_does_not_borrow_window_from_different_executable_path() {
+    let apps = merge_background_apps(
+        vec![icon(r"C:\Old\Tray.exe", "Tray", None)],
+        vec![window(r"C:\New\Tray.exe", 4242, 99)],
+    );
+    assert_eq!((apps[0].pid, apps[0].hwnd), (0, 0));
+}
+
+#[test]
 fn registry_icon_without_a_live_process_is_still_pinnable() {
     let apps = merge_background_apps(
         vec![icon(r"C:\Apps\Tray.exe", "Tray", Some("guid-key"))],

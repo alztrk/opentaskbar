@@ -33,14 +33,18 @@ fn checksums(directory: &Path) -> Result<BTreeMap<String, String>, String> {
     let mut map = BTreeMap::new();
     for line in lines {
         let Some((hash, asset)) = line.split_once(" *") else {
-            continue;
+            return Err(format!("malformed checksum row: {line}"));
         };
         let valid_hash = hash.len() == 64
             && hash
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
-        if valid_hash && !asset.is_empty() {
-            map.insert(asset.to_owned(), hash.to_owned());
+        if !valid_hash
+            || asset.is_empty()
+            || asset.contains(['/', '\\', ':'])
+            || map.insert(asset.to_owned(), hash.to_owned()).is_some()
+        {
+            return Err(format!("invalid or duplicate checksum row: {line}"));
         }
     }
     Ok(map)
@@ -60,7 +64,7 @@ pub fn run(tag: Option<String>, output_dir: Option<String>) -> Result<String, Ve
     };
     let Some((version, _)) = version::parse_tag(&tag) else {
         return Err(vec![format!(
-            "Tag must look like v0.3.5-dev, v0.3.5-dev.2 or v0.3.5-stable (got: {tag})."
+            "Tag must look like v0.3.5-0123abcd or v0.3.5-stable (legacy dev/dev.N accepted) (got: {tag})."
         )]);
     };
     let directory: PathBuf = output_dir.map_or_else(
@@ -70,9 +74,9 @@ pub fn run(tag: Option<String>, output_dir: Option<String>) -> Result<String, Ve
 
     let installer_path = directory.join(format!("OpenTaskbar-{tag}-winget-installer.yaml"));
     let default_path = directory.join(format!("OpenTaskbar-{tag}-winget-default.yaml"));
-    let locale_path = directory.join(format!("OpenTaskbar-{tag}-winget-locale-en-US.yaml"));
+    let version_path = directory.join(format!("OpenTaskbar-{tag}-winget-version.yaml"));
     let scoop_path = directory.join(format!("OpenTaskbar-{tag}-scoop.json"));
-    for path in [&installer_path, &default_path, &locale_path, &scoop_path] {
+    for path in [&installer_path, &default_path, &version_path, &scoop_path] {
         if !path.is_file() {
             return Err(vec![format!("Manifest is missing: {}", path.display())]);
         }
@@ -90,7 +94,7 @@ pub fn run(tag: Option<String>, output_dir: Option<String>) -> Result<String, Ve
         Ok(lines) => lines,
         Err(error) => return Err(vec![error]),
     };
-    let locale_lines = match read_lines(&locale_path) {
+    let version_lines = match read_lines(&version_path) {
         Ok(lines) => lines,
         Err(error) => return Err(vec![error]),
     };
@@ -150,15 +154,25 @@ pub fn run(tag: Option<String>, output_dir: Option<String>) -> Result<String, Ve
         failures
             .push("winget default manifest must declare ManifestType defaultLocale.".to_owned());
     }
-    let locale_version_line = format!("PackageVersion: {version}");
-    for required in [
-        "ManifestType: locale",
-        locale_version_line.as_str(),
-        "Publisher: alztrk",
+    let package_version = format!("PackageVersion: {version}");
+    for (lines, kind, extra) in [
+        (&version_lines, "version", "DefaultLocale: en-US"),
+        (&default_lines, "defaultLocale", "PackageLocale: en-US"),
     ] {
-        if !contains_line(&locale_lines, required) {
-            failures.push(format!("winget locale manifest must declare {required:?}."));
+        for required in [
+            "PackageIdentifier: OpenTaskbar.OpenTaskbar",
+            package_version.as_str(),
+            &format!("ManifestType: {kind}"),
+            "ManifestVersion: 1.10.0",
+            extra,
+        ] {
+            if !contains_line(lines, required) {
+                failures.push(format!("winget {kind} must declare {required:?}."));
+            }
         }
+    }
+    if !contains_line(&default_lines, "Publisher: alztrk") {
+        failures.push("winget default locale must declare Publisher: alztrk.".to_owned());
     }
     if values(&installer_lines, "- Architecture:").join(",") != "x64,x86" {
         failures.push("winget must declare x64 and x86 installers.".to_owned());
@@ -169,9 +183,13 @@ pub fn run(tag: Option<String>, output_dir: Option<String>) -> Result<String, Ve
     if urls.len() != 2 || sha_lines.len() != 2 {
         failures.push("winget must have one URL and hash per architecture.".to_owned());
     }
-    for (url, hash) in urls.iter().zip(sha_lines.iter()) {
+    for ((url, hash), arch) in urls.iter().zip(sha_lines.iter()).zip(["x64", "x86"]) {
         let asset = asset_name(url);
-        if !url.contains(&format!("/{tag}/")) {
+        if url
+            != &format!(
+                "https://github.com/alztrk/opentaskbar/releases/download/{tag}/OpenTaskbar-{tag}-win-{arch}.msi"
+            )
+        {
             failures.push(format!(
                 "winget installer URL must point at the {tag} release: {asset}"
             ));
@@ -199,7 +217,7 @@ pub fn run(tag: Option<String>, output_dir: Option<String>) -> Result<String, Ve
         failures.push("Scoop must create an OpenTaskbar shortcut.".to_owned());
     }
     let architectures = scoop.get("architecture");
-    for key in ["64bit", "32bit"] {
+    for (key, arch) in [("64bit", "x64"), ("32bit", "x86")] {
         let Some(block) = architectures.and_then(|value| value.get(key)) else {
             failures.push(format!("Scoop is missing the {key} architecture."));
             continue;
@@ -209,12 +227,18 @@ pub fn run(tag: Option<String>, output_dir: Option<String>) -> Result<String, Ve
             continue;
         };
         let asset = asset_name(url);
-        if !url.contains(&format!("/{tag}/")) {
+        if url
+            != format!(
+                "https://github.com/alztrk/opentaskbar/releases/download/{tag}/OpenTaskbar-{tag}-win-{arch}.zip"
+            )
+        {
             failures.push(format!(
                 "Scoop URL must point at the {tag} release: {asset}"
             ));
         }
-        if get_str(block, "hash") != hashes.get(asset).map(String::as_str) {
+        if !hashes.contains_key(asset)
+            || get_str(block, "hash") != hashes.get(asset).map(String::as_str)
+        {
             failures.push(format!("Scoop hash mismatch for {asset}."));
         }
     }

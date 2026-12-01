@@ -31,7 +31,10 @@ fn background_pin_stores_a_single_canonical_spec() {
 
     // Legacy `path:` keys and raw paths identify the same stored spec.
     update_background_pin(&mut settings, r"path:c:\apps\tray.exe|7", false);
-    assert!(settings.user_pinned_background_apps.is_empty());
+    assert_eq!(
+        settings.user_pinned_background_apps,
+        [] as [std::string::String; 0]
+    );
 }
 
 #[test]
@@ -42,7 +45,7 @@ fn background_pin_removes_stale_ordinary_pin_with_same_identity() {
         .push(r"c:\apps\tray.exe".to_owned());
     settings.pin_order = Some(vec![r"c:\apps\tray.exe".to_owned()]);
     update_background_pin(&mut settings, r"C:\Apps\Tray.exe", true);
-    assert!(settings.user_pinned_apps.is_empty());
+    assert_eq!(settings.user_pinned_apps, [] as [std::string::String; 0]);
     assert!(
         settings
             .pin_order

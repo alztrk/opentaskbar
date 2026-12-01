@@ -568,44 +568,104 @@ pub(crate) fn recycle_bin_query_due(last_query_ms: u64, now_ms: u64) -> bool {
     last_query_ms == 0 || now_ms.saturating_sub(last_query_ms) >= RECYCLE_BIN_QUERY_TTL_MS
 }
 
+fn query_recycle_bin_os() -> (bool, u64) {
+    let mut info: SHQUERYRBINFO = unsafe { std::mem::zeroed() };
+    info.cbSize = size_of::<SHQUERYRBINFO>() as u32;
+    let full =
+        unsafe { SHQueryRecycleBinW(std::ptr::null(), &mut info) == 0 && info.i64NumItems > 0 };
+    let completed_ms = unsafe { GetTickCount64() }.max(1);
+    (full, completed_ms)
+}
+
+pub(crate) fn complete_recycle_bin_query(
+    full_flag: &AtomicBool,
+    querying: &AtomicBool,
+    last_query_ms: &AtomicU64,
+    full: bool,
+    completed_ms: u64,
+) {
+    full_flag.store(full, Ordering::Release);
+    last_query_ms.store(completed_ms.max(1), Ordering::Release);
+    querying.store(false, Ordering::Release);
+}
+
 /// Non-blocking Recycle Bin check: returns cached state immediately and refreshes on a
 /// background thread so slow/sleeping drives never stall dock startup or UI frames.
 /// A completed query is cached for [`RECYCLE_BIN_QUERY_TTL_MS`]; within the TTL the cached
 /// bool is returned without spawning any thread.
 pub fn is_recycle_bin_non_empty() -> bool {
     let now_ms = unsafe { GetTickCount64() };
-    if !recycle_bin_query_due(RECYCLE_BIN_LAST_QUERY_MS.load(Ordering::Acquire), now_ms) {
-        return RECYCLE_BIN_FULL.load(Ordering::Acquire);
-    }
-    if !RECYCLE_BIN_QUERYING.swap(true, Ordering::AcqRel) {
-        let _ = std::thread::Builder::new()
-            .name("opentaskbar-bin-query".into())
-            .spawn(|| {
-                let mut info: SHQUERYRBINFO = unsafe { std::mem::zeroed() };
-                info.cbSize = size_of::<SHQUERYRBINFO>() as u32;
-                let full = unsafe {
-                    SHQueryRecycleBinW(std::ptr::null(), &mut info) == 0 && info.i64NumItems > 0
-                };
-                RECYCLE_BIN_FULL.store(full, Ordering::Release);
-                RECYCLE_BIN_LAST_QUERY_MS.store(unsafe { GetTickCount64() }, Ordering::Release);
-                RECYCLE_BIN_QUERYING.store(false, Ordering::Release);
-            });
-    }
-    RECYCLE_BIN_FULL.load(Ordering::Acquire)
+    is_recycle_bin_non_empty_with(
+        now_ms,
+        &RECYCLE_BIN_FULL,
+        &RECYCLE_BIN_QUERYING,
+        &RECYCLE_BIN_LAST_QUERY_MS,
+        query_recycle_bin_os,
+        |name, work| {
+            std::thread::Builder::new()
+                .name(name)
+                .spawn(work)
+                .map(|_| ())
+        },
+    )
 }
 
-pub fn empty_recycle_bin() {
+pub(crate) fn is_recycle_bin_non_empty_with<Q, S>(
+    now_ms: u64,
+    full_flag: &'static AtomicBool,
+    querying: &'static AtomicBool,
+    last_query_ms: &'static AtomicU64,
+    query_os: Q,
+    spawn: S,
+) -> bool
+where
+    Q: FnOnce() -> (bool, u64) + Send + 'static,
+    S: FnOnce(String, Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()>,
+{
+    if !recycle_bin_query_due(last_query_ms.load(Ordering::Acquire), now_ms) {
+        return full_flag.load(Ordering::Acquire);
+    }
+    if !querying.swap(true, Ordering::AcqRel) {
+        // Re-check TTL after acquiring the in-flight gate so a concurrent caller that
+        // observed an older `last_query_ms` before another worker finished does not
+        // spawn a redundant background query.
+        if !recycle_bin_query_due(last_query_ms.load(Ordering::Acquire), now_ms) {
+            querying.store(false, Ordering::Release);
+            return full_flag.load(Ordering::Acquire);
+        }
+        let spawned = spawn(
+            "opentaskbar-bin-query".into(),
+            Box::new(move || {
+                let (full, completed_ms) = query_os();
+                complete_recycle_bin_query(full_flag, querying, last_query_ms, full, completed_ms);
+            }),
+        )
+        .is_ok();
+        if !spawned {
+            // Stamp the TTL before clearing `querying` so hover-driven ticks wait for
+            // `RECYCLE_BIN_QUERY_TTL_MS` instead of retrying spawn on every frame.
+            last_query_ms.store(now_ms.max(1), Ordering::Release);
+            querying.store(false, Ordering::Release);
+        }
+    }
+    full_flag.load(Ordering::Acquire)
+}
+
+pub fn empty_recycle_bin(owner_hwnd: usize, refresh_message: u32) {
     let _ = std::thread::Builder::new()
         .name("opentaskbar-empty-bin".into())
-        .spawn(|| unsafe {
-            let _ = SHEmptyRecycleBinW(
+        .spawn(move || unsafe {
+            let result = SHEmptyRecycleBinW(
                 std::ptr::null_mut(),
                 std::ptr::null(),
                 SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
             );
-            // Invalidate the TTL so the very next hover refresh re-queries the now-empty
-            // bin instead of showing the stale "full" state for up to 5 s.
+            if result == 0 {
+                RECYCLE_BIN_FULL.store(false, Ordering::Release);
+            }
             RECYCLE_BIN_LAST_QUERY_MS.store(0, Ordering::Release);
+            // The owner may have been destroyed; PostMessageW then fails harmlessly.
+            PostMessageW(owner_hwnd as _, refresh_message, 0, 0);
         });
 }
 

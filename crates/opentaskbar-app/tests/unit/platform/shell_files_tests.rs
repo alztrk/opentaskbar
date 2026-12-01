@@ -74,7 +74,7 @@ fn drive_roots_are_skipped() {
     std::fs::create_dir_all(&root).unwrap();
     let desktop_s = root.to_string_lossy().into_owned();
     let filtered = filter_transfer_paths(&["C:\\".to_owned()], &desktop_s, true);
-    assert!(filtered.is_empty());
+    assert_eq!(filtered, [] as [std::string::String; 0]);
     std::fs::remove_dir_all(root).ok();
 }
 

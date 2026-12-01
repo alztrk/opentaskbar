@@ -203,6 +203,7 @@ const SIZE_SETTLE_MS: u32 = 250;
 /// `GUID_SESSION_DISPLAY_STATUS` (`{2B84C20E-AD23-4DDF-93DB-05FFBD7EFCA5}`).
 const GUID_SESSION_DISPLAY_STATUS: windows_sys::core::GUID =
     windows_sys::core::GUID::from_u128(0x2b84c20e_ad23_4ddf_93db_05ffbd7efca5);
+const HSHELL_WINDOWCREATED_CODE: usize = 0x0001;
 const HSHELL_WINDOWDESTROYED_CODE: usize = 0x0002;
 const HSHELL_WINDOWACTIVATED_CODE: usize = 0x0004;
 const HSHELL_RUDEAPPACTIVATED_CODE: usize = 0x8004;
@@ -228,6 +229,8 @@ const WM_APP_NOTIFICATION_BADGE: u32 = WM_APP + 7;
 /// per-monitor anchor and schedules the reposition worker; the open path only
 /// posts, so it never blocks on settings I/O or shell animation frames.
 const WM_APP_SHELL_FLYOUT: u32 = WM_APP + 8;
+/// Window enumeration reply ready; drain it without waiting for TIMER_POLL.
+const WM_APP_WINDOW_SNAPSHOT: u32 = WM_APP + 9;
 const WM_HOTKEY: u32 = 0x0312;
 const WM_CLOSE: u32 = 0x0010;
 const HOTKEY_LAUNCHER_ID: i32 = 0x4F01;
@@ -239,6 +242,8 @@ const EXTRA_HOTKEYS: [(i32, &str); 1] = [(HOTKEY_ISLAND_TOGGLE, "IslandToggleHot
 const ALL_HOTKEY_IDS: [i32; 3] = [HOTKEY_LAUNCHER_ID, HOTKEY_DOCK_ID, HOTKEY_ISLAND_TOGGLE];
 /// Background folder snapshot scan finished; drained into `DockState::folder_snapshots`.
 const WM_APP_FOLDER_SNAPSHOT: u32 = WM_APP + 0x22;
+/// Recycle bin worker completed; redraw the cached icon immediately.
+const WM_APP_RECYCLE_BIN_REFRESH: u32 = WM_APP + 0x25;
 /// Folder snapshot cache TTL for stack hover tooltips and instant stack flyout opens.
 const FOLDER_SNAPSHOT_TTL: Duration = Duration::from_secs(15);
 /// Maximum retries after an initial icon extraction miss (`1.5s -> 5s -> 15s -> 45s`).

@@ -6,20 +6,24 @@
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use opentaskbar_core::log;
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
-    MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput, VK_CONTROL, VK_LEFT, VK_LWIN, VK_RIGHT, VK_RWIN,
-    VK_SPACE, VK_TAB,
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+    KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput, VK_CONTROL, VK_LEFT, VK_LWIN,
+    VK_MENU, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB,
 };
-use windows_sys::Win32::UI::Shell::ABE_BOTTOM;
+use windows_sys::Win32::UI::Shell::{
+    ABE_BOTTOM, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GetSystemMetrics, HWND_BROADCAST, IsWindowVisible, RegisterWindowMessageW,
-    SM_CMONITORS, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SendNotifyMessageW,
-    SetWindowPos, ShowWindow,
+    FindWindowW, GetShellWindow, GetSystemMetrics, HWND_BROADCAST, IsWindow, IsWindowVisible,
+    RegisterWindowMessageW, SM_CMONITORS, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOW,
+    SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SendNotifyMessageW, SetForegroundWindow, SetWindowPos, ShowWindow,
 };
 
 use crate::{appbar, flyout_writer, journal, modifiers, native_tray, session, watchdog};
@@ -537,8 +541,108 @@ pub fn open_start_menu() {
     let _ = open_start_menu_with_owner(0);
 }
 
+const SEARCH_CHORD: [u16; 2] = [VK_LWIN, b'S' as u16];
+const SEARCH_MODIFIER_WAIT: Duration = Duration::from_millis(250);
+const SEARCH_POLL_INTERVAL: Duration = Duration::from_millis(20);
+static SEARCH_OPEN: Mutex<()> = Mutex::new(());
+
+fn poll_search_condition(timeout: Duration, mut condition: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if condition() {
+            return true;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return false;
+        }
+        std::thread::sleep(SEARCH_POLL_INTERVAL.min(remaining));
+    }
+}
+
+fn search_modifiers_released() -> bool {
+    [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN]
+        .into_iter()
+        // SAFETY: queries the current down state of valid virtual keys.
+        .all(|vk| unsafe { GetAsyncKeyState(i32::from(vk)) >= 0 })
+}
+
+fn try_search_chord(
+    modifiers_released: impl FnOnce() -> bool,
+    send: impl FnOnce() -> bool,
+    verify: impl FnOnce() -> bool,
+) -> bool {
+    modifiers_released() && send() && verify()
+}
+
+fn search_is_visible() -> bool {
+    !crate::flyout_reposition::find_search_windows().is_empty()
+}
+
+fn launch_search_protocol(owner_hwnd: usize) -> bool {
+    let uri = wide("ms-search:");
+    // SAFETY: initialize this shortcut worker for shell protocol activation.
+    // The default request uses the NUL-terminated URI and an optional owner
+    // checked by IsWindow. The request and URI live through ShellExecuteExW.
+    unsafe {
+        let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let owner = owner_hwnd as HWND;
+        let mut request = SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
+            hwnd: if IsWindow(owner) != 0 {
+                owner
+            } else {
+                std::ptr::null_mut()
+            },
+            lpFile: uri.as_ptr(),
+            nShow: SW_SHOW,
+            ..Default::default()
+        };
+        let launched = ShellExecuteExW(&mut request) != 0;
+        if initialized {
+            CoUninitialize();
+        }
+        launched
+    }
+}
+
+/// Opens Windows Search on a worker so input and shell hooks can keep pumping.
+pub fn open_search_with_owner(owner_hwnd: usize) {
+    spawn_shortcut(move || {
+        let Ok(_request) = SEARCH_OPEN.try_lock() else {
+            return;
+        };
+        if search_is_visible()
+            || try_search_chord(
+                || poll_search_condition(SEARCH_MODIFIER_WAIT, search_modifiers_released),
+                || send_chord(&SEARCH_CHORD),
+                || poll_search_condition(Duration::from_millis(500), search_is_visible),
+            )
+            || (launch_search_protocol(owner_hwnd)
+                && poll_search_condition(Duration::from_millis(900), search_is_visible))
+        {
+            return;
+        }
+        // Try again against Explorer if foreground policy blocked input to
+        // the previous window (for example when it was elevated).
+        if !try_search_chord(
+            search_modifiers_released,
+            || {
+                // SAFETY: the shell HWND is borrowed from this session.
+                let focused = unsafe { SetForegroundWindow(GetShellWindow()) != 0 };
+                focused && send_chord(&SEARCH_CHORD)
+            },
+            || poll_search_condition(Duration::from_millis(500), search_is_visible),
+        ) {
+            log::warn("Windows Search did not become visible.");
+        }
+    });
+}
+
+/// Backwards-compatible entry point for callers without a window.
 pub fn open_search() {
-    schedule_chord([VK_LWIN, u16::from(b'S')]);
+    open_search_with_owner(0);
 }
 
 pub fn open_task_view() {

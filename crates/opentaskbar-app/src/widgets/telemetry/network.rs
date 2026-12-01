@@ -74,8 +74,17 @@ pub fn read_total_net_bytes() -> Option<(u64, u64, String)> {
         if GetIfTable2(&mut table) != 0 || table.is_null() {
             return None;
         }
-        let rows =
-            std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize);
+        // GetIfTable2 returns a variable-length allocation, not a one-row Rust array.
+        // Derive the row pointer from the allocation base to preserve its provenance.
+        type Row = windows_sys::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2;
+        let count = std::ptr::addr_of!((*table).NumEntries).read() as usize;
+        let offset = std::mem::offset_of!(MIB_IF_TABLE2, Table);
+        if count > (isize::MAX as usize - offset) / std::mem::size_of::<Row>() {
+            FreeMibTable(table.cast());
+            return None;
+        }
+        let row_ptr = table.cast::<u8>().add(offset).cast::<Row>();
+        let rows = std::slice::from_raw_parts(row_ptr, count);
         let alias_of = |r: &windows_sys::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2| {
             let end = r
                 .Alias

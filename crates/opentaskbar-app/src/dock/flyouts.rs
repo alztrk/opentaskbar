@@ -8,7 +8,89 @@
     clippy::map_unwrap_or,
     clippy::redundant_closure_for_method_calls
 )]
+use crate::design::spatial_glass::GlassRect;
 use crate::dock::*;
+use opentaskbar_core::settings::DockShellStyle;
+
+fn position_shell_bubble(
+    node: &VisualNode,
+    surface: &IDCompositionSurface,
+    size_px: f32,
+    box_px: (f32, f32, f32),
+    scale: f32,
+    shift_y_px: f32,
+) {
+    let (left, top, cell) = box_px;
+    let inset = (cell - size_px * scale) * 0.5;
+    node.set_content(Some(surface));
+    node.set_transform(scale, scale, left + inset, top + inset + shift_y_px);
+}
+
+const CHIP_HOVER_FADE: Duration = Duration::from_millis(120);
+
+impl WidgetVisual {
+    fn position_glass_hover(
+        &mut self,
+        dcomp: &DcompEngine,
+        rect: GlassRect,
+        hovered: bool,
+        animate: bool,
+        now: Instant,
+    ) {
+        if !hovered && (self.glass_hover.is_none() || self.bg.opacity.is_none()) {
+            self.bg.hide();
+            return;
+        }
+        let size_px = (rect.w_px as u32, rect.h_px as u32);
+        let radius_px = rect.radius_px;
+        let target = if hovered { 1.0 } else { 0.0 };
+        let needs_surface = self
+            .glass_hover
+            .as_ref()
+            .is_none_or(|hover| hover.size_px != size_px || hover.radius_px != radius_px);
+        if needs_surface {
+            let Ok(surface) = dcomp.create_rounded_rect_surface(
+                size_px.0,
+                size_px.1,
+                radius_px,
+                (255, 255, 255, 0.075),
+            ) else {
+                self.bg.hide();
+                return;
+            };
+            if self.bg.try_set_content(Some(&surface)).is_err() {
+                self.bg.hide();
+                return;
+            }
+        }
+        if needs_surface
+            || self
+                .glass_hover
+                .as_ref()
+                .is_some_and(|hover| hover.target != target)
+        {
+            let from = if animate {
+                self.glass_hover.as_ref().map_or(0.0, |hover| {
+                    let progress = (now.saturating_duration_since(hover.started).as_secs_f32()
+                        / CHIP_HOVER_FADE.as_secs_f32())
+                    .min(1.0);
+                    hover.from + (hover.target - hover.from) * progress
+                })
+            } else {
+                target
+            };
+            dcomp.animate_node_opacity(&self.bg, from, target, CHIP_HOVER_FADE.as_secs_f32());
+            self.glass_hover = Some(GlassChipHover {
+                size_px,
+                radius_px,
+                from,
+                target,
+                started: now,
+            });
+        }
+        self.bg.set_transform(1.0, 1.0, rect.x_px, rect.y_px);
+    }
+}
 
 impl DockState {
     pub(crate) fn update_visuals(&mut self) {
@@ -22,12 +104,7 @@ impl DockState {
         let base = profile.cell;
         let icon_size = profile.icon;
         let gap = slot_gap(&self.settings);
-        let (win_w, win_h) = compute_window_dips_with(
-            &self.settings,
-            self.slots.len(),
-            self.mon_w_dips(),
-            &self.effective,
-        );
+        let (win_w, win_h) = self.window_dips_for_layout();
         let (pill_left, pill_top, pill_w, pill_h) = self.live_pill_geometry_at(now);
 
         // Auto-hide slide translation on root visual (zero child recalculation).
@@ -60,46 +137,63 @@ impl DockState {
             self.hide_opacity_applied = hide_opacity;
         }
 
-        // 1. 3-piece pill transform + Clear Crystal Spatial Glass host sync (Glass mode only).
-        let cap_w_px = self.pill.cap_w_px;
+        let sm = self.scroll_metrics_for_pill_at(pill_left, pill_w, now);
+        let apps_w = self.app_strip_width_at(now, false);
+        let (apps_span, tray_span) = self.shell_island_spans(&sm, pill_left, pill_w, apps_w);
         let pill_left_px = (pill_left * dpi).round();
         let pill_top_px = (pill_top * dpi).round();
-        let pill_w_px = (pill_w * dpi).round().max(cap_w_px * 2.0 + 1.0);
+        let pill_w_px = (pill_w * dpi).round();
         let pill_h_px = (pill_h * dpi).round().max(1.0);
-        let center_w_px = (pill_w_px - cap_w_px * 2.0).max(1.0);
+        let to_pixels = |(left, right): (f32, f32)| {
+            let x_px = (left * dpi).round();
+            GlassRect {
+                x_px,
+                y_px: pill_top_px,
+                w_px: ((right * dpi).round() - x_px).max(1.0),
+                h_px: pill_h_px,
+                radius_px: self.pill_radius_dips * dpi,
+            }
+        };
+        let apps_rect = to_pixels(apps_span);
+        let tray_rect = tray_span.map(to_pixels);
         let glass_animating = self.is_animating() || self.resize_drag.is_some();
-        if let Some(ref mut glass) = self.spatial_glass {
-            glass.sync_rect_quantized(
-                pill_left_px,
-                pill_top_px,
-                pill_w_px,
-                pill_h_px,
-                self.pill_radius_dips * dpi,
+        if let Some(glass) = &mut self.spatial_glass {
+            glass.sync_rects(
+                apps_rect,
+                tray_rect,
                 dpi,
-                hide_x_px,
-                hide_y_px,
+                (hide_x_px, hide_y_px),
                 glass_animating,
             );
         }
-        self.pill
-            .left
-            .set_transform(1.0, 1.0, pill_left_px, pill_top_px);
-        self.pill
-            .center
-            .set_transform(center_w_px, 1.0, pill_left_px + cap_w_px, pill_top_px);
-        self.pill
-            .right
-            .set_transform(1.0, 1.0, pill_left_px + pill_w_px - cap_w_px, pill_top_px);
+        if self.settings.dock_shell_style == DockShellStyle::Bare {
+            self.pill.hide();
+        } else {
+            self.pill
+                .position(apps_rect.x_px, apps_rect.y_px, apps_rect.w_px);
+        }
+        if let Some(pill) = &self.pill_tray {
+            if let Some(rect) = tray_rect {
+                pill.position(rect.x_px, rect.y_px, rect.w_px);
+            } else {
+                pill.hide();
+            }
+        }
 
         let (_, icon_base_bottom, dot_top) = app_icon_vertical_metrics(pill_top, pill_h, icon_size);
-        let sm = self.scroll_metrics_for_pill_at(pill_left, pill_w, now);
 
         // 2. Shell buttons + divider share the horizontally clipped content coordinate space.
         let shell_top = pill_top + (pill_h - base) * 0.5;
         let box_sz_px = (base * dpi).ceil();
-        let glyph_dips = (icon_size * 0.95).max(layout::shell_glyph_floor_dips(pill_h));
         let small = layout::small_dock_factor(pill_h);
-        let glyph_surf_px = (glyph_dips * dpi).ceil();
+        let glyph_surf_px = (shell_glyph_size_dips(base, pill_h) * dpi).ceil();
+        let bubble_px = (icon_container_size_dips(&self.settings) * dpi).ceil();
+        let glyph_scale = if self.icon_bubble.is_some() {
+            BUBBLE_GLYPH_SCALE
+        } else {
+            1.0
+        };
+        let show_dividers = layout::dock_separators_visible(self.settings.dock_shell_style);
         for kind in ShellButton::ALL {
             let i = kind.index();
             if !is_shell_button_visible(&self.settings, kind) {
@@ -114,7 +208,24 @@ impl DockState {
             let hovered = self.hovered_shell == Some(kind);
             let pressed = self.pressed_shell == Some(kind);
             let hover_t = ((self.shell_scales[i] - 1.0) / 0.07).clamp(0.0, 1.0);
-            if pressed {
+            let press_scale = self.shell_press_scales[i];
+            let scale = self.shell_scales[i] * press_scale;
+            let press_dip_px = (1.0 - press_scale) * 10.0 * dpi;
+            let lift_px = if pressed {
+                0.6 * dpi
+            } else {
+                -1.8 * hover_t * dpi
+            };
+            if let Some(bubble) = &self.icon_bubble {
+                position_shell_bubble(
+                    &self.shell_bgs[i],
+                    bubble,
+                    bubble_px,
+                    (box_x_px, box_y_px, box_sz_px),
+                    scale,
+                    lift_px + press_dip_px,
+                );
+            } else if pressed {
                 let bg_s = 0.94_f32;
                 let bg_off = box_sz_px * (1.0 - bg_s) * 0.5;
                 self.shell_bgs[i].set_content(Some(&self.shell_bg_press));
@@ -132,15 +243,8 @@ impl DockState {
                 self.shell_bgs[i].hide();
             }
 
-            let press_scale = self.shell_press_scales[i];
-            let scale = self.shell_scales[i] * press_scale;
-            let press_dip_px = (1.0 - press_scale) * 10.0 * dpi;
+            let scale = scale * glyph_scale;
             let drawn_px = glyph_surf_px * scale;
-            let lift_px = if pressed {
-                0.6 * dpi
-            } else {
-                -1.8 * hover_t * dpi
-            };
             let gx_px = box_x_px + (box_sz_px - drawn_px) * 0.5;
             let gy_px = box_y_px + (box_sz_px - drawn_px) * 0.5 + lift_px + press_dip_px;
             self.shell_icons[i].set_transform(scale, scale, gx_px, gy_px);
@@ -148,7 +252,7 @@ impl DockState {
 
         let div_y = pill_top + (pill_h - layout::divider_height_dips(pill_h)) * 0.5;
         let lead_count = lead_shell_count(&self.settings);
-        if lead_count == 0 {
+        if !show_dividers || lead_count == 0 {
             self.divider.hide();
         } else {
             let div_x =
@@ -214,8 +318,10 @@ impl DockState {
         let mut cursor_x = sm.apps_start_x;
         let slot_count = self.slots.len().min(self.slot_visuals.len());
         let slot_widths = self.slot_widths(now);
-        let dot_surf_w_px = (16.0 * dpi).ceil();
-        let dot_surf_h_px = (3.5 * dpi).ceil();
+        let (indicator_min, indicator_max, indicator_height, indicator_radius) =
+            indicator_dimensions(self.settings.active_indicator_style);
+        let dot_surf_w_px = (indicator_max * dpi).ceil();
+        let dot_surf_h_px = (indicator_height * dpi).ceil();
         for (idx, &slot_w) in slot_widths.iter().enumerate().take(slot_count) {
             let dragging_this = active_drag.is_some_and(|d| d.idx == idx);
             let press_factor = self.slots[idx].press_scale;
@@ -300,6 +406,15 @@ impl DockState {
                     sec.hide();
                 }
                 self.slot_visuals[idx].icon.hide();
+                for node in [
+                    &self.slot_visuals[idx].bg,
+                    &self.slot_visuals[idx].active_tile,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    node.hide();
+                }
                 self.slot_visuals[idx].dot.hide();
                 if let Some(badge) = &self.slot_visuals[idx].badge {
                     badge.hide();
@@ -354,10 +469,10 @@ impl DockState {
                         self.slot_visuals[idx].bound_secondary_surface_gen = sec_gen;
                     }
                     if let Some(sec_node) = &self.slot_visuals[idx].secondary_icon {
-                        let sec_w = width * 0.86;
-                        let sec_h = height * 0.86;
-                        let sec_x = slot_center + slide_x + bounce_dx - sec_w * 0.5 + width * 0.13;
-                        let sec_y = iy + pri_h - pri_dy - height * 0.98;
+                        let sec_w = width * 0.86 * glyph_scale;
+                        let sec_h = height * 0.86 * glyph_scale;
+                        let sec_x = slot_center + slide_x + bounce_dx + width * 0.13 - sec_w * 0.5;
+                        let sec_y = iy + pri_h - pri_dy - height * 0.55 - sec_h * 0.5;
                         sec_node.set_opacity(0.94 * desired_opacity);
                         sec_node.set_rotated_transform(
                             sec_w * dpi / icon_px,
@@ -373,10 +488,10 @@ impl DockState {
                 }
 
                 self.slot_visuals[idx].icon.set_rotated_transform(
-                    pri_w * dpi / icon_px,
-                    pri_h * dpi / icon_px,
-                    ix * dpi,
-                    iy * dpi,
+                    pri_w * glyph_scale * dpi / icon_px,
+                    pri_h * glyph_scale * dpi / icon_px,
+                    (ix + pri_w * (1.0 - glyph_scale) * 0.5) * dpi,
+                    (iy + pri_h * (1.0 - glyph_scale) * 0.5) * dpi,
                     pose.angle_degrees,
                     ((ix + pri_w * 0.5) * dpi, (iy + pri_h * 0.5) * dpi),
                 );
@@ -385,6 +500,30 @@ impl DockState {
                 let presence = self.slots[idx].indicator_presence;
                 let active_t = self.slots[idx].indicator_active;
                 let attention = self.slots[idx].attention_active;
+                if self.slot_visuals[idx].bg.is_some()
+                    || self.slot_visuals[idx].active_tile.is_some()
+                {
+                    let bubble_scale = (pri_w / icon_size).max(0.01);
+                    let drawn = bubble_px * bubble_scale;
+                    let x = (ix + pri_w * 0.5) * dpi - drawn * 0.5;
+                    let y = (iy + pri_h * 0.5) * dpi - drawn * 0.5;
+                    if let Some(bg) = &self.slot_visuals[idx].bg {
+                        bg.set_rect_and_opacity(bubble_scale, bubble_scale, x, y, desired_opacity);
+                    }
+                    if let Some(tile) = &self.slot_visuals[idx].active_tile {
+                        if active_t > 0.01 {
+                            tile.set_rect_and_opacity(
+                                bubble_scale,
+                                bubble_scale,
+                                x,
+                                y,
+                                active_t * desired_opacity,
+                            );
+                        } else {
+                            tile.hide();
+                        }
+                    }
+                }
                 if presence <= 0.01 {
                     self.slot_visuals[idx].dot.hide();
                 } else {
@@ -400,7 +539,8 @@ impl DockState {
                         }
                         self.slot_visuals[idx].bound_dot_state = desired_dot;
                     }
-                    let vis_w_px = (6.0 + 10.0 * active_t) * dpi;
+                    let vis_w_px =
+                        (indicator_min + (indicator_max - indicator_min) * active_t) * dpi;
                     let clip_l = (dot_surf_w_px - vis_w_px) * 0.5;
                     let clip_r = clip_l + vis_w_px;
                     if let Some(ref clip) = self.slot_visuals[idx].dot_clip {
@@ -410,8 +550,8 @@ impl DockState {
                             0.0,
                             clip_r,
                             dot_surf_h_px,
-                            1.75 * dpi,
-                            1.75 * dpi,
+                            indicator_radius * dpi,
+                            indicator_radius * dpi,
                         );
                     }
                     let dot_scale = (0.5 + 0.5 * presence) * small;
@@ -429,7 +569,8 @@ impl DockState {
                         (0.55 + 0.45 * active_t) * presence
                     };
                     let dx_px = (slot_center + slide_x) * dpi - dot_surf_w_px * 0.5 * dot_scale;
-                    let dy_px = (dot_top + 1.75 * small) * dpi - dot_surf_h_px * 0.5 * dot_scale;
+                    let dy_px = (dot_top + indicator_height * 0.5 * small) * dpi
+                        - dot_surf_h_px * 0.5 * dot_scale;
                     self.slot_visuals[idx].dot.set_rect_and_opacity(
                         dot_scale,
                         dot_scale,
@@ -512,35 +653,28 @@ impl DockState {
                         (sm.vp_right - dim * 0.5).max(sm.vp_left),
                     );
                     visual.icon.set_transform(
-                        dim * dpi / icon_px,
-                        dim * dpi / icon_px,
-                        (drag_cx - dim * 0.5) * dpi,
-                        (icon_base_bottom - dim - 4.0) * dpi,
+                        dim * glyph_scale * dpi / icon_px,
+                        dim * glyph_scale * dpi / icon_px,
+                        (drag_cx - dim * glyph_scale * 0.5) * dpi,
+                        (icon_base_bottom - dim - 4.0 + dim * (1.0 - glyph_scale) * 0.5) * dpi,
                     );
                 } else {
                     visual.bg.hide();
                     let dim = icon_size * visual.scale.max(1.0) * visual.press_scale;
                     let center = (left + right) * 0.5;
                     visual.icon.set_transform(
-                        dim * dpi / icon_px,
-                        dim * dpi / icon_px,
-                        (center - dim * 0.5) * dpi,
-                        (icon_base_bottom - dim) * dpi,
+                        dim * glyph_scale * dpi / icon_px,
+                        dim * glyph_scale * dpi / icon_px,
+                        (center - dim * glyph_scale * 0.5) * dpi,
+                        (icon_base_bottom - dim + dim * (1.0 - glyph_scale) * 0.5) * dpi,
                     );
                 }
             }
         }
 
         // 4. Widgets inline right after apps and folder shortcuts.
-        let widget_h = design::widget_height_dips(pill_h);
-        let widget_top = pill_top + (pill_h - widget_h) * 0.5;
-        let apps_w = self.app_strip_width_at(now, false);
+        let widget_h = base;
         let wg = widget_gap(&self.settings);
-        let start_in_widgets = layout::start_strip_group(&self.settings)
-            == layout::StartStripGroup::InWidgets
-            && is_shell_button_visible(&self.settings, ShellButton::Start);
-        let start_index =
-            layout::resolved_start_widget_index(&self.settings, self.widget_visuals.len());
         let active_widget_drag = self.widget_drag.filter(|d| d.active);
         let mut widget_order: Vec<usize> = (0..self.widget_visuals.len()).collect();
         if let Some(wdrag) = active_widget_drag
@@ -553,15 +687,24 @@ impl DockState {
                 widget_order.insert(to, moved);
             }
         }
-        let mut wx = sm.apps_start_x + if apps_w > 0.0 { apps_w + 8.0 } else { 0.0 };
-        for (slot_idx, &orig_idx) in widget_order.iter().enumerate() {
-            if start_in_widgets && slot_idx == start_index {
-                wx += base + wg;
-            }
-            let wv = &self.widget_visuals[orig_idx];
+        let rects: Vec<_> = self
+            .widget_rects_in(
+                &sm,
+                (apps_w, pill_top, pill_h),
+                widget_order
+                    .iter()
+                    .map(|&idx| self.widget_visuals[idx].width_dips),
+            )
+            .collect();
+        let glass_chips = dcomp::ChipChrome::for_dock(&self.settings) == dcomp::ChipChrome::Glass;
+        let animate_widget_hover = self.animations_effective();
+        for (orig_idx, (wx, widget_top, right, bottom)) in widget_order.into_iter().zip(rects) {
+            let wv = &mut self.widget_visuals[orig_idx];
             if let Some(wdrag) = active_widget_drag
                 && orig_idx == wdrag.from_index
             {
+                wv.glass_hover = None;
+                wv.bg.set_opacity(1.0);
                 let bg_sx = (wv.width_dips / base.max(1.0)).max(0.2);
                 let bg_sy = (widget_h / base.max(1.0)).max(0.2);
                 wv.bg.set_content(Some(&self.shell_bg_hover));
@@ -577,14 +720,31 @@ impl DockState {
                     ((widget_top - 3.0) * dpi).round(),
                 );
             } else {
-                // Widget hover/press states are rendered natively on the card surface itself
-                // so corner radii never distort when stretched across wide widget cards.
-                wv.bg.hide();
+                if glass_chips {
+                    let hovered = self.hovered_widget == Some(wv.id);
+                    wv.position_glass_hover(
+                        &self.dcomp,
+                        GlassRect {
+                            x_px: (wx * dpi).round(),
+                            y_px: (widget_top * dpi).round(),
+                            w_px: ((right - wx) * dpi).round(),
+                            h_px: ((bottom - widget_top) * dpi).round(),
+                            radius_px: dcomp::GLASS_CHIP_RADIUS_DIPS.min(widget_h * 0.5) * dpi,
+                        },
+                        hovered,
+                        animate_widget_hover,
+                        now,
+                    );
+                } else {
+                    if wv.glass_hover.take().is_some() {
+                        wv.bg.set_content(None);
+                    }
+                    wv.bg.hide();
+                }
                 wv.node.set_opacity(1.0);
                 wv.node
                     .set_transform(1.0, 1.0, (wx * dpi).round(), (widget_top * dpi).round());
             }
-            wx += wv.width_dips + wg;
         }
 
         // 4a. Trailing shell group pinned to the right edge (`[Divider] [PinnedTray...] [Tray] [Bin]`).
@@ -596,6 +756,7 @@ impl DockState {
                 self.update_recycle_bin_visual(right_cursor - base, icon_base_bottom, pill_h, now);
                 right_cursor -= base + wg;
             } else {
+                self.bin_bg.hide();
                 self.bin_node.hide();
             }
 
@@ -603,7 +764,18 @@ impl DockState {
                 let tx_box = right_cursor - base;
                 let box_x_px = (tx_box * dpi).round();
                 let box_y_px = (shell_top * dpi).round();
-                if self.pressed_tray {
+                let scale = self.tray_hover_scale * self.tray_press_scale;
+                let tray_dip_px = (1.0 - self.tray_press_scale) * 10.0 * dpi;
+                if let Some(bubble) = &self.icon_bubble {
+                    position_shell_bubble(
+                        &self.tray_bg,
+                        bubble,
+                        bubble_px,
+                        (box_x_px, box_y_px, box_sz_px),
+                        scale,
+                        tray_dip_px,
+                    );
+                } else if self.pressed_tray {
                     self.tray_bg.set_content(Some(&self.shell_bg_press));
                     self.tray_bg.set_transform(1.0, 1.0, box_x_px, box_y_px);
                 } else if self.hovered_tray {
@@ -612,8 +784,7 @@ impl DockState {
                 } else {
                     self.tray_bg.hide();
                 }
-                let scale = self.tray_hover_scale * self.tray_press_scale;
-                let tray_dip_px = (1.0 - self.tray_press_scale) * 10.0 * dpi;
+                let scale = scale * glyph_scale;
                 let drawn_px = glyph_surf_px * scale;
                 let tx_px = box_x_px + (box_sz_px - drawn_px) * 0.5;
                 let ty_px = box_y_px + (box_sz_px - drawn_px) * 0.5 + tray_dip_px;
@@ -638,17 +809,22 @@ impl DockState {
                 self.tray_node.hide();
             }
 
-            let wdiv_x = right_cursor - 5.0;
-            self.widget_divider.set_transform(
-                1.0,
-                1.0,
-                (wdiv_x * dpi).round(),
-                (div_y * dpi).round(),
-            );
+            if !show_dividers || tray_span.is_some_and(|(left, _)| right_cursor - 5.0 < left) {
+                self.widget_divider.hide();
+            } else {
+                let wdiv_x = right_cursor - 5.0;
+                self.widget_divider.set_transform(
+                    1.0,
+                    1.0,
+                    (wdiv_x * dpi).round(),
+                    (div_y * dpi).round(),
+                );
+            }
         } else {
             self.widget_divider.hide();
             self.tray_bg.hide();
             self.tray_node.hide();
+            self.bin_bg.hide();
             self.bin_node.hide();
         }
 
@@ -1007,14 +1183,9 @@ impl DockState {
         }
         let key = slot.key.clone();
         let items = slot.windows.clone();
-        let (win_x, win_y, _, _) = self.last_window_rect.unwrap_or_else(|| {
-            compute_window_rect_with(
-                &self.settings,
-                self.slots.len(),
-                self.monitor.clone(),
-                &self.effective,
-            )
-        });
+        let (win_x, win_y, _, _) = self
+            .last_window_rect
+            .unwrap_or_else(|| self.window_rect_for_layout());
         let (_, pill_top, _, _) = self.live_pill_geometry();
         let profile = layout::size_profile(&self.settings);
         let effective_max =
@@ -1928,7 +2099,7 @@ impl DockState {
             self.widget_runtime.last_tick = now;
             self.widget_runtime.advance_timers(&self.settings, elapsed);
         }
-        let widget_h = design::widget_height_dips(self.effective_pill_height());
+        let widget_h = layout::size_profile(&self.settings).cell;
         let fit = self.widget_fit_scale();
         let border_rgb = self
             .settings
@@ -1936,6 +2107,7 @@ impl DockState {
             .as_deref()
             .and_then(design::parse_hex_rgb);
         let border_width = self.settings.widget_border_thickness.clamp(0.0, 8.0) as f32;
+        let chrome = dcomp::ChipChrome::for_dock(&self.settings);
         let mut key_scratch = String::with_capacity(256);
         let mut changed = false;
         for wv in &mut self.widget_visuals {
@@ -1952,12 +2124,13 @@ impl DockState {
             let spec = self
                 .widget_runtime
                 .chip_spec(wv.id, &self.settings, self.is_dark);
-            key_scratch.clear();
-            spec.write_cache_key(&mut key_scratch);
-            let _ = write!(
-                key_scratch,
-                "|{:.1}|{widget_h:.1}|{}|{:?}|{}|{:?}",
-                wv.width_dips, self.is_dark, border_rgb, border_width, interaction,
+            spec.write_dock_surface_key(
+                &mut key_scratch,
+                (wv.width_dips, widget_h),
+                self.is_dark,
+                (border_rgb, border_width),
+                interaction,
+                chrome,
             );
             if key_scratch != wv.last_key
                 && let Ok(surf) = self.dcomp.create_widget_chip_surface(
@@ -1969,6 +2142,7 @@ impl DockState {
                     interaction,
                     border_rgb,
                     border_width,
+                    chrome,
                 )
             {
                 wv.node.set_content(Some(&surf));

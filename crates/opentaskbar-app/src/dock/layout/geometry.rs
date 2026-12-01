@@ -279,7 +279,17 @@ pub fn section_width(cell: f32, gap: f32, count: usize) -> f32 {
 /// Total content width of the four dock sections, including both inner edges.
 /// Shared by pill auto-sizing and the scroll viewport so they cannot drift.
 pub fn content_strip_width(shell_w: f32, apps_w: f32, widgets_w: f32, trail_w: f32) -> f32 {
-    shell_w + apps_w + widgets_w + trail_w + CONTENT_EDGE_PAD_DIPS * 2.0
+    content_strip_width_with_edge_pad(shell_w, apps_w, widgets_w, trail_w, CONTENT_EDGE_PAD_DIPS)
+}
+
+pub(crate) fn content_strip_width_with_edge_pad(
+    shell_w: f32,
+    apps_w: f32,
+    widgets_w: f32,
+    trail_w: f32,
+    edge_pad: f32,
+) -> f32 {
+    shell_w + apps_w + widgets_w + trail_w + edge_pad * 2.0
 }
 
 /// DIP rect of a shell cell centered on `center_x` (anchor/hit-test/draw parity).

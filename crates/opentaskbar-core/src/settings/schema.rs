@@ -709,8 +709,11 @@ pub fn try_load_from(path: &Path) -> io::Result<DockSettings> {
     settings.dynamic_island_opacity = settings.dynamic_island_opacity.clamp(0.1, 1.0);
     settings.surface_opacity = settings.surface_opacity.clamp(0.1, 1.0);
     settings.glass_blur_sigma = settings.glass_blur_sigma.clamp(0.0, 36.0);
-    settings.glass_saturation = settings.glass_saturation.clamp(0.8, 1.8);
+    settings.glass_saturation = settings.glass_saturation.clamp(0.8, 2.0);
     settings.glass_edge_glow = settings.glass_edge_glow.clamp(0.0, 1.0);
+    settings.island_gap_dips = settings.island_gap_dips.clamp(0, 200);
+    settings.icon_container_opacity = settings.icon_container_opacity.clamp(0.0, 1.0);
+    settings.glass_noise = settings.glass_noise.clamp(0.0, 1.0);
     settings.ui_font_size = settings.ui_font_size.clamp(9.0, 24.0);
     let errors = settings.validate();
     if errors.is_empty() {

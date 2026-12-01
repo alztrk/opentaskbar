@@ -46,7 +46,7 @@ fn release_order_reverses_and_deduplicates_physical_modifiers() {
         release_order(vec![VK_LSHIFT, VK_LWIN, VK_LSHIFT, VK_RCONTROL]),
         vec![VK_RCONTROL, VK_LSHIFT, VK_LWIN]
     );
-    assert!(release_order(Vec::new()).is_empty());
+    assert_eq!(release_order(Vec::new()), [] as [u16; 0]);
 
     // Release through test sinks instead of asserting on source text: the
     // physical key-ups (and the fallback) are what actually matter.

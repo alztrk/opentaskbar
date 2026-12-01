@@ -129,10 +129,12 @@ impl DockState {
             self.rebuild_visual_tree();
         }
         self.sync_window_bounds();
-        let max_scroll = self.live_scroll_metrics().max_scroll;
-        let clamped_scroll = preserved_scroll.clamp(0.0, max_scroll);
-        self.scroll_offset = clamped_scroll;
-        self.scroll_target = clamped_scroll;
+        if !layout::split_island_capsule(&self.settings) {
+            let max_scroll = self.live_scroll_metrics().max_scroll;
+            let clamped_scroll = preserved_scroll.clamp(0.0, max_scroll);
+            self.scroll_offset = clamped_scroll;
+            self.scroll_target = clamped_scroll;
+        }
         // Settings reload is a deliberate full rebuild, not a hot-path wake-up.
         let _ = self.refresh_widgets();
         self.evaluate_auto_hide();

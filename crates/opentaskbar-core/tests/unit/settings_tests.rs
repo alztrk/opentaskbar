@@ -68,7 +68,7 @@ fn corrupt_json_returns_defaults_and_creates_backup() {
 #[test]
 fn widgets_are_opt_in_by_default_and_respect_focus_mode() {
     let mut s = DockSettings::default();
-    assert!(s.enabled_widgets.is_empty());
+    assert_eq!(s.enabled_widgets, [] as [std::string::String; 0]);
     assert!(!s.is_widget_enabled("clock"));
     assert!(!s.is_widget_enabled("stats"));
     assert!(!s.is_widget_enabled("audio"));
@@ -182,7 +182,7 @@ fn reference_aliases_are_read() {
     fs::write(&path, r#"{"Layout": "Floating", "Widgets": null}"#).unwrap();
     let s = load_from(&path);
     assert!(!s.full_width);
-    assert!(s.enabled_widgets.is_empty());
+    assert_eq!(s.enabled_widgets, [] as [std::string::String; 0]);
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -1004,7 +1004,7 @@ fn island_placements_dedupe_ordinal_ignore_case() {
     assert!(s.validate().contains(&"IslandPlacementInvalid"));
     // The shared-file reader normalizes case variants instead of resetting the file.
     s.canonicalize_widget_keys();
-    assert!(s.validate().is_empty());
+    assert_eq!(s.validate(), [] as [&str; 0]);
     assert_eq!(s.dynamic_island_placements.len(), 1);
 
     let dir = temp_dir("cfg-island-dedupe");
@@ -1197,7 +1197,7 @@ fn surface_opacity_validation_matches_load_clamp_range() {
         .insert("SurfaceOpacity".to_owned(), json!("not-a-number"));
     save_to(&path, &stale).unwrap();
     let reloaded = try_load_from(&path).unwrap();
-    assert!(reloaded.validate().is_empty());
+    assert_eq!(reloaded.validate(), [] as [&str; 0]);
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -1346,8 +1346,8 @@ fn canonicalize_placements_preserves_recent_alias_updates() {
 
 #[test]
 fn retired_agent_monitor_id_is_not_a_supported_widget() {
-    assert_eq!(SUPPORTED_WIDGET_IDS.len(), 24);
-    assert_eq!(CATALOG_WIDGET_COUNT, 22);
+    assert_eq!(SUPPORTED_WIDGET_IDS.len(), 25);
+    assert_eq!(CATALOG_WIDGET_COUNT, 23);
 
     for retired in ["Clipboard", "FileShelf", "Todo", "AiAgents", "agents"] {
         assert!(!is_supported_widget_id(retired), "{retired}");
@@ -1386,7 +1386,10 @@ fn extra_backed_feature_settings_defaults_clamping_and_round_trip() {
     assert!(s.island_notifications_enabled());
     assert_eq!(s.island_notifications_duration_ms(), 4500);
     assert!(s.island_notifications_respect_focus());
-    assert!(s.island_notifications_muted_apps().is_empty());
+    assert_eq!(
+        s.island_notifications_muted_apps(),
+        [] as [std::string::String; 0]
+    );
 
     assert!(s.shelf_enabled());
     assert_eq!(s.shelf_max_items(), 16);
@@ -1417,7 +1420,10 @@ fn extra_backed_feature_settings_defaults_clamping_and_round_trip() {
     assert_eq!(s.clipboard_hotkey(), "");
 
     assert!(s.wireless_multi_brand_enabled());
-    assert!(s.wireless_disabled_vendors().is_empty());
+    assert_eq!(
+        s.wireless_disabled_vendors(),
+        [] as [std::string::String; 0]
+    );
 
     // Verify clamping bounds.
     s.set_dynamic_island_hover_delay_ms(10);
@@ -1596,7 +1602,10 @@ fn extra_backed_feature_settings_defaults_clamping_and_round_trip() {
         reloaded.wireless_disabled_vendors(),
         vec!["Logitech", "Razer"]
     );
-    assert!(reloaded.detect_hotkey_conflicts().is_empty());
+    assert_eq!(
+        reloaded.detect_hotkey_conflicts(),
+        [] as [(std::string::String, std::string::String); 0]
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -1604,7 +1613,10 @@ fn extra_backed_feature_settings_defaults_clamping_and_round_trip() {
 #[test]
 fn detect_hotkey_conflicts_catches_collisions_across_all_six_slots() {
     let mut settings = DockSettings::default();
-    assert!(settings.detect_hotkey_conflicts().is_empty());
+    assert_eq!(
+        settings.detect_hotkey_conflicts(),
+        [] as [(std::string::String, std::string::String); 0]
+    );
 
     // Collide IslandToggleHotkey with LauncherHotkey (Alt+Space).
     settings.set_island_toggle_hotkey("alt + space".to_owned());
@@ -1633,7 +1645,10 @@ fn detect_hotkey_conflicts_catches_collisions_across_all_six_slots() {
     settings.set_ocr_hotkey(String::new());
     settings.set_screenshot_hotkey("Esc".to_owned());
     settings.set_clipboard_hotkey("Backspace".to_owned());
-    assert!(settings.detect_hotkey_conflicts().is_empty());
+    assert_eq!(
+        settings.detect_hotkey_conflicts(),
+        [] as [(std::string::String, std::string::String); 0]
+    );
     assert!(
         settings
             .extra_hotkey_binding("IslandToggleHotkey")

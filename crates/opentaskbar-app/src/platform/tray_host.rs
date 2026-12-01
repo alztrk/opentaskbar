@@ -33,14 +33,18 @@
 )]
 #![cfg(windows)]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, hash_map::Entry};
 use std::path::Path;
 
 use opentaskbar_core::i18n as loc;
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::core::PWSTR;
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_READ, REG_DWORD, REG_EXPAND_SZ, REG_SZ, RegCloseKey,
     RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW, RegQueryInfoKeyW, RegQueryValueExW,
 };
+use windows_sys::Win32::UI::Shell::{KF_FLAG_DONT_VERIFY, SHGetKnownFolderPath};
+use windows_sys::core::GUID;
 
 const SETTINGS_KEY: &str = r"Control Panel\NotifyIconSettings";
 const USER_SHELL_FOLDERS: &str =
@@ -220,7 +224,6 @@ fn expand_env(raw: &str) -> String {
 }
 
 /// `HKCU\...\User Shell Folders` değerlerinden GUID -> yol eşlemesi kurar.
-/// `SHGetKnownFolderPath` ek feature gerektirdiği için kayıt defteri kullanılır.
 fn known_folders() -> HashMap<String, String> {
     let mut folders = HashMap::new();
     let Some(key) = open_key(USER_SHELL_FOLDERS) else {
@@ -258,6 +261,57 @@ fn known_folders() -> HashMap<String, String> {
     folders
 }
 
+fn resolve_known_folder(id: &str) -> Option<String> {
+    let id = normalize_guid(id)?;
+    let numeric = u128::from_str_radix(&id.replace('-', ""), 16).ok()?;
+    let mut path = std::ptr::null_mut();
+    // SAFETY: the GUID and output pointer are valid for the call. A null token
+    // selects the current user. DONT_VERIFY also allows ACL-restricted folders.
+    let result = unsafe {
+        SHGetKnownFolderPath(
+            &GUID::from_u128(numeric),
+            KF_FLAG_DONT_VERIFY as u32,
+            std::ptr::null_mut(),
+            &mut path,
+        )
+    };
+    let resolved = if result >= 0 && !path.is_null() {
+        // SAFETY: a successful call returned an owned NUL-terminated UTF-16 string.
+        unsafe { PWSTR(path).to_string() }
+            .ok()
+            .filter(|p| !p.is_empty())
+    } else {
+        None
+    };
+    // SAFETY: the shell allocation gets freed even on failure. Null is allowed.
+    unsafe { CoTaskMemFree(Some(path.cast())) };
+    resolved.or_else(|| known_folder_env(&id))
+}
+
+fn known_folder_env(id: &str) -> Option<String> {
+    let (variable, subdir) = match id {
+        "6d809377-6af0-444b-8957-a3773f02200e" => ("ProgramW6432", ""),
+        "7c5a40ef-a0fb-4bfc-874a-c0f2e0b9fa8e" => ("ProgramFiles(x86)", ""),
+        "905e63b6-c1bf-494e-b29c-65b732d3d21a" => ("ProgramFiles", ""),
+        "1ac14e77-02e7-4e5d-b744-2eb1ae5198b7" => ("SystemRoot", "System32"),
+        "d65231b0-b2f1-4857-a4ce-a8e7c6ea7d27" => ("SystemRoot", "SysWOW64"),
+        "f38bf404-1d43-42f2-9305-67de0b28fc23" => ("SystemRoot", ""),
+        "62ab5d82-fdc1-4dc3-a9dd-070d1d495d97" => ("ProgramData", ""),
+        "f1b32785-6fba-4fcf-9d55-7b8e7f157091" => ("LOCALAPPDATA", ""),
+        "3eb685db-65f9-4cf6-a03a-e3ef65729f3d" => ("APPDATA", ""),
+        "5e6c858f-0e22-4760-9afe-ea3317b67173" => ("USERPROFILE", ""),
+        _ => return None,
+    };
+    let root = std::env::var(variable)
+        .ok()
+        .filter(|value| !value.is_empty())?;
+    if subdir.is_empty() {
+        Some(root)
+    } else {
+        Some(format!("{}\\{subdir}", root.trim_end_matches('\\')))
+    }
+}
+
 /// `{KNOWNFOLDERID}\göreli\yol` değerlerini çözümler; düz yolları genişletir.
 fn resolve_path(raw: &str, folders: &HashMap<String, String>) -> String {
     let raw = raw.trim();
@@ -268,12 +322,18 @@ fn resolve_path(raw: &str, folders: &HashMap<String, String>) -> String {
         let Some(end) = raw.find('}') else {
             return String::new();
         };
-        let Some(folder) = folders.get(&raw[..=end].to_lowercase()) else {
+        let id = raw[..=end].to_ascii_lowercase();
+        let Some(folder) = folders
+            .get(&id)
+            .cloned()
+            .or_else(|| resolve_known_folder(&id))
+            .filter(|path| !path.is_empty())
+        else {
             return String::new();
         };
         let relative = raw[end + 1..].trim_start_matches(['\\', '/']);
         return if relative.is_empty() {
-            folder.clone()
+            folder
         } else {
             format!("{}\\{}", folder.trim_end_matches('\\'), relative)
         };
@@ -566,10 +626,10 @@ pub fn enumerate_tray_icons() -> Vec<TrayIconInfo> {
         return Vec::new();
     };
     let (subkey_count, _) = key_counts(root);
-    let folders = known_folders();
+    let mut folders = known_folders();
     let mut icons = Vec::new();
     // Two notification icons from the same exe can have different UIDs; keep both.
-    let mut seen: HashSet<(String, Option<u32>)> = HashSet::new();
+    let mut seen = HashMap::new();
 
     for index in 0..subkey_count {
         let mut name = vec![0u16; 256];
@@ -601,6 +661,18 @@ pub fn enumerate_tray_icons() -> Vec<TrayIconInfo> {
         // SAFETY: `child` bu döngü yinelemesinde bir kez açıldı.
         unsafe { RegCloseKey(child) };
 
+        // Resolve each registered folder once per snapshot, including misses.
+        if let Some(id) = raw_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|path| path.starts_with('{'))
+            .and_then(|path| path.find('}').map(|end| &path[..=end]))
+        {
+            let id = id.to_ascii_lowercase();
+            folders
+                .entry(id.clone())
+                .or_insert_with(|| resolve_known_folder(&id).unwrap_or_default());
+        }
         let Some(icon) = registry_icon_record(
             raw_path.as_deref(),
             tooltip.as_deref(),
@@ -611,16 +683,37 @@ pub fn enumerate_tray_icons() -> Vec<TrayIconInfo> {
         ) else {
             continue;
         };
-        if !seen.insert((icon.key.clone(), icon.uid)) {
-            continue;
-        }
-        icons.push(icon);
+        let has_tooltip = tooltip.as_deref().is_some_and(|tip| !tip.trim().is_empty());
+        merge_registry_icon(&mut icons, &mut seen, icon, has_tooltip);
     }
 
     // SAFETY: `root` bu fonksiyonda bir kez açıldı.
     unsafe { RegCloseKey(root) };
     icons.sort_by_key(|a| a.name.to_lowercase());
     icons
+}
+
+fn merge_registry_icon(
+    icons: &mut Vec<TrayIconInfo>,
+    seen: &mut HashMap<(String, Option<u32>), (usize, bool)>,
+    icon: TrayIconInfo,
+    has_tooltip: bool,
+) {
+    match seen.entry((icon.key.clone(), icon.uid)) {
+        Entry::Occupied(mut entry) => {
+            let (idx, previous_has_tooltip) = entry.get_mut();
+            let existing = &mut icons[*idx];
+            existing.is_promoted |= icon.is_promoted;
+            if has_tooltip && !*previous_has_tooltip {
+                existing.name = icon.name;
+                *previous_has_tooltip = true;
+            }
+        }
+        Entry::Vacant(entry) => {
+            entry.insert((icons.len(), has_tooltip));
+            icons.push(icon);
+        }
+    }
 }
 
 /// Resolves a pin list to hostable executables. Callers normally pass the

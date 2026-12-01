@@ -312,12 +312,13 @@ const SHARED_VALUE_KEYS: &[&str] = &[
     "DateFormatMmDdYyyy",
     "DateFormatDdMmYyyy",
     "DateFormatYyyyMmDd",
-    "DateFormatDdMmYyyy",
+    "DateFormatDdMmYy",
     "DateFormatDdMmYyyyDots",
     "WeatherWindSpeedMph",
 ];
 
 fn is_format_or_term(key: &str, value: &str) -> bool {
+    let key = key.rsplit('.').next().unwrap_or(key);
     if SHARED_VALUE_KEYS.contains(&key) {
         return true;
     }
@@ -380,6 +381,30 @@ fn check_language_mix(
                 errors.push(format!(
                     "{locale}/{key}: value contains {script} outside its locale: {value}"
                 ));
+            }
+            // These reviewed translations contain shared Romance-language vocabulary.
+            // Keep the exception tied to the exact text so edits are checked again.
+            if matches!(
+                (locale.as_str(), key.as_str(), value.as_str()),
+                (
+                    "es-ES",
+                    "settings.SettingDescAiUsageCursorAccount",
+                    "Conecta o desconecta tu cuenta de Cursor para ver el uso."
+                ) | (
+                    "it-IT",
+                    "other.ContentAlignmentDescription",
+                    "Posiziona app e widget all'interno di una barra del dock a larghezza intera."
+                ) | (
+                    "it-IT",
+                    "themes.ThemePresetOs26LiquidGlassDesc",
+                    "Una pillola capsula flottante con bolle icone satinate e alone morbido."
+                ) | (
+                    "it-IT",
+                    "themes.ThemePresetLayerMicaUiDesc",
+                    "Una barra mica a tutta larghezza a strati con grana fine e vetro vivido."
+                )
+            ) {
+                continue;
             }
             let counts = marker_counts(value, markers);
             let own = counts
@@ -543,11 +568,21 @@ mod tests {
     }
 
     #[test]
+    fn shared_terms_accept_grouped_catalog_keys() {
+        assert!(is_format_or_term("telemetry.RadioWifi", "Wi-Fi"));
+        assert!(is_format_or_term("other.DateFormatDdMmYy", "DD/MM/YY"));
+        assert!(!is_format_or_term(
+            "settings.UntranslatedDescription",
+            "Save changes"
+        ));
+    }
+
+    #[test]
     fn language_list_comes_from_core_source() {
         let root = repo_root();
         let mut errors = Vec::new();
         let locales = locales_from_source(&root, &mut errors);
-        assert!(errors.is_empty());
+        assert_eq!(errors, [] as [std::string::String; 0]);
         assert!(locales.contains(&"tr-TR".to_owned()));
         assert_eq!(locales.len(), 14);
     }

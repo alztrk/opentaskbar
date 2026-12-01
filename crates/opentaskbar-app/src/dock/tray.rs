@@ -410,7 +410,9 @@ impl RunningProcessMap {
                 None => {}
             }
         }
-        if fallback_unknown_path_pid != 0 && Path::new(exe_path).exists() {
+        if fallback_unknown_path_pid != 0
+            && (Path::new(exe_path).exists() || wanted_full.contains(r"\windowsapps\"))
+        {
             (fallback_unknown_path_pid, false)
         } else {
             (0, false)
@@ -462,7 +464,7 @@ fn attach_hwnd_fallbacks_with_snapshot(
 }
 
 /// Pure: removes stale non-running rows (`pid == 0`) and deduplicates identical
-/// executables / `(exe_filename, app_name)` pairs, keeping the best live entry
+/// executables and aliases for the same process, keeping the best live entry
 /// (preferring an entry with a live `hwnd` and an existing executable path).
 fn filter_and_deduplicate_live_apps(
     apps: Vec<BackgroundApp>,
@@ -470,7 +472,7 @@ fn filter_and_deduplicate_live_apps(
 ) -> Vec<BackgroundApp> {
     let mut out: Vec<BackgroundApp> = Vec::with_capacity(apps.len());
     let mut by_exe: HashMap<String, usize> = HashMap::new();
-    let mut by_file_name: HashMap<(String, String), usize> = HashMap::new();
+    let mut by_process: HashMap<(u32, String, String), usize> = HashMap::new();
 
     let score = |app: &BackgroundApp| -> (u8, u8, u8) {
         (
@@ -485,11 +487,15 @@ fn filter_and_deduplicate_live_apps(
             continue;
         }
         let exe_key = exe_lower(&app.exe_path);
-        let file_name_key = (file_lower(&app.exe_path), app.name.trim().to_lowercase());
+        let process_key = (
+            app.pid,
+            file_lower(&app.exe_path),
+            app.name.trim().to_lowercase(),
+        );
         let existing_idx = by_exe
             .get(&exe_key)
             .copied()
-            .or_else(|| by_file_name.get(&file_name_key).copied());
+            .or_else(|| by_process.get(&process_key).copied());
         if let Some(idx) = existing_idx {
             if score(&app) > score(&out[idx]) {
                 out[idx] = app;
@@ -497,7 +503,7 @@ fn filter_and_deduplicate_live_apps(
         } else {
             let idx = out.len();
             by_exe.insert(exe_key, idx);
-            by_file_name.insert(file_name_key, idx);
+            by_process.insert(process_key, idx);
             out.push(app);
         }
     }
@@ -519,33 +525,62 @@ pub(crate) fn tray_use_custom_menu(settings: &DockSettings) -> bool {
         .unwrap_or(false)
 }
 
-/// Pure selection of Windows-promoted tray executables not already in `existing_pins`.
+/// Pure selection of Windows-promoted tray executables not already pinned.
 #[must_use]
-fn collect_promoted_pins(existing_pins: &[String], candidates: &[(String, bool)]) -> Vec<String> {
+fn collect_promoted_pins(
+    existing_pins: &[String],
+    candidates: &[TrayIconInfo],
+    mut is_live: impl FnMut(&str) -> bool,
+) -> Vec<String> {
+    let pinned_paths: Vec<&str> = existing_pins
+        .iter()
+        .filter_map(|pin| {
+            candidates
+                .iter()
+                .find(|icon| tray_host::matches_pin(icon, pin))
+                .map(|icon| icon.executable_path.as_str())
+        })
+        .collect();
     let mut added: Vec<String> = Vec::new();
-    for (path, is_promoted) in candidates {
-        let trimmed = path.trim();
-        if !*is_promoted || trimmed.is_empty() {
+    for icon in candidates {
+        let trimmed = icon.executable_path.trim();
+        if !icon.is_promoted || trimmed.is_empty() {
             continue;
         }
         let already_pinned = existing_pins
             .iter()
             .chain(added.iter())
-            .any(|pin| tray_host::pin_key_matches_path(pin, trimmed));
-        if !already_pinned {
+            .any(|pin| tray_host::pin_key_matches_path(pin, trimmed))
+            || pinned_paths
+                .iter()
+                .any(|path| path.eq_ignore_ascii_case(trimmed));
+        if !already_pinned && is_live(trimmed) {
             added.push(trimmed.to_owned());
         }
     }
     added
 }
 
-/// One-time import of Windows taskbar promoted tray icons (`IsPromoted == 1`) into
-/// `settings.user_pinned_background_apps`. Persists `extra["TrayPromotedImported"] = true`
-/// so subsequent user unpins are always respected.
+/// Repeats the original promotion import once now that known folder paths resolve.
 pub(crate) fn import_promoted_tray_icons(settings: &mut DockSettings) -> bool {
+    let mut processes = None;
+    apply_promoted_tray_import(settings, tray_host::enumerate_tray_icons, |path| {
+        processes
+            .get_or_insert_with(RunningProcessMap::capture)
+            .resolve_live_pid(path)
+            .0
+            != 0
+    })
+}
+
+fn apply_promoted_tray_import(
+    settings: &mut DockSettings,
+    registry_snapshot: impl FnOnce() -> Vec<TrayIconInfo>,
+    is_live: impl FnMut(&str) -> bool,
+) -> bool {
     let already_imported = settings
         .extra
-        .get("TrayPromotedImported")
+        .get("TrayPromotedImportedV2")
         .and_then(|v| {
             v.as_bool()
                 .or_else(|| v.as_str().map(|s| s.eq_ignore_ascii_case("true")))
@@ -554,19 +589,17 @@ pub(crate) fn import_promoted_tray_icons(settings: &mut DockSettings) -> bool {
     if already_imported {
         return false;
     }
-    let mut processes = RunningProcessMap::capture();
-    let icons = tray_host::enumerate_tray_icons();
-    let live_candidates: Vec<(String, bool)> = icons
-        .into_iter()
-        .filter(|icon| icon.is_promoted && processes.resolve_live_pid(&icon.executable_path).0 != 0)
-        .map(|icon| (icon.executable_path, icon.is_promoted))
-        .collect();
-    let new_pins = collect_promoted_pins(&settings.user_pinned_background_apps, &live_candidates);
-    settings.user_pinned_background_apps.extend(new_pins);
-    settings.extra.insert(
-        "TrayPromotedImported".to_owned(),
-        serde_json::Value::Bool(true),
+    let new_pins = collect_promoted_pins(
+        &settings.user_pinned_background_apps,
+        &registry_snapshot(),
+        is_live,
     );
+    settings.user_pinned_background_apps.extend(new_pins);
+    for flag in ["TrayPromotedImported", "TrayPromotedImportedV2"] {
+        settings
+            .extra
+            .insert(flag.to_owned(), serde_json::Value::Bool(true));
+    }
     true
 }
 
@@ -582,14 +615,12 @@ pub(crate) fn merge_background_apps(
     windows: Vec<RunningWindow>,
 ) -> Vec<BackgroundApp> {
     let mut by_path: HashMap<String, &RunningWindow> = HashMap::new();
-    let mut by_file: HashMap<String, &RunningWindow> = HashMap::new();
     for win in &windows {
         let path = win.exe_path.trim();
         if path.is_empty() || tray_host::is_helper_executable(path) {
             continue;
         }
         by_path.entry(exe_lower(path)).or_insert(win);
-        by_file.entry(file_lower(path)).or_insert(win);
     }
 
     let mut apps = Vec::new();
@@ -600,10 +631,7 @@ pub(crate) fn merge_background_apps(
             continue;
         }
         let lower = exe_lower(path);
-        let win = by_path
-            .get(&lower)
-            .or_else(|| by_file.get(&file_lower(path)))
-            .copied();
+        let win = by_path.get(&lower).copied();
         let (hwnd, pid) = win.map_or((0, 0), |win| (win.hwnd, win.pid));
         let row = BackgroundApp {
             name: if icon.name.trim().is_empty() {
@@ -653,7 +681,7 @@ pub(crate) fn merge_background_apps(
 /// Enumerates live background apps from the `NotifyIconSettings` snapshot,
 /// merged with running windows and a single `CreateToolhelp32Snapshot` process map.
 /// Historical non-running ghost entries (`pid == 0`) are filtered out and duplicate
-/// entries (same exe path or exe filename + display name) are collapsed.
+/// entries (same executable or same process and display name) are collapsed.
 pub fn enumerate_background_apps() -> Vec<BackgroundApp> {
     let windows: Vec<RunningWindow> = tracker::enumerate_windows();
     // Only eligible windows may become app rows, but the unfiltered snapshot is
@@ -924,10 +952,10 @@ pub(super) fn open_background_apps_flyout(
     } else {
         for (i, (path, app, _)) in rows.iter().enumerate() {
             let id = APP_ROW_ID_BASE + i as u32 * APP_ROW_ID_STRIDE;
-            let (open_id, pin_id, stop_id, close_id) = app_row_ids(id);
+            let (open_id, pin_id, stop_id, _) = app_row_ids(id);
             let has_process = app
                 .as_ref()
-                .is_some_and(|app| app.pid != 0 && app.hwnd != 0);
+                .is_some_and(|app| app.pid != 0 && app.pid != std::process::id());
             blocks.push(FlyoutBlock::AppRow {
                 id: open_id,
                 title: app
@@ -936,9 +964,9 @@ pub(super) fn open_background_apps_flyout(
                 icon: icon_map.get(path).cloned(),
                 pin_id,
                 pinned: pinned_spec_for(i, path).is_some(),
-                // Both force-stop and graceful close need a live process.
+                // A background process need not own a window to be terminated.
                 stop_id: has_process.then_some(stop_id),
-                close_id: has_process.then_some(close_id),
+                close_id: None,
             });
         }
     }
@@ -1029,7 +1057,6 @@ pub(super) fn open_background_apps_flyout(
                 MenuIcon::Play,
                 format!("{} · {}", loc::t("Open"), app.name),
             ),
-            MenuEntry::item(2, MenuIcon::Close, loc::t("CloseWindow")),
             MenuEntry::Separator,
             MenuEntry::destructive(3, MenuIcon::Power, loc::t("Terminate")),
         ];
@@ -1052,10 +1079,6 @@ pub(super) fn open_background_apps_flyout(
         match chosen {
             1 => {
                 open_from_menu = Some(app.clone());
-                true
-            }
-            2 => {
-                close_background_app(owner_hwnd, app);
                 true
             }
             3 => {
@@ -1116,11 +1139,6 @@ pub(super) fn open_background_apps_flyout(
                             stop_background_app(owner_hwnd, app);
                         }
                     }
-                    APP_ROW_CLOSE_OFFSET => {
-                        if let Some(app) = app {
-                            close_background_app(owner_hwnd, app);
-                        }
-                    }
                     _ => {}
                 }
             }
@@ -1137,8 +1155,8 @@ mod tests;
 #[cfg(test)]
 mod tray_fix_tests {
     use super::{
-        BackgroundApp, collect_promoted_pins, filter_and_deduplicate_live_apps,
-        tray_use_custom_menu,
+        BackgroundApp, TrayIconInfo, apply_promoted_tray_import, collect_promoted_pins,
+        filter_and_deduplicate_live_apps, tray_use_custom_menu,
     };
     use opentaskbar_core::settings::DockSettings;
 
@@ -1192,16 +1210,59 @@ mod tray_fix_tests {
         assert!(tray_use_custom_menu(&settings));
     }
 
+    fn tray_icon(path: &str, key: &str, is_promoted: bool) -> TrayIconInfo {
+        TrayIconInfo {
+            key: key.to_owned(),
+            name: String::new(),
+            executable_path: path.to_owned(),
+            guid: None,
+            uid: None,
+            is_promoted,
+        }
+    }
+
     #[test]
     fn collect_promoted_pins_adds_only_new_promoted_entries() {
-        let existing = vec![r"C:\Apps\Steam.exe".to_owned()];
+        let guid_pin = "guid:6d809377-6af0-444b-8957-a3773f02200e";
+        let existing = vec![r"C:\Apps\Steam.exe".to_owned(), guid_pin.to_owned()];
         let candidates = vec![
-            (r"C:\Apps\Steam.exe".to_owned(), true),
-            (r"C:\Apps\Discord.exe".to_owned(), true),
-            (r"C:\Apps\Hidden.exe".to_owned(), false),
-            (r"C:\Apps\discord.exe".to_owned(), true),
+            tray_icon(r"C:\Apps\Steam.exe", "", true),
+            tray_icon(r"C:\Apps\Discord.exe", "", true),
+            tray_icon(r"C:\Apps\Hidden.exe", "", false),
+            tray_icon(r"C:\Apps\discord.exe", "", true),
+            tray_icon(r"C:\Apps\Pinned.exe", guid_pin, false),
+            tray_icon(r"C:\Apps\Pinned.exe", "", true),
         ];
-        let added = collect_promoted_pins(&existing, &candidates);
+        let added = collect_promoted_pins(&existing, &candidates, |_| true);
         assert_eq!(added, vec![r"C:\Apps\Discord.exe"]);
+    }
+
+    #[test]
+    fn promoted_import_retries_after_v1_then_respects_unpin() {
+        const PATH: &str = r"C:\Program Files\TrayApp\TrayApp.exe";
+        let mut settings = DockSettings::default();
+        settings
+            .extra
+            .insert("TrayPromotedImported".into(), serde_json::json!(true));
+
+        assert!(apply_promoted_tray_import(
+            &mut settings,
+            || vec![tray_icon(PATH, "", true)],
+            |_| true
+        ));
+        assert_eq!(settings.user_pinned_background_apps, [PATH]);
+        assert_eq!(settings.extra["TrayPromotedImported"], true);
+        assert_eq!(settings.extra["TrayPromotedImportedV2"], true);
+
+        settings.user_pinned_background_apps.clear();
+        assert!(!apply_promoted_tray_import(
+            &mut settings,
+            || vec![tray_icon(PATH, "", true)],
+            |_| true
+        ));
+        assert_eq!(
+            settings.user_pinned_background_apps,
+            [] as [std::string::String; 0]
+        );
     }
 }

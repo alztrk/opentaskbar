@@ -237,7 +237,7 @@ fn enabling_a_widget_installs_it_and_uses_reference_ids() {
     // Turning the switch off deactivates but never uninstalls (reference keeps `InstalledWidgets`).
     settings.set_widget_enabled("aiusage_claude", false);
     assert!(!settings.is_widget_enabled("aiusage_claude"));
-    assert!(settings.enabled_widgets.is_empty());
+    assert_eq!(settings.enabled_widgets, [] as [std::string::String; 0]);
     assert_eq!(settings.installed_widgets, ["AiUsageClaude"]);
     assert!(settings.validate().is_empty(), "{:?}", settings.validate());
 }
@@ -679,7 +679,7 @@ fn old_settings_with_retired_provider_data_are_migrated() {
     let normalized = normalize_legacy_json(&raw);
     let mut settings: DockSettings = serde_json::from_str(&normalized).unwrap();
     assert_eq!(settings.enabled_widgets, ["Clock"]);
-    assert!(settings.installed_widgets.is_empty());
+    assert_eq!(settings.installed_widgets, [] as [std::string::String; 0]);
     assert!(settings.widget_density_overrides.is_empty());
     assert_eq!(settings.ai_usage_providers, 1);
     assert!(!is_supported_widget_id(&retired_widget));
@@ -915,7 +915,7 @@ fn concurrent_saves_use_unique_temporary_files_and_keep_valid_json() {
         leftovers.is_empty(),
         "temporary files must be renamed away: {leftovers:?}"
     );
-    assert!(load_from(&path).validate().is_empty());
+    assert_eq!(load_from(&path).validate(), [] as [&str; 0]);
     let _ = fs::remove_dir_all(&dir);
 }
 #[test]

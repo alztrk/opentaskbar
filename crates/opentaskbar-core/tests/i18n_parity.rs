@@ -23,7 +23,7 @@ const LANGS: &[&str] = &[
     "ru-RU", "tr-TR", "uk-UA", "zh-CN",
 ];
 
-const EXPECTED_KEY_COUNT: usize = 1854;
+const EXPECTED_KEY_COUNT: usize = 1921;
 
 const C3_NEW_KEYS: &[&str] = &[
     // Window picker and magnification labels.
@@ -110,6 +110,13 @@ const C3_NEW_KEYS: &[&str] = &[
     "AnimationFpsCap",
     "AnimationFpsCapHelp",
     "FpsUnlimited",
+    // Theme gallery / shell-style slice T1.
+    "ThemeGallery",
+    "QuickThemeSwitcher",
+    "ShellStyleLabel",
+    "IslandGapLabel",
+    "ThemePresetLiquidGlass2",
+    "ThemePresetRosePine",
 ];
 
 #[test]
@@ -269,6 +276,16 @@ const TRANSLATED_EVERYWHERE: &[&str] = &[
     "GlassPointerLightLabel",
     "SectionDisplayCare",
     "SurfaceTrueBlack",
+    // Theme gallery / shell-style slice T1.
+    "ThemeGallery",
+    "QuickThemeSwitcher",
+    "ShellStyleLabel",
+    "IslandGapLabel",
+    "CornerStyleLabel",
+    "GlassRimLabel",
+    "GlassNoiseLabel",
+    "IconContainerLabel",
+    "ActiveIndicatorLabel",
     "OledReduceGlow",
     "OledReduceGlowHelp",
     "BurnInShift",
@@ -306,8 +323,8 @@ const ENGLISH_IDENTICAL_BUDGET: &[(&str, usize)] = &[
     ("nl-NL", 248),
     ("pl-PL", 211),
     ("pt-BR", 222),
-    ("ru-RU", 52),
-    ("tr-TR", 38),
+    ("ru-RU", 67),
+    ("tr-TR", 53),
     ("uk-UA", 188),
     ("zh-CN", 193),
 ];

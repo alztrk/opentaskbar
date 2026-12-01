@@ -286,6 +286,11 @@ fn read_dword(_: &str, _: &str) -> Option<u32> {
     None
 }
 
+#[cfg(windows)]
+pub(super) fn system_transparency_enabled() -> bool {
+    read_dword(PERSONALIZE_KEY, "EnableTransparency") != Some(0)
+}
+
 /// Reads the taskbar/System light flag first, then falls back to the apps flag.
 /// `ThemeManager.WindowsTheme()` uses exactly this precedence.
 pub fn system_is_dark() -> bool {

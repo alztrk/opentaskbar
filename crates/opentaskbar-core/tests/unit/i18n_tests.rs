@@ -68,7 +68,7 @@ fn set_language_normalizes_and_rejects_unknown_tags() {
 #[test]
 fn all_catalogs_share_one_identical_key_set() {
     let reference = keys(DEFAULT_LANGUAGE);
-    assert_eq!(reference.len(), 1854);
+    assert_eq!(reference.len(), 1921);
     for (tag, _) in LANGUAGES {
         assert_eq!(key_count(tag), reference.len(), "{tag} key count differs");
         assert_eq!(keys(tag), reference, "{tag} key set differs");
@@ -139,6 +139,13 @@ fn contract_keys_resolve_in_every_catalog() {
         "DropdownSearchPlaceholder",
         "DropdownNoResults",
         "WeatherLocationUsed",
+        // Theme gallery / shell-style slice T1.
+        "ThemeGallery",
+        "QuickThemeSwitcher",
+        "ShellStyleLabel",
+        "IslandGapLabel",
+        "ThemePresetLiquidGlass2",
+        "ThemePresetRosePine",
     ];
     for (tag, _) in LANGUAGES {
         for key in NEW_KEYS {

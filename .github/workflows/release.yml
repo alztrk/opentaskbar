@@ -1,17 +1,11 @@
 name: Release
 
 on:
-  # Tag pushes and explicit dispatch only. A `release/v*` branch push used to
-  # create/overwrite the same GitHub Release as the tag, allowing two jobs to
-  # race and silently mutate already-published assets.
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Tag name for the release (e.g. v0.3.5-dev or v0.3.5-stable)'
-        required: true
+        description: 'Optional release tag (blank = current Cargo workspace version)'
+        required: false
         type: string
       prerelease:
         description: 'Mark the release as a prerelease'
@@ -20,13 +14,32 @@ on:
         default: false
 
 concurrency:
-  # Serialize by release tag, not by ref: a dispatch for an existing tag must
-  # not run in parallel with that tag's push-triggered publish.
-  group: release-${{ github.ref_type == 'tag' && github.ref_name || inputs.tag_name }}
+  group: release-master
   cancel-in-progress: false
 
 jobs:
+  authorize:
+    name: Authorize repository owner
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require repository owner
+        shell: bash
+        env:
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          if [[ "$ACTOR" != "$OWNER" || "$TRIGGERING_ACTOR" != "$OWNER" ]]; then
+            echo "Only the repository owner may run this workflow" >&2
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" != refs/heads/master ]]; then
+            echo "Releases must run from master" >&2
+            exit 1
+          fi
+
   build:
+    needs: authorize
     name: Build, verify and package
     runs-on: windows-latest
     permissions:
@@ -40,90 +53,69 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      # The version gate runs as soon as the Rust toolchain is available and
-      # before any build: tag <-> Cargo workspace version <-> Rust MSIX.
-      - name: Determine release tag
-        id: release_info
-        shell: pwsh
-        run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') {
-            $env:GITHUB_REF_NAME
-          } else {
-            "${{ inputs.tag_name }}"
-          }
-          if ($tag -notmatch '^v(?<base>\d+\.\d+\.\d+)-(?<channel>dev(?:\.\d+)?|stable)$') {
-            throw "Release tag must look like v0.3.5-dev, v0.3.5-dev.2 or v0.3.5-stable."
-          }
-          $version = $Matches['base']
-          $channel = $Matches['channel']
-          # `-stable` publishes as a normal GitHub release so `/releases/latest`
-          # serves both legacy (v0.2.6-v0.3.4) and current stable installs.
-          # `-dev` / `-dev.N` always publishes as a prerelease.
-          $isPre = $channel -ne 'stable'
-          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and "${{ inputs.prerelease }}" -eq 'true') {
-            $isPre = $true
-          }
-          "tag_name=$tag" >> $env:GITHUB_OUTPUT
-          "version=$version" >> $env:GITHUB_OUTPUT
-          "is_prerelease=$($isPre.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
-
       - name: Set up Rust toolchain
-        shell: pwsh
+        shell: bash
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
           rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc
 
-      - name: Verify release version gate
-        shell: pwsh
-        run: cargo xtask gate version --tag "${{ steps.release_info.outputs.tag_name }}"
+      # The version gate runs as soon as the Rust toolchain is available and
+      # before any build: tag <-> Cargo workspace version <-> Rust MSIX.
+      - name: Determine release tag
+        id: release_info
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        shell: bash
+        run: |
+          tag="$INPUT_TAG"
+          if [[ -z "$tag" ]]; then tag=$(cargo xtask release tag); fi
+          if [[ ! "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-([0-9a-f]{8}|dev(\.[0-9]+)?|stable)$ ]]; then
+            echo "Invalid release tag: $tag" >&2
+            exit 1
+          fi
+          version="${BASH_REMATCH[1]}"
+          channel="${BASH_REMATCH[2]}"
+          cargo xtask gate version --tag "$tag"
+          printf "Selected release tag: %s\n" "$tag"
+          is_pre=false
+          if [[ "$channel" != stable || "$INPUT_PRERELEASE" == true ]]; then
+            is_pre=true
+          fi
+          printf 'tag_name=%s\nversion=%s\nis_prerelease=%s\n' "$tag" "$version" "$is_pre" >> "$GITHUB_OUTPUT"
 
       - name: Run Rust workspace tests
-        run: cargo test --workspace
+        shell: bash
+        run: cargo test --locked --workspace
 
-      - name: Build and verify Rust portable executables (x64 + x86)
-        shell: pwsh
+      - name: Build and package both architectures
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release_info.outputs.tag_name }}
+          PRERELEASE: ${{ steps.release_info.outputs.is_prerelease }}
         run: |
-          & "scripts/release.ps1" -Step portable -Runtime win-x64 -OutputDir artifacts/release
-          cargo xtask gate portable --output-dir artifacts/release --executable-name OpenTaskbar-x64.exe
-          & "scripts/release.ps1" -Step portable -Runtime win-x86 -OutputDir artifacts/release
-          cargo xtask gate portable --output-dir artifacts/release --executable-name OpenTaskbar-x86.exe
+          args=(--tag "$RELEASE_TAG" --commit "$GITHUB_SHA" --install-tool --skip-target-install)
+          if [[ "$PRERELEASE" == true ]]; then args+=(--prerelease); fi
+          cargo xtask release all "${args[@]}"
 
-      # WiX is a pinned .NET tool; -InstallTool adds the tool and its UI
-      # extension on the fresh runner. The MSI is per-user and the InstallDir
-      # dialog lets users choose any destination folder.
-      - name: Build and verify Rust MSI installers (x64 + x86)
-        shell: pwsh
+      - name: Verify portable and MSI contracts
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release_info.outputs.tag_name }}
         run: |
-          $tag = '${{ steps.release_info.outputs.tag_name }}'
-          & "scripts/release.ps1" -Step msi -Runtime win-x64 -Tag $tag -MsiDir artifacts/msi-rust -InstallTool
-          cargo xtask gate msi --msi-path "artifacts/msi-rust/OpenTaskbar-$tag-win-x64.msi" --architecture x64 --smoke-install --transform "artifacts/msi-rust/OpenTaskbar-$tag-win-x64-tr-TR.mst"
-          & "scripts/release.ps1" -Step msi -Runtime win-x86 -Tag $tag -MsiDir artifacts/msi-rust -InstallTool
-          cargo xtask gate msi --msi-path "artifacts/msi-rust/OpenTaskbar-$tag-win-x86.msi" --architecture x86 --smoke-install --transform "artifacts/msi-rust/OpenTaskbar-$tag-win-x86-tr-TR.mst"
-
-      - name: Package Rust release artifacts, notes, checksums and manifest
-        shell: pwsh
-        run: |
-          & "scripts/release.ps1" -Step package `
-              -Tag '${{ steps.release_info.outputs.tag_name }}' `
-              -Commit '${{ github.sha }}' `
-              -Prerelease:('${{ steps.release_info.outputs.is_prerelease }}' -eq 'true') `
-              -OutputDir artifacts/release
-
-      # winget/Scoop descriptors are derived from checksums.txt, never from a
-      # hand-maintained copy, so hashes stay in lockstep with the release.
-      - name: Generate and verify package-manager manifests
-        shell: pwsh
-        run: |
-          $tag = '${{ steps.release_info.outputs.tag_name }}'
-          & "scripts/release.ps1" -Step manifests -Tag $tag -OutputDir artifacts/release
-          cargo xtask gate manifests --tag $tag
+          for arch in x64 x86; do
+            cargo xtask gate portable --output-dir artifacts/release --executable-name "OpenTaskbar-$arch.exe" --architecture "$arch"
+            cargo xtask gate msi --msi-path "artifacts/msi-rust/OpenTaskbar-$RELEASE_TAG-win-$arch.msi" --architecture "$arch" --smoke-install --transform "artifacts/msi-rust/OpenTaskbar-$RELEASE_TAG-win-$arch-tr-TR.mst"
+          done
+          cargo xtask release verify --complete --tag "$RELEASE_TAG" --commit "$GITHUB_SHA"
 
       - name: Upload release assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-assets
           path: |
+            artifacts/release/*.msix
             artifacts/release/OpenTaskbar-v*-win-*.exe
             artifacts/release/OpenTaskbar-v*-win-*.zip
             artifacts/release/OpenTaskbar-v*-win-*.msi
@@ -136,45 +128,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  msix:
-    name: Build and verify Rust MSIX packages
-    needs: build
-    runs-on: windows-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Set up Rust toolchain (x64 + x86)
-        shell: pwsh
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-          rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc
-
-      # The package gate validates tag <-> Cargo <-> MSIX manifest; this job
-      # finally builds the payload the manifest describes instead of leaving
-      # "Store-ready MSIX" as an untested claim.
-      - name: Package unsigned MSIX for both architectures
-        shell: pwsh
-        run: |
-          & "scripts/release.ps1" -Step msix -Runtime win-x64 -MsixDir artifacts/msix-rust
-          & "scripts/release.ps1" -Step msix -Runtime win-x86 -MsixDir artifacts/msix-rust
-          $packages = @(Get-ChildItem -LiteralPath artifacts/msix-rust -Filter '*.msix' -File)
-          if ($packages.Count -ne 2) { throw "Expected two Rust MSIX packages, found $($packages.Count)." }
-
-      - name: Upload MSIX packages
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: msix-packages
-          path: artifacts/msix-rust/*.msix
-          if-no-files-found: error
-          retention-days: 7
-
   publish:
     name: Attest and publish GitHub Release
-    needs: [build, msix]
+    needs: build
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -187,37 +143,28 @@ jobs:
       VIRUSTOTAL_API_KEY: ${{ secrets.VIRUSTOTAL_API_KEY }}
 
     steps:
+      - name: Check out exact release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
       - name: Download release assets
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-assets
-          path: artifacts/downloaded
+          path: artifacts/release
 
-      - name: Download MSIX packages
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: msix-packages
-          path: artifacts/downloaded-msix
-
-      - name: Restore artifacts/release layout
-        shell: pwsh
+      - name: Verify downloaded inventory before attestation
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.build.outputs.tag_name }}
         run: |
-          New-Item -ItemType Directory -Path artifacts/release -Force | Out-Null
-          Get-ChildItem -LiteralPath artifacts/downloaded -Recurse -File | ForEach-Object {
-            Copy-Item -LiteralPath $_.FullName -Destination (Join-Path artifacts/release $_.Name) -Force
-          }
-          Get-ChildItem -LiteralPath artifacts/downloaded-msix -Recurse -File | ForEach-Object {
-            Copy-Item -LiteralPath $_.FullName -Destination (Join-Path artifacts/release $_.Name) -Force
-          }
-          $required = @('checksums.txt', 'release-manifest.json', 'release-notes.md')
-          foreach ($name in $required) {
-            if (-not (Test-Path -LiteralPath (Join-Path artifacts/release $name) -PathType Leaf)) {
-              throw "Missing release asset: $name"
-            }
-          }
-          if (-not (Get-ChildItem -LiteralPath artifacts/release -Filter 'OpenTaskbar-*.zip' -File)) {
-            throw 'No Rust release ZIPs were downloaded.'
-          }
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          cargo xtask release verify --complete --tag "$RELEASE_TAG" --commit "$GITHUB_SHA"
+          test -s artifacts/release/release-notes.md
+          test ! -e artifacts/release/OpenTaskbar-x64.exe
+          test ! -e artifacts/release/OpenTaskbar-x86.exe
 
       # Sigstore-backed SLSA provenance. The checksums file already uses the
       # `<sha256> *<name>` format expected by actions/attest's subject-checksums input.
@@ -228,19 +175,28 @@ jobs:
 
       - name: Optional VirusTotal scan (report only)
         if: ${{ env.VIRUSTOTAL_API_KEY != '' }}
-        shell: pwsh
+        shell: bash
         run: |
-          $scanned = @(Get-ChildItem -LiteralPath artifacts/release -Filter 'OpenTaskbar-*.zip' -File) +
-                     @(Get-ChildItem -LiteralPath artifacts/release -Filter 'OpenTaskbar-*.msi' -File)
-          foreach ($file in $scanned) {
-            try {
-              $response = & curl -sS -F "file=@$($file.FullName)" -H "x-apikey: $env:VIRUSTOTAL_API_KEY" `
-                'https://www.virustotal.com/api/v3/files' | ConvertFrom-Json
-              Write-Host "Submitted $($file.Name) to VirusTotal: $($response.data.id)"
-            } catch {
-              Write-Warning "VirusTotal submission failed for $($file.Name): $_"
-            }
-          }
+          for file in artifacts/release/OpenTaskbar-*.zip artifacts/release/OpenTaskbar-*.msi; do
+            if response=$(curl --fail-with-body --silent --show-error -F "file=@$file" -H "x-apikey: $VIRUSTOTAL_API_KEY" https://www.virustotal.com/api/v3/files); then
+              printf "Submitted %s to VirusTotal\n" "$file"
+            else
+              printf "::warning::VirusTotal submission failed for %s\n" "$file"
+            fi
+          done
+
+      - name: Refuse a tag pointing to a different commit
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.build.outputs.tag_name }}
+        run: |
+          refs=$(git ls-remote origin "refs/tags/$RELEASE_TAG" "refs/tags/$RELEASE_TAG^{}")
+          if [[ -n "$refs" ]]; then
+            commit=$(printf "%s\n" "$refs" | tail -n 1 | cut -f 1)
+            if [[ "$commit" != "$GITHUB_SHA" ]]; then
+              echo "Existing tag points to a different commit" >&2; exit 1
+            fi
+          fi
 
       - name: Create GitHub Release and Upload Assets
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
@@ -252,6 +208,7 @@ jobs:
           body_path: artifacts/release/release-notes.md
           generate_release_notes: false
           overwrite_files: true
+          fail_on_unmatched_files: true
           files: |
             artifacts/release/OpenTaskbar-v*-win-*.exe
             artifacts/release/OpenTaskbar-v*-win-*.zip
@@ -263,47 +220,23 @@ jobs:
             artifacts/release/checksums.txt
             artifacts/release/release-manifest.json
 
-      - name: Remove stale release assets
-        shell: pwsh
+      - name: Verify uploaded assets and remove stale managed assets
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.build.outputs.tag_name }}
         run: |
-          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$env:RELEASE_TAG" | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0) { throw "Could not read release assets for $env:RELEASE_TAG." }
-
-          $expected = @(
-            "OpenTaskbar-$env:RELEASE_TAG-win-x64.exe",
-            "OpenTaskbar-$env:RELEASE_TAG-win-x64.zip",
-            "OpenTaskbar-$env:RELEASE_TAG-win-x64.msi",
-            "OpenTaskbar-$env:RELEASE_TAG-win-x86.exe",
-            "OpenTaskbar-$env:RELEASE_TAG-win-x86.zip",
-            "OpenTaskbar-$env:RELEASE_TAG-win-x86.msi",
-            "OpenTaskbar_${{ needs.build.outputs.version }}.0_x64.msix",
-            "OpenTaskbar_${{ needs.build.outputs.version }}.0_x86.msix",
-            "OpenTaskbar-$env:RELEASE_TAG-winget-installer.yaml",
-            "OpenTaskbar-$env:RELEASE_TAG-winget-default.yaml",
-            "OpenTaskbar-$env:RELEASE_TAG-winget-locale-en-US.yaml",
-            "OpenTaskbar-$env:RELEASE_TAG-scoop.json",
-            'checksums.txt',
-            'release-manifest.json'
-          )
-          $assetNames = @($release.assets | ForEach-Object name)
-          $missing = @($expected | Where-Object { $_ -notin $assetNames })
-          if ($missing.Count -gt 0) {
-            throw "Release $env:RELEASE_TAG is missing expected assets: $($missing -join ', ')."
-          }
-          # 13 language transforms per architecture (en-US is the base MSI).
-          $transforms = @($release.assets | Where-Object { $_.name -like 'OpenTaskbar-*.mst' })
-          if ($transforms.Count -ne 26) {
-            throw "Release $env:RELEASE_TAG has $($transforms.Count) language transforms, expected 26."
-          }
-
-          $staleAssets = @($release.assets | Where-Object {
-              $_.name -notin $expected -and $_.name -notlike 'OpenTaskbar-*.mst'
-          })
-          foreach ($asset in $staleAssets) {
-            gh api --method DELETE "repos/$env:GITHUB_REPOSITORY/releases/assets/$($asset.id)"
-            if ($LASTEXITCODE -ne 0) { throw "Could not remove stale release asset $($asset.name)." }
-            Write-Host "Removed stale release asset: $($asset.name)"
-          }
+          release_id=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq .id)
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$release_id/assets?per_page=100" | jq -s add > "$RUNNER_TEMP/release-assets.json"
+          jq -r '.[].name' "$RUNNER_TEMP/release-assets.json" | sort > "$RUNNER_TEMP/actual.txt"
+          (cd artifacts/release && find . -maxdepth 1 -type f ! -name release-notes.md -printf "%f\n" | sort) > "$RUNNER_TEMP/expected.txt"
+          missing=$(comm -23 "$RUNNER_TEMP/expected.txt" "$RUNNER_TEMP/actual.txt")
+          if [[ -n "$missing" ]]; then printf "Missing release assets:\n%s\n" "$missing" >&2; exit 1; fi
+          while IFS=$'\t' read -r id name; do
+            if ! grep -Fxq -- "$name" "$RUNNER_TEMP/expected.txt"; then
+              case "$name" in
+                OpenTaskbar-*.exe|OpenTaskbar-*.zip|OpenTaskbar-*.msi|OpenTaskbar-*.mst|OpenTaskbar-*-winget-*.yaml|OpenTaskbar-*-scoop.json|OpenTaskbar_*.msix)
+                  gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$id" ;;
+              esac
+            fi
+          done < <(jq -r '.[] | [.id,.name] | @tsv' "$RUNNER_TEMP/release-assets.json")

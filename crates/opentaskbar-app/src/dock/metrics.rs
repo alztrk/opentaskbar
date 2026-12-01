@@ -145,7 +145,7 @@ pub fn compact_ai_enabled(settings: &DockSettings) -> bool {
 }
 
 /// `(caption, value)` shown by a collapsed AI usage chip: how much of the 5 hour
-/// limit is used. Providers without a 5 hour window show the figure their full
+/// limit is left. Providers without a 5 hour window show the figure their full
 /// chip leads with. `None` for chips that are not AI usage.
 pub fn compact_ai_summary(spec: &WidgetChipSpec) -> Option<(String, String)> {
     const FIVE_HOURS: &str = "5h";
@@ -156,8 +156,10 @@ pub fn compact_ai_summary(spec: &WidgetChipSpec) -> Option<(String, String)> {
                 .iter()
                 .find(|row| row.0 == FIVE_HOURS)
                 .or_else(|| rows.first())?;
+            // Like the full chip, the summary shows the quota that is left.
             let value = row.1.map_or_else(missing, |used| {
-                widgets::format_percent((used * 100.0).round() as u32)
+                let remaining = design::remaining_quota_ratio(used);
+                widgets::format_percent((remaining * 100.0).round() as u32)
             });
             Some((row.0.clone(), value))
         }
@@ -179,7 +181,7 @@ pub fn compact_ai_summary(spec: &WidgetChipSpec) -> Option<(String, String)> {
 
 /// Collapsed width that fits the provider logo and `value`.
 pub fn compact_ai_width(value: &str) -> f32 {
-    (46.0 + 8.0 * value.chars().count() as f32)
+    (52.0 + 8.0 * value.chars().count() as f32)
         .clamp(AI_COMPACT_MIN_WIDTH_DIPS, AI_COMPACT_MAX_WIDTH_DIPS)
 }
 

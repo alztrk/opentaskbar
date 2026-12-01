@@ -324,32 +324,39 @@ fn was_open_at_press_public_api_stays_available_for_ws8() {
 }
 
 #[test]
-fn opened_notifications_are_debounced_per_hwnd_within_100ms() {
-    let base = Instant::now();
+fn opened_notifications_are_coalesced_for_the_entire_session() {
     let mut last = None;
+    assert!(should_notify_opened(&mut last, 0x1001));
+    // Foreground and uncloak can arrive in either order, even far apart.
+    assert!(!should_notify_opened(&mut last, 0x1001));
+    // A distinct Start window must still be eligible.
+    assert!(should_notify_opened(&mut last, 0x2002));
+    assert!(!should_notify_opened(&mut last, 0x2002));
+    // A genuine dismissal clears the session before reopening the same HWND.
+    last = None;
+    assert!(should_notify_opened(&mut last, 0x2002));
+}
 
-    assert!(should_notify_opened(&mut last, 0x1001, base));
-    // Rapid Win-key spam bursts on the same HWND within 100 ms are coalesced.
-    assert!(!should_notify_opened(
-        &mut last,
-        0x1001,
-        base + Duration::from_millis(20)
+#[test]
+fn stale_press_origin_is_not_reused_for_a_keyboard_open() {
+    let now = Instant::now();
+    assert!(!press_origin_is_fresh(None, now));
+    assert!(press_origin_is_fresh(Some(now), now));
+    assert!(press_origin_is_fresh(Some(now), now + PRESS_GESTURE_MAX));
+    assert!(!press_origin_is_fresh(
+        Some(now),
+        now + PRESS_GESTURE_MAX + Duration::from_millis(1)
     ));
-    assert!(!should_notify_opened(
-        &mut last,
-        0x1001,
-        base + Duration::from_millis(99)
-    ));
-    // At 100 ms the next open passes through.
-    assert!(should_notify_opened(
-        &mut last,
-        0x1001,
-        base + OPENED_DEBOUNCE
-    ));
-    // A distinct Start HWND is never suppressed by another HWND's burst.
-    assert!(should_notify_opened(
-        &mut last,
-        0x2002,
-        base + OPENED_DEBOUNCE + Duration::from_millis(10)
-    ));
+}
+
+#[test]
+fn search_hosts_are_classified_separately_from_start_hosts() {
+    for exe in [
+        r"C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe",
+        r"C:\Windows\SystemApps\Microsoft.Windows.Search_cw5n1h2txyewy\SearchApp.exe",
+        r"C:\Windows\SystemApps\Microsoft.Windows.Cortana_cw5n1h2txyewy\SearchUI.exe",
+    ] {
+        assert_eq!(host_kind_from_exe(exe), HostKind::SearchHost);
+        assert!(!is_start_host_exe(exe));
+    }
 }

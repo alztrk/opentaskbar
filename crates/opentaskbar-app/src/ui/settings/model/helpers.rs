@@ -20,7 +20,7 @@ pub const RELOAD_MSG_NAME: &str = "OpenTaskBarReloadSettings";
 pub const WIN_W: f32 = 1040.0;
 pub const WIN_H: f32 = 740.0;
 pub const SIDEBAR_BREAKPOINT: f32 = 680.0;
-pub const SIDEBAR_WIDTH: f32 = 196.0;
+pub const SIDEBAR_WIDTH: f32 = 244.0;
 pub const WIDGET_COLUMNS_BREAKPOINT: f32 = 520.0;
 /// Focus timer bounds exposed for the Widgets page steppers and their regression tests.
 pub const FOCUS_MINUTES_MAX: i32 = 90;
@@ -138,6 +138,8 @@ pub enum SettingsPage {
     Widgets,
     DynamicIsland,
     Themes,
+    AiAccounts,
+    Shortcuts,
     Preferences,
     About,
 }
@@ -150,7 +152,12 @@ impl SettingsPage {
         Self::DynamicIsland,
         Self::Themes,
     ];
-    pub(crate) const BOTTOM: [Self; 2] = [Self::Preferences, Self::About];
+    pub(crate) const BOTTOM: [Self; 4] = [
+        Self::AiAccounts,
+        Self::Shortcuts,
+        Self::Preferences,
+        Self::About,
+    ];
 
     pub(crate) fn title(self) -> String {
         match self {
@@ -159,6 +166,8 @@ impl SettingsPage {
             Self::Widgets => loc::t("Widgets"),
             Self::DynamicIsland => loc::t("DynamicIslandTitle"),
             Self::Themes => loc::t("Themes"),
+            Self::AiAccounts => loc::t("AiAccountsHeading"),
+            Self::Shortcuts => loc::t("Shortcuts"),
             Self::Preferences => loc::t("Preferences"),
             Self::About => loc::t("About"),
         }
@@ -171,6 +180,8 @@ impl SettingsPage {
             Self::Widgets => crate::design::icons::AppIcon::NavWidgets,
             Self::DynamicIsland => crate::design::icons::AppIcon::NavDynamicIsland,
             Self::Themes => crate::design::icons::AppIcon::NavThemes,
+            Self::AiAccounts => crate::design::icons::AppIcon::Shield,
+            Self::Shortcuts => crate::design::icons::AppIcon::Terminal,
             Self::Preferences => crate::design::icons::AppIcon::Settings,
             Self::About => crate::design::icons::AppIcon::NavAbout,
         }
@@ -187,6 +198,8 @@ impl SettingsPage {
             Self::Widgets => loc::t("SettingsPageWidgetsDescription"),
             Self::DynamicIsland => loc::t("DynamicIslandEnableDescription"),
             Self::Themes => loc::t("SettingsPageThemesDescription"),
+            Self::AiAccounts => loc::t("SettingDescAiUsageAccount"),
+            Self::Shortcuts => loc::t("SettingsPageShortcuts"),
             Self::Preferences => loc::t("SettingsPagePreferencesDescription"),
             Self::About => loc::t("SettingsPageAboutDescription"),
         }
@@ -282,6 +295,7 @@ pub const WIDGET_GLYPHS: &[(&str, &str)] = &[
     ("quicksettings", "\u{E9E9}"),
     ("keyboard", "\u{E765}"),
     ("focus", "\u{E7C8}"),
+    ("screenshot", "\u{E722}"),
 ];
 pub const AI_USAGE_GLYPH: &str = "\u{E99A}";
 pub const FALLBACK_WIDGET_GLYPH: &str = "\u{F246}";
@@ -725,6 +739,8 @@ pub struct HotkeyRecording {
 
 pub struct SettingsView {
     pub page: SettingsPage,
+    pub(crate) widget_tree_open: bool,
+    pub(crate) widget_category: &'static str,
     pub focus: FocusHandle,
     /// Header search field. UTF-16 offsets keep the GPUI platform input handler and the
     /// rendered caret in agreement even for non-ASCII (e.g. Turkish) text.
@@ -746,12 +762,16 @@ pub struct SettingsView {
     pub ai_testing: HashSet<&'static str>,
     pub settings: DockSettings,
     pub widget_runtime: widgets::WidgetRuntime,
+    /// Localized error message from the last failed custom-widget management action (open/edit/remove),
+    /// paired with the widget's manifest hash so stale errors are pruned on external removal/recreation.
+    pub custom_widget_errors: HashMap<&'static str, (Option<String>, String)>,
     pub expanded_widget: Option<&'static str>,
     pub open_dropdown: Option<String>,
     pub startup_enabled: bool,
     /// Localized error key from the last startup write/read (empty when both succeeded).
     pub startup_status: String,
     pub scroll_handle: ScrollHandle,
+    pub(crate) scrollbar_drag: Option<(f32, f32)>,
     /// Row targeted by the most recent Settings search result. Rendered with a transient
     /// highlight and used to select which row receives the scroll anchor.
     pub highlight_row: Option<String>,

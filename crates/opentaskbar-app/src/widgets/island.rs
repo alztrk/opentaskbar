@@ -604,7 +604,7 @@ impl WidgetRuntime {
             format!(
                 "{} · {}",
                 w.label,
-                format_percent((w.used * 100.0).round() as u32)
+                format_percent((design::remaining_quota_ratio(w.used) * 100.0).round() as u32)
             )
         } else if detected {
             loc::t("AiUsageConfigured")
@@ -622,13 +622,18 @@ impl WidgetRuntime {
             .iter()
             .take(4)
             .map(|w| {
-                let pct = format_percent((w.used * 100.0).round() as u32);
+                let pct =
+                    format_percent((design::remaining_quota_ratio(w.used) * 100.0).round() as u32);
                 let val = if w.reset_text.trim().is_empty() || w.reset_text == "—" {
                     pct
                 } else {
                     format!("{pct} · {}", w.reset_text)
                 };
-                Self::island_detail_row(w.label.clone(), val, Some(w.used))
+                Self::island_detail_row(
+                    w.label.clone(),
+                    val,
+                    Some(design::remaining_quota_ratio(w.used)),
+                )
             })
             .collect();
 

@@ -1,5 +1,9 @@
 use crate::ui::settings::*;
 
+use opentaskbar_core::settings::{
+    ActiveIndicatorStyle, DockCornerStyle, DockShellStyle, GlassRimStyle, IconContainerStyle,
+};
+
 impl SettingsView {
     pub(crate) fn apply_theme_preset(
         &mut self,
@@ -7,6 +11,42 @@ impl SettingsView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        // Only the 8 legacy material presets are handled here; the gallery's 15 shell
+        // presets apply through `crate::design::shell_style::apply_shell_preset`.
+        if !matches!(
+            preset_id,
+            "liquid_glass"
+                | "frosted_acrylic"
+                | "dark_mica"
+                | "oled_black"
+                | "solid_flat"
+                | "minimal"
+                | "vibrant"
+                | "high_contrast"
+        ) {
+            return;
+        }
+        // A gallery preset owns the shell geometry, border and brush overrides: when one was
+        // active, drop its leftovers first so the legacy arms below render exactly as before
+        // the gallery existed. A never-preset-driven setup keeps its hand-tuned values.
+        if self.settings.active_shell_preset.take().is_some() {
+            self.settings.dock_corner_radius = None;
+            self.settings.dock_border_thickness = 1.0;
+            self.settings.dock_border_color = None;
+            self.settings.dock_bottom_gap_pixels = 6;
+            let mut tokens = self
+                .settings
+                .extra
+                .get("ThemeTokens")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            let had_material = tokens.remove("DockMaterial").is_some();
+            let had_accent = tokens.remove("AccentBrush").is_some();
+            if had_material || had_accent {
+                persist_theme_tokens(&mut self.settings, tokens);
+            }
+        }
         match preset_id {
             "liquid_glass" => {
                 self.settings.dock_background = SurfaceBackground::Glass;
@@ -141,8 +181,18 @@ impl SettingsView {
                 );
                 persist_theme_tokens(&mut self.settings, map);
             }
-            _ => return,
+            // Unreachable: the `matches!` guard above already rejected every other id.
+            _ => {}
         }
+        // Every legacy preset restores the pre-gallery shell vocabulary, so switching from
+        // e.g. `SplitIslands` back to `liquid_glass` cleanly restores the classic look.
+        self.settings.dock_shell_style = DockShellStyle::FloatingPill;
+        self.settings.dock_corner_style = DockCornerStyle::Theme;
+        self.settings.icon_container_style = IconContainerStyle::None;
+        self.settings.active_indicator_style = ActiveIndicatorStyle::Dot;
+        self.settings.glass_rim_style = GlassRimStyle::Sheen;
+        self.settings.glass_noise = 0.0;
+        self.settings.active_shell_preset = None;
         self.apply_theme_change(Some(window), false, cx);
     }
 }

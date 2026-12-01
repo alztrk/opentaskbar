@@ -89,13 +89,14 @@ pub fn is_windows_11() -> bool {
 }
 
 /// GPUI creates non-resizable `WindowKind::Normal` HWNDs with `WS_SYSMENU | WS_MINIMIZEBOX`
-/// only (neither `WS_POPUP` nor `WS_CAPTION | WS_THICKFRAME`), which causes Windows 11 DWM
-/// to ignore `DWMWCP_ROUND` and leave sharp 90-degree outer corners. Switching the fixed-size
-/// borderless dialog to `WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX` (clearing
-/// `WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME` while preserving `WS_VISIBLE` and
-/// GPUI's `WS_EX_APPWINDOW | WS_EX_NOREDIRECTIONBITMAP`) enables native Win11 `DWMWCP_ROUND`
-/// corner clipping and drop shadow while keeping taskbar, Alt-Tab, minimize, and titlebar
-/// drag working cleanly just like `menu.rs`.
+/// (and on Windows 10 can leave native `WS_CAPTION` chrome active), which causes Windows 11
+/// DWM to ignore `DWMWCP_ROUND` and causes Windows 10 to paint faint native `— □ ×` caption
+/// buttons behind GPUI's custom titlebar. Switching the fixed-size borderless dialog to
+/// `WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX` (clearing `WS_CAPTION | WS_THICKFRAME | WS_BORDER
+/// | WS_DLGFRAME` while preserving `WS_VISIBLE` and GPUI's `WS_EX_APPWINDOW |
+/// WS_EX_NOREDIRECTIONBITMAP`) suppresses native caption bleed-through on Windows 10 and
+/// enables native Win11 `DWMWCP_ROUND` corner clipping and drop shadow while keeping taskbar,
+/// Alt-Tab, minimize, and titlebar drag working cleanly just like `menu.rs`.
 pub fn ensure_roundable_style(hwnd: HWND) {
     // SAFETY: reading and updating the style flags of our own live window.
     let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32;
@@ -275,9 +276,7 @@ pub fn apply_window_chrome(hwnd: usize) {
     }
     let hwnd = hwnd as HWND;
     disable_accent_policy(hwnd);
-    if is_windows_11() {
-        ensure_roundable_style(hwnd);
-    }
+    ensure_roundable_style(hwnd);
     install_nc_subclass(hwnd);
     // Windows 10: square corners, no DWM border attribute; GPUI uses radius 0.
     apply_dwm_chrome(hwnd);

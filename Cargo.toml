@@ -8,11 +8,10 @@ members = [
 ]
 
 [workspace.package]
-# Application and crate version are the same (`X.Y.Z-dev` on development branches,
-# `X.Y.Z-stable` for stable releases). Bump here, in
-# packaging/msix/AppxManifest.Rust.xml (base `X.Y.Z.0`), and in the release tag
-# together; `cargo xtask gate version` enforces the three-way match.
-version = "0.3.5-dev.1"
+# Use X.Y.Z-dev for development or X.Y.Z-stable for stable releases.
+# Development release tags are derived from Git HEAD, not a manually bumped counter.
+# Bump the numeric base here and in packaging/msix/AppxManifest.Rust.xml together.
+version = "0.3.5-dev"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"

@@ -21,7 +21,7 @@ fn gated_refresh_skips_unneeded_inputs_and_releases_readings() {
     snap.refresh_for(false, false);
     assert!(snap.drives.is_empty());
     assert!(snap.fixed_drives().is_empty());
-    assert!(snap.keyboard_code.is_empty());
+    assert_eq!(snap.keyboard_code, "");
     assert!(
         snap.is_fresh(Instant::now()),
         "still stamped so tick stays gated"

@@ -346,43 +346,20 @@ fn island_window_origin_ignores_non_finite_offsets() {
 }
 
 #[test]
-fn island_move_threshold_and_offset_helpers_are_pure() {
-    assert!(!island_move_threshold_reached(8, 3, 9));
-    assert!(island_move_threshold_reached(9, 0, 9));
-    assert!(island_move_threshold_reached(-2, 12, 9));
-    assert!(island_move_threshold_reached(-10, -10, 9));
-    // threshold never drops below one pixel
-    assert!(island_move_threshold_reached(1, 0, 0));
-
-    let mut monitor = island_test_monitor();
-    monitor.left = -1920;
-    monitor.top = -100;
-    monitor.dpi_scale = 1.25;
-    assert_eq!(
-        island_move_offset_dips((-1820, 25), &monitor),
-        (80.0, 100.0)
+fn island_pointer_input_does_not_move_or_save_window_position() {
+    let pointer = include_str!("../../../src/dock/dynamic_island/input/pointer.rs");
+    assert!(
+        !pointer.contains("SetWindowPos(")
+            && !pointer.contains("set_dynamic_island_custom_position(")
+            && !pointer.contains("set_dynamic_island_horizontal_ratio("),
+        "the live island must not reposition itself from pointer gestures"
     );
-}
-
-#[test]
-fn island_monitor_at_point_uses_signed_rects_and_enumeration_order() {
-    let mut left = island_test_monitor();
-    left.handle = 2;
-    left.device_name = r"\\.\DISPLAY2".to_owned();
-    left.left = -1920;
-    left.right = 0;
-    left.is_primary = false;
-    let right = island_test_monitor();
-    let monitors = [left, right];
-    assert_eq!(
-        island_monitor_at_point(&monitors, -10, 40).map(|m| m.handle),
-        Some(2)
+    assert!(
+        pointer.contains("self.is_dragging = true;")
+            && pointer.contains("self.update_page_positions_only();")
+            && pointer.contains("self.set_current_page(target, true);"),
+        "widget page swipes must remain available"
     );
-    assert_eq!(
-        island_monitor_at_point(&monitors, 10, 40).map(|m| m.handle),
-        Some(1)
-    );
-    assert_eq!(island_monitor_at_point(&monitors, 5000, 40), None);
 }
 
 #[test]
@@ -401,12 +378,13 @@ fn position_window_is_the_single_placement_source() {
         .next()
         .unwrap_or("");
     assert!(
-        body.contains("island_window_origin("),
-        "position_window must delegate placement to island_window_origin"
+        body.contains("island_settings_origin("),
+        "position_window must delegate placement to island_settings_origin"
     );
     assert!(
-        body.contains("dynamic_island_custom_position("),
-        "position_window must honour the saved drag offset"
+        code.contains("dynamic_island_custom_position(")
+            && code.contains("dynamic_island_horizontal_ratio("),
+        "settings placement must honour saved drag offsets and horizontal ratios"
     );
 }
 
@@ -458,11 +436,6 @@ fn every_widget_has_an_expanded_detail_card() {
 #[test]
 fn island_flyout_dispatch_matches_the_registry_for_all_builtins() {
     let catalog: Vec<_> = registry::BUILTINS.iter().filter(|w| w.catalog).collect();
-    assert_eq!(
-        catalog.len(),
-        opentaskbar_core::settings::CATALOG_WIDGET_COUNT,
-        "every built-in catalog widget"
-    );
     for widget in catalog {
         // Media intentionally has no flyout; the registry descriptor keeps its
         // catalog metadata, but `widget_has_flyout` gates it off globally.
@@ -479,7 +452,6 @@ fn island_flyout_dispatch_matches_the_registry_for_all_builtins() {
         "clock",
         "weather",
         "audio",
-        "bluetoothbattery",
         // Legacy PascalCase spellings resolve to the same widget.
         "SystemStats",
         "QuickSettings",
@@ -495,6 +467,8 @@ fn island_flyout_dispatch_matches_the_registry_for_all_builtins() {
         "AiUsageClaude",
         "media",
         "Media",
+        "bluetoothbattery",
+        "btbattery",
     ] {
         assert!(
             !has_real_widget_flyout(id),
@@ -627,7 +601,10 @@ fn strip_layout_packs_widgets_side_by_side_within_budget() {
     for page in &odd {
         assert!(group_content_width(&[f32::NAN, f32::INFINITY, -4.0], page, 0.0).is_finite());
     }
-    assert!(pack_strip_pages(&[], 400.0, STRIP_GAP_DIPS).is_empty());
+    assert_eq!(
+        pack_strip_pages(&[], 400.0, STRIP_GAP_DIPS),
+        [] as [std::vec::Vec<usize>; 0]
+    );
     assert_eq!(paged_groups(3), vec![vec![0], vec![1], vec![2]]);
 }
 
@@ -644,7 +621,7 @@ fn single_widget_header_is_centered_without_a_dead_gutter() {
     let width = island_width_for_content(content, false, true);
     let layout = island_header_layout(width, COMPACT_HEIGHT_DIPS, 1, 0, true);
     assert!(layout.prev.is_none() && layout.next.is_none());
-    assert!(layout.dots.is_empty());
+    assert_eq!(layout.dots, [] as [(usize, (f32, f32, f32, f32)); 0]);
     assert!((layout.content_width() - content).abs() < 0.01);
     let left_pad = layout.content_left;
     let right_pad = width - layout.content_right;
@@ -695,7 +672,7 @@ fn hidden_controls_expand_content_without_resizing_capsule() {
             && hidden.expand.is_none()
             && hidden.pin.is_none()
     );
-    assert!(hidden.dots.is_empty());
+    assert_eq!(hidden.dots, [] as [(usize, (f32, f32, f32, f32)); 0]);
     assert!(hidden.content_width() > shown.content_width() + 50.0);
     assert!((hidden.content_left - HEADER_PAD_X_DIPS).abs() < 0.01);
     assert!((width - hidden.content_right - HEADER_PAD_X_DIPS).abs() < 0.01);

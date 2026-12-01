@@ -2,6 +2,57 @@
 #![allow(clippy::unreadable_literal)]
 use crate::ui::components::*;
 
+thread_local! {
+    static DROPDOWN_SCROLL: RefCell<Option<(String, gpui::ScrollHandle)>> = const { RefCell::new(None) };
+}
+
+fn dropdown_scroll_handle(id: &str) -> gpui::ScrollHandle {
+    DROPDOWN_SCROLL.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if let Some((key, handle)) = slot.as_ref()
+            && key == id
+        {
+            return handle.clone();
+        }
+        let handle = gpui::ScrollHandle::new();
+        *slot = Some((id.to_owned(), handle.clone()));
+        handle
+    })
+}
+
+fn dropdown_scroll_shell(
+    id: &str,
+    menu: gpui::Stateful<Div>,
+    theme: &UiTheme,
+    handle: &gpui::ScrollHandle,
+    count: usize,
+) -> gpui::Stateful<Div> {
+    let content =
+        count as f32 * (fonts::control_min_height(30.0, CONTROL_FONT_SIZE, 4.0) + 2.0) + 8.0;
+    let viewport = POPOVER_MAX_H;
+    let mut shell = div()
+        .id(SharedString::from(format!("scroll-shell-{id}")))
+        .relative()
+        .child(menu);
+    if content > viewport {
+        let track = viewport - 12.0;
+        let thumb = (track * viewport / content).max(16.0);
+        let offset: f32 = (-handle.offset().y).into();
+        let fraction = (offset / (content - viewport)).clamp(0.0, 1.0);
+        shell = shell.child(
+            div()
+                .absolute()
+                .right(px(3.0))
+                .top(px(6.0 + fraction * (track - thumb)))
+                .w(px(3.0))
+                .h(px(thumb))
+                .rounded(px(2.0))
+                .bg(rgba(theme.scrollbar_thumb)),
+        );
+    }
+    shell
+}
+
 /// One popover row shared by all three dropdown builders. `min_h`/`gap` are the
 /// only visual differences between the standard, action-menu and searchable
 /// variants; event plumbing (`stop_propagation`, select, optional close) is
@@ -54,7 +105,7 @@ pub fn dropdown_option_row(
     }
     left = left.child(
         div()
-            .text_size(px(fonts::scaled_size(12.0)))
+            .text_size(px(fonts::scaled_size(CONTROL_FONT_SIZE)))
             .font_weight(if is_active {
                 gpui::FontWeight::SEMIBOLD
             } else {
@@ -68,7 +119,7 @@ pub fn dropdown_option_row(
     div()
         .id(SharedString::from(format!("{id}-{opt_index}")))
         .w_full()
-        .min_h(px(fonts::control_min_height(min_h, 12.0, 4.0)))
+        .min_h(px(fonts::control_min_height(min_h, CONTROL_FONT_SIZE, 4.0)))
         .px(px(9.0))
         .py(px(5.0))
         .rounded(px(6.0))
@@ -180,7 +231,7 @@ pub fn dropdown_labeled(
     }
     trigger_left = trigger_left.child(
         div()
-            .text_size(px(fonts::scaled_size(12.0)))
+            .text_size(px(fonts::scaled_size(CONTROL_FONT_SIZE)))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(rgba(theme.text_primary))
             .overflow_hidden()
@@ -224,13 +275,16 @@ pub fn dropdown_labeled(
     let mut wrap = div().relative().flex_shrink_0().child(trigger);
 
     if open {
+        let handle = dropdown_scroll_handle(id.as_ref());
         let mut menu_list = div()
             .id(SharedString::from(format!("dd-menu-{id}")))
             .w(px(216.0))
             .max_h(px(POPOVER_MAX_H))
             .overflow_y_scroll()
+            .track_scroll(&handle)
+            .on_scroll_wheel(|_, _, cx| cx.refresh_windows())
             .p(px(4.0))
-            .rounded(px(10.0))
+            .rounded(px(POPOVER_RADIUS))
             .bg(rgba(theme.popover_bg))
             .border_1()
             .border_color(rgba(theme.border))
@@ -255,7 +309,10 @@ pub fn dropdown_labeled(
             ));
         }
 
-        wrap = wrap.child(dropdown_popover(menu_list, 32.0));
+        wrap = wrap.child(dropdown_popover(
+            dropdown_scroll_shell(id.as_ref(), menu_list, theme, &handle, options.len()),
+            32.0,
+        ));
     }
 
     wrap
@@ -326,13 +383,16 @@ pub fn icon_action_menu(
     let mut wrap = div().relative().flex_shrink_0().child(trigger);
 
     if open {
+        let handle = dropdown_scroll_handle(id.as_ref());
         let mut menu_list = div()
             .id(SharedString::from(format!("icon-act-menu-{id}")))
             .w(px(196.0))
             .max_h(px(POPOVER_MAX_H))
             .overflow_y_scroll()
+            .track_scroll(&handle)
+            .on_scroll_wheel(|_, _, cx| cx.refresh_windows())
             .p(px(4.0))
-            .rounded(px(10.0))
+            .rounded(px(POPOVER_RADIUS))
             .bg(rgba(theme.popover_bg))
             .border_1()
             .border_color(rgba(theme.border))
@@ -357,7 +417,10 @@ pub fn icon_action_menu(
             ));
         }
 
-        wrap = wrap.child(dropdown_popover(menu_list, 30.0));
+        wrap = wrap.child(dropdown_popover(
+            dropdown_scroll_shell(id.as_ref(), menu_list, theme, &handle, options.len()),
+            30.0,
+        ));
     }
 
     wrap

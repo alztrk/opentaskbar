@@ -13,7 +13,7 @@ pub(crate) fn parse_tag(tag: &str) -> Option<(&str, &str)> {
     if parts.len() != 3 || !parts.iter().all(|part| numeric(part)) {
         return None;
     }
-    let channel_ok = if channel == "stable" {
+    let channel_ok = if channel == "stable" || is_commit_suffix(channel) {
         true
     } else {
         channel.strip_prefix("dev").is_some_and(|suffix| {
@@ -23,37 +23,49 @@ pub(crate) fn parse_tag(tag: &str) -> Option<(&str, &str)> {
     channel_ok.then_some((base, channel))
 }
 
-fn cargo_workspace_version(text: &str) -> Option<&str> {
-    let mut in_section = false;
-    for line in text.lines() {
-        let line = line.trim();
-        if line.starts_with('[') {
-            in_section = line == "[workspace.package]";
-            continue;
-        }
-        if !in_section {
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("version")
-            && let Some(value) = rest.trim_start().strip_prefix('=')
-            && let Some(version) = value
-                .trim()
-                .strip_prefix('"')
-                .and_then(|v| v.strip_suffix('"'))
-        {
-            return Some(version);
-        }
-    }
-    None
+pub(crate) fn is_commit_suffix(suffix: &str) -> bool {
+    suffix.len() == 8
+        && suffix
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn msix_identity_version(text: &str) -> Option<&str> {
-    let start = text.find("<Identity")?;
-    let end = start + text[start..].find('>')?;
-    let tag = &text[start..end];
-    let marker = "Version=\"";
-    let at = tag.find(marker)? + marker.len();
-    tag[at..].split('"').next()
+pub(crate) fn head_commit() -> Result<String, String> {
+    crate::git::head(&repo_root())
+}
+
+pub(crate) fn tag_for_workspace(version: &str, commit: &str) -> Result<String, String> {
+    let tag = format!("v{version}");
+    let (base, channel) = parse_tag(&tag).ok_or("invalid workspace version")?;
+    if channel == "stable" {
+        return Ok(tag);
+    }
+    let short = commit
+        .get(..8)
+        .filter(|suffix| is_commit_suffix(suffix))
+        .ok_or("invalid Git commit SHA")?;
+    Ok(format!("v{base}-{short}"))
+}
+
+fn cargo_workspace_version(text: &str) -> Option<String> {
+    let table = text.parse::<toml::Table>().ok()?;
+    table
+        .get("workspace")?
+        .get("package")?
+        .get("version")?
+        .as_str()
+        .map(str::to_owned)
+}
+
+fn msix_identity_version(text: &str) -> Option<String> {
+    let doc = roxmltree::Document::parse(text).ok()?;
+    let root = doc.root_element();
+    let identity = if root.has_tag_name("Identity") {
+        root
+    } else {
+        root.children().find(|node| node.has_tag_name("Identity"))?
+    };
+    identity.attribute("Version").map(str::to_owned)
 }
 
 fn read(path: &std::path::Path) -> Result<String, String> {
@@ -70,7 +82,7 @@ pub fn run(tag_override: Option<&str>) -> Result<String, Vec<String>> {
         })?;
     let Some((base, channel)) = parse_tag(&tag) else {
         return Err(vec![format!(
-            "Tag must look like v0.3.5-dev, v0.3.5-dev.2 or v0.3.5-stable (got: {tag})."
+            "Tag must look like v0.3.5-0123abcd or v0.3.5-stable (legacy dev/dev.N accepted) (got: {tag})."
         )]);
     };
 
@@ -86,15 +98,27 @@ pub fn run(tag_override: Option<&str>) -> Result<String, Vec<String>> {
         Ok(text) => text,
         Err(error) => return Err(vec![error]),
     };
-    let cargo_version = cargo_workspace_version(&cargo_text).unwrap_or("<missing>");
-    let msix_version = msix_identity_version(&msix_text).unwrap_or("<missing>");
+    let cargo_version =
+        cargo_workspace_version(&cargo_text).unwrap_or_else(|| "<missing>".to_owned());
+    let msix_version = msix_identity_version(&msix_text).unwrap_or_else(|| "<missing>".to_owned());
 
     let expected_cargo = format!("{base}-{channel}");
     let expected_msix = format!("{base}.0");
-    if cargo_version != expected_cargo {
+    let cargo_tag = format!("v{cargo_version}");
+    let compatible = parse_tag(&cargo_tag).is_some_and(|(cargo_base, cargo_channel)| {
+        cargo_base == base && (cargo_channel == "stable") == (channel == "stable")
+    });
+    if !compatible {
         failures.push(format!(
             "Tag version {expected_cargo} does not match Cargo workspace version {cargo_version}."
         ));
+    }
+    if is_commit_suffix(channel) {
+        match head_commit() {
+            Ok(commit) if commit.starts_with(channel) => {}
+            Ok(_) => failures.push("Release tag does not match Git HEAD".to_owned()),
+            Err(error) => failures.push(error),
+        }
     }
     if msix_version != expected_msix {
         failures.push(format!(
@@ -118,6 +142,17 @@ mod tests {
         assert_eq!(parse_tag("v0.3.5-dev"), Some(("0.3.5", "dev")));
         assert_eq!(parse_tag("v0.3.5-dev.2"), Some(("0.3.5", "dev.2")));
         assert_eq!(parse_tag("v0.3.5-stable"), Some(("0.3.5", "stable")));
+        assert_eq!(parse_tag("v0.3.5-0123abcd"), Some(("0.3.5", "0123abcd")));
+        assert_eq!(parse_tag("v0.3.5-12345678"), Some(("0.3.5", "12345678")));
+        assert_eq!(parse_tag("v0.3.5-xyz12345"), None);
+        assert_eq!(
+            tag_for_workspace("0.3.5-dev.2", "0123abcd1234").as_deref(),
+            Ok("v0.3.5-0123abcd")
+        );
+        assert_eq!(
+            tag_for_workspace("0.3.5-stable", "").as_deref(),
+            Ok("v0.3.5-stable")
+        );
         assert_eq!(parse_tag("0.3.5-dev"), None);
         assert_eq!(parse_tag("v0.3-dev"), None);
         assert_eq!(parse_tag("v0.3.5-dev.1.2"), None);
@@ -128,9 +163,12 @@ mod tests {
     fn version_sources_are_read_from_their_declared_sections() {
         let cargo =
             "[workspace]\nversion = \"9.9.9\"\n\n[workspace.package]\nversion = \"0.3.5-dev.1\"\n";
-        assert_eq!(cargo_workspace_version(cargo), Some("0.3.5-dev.1"));
+        assert_eq!(
+            cargo_workspace_version(cargo).as_deref(),
+            Some("0.3.5-dev.1")
+        );
         let msix =
             "<Identity\n Name=\"X\"\n Version=\"0.3.5.0\"\n ProcessorArchitecture=\"x64\" />";
-        assert_eq!(msix_identity_version(msix), Some("0.3.5.0"));
+        assert_eq!(msix_identity_version(msix).as_deref(), Some("0.3.5.0"));
     }
 }

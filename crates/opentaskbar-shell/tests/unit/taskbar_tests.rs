@@ -1,6 +1,39 @@
 use super::*;
 
 #[test]
+fn search_shortcut_waits_for_modifiers_and_skips_chord_when_still_held() {
+    let polls = std::cell::Cell::new(0);
+    let verified = try_search_chord(
+        || {
+            poll_search_condition(Duration::from_millis(250), || {
+                polls.set(polls.get() + 1);
+                polls.get() == 2
+            })
+        },
+        || true,
+        || true,
+    );
+    assert!(verified);
+    assert_eq!(polls.get(), 2);
+    assert!(!try_search_chord(
+        || poll_search_condition(Duration::ZERO, || false),
+        || unreachable!("do not inject while modifiers are held"),
+        || unreachable!("nothing was injected"),
+    ));
+}
+
+#[test]
+fn search_shortcut_requires_visible_window_to_skip_fallback() {
+    assert!(!try_search_chord(
+        || true,
+        || false,
+        || unreachable!("injection failed"),
+    ));
+    assert!(!try_search_chord(|| true, || true, || false));
+    assert!(try_search_chord(|| true, || true, || true));
+}
+
+#[test]
 fn empty_chord_is_rejected_without_injecting_keys() {
     assert!(!send_chord(&[]));
 }

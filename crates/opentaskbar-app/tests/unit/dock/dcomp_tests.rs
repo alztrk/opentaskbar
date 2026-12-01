@@ -64,8 +64,8 @@ fn details_lines_scale_ai_dual_percentages_and_localize_quicksettings() {
     let ai_lines = ai.details_lines();
     assert_eq!(ai_lines.len(), 1);
     assert!(
-        ai_lines[0].1.contains("42"),
-        "AiDual details_lines should scale 0.42 to 42%, got {:?}",
+        ai_lines[0].1.contains("58"),
+        "AiDual details_lines should show 58% remaining when 42% is consumed, got {:?}",
         ai_lines[0].1
     );
     let missing = WidgetChipSpec::AiDual {

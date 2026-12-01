@@ -1,0 +1,218 @@
+name: Manual Packaging
+
+on:
+  workflow_dispatch:
+    inputs:
+      full_release:
+        description: 'Full Rust release pipeline smoke test (no publication)'
+        type: boolean
+        default: false
+      release_x64:
+        description: 'Windows x64 release build'
+        type: boolean
+        default: false
+      release_x86:
+        description: 'Windows x86 release build'
+        type: boolean
+        default: false
+      portable_x86:
+        description: 'x86 portable watchdog verification'
+        type: boolean
+        default: false
+      msi_x64:
+        description: 'MSI x64 smoke test'
+        type: boolean
+        default: false
+      msi_x86:
+        description: 'MSI x86 smoke test'
+        type: boolean
+        default: false
+      msix:
+        description: 'MSIX packages (both architectures)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: manual-packaging-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  authorize:
+    name: Authorize repository owner
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require repository owner
+        shell: bash
+        env:
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          if [[ "$ACTOR" != "$OWNER" || "$TRIGGERING_ACTOR" != "$OWNER" ]]; then
+            echo "Only the repository owner may run this workflow" >&2
+            exit 1
+          fi
+
+  watchdog-arch:
+    needs: authorize
+    if: inputs.portable_x86
+    name: i686 portable build with embedded watchdog
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Toolchain (i686 target)
+        working-directory: .
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add i686-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: i686-embedded-watchdog
+
+      # Cargo runs crates/opentaskbar-shell/build.rs, which builds the watchdog
+      # for this target, validates its PE machine, and embeds it in the app EXE.
+      - name: Verify x86 portable EXE (embedded watchdog included)
+        working-directory: .
+        shell: bash
+        run: |
+          cargo xtask release build --arch x86 --skip-target-install
+          cargo xtask gate portable --output-dir artifacts/release --executable-name OpenTaskbar-x86.exe
+
+  msi-installer:
+    needs: authorize
+    if: inputs.msi_x64 || inputs.msi_x86
+    name: MSI installer (custom folder, ${{ matrix.runtime }})
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: ${{ fromJSON(inputs.msi_x64 && inputs.msi_x86 && '["win-x64","win-x86"]' || inputs.msi_x64 && '["win-x64"]' || '["win-x86"]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: msi-installer-${{ matrix.runtime }}
+
+      # Reuses the portable EXE built in this job, then checks the MSI itself:
+      # ICEs, Destination Folder dialog, per-user scope and a real silent
+      # install/uninstall into a custom directory.
+      - name: Build and verify MSI installers
+        shell: bash
+        working-directory: .
+        run: |
+          runtime='${{ matrix.runtime }}'
+          arch="${runtime#win-}"
+          tag=$(cargo xtask release tag)
+          cargo xtask release build --arch "$arch"
+          cargo xtask release msi --arch "$arch" --tag "$tag" --install-tool
+          cargo xtask gate msi --msi-path "artifacts/msi-rust/OpenTaskbar-$tag-win-$arch.msi" --architecture "$arch" --smoke-install --transform "artifacts/msi-rust/OpenTaskbar-$tag-win-$arch-tr-TR.mst"
+
+
+  msi-gate:
+    name: MSI installer (selected architectures)
+    runs-on: ubuntu-latest
+    needs: msi-installer
+    if: always() && (inputs.msi_x64 || inputs.msi_x86)
+    steps:
+      - name: Require selected installer checks
+        run: test '${{ needs.msi-installer.result }}' = success
+
+  release-build:
+    needs: authorize
+    if: inputs.release_x64 || inputs.release_x86
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(inputs.release_x64 && inputs.release_x86 && '["x86_64-pc-windows-msvc","i686-pc-windows-msvc"]' || inputs.release_x64 && '["x86_64-pc-windows-msvc"]' || '["i686-pc-windows-msvc"]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - shell: bash
+        run: rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: release-${{ matrix.target }}
+      - shell: bash
+        run: cargo build --locked -p opentaskbar-app --release --target ${{ matrix.target }}
+
+  msix:
+    needs: authorize
+    if: inputs.msix
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [win-x64, win-x86]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: msix-${{ matrix.runtime }}
+      - shell: bash
+        run: |
+          runtime='${{ matrix.runtime }}'
+          arch="${runtime#win-}"
+          tag=$(cargo xtask release tag)
+          cargo xtask release build --arch "$arch"
+          cargo xtask release msix --arch "$arch" --tag "$tag"
+          compgen -G 'artifacts/msix-rust/*.msix' > /dev/null
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: msix-${{ matrix.runtime }}
+          path: artifacts/msix-rust/*.msix
+          if-no-files-found: error
+
+  full-release:
+    needs: authorize
+    if: inputs.full_release
+    name: Native release pipeline (no publication)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: native-release-full
+      - name: Build and verify complete release
+        shell: bash
+        run: |
+          tag=$(cargo xtask release tag)
+          cargo xtask release all --tag "$tag" --install-tool --commit "$GITHUB_SHA"
+          for arch in x64 x86; do
+            cargo xtask gate portable --output-dir artifacts/release --executable-name "OpenTaskbar-$arch.exe" --architecture "$arch"
+            cargo xtask gate msi --msi-path "artifacts/msi-rust/OpenTaskbar-$tag-win-$arch.msi" --architecture "$arch" --smoke-install --transform "artifacts/msi-rust/OpenTaskbar-$tag-win-$arch-tr-TR.mst"
+          done
+          cargo xtask release verify --complete --tag "$tag" --commit "$GITHUB_SHA"
+          if command -v winget >/dev/null 2>&1; then
+            cargo xtask release validate-manifests --tag "$tag"
+          else
+            echo "::warning::WinGet unavailable on runner; run release validate-manifests on a Windows PC."
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-release-smoke
+          path: artifacts/release/
+          if-no-files-found: error

@@ -119,13 +119,17 @@ fn settings_window_options(window_bounds: Option<WindowBounds>) -> WindowOptions
 pub fn run_settings_window() {
     // Single-instance Settings even for external launches: a second `--settings` process
     // focuses the existing window and exits. The lock lives until this function returns.
+    opentaskbar_core::log::info("Settings: startup requested");
     let Some(_instance_lock) = window_chrome::acquire_settings_instance() else {
+        opentaskbar_core::log::info("Settings: instance acquisition declined");
         return;
     };
     let loaded = settings::load_from(&settings::settings_path());
+    opentaskbar_core::log::info("Settings: configuration loaded");
     Application::new()
         .with_assets(fonts::EmbeddedAssets)
         .run(move |cx: &mut App| {
+            opentaskbar_core::log::info("Settings: GPUI initialized");
             let _ = fonts::load_bundled_fonts(cx);
             cx.bind_keys([
                 KeyBinding::new("tab", TabNext, None),
@@ -142,7 +146,7 @@ pub fn run_settings_window() {
                 Some(work) => Bounds::centered_at(work.center(), win_size),
                 None => Bounds::centered(None, win_size, cx),
             };
-            let _ = cx.open_window(
+            let opened = cx.open_window(
                 settings_window_options(Some(WindowBounds::Windowed(bounds))),
                 |window, cx| {
                     let view = cx.new(|cx| SettingsView::new(loaded.clone(), window, cx));
@@ -155,7 +159,18 @@ pub fn run_settings_window() {
                     view
                 },
             );
-            cx.activate(true);
+            match opened {
+                Ok(_) => {
+                    opentaskbar_core::log::info("Settings: window created");
+                    cx.activate(true);
+                }
+                Err(error) => {
+                    opentaskbar_core::log::error(format!(
+                        "Settings: window creation failed: {error}"
+                    ));
+                    cx.quit();
+                }
+            }
         });
     crate::design::d2d::release_thread_resources();
     crate::design::spatial_glass::release_thread_resources();

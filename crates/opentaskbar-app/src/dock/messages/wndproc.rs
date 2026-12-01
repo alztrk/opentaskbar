@@ -415,6 +415,13 @@ pub unsafe extern "system" fn wnd_proc(
             state.update_visuals();
             0
         }
+        WM_APP_WINDOW_SNAPSHOT => {
+            if state.window_snapshot_in_flight && !state.is_suspended() && state.sync_slots(true) {
+                state.update_visuals();
+                state.evaluate_auto_hide();
+            }
+            0
+        }
         WM_APP_ICONS => {
             state.drain_loaded_icons();
             0
@@ -494,6 +501,12 @@ pub unsafe extern "system" fn wnd_proc(
             state.drain_notification_badges();
             0
         }
+        WM_APP_RECYCLE_BIN_REFRESH => {
+            if state.refresh_widgets() {
+                state.update_visuals();
+            }
+            0
+        }
         WM_APP_FOLDER_SNAPSHOT => {
             state.drain_folder_snapshots();
             0
@@ -509,7 +522,7 @@ pub unsafe extern "system" fn wnd_proc(
             match wparam as i32 {
                 HOTKEY_LAUNCHER_ID => {
                     state.request_flyout_anchor(FlyoutKind::Search);
-                    opentaskbar_shell::taskbar::open_search();
+                    opentaskbar_shell::taskbar::open_search_with_owner(state.hwnd);
                 }
                 HOTKEY_DOCK_ID => {
                     // The dock hotkey starts keyboard navigation (Tab / arrows move
@@ -996,7 +1009,7 @@ impl DockState {
             match action {
                 RecycleBinAction::Open => pins::launch("shell:RecycleBinFolder".to_owned()),
                 RecycleBinAction::Empty => {
-                    widgets::empty_recycle_bin();
+                    widgets::empty_recycle_bin(self.hwnd, WM_APP_RECYCLE_BIN_REFRESH);
                     self.refresh_widgets_throttled();
                     self.update_visuals();
                 }
@@ -1357,7 +1370,7 @@ impl DockState {
         match action {
             ContextAction::Search => {
                 self.request_flyout_anchor(FlyoutKind::Search);
-                opentaskbar_shell::taskbar::open_search();
+                opentaskbar_shell::taskbar::open_search_with_owner(self.hwnd);
             }
             ContextAction::ApplyProfile(idx) => {
                 if let Some(profile) = self.settings.profiles.get(idx) {
@@ -1757,7 +1770,7 @@ mod profile_tests {
             ..DockProfile::default()
         };
         apply_dock_profile(&mut target, &legacy);
-        assert!(target.enabled_widgets.is_empty());
+        assert_eq!(target.enabled_widgets, [] as [std::string::String; 0]);
         assert_eq!(target.installed_widgets, source.installed_widgets);
         assert_eq!(target.theme_pack, "nord");
 
@@ -1766,8 +1779,8 @@ mod profile_tests {
         apply_dock_profile(&mut target, &empty);
         assert!(target.enabled_widgets.is_empty() && target.installed_widgets.is_empty());
         assert!(target.widget_order.is_empty() && target.dock_item_order.is_empty());
-        assert!(target.user_unpinned_apps.is_empty());
+        assert_eq!(target.user_unpinned_apps, [] as [std::string::String; 0]);
         assert!(!target.show_clock_widget && !target.show_media);
-        assert!(target.theme_pack.is_empty());
+        assert_eq!(target.theme_pack, "");
     }
 }

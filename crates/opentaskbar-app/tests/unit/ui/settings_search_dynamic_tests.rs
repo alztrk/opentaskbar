@@ -34,7 +34,10 @@ fn search_matches_ws_a_field_names_and_visible_labels() {
             .iter()
             .any(|e| e.label == opentaskbar_core::i18n::t("SearchLabelThemeEditor"))
     );
-    assert!(catalog.search("zzzz-not-present").is_empty());
+    assert_eq!(
+        catalog.search("zzzz-not-present"),
+        [] as [&crate::ui::settings_search::SearchEntry; 0]
+    );
     // The predicate must match the registry, not a second hand-written list.
     for widget in crate::widgets::catalog_widgets() {
         assert_eq!(

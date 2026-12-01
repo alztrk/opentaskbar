@@ -73,6 +73,11 @@ impl DockState {
     ) {
         let dpi = self.dpi;
         let icon_px = icon_cache::ICON_PX as f32;
+        let glyph_scale = if self.icon_bubble.is_some() {
+            BUBBLE_GLYPH_SCALE
+        } else {
+            1.0
+        };
         for (index, &(left, _, right, _)) in rects.iter().enumerate().take(self.stack_visuals.len())
         {
             let path = self.stack_visuals[index].path.clone();
@@ -114,10 +119,10 @@ impl DockState {
             let press_dip = (1.0 - visual.press_scale) * 14.0;
             let center = (left + right) * 0.5;
             visual.icon.set_transform(
-                dim * dpi / icon_px,
-                dim * dpi / icon_px,
-                (center - dim * 0.5) * dpi,
-                (icon_base_bottom - dim + press_dip) * dpi,
+                dim * glyph_scale * dpi / icon_px,
+                dim * glyph_scale * dpi / icon_px,
+                (center - dim * glyph_scale * 0.5) * dpi,
+                (icon_base_bottom - dim + press_dip + dim * (1.0 - glyph_scale) * 0.5) * dpi,
             );
         }
         for visual in self.stack_visuals.iter().skip(rects.len()) {
@@ -174,13 +179,31 @@ impl DockState {
             self.bin_node.set_opacity(pose.opacity);
             self.bin_fading = pose.opacity < 1.0;
         }
+        // In an icon bubble the artwork shrinks to sit inside it, as app icons do.
+        let center_px = ((x + width * 0.5) * dpi, (y + height * 0.5) * dpi);
+        let glyph_scale = if let Some(bubble) = &self.icon_bubble {
+            let bubble_scale = (width / profile.icon).max(0.01);
+            let drawn = (icon_container_size_dips(&self.settings) * dpi).ceil() * bubble_scale;
+            self.bin_bg.set_content(Some(bubble));
+            self.bin_bg.set_rect_and_opacity(
+                bubble_scale,
+                bubble_scale,
+                center_px.0 - drawn * 0.5,
+                center_px.1 - drawn * 0.5,
+                pose.opacity,
+            );
+            BUBBLE_GLYPH_SCALE
+        } else {
+            self.bin_bg.hide();
+            1.0
+        };
         self.bin_node.set_rotated_transform(
-            width * dpi / self.bin_surf_px,
-            height * dpi / self.bin_surf_px,
-            x * dpi,
-            y * dpi,
+            width * glyph_scale * dpi / self.bin_surf_px,
+            height * glyph_scale * dpi / self.bin_surf_px,
+            (x + width * (1.0 - glyph_scale) * 0.5) * dpi,
+            (y + height * (1.0 - glyph_scale) * 0.5) * dpi,
             pose.angle_degrees,
-            ((x + width * 0.5) * dpi, (y + height * 0.5) * dpi),
+            center_px,
         );
     }
 

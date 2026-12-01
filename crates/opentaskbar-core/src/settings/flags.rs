@@ -32,6 +32,10 @@ pub fn default_dynamic_island_opacity() -> f64 {
 pub const DEFAULT_GLASS_BLUR_SIGMA: f64 = 9.0;
 pub const DEFAULT_GLASS_SATURATION: f64 = 1.32;
 pub const DEFAULT_GLASS_EDGE_GLOW: f64 = 0.88;
+/// Shell-style split-island gap in DIPs (theme gallery slice T1).
+pub const DEFAULT_ISLAND_GAP_DIPS: i32 = 14;
+/// Shell-style icon bubble fill opacity (theme gallery slice T1).
+pub const DEFAULT_ICON_CONTAINER_OPACITY: f64 = 0.35;
 
 pub fn default_glass_blur_sigma() -> f64 {
     DEFAULT_GLASS_BLUR_SIGMA
@@ -43,6 +47,14 @@ pub fn default_glass_saturation() -> f64 {
 
 pub fn default_glass_edge_glow() -> f64 {
     DEFAULT_GLASS_EDGE_GLOW
+}
+
+pub fn default_island_gap_dips() -> i32 {
+    DEFAULT_ISLAND_GAP_DIPS
+}
+
+pub fn default_icon_container_opacity() -> f64 {
+    DEFAULT_ICON_CONTAINER_OPACITY
 }
 
 /// Maps a per-surface opacity (`0.0..=1.0`, default `0.90`) into Clear Crystal's

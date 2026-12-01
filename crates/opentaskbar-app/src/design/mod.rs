@@ -11,6 +11,7 @@ pub mod d2d;
 pub mod fonts;
 pub mod icons;
 pub mod radius;
+pub mod shell_style;
 pub mod spatial_glass;
 pub mod theme;
 pub mod tokens;
@@ -294,24 +295,14 @@ pub fn meter_color(p: &Palette, ratio: f32) -> Rgb {
     }
 }
 
-/// Semantic threshold color for remaining-level bars like Battery (`<=15%` red, `<=30%` amber, `>30%` green).
+/// Remaining capacity: low is critical (<=25% red, <=50% warning, otherwise success).
 pub fn level_color(p: &Palette, ratio: f32) -> Rgb {
-    if ratio <= 0.15 {
+    if ratio <= 0.25 {
         p.danger
-    } else if ratio <= 0.30 {
+    } else if ratio <= 0.50 {
         p.warning
     } else {
         p.success
-    }
-}
-
-/// Computes dock widget chip height automatically from the live dock pill height (`WidgetHeight = 46`).
-pub fn widget_height_dips(pill_h_dips: f32) -> f32 {
-    let fit = widget_fit_scale(pill_h_dips);
-    if fit < 1.0 {
-        (WIDGET_REFERENCE_PILL_DIPS - 10.0) * fit
-    } else {
-        (pill_h_dips - 10.0).clamp(32.0, 56.0)
     }
 }
 
@@ -323,6 +314,11 @@ pub const WIDGET_REFERENCE_PILL_DIPS: f32 = 48.0;
 /// this scale.
 pub fn widget_fit_scale(pill_h_dips: f32) -> f32 {
     (pill_h_dips / WIDGET_REFERENCE_PILL_DIPS).clamp(0.4, 1.0)
+}
+
+/// Convert a provider's consumed quota into the remaining presentation ratio.
+pub fn remaining_quota_ratio(used: f32) -> f32 {
+    (1.0 - used).clamp(0.0, 1.0)
 }
 
 #[cfg(test)]

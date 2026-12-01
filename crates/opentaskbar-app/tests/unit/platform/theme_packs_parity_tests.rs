@@ -14,7 +14,7 @@ fn built_in_ids_and_install_manifest_count() {
         let manifest = ThemePack::load(&Path::new(crate::resource!("themes")).join(id))
             .unwrap_or_else(|e| panic!("{id}: {e}"));
         assert_eq!(manifest.id, *id);
-        assert!(manifest.problems.is_empty());
+        assert_eq!(manifest.problems, [] as [std::string::String; 0]);
     }
 }
 

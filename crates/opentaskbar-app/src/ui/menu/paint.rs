@@ -694,6 +694,34 @@ pub fn draw_menu_entries_rt(
 
         rt.PopAxisAlignedClip();
 
+        let content_h = (entries
+            .iter()
+            .map(|entry| match entry {
+                MenuEntry::Separator => sep_h_px,
+                _ => row_h_px,
+            })
+            .sum::<i32>()
+            + pad_y_px * 2)
+            .max(viewport_h);
+        if content_h > viewport_h {
+            let track_h = (viewport_h_dips - 12.0).max(1.0);
+            let thumb_h = (track_h * viewport_h as f32 / content_h as f32)
+                .clamp(12.0_f32.min(track_h), track_h);
+            let offset = (scroll_y as f32 / (content_h - viewport_h) as f32).clamp(0.0, 1.0);
+            let top = 6.0 + (track_h - thumb_h) * offset;
+            let thumb = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: width_dips - 5.0,
+                    top,
+                    right: width_dips - 2.0,
+                    bottom: top + thumb_h,
+                },
+                radiusX: 1.5,
+                radiusY: 1.5,
+            };
+            rt.FillRoundedRectangle(&thumb, &hint_br);
+        }
+
         // Draw a crisp rounded outline matching Win11 `DWMWCP_ROUND` (8 DIP radius):
         // - Always in non-Glass mode (Solid/TrueBlack/fallback) when `width_dips > 0`.
         // - In Glass mode whenever `edge_glow <= 0.01` (e.g. OLED glow reduction disabled

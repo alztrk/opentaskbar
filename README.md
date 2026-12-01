@@ -2,7 +2,10 @@
 
 <div align="center">
 
-**A dock for Windows, like the one on macOS.**
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="resources/assets/brand/readme-cover-transparent-dark.svg" />
+  <img src="resources/assets/brand/readme-cover-transparent-light.svg" alt="OpenTaskbar — A dock for Windows, like the one on macOS." width="100%" />
+</picture>
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D6?style=flat-square&logo=windows)](https://github.com/alztrk/opentaskbar)
 [![Runtime](https://img.shields.io/badge/Rust-1.95%2B-orange?style=flat-square&logo=rust)](https://github.com/alztrk/opentaskbar)
@@ -24,7 +27,7 @@ OpenTaskbar replaces the Windows taskbar with a floating row of app icons. Hover
 - **Reach Windows controls.** Start, Search, Task View and the Recycle Bin have their own buttons. Right-click an app to see its Windows Jump List (pinned tasks and recent files).
 - **Hide it when you want.** Choose to keep it always visible, hide it when a window covers it, or hide it until you move your mouse to its edge. It also gets out of the way for fullscreen games and videos.
 - **Make it look like yours.** Move it to the bottom, left or right of your screen; change its size, corners and see-through look; pick one of six color themes or add your own. You can even change the app icons — see [Themes](docs/guides/themes.md).
-- **See useful things at a glance.** 22 widgets are included. Examples: clock & date, weather, day progress, stopwatch, countdown, system stats, net speed, battery, Bluetooth battery, storage, focus, media and audio, Wi-Fi and Bluetooth switches, quick settings, keyboard layout, and AI quota widgets for Claude, Codex, OpenCode, Copilot, DeepSeek, OpenRouter and Cursor (plus an aggregate). You can also [add your own](docs/guides/custom-widgets.md).
+- **See useful things at a glance.** 23 built-in widgets appear in the catalog, including clock & date, weather, day progress, stopwatch, countdown, system stats, net speed, battery, Bluetooth battery, storage, seven AI quota providers, media, audio, quick settings, keyboard layout, focus, and screenshot. Folder Stacks and App Groups are dock-only helpers; Show Desktop is a shell action. You can also [add custom widgets](docs/guides/custom-widgets.md), which are loaded dynamically.
 - **Use every screen.** Have a dock on each monitor, or use the optional strip at the top of the screen.
 - **Never lose your taskbar.** If OpenTaskbar closes or crashes, the normal Windows taskbar comes back by itself. You can also restore it any time with `OpenTaskbar.exe --restore`.
 
@@ -82,31 +85,31 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
 cargo xtask gate locale
-cargo xtask gate version --tag v0.3.5-dev
+cargo xtask gate version
 ```
 
-Building needs Rust 1.95+ (edition 2024, MSVC on Windows) and PowerShell 7+ for packaging. Generated build and package files are kept under `artifacts/`: Cargo intermediates in `artifacts/cargo/`, portable and versioned release files in `artifacts/release/`, MSI packages in `artifacts/msi-rust/`, and MSIX work and packages in `artifacts/msix-rust/`.
+Building needs Rust 1.95+ (edition 2024, MSVC on Windows) and WiX 5.0.2 / Windows SDK for installers. Generated build and package files are kept under `artifacts/`: Cargo intermediates in `artifacts/cargo/`, portable and versioned release files in `artifacts/release/`, MSI packages in `artifacts/msi-rust/`, and MSIX work and packages in `artifacts/msix-rust/`.
 
-```powershell
-# One entry point; -Step selects portable, msi, msix, package, manifests or all.
-# -Tag and -OutputDir are shared by every step; each step reports its own output
-# and the script ends with a consolidated summary.
-.\scripts\release.ps1 -Step portable -Runtime win-x64
-cargo xtask gate portable --executable-name OpenTaskbar-x64.exe
+```bash
+cargo xtask release --help
+cargo xtask release doctor
+cargo xtask release tag
+cargo xtask release all --install-tool --dry-run
+cargo xtask release all --install-tool
 
-# Per-user MSI installer with a custom install folder
-.\scripts\release.ps1 -Step msi -Runtime win-x64 -InstallTool
-cargo xtask gate msi --msi-path artifacts/msi-rust/OpenTaskbar-v0.3.5-dev-win-x64.msi --architecture x64
-
-# MSIX package (identity 0.3.5.0)
-.\scripts\release.ps1 -Step msix -Runtime win-x64
-
-# Versioned release artifacts (`vX.Y.Z-dev` for prereleases, `vX.Y.Z-stable` for stable)
-.\scripts\release.ps1 -Step package -Tag v0.3.5-dev
-.\scripts\release.ps1 -Step manifests -Tag v0.3.5-dev
+# Individual operations (build the portable payload before MSI/MSIX).
+cargo xtask release build --arch x64
+cargo xtask release msi --arch x64 --install-tool
+cargo xtask release msix --arch x64
+cargo xtask release package
+cargo xtask release manifests
+cargo xtask release verify --complete
+cargo xtask release validate-manifests
+cargo xtask release clean --dry-run
+# cargo xtask release clean --yes  # removes release outputs, not Cargo cache
 ```
 
-`scripts/release.ps1` is the single release entry point: each `-Step` prints its own output and the script finishes with a summary of every step that ran (status, detail, failure count). Its `portable` step builds one self-contained EXE per architecture with the matching watchdog embedded; `build.rs` validates the embedded watchdog's architecture, and at runtime the app materializes it in its shared app-data directory for crash recovery. `cargo xtask gate portable` verifies the EXE architecture and icon worker. The `msi` step wraps that EXE in a WiX v5 MSI whose **Destination Folder** page lets users choose the install directory; it defaults to `%LOCALAPPDATA%\Programs\OpenTaskbar`, needs no elevation, and adds Start Menu and desktop shortcuts plus an optional launch checkbox. Each MSI also gets 13 small `.mst` language transforms built from the same package. `-InstallTool` installs the pinned WiX tool and UI extension; `cargo xtask gate msi` runs MSI ICE validation, asserts the dialog and payload, and with `--smoke-install` performs a silent install into a custom folder followed by uninstall (optionally with a `--transform`); CI runs that smoke test for both architectures. The `package` step writes the x64/x86 EXEs, ZIPs, MSIs and transforms, `checksums.txt`, a schemaVersion 3 `release-manifest.json` and `release-notes.md`; the `manifests` step derives winget/Scoop manifests from those checksums.
+Development releases automatically use `vX.Y.Z-<8-character Git HEAD SHA>` (for example `v0.3.5-0123abcd`); stable releases retain `vX.Y.Z-stable`. The workspace uses `X.Y.Z-dev` or `X.Y.Z-stable`; older `dev.N` tags remain accepted for compatibility. The Release workflow accepts an empty tag input. Explicit tags must match the numeric workspace version, channel, MSIX identity and, for commit tags, Git HEAD. No source version is automatically incremented. The shipped app embeds the release tag and compares same-base development updates by GitHub publication time, not SHA order. Windows paths are normalized for external packaging tools; UPX operates on a relative staging filename and verifies the packed executable before promotion. The native release CLI fails fast and writes outputs under artifacts/. Both architectures are built by all. MSI includes 13 language transforms per architecture; MSIX remains unsigned for Microsoft Store submission. Portable EXEs and MSI installers are unsigned. The manifest generator derives package-manager hashes from verified release checksums. Publication is still an owner-authorized GitHub Actions operation; the CLI does not publish releases. Git is located automatically from PATH, the Git for Windows registry, standard installation directories and common portable/package-manager locations (including GitHub Desktop). For an unusual installation, set `OPENTASKBAR_GIT` to the absolute executable path. `cargo xtask release doctor` reports the resolved executable and version. A clean Git checkout is required: the release tool records the commit and payload SHA-256 in artifacts/release-provenance/. Packaging checks every artifact and promotes a verified staging directory; on failure the previous tagged release bundle is kept. Do not run concurrent release commands. If an interrupted run leaves artifacts/release.backup or artifacts/release.lock, verify that no release process is active before recovering the backup or removing the stale lock. Test the full pipeline without publishing via Actions → Manual Packaging → full_release on the branch under review. WinGet validation uses the installed winget client; if unavailable on CI, run validate-manifests locally. The old PowerShell packaging scripts have been retired.
 
 Tests cover deterministic settings/i18n/shell-recovery logic; real Windows behavior needs the manual checks in [docs/development/windows-reliability-audit.md](docs/development/windows-reliability-audit.md). Design notes: [docs/development/windows-taskbar-model.md](docs/development/windows-taskbar-model.md).
 
@@ -141,7 +144,7 @@ Unknown settings keys are preserved on save, invalid JSON is backed up before de
 
 ### Widget catalog
 
-The catalog is generated from `crates/opentaskbar-app/src/widgets/registry.rs`: Time & Weather (Clock & Date, Weather, Day Progress, Stopwatch, Countdown), System & Hardware (System Stats, Net Speed, Battery, Bluetooth Battery, Storage), AI Quotas (seven providers plus an aggregate), Media & Controls (Media, Audio, Quick Settings, Keyboard Layout) and Productivity (Focus). Folder Stacks and App Groups are dock helpers; Show Desktop is a shell action. [Custom widgets](docs/guides/custom-widgets.md) run as separate local processes.
+The built-in catalog is generated from `crates/opentaskbar-app/src/widgets/registry.rs` and contains 23 cards: Time & Weather (Clock & Date, Weather, Day Progress, Stopwatch, Countdown), System & Hardware (System Stats, Net Speed, Battery, Bluetooth Battery, Storage), AI Quotas (Claude, Codex, OpenCode, Copilot, DeepSeek, OpenRouter, Cursor), Media & Controls (Media, Audio, Quick Settings, Keyboard Layout) and Productivity (Focus, Screenshot). Folder Stacks and App Groups are dock-only helpers, not catalog cards; Show Desktop is a shell action with no dock chip. Custom widgets run as separate local processes and are added to the catalog dynamically.
 
 ### Code layout
 

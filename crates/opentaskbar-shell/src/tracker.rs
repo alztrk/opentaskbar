@@ -619,7 +619,10 @@ pub fn enumerate_windows() -> Vec<RunningWindow> {
 
 /// A snapshot request: the worker replies with the enumeration result and then
 /// parks again.
-type SnapshotRequest = mpsc::Sender<Vec<RunningWindow>>;
+struct SnapshotRequest {
+    reply: mpsc::Sender<Vec<RunningWindow>>,
+    wake: Option<(usize, u32)>,
+}
 
 /// One in-flight request per dock, plus headroom, so no caller ever blocks.
 const SNAPSHOT_QUEUE_DEPTH: usize = 8;
@@ -665,9 +668,15 @@ fn snapshot_worker_main(queue: mpsc::Receiver<SnapshotRequest>) {
         cache: SnapshotCache::new(),
     };
     // Parked on `recv()` between requests: no CPU, no stack churn.
-    while let Ok(reply) = queue.recv() {
+    while let Ok(request) = queue.recv() {
         let snapshot = run_enumeration_pass(&mut session);
-        let _ = reply.send(snapshot);
+        if request.reply.send(snapshot).is_ok()
+            && let Some((hwnd, message)) = request.wake
+        {
+            // SAFETY: the message carries no pointers or owned data. If the
+            // dock was destroyed, posting fails harmlessly; polling is the fallback.
+            let _ = unsafe { PostMessageW(hwnd as HWND, message, 0, 0) };
+        }
     }
 }
 
@@ -677,12 +686,32 @@ fn snapshot_worker_main(queue: mpsc::Receiver<SnapshotRequest>) {
 /// The synchronous [`enumerate_windows`] API is kept for callers that already
 /// run off the UI thread.
 pub fn enumerate_windows_async(tx: mpsc::Sender<Vec<RunningWindow>>) {
+    queue_snapshot(SnapshotRequest {
+        reply: tx,
+        wake: None,
+    });
+}
+
+/// Like `enumerate_windows_async`, but wakes the dock after delivering the reply.
+/// The message is only a wake-up signal; the receiver owns the snapshot.
+pub fn enumerate_windows_async_and_notify(
+    tx: mpsc::Sender<Vec<RunningWindow>>,
+    hwnd: usize,
+    message: u32,
+) {
+    queue_snapshot(SnapshotRequest {
+        reply: tx,
+        wake: Some((hwnd, message)),
+    });
+}
+
+fn queue_snapshot(request: SnapshotRequest) {
     let Some(worker) = snapshot_worker() else {
         // Without a worker thread the request is dropped, so the caller's
         // receiver reports `Disconnected` and retries on its next tick.
         return;
     };
-    if worker.try_send(tx).is_err() && SNAPSHOT_QUEUE_FULL_LOGGED.set(()).is_ok() {
+    if worker.try_send(request).is_err() && SNAPSHOT_QUEUE_FULL_LOGGED.set(()).is_ok() {
         opentaskbar_core::log::debug("Window snapshot request could not be queued; dropping it");
     }
 }

@@ -1,13 +1,7 @@
 use super::*;
 
 #[test]
-fn builtin_table_is_the_only_metadata_source() {
-    // Derive counts from the table: adding a widget must not require editing three tests.
-    assert_eq!(
-        catalog_widgets().count(),
-        BUILTINS.iter().filter(|w| w.catalog).count()
-            + super::super::custom_widgets::descriptors().len()
-    );
+fn builtin_registry_metadata_is_well_formed() {
     let categories: std::collections::HashSet<_> = BUILTINS
         .iter()
         .filter(|w| w.catalog)
@@ -18,9 +12,31 @@ fn builtin_table_is_the_only_metadata_source() {
     for w in BUILTINS {
         assert!(seen.insert(w.id), "duplicate widget id {}", w.id);
         assert!(w.width_dips >= 48.0);
-        assert!(!loc::t(w.name_key).is_empty());
+        assert_ne!(loc::t(w.name_key), "");
     }
     assert!(seen.contains("showdesktop"));
+}
+
+#[test]
+fn builtins_distinguish_catalog_cards_dock_helpers_and_shell_actions() {
+    let dock_helpers: std::collections::HashSet<_> = BUILTINS
+        .iter()
+        .filter(|widget| !widget.catalog && widget.dock_descriptor && !widget.virtual_widget)
+        .map(|widget| widget.id)
+        .collect();
+    let shell_actions: std::collections::HashSet<_> = BUILTINS
+        .iter()
+        .filter(|widget| !widget.catalog && !widget.dock_descriptor && !widget.virtual_widget)
+        .map(|widget| widget.id)
+        .collect();
+
+    assert_eq!(dock_helpers, ["groups", "stacks"].into_iter().collect());
+    assert_eq!(shell_actions, ["showdesktop"].into_iter().collect());
+    assert!(
+        BUILTINS
+            .iter()
+            .any(|widget| widget.id == "screenshot" && widget.catalog)
+    );
 }
 
 #[test]

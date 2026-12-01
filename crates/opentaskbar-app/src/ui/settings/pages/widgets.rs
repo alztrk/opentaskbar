@@ -16,8 +16,14 @@ impl SettingsView {
         let mut out: Vec<AnyElement> = Vec::new();
 
         for &cat in widgets::WIDGET_CATEGORIES.iter() {
+            if !matches!(self.widget_category, "All" | "Active") && self.widget_category != cat {
+                continue;
+            }
             let items: Vec<&'static widgets::WidgetDescriptor> = widgets::catalog_widgets()
                 .filter(|w| w.category == cat)
+                .filter(|w| {
+                    self.widget_category != "Active" || self.settings.is_widget_enabled(w.id)
+                })
                 .collect();
             if items.is_empty() {
                 continue;
@@ -68,6 +74,18 @@ impl SettingsView {
                 }
             }
             flush_row(&mut pending_row, &mut out, self, cx);
+        }
+
+        if self.widget_category != "All" {
+            if out.is_empty() {
+                out.push(
+                    div()
+                        .text_color(rgba(t.text_secondary))
+                        .child(loc::t("SettingsSearchEmpty"))
+                        .into_any_element(),
+                );
+            }
+            return out;
         }
 
         let density_opts: Vec<DropdownOption> = [

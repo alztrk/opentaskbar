@@ -14,6 +14,10 @@ impl SettingsView {
         self.clear_search();
         self.open_dropdown = None;
         self.page = entry.page;
+        if self.page == SettingsPage::Widgets {
+            self.widget_tree_open = true;
+            self.widget_category = "All";
+        }
         if let Some(expand) = entry.expand_widget {
             self.expanded_widget = Some(expand);
         }

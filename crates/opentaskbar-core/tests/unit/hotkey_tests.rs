@@ -152,7 +152,7 @@ fn keycap_labels_follow_modifier_order_and_keep_the_plus_key() {
     );
     assert_eq!(keycap_labels(MOD_CONTROL, Some(0xBB)), vec!["Ctrl", "+"]);
     assert_eq!(keycap_labels(0x8 | MOD_ALT, None), vec!["Alt", "Win"]);
-    assert!(keycap_labels(0, None).is_empty());
+    assert_eq!(keycap_labels(0, None), [] as [std::string::String; 0]);
     assert_eq!(keycap_labels(0, Some(0x6B)), vec!["Add"]);
 }
 

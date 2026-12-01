@@ -256,8 +256,8 @@ pub fn screen_row_rect(pane_rect: &RECT, row_rect: &RECT) -> RECT {
 /// Pure lifetime policy for a hover submenu. Returns `true` when the submenu
 /// must be closed for the current pointer position.
 ///
-/// The pointer is kept alive while it is over the parent submenu row or over
-/// the submenu pane itself. While the short grace window is still running,
+/// The pointer is kept alive while it is over the parent submenu row, the
+/// horizontal bridge to the submenu, or the submenu pane itself. During grace,
 /// the whole parent pane is also considered "in transit" — this covers the
 /// padding strip between the row rect and the submenu's left edge, where the
 /// parent receives `WM_MOUSEMOVE` with no hovered row before the pointer ever
@@ -285,12 +285,17 @@ pub fn should_close_submenu(
     if parent_row_rect.is_some_and(|r| pt_in_rect(&r, x, y)) {
         return false;
     }
-    if elapsed_ms_since_open.is_some_and(|ms| ms <= grace_ms)
-        && parent_rect.is_some_and(|r| pt_in_rect(&r, x, y))
-    {
-        return false;
+    // The horizontal bridge is safe for as long as the submenu is open, not
+    // just during the first 200 ms. This also handles a submenu flipped left.
+    if let (Some(row), Some(sub)) = (parent_row_rect, submenu_rect) {
+        let bridge_left = row.left.min(sub.right);
+        let bridge_right = row.right.max(sub.left);
+        if x >= bridge_left && x < bridge_right && y >= row.top && y < row.bottom {
+            return false;
+        }
     }
-    true
+    !(elapsed_ms_since_open.is_some_and(|ms| ms <= grace_ms)
+        && parent_rect.is_some_and(|r| pt_in_rect(&r, x, y)))
 }
 
 /// Row indices that can receive keyboard selection. Separators are skipped so

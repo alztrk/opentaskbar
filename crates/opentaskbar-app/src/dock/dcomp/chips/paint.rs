@@ -27,6 +27,7 @@ impl DcompEngine {
         interaction: WidgetInteraction,
         border_rgb: Option<Rgb>,
         border_width_dips: f32,
+        chrome: ChipChrome,
     ) -> Result<IDCompositionSurface> {
         self.create_widget_chip_surface_with_chrome(
             spec,
@@ -37,7 +38,7 @@ impl DcompEngine {
             interaction,
             border_rgb,
             border_width_dips,
-            ChipChrome::Card,
+            chrome,
         )
     }
 
@@ -83,6 +84,7 @@ impl DcompEngine {
         interaction: WidgetInteraction,
         border_rgb: Option<Rgb>,
         border_width_dips: f32,
+        chrome: ChipChrome,
         collapse: ChipCollapse<'_>,
     ) -> Result<IDCompositionSurface> {
         self.paint_widget_chip_surface(
@@ -94,7 +96,7 @@ impl DcompEngine {
             interaction,
             border_rgb,
             border_width_dips,
-            ChipChrome::Card,
+            chrome,
             Some(collapse),
         )
     }
@@ -164,7 +166,6 @@ impl DcompEngine {
         let stroke = self.round_stroke.clone();
 
         let div_c = color_rgba(pal.border_rgb.0, pal.border_rgb.1, pal.border_rgb.2, 0.85);
-        let (sel_fill_c, sel_stroke_c) = chip_selection_colors(&pal, is_dark);
         let surf_sel_c = if is_dark {
             color_rgba(0xff, 0xff, 0xff, 0.08)
         } else {
@@ -176,8 +177,6 @@ impl DcompEngine {
             let s_brush = dc.CreateSolidColorBrush(&fg_s, None)?;
             let tr_brush = dc.CreateSolidColorBrush(&track_c, None)?;
             let div_brush = dc.CreateSolidColorBrush(&div_c, None)?;
-            let sel_fill_b = dc.CreateSolidColorBrush(&sel_fill_c, None)?;
-            let sel_stroke_b = dc.CreateSolidColorBrush(&sel_stroke_c, None)?;
             let surf_sel_b = dc.CreateSolidColorBrush(&surf_sel_c, None)?;
             let _prev = set_dpi_transform(dc, dpi);
 
@@ -385,7 +384,7 @@ impl DcompEngine {
                         draw_text(lbl, &fmt_10_b_l, rect(rx, y1, lbl_r, y2), &s_brush);
                         if bw >= 4.0 {
                             if let Some(used) = used {
-                                draw_bar(dc, bl, (y1 + y2) * 0.5 - 2.0, bw, 4.0, 2.0, *used, 1.0, &muted_tr, *bar_col, 0.98)?;
+                                draw_bar(dc, bl, (y1 + y2) * 0.5 - 2.0, bw, 4.0, 2.0, design::remaining_quota_ratio(*used), 1.0, &muted_tr, *bar_col, 0.98)?;
                             } else {
                                 draw_text("—", &fmt_10_l, rect(bl, y1, bl + bw, y2), &s_brush);
                             }
@@ -410,7 +409,7 @@ impl DcompEngine {
                         draw_text(pct_txt, &fmt_11_b_r, rect(pct_l, top_y, cx_l + col_w, top_y + 12.0), &p_brush);
                         let by = top_y + 13.5;
                         if let Some(used) = used {
-                            draw_bar(dc, cx_l, by, col_w, 3.0, 1.5, *used, 1.0, &tr_brush, *bar_col, 0.98)?;
+                            draw_bar(dc, cx_l, by, col_w, 3.0, 1.5, design::remaining_quota_ratio(*used), 1.0, &tr_brush, *bar_col, 0.98)?;
                         }
                         draw_text(reset_txt, &fmt_9_l, rect(cx_l, by + 4.0, cx_l + col_w, (by + 15.0).min(height_dips - 2.0)), &s_brush);
                     }
@@ -431,7 +430,7 @@ impl DcompEngine {
                         let mid = height_dips * 0.50;
                         draw_text(value_text, &fmt_12_b_l, rect(tx, (mid - 13.5).max(2.0), bl - 5.0, mid + 1.0), &p_brush);
                         draw_text(meta_text, &fmt_10_l, rect(tx, mid - 0.5, bl - 5.0, (mid + 12.5).min(height_dips - 2.0)), &s_brush);
-                        draw_bar(dc, bl, cy - 2.0, bw, 4.0, 2.0, *used, 1.0, &tr_brush, *bar_color, 0.98)?;
+                        draw_bar(dc, bl, cy - 2.0, bw, 4.0, 2.0, design::remaining_quota_ratio(*used), 1.0, &tr_brush, *bar_color, 0.98)?;
                     } else {
                         let status = if meta_text.is_empty() { value_text.as_str() } else { meta_text.as_str() };
                         let avail_w = (width_dips - tx - 8.0).max(24.0);
@@ -1172,7 +1171,7 @@ impl DcompEngine {
                         draw_glyph("\u{E83E}", rect(sx, cy - 8.0, sx + 15.0, cy + 8.0), 14.0, pal.text_secondary, 0.90)?;
                         draw_text("AC", &fmt_12_b_l, rect(sx + 18.0, 0.0, width_dips - 6.0, height_dips), &s_brush);
                     } else {
-                        let effective_border = if border_rgb.is_none() && *percent <= 20 {
+                        let effective_border = if border_rgb.is_none() && *percent <= 25 {
                             Some(pal.danger)
                         } else {
                             border_rgb
@@ -1195,7 +1194,7 @@ impl DcompEngine {
                         dc.FillRoundedRectangle(&chamber_rr, &chamber_bg);
 
                         // Aurora-aligned palette: (left_col, right_col, glow_col, back_wave_col)
-                        let (left_c, right_c, glow_c, back_c) = if *percent <= 20 {
+                        let (left_c, right_c, glow_c, back_c) = if *percent <= 25 {
                             ((0xc2_u8, 0x30_u8, 0x42_u8), (0xec, 0x5e, 0x6c), (0xf8, 0x71, 0x71), (0xf4, 0x80, 0x8a))
                         } else if *percent <= 50 {
                             ((0xc0_u8, 0x7e_u8, 0x22_u8), (0xf2, 0xb8, 0x4e), (0xfb, 0xbf, 0x24), (0xf5, 0xc8, 0x70))
@@ -1525,8 +1524,8 @@ impl DcompEngine {
                 } => {
                     draw_card(border_rgb)?;
                     let hint = crate::widgets::chip_media_hint();
-                    let art_sz = 28.0_f32.min(height_dips - 8.0).max(20.0);
-                    let art_y = cy - art_sz * 0.5;
+                    let art_sz = 28.0_f32.min(height_dips - 20.0).max(14.0);
+                    let art_y = if hint.has_media { ((height_dips - 14.0 - art_sz) * 0.5).max(3.0) } else { cy - art_sz * 0.5 };
                     let art_rect = rect(7.0, art_y, 7.0 + art_sz, art_y + art_sz);
                     let art_rr = D2D1_ROUNDED_RECT { rect: art_rect, radiusX: 7.0, radiusY: 7.0 };
                     let decoded_cover = hint.cover_pixels.clone().or_else(|| {
@@ -1641,16 +1640,17 @@ impl DcompEngine {
                         )?;
                     } else {
                         let controls_l = (width_dips - 88.0).max(info_l + 24.0);
-                        let mid = height_dips * 0.50;
-                        draw_text(title, &fmt_11_b_l, rect(info_l, 1.0, controls_l - 4.0, mid), &p_brush);
-                        if !artist.is_empty() {
-                            draw_text(artist, &fmt_10_l, rect(info_l, mid - 1.0, controls_l - 4.0, (height_dips - 15.0).max(mid + 7.0)), &s_brush);
+                        let mid = (height_dips - 14.0) * 0.50;
+                        let title_bottom = if height_dips >= 46.0 && !artist.is_empty() { mid + 3.0 } else { height_dips - 14.0 };
+                        draw_text(title, &fmt_11_b_l, rect(info_l, 3.0, controls_l - 6.0, title_bottom), &p_brush);
+                        if height_dips >= 46.0 && !artist.is_empty() {
+                            draw_text(artist, &fmt_10_l, rect(info_l, mid + 2.0, controls_l - 6.0, height_dips - 12.0), &s_brush);
                         }
 
                         let elapsed_w = measure_text_w(position_text, &fmt_9_l).min(34.0);
                         let duration_w = measure_text_w(duration_text, &fmt_9_l).min(34.0);
-                        let time_y = (height_dips - 16.0).max(mid + 7.0);
-                        draw_text(position_text, &fmt_9_l, rect(8.0, time_y, 8.0 + elapsed_w, height_dips - 4.0), &s_brush);
+                        let time_y = height_dips - 12.0;
+                        draw_text(position_text, &fmt_9_l, rect(8.0, time_y, 8.0 + elapsed_w, height_dips - 1.0), &s_brush);
                         let duration_x = (width_dips - 8.0 - duration_w).max(8.0 + elapsed_w + 8.0);
                         draw_text(duration_text, &fmt_9_l, rect(duration_x, time_y, width_dips - 8.0, height_dips - 4.0), &s_brush);
                         let bar_x = 8.0 + elapsed_w + 5.0;
@@ -1659,7 +1659,7 @@ impl DcompEngine {
                             draw_bar(
                                 dc,
                                 bar_x,
-                                height_dips - 5.0,
+                                height_dips - 7.0,
                                 bar_width,
                                 2.5,
                                 1.25,
@@ -1679,11 +1679,13 @@ impl DcompEngine {
                             (controls_l + 56.0, 25.0, "\u{E893}", false),
                         ];
                         for (i, (bx, bw, glyph, has_base_bg)) in btns.iter().enumerate() {
-                            let brc = rect(*bx, by, bx + bw, by + bh);
+                            let control_h = bh.min((height_dips - 14.0).max(16.0));
+                            let control_y = ((height_dips - 14.0 - control_h) * 0.5).max(2.0);
+                            let brc = rect(*bx, control_y, bx + bw, control_y + control_h);
                             let rr = D2D1_ROUNDED_RECT { rect: brc, radiusX: 7.0, radiusY: 7.0 };
                             if i == 1 && hint.playing {
-                                dc.FillRoundedRectangle(&rr, &sel_fill_b);
-                                dc.DrawRoundedRectangle(&rr, &sel_stroke_b, 1.0, None);
+                                let accent_fill = dc.CreateSolidColorBrush(&color_rgba(pal.accent.0, pal.accent.1, pal.accent.2, 0.20), None)?;
+                                dc.FillRoundedRectangle(&rr, &accent_fill);
                             } else if active_sub == Some(i as u8) {
                                 let hb = dc.CreateSolidColorBrush(
                                     &if is_dark { color_rgba(0xff, 0xff, 0xff, 0.16) } else { color_rgba(0x00, 0x00, 0x00, 0.11) },
@@ -1694,7 +1696,7 @@ impl DcompEngine {
                                 dc.FillRoundedRectangle(&rr, &surf_sel_b);
                             }
                             let glyph_col = if i == 1 && hint.playing {
-                                pal.selected_fg
+                                pal.accent
                             } else {
                                 pal.text_primary
                             };

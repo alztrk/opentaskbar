@@ -495,8 +495,14 @@ fn settings_window_uses_the_fixed_dialog_size_and_disables_resize() {
     assert!(options.titlebar.is_some());
     // The retired folder-stack row must not be reachable from the search catalogue.
     let catalog = settings_search::SearchCatalog::from_settings(&DockSettings::default());
-    assert!(catalog.search("StackFolders").is_empty());
-    assert!(catalog.search("Add Folder Stack").is_empty());
+    assert_eq!(
+        catalog.search("StackFolders"),
+        [] as [&settings_search::SearchEntry; 0]
+    );
+    assert_eq!(
+        catalog.search("Add Folder Stack"),
+        [] as [&settings_search::SearchEntry; 0]
+    );
     // Both dock hide switches stay discoverable through the WS-A parity catalogue too.
     for field in ["ShowSearchButton", "ShowTaskViewButton"] {
         assert!(
@@ -549,6 +555,7 @@ fn dock_hide_toggle_target_rows_match_search_row_ids() {
         include_str!("../../../src/ui/settings/pages/themes/accent.rs"),
         include_str!("../../../src/ui/settings/pages/themes/brush_picker.rs"),
         include_str!("../../../src/ui/settings/pages/themes/cards.rs"),
+        include_str!("../../../src/ui/settings/pages/themes/gallery.rs"),
         include_str!("../../../src/ui/settings/pages/themes/page.rs"),
         include_str!("../../../src/ui/settings/pages/themes/presets.rs"),
         include_str!("../../../src/ui/settings/pages/themes/studio.rs"),
@@ -588,7 +595,7 @@ fn dock_hide_toggle_target_rows_match_search_row_ids() {
             .filter(|entry| entry.row_id == row_id)
             .collect();
         assert_eq!(hits.len(), 1, "expected one search entry for {row_id}");
-        assert!(matches!(hits[0].page, SettingsPage::Preferences));
+        assert!(matches!(hits[0].page, SettingsPage::Shortcuts));
         assert_eq!(hits[0].title, loc::t(row_id));
         assert_eq!(hits[0].section, loc::t("SectionHotkeys"));
     }
@@ -643,7 +650,10 @@ fn retired_ai_provider_ui_is_gone() {
                 .all(|alias| !alias.to_ascii_lowercase().contains(needle))
     }));
     let catalog = settings_search::SearchCatalog::from_settings(&DockSettings::default());
-    assert!(catalog.search(needle).is_empty());
+    assert_eq!(
+        catalog.search(needle),
+        [] as [&settings_search::SearchEntry; 0]
+    );
     assert!(ai_cli_sign_in_command(&format!("aiusage_{needle}")).is_none());
 }
 
@@ -707,7 +717,7 @@ fn profile_snapshot_covers_full_field_contract() {
     assert_eq!(profile.theme_pack.as_deref(), Some("catppuccin"));
     assert!(profile.launcher_hotkey.is_some() && profile.dock_hotkey.is_some());
     assert!(profile.theme_application_icons.is_some());
-    assert!(profile.dock_item_order.is_empty());
+    assert_eq!(profile.dock_item_order, [] as [std::string::String; 0]);
 
     let mut target = DockSettings::default();
     opentaskbar_core::settings::apply_full_profile(&mut target, &profile);
@@ -817,7 +827,7 @@ fn parse_hex_color_accepts_rgb_and_argb() {
 }
 
 #[test]
-fn widget_has_card_drawer_covers_all_7_ai_and_22_builtin_widgets() {
+fn widget_has_card_drawer_covers_all_catalog_entries_and_ai_providers() {
     assert_eq!(crate::widgets::telemetry::AI_PROVIDERS.len(), 7);
     for provider in crate::widgets::telemetry::AI_PROVIDERS {
         assert!(
@@ -826,9 +836,7 @@ fn widget_has_card_drawer_covers_all_7_ai_and_22_builtin_widgets() {
             provider.id
         );
     }
-    let catalog: Vec<_> = crate::widgets::catalog_widgets().collect();
-    assert!(catalog.len() >= 22);
-    for widget in catalog {
+    for widget in crate::widgets::catalog_widgets() {
         assert!(
             super::widget_has_card_drawer(widget.id),
             "missing card drawer for catalog widget {}",

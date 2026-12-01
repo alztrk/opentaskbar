@@ -94,3 +94,48 @@ fn rejects_invalid_digests_and_batch_values() {
     );
     assert!(escape_batch("bad\"quote").is_err());
 }
+
+#[test]
+fn commit_releases_use_publication_order_not_hash_order() {
+    let current = Version::parse("v0.3.5-abcdef12").unwrap();
+    let newer = Version::parse("v0.3.5-0123abcd").unwrap();
+    assert_eq!(newer.to_string(), "0.3.5-0123abcd");
+    assert!(!newer.is_update_for(current));
+    assert!(!current.is_update_for(newer));
+    let releases = r#"[
+        {"tag_name":"v0.3.5-ffffffff","prerelease":true,"published_at":"2026-11-28T10:00:00Z"},
+        {"tag_name":"v0.3.5-0123abcd","prerelease":true,"published_at":"2026-11-30T10:00:00Z"},
+        {"tag_name":"v0.3.5-abcdef12","prerelease":true,"published_at":"2026-11-29T10:00:00Z"},
+        {"tag_name":"v0.3.5-11111111","prerelease":true,"published_at":"2026-11-29T12:00:00Z"}
+    ]"#;
+    assert_eq!(
+        parse_releases_list(releases, current).unwrap().tag,
+        "v0.3.5-0123abcd"
+    );
+    assert!(parse_releases_list(releases, newer).is_none());
+    let legacy = Version::parse("v0.3.5-dev.2").unwrap();
+    assert_eq!(
+        parse_releases_list(releases, legacy).unwrap().tag,
+        "v0.3.5-0123abcd"
+    );
+    let stable = Version::parse("v0.3.5-stable").unwrap();
+    assert!(parse_releases_list(releases, stable).is_none());
+    assert!(stable.is_update_for(current));
+    assert!(!legacy.is_update_for(current));
+}
+
+#[test]
+fn missing_installed_commit_requires_publication_baseline() {
+    let current = Version::parse("v0.3.5-abcdef12").unwrap();
+    let releases = r#"[{"tag_name":"v0.3.5-0123abcd","prerelease":true,"published_at":"2026-11-30T10:00:00Z"}]"#;
+    assert!(parse_releases_list(releases, current).is_none());
+    assert_eq!(
+        parse_releases_list_with_date(releases, current, Some("2026-11-29T10:00:00Z"))
+            .unwrap()
+            .tag,
+        "v0.3.5-0123abcd"
+    );
+    assert!(
+        parse_releases_list_with_date(releases, current, Some("2026-12-01T10:00:00Z")).is_none()
+    );
+}

@@ -428,6 +428,36 @@ impl DockSettings {
         );
     }
 
+    /// Optional normalized horizontal position over the available monitor width.
+    pub fn dynamic_island_horizontal_ratio(&self, key: &str) -> Option<f32> {
+        self.dynamic_island_custom_position(key)?;
+        let ratio = self
+            .extra
+            .get("DynamicIslandCustomPositions")?
+            .get(Self::island_position_key(key))?
+            .get("horizontalRatio")?
+            .as_f64()?;
+        (ratio.is_finite() && (0.0..=1.0).contains(&ratio)).then_some(ratio as f32)
+    }
+
+    pub fn set_dynamic_island_horizontal_ratio(&mut self, key: &str, device: &str, ratio: f32) {
+        if !ratio.is_finite() {
+            return;
+        }
+        self.set_dynamic_island_custom_position(key, device, 0.0, 0.0);
+        if let Some(item) = self
+            .extra
+            .get_mut("DynamicIslandCustomPositions")
+            .and_then(|positions| positions.get_mut(Self::island_position_key(key)))
+            .and_then(Value::as_object_mut)
+        {
+            item.insert(
+                "horizontalRatio".to_owned(),
+                Value::from(f64::from(ratio.clamp(0.0, 1.0))),
+            );
+        }
+    }
+
     pub fn clear_dynamic_island_custom_position(&mut self, key: &str) {
         let key = Self::island_position_key(key);
         let Some(positions) = self

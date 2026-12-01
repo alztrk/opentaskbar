@@ -69,7 +69,7 @@ fn running_window_carries_the_packaged_aumid() {
         aumid: String::new(),
         ..window
     };
-    assert!(classic.aumid.is_empty());
+    assert_eq!(classic.aumid, "");
 }
 
 #[test]
@@ -77,7 +77,7 @@ fn process_info_rejects_an_invalid_pid_and_aumid_rejects_a_null_handle() {
     assert!(process_info(u32::MAX).is_none());
     assert!(process_image_path(u32::MAX).is_none());
     // A null process handle is never a packaged app.
-    assert!(process_aumid(std::ptr::null_mut()).is_empty());
+    assert_eq!(process_aumid(std::ptr::null_mut()), "");
 }
 
 #[test]
@@ -94,6 +94,47 @@ fn async_snapshot_delivers_a_vector_without_blocking() {
         snapshot
             .iter()
             .all(|window| window.hwnd != 0 && window.pid != 0 && !window.title.is_empty())
+    );
+}
+
+#[test]
+fn async_snapshot_posts_wake_after_delivering_reply() {
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MSG, PM_REMOVE, PeekMessageW, WM_APP};
+
+    const SNAPSHOT_READY: u32 = WM_APP + 0x31;
+    // Untitled utility window cannot interfere with parallel app lookup tests.
+    let window = HiddenWindow::new(WS_EX_TOOLWINDOW, w!(""));
+    let (tx, rx) = mpsc::channel();
+    enumerate_windows_async_and_notify(tx, window.0 as usize, SNAPSHOT_READY);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    // SAFETY: MSG is a plain Win32 structure and zero is a valid initialization.
+    let mut message: MSG = unsafe { std::mem::zeroed() };
+    loop {
+        // SAFETY: this thread owns the fixture window and message storage.
+        if unsafe {
+            PeekMessageW(
+                &mut message,
+                window.0,
+                SNAPSHOT_READY,
+                SNAPSHOT_READY,
+                PM_REMOVE,
+            )
+        } != 0
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "worker did not post snapshot wake"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(message.message, SNAPSHOT_READY);
+    assert!(
+        rx.try_recv().is_ok(),
+        "reply must be queued before the wake"
     );
 }
 

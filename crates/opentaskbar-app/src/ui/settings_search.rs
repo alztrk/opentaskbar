@@ -294,11 +294,6 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
                 "",
                 "privacy indicators camera microphone dots indicator green orange",
             ),
-            (
-                "DynamicIslandWidgetLocation",
-                "",
-                "dynamic island widget location display dock",
-            ),
         ],
     );
     add(
@@ -656,9 +651,31 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
             ),
         ],
     );
+    // AI Accounts
+    add(
+        SettingsPage::AiAccounts,
+        "AiAccountsHeading",
+        &[
+            (
+                "AiUsageCursorAccountLabel",
+                "SettingDescAiUsageCursorAccount",
+                "cursor oauth pkce sign in account ai",
+            ),
+            (
+                "AiUsageApiKeyLabel",
+                "AiUsageApiKeyPlaceholder",
+                "api key token dpapi claude codex opencode copilot deepseek openrouter cursor ai account",
+            ),
+            (
+                "AiUsageAccountLabel",
+                "SettingDescAiUsageAccount",
+                "ai accounts provider connection test claude codex opencode copilot deepseek openrouter cursor",
+            ),
+        ],
+    );
     // Preferences
     add(
-        SettingsPage::Preferences,
+        SettingsPage::Shortcuts,
         "SectionHotkeys",
         &[
             ("LauncherHotkey", "", "hotkey shortcut launcher search open"),
@@ -952,13 +969,13 @@ settings_rows! {
         ("SearchLabelWindowPicker", "WindowPickerEnabled", &["WindowPickerTitle", "WindowPickerPrevious", "WindowPickerNext"]),
         ("Startup", "Startup", &["startup", "run", "registry"]),
     ],
-    ("Preferences", "SearchSectionHotkeys") => [
+    ("Shortcuts", "SearchSectionHotkeys") => [
         ("SearchLabelLauncherHotkey", "LauncherHotkey", &["capture", "shortcut", "key"]),
         ("SearchLabelDockHotkey", "DockHotkey", &["capture", "shortcut", "key"]),
         ("SearchLabelToggleIslandHotkey", "IslandToggleHotkey", &["capture", "shortcut", "island", "toggle"]),
     ],
-    ("Preferences", "LauncherAccounts") => [
-        ("SearchLabelCursorSignIn", "CursorAuth", &["oauth", "pkce", "ai", "account"]),
+    ("AiAccountsHeading", "LauncherAccounts") => [
+        ("SearchLabelCursorSignIn", "CursorAuth", &["oauth", "pkce", "ai", "account", "api key"]),
     ],
     ("Preferences", "Backup") => [
         ("SettingsBackup", "SettingsBackup", &["json", "export", "import"]),

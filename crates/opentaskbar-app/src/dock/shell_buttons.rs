@@ -227,14 +227,14 @@ pub fn visible_tray_pin_count(
     } else {
         0.0
     };
-    let available = mon_w_dips
-        - 16.0
-        - shell_section_width(settings)
-        - widgets_strip_width(settings, has_app_items)
-        - base_trail_width(settings)
-        - apps
-        - magnification
-        - 30.0;
+    let pin_budget =
+        mon_w_dips - 16.0 - shell_section_width(settings) - base_trail_width(settings) - 30.0;
+    let available = if mon_w_dips >= 900.0 {
+        // The dock scrolls the app and widget strip with its trailing pins.
+        pin_budget
+    } else {
+        pin_budget - widgets_strip_width(settings, has_app_items) - apps - magnification
+    };
     ((available.max(0.0) / tray_pin_cell(base)).floor() as usize)
         .min(settings.user_pinned_background_apps.len())
 }

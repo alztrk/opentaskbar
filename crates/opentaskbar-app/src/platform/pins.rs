@@ -24,7 +24,8 @@ use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{IShellLinkW, SLGP_RAWPATH, ShellLink};
 use windows::core::{GUID, HSTRING, Interface};
 use windows_sys::Win32::System::Registry::{
-    HKEY_CURRENT_USER, KEY_READ, REG_BINARY, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
+    HKEY_CURRENT_USER, KEY_READ, REG_BINARY, REG_SZ, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW,
+    RegQueryValueExW,
 };
 
 use opentaskbar_core::i18n as loc;
@@ -581,67 +582,190 @@ unsafe extern "system" {
     fn GetPackagePathByFullName(name: *const u16, length: *mut u32, path: *mut u16) -> i32;
 }
 
-fn registered_package_roots(family: &str) -> Vec<PathBuf> {
+fn query_registry_sz(subkey: &str, value_name: &str) -> Option<String> {
+    use std::os::windows::ffi::OsStringExt;
+
+    let subkey_w = wide(subkey);
+    let value_w = wide(value_name);
+    let mut hkey = std::ptr::null_mut();
+    // SAFETY: read-only HKCU query; handle is closed before returning.
+    unsafe {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, subkey_w.as_ptr(), 0, KEY_READ, &mut hkey) != 0
+            || hkey.is_null()
+        {
+            return None;
+        }
+        let mut kind = 0u32;
+        let mut byte_len = 0u32;
+        let status = RegQueryValueExW(
+            hkey,
+            value_w.as_ptr(),
+            std::ptr::null_mut(),
+            &mut kind,
+            std::ptr::null_mut(),
+            &mut byte_len,
+        );
+        if status != 0 || kind != REG_SZ || !(2..=65_536).contains(&byte_len) {
+            RegCloseKey(hkey);
+            return None;
+        }
+        let mut buf = vec![0u16; (byte_len as usize).div_ceil(2)];
+        let status = RegQueryValueExW(
+            hkey,
+            value_w.as_ptr(),
+            std::ptr::null_mut(),
+            &mut kind,
+            buf.as_mut_ptr().cast(),
+            &mut byte_len,
+        );
+        RegCloseKey(hkey);
+        if status != 0 || kind != REG_SZ {
+            return None;
+        }
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        let text = std::ffi::OsString::from_wide(&buf[..end])
+            .to_string_lossy()
+            .trim()
+            .to_owned();
+        (!text.is_empty()).then_some(text)
+    }
+}
+
+fn registry_package_entries(family: &str) -> Vec<(String, PathBuf)> {
+    use std::os::windows::ffi::OsStringExt;
+
+    let families_key = format!(
+        r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Families\{family}"
+    );
+    let key_w = wide(&families_key);
+    let mut hkey = std::ptr::null_mut();
+    let mut full_names = Vec::new();
+    // SAFETY: read-only enumeration of HKCU subkeys; handle is closed before returning.
+    unsafe {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, key_w.as_ptr(), 0, KEY_READ, &mut hkey) == 0
+            && !hkey.is_null()
+        {
+            for index in 0..64u32 {
+                let mut name_buf = [0u16; 256];
+                let mut name_len = name_buf.len() as u32;
+                let status = RegEnumKeyExW(
+                    hkey,
+                    index,
+                    name_buf.as_mut_ptr(),
+                    &mut name_len,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                );
+                if status != 0 {
+                    break;
+                }
+                let name = std::ffi::OsString::from_wide(&name_buf[..name_len as usize])
+                    .to_string_lossy()
+                    .into_owned();
+                if !name.is_empty() {
+                    full_names.push(name);
+                }
+            }
+            RegCloseKey(hkey);
+        }
+    }
+
+    full_names
+        .into_iter()
+        .filter_map(|full_name| {
+            let pkg_key = format!(
+                r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages\{full_name}"
+            );
+            let root = query_registry_sz(&pkg_key, "PackageRootFolder")?;
+            Some((full_name, PathBuf::from(root)))
+        })
+        .collect()
+}
+
+pub(super) fn registered_package_entries(family: &str) -> Vec<(String, PathBuf)> {
     use std::os::windows::ffi::OsStringExt;
     use std::ptr::null_mut;
 
     const INSUFFICIENT_BUFFER: i32 = 122;
-    let family = wide(family);
+    let family_w = wide(family);
     let (mut count, mut length) = (0, 0);
+    let mut entries: Vec<(String, PathBuf)> = Vec::new();
     // SAFETY: query required capacities, then provide both output buffers.
     unsafe {
         if GetPackagesByPackageFamily(
-            family.as_ptr(),
+            family_w.as_ptr(),
             &mut count,
             null_mut(),
             &mut length,
             null_mut(),
-        ) != INSUFFICIENT_BUFFER
-            || count > 1024
-            || length > 262_144
+        ) == INSUFFICIENT_BUFFER
+            && count <= 1024
+            && length <= 262_144
         {
-            return Vec::new();
-        }
-        let mut names = vec![null_mut(); count as usize];
-        let mut buffer = vec![0u16; length as usize];
-        if GetPackagesByPackageFamily(
-            family.as_ptr(),
-            &mut count,
-            names.as_mut_ptr(),
-            &mut length,
-            buffer.as_mut_ptr(),
-        ) != 0
-        {
-            return Vec::new();
-        }
-        // The second call may report smaller sizes; never trust them beyond our allocations.
-        let (Some(names), Some(buffer)) =
-            (names.get(..count as usize), buffer.get(..length as usize))
-        else {
-            return Vec::new();
-        };
-        let base = buffer.as_ptr().addr();
-        names
-            .iter()
-            .filter_map(|&name| {
-                // Re-derive the name pointer from the validated slice of the live buffer.
-                let name = package_name_in_buffer(buffer, base, name.addr())?.as_ptr();
-                let mut path_len = 0;
-                if GetPackagePathByFullName(name, &mut path_len, null_mut()) != INSUFFICIENT_BUFFER
-                    || !(1..=32_768).contains(&path_len)
-                {
-                    return None;
+            let mut names = vec![null_mut(); count as usize];
+            let mut buffer = vec![0u16; length as usize];
+            if GetPackagesByPackageFamily(
+                family_w.as_ptr(),
+                &mut count,
+                names.as_mut_ptr(),
+                &mut length,
+                buffer.as_mut_ptr(),
+            ) == 0
+                && let (Some(names), Some(buffer)) =
+                    (names.get(..count as usize), buffer.get(..length as usize))
+            {
+                let base = buffer.as_ptr().addr();
+                for &name in names {
+                    let Some(name_slice) = package_name_in_buffer(buffer, base, name.addr()) else {
+                        continue;
+                    };
+                    let mut path_len = 0;
+                    if GetPackagePathByFullName(name_slice.as_ptr(), &mut path_len, null_mut())
+                        != INSUFFICIENT_BUFFER
+                        || !(1..=32_768).contains(&path_len)
+                    {
+                        continue;
+                    }
+                    let mut path = vec![0u16; path_len as usize];
+                    if GetPackagePathByFullName(
+                        name_slice.as_ptr(),
+                        &mut path_len,
+                        path.as_mut_ptr(),
+                    ) != 0
+                    {
+                        continue;
+                    }
+                    let Some(path) = path.get(..path_len as usize) else {
+                        continue;
+                    };
+                    let end = path.iter().position(|&c| c == 0).unwrap_or(path.len());
+                    let full_name_end = name_slice
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(name_slice.len());
+                    let full_name = std::ffi::OsString::from_wide(&name_slice[..full_name_end])
+                        .to_string_lossy()
+                        .into_owned();
+                    let root = PathBuf::from(std::ffi::OsString::from_wide(&path[..end]));
+                    entries.push((full_name, root));
                 }
-                let mut path = vec![0u16; path_len as usize];
-                if GetPackagePathByFullName(name, &mut path_len, path.as_mut_ptr()) != 0 {
-                    return None;
-                }
-                let path = path.get(..path_len as usize)?;
-                let end = path.iter().position(|&c| c == 0).unwrap_or(path.len());
-                Some(PathBuf::from(std::ffi::OsString::from_wide(&path[..end])))
-            })
-            .collect()
+            }
+        }
     }
+
+    if entries.is_empty() {
+        entries = registry_package_entries(family);
+    }
+    entries
+}
+
+fn registered_package_roots(family: &str) -> Vec<PathBuf> {
+    registered_package_entries(family)
+        .into_iter()
+        .map(|(_, root)| root)
+        .collect()
 }
 
 /// Maps the address of a package full name returned by `GetPackagesByPackageFamily` back to a

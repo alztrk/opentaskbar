@@ -53,7 +53,7 @@ fn drain_clears_queued_events_and_end_preserves_swallowed_keys() {
             },
         ]
     );
-    assert!(drain().is_empty());
+    assert_eq!(drain(), [] as [CaptureEvent; 0]);
 
     STATE.with(|state| {
         let mut s = state.borrow_mut();

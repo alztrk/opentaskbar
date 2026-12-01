@@ -1,10 +1,10 @@
 //! Single source of truth for widget metadata.
 //!
-//! Everything that describes a widget — catalog card, dock chip, shell action,
-//! dock-only helper or virtual aggregate — is declared once in [`BUILTINS`].
+//! Built-in catalog cards, dock-only helpers and shell actions are declared once
+//! in [`BUILTINS`]. User-created widgets are added dynamically by `custom_widgets`.
 //! The catalog, settings UI, dock layout, hover/flyout gate and search index all
-//! read from here, so a widget can no longer be "known" in one place and missing
-//! in another.
+//! read from these sources, so a widget can no longer be "known" in one place and
+//! missing in another.
 //!
 //! This is metadata only. Rendering (`chip_spec`) and interaction dispatch stay in
 //! `WidgetRuntime`; every ID lookup (including legacy PascalCase and custom widget IDs)
@@ -83,7 +83,7 @@ pub struct WidgetDescriptor {
     pub catalog: bool,
     /// Has a dock chip (`widget_descriptor` resolves it).
     pub dock_descriptor: bool,
-    /// Virtual aggregate (AI Usage) with no chip or catalog card of its own.
+    /// Reserved for aggregate widgets without a dock chip or catalog card of their own.
     pub virtual_widget: bool,
     pub has_flyout: bool,
     pub has_settings: bool,
@@ -189,8 +189,8 @@ pub const WIDGET_ALIASES: &[(&str, &str)] = &[
     ("cursor", "aiusage_cursor"),
 ];
 
-/// Every built-in widget descriptor in one table: 23 catalog cards, two
-/// dock-only helpers and one shell action.
+/// Every built-in descriptor in one table: 23 catalog cards, two dock-only
+/// helpers and one shell action.
 pub const BUILTINS: &[WidgetDescriptor] = &[
     // Time & Weather
     catalog_wd(
@@ -288,7 +288,7 @@ pub const BUILTINS: &[WidgetDescriptor] = &[
         "WidgetBluetoothBattery",
         "System & Hardware",
         78.0,
-        true,
+        false,
         true,
         HardwareNeed::Bluetooth,
         ShrinkPriority::Normal,
@@ -439,6 +439,17 @@ pub const BUILTINS: &[WidgetDescriptor] = &[
         HardwareNeed::None,
         ShrinkPriority::Normal,
     ),
+    catalog_wd(
+        "screenshot",
+        "Screenshot",
+        "WidgetScreenshot",
+        "Productivity",
+        84.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
     // Dock-only helpers (no Settings card, but a real dock chip).
     dock_wd(
         "stacks",
@@ -475,7 +486,7 @@ pub static WIDGET_CATEGORIES: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
     out
 });
 
-/// The 26 widgets shown in the Settings catalog.
+/// Built-in catalog cards followed by the dynamically registered custom widgets.
 pub fn catalog_widgets() -> impl Iterator<Item = &'static WidgetDescriptor> {
     BUILTINS
         .iter()
@@ -779,6 +790,14 @@ pub fn hardware_available(id: &str, network: bool, battery: bool, audio: bool, b
         HardwareNeed::Bluetooth => bt,
         HardwareNeed::Audio => audio,
         HardwareNeed::None => true,
+    }
+}
+
+/// Only reject a device when a local capability probe establishes absence.
+pub fn hardware_install_allowed(id: &str) -> bool {
+    match descriptor_for(id).map(|widget| widget.hardware) {
+        Some(HardwareNeed::Battery) => super::sample_battery().has_battery,
+        _ => true,
     }
 }
 

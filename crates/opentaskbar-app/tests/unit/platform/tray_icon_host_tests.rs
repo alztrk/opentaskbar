@@ -9,7 +9,10 @@ fn normalize_desired_deduplicates_and_caps() {
     let normalized = normalize_desired(&with_duplicate);
     assert_eq!(normalized.len(), MAX_HOSTED_ICONS);
     assert_eq!(normalized[0], r"C:\Apps\A.EXE");
-    assert!(normalize_desired(&[String::new(), "  ".to_owned()]).is_empty());
+    assert_eq!(
+        normalize_desired(&[String::new(), "  ".to_owned()]),
+        [] as [std::string::String; 0]
+    );
 }
 
 #[test]
@@ -23,7 +26,7 @@ fn reconcile_plan_removes_icons_for_exited_processes() {
     running.insert("alive.exe".to_owned());
     let (remove, add, update) = reconcile_plan(&desired, &hosted, &running);
     assert_eq!(remove, vec![r"C:\Apps\Gone.exe".to_owned()]);
-    assert!(add.is_empty());
+    assert_eq!(add, [] as [std::string::String; 0]);
     assert_eq!(update, vec![r"C:\Apps\Alive.exe".to_owned()]);
 }
 
@@ -36,7 +39,7 @@ fn reconcile_plan_adds_new_running_pin_and_keeps_live_icons() {
     let hosted = vec![r"C:\Apps\Existing.exe".to_owned()];
     let running = HashSet::from(["existing.exe".to_owned(), "new.exe".to_owned()]);
     let (remove, add, update) = reconcile_plan(&desired, &hosted, &running);
-    assert!(remove.is_empty());
+    assert_eq!(remove, [] as [std::string::String; 0]);
     assert_eq!(add, vec![r"C:\Apps\New.exe".to_owned()]);
     assert_eq!(update, vec![r"C:\Apps\Existing.exe".to_owned()]);
 }

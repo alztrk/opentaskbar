@@ -2,6 +2,79 @@
 #![allow(clippy::borrow_as_ptr, clippy::undocumented_unsafe_blocks)]
 use crate::dock::dcomp::*;
 
+const FROSTED_PILL_RIM_DIPS: f32 = 1.0;
+
+type ChipColor = (u8, u8, u8, f32);
+
+fn frosted_pill_colors(is_dark: bool, interaction: WidgetInteraction) -> (ChipColor, ChipColor) {
+    let hover = interaction != WidgetInteraction::Idle;
+    if is_dark {
+        (
+            (14, 18, 26, if hover { 0.68 } else { 0.56 }),
+            (255, 255, 255, if hover { 0.34 } else { 0.22 }),
+        )
+    } else {
+        (
+            (246, 248, 252, if hover { 0.84 } else { 0.74 }),
+            (18, 24, 34, if hover { 0.26 } else { 0.16 }),
+        )
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn bare_dock_uses_frosted_pills_and_invalidates_the_glass_surface_key() {
+    use opentaskbar_core::settings::{DockSettings, DockShellStyle};
+
+    let mut settings = DockSettings::default();
+    let chip = WidgetChipSpec::Audio {
+        volume: 0,
+        muted: true,
+    };
+    let mut key = String::new();
+    let mut key_for = |preset_id| {
+        let preset = design::shell_style::find_shell_preset(preset_id).unwrap();
+        design::shell_style::apply_shell_preset(&mut settings, preset);
+        let chrome = ChipChrome::for_dock(&settings);
+        chip.write_dock_surface_key(
+            &mut key,
+            (90.0, 36.0),
+            true,
+            (None, 1.0),
+            WidgetInteraction::Idle,
+            chrome,
+        );
+        (chrome, key.clone())
+    };
+    let (bare, bare_key) = key_for("bubbles");
+    let (glass, glass_key) = key_for("liquid_glass_2");
+    assert_eq!(bare, ChipChrome::FrostedPill);
+    assert_eq!(glass, ChipChrome::Glass);
+    assert_ne!(bare_key, glass_key);
+    assert_eq!(key_for("bubbles").1, bare_key);
+    for shell in [DockShellStyle::FloatingPill, DockShellStyle::FullWidthBar] {
+        settings.dock_shell_style = shell;
+        assert_eq!(ChipChrome::for_dock(&settings), ChipChrome::Glass);
+    }
+    assert_eq!(FROSTED_PILL_RIM_DIPS, 1.0);
+    assert_eq!(
+        frosted_pill_colors(true, WidgetInteraction::Idle),
+        ((14, 18, 26, 0.56), (255, 255, 255, 0.22))
+    );
+    assert_eq!(
+        frosted_pill_colors(true, WidgetInteraction::Hovered(None)),
+        ((14, 18, 26, 0.68), (255, 255, 255, 0.34))
+    );
+    assert_eq!(
+        frosted_pill_colors(false, WidgetInteraction::Idle),
+        ((246, 248, 252, 0.74), (18, 24, 34, 0.16))
+    );
+    assert_eq!(
+        frosted_pill_colors(false, WidgetInteraction::Hovered(None)),
+        ((246, 248, 252, 0.84), (18, 24, 34, 0.26))
+    );
+}
+
 /// Shared widget card material used by every dock widget so all cards read as one family:
 /// a frosted-glass surface (vertical fill gradient), a 1px rim that is brightest at the top edge,
 /// and a thin specular line under the rim. Hover and press raise fill and rim opacity.
@@ -40,6 +113,45 @@ pub unsafe fn draw_chip_card(
         unsafe {
             let brush = dc.CreateSolidColorBrush(&color_rgba(ink, ink, ink, alpha), None)?;
             dc.FillRoundedRectangle(&rounded(radius, 0.0), &brush);
+        }
+        return Ok(());
+    }
+
+    if style.chrome == ChipChrome::FrostedPill {
+        let ((r, g, b, a), (rr, rg, rb, ra)) = frosted_pill_colors(is_dark, interaction);
+        let radius = width_dips.min(height_dips) * 0.5;
+        // SAFETY: the caller supplies the live D2D context for the chip surface.
+        unsafe {
+            let fill = dc.CreateSolidColorBrush(&color_rgba(r, g, b, a), None)?;
+            let rim = dc.CreateSolidColorBrush(&color_rgba(rr, rg, rb, ra), None)?;
+            dc.FillRoundedRectangle(&rounded(radius, 0.0), &fill);
+            dc.DrawRoundedRectangle(
+                &rounded(radius, FROSTED_PILL_RIM_DIPS * 0.5),
+                &rim,
+                FROSTED_PILL_RIM_DIPS,
+                None,
+            );
+        }
+        return Ok(());
+    }
+
+    if style.chrome == ChipChrome::Glass {
+        let alpha = if matches!(interaction, WidgetInteraction::Pressed(_)) {
+            0.10
+        } else {
+            0.06
+        };
+        let (r, g, b) = border_rgb.unwrap_or((255, 255, 255));
+        let radius = GLASS_CHIP_RADIUS_DIPS.min(height_dips * 0.5);
+        // SAFETY: the caller supplies the live D2D context for the chip surface.
+        unsafe {
+            let fill = dc.CreateSolidColorBrush(&color_rgba(255, 255, 255, alpha), None)?;
+            dc.FillRoundedRectangle(&rounded(radius, 0.0), &fill);
+            let rim_width = border_width_dips.min(1.0);
+            if rim_width > 0.0 {
+                let rim = dc.CreateSolidColorBrush(&color_rgba(r, g, b, 0.11), None)?;
+                dc.DrawRoundedRectangle(&rounded(radius, rim_width * 0.5), &rim, rim_width, None);
+            }
         }
         return Ok(());
     }

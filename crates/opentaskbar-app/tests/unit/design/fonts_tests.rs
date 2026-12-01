@@ -16,7 +16,7 @@ fn lock_font_size() -> std::sync::MutexGuard<'static, ()> {
 #[test]
 fn native_face_is_non_empty_and_list_has_fallbacks() {
     assert_eq!(native_ui_face(), INTER_FAMILY);
-    assert!(!system_menu_face().is_empty());
+    assert_ne!(system_menu_face(), "");
     let list = ui_family_list();
     assert!(list.starts_with(INTER_FAMILY), "{list}");
     assert!(list.contains(','), "{list}");
@@ -75,7 +75,7 @@ fn installed_fonts_contains_system_face() {
 #[test]
 fn dwrite_ui_family_is_single_installed_family_without_commas() {
     let family = dwrite_ui_family();
-    assert!(!family.is_empty());
+    assert_ne!(family, "");
     assert!(
         !family.contains(','),
         "DirectWrite family must be a single name, got {family:?}"

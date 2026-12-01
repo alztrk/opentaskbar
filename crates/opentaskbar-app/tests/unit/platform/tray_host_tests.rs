@@ -118,6 +118,78 @@ fn resolve_path_handles_known_folders_and_unresolved_guids() {
 }
 
 #[test]
+fn resolves_standard_windows_known_folders_without_registry_overrides() {
+    let folders = HashMap::new();
+    for (id, expected) in [
+        (
+            "6D809377-6AF0-444B-8957-A3773F02200E",
+            windows::Win32::UI::Shell::FOLDERID_ProgramFilesX64,
+        ),
+        (
+            "7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E",
+            windows::Win32::UI::Shell::FOLDERID_ProgramFilesX86,
+        ),
+        (
+            "1AC14E77-02E7-4E5D-B744-2EB1AE5198B7",
+            windows::Win32::UI::Shell::FOLDERID_System,
+        ),
+        (
+            "F38BF404-1D43-42F2-9305-67DE0B28FC23",
+            windows::Win32::UI::Shell::FOLDERID_Windows,
+        ),
+        (
+            "F1B32785-6FBA-4FCF-9D55-7B8E7F157091",
+            windows::Win32::UI::Shell::FOLDERID_LocalAppData,
+        ),
+    ] {
+        // SAFETY: a built-in known folder and a valid output pointer.
+        let path = unsafe {
+            windows::Win32::UI::Shell::SHGetKnownFolderPath(
+                &expected,
+                windows::Win32::UI::Shell::KF_FLAG_DONT_VERIFY,
+                None,
+            )
+        }
+        .expect("standard known folder");
+        // SAFETY: the shell returned a NUL-terminated string.
+        let root = unsafe { path.to_string() }.expect("valid UTF-16 path");
+        // SAFETY: free the shell allocation once.
+        unsafe { CoTaskMemFree(Some(path.0.cast())) };
+        assert_eq!(
+            resolve_path(&format!("{{{id}}}\\tray.exe"), &folders),
+            format!("{}\\tray.exe", root.trim_end_matches('\\'))
+        );
+    }
+}
+
+#[test]
+fn duplicate_icon_keeps_promotion_and_first_nonempty_tooltip() {
+    let mut icons = Vec::new();
+    let mut seen = HashMap::new();
+    for (tooltip, uid, promoted) in [
+        (None, Some(7), false),
+        (Some("Tray tooltip"), Some(7), true),
+        (Some("Later tooltip"), Some(7), false),
+        (None, Some(9), false),
+    ] {
+        let icon = registry_icon_record(
+            Some(r"C:\Apps\Tray.exe"),
+            tooltip,
+            None,
+            uid,
+            promoted,
+            &HashMap::new(),
+        )
+        .expect("valid tray icon");
+        merge_registry_icon(&mut icons, &mut seen, icon, tooltip.is_some());
+    }
+    assert_eq!(icons.len(), 2);
+    assert!(icons[0].is_promoted);
+    assert_eq!(icons[0].name, "Tray tooltip");
+    assert!(!icons[1].is_promoted);
+}
+
+#[test]
 fn canonical_pin_key_unifies_raw_paths_and_legacy_keys() {
     let expected = r"path:c:\apps\tray.exe";
     assert_eq!(canonical_pin_key(r"C:\Apps\Tray.EXE"), expected);

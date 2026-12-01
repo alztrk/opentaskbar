@@ -508,7 +508,7 @@ fn validate_accepts_a_well_formed_settings_object() {
     good.insert("DockHotkey".into(), json!("CtrlAltD"));
     good.insert("DockWidthPercent".into(), json!(60));
     good.insert("WirelessBatteryPollSeconds".into(), json!(30));
-    assert!(validate_contract(&good).is_empty());
+    assert_eq!(validate_contract(&good), [] as [&str; 0]);
 }
 
 /// The subset rule itself is still enforced by `validate()`; only `load_from()`/`migrate_legacy()`

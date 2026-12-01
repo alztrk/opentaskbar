@@ -3,6 +3,256 @@
 use super::*;
 
 #[test]
+fn stderr_reader_truncates_long_lines_and_drains_unterminated_output() {
+    let mut input = vec![b'x'; MAX_STDERR_LINE_BYTES + 32];
+    input.push(b'\n');
+    input.extend(vec![b'y'; MAX_STDERR_LINE_BYTES + 32]);
+    let mut reader = std::io::Cursor::new(input);
+    let total_bytes = reader.get_ref().len() as u64;
+    let mut messages = Vec::new();
+
+    consume_stderr(&mut reader, "test", |message| messages.push(message)).unwrap();
+
+    assert_eq!(reader.position(), total_bytes);
+    assert_eq!(messages.len(), 2);
+    assert!(
+        messages
+            .iter()
+            .all(|message| message.ends_with("[truncated]"))
+    );
+    assert!(messages.iter().all(|message| {
+        message.len() <= "[widget:test] ".len() + MAX_STDERR_LINE_BYTES + " [truncated]".len()
+    }));
+}
+
+#[test]
+fn stderr_reader_preserves_normal_errors_and_handles_invalid_utf8_and_eof() {
+    let mut reader = std::io::Cursor::new(b"\xffpermission denied\r\npartial error".to_vec());
+    let mut messages = Vec::new();
+
+    consume_stderr(&mut reader, "test", |message| messages.push(message)).unwrap();
+
+    assert_eq!(messages.len(), 2);
+    assert!(messages[0].contains('\u{fffd}'));
+    assert!(messages[0].ends_with("permission denied"));
+    assert_eq!(messages[1], "[widget:test] partial error");
+
+    let mut empty_messages = Vec::new();
+    consume_stderr(std::io::Cursor::new([]), "test", |message| {
+        empty_messages.push(message);
+    })
+    .unwrap();
+    assert_eq!(empty_messages, Vec::<String>::new());
+}
+
+#[test]
+fn stderr_reader_handles_exact_line_boundaries_and_following_normal_line() {
+    let mut input = Vec::new();
+    input.extend(vec![b'a'; MAX_STDERR_LINE_BYTES - 1]);
+    input.push(b'\n');
+    input.extend(vec![b'b'; MAX_STDERR_LINE_BYTES]);
+    input.push(b'\n');
+    input.extend(vec![b'c'; MAX_STDERR_LINE_BYTES + 1]);
+    input.push(b'\n');
+    input.extend_from_slice(b"normal after truncated\n");
+
+    let mut reader = std::io::Cursor::new(input);
+    let total_bytes = reader.get_ref().len() as u64;
+    let mut messages = Vec::new();
+
+    consume_stderr(&mut reader, "test", |message| messages.push(message)).unwrap();
+
+    assert_eq!(reader.position(), total_bytes);
+    assert_eq!(messages.len(), 4);
+    assert_eq!(
+        messages[0],
+        format!("[widget:test] {}", "a".repeat(MAX_STDERR_LINE_BYTES - 1))
+    );
+    assert_eq!(
+        messages[1],
+        format!("[widget:test] {}", "b".repeat(MAX_STDERR_LINE_BYTES))
+    );
+    assert_eq!(
+        messages[2],
+        format!(
+            "[widget:test] {} [truncated]",
+            "c".repeat(MAX_STDERR_LINE_BYTES)
+        )
+    );
+    assert_eq!(messages[3], "[widget:test] normal after truncated");
+}
+
+#[test]
+fn stderr_reader_bounds_lossy_utf8_expansion() {
+    let mut input = vec![0xFF; MAX_STDERR_LINE_BYTES];
+    input.push(b'\n');
+    input.extend_from_slice(b"recovery line\n");
+
+    let mut messages = Vec::new();
+    consume_stderr(std::io::Cursor::new(input), "test", |message| {
+        messages.push(message);
+    })
+    .unwrap();
+
+    assert_eq!(messages.len(), 2);
+    let prefix = "[widget:test] ";
+    let suffix = " [truncated]";
+    assert!(messages[0].starts_with(prefix));
+    assert!(messages[0].ends_with(suffix));
+    let body = &messages[0][prefix.len()..messages[0].len() - suffix.len()];
+    assert!(body.len() <= MAX_STDERR_LOG_TEXT_BYTES);
+    assert!(body.chars().all(|ch| ch == '\u{fffd}'));
+    assert_eq!(body.len(), (MAX_STDERR_LOG_TEXT_BYTES / 3) * 3);
+    assert_eq!(messages[1], "[widget:test] recovery line");
+}
+
+#[test]
+fn stderr_reader_retries_interrupted_and_flushes_summary_on_terminal_error() {
+    enum Step {
+        Interrupted,
+        Bytes(&'static [u8]),
+        TerminalError,
+    }
+    struct ScriptedReader {
+        steps: VecDeque<Step>,
+    }
+    impl Read for ScriptedReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            match self.steps.pop_front() {
+                Some(Step::Interrupted) => Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "transient interrupt",
+                )),
+                Some(Step::Bytes(bytes)) => {
+                    let count = bytes.len().min(buf.len());
+                    buf[..count].copy_from_slice(&bytes[..count]);
+                    Ok(count)
+                }
+                Some(Step::TerminalError) => Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "pipe broken",
+                )),
+                None => Ok(0),
+            }
+        }
+    }
+
+    let mut steps = VecDeque::new();
+    steps.push_back(Step::Interrupted);
+    steps.push_back(Step::Bytes(b"first line\n"));
+    for _ in 0..(usize::from(STDERR_LOG_BURST) + 3) {
+        steps.push_back(Step::Bytes(b"burst line\n"));
+    }
+    steps.push_back(Step::Interrupted);
+    steps.push_back(Step::Bytes(b"trailing partial"));
+    steps.push_back(Step::TerminalError);
+
+    let mut messages = Vec::new();
+    let result = consume_stderr(ScriptedReader { steps }, "test", |message| {
+        messages.push(message);
+    });
+
+    let err = result.expect_err("terminal read error must be returned");
+    assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
+    assert_eq!(messages[0], "[widget:test] first line");
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("rate limit reached"))
+    );
+    // 1 initial line + (BURST + 3) burst lines + 1 trailing partial = BURST + 5 total lines;
+    // BURST are emitted and 5 are suppressed.
+    assert!(
+        messages
+            .last()
+            .is_some_and(|message| message.contains("suppressed 5 stderr lines"))
+    );
+}
+
+#[test]
+fn ensure_child_cleans_up_and_triggers_backoff_when_stderr_spawn_fails() {
+    if !initialize_isolated_sidecar_state(
+        "ensure_child_cleans_up_and_triggers_backoff_when_stderr_spawn_fails",
+    ) {
+        return;
+    }
+
+    let tag = unique_test_tag("stderr-spawn-fail");
+    let dir = TestDir::new(&tag);
+    let spec = CustomWidgetSpec {
+        id: format!("custom:{tag}"),
+        slug: tag,
+        name: "SpawnFail".to_owned(),
+        names: HashMap::new(),
+        category: "Productivity",
+        width: 120.0,
+        poll_seconds: 5,
+        exec: vec![
+            std::env::var_os("WINDIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"))
+                .join(r"System32\cmd.exe")
+                .to_string_lossy()
+                .into_owned(),
+            "/c".to_owned(),
+            "ping -n 30 127.0.0.1 >nul".to_owned(),
+        ],
+        root: dir.path().to_path_buf(),
+        manifest_hash: "test".to_owned(),
+    };
+    let id = spec.id.clone();
+    let handle = sidecar(&id);
+    let generation = handle.generation.load(Ordering::Relaxed);
+
+    let mut state = handle.state.lock().expect("sidecar state lock");
+    let spawn_err = ensure_child_with_stderr_spawner(&id, &spec, &mut state, |_id, _stderr| {
+        Err(std::io::Error::other("simulated thread spawn failure"))
+    })
+    .expect_err("stderr thread spawn failure must fail child startup");
+    assert!(spawn_err.contains("failed to spawn stderr reader"));
+    assert!(state.child.is_none());
+    assert!(state.job.is_none());
+    assert!(state.pipes.is_none());
+    drop(state);
+
+    assert!(apply_reply(&id, Err(spawn_err), &handle, generation).is_none());
+    assert_eq!(handle.failures.load(Ordering::Relaxed), 1);
+    assert!(handle.attempt_ms.load(Ordering::Relaxed) > 0);
+    assert_eq!(error(&id), Some(loc::t("SystemDataUnavailable")));
+}
+
+#[test]
+fn stderr_rate_limiter_bounds_memory_and_suppresses_intense_output() {
+    let now = Instant::now();
+    let mut limiter = StderrLogLimiter::new(now);
+    let mut messages = Vec::new();
+
+    for _ in 0..100_000 {
+        if limiter.permit(now, "test", &mut |message| messages.push(message)) {
+            messages.push("stderr line".to_owned());
+        }
+    }
+    let refilled_at = now + STDERR_LOG_REFILL_INTERVAL;
+    assert!(limiter.permit(refilled_at, "test", &mut |message| messages.push(message)));
+    messages.push("refilled stderr line".to_owned());
+    limiter.finish("test", &mut |message| messages.push(message));
+
+    assert!(std::mem::size_of::<StderrLogLimiter>() <= 32);
+    assert_eq!(messages.len(), STDERR_LOG_BURST as usize + 3);
+    assert!(messages[STDERR_LOG_BURST as usize].contains("rate limit reached"));
+    assert_eq!(
+        messages[STDERR_LOG_BURST as usize + 1],
+        "refilled stderr line"
+    );
+    assert!(
+        messages
+            .last()
+            .unwrap()
+            .contains("suppressed 99992 stderr lines")
+    );
+}
+
+#[test]
 fn shared_watchdog_worker_fires_due_entries() {
     // One worker thread must expire a due entry without any per-request sleeper thread.
     let sidecar = Arc::new(Sidecar::new());
@@ -452,13 +702,14 @@ fn invalidated_sidecar_discards_late_replies() {
 }
 
 #[test]
-fn sidecar_process_round_trip() {
+fn sidecar_process_round_trip_while_draining_oversized_stderr() {
     let _guard = crate::design::theme::theme_test_guard();
     let dir = TestDir::new(&unique_test_tag("sidecar"));
     let script = dir.path().join("sidecar.ps1");
     std::fs::write(
             &script,
-            r#"while (($line = [Console]::In.ReadLine()) -ne $null) {
+            r#"[Console]::Error.Write(('x' * 1048576))
+while (($line = [Console]::In.ReadLine()) -ne $null) {
     $msg = $line | ConvertFrom-Json
     if ($msg.cmd -eq 'poll') {
         '{"protocol":1,"seq":' + $msg.seq + ',"chip":{"label":"TEMP","value":"42","ratio":0.5},"flyout":{"title":"TEMP","blocks":[{"kind":"stat","label":"Kur","value":"42"}]}}'
@@ -504,4 +755,78 @@ fn sidecar_process_round_trip() {
     assert_eq!(chip.ratio, Some(0.5));
     let flyout = flyout_from_value(&reply).unwrap();
     assert_eq!(flyout.title, "TEMP");
+}
+
+#[test]
+fn bounded_manifest_read_accepts_under_and_exact_limit_files() {
+    let dir = TestDir::new(&unique_test_tag("manifest-valid"));
+    let base = r#"{"name":"Bounded","exec":["python","widget.py"]}"#;
+
+    let under_path = dir.path().join("under.json");
+    std::fs::write(&under_path, base).unwrap();
+    let under_text = read_bounded_utf8_file(&under_path, MAX_MANIFEST_BYTES).unwrap();
+    assert_eq!(under_text, base);
+    let under_val = parse_json_lenient(&under_text).unwrap();
+    assert!(parse_manifest(&under_val, &under_text, "under", dir.path(), "h").is_some());
+
+    let exact_path = dir.path().join("exact.json");
+    let mut exact = base.to_owned();
+    let pad = (MAX_MANIFEST_BYTES as usize)
+        .checked_sub(exact.len())
+        .expect("base manifest must fit within MAX_MANIFEST_BYTES");
+    exact.extend(std::iter::repeat_n(' ', pad));
+    assert_eq!(exact.len() as u64, MAX_MANIFEST_BYTES);
+    std::fs::write(&exact_path, &exact).unwrap();
+
+    let exact_text = read_bounded_utf8_file(&exact_path, MAX_MANIFEST_BYTES).unwrap();
+    assert_eq!(exact_text.len() as u64, MAX_MANIFEST_BYTES);
+    let exact_val = parse_json_lenient(&exact_text).unwrap();
+    assert!(parse_manifest(&exact_val, &exact_text, "exact", dir.path(), "h").is_some());
+}
+
+#[test]
+fn bounded_manifest_read_rejects_over_limit_files_and_unbounded_streams() {
+    struct CountingRepeat {
+        bytes_read: u64,
+    }
+    impl Read for CountingRepeat {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            buf.fill(b' ');
+            self.bytes_read += buf.len() as u64;
+            Ok(buf.len())
+        }
+    }
+
+    let dir = TestDir::new(&unique_test_tag("manifest-oversized"));
+    let base = r#"{"name":"Oversized","exec":["python","widget.py"]}"#;
+
+    let over_by_one_path = dir.path().join("over-one.json");
+    let mut over_by_one = base.to_owned();
+    let pad = (MAX_MANIFEST_BYTES as usize + 1)
+        .checked_sub(over_by_one.len())
+        .expect("base manifest must fit within MAX_MANIFEST_BYTES + 1");
+    over_by_one.extend(std::iter::repeat_n(' ', pad));
+    assert_eq!(over_by_one.len() as u64, MAX_MANIFEST_BYTES + 1);
+    std::fs::write(&over_by_one_path, &over_by_one).unwrap();
+    assert!(read_bounded_utf8_file(&over_by_one_path, MAX_MANIFEST_BYTES).is_none());
+
+    let huge_path = dir.path().join("huge.json");
+    let huge = vec![b' '; (MAX_MANIFEST_BYTES as usize) * 4];
+    std::fs::write(&huge_path, &huge).unwrap();
+    assert!(read_bounded_utf8_file(&huge_path, MAX_MANIFEST_BYTES).is_none());
+
+    let mut stream = CountingRepeat { bytes_read: 0 };
+    assert!(read_bounded_utf8(&mut stream, MAX_MANIFEST_BYTES).is_none());
+    assert_eq!(stream.bytes_read, MAX_MANIFEST_BYTES + 1);
+}
+
+#[test]
+fn bounded_manifest_read_rejects_invalid_utf8_and_missing_files() {
+    let dir = TestDir::new(&unique_test_tag("manifest-invalid-utf8"));
+    let bad_utf8_path = dir.path().join("invalid-utf8.json");
+    std::fs::write(&bad_utf8_path, b"{\"name\":\"\xff\xfe\",\"exec\":[\"a\"]}").unwrap();
+    assert!(read_bounded_utf8_file(&bad_utf8_path, MAX_MANIFEST_BYTES).is_none());
+
+    let missing_path = dir.path().join("missing.json");
+    assert!(read_bounded_utf8_file(&missing_path, MAX_MANIFEST_BYTES).is_none());
 }

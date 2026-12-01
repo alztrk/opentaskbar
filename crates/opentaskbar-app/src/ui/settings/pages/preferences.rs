@@ -10,35 +10,7 @@
 use crate::ui::settings::*;
 
 impl SettingsView {
-    pub(crate) fn render_preferences(
-        &self,
-        t: &UiTheme,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let lang_opts: Vec<DropdownOption> = LANGUAGES
-            .iter()
-            .map(|(tag, _name)| {
-                let chosen = *tag;
-                let entity = cx.entity().downgrade();
-                let flag =
-                    fonts::flag_bytes(chosen).map(|_| SharedString::from(fonts::flag_path(chosen)));
-                DropdownOption {
-                    label: SharedString::from(loc::display_name(chosen)),
-                    flag_path: flag,
-                    glyph: None,
-                    selected: self.settings.language.eq_ignore_ascii_case(chosen),
-                    on_select: std::rc::Rc::new(move |_win, app| {
-                        let _ = entity.update(app, |this, cx| {
-                            this.open_dropdown = None;
-                            this.settings.language = chosen.to_owned();
-                            loc::set_language(chosen);
-                            this.auto_save(cx);
-                        });
-                    }),
-                }
-            })
-            .collect();
-
+    pub(crate) fn render_shortcuts(&self, t: &UiTheme, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let is_dark = self.resolve_is_dark();
         let warn_fg = if is_dark { 0xfcd34dff } else { 0xb45309ff };
         let warn_bg = if is_dark { 0xf59e0b24 } else { 0xf59e0b1f };
@@ -377,6 +349,38 @@ impl SettingsView {
             );
         }
 
+        vec![section_card(t, loc::t("SectionHotkeys"), hotkey_rows).into_any_element()]
+    }
+
+    pub(crate) fn render_preferences(
+        &self,
+        t: &UiTheme,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let lang_opts: Vec<DropdownOption> = LANGUAGES
+            .iter()
+            .map(|(tag, _name)| {
+                let chosen = *tag;
+                let entity = cx.entity().downgrade();
+                let flag =
+                    fonts::flag_bytes(chosen).map(|_| SharedString::from(fonts::flag_path(chosen)));
+                DropdownOption {
+                    label: SharedString::from(loc::display_name(chosen)),
+                    flag_path: flag,
+                    glyph: None,
+                    selected: self.settings.language.eq_ignore_ascii_case(chosen),
+                    on_select: std::rc::Rc::new(move |_win, app| {
+                        let _ = entity.update(app, |this, cx| {
+                            this.open_dropdown = None;
+                            this.settings.language = chosen.to_owned();
+                            loc::set_language(chosen);
+                            this.auto_save(cx);
+                        });
+                    }),
+                }
+            })
+            .collect();
+
         let mut out = vec![
             section_card(
                 t,
@@ -391,7 +395,6 @@ impl SettingsView {
                 )],
             )
             .into_any_element(),
-            section_card(t, loc::t("SectionHotkeys"), hotkey_rows).into_any_element(),
             section_card(
                 t,
                 loc::t("CheckForUpdates"),
@@ -588,10 +591,6 @@ impl SettingsView {
             )
             .into_any_element(),
         ];
-        out.push(
-            section_card(t, loc::t("AiAccountsHeading"), self.render_ai_auth(t, cx))
-                .into_any_element(),
-        );
         out.push(
             section_card(t, loc::t("FullBackup"), self.render_backup_ui(t, cx)).into_any_element(),
         );

@@ -124,7 +124,6 @@ const APP_NATIVE_MENU_ID_BASE: u32 = 2400;
 const APP_NATIVE_MENU_ID_MAX: u32 = 2599;
 
 thread_local! {
-    static JUMPLIST_COMMANDS: RefCell<HashMap<u32, (i64, i32)>> = RefCell::new(HashMap::new());
     static APP_NATIVE_MENU_COMMANDS: RefCell<HashMap<u32, u32>> = RefCell::new(HashMap::new());
 }
 
@@ -1021,8 +1020,30 @@ fn build_dock_menu_entries(settings: &DockSettings, extra: Vec<MenuEntry>) -> Ve
         loc::t("Documents"),
     ));
 
-    // Group 1: Quick System Access
-    let mut entries = vec![
+    // Group 1: Dock & Workspace (extra contextual entries first, when present)
+    let mut entries = Vec::new();
+    if !extra.is_empty() {
+        entries.extend(extra);
+        entries.push(MenuEntry::Separator);
+    }
+    entries.extend([
+        MenuEntry::submenu(MenuIcon::Layers, loc::t("Profiles"), profile_items),
+        MenuEntry::submenu(MenuIcon::Folder, loc::t("FolderStacks"), stack_items),
+        MenuEntry::item(
+            MENU_FOCUS_MODE,
+            MenuIcon::Focus,
+            if settings.focus_mode {
+                format!("{} ({})", loc::t("FocusMode"), loc::t("QuickOn"))
+            } else {
+                loc::t("FocusMode")
+            },
+        ),
+        MenuEntry::item(MENU_SETTINGS, MenuIcon::Settings, loc::t("Settings")),
+    ]);
+
+    // Group 2: Quick System Access
+    entries.extend([
+        MenuEntry::Separator,
         MenuEntry::item(MENU_SEARCH, MenuIcon::Search, loc::t("SearchApps")),
         MenuEntry::with_shortcut(
             MENU_CONTROL_CENTER,
@@ -1036,31 +1057,6 @@ fn build_dock_menu_entries(settings: &DockSettings, extra: Vec<MenuEntry>) -> Ve
             loc::t("NotificationCenter"),
             "Win+N",
         ),
-    ];
-    entries.extend(extra);
-    // Profiles and folder stacks appear inline; no extra submenu level.
-    if !profile_items.is_empty() {
-        entries.push(MenuEntry::item(0, MenuIcon::Layers, loc::t("Profiles")));
-        entries.extend(profile_items);
-    }
-    if !stack_items.is_empty() {
-        entries.push(MenuEntry::item(0, MenuIcon::Folder, loc::t("FolderStacks")));
-        entries.extend(stack_items);
-    }
-
-    // Group 2: Dock & Workspace
-    entries.extend([
-        MenuEntry::Separator,
-        MenuEntry::item(
-            MENU_FOCUS_MODE,
-            MenuIcon::Focus,
-            if settings.focus_mode {
-                format!("{} ({})", loc::t("FocusMode"), loc::t("QuickOn"))
-            } else {
-                loc::t("FocusMode")
-            },
-        ),
-        MenuEntry::item(MENU_SETTINGS, MenuIcon::Settings, loc::t("Settings")),
     ]);
 
     // Group 3: Windows Tools
@@ -1285,74 +1281,99 @@ pub fn show_app_context_menu(
     entries.extend([
         MenuEntry::with_shortcut(
             APP_MENU_NEW_WINDOW,
-            MenuIcon::None,
+            MenuIcon::Plus,
             loc::t("NewInstance"),
             "Shift+Click",
         ),
         MenuEntry::with_shortcut(
             APP_MENU_ADMIN,
-            MenuIcon::None,
+            MenuIcon::Shield,
             loc::t("RunAsAdmin"),
             "Ctrl+Shift",
         ),
         MenuEntry::Separator,
         MenuEntry::item(
             APP_MENU_TOGGLE_PIN,
-            MenuIcon::None,
+            MenuIcon::Pin,
             if pinned {
                 loc::t("Unpin")
             } else {
                 loc::t("PinApplication")
             },
         ),
-        MenuEntry::submenu(MenuIcon::None, loc::t("AppGroups"), group_items),
+        MenuEntry::submenu(MenuIcon::Layers, loc::t("AppGroups"), group_items),
     ]);
     if running {
         entries.push(MenuEntry::Separator);
         entries.push(MenuEntry::item(
             APP_MENU_CLOSE,
-            MenuIcon::None,
+            MenuIcon::Close,
             loc::t("CloseWindow"),
         ));
         entries.push(MenuEntry::destructive(
             APP_MENU_TERMINATE,
-            MenuIcon::None,
+            MenuIcon::Close,
             loc::t("Terminate"),
         ));
     }
-    JUMPLIST_COMMANDS.with(|commands| commands.borrow_mut().clear());
-    // Resolve jump-list identity from the clicked app's window, not the dock HWND.
-    let identity_hwnd = app_window.unwrap_or(hwnd);
+    // Keep the command map and session local to this popup, including cancellation.
+    let mut jump_commands = HashMap::new();
+    let mut jump_session = None;
+    // A closed pinned app must resolve its shortcut, not the dock's own HWND.
+    let identity_hwnd = app_window.unwrap_or(0);
     if let Some(list) =
         crate::platform::jumplist::read_jump_list(identity_hwnd, Some(app_launch_path))
     {
-        let mut jump_items: Vec<MenuEntry> = Vec::new();
-        'groups: for group in &list.groups {
-            if !group.title.is_empty() && !jump_items.is_empty() {
-                jump_items.push(MenuEntry::Separator);
-            }
+        use crate::platform::jumplist::JumpListGroupKind;
+
+        jump_session = Some(list.session_id);
+        let mut next_id = JUMPLIST_ID_BASE;
+        // Prioritize tasks over document destinations when the command budget is full.
+        for group in list
+            .groups
+            .iter()
+            .filter(|group| group.kind == JumpListGroupKind::Tasks)
+            .chain(
+                list.groups
+                    .iter()
+                    .filter(|group| group.kind != JumpListGroupKind::Tasks),
+            )
+        {
+            let mut items = Vec::new();
             for entry in &group.entries {
+                if next_id > JUMPLIST_ID_MAX {
+                    break;
+                }
                 if entry.is_separator {
-                    jump_items.push(MenuEntry::Separator);
+                    if matches!(items.last(), Some(MenuEntry::Item { .. })) {
+                        items.push(MenuEntry::Separator);
+                    }
                     continue;
                 }
-                let id = JUMPLIST_ID_BASE + jump_items.len() as u32;
-                if id > JUMPLIST_ID_MAX {
-                    break 'groups;
-                }
-                JUMPLIST_COMMANDS.with(|commands| {
-                    commands
-                        .borrow_mut()
-                        .insert(id, (list.session_id, entry.command_id));
-                });
-                jump_items.push(MenuEntry::item(id, MenuIcon::None, entry.title.clone()));
+                jump_commands.insert(next_id, entry.command_id);
+                items.push(MenuEntry::item(
+                    next_id,
+                    MenuIcon::None,
+                    entry.title.clone(),
+                ));
+                next_id += 1;
             }
-        }
-        if !jump_items.is_empty() {
-            // Jump-list destinations appear directly in this menu, never in a
-            // nested "Pinned destinations" submenu.
-            entries.push(MenuEntry::Separator);
-            entries.extend(jump_items);
+            if matches!(items.last(), Some(MenuEntry::Separator)) {
+                items.pop();
+            }
+            if items.is_empty() {
+                continue;
+            }
+            if group.kind == JumpListGroupKind::Tasks {
+                entries.push(MenuEntry::Separator);
+                entries.extend(items);
+            } else {
+                entries.push(MenuEntry::submenu(
+                    MenuIcon::Layers,
+                    group.title.clone(),
+                    items,
+                ));
+            }
         }
     }
     // Merge the clicked application's own menu commands into the normal
@@ -1400,9 +1421,6 @@ pub fn show_app_context_menu(
             }
         }
     }
-    entries.push(MenuEntry::Separator);
-    entries.extend(dock_menu_entries(settings));
-
     let chosen = menu::show_popup_menu_with_anchor(
         hwnd,
         is_dark,
@@ -1411,7 +1429,7 @@ pub fn show_app_context_menu(
         anchor,
     )
     .unwrap_or(0);
-    match chosen {
+    let action = match chosen {
         APP_MENU_OPEN => AppContextAction::Open,
         APP_MENU_NEW_WINDOW => AppContextAction::NewWindow,
         APP_MENU_ADMIN => AppContextAction::RunAsAdmin,
@@ -1423,11 +1441,8 @@ pub fn show_app_context_menu(
         APP_MENU_CLOSE => AppContextAction::Close,
         APP_MENU_TERMINATE => AppContextAction::Terminate,
         id if (JUMPLIST_ID_BASE..=JUMPLIST_ID_MAX).contains(&id) => {
-            if let Some((session, command)) =
-                JUMPLIST_COMMANDS.with(|commands| commands.borrow_mut().remove(&id))
-            {
+            if let (Some(session), Some(command)) = (jump_session, jump_commands.remove(&id)) {
                 crate::platform::jumplist::invoke_command(session, command, hwnd);
-                crate::platform::jumplist::release_session(session);
             }
             AppContextAction::None
         }
@@ -1445,7 +1460,11 @@ pub fn show_app_context_menu(
             ContextAction::None => AppContextAction::None,
             act => AppContextAction::Dock(act),
         },
+    };
+    if let Some(session) = jump_session {
+        crate::platform::jumplist::release_session(session);
     }
+    action
 }
 
 pub fn show_taskview_context_menu(

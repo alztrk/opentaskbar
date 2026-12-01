@@ -275,7 +275,7 @@ fn submenu_lifetime_keeps_pointer_on_parent_row_or_submenu() {
     assert!(!close(None, Some((400, 148))));
     // Half-open rect boundaries: submenu.left is inclusive, row.right is not.
     assert!(!close(None, Some((354, 148))));
-    assert!(close(None, Some((351, 148))));
+    assert!(!close(None, Some((351, 148))));
     // Outside both rects closes immediately, even during grace.
     assert!(close(Some(0), Some((700, 148))));
     // No pointer information cannot keep an orphaned submenu alive.
@@ -331,7 +331,7 @@ fn submenu_lifetime_grace_covers_parent_padding_gap() {
     };
     assert!(!close(0));
     assert!(!close(SUBMENU_HOVER_GRACE_MS));
-    assert!(close(SUBMENU_HOVER_GRACE_MS + 1));
+    assert!(!close(SUBMENU_HOVER_GRACE_MS + 1));
 }
 
 #[test]

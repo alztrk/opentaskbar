@@ -1843,7 +1843,10 @@ fn order_stack_entries_precomputed_keys_cap_40_deterministically() {
             b
         );
     }
-    assert!(order_stack_entries(top_a, 0).is_empty());
+    assert_eq!(
+        order_stack_entries(top_a, 0),
+        [] as [crate::dock::layout::helpers::StackEntry; 0]
+    );
 }
 
 const ALL_DOCK_SIZES: [DockSize; 6] = [
@@ -1876,10 +1879,8 @@ fn every_size_combination_keeps_content_inside_the_shelf() {
                 assert!(dot_top + dot_height <= profile.shelf, "{case}");
                 // The indicator may touch the icon but never cover it by a DIP.
                 assert!(dot_top > bottom - 1.0, "{case}");
-                assert!(
-                    crate::design::widget_height_dips(profile.shelf) <= profile.shelf,
-                    "{case}"
-                );
+                // Widget chips are as tall as a cell.
+                assert!(profile.cell <= profile.shelf, "{case}");
                 assert!(slot_gap(&settings) >= 0.0, "{case}");
             }
         }
@@ -1929,8 +1930,9 @@ fn presets_grow_strictly_and_regular_docks_keep_their_spacing() {
     assert_eq!(cell_inset_dips(shelf), 6.0);
     assert_eq!(divider_height_dips(shelf), 26.0);
     assert_eq!(shell_glyph_floor_dips(shelf), 22.0);
+    // Chips are drawn unzoomed, at the standard cell height.
     assert_eq!(crate::design::widget_fit_scale(shelf), 1.0);
-    assert_eq!(crate::design::widget_height_dips(shelf), 38.0);
+    assert_eq!(size_profile(&standard).cell, 38.0);
 }
 
 #[test]
@@ -1947,13 +1949,13 @@ fn a_smaller_dock_is_the_standard_one_scaled_down() {
     assert_eq!(divider_height_dips(shelf), 13.0);
     // Widgets shrink with the bar instead of keeping their full size.
     assert_eq!(crate::design::widget_fit_scale(shelf), 0.5);
-    assert_eq!(crate::design::widget_height_dips(shelf), 19.0);
-    // Every step down shrinks the widgets, with no flat stretch.
+    assert_eq!(size_profile(&half).cell, 19.0);
+    // Every step down shrinks the widget content, with no flat stretch.
     let mut previous = 0.0;
     for pill in 20..=48 {
-        let height = crate::design::widget_height_dips(pill as f32);
-        assert!(height > previous, "{pill}: {height}");
-        previous = height;
+        let zoom = crate::design::widget_fit_scale(pill as f32);
+        assert!(zoom > previous, "{pill}: {zoom}");
+        previous = zoom;
     }
 }
 

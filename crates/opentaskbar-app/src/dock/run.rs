@@ -404,6 +404,11 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
         }
 
         let is_win = info.vk_code == VK_LWIN as u32 || info.vk_code == VK_RWIN as u32;
+        if is_win && is_key_down && !injected {
+            // A real keyboard gesture must not inherit a previous mouse press.
+            // Keep injected Win-key fallback events attributed to the dock.
+            crate::platform::start_menu_state::clear_pressed_origin();
+        }
         if !is_key_down && is_win && WIN_COMBO_CONSUMED.with(|flag| flag.replace(false)) {
             return unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) };
         }

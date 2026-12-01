@@ -65,7 +65,7 @@ fn loads_bundled_icon_manifests_if_any() {
         let dir = root.join(id).join("icons");
         if dir.join(MANIFEST_FILE_NAME).exists() {
             let pack = IconPack::load(&dir).unwrap_or_else(|e| panic!("{id}: {e}"));
-            assert!(!pack.id.is_empty());
+            assert_ne!(pack.id, "");
         }
     }
 }

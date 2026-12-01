@@ -1318,11 +1318,18 @@ mod release_tests {
         settings.set_widget_enabled("weather", false);
         runtime.release_disabled_widget_state(&settings);
         let cache = runtime.weather.lock().unwrap();
-        assert!(cache.city.is_empty());
-        assert!(cache.temp_c.is_empty());
-        assert!(cache.forecast_days.is_empty());
+        assert_eq!(cache.city, "");
+        assert_eq!(cache.temp_c, "");
+        assert_eq!(
+            cache.forecast_days,
+            [] as [(
+                std::string::String,
+                std::string::String,
+                std::string::String
+            ); 0]
+        );
         drop(cache);
-        assert!(runtime.weather_last_city.is_empty());
+        assert_eq!(runtime.weather_last_city, "");
         assert!(runtime.weather_retry_at.is_none());
     }
 
@@ -1343,7 +1350,7 @@ mod release_tests {
         runtime.release_disabled_widget_state(&settings);
         assert!(runtime.stats_top.lock().unwrap().is_empty());
         assert_eq!(runtime.cpu_pct, 0);
-        assert!(runtime.stats.cpu_history.as_vec().is_empty());
+        assert_eq!(runtime.stats.cpu_history.as_vec(), [] as [f32; 0]);
     }
 
     #[test]

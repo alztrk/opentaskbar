@@ -49,8 +49,7 @@ impl DcompEngine {
     /// Creates a 3-piece horizontal pill (left cap, 1px stretchable center, right cap) so
     /// widening/narrowing the dock pill during fisheye never redraws any GPU texture.
     /// Includes a subtle vertical depth gradient and a top-edge specular inner highlight.
-    /// `flat` paints `SurfaceBackground::TrueBlack`: opaque black with no gradient sheen,
-    /// no rim highlight and no border. Existing glass/solid callers pass `false`.
+    /// A flat fill omits the gradient and specular highlight. The explicit border is independent.
     #[allow(clippy::too_many_arguments)]
     pub fn create_pill_nodes(
         &self,
@@ -63,11 +62,11 @@ impl DcompEngine {
         flat: bool,
     ) -> Result<PillNodes> {
         let h = pill_h_px.ceil().max(4.0) as u32;
-        let r = radius_px.clamp(2.0, pill_h_px * 0.5);
+        let r = radius_px.clamp(0.0, (pill_h_px * 0.5).max(0.0));
         let cap_w = (r.ceil() as u32).max(2);
         let bw = dpi.max(1.0);
         let stroke_w = (border_width_dips * dpi).max(0.0);
-        let half_bw = bw * 0.5;
+        let half_bw = if border.3 > 0.0 { bw.max(stroke_w) } else { bw } * 0.5;
         let is_dark = (u16::from(bg.0) + u16::from(bg.1) + u16::from(bg.2)) < 384;
         let top_bg = if flat {
             color_rgba(bg.0, bg.1, bg.2, bg.3)
@@ -81,7 +80,7 @@ impl DcompEngine {
         };
         let bot_bg = color_rgba(bg.0, bg.1, bg.2, bg.3);
         let bd_col = color_rgba(border.0, border.1, border.2, border.3);
-        let spec_alpha = if flat {
+        let spec_alpha = if flat || bg.3 <= 0.0 {
             0.0_f32
         } else if is_dark {
             0.14_f32
@@ -208,6 +207,67 @@ impl DcompEngine {
             };
             dc.FillRoundedRectangle(&rr, &brush);
             Ok(())
+        })
+    }
+
+    pub fn create_icon_bubble_surface(
+        &self,
+        size_px: u32,
+        radius_px: f32,
+        rgb: (u8, u8, u8),
+        opacity: f32,
+        frosted: bool,
+    ) -> Result<IDCompositionSurface> {
+        let opacity = opacity.clamp(0.0, 1.0);
+        let (red, green, blue) = rgb;
+        self.draw_surface(size_px, size_px, |dc, w, h| {
+            // SAFETY: draw_surface supplies the live D2D device context for this surface.
+            unsafe {
+                let inset = 0.6;
+                let radius = radius_px.min(w * 0.5).min(h * 0.5);
+                let shape = rrect(
+                    inset,
+                    inset,
+                    w - inset,
+                    h - inset,
+                    (radius - inset).max(0.0),
+                );
+                if frosted {
+                    let fill = linear_grad_brush(
+                        dc,
+                        (0.0, 0.0),
+                        (0.0, h),
+                        &[
+                            (
+                                0.0,
+                                color_rgba(
+                                    red.saturating_add(40),
+                                    green.saturating_add(40),
+                                    blue.saturating_add(40),
+                                    opacity,
+                                ),
+                            ),
+                            (1.0, color_rgba(red, green, blue, opacity * 0.7)),
+                        ],
+                    )?;
+                    dc.FillRoundedRectangle(&shape, &fill);
+                } else {
+                    let fill =
+                        dc.CreateSolidColorBrush(&color_rgba(red, green, blue, opacity), None)?;
+                    dc.FillRoundedRectangle(&shape, &fill);
+                }
+                let rim = linear_grad_brush(
+                    dc,
+                    (0.0, 0.0),
+                    (0.0, h),
+                    &[
+                        (0.0, color_rgba(255, 255, 255, opacity * 0.66)),
+                        (1.0, color_rgba(255, 255, 255, opacity * 0.15)),
+                    ],
+                )?;
+                dc.DrawRoundedRectangle(&shape, &rim, 1.2, None);
+                Ok(())
+            }
         })
     }
 

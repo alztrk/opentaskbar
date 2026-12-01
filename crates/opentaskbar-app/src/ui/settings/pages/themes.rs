@@ -13,6 +13,7 @@ pub struct ThemeCardSpec {
 mod accent;
 mod brush_picker;
 mod cards;
+mod gallery;
 mod page;
 mod presets;
 mod studio;
@@ -20,6 +21,7 @@ mod studio;
 pub use self::accent::*;
 pub use self::brush_picker::*;
 pub use self::cards::*;
+pub use self::gallery::*;
 pub use self::page::*;
 pub use self::presets::*;
 pub use self::studio::*;

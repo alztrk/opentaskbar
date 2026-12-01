@@ -102,6 +102,10 @@ impl WidgetRuntime {
     }
 
     pub(crate) fn build_audio_mixer_spec(&self) -> FlyoutSpec {
+        self.build_audio_mixer_spec_with_picker(None)
+    }
+
+    pub(crate) fn build_audio_mixer_spec_with_picker(&self, picker: Option<bool>) -> FlyoutSpec {
         let (out_vol, out_muted) = get_audio_state();
         let out_name =
             telemetry::default_audio_device_name(false).unwrap_or_else(|| loc::t("Speakers"));
@@ -148,6 +152,25 @@ impl WidgetRuntime {
                 compact: false,
             },
         ];
+        if let Some(input) = picker {
+            let (devices, base, glyph, active, position) = if input {
+                (audio_input_devices(), 300, "\u{E720}", &in_name, 2)
+            } else {
+                (audio_output_devices(), 200, "\u{E7F5}", &out_name, 1)
+            };
+            let choices =
+                devices
+                    .iter()
+                    .take(100)
+                    .enumerate()
+                    .map(|(i, (_, name))| FlyoutBlock::BadgeRow {
+                        id: base + i as u32,
+                        code: glyph.to_owned(),
+                        title: name.clone(),
+                        active: name.eq_ignore_ascii_case(active),
+                    });
+            blocks.splice(position..position, choices);
+        }
         // Per-app rows are deduplicated in `diagnostics` and rendered as compact cards with real
         // process icons under a single section header.
         let sessions = media_ext::list_app_sessions();
@@ -182,50 +205,6 @@ impl WidgetRuntime {
                 blocks.push(FlyoutBlock::Note(format!("+{}", sessions.len() - 6)));
             }
         }
-        let append_devices = |blocks: &mut Vec<FlyoutBlock>,
-                              devices: &[(String, String)],
-                              id_base: u32,
-                              glyph: &str,
-                              active_name: &str,
-                              heading_key: &str| {
-            if devices.is_empty() {
-                return;
-            }
-            blocks.push(FlyoutBlock::StatRow {
-                label: loc::t(heading_key),
-                value: String::new(),
-            });
-            blocks.extend(devices.iter().enumerate().take(6).map(|(i, (_, name))| {
-                FlyoutBlock::BadgeRow {
-                    id: id_base + i as u32,
-                    code: glyph.to_owned(),
-                    title: name.clone(),
-                    active: name.eq_ignore_ascii_case(active_name),
-                }
-            }));
-            if devices.len() > 6 {
-                blocks.push(FlyoutBlock::Note(format!("+{}", devices.len() - 6)));
-            }
-            blocks.push(FlyoutBlock::Separator);
-        };
-        append_devices(
-            &mut blocks,
-            &audio_output_devices(),
-            200,
-            "\u{E7F5}",
-            &out_name,
-            "AudioOutputDevices",
-        );
-        append_devices(
-            &mut blocks,
-            &audio_input_devices(),
-            300,
-            "\u{E720}",
-            &in_name,
-            "AudioInputDevices",
-        );
-        // No trailing button bar / bottom progress row: the mixer ends with the
-        // device lists so the flyout has no bottom "settings" strip.
         FlyoutSpec {
             title: loc::t("WidgetAudio"),
             subtitle: None,

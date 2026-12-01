@@ -2,6 +2,7 @@
 #![allow(clippy::borrow_as_ptr)] // windows-rs out-params intentionally take `&mut`/`&` receivers
 #![allow(clippy::undocumented_unsafe_blocks)] // legacy Win32 wrappers; new unsafe blocks must carry SAFETY comments
 
+use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 use std::thread;
@@ -15,7 +16,8 @@ use windows::Win32::System::Com::{
     CoUninitialize,
 };
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, TreeScope_Descendants, UIA_PaneControlTypeId,
+    CUIAutomation, IUIAutomation, UIA_CustomControlTypeId, UIA_GroupControlTypeId,
+    UIA_PaneControlTypeId, UIA_WindowControlTypeId,
 };
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
@@ -26,14 +28,13 @@ use super::discovery::{
     is_valid_hwnd, is_window_live, largest_window, rect_area, window_pid, window_rect, work_area,
 };
 use super::geometry::{
-    compute_flyout_target, compute_target, is_full_screen_canvas, visible_panel_y,
+    compute_flyout_target, compute_target, is_full_screen_canvas, visible_start_panel_target,
 };
 use super::model::{
     ANCHOR_ATTEMPT, ANCHOR_VALID, ANCHORED, ANCHORED_HWND, ATTEMPT_DELAY_MS, ATTEMPTS, Anchor,
     CONTROL_CENTER_ATTEMPTS, CONTROL_CENTER_DELAY_MS, CONTROL_CENTER_REASSERT_MS, FlyoutKind,
-    PANEL_REANCHOR_CHECK_INTERVAL, SEARCH_ATTEMPTS, SEARCH_DELAY_MS,
-    SEARCH_REANCHOR_CHECK_INTERVAL, SEARCH_REANCHOR_RETRY_INTERVAL, SEARCH_SETTLE_DELAY_MS,
-    SEARCH_SETTLE_FRAMES, SETTLE_DELAY_MS, SETTLE_FRAMES,
+    SEARCH_ATTEMPTS, SEARCH_DELAY_MS, SEARCH_REANCHOR_CHECK_INTERVAL,
+    SEARCH_REANCHOR_RETRY_INTERVAL, SEARCH_SETTLE_DELAY_MS, SEARCH_SETTLE_FRAMES,
 };
 use super::state::{
     bump_generation, cancelled, clear_anchor_state, generation_for, is_enabled, mark_closed,
@@ -179,11 +180,9 @@ impl Drop for PendingGuard {
 /// Journals a settled original rect. The second sample prevents an entrance
 /// animation frame from being recorded; `flyout_writer::remember` enforces the
 /// >= 100x100 size gate.
-fn journal_original(hwnd: usize, pid: u32, canvas: bool, work: Anchor) {
+fn journal_original(hwnd: usize, pid: u32, canvas: bool, work: Anchor) -> Option<Position> {
     thread::sleep(Duration::from_millis(30));
-    let Some(rect) = window_rect(hwnd) else {
-        return;
-    };
+    let rect = window_rect(hwnd)?;
     let width = rect.right - rect.left;
     let height = rect.bottom - rect.top;
     let (left, top) = if canvas {
@@ -192,6 +191,7 @@ fn journal_original(hwnd: usize, pid: u32, canvas: bool, work: Anchor) {
         (rect.left, rect.top)
     };
     flyout_writer::remember(hwnd, pid, left, top, width, height);
+    Some((left, top))
 }
 fn flyout_worker(
     kind: FlyoutKind,
@@ -259,74 +259,26 @@ fn start_worker(
         let canvas = is_full_screen_canvas(width, work.width());
         // Journal the *original* settled position before the first move. The
         // writer rejects rects smaller than 100x100 (animation frames).
-        journal_original(hwnd, pid, canvas, work);
+        let fallback_original = if canvas {
+            (work.left, work.top)
+        } else {
+            (rect.left, rect.top)
+        };
+        let original = journal_original(hwnd, pid, canvas, work).unwrap_or(fallback_original);
 
-        let dpi = dpi_for(hwnd);
-        let (x, y) = compute_target(anchor, width, height, work, edge, dpi);
+        // The Windows 11 HWND is a canvas, not the actual Start panel.
+        // Never move it to a nominal origin and then chase its visible panel.
+        // The bounded placement pass below measures the actual panel first.
         if cancelled(FlyoutKind::Start, token, writer_token) || !is_valid_hwnd(hwnd) {
             return;
         }
-        if !apply_position(hwnd, x, y) {
-            continue;
-        }
-        for _ in 0..SETTLE_FRAMES {
-            thread::sleep(Duration::from_millis(SETTLE_DELAY_MS));
-            if cancelled(FlyoutKind::Start, token, writer_token) || !is_valid_hwnd(hwnd) {
-                return;
-            }
-            apply_position(hwnd, x, y);
-        }
-        // Explorer can re-assert its own Z-order/position right after the
-        // entrance transition; one final move wins that race.
-        if cancelled(FlyoutKind::Start, token, writer_token)
-            || !is_valid_hwnd(hwnd)
-            || !apply_position(hwnd, x, y)
-        {
-            return;
-        }
-        {
-            let _queue = reposition_queue(FlyoutKind::Start);
-            if !set_anchored(hwnd, token, writer_token) {
-                return;
-            }
-        }
-        log::result(
-            "StartAnchor",
-            "anchored",
-            true,
-            true,
-            &[
-                ("hwnd", format!("{hwnd:#x}")),
-                ("x", x.to_string()),
-                ("y", y.to_string()),
-                (
-                    "anchor",
-                    format!(
-                        "{},{},{},{}",
-                        anchor.left, anchor.top, anchor.right, anchor.bottom
-                    ),
-                ),
-                (
-                    "work",
-                    format!("{},{},{},{}", work.left, work.top, work.right, work.bottom),
-                ),
-                (
-                    "window",
-                    format!("{},{},{},{}", width, height, rect.left, rect.top),
-                ),
-                ("dpi", dpi.to_string()),
-                ("canvas", canvas.to_string()),
-                (
-                    "panel_source",
-                    if canvas {
-                        "nominal".to_owned()
-                    } else {
-                        "window".to_owned()
-                    },
-                ),
-            ],
-        );
-        monitor_while_open(hwnd, token, writer_token, anchor, edge, work);
+        let placement = StartPlacement {
+            anchor,
+            edge,
+            work,
+            original,
+        };
+        monitor_while_open(hwnd, token, writer_token, placement);
         return;
     }
     let still_current = {
@@ -360,106 +312,416 @@ impl Drop for AutomationApartment {
     }
 }
 
+const START_PANEL_MAX_WALK_DEPTH: u8 = 4;
+const START_PANEL_MAX_WALK_NODES: usize = 128;
+const PANEL_HOST_OVERHANG: i32 = 64;
+
 fn visible_start_panel_rect(automation: &IUIAutomation, hwnd: usize, host: RECT) -> Option<RECT> {
     // SAFETY: hwnd is checked by the caller and all returned COM interfaces are scoped locally.
     let root = unsafe { automation.ElementFromHandle(WinHwnd(hwnd as *mut _)) }.ok()?;
-    let condition = unsafe { automation.CreateTrueCondition() }.ok()?;
-    let descendants = unsafe { root.FindAll(TreeScope_Descendants, &condition) }.ok()?;
-    let count = unsafe { descendants.Length() }.ok()?.clamp(0, 512);
+    let walker = unsafe { automation.ControlViewWalker() }.ok()?;
     let host_area = rect_area(host);
     let mut best: Option<(RECT, i64)> = None;
+    let mut queue = VecDeque::new();
+    queue.push_back((root, 0u8));
+    let mut visited = 0usize;
 
-    for index in 0..count {
-        // SAFETY: index is bounded by the valid array length above.
-        let Ok(element) = (unsafe { descendants.GetElement(index) }) else {
-            continue;
-        };
-        // SAFETY: CurrentControlType and CurrentBoundingRectangle are UIA read-only properties.
-        let Ok(control_type) = (unsafe { element.CurrentControlType() }) else {
-            continue;
-        };
-        if control_type != UIA_PaneControlTypeId {
-            continue;
+    // Bounded shallow BFS avoids enumerating hundreds of app-grid leaf tiles on
+    // Windows 11's single-page Start menu while still reaching the panel host.
+    while let Some((node, depth)) = queue.pop_front() {
+        if visited >= START_PANEL_MAX_WALK_NODES {
+            break;
         }
-        if !unsafe { element.CurrentIsOffscreen() }.is_ok_and(|value| value.0 == 0) {
-            continue;
+        visited += 1;
+
+        if depth > 0 {
+            // SAFETY: UIA property reads on a valid element from this apartment.
+            let control_type = unsafe { node.CurrentControlType() }.ok();
+            let is_container = control_type.is_some_and(|ct| {
+                ct == UIA_PaneControlTypeId
+                    || ct == UIA_CustomControlTypeId
+                    || ct == UIA_GroupControlTypeId
+                    || ct == UIA_WindowControlTypeId
+            });
+            let on_screen = unsafe { node.CurrentIsOffscreen() }.is_ok_and(|value| value.0 == 0);
+            if is_container
+                && on_screen
+                && let Ok(uia_rect) = unsafe { node.CurrentBoundingRectangle() }
+            {
+                let rect = RECT {
+                    left: uia_rect.left,
+                    top: uia_rect.top,
+                    right: uia_rect.right,
+                    bottom: uia_rect.bottom,
+                };
+                let width = rect.right.saturating_sub(rect.left);
+                let height = rect.bottom.saturating_sub(rect.top);
+                if width > 0 && height > 0 {
+                    let area = i64::from(width) * i64::from(height);
+                    if area < host_area
+                        && area >= host_area / 16
+                        && best.is_none_or(|(_, best_area)| area > best_area)
+                    {
+                        best = Some((rect, area));
+                    }
+                }
+            }
         }
-        let Ok(uia_rect) = (unsafe { element.CurrentBoundingRectangle() }) else {
-            continue;
-        };
-        let rect = RECT {
-            left: uia_rect.left,
-            top: uia_rect.top,
-            right: uia_rect.right,
-            bottom: uia_rect.bottom,
-        };
-        let width = rect.right.saturating_sub(rect.left);
-        let height = rect.bottom.saturating_sub(rect.top);
-        if width <= 0 || height <= 0 {
-            continue;
-        }
-        let area = i64::from(width) * i64::from(height);
-        if area >= host_area || area < host_area / 16 {
-            continue;
-        }
-        if best.is_none_or(|(_, best_area)| area > best_area) {
-            best = Some((rect, area));
+
+        if depth < START_PANEL_MAX_WALK_DEPTH
+            && let Ok(mut child) = unsafe { walker.GetFirstChildElement(&node) }
+        {
+            while visited + queue.len() < START_PANEL_MAX_WALK_NODES {
+                let next = unsafe { walker.GetNextSiblingElement(&child) }.ok();
+                queue.push_back((child, depth + 1));
+                let Some(sibling) = next else {
+                    break;
+                };
+                child = sibling;
+            }
         }
     }
     best.map(|(rect, _)| rect)
 }
-/// Keeps `is_anchored()` honest: once the Start flyout closes (or its handle is
-/// recycled), the flag drops without needing a callback from the app crate.
-fn monitor_while_open(
+// The correction budget belongs to one open session, not to a timer tick.
+// Stable observations prevent delayed UIA rectangles from accumulating a
+// relative displacement. Never chase Explorer for the lifetime of Start.
+const START_PLACEMENT_TIMEOUT: Duration = Duration::from_secs(3);
+const START_PLACEMENT_POLL_INTERVAL: Duration = Duration::from_millis(40);
+const MONITOR_POLL_INTERVAL: Duration = Duration::from_millis(100);
+const START_CORRECTION_LIMIT: u8 = 3;
+const START_POSITION_TOLERANCE: u32 = 2;
+
+type Position = (i32, i32);
+
+fn positions_near(a: Position, b: Position) -> bool {
+    a.0.abs_diff(b.0) <= START_POSITION_TOLERANCE && a.1.abs_diff(b.1) <= START_POSITION_TOLERANCE
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Correction {
+    Wait,
+    Move(Position),
+    Aligned,
+    Exhausted,
+}
+
+#[derive(Default)]
+struct CorrectionBudget {
+    previous: Option<(Position, Position)>,
+    moves: u8,
+}
+
+impl CorrectionBudget {
+    fn observe(&mut self, current: Position, target: Position) -> Correction {
+        let stable =
+            self.previous
+                .replace((current, target))
+                .is_some_and(|(old_current, old_target)| {
+                    positions_near(old_current, current) && positions_near(old_target, target)
+                });
+        if !stable {
+            return Correction::Wait;
+        }
+        if positions_near(current, target) {
+            return Correction::Aligned;
+        }
+        if self.moves >= START_CORRECTION_LIMIT {
+            return Correction::Exhausted;
+        }
+        self.moves += 1;
+        // A subsequent correction requires two fresh observations after the move.
+        self.previous = None;
+        Correction::Move(target)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct StartPlacement {
+    anchor: Anchor,
+    edge: DockEdge,
+    work: Anchor,
+    original: Position,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LockedCanvasPanel {
+    local_x: i32,
+    local_y: i32,
+    width: i32,
+    height: i32,
+}
+
+impl LockedCanvasPanel {
+    fn from_host_and_panel(host: RECT, panel: RECT) -> Self {
+        Self {
+            local_x: panel.left.saturating_sub(host.left),
+            local_y: panel.top.saturating_sub(host.top),
+            width: panel.right.saturating_sub(panel.left),
+            height: panel.bottom.saturating_sub(panel.top),
+        }
+    }
+
+    fn target_host_origin(self, placement: StartPlacement, dpi: u32) -> Position {
+        let (x, y) = visible_start_panel_target(
+            placement.anchor,
+            self.width,
+            self.height,
+            placement.work,
+            placement.edge,
+            dpi,
+        );
+        (
+            x.saturating_sub(self.local_x),
+            y.saturating_sub(self.local_y),
+        )
+    }
+}
+
+fn panel_within_host_bounds(host: RECT, panel: RECT) -> bool {
+    let overlaps = panel.right > host.left
+        && panel.left < host.right
+        && panel.bottom > host.top
+        && panel.top < host.bottom;
+    overlaps
+        && panel.left >= host.left.saturating_sub(PANEL_HOST_OVERHANG)
+        && panel.top >= host.top.saturating_sub(PANEL_HOST_OVERHANG)
+        && panel.right <= host.right.saturating_add(PANEL_HOST_OVERHANG)
+        && panel.bottom <= host.bottom.saturating_add(PANEL_HOST_OVERHANG)
+}
+
+fn target_within_work_bounds(work: Anchor, target: Position) -> bool {
+    target.0.abs_diff(work.left) <= work.width().unsigned_abs()
+        && target.1.abs_diff(work.top) <= work.height().unsigned_abs()
+}
+
+fn start_target(
+    automation: Option<&IUIAutomation>,
+    locked_panel: Option<LockedCanvasPanel>,
+    hwnd: usize,
+    host: RECT,
+    placement: StartPlacement,
+) -> Result<(Position, Option<LockedCanvasPanel>), &'static str> {
+    let width = host.right - host.left;
+    let height = host.bottom - host.top;
+    let dpi = dpi_for(hwnd);
+    let StartPlacement {
+        anchor, edge, work, ..
+    } = placement;
+    if !is_full_screen_canvas(width, work.width()) {
+        return Ok((compute_target(anchor, width, height, work, edge, dpi), None));
+    }
+
+    // Once the panel's local offset inside the canvas has been verified before
+    // the first move, compute an absolute target from that locked geometry.
+    // Re-reading UIA after SetWindowPos on Windows 11 can return stale pre-move
+    // coordinates and double-apply the horizontal offset.
+    if let Some(panel) = locked_panel {
+        let target = panel.target_host_origin(placement, dpi);
+        if !target_within_work_bounds(work, target) {
+            return Err("target-out-of-bounds");
+        }
+        return Ok((target, Some(panel)));
+    }
+
+    let uia = automation.ok_or("no-automation")?;
+    let panel = visible_start_panel_rect(uia, hwnd, host).ok_or("no-panel")?;
+    // UIA and GetWindowRect are separate cross-process reads. Reject a sample
+    // if the HWND moved during measurement or the panel is detached from its canvas.
+    let after = window_rect(hwnd).ok_or("no-rect-after")?;
+    if (host.left, host.top, host.right, host.bottom)
+        != (after.left, after.top, after.right, after.bottom)
+    {
+        return Err("host-moved");
+    }
+    if !panel_within_host_bounds(host, panel) {
+        return Err("panel-outside-host");
+    }
+    let measured = LockedCanvasPanel::from_host_and_panel(host, panel);
+    let target = measured.target_host_origin(placement, dpi);
+    if !target_within_work_bounds(work, target) {
+        return Err("target-out-of-bounds");
+    }
+    Ok((target, Some(measured)))
+}
+
+/// Complete the attempt only after observing a stable, aligned panel. A
+/// successful SetWindowPos alone does not establish that Start is aligned.
+fn finish_start_placement(
     hwnd: usize,
     token: u64,
     writer_token: u64,
-    anchor: Anchor,
-    edge: DockEdge,
-    mut work: Anchor,
-) {
+    aligned: bool,
+    moves: u8,
+    detail: &'static str,
+) -> bool {
+    let _queue = reposition_queue(FlyoutKind::Start);
+    if cancelled(FlyoutKind::Start, token, writer_token) {
+        return false;
+    }
+    if aligned {
+        if !set_anchored(hwnd, token, writer_token) {
+            return false;
+        }
+        ANCHOR_ATTEMPT.store(false, Ordering::Release);
+    } else {
+        clear_anchor_state();
+    }
+    let pos = window_rect(hwnd).map_or_else(
+        || "unknown".to_owned(),
+        |rect| format!("{},{}", rect.left, rect.top),
+    );
+    log::result(
+        "StartAnchor",
+        "placement-verified",
+        aligned,
+        aligned,
+        &[
+            ("hwnd", format!("{hwnd:#x}")),
+            ("moves", moves.to_string()),
+            ("pos", pos),
+            ("detail", detail.to_owned()),
+        ],
+    );
+    true
+}
+
+/// After the bounded positioning pass, only monitor liveness and Search.
+/// The Start host is never moved again until a new open session is scheduled.
+fn monitor_while_open(hwnd: usize, token: u64, writer_token: u64, placement: StartPlacement) {
+    let StartPlacement {
+        anchor,
+        edge,
+        mut work,
+        original,
+    } = placement;
     let _apartment = AutomationApartment::initialize();
-    let automation = _apartment.as_ref().and_then(|_| {
+    let mut automation = _apartment.as_ref().and_then(|_| {
         // SAFETY: COM is initialized on this monitor thread.
         unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.ok()
     });
+    let deadline = Instant::now() + START_PLACEMENT_TIMEOUT;
+    let mut budget = CorrectionBudget::default();
+    let mut locked_panel: Option<LockedCanvasPanel> = None;
+    let mut last_detail = "ok";
+    let mut positioning = true;
+    let mut first_tick = true;
     let mut misses = 0u8;
     let mut last_search_hwnd = 0usize;
     let mut last_search_reanchor = None;
     let mut next_search_check = Instant::now();
     let mut next_panel_check = Instant::now();
     loop {
-        thread::sleep(Duration::from_millis(100));
+        if first_tick {
+            first_tick = false;
+        } else {
+            thread::sleep(if positioning {
+                START_PLACEMENT_POLL_INTERVAL
+            } else {
+                MONITOR_POLL_INTERVAL
+            });
+        }
         if cancelled(FlyoutKind::Start, token, writer_token) {
             return;
         }
         if is_valid_hwnd(hwnd) {
             misses = 0;
             let now = Instant::now();
-            if now >= next_panel_check {
-                next_panel_check = now + PANEL_REANCHOR_CHECK_INTERVAL;
+            if positioning && now >= next_panel_check {
+                next_panel_check = now + START_PLACEMENT_POLL_INTERVAL;
                 work = work_area(anchor);
-                if let Some(host) = window_rect(hwnd) {
-                    let width = host.right - host.left;
-                    let height = host.bottom - host.top;
-                    let dpi = dpi_for(hwnd);
-                    let (x, mut y) = compute_target(anchor, width, height, work, edge, dpi);
-                    if is_full_screen_canvas(width, work.width())
-                        && let Some(panel) = automation
-                            .as_ref()
-                            .and_then(|uia| visible_start_panel_rect(uia, hwnd, host))
-                    {
-                        // UIA refines the vertical offset. The canvas keeps its
-                        // work-area x even if UIA reports a stale panel frame.
-                        let panel_height = panel.bottom.saturating_sub(panel.top);
-                        let panel_y = visible_panel_y(anchor, panel_height, work, edge, dpi);
-                        y = host.top.saturating_add(panel_y.saturating_sub(panel.top));
+                let mut observed_panel = None;
+                let correction = if now >= deadline {
+                    Correction::Exhausted
+                } else if let Some(host) = window_rect(hwnd) {
+                    match start_target(
+                        automation.as_ref(),
+                        locked_panel,
+                        hwnd,
+                        host,
+                        StartPlacement { work, ..placement },
+                    ) {
+                        Ok((target, measured)) => {
+                            observed_panel = measured;
+                            last_detail = "unstable";
+                            budget.observe((host.left, host.top), target)
+                        }
+                        Err(reason) => {
+                            last_detail = reason;
+                            budget.previous = None;
+                            Correction::Wait
+                        }
                     }
-                    if cancelled(FlyoutKind::Start, token, writer_token) {
-                        return;
+                } else {
+                    last_detail = "no-host-rect";
+                    budget.previous = None;
+                    Correction::Wait
+                };
+                if cancelled(FlyoutKind::Start, token, writer_token) || !is_valid_hwnd(hwnd) {
+                    return;
+                }
+                // A slow UIA request may have consumed the remaining budget.
+                let correction = if Instant::now() >= deadline {
+                    Correction::Exhausted
+                } else {
+                    correction
+                };
+                match correction {
+                    Correction::Wait => {}
+                    Correction::Move((x, y)) => {
+                        if locked_panel.is_none() && observed_panel.is_some() {
+                            // Lock the verified pre-move panel geometry and drop UIA so
+                            // post-move verification uses absolute host coordinates.
+                            locked_panel = observed_panel;
+                            automation = None;
+                        }
+                        let moved = apply_position(hwnd, x, y);
+                        log::result(
+                            "StartAnchor",
+                            if moved { "move" } else { "move-failed" },
+                            moved,
+                            moved,
+                            &[
+                                ("hwnd", format!("{hwnd:#x}")),
+                                ("x", x.to_string()),
+                                ("y", y.to_string()),
+                                ("moves", budget.moves.to_string()),
+                                (
+                                    "panel",
+                                    locked_panel.map_or_else(
+                                        || "none".to_owned(),
+                                        |p| {
+                                            format!(
+                                                "{},{},{}x{}",
+                                                p.local_x, p.local_y, p.width, p.height
+                                            )
+                                        },
+                                    ),
+                                ),
+                            ],
+                        );
                     }
-                    if (host.left, host.top) != (x, y) {
-                        apply_position(hwnd, x, y);
+                    Correction::Aligned | Correction::Exhausted => {
+                        let aligned = correction == Correction::Aligned;
+                        let detail = if aligned { "aligned" } else { last_detail };
+                        if !aligned
+                            && budget.moves > 0
+                            && !apply_position(hwnd, original.0, original.1)
+                        {
+                            log::info("StartAnchor rollback SetWindowPos failed.");
+                        }
+                        if !finish_start_placement(
+                            hwnd,
+                            token,
+                            writer_token,
+                            aligned,
+                            budget.moves,
+                            detail,
+                        ) {
+                            return;
+                        }
+                        positioning = false;
+                        automation = None;
                     }
                 }
             }
@@ -635,4 +897,127 @@ fn control_center_worker(
         return;
     }
     log::result("ControlCenterAnchor", "window-not-found", false, false, &[]);
+}
+
+#[cfg(test)]
+mod correction_tests {
+    use super::*;
+
+    #[test]
+    fn correction_requires_stable_samples_and_accepts_pixel_jitter() {
+        let mut budget = CorrectionBudget::default();
+        assert_eq!(budget.observe((0, 0), (100, 50)), Correction::Wait);
+        assert_eq!(budget.observe((0, 0), (300, 50)), Correction::Wait);
+        assert_eq!(
+            budget.observe((0, 0), (300, 50)),
+            Correction::Move((300, 50))
+        );
+        assert_eq!(budget.observe((300, 50), (301, 51)), Correction::Wait);
+        assert_eq!(budget.observe((300, 50), (300, 50)), Correction::Aligned);
+    }
+
+    #[test]
+    fn stale_or_oscillating_measurements_cannot_move_forever() {
+        let mut budget = CorrectionBudget::default();
+        for i in 0..START_CORRECTION_LIMIT {
+            let target = (i32::from(i) * 100 + 100, 0);
+            assert_eq!(budget.observe((0, 0), target), Correction::Wait);
+            assert_eq!(budget.observe((0, 0), target), Correction::Move(target));
+        }
+        assert_eq!(budget.observe((0, 0), (500, 0)), Correction::Wait);
+        assert_eq!(budget.observe((0, 0), (500, 0)), Correction::Exhausted);
+    }
+
+    #[test]
+    fn panel_bounds_allow_minor_shadow_overhang_but_reject_detached_rects() {
+        let host = RECT {
+            left: 0,
+            top: 0,
+            right: 2560,
+            bottom: 1363,
+        };
+        let slight_overhang = RECT {
+            left: 860,
+            top: 100,
+            right: 1700,
+            bottom: 1375,
+        };
+        assert!(panel_within_host_bounds(host, slight_overhang));
+
+        let detached = RECT {
+            left: 3000,
+            top: 100,
+            right: 3800,
+            bottom: 1100,
+        };
+        assert!(!panel_within_host_bounds(host, detached));
+    }
+
+    #[test]
+    fn target_bounds_reject_runaway_canvas_displacement() {
+        let work = Anchor {
+            left: 0,
+            top: 0,
+            right: 2560,
+            bottom: 1363,
+        };
+        assert!(target_within_work_bounds(work, (-632, -10)));
+        assert!(!target_within_work_bounds(work, (-3404, 4)));
+    }
+
+    #[test]
+    fn locked_canvas_panel_computes_constant_absolute_target_after_move() {
+        let work = Anchor {
+            left: 0,
+            top: 0,
+            right: 2560,
+            bottom: 1363,
+        };
+        let anchor = Anchor {
+            left: 623,
+            top: 1372,
+            right: 673,
+            bottom: 1430,
+        };
+        let host = RECT {
+            left: 0,
+            top: 0,
+            right: 2560,
+            bottom: 1363,
+        };
+        let panel = RECT {
+            left: 860,
+            top: 100,
+            right: 1700,
+            bottom: 1350,
+        };
+        let placement = StartPlacement {
+            anchor,
+            edge: DockEdge::Bottom,
+            work,
+            original: (0, 0),
+        };
+        let locked = LockedCanvasPanel::from_host_and_panel(host, panel);
+        let first_target = locked.target_host_origin(placement, 96);
+        assert_eq!(first_target.0, -632);
+
+        // After moving the host to `first_target`, the locked geometry yields
+        // the exact same absolute target and aligns immediately without drift.
+        let mut budget = CorrectionBudget::default();
+        assert_eq!(budget.observe((0, 0), first_target), Correction::Wait);
+        assert_eq!(
+            budget.observe((0, 0), first_target),
+            Correction::Move(first_target)
+        );
+        let second_target = locked.target_host_origin(placement, 96);
+        assert_eq!(second_target, first_target);
+        assert_eq!(
+            budget.observe(first_target, second_target),
+            Correction::Wait
+        );
+        assert_eq!(
+            budget.observe(first_target, second_target),
+            Correction::Aligned
+        );
+    }
 }

@@ -363,8 +363,13 @@ fn file_version(path: &Path) -> Option<(u32, u32, u32, u32)> {
     {
         return None;
     }
-    // SAFETY: VerQueryValueW returned a VS_FIXEDFILEINFO of at least that size.
-    let info = unsafe { &*(result as *const VsFixedFileInfo) };
+    // The API returns a pointer into the supplied version-information buffer.
+    // Validate the entire range before reading, without assuming alignment.
+    let offset = (result as usize).checked_sub(buffer.as_ptr() as usize)?;
+    let end = offset.checked_add(size_of::<VsFixedFileInfo>())?;
+    let bytes = buffer.get(offset..end)?;
+    // SAFETY: the checked slice contains the complete integer-only C structure.
+    let info = unsafe { bytes.as_ptr().cast::<VsFixedFileInfo>().read_unaligned() };
     Some((
         info.file_version_ms >> 16,
         info.file_version_ms & 0xFFFF,

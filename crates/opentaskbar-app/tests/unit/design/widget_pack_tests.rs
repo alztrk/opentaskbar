@@ -11,7 +11,7 @@ fn dark_layers_override_common_tokens() {
     )
     .unwrap();
     let dark = resolve_widget_tokens(&manifest, AppTheme::Dark, |_| None);
-    assert!(dark.problems.is_empty());
+    assert_eq!(dark.problems, [] as [std::string::String; 0]);
     assert_eq!(
         dark.tokens.get("WidgetRadius"),
         Some(&TokenValue::CornerRadius(CornerRadius::uniform(14)))

@@ -783,7 +783,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(
                                     badge_l + badge_sz + sf(8.0),
                                     card_top_f + sf(7.0),
-                                    pad_f + content_wf - sf(10.0),
+                                    pad_f + content_wf - sf(29.0),
                                     card_top_f + sf(27.0),
                                 ),
                                 sf(12.0),
@@ -791,6 +791,18 @@ impl FlyoutState<'_> {
                                 TextAlign::Left,
                                 text_fg,
                                 false,
+                            );
+
+                            d2d.draw_glyph(
+                                '\u{E70D}',
+                                d2d_rect(
+                                    pad_f + content_wf - sf(26.0),
+                                    card_top_f + sf(7.0),
+                                    pad_f + content_wf - sf(8.0),
+                                    card_top_f + sf(27.0),
+                                ),
+                                sf(11.0),
+                                muted_fg,
                             );
 
                             let mute_sz = sf(26.0);

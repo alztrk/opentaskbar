@@ -43,7 +43,7 @@ fn clock_formats_every_date_style_and_layout() {
     settings.clock_show_seconds = false;
     assert_eq!(format_clock(&clock(), &settings).0, "9:05 AM");
     settings.date_style = ClockDateStyle::Hidden;
-    assert!(format_clock(&clock(), &settings).1.is_empty());
+    assert_eq!(format_clock(&clock(), &settings).1, "");
 }
 
 #[test]
@@ -239,6 +239,6 @@ fn ai_auth_probe_covers_all_seven_providers_with_secret_keys_and_env_hints() {
     assert_eq!(unknown.source, AiAuthSource::None);
     assert!(!unknown.has_token);
     assert!(!unknown.cli_installed);
-    assert!(unknown.secret_key.is_empty());
+    assert_eq!(unknown.secret_key, "");
     assert!(ai_secret_key_for_provider("unknown_ai_provider").is_none());
 }

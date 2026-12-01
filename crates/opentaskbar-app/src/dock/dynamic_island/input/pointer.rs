@@ -155,7 +155,7 @@ impl DynamicIslandWindow {
     }
 
     /// Un-hidden version of `visible_island_rect()`: the real HWND position
-    /// (so a dragged island is honoured) with the auto-hide slide added back.
+    /// (so the configured island position is honoured) with the auto-hide slide added back.
     pub(crate) fn resting_island_rect(&self) -> windows::Win32::Foundation::RECT {
         let rect = self.visible_island_rect();
         let offset = (self.hide_progress * self.hide_slide_px()).round() as i32;
@@ -165,121 +165,6 @@ impl DynamicIslandWindow {
             right: rect.right,
             bottom: rect.bottom + offset,
         }
-    }
-
-    /// HWND origin in physical screen pixels (live `GetWindowRect`, cached bounds fallback).
-    fn current_window_origin(&self) -> (i32, i32) {
-        let mut rc = windows_sys::Win32::Foundation::RECT {
-            left: 0,
-            top: 0,
-            right: 0,
-            bottom: 0,
-        };
-        // SAFETY: `self.hwnd` is this island's live window handle.
-        if unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(self.hwnd as HWND, &mut rc)
-        } != 0
-        {
-            (rc.left, rc.top)
-        } else {
-            self.window_bounds
-                .map_or((self.monitor.left, self.monitor.top), |b| (b.0, b.1))
-        }
-    }
-
-    /// Monitor under a screen point: exact hit test first, then the Win32
-    /// nearest-monitor handle, then the first known monitor.
-    fn monitor_under_point(&self, x: i32, y: i32) -> Option<MonitorInfo> {
-        if let Some(mon) = island_monitor_at_point(&self.all_monitors, x, y) {
-            return Some(mon.clone());
-        }
-        let handle = cursor_monitor_handle();
-        if let Some(mon) = self.all_monitors.iter().find(|m| m.handle == handle) {
-            return Some(mon.clone());
-        }
-        let point = POINT { x, y };
-        // SAFETY: plain value query with a nearest-monitor fallback.
-        let near = unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST) } as usize;
-        self.all_monitors
-            .iter()
-            .find(|m| m.handle == near)
-            .cloned()
-            .or_else(|| {
-                win32::enumerate_monitors()
-                    .into_iter()
-                    .find(|m| m.handle == near)
-            })
-            .or_else(|| win32::enumerate_monitors().into_iter().next())
-    }
-
-    /// Live reposition during a move gesture. The island keeps its original
-    /// monitor's size/DPI until drop; only the HWND origin follows the cursor.
-    fn update_move_drag(&mut self) {
-        let Some(pt) = cursor_pos() else {
-            return;
-        };
-        let (cx, cy) = (pt.x, pt.y);
-        let Some(monitor) = self.monitor_under_point(cx, cy) else {
-            return;
-        };
-        let dx = cx - self.move_start_cursor.0;
-        let dy = cy - self.move_start_cursor.1;
-        let (start_x, start_y) = self.move_start_origin;
-        let (win_w, win_h) = self.window_size_px();
-        let target_origin = (start_x + dx, start_y + dy);
-        let (off_x, off_y) = island_move_offset_dips(target_origin, &monitor);
-        let (x, y) = island_window_origin(
-            &monitor,
-            win_w,
-            win_h,
-            Some(IslandPositionOffset::new(off_x, off_y)),
-        );
-        let bounds = (x, y, win_w, win_h);
-        if self.window_bounds != Some(bounds) {
-            // SAFETY: `self.hwnd` is this island's live window.
-            let ok = unsafe {
-                SetWindowPos(
-                    self.hwnd as HWND,
-                    HWND_TOPMOST,
-                    x,
-                    y,
-                    win_w,
-                    win_h,
-                    SWP_NOACTIVATE | SWP_NOZORDER,
-                )
-            } != 0;
-            if ok {
-                self.window_bounds = Some(bounds);
-            }
-        }
-        self.move_target_device = Some(monitor.device_name.to_ascii_lowercase());
-    }
-
-    /// Commit the drop: move the island to the target monitor, persist the
-    /// offset in its settings slot and let `position_window()` apply it once.
-    fn finish_move_drag(&mut self) {
-        let Some(pt) = cursor_pos() else {
-            return;
-        };
-        let (cx, cy) = (pt.x, pt.y);
-        let Some(monitor) = self.monitor_under_point(cx, cy) else {
-            return;
-        };
-        let (x, y) = self.current_window_origin();
-        let (dx, dy) = island_move_offset_dips((x, y), &monitor);
-        let device = monitor.device_name.clone();
-        if !self.monitor.device_name.eq_ignore_ascii_case(&device) {
-            self.monitor = monitor;
-            self.refresh_hz = win32::monitor_refresh_hz(&device);
-            self.last_fullscreen_scan = None;
-            self.invalidate_surfaces();
-        }
-        let key = self.position_key.clone();
-        self.settings
-            .set_dynamic_island_custom_position(&key, &device, dx, dy);
-        self.save_and_broadcast();
-        self.position_window();
-        self.render_all();
     }
 
     /// Context menus open below the visible island (`MenuEdge::Top`).
@@ -373,41 +258,6 @@ impl DynamicIslandWindow {
         if !self.pointer_inside {
             self.pointer_inside = true;
             self.on_pointer_enter();
-        }
-        if self.move_drag_active {
-            self.update_move_drag();
-            return;
-        }
-
-        // Move gesture: press-and-drag on a non-interactive part of the island.
-        // Buttons, chips, detail actions and overlay buttons own their own
-        // gestures, so this is mutually exclusive with the horizontal page drag.
-        // Checked before the presentation match so a Minimal capsule can move too.
-        if self.pointer_down
-            && !self.is_dragging
-            && self.pressed_btn.is_none()
-            && self.pressed_action.is_none()
-            && self.pressed_chip.is_none()
-            && self.pressed_overlay_btn.is_none()
-            && let Some(pt) = cursor_pos()
-        {
-            let dx = pt.x - self.move_start_cursor.0;
-            let dy = pt.y - self.move_start_cursor.1;
-            let threshold = (ISLAND_MOVE_THRESHOLD_DIPS * dpi).round().max(1.0) as i32;
-            if island_move_threshold_reached(dx, dy, threshold) {
-                self.move_drag_active = true;
-                self.is_dragging = false;
-                self.slide_offset_px = -(self.current_page as f32) * self.viewport_width_px();
-                self.pressed_chip = None;
-                self.hovered_chip = None;
-                self.hovered_btn = None;
-                self.hovered_action = None;
-                self.hovered_widget_sub = None;
-                self.chrome_key.clear();
-                self.render_all();
-                self.update_move_drag();
-                return;
-            }
         }
 
         match self.current_presentation() {
@@ -526,11 +376,6 @@ impl DynamicIslandWindow {
             glass.set_pointer(mx_px, my_px);
         }
         self.pointer_down = true;
-        self.move_drag_active = false;
-        self.move_start_cursor =
-            cursor_pos().map_or((mx_px as i32, my_px as i32), |pt| (pt.x, pt.y));
-        self.move_start_origin = self.current_window_origin();
-        self.move_target_device = None;
         unsafe {
             SetCapture(self.hwnd as HWND);
         }
@@ -575,15 +420,6 @@ impl DynamicIslandWindow {
         self.pointer_down = false;
         self.is_dragging = false;
         self.drag_start_x = 0.0;
-        let was_moving = self.move_drag_active;
-        self.move_drag_active = false;
-        self.move_start_cursor = (0, 0);
-        self.move_target_device = None;
-        if was_moving {
-            // Capture can be lost without a button-up (alt-tab, DWM reset):
-            // persist the last position rather than leaving an unsaved island.
-            self.finish_move_drag();
-        }
         self.pressed_btn = None;
         self.pressed_chip = None;
         self.pressed_action = None;
@@ -598,19 +434,6 @@ impl DynamicIslandWindow {
     }
 
     pub(crate) fn handle_lbutton_up(&mut self, mx_px: f32, my_px: f32) {
-        if self.move_drag_active {
-            // Finalize while the gesture is still marked active: releasing
-            // capture can synchronously deliver WM_CAPTURECHANGED.
-            self.finish_move_drag();
-            self.move_drag_active = false;
-            self.move_start_cursor = (0, 0);
-            self.move_target_device = None;
-            self.pointer_down = false;
-            unsafe {
-                ReleaseCapture();
-            }
-            return;
-        }
         self.pointer_down = false;
         unsafe {
             ReleaseCapture();

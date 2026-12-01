@@ -64,6 +64,59 @@ pub enum DockLayout {
     FullWidth,
 }
 
+/// Dock container silhouette of the curated shell styles. `FloatingPill` is the
+/// classic single pill used by every build before the theme gallery existed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DockShellStyle {
+    #[default]
+    FloatingPill,
+    SplitIslands,
+    FullWidthBar,
+    Bare,
+}
+
+/// Corner geometry source for the dock surface. `Theme` keeps resolving through
+/// `dock_corner_radius` / the size-profile token, so the default reproduces the
+/// exact corner radius rendered today.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DockCornerStyle {
+    #[default]
+    Theme,
+    Capsule,
+    Squircle,
+    Subtle,
+}
+
+/// Optional per-icon container drawn behind each icon. `None` keeps bare icon
+/// cells exactly as rendered before the shell-style settings existed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IconContainerStyle {
+    #[default]
+    None,
+    FrostedBubble,
+    SolidBubble,
+}
+
+/// Shape of the running-app indicator. `Dot` matches the historic dot badge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ActiveIndicatorStyle {
+    #[default]
+    Dot,
+    Bar,
+    Tile,
+}
+
+/// Optical rim treatment of the glass surface. `Sheen` is the classic Clear
+/// Crystal 1 px edge highlight.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GlassRimStyle {
+    #[default]
+    Sheen,
+    GradientRim,
+    SoftHalo,
+    None,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DockContentAlignment {
     Left,
@@ -505,7 +558,7 @@ pub fn is_retired_ai_provider_widget(id: &str) -> bool {
 }
 
 /// All `DockWidgetService` IDs, including the hidden legacy aliases `Date` and `ShowDesktop`.
-pub const SUPPORTED_WIDGET_IDS: [&str; 24] = [
+pub const SUPPORTED_WIDGET_IDS: [&str; 25] = [
     "Clock",
     "Weather",
     "DayProgress",
@@ -528,6 +581,7 @@ pub const SUPPORTED_WIDGET_IDS: [&str; 24] = [
     "QuickSettings",
     "KeyboardLayout",
     "Focus",
+    "Screenshot",
     "Date",
     "ShowDesktop",
 ];
@@ -799,7 +853,7 @@ pub struct DockSettings {
     /// Clear Crystal optical glass blur sigma in DIPs (`0.0..=36.0`, default `9.0`).
     #[serde(default = "default_glass_blur_sigma")]
     pub glass_blur_sigma: f64,
-    /// Clear Crystal color vibrancy multiplier (`0.80..=1.80`, default `1.32`).
+    /// Clear Crystal color vibrancy multiplier (`0.80..=2.00`, default `1.32`).
     #[serde(default = "default_glass_saturation")]
     pub glass_saturation: f64,
     /// Clear Crystal razor 1 px optical edge highlight intensity (`0.0..=1.0`, default `0.88`).
@@ -974,6 +1028,37 @@ pub struct DockSettings {
     #[serde(default)]
     pub animation_fps_cap: i32,
 
+    // ---- Shell style & curated theme presets (theme gallery slice T1) ----
+    // All additive: older settings files deserialize with the exact pre-gallery look.
+    /// Dock container silhouette (default `FloatingPill`).
+    #[serde(default)]
+    pub dock_shell_style: DockShellStyle,
+    /// Corner geometry source of the dock surface (default `Theme`).
+    #[serde(default)]
+    pub dock_corner_style: DockCornerStyle,
+    /// Gap between split islands in DIPs (`0..=200`, default `14`).
+    #[serde(default = "default_island_gap_dips")]
+    pub island_gap_dips: i32,
+    /// Optional per-icon bubble container (default `None` = bare icon cells).
+    #[serde(default)]
+    pub icon_container_style: IconContainerStyle,
+    /// Icon bubble fill opacity (`0.0..=1.0`, default `0.35`).
+    #[serde(default = "default_icon_container_opacity")]
+    pub icon_container_opacity: f64,
+    /// Running-app indicator shape (default `Dot`).
+    #[serde(default)]
+    pub active_indicator_style: ActiveIndicatorStyle,
+    /// Optical rim treatment of the glass surface (default `Sheen`).
+    #[serde(default)]
+    pub glass_rim_style: GlassRimStyle,
+    /// Fine film-grain intensity mixed into the glass fill (`0.0..=1.0`, default `0.0`).
+    #[serde(default)]
+    pub glass_noise: f64,
+    /// Gallery preset currently applied (`None` = fully custom look). Tracked so the
+    /// Settings theme gallery can highlight the active card; not a rendering input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_shell_preset: Option<String>,
+
     /// Unknown keys from other OpenTaskbar builds preserved on round-trip save.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -1131,6 +1216,16 @@ impl Default for DockSettings {
             oled_auto_on_night_light: false,
             ambient_mode_enabled: false,
             animation_fps_cap: 0,
+
+            dock_shell_style: DockShellStyle::FloatingPill,
+            dock_corner_style: DockCornerStyle::Theme,
+            island_gap_dips: default_island_gap_dips(),
+            icon_container_style: IconContainerStyle::None,
+            icon_container_opacity: default_icon_container_opacity(),
+            active_indicator_style: ActiveIndicatorStyle::Dot,
+            glass_rim_style: GlassRimStyle::Sheen,
+            glass_noise: 0.0,
+            active_shell_preset: None,
 
             extra: Map::new(),
         }

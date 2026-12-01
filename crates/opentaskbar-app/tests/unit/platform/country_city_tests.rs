@@ -48,7 +48,10 @@ fn countriesnow_payload_parser() {
     let payload = r#"{"data":["Izmir","Ankara","Izmir","","Antalya"]}"#;
     let parsed = parse_cities_payload(payload);
     assert_eq!(parsed, vec!["Ankara", "Antalya", "Izmir"]);
-    assert!(parse_cities_payload("not json").is_empty());
+    assert_eq!(
+        parse_cities_payload("not json"),
+        [] as [std::string::String; 0]
+    );
 }
 
 #[test]
@@ -73,7 +76,10 @@ fn countriesnow_countries_parser() {
         3,
         "duplicates and invalid codes must be dropped"
     );
-    assert!(parse_countries_payload("not json").is_empty());
+    assert_eq!(
+        parse_countries_payload("not json"),
+        [] as [(std::string::String, std::string::String); 0]
+    );
     assert!(countries().len() >= 240);
 }
 

@@ -366,8 +366,11 @@ fn background_pin_moves_only_the_explicitly_selected_legacy_pin() {
     assert_eq!(settings.pin_order.as_deref(), Some(&[other][..]));
 
     update_background_pin(&mut settings, &path.to_lowercase(), false);
-    assert!(settings.user_pinned_background_apps.is_empty());
-    assert!(settings.user_unpinned_apps.is_empty());
+    assert_eq!(
+        settings.user_pinned_background_apps,
+        [] as [std::string::String; 0]
+    );
+    assert_eq!(settings.user_unpinned_apps, [] as [std::string::String; 0]);
 }
 
 #[test]
@@ -382,6 +385,7 @@ fn compact_pins_fit_before_the_background_button_and_overflow_on_narrow_monitors
     let count = visible_tray_pin_count(&settings, 3, 570.0);
     assert!(count > 0 && count < settings.user_pinned_background_apps.len());
     assert_eq!(visible_tray_pin_count(&settings, 3, 1920.0), 12);
+    assert!(visible_tray_pin_count(&settings, 80, 900.0) > 0);
     let tray = (500.0, 20.0, 500.0 + base, 70.0);
     let gap = widget_gap(&settings);
     let last = tray_pin_rect(tray, cell, gap, count, count - 1);
@@ -2494,7 +2498,7 @@ fn empty_exe_and_aumid_windows_isolate_by_hwnd_and_keep_hwnd_icon_key() {
 
     let slots = build_slots_for(&[], &[taskmgr, regedit], &[], &DockSettings::default());
     assert_eq!(slots.len(), 2);
-    assert!(slots[0].icon_source.is_empty());
+    assert_eq!(slots[0].icon_source, "");
     assert_eq!(slot_icon_key(&slots[0]).as_deref(), Some("hwnd:901"));
     assert_eq!(slot_icon_key(&slots[1]).as_deref(), Some("hwnd:902"));
 }
@@ -2805,7 +2809,10 @@ fn resolve_dock_monitors_handles_primary_default_and_all_monitors() {
         resolve_dock_monitors(&monitors, &mirror_only),
         vec![(m1, true), (m2, false)]
     );
-    assert!(resolve_dock_monitors(&[], &all).is_empty());
+    assert_eq!(
+        resolve_dock_monitors(&[], &all),
+        [] as [(crate::platform::win32::MonitorInfo, bool); 0]
+    );
 }
 
 #[test]
@@ -3103,7 +3110,8 @@ fn collapsed_ai_chip_reports_the_five_hour_limit() {
     let (caption, value) =
         compact_ai_summary(&ai_rows(&[("7d", Some(0.91)), ("5h", Some(0.374))])).expect("ai chip");
     assert_eq!(caption, "5h");
-    assert!(value.contains("37"), "{value}");
+    // 37.4% used leaves 63%.
+    assert!(value.contains("63"), "{value}");
 
     // No reading yet is a dash, never a made-up zero.
     let (_, value) = compact_ai_summary(&ai_rows(&[("5h", None)])).expect("ai chip");
@@ -3124,6 +3132,8 @@ fn collapsed_ai_chip_reports_the_five_hour_limit() {
 #[test]
 fn collapsed_ai_chip_width_moves_between_summary_and_full() {
     assert_eq!(compact_ai_width("37%"), AI_COMPACT_MIN_WIDTH_DIPS);
+    // An unused quota reads 100%, which needs more room than the minimum.
+    assert!(compact_ai_width("100%") > AI_COMPACT_MIN_WIDTH_DIPS);
     assert!(compact_ai_width("$1,234.56") > AI_COMPACT_MIN_WIDTH_DIPS);
     assert_eq!(
         compact_ai_width("a very long balance"),

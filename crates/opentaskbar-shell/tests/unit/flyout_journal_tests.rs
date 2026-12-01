@@ -31,7 +31,7 @@ fn journal_and_tmp_paths_match_the_shared_reference_contract() {
 fn round_trip_and_upsert() {
     let path = test_path("round-trip");
     clear_from(&path);
-    assert!(read_from(&path).is_empty());
+    assert_eq!(read_from(&path), [] as [FlyoutPosition; 0]);
 
     write_all_to(
         &path,
@@ -83,7 +83,7 @@ fn round_trip_and_upsert() {
     );
     assert_eq!(read_from(&path)[0].left, 10);
     clear_from(&path);
-    assert!(read_from(&path).is_empty());
+    assert_eq!(read_from(&path), [] as [FlyoutPosition; 0]);
 }
 
 #[test]

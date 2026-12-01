@@ -7,8 +7,7 @@ impl SettingsView {
         let pal = crate::design::active_palette(is_dark);
         let c_rgba = |c: (u8, u8, u8), a: u8| rgba(crate::design::gpui_rgba(c, a));
         let widget_surface = ThemeManager::get_surface(SurfaceKind::Widget);
-        let chip_height =
-            crate::design::widget_height_dips(settings::effective_height(&self.settings));
+        let chip_height = crate::dock::layout::size_profile(&self.settings).cell;
         let chip_radius = crate::dock::dcomp::preview_chip_radius(chip_height);
         let chip_width = self.widget_runtime.widget_width_dips_for_density(
             id,
@@ -29,8 +28,162 @@ impl SettingsView {
         };
         let chip_bd = if is_dark { 0xffffff1c } else { 0x00000016 };
         let track_bg = if is_dark { 0xffffff1f } else { 0x00000018 };
+        let mut spec = self.widget_runtime.chip_spec(id, &self.settings, is_dark);
+        // Sample values are local to Settings. Never write them to telemetry or
+        // provider authentication state, and preserve real values when available.
+        let mut sample = false;
+        match &mut spec {
+            WidgetChipSpec::Weather {
+                available,
+                icon_color,
+                is_rain,
+                temp,
+                place,
+                condition,
+                today_range,
+            } if !*available => {
+                sample = true;
+                *available = true;
+                *icon_color = pal.warning;
+                *is_rain = false;
+                "22°".clone_into(temp);
+                if place.is_empty() {
+                    *place = loc::t("WidgetWeather");
+                }
+                *condition = loc::t("WeatherClear");
+                *today_range = Some("18° / 24°".to_owned());
+            }
+            WidgetChipSpec::BatteryLiquid {
+                present,
+                percent,
+                charging,
+                ..
+            } if !*present => {
+                sample = true;
+                *present = true;
+                *percent = 78;
+                *charging = true;
+            }
+            WidgetChipSpec::Bluetooth { devices } if devices.is_empty() => {
+                sample = true;
+                devices.push((
+                    widgets::telemetry::BluetoothDeviceKind::Mouse,
+                    84,
+                    false,
+                    false,
+                ));
+                devices.push((
+                    widgets::telemetry::BluetoothDeviceKind::Generic,
+                    62,
+                    false,
+                    false,
+                ));
+            }
+            WidgetChipSpec::Storage { drives } if drives.is_empty() => {
+                sample = true;
+                drives.push(("C:".to_owned(), "156 / 256 GB".to_owned()));
+                drives.push(("D:".to_owned(), "210 / 512 GB".to_owned()));
+            }
+            WidgetChipSpec::SystemStats { columns } => {
+                use crate::dock::dcomp::SystemStatColumn;
+                if columns.is_empty() || columns.iter().all(|column| column.ratio == 0.0) {
+                    sample = true;
+                    columns.clear();
+                    for (key, pct, color) in [
+                        ("StatsCpuShort", 24, pal.widget_blue),
+                        ("StatsRamShort", 50, pal.widget_accent),
+                    ] {
+                        columns.push(SystemStatColumn {
+                            label: loc::t(key),
+                            value_text: widgets::format_percent(pct),
+                            ratio: pct as f32 / 100.0,
+                            bar_color: color,
+                            warm_text: false,
+                        });
+                    }
+                }
+            }
+            WidgetChipSpec::NetSpeed {
+                down,
+                up,
+                down_history,
+                up_history,
+            } if down_history.is_empty() || up_history.is_empty() => {
+                sample = true;
+                "12.4 MB/s".clone_into(down);
+                "2.1 MB/s".clone_into(up);
+                *down_history = vec![0.25, 0.6, 0.45, 0.8, 0.5, 0.9, 0.7, 0.55];
+                *up_history = vec![0.2, 0.3, 0.5, 0.25, 0.4, 0.6, 0.3, 0.45];
+            }
+            WidgetChipSpec::Media {
+                title,
+                artist,
+                position_text,
+                duration_text,
+                progress,
+            } if title.is_empty() || *title == loc::t("MediaNothingPlaying") => {
+                sample = true;
+                "Midnight Drive".clone_into(title);
+                *artist = loc::t("WidgetPreviewSampleData");
+                "1:24".clone_into(position_text);
+                "3:42".clone_into(duration_text);
+                *progress = 0.38;
+            }
+            WidgetChipSpec::AiDual { rows, .. } => {
+                for (index, (_, used, color, reset)) in rows.iter_mut().enumerate() {
+                    if used.is_none() {
+                        sample = true;
+                        *used = Some(if index == 0 { 0.36 } else { 0.62 });
+                        *color = pal.accent;
+                        "2h".clone_into(reset);
+                    }
+                }
+            }
+            WidgetChipSpec::AiOpenCode { columns } => {
+                for (_, value, used, color, reset) in columns {
+                    if used.is_none() {
+                        sample = true;
+                        *value = widgets::format_percent(58);
+                        *used = Some(0.42);
+                        *color = pal.accent;
+                        "2h".clone_into(reset);
+                    }
+                }
+            }
+            WidgetChipSpec::AiCopilot {
+                value_text,
+                meta_text,
+                used,
+                ..
+            } if used.is_none() => {
+                sample = true;
+                *value_text = widgets::format_percent(58);
+                "2h".clone_into(meta_text);
+                *used = Some(0.42);
+            }
+            WidgetChipSpec::AiBalance { value_text, .. } if value_text.as_str() == "—" => {
+                sample = true;
+                "$12.50".clone_into(value_text);
+            }
+            WidgetChipSpec::Custom { value, .. } if value.is_empty() || value.as_str() == "—" => {
+                sample = true;
+                "42".clone_into(value);
+            }
+            _ => {}
+        }
+        let chip_width = if sample {
+            chip_width.max(match &spec {
+                WidgetChipSpec::Weather { .. }
+                | WidgetChipSpec::Storage { .. }
+                | WidgetChipSpec::AiOpenCode { .. } => 200.0,
+                WidgetChipSpec::Media { .. } => 176.0,
+                _ => 136.0,
+            })
+        } else {
+            chip_width
+        };
         let chip = |inner: gpui::Div| -> AnyElement {
-            div()
+            let content = div()
                 .w(px(chip_width))
                 .h(px(chip_height))
                 .flex_shrink_0()
@@ -45,11 +198,9 @@ impl SettingsView {
                 .items_center()
                 .gap(px(8.0))
                 .overflow_hidden()
-                .child(inner)
-                .into_any_element()
+                .child(inner);
+            content.into_any_element()
         };
-
-        let spec = self.widget_runtime.chip_spec(id, &self.settings, is_dark);
         let meter = |ratio: f32, col: (u8, u8, u8), bar_w: f32, height: f32| {
             let Some(fill_w) = preview_meter_fill_width(ratio, bar_w) else {
                 return div()
@@ -78,7 +229,7 @@ impl SettingsView {
         let mini_bar = |ratio, col, width| meter(ratio, col, width, 4.0);
         let storage_bar = |ratio, col, width| meter(ratio, col, width, 2.0);
         let quota_bar = |ratio: Option<f32>, col, width| match ratio {
-            Some(value) => mini_bar(value, col, width),
+            Some(value) => mini_bar(crate::design::remaining_quota_ratio(value), col, width),
             None => div()
                 .w(px(width))
                 .text_size(px(fonts::scaled_size(9.0)))
@@ -107,32 +258,7 @@ impl SettingsView {
         let vcol = |gap: f32| div().flex().flex_col().gap(px(gap));
         let fg = t.dock_preview_fg;
         let sub = t.dock_preview_sub;
-        let ai_data_missing = match &spec {
-            WidgetChipSpec::AiDual { rows, .. } => rows.iter().all(|row| row.1.is_none()),
-            WidgetChipSpec::AiOpenCode { columns } => {
-                columns.iter().all(|column| column.2.is_none())
-            }
-            WidgetChipSpec::AiCopilot { used, .. } => used.is_none(),
-            WidgetChipSpec::AiBalance { value_text, .. } => value_text == "—",
-            _ => false,
-        };
-        if id.starts_with("aiusage_") && ai_data_missing {
-            let auth = widgets::telemetry::ai_auth_probe(id);
-            let status = if auth.env_override || auth.has_token {
-                loc::t("SystemDataUnavailable")
-            } else {
-                loc::t("AiUsageAccountSignInRequired")
-            };
-            return chip(
-                hrow(7.0)
-                    // Keep the provider's real brand mark even while its quota is unknown: the
-                    // preview must still identify which provider card it belongs to.
-                    .child(ai_brand_badge(id, widgets::ai_provider_color(id), is_dark))
-                    .child(txt(10.0, sub, status)),
-            );
-        }
-
-        match spec {
+        let preview = match spec {
             WidgetChipSpec::Clock {
                 time,
                 date,
@@ -370,7 +496,7 @@ impl SettingsView {
                     )
                 } else {
                     let ratio = (percent as f32 / 100.0).clamp(0.04, 1.0);
-                    let fill_col = if percent <= 20 {
+                    let fill_col = if percent <= 25 {
                         (0xec, 0x5e, 0x6c)
                     } else if percent <= 50 {
                         (0xf2, 0xb8, 0x4e)
@@ -395,7 +521,7 @@ impl SettingsView {
                     };
                     div()
                         .w(px(96.0))
-                        .h(px(42.0))
+                        .h(px(chip_height))
                         .p(px(4.0))
                         .rounded(px(12.0))
                         .bg(rgba(chip_bg))
@@ -494,7 +620,15 @@ impl SettingsView {
                     chip(div().h_full().flex().items_center().gap(px(0.0)).children(
                         drives.into_iter().take(3).enumerate().map(
                             |(index, (letter, capacity))| {
-                                let ratio = widgets::chip_storage_ratio(&letter);
+                                let ratio = if sample {
+                                    Some(if index == 0 {
+                                        156.0 / 256.0
+                                    } else {
+                                        210.0 / 512.0
+                                    })
+                                } else {
+                                    widgets::chip_storage_ratio(&letter)
+                                };
                                 let pct = ratio.map(|r| (r * 100.0).round() as u32);
                                 let bar_color = match pct {
                                     Some(used) if used >= 90 => pal.danger,
@@ -779,6 +913,23 @@ impl SettingsView {
                 }
                 chip(inner)
             }
+        };
+        if sample {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(3.0))
+                .child(preview)
+                .child(
+                    div()
+                        .text_size(px(fonts::scaled_size(9.0)))
+                        .text_color(rgba(t.dock_preview_sub))
+                        .child(loc::t("WidgetPreviewSampleData")),
+                )
+                .into_any_element()
+        } else {
+            preview
         }
     }
 }

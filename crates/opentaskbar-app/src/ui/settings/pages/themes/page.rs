@@ -6,6 +6,10 @@ use crate::ui::settings::*;
 
 use crate::ui::settings::pages::themes::ThemeCardSpec;
 
+use opentaskbar_core::settings::{
+    ActiveIndicatorStyle, DockCornerStyle, DockShellStyle, GlassRimStyle, IconContainerStyle,
+};
+
 impl SettingsView {
     pub(crate) fn render_themes(
         &self,
@@ -148,6 +152,10 @@ impl SettingsView {
         gallery_rows.push(grid.into_any_element());
 
         let mut out: Vec<AnyElement> = vec![
+            // -----------------------------------------------------------------
+            // SECTION 0: Theme Gallery — 15 curated shell presets with live previews
+            // -----------------------------------------------------------------
+            self.render_theme_gallery(t, is_dark, cx),
             section_card(t, loc::t("ThemePack"), gallery_rows).into_any_element(),
             // -----------------------------------------------------------------
             // SECTION 2: Live Theme Studio & Custom Theme Creator
@@ -236,6 +244,208 @@ impl SettingsView {
             ),
         ];
 
+        // Dock shell shape & glass optics: the exact vocabulary the gallery presets use, exposed
+        // for hand-crafted looks. Any manual tweak drops the preset tag, so the dock reads as
+        // custom instead of pretending a curated preset is still active.
+        let shell_style_dd = self.enum_dropdown_win(
+            "themes-shell-style",
+            t,
+            vec![
+                (
+                    loc::t("ShellStyleFloatingPill"),
+                    DockShellStyle::FloatingPill,
+                ),
+                (
+                    loc::t("ShellStyleSplitIslands"),
+                    DockShellStyle::SplitIslands,
+                ),
+                (
+                    loc::t("ShellStyleFullWidthBar"),
+                    DockShellStyle::FullWidthBar,
+                ),
+                (loc::t("ShellStyleBare"), DockShellStyle::Bare),
+            ],
+            self.settings.dock_shell_style,
+            |this, style, win, cx| {
+                if this.settings.dock_shell_style != style {
+                    this.settings.dock_shell_style = style;
+                    this.settings.active_shell_preset = None;
+                    this.apply_theme_change(Some(win), false, cx);
+                }
+            },
+            cx,
+        );
+        let corner_style_dd = self.enum_dropdown_win(
+            "themes-corner-style",
+            t,
+            vec![
+                (loc::t("CornerStyleTheme"), DockCornerStyle::Theme),
+                (loc::t("CornerStyleCapsule"), DockCornerStyle::Capsule),
+                (loc::t("CornerStyleSquircle"), DockCornerStyle::Squircle),
+                (loc::t("CornerStyleSubtle"), DockCornerStyle::Subtle),
+            ],
+            self.settings.dock_corner_style,
+            |this, style, win, cx| {
+                if this.settings.dock_corner_style != style {
+                    this.settings.dock_corner_style = style;
+                    this.settings.active_shell_preset = None;
+                    this.apply_theme_change(Some(win), false, cx);
+                }
+            },
+            cx,
+        );
+        let icon_container_dd = self.enum_dropdown_win(
+            "themes-icon-container",
+            t,
+            vec![
+                (loc::t("IconContainerNone"), IconContainerStyle::None),
+                (
+                    loc::t("IconContainerFrostedBubble"),
+                    IconContainerStyle::FrostedBubble,
+                ),
+                (
+                    loc::t("IconContainerSolidBubble"),
+                    IconContainerStyle::SolidBubble,
+                ),
+            ],
+            self.settings.icon_container_style,
+            |this, style, win, cx| {
+                if this.settings.icon_container_style != style {
+                    this.settings.icon_container_style = style;
+                    this.settings.active_shell_preset = None;
+                    this.apply_theme_change(Some(win), false, cx);
+                }
+            },
+            cx,
+        );
+        let indicator_dd = self.enum_dropdown_win(
+            "themes-active-indicator",
+            t,
+            vec![
+                (loc::t("ActiveIndicatorDot"), ActiveIndicatorStyle::Dot),
+                (loc::t("ActiveIndicatorBar"), ActiveIndicatorStyle::Bar),
+                (loc::t("ActiveIndicatorTile"), ActiveIndicatorStyle::Tile),
+            ],
+            self.settings.active_indicator_style,
+            |this, style, win, cx| {
+                if this.settings.active_indicator_style != style {
+                    this.settings.active_indicator_style = style;
+                    this.settings.active_shell_preset = None;
+                    this.apply_theme_change(Some(win), false, cx);
+                }
+            },
+            cx,
+        );
+        let rim_dd = self.enum_dropdown_win(
+            "themes-glass-rim",
+            t,
+            vec![
+                (loc::t("GlassRimSheen"), GlassRimStyle::Sheen),
+                (loc::t("GlassRimGradientRim"), GlassRimStyle::GradientRim),
+                (loc::t("GlassRimSoftHalo"), GlassRimStyle::SoftHalo),
+                (loc::t("GlassRimNone"), GlassRimStyle::None),
+            ],
+            self.settings.glass_rim_style,
+            |this, style, win, cx| {
+                if this.settings.glass_rim_style != style {
+                    this.settings.glass_rim_style = style;
+                    this.settings.active_shell_preset = None;
+                    this.apply_theme_change(Some(win), false, cx);
+                }
+            },
+            cx,
+        );
+        let island_gap = self.settings.island_gap_dips.clamp(0, 64);
+        let container_pct =
+            (self.settings.icon_container_opacity.clamp(0.0, 1.0) * 100.0).round() as i32;
+        color_mode_rows.extend([
+            crate::ui::components::setting_row(
+                t,
+                Some("\u{E7F4}"),
+                loc::t("ShellStyleLabel"),
+                shell_style_dd,
+            )
+            .into_any_element(),
+            crate::ui::components::setting_row(
+                t,
+                Some("\u{F158}"),
+                loc::t("CornerStyleLabel"),
+                corner_style_dd,
+            )
+            .into_any_element(),
+            dim_when(
+                self.settings.dock_shell_style != DockShellStyle::SplitIslands,
+                crate::ui::components::setting_row(
+                    t,
+                    Some("\u{E71E}"),
+                    loc::t("IslandGapLabel"),
+                    self.setting_slider(
+                        "island-gap",
+                        t,
+                        island_gap as f32 / 64.0,
+                        65,
+                        loc::t_fmt("PixelsValue", &[&island_gap.to_string()]),
+                        |this, i, win, cx| {
+                            let next = (i as i32).clamp(0, 64);
+                            if this.settings.island_gap_dips != next {
+                                this.settings.island_gap_dips = next;
+                                this.settings.active_shell_preset = None;
+                                this.apply_theme_change(Some(win), false, cx);
+                            }
+                        },
+                        cx,
+                    ),
+                ),
+            )
+            .into_any_element(),
+            crate::ui::components::setting_row(
+                t,
+                Some("\u{E8B0}"),
+                loc::t("IconContainerLabel"),
+                icon_container_dd,
+            )
+            .into_any_element(),
+            dim_when(
+                self.settings.icon_container_style == IconContainerStyle::None,
+                crate::ui::components::setting_row(
+                    t,
+                    Some("\u{E771}"),
+                    loc::t("IconContainerOpacityLabel"),
+                    self.setting_slider(
+                        "icon-bubble-opacity",
+                        t,
+                        self.settings.icon_container_opacity.clamp(0.0, 1.0) as f32,
+                        21,
+                        loc::t_fmt("OpacityPercent", &[&container_pct.to_string()]),
+                        |this, i, win, cx| {
+                            let next = (i as f64 * 0.05).clamp(0.0, 1.0);
+                            if (this.settings.icon_container_opacity - next).abs() > 0.001 {
+                                this.settings.icon_container_opacity = next;
+                                this.settings.active_shell_preset = None;
+                                this.apply_theme_change(Some(win), false, cx);
+                            }
+                        },
+                        cx,
+                    ),
+                ),
+            )
+            .into_any_element(),
+            crate::ui::components::setting_row(
+                t,
+                Some("\u{E945}"),
+                loc::t("ActiveIndicatorLabel"),
+                indicator_dd,
+            )
+            .into_any_element(),
+            crate::ui::components::setting_row(
+                t,
+                Some("\u{E706}"),
+                loc::t("GlassRimLabel"),
+                rim_dd,
+            )
+            .into_any_element(),
+        ]);
+
         let any_glass = self.settings.dock_background == SurfaceBackground::Glass
             || self.settings.dynamic_island_background == SurfaceBackground::Glass
             || self.settings.menu_background == SurfaceBackground::Glass
@@ -243,8 +453,9 @@ impl SettingsView {
             || self.settings.settings_background == SurfaceBackground::Glass;
         if any_glass {
             let blur_px = self.settings.glass_blur_sigma.clamp(0.0, 36.0).round() as i32;
-            let sat_pct = (self.settings.glass_saturation.clamp(0.8, 1.8) * 100.0).round() as i32;
+            let sat_pct = (self.settings.glass_saturation.clamp(0.8, 2.0) * 100.0).round() as i32;
             let edge_pct = (self.settings.glass_edge_glow.clamp(0.0, 1.0) * 100.0).round() as i32;
+            let noise_pct = (self.settings.glass_noise.clamp(0.0, 1.0) * 100.0).round() as i32;
             color_mode_rows.extend([
                 self.target_row(
                     "GlassBlurLabel",
@@ -276,13 +487,14 @@ impl SettingsView {
                     self.setting_slider(
                         "glass-sat",
                         t,
-                        ((self.settings.glass_saturation.clamp(0.8, 1.8) as f32) - 0.8) / 1.0,
-                        26,
+                        ((self.settings.glass_saturation.clamp(0.8, 2.0) as f32) - 0.8) / 1.2,
+                        31,
                         loc::t_fmt("OpacityPercent", &[&sat_pct.to_string()]),
                         |this, i, win, cx| {
-                            let next = (0.80 + (i as f64) * 0.04).clamp(0.80, 1.80);
+                            let next = (0.80 + (i as f64) * 0.04).clamp(0.80, 2.0);
                             if (this.settings.glass_saturation - next).abs() > 0.001 {
                                 this.settings.glass_saturation = next;
+                                this.settings.active_shell_preset = None;
                                 this.sync_settings_glass(win);
                                 this.auto_save(cx);
                             }
@@ -328,6 +540,28 @@ impl SettingsView {
                         }),
                     ),
                 ),
+                crate::ui::components::setting_row(
+                    t,
+                    Some("\u{EB42}"),
+                    loc::t("GlassNoiseLabel"),
+                    self.setting_slider(
+                        "glass-noise",
+                        t,
+                        self.settings.glass_noise.clamp(0.0, 1.0) as f32,
+                        21,
+                        loc::t_fmt("OpacityPercent", &[&noise_pct.to_string()]),
+                        |this, i, win, cx| {
+                            let next = (i as f64 * 0.05).clamp(0.0, 1.0);
+                            if (this.settings.glass_noise - next).abs() > 0.001 {
+                                this.settings.glass_noise = next;
+                                this.settings.active_shell_preset = None;
+                                this.apply_theme_change(Some(win), false, cx);
+                            }
+                        },
+                        cx,
+                    ),
+                )
+                .into_any_element(),
             ]);
         }
         out.push(section_card(t, loc::t("SectionTheme"), color_mode_rows).into_any_element());
@@ -587,14 +821,17 @@ impl SettingsView {
                         let mut font_options: Vec<DropdownOption> =
                             Vec::with_capacity(self.installed_fonts.len() + 1);
                         let native_entity = cx.entity().downgrade();
+                        let default_face = fonts::native_ui_face();
+                        let default_selected = self.settings.ui_font_family.trim().is_empty()
+                            || self
+                                .settings
+                                .ui_font_family
+                                .eq_ignore_ascii_case(default_face);
                         font_options.push(DropdownOption {
-                            label: SharedString::from(loc::t_fmt(
-                                "FontNativeWithWindows",
-                                &[fonts::native_ui_face()],
-                            )),
+                            label: SharedString::from(default_face),
                             flag_path: None,
                             glyph: None,
-                            selected: self.settings.ui_font_family.trim().is_empty(),
+                            selected: default_selected,
                             on_select: std::rc::Rc::new(move |_win, app| {
                                 let _ = native_entity.update(app, |this, cx| {
                                     this.open_dropdown = None;
@@ -606,6 +843,9 @@ impl SettingsView {
                             }),
                         });
                         for name in &self.installed_fonts {
+                            if name.eq_ignore_ascii_case(default_face) {
+                                continue;
+                            }
                             let selected = self.settings.ui_font_family.eq_ignore_ascii_case(name);
                             let family = name.clone();
                             let entity = cx.entity().downgrade();

@@ -198,7 +198,9 @@ impl WidgetRuntime {
                 .unwrap_or_default();
             let ring = resolved_ai_usage_ring(settings, ai.id);
             let ordered = order_ai_windows(&snap.windows, ring);
-            let bar_accent = |used: f32| -> Rgb { design::meter_color(&pal, used) };
+            let bar_accent = |used: f32| -> Rgb {
+                design::level_color(&pal, design::remaining_quota_ratio(used))
+            };
             return match ai.id {
                 "aiusage_claude" | "aiusage_codex" => {
                     let s_win = snap.windows.iter().find(|w| w.label == "5h");
@@ -267,14 +269,13 @@ impl WidgetRuntime {
                         .into_iter()
                         .map(|lbl| {
                             if let Some(w) = snap.windows.iter().find(|w| w.label == lbl) {
-                                let col = if w.used >= 0.75 {
-                                    bar_accent(w.used)
-                                } else {
-                                    pal.success
-                                };
+                                let col = bar_accent(w.used);
                                 (
                                     lbl.to_owned(),
-                                    format_percent((w.used * 100.0).round() as u32),
+                                    format_percent(
+                                        (design::remaining_quota_ratio(w.used) * 100.0).round()
+                                            as u32,
+                                    ),
                                     Some(w.used),
                                     col,
                                     w.reset_text.clone(),
@@ -303,13 +304,11 @@ impl WidgetRuntime {
                 "aiusage_copilot" => {
                     let brand = ai_provider_color_for_theme("aiusage_copilot", is_dark);
                     if let Some(w) = ordered.first() {
-                        let col = if w.used >= 0.75 {
-                            bar_accent(w.used)
-                        } else {
-                            brand
-                        };
+                        let col = bar_accent(w.used);
                         WidgetChipSpec::AiCopilot {
-                            value_text: format_percent((w.used * 100.0).round() as u32),
+                            value_text: format_percent(
+                                (design::remaining_quota_ratio(w.used) * 100.0).round() as u32,
+                            ),
                             meta_text: w.reset_text.clone(),
                             used: Some(w.used),
                             bar_color: col,
@@ -1022,12 +1021,16 @@ impl WidgetRuntime {
                     DirectClickOutcome::OpenFlyout
                 }
             }
+            "screenshot" => on_click_screenshot(),
             "battery" => {
                 // Exact reference BatteryWidget.OpenPowerSettingsAction (no flyout).
                 launch("ms-settings:batterysaver");
                 DirectClickOutcome::Handled
             }
-            "bluetoothbattery" => DirectClickOutcome::OpenFlyout,
+            "bluetoothbattery" => {
+                launch("ms-settings:bluetooth");
+                DirectClickOutcome::Handled
+            }
             "clock" | "audio" | "weather" | "dayprogress" | "stats" | "netspeed" | "storage"
             | "keyboard" | "stacks" | "groups" | "clipboard" | "shelf" | "todo" => {
                 DirectClickOutcome::OpenFlyout
@@ -1175,7 +1178,7 @@ mod chip_behavior_tests {
         let (primary_rows, _) = build_storage_chip_drives(&drives, true, false);
         assert_eq!(primary_rows.len(), 1);
         assert_eq!(primary_rows[0].0, "C:");
-        assert!(!primary_rows[0].1.is_empty());
+        assert_ne!(primary_rows[0].1, "");
 
         // Normal density: shows both C: and D: with full `free / total` capacity pair.
         let (full_rows, _) = build_storage_chip_drives(&drives, false, false);
@@ -1185,12 +1188,12 @@ mod chip_behavior_tests {
     }
 
     #[test]
-    fn media_body_is_handled_while_bt_and_dayprogress_open_flyouts() {
+    fn media_and_bluetooth_are_flyout_free_while_dayprogress_opens_flyout() {
         let mut runtime = WidgetRuntime::default();
         let mut settings = DockSettings::default();
-        // Media is deliberately flyout-free; the other two still have flyouts.
+        // Media and Bluetooth are deliberately flyout-free.
         assert!(!widget_has_flyout("media"));
-        assert!(widget_has_flyout("bluetoothbattery"));
+        assert!(!widget_has_flyout("bluetoothbattery"));
         assert!(widget_has_flyout("dayprogress"));
 
         // Media body clicks are handled in place (no flyout); transport controls execute directly.
@@ -1198,11 +1201,19 @@ mod chip_behavior_tests {
             runtime.handle_direct_click("media", 20.0, 244.0, &mut settings),
             DirectClickOutcome::Handled
         );
-        // Bluetooth Battery and Day Progress open their flyouts.
+        // Capture the URI without opening Windows Settings during tests.
+        let launched = std::cell::RefCell::new(Vec::new());
         assert_eq!(
-            runtime.handle_direct_click("bluetoothbattery", 20.0, 140.0, &mut settings),
-            DirectClickOutcome::OpenFlyout
+            runtime.handle_direct_click_with_launcher(
+                "bluetoothbattery",
+                20.0,
+                140.0,
+                &mut settings,
+                |uri| launched.borrow_mut().push(uri.to_owned()),
+            ),
+            DirectClickOutcome::Handled
         );
+        assert_eq!(*launched.borrow(), vec!["ms-settings:bluetooth".to_owned()]);
         assert_eq!(
             runtime.handle_direct_click("dayprogress", 20.0, 102.0, &mut settings),
             DirectClickOutcome::OpenFlyout

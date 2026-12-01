@@ -51,15 +51,44 @@ impl IslandOverlayButton {
     }
 }
 
-/// Widget chip chrome. Dock cards keep the frosted card; the Dynamic Island draws
-/// frameless chips that sit directly inside the island capsule.
+/// Widget chip chrome for standard cards, glass dock shells, and the Dynamic Island.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChipChrome {
     /// Standard dock widget card (`draw_chip_card`).
     Card,
+    /// Translucent chip for a shared glass shell.
+    Glass,
+    /// Self-backed frosted pill for a dock without a shared shell.
+    FrostedPill,
     /// Frameless Dynamic Island chip: no card at rest, a subtle 12 DIP rounded
     /// hover/press pill only while hovered or pressed.
     Bare,
+}
+
+pub(crate) const GLASS_CHIP_RADIUS_DIPS: f32 = 12.0;
+
+impl ChipChrome {
+    pub(crate) fn for_dock(settings: &opentaskbar_core::settings::DockSettings) -> Self {
+        use opentaskbar_core::settings::{DockShellStyle, GlassRimStyle, SurfaceBackground};
+
+        if settings.dock_shell_style == DockShellStyle::Bare {
+            Self::FrostedPill
+        } else if settings.dock_shell_style == DockShellStyle::SplitIslands
+            || matches!(
+                settings.glass_rim_style,
+                GlassRimStyle::GradientRim | GlassRimStyle::SoftHalo
+            )
+            || settings
+                .active_shell_preset
+                .as_deref()
+                .and_then(design::shell_style::find_shell_preset)
+                .is_some_and(|preset| preset.surface == SurfaceBackground::Glass)
+        {
+            Self::Glass
+        } else {
+            Self::Card
+        }
+    }
 }
 
 /// Theme-pack widget card overrides resolved once per chip render. `None` fields keep
@@ -324,6 +353,22 @@ pub struct ChipCollapse<'a> {
 }
 
 impl WidgetChipSpec {
+    pub(crate) fn write_dock_surface_key(
+        &self,
+        out: &mut String,
+        (width, height): (f32, f32),
+        is_dark: bool,
+        (border_rgb, border_width): (Option<Rgb>, f32),
+        interaction: WidgetInteraction,
+        chrome: ChipChrome,
+    ) {
+        self.write_cache_key(out);
+        let _ = write!(
+            out,
+            "|{width:.1}|{height:.1}|{is_dark}|{border_rgb:?}|{border_width}|{interaction:?}|{chrome:?}",
+        );
+    }
+
     /// Writes the spec and any side-channel chip visual hints into a reusable buffer so per-widget
     /// refresh invalidates cached surfaces without extra allocations.
     pub fn write_cache_key(&self, out: &mut String) {
@@ -517,7 +562,11 @@ impl WidgetChipSpec {
                 .map(|(name, used, _, reset)| {
                     let pct = used.map_or_else(
                         || opentaskbar_core::i18n::t("SystemDataUnavailable"),
-                        |value| crate::widgets::format_percent((value * 100.0).round() as u32),
+                        |value| {
+                            crate::widgets::format_percent(
+                                (design::remaining_quota_ratio(value) * 100.0).round() as u32,
+                            )
+                        },
                     );
                     line(name, format!("{pct} · {reset}"))
                 })
@@ -769,6 +818,23 @@ pub struct PillNodes {
     pub center: VisualNode,
     pub right: VisualNode,
     pub cap_w_px: f32,
+}
+
+impl PillNodes {
+    pub(crate) fn position(&self, x: f32, y: f32, width: f32) {
+        let cap = self.cap_w_px.min((width - 1.0).max(0.0) * 0.5);
+        let scale = cap / self.cap_w_px;
+        self.left.set_transform(scale, 1.0, x, y);
+        self.center
+            .set_transform((width - 2.0 * cap).max(1.0), 1.0, x + cap, y);
+        self.right.set_transform(scale, 1.0, x + width - cap, y);
+    }
+
+    pub(crate) fn hide(&self) {
+        self.left.hide();
+        self.center.hide();
+        self.right.hide();
+    }
 }
 
 pub struct DcompEngine {
