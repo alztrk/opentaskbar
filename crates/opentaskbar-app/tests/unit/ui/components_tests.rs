@@ -427,7 +427,7 @@ fn button_size_metrics_preserve_exact_tiers_and_monotonic_scale() {
 
     assert_eq!(card.px, 9.0);
     assert_eq!(card.py, 4.0);
-    assert_eq!(card.radius, super::CONTROL_RADIUS);
+    assert_eq!(card.radius, 7.0);
     assert_eq!(card.font_size, 11.5);
     assert_eq!(
         card.min_height(),
@@ -436,15 +436,14 @@ fn button_size_metrics_preserve_exact_tiers_and_monotonic_scale() {
 
     assert_eq!(compact.px, 7.0);
     assert_eq!(compact.py, 4.0);
-    assert_eq!(compact.radius, super::CONTROL_RADIUS);
+    assert_eq!(compact.radius, 6.0);
     assert_eq!(compact.font_size, 10.5);
     assert_eq!(
         compact.min_height(),
         Some(crate::design::fonts::control_min_height(24.0, 10.5, 3.0))
     );
 
-    // The flat style gives every button tier the same corner.
-    assert!(default.radius == card.radius && card.radius == compact.radius);
+    assert!(default.radius > card.radius && card.radius > compact.radius);
     assert!(default.font_size > card.font_size && card.font_size > compact.font_size);
     assert!(default.px > card.px && card.px > compact.px);
 }
@@ -453,11 +452,10 @@ fn button_size_metrics_preserve_exact_tiers_and_monotonic_scale() {
 fn component_radius_and_opacity_tokens_maintain_hierarchy() {
     assert_eq!(super::DISABLED_OPACITY, 0.45);
     assert_eq!(super::BUTTON_ACTIVE_OPACITY, 0.84);
-    assert_eq!(super::CONTROL_INNER_RADIUS, super::CONTROL_RADIUS - 1.0);
+    assert_eq!(super::CONTROL_INNER_RADIUS, super::CONTROL_RADIUS - 3.0);
     const {
-        // Flat style: panels, popovers and controls share one small corner.
-        assert!(super::PANEL_RADIUS == super::CONTROL_RADIUS);
-        assert!(super::POPOVER_RADIUS == super::CONTROL_RADIUS);
+        assert!(super::PANEL_RADIUS > super::POPOVER_RADIUS);
+        assert!(super::POPOVER_RADIUS > super::CONTROL_RADIUS);
         assert!(super::CONTROL_RADIUS > super::CONTROL_INNER_RADIUS);
         assert!(super::CONTROL_INNER_RADIUS > 0.0);
     }

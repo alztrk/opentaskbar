@@ -1,6 +1,6 @@
 use crate::ui::components::*;
 
-/// Section heading and flat group of settings with hairline dividers.
+/// iOS grouped inset section header + rounded container card with hairline dividers.
 pub fn section_card(theme: &UiTheme, title: impl Into<SharedString>, rows: Vec<AnyElement>) -> Div {
     let mut card = div()
         .w_full()
@@ -120,7 +120,7 @@ pub fn dim_when(disabled: bool, element: impl IntoElement) -> Div {
 pub fn setting_row_inner(
     theme: &UiTheme,
     highlighted: bool,
-    _icon: Option<&'static str>,
+    icon: Option<&'static str>,
     title: impl Into<SharedString>,
     description: Option<SharedString>,
     control: impl IntoElement,
@@ -132,6 +132,19 @@ pub fn setting_row_inner(
         .items_center()
         .gap(px(10.0))
         .overflow_hidden();
+
+    if let Some(g) = icon {
+        left = left.child(
+            div()
+                .size(px(28.0))
+                .rounded(px(CONTROL_RADIUS))
+                .bg(rgba(theme.accent_soft))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon_glyph(g, 13.0, theme.accent)),
+        );
+    }
 
     let mut labels = div()
         .flex_1()
@@ -145,7 +158,7 @@ pub fn setting_row_inner(
                 .w_full()
                 .min_w_0()
                 .text_size(px(fonts::scaled_size(13.0)))
-                .font_weight(gpui::FontWeight::NORMAL)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgba(theme.text_primary))
                 .overflow_hidden()
                 .child(title.into()),
@@ -174,7 +187,14 @@ pub fn setting_row_inner(
         .py(px(13.0));
 
     if highlighted {
-        row = row.bg(rgba(theme.surface_hover));
+        row = row.bg(rgba(theme.accent_soft)).child(
+            div()
+                .w(px(3.0))
+                .h(px(18.0))
+                .rounded(px(2.0))
+                .bg(rgba(theme.accent))
+                .flex_shrink_0(),
+        );
     }
 
     row.child(left).child(
@@ -208,12 +228,26 @@ pub fn setting_row_stack(
 
 pub fn setting_row_stack_inner(
     theme: &UiTheme,
-    _icon: Option<&'static str>,
+    icon: Option<&'static str>,
     title: impl Into<SharedString>,
     description: Option<SharedString>,
     control: impl IntoElement,
 ) -> Div {
     let mut header = div().w_full().min_w_0().flex().items_center().gap(px(10.0));
+
+    if let Some(g) = icon {
+        header = header.child(
+            div()
+                .size(px(28.0))
+                .rounded(px(CONTROL_RADIUS))
+                .bg(rgba(theme.accent_soft))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon_glyph(g, 13.0, theme.accent)),
+        );
+    }
 
     let mut labels = div()
         .flex_1()
@@ -227,7 +261,7 @@ pub fn setting_row_stack_inner(
                 .w_full()
                 .min_w_0()
                 .text_size(px(fonts::scaled_size(13.0)))
-                .font_weight(gpui::FontWeight::NORMAL)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgba(theme.text_primary))
                 .overflow_hidden()
                 .child(title.into()),
@@ -256,7 +290,7 @@ pub fn setting_row_stack_inner(
         .child(div().w_full().min_w_0().child(control))
 }
 
-/// Compact status label.
+/// Compact badge pill.
 pub fn badge(theme: &UiTheme, text: impl Into<SharedString>, accent: bool) -> Div {
     let (bg, fg) = if accent {
         (theme.accent_soft, theme.accent)
@@ -266,7 +300,7 @@ pub fn badge(theme: &UiTheme, text: impl Into<SharedString>, accent: bool) -> Di
     div()
         .px(px(7.0))
         .py(px(2.0))
-        .rounded(px(CONTROL_RADIUS))
+        .rounded(px(999.0))
         .bg(rgba(bg))
         .text_size(px(fonts::scaled_size(11.0)))
         .font_weight(gpui::FontWeight::SEMIBOLD)
