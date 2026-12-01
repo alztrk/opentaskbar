@@ -86,17 +86,17 @@ pub const DARK: Palette = Palette {
 
 /// Unified neutral Zinc + Aurora light palette across Dock, Flyouts, Menus, and Settings.
 pub const LIGHT: Palette = Palette {
-    canvas: (0xf4, 0xf4, 0xf5),          // Zinc-100 #F4F4F5
-    sidebar: (0xec, 0xec, 0xef),         // Neutral sidebar #ECECEF
+    canvas: (0xfa, 0xfa, 0xfa),          // Zinc-50 #FAFAFA
+    sidebar: (0xf4, 0xf4, 0xf5),         // Zinc-100 #F4F4F5
     surface: (0xff, 0xff, 0xff),         // Pure white surface #FFFFFF
-    elevated: (0xf2, 0xf2, 0xf4),        // Subtle elevated control #F2F2F4
-    hover: (0xe8, 0xe8, 0xed),           // Neutral hover #E8E8ED
-    border_rgb: (0xe2, 0xe2, 0xe7),      // Crisp hairline #E2E2E7
+    elevated: (0xf4, 0xf4, 0xf5),        // Zinc-100 elevated control #F4F4F5
+    hover: (0xe4, 0xe4, 0xe7),           // Zinc-200 neutral hover #E4E4E7
+    border_rgb: (0xe4, 0xe4, 0xe7),      // Zinc-200 crisp hairline #E4E4E7
     specular_top: (0xff, 0xff, 0xff),    // Top specular edge highlight
-    sep_rgb: (0xe8, 0xe8, 0xec),         // Divider #E8E8EC
-    dock_pill: (0xf8, 0xf8, 0xfa),       // Dock glass pill base #F8F8FA
+    sep_rgb: (0xe4, 0xe4, 0xe7),         // Zinc-200 divider #E4E4E7
+    dock_pill: (0xfa, 0xfa, 0xfa),       // Dock glass pill base #FAFAFA
     text_primary: (0x18, 0x18, 0x1b),    // Zinc-900 #18181B
-    text_secondary: (0x61, 0x66, 0x6e),  // Neutral secondary #61666E
+    text_secondary: (0x52, 0x52, 0x5b),  // Zinc-600 #52525B (WCAG AA >= 7:1 on #FFFFFF/#FAFAFA)
     accent: (0x03, 0x69, 0xa1),          // Accent #0369A1
     widget_accent: (0x0d, 0x94, 0x88),   // Aurora Teal #0D9488
     widget_blue: (0x1d, 0x66, 0xd7),     // WidgetBlue #1D66D7
@@ -108,7 +108,7 @@ pub const LIGHT: Palette = Palette {
     danger: (0xdc, 0x26, 0x26),          // Danger #DC2626
     danger_hover_bg: (0xfb, 0xe6, 0xe8), // Soft danger hover
     danger_fg: (0xdc, 0x26, 0x26),       // Danger fg #DC2626
-    switch_off: (0xd4, 0xd4, 0xd8),
+    switch_off: (0xd4, 0xd4, 0xd8),      // Zinc-300 #D4D4D8
 };
 
 pub const fn palette(is_dark: bool) -> Palette {

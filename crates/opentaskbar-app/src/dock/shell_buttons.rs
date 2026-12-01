@@ -27,6 +27,10 @@ pub fn restore_app_foreground(hwnd: usize, start_hwnd: usize) {
         if IsWindow(target) == 0 {
             return;
         }
+        // Never steal focus from an active Windows screen-snipping overlay.
+        if crate::platform::privacy_dots::is_screen_capture_window(GetForegroundWindow()) {
+            return;
+        }
         AllowSetForegroundWindow(ASFW_ANY);
         let mut granted = SetForegroundWindow(target) != 0;
         if !granted {

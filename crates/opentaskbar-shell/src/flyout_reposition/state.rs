@@ -75,16 +75,43 @@ pub(crate) fn close_session_is_current(session: (u64, usize)) -> bool {
         .is_ok_and(|current| *current == session);
     owner && token_is_current(session.0, generation_for(FlyoutKind::Start))
 }
-/// Clears the session on drop, but only while it still belongs to this close.
+pub(crate) fn clear_close_session_if_current(session: (u64, usize)) {
+    if let Ok(mut current) = CLOSE_SESSION.lock()
+        && *current == session
+    {
+        *current = (0, 0);
+    }
+}
+/// Completes a close only while the caller still owns the matching HWND and
+/// generation. The mutex serializes this transition with `mark_opened()`.
+pub(crate) fn mark_closed_for_session(session: (u64, usize)) -> bool {
+    let Ok(mut current) = CLOSE_SESSION.lock() else {
+        return false;
+    };
+    if *current != session || !token_is_current(session.0, generation_for(FlyoutKind::Start)) {
+        return false;
+    }
+    *current = (0, 0);
+    let _ = invalidate_anchor();
+    true
+}
+/// Runs a non-reentrant close side effect while the session is still owned.
+pub(crate) fn with_close_session(session: (u64, usize), action: impl FnOnce()) -> bool {
+    let Ok(current) = CLOSE_SESSION.lock() else {
+        return false;
+    };
+    if *current != session || !token_is_current(session.0, generation_for(FlyoutKind::Start)) {
+        return false;
+    }
+    action();
+    true
+}
+/// Ensures every close worker exit releases only the session it owns.
 pub(crate) struct CloseSessionGuard(pub(crate) (u64, usize));
 
 impl Drop for CloseSessionGuard {
     fn drop(&mut self) {
-        if let Ok(mut current) = CLOSE_SESSION.lock()
-            && *current == self.0
-        {
-            *current = (0, 0);
-        }
+        clear_close_session_if_current(self.0);
     }
 }
 /// Invalidates a previous result without claiming a verified open. Used at the
@@ -107,8 +134,11 @@ pub fn mark_closed() {
 /// or its verification worker — that double bump used to cancel the fresh
 /// worker. It also invalidates any close still in flight.
 pub fn mark_opened() {
+    let session = CLOSE_SESSION.lock().ok();
     let _ = invalidate_anchor();
-    clear_close_session();
+    if let Some(mut session) = session {
+        *session = (0, 0);
+    }
 }
 /// True whether an anchor attempt is currently scheduled but not concluded.
 #[must_use]

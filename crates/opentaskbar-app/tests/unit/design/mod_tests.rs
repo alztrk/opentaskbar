@@ -42,3 +42,24 @@ fn remaining_quota_and_low_capacity_colors() {
     assert_eq!(super::level_color(&pal, 0.4), pal.warning);
     assert_eq!(super::level_color(&pal, 0.8), pal.success);
 }
+
+#[test]
+fn light_palette_meets_wcag_aa_contrast_on_neutral_surfaces() {
+    use super::tokens::Rgba;
+
+    let light = super::LIGHT;
+    let rgb = |(r, g, b)| Rgba::from_rgb(r, g, b);
+    let primary = rgb(light.text_primary);
+    let secondary = rgb(light.text_secondary);
+    for bg in [light.canvas, light.surface, light.sidebar, light.elevated] {
+        let surface = rgb(bg);
+        assert!(
+            primary.contrast_ratio(surface) >= 4.5,
+            "primary text contrast below WCAG AA on {bg:?}"
+        );
+        assert!(
+            secondary.contrast_ratio(surface) >= 4.5,
+            "secondary text contrast below WCAG AA on {bg:?}"
+        );
+    }
+}

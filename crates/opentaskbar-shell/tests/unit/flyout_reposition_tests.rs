@@ -418,6 +418,59 @@ fn delayed_close_cannot_invalidate_a_new_open() {
 }
 
 #[test]
+fn stale_close_cannot_mark_a_new_open_closed() {
+    let _serial = serial();
+    let old = begin_close(0x1234);
+    mark_opened();
+    let opened_generation = generation_for(FlyoutKind::Start);
+
+    assert!(!mark_closed_for_session(old));
+    assert_eq!(generation_for(FlyoutKind::Start), opened_generation);
+    assert!(!close_session_is_current(old));
+}
+
+#[test]
+fn stale_close_cannot_send_its_fallback_escape() {
+    let _serial = serial();
+    let stale = begin_close(0x1234);
+    mark_opened();
+    let sent = Cell::new(false);
+    assert!(!with_close_session(stale, || sent.set(true)));
+    assert!(!sent.get());
+
+    let current = begin_close(0x5678);
+    assert!(with_close_session(current, || sent.set(true)));
+    assert!(sent.get());
+    clear_close_session();
+}
+
+#[test]
+fn close_focus_callback_runs_only_after_owned_close_verification() {
+    let _serial = serial();
+    let current = begin_close(0x1234);
+    let restored = Cell::new(false);
+    assert!(super::input::complete_start_close(current, || restored.set(true)));
+    assert!(restored.get());
+
+    let stale = begin_close(0x5678);
+    mark_opened();
+    restored.set(false);
+    assert!(!super::input::complete_start_close(stale, || restored.set(true)));
+    assert!(!restored.get());
+}
+
+#[test]
+fn failed_close_worker_spawn_clears_its_session_and_reports_failure() {
+    let _serial = serial();
+    let session = begin_close(0x9876);
+    assert_eq!(
+        super::input::close_worker_spawn_failed(session),
+        StartCloseResult::Failed
+    );
+    assert!(!close_session_is_current(session));
+}
+
+#[test]
 fn close_session_is_pinned_to_its_hwnd() {
     let _serial = serial();
     let first = begin_close(0x1111);
@@ -426,6 +479,17 @@ fn close_session_is_pinned_to_its_hwnd() {
     assert!(close_session_is_current(second));
     clear_close_session();
     assert!(!close_session_is_current(second));
+}
+
+#[test]
+fn close_session_guard_cleans_up_only_the_session_it_owns() {
+    let _serial = serial();
+    let old = begin_close(0x1111);
+    let guard = CloseSessionGuard(old);
+    let current = begin_close(0x2222);
+    drop(guard);
+    assert!(close_session_is_current(current));
+    clear_close_session();
 }
 
 #[test]

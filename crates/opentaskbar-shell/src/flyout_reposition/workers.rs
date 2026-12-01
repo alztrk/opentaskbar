@@ -179,9 +179,21 @@ impl Drop for PendingGuard {
 
 /// Journals a settled original rect. The second sample prevents an entrance
 /// animation frame from being recorded; `flyout_writer::remember` enforces the
-/// >= 100x100 size gate.
-fn journal_original(hwnd: usize, pid: u32, canvas: bool, work: Anchor) -> Option<Position> {
+/// minimum `100x100` size gate. Skips journaling if the worker was cancelled while
+/// waiting for the window to settle.
+fn journal_original(
+    kind: FlyoutKind,
+    token: u64,
+    writer_token: u64,
+    hwnd: usize,
+    pid: u32,
+    canvas: bool,
+    work: Anchor,
+) -> Option<Position> {
     thread::sleep(Duration::from_millis(30));
+    if cancelled(kind, token, writer_token) || !is_window_live(hwnd) {
+        return None;
+    }
     let rect = window_rect(hwnd)?;
     let width = rect.right - rect.left;
     let height = rect.bottom - rect.top;
@@ -228,15 +240,23 @@ fn start_worker(
         if cancelled(FlyoutKind::Start, token, writer_token) {
             return;
         }
-        // A cloak-event HWND can be recycled; revalidate every round, then
-        // fall back to PID + class discovery.
-        let hwnd = if is_valid_hwnd(hwnd_hint) {
-            hwnd_hint
-        } else {
-            let Some(found) = find_start_window() else {
-                continue;
-            };
-            found
+        // A cloak-event HWND can be recycled or point to an auxiliary Win11
+        // host while the visible Start canvas lives on a larger Start HWND.
+        // Revalidate every round and prefer the largest live Start host.
+        let discovered = find_start_window();
+        let hwnd = match (is_valid_hwnd(hwnd_hint), discovered) {
+            (true, Some(found)) if found != hwnd_hint => {
+                let hint_area = window_rect(hwnd_hint).map_or(0, rect_area);
+                let found_area = window_rect(found).map_or(0, rect_area);
+                if found_area > hint_area {
+                    found
+                } else {
+                    hwnd_hint
+                }
+            }
+            (true, _) => hwnd_hint,
+            (false, Some(found)) => found,
+            (false, None) => continue,
         };
         if !is_valid_hwnd(hwnd) {
             continue;
@@ -264,7 +284,16 @@ fn start_worker(
         } else {
             (rect.left, rect.top)
         };
-        let original = journal_original(hwnd, pid, canvas, work).unwrap_or(fallback_original);
+        let original = journal_original(
+            FlyoutKind::Start,
+            token,
+            writer_token,
+            hwnd,
+            pid,
+            canvas,
+            work,
+        )
+        .unwrap_or(fallback_original);
 
         // The Windows 11 HWND is a canvas, not the actual Start panel.
         // Never move it to a nominal origin and then chase its visible panel.
@@ -356,7 +385,12 @@ fn visible_start_panel_rect(automation: &IUIAutomation, hwnd: usize, host: RECT)
                 };
                 let width = rect.right.saturating_sub(rect.left);
                 let height = rect.bottom.saturating_sub(rect.top);
-                if width > 0 && height > 0 {
+                let host_width = host.right.saturating_sub(host.left);
+                if width > 0
+                    && height > 0
+                    && !is_full_screen_canvas(width, host_width)
+                    && panel_within_host_bounds(host, rect)
+                {
                     let area = i64::from(width) * i64::from(height);
                     if area < host_area
                         && area >= host_area / 16
@@ -495,6 +529,24 @@ fn target_within_work_bounds(work: Anchor, target: Position) -> bool {
         && target.1.abs_diff(work.top) <= work.height().unsigned_abs()
 }
 
+fn panel_target_within_work_bounds(
+    work: Anchor,
+    target: Position,
+    panel: LockedCanvasPanel,
+) -> bool {
+    if !target_within_work_bounds(work, target) || panel.width <= 0 || panel.height <= 0 {
+        return false;
+    }
+    let panel_left = target.0.saturating_add(panel.local_x);
+    let panel_top = target.1.saturating_add(panel.local_y);
+    let panel_right = panel_left.saturating_add(panel.width);
+    let panel_bottom = panel_top.saturating_add(panel.height);
+    panel_left >= work.left.saturating_sub(PANEL_HOST_OVERHANG)
+        && panel_top >= work.top.saturating_sub(PANEL_HOST_OVERHANG)
+        && panel_right <= work.right.saturating_add(PANEL_HOST_OVERHANG)
+        && panel_bottom <= work.bottom.saturating_add(PANEL_HOST_OVERHANG)
+}
+
 fn start_target(
     automation: Option<&IUIAutomation>,
     locked_panel: Option<LockedCanvasPanel>,
@@ -518,7 +570,7 @@ fn start_target(
     // coordinates and double-apply the horizontal offset.
     if let Some(panel) = locked_panel {
         let target = panel.target_host_origin(placement, dpi);
-        if !target_within_work_bounds(work, target) {
+        if !panel_target_within_work_bounds(work, target, panel) {
             return Err("target-out-of-bounds");
         }
         return Ok((target, Some(panel)));
@@ -539,7 +591,7 @@ fn start_target(
     }
     let measured = LockedCanvasPanel::from_host_and_panel(host, panel);
     let target = measured.target_host_origin(placement, dpi);
-    if !target_within_work_bounds(work, target) {
+    if !panel_target_within_work_bounds(work, target, measured) {
         return Err("target-out-of-bounds");
     }
     Ok((target, Some(measured)))
@@ -675,7 +727,15 @@ fn monitor_while_open(hwnd: usize, token: u64, writer_token: u64, placement: Sta
                             locked_panel = observed_panel;
                             automation = None;
                         }
-                        let moved = apply_position(hwnd, x, y);
+                        let moved = {
+                            let _queue = reposition_queue(FlyoutKind::Start);
+                            if cancelled(FlyoutKind::Start, token, writer_token)
+                                || !is_valid_hwnd(hwnd)
+                            {
+                                return;
+                            }
+                            apply_position(hwnd, x, y)
+                        };
                         log::result(
                             "StartAnchor",
                             if moved { "move" } else { "move-failed" },
@@ -704,11 +764,19 @@ fn monitor_while_open(hwnd: usize, token: u64, writer_token: u64, placement: Sta
                     Correction::Aligned | Correction::Exhausted => {
                         let aligned = correction == Correction::Aligned;
                         let detail = if aligned { "aligned" } else { last_detail };
-                        if !aligned
-                            && budget.moves > 0
-                            && !apply_position(hwnd, original.0, original.1)
-                        {
-                            log::info("StartAnchor rollback SetWindowPos failed.");
+                        if !aligned && budget.moves > 0 {
+                            let rolled_back = {
+                                let _queue = reposition_queue(FlyoutKind::Start);
+                                if cancelled(FlyoutKind::Start, token, writer_token)
+                                    || !is_valid_hwnd(hwnd)
+                                {
+                                    return;
+                                }
+                                apply_position(hwnd, original.0, original.1)
+                            };
+                            if !rolled_back {
+                                log::info("StartAnchor rollback SetWindowPos failed.");
+                            }
                         }
                         if !finish_start_placement(
                             hwnd,
@@ -802,7 +870,15 @@ fn search_worker(anchor: Anchor, edge: DockEdge, token: u64, writer_token: u64, 
         if width < 100 || height < 100 {
             continue;
         }
-        journal_original(hwnd, window_pid(hwnd), false, work);
+        journal_original(
+            FlyoutKind::Search,
+            token,
+            writer_token,
+            hwnd,
+            window_pid(hwnd),
+            false,
+            work,
+        );
         let dpi = dpi_for(hwnd);
         let (x, y) =
             compute_flyout_target(FlyoutKind::Search, anchor, width, height, work, edge, dpi);
@@ -860,7 +936,15 @@ fn control_center_worker(
         if width < 80 || height < 80 {
             continue;
         }
-        journal_original(hwnd, window_pid(hwnd), false, work);
+        journal_original(
+            FlyoutKind::ControlCenter,
+            token,
+            writer_token,
+            hwnd,
+            window_pid(hwnd),
+            false,
+            work,
+        );
         let dpi = dpi_for(hwnd);
         let (x, y) = compute_flyout_target(
             FlyoutKind::ControlCenter,
@@ -963,6 +1047,16 @@ mod correction_tests {
         };
         assert!(target_within_work_bounds(work, (-632, -10)));
         assert!(!target_within_work_bounds(work, (-3404, 4)));
+
+        let panel = LockedCanvasPanel {
+            local_x: 860,
+            local_y: 100,
+            width: 840,
+            height: 1200,
+        };
+        assert!(panel_target_within_work_bounds(work, (-632, 0), panel));
+        // Even though host origin (-1200, 0) is within work width, it pushes the visible panel off-screen.
+        assert!(!panel_target_within_work_bounds(work, (-1200, 0), panel));
     }
 
     #[test]

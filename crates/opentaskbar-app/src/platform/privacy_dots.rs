@@ -25,14 +25,21 @@ use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, FreeLibrary};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, FreeLibrary, HWND,
+};
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_READ, REG_QWORD, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW,
     RegQueryValueExW,
 };
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
-use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    ASFW_ANY, AllowSetForegroundWindow, GetWindowThreadProcessId, SW_SHOWNORMAL,
+};
 
 use super::win32_helpers::wide;
 
@@ -253,8 +260,51 @@ pub fn sleep_system() -> bool {
     result
 }
 
+/// Returns `true` when `hwnd` belongs to a Windows screen-capture overlay
+/// (`ScreenClippingHost.exe`, `SnippingTool.exe`, `ScreenSketch.exe`).
+pub fn is_screen_capture_window(hwnd: HWND) -> bool {
+    if hwnd.is_null() {
+        return false;
+    }
+    // SAFETY: Win32 writes to stack-owned PID/path buffers; the process handle
+    // is closed once the image name has been queried.
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0 {
+            return false;
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return false;
+        }
+        let mut path = [0u16; 1024];
+        let mut len = path.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len) != 0;
+        CloseHandle(process);
+        ok && std::path::Path::new(&String::from_utf16_lossy(&path[..len as usize]))
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                [
+                    "ScreenClippingHost.exe",
+                    "SnippingTool.exe",
+                    "ScreenSketch.exe",
+                ]
+                .iter()
+                .any(|known| name.eq_ignore_ascii_case(known))
+            })
+    }
+}
+
 /// Opens the Windows screen-snip overlay (`ms-screenclip:`), falling back to Snipping Tool.
 pub fn launch_windows_snipping() -> bool {
+    // Allow the newly launched snipping overlay to take foreground even when invoked
+    // from a WS_EX_NOACTIVATE dock click.
+    // SAFETY: `ASFW_ANY` permits the next shell-launched process to claim foreground.
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
     shell_open("ms-screenclip:", None) || shell_open("SnippingTool.exe", Some("/clip"))
 }
 

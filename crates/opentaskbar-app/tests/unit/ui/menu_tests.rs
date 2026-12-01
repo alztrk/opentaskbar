@@ -1,14 +1,15 @@
 use super::{
     BorderStyle, MENU_LABEL_SHORTCUT_GAP_DIPS, MENU_MAX_H_DIPS, MENU_MAX_W_DIPS, MENU_W_DIPS,
-    MenuAnchor, MenuCloseAction, MenuEdge, MenuEntry, MenuIcon, MenuKeyAction, MenuWndProcGuard,
-    NATIVE_SYS_COMMAND_FLAG, PAD_X_DIPS, SUBMENU_HOVER_GRACE_MS, capped_viewport_height_px,
-    clamp_scroll_y, compute_menu_width_dips, compute_menu_width_dips_with, compute_popup_origin,
-    create_menu_formats, encode_native_command, estimate_text_width_dips, has_renderer,
-    hit_row_index, keyboard_step, measure_entries, measure_text_width_dwrite, menu_close_action,
-    menu_key_action, menu_keyboard_target, menu_max_width_dips, menu_monitor_point, pt_in_rect,
-    screen_row_rect, scroll_y_for_row, selectable_indices, should_close_submenu,
-    show_popup_menu_at_point, take_explicit_menu_origin, to_app_icon, visible_row_bounds_dips,
-    wheel_scroll_delta_px, with_explicit_menu_origin,
+    MenuAnchor, MenuCloseAction, MenuEdge, MenuEntry, MenuIcon, MenuKeyAction, MenuWheelTarget,
+    MenuWndProcGuard, NATIVE_SYS_COMMAND_FLAG, PAD_X_DIPS, SUBMENU_HOVER_GRACE_MS,
+    capped_viewport_height_px, clamp_scroll_y, compute_menu_width_dips,
+    compute_menu_width_dips_with, compute_popup_origin, create_menu_formats, encode_native_command,
+    estimate_text_width_dips, has_renderer, hit_row_index, keyboard_step, measure_entries,
+    measure_text_width_dwrite, menu_close_action, menu_key_action, menu_keyboard_target,
+    menu_max_width_dips, menu_monitor_point, menu_wheel_target, pt_in_rect, screen_row_rect,
+    scroll_y_for_row, selectable_indices, should_close_submenu, show_popup_menu_at_point,
+    submenu_should_close_on_scroll, take_explicit_menu_origin, to_app_icon,
+    visible_row_bounds_dips, wheel_scroll_delta_px, with_explicit_menu_origin,
 };
 use crate::design::icons::AppIcon;
 use crate::platform::win32::MonitorInfo;
@@ -910,6 +911,38 @@ fn wheel_scroll_is_row_aligned_and_clamped_to_content() {
     assert_eq!(clamp_scroll_y(500, 1_000, 600), 400);
     assert_eq!(clamp_scroll_y(900, 1_000, 600), 400);
     assert_eq!(clamp_scroll_y(120, 300, 600), 0);
+}
+
+#[test]
+fn scrolling_a_submenu_keeps_it_open_but_scrolling_its_root_closes_it() {
+    assert!(submenu_should_close_on_scroll(false, true));
+    assert!(!submenu_should_close_on_scroll(true, true));
+    assert!(!submenu_should_close_on_scroll(false, false));
+}
+
+#[test]
+fn wheel_input_targets_the_popup_under_the_pointer() {
+    let root = RECT {
+        left: 100,
+        top: 100,
+        right: 300,
+        bottom: 400,
+    };
+    let submenu = RECT {
+        left: 300,
+        top: 120,
+        right: 500,
+        bottom: 320,
+    };
+    assert_eq!(
+        menu_wheel_target((350, 200), root, Some(submenu)),
+        Some(MenuWheelTarget::Submenu)
+    );
+    assert_eq!(
+        menu_wheel_target((200, 200), root, Some(submenu)),
+        Some(MenuWheelTarget::Root)
+    );
+    assert_eq!(menu_wheel_target((50, 50), root, Some(submenu)), None);
 }
 
 #[test]

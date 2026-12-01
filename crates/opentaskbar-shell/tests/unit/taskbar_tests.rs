@@ -1,6 +1,18 @@
 use super::*;
 
 #[test]
+fn native_taskbar_height_is_normalized_to_logical_dips() {
+    assert_eq!(taskbar_height_dips(72, 144), Some(48.0));
+    assert_eq!(taskbar_height_dips(48, 96), Some(48.0));
+    assert_eq!(taskbar_height_dips(0, 96), None);
+    assert_eq!(taskbar_height_dips(48, 0), None);
+    // Auto-hidden taskbar edge strip (2 px) and implausibly large measurements are rejected.
+    assert_eq!(taskbar_height_dips(2, 96), None);
+    assert_eq!(taskbar_height_dips(2, 144), None);
+    assert_eq!(taskbar_height_dips(300, 96), None);
+}
+
+#[test]
 fn replacement_does_not_start_if_recovery_journal_write_fails() {
     let started = std::cell::Cell::new(false);
     let result =

@@ -562,6 +562,10 @@ impl DynamicIslandWindow {
                     self.open_flyout_for(&wid);
                 }
             }
+            widgets::DirectClickOutcome::Failed => {
+                self.render_all();
+                self.update_fast_tick();
+            }
             widgets::DirectClickOutcome::OpenFlyout => {
                 self.open_flyout_for(&wid);
             }

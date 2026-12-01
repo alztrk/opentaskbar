@@ -41,6 +41,33 @@ pub fn menu_row_emphasis(
     (pointer_hover == Some(index) || keyboard, keyboard)
 }
 
+pub fn submenu_should_close_on_scroll(is_submenu: bool, scroll_changed: bool) -> bool {
+    !is_submenu && scroll_changed
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuWheelTarget {
+    Root,
+    Submenu,
+}
+
+pub fn menu_wheel_target(
+    point: (i32, i32),
+    root: RECT,
+    submenu: Option<RECT>,
+) -> Option<MenuWheelTarget> {
+    let contains = |rect: RECT| {
+        point.0 >= rect.left && point.0 < rect.right && point.1 >= rect.top && point.1 < rect.bottom
+    };
+    if submenu.is_some_and(contains) {
+        Some(MenuWheelTarget::Submenu)
+    } else if contains(root) {
+        Some(MenuWheelTarget::Root)
+    } else {
+        None
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn create_pane_window(
     info: SessionInfo,
@@ -209,6 +236,12 @@ pub fn create_pane_window(
         if !is_submenu {
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
+            SetFocus(hwnd);
+            if GetForegroundWindow() != hwnd {
+                opentaskbar_core::log::warn(
+                    "Context menu could not acquire foreground keyboard focus.",
+                );
+            }
         }
     }
     Some(pane)
@@ -538,30 +571,57 @@ unsafe extern "system" fn menu_wnd_proc(
         WM_MOUSEWHEEL => {
             // Wheel scrolling over a capped menu reveals the rows below the
             // viewport (including the final Exit command).
-            let (_, _, row_h_px, _) = snapped_metrics_px(unsafe { (*pane_ptr).dpi });
-            let max_scroll = unsafe { (*pane_ptr).content_h - (*pane_ptr).viewport_h }.max(0);
+            let mut cursor = POINT { x: 0, y: 0 };
+            if unsafe { GetCursorPos(&mut cursor) } == 0 || session_ptr.is_null() {
+                return 0;
+            }
+            let (target_ptr, is_submenu) = unsafe {
+                let session = &mut *session_ptr;
+                let root = session.root;
+                if root.is_null() {
+                    return 0;
+                }
+                let root_rect = (*root).screen_rect;
+                let submenu_rect = session.submenu.as_ref().map(|pane| pane.screen_rect);
+                match menu_wheel_target((cursor.x, cursor.y), root_rect, submenu_rect) {
+                    Some(MenuWheelTarget::Root) => (root, false),
+                    Some(MenuWheelTarget::Submenu) => (
+                        session
+                            .submenu
+                            .as_mut()
+                            .map_or(std::ptr::null_mut(), |pane| &mut **pane as *mut MenuPane),
+                        true,
+                    ),
+                    None => return 0,
+                }
+            };
+            if target_ptr.is_null() {
+                return 0;
+            }
+            let (_, _, row_h_px, _) = snapped_metrics_px(unsafe { (*target_ptr).dpi });
+            let max_scroll = unsafe { (*target_ptr).content_h - (*target_ptr).viewport_h }.max(0);
             if max_scroll > 0 {
                 let delta = ((wparam >> 16) & 0xffff) as i16;
                 let step = wheel_scroll_delta_px(delta, row_h_px);
                 let next = unsafe {
                     clamp_scroll_y(
-                        (*pane_ptr).scroll_y.saturating_add(step),
-                        (*pane_ptr).content_h,
-                        (*pane_ptr).viewport_h,
+                        (*target_ptr).scroll_y.saturating_add(step),
+                        (*target_ptr).content_h,
+                        (*target_ptr).viewport_h,
                     )
                 };
-                if next != unsafe { (*pane_ptr).scroll_y } {
+                if next != unsafe { (*target_ptr).scroll_y } {
                     unsafe {
-                        (*pane_ptr).scroll_y = next;
-                        (*pane_ptr).hovered = None;
+                        (*target_ptr).scroll_y = next;
+                        (*target_ptr).hovered = None;
                     }
-                    if !session_ptr.is_null() {
+                    if submenu_should_close_on_scroll(is_submenu, true) {
                         unsafe {
                             (*session_ptr).close_submenu();
                         }
                     }
                     unsafe {
-                        InvalidateRect(hwnd, std::ptr::null(), 0);
+                        InvalidateRect((*target_ptr).hwnd, std::ptr::null(), 0);
                     }
                 }
             }

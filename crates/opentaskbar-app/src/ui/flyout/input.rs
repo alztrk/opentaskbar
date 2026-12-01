@@ -6,55 +6,31 @@
 #![allow(clippy::cast_lossless, clippy::verbose_bit_mask)]
 use crate::ui::flyout::*;
 use std::cell::RefCell;
-use windows_sys::Win32::Foundation::CloseHandle;
-use windows_sys::Win32::System::Threading::{
-    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
-};
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
-};
+use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 
 thread_local! {
     static CAPTURE_WINDOW: Cell<(usize, bool)> = const { Cell::new((0, false)) };
 }
 
 fn screen_capture_window(hwnd: HWND) -> bool {
-    if hwnd.is_null() {
+    // Cross-process `WM_KILLFOCUS` / `WM_ACTIVATE` often pass a null handle; fall back
+    // to the current foreground window so Win+Shift+S / snipping overlays are detected.
+    let target = if hwnd.is_null() {
+        // SAFETY: `GetForegroundWindow` reads the current foreground HWND.
+        unsafe { GetForegroundWindow() }
+    } else {
+        hwnd
+    };
+    if target.is_null() {
         return false;
     }
     CAPTURE_WINDOW.with(|cache| {
         let (cached, result) = cache.get();
-        if cached == hwnd as usize {
+        if cached == target as usize {
             return result;
         }
-        // SAFETY: Win32 writes to stack-owned PID/path buffers; the process handle
-        // is closed once the image name has been queried.
-        let result = unsafe {
-            let mut pid = 0;
-            GetWindowThreadProcessId(hwnd, &mut pid);
-            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if process.is_null() {
-                false
-            } else {
-                let mut path = [0u16; 1024];
-                let mut len = path.len() as u32;
-                let ok = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len) != 0;
-                CloseHandle(process);
-                ok && std::path::Path::new(&String::from_utf16_lossy(&path[..len as usize]))
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| {
-                        [
-                            "ScreenClippingHost.exe",
-                            "SnippingTool.exe",
-                            "ScreenSketch.exe",
-                        ]
-                        .iter()
-                        .any(|known| name.eq_ignore_ascii_case(known))
-                    })
-            }
-        };
-        cache.set((hwnd as usize, result));
+        let result = crate::platform::privacy_dots::is_screen_capture_window(target);
+        cache.set((target as usize, result));
         result
     })
 }

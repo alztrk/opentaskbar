@@ -1571,7 +1571,7 @@ pub(crate) fn compute_window_dips_with_animations(
     mon_w_dips: f32,
     effective: &EffectiveMetrics,
 ) -> (f32, f32) {
-    let profile = layout::size_profile(settings);
+    let profile = effective.size_profile(settings);
     let base = profile.cell;
     let mut resting_w = resting_pill_width(settings, slot_count, mon_w_dips);
     // WS-1 `effective_width` overrides Auto/Pixels/Percent width modes.
@@ -1689,6 +1689,10 @@ pub fn compute_window_rect_with(
     let mon_w_dips = monitor.width() as f32 / dpi;
     let (width_dips, height_dips) =
         compute_window_dips_with(settings, slot_count, mon_w_dips, effective);
+    let monitor_top = monitor.top;
+    let monitor_bottom = monitor.bottom;
+    let monitor_left = monitor.left;
+    let monitor_width = monitor.width();
     // `DockMetrics.SideInset` for side docks; bottom gap is baked into the window's
     // internal `bottom_inset_dips()` so the HWND stays flush with `monitor.bottom` (never
     // doubling `VERTICAL_EDGE_GAP` and never clipping the bottom Clear Crystal shadow).
@@ -1697,21 +1701,22 @@ pub fn compute_window_rect_with(
     if layout::is_vertical(edge) {
         // Side docks: the strip length runs along Y, thickness along X. Height is content
         // driven (`ResizeSideDockToContent`); width keeps the magnification headroom.
+        let side_profile = effective.size_profile(settings);
         let side_h = settings.dock_custom_width_dips.unwrap_or_else(|| {
             layout::side_dock_height_dips(
                 slot_count + 3,
-                layout::size_profile(settings).cell + slot_gap(settings),
+                side_profile.cell + slot_gap(settings),
                 22.0,
                 settings.show_desktop_button,
                 monitor.height() as f32 / dpi - 24.0,
             )
         });
         let cross = if magnification_expands_dock(settings) {
-            layout::size_profile(settings).shelf
+            side_profile.shelf
         } else {
-            layout::size_profile(settings).shelf + layout::HEADROOM_DIPS
+            side_profile.shelf + layout::HEADROOM_DIPS
         };
-        return layout::window_rect_for_edge(
+        let (x, _, w, h) = layout::window_rect_for_edge(
             edge,
             monitor,
             settings.position,
@@ -1720,9 +1725,28 @@ pub fn compute_window_rect_with(
             margin_px,
             full_width_active(settings),
         );
+        let outer_margin = if full_width_active(settings) {
+            margin_px
+        } else {
+            0
+        };
+        // Side bars use top/bottom gaps as outer insets; center their content
+        // in the remaining span and shrink full-height bars to stay in bounds.
+        let top = monitor_top + outer_margin;
+        let bottom = (monitor_bottom - outer_margin).max(top + 1);
+        let top_gap = ((effective.top_gap_dips.unwrap_or(0).max(0) as f32) * dpi)
+            .round()
+            .clamp(0.0, (bottom - top - 1).max(0) as f32) as i32;
+        let bottom_gap = ((effective.bottom_gap_dips.unwrap_or(0).max(0) as f32) * dpi)
+            .round()
+            .clamp(0.0, (bottom - top - top_gap - 1).max(0) as f32) as i32;
+        let available_top = top + top_gap;
+        let available_height = (bottom - bottom_gap - available_top).max(1);
+        let height = h.max(1).min(available_height);
+        let y = available_top + (available_height - height) / 2;
+        return (x, y, w, height);
     }
-    let monitor_top = monitor.top;
-    let (x, y, w, h) = layout::window_rect_for_edge(
+    let rect = layout::window_rect_for_edge(
         edge,
         monitor,
         settings.position,
@@ -1731,12 +1755,11 @@ pub fn compute_window_rect_with(
         margin_px,
         false,
     );
-    let y = if effective.top_gap_dips.unwrap_or(0) > 0 && y == monitor_top {
-        y + ((effective.top_gap_dips.unwrap_or(0).max(0) as f32) * dpi).round() as i32
+    if full_width_active(settings) {
+        (monitor_left, rect.1, monitor_width, rect.3)
     } else {
-        y
-    };
-    (x, y, w, h)
+        rect
+    }
 }
 
 /// Persisted `settings.extra` toggle (`1` = on, `0` = off). The default keeps

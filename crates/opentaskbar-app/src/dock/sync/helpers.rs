@@ -2,7 +2,7 @@ use crate::dock::*;
 
 impl DockState {
     pub(crate) fn update_tray_pin_visuals(&mut self, tray: DipRect, icon_top: f32) {
-        let base = layout::size_profile(&self.settings).cell;
+        let base = self.size_profile().cell;
         let cell = tray_pin_cell(base);
         let dpi = self.dpi;
         let count = self.tray_pin_visuals.len();
@@ -149,7 +149,7 @@ impl DockState {
         now: Instant,
     ) {
         let dpi = self.dpi;
-        let profile = layout::size_profile(&self.settings);
+        let profile = self.size_profile();
         let animations = self.icon_animations;
         let click = slot_click_pose(
             &animations,

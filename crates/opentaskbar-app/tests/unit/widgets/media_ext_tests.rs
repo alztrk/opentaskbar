@@ -368,6 +368,42 @@ fn repeated_frozen_smtc_poll_does_not_rewind_timeline() {
     );
 }
 
+#[test]
+fn timeline_rejects_stale_zero_but_accepts_a_newer_seek_to_zero() {
+    let mut timeline = MediaTimeline::default();
+    let initial = TimelineSample {
+        identity: "Spotify.exe\u{1f}s1\u{1f}Song\u{1f}Artist".into(),
+        start_secs: 0.0,
+        end_secs: 200.0,
+        position_secs: 40.0,
+        updated_at: Some(10.0),
+    };
+    timeline.update(initial.clone(), 0.0, 10.0, 10.0);
+
+    timeline.update(
+        TimelineSample {
+            position_secs: 0.0,
+            ..initial.clone()
+        },
+        0.0,
+        11.0,
+        11.0,
+    );
+    assert_eq!(timeline.position_at(11.0), 40.0);
+
+    timeline.update(
+        TimelineSample {
+            position_secs: 0.0,
+            updated_at: Some(11.0),
+            ..initial
+        },
+        0.0,
+        12.0,
+        12.0,
+    );
+    assert_eq!(timeline.position_at(12.0), 0.0);
+}
+
 // --- Existing helpers ---
 
 #[test]

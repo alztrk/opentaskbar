@@ -311,21 +311,29 @@ impl SettingsView {
                 height_value,
             ));
         }
+        // Top spacing only applies to side docks that are not in Fill height mode;
+        // hiding it elsewhere avoids showing an inert control on bottom docks.
+        if self.settings.edge != opentaskbar_core::settings::DockEdge::Bottom
+            && self.settings.dock_height_mode != DockHeightMode::Fill
+        {
+            layout_rows.extend([
+                self.target_row(
+                    "DockTopGap",
+                    t,
+                    Some(DOCK_GAP_GLYPH),
+                    loc::t("DockTopGapUnit"),
+                    top_gap_unit,
+                ),
+                self.target_row(
+                    "DockTopGapValue",
+                    t,
+                    Some(DOCK_GAP_GLYPH),
+                    loc::t("DockTopGap"),
+                    top_gap_value,
+                ),
+            ]);
+        }
         layout_rows.extend([
-            self.target_row(
-                "DockTopGap",
-                t,
-                Some(DOCK_GAP_GLYPH),
-                loc::t("DockTopGapUnit"),
-                top_gap_unit,
-            ),
-            self.target_row(
-                "DockTopGapValue",
-                t,
-                Some(DOCK_GAP_GLYPH),
-                loc::t("DockTopGap"),
-                top_gap_value,
-            ),
             self.target_row("DockSize", t, Some("\u{E9A6}"), loc::t("DockSize"), size_dd),
             self.target_row(
                 "StartPlacement",

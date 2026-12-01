@@ -1183,14 +1183,20 @@ impl DockState {
         bin_bg.hide();
         let bin_node = dcomp.create_node()?;
         let (bin_empty_surf, bin_full_surf, bin_surf_px) = match (
-            icon_cache::extract_recycle_bin_icon(false)
-                .and_then(|raw| dcomp.create_app_icon_surface(&raw).ok()),
-            icon_cache::extract_recycle_bin_icon(true)
-                .and_then(|raw| dcomp.create_app_icon_surface(&raw).ok()),
+            icon_cache::extract_recycle_bin_icon(false).and_then(|raw| {
+                let px = raw.width;
+                dcomp.create_app_icon_surface(&raw).ok().map(|s| (s, px))
+            }),
+            icon_cache::extract_recycle_bin_icon(true).and_then(|raw| {
+                let px = raw.width;
+                dcomp.create_app_icon_surface(&raw).ok().map(|s| (s, px))
+            }),
         ) {
-            // The Recycle Bin is extracted at 128 px for crispness: scale by its
-            // real surface size, not the 64 px app-icon size.
-            (Some(empty), Some(full)) => (empty, full, icon_cache::RECYCLE_BIN_ICON_PX as f32),
+            // Scale by the real extracted bitmap dimension (native up to RECYCLE_BIN_ICON_PX)
+            // so non-upscaled native icons never render at the wrong size.
+            (Some((empty, empty_px)), Some((full, full_px))) if empty_px == full_px => {
+                (empty, full, empty_px as f32)
+            }
             _ => (
                 dcomp.create_shell_glyph_surface(ShellGlyph::RecycleBinEmpty, glyph_px, is_dark)?,
                 dcomp.create_shell_glyph_surface(ShellGlyph::RecycleBinFull, glyph_px, is_dark)?,

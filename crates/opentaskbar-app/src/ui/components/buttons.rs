@@ -21,7 +21,7 @@ pub fn ios_switch(
     } else {
         theme.text_secondary
     };
-    let focus_border = theme.text_primary;
+    let focus_border = theme.line_strong;
 
     div()
         .id(id)
@@ -32,13 +32,23 @@ pub fn ios_switch(
         .border_color(rgba(0x00000000))
         .tab_index(0)
         .focus(move |style| style.border_color(rgba(focus_border)))
+        // Prevent pointer down from focusing the switch so mouse clicks never
+        // show a focus ring, while Tab navigation and keyboard activation keep it.
+        .on_mouse_down(MouseButton::Left, |_, window, _| {
+            window.prevent_default();
+        })
         .hover(|style| style.opacity(0.92))
         .active(|style| style.opacity(0.82))
         .cursor_pointer()
         .flex()
         .items_center()
         .justify_center()
-        .on_click(on_click)
+        .on_click(move |event, window, cx| {
+            if !event.is_keyboard() {
+                window.blur();
+            }
+            on_click(event, window, cx);
+        })
         .child(
             div()
                 .w(px(36.0))

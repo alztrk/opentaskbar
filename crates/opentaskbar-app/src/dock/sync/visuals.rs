@@ -563,7 +563,7 @@ impl DockState {
             let center_x = mx - drag.grab_offset_x;
             let sm = self.live_scroll_metrics();
             let centers = self.slot_centers(&sm, true);
-            let cell_w = layout::size_profile(&self.settings).cell;
+            let cell_w = self.size_profile().cell;
             let spans: Vec<(f32, f32)> = centers
                 .iter()
                 .map(|&center| (center - cell_w * 0.5, cell_w))
@@ -601,7 +601,7 @@ impl DockState {
                     insertion_index(&spans, center_x, drag.idx as isize, DRAG_THRESHOLD_PX)
                         .min(self.slots.len().saturating_sub(1));
                 if target != drag.idx && target < self.slots.len() && drag.idx < self.slots.len() {
-                    let step = layout::size_profile(&self.settings).cell + slot_gap(&self.settings);
+                    let step = self.size_profile().cell + slot_gap(&self.settings);
                     let old_idx = drag.idx;
                     self.reorder_group_members(old_idx, target);
                     let item = self.slots.remove(old_idx);

@@ -775,10 +775,11 @@ pub struct SettingsView {
     pub recording_generation: u64,
     pub hotkey_error: Option<(HotkeySlot, String)>,
     pub theme_status: String,
-    /// True trailing-edge debounce: every edit bumps `save_generation` and only the latest
-    /// timer flushes to disk + broadcasts reload.
+    /// True trailing-edge debounce: every edit replaces `save_task` (cancelling the
+    /// prior timer immediately) and bumps `save_generation` so only the latest edit flushes.
     pub save_pending: bool,
     pub save_generation: u64,
+    pub save_task: Option<gpui::Task<()>>,
     /// When `live_save` last wrote, which paces the writes of a dragged slider.
     pub last_live_save: Option<Instant>,
     pub saved_settings: DockSettings,

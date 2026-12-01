@@ -153,35 +153,68 @@ impl DockState {
     /// moves, so the move and the new frame reach the screen together. Slow
     /// shell work waits for `settle_live_resize`.
     pub(crate) fn apply_sizing_live(&mut self, next: DockSettings) {
-        let old_base = layout::size_profile(&self.settings).cell;
+        let old_profile = self.effective.size_profile(&self.settings);
+        let old_base = old_profile.cell;
         let old_pill_h = self
             .effective
             .height_dips
             .unwrap_or_else(|| pill_height_dips(&self.settings));
         let next_effective = EffectiveMetrics::for_monitor(&next, self.mon_w_dips(), self.dpi);
-        let next_base = layout::size_profile(&next).cell;
+        let next_profile = next_effective.size_profile(&next);
+        let next_base = next_profile.cell;
         let next_pill_h = next_effective
             .height_dips
             .unwrap_or_else(|| pill_height_dips(&next));
+        let chip_geometry_changed = old_base != next_base || old_pill_h != next_pill_h;
         self.effective = next_effective;
         self.replace_settings(next);
+        // Clear stale hover, fisheye, spring velocity, and cached layout state so
+        // rapid slider changes always compute one coherent geometry snapshot.
         self.hovered_widget = None;
         self.hovered_widget_sub = None;
         self.hovered_stack = None;
         self.hovered_idx = None;
         self.hovered_scroll = None;
+        self.hover_mouse_x = None;
+        self.fisheye_anchor_x = None;
+        self.fisheye_shift = 0.0;
+        self.stack_hover_x = None;
+        self.session_max_scale = 1.0;
+        self.hover_rest_sm = None;
+        self.shell_scales = [1.0; 3];
+        self.shell_velocities = [0.0; 3];
+        self.tray_hover_scale = 1.0;
+        self.tray_hover_vel = 0.0;
+        self.bin_hover_scale = 1.0;
+        self.bin_hover_vel = 0.0;
+        for slot in &mut self.slots {
+            slot.scale = 1.0;
+            slot.scale_velocity = 0.0;
+            slot.slide_x = 0.0;
+            slot.slide_vel_x = 0.0;
+        }
+        for sv in &mut self.stack_visuals {
+            sv.scale = 1.0;
+            sv.scale_velocity = 0.0;
+        }
         self.tooltip_cache = None;
         self.tooltip_node.hide();
         let preserved_scroll = self.scroll_target.max(0.0);
-        if old_base != next_base || old_pill_h != next_pill_h {
+        if chip_geometry_changed {
             self.rebuild_theme_surfaces();
         }
         self.update_widget_shrink();
         for index in 0..self.widget_visuals.len() {
             let id = self.widget_visuals[index].id;
-            self.widget_visuals[index].compact_dips = self.widget_compact_dips_for(id);
-            self.widget_visuals[index].width_dips = self.widget_width_for(id);
-            self.paint_dock_widget_chip(index);
+            let compact_dips = self.widget_compact_dips_for(id);
+            let width_dips = self.widget_width_for(id);
+            let widget_geometry_changed = self.widget_visuals[index].compact_dips != compact_dips
+                || self.widget_visuals[index].width_dips != width_dips;
+            self.widget_visuals[index].compact_dips = compact_dips;
+            self.widget_visuals[index].width_dips = width_dips;
+            if chip_geometry_changed || widget_geometry_changed {
+                self.paint_dock_widget_chip(index);
+            }
         }
         self.sync_window_bounds();
         let max_scroll = self.live_scroll_metrics().max_scroll;

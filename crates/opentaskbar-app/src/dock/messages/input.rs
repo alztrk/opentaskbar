@@ -147,7 +147,7 @@ impl DockState {
             let natural_w = if vertical {
                 layout::side_dock_height_dips(
                     self.slots.len() + 3,
-                    layout::size_profile(&self.settings).cell + slot_gap(&self.settings),
+                    self.size_profile().cell + slot_gap(&self.settings),
                     22.0,
                     self.settings.show_desktop_button,
                     self.monitor.height() as f32 / self.dpi - 24.0,
@@ -861,25 +861,34 @@ impl DockState {
             let hwnd = opentaskbar_shell::flyout_reposition::find_start_window()
                 .unwrap_or_else(start_menu_state::start_window);
             if hwnd != 0 {
-                let _ = opentaskbar_shell::flyout_reposition::close_start(hwnd);
+                let restore_hwnd = self.start_restore_hwnd;
+                match opentaskbar_shell::flyout_reposition::close_start(hwnd, move || {
+                    restore_app_foreground(restore_hwnd, hwnd);
+                }) {
+                    opentaskbar_shell::flyout_reposition::StartCloseResult::Verified
+                    | opentaskbar_shell::flyout_reposition::StartCloseResult::Scheduled => {}
+                    opentaskbar_shell::flyout_reposition::StartCloseResult::Failed => {
+                        opentaskbar_core::log::warn(
+                            "Start close was not verified; preserving the open state.",
+                        );
+                    }
+                }
             }
-            // WS-B's reset() also clears start_window; the cloak alone stamps
-            // the dismissal grace, not a foreground-only change.
-            start_menu_state::reset();
-            restore_app_foreground(self.start_restore_hwnd, hwnd);
-        } else {
-            // `handle_lbutton_up` refreshes resting anchors before reaching
-            // here; republish the rect captured at press so the flyout targets
-            // the clicked (possibly magnified) button, not a whole-window rect.
-            let (owner, clicked) = start_menu_state::pressed_start_anchor();
-            if owner == self.hwnd && clicked.2 > clicked.0 && clicked.3 > clicked.1 {
-                publish_shell_button_anchor(self.hwnd, FlyoutKind::Start, clicked);
-            }
-            // `open_start_via_syscommand` already verifies the open and falls
-            // back to VK_LWIN internally - a second chord here would toggle it
-            // straight back closed.
-            let _ = opentaskbar_shell::flyout_reposition::open_start_via_syscommand(self.hwnd);
+            // A failed close must keep the verified open state intact. The cloak
+            // hook or verified close worker alone clears shell state.
+            return;
         }
+        // `handle_lbutton_up` refreshes resting anchors before reaching
+        // here; republish the rect captured at press so the flyout targets
+        // the clicked (possibly magnified) button, not a whole-window rect.
+        let (owner, clicked) = start_menu_state::pressed_start_anchor();
+        if owner == self.hwnd && clicked.2 > clicked.0 && clicked.3 > clicked.1 {
+            publish_shell_button_anchor(self.hwnd, FlyoutKind::Start, clicked);
+        }
+        // `open_start_via_syscommand` already verifies the open and falls
+        // back to VK_LWIN internally - a second chord here would toggle it
+        // straight back closed.
+        let _ = opentaskbar_shell::flyout_reposition::open_start_via_syscommand(self.hwnd);
         self.pressed_shell_start_was_open = false;
     }
 
@@ -900,8 +909,8 @@ impl DockState {
             || self.pressed_bin
             || self.pressed_widget.is_some()
             || self.pressed_idx.is_some();
-        release_capture(CAP_LEFT);
         if self.resize_drag.take().is_some() {
+            release_capture(CAP_LEFT);
             let _ = opentaskbar_core::settings::save_to(
                 &opentaskbar_core::settings::settings_path(),
                 &self.settings,
@@ -911,6 +920,7 @@ impl DockState {
             return;
         }
         if let Some(is_next) = self.pressed_scroll.take() {
+            release_capture(CAP_LEFT);
             if self.hit_scroll_button(mx, my) == Some(is_next) {
                 self.scroll_by_step(is_next);
             }
@@ -920,6 +930,7 @@ impl DockState {
         // Shell buttons are resolved before widgets/tray so a trailing Start
         // button cannot be swallowed by an overlapping widget chip.
         if let Some(shell) = self.pressed_shell.take() {
+            release_capture(CAP_LEFT);
             if self.animations_effective() {
                 let i = shell.index();
                 self.shell_press_scales[i] = self.shell_press_scales[i].min(0.92);
@@ -943,6 +954,9 @@ impl DockState {
         let (tray_rc, bin_rc, wrects) = self.right_widget_rects_dips();
         let sdrag = self.stack_drag.take();
         let pressed_stack = self.pressed_stack.take();
+        let wdrag = self.widget_drag.take();
+        let pressed_widget = self.pressed_widget.take();
+        release_capture(CAP_LEFT);
         if let Some(sdrag) = sdrag
             && sdrag.active
         {
@@ -1048,8 +1062,6 @@ impl DockState {
             }
             return;
         }
-        let wdrag = self.widget_drag.take();
-        let pressed_widget = self.pressed_widget.take();
         if let Some(wdrag) = wdrag
             && wdrag.active
         {
@@ -1096,6 +1108,14 @@ impl DockState {
                     self.update_visuals();
                     return;
                 }
+                // Dismiss any active flyout/tooltip and clear pending focus return
+                // before launching the native snipping overlay so nothing steals
+                // foreground back from ScreenClippingHost.
+                if wid == "screenshot" {
+                    crate::ui::flyout::dismiss_active_flyout();
+                    self.hide_tooltip_for_flyout();
+                    self.flyout_focus_return = 0;
+                }
                 let outcome =
                     self.widget_runtime
                         .handle_direct_click(wid, rel_x, width, &mut self.settings);
@@ -1109,6 +1129,9 @@ impl DockState {
                     }
                     widgets::DirectClickOutcome::Handled => {
                         self.refresh_widgets_throttled();
+                        self.update_visuals();
+                    }
+                    widgets::DirectClickOutcome::Failed => {
                         self.update_visuals();
                     }
                     widgets::DirectClickOutcome::OpenFlyout => {
@@ -1356,10 +1379,7 @@ impl DockState {
         }
         let sm = self.live_scroll_metrics();
         if sm.max_scroll > 0.5 && delta != 0 {
-            let step = wheel_scroll_step(
-                layout::size_profile(&self.settings).cell,
-                slot_gap(&self.settings),
-            );
+            let step = wheel_scroll_step(self.size_profile().cell, slot_gap(&self.settings));
             let signed =
                 wheel_to_axis_delta(delta, horizontal, effective_edge(&self.settings), step);
             let base = if (self.scroll_offset - self.scroll_target).abs() > 1.0

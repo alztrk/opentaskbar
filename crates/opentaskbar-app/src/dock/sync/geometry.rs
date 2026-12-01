@@ -22,16 +22,28 @@ impl DockState {
         tracker::enumerate_windows_async_and_notify(tx, self.hwnd, WM_APP_WINDOW_SNAPSHOT);
     }
 
+    pub(crate) fn size_profile(&self) -> layout::SizeProfile {
+        self.effective.size_profile(&self.settings)
+    }
+
     pub(crate) fn request_window_snapshot_for_creation(&mut self) {
-        if self.is_suspended() || self.drag.is_some() || self.light_strip {
+        if self.is_suspended() || self.light_strip {
+            return;
+        }
+        if self.drag.is_some() {
+            self.window_snapshot_dirty = true;
             return;
         }
         if self.window_snapshot_in_flight {
-            // Coalesce creation bursts, but do not lose a window created after
-            // the worker started enumerating.
+            // Coalesce creation bursts, but repeat the snapshot if a creation
+            // event arrived after enumeration began.
             self.window_snapshot_dirty = true;
         } else {
             self.request_window_snapshot();
+            // Shell reports creation before the new HWND is always enumerable.
+            // One follow-up after this snapshot closes that race without polling
+            // continuously or delaying the first update.
+            self.window_snapshot_dirty = true;
         }
     }
 
@@ -280,21 +292,7 @@ impl DockState {
             self.monitor.clone(),
             &self.effective,
         );
-        if !layout::themed_full_width_active(&self.settings) {
-            return (x, y, w, h);
-        }
-        if layout::is_vertical(effective_edge(&self.settings)) {
-            let margin = (12.0 * self.dpi).round() as i32;
-            let full_height = (self.monitor.height() - 2 * margin).max(1);
-            (
-                x,
-                self.monitor.top + (self.monitor.height() - full_height) / 2,
-                w,
-                full_height,
-            )
-        } else {
-            (self.monitor.left, y, self.monitor.width(), h)
-        }
+        (x, y, w, h)
     }
 
     pub(crate) fn window_dips_for_layout(&self) -> (f32, f32) {
@@ -382,7 +380,7 @@ impl DockState {
             } else {
                 0
             };
-            let pins_w = pins as f32 * tray_pin_cell(layout::size_profile(&self.settings).cell);
+            let pins_w = pins as f32 * tray_pin_cell(self.size_profile().cell);
             base_w + pins_w
         } else {
             0.0
@@ -392,7 +390,7 @@ impl DockState {
     fn live_widgets_section_width(&self, apps_w: f32) -> f32 {
         let group = layout::start_strip_group(&self.settings);
         let start_w = if is_shell_button_visible(&self.settings, ShellButton::Start) {
-            layout::size_profile(&self.settings).cell + widget_gap(&self.settings)
+            self.size_profile().cell + widget_gap(&self.settings)
         } else {
             0.0
         };
@@ -439,9 +437,13 @@ impl DockState {
     pub(crate) fn pill_geometry_impl(&self, now: Instant, resting: bool) -> (f32, f32, f32, f32) {
         let mon_w = self.mon_w_dips();
         let (win_w, win_h) = self.window_dips_for_layout();
-        let max_w = (mon_w - 16.0).max(200.0);
+        let max_w = if layout::themed_full_width_active(&self.settings) {
+            mon_w
+        } else {
+            (mon_w - 16.0).max(200.0)
+        };
         let pill_w = if layout::themed_full_width_active(&self.settings) {
-            max_w
+            mon_w
         } else if let Some(fixed_w) = self.effective.width_dips {
             fixed_w.min(win_w).min(max_w)
         } else {
@@ -466,7 +468,10 @@ impl DockState {
             .height_dips
             .unwrap_or_else(|| pill_height_dips(&self.settings));
         let mut pill_left = (win_w - pill_w) * 0.5;
-        if !resting && self.fisheye_shift != 0.0 {
+        if !resting
+            && !layout::themed_full_width_active(&self.settings)
+            && self.fisheye_shift != 0.0
+        {
             // macOS fixed-point anchoring: the whole strip moves so the point under
             // the cursor stays put, while the pill stays inside the window.
             pill_left = (pill_left + self.fisheye_shift).clamp(0.0, (win_w - pill_w).max(0.0));
@@ -506,7 +511,7 @@ impl DockState {
         if self.slots.is_empty() {
             return 0.0;
         }
-        let base = layout::size_profile(&self.settings).cell;
+        let base = self.size_profile().cell;
         let gap = slot_gap(&self.settings);
         let mut width = 0.0;
         let mut largest_fraction = 0.0_f32;
@@ -530,7 +535,7 @@ impl DockState {
         let gap = widget_gap(&self.settings);
         if resting {
             let apps = self.rest_apps_width_at(now);
-            let stack_width = layout::size_profile(&self.settings).cell;
+            let stack_width = self.size_profile().cell;
             let stacks_w = stack_width * folders as f32 + gap * folders.saturating_sub(1) as f32;
             return if apps == 0.0 {
                 stacks_w
@@ -579,7 +584,7 @@ impl DockState {
 
     /// The hover session's expansion budget, computed once per frame.
     pub(crate) fn fisheye_budget_at(&self, now: Instant) -> layout::ExpansionBudget {
-        let profile = layout::size_profile(&self.settings);
+        let profile = self.size_profile();
         let cell = profile.cell + slot_gap(&self.settings);
         capture_expansion_budget(
             cell,
@@ -596,7 +601,7 @@ impl DockState {
     /// at most 95% of its growth delta and the whole arch is clamped to the free budget.
     /// A fixed-width dock has a zero budget, so its slots never widen (P0-2).
     pub(crate) fn slot_and_stack_widths(&self, now: Instant) -> (Vec<f32>, Vec<f32>) {
-        let base = layout::size_profile(&self.settings).cell;
+        let base = self.size_profile().cell;
         let slot_count = self.slots.len();
         let stack_count = self.stack_visuals.len();
         let available = self.fisheye_growth_available(now);
@@ -621,7 +626,7 @@ impl DockState {
     }
 
     pub(crate) fn slot_widths(&self, now: Instant) -> Vec<f32> {
-        let base = layout::size_profile(&self.settings).cell;
+        let base = self.size_profile().cell;
         let scales: Vec<f32> = self.slots.iter().map(|slot| slot.scale).collect();
         layout::compute_uniform_slot_extras(&scales, base, self.fisheye_growth_available(now))
             .into_iter()
@@ -630,7 +635,7 @@ impl DockState {
     }
 
     pub(crate) fn stack_widths(&self, now: Instant) -> Vec<f32> {
-        let base = layout::size_profile(&self.settings).cell;
+        let base = self.size_profile().cell;
         let scales: Vec<f32> = self.stack_visuals.iter().map(|stack| stack.scale).collect();
         layout::compute_uniform_slot_extras(&scales, base, self.fisheye_growth_available(now))
             .into_iter()
@@ -654,7 +659,7 @@ impl DockState {
 
     /// How far an icon magnified to `scale` rises above the baseline.
     pub(crate) fn icon_lift(&self, scale: f32, max_scale: f32) -> f32 {
-        let profile = layout::size_profile(&self.settings);
+        let profile = self.size_profile();
         let (_, pill_top, _, pill_h) = self.live_pill_geometry();
         let (icon_top, _, _) = app_icon_vertical_metrics(pill_top, pill_h, profile.icon);
         let headroom = if magnification_expands_dock(&self.settings) {
@@ -735,7 +740,7 @@ impl DockState {
     /// (current animated scales). Callers that iterate all slots must use this instead of calling
     /// the per-index helpers, which would rebuild scroll metrics and re-walk prefixes O(N²) times.
     pub(crate) fn slot_centers(&self, sm: &ScrollMetrics, resting: bool) -> Vec<f32> {
-        let base = layout::size_profile(&self.settings).cell;
+        let base = self.size_profile().cell;
         let gap = slot_gap(&self.settings);
         let now = Instant::now();
         let widths = if resting {
@@ -774,10 +779,7 @@ impl DockState {
         if sm.max_scroll <= 0.5 {
             return;
         }
-        let step = wheel_scroll_step(
-            layout::size_profile(&self.settings).cell,
-            slot_gap(&self.settings),
-        );
+        let step = wheel_scroll_step(self.size_profile().cell, slot_gap(&self.settings));
         let base = if (self.scroll_offset - self.scroll_target).abs() > 1.0 {
             self.scroll_target
         } else {
@@ -827,10 +829,7 @@ impl DockState {
             let slot = &self.slots[i];
             cursor += (width + gap) * slot.layout_fraction(now);
         }
-        let w = widths
-            .get(idx)
-            .copied()
-            .unwrap_or(layout::size_profile(&self.settings).cell);
+        let w = widths.get(idx).copied().unwrap_or(self.size_profile().cell);
         cursor + w * 0.5
     }
 
@@ -849,7 +848,7 @@ impl DockState {
         sm: &ScrollMetrics,
         apps_w: f32,
     ) -> f32 {
-        let base = layout::size_profile(&self.settings).cell;
+        let base = self.size_profile().cell;
         if !is_shell_button_visible(&self.settings, kind) {
             return sm.shell_start_x + base * 0.5;
         }
@@ -903,12 +902,12 @@ impl DockState {
         let inserted_start = start_in_widgets.then(|| {
             (
                 layout::resolved_start_widget_index(&self.settings, self.widget_visuals.len()),
-                layout::size_profile(&self.settings).cell + gap,
+                self.size_profile().cell + gap,
             )
         });
         layout::widget_chip_rects(
             (self.widget_start_x(sm, apps_w), pill_top, pill_h),
-            layout::size_profile(&self.settings).cell,
+            self.size_profile().cell,
             gap,
             inserted_start,
             self.dpi,
@@ -943,7 +942,7 @@ impl DockState {
         let gap = widget_gap(&self.settings);
         let mut right_cursor = sm.right_anchor_x;
         let bin = if self.settings.show_recycle_bin {
-            let bw = layout::size_profile(&self.settings).cell;
+            let bw = self.size_profile().cell;
             let l = right_cursor - bw;
             let r = right_cursor;
             right_cursor -= bw + gap;
@@ -952,7 +951,7 @@ impl DockState {
             None
         };
         let tray = if self.settings.show_tray_button {
-            let tw = layout::size_profile(&self.settings).cell;
+            let tw = self.size_profile().cell;
             let l = right_cursor - tw;
             let r = right_cursor;
             Some((l, pill_top + inset, r, pill_top + pill_h - inset))
@@ -1012,7 +1011,7 @@ impl DockState {
         if count == 0 {
             return Vec::new();
         }
-        let base = layout::size_profile(&self.settings).cell;
+        let base = self.size_profile().cell;
         let gap = widget_gap(&self.settings);
         let mut left_cursor = rest_sm.apps_start_x + self.rest_apps_width_at(now);
         if !self.slots.is_empty() {
@@ -1050,7 +1049,7 @@ impl DockState {
         if !is_shell_button_visible(&self.settings, kind) {
             return None;
         }
-        let base = layout::size_profile(&self.settings).cell;
+        let base = self.size_profile().cell;
         let now = Instant::now();
         let (pill_left, pill_top, pill_w, pill_h) = self.rest_pill_geometry_at(now);
         let rest_sm = self.rest_scroll_metrics();
@@ -1077,7 +1076,7 @@ impl DockState {
         if !is_shell_button_visible(&self.settings, kind) {
             return None;
         }
-        let base = layout::size_profile(&self.settings).cell;
+        let base = self.size_profile().cell;
         let now = Instant::now();
         let (pill_left, pill_top, pill_w, pill_h) = self.live_pill_geometry_at(now);
         let sm = self.live_scroll_metrics();
@@ -1318,7 +1317,7 @@ impl DockState {
             return None;
         }
         let tray = tray?;
-        let cell = tray_pin_cell(layout::size_profile(&self.settings).cell);
+        let cell = tray_pin_cell(self.size_profile().cell);
         let count = self.tray_pin_visuals.len();
         (0..count).find(|&index| {
             Self::hit_rect(
@@ -1376,7 +1375,7 @@ impl DockState {
         {
             return true;
         }
-        let icon_size = layout::size_profile(&self.settings).icon;
+        let icon_size = self.size_profile().icon;
         let (_, icon_base_bottom, _) = app_icon_vertical_metrics(pill_top, pill_h, icon_size);
         let artwork_size = if self.icon_bubble.is_some() {
             icon_container_size_dips(&self.settings)
@@ -1407,7 +1406,7 @@ impl DockState {
         if mx < sm.vp_left || mx > sm.vp_right {
             return false;
         }
-        let icon_size = layout::size_profile(&self.settings).icon;
+        let icon_size = self.size_profile().icon;
         let (_, bottom, _) = app_icon_vertical_metrics(pill_top, pill_h, icon_size);
         let artwork = if self.icon_bubble.is_some() {
             icon_container_size_dips(&self.settings)
@@ -1430,7 +1429,7 @@ impl DockState {
     }
 
     pub(crate) fn hit_shell_button(&self, mx: f32, my: f32) -> Option<ShellButton> {
-        let base = layout::size_profile(&self.settings).cell;
+        let base = self.size_profile().cell;
         let (pill_left, pill_top, pill_w, pill_h) = self.live_pill_geometry();
         let sm = self.scroll_metrics_for_pill(pill_left, pill_w);
         if my < pill_top || my > pill_top + pill_h {
@@ -1461,7 +1460,7 @@ impl DockState {
         if mx < sm.vp_left || mx > sm.vp_right {
             return None;
         }
-        let base = layout::size_profile(&self.settings).cell;
+        let base = self.size_profile().cell;
         let gap = slot_gap(&self.settings);
         let max_dist = (base + gap) * 0.55;
         let centers = self.slot_centers(&sm, true);

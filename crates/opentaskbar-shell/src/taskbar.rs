@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use opentaskbar_core::log;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
     KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput, VK_CONTROL, VK_LEFT, VK_LWIN,
@@ -138,6 +139,36 @@ pub fn native_bottom_taskbar_height_px() -> i32 {
         return 0;
     }
     (data.rc.bottom - data.rc.top).max(0)
+}
+
+/// Minimum and maximum logical DIP thickness accepted for a native bottom taskbar.
+/// When Explorer's taskbar is auto-hidden, `ABM_GETTASKBARPOS` can report a 2 px
+/// edge strip; rejecting collapsed or implausibly large measurements prevents
+/// `DockHeightMode::Fill` from collapsing the dock.
+const MIN_NATIVE_TASKBAR_DIPS: f32 = 24.0;
+const MAX_NATIVE_TASKBAR_DIPS: f32 = 160.0;
+
+fn taskbar_height_dips(height_px: i32, dpi: u32) -> Option<f32> {
+    if height_px <= 0 || dpi == 0 {
+        return None;
+    }
+    let dips = height_px as f32 * 96.0 / dpi as f32;
+    (dips.is_finite() && (MIN_NATIVE_TASKBAR_DIPS..=MAX_NATIVE_TASKBAR_DIPS).contains(&dips))
+        .then_some(dips)
+}
+
+/// Returns the native taskbar thickness in logical DIPs, independent of which
+/// monitor's dock is being sized.
+pub fn native_bottom_taskbar_height_dips() -> Option<f32> {
+    let height_px = native_bottom_taskbar_height_px();
+    let tray = find_primary_tray();
+    let dpi = if tray.is_null() {
+        0
+    } else {
+        // SAFETY: `find_primary_tray` returns the current Explorer taskbar lease.
+        unsafe { GetDpiForWindow(tray) }
+    };
+    taskbar_height_dips(height_px, dpi)
 }
 
 /// Commits the dock's bottom strip. Explorer must have released its own strip
