@@ -2,7 +2,137 @@
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
 // Legacy lint debt in this module; new code must satisfy the workspace lints.
 #![allow(clippy::redundant_closure_for_method_calls, clippy::unreadable_literal)]
+use std::path::PathBuf;
+
 use crate::ui::settings::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CustomWidgetAction {
+    OpenFolder,
+    Edit,
+    Remove,
+}
+
+impl CustomWidgetAction {
+    const ALL: [Self; 3] = [Self::OpenFolder, Self::Edit, Self::Remove];
+
+    fn suffix(self) -> &'static str {
+        match self {
+            Self::OpenFolder => "wfolder",
+            Self::Edit => "wedit",
+            Self::Remove => "wremove",
+        }
+    }
+
+    fn log_name(self) -> &'static str {
+        match self {
+            Self::OpenFolder => "open folder",
+            Self::Edit => "open editor",
+            Self::Remove => "remove folder",
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            Self::OpenFolder => loc::t("OpenFolder"),
+            Self::Edit => loc::t("Edit"),
+            Self::Remove => loc::t("WidgetRemove"),
+        }
+    }
+
+    fn error_message(self) -> String {
+        match self {
+            Self::OpenFolder => loc::t("ErrorWidgetOpenFolder"),
+            Self::Edit => loc::t("ErrorWidgetOpenEditor"),
+            Self::Remove => loc::t("ErrorWidgetRemove"),
+        }
+    }
+
+    fn target_path(self, dir: &Path) -> PathBuf {
+        match self {
+            Self::Edit => dir.join("widget.json"),
+            Self::OpenFolder | Self::Remove => dir.to_path_buf(),
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_custom_widget_action_with<FOpen, FEdit, FRemove, FReload>(
+    wid: &'static str,
+    action: CustomWidgetAction,
+    widget_dir: Option<PathBuf>,
+    errors: &mut HashMap<&'static str, String>,
+    open_folder: FOpen,
+    open_editor: FEdit,
+    remove_dir: FRemove,
+    reload_widgets: FReload,
+) -> bool
+where
+    FOpen: FnOnce(&Path) -> std::io::Result<()>,
+    FEdit: FnOnce(&Path) -> std::io::Result<()>,
+    FRemove: FnOnce(&Path) -> std::io::Result<()>,
+    FReload: FnOnce(),
+{
+    let Some(dir) = widget_dir else {
+        opentaskbar_core::log::warn(format!(
+            "Custom widget '{}' {} failed: widget directory could not be resolved.",
+            wid,
+            action.log_name()
+        ));
+        errors.insert(wid, action.error_message());
+        return false;
+    };
+    let target = action.target_path(&dir);
+    let result = match action {
+        CustomWidgetAction::OpenFolder => {
+            if !target.is_dir() {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "widget folder does not exist",
+                ))
+            } else {
+                open_folder(&target)
+            }
+        }
+        CustomWidgetAction::Edit => {
+            if !target.is_file() {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "widget.json does not exist",
+                ))
+            } else {
+                open_editor(&target)
+            }
+        }
+        CustomWidgetAction::Remove => remove_dir(&target),
+    };
+    match result {
+        Ok(()) => {
+            errors.remove(wid);
+            if action == CustomWidgetAction::Remove {
+                reload_widgets();
+            }
+            true
+        }
+        Err(err) => {
+            opentaskbar_core::log::warn(format!(
+                "Custom widget '{}' {} failed for '{}': {err}",
+                wid,
+                action.log_name(),
+                target.display()
+            ));
+            errors.insert(wid, action.error_message());
+            false
+        }
+    }
+}
+
+fn spawn_command_checked(program: &str, path: &Path) -> std::io::Result<()> {
+    std::process::Command::new(program)
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+}
 
 impl SettingsView {
     pub(crate) fn widget_summary(&self, id: &str) -> Option<String> {
@@ -151,36 +281,34 @@ impl SettingsView {
                     }),
                 ));
             }
-            #[allow(clippy::type_complexity)]
-            let actions: [(&str, String, fn(&Path)); 3] = [
-                ("wfolder", loc::t("OpenFolder"), |path| {
-                    let _ = std::process::Command::new("explorer.exe").arg(path).spawn();
-                }),
-                ("wedit", loc::t("Edit"), |path| {
-                    let _ = std::process::Command::new("notepad.exe").arg(path).spawn();
-                }),
-                ("wremove", loc::t("WidgetRemove"), |path| {
-                    let _ = std::fs::remove_dir_all(path);
-                    widgets::custom_widgets::reload();
-                }),
-            ];
-            for (suffix, label, action) in actions {
+            for action in CustomWidgetAction::ALL {
+                let suffix = action.suffix();
                 row = row.child(compact_card_button(
                     SharedString::from(format!("{suffix}-{wid}")),
                     t,
-                    label,
+                    action.label(),
                     false,
-                    cx.listener(move |_, _, _, cx| {
+                    cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        if let Some(path) =
-                            widgets::custom_widgets::widget_dir(wid).map(|dir| match suffix {
-                                "wedit" => dir.join("widget.json"),
-                                _ => dir,
-                            })
+                        let succeeded = run_custom_widget_action_with(
+                            wid,
+                            action,
+                            widgets::custom_widgets::widget_dir(wid),
+                            &mut this.custom_widget_errors,
+                            |path| spawn_command_checked("explorer.exe", path),
+                            |path| spawn_command_checked("notepad.exe", path),
+                            |path| std::fs::remove_dir_all(path),
+                            || {
+                                let _ = widgets::custom_widgets::reload();
+                            },
+                        );
+                        if succeeded
+                            && action == CustomWidgetAction::Remove
+                            && this.expanded_widget == Some(wid)
                         {
-                            action(&path);
-                            cx.notify();
+                            this.expanded_widget = None;
                         }
+                        cx.notify();
                     }),
                 ));
             }
@@ -317,11 +445,15 @@ impl SettingsView {
             );
         }
         if widgets::custom_widgets::is_custom(wid) {
-            let status = if !widgets::custom_widgets::is_approved(wid, &self.settings) {
-                Some(loc::t("ApprovalRequired"))
-            } else {
-                widgets::custom_widgets::error(wid)
-            };
+            let action_error = self.custom_widget_errors.get(wid).cloned();
+            let is_action_error = action_error.is_some();
+            let status = action_error.or_else(|| {
+                if !widgets::custom_widgets::is_approved(wid, &self.settings) {
+                    Some(loc::t("ApprovalRequired"))
+                } else {
+                    widgets::custom_widgets::error(wid)
+                }
+            });
             if let Some(status) = status {
                 meta = meta.child(
                     div()
@@ -329,7 +461,11 @@ impl SettingsView {
                         .min_w_0()
                         .pl(px(21.0))
                         .text_size(px(fonts::scaled_size(10.0)))
-                        .text_color(rgba(t.text_secondary))
+                        .text_color(rgba(if is_action_error {
+                            t.destructive
+                        } else {
+                            t.text_secondary
+                        }))
                         .child(status),
                 );
             }
@@ -425,5 +561,252 @@ impl SettingsView {
         card.id(SharedString::from(format!("wcard-{wid}")))
             .anchor_scroll(anchor)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod custom_widget_action_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn make_temp_widget_dir(tag: &str, with_manifest: bool) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "ot_custom_widget_action_{tag}_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp widget dir");
+        if with_manifest {
+            std::fs::write(dir.join("widget.json"), r#"{"id":"demo"}"#)
+                .expect("write temp widget.json");
+        }
+        dir
+    }
+
+    #[test]
+    fn open_folder_success_clears_previous_error() {
+        let dir = make_temp_widget_dir("open_ok", true);
+        let mut errors = HashMap::from([("custom_demo", "stale".to_owned())]);
+        let mut opened = None;
+        let ok = run_custom_widget_action_with(
+            "custom_demo",
+            CustomWidgetAction::OpenFolder,
+            Some(dir.clone()),
+            &mut errors,
+            |p| {
+                opened = Some(p.to_path_buf());
+                Ok(())
+            },
+            |_| unreachable!("edit must not run"),
+            |_| unreachable!("remove must not run"),
+            || unreachable!("reload must not run"),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(ok);
+        assert_eq!(opened, Some(dir));
+        assert!(!errors.contains_key("custom_demo"));
+    }
+
+    #[test]
+    fn open_folder_spawn_failure_records_localized_error() {
+        let dir = make_temp_widget_dir("open_err", true);
+        let mut errors = HashMap::new();
+        let ok = run_custom_widget_action_with(
+            "custom_demo",
+            CustomWidgetAction::OpenFolder,
+            Some(dir.clone()),
+            &mut errors,
+            |_| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "blocked",
+                ))
+            },
+            |_| unreachable!("edit must not run"),
+            |_| unreachable!("remove must not run"),
+            || unreachable!("reload must not run"),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!ok);
+        assert_eq!(
+            errors.get("custom_demo").map(String::as_str),
+            Some(loc::t("ErrorWidgetOpenFolder").as_str())
+        );
+    }
+
+    #[test]
+    fn open_folder_missing_dir_fails_without_spawning() {
+        let missing = std::env::temp_dir().join(format!(
+            "ot_custom_widget_missing_folder_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&missing);
+        let mut errors = HashMap::new();
+        let ok = run_custom_widget_action_with(
+            "custom_demo",
+            CustomWidgetAction::OpenFolder,
+            Some(missing),
+            &mut errors,
+            |_| unreachable!("explorer must not spawn for missing dir"),
+            |_| unreachable!("edit must not run"),
+            |_| unreachable!("remove must not run"),
+            || unreachable!("reload must not run"),
+        );
+        assert!(!ok);
+        assert_eq!(
+            errors.get("custom_demo").map(String::as_str),
+            Some(loc::t("ErrorWidgetOpenFolder").as_str())
+        );
+    }
+
+    #[test]
+    fn edit_success_targets_widget_json_and_clears_previous_error() {
+        let dir = make_temp_widget_dir("edit_ok", true);
+        let mut errors = HashMap::from([("custom_demo", "stale".to_owned())]);
+        let mut edited = None;
+        let ok = run_custom_widget_action_with(
+            "custom_demo",
+            CustomWidgetAction::Edit,
+            Some(dir.clone()),
+            &mut errors,
+            |_| unreachable!("open must not run"),
+            |p| {
+                edited = Some(p.to_path_buf());
+                Ok(())
+            },
+            |_| unreachable!("remove must not run"),
+            || unreachable!("reload must not run"),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(ok);
+        assert_eq!(edited, Some(dir.join("widget.json")));
+        assert!(!errors.contains_key("custom_demo"));
+    }
+
+    #[test]
+    fn edit_missing_manifest_fails_without_spawning() {
+        let dir = make_temp_widget_dir("edit_missing_json", false);
+        let mut errors = HashMap::new();
+        let ok = run_custom_widget_action_with(
+            "custom_demo",
+            CustomWidgetAction::Edit,
+            Some(dir.clone()),
+            &mut errors,
+            |_| unreachable!("open must not run"),
+            |_| unreachable!("editor must not spawn when widget.json is missing"),
+            |_| unreachable!("remove must not run"),
+            || unreachable!("reload must not run"),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!ok);
+        assert_eq!(
+            errors.get("custom_demo").map(String::as_str),
+            Some(loc::t("ErrorWidgetOpenEditor").as_str())
+        );
+    }
+
+    #[test]
+    fn edit_spawn_failure_records_localized_error() {
+        let dir = make_temp_widget_dir("edit_err", true);
+        let mut errors = HashMap::new();
+        let ok = run_custom_widget_action_with(
+            "custom_demo",
+            CustomWidgetAction::Edit,
+            Some(dir.clone()),
+            &mut errors,
+            |_| unreachable!("open must not run"),
+            |_| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "no notepad",
+                ))
+            },
+            |_| unreachable!("remove must not run"),
+            || unreachable!("reload must not run"),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!ok);
+        assert_eq!(
+            errors.get("custom_demo").map(String::as_str),
+            Some(loc::t("ErrorWidgetOpenEditor").as_str())
+        );
+    }
+
+    #[test]
+    fn remove_success_reloads_widgets_and_clears_error() {
+        let dir = make_temp_widget_dir("remove_ok", true);
+        let mut errors = HashMap::from([("custom_demo", "stale".to_owned())]);
+        let reloads = AtomicUsize::new(0);
+        let ok = run_custom_widget_action_with(
+            "custom_demo",
+            CustomWidgetAction::Remove,
+            Some(dir.clone()),
+            &mut errors,
+            |_| unreachable!("open must not run"),
+            |_| unreachable!("edit must not run"),
+            |path| std::fs::remove_dir_all(path),
+            || {
+                reloads.fetch_add(1, Ordering::Relaxed);
+            },
+        );
+        assert!(ok);
+        assert!(!dir.exists());
+        assert_eq!(reloads.load(Ordering::Relaxed), 1);
+        assert!(!errors.contains_key("custom_demo"));
+    }
+
+    #[test]
+    fn remove_failure_does_not_reload_widgets_and_records_localized_error() {
+        let dir = make_temp_widget_dir("remove_err", true);
+        let mut errors = HashMap::new();
+        let reloads = AtomicUsize::new(0);
+        let ok = run_custom_widget_action_with(
+            "custom_demo",
+            CustomWidgetAction::Remove,
+            Some(dir.clone()),
+            &mut errors,
+            |_| unreachable!("open must not run"),
+            |_| unreachable!("edit must not run"),
+            |_| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "file locked",
+                ))
+            },
+            || {
+                reloads.fetch_add(1, Ordering::Relaxed);
+            },
+        );
+        let still_exists = dir.exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!ok);
+        assert!(still_exists);
+        assert_eq!(reloads.load(Ordering::Relaxed), 0);
+        assert_eq!(
+            errors.get("custom_demo").map(String::as_str),
+            Some(loc::t("ErrorWidgetRemove").as_str())
+        );
+    }
+
+    #[test]
+    fn missing_widget_dir_records_error_without_invoking_handlers_or_reload() {
+        for action in CustomWidgetAction::ALL {
+            let mut errors = HashMap::new();
+            let ok = run_custom_widget_action_with(
+                "custom_demo",
+                action,
+                None,
+                &mut errors,
+                |_| unreachable!("open must not run"),
+                |_| unreachable!("edit must not run"),
+                |_| unreachable!("remove must not run"),
+                || unreachable!("reload must not run"),
+            );
+            assert!(!ok);
+            assert_eq!(
+                errors.get("custom_demo").map(String::as_str),
+                Some(action.error_message().as_str())
+            );
+        }
     }
 }

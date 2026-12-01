@@ -722,6 +722,8 @@ pub struct SettingsView {
     pub ai_testing: HashSet<&'static str>,
     pub settings: DockSettings,
     pub widget_runtime: widgets::WidgetRuntime,
+    /// Localized error message from the last failed custom-widget management action (open/edit/remove).
+    pub custom_widget_errors: HashMap<&'static str, String>,
     pub expanded_widget: Option<&'static str>,
     pub open_dropdown: Option<String>,
     pub startup_enabled: bool,
