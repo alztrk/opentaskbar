@@ -306,6 +306,22 @@ pub fn select_geocode_result(
 }
 
 pub fn refresh_weather(cache: &Arc<Mutex<WeatherCache>>, city: &str, force: bool) {
+    refresh_weather_with_spawner(cache, city, force, |name, work| {
+        std::thread::Builder::new()
+            .name(name)
+            .spawn(work)
+            .map(|_| ())
+    });
+}
+
+pub(crate) fn refresh_weather_with_spawner<S>(
+    cache: &Arc<Mutex<WeatherCache>>,
+    city: &str,
+    force: bool,
+    spawn: S,
+) where
+    S: FnOnce(String, Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()>,
+{
     let city = if city.trim().is_empty() {
         "Istanbul"
     } else {
@@ -344,7 +360,7 @@ pub fn refresh_weather(cache: &Arc<Mutex<WeatherCache>>, city: &str, force: bool
     if !should {
         return;
     }
-    let cache = Arc::clone(cache);
+    let worker_cache = Arc::clone(cache);
     let city_owned = city.to_owned();
     let lang_prefix = loc::language()
         .split(['-', '_'])
@@ -352,9 +368,9 @@ pub fn refresh_weather(cache: &Arc<Mutex<WeatherCache>>, city: &str, force: bool
         .filter(|s| s.len() == 2)
         .unwrap_or("en")
         .to_ascii_lowercase();
-    let _ = std::thread::Builder::new()
-        .name("opentaskbar-weather".into())
-        .spawn(move || {
+    let spawned = spawn(
+        "opentaskbar-weather".into(),
+        Box::new(move || {
             let (geo_path, country_hint) = build_weather_geocode_path(&city_owned, &lang_prefix);
             let geo = winhttp_get("geocoding-api.open-meteo.com", &geo_path, &[])
                 .filter(|(st, _)| *st == 200)
@@ -459,7 +475,7 @@ pub fn refresh_weather(cache: &Arc<Mutex<WeatherCache>>, city: &str, force: bool
                 ))
             });
 
-            if let Ok(mut g) = cache.lock() {
+            if let Ok(mut g) = worker_cache.lock() {
                 g.loading = false;
                 // A failed fetch must stay retryable and must not relabel stale data with a new city.
                 if let Some((
@@ -500,7 +516,12 @@ pub fn refresh_weather(cache: &Arc<Mutex<WeatherCache>>, city: &str, force: bool
                     g.forecast_hi_lo_c = fc_hi_lo;
                 }
             }
-        });
+        }),
+    )
+    .is_ok();
+    if !spawned && let Ok(mut g) = cache.lock() {
+        g.loading = false;
+    }
 }
 
 // --- AI Provider Usage & Balance (exact `AiSecretStore.cs` DPAPI + `AiUsageService.cs`) ---

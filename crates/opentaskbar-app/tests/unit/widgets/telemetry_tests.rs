@@ -276,3 +276,147 @@ fn reverse_geocode_payload_yields_geo_match() {
     );
     assert!(parse_reverse_geocode("{}", 0.0, 0.0).is_none());
 }
+
+#[test]
+fn weather_refresh_resets_loading_on_spawn_failure_and_keeps_loading_on_success() {
+    let cache = Arc::new(Mutex::new(WeatherCache::default()));
+
+    // Spawn failure must clear `loading` so future refreshes are not wedged.
+    let mut attempts = 0usize;
+    refresh_weather_with_spawner(&cache, "Ankara", false, |name, _work| {
+        assert_eq!(name, "opentaskbar-weather");
+        attempts += 1;
+        Err(std::io::Error::other("simulated thread spawn failure"))
+    });
+    assert_eq!(attempts, 1);
+    let (loading, requested_city) = {
+        let g = cache.lock().unwrap();
+        (g.loading, g.requested_city.clone())
+    };
+    assert!(!loading);
+    assert_eq!(requested_city, "Ankara");
+
+    // Subsequent retry after spawn failure must be allowed and keep `loading == true` while in flight.
+    refresh_weather_with_spawner(&cache, "Ankara", false, |_name, _work| {
+        attempts += 1;
+        Ok(())
+    });
+    assert_eq!(attempts, 2);
+    assert!(cache.lock().unwrap().loading);
+
+    // While in flight, a concurrent call must be coalesced without spawning another worker.
+    refresh_weather_with_spawner(&cache, "Ankara", true, |_name, _work| {
+        attempts += 1;
+        Ok(())
+    });
+    assert_eq!(attempts, 2);
+}
+
+#[test]
+fn ai_provider_refresh_resets_loading_with_cooldown_on_spawn_failure() {
+    let cache = Arc::new(Mutex::new(AiUsageCache::default()));
+    let provider = "aiusage_claude";
+
+    let mut attempts = 0usize;
+    refresh_ai_provider_with_spawner(&cache, provider, false, |name, _work| {
+        assert_eq!(name, "otb-aiusage_claude");
+        attempts += 1;
+        Err(std::io::Error::other("simulated thread spawn failure"))
+    });
+    assert_eq!(attempts, 1);
+    let entry = cache
+        .lock()
+        .unwrap()
+        .providers
+        .get(provider)
+        .cloned()
+        .expect("provider entry created");
+    assert!(!entry.loading);
+    assert!(entry.last_fetch.is_some());
+
+    // Automatic non-forced polling respects the 300 s cooldown instead of tight-looping.
+    refresh_ai_provider_with_spawner(&cache, provider, false, |_name, _work| {
+        attempts += 1;
+        Ok(())
+    });
+    assert_eq!(attempts, 1);
+
+    // Explicit forced refresh retries immediately and keeps `loading == true` on spawn success.
+    refresh_ai_provider_with_spawner(&cache, provider, true, |_name, _work| {
+        attempts += 1;
+        Ok(())
+    });
+    assert_eq!(attempts, 2);
+    assert!(cache.lock().unwrap().providers[provider].loading);
+
+    // Concurrent refresh while in flight must not spawn a second worker.
+    refresh_ai_provider_with_spawner(&cache, provider, true, |_name, _work| {
+        attempts += 1;
+        Ok(())
+    });
+    assert_eq!(attempts, 2);
+}
+
+#[test]
+fn recycle_bin_query_resets_in_flight_and_respects_ttl_on_spawn_failure() {
+    let full = AtomicBool::new(true);
+    let querying = AtomicBool::new(false);
+    let last_query_ms = AtomicU64::new(0);
+
+    let mut attempts = 0usize;
+    let cached = is_recycle_bin_non_empty_with_spawner(
+        10_000,
+        &full,
+        &querying,
+        &last_query_ms,
+        |name, _work| {
+            assert_eq!(name, "opentaskbar-bin-query");
+            attempts += 1;
+            Err(std::io::Error::other("simulated thread spawn failure"))
+        },
+    );
+    assert!(cached);
+    assert_eq!(attempts, 1);
+    assert!(!querying.load(Ordering::Acquire));
+    assert_eq!(last_query_ms.load(Ordering::Acquire), 10_000);
+
+    // Within the 5 s TTL cooldown, another call must not retry spawning.
+    let _ = is_recycle_bin_non_empty_with_spawner(
+        12_000,
+        &full,
+        &querying,
+        &last_query_ms,
+        |_name, _work| {
+            attempts += 1;
+            Ok(())
+        },
+    );
+    assert_eq!(attempts, 1);
+
+    // Once the TTL expires, a new spawn succeeds and holds `querying == true` until completion.
+    let _ = is_recycle_bin_non_empty_with_spawner(
+        15_000,
+        &full,
+        &querying,
+        &last_query_ms,
+        |_name, _work| {
+            attempts += 1;
+            Ok(())
+        },
+    );
+    assert_eq!(attempts, 2);
+    assert!(querying.load(Ordering::Acquire));
+
+    // Concurrent call while in flight must not spawn a duplicate worker.
+    let _ = is_recycle_bin_non_empty_with_spawner(
+        25_000,
+        &full,
+        &querying,
+        &last_query_ms,
+        |_name, _work| {
+            attempts += 1;
+            Ok(())
+        },
+    );
+    assert_eq!(attempts, 2);
+}
