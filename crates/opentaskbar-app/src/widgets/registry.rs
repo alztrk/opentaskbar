@@ -1,10 +1,10 @@
 //! Single source of truth for widget metadata.
 //!
-//! Everything that describes a widget — catalog card, dock chip, shell action,
-//! dock-only helper or virtual aggregate — is declared once in [`BUILTINS`].
+//! Built-in catalog cards, dock-only helpers and shell actions are declared once
+//! in [`BUILTINS`]. User-created widgets are added dynamically by `custom_widgets`.
 //! The catalog, settings UI, dock layout, hover/flyout gate and search index all
-//! read from here, so a widget can no longer be "known" in one place and missing
-//! in another.
+//! read from these sources, so a widget can no longer be "known" in one place and
+//! missing in another.
 //!
 //! This is metadata only. Rendering (`chip_spec`) and interaction dispatch stay in
 //! `WidgetRuntime`; every ID lookup (including legacy PascalCase and custom widget IDs)
@@ -83,7 +83,7 @@ pub struct WidgetDescriptor {
     pub catalog: bool,
     /// Has a dock chip (`widget_descriptor` resolves it).
     pub dock_descriptor: bool,
-    /// Virtual aggregate (AI Usage) with no chip or catalog card of its own.
+    /// Reserved for aggregate widgets without a dock chip or catalog card of their own.
     pub virtual_widget: bool,
     pub has_flyout: bool,
     pub has_settings: bool,
@@ -189,8 +189,8 @@ pub const WIDGET_ALIASES: &[(&str, &str)] = &[
     ("cursor", "aiusage_cursor"),
 ];
 
-/// Every built-in widget descriptor in one table: 23 catalog cards, two
-/// dock-only helpers and one shell action.
+/// Every built-in descriptor in one table: 23 catalog cards, two dock-only
+/// helpers and one shell action.
 pub const BUILTINS: &[WidgetDescriptor] = &[
     // Time & Weather
     catalog_wd(
@@ -486,7 +486,7 @@ pub static WIDGET_CATEGORIES: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
     out
 });
 
-/// The 26 widgets shown in the Settings catalog.
+/// Built-in catalog cards followed by the dynamically registered custom widgets.
 pub fn catalog_widgets() -> impl Iterator<Item = &'static WidgetDescriptor> {
     BUILTINS
         .iter()

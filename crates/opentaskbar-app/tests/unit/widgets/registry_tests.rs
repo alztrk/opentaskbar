@@ -24,6 +24,28 @@ fn builtin_table_is_the_only_metadata_source() {
 }
 
 #[test]
+fn builtins_distinguish_catalog_cards_dock_helpers_and_shell_actions() {
+    let dock_helpers: std::collections::HashSet<_> = BUILTINS
+        .iter()
+        .filter(|widget| !widget.catalog && widget.dock_descriptor && !widget.virtual_widget)
+        .map(|widget| widget.id)
+        .collect();
+    let shell_actions: std::collections::HashSet<_> = BUILTINS
+        .iter()
+        .filter(|widget| !widget.catalog && !widget.dock_descriptor && !widget.virtual_widget)
+        .map(|widget| widget.id)
+        .collect();
+
+    assert_eq!(dock_helpers, ["groups", "stacks"].into_iter().collect());
+    assert_eq!(shell_actions, ["showdesktop"].into_iter().collect());
+    assert!(
+        BUILTINS
+            .iter()
+            .any(|widget| widget.id == "screenshot" && widget.catalog)
+    );
+}
+
+#[test]
 fn aliases_and_canonical_ids_resolve() {
     assert_eq!(canonical_widget_id("Date"), "clock");
     assert_eq!(canonical_widget_id("ShowDesktop"), "showdesktop");

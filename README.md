@@ -27,7 +27,7 @@ OpenTaskbar replaces the Windows taskbar with a floating row of app icons. Hover
 - **Reach Windows controls.** Start, Search, Task View and the Recycle Bin have their own buttons. Right-click an app to see its Windows Jump List (pinned tasks and recent files).
 - **Hide it when you want.** Choose to keep it always visible, hide it when a window covers it, or hide it until you move your mouse to its edge. It also gets out of the way for fullscreen games and videos.
 - **Make it look like yours.** Move it to the bottom, left or right of your screen; change its size, corners and see-through look; pick one of six color themes or add your own. You can even change the app icons — see [Themes](docs/guides/themes.md).
-- **See useful things at a glance.** 22 widgets are included. Examples: clock & date, weather, day progress, stopwatch, countdown, system stats, net speed, battery, Bluetooth battery, storage, focus, media and audio, Wi-Fi and Bluetooth switches, quick settings, keyboard layout, and AI quota widgets for Claude, Codex, OpenCode, Copilot, DeepSeek, OpenRouter and Cursor (plus an aggregate). You can also [add your own](docs/guides/custom-widgets.md).
+- **See useful things at a glance.** 23 built-in widgets appear in the catalog, including clock & date, weather, day progress, stopwatch, countdown, system stats, net speed, battery, Bluetooth battery, storage, seven AI quota providers, media, audio, quick settings, keyboard layout, focus, and screenshot. Folder Stacks and App Groups are dock-only helpers; Show Desktop is a shell action. You can also [add custom widgets](docs/guides/custom-widgets.md), which are loaded dynamically.
 - **Use every screen.** Have a dock on each monitor, or use the optional strip at the top of the screen.
 - **Never lose your taskbar.** If OpenTaskbar closes or crashes, the normal Windows taskbar comes back by itself. You can also restore it any time with `OpenTaskbar.exe --restore`.
 
@@ -144,7 +144,7 @@ Unknown settings keys are preserved on save, invalid JSON is backed up before de
 
 ### Widget catalog
 
-The catalog is generated from `crates/opentaskbar-app/src/widgets/registry.rs`: Time & Weather (Clock & Date, Weather, Day Progress, Stopwatch, Countdown), System & Hardware (System Stats, Net Speed, Battery, Bluetooth Battery, Storage), AI Quotas (seven providers plus an aggregate), Media & Controls (Media, Audio, Quick Settings, Keyboard Layout) and Productivity (Focus). Folder Stacks and App Groups are dock helpers; Show Desktop is a shell action. [Custom widgets](docs/guides/custom-widgets.md) run as separate local processes.
+The built-in catalog is generated from `crates/opentaskbar-app/src/widgets/registry.rs` and contains 23 cards: Time & Weather (Clock & Date, Weather, Day Progress, Stopwatch, Countdown), System & Hardware (System Stats, Net Speed, Battery, Bluetooth Battery, Storage), AI Quotas (Claude, Codex, OpenCode, Copilot, DeepSeek, OpenRouter, Cursor), Media & Controls (Media, Audio, Quick Settings, Keyboard Layout) and Productivity (Focus, Screenshot). Folder Stacks and App Groups are dock-only helpers, not catalog cards; Show Desktop is a shell action with no dock chip. Custom widgets run as separate local processes and are added to the catalog dynamically.
 
 ### Code layout
 

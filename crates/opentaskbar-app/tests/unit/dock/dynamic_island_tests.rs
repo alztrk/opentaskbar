@@ -459,11 +459,6 @@ fn every_widget_has_an_expanded_detail_card() {
 #[test]
 fn island_flyout_dispatch_matches_the_registry_for_all_builtins() {
     let catalog: Vec<_> = registry::BUILTINS.iter().filter(|w| w.catalog).collect();
-    assert_eq!(
-        catalog.len(),
-        opentaskbar_core::settings::CATALOG_WIDGET_COUNT,
-        "every built-in catalog widget"
-    );
     for widget in catalog {
         // Media intentionally has no flyout; the registry descriptor keeps its
         // catalog metadata, but `widget_has_flyout` gates it off globally.

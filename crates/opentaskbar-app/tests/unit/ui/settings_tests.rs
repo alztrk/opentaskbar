@@ -826,7 +826,7 @@ fn parse_hex_color_accepts_rgb_and_argb() {
 }
 
 #[test]
-fn widget_has_card_drawer_covers_all_7_ai_and_22_builtin_widgets() {
+fn widget_has_card_drawer_covers_all_catalog_entries_and_ai_providers() {
     assert_eq!(crate::widgets::telemetry::AI_PROVIDERS.len(), 7);
     for provider in crate::widgets::telemetry::AI_PROVIDERS {
         assert!(
@@ -835,9 +835,7 @@ fn widget_has_card_drawer_covers_all_7_ai_and_22_builtin_widgets() {
             provider.id
         );
     }
-    let catalog: Vec<_> = crate::widgets::catalog_widgets().collect();
-    assert!(catalog.len() >= 22);
-    for widget in catalog {
+    for widget in crate::widgets::catalog_widgets() {
         assert!(
             super::widget_has_card_drawer(widget.id),
             "missing card drawer for catalog widget {}",

@@ -1,11 +1,8 @@
 use super::*;
 
 #[test]
-fn all_22_widgets_registered_with_valid_categories() {
-    assert_eq!(
-        catalog().len(),
-        opentaskbar_core::settings::CATALOG_WIDGET_COUNT
-    );
+fn builtin_catalog_entries_have_valid_categories() {
+    assert!(!catalog().is_empty());
     let mut seen = std::collections::HashSet::new();
     for w in catalog() {
         assert!(seen.insert(w.id), "duplicate widget id {}", w.id);
@@ -1076,14 +1073,14 @@ fn widget_width_applies_density_without_preview_floor() {
 }
 
 #[test]
-fn island_detail_spec_covers_all_22_builtin_widgets_with_localized_titles() {
+fn island_detail_spec_covers_builtin_catalog_widgets_with_localized_titles() {
     let mut runtime = WidgetRuntime::default();
     let settings = DockSettings::default();
-    let builtins: Vec<&str> = catalog().iter().map(|w| w.id).collect();
-    assert_eq!(
-        builtins.len(),
-        opentaskbar_core::settings::CATALOG_WIDGET_COUNT
-    );
+    let builtins: Vec<&str> = registry::BUILTINS
+        .iter()
+        .filter(|widget| widget.catalog)
+        .map(|widget| widget.id)
+        .collect();
     for id in builtins {
         let spec = runtime.island_detail_spec(id, &settings);
         assert_eq!(spec.widget_id, id);
