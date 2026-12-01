@@ -26,7 +26,7 @@ use super::discovery::{
     is_valid_hwnd, is_window_live, largest_window, rect_area, window_pid, window_rect, work_area,
 };
 use super::geometry::{
-    compute_flyout_target, compute_target, is_full_screen_canvas, visible_panel_y,
+    compute_flyout_target, compute_target, is_full_screen_canvas, visible_start_panel_target,
 };
 use super::model::{
     ANCHOR_ATTEMPT, ANCHOR_VALID, ANCHORED, ANCHORED_HWND, ATTEMPT_DELAY_MS, ATTEMPTS, Anchor,
@@ -443,17 +443,25 @@ fn monitor_while_open(
                     let width = host.right - host.left;
                     let height = host.bottom - host.top;
                     let dpi = dpi_for(hwnd);
-                    let (x, mut y) = compute_target(anchor, width, height, work, edge, dpi);
+                    let (mut x, mut y) = compute_target(anchor, width, height, work, edge, dpi);
                     if is_full_screen_canvas(width, work.width())
                         && let Some(panel) = automation
                             .as_ref()
                             .and_then(|uia| visible_start_panel_rect(uia, hwnd, host))
                     {
-                        // UIA refines the vertical offset. The canvas keeps its
-                        // work-area x even if UIA reports a stale panel frame.
+                        // Move the visible panel, not the full monitor-sized host.
+                        let panel_width = panel.right.saturating_sub(panel.left);
                         let panel_height = panel.bottom.saturating_sub(panel.top);
-                        let panel_y = visible_panel_y(anchor, panel_height, work, edge, dpi);
+                        let (panel_x, panel_y) = visible_start_panel_target(
+                            anchor, panel_width, panel_height, work, edge, dpi,
+                        );
+                        x = host.left.saturating_add(panel_x.saturating_sub(panel.left));
                         y = host.top.saturating_add(panel_y.saturating_sub(panel.top));
+                    }
+                    // UIA may transiently be unavailable; keep the last horizontal
+                    // placement instead of snapping the canvas back to the center.
+                    else if is_full_screen_canvas(width, work.width()) {
+                        x = host.left;
                     }
                     if cancelled(FlyoutKind::Start, token, writer_token) {
                         return;
