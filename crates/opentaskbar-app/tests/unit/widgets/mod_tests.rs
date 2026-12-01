@@ -1,18 +1,72 @@
 use super::*;
 
+const EXPECTED_BUILTIN_CATALOG_WIDGETS: &[(&str, &str)] = &[
+    ("clock", "Time & Weather"),
+    ("weather", "Time & Weather"),
+    ("dayprogress", "Time & Weather"),
+    ("stopwatch", "Time & Weather"),
+    ("countdown", "Time & Weather"),
+    ("stats", "System & Hardware"),
+    ("netspeed", "System & Hardware"),
+    ("battery", "System & Hardware"),
+    ("bluetoothbattery", "System & Hardware"),
+    ("storage", "System & Hardware"),
+    ("aiusage_claude", "AI Quotas"),
+    ("aiusage_codex", "AI Quotas"),
+    ("aiusage_opencode", "AI Quotas"),
+    ("aiusage_copilot", "AI Quotas"),
+    ("aiusage_deepseek", "AI Quotas"),
+    ("aiusage_openrouter", "AI Quotas"),
+    ("aiusage_cursor", "AI Quotas"),
+    ("media", "Media & Controls"),
+    ("audio", "Media & Controls"),
+    ("quicksettings", "Media & Controls"),
+    ("keyboard", "Media & Controls"),
+    ("focus", "Productivity"),
+    ("screenshot", "Productivity"),
+];
+
 #[test]
 fn builtin_catalog_entries_have_valid_categories() {
-    assert!(!catalog().is_empty());
-    let mut seen = std::collections::HashSet::new();
-    for w in catalog() {
-        assert!(seen.insert(w.id), "duplicate widget id {}", w.id);
-        assert!(
-            WIDGET_CATEGORIES.contains(&w.category),
-            "unknown category {} for {}",
-            w.category,
-            w.id
+    let catalog: Vec<_> = registry::BUILTINS
+        .iter()
+        .filter(|widget| widget.catalog)
+        .collect();
+    let expected_ids: std::collections::HashSet<_> = EXPECTED_BUILTIN_CATALOG_WIDGETS
+        .iter()
+        .map(|(id, _)| *id)
+        .collect();
+    let actual_ids: std::collections::HashSet<_> = catalog.iter().map(|widget| widget.id).collect();
+
+    assert_eq!(
+        catalog.len(),
+        actual_ids.len(),
+        "built-in catalog contains duplicate IDs"
+    );
+    assert_eq!(
+        actual_ids, expected_ids,
+        "built-in catalog IDs differ from the expected inventory"
+    );
+
+    for &(id, expected_category) in EXPECTED_BUILTIN_CATALOG_WIDGETS {
+        let widget = registry::BUILTINS
+            .iter()
+            .find(|widget| widget.id == id)
+            .expect("expected built-in descriptor must exist");
+        assert!(widget.catalog, "{id} must be a catalog entry");
+        assert!(widget.dock_descriptor, "{id} must have a dock descriptor");
+        assert!(!widget.virtual_widget, "{id} must be a standard widget");
+        assert_eq!(
+            widget.category, expected_category,
+            "wrong category for {id}"
         );
-        assert!(w.width_dips >= 48.0);
+        assert!(
+            WIDGET_CATEGORIES.contains(&widget.category),
+            "unknown category {} for {}",
+            widget.category,
+            widget.id
+        );
+        assert!(widget.width_dips >= 48.0);
     }
     assert!(widget_descriptor("clock").is_some());
     assert!(widget_descriptor("aiusage_claude").is_some());

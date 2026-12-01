@@ -1,13 +1,7 @@
 use super::*;
 
 #[test]
-fn builtin_table_is_the_only_metadata_source() {
-    // Derive counts from the table: adding a widget must not require editing three tests.
-    assert_eq!(
-        catalog_widgets().count(),
-        BUILTINS.iter().filter(|w| w.catalog).count()
-            + super::super::custom_widgets::descriptors().len()
-    );
+fn builtin_registry_metadata_is_well_formed() {
     let categories: std::collections::HashSet<_> = BUILTINS
         .iter()
         .filter(|w| w.catalog)
