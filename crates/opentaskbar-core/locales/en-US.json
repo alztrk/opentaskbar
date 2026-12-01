@@ -269,7 +269,8 @@
     "SettingDescVersion": "Installed OpenTaskbar application version.",
     "SettingDescGitHubRepository": "Open the official OpenTaskbar GitHub repository in your browser.",
     "SettingDescDataFolder": "Open the folder where OpenTaskbar stores settings and themes.",
-    "SettingDescWindowsTaskbar": "Restore the native Windows taskbar if it is currently hidden."
+    "SettingDescWindowsTaskbar": "Restore the native Windows taskbar if it is currently hidden.",
+    "SettingsPageDisplaysDescription": "Arrange Dock and Dynamic Island across your connected monitors."
   },
   "other": {
     "TaskViewButtonColor": "Task View icon color",
@@ -797,7 +798,22 @@
     "MediaColorIntensity": "Color intensity",
     "MediaColorIntensityDescription": "Control the visibility of the extracted album art background colors.",
     "MediaPauseWhenIdle": "Pause animation when idle",
-    "MediaPauseWhenIdleDescription": "Pause the ambient background animation while playback is paused."
+    "MediaPauseWhenIdleDescription": "Pause the ambient background animation while playback is paused.",
+    "DisplayLayoutHeading": "Display layout",
+    "DisplaySelectedHeading": "Selected display",
+    "DisplayDockBehaviorHeading": "Dock display behavior",
+    "DisplayIslandBehaviorHeading": "Dynamic Island display behavior",
+    "DisplaySetMainDock": "Set as main dock",
+    "DisplayMainDockBadge": "Main dock",
+    "DisplayFollowPrimary": "Follow primary",
+    "DisplayIslandEnabled": "Dynamic Island on this display",
+    "DisplayIslandEnabledDesc": "Show or hide Dynamic Island independently on the selected display.",
+    "DisplayIslandPositionDesc": "Drag the Dynamic Island preview above or choose a preset.",
+    "DisplayIslandWidgets": "Widgets on this display",
+    "DisplayIslandWidgetsDesc": "Choose where active widgets appear without losing saved placements.",
+    "DisplayOpenSettings": "Manage displays",
+    "DisplaySingleMonitorHint": "One display connected. Multi-display options unlock when another monitor is attached.",
+    "DisplayDisconnectedNote": "Saved main display ({0}) is disconnected. Using the primary display until it reconnects."
   },
   "widgets": {
     "AiUsageCompact": "Compact AI usage",

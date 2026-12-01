@@ -269,7 +269,8 @@
     "SettingDescVersion": "설치된 OpenTaskbar 애플리케이션 버전입니다.",
     "SettingDescGitHubRepository": "브라우저에서 공식 OpenTaskbar GitHub 저장소를 엽니다.",
     "SettingDescDataFolder": "설정과 테마가 저장된 데이터 폴더를 엽니다.",
-    "SettingDescWindowsTaskbar": "숨겨진 기본 Windows 작업 표시줄을 복원합니다."
+    "SettingDescWindowsTaskbar": "숨겨진 기본 Windows 작업 표시줄을 복원합니다.",
+    "SettingsPageDisplaysDescription": "연결된 모니터에서 Dock과 Dynamic Island의 배치를 관리합니다."
   },
   "other": {
     "TaskViewButtonColor": "작업 보기 아이콘 색",
@@ -797,7 +798,22 @@
     "MediaColorIntensity": "색상 강도",
     "MediaColorIntensityDescription": "앨범 아트에서 추출한 배경 색상의 선명도를 조절합니다.",
     "MediaPauseWhenIdle": "일시 중지 시 애니메이션 멈춤",
-    "MediaPauseWhenIdleDescription": "재생이 일시 중지된 동안 앰비언트 배경 애니메이션을 멈춥니다."
+    "MediaPauseWhenIdleDescription": "재생이 일시 중지된 동안 앰비언트 배경 애니메이션을 멈춥니다.",
+    "DisplayLayoutHeading": "디스플레이 배치",
+    "DisplaySelectedHeading": "선택한 디스플레이",
+    "DisplayDockBehaviorHeading": "Dock 디스플레이 동작",
+    "DisplayIslandBehaviorHeading": "Dynamic Island 디스플레이 동작",
+    "DisplaySetMainDock": "기본 Dock으로 설정",
+    "DisplayMainDockBadge": "기본 Dock",
+    "DisplayFollowPrimary": "주 디스플레이 따르기",
+    "DisplayIslandEnabled": "이 디스플레이에서 Dynamic Island 사용",
+    "DisplayIslandEnabledDesc": "선택한 디스플레이에서 Dynamic Island 표시 여부를 개별적으로 전환합니다.",
+    "DisplayIslandPositionDesc": "위의 Dynamic Island 미리보기를 드래그하거나 프리셋을 선택하세요.",
+    "DisplayIslandWidgets": "이 디스플레이의 위젯",
+    "DisplayIslandWidgetsDesc": "저장된 배치를 유지하면서 활성 위젯이 표시될 위치를 선택합니다.",
+    "DisplayOpenSettings": "디스플레이 관리",
+    "DisplaySingleMonitorHint": "디스플레이가 1개 연결되어 있습니다. 다른 모니터를 연결하면 다중 디스플레이 옵션이 활성화됩니다.",
+    "DisplayDisconnectedNote": "저장된 기본 디스플레이({0})의 연결이 끊어졌습니다. 다시 연결될 때까지 주 디스플레이를 사용합니다."
   },
   "widgets": {
     "AiUsageCompact": "AI 사용량 간단히 보기",

@@ -269,7 +269,8 @@
     "SettingDescVersion": "当前安装的 OpenTaskbar 应用版本。",
     "SettingDescGitHubRepository": "在浏览器中打开 OpenTaskbar 官方 GitHub 仓库。",
     "SettingDescDataFolder": "打开 OpenTaskbar 存储设置和主题的文件夹。",
-    "SettingDescWindowsTaskbar": "如果原生 Windows 任务栏已隐藏，则恢复显示。"
+    "SettingDescWindowsTaskbar": "如果原生 Windows 任务栏已隐藏，则恢复显示。",
+    "SettingsPageDisplaysDescription": "在已连接的显示器上统一管理 Dock 和灵动岛的布局。"
   },
   "other": {
     "TaskViewButtonColor": "任务视图图标颜色",
@@ -797,7 +798,22 @@
     "MediaColorIntensity": "色彩强度",
     "MediaColorIntensityDescription": "控制从专辑封面提取的背景色彩可见度。",
     "MediaPauseWhenIdle": "暂停播放时停止动画",
-    "MediaPauseWhenIdleDescription": "媒体暂停播放时自动暂停背景渐变动画。"
+    "MediaPauseWhenIdleDescription": "媒体暂停播放时自动暂停背景渐变动画。",
+    "DisplayLayoutHeading": "显示器布局",
+    "DisplaySelectedHeading": "所选显示器",
+    "DisplayDockBehaviorHeading": "Dock 显示器行为",
+    "DisplayIslandBehaviorHeading": "灵动岛显示器行为",
+    "DisplaySetMainDock": "设为主 Dock",
+    "DisplayMainDockBadge": "主 Dock",
+    "DisplayFollowPrimary": "跟随主显示器",
+    "DisplayIslandEnabled": "在此显示器上启用灵动岛",
+    "DisplayIslandEnabledDesc": "独立开启或关闭所选显示器上的灵动岛。",
+    "DisplayIslandPositionDesc": "拖动上方的灵动岛预览或选择预设位置。",
+    "DisplayIslandWidgets": "此显示器上的小组件",
+    "DisplayIslandWidgetsDesc": "在不丢失已保存配置的情况下选择活动小组件的显示位置。",
+    "DisplayOpenSettings": "管理显示器",
+    "DisplaySingleMonitorHint": "当前仅连接一台显示器。连接另一台显示器后将启用多显示器选项。",
+    "DisplayDisconnectedNote": "已保存的主显示器（{0}）已断开连接。重新连接前将使用主显示器。"
   },
   "widgets": {
     "AiUsageCompact": "紧凑显示 AI 用量",

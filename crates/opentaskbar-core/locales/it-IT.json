@@ -269,7 +269,8 @@
     "SettingDescVersion": "Versione installata dell'applicazione OpenTaskbar.",
     "SettingDescGitHubRepository": "Apri il repository GitHub ufficiale di OpenTaskbar nel browser.",
     "SettingDescDataFolder": "Apri la cartella in cui OpenTaskbar salva impostazioni e temi.",
-    "SettingDescWindowsTaskbar": "Ripristina la barra delle applicazioni nativa di Windows."
+    "SettingDescWindowsTaskbar": "Ripristina la barra delle applicazioni nativa di Windows.",
+    "SettingsPageDisplaysDescription": "Organizza Dock e Dynamic Island sui monitor collegati."
   },
   "other": {
     "TaskViewButtonColor": "Colore dell’icona Visualizzazione attività",
@@ -797,7 +798,22 @@
     "MediaColorIntensity": "Intensità colore",
     "MediaColorIntensityDescription": "Controlla la visibilità dei colori di sfondo estratti dalla copertina.",
     "MediaPauseWhenIdle": "Metti in pausa quando inattivo",
-    "MediaPauseWhenIdleDescription": "Sospende l’animazione dello sfondo ambientale mentre la riproduzione è in pausa."
+    "MediaPauseWhenIdleDescription": "Sospende l’animazione dello sfondo ambientale mentre la riproduzione è in pausa.",
+    "DisplayLayoutHeading": "Disposizione schermi",
+    "DisplaySelectedHeading": "Schermo selezionato",
+    "DisplayDockBehaviorHeading": "Comportamento Dock sugli schermi",
+    "DisplayIslandBehaviorHeading": "Comportamento Dynamic Island sugli schermi",
+    "DisplaySetMainDock": "Imposta come dock principale",
+    "DisplayMainDockBadge": "Dock principale",
+    "DisplayFollowPrimary": "Segui schermo principale",
+    "DisplayIslandEnabled": "Dynamic Island su questo schermo",
+    "DisplayIslandEnabledDesc": "Mostra o nascondi Dynamic Island in modo indipendente sullo schermo selezionato.",
+    "DisplayIslandPositionDesc": "Trascina l'anteprima di Dynamic Island in alto o scegli una posizione predefinita.",
+    "DisplayIslandWidgets": "Widget su questo schermo",
+    "DisplayIslandWidgetsDesc": "Scegli dove mostrare i widget attivi senza perdere le assegnazioni salvate.",
+    "DisplayOpenSettings": "Gestisci schermi",
+    "DisplaySingleMonitorHint": "Uno schermo collegato. Le opzioni multischermo si attivano collegando un altro monitor.",
+    "DisplayDisconnectedNote": "Lo schermo principale salvato ({0}) è scollegato. Uso lo schermo principale finché non viene ricollegato."
   },
   "widgets": {
     "AiUsageCompact": "Utilizzo IA compatto",

@@ -269,7 +269,8 @@
     "SettingDescVersion": "Geïnstalleerde versie van OpenTaskbar.",
     "SettingDescGitHubRepository": "Open de officiële OpenTaskbar GitHub-repository in je browser.",
     "SettingDescDataFolder": "Open de map waarin OpenTaskbar instellingen en thema's opslaat.",
-    "SettingDescWindowsTaskbar": "Herstel de standaard Windows-taakbalk als deze verborgen is."
+    "SettingDescWindowsTaskbar": "Herstel de standaard Windows-taakbalk als deze verborgen is.",
+    "SettingsPageDisplaysDescription": "Beheer de indeling van Dock en Dynamic Island op je verbonden schermen."
   },
   "other": {
     "TaskViewButtonColor": "Kleur van het taakweergavepictogram",
@@ -797,7 +798,22 @@
     "MediaColorIntensity": "Kleurintensiteit",
     "MediaColorIntensityDescription": "Regelt de zichtbaarheid van de uit de albumhoes gehaalde achtergrondkleuren.",
     "MediaPauseWhenIdle": "Animatie pauzeren bij inactiviteit",
-    "MediaPauseWhenIdleDescription": "Pauzeert de achtergrondanimatie wanneer het afspelen is gepauzeerd."
+    "MediaPauseWhenIdleDescription": "Pauzeert de achtergrondanimatie wanneer het afspelen is gepauzeerd.",
+    "DisplayLayoutHeading": "Schermindeling",
+    "DisplaySelectedHeading": "Geselecteerd scherm",
+    "DisplayDockBehaviorHeading": "Dock-schermgedrag",
+    "DisplayIslandBehaviorHeading": "Dynamic Island-schermgedrag",
+    "DisplaySetMainDock": "Als hoofddock instellen",
+    "DisplayMainDockBadge": "Hoofddock",
+    "DisplayFollowPrimary": "Hoofdscherm volgen",
+    "DisplayIslandEnabled": "Dynamic Island op dit scherm",
+    "DisplayIslandEnabledDesc": "Toon of verberg Dynamic Island afzonderlijk op het geselecteerde scherm.",
+    "DisplayIslandPositionDesc": "Sleep het Dynamic Island-voorbeeld hierboven of kies een voorinstelling.",
+    "DisplayIslandWidgets": "Widgets op dit scherm",
+    "DisplayIslandWidgetsDesc": "Kies waar actieve widgets verschijnen zonder opgeslagen plaatsingen te verliezen.",
+    "DisplayOpenSettings": "Schermen beheren",
+    "DisplaySingleMonitorHint": "Eén scherm aangesloten. Opties voor meerdere schermen worden actief zodra een tweede scherm is verbonden.",
+    "DisplayDisconnectedNote": "Opgeslagen hoofdscherm ({0}) is losgekoppeld. Het primaire scherm wordt gebruikt tot het weer verbonden is."
   },
   "widgets": {
     "AiUsageCompact": "Compact AI-gebruik",

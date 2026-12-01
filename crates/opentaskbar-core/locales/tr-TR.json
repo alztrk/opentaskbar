@@ -269,7 +269,8 @@
     "SettingDescVersion": "Kurulu OpenTaskbar uygulama sürümü.",
     "SettingDescGitHubRepository": "Resmi OpenTaskbar GitHub deposunu tarayıcınızda açın.",
     "SettingDescDataFolder": "OpenTaskbar'ın ayar ve temaları sakladığı klasörü açın.",
-    "SettingDescWindowsTaskbar": "Gizliyse yerel Windows görev çubuğunu yeniden görünür yapın."
+    "SettingDescWindowsTaskbar": "Gizliyse yerel Windows görev çubuğunu yeniden görünür yapın.",
+    "SettingsPageDisplaysDescription": "Dock ve Dinamik Ada yerleşimini bağlı ekranlarınızda yönetin."
   },
   "other": {
     "TaskViewButtonColor": "Görev Görünümü simgesi rengi",
@@ -797,7 +798,22 @@
     "MediaColorIntensity": "Renk yoğunluğu",
     "MediaColorIntensityDescription": "Albüm kapağından çıkarılan arka plan renklerinin görünürlüğünü kontrol eder.",
     "MediaPauseWhenIdle": "Duraklatıldığında animasyonu durdur",
-    "MediaPauseWhenIdleDescription": "Oynatma duraklatıldığında ortam arka plan animasyonunu durdurur."
+    "MediaPauseWhenIdleDescription": "Oynatma duraklatıldığında ortam arka plan animasyonunu durdurur.",
+    "DisplayLayoutHeading": "Ekran yerleşimi",
+    "DisplaySelectedHeading": "Seçili ekran",
+    "DisplayDockBehaviorHeading": "Dock ekran davranışı",
+    "DisplayIslandBehaviorHeading": "Dinamik Ada ekran davranışı",
+    "DisplaySetMainDock": "Ana dock yap",
+    "DisplayMainDockBadge": "Ana dock",
+    "DisplayFollowPrimary": "Birincil ekranı takip et",
+    "DisplayIslandEnabled": "Bu ekranda Dinamik Ada",
+    "DisplayIslandEnabledDesc": "Seçili ekranda Dinamik Ada görünürlüğünü bağımsız olarak açın veya kapatın.",
+    "DisplayIslandPositionDesc": "Yukarıdaki Dinamik Ada önizlemesini sürükleyin veya bir konum seçin.",
+    "DisplayIslandWidgets": "Bu ekrandaki widget'lar",
+    "DisplayIslandWidgetsDesc": "Kayıtlı yerleşimleri kaybetmeden etkin widget'ların hangi ekranda görüneceğini seçin.",
+    "DisplayOpenSettings": "Ekranları yönet",
+    "DisplaySingleMonitorHint": "Tek ekran bağlı. İkinci bir ekran bağlandığında çoklu ekran seçenekleri etkinleşir.",
+    "DisplayDisconnectedNote": "Kayıtlı ana ekran ({0}) bağlı değil. Yeniden bağlanana kadar birincil ekran kullanılıyor."
   },
   "widgets": {
     "AiUsageCompact": "Kompakt yapay zekâ kullanımı",

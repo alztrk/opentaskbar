@@ -269,7 +269,8 @@
     "SettingDescVersion": "インストール済みのOpenTaskbarバージョンです。",
     "SettingDescGitHubRepository": "公式OpenTaskbar GitHubリポジトリをブラウザで開きます。",
     "SettingDescDataFolder": "設定とテーマを保存するデータフォルダを開きます。",
-    "SettingDescWindowsTaskbar": "非表示になっているWindowsタスクバーを復元します。"
+    "SettingDescWindowsTaskbar": "非表示になっているWindowsタスクバーを復元します。",
+    "SettingsPageDisplaysDescription": "接続されたモニター全体で Dock と Dynamic Island の配置を管理します。"
   },
   "other": {
     "TaskViewButtonColor": "タスク ビュー アイコンの色",
@@ -797,7 +798,22 @@
     "MediaColorIntensity": "色の強さ",
     "MediaColorIntensityDescription": "アルバムアートから抽出した背景色の濃さを調整します。",
     "MediaPauseWhenIdle": "一時停止中はアニメーションを停止",
-    "MediaPauseWhenIdleDescription": "メディアの再生が一時停止している間、背景アニメーションを停止します。"
+    "MediaPauseWhenIdleDescription": "メディアの再生が一時停止している間、背景アニメーションを停止します。",
+    "DisplayLayoutHeading": "ディスプレイ配置",
+    "DisplaySelectedHeading": "選択中のディスプレイ",
+    "DisplayDockBehaviorHeading": "Dock のディスプレイ動作",
+    "DisplayIslandBehaviorHeading": "Dynamic Island のディスプレイ動作",
+    "DisplaySetMainDock": "メイン Dock に設定",
+    "DisplayMainDockBadge": "メイン Dock",
+    "DisplayFollowPrimary": "メイン画面に追従",
+    "DisplayIslandEnabled": "このディスプレイで Dynamic Island を表示",
+    "DisplayIslandEnabledDesc": "選択中のディスプレイで Dynamic Island の表示を個別に切り替えます。",
+    "DisplayIslandPositionDesc": "上の Dynamic Island プレビューをドラッグするかプリセットを選択してください。",
+    "DisplayIslandWidgets": "このディスプレイのウィジェット",
+    "DisplayIslandWidgetsDesc": "保存済みの配置を保持したまま、有効なウィジェットの表示先を選択します。",
+    "DisplayOpenSettings": "ディスプレイを管理",
+    "DisplaySingleMonitorHint": "接続されているディスプレイは 1 台です。別のモニターを接続するとマルチディスプレイ設定が有効になります。",
+    "DisplayDisconnectedNote": "保存済みのメインディスプレイ ({0}) が切断されています。再接続されるまでプライマリ画面を使用します。"
   },
   "widgets": {
     "AiUsageCompact": "AI 使用状況をコンパクト表示",

@@ -269,7 +269,8 @@
     "SettingDescVersion": "Versión instalada de la aplicación OpenTaskbar.",
     "SettingDescGitHubRepository": "Abre el repositorio oficial de OpenTaskbar en GitHub.",
     "SettingDescDataFolder": "Abre la carpeta donde OpenTaskbar guarda ajustes y temas.",
-    "SettingDescWindowsTaskbar": "Restaura la barra de tareas nativa de Windows si está oculta."
+    "SettingDescWindowsTaskbar": "Restaura la barra de tareas nativa de Windows si está oculta.",
+    "SettingsPageDisplaysDescription": "Organiza el Dock y Dynamic Island en tus monitores conectados."
   },
   "other": {
     "TaskViewButtonColor": "Color del icono de Vista de tareas",
@@ -797,7 +798,22 @@
     "MediaColorIntensity": "Intensidad de color",
     "MediaColorIntensityDescription": "Controla la visibilidad de los colores de fondo extraídos de la carátula.",
     "MediaPauseWhenIdle": "Pausar animación en reposo",
-    "MediaPauseWhenIdleDescription": "Pausa la animación del fondo ambiental mientras la reproducción está en pausa."
+    "MediaPauseWhenIdleDescription": "Pausa la animación del fondo ambiental mientras la reproducción está en pausa.",
+    "DisplayLayoutHeading": "Distribución de pantallas",
+    "DisplaySelectedHeading": "Pantalla seleccionada",
+    "DisplayDockBehaviorHeading": "Comportamiento del Dock en pantallas",
+    "DisplayIslandBehaviorHeading": "Comportamiento de Dynamic Island en pantallas",
+    "DisplaySetMainDock": "Usar como dock principal",
+    "DisplayMainDockBadge": "Dock principal",
+    "DisplayFollowPrimary": "Seguir pantalla principal",
+    "DisplayIslandEnabled": "Dynamic Island en esta pantalla",
+    "DisplayIslandEnabledDesc": "Muestra u oculta Dynamic Island de forma independiente en la pantalla seleccionada.",
+    "DisplayIslandPositionDesc": "Arrastra la vista previa de Dynamic Island arriba o elige un ajuste predefinido.",
+    "DisplayIslandWidgets": "Widgets en esta pantalla",
+    "DisplayIslandWidgetsDesc": "Elige dónde aparecen los widgets activos sin perder las asignaciones guardadas.",
+    "DisplayOpenSettings": "Administrar pantallas",
+    "DisplaySingleMonitorHint": "Hay una pantalla conectada. Las opciones multipantalla se activan al conectar otro monitor.",
+    "DisplayDisconnectedNote": "La pantalla principal guardada ({0}) está desconectada. Se usa la pantalla principal hasta que se reconecte."
   },
   "widgets": {
     "AiUsageCompact": "Uso de IA compacto",
