@@ -115,6 +115,10 @@ pub struct MediaSessionSnapshot {
     pub(crate) optimistic_playing: Option<(bool, Instant)>,
     /// Last time a valid timeline was received for the current track.
     pub(crate) last_valid_timeline_at: Option<Instant>,
+    /// First consecutive timeline failure on the current verified track.
+    timeline_failure_since: Option<Instant>,
+    /// First consecutive failure to query the current media session.
+    session_query_failure_since: Option<Instant>,
     /// Bounded retry counter for initially pending/failing timelines on a new track.
     pub(crate) timeline_retry_count: u8,
     /// Guards against spawning duplicate concurrent timeline retry timers for the same track.
@@ -396,6 +400,15 @@ impl MediaSessionSnapshot {
             && self.source_app_id == next.source_app_id
             && same_session;
 
+        self.session_query_failure_since = None;
+        // Missing bounds do not prove that a previously finite track became live.
+        if same_track
+            && self.last_valid_timeline_at.is_some()
+            && next.timeline_status == TimelineStatus::LiveStream
+        {
+            next.timeline_status = TimelineStatus::TransientError;
+        }
+
         // A provider timestamp that did not advance cannot validate a rewind to zero.
         let current_pos = self.estimated_position_at(now);
         let is_zero_rewind = same_track
@@ -423,14 +436,17 @@ impl MediaSessionSnapshot {
 
         let transient_unknown =
             next.timeline_status == TimelineStatus::Unknown && next.duration_secs_f64 <= 0.0;
-        let within_preserve_ttl = self
-            .last_valid_timeline_at
-            .is_some_and(|at| now.saturating_duration_since(at) <= TIMELINE_PRESERVE_TTL);
-        let preserve_transient_error = within_preserve_ttl
-            && (matches!(
-                next.timeline_status,
-                TimelineStatus::TransientError | TimelineStatus::Pending
-            ) || transient_unknown);
+        let transient_failure = matches!(
+            next.timeline_status,
+            TimelineStatus::TransientError | TimelineStatus::Pending
+        ) || transient_unknown;
+        let preserve_transient_error = if same_track && transient_failure {
+            let since = *self.timeline_failure_since.get_or_insert(now);
+            now.saturating_duration_since(since) <= TIMELINE_PRESERVE_TTL
+        } else {
+            self.timeline_failure_since = None;
+            false
+        };
         // Stale or unconfirmed mid-track 0.0 readings are rejected regardless of poll gap
         // so long quiet intervals on event-driven providers cannot bypass zero protection.
         let preserve_rejected_zero = stale_zero_position || unconfirmed_midtrack_zero;
@@ -471,6 +487,7 @@ impl MediaSessionSnapshot {
         if !same_track {
             TIMELINE_RETRY_GEN.fetch_add(1, Ordering::AcqRel);
             self.last_valid_timeline_at = None;
+            self.timeline_failure_since = None;
             self.timeline_retry_count = 0;
             self.timeline_retry_scheduled = false;
             self.timeline_needs_recovery = false;
@@ -529,6 +546,18 @@ impl MediaSessionSnapshot {
         } else {
             self.empty_poll_streak.saturating_add(1)
         };
+    }
+
+    /// Keep a known session briefly when a provider query fails, not when the
+    /// manager successfully reports that no session exists.
+    fn session_query_failed_at(&mut self, now: Instant) {
+        let since = *self.session_query_failure_since.get_or_insert(now);
+        if !self.title.is_empty() && now.saturating_duration_since(since) <= TIMELINE_PRESERVE_TTL {
+            self.can_seek = false;
+            self.fetched_at = Some(now);
+        } else {
+            self.publish_at(Self::default(), now);
+        }
     }
 
     /// Returns the next bounded retry delay when a live session's timeline is still pending,
@@ -1028,12 +1057,11 @@ pub fn refresh_media_session(cache: &Arc<Mutex<MediaSessionSnapshot>>, force: bo
                                 .SourceAppUserModelId()
                                 .map(|s| s.to_string())
                                 .is_ok_and(|src| !src.is_empty() && src == previous.source_app_id);
-                            if same_source
-                                && !previous.title.is_empty()
-                                && previous
-                                    .fetched_at
-                                    .is_some_and(|at| at.elapsed() <= TIMELINE_PRESERVE_TTL)
-                            {
+                            if same_source && !previous.title.is_empty() {
+                                let mut snapshot = guard.0.lock().unwrap_or_else(|e| e.into_inner());
+                                if snapshot.refresh_generation == previous.refresh_generation {
+                                    snapshot.session_query_failed_at(Instant::now());
+                                }
                                 return;
                             }
                             MediaSessionSnapshot::default()
@@ -1070,7 +1098,13 @@ pub fn refresh_media_session(cache: &Arc<Mutex<MediaSessionSnapshot>>, force: bo
                     }
                     next
                 }
-                Err(_) => MediaSessionSnapshot::default(),
+                Err(_) => {
+                    let mut snapshot = guard.0.lock().unwrap_or_else(|e| e.into_inner());
+                    if snapshot.refresh_generation == previous.refresh_generation {
+                        snapshot.session_query_failed_at(Instant::now());
+                    }
+                    return;
+                }
             };
             let retry_delay = {
                 let mut snapshot = guard.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -1450,6 +1484,32 @@ mod smtc_policy_tests {
     }
 
     #[test]
+    fn session_query_failure_is_bounded_and_confirmed_absence_clears_immediately() {
+        let t0 = Instant::now();
+        let mut snap = MediaSessionSnapshot::default();
+        snap.publish_at(
+            MediaSessionSnapshot {
+                title: "Track".into(),
+                duration_secs_f64: 180.0,
+                timeline_status: TimelineStatus::Ready,
+                can_seek: true,
+                ..Default::default()
+            },
+            t0,
+        );
+        let first_failure = t0 + Duration::from_secs(40);
+        snap.session_query_failed_at(first_failure);
+        assert_eq!(snap.timeline_status, TimelineStatus::Ready);
+        assert_eq!(snap.duration_secs_f64, 180.0);
+        assert!(!snap.can_seek);
+        let mut absent = snap.clone();
+        absent.publish_at(MediaSessionSnapshot::default(), first_failure);
+        assert!(absent.title.is_empty());
+        snap.session_query_failed_at(first_failure + TIMELINE_PRESERVE_TTL + Duration::from_secs(1));
+        assert!(snap.title.is_empty());
+    }
+
+    #[test]
     fn transient_timeline_error_preserves_valid_duration_within_ttl_but_resets_on_track_change() {
         let t0 = Instant::now();
         let mut snap = MediaSessionSnapshot::default();
@@ -1482,7 +1542,7 @@ mod smtc_policy_tests {
                 timeline_status: TimelineStatus::TransientError,
                 ..Default::default()
             },
-            t0 + Duration::from_secs(3),
+            t0 + Duration::from_secs(30),
         );
         assert_eq!(snap.timeline_status, TimelineStatus::Ready);
         assert!(!snap.can_seek);
@@ -1503,11 +1563,29 @@ mod smtc_policy_tests {
                 timeline_status: TimelineStatus::TransientError,
                 ..Default::default()
             },
-            t0 + TIMELINE_PRESERVE_TTL + Duration::from_secs(1),
+            t0 + TIMELINE_PRESERVE_TTL + Duration::from_secs(31),
         );
         assert_eq!(expired.timeline_status, TimelineStatus::TransientError);
         assert!(expired.can_seek);
         assert_eq!(expired.duration_secs_f64, 0.0);
+
+        // Exhausted retries can misclassify missing duration as live. A known
+        // finite track must not lose its timeline on that basis.
+        let mut false_live = snap.clone();
+        false_live.publish_at(
+            MediaSessionSnapshot {
+                title: "Track A".into(),
+                artist: "Artist".into(),
+                source_app_id: "Spotify.exe".into(),
+                session_id: "Spotify.exe#1".into(),
+                playing: true,
+                timeline_status: TimelineStatus::LiveStream,
+                ..Default::default()
+            },
+            t0 + Duration::from_secs(31),
+        );
+        assert_eq!(false_live.timeline_status, TimelineStatus::Ready);
+        assert_eq!(false_live.duration_secs_f64, 180.0);
 
         // Switching to a different track (or same title in another app) never carries old duration.
         snap.publish_at(
@@ -1520,7 +1598,7 @@ mod smtc_policy_tests {
                 timeline_status: TimelineStatus::Pending,
                 ..Default::default()
             },
-            t0 + Duration::from_secs(4),
+            t0 + Duration::from_secs(32),
         );
         assert_eq!(snap.timeline_status, TimelineStatus::Pending);
         assert_eq!(snap.duration_secs_f64, 0.0);
