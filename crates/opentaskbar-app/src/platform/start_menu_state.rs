@@ -145,12 +145,11 @@ static PRESSED_ORIGIN: Mutex<(usize, (i32, i32, i32, i32))> = Mutex::new((0, (0,
 static CLOAK_HOOK: AtomicIsize = AtomicIsize::new(0);
 static FOREGROUND_HOOK: AtomicIsize = AtomicIsize::new(0);
 static INSTALL: Mutex<()> = Mutex::new(());
-type OpenedCallback = fn(usize, usize);
+type OpenedCallback = fn(usize, usize) -> bool;
 static ON_OPENED: Mutex<Option<OpenedCallback>> = Mutex::new(None);
-/// Debounce window for `EVENT_OBJECT_UNCLOAKED` bursts on the same Start HWND
-/// (e.g. rapid Windows-key spamming).
-const OPENED_DEBOUNCE: Duration = Duration::from_millis(100);
-static LAST_OPENED_NOTIFY: Mutex<Option<(usize, Instant)>> = Mutex::new(None);
+/// One notification per HWND in an open session. Foreground and uncloak can
+/// arrive in either order, including more than 100 ms apart.
+static LAST_OPENED_NOTIFY: Mutex<Option<usize>> = Mutex::new(None);
 
 /// Host identity is stable per PID, so the expensive process query is cached
 /// for a short window. `is_open_now()` walks host windows from a WinEvent hook,
@@ -574,39 +573,56 @@ fn remember_start_window(hwnd: HWND) {
 /// Registers the callback fired on UNCLOAKED (used to reposition the flyout).
 /// The second argument is the dock HWND that owned the clicked Start button, so
 /// the anchor can be selected from the right dock on multi-monitor setups.
-pub fn on_opened(cb: fn(usize, usize)) {
+pub fn on_opened(cb: fn(usize, usize) -> bool) {
     if let Ok(mut callback) = ON_OPENED.lock() {
         *callback = Some(cb);
     }
 }
 
-/// Coalesces rapid `EVENT_OBJECT_UNCLOAKED` bursts for the same Start HWND within
-/// `OPENED_DEBOUNCE` (100 ms) so spamming the Windows key does not trigger repeated
-/// flyout-reposition work. Different HWNDs or timestamps at/past 100 ms pass through.
+/// Coalesce the two open signals until a genuine dismissal resets the session.
 #[must_use]
-fn should_notify_opened(last: &mut Option<(usize, Instant)>, hwnd: usize, now: Instant) -> bool {
-    if let Some((prev_hwnd, prev_at)) = *last
-        && prev_hwnd == hwnd
-        && now.saturating_duration_since(prev_at) < OPENED_DEBOUNCE
-    {
+fn should_notify_opened(last: &mut Option<usize>, hwnd: usize) -> bool {
+    if *last == Some(hwnd) {
         return false;
     }
-    *last = Some((hwnd, now));
+    *last = Some(hwnd);
     true
 }
 
-fn notify_opened(hwnd: usize, dock_hwnd: usize) {
+fn clear_open_notification() {
+    if let Ok(mut last) = LAST_OPENED_NOTIFY.lock() {
+        *last = None;
+    }
+}
+
+pub(crate) fn clear_pressed_origin() {
+    if let Ok(mut origin) = PRESSED_ORIGIN.lock() {
+        *origin = (0, (0, 0, 0, 0));
+    }
+}
+
+fn notify_opened(hwnd: usize) {
     let allowed = LAST_OPENED_NOTIFY
         .lock()
-        .map(|mut last| should_notify_opened(&mut last, hwnd, Instant::now()))
-        .unwrap_or(true);
+        .map(|mut last| should_notify_opened(&mut last, hwnd))
+        .unwrap_or(false);
     if !allowed {
         return;
     }
+    let (dock_hwnd, _) = pressed_start_anchor();
     let callback = ON_OPENED.lock().ok().and_then(|slot| *slot);
-    if let Some(callback) = callback {
-        // Never let a managed callback panic across the WinEvent boundary.
-        let _ = catch_unwind(|| callback(hwnd, dock_hwnd));
+    let scheduled = callback.is_some_and(|cb| {
+        // Never unwind across the WinEvent boundary.
+        catch_unwind(|| cb(hwnd, dock_hwnd)).unwrap_or(false)
+    });
+    if scheduled {
+        // The callback reads the press-time rect synchronously. Consume it
+        // afterwards so the next keyboard open cannot inherit it.
+        clear_pressed_origin();
+    } else {
+        // If the dock has not published its anchor yet, let the other open
+        // signal retry instead of permanently deduplicating a failed request.
+        clear_open_notification();
     }
 }
 
@@ -627,8 +643,7 @@ unsafe extern "system" fn on_cloak_event(
             // Win10 animates from a tiny rect: accept the event on PID/class
             // identity alone instead of discarding it via a rect>100 filter.
             remember_start_window(hwnd);
-            let dock_hwnd = PRESSED_ORIGIN.lock().map(|origin| origin.0).unwrap_or(0);
-            notify_opened(hwnd as usize, dock_hwnd);
+            notify_opened(hwnd as usize);
             mark_open();
             return;
         }
@@ -649,6 +664,9 @@ unsafe extern "system" fn on_cloak_event(
                 });
             if let Some(hwnd) = other {
                 remember_start_window(hwnd as HWND);
+            } else {
+                clear_open_notification();
+                clear_pressed_origin();
             }
             if let Ok(mut state) = STATE.lock() {
                 state.is_open = is_open;
@@ -676,6 +694,9 @@ unsafe extern "system" fn on_foreground_event(
     let is_start = is_start_menu_process(hwnd) && is_on_screen(hwnd);
     if is_start {
         remember_start_window(hwnd);
+        // Some shell builds show Start without a matching uncloak event.
+        // The same session gate prevents a later uncloak cancelling this work.
+        notify_opened(hwnd as usize);
     }
     on_foreground_changed(is_start);
 }
@@ -762,6 +783,7 @@ pub fn on_foreground_changed(is_start_menu: bool) {
         mark_open();
     } else if !is_start_menu_open_now() {
         mark_foreground_inactive();
+        clear_open_notification();
     }
 }
 
@@ -804,10 +826,19 @@ pub fn note_press_with_owner(now: Instant, dock_hwnd: usize, button_anchor: (i32
 /// Anchors are only meaningful while a Start press is in flight; callers must
 /// validate the rect before using it.
 pub fn pressed_start_anchor() -> (usize, (i32, i32, i32, i32)) {
+    let now = Instant::now();
+    let pressed_at = STATE.lock().ok().and_then(|state| state.pressed_at);
+    if !press_origin_is_fresh(pressed_at, now) {
+        return (0, (0, 0, 0, 0));
+    }
     PRESSED_ORIGIN
         .lock()
         .map(|origin| *origin)
         .unwrap_or((0, (0, 0, 0, 0)))
+}
+
+fn press_origin_is_fresh(pressed_at: Option<Instant>, now: Instant) -> bool {
+    pressed_at.is_some_and(|at| now.saturating_duration_since(at) <= PRESS_GESTURE_MAX)
 }
 
 /// Pure anchor choice for `on_opened`: a valid clicked-button rect always wins
@@ -860,12 +891,8 @@ pub fn reset() {
     }
     // A Win-key open has no dock press; do not reuse a stale clicked-dock
     // anchor from an earlier gesture.
-    if let Ok(mut origin) = PRESSED_ORIGIN.lock() {
-        *origin = (0, (0, 0, 0, 0));
-    }
-    if let Ok(mut last) = LAST_OPENED_NOTIFY.lock() {
-        *last = None;
-    }
+    clear_pressed_origin();
+    clear_open_notification();
 }
 
 /// Last known Start window handle (0 when none has been observed).

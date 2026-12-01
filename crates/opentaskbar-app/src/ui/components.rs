@@ -25,8 +25,8 @@ use opentaskbar_core::i18n as loc;
 use crate::design::{self, fonts, gpui_rgba};
 
 const PANEL_RADIUS: f32 = 14.0;
-const CONTROL_RADIUS: f32 = 8.0;
-const ROW_INSET: f32 = 16.0;
+pub(crate) const CONTROL_RADIUS: f32 = 8.0;
+pub(crate) const ROW_INSET: f32 = 16.0;
 /// Shared width of right-column controls (dropdown triggers, steppers) so a card's
 /// controls form one aligned vertical rail.
 const CONTROL_RAIL_WIDTH: f32 = 164.0;
