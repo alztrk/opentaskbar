@@ -241,7 +241,7 @@ impl WidgetRuntime {
                         LiveOutcome::Update(self.build_audio_mixer_spec_with_picker(picker))
                     }
                     // C4 `platform::core_audio::set_default_device` — output (200..=299) & input (300..=399).
-                    LiveEvent::Click(id @ (200..=299 | 300..=399)) => {
+                    LiveEvent::Click(id @ 200..=399) => {
                         let (devices, base) = if id < 300 {
                             (audio_output_devices(), 200)
                         } else {
