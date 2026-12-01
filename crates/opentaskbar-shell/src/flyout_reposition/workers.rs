@@ -453,7 +453,12 @@ fn monitor_while_open(
                         let panel_width = panel.right.saturating_sub(panel.left);
                         let panel_height = panel.bottom.saturating_sub(panel.top);
                         let (panel_x, panel_y) = visible_start_panel_target(
-                            anchor, panel_width, panel_height, work, edge, dpi,
+                            anchor,
+                            panel_width,
+                            panel_height,
+                            work,
+                            edge,
+                            dpi,
                         );
                         x = host.left.saturating_add(panel_x.saturating_sub(panel.left));
                         y = host.top.saturating_add(panel_y.saturating_sub(panel.top));
