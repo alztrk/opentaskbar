@@ -943,8 +943,8 @@ fn displays_page_sits_below_dynamic_island_in_top_navigation() {
         .position(|p| *p == SettingsPage::Displays)
         .expect("Displays must be in TOP");
     assert_eq!(displays_pos, di_pos + 1);
-    assert!(!SettingsPage::Displays.title().is_empty());
-    assert!(!SettingsPage::Displays.description().is_empty());
+    assert_ne!(SettingsPage::Displays.title(), "");
+    assert_ne!(SettingsPage::Displays.description(), "");
     assert_eq!(
         SettingsPage::Displays.icon(),
         crate::design::icons::AppIcon::Monitor
@@ -1093,7 +1093,10 @@ fn monitor_layout_handles_negative_coords_portrait_and_many_monitors() {
     assert!(rects[2].y < rects[1].y);
 
     // Single monitor and empty snapshots stay well-formed.
-    assert!(compute_monitor_layout(&[], 680.0, 224.0).is_empty());
+    assert_eq!(
+        compute_monitor_layout(&[], 680.0, 224.0),
+        [] as [crate::ui::settings::pages::displays::MonitorPreviewRect; 0]
+    );
     let single = compute_monitor_layout(&monitors[1..2], 680.0, 224.0);
     assert_eq!(single.len(), 1);
     assert!(single[0].width <= 320.5);
@@ -1193,7 +1196,7 @@ fn per_monitor_dynamic_island_toggle_preserves_widget_placements_and_orders() {
 
     // Disabling Dynamic Island on DISPLAY2 removes DISPLAY2's island WITHOUT deleting "" placement or widget order.
     settings.set_dynamic_island_display_enabled(&m2.device_name, false);
-    assert!(settings.validate().is_empty());
+    assert_eq!(settings.validate(), [] as [&str; 0]);
     assert!(is_dynamic_island_active_on_monitor(
         &monitors,
         &settings,
