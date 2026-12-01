@@ -79,6 +79,17 @@ impl EffectiveMetrics {
             .map_or(VERTICAL_EDGE_GAP, |gap| gap.max(0) as f32)
     }
 
+    /// Height of the screen strip Windows reserves for a bottom dock, in
+    /// physical pixels. It ends at the top of the visible bar, so maximized
+    /// windows meet the dock; tooltip and magnification headroom is not
+    /// reserved.
+    pub(crate) fn reserved_strip_px(&self, settings: &DockSettings, dpi_scale: f32) -> i32 {
+        let height = self
+            .height_dips
+            .unwrap_or_else(|| pill_height_dips(settings));
+        ((height + self.bottom_inset_dips()) * dpi_scale).ceil() as i32
+    }
+
     pub(crate) fn widget_density(&self, id: &str) -> f32 {
         self.widget_densities
             .get(id)

@@ -14,7 +14,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput, VK_CONTROL, VK_LEFT, VK_LWIN, VK_RIGHT, VK_RWIN,
     VK_SPACE, VK_TAB,
 };
-use windows_sys::Win32::UI::Shell::{ABE_BOTTOM, ABS_AUTOHIDE};
+use windows_sys::Win32::UI::Shell::ABE_BOTTOM;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GetSystemMetrics, HWND_BROADCAST, IsWindowVisible, RegisterWindowMessageW,
     SM_CMONITORS, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
@@ -136,23 +136,18 @@ pub fn native_bottom_taskbar_height_px() -> i32 {
     (data.rc.bottom - data.rc.top).max(0)
 }
 
-/// Commits the extra bottom strip beyond Explorer's own reservation. Reasserting
+/// Commits the dock's bottom strip. Explorer must have released its own strip
+/// first (see [`session::releases_native_strip`]). Reasserting
 /// QUERYPOS/SETPOS on every call (also when the same HWND is already registered)
 /// heals a stale work-area strip left behind by a previous Explorer instance or
 /// a settings change; skipping it once the state "looks right" is what let an
 /// auto-hidden dock keep reserving the bottom edge.
-fn commit_bottom_appbar(dock_hwnd: usize, desired_total_px: i32, prev_state: u32) {
+fn commit_bottom_appbar(dock_hwnd: usize, desired_total_px: i32) {
     if dock_hwnd == 0 {
         return;
     }
-    let prev_was_autohide = (prev_state & ABS_AUTOHIDE) != 0;
-    let native_h = if prev_was_autohide {
-        0
-    } else {
-        native_bottom_taskbar_height_px()
-    };
-    let extra_px = (desired_total_px - native_h).max(0);
-    if extra_px == 0 {
+    let strip_px = desired_total_px.max(0);
+    if strip_px == 0 {
         unregister_appbar();
         return;
     }
@@ -173,22 +168,21 @@ fn commit_bottom_appbar(dock_hwnd: usize, desired_total_px: i32, prev_state: u32
     abd.uEdge = ABE_BOTTOM;
     abd.rc = RECT {
         left: 0,
-        top: (scr_h - extra_px).max(0),
+        top: (scr_h - strip_px).max(0),
         right: scr_w,
         bottom: scr_h,
     };
     appbar::send(appbar::ABM_QUERYPOS, &mut abd, "Register/QUERYPOS");
-    abd.rc.top = (abd.rc.bottom - extra_px).max(0);
+    abd.rc.top = (abd.rc.bottom - strip_px).max(0);
     appbar::send(appbar::ABM_SETPOS, &mut abd, "Register/SETPOS");
 }
 
-/// Reserves ONLY the extra height needed beyond Explorer's existing hidden bottom strip,
-/// so the total work-area strip never doubles.
-pub fn register_bottom_appbar(dock_hwnd: usize, desired_total_px: i32, prev_state: u32) {
+/// Reserves exactly the dock's height at the bottom of the primary monitor.
+pub fn register_bottom_appbar(dock_hwnd: usize, desired_total_px: i32) {
     if dock_hwnd == 0 || desired_total_px <= 0 {
         return;
     }
-    commit_bottom_appbar(dock_hwnd, desired_total_px, prev_state);
+    commit_bottom_appbar(dock_hwnd, desired_total_px);
 }
 
 fn unregister_appbar() {
@@ -607,12 +601,13 @@ pub(crate) fn apply_appbar_height(
         ensure_hidden();
         return;
     }
-    let desired = session::reconcile_desired_state(prev, false);
+    let releases = session::releases_native_strip(false, desired_total_px);
+    let desired = session::reconcile_desired_state(prev, releases);
     let _ = appbar::set_and_verify_state(desired, "UpdateHeight/State");
     ensure_hidden();
     // Always re-commit the rectangle (including when the same HWND is already
     // registered) so a changed dock height cannot leave the old strip behind.
-    commit_bottom_appbar(dock_hwnd, desired_total_px, prev);
+    commit_bottom_appbar(dock_hwnd, desired_total_px);
 }
 
 pub fn new_desktop() {

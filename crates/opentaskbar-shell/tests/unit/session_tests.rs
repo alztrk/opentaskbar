@@ -200,6 +200,16 @@ fn reconcile_with_autohide_never_registers_an_appbar() {
 }
 
 #[test]
+fn explorer_releases_its_strip_whenever_the_dock_owns_the_primary_bottom_edge() {
+    // Shorter than the native taskbar: Explorer must still give up its strip.
+    assert!(releases_native_strip(false, 40));
+    assert!(releases_native_strip(true, 40));
+    assert!(releases_native_strip(true, 0));
+    // Main dock on another monitor: the primary taskbar state is untouched.
+    assert!(!releases_native_strip(false, 0));
+}
+
+#[test]
 fn reconcile_state_is_computed_once_from_the_desired_state() {
     assert_eq!(reconcile_desired_state(0, true), ABS_AUTOHIDE);
     assert_eq!(reconcile_desired_state(ABS_AUTOHIDE, true), ABS_AUTOHIDE);

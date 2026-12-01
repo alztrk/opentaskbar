@@ -816,7 +816,6 @@ pub fn run(mut settings: DockSettings) {
                 continue;
             }
             let hwnd_val = hwnd as usize;
-            let monitor_width_dips = monitor.width() as f32 / dpi_scale;
             win32::configure_native_dock_hwnd(hwnd_val);
             let power_notify = unsafe {
                 DragAcceptFiles(hwnd, 1);
@@ -859,22 +858,8 @@ pub fn run(mut settings: DockSettings) {
                 light_strip,
             ) {
                 Ok(mut state) => {
-                    let main_desired_total_px = if is_main {
-                        let desired_total_dips = if settings.dock_height_mode
-                            == DockHeightMode::Fill
-                        {
-                            EffectiveMetrics::for_monitor(&settings, monitor_width_dips, dpi_scale)
-                                .height_dips
-                                .unwrap_or_else(|| pill_height_dips(&settings))
-                        } else {
-                            pill_height_dips(&settings)
-                                + settings::effective_bottom_gap(&settings).max(0) as f32
-                                + VERTICAL_EDGE_GAP
-                        };
-                        (desired_total_dips * dpi_scale).ceil() as i32
-                    } else {
-                        0
-                    };
+                    let strip_px = state.effective.reserved_strip_px(&settings, state.dpi);
+                    let main_desired_total_px = if is_main { strip_px } else { 0 };
                     if light_strip && !auto_hide {
                         // Reuse Explorer's existing shelf when it is tall enough;
                         // otherwise register an AppBar for the profile's secondary
@@ -920,9 +905,16 @@ pub fn run(mut settings: DockSettings) {
                         if registered != 0 {
                             let edge =
                                 layout::appbar_position_flags(layout::effective_edge(&settings));
+                            // A bottom dock reserves only its visible bar: the
+                            // window is taller to fit tooltips and magnification.
+                            let top = if layout::effective_edge(&settings) == DockEdge::Bottom {
+                                (rect.1 + rect.3 - strip_px).max(rect.1)
+                            } else {
+                                rect.1
+                            };
                             let requested = RECT {
                                 left: rect.0,
-                                top: rect.1,
+                                top,
                                 right: rect.0 + rect.2,
                                 bottom: rect.1 + rect.3,
                             };

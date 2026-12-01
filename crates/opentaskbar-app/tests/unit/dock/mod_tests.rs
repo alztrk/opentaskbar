@@ -3480,3 +3480,26 @@ fn animation_edits_apply_live_and_survive_the_settings_file() {
     assert!(!is_animation_only_change(&current, &mixed));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn reserved_strip_ends_at_the_top_of_the_visible_bar() {
+    let settings = DockSettings::default();
+    let metrics = EffectiveMetrics {
+        height_dips: Some(30.0),
+        bottom_gap_dips: Some(6),
+        ..EffectiveMetrics::default()
+    };
+    assert_eq!(metrics.reserved_strip_px(&settings, 1.0), 36);
+    // Scaled displays round up so a maximized window never covers the bar.
+    assert_eq!(metrics.reserved_strip_px(&settings, 1.25), 45);
+
+    // Auto height follows the size profile, with no extra headroom.
+    let auto = EffectiveMetrics {
+        bottom_gap_dips: Some(0),
+        ..EffectiveMetrics::default()
+    };
+    assert_eq!(
+        auto.reserved_strip_px(&settings, 1.0),
+        pill_height_dips(&settings).ceil() as i32
+    );
+}

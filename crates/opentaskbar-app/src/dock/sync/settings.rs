@@ -237,19 +237,10 @@ impl DockState {
                 self.settings.show_desktop_button,
             );
         }
+        let desired_total_px = self.effective.reserved_strip_px(&self.settings, self.dpi);
+        self.sync_monitor_appbar(desired_total_px);
         if !self.is_secondary {
             let auto_hide = self.settings.auto_hide != AutoHideMode::Disabled;
-            let desired_total_dips = self
-                .effective
-                .height_dips
-                .unwrap_or_else(|| pill_height_dips(&self.settings))
-                + self.effective.bottom_inset_dips()
-                + if self.settings.dock_height_mode == DockHeightMode::Fill {
-                    0.0
-                } else {
-                    VERTICAL_EDGE_GAP
-                };
-            let desired_total_px = (desired_total_dips * self.dpi).ceil() as i32;
             opentaskbar_shell::taskbar::update_replacement_settings(
                 self.hwnd,
                 auto_hide,
@@ -263,5 +254,32 @@ impl DockState {
             opentaskbar_shell::appbar::unregister(self.hwnd, self.appbar_reason);
             self.appbar_registered = false;
         }
+    }
+
+    /// Resizes the strip of a bottom dock that holds its own per-monitor
+    /// `AppBar` (a mirror dock, or the main dock on a non-primary display).
+    fn sync_monitor_appbar(&self, strip_px: i32) {
+        if !self.appbar_registered
+            || !matches!(
+                self.appbar_reason,
+                "secondary-mirror-dock" | "main-target-display"
+            )
+            || self.settings.auto_hide != AutoHideMode::Disabled
+            || effective_edge(&self.settings) != DockEdge::Bottom
+        {
+            return;
+        }
+        let requested = windows_sys::Win32::Foundation::RECT {
+            left: self.monitor.left,
+            top: (self.monitor.bottom - strip_px).max(self.monitor.top),
+            right: self.monitor.right,
+            bottom: self.monitor.bottom,
+        };
+        opentaskbar_shell::appbar::set_position_pinned(
+            self.hwnd,
+            layout::appbar_position_flags(DockEdge::Bottom),
+            requested,
+            self.appbar_reason,
+        );
     }
 }
