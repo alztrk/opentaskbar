@@ -302,7 +302,7 @@ fn file_lower(path: &str) -> String {
 }
 
 /// Pure: pick a window owned by `pid` from a snapshot. Hidden windows are
-/// accepted here — tray-only apps frequently expose their menu-bearing HWND
+/// accepted here - tray-only apps frequently expose their menu-bearing HWND
 /// without a visible top-level window.
 fn hwnd_for_pid(windows: &[RunningWindow], pid: u32) -> usize {
     if pid == 0 {
@@ -900,7 +900,7 @@ pub(super) fn open_background_apps_flyout(
     pinned_paths: &[String],
 ) -> Option<(String, bool)> {
     let apps = enumerate_background_apps();
-    // (displayed launch path, live app data, registry key) — pinned rows that
+    // (displayed launch path, live app data, registry key) - pinned rows that
     // are not in the registry snapshot are kept with their original pin key so
     // unpinning still works after canonicalization.
     let mut rows: Vec<(String, Option<BackgroundApp>, Option<String>)> = apps

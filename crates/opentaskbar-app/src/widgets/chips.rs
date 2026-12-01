@@ -179,7 +179,7 @@ impl WidgetRuntime {
                         label: error
                             .clone()
                             .unwrap_or_else(|| loc::t("AiUsageStatusLoading")),
-                        value: if error.is_some() { "—" } else { "…" }.to_owned(),
+                        value: if error.is_some() { "-" } else { "…" }.to_owned(),
                         ratio: None,
                         icon: fallback_icon,
                         color: pal.danger,
@@ -211,13 +211,13 @@ impl WidgetRuntime {
                         "5h".to_owned(),
                         s_used,
                         s_used.map_or(pal.text_secondary, bar_accent),
-                        s_win.map_or_else(|| "—".to_owned(), |w| w.reset_text.clone()),
+                        s_win.map_or_else(|| "-".to_owned(), |w| w.reset_text.clone()),
                     );
                     let w_row = (
                         "7d".to_owned(),
                         w_used,
                         w_used.map_or(pal.text_secondary, bar_accent),
-                        w_win.map_or_else(|| "—".to_owned(), |w| w.reset_text.clone()),
+                        w_win.map_or_else(|| "-".to_owned(), |w| w.reset_text.clone()),
                     );
                     let rows = match ring {
                         AiUsageRing::Session => vec![s_row, w_row],
@@ -256,7 +256,7 @@ impl WidgetRuntime {
                             win.map_or_else(|| default_lbl.to_owned(), |w| w.label.clone()),
                             used,
                             used.map_or(pal.text_secondary, bar_accent),
-                            win.map_or_else(|| "—".to_owned(), |w| w.reset_text.clone()),
+                            win.map_or_else(|| "-".to_owned(), |w| w.reset_text.clone()),
                         )],
                     }
                 }
@@ -283,10 +283,10 @@ impl WidgetRuntime {
                             } else {
                                 (
                                     lbl.to_owned(),
-                                    "—".to_owned(),
+                                    "-".to_owned(),
                                     None,
                                     pal.text_secondary,
-                                    "—".to_owned(),
+                                    "-".to_owned(),
                                 )
                             }
                         })
@@ -315,7 +315,7 @@ impl WidgetRuntime {
                         }
                     } else {
                         WidgetChipSpec::AiCopilot {
-                            value_text: "—".to_owned(),
+                            value_text: "-".to_owned(),
                             meta_text: if snap.has_cred {
                                 loc::t("SystemDataUnavailable")
                             } else {
@@ -334,13 +334,13 @@ impl WidgetRuntime {
                         provider_id: ai.id,
                         name: ai.short,
                         brand_color: ai_provider_color_for_theme(ai.id, is_dark),
-                        value_text: snap.balance_text.unwrap_or_else(|| "—".to_owned()),
+                        value_text: snap.balance_text.unwrap_or_else(|| "-".to_owned()),
                     }
                 }
                 _ => WidgetChipSpec::AiDual {
                     provider_id: ai.id,
                     brand_color: Some(ai_provider_color_for_theme(ai.id, is_dark)),
-                    rows: vec![("5h".to_owned(), None, pal.text_secondary, "—".to_owned())],
+                    rows: vec![("5h".to_owned(), None, pal.text_secondary, "-".to_owned())],
                 },
             };
         }
@@ -631,12 +631,12 @@ impl WidgetRuntime {
                     position_text: if snap.duration_secs > 0 {
                         focus_break::format_mm_secs(snap.position_secs.min(snap.duration_secs))
                     } else {
-                        "—".to_owned()
+                        "-".to_owned()
                     },
                     duration_text: if snap.duration_secs > 0 {
                         focus_break::format_mm_secs(snap.duration_secs)
                     } else {
-                        "—".to_owned()
+                        "-".to_owned()
                     },
                     progress,
                 }
@@ -646,7 +646,7 @@ impl WidgetRuntime {
                 muted: self.audio_muted,
             },
             "quicksettings" => {
-                // reference QuickSettingsWidget.xaml: Wi-Fi, Bluetooth, Night Light — real radio states.
+                // reference QuickSettingsWidget.xaml: Wi-Fi, Bluetooth, Night Light - real radio states.
                 let (wifi, bt) = if self.radio_loading {
                     (false, false)
                 } else {

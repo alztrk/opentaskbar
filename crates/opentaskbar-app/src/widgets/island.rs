@@ -624,7 +624,7 @@ impl WidgetRuntime {
             .map(|w| {
                 let pct =
                     format_percent((design::remaining_quota_ratio(w.used) * 100.0).round() as u32);
-                let val = if w.reset_text.trim().is_empty() || w.reset_text == "—" {
+                let val = if w.reset_text.trim().is_empty() || w.reset_text == "-" {
                     pct
                 } else {
                     format!("{pct} · {}", w.reset_text)
@@ -699,7 +699,7 @@ impl WidgetRuntime {
         }
         let dash_or = |s: &str| {
             if s.is_empty() {
-                "—".to_owned()
+                "-".to_owned()
             } else {
                 s.to_owned()
             }
@@ -734,7 +734,7 @@ impl WidgetRuntime {
             let headline = chip.as_ref().map_or_else(
                 || {
                     if custom_widgets::error(id).is_some() {
-                        "—".to_owned()
+                        "-".to_owned()
                     } else {
                         "…".to_owned()
                     }
@@ -823,7 +823,7 @@ impl WidgetRuntime {
                 let wind = snap.formatted_wind(weather_unit(settings));
                 make_spec(
                     if snap.temp_c.is_empty() {
-                        "—".to_owned()
+                        "-".to_owned()
                     } else {
                         temp
                     },
@@ -836,7 +836,7 @@ impl WidgetRuntime {
                         row(
                             loc::t("FeelsLikeLabel"),
                             if snap.feels_like.is_empty() {
-                                "—".to_owned()
+                                "-".to_owned()
                             } else {
                                 feels
                             },
@@ -1084,7 +1084,7 @@ impl WidgetRuntime {
                         if b.has_battery {
                             format_percent(b.percent)
                         } else {
-                            "—".to_owned()
+                            "-".to_owned()
                         },
                         b.has_battery.then_some(b.percent as f32 / 100.0),
                     ),
@@ -1224,7 +1224,7 @@ impl WidgetRuntime {
                         format_mm_secs(snap.duration_secs)
                     )
                 } else {
-                    "—".to_owned()
+                    "-".to_owned()
                 };
                 make_spec(
                     if has_media {

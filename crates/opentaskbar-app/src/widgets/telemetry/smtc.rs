@@ -194,7 +194,7 @@ impl Drop for MediaInFlightGuard {
 
 /// Minimum seconds between background SMTC polls when idle (no active session). Grown
 /// exponentially while consecutive polls find no session so an idle desktop stops paying the
-/// WinRT session-manager cost. Any live session — or a forced refresh — resets the streak.
+/// WinRT session-manager cost. Any live session - or a forced refresh - resets the streak.
 pub(crate) fn smtc_poll_interval_secs(empty_poll_streak: u32) -> u64 {
     match empty_poll_streak {
         0 => 3,

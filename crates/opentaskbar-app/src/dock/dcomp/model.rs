@@ -268,7 +268,7 @@ pub enum WidgetChipSpec {
         charging: bool,
         wave_phase: f32,
     },
-    /// `BluetoothBatteryWidget.cs`: horizontal connected device tiles (`device-kind icon + %`) or centered `—`
+    /// `BluetoothBatteryWidget.cs`: horizontal connected device tiles (`device-kind icon + %`) or centered `-`
     Bluetooth {
         /// `(kind, percent, low_warning, full_charge)`
         devices: Vec<(

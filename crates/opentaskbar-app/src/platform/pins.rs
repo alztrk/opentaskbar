@@ -326,7 +326,7 @@ fn is_frame_host_spec(spec: &str) -> bool {
 ///
 /// Many Windows shortcuts (including LibreWolf's taskbar pin) leave
 /// `IconLocation` empty, i.e. "use icon index 0 from the target executable".
-/// Some builders — LibreWolf in particular — embed a *different* icon at index
+/// Some builders - LibreWolf in particular - embed a *different* icon at index
 /// 0 (a howling-wolf variant) while the familiar branded artwork lives in a
 /// sibling `librewolf.ico`. Windows Explorer shows that sibling ico because the
 /// Start Menu shortcut points at it, so taskbar buttons should too.

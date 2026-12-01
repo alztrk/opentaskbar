@@ -193,7 +193,7 @@ impl SettingsView {
                     });
                 }
                 Some(if parts.is_empty() {
-                    "—".to_owned()
+                    "-".to_owned()
                 } else {
                     parts.join(" · ")
                 })

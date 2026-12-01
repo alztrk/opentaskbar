@@ -10,7 +10,7 @@
 use crate::dock::*;
 
 /// App slot chosen for a click point: geometry must actually be over the app
-/// area, and the index must come from `(mx, my)` — never from `hovered_idx`,
+/// area, and the index must come from `(mx, my)` - never from `hovered_idx`,
 /// which is only refreshed by `WM_MOUSEMOVE` and can be stale after a reveal,
 /// a modal close or an auto-hide slide.
 #[must_use]
@@ -342,7 +342,9 @@ impl DockState {
             self.stack_hover_x = over_stack.map(|_| mx);
             if over_stack.is_some() {
                 self.hovered_shell = None;
-                self.hover_mouse_x = None;
+                self.begin_hover_session();
+                self.hover_mouse_x = Some(mx);
+                self.fisheye_anchor_x = Some(mx);
                 self.hovered_idx = None;
                 self.sync_preview_hover();
             }
@@ -871,7 +873,7 @@ impl DockState {
                 publish_shell_button_anchor(self.hwnd, FlyoutKind::Start, clicked);
             }
             // `open_start_via_syscommand` already verifies the open and falls
-            // back to VK_LWIN internally — a second chord here would toggle it
+            // back to VK_LWIN internally - a second chord here would toggle it
             // straight back closed.
             let _ = opentaskbar_shell::flyout_reposition::open_start_via_syscommand(self.hwnd);
         }

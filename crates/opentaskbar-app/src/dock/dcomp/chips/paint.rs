@@ -738,7 +738,7 @@ impl DcompEngine {
                 WidgetChipSpec::SystemStats { columns } => {
                     draw_card(border_rgb)?;
                     if columns.is_empty() {
-                        draw_text("—", &fmt_11_b_c, rect(8.0, 0.0, width_dips - 8.0, height_dips), &s_brush);
+                        draw_text("-", &fmt_11_b_c, rect(8.0, 0.0, width_dips - 8.0, height_dips), &s_brush);
                     } else {
                         let count = columns.len().min(4);
                         let (pad_x, gap) = (10.0_f32, 10.0_f32);
@@ -1219,7 +1219,7 @@ impl DcompEngine {
                     if devices.is_empty() {
                         let sx = ((width_dips - 30.0) * 0.5).max(8.0);
                         draw_glyph("\u{E702}", rect(sx, cy - 7.5, sx + 14.0, cy + 7.5), 13.5, pal.text_secondary, 0.72)?;
-                        draw_text("—", &fmt_11_b_l, rect(sx + 16.0, 0.0, width_dips - 6.0, height_dips), &s_brush);
+                        draw_text("-", &fmt_11_b_l, rect(sx + 16.0, 0.0, width_dips - 6.0, height_dips), &s_brush);
                     } else {
                         let tile_w = (width_dips - 12.0) / devices.len().min(3) as f32;
                         let em = if is_dark { (0x34, 0xd3, 0x99) } else { (0x05, 0x96, 0x69) };
@@ -1264,7 +1264,7 @@ impl DcompEngine {
                 WidgetChipSpec::Storage { drives } => {
                     draw_card(border_rgb)?;
                     if drives.is_empty() {
-                        draw_text("—", &fmt_11_b_c, rect(10.0, 0.0, width_dips - 10.0, height_dips), &s_brush);
+                        draw_text("-", &fmt_11_b_c, rect(10.0, 0.0, width_dips - 10.0, height_dips), &s_brush);
                     } else {
                         let count = drives.len().min(3);
                         let (pad_x, gap) = (8.0_f32, 8.0_f32);
@@ -1282,7 +1282,7 @@ impl DcompEngine {
                                 _ => pal.accent,
                             };
                             let percent_label = used_ratio.map_or_else(
-                                || "—".to_owned(),
+                                || "-".to_owned(),
                                 |r| crate::widgets::format_percent((r * 100.0).round() as u32),
                             );
                             draw_text(letter, &fmt_11_b_l, rect(sx, 3.0, sx + (seg_w * 0.55), 16.0), &p_brush);
@@ -1668,7 +1668,7 @@ impl DcompEngine {
                             if let Some(used) = used {
                                 draw_bar(dc, bl, (y1 + y2) * 0.5 - 2.0, bw, 4.0, 2.0, design::remaining_quota_ratio(*used), 1.0, &muted_tr, *bar_col, 0.98)?;
                             } else {
-                                draw_text("—", &fmt_10_l, rect(bl, y1, bl + bw, y2), &s_brush);
+                                draw_text("-", &fmt_10_l, rect(bl, y1, bl + bw, y2), &s_brush);
                             }
                         }
                         if let Some((rl, rr)) = reset_span {

@@ -409,7 +409,7 @@ impl WidgetRuntime {
             }
         }
         // Flyout values come from the 1 Hz cache sampled by `tick`, not a second UI-thread
-        // probe — chip and flyout now always agree.
+        // probe - chip and flyout now always agree.
         if settings.stats_meters & 16 != 0 && gpu_metrics_visible(self.gpu_samples, self.gpu_misses)
         {
             let value = if let Some(temp) = self.gpu_temp_c {
@@ -672,7 +672,7 @@ impl WidgetRuntime {
             blocks.push(FlyoutBlock::Note(loc::t("WirelessBatteryRefresh")));
         }
         blocks.push(FlyoutBlock::Separator);
-        // C2 TextInput — device rename (1-64 chars).
+        // C2 TextInput - device rename (1-64 chars).
         blocks.push(FlyoutBlock::TextInput {
             id: 50,
             label: loc::t("WirelessBatteryRename"),

@@ -90,7 +90,7 @@ impl WidgetRuntime {
             return false;
         }
 
-        // Full `AiUsageWidget.BuildFlyout` — spend / breakdown / reset / plan chip /
+        // Full `AiUsageWidget.BuildFlyout` - spend / breakdown / reset / plan chip /
         // severity dot / refresh. Full detail is read from the shared AI fetch cache.
         if let Some(ai) = telemetry::ai_provider_meta(id) {
             let snap = self
@@ -240,7 +240,7 @@ impl WidgetRuntime {
                         set_app_vol(((id - 101) / 2) as usize, ratio);
                         LiveOutcome::Update(self.build_audio_mixer_spec_with_picker(picker))
                     }
-                    // C4 `platform::core_audio::set_default_device` — output (200..=299) & input (300..=399).
+                    // C4 `platform::core_audio::set_default_device` - output (200..=299) & input (300..=399).
                     LiveEvent::Click(id @ 200..=399) => {
                         let (devices, base) = if id < 300 {
                             (audio_output_devices(), 200)
@@ -262,7 +262,7 @@ impl WidgetRuntime {
                 let snap = self.weather.lock().map(|g| g.clone()).unwrap_or_default();
                 let dash_or = |s: &str| {
                     if s.is_empty() {
-                        "—".to_owned()
+                        "-".to_owned()
                     } else {
                         s.to_owned()
                     }
@@ -291,7 +291,7 @@ impl WidgetRuntime {
                             snap.condition.clone()
                         }),
                         right_value: Some(if snap.temp_c.is_empty() {
-                            "—".to_owned()
+                            "-".to_owned()
                         } else {
                             temp
                         }),
@@ -301,7 +301,7 @@ impl WidgetRuntime {
                         (
                             loc::t("FeelsLikeLabel"),
                             if snap.feels_like.is_empty() {
-                                "—".to_owned()
+                                "-".to_owned()
                             } else {
                                 feels
                             },
@@ -783,7 +783,7 @@ impl WidgetRuntime {
                 if let Ok(mut slot) = self.wb_live_update.lock() {
                     *slot = None;
                 }
-                // WS-1: no unconditional `true` — a hover-opened flyout must not
+                // WS-1: no unconditional `true` - a hover-opened flyout must not
                 // trigger settings save + live reload on the hook-owning UI thread.
                 return Self::flyout_settings_changed("bluetoothbattery", settings_changed);
             }
@@ -866,7 +866,7 @@ impl WidgetRuntime {
                 let spec = Self::build_day_progress_spec();
                 let _ = show_primary(spec);
             }
-            // `FocusWidget.BuildFocusFlyout` — Break phase + session number + pulse.
+            // `FocusWidget.BuildFocusFlyout` - Break phase + session number + pulse.
             "focus" => {
                 self.tick_timers(settings);
                 self.focus.with_mut(|s| s.sync_from_settings(settings));
@@ -972,7 +972,7 @@ impl WidgetRuntime {
                         self.countdown_running = false;
                         LiveOutcome::Update(self.build_countdown_spec())
                     }
-                    // C2 TextCommit — custom duration with 1-1440 minute validation.
+                    // C2 TextCommit - custom duration with 1-1440 minute validation.
                     LiveEvent::TextCommit { id: 50, text } => {
                         self.tick_timers(settings);
                         if let Ok(mins) = text.trim().parse::<u64>()
@@ -1024,7 +1024,7 @@ impl WidgetRuntime {
                             let track_line = if s.artist.trim().is_empty() {
                                 s.title.clone()
                             } else {
-                                format!("{} — {}", s.title, s.artist)
+                                format!("{} - {}", s.title, s.artist)
                             };
                             let status = if s.playing {
                                 loc::t("MediaPlay")
@@ -1173,7 +1173,7 @@ impl WidgetRuntime {
                         }
                         LiveOutcome::Update(build(self, settings))
                     }
-                    // C2 LiveEvent::Seek — C4 `telemetry::media_seek(secs)`.
+                    // C2 LiveEvent::Seek - C4 `telemetry::media_seek(secs)`.
                     LiveEvent::Seek { id: 50, ratio } => {
                         let dur = self
                             .media_session
@@ -1404,12 +1404,12 @@ impl WidgetRuntime {
                         LiveOutcome::Update(build_qs_spec(self, settings))
                     }
                     LiveEvent::Click(5) => {
-                        // C4 `platform::radio::set` — real WinRT Wi-Fi toggle.
+                        // C4 `platform::radio::set` - real WinRT Wi-Fi toggle.
                         self.toggle_radio("wifi");
                         LiveOutcome::Update(build_qs_spec(self, settings))
                     }
                     LiveEvent::Click(6) => {
-                        // C4 `platform::radio::set` — real WinRT Bluetooth toggle.
+                        // C4 `platform::radio::set` - real WinRT Bluetooth toggle.
                         self.toggle_radio("bluetooth");
                         LiveOutcome::Update(build_qs_spec(self, settings))
                     }

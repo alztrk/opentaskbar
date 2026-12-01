@@ -853,7 +853,7 @@ impl WidgetRuntime {
         {
             self.last_night_light_check = Some(now);
             self.night_light_on = telemetry::read_night_light().unwrap_or(self.night_light_on);
-            // C4: platform::radio::{state,set} — WinRT Radio control.
+            // C4: platform::radio::{state,set} - WinRT Radio control.
             self.wifi_on = crate::platform::radio::state("wifi");
             self.bluetooth_on = crate::platform::radio::state("bluetooth");
             // Reconcile a previous toggle: access denied has no refresh at all, a failed write

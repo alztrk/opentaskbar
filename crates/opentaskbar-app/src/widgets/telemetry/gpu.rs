@@ -478,7 +478,7 @@ pub fn sample_wddm_temperature() -> Option<f32> {
     }
     let mut hottest = 0.0f32;
     for info in &mut adapters {
-        // Skip software-only adapters (e.g. Microsoft Basic Render Driver) — they have no
+        // Skip software-only adapters (e.g. Microsoft Basic Render Driver) - they have no
         // physical thermal sensor and would otherwise mask a real GPU's reading with zero.
         let mut adapter_type = 0u32;
         let mut type_query = D3dkmtQueryAdapterInfo {

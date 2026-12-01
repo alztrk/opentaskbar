@@ -1,4 +1,4 @@
-//! Full AI quota flyout — `AiUsageWidget.BuildFlyout` + `AiUsageService` parity.
+//! Full AI quota flyout - `AiUsageWidget.BuildFlyout` + `AiUsageService` parity.
 //!
 //! Adds the spend header, Usage breakdown, reset countdown, plan/status chips, severity dot and
 //! a live refresh action on top of the existing window bars.
@@ -18,7 +18,7 @@ use crate::ui::flyout::{BarTone, FlyoutBlock, FlyoutSpec};
 
 use super::telemetry::{AiUsageSnapshot, ai_provider_meta};
 
-/// `AiUsageService.Severity` — drives the status dot color in the flyout header.
+/// `AiUsageService.Severity` - drives the status dot color in the flyout header.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AiSeverity {
     #[default]
@@ -61,7 +61,7 @@ pub fn from_telemetry(full: &super::telemetry::AiFullDetail) -> AiFullDetail {
         .filter(|ms| *ms > 0)
         .and_then(|ms| super::telemetry::countdown_from_unix(ms / 1000, now))
         .or_else(|| {
-            (!full.reset_text.is_empty() && full.reset_text != "—").then(|| full.reset_text.clone())
+            (!full.reset_text.is_empty() && full.reset_text != "-").then(|| full.reset_text.clone())
         });
     let peak = std::iter::once(full.used)
         .chain(full.breakdown.iter().map(|s| s.used))
@@ -279,7 +279,7 @@ pub fn build_ai_flyout(
         let pct_str = super::format_percent(pct_val);
         let reset_trimmed = w.reset_text.trim();
         let reset_is_dup = reset_trimmed.is_empty()
-            || reset_trimmed == "—"
+            || reset_trimmed == "-"
             || reset_trimmed == pct_str
             || reset_trimmed == format!("{pct_val}%");
         let value_text = if reset_is_dup {

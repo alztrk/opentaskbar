@@ -22,7 +22,7 @@ gated against it by `cargo xtask gate version`.
 ### Removed features and stale code paths
 
 - Removed the bundled file manager, per-monitor top bar and Wi-Fi panel, including their launch modes, settings toggles, dock menu entries and 50 panel-only locale keys. The Rust catalog gate is now **1796 keys** in each of 14 languages; the frozen reference snapshots remain at 1046 keys.
-- Removed the remaining outdated documentation, history and source-path references. Documentation now describes the root workspace first — `Cargo.toml`, `crates/`, `scripts/` — alongside `docs/`, `resources/`, `packaging/`, `tests/` and `tools/`, plus the shared `%LOCALAPPDATA%\OpenTaskbar` data folder.
+- Removed the remaining outdated documentation, history and source-path references. Documentation now describes the root workspace first - `Cargo.toml`, `crates/`, `scripts/` - alongside `docs/`, `resources/`, `packaging/`, `tests/` and `tools/`, plus the shared `%LOCALAPPDATA%\OpenTaskbar` data folder.
 
 ### Repository and pipeline
 

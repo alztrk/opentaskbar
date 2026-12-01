@@ -1,4 +1,4 @@
-//! NetSpeed multi-stream throughput test — `NetSpeedWidget` speed-test parity.
+//! NetSpeed multi-stream throughput test - `NetSpeedWidget` speed-test parity.
 //!
 //! Six parallel HTTP streams + a TCP connect-latency probe, with cancel / retry / restart and a
 //! per-stream result grid. All network work runs on detached worker threads behind an
@@ -133,7 +133,7 @@ impl SpeedTestController {
     pub fn cancel(&mut self) {
         if let Some(run) = self.running.take() {
             run.cancel.store(true, Ordering::Release);
-            // Do not join here — the worker may be mid-connect. Keep the handle
+            // Do not join here - the worker may be mid-connect. Keep the handle
             // so `poll()` can reap it without blocking the UI thread.
             self.reaper.push(run.handle);
         }
@@ -295,7 +295,7 @@ pub fn format_throughput(bps: u64) -> String {
 }
 
 pub fn format_ping(ping_ms: Option<u32>) -> String {
-    ping_ms.map_or("—".to_owned(), |ms| format!("{ms} ms"))
+    ping_ms.map_or("-".to_owned(), |ms| format!("{ms} ms"))
 }
 
 /// Builds the reference result-grid flyout (ping, aggregate, per-stream bars, retry/cancel/restart).
@@ -309,7 +309,7 @@ pub fn build_speedtest_flyout(
             value: state.label(),
         },
         FlyoutBlock::Hero {
-            value: result.map_or_else(|| "—".to_owned(), |r| format_throughput(r.aggregate_bps())),
+            value: result.map_or_else(|| "-".to_owned(), |r| format_throughput(r.aggregate_bps())),
             caption: Some(loc::t("SpeedTestAggregateDownload")),
             centered: false,
             large: true,
@@ -318,7 +318,7 @@ pub fn build_speedtest_flyout(
         FlyoutBlock::MetricTiles(vec![
             (
                 loc::t("SpeedTestPing"),
-                result.map_or_else(|| "—".to_owned(), |r| format_ping(r.ping_ms)),
+                result.map_or_else(|| "-".to_owned(), |r| format_ping(r.ping_ms)),
             ),
             (
                 loc::t("SpeedTestStreams"),
@@ -327,7 +327,7 @@ pub fn build_speedtest_flyout(
             (
                 loc::t("SeekDuration"),
                 result.map_or_else(
-                    || "—".to_owned(),
+                    || "-".to_owned(),
                     |r| format!("{:.1}s", r.elapsed_ms as f64 / 1000.0),
                 ),
             ),

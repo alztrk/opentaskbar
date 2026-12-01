@@ -229,7 +229,7 @@ pub fn destroy_pane(pane: &mut MenuPane) {
 
 /// Displays a popup menu anchored to an explicit physical screen point. Unlike
 /// [`show_popup_menu_with_anchor`], monitor selection, DPI, work area and popup
-/// alignment all come from the same point — the icon that was actually clicked.
+/// alignment all come from the same point - the icon that was actually clicked.
 pub fn show_popup_menu_at_point(
     owner_hwnd: usize,
     is_dark: bool,

@@ -348,7 +348,7 @@ pub enum LiveEvent {
         id: u32,
         ratio: f32,
     },
-    /// Media timeline scrubbing — `ratio` is in `0.0..=1.0`.
+    /// Media timeline scrubbing - `ratio` is in `0.0..=1.0`.
     Seek {
         id: u32,
         ratio: f32,

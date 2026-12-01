@@ -6,7 +6,7 @@ use crate::widgets::telemetry::*;
 use crate::platform::http::parse_retry_after as parse_retry_after_header;
 
 /// Whether a response status warrants a retry. The mere *presence* of `Retry-After` is not a
-/// reason to retry a successful (2xx/3xx/4xx) response — it only sets the delay for 429/5xx.
+/// reason to retry a successful (2xx/3xx/4xx) response - it only sets the delay for 429/5xx.
 pub fn is_retryable_status(status: u32) -> bool {
     status == 429 || (500..=599).contains(&status)
 }

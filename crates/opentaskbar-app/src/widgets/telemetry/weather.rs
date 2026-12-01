@@ -505,7 +505,7 @@ pub fn refresh_weather(cache: &Arc<Mutex<WeatherCache>>, city: &str, force: bool
 
 // --- AI Provider Usage & Balance (exact `AiSecretStore.cs` DPAPI + `AiUsageService.cs`) ---
 
-/// One forecast day: `(day label, condition, high/low)` — matches `WeatherCache::forecast_days`.
+/// One forecast day: `(day label, condition, high/low)` - matches `WeatherCache::forecast_days`.
 pub type WeatherDay = (String, String, String);
 
 /// Parses Open-Meteo `daily` arrays into `(weekday, condition, "Hi° / Lo°")` rows.

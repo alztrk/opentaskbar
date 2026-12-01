@@ -222,7 +222,7 @@ impl Automation {
         }
     }
 
-    /// `IUIAutomation::GetRootElement` (slot 5) — the desktop root element.
+    /// `IUIAutomation::GetRootElement` (slot 5) - the desktop root element.
     pub fn root_element(&self) -> Option<Com> {
         let mut out: ComPtr = ptr::null_mut();
         // SAFETY: `self.0.0` is live; `out` receives one reference on success.
@@ -327,7 +327,7 @@ impl Element {
         unknown.query(iid)
     }
 
-    /// ValuePattern.CurrentValue — the address bar of a document or label of a slider.
+    /// ValuePattern.CurrentValue - the address bar of a document or label of a slider.
     pub fn value_text(&self) -> Option<String> {
         let pattern = self.pattern(UIA_VALUE_PATTERN_ID, &IID_IUI_AUTOMATION_VALUE_PATTERN)?;
         let mut raw: *mut u16 = ptr::null_mut();

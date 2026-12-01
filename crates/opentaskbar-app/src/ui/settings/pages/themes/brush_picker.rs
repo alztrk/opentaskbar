@@ -256,7 +256,7 @@ impl SettingsView {
                 ),
         );
 
-        // Mode segmented bar (Solid | Gradient) — Figma fill-type switcher
+        // Mode segmented bar (Solid | Gradient) - Figma fill-type switcher
         if allow_gradient {
             modal = modal.child(
                 div()

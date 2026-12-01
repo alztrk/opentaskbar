@@ -96,7 +96,7 @@ pub struct AiUsageCache {
     pub providers: HashMap<String, AiUsageSnapshot>,
 }
 
-/// `AiSecretStore.EntropyBytes` — must never change or old blobs become unreadable.
+/// `AiSecretStore.EntropyBytes` - must never change or old blobs become unreadable.
 pub const AI_SECRET_ENTROPY: &[u8; 28] = b"OpenTaskbar.AiSecretStore.v1";
 
 /// Reads an encrypted per-user DPAPI secret stored by `AiSecretStore.cs` (never logged).
@@ -894,17 +894,17 @@ pub fn format_reset_iso(iso: &str) -> String {
         }
         return hm;
     }
-    "—".to_owned()
+    "-".to_owned()
 }
 
 pub fn format_reset_from_ms_or_dash(ms: Option<i64>) -> String {
     let Some(ms) = ms.filter(|&v| v > 0) else {
-        return "—".to_owned();
+        return "-".to_owned();
     };
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    countdown_from_unix(ms / 1000, now_secs).unwrap_or_else(|| "—".to_owned())
+    countdown_from_unix(ms / 1000, now_secs).unwrap_or_else(|| "-".to_owned())
 }
 
 pub fn parse_pct_01(v: &serde_json::Value) -> Option<f32> {
@@ -1002,7 +1002,7 @@ pub fn fetch_ai_snapshot(provider_id: &str) -> AiUsageSnapshot {
                             .get("resets_at")
                             .and_then(|v| v.as_str())
                             .map(format_reset_iso)
-                            .unwrap_or_else(|| "—".to_owned());
+                            .unwrap_or_else(|| "-".to_owned());
                         snap.windows.push(AiWindowData {
                             label: lbl.to_owned(),
                             used,
@@ -1040,7 +1040,7 @@ pub fn fetch_ai_snapshot(provider_id: &str) -> AiUsageSnapshot {
                                 .or_else(|| w.get("resets_at"))
                                 .and_then(|v| v.as_str())
                                 .map(format_reset_iso)
-                                .unwrap_or_else(|| "—".to_owned())
+                                .unwrap_or_else(|| "-".to_owned())
                         };
                         snap.windows.push(AiWindowData {
                             label: lbl.to_owned(),
@@ -1083,7 +1083,7 @@ pub fn fetch_ai_snapshot(provider_id: &str) -> AiUsageSnapshot {
                                     .or_else(|| obj.get("reset_at"))
                                     .and_then(|v| v.as_str())
                                     .map(format_reset_iso)
-                                    .unwrap_or_else(|| "—".to_owned())
+                                    .unwrap_or_else(|| "-".to_owned())
                             };
                             snap.windows.push(AiWindowData {
                                 label: lbl.to_owned(),
@@ -1230,7 +1230,7 @@ pub fn ai_fetch_full(id: &str) -> AiFullDetail {
     let mut out = AiFullDetail {
         provider_id: id.to_owned(),
         label: "5h".to_owned(),
-        reset_text: "—".to_owned(),
+        reset_text: "-".to_owned(),
         ..Default::default()
     };
 

@@ -1,4 +1,4 @@
-//! Widget catalog operations — `DockWidgetService` / `DockWidgetOption` parity.
+//! Widget catalog operations - `DockWidgetService` / `DockWidgetOption` parity.
 //!
 //! Metadata lives in [`super::registry`]; this module keeps persisted-settings
 //! access (the `extra` bridge) and the installed-widget view. JSON round-tripping

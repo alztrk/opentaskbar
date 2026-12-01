@@ -27,7 +27,7 @@ mod common;
 use opentaskbar_core::settings::{AutoHideMode, DockSettings};
 
 // ---------------------------------------------------------------------------
-// Single-instance mutex — real production API.
+// Single-instance mutex - real production API.
 // ---------------------------------------------------------------------------
 
 #[cfg(windows)]

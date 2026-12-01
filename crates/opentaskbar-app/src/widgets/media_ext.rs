@@ -1,4 +1,4 @@
-//! Media widget extensions — `MediaWidget.xaml.cs` / `MediaTimeline.cs` / `LibreWolfMediaTimeline.cs` parity.
+//! Media widget extensions - `MediaWidget.xaml.cs` / `MediaTimeline.cs` / `LibreWolfMediaTimeline.cs` parity.
 //!
 //! Seek slider (`LiveEvent::Seek`), album cover (`FlyoutBlock::Image`) + tint, vertical volume
 //! popover, per-app audio sessions, dynamic-island expanded `GetDetails()` payload, the real UIA
@@ -159,7 +159,7 @@ pub fn url_host(address: &str) -> Option<&str> {
     Some(authority)
 }
 
-/// `LibreWolfMediaTimeline.MatchesDocument` — only the exact YouTube Music origin may use
+/// `LibreWolfMediaTimeline.MatchesDocument` - only the exact YouTube Music origin may use
 /// the named `progress-bar` control, and the tab title must contain the playing media title.
 pub fn matches_document(address: &str, document_title: &str, media_title: &str) -> Option<bool> {
     if media_title.trim().is_empty()
@@ -693,7 +693,7 @@ pub fn find_cover_art(title: &str, artist: &str) -> Option<String> {
     None
 }
 
-/// Deterministic accent extracted from a cover path — reference uses the dominant pixel, which requires
+/// Deterministic accent extracted from a cover path - reference uses the dominant pixel, which requires
 /// a decoder we cannot call here; hashing gives a stable, tinted fallback.
 pub fn tint_from_path(path: &str) -> Rgb {
     let mut h: u32 = 2166136261;
@@ -734,7 +734,7 @@ pub fn build_media_flyout(
 ) -> FlyoutSpec {
     let mut blocks = Vec::new();
     if let Some(ref path) = details.cover_path {
-        // C2 FlyoutBlock::Image — album cover / flag.
+        // C2 FlyoutBlock::Image - album cover / flag.
         blocks.push(FlyoutBlock::Image {
             glyph: 0xE93C, // MusicNote
             path: Some(path.clone()),

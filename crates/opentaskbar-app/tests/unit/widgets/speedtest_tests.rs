@@ -9,7 +9,7 @@ fn throughput_formatting() {
 
 #[test]
 fn ping_formatting() {
-    assert_eq!(format_ping(None), "—");
+    assert_eq!(format_ping(None), "-");
     assert_eq!(format_ping(Some(23)), "23 ms");
 }
 

@@ -90,7 +90,7 @@ pub fn is_windows_11() -> bool {
 
 /// GPUI creates non-resizable `WindowKind::Normal` HWNDs with `WS_SYSMENU | WS_MINIMIZEBOX`
 /// (and on Windows 10 can leave native `WS_CAPTION` chrome active), which causes Windows 11
-/// DWM to ignore `DWMWCP_ROUND` and causes Windows 10 to paint faint native `— □ ×` caption
+/// DWM to ignore `DWMWCP_ROUND` and causes Windows 10 to paint faint native `- □ ×` caption
 /// buttons behind GPUI's custom titlebar. Switching the fixed-size borderless dialog to
 /// `WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX` (clearing `WS_CAPTION | WS_THICKFRAME | WS_BORDER
 /// | WS_DLGFRAME` while preserving `WS_VISIBLE` and GPUI's `WS_EX_APPWINDOW |

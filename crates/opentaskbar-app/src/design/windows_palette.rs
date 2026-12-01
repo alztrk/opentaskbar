@@ -4,7 +4,7 @@
 //! falling back to DWM `AccentColor` (ABGR) and `ColorizationColor` (ARGB), and derives ~30 design
 //! tokens. A hidden, zero-sized `WS_EX_TOOLWINDOW` HWND watches the personalization broadcasts.
 //! **`SystemUsesLightTheme` is authoritative** (OpenTaskbar replaces the taskbar); `AppsUseLightTheme`
-//! is only a fallback. `platform::win32::read_system_is_dark()` still reads `AppsUseLightTheme` only —
+//! is only a fallback. `platform::win32::read_system_is_dark()` still reads `AppsUseLightTheme` only -
 //! callers that need reference parity must use `system_is_dark()` from this module (WS-B owns that file).
 // Legacy lint debt in this module; new code must satisfy the workspace lints.
 #![allow(clippy::ref_as_ptr)]

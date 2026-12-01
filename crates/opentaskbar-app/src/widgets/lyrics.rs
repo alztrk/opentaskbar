@@ -598,7 +598,7 @@ fn is_edition_suffix(right: &str) -> bool {
 }
 
 fn split_title_separator(text: &str) -> Option<(&str, &str)> {
-    for sep in [" - ", " – ", " — "] {
+    for sep in [" - ", " – ", " - "] {
         if let Some((left, right)) = text.split_once(sep) {
             let left = left.trim();
             let right = right.trim();
@@ -615,7 +615,7 @@ fn collapse_spaces(input: &str) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
-        .trim_matches(|c: char| matches!(c, '-' | '–' | '—' | '|' | '/'))
+        .trim_matches(|c: char| matches!(c, '-' | '–' | '\u{2014}' | '|' | '/'))
         .trim()
         .to_owned()
 }

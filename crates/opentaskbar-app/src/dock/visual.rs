@@ -317,26 +317,27 @@ impl DockState {
         }
 
         if !self.stack_visuals.is_empty() {
-            let profile = layout::size_profile(&self.settings);
-            let stack_peak = layout::compute_no_overlap_max_scale(
-                profile.cell + widget_gap(&self.settings),
-                profile.icon,
-                profile_max_scale(&self.settings),
-            );
             let hover_x = if active_drag.is_some() {
                 None
             } else {
-                self.stack_hover_x
+                self.stack_hover_x.or(self.hover_mouse_x)
             };
-            let centers: Vec<f32> = self
-                .stack_rects_dips()
-                .iter()
-                .map(|&(l, _, r, _)| (l + r) * 0.5)
-                .collect();
+            let rest_sm = self.rest_scroll_metrics();
+            let centers = self.rest_stack_centers(&rest_sm, now);
             for (idx, sv) in self.stack_visuals.iter().enumerate() {
-                let target = centers.get(idx).map_or(1.0, |&c| {
-                    fisheye_target_scale(&self.settings, hover_x, c, stack_peak, 0.0)
-                });
+                let target = if fisheye_on && hover_x.is_some() {
+                    centers.get(idx).map_or(1.0, |&c| {
+                        fisheye_target_scale(
+                            &self.settings,
+                            hover_x,
+                            c,
+                            budget.effective_max_scale,
+                            0.0,
+                        )
+                    })
+                } else {
+                    1.0
+                };
                 if (sv.scale - target).abs() >= 0.004 || sv.scale_velocity.abs() >= 0.02 {
                     return true;
                 }

@@ -1,6 +1,6 @@
 # Themes
 
-A theme changes OpenTaskbar's colors, fonts and widget looks. Six themes come with the app: Catppuccin Mocha, Gruvbox Material, Nord, Prism, Solarized and Tokyo Night. They leave your normal Windows and app icons alone — changing icons is optional. On first launch the Rust app installs the bundled themes from the repository's `resources/themes/` folder into `%LOCALAPPDATA%\OpenTaskbar\Themes`.
+A theme changes OpenTaskbar's colors, fonts and widget looks. Six themes come with the app: Catppuccin Mocha, Gruvbox Material, Nord, Prism, Solarized and Tokyo Night. They leave your normal Windows and app icons alone - changing icons is optional. On first launch the Rust app installs the bundled themes from the repository's `resources/themes/` folder into `%LOCALAPPDATA%\OpenTaskbar\Themes`.
 
 ## Choose a theme
 
@@ -21,7 +21,7 @@ my-theme\
         └── pack.json   ← `widget:<slug>` and `pathData` entries
 ```
 
-Both optional folders are picked up automatically. A starter example — including `widgets\icons\pack.json` — is in [theme-template](theme-template); the shipped packs are in [themes](../../resources/themes). A `theme.json` can set `"preserveOriginalIcons": true` to keep native icons even when an icon pack exists — all six bundled themes do this.
+Both optional folders are picked up automatically. A starter example - including `widgets\icons\pack.json` - is in [theme-template](theme-template); the shipped packs are in [themes](../../resources/themes). A `theme.json` can set `"preserveOriginalIcons": true` to keep native icons even when an icon pack exists - all six bundled themes do this.
 
 ## Change app icons
 
@@ -29,7 +29,7 @@ The easiest way is to put a picture in the theme's `icons` folder and name it af
 
 PNG, ICO, JPG and BMP pictures work. A square PNG around 128–256 pixels looks best. Programs without a picture keep their normal icon.
 
-If you need more control — a different install of the same program, a Windows Store app, or the Start button and Recycle Bin — add a small `pack.json` file in `icons\`:
+If you need more control - a different install of the same program, a Windows Store app, or the Start button and Recycle Bin - add a small `pack.json` file in `icons\`:
 
 ```jsonc
 {
@@ -56,7 +56,7 @@ The left side says which program to match, the right side is the picture to use.
 | File name | `example.exe` | Any program with that file name |
 | Name | `example` | Same, without `.exe` |
 
-Special `@` keys are checked before all other keys. Capital letters don't matter, and paths point inside the `icons` folder — absolute paths and paths escaping it (including `..`) are ignored. Images named after the executable need no mapping, but must sit directly in `icons\` or in `icons\icons\`.
+Special `@` keys are checked before all other keys. Capital letters don't matter, and paths point inside the `icons` folder - absolute paths and paths escaping it (including `..`) are ignored. Images named after the executable need no mapping, but must sit directly in `icons\` or in `icons\icons\`.
 
 Programs without a picture can be drawn on a shaped background so the dock looks even. Add a `fallback` section to `pack.json`:
 
@@ -95,7 +95,7 @@ A `pack.json` in the theme's `widgets` folder changes colors, gradients, sizes a
 | Size | A number | `WidgetHeight`, `TextSizeWidgetValue` |
 | Font | Font family name | `InterfaceFont` |
 
-Colors change right away. Sizes, corners and fonts take effect after OpenTaskbar restarts. Your own choices in **Settings → Appearance** (glass, solid, true black or none, and how see-through it is) always win over the theme. The Dynamic Island uses `DynamicIslandMaterial`; its own color/opacity control in Settings takes precedence, and **Use theme color** follows the theme again. The theme editor is always available in Settings, which can also list, import and export themes. A `.otbackup` archive contains settings and pins only — theme packs are installed separately in `Themes\` and are not part of it.
+Colors change right away. Sizes, corners and fonts take effect after OpenTaskbar restarts. Your own choices in **Settings → Appearance** (glass, solid, true black or none, and how see-through it is) always win over the theme. The Dynamic Island uses `DynamicIslandMaterial`; its own color/opacity control in Settings takes precedence, and **Use theme color** follows the theme again. The theme editor is always available in Settings, which can also list, import and export themes. A `.otbackup` archive contains settings and pins only - theme packs are installed separately in `Themes\` and are not part of it.
 
 ## Custom widget icons
 
@@ -112,7 +112,7 @@ A per-widget override set from **Settings → Widgets → the card's Icons butto
 
 ## Sharing themes
 
-Only include pictures you're allowed to share — app logos may be trademarks. The themes that come with OpenTaskbar contain no replacement app icons. Theme and icon files are data only: JSON design tokens and images. No scripts or executables are loaded from a theme pack, no credentials are stored in theme JSON, and archive entries that traverse outside the staging folder or use reserved Windows names are rejected on import. Attribution and license notes for the third-party color palettes used by the bundled themes are in [resources/themes/LICENSES.md](../../resources/themes/LICENSES.md).
+Only include pictures you're allowed to share - app logos may be trademarks. The themes that come with OpenTaskbar contain no replacement app icons. Theme and icon files are data only: JSON design tokens and images. No scripts or executables are loaded from a theme pack, no credentials are stored in theme JSON, and archive entries that traverse outside the staging folder or use reserved Windows names are rejected on import. Attribution and license notes for the third-party color palettes used by the bundled themes are in [resources/themes/LICENSES.md](../../resources/themes/LICENSES.md).
 
 <details>
 <summary><strong>Technical details</strong></summary>

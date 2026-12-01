@@ -63,23 +63,23 @@ fn preset_color(hex: Option<&str>) -> Option<u32> {
 /// derivation.
 fn preset_wallpaper(preset: &ShellPreset, accent: u32, canvas: u32) -> (u32, u32) {
     match preset.id {
-        // Liquid Glass 2 — bright emerald/sky daylight so the clear capsules glow.
+        // Liquid Glass 2 - bright emerald/sky daylight so the clear capsules glow.
         "liquid_glass_2" => (0x35AF_EFFF, 0x2FB8_82FF),
-        // OS26 Liquid Glass / Frosty Glass — deep arctic sapphire fading to violet.
+        // OS26 Liquid Glass / Frosty Glass - deep arctic sapphire fading to violet.
         "os26_liquid_glass" | "frosty_glass" => (0x2050_C8FF, 0x6A3C_BFFF),
-        // Rosé Pine / Matter — warm sunset rose fading to plum.
+        // Rosé Pine / Matter - warm sunset rose fading to plum.
         "rose_pine" | "matter" => (0xE57F_8AFF, 0x7A3A_63FF),
-        // One UI 8.5 / Surface / Fluent Glass — crisp ocean-cyan.
+        // One UI 8.5 / Surface / Fluent Glass - crisp ocean-cyan.
         "one_ui_85" | "surface" | "fluent_glass" => (0x22C4_E8FF, 0x0B67_8CFF),
-        // Bubbles / Pills / Simply Transparent — dark midnight aurora.
+        // Bubbles / Pills / Simply Transparent - dark midnight aurora.
         "bubbles" | "pills" | "simply_transparent" => (0x0B11_2BFF, 0x0E55_3DFF),
-        // DockLike — golden-hour amber fading into dusk violet.
+        // DockLike - golden-hour amber fading into dusk violet.
         "dock_like" => (0xE7A3_4CFF, 0x6E3A_6EFF),
-        // LayerMica UI — layered slate morning haze.
+        // LayerMica UI - layered slate morning haze.
         "layer_mica_ui" => (0x4C63_87FF, 0x1C26_3DFF),
-        // Taskbar XII — deep indigo night.
+        // Taskbar XII - deep indigo night.
         "taskbar_xii" => (0x2B37_9EFF, 0x171C_40FF),
-        // Borderless — soft misty dawn grey-blue.
+        // Borderless - soft misty dawn grey-blue.
         "borderless" => (0x93AC_BEFF, 0x5470_7FFF),
         _ => (
             with_alpha(mix(accent, canvas, 0.55), 0xff),

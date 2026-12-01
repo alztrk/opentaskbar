@@ -23,7 +23,7 @@ use opentaskbar_core::settings::DockSettings;
 
 use super::catalog_ops::setting_value;
 
-/// `DockWidget.ShrinkPriority` — lower values shrink first when the dock overflows.
+/// `DockWidget.ShrinkPriority` - lower values shrink first when the dock overflows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ShrinkPriority {
     First = 0,
@@ -709,7 +709,7 @@ pub fn stats_width_dips(col_count: u8) -> f32 {
 pub struct WidgetOption {
     pub descriptor: &'static WidgetDescriptor,
     pub has_settings: bool,
-    /// `LivePreview` — settings catalog shows a live chip render.
+    /// `LivePreview` - settings catalog shows a live chip render.
     pub live_preview: bool,
     pub shrink_priority: ShrinkPriority,
     pub hardware_dependent: bool,

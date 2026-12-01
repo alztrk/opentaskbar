@@ -55,7 +55,7 @@ pub struct FlyoutState<'a> {
     pub(crate) scroll_y: i32,
     pub(crate) targets: Vec<HitTarget>,
     pub(crate) hovered_id: Option<u32>,
-    /// `(id, track rect, is_seek)` — the third field selects `Seek` vs `Slider` events.
+    /// `(id, track rect, is_seek)` - the third field selects `Seek` vs `Slider` events.
     pub(crate) dragging_slider: Option<(u32, RECT, bool)>,
     /// In-place C2 `TextInput` editor: `(id, buffer)`.
     pub(crate) editing: Option<(u32, String)>,

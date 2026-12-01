@@ -723,7 +723,7 @@ pub struct SettingsView {
     /// Collapsible advanced token inspector in Theme Studio.
     pub advanced_tokens_open: bool,
     /// Per-provider API key/token input buffers & focus handles (masked in UI, never persisted
-    /// to settings.json — written only to Windows DPAPI and immediately cleared).
+    /// to settings.json - written only to Windows DPAPI and immediately cleared).
     pub ai_secret_buffers: HashMap<&'static str, String>,
     pub ai_secret_selections: HashMap<&'static str, Range<usize>>,
     pub ai_secret_focus: HashMap<&'static str, FocusHandle>,
@@ -826,20 +826,20 @@ pub(crate) fn widget_placement_choices(
         (None, dock),
         (
             Some(settings::DYNAMIC_ISLAND_ALL_DISPLAYS.to_owned()),
-            format!("{island} — {all_displays}"),
+            format!("{island} - {all_displays}"),
         ),
     ];
     for mon in monitors {
         choices.push((
             Some(mon.device_name.clone()),
-            format!("{island} — {}", mon.display_label()),
+            format!("{island} - {}", mon.display_label()),
         ));
     }
-    choices.push((Some("both".to_owned()), format!("{both} — {all_displays}")));
+    choices.push((Some("both".to_owned()), format!("{both} - {all_displays}")));
     for mon in monitors {
         choices.push((
             Some(format!("both:{}", mon.device_name)),
-            format!("{both} — {}", mon.display_label()),
+            format!("{both} - {}", mon.display_label()),
         ));
     }
     choices

@@ -432,7 +432,7 @@ pub fn apply_bluetooth_error(cache: &mut BluetoothBatteryCache, generation: u64)
 
 /// Synchronous PnP Bluetooth battery query (`{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2`)
 /// used as the fallback when the native providers report nothing. Runs on the caller's
-/// (worker) thread — no extra thread. Only devices whose physical link is verified
+/// (worker) thread - no extra thread. Only devices whose physical link is verified
 /// (`DEVPKEY_Device_IsConnected` = `{83DA6326-97A6-4088-9453-A1923F573B29} 15`) are live;
 /// rows are keyed by PnP instance id, never merged by name.
 ///
