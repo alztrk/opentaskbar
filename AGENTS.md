@@ -24,6 +24,18 @@ These rules apply to all automated contributors and all changes in this reposito
 - Push to the task branch, not directly to master. Do not merge without explicit authorization, required checks and review. Use squash merge when authorized and check the final message for prohibited attribution.
 - Review actual code and final diff, not just the PR description or agent report. Report confirmed defects separately from hypotheses.
 
+## Clean code and minimal implementation
+
+- Prefer the smallest correct, readable implementation that preserves all required functionality. Reuse or simplify existing code before adding new code; remove obsolete paths when safe.
+- Minimize total production code and maintenance burden, not merely the number of lines in a diff. Never compress code into unreadable expressions or sacrifice correctness, error handling, accessibility, tests or safety to reduce line count.
+- Apply KISS, YAGNI, DRY and single responsibility pragmatically. Do not abstract coincidentally similar code or introduce speculative extensibility.
+- Use descriptive names, cohesive functions and modules, early returns and straightforward control flow. Avoid deep nesting, magic values and duplicated business rules.
+- Search for existing helpers, components and APIs before creating replacements. Avoid unnecessary wrappers, traits, modules, structs, fallback paths and dependencies.
+- Keep one authoritative source for each state or policy. Separate data acquisition, business logic, presentation, layout and platform integration.
+- Fix root causes rather than hiding symptoms. Remove dead code, unused imports and superseded implementations; do not leave parallel legacy paths without a justified compatibility requirement.
+- Comments should explain intent, invariants, safety and non-obvious trade-offs, not restate the code. Avoid arbitrary file/function line limits and mechanical file splitting.
+- Do not measure success by lines added, number of files changed or abstractions introduced.
+
 ## Rust and architecture
 
 - Follow existing Rust conventions and workspace lint policy. Reuse existing libraries, utilities, design tokens and typed abstractions before adding new ones.
@@ -34,6 +46,16 @@ These rules apply to all automated contributors and all changes in this reposito
 - Handle errors and worker/timer creation failures explicitly. Do not silently discard meaningful errors. Keep UI-facing errors localized and diagnostic logging bounded.
 - Do not leave debug statements or temporary instrumentation in production code.
 
+- Prefer borrowing and appropriate ownership over cloning to satisfy the borrow checker. Use `Arc`, `Mutex` and heap allocations only when justified by ownership, concurrency or data requirements.
+- Avoid unjustified `unwrap()`, `expect()`, panics and `Box::leak()` in production paths. Use explicit error propagation or recovery; document proven invariants where applicable.
+- Keep `unsafe` narrowly scoped and document its safety contract, especially for Win32 and COM boundaries. Prefer safe existing wrappers.
+- Keep visibility as narrow as practical. Avoid needless public APIs and lint suppressions.
+
+## Dependencies
+
+- Prefer the standard library and existing dependencies. Add a dependency only when its benefit outweighs maintenance, binary size, memory, security and licensing costs.
+- Enable only required features. Avoid unrelated dependency upgrades, lockfile churn and large frameworks for small features.
+
 ## UI, layout and localization
 
 - Preserve the established visual language and shared radius, typography, spacing, color and interaction tokens. Do not replace theme-dependent colors with arbitrary hardcoded values.
@@ -42,6 +64,19 @@ These rules apply to all automated contributors and all changes in this reposito
 - Settings previews must remain informative without live telemetry. Use deterministic, configuration-aware fixtures explicitly separated from real data; never replace valid zero readings with fake samples. Do not start extra telemetry workers, network requests or sidecars merely to render a preview.
 - Keep enabled, expanded, hovered, focused, pressed, disabled and loading states distinct. Respect accessibility, keyboard navigation, contrast and reduced motion.
 - Localize all user-facing text using the existing catalog and maintain parity across all supported locales. Do not use localized display strings as internal identifiers or shell detection heuristics. Do not add broad lint exceptions to hide hardcoded text.
+
+- Reuse shared buttons, controls, typography roles, spacing and motion tokens. Maintain optical icon alignment and consistent interaction states across surfaces.
+- Do not impose personal aesthetic preferences or introduce unrelated redesigns.
+
+## Internationalization (i18n/l10n)
+
+- All application-owned user-facing text, including English labels, tooltips, errors, accessibility names and empty states, must use the existing localization system. External provider content, technical identifiers and diagnostic logs are not translation keys.
+- Reuse existing keys when their semantics match. Add new keys to every supported locale (currently 14); preserve placeholder names, types and meaning.
+- Keep stable identifiers, enum variants, configuration values and protocol tokens independent of translated display text. Never identify shell actions or windows by hardcoded lists of translated titles; prefer reliable OS identifiers and APIs.
+- Translate complete messages with named placeholders using existing formatting facilities. Avoid sentence fragments assembled by concatenation; account for pluralization and grammatical ordering.
+- Use locale-aware date, time, number, percentage and unit formatting where supported. Keep machine-readable formats stable and locale-independent.
+- Account for long translations, CJK text, Unicode boundaries, font fallback, clipping and text scaling. Do not assume English string lengths or byte counts equal visible character counts.
+- Do not silently fall back to hardcoded English for missing translations. Follow the existing locale fallback policy and verify catalog parity.
 
 ## Performance and resource lifecycle
 
@@ -60,6 +95,12 @@ These rules apply to all automated contributors and all changes in this reposito
 - Consider normal exit, crash, watchdog recovery, Explorer restart, display/DPI changes, multiple monitors, sleep/resume and auto-hide when changing shell integration.
 - Do not claim Windows runtime behavior is verified by compilation or source-level tests alone.
 
+## Test quality
+
+- Prefer deterministic behavioral tests over brittle source-text assertions. Retain source-level checks only where they enforce a genuine structural or repository policy.
+- Cover success, failure, boundary conditions, concurrency and lifecycle transitions as applicable. Inject clocks, spawners or providers where needed rather than relying on sleeps or live services.
+- Keep fixtures representative and independent of production implementation details. Do not change production semantics solely to satisfy tests.
+
 ## Verification and completion
 
 - Write behavior-focused regression tests for confirmed bugs and new functionality, including failure paths, boundary values, stale results and lifecycle transitions where applicable.
@@ -69,3 +110,7 @@ These rules apply to all automated contributors and all changes in this reposito
 - Report the branch/worktree, changed behavior, commit/PR SHA, tests actually run and their results, CI status, unresolved risks, assumptions and manual verification still required.
 - Keep automated checks, manual Windows tests and performance measurements separate. Do not invent results or claim a task is fully verified when the environment cannot run the necessary checks.
 - Do not publish a public release without explicit authorization and required release validation.
+
+## Definition of done
+
+Before declaring a task complete, verify that the root cause or requested behavior is addressed, existing implementations were considered, the solution is minimal and readable, compatibility and localization are preserved, errors and resources are handled, applicable regression tests and required checks pass, the final diff contains no unrelated changes or AI attribution, and all unverified behavior is explicitly reported. If a criterion cannot be met, report the blocker instead of claiming completion.
