@@ -357,11 +357,17 @@ pub fn flag_path(locale: &str) -> String {
     format!("flags/{locale}.png")
 }
 
-pub const BUNDLED_THEME_IDS: [&str; 6] = [
+pub const BUNDLED_THEME_IDS: [&str; 12] = [
+    "ayu",
     "catppuccin",
+    "dracula",
+    "everforest",
     "gruvbox",
+    "kanagawa",
     "nord",
+    "one-dark",
     "prism",
+    "rose-pine",
     "solarized",
     "tokyo-night",
 ];
@@ -653,15 +659,43 @@ pub static EMBEDDED_ASSETS: &[(&str, &[u8])] = embedded_assets![
         "themes/catppuccin/widgets/pack.json",
         "themes/catppuccin/widgets/pack.json"
     ),
+    ("themes/ayu/theme.json", "themes/ayu/theme.json"),
+    (
+        "themes/ayu/widgets/pack.json",
+        "themes/ayu/widgets/pack.json"
+    ),
+    ("themes/dracula/theme.json", "themes/dracula/theme.json"),
+    (
+        "themes/dracula/widgets/pack.json",
+        "themes/dracula/widgets/pack.json"
+    ),
+    (
+        "themes/everforest/theme.json",
+        "themes/everforest/theme.json"
+    ),
+    (
+        "themes/everforest/widgets/pack.json",
+        "themes/everforest/widgets/pack.json"
+    ),
     ("themes/gruvbox/theme.json", "themes/gruvbox/theme.json"),
     (
         "themes/gruvbox/widgets/pack.json",
         "themes/gruvbox/widgets/pack.json"
     ),
+    ("themes/kanagawa/theme.json", "themes/kanagawa/theme.json"),
+    (
+        "themes/kanagawa/widgets/pack.json",
+        "themes/kanagawa/widgets/pack.json"
+    ),
     ("themes/nord/theme.json", "themes/nord/theme.json"),
     (
         "themes/nord/widgets/pack.json",
         "themes/nord/widgets/pack.json"
+    ),
+    ("themes/one-dark/theme.json", "themes/one-dark/theme.json"),
+    (
+        "themes/one-dark/widgets/pack.json",
+        "themes/one-dark/widgets/pack.json"
     ),
     ("themes/prism/theme.json", "themes/prism/theme.json"),
     (
@@ -670,6 +704,11 @@ pub static EMBEDDED_ASSETS: &[(&str, &[u8])] = embedded_assets![
     ),
     ("themes/prism/LICENSE", "themes/prism/LICENSE"),
     ("themes/prism/README.md", "themes/prism/README.md"),
+    ("themes/rose-pine/theme.json", "themes/rose-pine/theme.json"),
+    (
+        "themes/rose-pine/widgets/pack.json",
+        "themes/rose-pine/widgets/pack.json"
+    ),
     ("themes/solarized/theme.json", "themes/solarized/theme.json"),
     (
         "themes/solarized/widgets/pack.json",

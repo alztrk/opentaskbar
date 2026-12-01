@@ -4,6 +4,7 @@
 //! gallery shows the real silhouette (split capsules / floating pill / full-width bar / bare
 //! icons), the real icon bubbles, the real indicator shape and the real rim treatment instead
 //! of a generic swatch strip.
+#![allow(dead_code)]
 use crate::ui::settings::*;
 
 use opentaskbar_core::settings::{
