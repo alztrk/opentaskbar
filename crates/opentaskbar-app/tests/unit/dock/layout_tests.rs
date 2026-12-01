@@ -384,6 +384,10 @@ fn slot_extras_never_exceed_budget() {
     let extras = compute_slot_extras(&[1.5, 1.25, 1.0], &[40.0, 40.0, 40.0], 10.0);
     assert!(extras.iter().sum::<f32>() <= 10.0001);
     assert!(extras[0] > extras[1]);
+    assert_eq!(
+        extras,
+        crate::dock::layout::compute_uniform_slot_extras(&[1.5, 1.25, 1.0], 40.0, 10.0)
+    );
     assert_eq!(compute_slot_extras(&[1.5], &[40.0], 0.0), vec![0.0]);
     assert!(compute_safe_lift(1.5, 1.5, 40.0, 24.0) >= 0.0);
     assert!(compute_preview_clearance(40.0, 1.5) > 0.0);

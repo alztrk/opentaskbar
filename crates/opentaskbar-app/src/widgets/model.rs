@@ -160,6 +160,8 @@ pub struct WidgetRuntime {
     pub(crate) ai_full: Arc<Mutex<HashMap<String, (Instant, telemetry::AiFullDetail)>>>,
     pub(crate) ai_full_in_flight: Arc<Mutex<HashSet<String>>>,
     pub(crate) media_session: Arc<Mutex<telemetry::MediaSessionSnapshot>>,
+    /// Revision-gated ambient color palette extracted from `media_session.cover_pixels`.
+    pub(crate) media_palette: Mutex<media_ambient::AmbientPaletteCache>,
     /// Seek-anchored media clock; rejects stale SMTC echoes after a confirmed seek.
     pub(crate) media_timeline: MediaTimeline,
     /// Monotonic epoch backing every `MediaTimeline` timestamp.
@@ -283,6 +285,7 @@ impl WidgetRuntime {
             ai_full: Arc::new(Mutex::new(HashMap::new())),
             ai_full_in_flight: Arc::new(Mutex::new(HashSet::new())),
             media_session: Arc::new(Mutex::new(telemetry::MediaSessionSnapshot::default())),
+            media_palette: Mutex::new(media_ambient::AmbientPaletteCache::default()),
             media_timeline: MediaTimeline::default(),
             timeline_epoch: Instant::now(),
             poll_snapshot: WidgetPollSnapshot::default(),

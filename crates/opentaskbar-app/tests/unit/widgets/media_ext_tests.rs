@@ -331,7 +331,7 @@ fn snapshot_to_timeline_is_stable_across_frames() {
         "the same SMTC fetch must produce the same sample"
     );
     assert_eq!(first.updated_at, Some(0.5));
-    assert_eq!(first.identity, "Song\u{1f}Artist");
+    assert_eq!(first.identity, snap.session_identity());
 }
 
 #[test]
@@ -434,4 +434,143 @@ fn waveform_bars_are_zero_when_not_playing_and_bounded_when_playing() {
     assert!(bars.iter().all(|&b| b > 0 && b <= 100));
     let max_bars = waveform_bars_from_peak(1.0, 0.25);
     assert!(max_bars.iter().all(|&b| b <= 100));
+}
+
+#[test]
+fn fractional_progress_and_playback_rates_advance_and_clamp_accurately() {
+    let epoch = Instant::now();
+    for (rate_opt, expected_pos) in [
+        (Some(0.5), 10.75),
+        (Some(1.0), 11.5),
+        (Some(1.5), 12.25),
+        (Some(2.0), 13.0),
+        (None, 11.5),
+    ] {
+        let snap = MediaSessionSnapshot {
+            title: "Song".into(),
+            artist: "Artist".into(),
+            source_app_id: "Spotify.exe".into(),
+            session_id: "Spotify.exe#1".into(),
+            playing: true,
+            position_secs_f64: 10.0,
+            duration_secs_f64: 20.0,
+            playback_rate: rate_opt,
+            timeline_status: crate::widgets::telemetry::TimelineStatus::Ready,
+            timeline_updated_at: Some(epoch + Duration::from_secs(1)),
+            ..Default::default()
+        };
+        let mut tl = MediaTimeline::default();
+        tl.update(
+            timeline_from_snapshot(&snap, epoch),
+            snap.effective_playback_rate(),
+            1.0,
+            1.0,
+        );
+        let pos = displayed_position_secs_f64(&tl, &snap, 2.5);
+        assert!(
+            (pos - expected_pos).abs() < 1e-6,
+            "rate={rate_opt:?}: expected {expected_pos}, got {pos}"
+        );
+        // Never overshoots track duration.
+        assert_eq!(displayed_position_secs_f64(&tl, &snap, 999.0), 20.0);
+    }
+}
+
+#[test]
+fn seek_hold_applies_pause_and_rate_changes_while_rejecting_stale_and_out_of_order_samples() {
+    let mut tl = MediaTimeline::default();
+    let s1 = TimelineSample {
+        identity: "Spotify.exe\u{1f}s1\u{1f}Song\u{1f}Artist".into(),
+        start_secs: 0.0,
+        end_secs: 200.0,
+        position_secs: 20.0,
+        updated_at: Some(10.0),
+    };
+    tl.update(s1.clone(), 1.0, 10.0, 10.0);
+    tl.confirm_seek(120.0, 11.0);
+
+    // Stale pre-seek echo arrives during the 1.5s hold with a Pause transition (rate = 0.0):
+    // position must stay anchored at 120.5s, AND the pause (rate = 0.0) must be applied.
+    let stale_pause = TimelineSample {
+        position_secs: 21.0,
+        updated_at: Some(11.5),
+        ..s1.clone()
+    };
+    tl.update(stale_pause, 0.0, 11.5, 11.5);
+    assert_eq!(tl.rate(), 0.0);
+    assert!((tl.position_at(11.5) - 120.5).abs() < 1e-6);
+    assert!((tl.position_at(15.0) - 120.5).abs() < 1e-6);
+
+    // A second valid seek backward during/after hold is accepted immediately.
+    tl.confirm_seek(40.0, 15.0);
+    assert!((tl.position_at(15.0) - 40.0).abs() < 1e-6);
+
+    // Out-of-order sample with older `updated_at` must not rewind the timeline.
+    let current = TimelineSample {
+        position_secs: 45.0,
+        updated_at: Some(20.0),
+        ..s1.clone()
+    };
+    tl.update(current, 1.0, 20.0, 20.0);
+    let delayed_older = TimelineSample {
+        position_secs: 30.0,
+        updated_at: Some(18.0),
+        ..s1
+    };
+    tl.update(delayed_older, 1.0, 21.0, 21.0);
+    assert!((tl.position_at(21.0) - 46.0).abs() < 1e-6);
+}
+
+#[test]
+fn identical_title_in_different_sources_does_not_leak_timeline_or_seek_hold() {
+    let epoch = Instant::now();
+    let spotify = MediaSessionSnapshot {
+        title: "Same Song".into(),
+        artist: "Same Artist".into(),
+        source_app_id: "Spotify.exe".into(),
+        session_id: "Spotify.exe#1".into(),
+        playing: true,
+        position_secs_f64: 90.0,
+        duration_secs_f64: 180.0,
+        timeline_status: crate::widgets::telemetry::TimelineStatus::Ready,
+        ..Default::default()
+    };
+    let chrome = MediaSessionSnapshot {
+        source_app_id: "chrome.exe".into(),
+        session_id: "chrome.exe#2".into(),
+        position_secs_f64: 5.5,
+        ..spotify.clone()
+    };
+    let mut tl = MediaTimeline::default();
+    tl.update(timeline_from_snapshot(&spotify, epoch), 1.0, 1.0, 1.0);
+    tl.confirm_seek(150.0, 1.2);
+    // Before timeline is re-anchored to Chrome, `displayed_position_secs_f64` must not apply
+    // Spotify's 150s anchor to Chrome's snapshot.
+    assert!((displayed_position_secs_f64(&tl, &chrome, 1.5) - 5.5).abs() < 1e-6);
+    // Updating timeline with Chrome's sample during Spotify's seek hold accepts Chrome immediately.
+    tl.update(timeline_from_snapshot(&chrome, epoch), 1.0, 1.5, 1.5);
+    assert!((tl.position_at(1.5) - 5.5).abs() < 1e-6);
+}
+
+#[test]
+fn media_timeline_row_layout_aligns_labels_and_handles_long_durations_across_widths() {
+    for (width, height, elapsed_w, dur_w) in [
+        (176.0_f32, 42.0_f32, 22.0_f32, 22.0_f32),
+        (220.0, 48.0, 46.0, 48.0), // Long `1:23:45` duration
+        (140.0, 36.0, 46.0, 46.0), // Narrow chip with long `h:mm:ss`
+        (260.0, 56.0, 50.0, 52.0), // Tall dock / scaled font
+    ] {
+        let layout = crate::widgets::media_timeline_row_layout(width, height, elapsed_w, dur_w);
+        assert!(layout.elapsed_left >= 0.0);
+        assert!(layout.elapsed_right > layout.elapsed_left);
+        assert!(layout.duration_right <= width);
+        assert!(layout.duration_left < layout.duration_right);
+        assert!(layout.bar_left >= layout.elapsed_right);
+        assert!(layout.bar_left + layout.bar_width <= layout.duration_left);
+        assert!(layout.text_bottom <= height);
+        assert!(
+            layout.bar_top >= layout.text_top
+                && layout.bar_top + layout.bar_height <= layout.text_bottom
+        );
+    }
 }

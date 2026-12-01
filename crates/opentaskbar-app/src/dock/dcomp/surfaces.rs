@@ -420,6 +420,128 @@ impl DcompEngine {
         }
     }
 
+    /// Pre-renders a small (`96x96` px) soft radial gradient blob used as one layer of the
+    /// Media widget's compositor-driven Adaptive Ambient Background mesh gradient.
+    pub(crate) fn create_ambient_blob_surface(&self, color: Rgb) -> Result<IDCompositionSurface> {
+        let edge = crate::widgets::media_ambient::AMBIENT_BLOB_EDGE_PX;
+        self.draw_surface(edge, edge, |dc, w, h| unsafe {
+            let wf = w;
+            let hf = h;
+            let center = Vector2 {
+                X: wf * 0.5,
+                Y: hf * 0.5,
+            };
+            let stops = [
+                D2D1_GRADIENT_STOP {
+                    position: 0.0,
+                    color: color_rgba(color.0, color.1, color.2, 0.90),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 0.42,
+                    color: color_rgba(color.0, color.1, color.2, 0.54),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 0.76,
+                    color: color_rgba(color.0, color.1, color.2, 0.16),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 1.0,
+                    color: color_rgba(color.0, color.1, color.2, 0.0),
+                },
+            ];
+            let collection = dc.CreateGradientStopCollection(
+                &stops,
+                D2D1_COLOR_SPACE_SRGB,
+                D2D1_COLOR_SPACE_SRGB,
+                D2D1_BUFFER_PRECISION_8BPC_UNORM,
+                D2D1_EXTEND_MODE_CLAMP,
+                D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
+            )?;
+            let props = windows::Win32::Graphics::Direct2D::D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                center,
+                gradientOriginOffset: Vector2 { X: 0.0, Y: 0.0 },
+                radiusX: wf * 0.5,
+                radiusY: hf * 0.5,
+            };
+            let brush = dc.CreateRadialGradientBrush(&props, None, &collection)?;
+            dc.FillRectangle(&rect(0.0, 0.0, wf, hf), &brush);
+            Ok(())
+        })
+    }
+
+    /// Drives one ambient gradient blob either statically or with an infinite, zero-CPU
+    /// DirectComposition sinusoidal compositor animation on `M31`/`M32` translation.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn apply_ambient_blob_motion(
+        &self,
+        node: &VisualNode,
+        base_x: f32,
+        base_y: f32,
+        amp_x: f32,
+        amp_y: f32,
+        scale_x: f32,
+        scale_y: f32,
+        cycle_secs: Option<f32>,
+        phase_x_deg: f32,
+        phase_y_deg: f32,
+    ) {
+        let Some(period) = cycle_secs.filter(|p| p.is_finite() && *p > 0.1) else {
+            node.set_transform(scale_x, scale_y, base_x, base_y);
+            return;
+        };
+        let freq = 1.0 / period;
+        // SAFETY: `node.transform` and `self.dcomp_device` are live UI-thread COM objects.
+        unsafe {
+            let mat = Matrix3x2 {
+                M11: scale_x.max(0.01),
+                M12: 0.0,
+                M21: 0.0,
+                M22: scale_y.max(0.01),
+                M31: base_x,
+                M32: base_y,
+            };
+            if node.transform.SetMatrix(&mat).is_err() {
+                return;
+            }
+            // Invalidate cached static matrix before binding element animations so a partial
+            // failure (e.g. X succeeds, Y fails) always restores the clean static matrix.
+            node.state.matrix.set(None);
+            if let (Ok(anim_x), Ok(anim_y)) = (
+                self.dcomp_device.CreateAnimation(),
+                self.dcomp_device.CreateAnimation(),
+            ) && anim_x
+                .AddSinusoidal(0.0, base_x, amp_x, freq, phase_x_deg)
+                .is_ok()
+                && anim_x
+                    .AddRepeat(f64::from(period), f64::from(period))
+                    .is_ok()
+                && anim_y
+                    .AddSinusoidal(0.0, base_y, amp_y, freq, phase_y_deg)
+                    .is_ok()
+                && anim_y
+                    .AddRepeat(f64::from(period), f64::from(period))
+                    .is_ok()
+                && node.transform.SetMatrixElement(2, 0, &anim_x).is_ok()
+                && node.transform.SetMatrixElement(2, 1, &anim_y).is_ok()
+            {
+                self.dirty.set(true);
+            } else {
+                // Unconditionally overwrite the matrix to clear any partially bound X animation.
+                let _ = node.transform.SetMatrix(&mat);
+                node.state.matrix.set(Some([
+                    scale_x.max(0.01),
+                    scale_y.max(0.01),
+                    base_x,
+                    base_y,
+                    0.0,
+                    0.0,
+                    0.0,
+                ]));
+                self.dirty.set(true);
+            }
+        }
+    }
+
     pub(crate) fn animate_node_opacity(
         &self,
         node: &VisualNode,

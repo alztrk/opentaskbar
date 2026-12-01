@@ -507,23 +507,45 @@ impl DockState {
             return 0.0;
         }
         let base = layout::size_profile(&self.settings).cell;
-        let widths = vec![base; self.slots.len()];
-        self.apps_width_from(&widths, now)
+        let gap = slot_gap(&self.settings);
+        let mut width = 0.0;
+        let mut largest_fraction = 0.0_f32;
+        for slot in &self.slots {
+            let fraction = slot.layout_fraction(now);
+            width += (base + gap) * fraction;
+            largest_fraction = largest_fraction.max(fraction);
+        }
+        (width - gap * largest_fraction).max(0.0)
     }
 
     pub(crate) fn app_strip_width_at(&self, now: Instant, resting: bool) -> f32 {
-        let apps = if resting {
-            self.rest_apps_width_at(now)
-        } else {
-            self.live_apps_width_dips_at(now)
-        };
         let folders = self.stack_visuals.len();
         if folders == 0 {
-            return apps;
+            return if resting {
+                self.rest_apps_width_at(now)
+            } else {
+                self.live_apps_width_dips_at(now)
+            };
         }
         let gap = widget_gap(&self.settings);
-        let base = layout::size_profile(&self.settings).cell;
-        apps + folders as f32 * (base + gap) - if apps == 0.0 { gap } else { 0.0 }
+        if resting {
+            let apps = self.rest_apps_width_at(now);
+            let stack_width = layout::size_profile(&self.settings).cell;
+            let stacks_w = stack_width * folders as f32 + gap * folders.saturating_sub(1) as f32;
+            return if apps == 0.0 {
+                stacks_w
+            } else {
+                apps + gap + stacks_w
+            };
+        }
+        let (slot_widths, stack_widths) = self.slot_and_stack_widths(now);
+        let apps = self.apps_width_from(&slot_widths, now);
+        let stacks_w = stack_widths.iter().sum::<f32>() + gap * folders.saturating_sub(1) as f32;
+        if apps == 0.0 {
+            stacks_w
+        } else {
+            apps + gap + stacks_w
+        }
     }
 
     /// Horizontal growth available to a hover arch (P0-1/P0-2).
@@ -535,7 +557,7 @@ impl DockState {
     pub(crate) fn fisheye_growth_available(&self, now: Instant) -> f32 {
         let fisheye = fisheye_enabled(&self.settings);
         let expands = magnification_expands_dock(&self.settings);
-        if !fisheye || !expands || self.slots.is_empty() {
+        if !fisheye || !expands || (self.slots.is_empty() && self.stack_visuals.is_empty()) {
             return 0.0;
         }
         let mon_w = self.mon_w_dips();
@@ -570,23 +592,63 @@ impl DockState {
         )
     }
 
-    /// `DockFisheyeLayout.ComputeSlotExtras`: each slot grows by at most 95% of
-    /// its growth delta and the whole arch is clamped to the free budget. A
-    /// fixed-width dock has a zero budget, so its slots never widen (P0-2).
+    /// `DockFisheyeLayout.ComputeSlotExtras`: each slot (and folder stack) grows by
+    /// at most 95% of its growth delta and the whole arch is clamped to the free budget.
+    /// A fixed-width dock has a zero budget, so its slots never widen (P0-2).
+    pub(crate) fn slot_and_stack_widths(&self, now: Instant) -> (Vec<f32>, Vec<f32>) {
+        let base = layout::size_profile(&self.settings).cell;
+        let slot_count = self.slots.len();
+        let stack_count = self.stack_visuals.len();
+        let available = self.fisheye_growth_available(now);
+        if available <= 0.0 {
+            return (vec![base; slot_count], vec![base; stack_count]);
+        }
+        let total = slot_count + stack_count;
+        let mut scales = Vec::with_capacity(total);
+        scales.extend(self.slots.iter().map(|slot| slot.scale));
+        scales.extend(self.stack_visuals.iter().map(|sv| sv.scale));
+        let extras = layout::compute_uniform_slot_extras(&scales, base, available);
+        let mut slot_widths = Vec::with_capacity(slot_count);
+        let mut stack_widths = Vec::with_capacity(stack_count);
+        for (index, extra) in extras.into_iter().enumerate() {
+            if index < slot_count {
+                slot_widths.push(base + extra);
+            } else {
+                stack_widths.push(base + extra);
+            }
+        }
+        (slot_widths, stack_widths)
+    }
+
     pub(crate) fn slot_widths(&self, now: Instant) -> Vec<f32> {
         let base = layout::size_profile(&self.settings).cell;
-        let available = self.fisheye_growth_available(now);
-        let bases = vec![base; self.slots.len()];
-        if available <= 0.0 {
-            return bases;
-        }
         let scales: Vec<f32> = self.slots.iter().map(|slot| slot.scale).collect();
-        let extras = compute_slot_extras(&scales, &bases, available);
-        bases
+        layout::compute_uniform_slot_extras(&scales, base, self.fisheye_growth_available(now))
             .into_iter()
-            .zip(extras)
-            .map(|(b, extra)| b + extra)
+            .map(|extra| base + extra)
             .collect()
+    }
+
+    pub(crate) fn stack_widths(&self, now: Instant) -> Vec<f32> {
+        let base = layout::size_profile(&self.settings).cell;
+        let scales: Vec<f32> = self.stack_visuals.iter().map(|stack| stack.scale).collect();
+        layout::compute_uniform_slot_extras(&scales, base, self.fisheye_growth_available(now))
+            .into_iter()
+            .map(|extra| base + extra)
+            .collect()
+    }
+
+    pub(crate) fn stack_lift(&self, scale: f32) -> f32 {
+        let profile = layout::size_profile(&self.settings);
+        let max_scale = profile_max_scale(&self.settings).min(self.session_max_scale);
+        let (_, pill_top, _, pill_h) = self.live_pill_geometry();
+        let (icon_top, _, _) = app_icon_vertical_metrics(pill_top, pill_h, profile.icon);
+        let headroom = if magnification_expands_dock(&self.settings) {
+            (pill_h - profile.icon - 4.0).max(0.0)
+        } else {
+            (icon_top - 4.0).max(0.0)
+        };
+        compute_safe_lift(scale, max_scale, profile.icon, headroom)
     }
 
     /// `ComputeSafeLift` unchoked by `pill_top` headroom when `!magnification_expands_dock`.
@@ -929,24 +991,46 @@ impl DockState {
         if count == 0 {
             return Vec::new();
         }
-        let base = layout::size_profile(&self.settings).cell;
+        let now = Instant::now();
+        let (slot_widths, widths) = self.slot_and_stack_widths(now);
         let gap = widget_gap(&self.settings);
-        let mut left_cursor = sm.apps_start_x + self.live_apps_width_dips();
+        let apps_width = self.apps_width_from(&slot_widths, now);
+        let mut left_cursor = sm.apps_start_x + apps_width;
         if !self.slots.is_empty() {
             left_cursor += gap;
         }
         let inset = layout::cell_inset_dips(pill_h);
         let mut rects = Vec::with_capacity(count);
-        for _ in 0..count {
+        for w in widths.into_iter().take(count) {
             rects.push((
                 left_cursor,
                 pill_top + inset,
-                left_cursor + base,
+                left_cursor + w,
                 pill_top + pill_h - inset,
             ));
-            left_cursor += base + gap;
+            left_cursor += w + gap;
         }
         rects
+    }
+
+    /// Resting (unmagnified) folder-stack horizontal centers for stable fisheye targets.
+    pub(crate) fn rest_stack_centers(&self, rest_sm: &ScrollMetrics, now: Instant) -> Vec<f32> {
+        let count = self.stack_visuals.len();
+        if count == 0 {
+            return Vec::new();
+        }
+        let base = layout::size_profile(&self.settings).cell;
+        let gap = widget_gap(&self.settings);
+        let mut left_cursor = rest_sm.apps_start_x + self.rest_apps_width_at(now);
+        if !self.slots.is_empty() {
+            left_cursor += gap;
+        }
+        let mut centers = Vec::with_capacity(count);
+        for _ in 0..count {
+            centers.push(left_cursor + base * 0.5);
+            left_cursor += base + gap;
+        }
+        centers
     }
 
     pub(crate) fn hit_stack(&self, mx: f32, my: f32) -> Option<usize> {

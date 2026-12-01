@@ -786,7 +786,18 @@
     "GlassRimNone": "Keine",
     "GlassNoiseLabel": "Glasrauschen",
     "QuickThemeSwitcher": "Schneller Themenwechsel",
-    "QuickThemeSwitcherHint": "Wechseln Sie mit einem Klick zwischen Ihren Lieblingsthemen."
+    "QuickThemeSwitcherHint": "Wechseln Sie mit einem Klick zwischen Ihren Lieblingsthemen.",
+    "MediaLive": "Live",
+    "MediaAdaptiveBackground": "Adaptiver Hintergrund",
+    "MediaAdaptiveBackgroundDescription": "Extrahiert dominante Farben aus dem Albumcover für den Medienkarten-Hintergrund.",
+    "MediaAnimatedGradient": "Animierter Verlauf",
+    "MediaAnimatedGradientDescription": "Animiert die Hintergrund-Verlaufsebenen hinter den Mediensteuerungen sanft.",
+    "MediaAnimationSpeed": "Animationsgeschwindigkeit",
+    "MediaAnimationSpeedDescription": "Passt an, wie schnell sich der Hintergrundverlauf bewegt.",
+    "MediaColorIntensity": "Farbintensität",
+    "MediaColorIntensityDescription": "Steuert die Sichtbarkeit der aus dem Albumcover extrahierten Hintergrundfarben.",
+    "MediaPauseWhenIdle": "Animation bei Pause anhalten",
+    "MediaPauseWhenIdleDescription": "Hält die Hintergrundanimation an, während die Wiedergabe pausiert ist."
   },
   "widgets": {
     "AiUsageCompact": "Kompakte KI-Nutzung",

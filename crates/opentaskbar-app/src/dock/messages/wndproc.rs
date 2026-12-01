@@ -742,11 +742,15 @@ pub unsafe extern "system" fn wnd_proc(
                 state.update_visuals();
             }
             state.display_care_tick();
-            if effective_animations_enabled(
-                state.settings.animations_enabled,
-                state.settings.focus_mode,
-            ) && state.widget_runtime.needs_animation_tick(&state.settings)
-            {
+            let wants_widget_anim =
+                (effective_animations_enabled(
+                    state.settings.animations_enabled,
+                    state.settings.focus_mode,
+                ) && state.widget_runtime.needs_animation_tick(&state.settings))
+                    || state
+                        .widget_runtime
+                        .has_active_media_progress(&state.settings);
+            if wants_widget_anim {
                 let interval = state.widget_anim_interval_ms();
                 unsafe {
                     SetTimer(hwnd, TIMER_WIDGET_ANIM, interval, None);
@@ -771,11 +775,15 @@ pub unsafe extern "system" fn wnd_proc(
             if state.widget_drag.is_some_and(|d| d.active) {
                 return 0;
             }
-            if effective_animations_enabled(
-                state.settings.animations_enabled,
-                state.settings.focus_mode,
-            ) && state.widget_runtime.needs_animation_tick(&state.settings)
-            {
+            let wants_widget_anim =
+                (effective_animations_enabled(
+                    state.settings.animations_enabled,
+                    state.settings.focus_mode,
+                ) && state.widget_runtime.needs_animation_tick(&state.settings))
+                    || state
+                        .widget_runtime
+                        .has_active_media_progress(&state.settings);
+            if wants_widget_anim {
                 if state.refresh_widgets() {
                     state.update_visuals();
                 }

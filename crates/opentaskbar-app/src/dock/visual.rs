@@ -21,6 +21,20 @@ impl DockState {
     }
 
     pub(crate) fn widget_anim_interval_ms(&self) -> u32 {
+        let needs_high_fps = effective_animations_enabled(
+            self.settings.animations_enabled,
+            self.settings.focus_mode,
+        ) && self.widget_runtime.needs_animation_tick(&self.settings);
+        if !needs_high_fps
+            && self
+                .widget_runtime
+                .has_active_media_progress(&self.settings)
+        {
+            // Media progress bar & clock tick at 4 Hz (250 ms) while playing; `write_cache_key`
+            // only repaints when the displayed second or 0.5% progress quantum actually changes,
+            // and `KillTimer` parks this timer at 0 Hz the moment playback pauses.
+            return 250;
+        }
         let hz = win32::monitor_refresh_hz(&self.monitor.device_name);
         let fps = self
             .settings
@@ -172,6 +186,12 @@ impl DockState {
         self.last_animation_request = None;
         self.hide_preview_now();
         self.disarm_hover_intent();
+        for wv in &mut self.widget_visuals {
+            if let Some(ambient) = wv.media_ambient.as_deref_mut() {
+                ambient.hide_and_pause();
+            }
+        }
+        self.dcomp.commit();
         unsafe {
             let hwnd = self.hwnd as HWND;
             let _ = KillTimer(hwnd, TIMER_POLL);
@@ -379,35 +399,29 @@ impl DockState {
                 return true;
             }
         }
-
         if !self.stack_visuals.is_empty() {
-            let profile = layout::size_profile(&self.settings);
-            let stack_peak = layout::compute_no_overlap_max_scale(
-                profile.cell + widget_gap(&self.settings),
-                profile.icon,
-                profile_max_scale_with_animations(&self.settings, &self.icon_animations),
-            );
             let hover_x = if active_drag.is_some() {
                 None
             } else {
-                self.stack_hover_x
+                self.stack_hover_x.or(self.hover_mouse_x)
             };
-            let centers: Vec<f32> = self
-                .stack_rects_dips()
-                .iter()
-                .map(|&(l, _, r, _)| (l + r) * 0.5)
-                .collect();
+            let rest_sm = self.rest_scroll_metrics();
+            let centers = self.rest_stack_centers(&rest_sm, now);
             for (idx, sv) in self.stack_visuals.iter().enumerate() {
-                let target = centers.get(idx).map_or(1.0, |&c| {
-                    layout::fisheye_target_scale_with_animations(
-                        &self.settings,
-                        &self.icon_animations,
-                        hover_x,
-                        c,
-                        stack_peak,
-                        0.0,
-                    )
-                });
+                let target = if fisheye_on && hover_x.is_some() {
+                    centers.get(idx).map_or(1.0, |&center| {
+                        layout::fisheye_target_scale_with_animations(
+                            &self.settings,
+                            &self.icon_animations,
+                            hover_x,
+                            center,
+                            budget.effective_max_scale,
+                            0.0,
+                        )
+                    })
+                } else {
+                    1.0
+                };
                 if (sv.scale - target).abs() >= 0.004 || sv.scale_velocity.abs() >= 0.02 {
                     return true;
                 }
@@ -609,6 +623,9 @@ impl DockState {
             self.pill_scroll_container.add_child(&wv.bg);
             if let Some(clip) = &wv.full_clip {
                 wv.node.set_clip(clip);
+            }
+            if let Some(ambient) = &wv.media_ambient {
+                self.pill_scroll_container.add_child(&ambient.clip_node);
             }
             self.pill_scroll_container.add_child(&wv.node);
             if let Some(summary_node) = &wv.summary_node {
@@ -1071,10 +1088,16 @@ impl DockState {
                 } else {
                     open
                 };
+                let media_ambient = if wd.id == "media" {
+                    MediaAmbientVisuals::new(&self.dcomp).map(Box::new)
+                } else {
+                    None
+                };
                 self.widget_visuals.push(WidgetVisual {
                     id: wd.id,
                     width_dips,
                     bg,
+                    media_ambient,
                     node,
                     summary_node,
                     full_clip,

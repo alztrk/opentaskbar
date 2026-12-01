@@ -786,7 +786,18 @@
     "GlassRimNone": "Nenhum",
     "GlassNoiseLabel": "Ruído do vidro",
     "QuickThemeSwitcher": "Troca rápida de temas",
-    "QuickThemeSwitcherHint": "Alterne entre seus temas favoritos com um único clique."
+    "QuickThemeSwitcherHint": "Alterne entre seus temas favoritos com um único clique.",
+    "MediaLive": "Ao vivo",
+    "MediaAdaptiveBackground": "Plano de fundo adaptável",
+    "MediaAdaptiveBackgroundDescription": "Extrai as cores dominantes da capa do álbum para o fundo do cartão de mídia.",
+    "MediaAnimatedGradient": "Gradiente animado",
+    "MediaAnimatedGradientDescription": "Anima suavemente as camadas de gradiente ambiente atrás dos controles de mídia.",
+    "MediaAnimationSpeed": "Velocidade da animação",
+    "MediaAnimationSpeedDescription": "Ajusta a rapidez com que o gradiente de fundo ambiente se move.",
+    "MediaColorIntensity": "Intensidade da cor",
+    "MediaColorIntensityDescription": "Controla a visibilidade das cores de fundo extraídas da capa do álbum.",
+    "MediaPauseWhenIdle": "Pausar animação quando inativo",
+    "MediaPauseWhenIdleDescription": "Pausa a animação do fundo ambiente enquanto a reprodução estiver pausada."
   },
   "widgets": {
     "AiUsageCompact": "Uso de IA compacto",

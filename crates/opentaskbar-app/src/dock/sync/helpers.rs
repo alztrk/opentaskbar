@@ -103,26 +103,34 @@ impl DockState {
             }
             let pressed = self.pressed_stack == Some(index);
             let hovered = self.hovered_stack == Some(index);
+            let fisheye_on = fisheye_enabled(&self.settings);
+            let scale = self.stack_visuals[index].scale;
+            let press_scale = self.stack_visuals[index].press_scale;
+            let lift = if fisheye_on {
+                self.stack_lift(scale)
+            } else {
+                0.0
+            };
             let visual = &self.stack_visuals[index];
             let box_x_px = (left * dpi).round();
             let box_y_px = (shell_top * dpi).round();
-            if pressed {
+            if pressed && !fisheye_on {
                 visual.bg.set_content(Some(&self.shell_bg_press));
                 visual.bg.set_transform(1.0, 1.0, box_x_px, box_y_px);
-            } else if hovered {
+            } else if hovered && !fisheye_on {
                 visual.bg.set_content(Some(&self.shell_bg_hover));
                 visual.bg.set_transform(1.0, 1.0, box_x_px, box_y_px);
             } else {
                 visual.bg.hide();
             }
-            let dim = icon_size * visual.scale.max(1.0) * visual.press_scale;
-            let press_dip = (1.0 - visual.press_scale) * 14.0;
+            let dim = icon_size * scale.max(1.0) * press_scale;
+            let press_dip = (1.0 - press_scale) * 14.0;
             let center = (left + right) * 0.5;
             visual.icon.set_transform(
                 dim * glyph_scale * dpi / icon_px,
                 dim * glyph_scale * dpi / icon_px,
                 (center - dim * glyph_scale * 0.5) * dpi,
-                (icon_base_bottom - dim + press_dip + dim * (1.0 - glyph_scale) * 0.5) * dpi,
+                (icon_base_bottom - dim - lift + press_dip + dim * (1.0 - glyph_scale) * 0.5) * dpi,
             );
         }
         for visual in self.stack_visuals.iter().skip(rects.len()) {

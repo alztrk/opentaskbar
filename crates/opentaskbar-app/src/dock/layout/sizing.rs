@@ -438,15 +438,29 @@ pub fn restore_hop_dips(tau: f32) -> f32 {
 /// Distributes slot expansions without ever exceeding the available budget.
 pub fn compute_slot_extras(scales: &[f32], base_sizes: &[f32], available: f32) -> Vec<f32> {
     let count = scales.len().min(base_sizes.len());
-    let mut extras = vec![0.0; count];
-    let mut total = 0.0;
-    for i in 0..count {
-        let desired = (scales[i] - 1.0).max(0.0) * base_sizes[i].max(0.0) * SLOT_EXPANSION_FACTOR;
-        extras[i] = desired;
-        total += desired;
-    }
+    let extras = (0..count)
+        .map(|index| {
+            (scales[index] - 1.0).max(0.0) * base_sizes[index].max(0.0) * SLOT_EXPANSION_FACTOR
+        })
+        .collect();
+    fit_slot_extras(extras, available)
+}
+
+/// Distributes expansion when every slot has the same base size, avoiding a
+/// temporary `base_sizes` allocation in dock geometry.
+pub fn compute_uniform_slot_extras(scales: &[f32], base_size: f32, available: f32) -> Vec<f32> {
+    let base_size = base_size.max(0.0);
+    let extras = scales
+        .iter()
+        .map(|scale| (scale - 1.0).max(0.0) * base_size * SLOT_EXPANSION_FACTOR)
+        .collect();
+    fit_slot_extras(extras, available)
+}
+
+fn fit_slot_extras(mut extras: Vec<f32>, available: f32) -> Vec<f32> {
+    let total = extras.iter().sum::<f32>();
     if total <= 0.001 || !available.is_finite() || available <= 0.0 {
-        return vec![0.0; count];
+        return vec![0.0; extras.len()];
     }
     if total > available {
         let ratio = available / total;

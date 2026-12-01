@@ -141,8 +141,9 @@ impl SettingsView {
         sync_from_settings(&settings);
         let focus = cx.focus_handle();
         focus.focus(window);
-        let mut widget_runtime = widgets::WidgetRuntime::with_settings(&settings);
-        widget_runtime.tick(&settings);
+        let widget_runtime = widgets::WidgetRuntime::with_settings(&settings);
+        // Settings previews render cached values and fixtures; do not start widget
+        // telemetry polling just because the Settings window was opened.
         let is_dark = match settings.theme {
             AppTheme::Dark => true,
             AppTheme::Light => false,
@@ -330,7 +331,7 @@ impl SettingsView {
         fonts::apply_settings(&self.settings);
         loc::set_language(&self.settings.language);
         sync_from_settings(&self.settings);
-        self.widget_runtime.tick(&self.settings);
+        self.widget_runtime.tick_timers(&self.settings);
     }
 
     pub(crate) fn focused_text_field(&self, window: &Window) -> ActiveTextField {
@@ -562,7 +563,7 @@ impl SettingsView {
     }
 
     pub(crate) fn auto_save(&mut self, cx: &mut Context<Self>) {
-        self.widget_runtime.tick(&self.settings);
+        self.widget_runtime.tick_timers(&self.settings);
         self.save_pending = true;
         self.save_generation = self.save_generation.wrapping_add(1);
         let generation = self.save_generation;
@@ -685,7 +686,7 @@ impl SettingsView {
         if replaced || settings_changed {
             self.apply_reloaded_settings();
         } else {
-            self.widget_runtime.tick(&self.settings);
+            self.widget_runtime.tick_timers(&self.settings);
         }
         if replaced || weather_changed {
             self.sync_weather_picker(cx);
@@ -743,7 +744,7 @@ impl SettingsView {
         let is_dark = self.resolve_is_dark();
         let (anchor_x, anchor_y) =
             window_chrome::window_flyout_anchor(owner_hwnd).unwrap_or((0, 0));
-        self.widget_runtime.tick(&self.settings);
+        self.widget_runtime.tick_timers(&self.settings);
         let spec = self.widget_runtime.live_spec(id, &self.settings, is_dark);
         std::thread::spawn(move || {
             let _ = crate::ui::flyout::show_flyout(owner_hwnd, is_dark, anchor_x, anchor_y, spec);

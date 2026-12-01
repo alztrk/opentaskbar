@@ -387,18 +387,28 @@ impl WidgetChipSpec {
                     let _ = write!(out, "|cd={}", (r * 100.0).round() as u32);
                 }
             }
-            Self::Media { .. } => {
+            Self::Media {
+                title,
+                artist,
+                position_text,
+                duration_text,
+                ..
+            } => {
+                // Rewrite key using quantized progress (0.5% steps = 1/200) so fractional
+                // progress updates stay smooth without invalidating on sub-pixel float jitter.
+                out.clear();
                 let hint = crate::widgets::chip_media_hint();
                 let _ = write!(
                     out,
-                    "|m={}:{}:{}:{}:{}",
+                    "Media|{title}|{artist}|{position_text}|{duration_text}|m={}:{}:{}:{:?}:{}:{}:{}:{:?}",
                     hint.playing,
-                    (hint.progress * 100.0).round() as u32,
+                    (hint.progress.clamp(0.0, 1.0) * 200.0).round() as u32,
                     hint.has_media,
+                    hint.timeline_status,
+                    hint.artwork_revision,
                     hint.cover_path.as_deref().unwrap_or(""),
-                    hint.cover_pixels
-                        .as_ref()
-                        .map_or(0, |pixels| Arc::as_ptr(pixels) as usize)
+                    hint.adaptive_backdrop_active,
+                    hint.ambient_accent,
                 );
             }
             Self::Storage { drives } => {

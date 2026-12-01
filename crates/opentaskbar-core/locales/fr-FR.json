@@ -786,7 +786,18 @@
     "GlassRimNone": "Aucun",
     "GlassNoiseLabel": "Grain de verre",
     "QuickThemeSwitcher": "Changeur de thème rapide",
-    "QuickThemeSwitcherHint": "Basculer entre vos thèmes favoris en un seul clic."
+    "QuickThemeSwitcherHint": "Basculer entre vos thèmes favoris en un seul clic.",
+    "MediaLive": "En direct",
+    "MediaAdaptiveBackground": "Arrière-plan adaptatif",
+    "MediaAdaptiveBackgroundDescription": "Extrait les couleurs dominantes de la pochette d’album pour l’arrière-plan de la carte média.",
+    "MediaAnimatedGradient": "Dégradé animé",
+    "MediaAnimatedGradientDescription": "Anime doucement les couches de dégradé ambiant derrière les commandes multimédias.",
+    "MediaAnimationSpeed": "Vitesse d’animation",
+    "MediaAnimationSpeedDescription": "Ajuste la vitesse de déplacement du dégradé d’arrière-plan ambiant.",
+    "MediaColorIntensity": "Intensité des couleurs",
+    "MediaColorIntensityDescription": "Contrôle la visibilité des couleurs d’arrière-plan extraites de la pochette.",
+    "MediaPauseWhenIdle": "Mettre en pause si inactif",
+    "MediaPauseWhenIdleDescription": "Met en pause l’animation d’arrière-plan lorsque la lecture est en pause."
   },
   "widgets": {
     "AiUsageCompact": "Utilisation de l’IA compacte",

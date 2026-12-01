@@ -1174,21 +1174,25 @@ impl WidgetRuntime {
                         }
                         LiveOutcome::Update(build(self, settings))
                     }
-                    // C2 LiveEvent::Seek — C4 `telemetry::media_seek(secs)`.
+                    // C2 LiveEvent::Seek — C4 `telemetry::media_seek_secs(secs)`.
                     LiveEvent::Seek { id: 50, ratio } => {
-                        let dur = self
-                            .media_session
-                            .lock()
-                            .ok()
-                            .map_or(0, |g| g.duration_secs);
-                        let target = media_ext::seek_position(ratio, dur);
-                        if telemetry::media_seek(target) {
-                            // Anchor locally at once; a stale SMTC echo of the old position
-                            // must not rewind the slider until the provider catches up.
-                            let now = self.now_secs();
-                            confirm_seek(&mut self.media_timeline, target as f64, now);
+                        let (can_seek, dur) =
+                            self.media_session.lock().ok().map_or((false, 0.0), |g| {
+                                (
+                                    g.can_seek && g.timeline_status.is_ready(),
+                                    g.effective_duration_secs_f64(),
+                                )
+                            });
+                        if can_seek && dur > 0.0 {
+                            let target = media_ext::seek_position_secs(ratio, dur);
+                            if telemetry::media_seek_secs(target) {
+                                // Anchor locally at once; a stale SMTC echo of the old position
+                                // must not rewind the slider until the provider catches up.
+                                let now = self.now_secs();
+                                confirm_seek(&mut self.media_timeline, target, now);
+                            }
+                            telemetry::schedule_fast_media_refresh(&self.media_session);
                         }
-                        telemetry::schedule_fast_media_refresh(&self.media_session);
                         LiveOutcome::Update(build(self, settings))
                     }
                     LiveEvent::Slider { id: 51, ratio } => {
@@ -1211,7 +1215,7 @@ impl WidgetRuntime {
                             let now = self.now_secs();
                             let sample =
                                 media_ext::timeline_from_snapshot(&guard, self.timeline_epoch);
-                            let rate = if guard.playing { 1.0 } else { 0.0 };
+                            let rate = guard.effective_playback_rate();
                             self.media_timeline.update(sample, rate, now, now);
                         }
                         LiveOutcome::Update(build(self, settings))

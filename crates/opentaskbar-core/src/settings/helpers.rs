@@ -691,6 +691,142 @@ impl DockSettings {
         self.set_extra_bool("MediaLyricsPillEnabled", enabled);
     }
 
+    // ---- Media Adaptive Ambient Background ----
+
+    pub const MEDIA_ANIMATION_SPEED_MIN: f64 = 0.25;
+    pub const MEDIA_ANIMATION_SPEED_MAX: f64 = 3.0;
+    pub const MEDIA_ANIMATION_SPEED_STEP: f64 = 0.25;
+    pub const MEDIA_ANIMATION_SPEED_DEFAULT: f64 = 3.0;
+    pub const MEDIA_COLOR_INTENSITY_MIN: u32 = 0;
+    pub const MEDIA_COLOR_INTENSITY_MAX: u32 = 100;
+    pub const MEDIA_COLOR_INTENSITY_STEP: u32 = 5;
+    pub const MEDIA_COLOR_INTENSITY_DEFAULT: u32 = 100;
+
+    /// Clamps and snaps animation speed to `[0.25, 3.0]` in `0.25` increments, defaulting to `3.0`.
+    pub fn normalize_media_animation_speed(raw: f64) -> f64 {
+        if !raw.is_finite() {
+            return Self::MEDIA_ANIMATION_SPEED_DEFAULT;
+        }
+        let clamped = raw.clamp(
+            Self::MEDIA_ANIMATION_SPEED_MIN,
+            Self::MEDIA_ANIMATION_SPEED_MAX,
+        );
+        let steps = (clamped / Self::MEDIA_ANIMATION_SPEED_STEP).round();
+        (steps * Self::MEDIA_ANIMATION_SPEED_STEP).clamp(
+            Self::MEDIA_ANIMATION_SPEED_MIN,
+            Self::MEDIA_ANIMATION_SPEED_MAX,
+        )
+    }
+
+    /// Clamps and snaps color intensity to `0..=100` in `5%` increments, defaulting to `100`.
+    pub fn normalize_media_color_intensity(raw: i64) -> u32 {
+        let clamped = raw.clamp(
+            i64::from(Self::MEDIA_COLOR_INTENSITY_MIN),
+            i64::from(Self::MEDIA_COLOR_INTENSITY_MAX),
+        ) as u32;
+        let step = Self::MEDIA_COLOR_INTENSITY_STEP;
+        let snapped = ((clamped + step / 2) / step) * step;
+        snapped.clamp(
+            Self::MEDIA_COLOR_INTENSITY_MIN,
+            Self::MEDIA_COLOR_INTENSITY_MAX,
+        )
+    }
+
+    pub fn media_adaptive_background_enabled(&self) -> bool {
+        self.extra_bool("MediaAdaptiveBackgroundEnabled", true)
+    }
+
+    pub fn set_media_adaptive_background_enabled(&mut self, enabled: bool) {
+        self.set_extra_bool("MediaAdaptiveBackgroundEnabled", enabled);
+    }
+
+    pub fn media_animated_gradient_enabled(&self) -> bool {
+        self.extra_bool("MediaAnimatedGradientEnabled", true)
+    }
+
+    pub fn set_media_animated_gradient_enabled(&mut self, enabled: bool) {
+        self.set_extra_bool("MediaAnimatedGradientEnabled", enabled);
+    }
+
+    pub fn media_animation_speed(&self) -> f64 {
+        match self.extra.get("MediaAnimationSpeed") {
+            Some(serde_json::Value::Number(n)) => n.as_f64().map_or(
+                Self::MEDIA_ANIMATION_SPEED_DEFAULT,
+                Self::normalize_media_animation_speed,
+            ),
+            Some(serde_json::Value::String(s)) => {
+                s.trim().trim_end_matches(['x', 'X']).parse::<f64>().map_or(
+                    Self::MEDIA_ANIMATION_SPEED_DEFAULT,
+                    Self::normalize_media_animation_speed,
+                )
+            }
+            _ => Self::MEDIA_ANIMATION_SPEED_DEFAULT,
+        }
+    }
+
+    pub fn set_media_animation_speed(&mut self, speed: f64) {
+        let normalized = Self::normalize_media_animation_speed(speed);
+        self.extra.insert(
+            "MediaAnimationSpeed".to_owned(),
+            serde_json::json!(normalized),
+        );
+    }
+
+    pub fn media_color_intensity(&self) -> u32 {
+        match self.extra.get("MediaColorIntensity") {
+            Some(serde_json::Value::Number(n)) => n
+                .as_i64()
+                .or_else(|| {
+                    n.as_f64()
+                        .filter(|v| v.is_finite())
+                        .map(|v| v.round() as i64)
+                })
+                .map_or(
+                    Self::MEDIA_COLOR_INTENSITY_DEFAULT,
+                    Self::normalize_media_color_intensity,
+                ),
+            Some(serde_json::Value::String(s)) => s
+                .trim()
+                .trim_end_matches('%')
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .map(|v| v.round() as i64)
+                .map_or(
+                    Self::MEDIA_COLOR_INTENSITY_DEFAULT,
+                    Self::normalize_media_color_intensity,
+                ),
+            _ => Self::MEDIA_COLOR_INTENSITY_DEFAULT,
+        }
+    }
+
+    pub fn set_media_color_intensity(&mut self, intensity: u32) {
+        let normalized = Self::normalize_media_color_intensity(i64::from(intensity));
+        self.extra.insert(
+            "MediaColorIntensity".to_owned(),
+            serde_json::json!(normalized),
+        );
+    }
+
+    pub fn media_pause_animation_when_idle(&self) -> bool {
+        self.extra_bool("MediaPauseAnimationWhenIdle", true)
+    }
+
+    pub fn set_media_pause_animation_when_idle(&mut self, pause: bool) {
+        self.set_extra_bool("MediaPauseAnimationWhenIdle", pause);
+    }
+
+    /// Resets Media widget adaptive ambient background preferences to their factory defaults
+    /// (`Adaptive background = true`, `Animated gradient = true`, `Speed = 3x`,
+    /// `Intensity = 100%`, `Pause when idle = true`).
+    pub fn reset_media_ambient_settings(&mut self) {
+        self.extra.remove("MediaAdaptiveBackgroundEnabled");
+        self.extra.remove("MediaAnimatedGradientEnabled");
+        self.extra.remove("MediaAnimationSpeed");
+        self.extra.remove("MediaColorIntensity");
+        self.extra.remove("MediaPauseAnimationWhenIdle");
+    }
+
     // ---- N7 AI Coding Agent Monitor ----
 
     pub fn agent_monitor_enabled(&self) -> bool {
@@ -1201,3 +1337,65 @@ pub fn apply_full_profile(settings: &mut DockSettings, profile: &DockProfile) {
 }
 
 // ---- Legacy migration (reference DockSettingsStore.NormalizeLegacyJson + Migrate*) ----
+
+#[cfg(test)]
+mod media_ambient_settings_tests {
+    use super::*;
+
+    #[test]
+    fn defaults_and_legacy_config_without_new_keys_use_3x_and_100_percent() {
+        let legacy: DockSettings = serde_json::from_str("{}").expect("empty legacy JSON");
+        assert!(legacy.media_adaptive_background_enabled());
+        assert!(legacy.media_animated_gradient_enabled());
+        assert_eq!(legacy.media_animation_speed(), 3.0);
+        assert_eq!(legacy.media_color_intensity(), 100);
+        assert!(legacy.media_pause_animation_when_idle());
+    }
+
+    #[test]
+    fn corrupt_and_out_of_range_values_normalize_safely() {
+        assert_eq!(DockSettings::normalize_media_animation_speed(f64::NAN), 3.0);
+        assert_eq!(DockSettings::normalize_media_animation_speed(-2.0), 0.25);
+        assert_eq!(DockSettings::normalize_media_animation_speed(99.0), 3.0);
+        assert_eq!(DockSettings::normalize_media_animation_speed(1.37), 1.25);
+        assert_eq!(DockSettings::normalize_media_animation_speed(1.38), 1.5);
+
+        assert_eq!(DockSettings::normalize_media_color_intensity(-10), 0);
+        assert_eq!(DockSettings::normalize_media_color_intensity(250), 100);
+        assert_eq!(DockSettings::normalize_media_color_intensity(42), 40);
+        assert_eq!(DockSettings::normalize_media_color_intensity(43), 45);
+
+        let corrupt: DockSettings = serde_json::from_str(
+            r#"{"MediaAnimationSpeed":"invalid","MediaColorIntensity":"oops"}"#,
+        )
+        .expect("corrupt extra values");
+        assert_eq!(corrupt.media_animation_speed(), 3.0);
+        assert_eq!(corrupt.media_color_intensity(), 100);
+    }
+
+    #[test]
+    fn media_ambient_settings_round_trip_and_reset() {
+        let mut settings = DockSettings::default();
+        settings.set_media_adaptive_background_enabled(false);
+        settings.set_media_animated_gradient_enabled(false);
+        settings.set_media_animation_speed(1.75);
+        settings.set_media_color_intensity(65);
+        settings.set_media_pause_animation_when_idle(false);
+
+        let json = serde_json::to_string(&settings).expect("serialize settings");
+        let loaded: DockSettings = serde_json::from_str(&json).expect("deserialize settings");
+        assert!(!loaded.media_adaptive_background_enabled());
+        assert!(!loaded.media_animated_gradient_enabled());
+        assert_eq!(loaded.media_animation_speed(), 1.75);
+        assert_eq!(loaded.media_color_intensity(), 65);
+        assert!(!loaded.media_pause_animation_when_idle());
+
+        let mut resettable = loaded;
+        resettable.reset_media_ambient_settings();
+        assert!(resettable.media_adaptive_background_enabled());
+        assert!(resettable.media_animated_gradient_enabled());
+        assert_eq!(resettable.media_animation_speed(), 3.0);
+        assert_eq!(resettable.media_color_intensity(), 100);
+        assert!(resettable.media_pause_animation_when_idle());
+    }
+}

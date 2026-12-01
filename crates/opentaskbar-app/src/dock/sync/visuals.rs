@@ -363,23 +363,14 @@ impl DockState {
             }
         }
 
-        // Folder stacks magnify in place (fixed cells, no-overlap peak) + tactile press spring.
+        // Folder stacks share the exact same fisheye magnification wave, peak budget,
+        // and critically damped spring as app icons, plus a tactile press spring.
         if !self.stack_visuals.is_empty() {
-            let profile = layout::size_profile(&self.settings);
-            let stack_peak = layout::compute_no_overlap_max_scale(
-                profile.cell + widget_gap(&self.settings),
-                profile.icon,
-                profile_max_scale_with_animations(&self.settings, &self.icon_animations),
-            );
-            let centers: Vec<f32> = self
-                .stack_rects_dips()
-                .iter()
-                .map(|&(l, _, r, _)| (l + r) * 0.5)
-                .collect();
+            let centers = self.rest_stack_centers(&rest_sm, now);
             let hover_x = if active_drag.is_some() {
                 None
             } else {
-                self.stack_hover_x
+                self.stack_hover_x.or(self.hover_mouse_x)
             };
             let (stack_k, stack_c) = layout::fisheye_spring_params(hover_x.is_some());
             for (idx, (sv, center)) in self.stack_visuals.iter_mut().zip(centers).enumerate() {
@@ -388,7 +379,7 @@ impl DockState {
                     &self.icon_animations,
                     hover_x,
                     center,
-                    stack_peak,
+                    budget.effective_max_scale,
                     0.0,
                 );
                 let (scale, velocity, settled) = layout::step_spring_with(
@@ -396,7 +387,7 @@ impl DockState {
                     target,
                     sv.scale_velocity,
                     dt,
-                    stack_peak.max(1.0),
+                    max_scale.max(1.0),
                     stack_k * speed * speed,
                     stack_c * speed,
                 );

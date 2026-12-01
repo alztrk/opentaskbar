@@ -786,7 +786,18 @@
     "GlassRimNone": "なし",
     "GlassNoiseLabel": "ガラスノイズ",
     "QuickThemeSwitcher": "クイックテーマ切替",
-    "QuickThemeSwitcherHint": "お気に入りのテーマをワンクリックで切り替えます。"
+    "QuickThemeSwitcherHint": "お気に入りのテーマをワンクリックで切り替えます。",
+    "MediaLive": "ライブ",
+    "MediaAdaptiveBackground": "アダプティブ背景",
+    "MediaAdaptiveBackgroundDescription": "アルバムアートワークから主要な色を抽出し、メディアカードの背景に適用します。",
+    "MediaAnimatedGradient": "アニメーション付きグラデーション",
+    "MediaAnimatedGradientDescription": "メディアコントロール背面のアンビエントグラデーション層を滑らかに動かします。",
+    "MediaAnimationSpeed": "アニメーション速度",
+    "MediaAnimationSpeedDescription": "アンビエント背景グラデーションの動く速さを調整します。",
+    "MediaColorIntensity": "色の強さ",
+    "MediaColorIntensityDescription": "アルバムアートから抽出した背景色の濃さを調整します。",
+    "MediaPauseWhenIdle": "一時停止中はアニメーションを停止",
+    "MediaPauseWhenIdleDescription": "メディアの再生が一時停止している間、背景アニメーションを停止します。"
   },
   "widgets": {
     "AiUsageCompact": "AI 使用状況をコンパクト表示",
