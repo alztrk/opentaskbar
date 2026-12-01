@@ -681,11 +681,16 @@ impl SettingsView {
             let width = 240.0_f32;
             let capsule = 60.0_f32;
             let monitor_width_dips = monitor.width() as f32 / monitor.dpi_scale.max(0.5);
-            let ratio = self.settings.dynamic_island_horizontal_ratio(&key).unwrap_or_else(|| {
-                self.settings.dynamic_island_custom_position(&key).map_or(0.5, |(_, dx, _)| {
-                    (dx / (monitor_width_dips * 0.75).max(1.0)).clamp(0.0, 1.0)
-                })
-            });
+            let ratio = self
+                .settings
+                .dynamic_island_horizontal_ratio(&key)
+                .unwrap_or_else(|| {
+                    self.settings
+                        .dynamic_island_custom_position(&key)
+                        .map_or(0.5, |(_, dx, _)| {
+                            (dx / (monitor_width_dips * 0.75).max(1.0)).clamp(0.0, 1.0)
+                        })
+                });
             let enabled = !di_disabled && !self.settings.dynamic_island_follow_mouse();
             let mut targets = div().absolute().inset_0().flex();
             if enabled {
@@ -701,18 +706,29 @@ impl SettingsView {
                             .flex_1()
                             .h_full()
                             .cursor_pointer()
-                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                                this.settings.set_dynamic_island_horizontal_ratio(&key, &device, target);
-                                this.auto_save(cx);
-                            }))
-                            .on_mouse_move(cx.listener(move |this, ev: &gpui::MouseMoveEvent, _, cx| {
-                                if ev.pressed_button == Some(MouseButton::Left)
-                                    && this.settings.dynamic_island_horizontal_ratio(&drag_key) != Some(target)
-                                {
-                                    this.settings.set_dynamic_island_horizontal_ratio(&drag_key, &drag_device, target);
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.settings
+                                        .set_dynamic_island_horizontal_ratio(&key, &device, target);
                                     this.auto_save(cx);
-                                }
-                            })),
+                                }),
+                            )
+                            .on_mouse_move(cx.listener(
+                                move |this, ev: &gpui::MouseMoveEvent, _, cx| {
+                                    if ev.pressed_button == Some(MouseButton::Left)
+                                        && this.settings.dynamic_island_horizontal_ratio(&drag_key)
+                                            != Some(target)
+                                    {
+                                        this.settings.set_dynamic_island_horizontal_ratio(
+                                            &drag_key,
+                                            &drag_device,
+                                            target,
+                                        );
+                                        this.auto_save(cx);
+                                    }
+                                },
+                            )),
                     );
                 }
             }
@@ -757,7 +773,10 @@ impl SettingsView {
                             .items_center()
                             .justify_between()
                             .child(device.clone())
-                            .child(loc::t_fmt("OpacityPercent", &[&format!("{:.0}", ratio * 100.0)])),
+                            .child(loc::t_fmt(
+                                "OpacityPercent",
+                                &[&format!("{:.0}", ratio * 100.0)],
+                            )),
                     )
                     .child(preview)
                     .child(
@@ -765,21 +784,34 @@ impl SettingsView {
                             .flex()
                             .items_center()
                             .gap(px(12.0))
-                            .children([(0.0_f32, "Left"), (0.5, "Center"), (1.0, "Right")].into_iter().map(|(target, label)| {
-                                let key = key.clone();
-                                let device = device.clone();
-                                div()
-                                    .id(SharedString::from(format!("di-position-{index}-{label}")))
-                                    .px(px(9.0))
-                                    .py(px(5.0))
-                                    .rounded(px(6.0))
-                                    .bg(rgba(t.surface_muted))
-                                    .when(enabled, |row| row.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                                        this.settings.set_dynamic_island_horizontal_ratio(&key, &device, target);
-                                        this.auto_save(cx);
-                                    })))
-                                    .child(loc::t(label))
-                            }))
+                            .children(
+                                [(0.0_f32, "Left"), (0.5, "Center"), (1.0, "Right")]
+                                    .into_iter()
+                                    .map(|(target, label)| {
+                                        let key = key.clone();
+                                        let device = device.clone();
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "di-position-{index}-{label}"
+                                            )))
+                                            .px(px(9.0))
+                                            .py(px(5.0))
+                                            .rounded(px(6.0))
+                                            .bg(rgba(t.surface_muted))
+                                            .when(enabled, |row| {
+                                                row.cursor_pointer().on_click(cx.listener(
+                                                    move |this, _, _, cx| {
+                                                        this.settings
+                                                            .set_dynamic_island_horizontal_ratio(
+                                                                &key, &device, target,
+                                                            );
+                                                        this.auto_save(cx);
+                                                    },
+                                                ))
+                                            })
+                                            .child(loc::t(label))
+                                    }),
+                            )
                             .child(
                                 div()
                                     .id(SharedString::from(format!("di-position-reset-{index}")))
