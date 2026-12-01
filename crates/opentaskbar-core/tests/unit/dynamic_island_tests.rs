@@ -321,3 +321,20 @@ fn invalid_dragged_island_positions_are_rejected_by_validation() {
     );
     assert!(settings.validate().contains(&"IslandCustomPositionInvalid"));
 }
+
+#[test]
+fn horizontal_island_position_round_trips_and_drag_replaces_ratio() {
+    let mut settings = crate::settings::DockSettings::default();
+    settings.set_dynamic_island_horizontal_ratio("DISPLAY1", "DISPLAY1", 0.8);
+    assert_eq!(settings.dynamic_island_horizontal_ratio("display1"), Some(0.8));
+    assert_eq!(
+        settings.dynamic_island_custom_position("display1"),
+        Some(("DISPLAY1".to_owned(), 0.0, 0.0))
+    );
+    settings.set_dynamic_island_custom_position("DISPLAY1", "DISPLAY1", 20.0, 40.0);
+    assert_eq!(settings.dynamic_island_horizontal_ratio("display1"), None);
+    settings.set_dynamic_island_horizontal_ratio("DISPLAY1", "DISPLAY1", 2.0);
+    assert_eq!(settings.dynamic_island_horizontal_ratio("DISPLAY1"), Some(1.0));
+    settings.clear_dynamic_island_custom_position("DISPLAY1");
+    assert_eq!(settings.dynamic_island_horizontal_ratio("DISPLAY1"), None);
+}
