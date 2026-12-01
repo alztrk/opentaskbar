@@ -98,6 +98,47 @@ fn async_snapshot_delivers_a_vector_without_blocking() {
 }
 
 #[test]
+fn async_snapshot_posts_wake_after_delivering_reply() {
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MSG, PM_REMOVE, PeekMessageW, WM_APP};
+
+    const SNAPSHOT_READY: u32 = WM_APP + 0x31;
+    // Untitled utility window cannot interfere with parallel app lookup tests.
+    let window = HiddenWindow::new(WS_EX_TOOLWINDOW, w!(""));
+    let (tx, rx) = mpsc::channel();
+    enumerate_windows_async_and_notify(tx, window.0 as usize, SNAPSHOT_READY);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    // SAFETY: MSG is a plain Win32 structure and zero is a valid initialization.
+    let mut message: MSG = unsafe { std::mem::zeroed() };
+    loop {
+        // SAFETY: this thread owns the fixture window and message storage.
+        if unsafe {
+            PeekMessageW(
+                &mut message,
+                window.0,
+                SNAPSHOT_READY,
+                SNAPSHOT_READY,
+                PM_REMOVE,
+            )
+        } != 0
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "worker did not post snapshot wake"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(message.message, SNAPSHOT_READY);
+    assert!(
+        rx.try_recv().is_ok(),
+        "reply must be queued before the wake"
+    );
+}
+
+#[test]
 fn enumeration_apartment_balances_com_init_and_tolerates_changed_mode() {
     use windows::Win32::System::Com::COINIT_MULTITHREADED;
 

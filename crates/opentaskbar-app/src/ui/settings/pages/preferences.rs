@@ -592,10 +592,6 @@ impl SettingsView {
             .into_any_element(),
         ];
         out.push(
-            section_card(t, loc::t("AiAccountsHeading"), self.render_ai_auth(t, cx))
-                .into_any_element(),
-        );
-        out.push(
             section_card(t, loc::t("FullBackup"), self.render_backup_ui(t, cx)).into_any_element(),
         );
         out

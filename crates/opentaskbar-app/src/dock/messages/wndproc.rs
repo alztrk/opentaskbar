@@ -415,6 +415,13 @@ pub unsafe extern "system" fn wnd_proc(
             state.update_visuals();
             0
         }
+        WM_APP_WINDOW_SNAPSHOT => {
+            if state.window_snapshot_in_flight && !state.is_suspended() && state.sync_slots(true) {
+                state.update_visuals();
+                state.evaluate_auto_hide();
+            }
+            0
+        }
         WM_APP_ICONS => {
             state.drain_loaded_icons();
             0

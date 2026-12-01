@@ -837,14 +837,17 @@ impl SettingsView {
                         let mut font_options: Vec<DropdownOption> =
                             Vec::with_capacity(self.installed_fonts.len() + 1);
                         let native_entity = cx.entity().downgrade();
+                        let default_face = fonts::native_ui_face();
+                        let default_selected = self.settings.ui_font_family.trim().is_empty()
+                            || self
+                                .settings
+                                .ui_font_family
+                                .eq_ignore_ascii_case(default_face);
                         font_options.push(DropdownOption {
-                            label: SharedString::from(loc::t_fmt(
-                                "FontNativeWithWindows",
-                                &[fonts::native_ui_face()],
-                            )),
+                            label: SharedString::from(default_face),
                             flag_path: None,
                             glyph: None,
-                            selected: self.settings.ui_font_family.trim().is_empty(),
+                            selected: default_selected,
                             on_select: std::rc::Rc::new(move |_win, app| {
                                 let _ = native_entity.update(app, |this, cx| {
                                     this.open_dropdown = None;
@@ -856,6 +859,9 @@ impl SettingsView {
                             }),
                         });
                         for name in &self.installed_fonts {
+                            if name.eq_ignore_ascii_case(default_face) {
+                                continue;
+                            }
                             let selected = self.settings.ui_font_family.eq_ignore_ascii_case(name);
                             let family = name.clone();
                             let entity = cx.entity().downgrade();

@@ -348,3 +348,15 @@ fn stale_press_origin_is_not_reused_for_a_keyboard_open() {
         now + PRESS_GESTURE_MAX + Duration::from_millis(1)
     ));
 }
+
+#[test]
+fn search_hosts_are_classified_separately_from_start_hosts() {
+    for exe in [
+        r"C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe",
+        r"C:\Windows\SystemApps\Microsoft.Windows.Search_cw5n1h2txyewy\SearchApp.exe",
+        r"C:\Windows\SystemApps\Microsoft.Windows.Cortana_cw5n1h2txyewy\SearchUI.exe",
+    ] {
+        assert_eq!(host_kind_from_exe(exe), HostKind::SearchHost);
+        assert!(!is_start_host_exe(exe));
+    }
+}

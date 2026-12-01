@@ -634,15 +634,36 @@ impl DockState {
     /// in WS-3's `was_open_at_press(now)`, which attributes a cloak that landed
     /// immediately before the click to the same gesture.
     pub(crate) fn press_shell_button(&mut self, shell: ShellButton) {
-        if shell == ShellButton::Start {
-            use crate::platform::start_menu_state;
-            let now = Instant::now();
+        use crate::platform::start_menu_state;
+        let now = Instant::now();
+        let is_search_press = shell == ShellButton::Search
+            || (shell == ShellButton::Start
+                && self.settings.start_action == StartButtonAction::Launcher);
+        if is_search_press {
+            start_menu_state::note_search_press(now);
+            let was_open = start_menu_state::search_is_open()
+                || start_menu_state::search_was_open_at_press(now);
+            self.pressed_shell_search_was_open = was_open;
+            if !was_open {
+                let foreground = unsafe { GetForegroundWindow() } as usize;
+                let target = restore_target_for_press(
+                    foreground,
+                    start_menu_state::search_window(),
+                    self.hwnd,
+                );
+                if target != 0 {
+                    self.start_restore_hwnd = target;
+                }
+            }
+        } else if shell == ShellButton::Start {
             // Capture the *live* Start button rect (magnified cell under the
             // pointer), not the resting whole-window rect. `on_opened` resolves
             // this anchor through the dock that was clicked.
             let anchor = self.live_shell_button_screen_anchor(ShellButton::Start);
             start_menu_state::note_press_with_owner(now, self.hwnd, anchor);
-            let was_open = start_menu_state::is_open() || start_menu_state::was_open_at_press(now);
+            let was_open = start_menu_state::is_open()
+                || start_menu_state::was_open_at_press(now)
+                || opentaskbar_shell::flyout_reposition::find_start_window().is_some();
             self.pressed_shell_start_was_open = was_open;
             if !was_open {
                 let foreground = unsafe { GetForegroundWindow() } as usize;
@@ -786,15 +807,36 @@ impl DockState {
         }
     }
 
+    /// Search button toggle: a press that found Search open dismisses it and
+    /// returns focus instead of letting Windows' light-dismiss reopen Search.
+    pub(crate) fn toggle_search_menu(&mut self) {
+        use crate::platform::start_menu_state;
+        let now = Instant::now();
+        let was_open =
+            self.pressed_shell_search_was_open || start_menu_state::search_was_open_at_press(now);
+        self.pressed_shell_search_was_open = false;
+        if was_open {
+            let hwnd = opentaskbar_shell::flyout_reposition::find_search_window()
+                .unwrap_or_else(start_menu_state::search_window);
+            if hwnd != 0 {
+                let _ = opentaskbar_shell::flyout_reposition::close_search(hwnd);
+            }
+            start_menu_state::reset_search();
+            restore_app_foreground(self.start_restore_hwnd, hwnd);
+            return;
+        }
+        self.request_flyout_anchor(FlyoutKind::Search);
+        opentaskbar_shell::taskbar::open_search_with_owner(self.hwnd);
+    }
+
     /// Start button toggle: a press that found Start open dismisses it and
     /// returns focus to the previously active app; otherwise the Start flyout is
     /// opened through the shell (`SC_TASKLIST`) and anchored by `on_opened`.
     pub(crate) fn toggle_start_menu(&mut self) {
         use crate::platform::start_menu_state;
         if self.settings.start_action == StartButtonAction::Launcher {
-            self.request_flyout_anchor(FlyoutKind::Search);
-            opentaskbar_shell::taskbar::open_search_with_owner(self.hwnd);
             self.pressed_shell_start_was_open = false;
+            self.toggle_search_menu();
             return;
         }
         let now = Instant::now();
@@ -809,10 +851,10 @@ impl DockState {
         let was_open =
             self.pressed_shell_start_was_open || start_menu_state::was_open_at_press(now);
         if was_open {
-            let hwnd = match start_menu_state::start_window() {
-                0 => opentaskbar_shell::flyout_reposition::find_start_window().unwrap_or(0),
-                hwnd => hwnd,
-            };
+            // Prefer the live visible Start HWND over a cached auxiliary handle
+            // from cloak hooks so Win11 actually receives the dismiss ESC.
+            let hwnd = opentaskbar_shell::flyout_reposition::find_start_window()
+                .unwrap_or_else(start_menu_state::start_window);
             if hwnd != 0 {
                 let _ = opentaskbar_shell::flyout_reposition::close_start(hwnd);
             }
@@ -886,10 +928,7 @@ impl DockState {
                 self.refresh_shell_button_anchors();
                 match shell {
                     ShellButton::Start => self.toggle_start_menu(),
-                    ShellButton::Search => {
-                        self.request_flyout_anchor(FlyoutKind::Search);
-                        opentaskbar_shell::taskbar::open_search_with_owner(self.hwnd);
-                    }
+                    ShellButton::Search => self.toggle_search_menu(),
                     ShellButton::TaskView => opentaskbar_shell::taskbar::open_task_view(),
                 }
             }

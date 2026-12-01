@@ -56,6 +56,7 @@ const WINEVENT_SKIPOWNPROCESS: u32 = 0x0002;
 const OBJID_WINDOW: i32 = 0;
 const START_MENU_EXE: &str = "startmenuexperiencehost.exe";
 const SHELL_HOST_EXE: &str = "shellexperiencehost.exe";
+const SEARCH_EXES: [&str; 3] = ["searchhost.exe", "searchapp.exe", "searchui.exe"];
 const CORE_WINDOW_CLASS: &str = "windows.ui.core.corewindow";
 
 /// A press and its click belong to the same gesture for at most this long.
@@ -117,7 +118,23 @@ enum HostKind {
     None,
     StartExperience,
     ShellExperience,
+    SearchHost,
 }
+
+#[derive(Default)]
+struct SearchInner {
+    is_open: bool,
+    closed_at: Option<Instant>,
+    pressed_at: Option<Instant>,
+    window: usize,
+}
+
+static SEARCH_STATE: Mutex<SearchInner> = Mutex::new(SearchInner {
+    is_open: false,
+    closed_at: None,
+    pressed_at: None,
+    window: 0,
+});
 
 #[derive(Default)]
 struct Inner {
@@ -170,9 +187,11 @@ fn exe_file_name(path: &str) -> &str {
 }
 
 fn host_kind_from_exe(path: &str) -> HostKind {
-    match exe_file_name(path).to_ascii_lowercase().as_str() {
+    let lower = exe_file_name(path).to_ascii_lowercase();
+    match lower.as_str() {
         START_MENU_EXE => HostKind::StartExperience,
         SHELL_HOST_EXE => HostKind::ShellExperience,
+        name if SEARCH_EXES.contains(&name) => HostKind::SearchHost,
         _ => HostKind::None,
     }
 }
@@ -367,13 +386,19 @@ fn host_kind_for_pid(pid: u32) -> HostKind {
 /// True when `pid` belongs to a Start / Shell host process. Exposed for
 /// `win32_ex::is_shell_overlay`, which must not treat every CoreWindow as Start.
 pub fn is_start_host_pid(pid: u32) -> bool {
-    host_kind_for_pid(pid) != HostKind::None
+    matches!(
+        host_kind_for_pid(pid),
+        HostKind::StartExperience | HostKind::ShellExperience
+    )
 }
 
 /// True when an executable path names a Start / Shell host (exact file name,
 /// not a bare path suffix). Works with the exe path already held by callers.
 pub fn is_start_host_exe(exe_path: &str) -> bool {
-    host_kind_from_exe(exe_path) != HostKind::None
+    matches!(
+        host_kind_from_exe(exe_path),
+        HostKind::StartExperience | HostKind::ShellExperience
+    )
 }
 
 fn window_class(hwnd: HWND) -> String {
@@ -407,13 +432,23 @@ fn is_start_menu_process(hwnd: HWND) -> bool {
         return false;
     }
     match host_kind_for_pid(pid) {
-        HostKind::None => false,
+        HostKind::None | HostKind::SearchHost => false,
         HostKind::StartExperience => true,
         // Win10: the host also owns Action Center and other flyouts.
         HostKind::ShellExperience => {
             is_win10_start_window(&window_class(hwnd), &window_title(hwnd))
         }
     }
+}
+
+fn is_search_menu_process(hwnd: HWND) -> bool {
+    if hwnd.is_null() {
+        return false;
+    }
+    let mut pid = 0u32;
+    // SAFETY: querying the PID of a live window supplied by the OS.
+    unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+    pid != 0 && host_kind_for_pid(pid) == HostKind::SearchHost
 }
 
 fn is_cloaked(hwnd: HWND) -> bool {
@@ -636,7 +671,25 @@ unsafe extern "system" fn on_cloak_event(
     _time: u32,
 ) {
     unsafe {
-        if object_id != OBJID_WINDOW || hwnd.is_null() || !is_start_menu_process(hwnd) {
+        if object_id != OBJID_WINDOW || hwnd.is_null() {
+            return;
+        }
+        if is_search_menu_process(hwnd) {
+            if event_type == EVENT_OBJECT_UNCLOAKED {
+                if let Ok(mut state) = SEARCH_STATE.lock() {
+                    state.is_open = true;
+                    state.closed_at = None;
+                    state.window = hwnd as usize;
+                }
+            } else if event_type == EVENT_OBJECT_CLOAKED
+                && let Ok(mut state) = SEARCH_STATE.lock()
+            {
+                state.is_open = false;
+                state.closed_at = Some(Instant::now());
+            }
+            return;
+        }
+        if !is_start_menu_process(hwnd) {
             return;
         }
         if event_type == EVENT_OBJECT_UNCLOAKED {
@@ -690,6 +743,18 @@ unsafe extern "system" fn on_foreground_event(
 ) {
     if event_type != EVENT_SYSTEM_FOREGROUND || object_id != OBJID_WINDOW || hwnd.is_null() {
         return;
+    }
+    if is_search_menu_process(hwnd) && is_on_screen(hwnd) {
+        if let Ok(mut state) = SEARCH_STATE.lock() {
+            state.is_open = true;
+            state.closed_at = None;
+            state.window = hwnd as usize;
+        }
+    } else if let Ok(mut state) = SEARCH_STATE.lock()
+        && state.is_open
+        && opentaskbar_shell::flyout_reposition::find_search_window().is_none()
+    {
+        state.is_open = false;
     }
     let is_start = is_start_menu_process(hwnd) && is_on_screen(hwnd);
     if is_start {
@@ -898,6 +963,44 @@ pub fn reset() {
 /// Last known Start window handle (0 when none has been observed).
 pub fn start_window() -> usize {
     STATE.lock().map(|state| state.start_window).unwrap_or(0)
+}
+
+/// Cached open state for the native Windows Search flyout.
+pub fn search_is_open() -> bool {
+    SEARCH_STATE.lock().is_ok_and(|state| state.is_open)
+}
+
+/// Snapshots the Search button press time so a cloak triggered by clicking the
+/// dock is attributed to the dismiss gesture rather than reopening Search.
+pub fn note_search_press(now: Instant) {
+    if let Ok(mut state) = SEARCH_STATE.lock() {
+        state.pressed_at = Some(now);
+    }
+}
+
+/// True when a Search button press should close rather than reopen Search.
+pub fn search_was_open_at_press(now: Instant) -> bool {
+    let (is_open, closed_at, pressed_at) = SEARCH_STATE
+        .lock()
+        .map(|state| (state.is_open, state.closed_at, state.pressed_at))
+        .unwrap_or((false, None, None));
+    let press = resolve_press_at(pressed_at, now);
+    let open_now = opentaskbar_shell::flyout_reposition::find_search_window().is_some();
+    was_open_at_press_impl(is_open, open_now, closed_at, press)
+}
+
+/// Last known Search window handle (0 when none has been observed).
+pub fn search_window() -> usize {
+    SEARCH_STATE.lock().map(|state| state.window).unwrap_or(0)
+}
+
+pub fn reset_search() {
+    if let Ok(mut state) = SEARCH_STATE.lock() {
+        state.is_open = false;
+        state.closed_at = None;
+        state.pressed_at = None;
+        state.window = 0;
+    }
 }
 
 /// True while the Start menu is still logically open. A cloaked-but-live host

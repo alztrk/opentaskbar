@@ -230,6 +230,7 @@ impl SettingsView {
             saved_settings: settings.clone(),
             settings,
             widget_runtime,
+            custom_widget_errors: HashMap::new(),
             expanded_widget: deep_link_widget,
             open_dropdown: None,
             startup_enabled,

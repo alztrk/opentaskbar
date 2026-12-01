@@ -82,6 +82,9 @@ pub fn clamp_scroll_top(top: usize, len: usize, viewport: usize) -> usize {
 /// Mirrors GPUI's `ScrollDelta::pixel_delta(px(SEARCH_ROW_H_PX))` followed by
 /// the same row rounding and clamp used by the wheel event handler, but stays
 /// free of window/app state so it can be unit tested exhaustively.
+///
+/// GPUI delivers negative `delta_px` when scrolling down (moving toward later
+/// rows) and positive `delta_px` when scrolling up (moving toward row 0).
 #[must_use]
 pub fn scroll_top_from_wheel(
     scroll_top: usize,
@@ -92,7 +95,7 @@ pub fn scroll_top_from_wheel(
     if delta_px == 0.0 {
         return clamp_scroll_top(scroll_top, len, viewport);
     }
-    let rows = (delta_px / SEARCH_ROW_H_PX).round() as isize;
+    let rows = (-delta_px / SEARCH_ROW_H_PX).round() as isize;
     clamp_scroll_top((scroll_top as isize + rows).max(0) as usize, len, viewport)
 }
 

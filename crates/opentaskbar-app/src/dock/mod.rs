@@ -198,6 +198,7 @@ const TIMER_DRAG_MERGE: usize = 13;
 /// `GUID_SESSION_DISPLAY_STATUS` (`{2B84C20E-AD23-4DDF-93DB-05FFBD7EFCA5}`).
 const GUID_SESSION_DISPLAY_STATUS: windows_sys::core::GUID =
     windows_sys::core::GUID::from_u128(0x2b84c20e_ad23_4ddf_93db_05ffbd7efca5);
+const HSHELL_WINDOWCREATED_CODE: usize = 0x0001;
 const HSHELL_WINDOWDESTROYED_CODE: usize = 0x0002;
 const HSHELL_WINDOWACTIVATED_CODE: usize = 0x0004;
 const HSHELL_RUDEAPPACTIVATED_CODE: usize = 0x8004;
@@ -223,6 +224,8 @@ const WM_APP_NOTIFICATION_BADGE: u32 = WM_APP + 7;
 /// per-monitor anchor and schedules the reposition worker; the open path only
 /// posts, so it never blocks on settings I/O or shell animation frames.
 const WM_APP_SHELL_FLYOUT: u32 = WM_APP + 8;
+/// Window enumeration reply ready; drain it without waiting for TIMER_POLL.
+const WM_APP_WINDOW_SNAPSHOT: u32 = WM_APP + 9;
 const WM_HOTKEY: u32 = 0x0312;
 const WM_CLOSE: u32 = 0x0010;
 const HOTKEY_LAUNCHER_ID: i32 = 0x4F01;
