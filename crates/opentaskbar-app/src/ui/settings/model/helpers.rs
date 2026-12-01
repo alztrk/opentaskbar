@@ -824,6 +824,8 @@ pub struct SettingsView {
     pub ai_status: String,
     /// Authoritative monitor snapshot shared by the Displays page and widget placement drawers.
     pub display_monitors: Vec<win32::MonitorInfo>,
+    /// Optional Windows CCD EDID friendly names keyed by lowercased GDI device name.
+    pub display_friendly_names: HashMap<String, String>,
     /// UI-only selected monitor device name on the Displays page; never mutates `target_display`.
     pub selected_display: Option<String>,
 }
@@ -863,6 +865,7 @@ pub(crate) fn shell_color_slot(
 
 pub(crate) fn widget_placement_choices(
     monitors: &[win32::MonitorInfo],
+    friendly_names: &HashMap<String, String>,
 ) -> Vec<(Option<String>, String)> {
     let dock = loc::t("DynamicIslandDock");
     let island = loc::t("DynamicIslandTitle");
@@ -878,17 +881,46 @@ pub(crate) fn widget_placement_choices(
     for mon in monitors {
         choices.push((
             Some(mon.device_name.clone()),
-            format!("{island} — {}", mon.display_label()),
+            format!("{island} — {}", monitor_display_name(mon, friendly_names)),
         ));
     }
     choices.push((Some("both".to_owned()), format!("{both} — {all_displays}")));
     for mon in monitors {
         choices.push((
             Some(format!("both:{}", mon.device_name)),
-            format!("{both} — {}", mon.display_label()),
+            format!("{both} — {}", monitor_display_name(mon, friendly_names)),
         ));
     }
     choices
+}
+
+/// Returns the Windows CCD EDID friendly name for `mon` when available, falling back to
+/// `mon.display_label()` (`DISPLAY1`). Persistent identity always remains `mon.device_name`.
+pub(crate) fn monitor_display_name(
+    mon: &win32::MonitorInfo,
+    friendly_names: &HashMap<String, String>,
+) -> String {
+    friendly_names
+        .get(&mon.device_name.trim().to_ascii_lowercase())
+        .filter(|name| !name.trim().is_empty())
+        .cloned()
+        .unwrap_or_else(|| mon.display_label())
+}
+
+/// Pure update helper for the cached monitor snapshot and friendly name map.
+/// Returns `true` when either list changed so callers notify GPUI independently of settings.
+pub(crate) fn apply_display_snapshot(
+    current_monitors: &mut Vec<win32::MonitorInfo>,
+    current_names: &mut HashMap<String, String>,
+    next_monitors: Vec<win32::MonitorInfo>,
+    next_names: HashMap<String, String>,
+) -> bool {
+    let changed = *current_monitors != next_monitors || *current_names != next_names;
+    if changed {
+        *current_monitors = next_monitors;
+        *current_names = next_names;
+    }
+    changed
 }
 
 /// Shared single-source mutation for assigning (or clearing) a widget's Dynamic Island

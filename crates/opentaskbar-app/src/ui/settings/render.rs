@@ -238,7 +238,7 @@ impl Render for SettingsView {
                     if this.page != p {
                         this.page = p;
                         if p == SettingsPage::Displays {
-                            this.display_monitors = win32::enumerate_monitors();
+                            this.refresh_display_monitors(cx);
                         }
                         this.highlight_row = None;
                         this.scroll_anchor = None;

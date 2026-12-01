@@ -7,6 +7,8 @@
 // Legacy lint debt in this module; new code must satisfy the workspace lints.
 #![allow(clippy::manual_midpoint)]
 use std::ffi::c_void;
+use std::sync::Mutex;
+use std::sync::mpsc::{self, Receiver, SyncSender};
 
 use windows_sys::Win32::Foundation::{
     FARPROC, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
@@ -32,8 +34,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     IsIconic, IsWindowVisible, IsZoomed, LR_DEFAULTCOLOR, LoadImageW, PostMessageW, RemovePropW,
     SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_RESTORE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetPropW,
-    SetWindowPos, ShowWindow, WM_APP, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_SETICON,
-    WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+    SetWindowPos, ShowWindow, WM_APP, WM_DISPLAYCHANGE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
+    WM_SETICON, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+    WS_THICKFRAME,
 };
 
 use crate::platform::win32_helpers::{set_window_long_ptr, wide};
@@ -81,6 +84,34 @@ unsafe extern "system" {
         initial_owner: i32,
         name: *const u16,
     ) -> isize;
+}
+
+/// Coalesced event channel woken by `WM_DISPLAYCHANGE` on the Settings HWND so the
+/// Displays page refreshes on monitor hotplug/topology changes without polling.
+static DISPLAY_CHANGE_TX: Mutex<Option<SyncSender<()>>> = Mutex::new(None);
+
+/// Subscribes to native `WM_DISPLAYCHANGE` notifications for the live Settings window.
+/// The channel closes automatically when the window receives `WM_NCDESTROY`.
+pub fn subscribe_display_changes() -> Receiver<()> {
+    let (tx, rx) = mpsc::sync_channel(1);
+    if let Ok(mut slot) = DISPLAY_CHANGE_TX.lock() {
+        *slot = Some(tx);
+    }
+    rx
+}
+
+fn notify_display_change() {
+    if let Ok(slot) = DISPLAY_CHANGE_TX.lock()
+        && let Some(tx) = slot.as_ref()
+    {
+        let _ = tx.try_send(());
+    }
+}
+
+fn clear_display_change_subscriber() {
+    if let Ok(mut slot) = DISPLAY_CHANGE_TX.lock() {
+        *slot = None;
+    }
 }
 
 /// `RtlGetVersion` build >= 22000 (manifest-independent), cached for the process.
@@ -234,7 +265,13 @@ unsafe extern "system" fn nc_subclass_proc(
             apply_dwm_chrome(hwnd);
             0
         }
+        WM_DISPLAYCHANGE => {
+            notify_display_change();
+            // SAFETY: forwarding to GPUI's window proc so its own display metrics update.
+            unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+        }
         WM_NCDESTROY => {
+            clear_display_change_subscriber();
             let prop = wide(SETTINGS_WINDOW_PROP);
             // SAFETY: `hwnd` is still valid during WM_NCDESTROY; removing a missing
             // property / our own subclass is a harmless no-op.

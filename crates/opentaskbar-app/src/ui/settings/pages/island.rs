@@ -164,7 +164,7 @@ impl SettingsView {
                                 cx.listener(|this, _, _, cx| {
                                     this.open_dropdown = None;
                                     this.page = SettingsPage::Displays;
-                                    this.display_monitors = win32::enumerate_monitors();
+                                    this.refresh_display_monitors(cx);
                                     this.highlight_row = None;
                                     this.scroll_anchor = None;
                                     this.scroll_handle.set_offset(gpui::point(px(0.0), px(0.0)));

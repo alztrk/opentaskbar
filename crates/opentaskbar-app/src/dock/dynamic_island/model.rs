@@ -24,8 +24,8 @@ fn main_dock_monitor<'a>(
 }
 
 /// Resolves which monitors host a Dynamic Island (and their assigned widgets) in
-/// per-monitor mode, respecting global `dynamic_island_enable`, per-display overrides,
-/// widget placements, and the main-display fallback.
+/// per-monitor mode, respecting global `dynamic_island_enable`, automatic placements
+/// and fallback first, then applying explicit per-display overrides independently.
 ///
 /// Shared by both `DynamicIslandManager::apply` and the Settings Displays preview so
 /// runtime and UI always agree.
@@ -38,42 +38,72 @@ pub fn resolve_dynamic_island_displays(
         return Vec::new();
     }
 
-    let mut resolved: Vec<(MonitorInfo, Vec<String>)> = Vec::new();
-    for mon in monitors {
-        let display_override = settings.dynamic_island_display_override(&mon.device_name);
-        if display_override == Some(false) {
-            continue;
-        }
-        let assigned = policy::widgets_for_display(
-            selected_widgets,
-            &settings.dynamic_island_placements,
-            &mon.device_name,
-        );
-        if !assigned.is_empty() || display_override == Some(true) {
+    // Pass 1: resolve the automatic baseline before applying per-display overrides,
+    // so enabling or disabling one display never alters fallback behavior on others.
+    let per_monitor_widgets: Vec<Vec<String>> = monitors
+        .iter()
+        .map(|mon| {
+            policy::widgets_for_display(
+                selected_widgets,
+                &settings.dynamic_island_placements,
+                &mon.device_name,
+            )
+        })
+        .collect();
+    let any_assigned = per_monitor_widgets.iter().any(|ids| !ids.is_empty());
+    let main_idx = super::super::monitors::main_dock_monitor_index(monitors, settings);
+
+    // Pass 2: combine automatic eligibility with explicit per-display overrides.
+    let mut resolved = Vec::new();
+    for (idx, (mon, assigned)) in monitors.iter().zip(per_monitor_widgets).enumerate() {
+        let auto_active = if any_assigned {
+            !assigned.is_empty()
+        } else if settings.show_on_all_monitors {
+            true
+        } else {
+            main_idx == Some(idx)
+        };
+        let effective = match settings.dynamic_island_display_override(&mon.device_name) {
+            Some(explicit) => explicit,
+            None => auto_active,
+        };
+        if effective {
             resolved.push((mon.clone(), assigned));
         }
     }
 
-    // Keep the island visible when the feature is enabled even before any widget is assigned,
-    // unless the user explicitly disabled the fallback monitor(s).
-    if resolved.is_empty() {
-        let fallback_monitors: Vec<&MonitorInfo> = if settings.show_on_all_monitors {
-            monitors
-                .iter()
-                .filter(|m| settings.dynamic_island_display_override(&m.device_name) != Some(false))
-                .collect()
-        } else {
-            main_dock_monitor(monitors, settings)
-                .filter(|m| settings.dynamic_island_display_override(&m.device_name) != Some(false))
-                .into_iter()
-                .collect()
-        };
-        for mon in fallback_monitors {
-            resolved.push((mon.clone(), Vec::new()));
+    resolved
+}
+
+/// Resolves the final target monitor for an island entry while guarding against legacy
+/// custom-position redirects onto explicitly disabled displays or onto a display that
+/// already hosts another island (which would create duplicate islands).
+pub fn resolve_island_target_monitor(
+    key: &str,
+    default_mon: MonitorInfo,
+    monitors: &[MonitorInfo],
+    settings: &DockSettings,
+    claimed_devices: &std::collections::HashSet<String>,
+) -> MonitorInfo {
+    if let Some((device, _, _)) = settings.dynamic_island_custom_position(key)
+        && let Some(saved) = monitors
+            .iter()
+            .find(|m| super::super::monitors::monitor_matches_target(m, &device))
+    {
+        let same_monitor =
+            super::super::monitors::monitor_matches_target(saved, &default_mon.device_name);
+        if same_monitor {
+            return saved.clone();
+        }
+        let saved_key = saved.device_name.to_ascii_lowercase();
+        let saved_disabled = settings.dynamic_island_display_override(&saved.device_name)
+            == Some(false)
+            && !settings.dynamic_island_follow_mouse();
+        if !saved_disabled && !claimed_devices.contains(&saved_key) {
+            return saved.clone();
         }
     }
-
-    resolved
+    default_mon
 }
 
 /// Returns whether Dynamic Island is effectively active on `device_name` given the
@@ -173,16 +203,21 @@ impl DynamicIslandManager {
             }
         }
 
-        // A dragged island keeps its landing spot across restarts: the saved
-        // device wins over the default monitor resolution for that manager key.
-        for (key, (mut mon, widget_ids)) in desired {
-            if let Some((device, _, _)) = settings.dynamic_island_custom_position(&key)
-                && let Some(saved) = monitors
-                    .iter()
-                    .find(|m| super::super::monitors::monitor_matches_target(m, &device))
-            {
-                mon = saved.clone();
-            }
+        // A dragged island keeps its landing spot across restarts when valid, but never
+        // redirects onto an explicitly disabled display or duplicates an existing island.
+        let mut claimed_devices: std::collections::HashSet<String> = desired
+            .values()
+            .map(|(mon, _)| mon.device_name.to_ascii_lowercase())
+            .collect();
+        for (key, (default_mon, widget_ids)) in desired {
+            let mon = resolve_island_target_monitor(
+                &key,
+                default_mon,
+                monitors,
+                settings,
+                &claimed_devices,
+            );
+            claimed_devices.insert(mon.device_name.to_ascii_lowercase());
             if let Some(win) = self.windows.get_mut(&key) {
                 win.position_key.clone_from(&key);
                 win.apply(mon, widget_ids, settings, monitors, is_dark);

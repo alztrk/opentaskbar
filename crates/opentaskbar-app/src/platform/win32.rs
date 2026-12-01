@@ -471,6 +471,94 @@ fn order_monitors(mut monitors: Vec<MonitorInfo>) -> Vec<MonitorInfo> {
     monitors
 }
 
+/// Queries Windows CCD (`QueryDisplayConfig`) for active monitors' EDID friendly names,
+/// keyed by lowercased GDI device name (e.g. `\\.\display1` -> `"DELL U2723QE"`).
+/// Returns an empty map if Windows reports no active friendly names; callers fall back
+/// to `MonitorInfo::display_label()` while keeping `device_name` as the stable identity.
+pub fn friendly_monitor_names() -> std::collections::HashMap<String, String> {
+    use windows::Win32::Devices::Display::{
+        DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+        DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SOURCE_DEVICE_NAME,
+        DISPLAYCONFIG_TARGET_DEVICE_NAME, DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes,
+        QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
+    };
+
+    let mut names = std::collections::HashMap::new();
+    let mut path_count = 0u32;
+    let mut mode_count = 0u32;
+    // SAFETY: out-pointers are valid stack locals.
+    let status = unsafe {
+        GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut path_count, &mut mode_count)
+    };
+    if status.0 != 0 || path_count == 0 {
+        return names;
+    }
+
+    let mut paths: Vec<DISPLAYCONFIG_PATH_INFO> =
+        vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
+    let mut modes: Vec<DISPLAYCONFIG_MODE_INFO> =
+        vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
+    // SAFETY: buffers match the sizes returned by `GetDisplayConfigBufferSizes`.
+    let status = unsafe {
+        QueryDisplayConfig(
+            QDC_ONLY_ACTIVE_PATHS,
+            &mut path_count,
+            paths.as_mut_ptr(),
+            &mut mode_count,
+            modes.as_mut_ptr(),
+            None,
+        )
+    };
+    if status.0 != 0 {
+        return names;
+    }
+
+    for path in paths.iter().take(path_count as usize) {
+        let mut source = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+        source.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        source.header.size = size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32;
+        source.header.adapterId = path.sourceInfo.adapterId;
+        source.header.id = path.sourceInfo.id;
+        // SAFETY: `source.header` is initialized with the matching struct size and type.
+        if unsafe { DisplayConfigGetDeviceInfo(&mut source.header) } != 0 {
+            continue;
+        }
+        let src_end = source
+            .viewGdiDeviceName
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(source.viewGdiDeviceName.len());
+        let gdi_name = String::from_utf16_lossy(&source.viewGdiDeviceName[..src_end]);
+        let gdi_key = gdi_name.trim().to_ascii_lowercase();
+        if gdi_key.is_empty() {
+            continue;
+        }
+
+        let mut target = DISPLAYCONFIG_TARGET_DEVICE_NAME::default();
+        target.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+        target.header.size = size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32;
+        target.header.adapterId = path.targetInfo.adapterId;
+        target.header.id = path.targetInfo.id;
+        // SAFETY: `target.header` is initialized with the matching struct size and type.
+        if unsafe { DisplayConfigGetDeviceInfo(&mut target.header) } != 0 {
+            continue;
+        }
+        let tgt_end = target
+            .monitorFriendlyDeviceName
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(target.monitorFriendlyDeviceName.len());
+        let friendly = String::from_utf16_lossy(&target.monitorFriendlyDeviceName[..tgt_end])
+            .trim()
+            .to_owned();
+        if !friendly.is_empty() {
+            names.entry(gdi_key).or_insert(friendly);
+        }
+    }
+
+    names
+}
+
 /// Enumerates all active monitors with signed physical coordinates and per-monitor DPI.
 /// Primary monitor is always placed first; supports negative coordinates (left-of-primary monitors).
 pub fn enumerate_monitors() -> Vec<MonitorInfo> {

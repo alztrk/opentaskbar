@@ -15,7 +15,7 @@ impl SettingsView {
         self.open_dropdown = None;
         self.page = entry.page;
         if self.page == SettingsPage::Displays {
-            self.display_monitors = win32::enumerate_monitors();
+            self.refresh_display_monitors(cx);
         }
         if self.page == SettingsPage::Widgets {
             self.widget_tree_open = true;

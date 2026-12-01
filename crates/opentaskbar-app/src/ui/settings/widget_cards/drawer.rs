@@ -5,6 +5,56 @@
 use crate::ui::settings::*;
 
 impl SettingsView {
+    /// Shared Dynamic Island placement dropdown used by both widget drawers and the Displays page.
+    pub(crate) fn render_widget_placement_dropdown(
+        &self,
+        id: String,
+        wid: &'static str,
+        t: &UiTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let current_placement = self
+            .settings
+            .dynamic_island_placements
+            .iter()
+            .find(|(k, _)| dynamic_island::same_widget_id(k, wid))
+            .map(|(_, v)| v.clone());
+        let choices =
+            widget_placement_choices(&self.display_monitors, &self.display_friendly_names);
+        let place_opts: Vec<DropdownOption> = choices
+            .into_iter()
+            .map(|(target, label)| {
+                let selected = match (&current_placement, &target) {
+                    (None, None) => true,
+                    (Some(cur), Some(tgt)) => cur.eq_ignore_ascii_case(tgt),
+                    _ => false,
+                };
+                let entity = cx.entity().downgrade();
+                DropdownOption {
+                    label: SharedString::from(label),
+                    flag_path: None,
+                    glyph: None,
+                    selected,
+                    on_select: std::rc::Rc::new(move |_win, app| {
+                        let _ = entity.update(app, |this, cx| {
+                            this.open_dropdown = None;
+                            if !apply_widget_island_placement(
+                                &mut this.settings,
+                                wid,
+                                target.as_deref(),
+                            ) {
+                                cx.notify();
+                                return;
+                            }
+                            this.auto_save(cx);
+                        });
+                    }),
+                }
+            })
+            .collect();
+        self.make_dropdown(id, t, place_opts, cx).into_any_element()
+    }
+
     pub(crate) fn render_widget_shared_drawer_rows(
         &self,
         wid: &'static str,
@@ -55,51 +105,13 @@ impl SettingsView {
             .into_any_element()
         });
 
-        let current_placement = self
-            .settings
-            .dynamic_island_placements
-            .iter()
-            .find(|(k, _)| dynamic_island::same_widget_id(k, wid))
-            .map(|(_, v)| v.clone());
-        let choices = widget_placement_choices(&self.display_monitors);
-        let place_opts: Vec<DropdownOption> = choices
-            .into_iter()
-            .map(|(target, label)| {
-                let selected = match (&current_placement, &target) {
-                    (None, None) => true,
-                    (Some(cur), Some(tgt)) => cur.eq_ignore_ascii_case(tgt),
-                    _ => false,
-                };
-                let entity = cx.entity().downgrade();
-                DropdownOption {
-                    label: SharedString::from(label),
-                    flag_path: None,
-                    glyph: None,
-                    selected,
-                    on_select: std::rc::Rc::new(move |_win, app| {
-                        let _ = entity.update(app, |this, cx| {
-                            this.open_dropdown = None;
-                            if !apply_widget_island_placement(
-                                &mut this.settings,
-                                wid,
-                                target.as_deref(),
-                            ) {
-                                cx.notify();
-                                return;
-                            }
-                            this.auto_save(cx);
-                        });
-                    }),
-                }
-            })
-            .collect();
         rows.push(
             setting_row_desc(
                 t,
                 Some("\u{E8A1}"),
                 loc::t("DynamicIslandWidgetLocation"),
                 loc::t("SettingDescDynamicIslandWidgetLocation"),
-                self.make_dropdown(format!("w-di-place-{wid}"), t, place_opts, cx),
+                self.render_widget_placement_dropdown(format!("w-di-place-{wid}"), wid, t, cx),
             )
             .into_any_element(),
         );

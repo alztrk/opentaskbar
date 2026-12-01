@@ -289,6 +289,7 @@ impl SettingsView {
                 "AiCursorNotSignedIn"
             }),
             display_monitors: win32::enumerate_monitors(),
+            display_friendly_names: win32::friendly_monitor_names(),
             selected_display: None,
         };
         // Populate countries and the selected country's cities in the background; flags are
@@ -301,22 +302,54 @@ impl SettingsView {
         // A dock context menu can switch profiles while this separate process is inactive.
         cx.observe_window_activation(window, Self::reload_on_activation)
             .detach();
+        // Refresh the display snapshot immediately when Windows fires `WM_DISPLAYCHANGE`
+        // (hotplug, resolution/DPI/topology change) without any background polling.
+        let mut display_rx = window_chrome::subscribe_display_changes();
+        cx.spawn(async move |this, cx| {
+            loop {
+                let received = cx
+                    .background_executor()
+                    .spawn(async move { display_rx.recv().is_ok().then_some(display_rx) })
+                    .await;
+                let Some(next_rx) = received else {
+                    break;
+                };
+                display_rx = next_rx;
+                let alive = this.update(cx, |view, cx| {
+                    view.refresh_display_monitors(cx);
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         view
+    }
+
+    pub(crate) fn refresh_display_monitors(&mut self, cx: &mut Context<Self>) -> bool {
+        let next_monitors = win32::enumerate_monitors();
+        let next_names = win32::friendly_monitor_names();
+        let changed = apply_display_snapshot(
+            &mut self.display_monitors,
+            &mut self.display_friendly_names,
+            next_monitors,
+            next_names,
+        );
+        if changed {
+            cx.notify();
+        }
+        changed
     }
 
     fn reload_on_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !window.is_window_active() {
             return;
         }
-        let next_monitors = win32::enumerate_monitors();
-        let monitors_changed = next_monitors != self.display_monitors;
-        if monitors_changed {
-            self.display_monitors = next_monitors;
-        }
+        // Topology updates are independent of settings.json edits: notify immediately when
+        // monitors changed even if saved settings are identical.
+        self.refresh_display_monitors(cx);
         let Ok(latest) = settings::try_load_from(&settings::settings_path()) else {
-            if monitors_changed {
-                cx.notify();
-            }
             return;
         };
         if latest == self.saved_settings {

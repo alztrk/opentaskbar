@@ -1,19 +1,20 @@
 // Best-effort filesystem/registration cleanup; failures are intentionally ignored.
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
-use crate::dock::dynamic_island::{
-    is_dynamic_island_active_on_monitor, resolve_dynamic_island_displays,
-};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use opentaskbar_core::settings::DockEdge;
+
+use crate::dock::dynamic_island::{is_focus_mode_widget, resolve_dynamic_island_displays};
 use crate::dock::layout::effective_edge;
 use crate::dock::{main_dock_monitor_index, monitor_matches_target, resolve_dock_monitors};
 use crate::platform::win32::MonitorInfo;
 use crate::ui::components::{CONTROL_RADIUS, ROW_INSET};
 use crate::ui::settings::*;
-use opentaskbar_core::settings::DockEdge;
 
-const PREVIEW_CANVAS_H: f32 = 224.0;
+const PREVIEW_MIN_CANVAS_H: f32 = 156.0;
+const PREVIEW_MAX_CANVAS_H: f32 = 280.0;
 const PREVIEW_PADDING: f32 = 16.0;
-const PREVIEW_MIN_TILE_W: f32 = 96.0;
-const PREVIEW_MIN_TILE_H: f32 = 64.0;
 const ISLAND_TRACK_INSET: f32 = 6.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +32,69 @@ pub struct MonitorPreviewRect {
     pub y: f32,
     pub width: f32,
     pub height: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MonitorLayout {
+    pub canvas_height: f32,
+    pub rects: Vec<MonitorPreviewRect>,
+}
+
+/// Single per-render snapshot of authoritative Dock and Dynamic Island roles across
+/// all connected monitors so neither policy is recomputed per monitor tile.
+struct DisplaysSnapshot {
+    dock_roles: Vec<MonitorDockRole>,
+    island_active: Vec<bool>,
+    selected_idx: Option<usize>,
+}
+
+impl DisplaysSnapshot {
+    fn build(
+        monitors: &[MonitorInfo],
+        settings: &DockSettings,
+        selected_display: Option<&str>,
+    ) -> Self {
+        let dock_resolved = resolve_dock_monitors(monitors, settings);
+        let dock_roles: Vec<MonitorDockRole> = monitors
+            .iter()
+            .map(|mon| {
+                match dock_resolved
+                    .iter()
+                    .find(|(candidate, _)| monitor_matches_target(candidate, &mon.device_name))
+                {
+                    Some((_, true)) => MonitorDockRole::Main,
+                    Some((_, false)) if settings.mirror_main_dock => MonitorDockRole::Mirrored,
+                    Some((_, false)) => MonitorDockRole::Secondary,
+                    None => MonitorDockRole::None,
+                }
+            })
+            .collect();
+
+        let focus_filter = settings.focus_mode;
+        let show_focus_widgets = settings.dynamic_island_show_focus_widgets();
+        let active_widget_ids: Vec<String> = widgets::active_widgets(settings)
+            .into_iter()
+            .map(|w| w.id.to_owned())
+            .filter(|id| !focus_filter || (show_focus_widgets && is_focus_mode_widget(id)))
+            .collect();
+        let island_resolved =
+            resolve_dynamic_island_displays(monitors, settings, &active_widget_ids);
+        let island_active: Vec<bool> = monitors
+            .iter()
+            .map(|mon| {
+                island_resolved
+                    .iter()
+                    .any(|(candidate, _)| monitor_matches_target(candidate, &mon.device_name))
+            })
+            .collect();
+
+        let selected_idx = resolve_selected_display_index(selected_display, monitors, settings);
+        Self {
+            dock_roles,
+            island_active,
+            selected_idx,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -103,19 +167,23 @@ pub fn saved_target_disconnected(
 }
 
 /// Normalizes real Windows monitor bounds (including negative coordinates, portrait
-/// orientations, stacked layouts, and mixed aspect ratios) into responsive preview rects.
+/// orientations, stacked layouts, and mixed aspect ratios) using a single uniform scale
+/// so real aspect ratios, relative positions, and non-overlap are strictly preserved.
 pub fn compute_monitor_layout(
     monitors: &[MonitorInfo],
     canvas_w: f32,
-    canvas_h: f32,
-) -> Vec<MonitorPreviewRect> {
+    max_canvas_h: f32,
+) -> MonitorLayout {
     if monitors.is_empty()
         || !canvas_w.is_finite()
-        || !canvas_h.is_finite()
+        || !max_canvas_h.is_finite()
         || canvas_w <= 0.0
-        || canvas_h <= 0.0
+        || max_canvas_h <= 0.0
     {
-        return Vec::new();
+        return MonitorLayout {
+            canvas_height: PREVIEW_MIN_CANVAS_H,
+            rects: Vec::new(),
+        };
     }
 
     let min_x = monitors.iter().map(|m| m.left).min().unwrap_or(0) as f32;
@@ -134,42 +202,39 @@ pub fn compute_monitor_layout(
     let bbox_w = (max_x - min_x).max(1.0);
     let bbox_h = (max_y - min_y).max(1.0);
     let inner_w = (canvas_w - PREVIEW_PADDING * 2.0).max(1.0);
-    let inner_h = (canvas_h - PREVIEW_PADDING * 2.0).max(1.0);
-
-    // Keep a single display comfortably proportioned rather than stretching wall-to-wall.
     let target_w = if monitors.len() == 1 {
         inner_w.min(320.0)
     } else {
         inner_w
     };
+
+    let max_h = max_canvas_h.max(PREVIEW_MIN_CANVAS_H);
+    let natural_h = target_w * (bbox_h / bbox_w) + PREVIEW_PADDING * 2.0;
+    let canvas_height = natural_h.clamp(PREVIEW_MIN_CANVAS_H, max_h);
+    let inner_h = (canvas_height - PREVIEW_PADDING * 2.0).max(1.0);
+
     let scale = (target_w / bbox_w).min(inner_h / bbox_h);
     let scaled_w = bbox_w * scale;
     let scaled_h = bbox_h * scale;
     let offset_x = (canvas_w - scaled_w) * 0.5;
-    let offset_y = (canvas_h - scaled_h) * 0.5;
+    let offset_y = (canvas_height - scaled_h) * 0.5;
 
-    let min_tile_w = PREVIEW_MIN_TILE_W.min(inner_w);
-    let min_tile_h = PREVIEW_MIN_TILE_H.min(inner_h);
-
-    monitors
+    let rects = monitors
         .iter()
         .enumerate()
-        .map(|(index, mon)| {
-            let raw_w = (mon.width() as f32 * scale).max(min_tile_w).min(inner_w);
-            let raw_h = (mon.height() as f32 * scale).max(min_tile_h).min(inner_h);
-            let raw_x = offset_x + (mon.left as f32 - min_x) * scale;
-            let raw_y = offset_y + (mon.top as f32 - min_y) * scale;
-            let max_left = (canvas_w - PREVIEW_PADDING - raw_w).max(PREVIEW_PADDING);
-            let max_top = (canvas_h - PREVIEW_PADDING - raw_h).max(PREVIEW_PADDING);
-            MonitorPreviewRect {
-                index,
-                x: raw_x.clamp(PREVIEW_PADDING, max_left),
-                y: raw_y.clamp(PREVIEW_PADDING, max_top),
-                width: raw_w,
-                height: raw_h,
-            }
+        .map(|(index, mon)| MonitorPreviewRect {
+            index,
+            x: offset_x + (mon.left as f32 - min_x) * scale,
+            y: offset_y + (mon.top as f32 - min_y) * scale,
+            width: mon.width() as f32 * scale,
+            height: mon.height() as f32 * scale,
         })
-        .collect()
+        .collect();
+
+    MonitorLayout {
+        canvas_height,
+        rects,
+    }
 }
 
 /// Computes the effective normalized horizontal position (`0.0..=1.0`) of the Dynamic Island
@@ -187,30 +252,92 @@ pub fn effective_island_horizontal_ratio(settings: &DockSettings, monitor: &Moni
         })
 }
 
-/// Maps a pointer x-coordinate inside a monitor preview track to a quantized `0.0..=1.0`
-/// Dynamic Island horizontal ratio, taking the capsule width and edge insets into account.
-pub fn island_drag_ratio_from_pointer(
+/// Returns the grab offset inside the Dynamic Island capsule when `pointer_x` lands on
+/// the capsule itself (preventing an initial jump on drag), or `None` when the pointer
+/// clicked elsewhere on the track.
+pub fn island_grab_offset_on_capsule(
     pointer_x: f32,
+    track_left: f32,
     track_w: f32,
     capsule_w: f32,
     inset: f32,
+    current_ratio: f32,
+) -> Option<f32> {
+    if !(pointer_x.is_finite()
+        && track_left.is_finite()
+        && track_w.is_finite()
+        && capsule_w.is_finite()
+        && inset.is_finite()
+        && current_ratio.is_finite())
+    {
+        return None;
+    }
+    let usable = (track_w - capsule_w - inset * 2.0).max(0.0);
+    let capsule_left = track_left + inset + usable * current_ratio.clamp(0.0, 1.0);
+    let capsule_right = capsule_left + capsule_w;
+    if pointer_x >= capsule_left && pointer_x <= capsule_right {
+        Some((pointer_x - capsule_left).clamp(0.0, capsule_w))
+    } else {
+        None
+    }
+}
+
+/// Maps a pointer x-coordinate and preserved `grab_offset` inside the capsule to a
+/// clamped, 1%-quantized `0.0..=1.0` Dynamic Island horizontal ratio.
+pub fn island_ratio_from_drag(
+    pointer_x: f32,
+    track_left: f32,
+    track_w: f32,
+    capsule_w: f32,
+    inset: f32,
+    grab_offset: f32,
 ) -> f32 {
-    if !pointer_x.is_finite()
-        || !track_w.is_finite()
-        || !capsule_w.is_finite()
-        || !inset.is_finite()
+    if !(pointer_x.is_finite()
+        && track_left.is_finite()
+        && track_w.is_finite()
+        && capsule_w.is_finite()
+        && inset.is_finite()
+        && grab_offset.is_finite())
     {
         return 0.5;
     }
     let usable = (track_w - capsule_w - inset * 2.0).max(1.0);
-    let raw = ((pointer_x - inset - capsule_w * 0.5) / usable).clamp(0.0, 1.0);
+    let next_left = pointer_x - grab_offset;
+    let raw = ((next_left - track_left - inset) / usable).clamp(0.0, 1.0);
     (raw * 100.0).round() / 100.0
 }
 
+/// Computes the dock preview bar's proportional span along its edge from the real
+/// `DockWidthMode`, `full_width`, and monitor DIP span (without starting any renderer).
+pub fn preview_dock_bar_fraction(
+    settings: &DockSettings,
+    monitor: &MonitorInfo,
+    edge: DockEdge,
+) -> f32 {
+    let span_dips = match edge {
+        DockEdge::Bottom => monitor.width() as f32 / monitor.dpi_scale.max(0.5),
+        DockEdge::Left | DockEdge::Right => monitor.height() as f32 / monitor.dpi_scale.max(0.5),
+    }
+    .max(1.0);
+
+    match settings.dock_width_mode {
+        DockWidthMode::Fill => 0.92,
+        DockWidthMode::Percent => (settings.dock_width_percent as f32 / 100.0).clamp(0.24, 0.92),
+        DockWidthMode::Pixels => (settings.dock_width_pixels as f32 / span_dips).clamp(0.24, 0.92),
+        DockWidthMode::Auto => {
+            if settings.full_width {
+                0.92
+            } else {
+                0.56
+            }
+        }
+    }
+}
+
 fn preview_capsule_width(tile_w: f32) -> f32 {
-    (tile_w * 0.30)
-        .clamp(26.0, 68.0)
-        .min((tile_w - 16.0).max(16.0))
+    (tile_w * 0.28)
+        .clamp(22.0, 64.0)
+        .min((tile_w - ISLAND_TRACK_INSET * 2.0).max(14.0))
 }
 
 impl SettingsView {
@@ -224,30 +351,18 @@ impl SettingsView {
         let single_monitor = monitors.len() <= 1;
         let di_disabled = !self.settings.dynamic_island_enable;
         let follow_mouse = self.settings.dynamic_island_follow_mouse();
-        let selected_idx = resolve_selected_display_index(
-            self.selected_display.as_deref(),
-            monitors,
-            &self.settings,
-        );
-
-        let focus_filter = self.settings.focus_mode;
-        let show_focus_widgets = self.settings.dynamic_island_show_focus_widgets();
-        let active_widget_ids: Vec<String> = widgets::active_widgets(&self.settings)
-            .into_iter()
-            .map(|w| w.id.to_owned())
-            .filter(|id| !focus_filter || (show_focus_widgets && is_focus_mode_widget_id(id)))
-            .collect();
-        let island_displays =
-            resolve_dynamic_island_displays(monitors, &self.settings, &active_widget_ids);
+        let snapshot =
+            DisplaysSnapshot::build(monitors, &self.settings, self.selected_display.as_deref());
+        let selected_idx = snapshot.selected_idx;
 
         let canvas_w = (content_width - ROW_INSET * 2.0).clamp(280.0, 760.0);
-        let rects = compute_monitor_layout(monitors, canvas_w, PREVIEW_CANVAS_H);
+        let layout = compute_monitor_layout(monitors, canvas_w, PREVIEW_MAX_CANVAS_H);
         let dock_edge = effective_edge(&self.settings);
 
         let mut canvas = div()
             .relative()
             .w_full()
-            .h(px(PREVIEW_CANVAS_H))
+            .h(px(layout.canvas_height))
             .rounded(px(10.0))
             .border_1()
             .border_color(rgba(t.border))
@@ -255,22 +370,25 @@ impl SettingsView {
             .overflow_hidden();
 
         let monitor_devices: Vec<String> = monitors.iter().map(|m| m.device_name.clone()).collect();
-        for rect in rects {
+        for rect in layout.rects {
             let mon = &monitors[rect.index];
             let is_selected = selected_idx == Some(rect.index);
-            let dock_role = monitor_dock_role(mon, monitors, &self.settings);
-            let island_active = if follow_mouse {
-                !di_disabled
+            let dock_role = snapshot.dock_roles[rect.index];
+            // In follow-mouse mode the runtime owns a single moving HWND: show it once
+            // on the selected display with a follow-cursor marker rather than duplicating
+            // capsules across every monitor.
+            let show_follow_marker = follow_mouse && !di_disabled && is_selected;
+            let show_per_monitor_island =
+                !follow_mouse && !di_disabled && snapshot.island_active[rect.index];
+            let show_island_capsule = show_follow_marker || show_per_monitor_island;
+            let ratio = if show_follow_marker {
+                0.5
             } else {
-                island_displays
-                    .iter()
-                    .any(|(candidate, _)| monitor_matches_target(candidate, &mon.device_name))
+                effective_island_horizontal_ratio(&self.settings, mon)
             };
-            let ratio = effective_island_horizontal_ratio(&self.settings, mon);
             let capsule_w = preview_capsule_width(rect.width);
             let capsule_left = ISLAND_TRACK_INSET
                 + (rect.width - capsule_w - ISLAND_TRACK_INSET * 2.0).max(0.0) * ratio;
-            let island_drag_enabled = !di_disabled && !follow_mouse && island_active;
 
             let device = mon.device_name.clone();
             let select_device = device.clone();
@@ -293,7 +411,7 @@ impl SettingsView {
                 .top(px(rect.y))
                 .w(px(rect.width))
                 .h(px(rect.height))
-                .rounded(px(9.0))
+                .rounded(px(8.0))
                 .bg(rgba(if is_selected {
                     t.accent_soft
                 } else {
@@ -342,8 +460,12 @@ impl SettingsView {
                     }
                 }));
 
-            // Dynamic Island visual indicator + interactive drag track along the top edge.
-            if island_active {
+            // Single coordinate-based Dynamic Island track along the top edge.
+            if show_island_capsule {
+                let track_bounds: Rc<Cell<Option<(f32, f32)>>> = Rc::new(Cell::new(None));
+                let grab_offset: Rc<Cell<f32>> = Rc::new(Cell::new(capsule_w * 0.5));
+                let measure_bounds = track_bounds.clone();
+
                 let mut track = div()
                     .id(SharedString::from(format!(
                         "display-island-track-{}",
@@ -354,14 +476,27 @@ impl SettingsView {
                     .left(px(0.0))
                     .right(px(0.0))
                     .h(px(22.0))
-                    // Subtle center alignment tick.
+                    .child(
+                        gpui::canvas(
+                            move |bounds, _, _| {
+                                measure_bounds.set(Some((
+                                    f32::from(bounds.origin.x),
+                                    f32::from(bounds.size.width).max(1.0),
+                                )));
+                            },
+                            |_, (), _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    // Center alignment hairline.
                     .child(
                         div()
                             .absolute()
                             .top(px(0.0))
                             .left(px(rect.width * 0.5 - 0.5))
                             .w(px(1.0))
-                            .h(px(14.0))
+                            .h(px(13.0))
                             .bg(rgba(t.separator)),
                     )
                     .child(
@@ -372,85 +507,109 @@ impl SettingsView {
                             .w(px(capsule_w))
                             .h(px(8.0))
                             .rounded(px(4.0))
-                            .bg(rgba(if follow_mouse {
+                            .bg(rgba(if show_follow_marker {
                                 t.line_strong
                             } else {
                                 t.accent
-                            })),
+                            }))
+                            .when(show_follow_marker, |el| {
+                                el.border_1().border_color(rgba(t.accent))
+                            }),
                     );
 
-                if island_drag_enabled {
-                    let drag_device = device.clone();
-                    let drag_payload = IslandCapsuleDrag {
-                        device: device.clone(),
-                        capsule_w,
-                    };
-                    let mut cells = div().absolute().inset_0().flex();
-                    for step in 0..=20 {
-                        let target = step as f32 / 20.0;
-                        let click_device = device.clone();
-                        cells = cells.child(
-                            div()
-                                .id(SharedString::from(format!(
-                                    "display-island-step-{}-{step}",
-                                    rect.index
-                                )))
-                                .flex_1()
-                                .h_full()
-                                .cursor_ew_resize()
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.selected_display = Some(click_device.clone());
+                if show_per_monitor_island {
+                    let down_bounds = track_bounds;
+                    let down_grab = grab_offset.clone();
+                    let down_device = device.clone();
+                    let drag_start_device = device.clone();
+                    let drag_move_device = device.clone();
+
+                    track = track
+                        .cursor_ew_resize()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                this.selected_display = Some(down_device.clone());
+                                if let Some((left, width)) = down_bounds.get() {
+                                    let pointer_x = f32::from(ev.position.x);
+                                    if let Some(offset) = island_grab_offset_on_capsule(
+                                        pointer_x,
+                                        left,
+                                        width,
+                                        capsule_w,
+                                        ISLAND_TRACK_INSET,
+                                        ratio,
+                                    ) {
+                                        // Preserving the grab point inside the capsule prevents an
+                                        // initial jump when the user starts dragging.
+                                        down_grab.set(offset);
+                                        cx.notify();
+                                    } else {
+                                        // Direct click on the track moves the capsule center there.
+                                        let center_offset = capsule_w * 0.5;
+                                        down_grab.set(center_offset);
+                                        let next = island_ratio_from_drag(
+                                            pointer_x,
+                                            left,
+                                            width,
+                                            capsule_w,
+                                            ISLAND_TRACK_INSET,
+                                            center_offset,
+                                        );
                                         if this
                                             .settings
-                                            .dynamic_island_horizontal_ratio(&click_device)
-                                            != Some(target)
+                                            .dynamic_island_horizontal_ratio(&down_device)
+                                            .is_none_or(|cur| (cur - next).abs() >= 0.005)
                                         {
                                             this.settings.set_dynamic_island_horizontal_ratio(
-                                                &click_device,
-                                                &click_device,
-                                                target,
+                                                &down_device,
+                                                &down_device,
+                                                next,
                                             );
                                             this.auto_save(cx);
                                         } else {
                                             cx.notify();
                                         }
-                                        cx.stop_propagation();
-                                    }),
-                                ),
-                        );
-                    }
-                    track = track
-                        .cursor_ew_resize()
-                        .child(cells)
-                        .on_drag(drag_payload, |_, _, _, cx| cx.new(|_| gpui::Empty))
+                                    }
+                                }
+                            }),
+                        )
+                        .on_drag(
+                            IslandCapsuleDrag {
+                                device: drag_start_device,
+                                capsule_w,
+                            },
+                            |_, _, _, cx| cx.new(|_| gpui::Empty),
+                        )
                         .on_drag_move::<IslandCapsuleDrag>(cx.listener(
                             move |this, ev: &gpui::DragMoveEvent<IslandCapsuleDrag>, _, cx| {
                                 let payload = ev.drag(cx);
-                                if !payload.device.eq_ignore_ascii_case(&drag_device) {
+                                if !payload.device.eq_ignore_ascii_case(&drag_move_device) {
                                     return;
                                 }
-                                let track_w = f32::from(ev.bounds.size.width).max(1.0);
-                                let pointer_x = f32::from(ev.event.position.x - ev.bounds.origin.x);
-                                let next = island_drag_ratio_from_pointer(
+                                let left = f32::from(ev.bounds.origin.x);
+                                let width = f32::from(ev.bounds.size.width).max(1.0);
+                                let pointer_x = f32::from(ev.event.position.x);
+                                let next = island_ratio_from_drag(
                                     pointer_x,
-                                    track_w,
+                                    left,
+                                    width,
                                     payload.capsule_w,
                                     ISLAND_TRACK_INSET,
+                                    grab_offset.get(),
                                 );
-                                this.selected_display = Some(drag_device.clone());
+                                this.selected_display = Some(drag_move_device.clone());
                                 if this
                                     .settings
-                                    .dynamic_island_horizontal_ratio(&drag_device)
+                                    .dynamic_island_horizontal_ratio(&drag_move_device)
                                     .is_none_or(|cur| (cur - next).abs() >= 0.005)
                                 {
                                     this.settings.set_dynamic_island_horizontal_ratio(
-                                        &drag_device,
-                                        &drag_device,
+                                        &drag_move_device,
+                                        &drag_move_device,
                                         next,
                                     );
-                                    this.auto_save(cx);
+                                    this.live_save(cx);
                                 }
                             },
                         ));
@@ -458,7 +617,7 @@ impl SettingsView {
                 tile = tile.child(track);
             }
 
-            // Effective Dock bar indicator matching `dock_edge` and `dock_role`.
+            // Effective Dock bar indicator reflecting width mode, Full Width, edge, and role.
             if dock_role != MonitorDockRole::None {
                 let dock_color = match dock_role {
                     MonitorDockRole::Main => t.accent,
@@ -466,57 +625,65 @@ impl SettingsView {
                     MonitorDockRole::Secondary => t.line_strong,
                     MonitorDockRole::None => 0,
                 };
+                let frac = preview_dock_bar_fraction(&self.settings, mon, dock_edge);
                 let dock_bar = match dock_edge {
                     DockEdge::Bottom => {
-                        let bar_w = (rect.width * 0.52).clamp(28.0, 96.0);
+                        let bar_w = (rect.width * frac).clamp(18.0, (rect.width - 8.0).max(10.0));
                         div()
                             .absolute()
-                            .bottom(px(5.0))
+                            .bottom(px(4.0))
                             .left(px((rect.width - bar_w) * 0.5))
                             .w(px(bar_w))
-                            .h(px(6.0))
-                            .rounded(px(3.0))
+                            .h(px(5.0))
+                            .rounded(px(2.5))
                             .bg(rgba(dock_color))
                     }
                     DockEdge::Left => {
-                        let bar_h = (rect.height * 0.52).clamp(24.0, 76.0);
+                        let bar_h = (rect.height * frac).clamp(18.0, (rect.height - 8.0).max(10.0));
                         div()
                             .absolute()
-                            .left(px(5.0))
+                            .left(px(4.0))
                             .top(px((rect.height - bar_h) * 0.5))
-                            .w(px(6.0))
+                            .w(px(5.0))
                             .h(px(bar_h))
-                            .rounded(px(3.0))
+                            .rounded(px(2.5))
                             .bg(rgba(dock_color))
                     }
                     DockEdge::Right => {
-                        let bar_h = (rect.height * 0.52).clamp(24.0, 76.0);
+                        let bar_h = (rect.height * frac).clamp(18.0, (rect.height - 8.0).max(10.0));
                         div()
                             .absolute()
-                            .right(px(5.0))
+                            .right(px(4.0))
                             .top(px((rect.height - bar_h) * 0.5))
-                            .w(px(6.0))
+                            .w(px(5.0))
                             .h(px(bar_h))
-                            .rounded(px(3.0))
+                            .rounded(px(2.5))
                             .bg(rgba(dock_color))
                     }
                 };
                 tile = tile.child(dock_bar);
             }
 
-            // Center label: monitor number, device label, resolution, and concise role markers.
+            // Adaptive center label so narrow/many-monitor tiles stay legible without clipping.
+            let friendly = monitor_display_name(mon, &self.display_friendly_names);
             let dpi_pct = (mon.dpi_scale * 100.0).round() as i32;
             let meta_line = if dpi_pct != 100 {
                 format!("{}×{} · {}%", mon.width(), mon.height(), dpi_pct)
             } else {
                 format!("{}×{}", mon.width(), mon.height())
             };
+            let title_text = if rect.width >= 104.0 {
+                format!("{} · {friendly}", rect.index + 1)
+            } else {
+                format!("{}", rect.index + 1)
+            };
+
             let mut center = div()
                 .w_full()
                 .h_full()
-                .px(px(8.0))
-                .pt(px(18.0))
-                .pb(px(14.0))
+                .px(px(6.0))
+                .pt(px(16.0))
+                .pb(px(12.0))
                 .flex()
                 .flex_col()
                 .items_center()
@@ -528,17 +695,20 @@ impl SettingsView {
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgba(t.text_primary))
                         .truncate()
-                        .child(format!("{} · {}", rect.index + 1, mon.display_label())),
-                )
-                .child(
+                        .child(title_text),
+                );
+
+            if rect.height >= 64.0 && rect.width >= 88.0 {
+                center = center.child(
                     div()
                         .text_size(px(fonts::scaled_size(10.5)))
                         .text_color(rgba(t.text_secondary))
                         .truncate()
                         .child(meta_line),
                 );
+            }
 
-            if rect.height >= 88.0 {
+            if rect.height >= 92.0 && rect.width >= 112.0 {
                 let mut tags = div()
                     .flex()
                     .flex_wrap()
@@ -615,8 +785,7 @@ impl SettingsView {
                         loc::t("WirelessBatteryRefresh"),
                         ButtonVariant::Secondary,
                         cx.listener(|this, _, _, cx| {
-                            this.display_monitors = win32::enumerate_monitors();
-                            cx.notify();
+                            this.refresh_display_monitors(cx);
                         }),
                     )),
             )
@@ -632,12 +801,13 @@ impl SettingsView {
             && let Some(sel) = monitors.get(idx)
         {
             let sel_device = sel.device_name.clone();
-            let sel_dock_role = monitor_dock_role(sel, monitors, &self.settings);
+            let sel_friendly = monitor_display_name(sel, &self.display_friendly_names);
+            let sel_dock_role = snapshot.dock_roles[idx];
             let sel_dpi = (sel.dpi_scale * 100.0).round() as i32;
             let sel_summary = format!(
                 "{} · {} ({}×{}, {}%)",
                 idx + 1,
-                sel.display_label(),
+                sel_friendly,
                 sel.width(),
                 sel.height(),
                 sel_dpi
@@ -750,11 +920,47 @@ impl SettingsView {
                 target_controls,
             ));
 
-            // Per-monitor Dynamic Island enabled toggle (separate from widget placement).
-            let sel_island_active =
-                is_dynamic_island_active_on_monitor(monitors, &self.settings, &sel_device);
+            // Per-monitor Dynamic Island toggle with optional return-to-automatic Reset.
+            let sel_island_active = snapshot.island_active[idx];
+            let has_override = self
+                .settings
+                .dynamic_island_display_override(&sel_device)
+                .is_some();
             let island_toggle_enabled = !di_disabled && !follow_mouse;
             let toggle_device = sel_device.clone();
+            let clear_device = sel_device.clone();
+            let mut island_toggle_controls =
+                div().flex().items_center().gap(px(8.0)).flex_shrink_0();
+            if has_override {
+                island_toggle_controls = island_toggle_controls.child(button_with_state(
+                    "display-island-override-reset",
+                    t,
+                    loc::t("Reset"),
+                    ButtonVariant::Secondary,
+                    island_toggle_enabled,
+                    cx.listener(move |this, _, _, cx| {
+                        this.settings
+                            .clear_dynamic_island_display_override(&clear_device);
+                        this.auto_save(cx);
+                    }),
+                ));
+            }
+            island_toggle_controls = island_toggle_controls.child(ios_switch(
+                "display-island-enabled",
+                t,
+                sel_island_active,
+                cx.listener(move |this, _, _, cx| {
+                    if !this.settings.dynamic_island_enable
+                        || this.settings.dynamic_island_follow_mouse()
+                    {
+                        return;
+                    }
+                    let next = !sel_island_active;
+                    this.settings
+                        .set_dynamic_island_display_enabled(&toggle_device, next);
+                    this.auto_save(cx);
+                }),
+            ));
             selected_rows.push(
                 dim_when(
                     !island_toggle_enabled,
@@ -763,26 +969,7 @@ impl SettingsView {
                         Some("\u{E8A1}"),
                         loc::t("DisplayIslandEnabled"),
                         loc::t("DisplayIslandEnabledDesc"),
-                        ios_switch(
-                            "display-island-enabled",
-                            t,
-                            sel_island_active,
-                            cx.listener(move |this, _, _, cx| {
-                                if !this.settings.dynamic_island_enable
-                                    || this.settings.dynamic_island_follow_mouse()
-                                {
-                                    return;
-                                }
-                                let next = !is_dynamic_island_active_on_monitor(
-                                    &this.display_monitors,
-                                    &this.settings,
-                                    &toggle_device,
-                                );
-                                this.settings
-                                    .set_dynamic_island_display_enabled(&toggle_device, next);
-                                this.auto_save(cx);
-                            }),
-                        ),
+                        island_toggle_controls,
                     ),
                 )
                 .into_any_element(),
@@ -892,7 +1079,7 @@ impl SettingsView {
                 .into_any_element(),
             );
 
-            // Per-display Dynamic Island widget placements (reuses the single shared placement model).
+            // Shared Dynamic Island widget placement list (reuses drawer dropdown builder).
             let active_widgets = widgets::active_widgets(&self.settings);
             if !active_widgets.is_empty() {
                 let mut widget_rows = div()
@@ -924,45 +1111,6 @@ impl SettingsView {
 
                 for widget in active_widgets {
                     let wid = widget.id;
-                    let current_placement = self
-                        .settings
-                        .dynamic_island_placements
-                        .iter()
-                        .find(|(k, _)| dynamic_island::same_widget_id(k, wid))
-                        .map(|(_, v)| v.clone());
-                    let choices = widget_placement_choices(monitors);
-                    let opts: Vec<DropdownOption> = choices
-                        .into_iter()
-                        .map(|(target, label)| {
-                            let selected = match (&current_placement, &target) {
-                                (None, None) => true,
-                                (Some(cur), Some(tgt)) => cur.eq_ignore_ascii_case(tgt),
-                                _ => false,
-                            };
-                            let entity = cx.entity().downgrade();
-                            DropdownOption {
-                                label: SharedString::from(label),
-                                flag_path: None,
-                                glyph: None,
-                                selected,
-                                on_select: std::rc::Rc::new(move |_win, app| {
-                                    let _ = entity.update(app, |this, cx| {
-                                        this.open_dropdown = None;
-                                        if !apply_widget_island_placement(
-                                            &mut this.settings,
-                                            wid,
-                                            target.as_deref(),
-                                        ) {
-                                            cx.notify();
-                                            return;
-                                        }
-                                        this.auto_save(cx);
-                                    });
-                                }),
-                            }
-                        })
-                        .collect();
-
                     widget_rows = widget_rows.child(
                         div()
                             .w_full()
@@ -985,10 +1133,10 @@ impl SettingsView {
                                             .child(widgets::widget_name(wid)),
                                     ),
                             )
-                            .child(self.make_dropdown(
+                            .child(self.render_widget_placement_dropdown(
                                 format!("display-widget-place-{wid}"),
+                                wid,
                                 t,
-                                opts,
                                 cx,
                             )),
                     );
@@ -1157,13 +1305,4 @@ impl SettingsView {
 
         cards
     }
-}
-
-fn is_focus_mode_widget_id(id: &str) -> bool {
-    matches!(
-        opentaskbar_core::settings::canonical_widget_setting_id(id)
-            .to_ascii_lowercase()
-            .as_str(),
-        "clock" | "focus"
-    )
 }
