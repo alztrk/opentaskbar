@@ -35,13 +35,15 @@ mod state;
 mod workers;
 
 pub(crate) use discovery::find_search_windows;
-pub use discovery::{exe_is_start_host, find_start_window, is_start_title, is_valid_hwnd};
+pub use discovery::{
+    exe_is_start_host, find_search_window, find_start_window, is_start_title, is_valid_hwnd,
+};
 pub use geometry::{
     canvas_local_x, compute_control_center_target, compute_flyout_target, compute_search_target,
     compute_target, hwnd_is_usable, is_full_screen_canvas, side_flyout_y,
 };
 pub use input::{
-    close_is_verified, close_start, esc_delivery, escape_inputs, escape_messages,
+    close_is_verified, close_search, close_start, esc_delivery, escape_inputs, escape_messages,
     open_fallback_needed, open_is_verified, open_start_via_syscommand,
 };
 pub use model::{Anchor, EscDelivery, FlyoutKind};

@@ -15,10 +15,18 @@ impl DockState {
     /// `HSHELL_WINDOWACTIVATED` / `HSHELL_RUDEAPPACTIVATED`) for instant close detection,
     /// app attention blink, and auto-clear on focus.
     pub(crate) fn handle_shell_hook(&mut self, event: usize, target_hwnd: usize) {
-        if target_hwnd == 0 {
+        if target_hwnd == 0
+            && !matches!(
+                event,
+                HSHELL_WINDOWACTIVATED_CODE | HSHELL_RUDEAPPACTIVATED_CODE
+            )
+        {
             return;
         }
         match event {
+            HSHELL_WINDOWCREATED_CODE => {
+                self.request_window_snapshot_for_creation();
+            }
             HSHELL_WINDOWDESTROYED_CODE => {
                 if self.is_suspended() || self.drag.is_some() {
                     return;
@@ -60,10 +68,28 @@ impl DockState {
                 }
             }
             HSHELL_WINDOWACTIVATED_CODE | HSHELL_RUDEAPPACTIVATED_CODE => {
+                // Activation must update both the old and new active slots, even
+                // when the new foreground window is not represented in the dock.
+                if self.is_suspended() {
+                    return;
+                }
+                let mut changed = self.sync_slots(true);
+                // A queued activation can be stale by the time it is handled.
+                // SAFETY: GetForegroundWindow only reads the live foreground HWND.
+                if target_hwnd != unsafe { GetForegroundWindow() } as usize {
+                    if changed {
+                        self.ensure_animation();
+                        self.update_visuals();
+                    }
+                    return;
+                }
                 let Some(idx) = self.find_slot_index_for_hwnd(target_hwnd) else {
+                    if changed {
+                        self.ensure_animation();
+                        self.update_visuals();
+                    }
                     return;
                 };
-                let mut changed = false;
                 let (launch_path, real_exe, candidates) = {
                     let slot = &self.slots[idx];
                     (

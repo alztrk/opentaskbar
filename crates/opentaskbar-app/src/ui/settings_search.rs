@@ -617,6 +617,28 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
             ),
         ],
     );
+    // AI Accounts
+    add(
+        SettingsPage::AiAccounts,
+        "AiAccountsHeading",
+        &[
+            (
+                "AiUsageCursorAccountLabel",
+                "SettingDescAiUsageCursorAccount",
+                "cursor oauth pkce sign in account ai",
+            ),
+            (
+                "AiUsageApiKeyLabel",
+                "AiUsageApiKeyPlaceholder",
+                "api key token dpapi claude codex opencode copilot deepseek openrouter cursor ai account",
+            ),
+            (
+                "AiUsageAccountLabel",
+                "SettingDescAiUsageAccount",
+                "ai accounts provider connection test claude codex opencode copilot deepseek openrouter cursor",
+            ),
+        ],
+    );
     // Preferences
     add(
         SettingsPage::Shortcuts,
@@ -915,8 +937,8 @@ settings_rows! {
         ("SearchLabelDockHotkey", "DockHotkey", &["capture", "shortcut", "key"]),
         ("SearchLabelToggleIslandHotkey", "IslandToggleHotkey", &["capture", "shortcut", "island", "toggle"]),
     ],
-    ("Preferences", "LauncherAccounts") => [
-        ("SearchLabelCursorSignIn", "CursorAuth", &["oauth", "pkce", "ai", "account"]),
+    ("AiAccountsHeading", "LauncherAccounts") => [
+        ("SearchLabelCursorSignIn", "CursorAuth", &["oauth", "pkce", "ai", "account", "api key"]),
     ],
     ("Preferences", "Backup") => [
         ("SettingsBackup", "SettingsBackup", &["json", "export", "import"]),

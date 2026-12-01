@@ -141,42 +141,42 @@ fn scroll_top_uses_one_bound_for_keyboard_and_wheel() {
 #[test]
 fn wheel_delta_moves_rows_and_clamps_at_both_ends() {
     // The virtualized list uses a 30 px row and a 6-row viewport.
+    // GPUI delivers negative delta_y when scrolling down and positive when scrolling up.
     let (len, viewport) = (100, 6);
     assert_eq!(scroll_top_from_wheel(0, 0.0, len, viewport), 0);
     assert_eq!(
-        scroll_top_from_wheel(0, -30.0, len, viewport),
-        0,
-        "top clamps"
-    );
-    assert_eq!(
         scroll_top_from_wheel(0, 30.0, len, viewport),
-        1,
-        "one row down"
+        0,
+        "scrolling up at top clamps to 0"
     );
-    assert_eq!(scroll_top_from_wheel(0, -30.0, len, viewport), 0);
     assert_eq!(
-        scroll_top_from_wheel(2, -15.0, len, viewport),
+        scroll_top_from_wheel(0, -30.0, len, viewport),
         1,
-        "half row rounds"
+        "negative delta scrolls one row down"
     );
-    assert_eq!(scroll_top_from_wheel(2, 15.0, len, viewport), 3);
     assert_eq!(
-        scroll_top_from_wheel(3, 90.0, len, viewport),
+        scroll_top_from_wheel(2, 15.0, len, viewport),
+        1,
+        "positive half row rounds up"
+    );
+    assert_eq!(scroll_top_from_wheel(2, -15.0, len, viewport), 3);
+    assert_eq!(
+        scroll_top_from_wheel(3, -90.0, len, viewport),
         6,
-        "three rows"
+        "negative delta scrolls three rows down"
     );
     assert_eq!(
-        scroll_top_from_wheel(94, 90.0, len, viewport),
+        scroll_top_from_wheel(94, -90.0, len, viewport),
         94,
         "bottom clamps at len - viewport"
     );
     // Short list never scrolls past its last row.
-    assert_eq!(scroll_top_from_wheel(0, 300.0, 3, 6), 0);
-    assert_eq!(scroll_top_from_wheel(0, 300.0, 0, 6), 0);
-    // Monotonic: larger positive deltas never move the offset upward.
+    assert_eq!(scroll_top_from_wheel(0, -300.0, 3, 6), 0);
+    assert_eq!(scroll_top_from_wheel(0, -300.0, 0, 6), 0);
+    // Monotonic: larger negative deltas never move the offset upward.
     let mut prev = 0;
     for rows in 0..20 {
-        let top = scroll_top_from_wheel(0, rows as f32 * 30.0, len, viewport);
+        let top = scroll_top_from_wheel(0, -(rows as f32) * 30.0, len, viewport);
         assert!(top >= prev);
         prev = top;
     }

@@ -346,6 +346,12 @@ pub(crate) fn find_search_windows() -> Vec<usize> {
     windows
 }
 
+/// Returns the largest currently live Search flyout window, if any.
+#[must_use]
+pub fn find_search_window() -> Option<usize> {
+    largest_window(find_search_windows())
+}
+
 /// Control Center is a specific window class; the PID check keeps a spoofed
 /// class name from authorizing a move of an unrelated application.
 pub(crate) fn find_control_center_window() -> Option<usize> {

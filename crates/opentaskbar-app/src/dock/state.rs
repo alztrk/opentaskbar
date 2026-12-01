@@ -479,6 +479,8 @@ pub struct DockState {
     /// Worker replies to `enumerate_windows_async`; the UI thread only drains them.
     pub(crate) window_snapshot_rx: Option<mpsc::Receiver<Vec<RunningWindow>>>,
     pub(crate) window_snapshot_in_flight: bool,
+    /// A creation event arrived while an enumeration was already in flight.
+    pub(crate) window_snapshot_dirty: bool,
     pub(crate) last_window_snapshot: Option<Instant>,
     /// Mouse-driven chip rebuilds collapse into one per frame budget.
     pub(crate) last_widget_refresh: Option<Instant>,
@@ -593,6 +595,9 @@ pub struct DockState {
     /// Start-menu state sampled on pointer down (cached, no UI-thread EnumWindows).
     /// The open/close decision is made from this snapshot alone on pointer up.
     pub(crate) pressed_shell_start_was_open: bool,
+    /// Search flyout state sampled on pointer down so a second click dismisses
+    /// Search instead of reopening it after Windows light-dismisses on focus loss.
+    pub(crate) pressed_shell_search_was_open: bool,
     /// Last real application foreground before Start opened. A Start window that
     /// is foreground at press time is never stored as a restore target.
     pub(crate) start_restore_hwnd: usize,
@@ -1043,6 +1048,7 @@ impl DockState {
             running_windows: initial_running,
             window_snapshot_rx: None,
             window_snapshot_in_flight: false,
+            window_snapshot_dirty: false,
             last_window_snapshot: None,
             last_widget_refresh: None,
             is_secondary,
@@ -1131,6 +1137,7 @@ impl DockState {
             pressed_idx: None,
             pressed_shell: None,
             pressed_shell_start_was_open: false,
+            pressed_shell_search_was_open: false,
             start_restore_hwnd: 0,
             flyout_focus_return: 0,
             start_toggle_last: None,

@@ -345,15 +345,6 @@ pub struct DynamicIslandWindow {
     pub(crate) is_dragging: bool,
     pub(crate) drag_start_x: f32,
     pub(crate) drag_start_page: usize,
-    /// Island move gesture (distinct from the horizontal page drag). True once
-    /// the press travelled past the move threshold on a non-interactive part.
-    pub(crate) move_drag_active: bool,
-    /// Screen-space cursor position when the press began.
-    pub(crate) move_start_cursor: (i32, i32),
-    /// HWND origin when the press began; the drag delta is applied to it.
-    pub(crate) move_start_origin: (i32, i32),
-    /// Monitor selected as the drop target while the move is in progress.
-    pub(crate) move_target_device: Option<String>,
     /// Manager key (`FOLLOW_MOUSE_KEY` or a lowercased device name) used to
     /// persist this island's custom landing spot.
     pub(crate) position_key: String,

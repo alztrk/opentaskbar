@@ -346,43 +346,20 @@ fn island_window_origin_ignores_non_finite_offsets() {
 }
 
 #[test]
-fn island_move_threshold_and_offset_helpers_are_pure() {
-    assert!(!island_move_threshold_reached(8, 3, 9));
-    assert!(island_move_threshold_reached(9, 0, 9));
-    assert!(island_move_threshold_reached(-2, 12, 9));
-    assert!(island_move_threshold_reached(-10, -10, 9));
-    // threshold never drops below one pixel
-    assert!(island_move_threshold_reached(1, 0, 0));
-
-    let mut monitor = island_test_monitor();
-    monitor.left = -1920;
-    monitor.top = -100;
-    monitor.dpi_scale = 1.25;
-    assert_eq!(
-        island_move_offset_dips((-1820, 25), &monitor),
-        (80.0, 100.0)
+fn island_pointer_input_does_not_move_or_save_window_position() {
+    let pointer = include_str!("../../../src/dock/dynamic_island/input/pointer.rs");
+    assert!(
+        !pointer.contains("SetWindowPos(")
+            && !pointer.contains("set_dynamic_island_custom_position(")
+            && !pointer.contains("set_dynamic_island_horizontal_ratio("),
+        "the live island must not reposition itself from pointer gestures"
     );
-}
-
-#[test]
-fn island_monitor_at_point_uses_signed_rects_and_enumeration_order() {
-    let mut left = island_test_monitor();
-    left.handle = 2;
-    left.device_name = r"\\.\DISPLAY2".to_owned();
-    left.left = -1920;
-    left.right = 0;
-    left.is_primary = false;
-    let right = island_test_monitor();
-    let monitors = [left, right];
-    assert_eq!(
-        island_monitor_at_point(&monitors, -10, 40).map(|m| m.handle),
-        Some(2)
+    assert!(
+        pointer.contains("self.is_dragging = true;")
+            && pointer.contains("self.update_page_positions_only();")
+            && pointer.contains("self.set_current_page(target, true);"),
+        "widget page swipes must remain available"
     );
-    assert_eq!(
-        island_monitor_at_point(&monitors, 10, 40).map(|m| m.handle),
-        Some(1)
-    );
-    assert_eq!(island_monitor_at_point(&monitors, 5000, 40), None);
 }
 
 #[test]
