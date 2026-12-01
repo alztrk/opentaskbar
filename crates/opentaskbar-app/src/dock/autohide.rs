@@ -218,6 +218,8 @@ impl DockState {
         }
         let pointer_busy = self.tracking_mouse
             || self.drag.is_some()
+            || self.stack_drag.is_some()
+            || self.widget_drag.is_some()
             || self
                 .preview
                 .as_deref()
@@ -275,8 +277,11 @@ impl DockState {
         // If the shell's reposition attempt finished without anchoring Start,
         // hiding the dock is the only way to guarantee no overlap remains.
         // While the attempt is pending the dock must stay put (no ~800 ms flicker).
-        let interaction_locked =
-            self.drag.is_some() || self.resize_drag.is_some() || self.scroll_pan.is_some();
+        let interaction_locked = self.drag.is_some()
+            || self.stack_drag.is_some()
+            || self.widget_drag.is_some()
+            || self.resize_drag.is_some()
+            || self.scroll_pan.is_some();
         let start_fallback = start_menu_hide_fallback(
             start_menu_open,
             anchored,

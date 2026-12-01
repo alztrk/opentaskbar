@@ -356,7 +356,9 @@ pub fn parse_full_detail(json: &str, provider_id: &str) -> Option<AiFullDetail> 
                 .map(|rem| ((100.0 - rem) / 100.0).clamp(0.0, 1.0) as f32)?;
             out.used = used;
             out.label = loc::t("AiUsageMonthly");
-            let ms = parse_reset_ms(full_str(&root, "quota_reset_date_utc").as_deref());
+            let raw_reset = full_str(&root, "quota_reset_date_utc")
+                .or_else(|| full_str(&root, "quota_reset_date"));
+            let ms = parse_reset_ms(raw_reset.as_deref());
             out.reset_unix_ms = ms;
             out.reset_text = full_reset_from_ms(ms);
             out.plan = full_plan_label(full_str(&root, "copilot_plan"));
@@ -396,8 +398,27 @@ pub fn parse_full_detail(json: &str, provider_id: &str) -> Option<AiFullDetail> 
             let total = full_pct(usage, &["totalPercentUsed", "used_percent", "used"])?;
             out.used = total;
             out.label = "30d".to_owned();
-            let start = full_unix_ms(&root, &["billingCycleStart"]);
-            let end = full_unix_ms(&root, &["billingCycleEnd"]);
+            let start = full_unix_ms(&root, &["billingCycleStart", "billing_cycle_start"])
+                .or_else(|| full_unix_ms(usage, &["billingCycleStart", "billing_cycle_start"]));
+            let end = full_unix_ms(&root, &["billingCycleEnd", "billing_cycle_end"])
+                .or_else(|| {
+                    full_unix_ms(
+                        usage,
+                        &[
+                            "billingCycleEnd",
+                            "billing_cycle_end",
+                            "resetAt",
+                            "reset_at",
+                        ],
+                    )
+                })
+                .or_else(|| {
+                    full_str(&root, "billingCycleEnd")
+                        .or_else(|| full_str(&root, "billing_cycle_end"))
+                        .or_else(|| full_str(usage, "billingCycleEnd"))
+                        .or_else(|| full_str(usage, "resetAt"))
+                        .and_then(|s| parse_reset_ms(Some(&s)))
+                });
             out.reset_unix_ms = end;
             out.reset_text = full_reset_from_ms(end);
             let seconds = match (start, end) {

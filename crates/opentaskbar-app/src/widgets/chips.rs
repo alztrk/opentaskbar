@@ -760,6 +760,11 @@ impl WidgetRuntime {
             "keyboard" => WidgetChipSpec::Keyboard {
                 code: self.current_keyboard_code(),
             },
+            "screenshot" => WidgetChipSpec::Icon {
+                // AppIcon::Scan (U+E8FE in Segoe Fluent Icons / Segoe MDL2 Assets)
+                icon: widget_icons::resolve_widget_icon(id, settings, WidgetIcon::Glyph(0xE8FE)),
+                icon_color: pal.text_primary,
+            },
             "stacks" => WidgetChipSpec::Simple {
                 // AppIcon::Folder
                 icon: widget_icons::resolve_widget_icon(id, settings, WidgetIcon::Glyph(0xE8B7)),

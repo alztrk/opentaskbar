@@ -5,7 +5,7 @@
 // Legacy lint debt in this module; new code must satisfy the workspace lints.
 #![allow(clippy::assigning_clones, clippy::redundant_closure_for_method_calls)]
 use crate::dock::*;
-use windows_sys::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, WM_CAPTURECHANGED};
 
 // HWND holding mouse capture for an active right-button gesture. Kept here
 // (rather than in `DockState`) because `WM_NCHITTEST` runs before the state
@@ -22,7 +22,6 @@ thread_local! {
 pub(crate) const CAP_LEFT: u8 = 1;
 pub(crate) const CAP_RIGHT: u8 = 2;
 pub(crate) const CAP_MIDDLE: u8 = 4;
-const WM_CAPTURECHANGED_LOCAL: u32 = 0x021D;
 
 fn apply_dock_profile(settings: &mut DockSettings, profile: &settings::DockProfile) {
     settings.apply_full_profile(profile);
@@ -360,7 +359,7 @@ pub unsafe extern "system" fn wnd_proc(
             RBUTTON_CAPTURE_OWNER.with(|owner| owner.set(hwnd as usize));
             0
         }
-        WM_CAPTURECHANGED_LOCAL => {
+        WM_CAPTURECHANGED => {
             // Capture can be lost without a matching button-up (window teardown,
             // another app calling SetCapture). Never keep claiming hit-tests.
             clear_capture();

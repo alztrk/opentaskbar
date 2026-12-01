@@ -1177,17 +1177,8 @@ impl DockState {
         if width_changed || structure_changed {
             self.sync_window_bounds();
         }
-        if self.settings.show_recycle_bin {
-            let full = widgets::is_recycle_bin_non_empty();
-            if full != self.bin_is_full {
-                self.bin_is_full = full;
-                self.bin_node.set_content(Some(if full {
-                    &self.bin_full_surf
-                } else {
-                    &self.bin_empty_surf
-                }));
-                changed = true;
-            }
+        if self.settings.show_recycle_bin && self.sync_recycle_bin_state() {
+            changed = true;
         }
         changed
     }
@@ -1591,41 +1582,17 @@ impl DockState {
         {
             self.tray_node.set_content(Some(&s));
         }
-        if let (Some((empty, empty_px)), Some((full, full_px))) = (
-            icon_cache::extract_recycle_bin_icon(false).and_then(|raw| {
-                let px = raw.width;
-                self.dcomp
-                    .create_app_icon_surface(&raw)
-                    .ok()
-                    .map(|s| (s, px))
-            }),
-            icon_cache::extract_recycle_bin_icon(true).and_then(|raw| {
-                let px = raw.width;
-                self.dcomp
-                    .create_app_icon_surface(&raw)
-                    .ok()
-                    .map(|s| (s, px))
-            }),
-        ) && empty_px == full_px
+        if let Ok((empty, empty_px)) =
+            super::state::create_recycle_bin_surface(&self.dcomp, false, glyph_px, is_dark)
         {
             self.bin_empty_surf = empty;
+            self.bin_empty_surf_px = empty_px;
+        }
+        if let Ok((full, full_px)) =
+            super::state::create_recycle_bin_surface(&self.dcomp, true, glyph_px, is_dark)
+        {
             self.bin_full_surf = full;
-            self.bin_surf_px = empty_px as f32;
-        } else {
-            if let Ok(s) = self.dcomp.create_shell_glyph_surface(
-                ShellGlyph::RecycleBinEmpty,
-                glyph_px,
-                is_dark,
-            ) {
-                self.bin_empty_surf = s;
-            }
-            if let Ok(s) =
-                self.dcomp
-                    .create_shell_glyph_surface(ShellGlyph::RecycleBinFull, glyph_px, is_dark)
-            {
-                self.bin_full_surf = s;
-            }
-            self.bin_surf_px = glyph_px as f32;
+            self.bin_full_surf_px = full_px;
         }
         self.bin_node.set_content(Some(if self.bin_is_full {
             &self.bin_full_surf

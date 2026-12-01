@@ -265,6 +265,41 @@ fn timeline_new_item_stale_and_future_timestamps() {
 }
 
 #[test]
+fn timeline_clamps_playback_at_end_instead_of_dropping_to_zero() {
+    let mut timeline = MediaTimeline::default();
+    // Track anchored at 0.0 with duration 100.0; playback runs past 100.0s and repeats same sample.
+    let s = sample("ending", 0.0, 100.0, 0.0, Some(0.0));
+    timeline.update(s.clone(), 1.0, 0.0, 0.0);
+    timeline.update(s, 1.0, 101.5, 101.5);
+    assert_eq!(timeline.position_at(101.5), 100.0);
+}
+
+#[test]
+fn timeline_from_snapshot_preserves_pre_epoch_updated_at() {
+    let now = Instant::now();
+    let started_before_epoch = now.checked_sub(Duration::from_secs(30));
+    if let Some(before) = started_before_epoch {
+        let snap = MediaSessionSnapshot {
+            title: "PreLaunch".into(),
+            source_app_id: "Spotify.exe".into(),
+            session_id: "Spotify.exe".into(),
+            playing: true,
+            position_secs_f64: 0.0,
+            duration_secs_f64: 200.0,
+            timeline_status: TimelineStatus::Ready,
+            timeline_updated_at: Some(before),
+            ..Default::default()
+        };
+        let s = timeline_from_snapshot(&snap, now);
+        assert!(
+            s.updated_at.is_some_and(|u| (u + 30.0).abs() < 0.05),
+            "expected ~-30.0s offset, got {:?}",
+            s.updated_at
+        );
+    }
+}
+
+#[test]
 fn confirm_seek_rejects_stale_smtc_echo() {
     let mut timeline = MediaTimeline::default();
     let snapshot = sample("song", 0.0, 100.0, 0.0, Some(0.0));

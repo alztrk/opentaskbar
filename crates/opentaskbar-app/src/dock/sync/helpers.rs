@@ -208,9 +208,10 @@ impl DockState {
             self.bin_bg.hide();
             1.0
         };
+        let surf_px = self.active_bin_surf_px().max(1.0);
         self.bin_node.set_rotated_transform(
-            width * glyph_scale * dpi / self.bin_surf_px,
-            height * glyph_scale * dpi / self.bin_surf_px,
+            width * glyph_scale * dpi / surf_px,
+            height * glyph_scale * dpi / surf_px,
             (x + width * (1.0 - glyph_scale) * 0.5) * dpi,
             (y + height * (1.0 - glyph_scale) * 0.5) * dpi,
             pose.angle_degrees,

@@ -16,42 +16,45 @@ const PLUS: &str = "\u{E710}";
 const CLOSE: &str = "\u{E711}";
 const CHECK: &str = "\u{E73E}";
 const SAVE: &str = "\u{E8BB}";
-const BIN_EMPTY_FLUENT: &str = "\u{E74D}";
-const BIN_EMPTY_MDL2: &str = "\u{E921}";
-const BIN_FULL: &str = "\u{E922}";
-const DELETE: &str = "\u{E923}";
+// `U+E74D` is `Delete` (trash can) in both Segoe Fluent Icons and Segoe MDL2 Assets.
+// Note: `U+E921..=U+E923` are ChromeMinimize/ChromeMaximize/ChromeRestore and must never
+// be used for Recycle Bin or Delete icons.
+const DELETE: &str = "\u{E74D}";
+const BIN_EMPTY: &str = DELETE;
+const BIN_FULL: &str = DELETE;
 
 /// One `(Fluent, MDL2)` pair per icon, indexed by `AppIcon` discriminant.
-const GLYPHS: [(&str, &str); 29] = [
-    ("\u{E721}", "\u{E721}"),           // Search
-    ("\u{E7C4}", "\u{E7C4}"),           // TaskView
-    (CHEVRON_DOWN, CHEVRON_DOWN),       // TrayChevron
-    (BIN_EMPTY_FLUENT, BIN_EMPTY_MDL2), // RecycleBinEmpty
-    (BIN_FULL, BIN_FULL),               // RecycleBinFull
-    ("\u{E8B7}", "\u{E8B7}"),           // Folder
-    ("\u{F0E2}", "\u{F0E2}"),           // LayoutGrid
-    ("\u{E713}", "\u{E713}"),           // Settings
-    ("\u{E9D9}", "\u{E9D9}"),           // Activity
-    ("\u{E756}", "\u{E756}"),           // Terminal
-    ("\u{EA18}", "\u{EA18}"),           // Shield
-    ("\u{E768}", "\u{E768}"),           // Play
-    ("\u{E7F4}", "\u{E7F4}"),           // Monitor
-    ("\u{E72C}", "\u{E72C}"),           // RefreshCw
-    ("\u{E7E8}", "\u{E7E8}"),           // Power
-    (PLUS, PLUS),                       // Plus
-    ("\u{E718}", "\u{E718}"),           // Pin
-    (CLOSE, CLOSE),                     // Close
-    (BIN_EMPTY_FLUENT, DELETE),         // Trash2: Fluent reuses the bin, MDL2 uses Delete
-    ("\u{E76B}", "\u{E76B}"),           // ChevronLeft (prev page)
-    ("\u{E76C}", "\u{E76C}"),           // ChevronRight (next page)
-    ("\u{E81E}", "\u{E81E}"),           // Layers
-    ("\u{EA8F}", "\u{EA8F}"),           // Bell
-    ("\u{E708}", "\u{E708}"),           // Moon
-    ("\u{E90E}", "\u{E90E}"),           // NavDock
-    ("\u{F246}", "\u{F246}"),           // NavWidgets
-    ("\u{E8A1}", "\u{E8A1}"),           // NavDynamicIsland
-    ("\u{E790}", "\u{E790}"),           // NavThemes
-    ("\u{E946}", "\u{E946}"),           // NavAbout
+const GLYPHS: [(&str, &str); 30] = [
+    ("\u{E721}", "\u{E721}"),     // Search
+    ("\u{E7C4}", "\u{E7C4}"),     // TaskView
+    (CHEVRON_DOWN, CHEVRON_DOWN), // TrayChevron
+    (BIN_EMPTY, BIN_EMPTY),       // RecycleBinEmpty
+    (BIN_FULL, BIN_FULL),         // RecycleBinFull
+    ("\u{E8B7}", "\u{E8B7}"),     // Folder
+    ("\u{F0E2}", "\u{F0E2}"),     // LayoutGrid
+    ("\u{E713}", "\u{E713}"),     // Settings
+    ("\u{E9D9}", "\u{E9D9}"),     // Activity
+    ("\u{E756}", "\u{E756}"),     // Terminal
+    ("\u{EA18}", "\u{EA18}"),     // Shield
+    ("\u{E768}", "\u{E768}"),     // Play
+    ("\u{E7F4}", "\u{E7F4}"),     // Monitor
+    ("\u{E72C}", "\u{E72C}"),     // RefreshCw
+    ("\u{E7E8}", "\u{E7E8}"),     // Power
+    (PLUS, PLUS),                 // Plus
+    ("\u{E718}", "\u{E718}"),     // Pin
+    (CLOSE, CLOSE),               // Close
+    (DELETE, DELETE),             // Trash2
+    ("\u{E76B}", "\u{E76B}"),     // ChevronLeft (prev page)
+    ("\u{E76C}", "\u{E76C}"),     // ChevronRight (next page)
+    ("\u{E81E}", "\u{E81E}"),     // Layers
+    ("\u{EA8F}", "\u{EA8F}"),     // Bell
+    ("\u{E708}", "\u{E708}"),     // Moon
+    ("\u{E90E}", "\u{E90E}"),     // NavDock
+    ("\u{F246}", "\u{F246}"),     // NavWidgets
+    ("\u{E8A1}", "\u{E8A1}"),     // NavDynamicIsland
+    ("\u{E790}", "\u{E790}"),     // NavThemes
+    ("\u{E946}", "\u{E946}"),     // NavAbout
+    ("\u{E8FE}", "\u{E8FE}"),     // Scan
 ];
 
 /// Unified icon catalog backed by Windows 11's native `Segoe Fluent Icons` font.
@@ -91,6 +94,8 @@ pub enum AppIcon {
     NavDynamicIsland,
     NavThemes,
     NavAbout,
+    // Screenshot / capture widget
+    Scan,
 }
 
 /// Official Windows 11 `Segoe Fluent Icons` Unicode codepoint for each icon.
@@ -119,7 +124,7 @@ pub const MDL2_FALLBACKS: &[(&str, &str); 9] = &[
     ("Close", CLOSE),
     ("Check", CHECK),
     ("Save", SAVE),
-    ("RecycleBinEmpty", BIN_EMPTY_MDL2),
+    ("RecycleBinEmpty", BIN_EMPTY),
     ("RecycleBinFull", BIN_FULL),
     ("Delete", DELETE),
 ];

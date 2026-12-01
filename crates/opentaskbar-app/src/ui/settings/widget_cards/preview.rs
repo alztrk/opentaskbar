@@ -1027,14 +1027,10 @@ impl SettingsView {
                     .child(ai_brand_badge("aiusage_copilot", bar_color, is_dark))
                     .child(
                         vcol(3.0)
-                            .child(
-                                hrow(8.0)
-                                    .justify_between()
-                                    .child(txt_w(11.0, gpui::FontWeight::SEMIBOLD, fg, value_text))
-                                    .child(txt(9.0, sub, meta_text)),
-                            )
-                            .child(quota_bar(used, bar_color, 72.0)),
-                    ),
+                            .child(txt_w(11.0, gpui::FontWeight::SEMIBOLD, fg, value_text))
+                            .child(quota_bar(used, bar_color, 48.0)),
+                    )
+                    .child(txt(9.5, fg, meta_text)),
             ),
             WidgetChipSpec::AiBalance {
                 provider_id,
@@ -1074,6 +1070,37 @@ impl SettingsView {
                             .child(txt(9.0, sub, bottom)),
                     ),
             ),
+            WidgetChipSpec::Icon { icon, icon_color } => {
+                let tint = crate::design::gpui_rgba(icon_color, 0xff);
+                let icon_node: AnyElement = match icon {
+                    WidgetIcon::Glyph(code) => icon_glyph_owned(
+                        char::from_u32(u32::from(code))
+                            .unwrap_or('\u{E8FE}')
+                            .to_string(),
+                        14.0,
+                        tint,
+                    )
+                    .into_any_element(),
+                    WidgetIcon::Asset(path) => {
+                        img(SharedString::from(path.to_string_lossy().into_owned()))
+                            .w(px(14.0))
+                            .h(px(14.0))
+                            .rounded(px(2.0))
+                            .flex_shrink_0()
+                            .into_any_element()
+                    }
+                    WidgetIcon::PathData(_) => {
+                        icon_glyph(widget_glyph(id), 14.0, tint).into_any_element()
+                    }
+                };
+                chip(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon_node),
+                )
+            }
             WidgetChipSpec::Custom {
                 label,
                 value,

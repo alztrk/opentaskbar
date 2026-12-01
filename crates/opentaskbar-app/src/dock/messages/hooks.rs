@@ -329,7 +329,7 @@ impl DockState {
         if drop_targets_recycle_bin(Self::hit_rect_in_vp(&sm, bin_rc, mx, my), &files)
             && delete_files_to_recycle_bin(self.hwnd, &files)
         {
-            self.bin_is_full = widgets::is_recycle_bin_non_empty();
+            self.sync_recycle_bin_state();
             self.refresh_widgets_throttled();
             self.update_visuals();
             return;

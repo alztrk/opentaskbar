@@ -1106,6 +1106,19 @@ fn per_widget_density_drives_weather_and_storage_compact_widths() {
 }
 
 #[test]
+fn screenshot_widget_uses_scan_icon_instead_of_scr_text() {
+    let runtime = WidgetRuntime::default();
+    let settings = DockSettings::default();
+    let spec = runtime.chip_spec("screenshot", &settings, true);
+    match spec {
+        WidgetChipSpec::Icon { icon, .. } => {
+            assert_eq!(icon, crate::dock::dcomp::WidgetIcon::Glyph(0xE8FE));
+        }
+        other => panic!("expected Screenshot Icon chip with Scan glyph, got {other:?}"),
+    }
+}
+
+#[test]
 fn widget_width_applies_density_without_preview_floor() {
     let runtime = WidgetRuntime::default();
     let mut settings = DockSettings::default();

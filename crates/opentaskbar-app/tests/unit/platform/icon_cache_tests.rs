@@ -238,6 +238,18 @@ fn normalize_to_square_without_upscale_preserves_native_resolution() {
 }
 
 #[test]
+fn native_recycle_bin_icons_extract_for_both_empty_and_full_states() {
+    let empty = extract_recycle_bin_icon(false).expect("empty native recycle bin icon");
+    let full = extract_recycle_bin_icon(true).expect("full native recycle bin icon");
+    assert_eq!(empty.width, empty.height);
+    assert_eq!(full.width, full.height);
+    assert!(empty.width >= 16 && empty.width <= RECYCLE_BIN_ICON_PX);
+    assert!(full.width >= 16 && full.width <= RECYCLE_BIN_ICON_PX);
+    assert!(has_visible_pixels(&empty.pixels, empty.width, empty.height));
+    assert!(has_visible_pixels(&full.pixels, full.width, full.height));
+}
+
+#[test]
 fn mrt_asset_selection_prefers_unplated_targetsize_then_scale() {
     let candidates = vec![
         PathBuf::from(r"C:\Pkg\Assets\Square44x44Logo.png"),

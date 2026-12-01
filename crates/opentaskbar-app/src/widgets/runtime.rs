@@ -245,6 +245,20 @@ impl WidgetRuntime {
         cache.resolve(revision, cover_pixels.as_deref())
     }
 
+    /// Re-anchors `self.media_timeline` from the latest SMTC snapshot. Cheap (mutex + pure
+    /// math, no COM/I/O) so it can run on every `tick()` even between 1 s polls.
+    fn sync_media_timeline(&mut self) -> bool {
+        let mut playing = false;
+        if let Ok(guard) = self.media_session.lock() {
+            playing = guard.playing;
+            let now = self.now_secs();
+            let sample = media_ext::timeline_from_snapshot(&guard, self.timeline_epoch);
+            let rate = guard.effective_playback_rate();
+            self.media_timeline.update(sample, rate, now, now);
+        }
+        playing
+    }
+
     /// SMTC snapshot with the extrapolated fractional and integer playback positions applied.
     pub(crate) fn media_snapshot(&self) -> telemetry::MediaSessionSnapshot {
         let mut snap = self
@@ -701,6 +715,12 @@ impl WidgetRuntime {
             self.release_disabled_widget_state(settings);
         }
 
+        // Keep `media_timeline` synchronized with async SMTC event updates even
+        // between 1 s poll ticks so `media_snapshot()` never observes an identity lag.
+        if need_media {
+            self.sync_media_timeline();
+        }
+
         // `refresh_widgets` also runs on hover/click; those calls must not re-sample COM,
         // registry, network and disk state. The 2 s widget timer still drives polling.
         if self
@@ -769,16 +789,7 @@ impl WidgetRuntime {
         }
         if need_media {
             telemetry::refresh_media_session(&self.media_session, false);
-            // Re-anchor the extrapolated clock from the latest SMTC fetch. A repeated sample
-            // leaves the anchor alone; a confirmed seek survives stale echoes (WS-6 contract).
-            let mut playing = false;
-            if let Ok(guard) = self.media_session.lock() {
-                playing = guard.playing;
-                let now = self.now_secs();
-                let sample = media_ext::timeline_from_snapshot(&guard, self.timeline_epoch);
-                let rate = guard.effective_playback_rate();
-                self.media_timeline.update(sample, rate, now, now);
-            }
+            let playing = self.sync_media_timeline();
             if !playing {
                 media_ext::release_audio_meter_cache();
             }

@@ -367,7 +367,10 @@ impl DockState {
         // and critically damped spring as app icons, plus a tactile press spring.
         if !self.stack_visuals.is_empty() {
             let centers = self.rest_stack_centers(&rest_sm, now);
-            let hover_x = if active_drag.is_some() {
+            let hover_x = if active_drag.is_some()
+                || self.stack_drag.is_some_and(|d| d.active)
+                || self.widget_drag.is_some_and(|d| d.active)
+            {
                 None
             } else {
                 self.stack_hover_x.or(self.hover_mouse_x)

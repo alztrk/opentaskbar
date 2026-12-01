@@ -184,3 +184,21 @@ fn notification_badge_layout_handles_unread_dot_and_numbered_pills() {
         (26.0, 18.0, Some(std::borrow::Cow::Borrowed("99+")))
     );
 }
+
+#[test]
+fn ai_copilot_and_cursor_geometries_reserve_non_overlapping_right_reset_spans() {
+    let (content_r, bar_w, copilot_reset) = ai_copilot_geometry(152.0);
+    let (rl, rr) = copilot_reset.expect("Copilot 152 DIP chip must reserve right-side reset span");
+    assert!(bar_w >= 24.0);
+    assert!(rl >= content_r + 5.0);
+    assert!(rr <= 144.0 + 1e-3);
+    assert!(rr - rl >= 32.0);
+
+    let (lbl_r, bar_l, dual_bar_w, cursor_reset) = ai_dual_row_geometry(152.0);
+    let (crl, crr) = cursor_reset.expect("Cursor 152 DIP chip must reserve right-side reset span");
+    assert!(bar_l > lbl_r);
+    assert!(dual_bar_w >= 20.0);
+    assert!(crl >= bar_l + dual_bar_w + 4.0);
+    assert!(crr <= 145.0 + 1e-3);
+    assert!(crr - crl >= 32.0);
+}

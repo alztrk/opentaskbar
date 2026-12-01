@@ -562,7 +562,6 @@ impl MediaTimeline {
             && let Some(prev_sample) = self.sample.as_ref()
             && let Some(prev_updated) = prev_sample.updated_at
             && let Some(next_updated) = sample.updated_at
-            && next_updated >= 0.0
             && next_updated <= prev_updated + 1e-6
             && sample.position_secs + 1e-6 < prev_sample.position_secs
         {
@@ -602,7 +601,7 @@ impl MediaTimeline {
             let age = sample.updated_at.map_or(-1.0, |at| now_secs - at);
             let advance = age * rate;
             let mut anchor = reported;
-            // Unstamped (1601) and future-dated provider clocks must not jump to the end.
+            // Unstamped (1601) and stale/future provider clocks must not jump to the end.
             if sample.updated_at.is_some() && age >= 0.0 && advance <= duration - reported {
                 anchor += advance;
             }
@@ -638,10 +637,15 @@ pub fn confirm_seek(timeline: &mut MediaTimeline, seconds: f64, timestamp_secs: 
 
 /// Converts the SMTC snapshot into a `TimelineSample` on a monotonic `WidgetRuntime` clock.
 pub fn timeline_from_snapshot(snap: &MediaSessionSnapshot, epoch: Instant) -> TimelineSample {
-    let updated_at = snap
-        .timeline_updated_at
-        .and_then(|at| at.checked_duration_since(epoch))
-        .map(|d| d.as_secs_f64());
+    // Preserve tracks that started playing before `epoch` as a negative offset rather
+    // than discarding `updated_at` (which would disable LastUpdatedTime extrapolation).
+    let updated_at = snap.timeline_updated_at.map(|at| {
+        if let Some(after) = at.checked_duration_since(epoch) {
+            after.as_secs_f64()
+        } else {
+            -epoch.saturating_duration_since(at).as_secs_f64()
+        }
+    });
     let end_secs = if snap.timeline_status.is_ready()
         || (snap.timeline_status == TimelineStatus::Unknown
             && snap.effective_duration_secs_f64() > 0.0)

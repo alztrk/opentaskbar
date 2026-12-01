@@ -122,9 +122,10 @@ pub struct MediaSessionSnapshot {
     /// Set when a preserved `Ready` timeline saw a transient error/stale zero so a bounded
     /// recovery refresh is still scheduled instead of waiting for the 15 s hold to expire.
     pub(crate) timeline_needs_recovery: bool,
-    /// Set on the first suspicious mid-track `0.0` reading while playing (unstamped or newer
-    /// timestamp) so a second consecutive `0.0` confirms a genuine seek-to-zero.
-    pub(crate) pending_zero_confirm: bool,
+    /// Timestamp of the first suspicious mid-track `0.0` reading while playing so a
+    /// brief burst of transient `0.0` events is suppressed, while a sustained `0.0`
+    /// past `ZERO_CONFIRM_MIN_WINDOW` confirms a genuine seek-to-zero or replay.
+    pub(crate) pending_zero_confirm_at: Option<Instant>,
 }
 
 pub type SmtcCoverPixels = Arc<(u32, u32, Vec<u8>)>;
@@ -133,6 +134,7 @@ pub type SmtcSession = windows::Media::Control::GlobalSystemMediaTransportContro
 pub const ARTWORK_RECHECK_INTERVAL: Duration = Duration::from_secs(30);
 pub const ARTWORK_MISSING_RETRY: Duration = Duration::from_millis(500);
 const OPTIMISTIC_PLAYING_HOLD: Duration = Duration::from_millis(1200);
+const ZERO_CONFIRM_MIN_WINDOW: Duration = Duration::from_millis(600);
 /// Bound how long a transient provider failure may reuse the prior track timeline.
 pub const TIMELINE_PRESERVE_TTL: Duration = Duration::from_secs(15);
 /// Bounded startup retry schedule (ms) when a new track arrives before its SMTC timeline is ready.
@@ -268,10 +270,13 @@ pub fn smtc_updated_instant(
     now_ft_100ns: i64,
     now_mono: Instant,
 ) -> Option<Instant> {
+    const SMALL_FUTURE_SKEW_100NS: i64 = 20_000_000; // 2 seconds
     let ticks = last_updated_100ns.filter(|&t| t > 0)?;
     let age_100ns = now_ft_100ns.checked_sub(ticks)?;
     if age_100ns < 0 {
-        return None;
+        // Minor clock skew between WinRT and SystemTime::now() should clamp to now
+        // rather than discarding the timestamp and dropping extrapolation back to 0.
+        return (age_100ns >= -SMALL_FUTURE_SKEW_100NS).then_some(now_mono);
     }
     let age_nanos = (age_100ns as u64).checked_mul(100)?;
     now_mono.checked_sub(Duration::from_nanos(age_nanos))
@@ -318,6 +323,24 @@ impl MediaSessionSnapshot {
         } else {
             self.duration_secs as f64
         }
+    }
+
+    /// Best estimate of the current playback position at `now`, extrapolating from
+    /// `timeline_updated_at` (or `fetched_at`) while playing. Needed so providers that
+    /// keep raw `Position == 0.0` and rely on `LastUpdatedTime` are still recognized as
+    /// mid-track when a transient `0.0` arrives.
+    pub fn estimated_position_at(&self, now: Instant) -> f64 {
+        let reported = self.effective_position_secs_f64();
+        let duration = self.effective_duration_secs_f64();
+        if !self.playing || duration <= 0.0 {
+            return reported;
+        }
+        let Some(anchor_at) = self.timeline_updated_at.or(self.fetched_at) else {
+            return reported;
+        };
+        let elapsed = now.saturating_duration_since(anchor_at).as_secs_f64();
+        let rate = self.effective_playback_rate();
+        (reported + elapsed * rate).clamp(0.0, duration)
     }
 
     pub(crate) fn apply_artwork(&mut self, cover: Option<SmtcCoverPixels>, state: ArtworkState) {
@@ -374,38 +397,47 @@ impl MediaSessionSnapshot {
             && same_session;
 
         // A provider timestamp that did not advance cannot validate a rewind to zero.
+        let current_pos = self.estimated_position_at(now);
         let is_zero_rewind = same_track
             && next.timeline_status == TimelineStatus::Ready
             && self.timeline_status == TimelineStatus::Ready
             && (next.duration_secs_f64 - self.effective_duration_secs_f64()).abs() < 1e-6
             && next.position_secs_f64 == 0.0
-            && self.effective_position_secs_f64() > 0.0;
+            && current_pos > 0.0;
         let stale_zero_position = is_zero_rewind
             && next
                 .timeline_updated_100ns
                 .zip(self.timeline_updated_100ns)
                 .is_some_and(|(next, previous)| next <= previous);
         // When a playing track suddenly reports 0.0 mid-track without an older timestamp
-        // (unstamped provider or newer-timestamp glitch), require one consecutive zero
-        // confirmation before rewinding so transient glitches never flash the bar to 0
-        // while genuine seeks to 0 are still accepted cleanly.
+        // (unstamped provider or newer-timestamp glitch), require 0.0 to persist across
+        // ZERO_CONFIRM_MIN_WINDOW before rewinding so bursty transient glitches never flash
+        // the bar to 0 while genuine seeks-to-zero and replays are still accepted cleanly.
         let unconfirmed_midtrack_zero = is_zero_rewind
             && !stale_zero_position
             && self.playing
-            && self.effective_position_secs_f64() > 2.0
-            && !self.pending_zero_confirm;
+            && current_pos > 2.0
+            && self
+                .pending_zero_confirm_at
+                .is_none_or(|first| now.saturating_duration_since(first) < ZERO_CONFIRM_MIN_WINDOW);
 
-        let preserve_previous_timeline = same_track
+        let transient_unknown =
+            next.timeline_status == TimelineStatus::Unknown && next.duration_secs_f64 <= 0.0;
+        let within_preserve_ttl = self
+            .last_valid_timeline_at
+            .is_some_and(|at| now.saturating_duration_since(at) <= TIMELINE_PRESERVE_TTL);
+        let preserve_transient_error = within_preserve_ttl
             && (matches!(
                 next.timeline_status,
                 TimelineStatus::TransientError | TimelineStatus::Pending
-            ) || stale_zero_position
-                || unconfirmed_midtrack_zero)
+            ) || transient_unknown);
+        // Stale or unconfirmed mid-track 0.0 readings are rejected regardless of poll gap
+        // so long quiet intervals on event-driven providers cannot bypass zero protection.
+        let preserve_rejected_zero = stale_zero_position || unconfirmed_midtrack_zero;
+        let preserve_previous_timeline = same_track
+            && (preserve_transient_error || preserve_rejected_zero)
             && self.timeline_status == TimelineStatus::Ready
-            && self.effective_duration_secs_f64() > 0.0
-            && self
-                .last_valid_timeline_at
-                .is_some_and(|at| now.saturating_duration_since(at) <= TIMELINE_PRESERVE_TTL);
+            && self.effective_duration_secs_f64() > 0.0;
 
         let same_timeline = same_track
             && (preserve_previous_timeline
@@ -442,7 +474,7 @@ impl MediaSessionSnapshot {
             self.timeline_retry_count = 0;
             self.timeline_retry_scheduled = false;
             self.timeline_needs_recovery = false;
-            self.pending_zero_confirm = false;
+            self.pending_zero_confirm_at = None;
         }
 
         if preserve_previous_timeline {
@@ -450,7 +482,7 @@ impl MediaSessionSnapshot {
             self.can_seek = next.can_seek;
             self.timeline_needs_recovery = true;
             if unconfirmed_midtrack_zero {
-                self.pending_zero_confirm = true;
+                self.pending_zero_confirm_at.get_or_insert(now);
             }
         } else {
             self.position_secs = next.position_secs;
@@ -459,7 +491,7 @@ impl MediaSessionSnapshot {
             self.duration_secs_f64 = next.duration_secs_f64;
             self.start_secs_f64 = next.start_secs_f64;
             self.can_seek = next.can_seek;
-            self.pending_zero_confirm = false;
+            self.pending_zero_confirm_at = None;
             self.timeline_status = if !had_session
                 || (next.timeline_status == TimelineStatus::Pending
                     && self.last_valid_timeline_at.is_none()
@@ -809,10 +841,11 @@ fn schedule_timeline_retry(
                 snap.timeline_retry_scheduled = false;
                 snap.refresh_generation == expected_refresh_gen
                     && !snap.title.is_empty()
-                    && matches!(
-                        snap.timeline_status,
-                        TimelineStatus::Pending | TimelineStatus::TransientError
-                    )
+                    && (snap.timeline_needs_recovery
+                        || matches!(
+                            snap.timeline_status,
+                            TimelineStatus::Pending | TimelineStatus::TransientError
+                        ))
             };
             if should_refresh {
                 refresh_media_session(&worker_cache, true);
@@ -984,10 +1017,30 @@ pub fn refresh_media_session(cache: &Arc<Mutex<MediaSessionSnapshot>>, force: bo
                         &guard.0,
                         previous.refresh_generation,
                     );
-                    let mut next = session
-                        .as_ref()
-                        .and_then(|session| query_smtc_session(session, &previous))
-                        .unwrap_or_default();
+                    let mut next = if let Some(active) = session.as_ref() {
+                        if let Some(queried) = query_smtc_session(active, &previous) {
+                            queried
+                        } else {
+                            // A live SMTC session transiently failed TryGetMediaPropertiesAsync
+                            // or briefly returned empty strings during an update. Preserve the
+                            // previous snapshot within TTL rather than wiping the timeline to 0.
+                            let same_source = active
+                                .SourceAppUserModelId()
+                                .map(|s| s.to_string())
+                                .is_ok_and(|src| !src.is_empty() && src == previous.source_app_id);
+                            if same_source
+                                && !previous.title.is_empty()
+                                && previous
+                                    .fetched_at
+                                    .is_some_and(|at| at.elapsed() <= TIMELINE_PRESERVE_TTL)
+                            {
+                                return;
+                            }
+                            MediaSessionSnapshot::default()
+                        }
+                    } else {
+                        MediaSessionSnapshot::default()
+                    };
                     next.active_sessions = active_sessions;
                     // LibreWolf can publish a frozen SMTC timeline. Strictly gate the UIA
                     // scan on LibreWolf so `EnumProcesses` + UIA never runs for Spotify,
@@ -1074,8 +1127,7 @@ pub fn query_smtc_session(
         .unwrap_or_default();
     let same_track = title == previous.title
         && artist == previous.artist
-        && source_app_id == previous.source_app_id
-        && previous.artwork.session.as_deref() == Some(session);
+        && source_app_id == previous.source_app_id;
     let recheck = if previous.artwork.thumbnail_hash.is_some() {
         ARTWORK_RECHECK_INTERVAL
     } else {
@@ -1116,9 +1168,13 @@ pub fn query_smtc_session(
             cover,
         )
     };
-    let session_id = {
-        use windows_core::Interface;
-        format!("{source_app_id}#{:x}", session.as_raw() as usize)
+    // Use the stable source AUMID rather than the raw COM proxy pointer address:
+    // each background worker calls `RequestAsync()` and may receive a different
+    // COM proxy pointer for the exact same logical session.
+    let session_id = if source_app_id.is_empty() {
+        "smtc".to_owned()
+    } else {
+        source_app_id.clone()
     };
     let playback_info = session.GetPlaybackInfo().ok();
     let playing = playback_info
@@ -1607,6 +1663,132 @@ mod smtc_policy_tests {
         );
         assert_eq!(snap.position_secs_f64, 0.0);
         assert_eq!(snap.timeline_status, TimelineStatus::Ready);
+    }
+
+    #[test]
+    fn extrapolated_zero_anchor_provider_rejects_bursty_zero_and_confirms_sustained_replay() {
+        let t0 = Instant::now();
+        let mut snap = MediaSessionSnapshot::default();
+        // Provider anchors Position=0.0 at t0 and relies on LastUpdatedTime for progress.
+        snap.publish_at(
+            MediaSessionSnapshot {
+                title: "Song".into(),
+                artist: "Artist".into(),
+                source_app_id: "Spotify.exe".into(),
+                session_id: "Spotify.exe".into(),
+                playing: true,
+                position_secs_f64: 0.0,
+                duration_secs_f64: 200.0,
+                can_seek: true,
+                timeline_status: TimelineStatus::Ready,
+                timeline_updated_100ns: Some(1_000),
+                timeline_updated_at: Some(t0),
+                ..Default::default()
+            },
+            t0,
+        );
+
+        // At t0 + 40s, estimated position is 40s. A transient 0.0 burst 100ms apart must
+        // preserve the original t0 anchor rather than re-anchoring to t0 + 40s (0:00).
+        let glitch_1 = t0 + Duration::from_secs(40);
+        snap.publish_at(
+            MediaSessionSnapshot {
+                title: "Song".into(),
+                artist: "Artist".into(),
+                source_app_id: "Spotify.exe".into(),
+                session_id: "Spotify.exe".into(),
+                playing: true,
+                position_secs_f64: 0.0,
+                duration_secs_f64: 200.0,
+                can_seek: true,
+                timeline_status: TimelineStatus::Ready,
+                timeline_updated_100ns: Some(2_000),
+                timeline_updated_at: Some(glitch_1),
+                ..Default::default()
+            },
+            glitch_1,
+        );
+        assert_eq!(snap.timeline_updated_at, Some(t0));
+
+        let glitch_2 = glitch_1 + Duration::from_millis(120);
+        snap.publish_at(
+            MediaSessionSnapshot {
+                title: "Song".into(),
+                artist: "Artist".into(),
+                source_app_id: "Spotify.exe".into(),
+                session_id: "Spotify.exe".into(),
+                playing: true,
+                position_secs_f64: 0.0,
+                duration_secs_f64: 200.0,
+                can_seek: true,
+                timeline_status: TimelineStatus::Ready,
+                timeline_updated_100ns: Some(2_100),
+                timeline_updated_at: Some(glitch_2),
+                ..Default::default()
+            },
+            glitch_2,
+        );
+        assert_eq!(snap.timeline_updated_at, Some(t0));
+
+        // Sustained 0.0 past ZERO_CONFIRM_MIN_WINDOW confirms a genuine seek-to-zero / replay.
+        let confirmed = glitch_1 + Duration::from_millis(750);
+        snap.publish_at(
+            MediaSessionSnapshot {
+                title: "Song".into(),
+                artist: "Artist".into(),
+                source_app_id: "Spotify.exe".into(),
+                session_id: "Spotify.exe".into(),
+                playing: true,
+                position_secs_f64: 0.0,
+                duration_secs_f64: 200.0,
+                can_seek: true,
+                timeline_status: TimelineStatus::Ready,
+                timeline_updated_100ns: Some(3_000),
+                timeline_updated_at: Some(confirmed),
+                ..Default::default()
+            },
+            confirmed,
+        );
+        assert_eq!(snap.timeline_updated_at, Some(confirmed));
+
+        // Track change immediately resets to 0.0 without delay.
+        let next_track = confirmed + Duration::from_secs(10);
+        snap.publish_at(
+            MediaSessionSnapshot {
+                title: "Next Song".into(),
+                artist: "Artist".into(),
+                source_app_id: "Spotify.exe".into(),
+                session_id: "Spotify.exe".into(),
+                playing: true,
+                position_secs_f64: 0.0,
+                duration_secs_f64: 180.0,
+                can_seek: true,
+                timeline_status: TimelineStatus::Ready,
+                timeline_updated_100ns: Some(4_000),
+                timeline_updated_at: Some(next_track),
+                ..Default::default()
+            },
+            next_track,
+        );
+        assert_eq!(snap.title, "Next Song");
+        assert_eq!(snap.position_secs_f64, 0.0);
+        assert_eq!(snap.timeline_updated_at, Some(next_track));
+    }
+
+    #[test]
+    fn smtc_updated_instant_clamps_small_future_skew_and_rejects_wild_future() {
+        let now_mono = Instant::now();
+        let now_ft = 133_000_000_000_000_000i64;
+        // 500 ms ahead -> clamped to now_mono instead of dropping to None.
+        assert_eq!(
+            smtc_updated_instant(Some(now_ft + 5_000_000), now_ft, now_mono),
+            Some(now_mono)
+        );
+        // 60 s ahead -> still rejected as invalid future timestamp.
+        assert_eq!(
+            smtc_updated_instant(Some(now_ft + 600_000_000), now_ft, now_mono),
+            None
+        );
     }
 
     #[test]

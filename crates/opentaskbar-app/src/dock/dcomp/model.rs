@@ -327,6 +327,8 @@ pub enum WidgetChipSpec {
         top: String,
         bottom: String,
     },
+    /// Centered icon-only action chip (Screenshot).
+    Icon { icon: WidgetIcon, icon_color: Rgb },
     /// User-created widget: icon, value, label and an optional progress bar.
     Custom {
         label: String,
@@ -600,6 +602,7 @@ impl WidgetChipSpec {
                 line("WidgetDetailInfo", top.clone()),
                 line("WidgetDetailDetail", bottom.clone()),
             ],
+            Self::Icon { .. } => Vec::new(),
             Self::Custom {
                 label,
                 value,
@@ -915,15 +918,36 @@ pub fn ai_dual_row_geometry(width_dips: f32) -> (f32, f32, f32, Option<(f32, f32
     let lbl_w = 21.0_f32.min(avail * 0.35);
     let bar_l = rx + lbl_w + 3.0;
     let rem = (right_edge - bar_l).max(0.0);
-    let want_reset = (avail * 0.40).clamp(24.0, 56.0);
-    if rem >= 34.0 {
-        let reset_w = want_reset.min((rem - 18.0).max(0.0));
-        let bar_w = (rem - reset_w - 5.0).clamp(12.0, 44.0).min(rem);
+    let want_reset = (avail * 0.42).clamp(26.0, 56.0);
+    if rem >= 28.0 {
+        let reset_w = want_reset.min((rem - 16.0).max(0.0));
+        let bar_w = (rem - reset_w - 5.0).clamp(10.0, 44.0).min(rem);
         let reset_l = bar_l + bar_w + 5.0;
         let reset = (right_edge - reset_l >= 14.0).then_some((reset_l, right_edge));
         (rx + lbl_w, bar_l, bar_w, reset)
     } else {
         (rx + lbl_w, bar_l, rem.clamp(0.0, 44.0), None)
+    }
+}
+
+/// Non-overlapping horizontal layout for `AiCopilot`: `(content_r, bar_w, reset_rect)`.
+/// Keeps the quota value + progress bar on the left/middle and the provider reset time on the right.
+pub fn ai_copilot_geometry(width_dips: f32) -> (f32, f32, Option<(f32, f32)>) {
+    let tx = 39.0_f32;
+    let right_edge = (width_dips - 8.0).max(tx + 4.0);
+    let avail = (right_edge - tx).max(4.0);
+    if avail >= 66.0 {
+        let reset_w = (avail * 0.44)
+            .clamp(32.0, 54.0)
+            .min((avail - 34.0).max(0.0));
+        let gap = 6.0_f32;
+        let content_r = (right_edge - reset_w - gap).max(tx + 28.0);
+        let bar_w = (content_r - tx).clamp(24.0, 46.0);
+        let reset_l = content_r + gap;
+        let reset = (right_edge - reset_l >= 18.0).then_some((reset_l, right_edge));
+        (content_r, bar_w, reset)
+    } else {
+        (right_edge, avail.clamp(16.0, 44.0), None)
     }
 }
 

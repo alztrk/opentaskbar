@@ -30,6 +30,7 @@ fn all_fluent_icons_map_to_private_use_codepoints() {
         AppIcon::Layers,
         AppIcon::Bell,
         AppIcon::Moon,
+        AppIcon::Scan,
     ];
     for icon in all {
         let g = fluent_glyph(icon);
@@ -43,28 +44,28 @@ fn all_fluent_icons_map_to_private_use_codepoints() {
 }
 
 #[test]
-fn recycle_bin_states_use_distinct_glyphs() {
-    assert_ne!(
-        fluent_glyph(AppIcon::RecycleBinEmpty),
-        fluent_glyph(AppIcon::RecycleBinFull)
-    );
-    assert_ne!(
-        mdl2_glyph(AppIcon::RecycleBinEmpty),
-        mdl2_glyph(AppIcon::RecycleBinFull)
-    );
-    assert_eq!(mdl2_glyph(AppIcon::RecycleBinFull), "\u{E922}");
-    assert_eq!(
-        fluent_glyph(AppIcon::Trash2),
-        fluent_glyph(AppIcon::RecycleBinEmpty)
-    );
+fn recycle_bin_and_delete_use_trash_glyph_never_window_chrome() {
+    for icon in [
+        AppIcon::RecycleBinEmpty,
+        AppIcon::RecycleBinFull,
+        AppIcon::Trash2,
+    ] {
+        assert_eq!(fluent_glyph(icon), "\u{E74D}");
+        assert_eq!(mdl2_glyph(icon), "\u{E74D}");
+    }
+    for chrome_glyph in ["\u{E921}", "\u{E922}", "\u{E923}"] {
+        assert!(
+            !MDL2_FALLBACKS.iter().any(|(_, g)| *g == chrome_glyph),
+            "window chrome glyph {chrome_glyph:?} must not be used in MDL2_FALLBACKS"
+        );
+    }
 }
 
 #[test]
 fn mdl2_fallback_list_is_the_nine_win10_codepoints() {
     assert_eq!(MDL2_FALLBACKS.len(), 9);
     let expected = [
-        "\u{E70D}", "\u{E70E}", "\u{E710}", "\u{E711}", "\u{E73E}", "\u{E8BB}", "\u{E921}",
-        "\u{E922}", "\u{E923}",
+        "\u{E70D}", "\u{E70E}", "\u{E710}", "\u{E711}", "\u{E73E}", "\u{E8BB}", "\u{E74D}",
     ];
     for glyph in expected {
         assert!(
@@ -75,6 +76,9 @@ fn mdl2_fallback_list_is_the_nine_win10_codepoints() {
         assert_eq!(glyph.chars().count(), 1);
     }
     assert_eq!(mdl2_named("chevronup"), Some("\u{E70D}"));
+    assert_eq!(mdl2_named("RecycleBinEmpty"), Some("\u{E74D}"));
+    assert_eq!(mdl2_named("RecycleBinFull"), Some("\u{E74D}"));
+    assert_eq!(mdl2_named("Delete"), Some("\u{E74D}"));
     assert_eq!(mdl2_named("Unknown"), None);
     // Every icon still resolves to a single private-use glyph on either font.
     for icon in [

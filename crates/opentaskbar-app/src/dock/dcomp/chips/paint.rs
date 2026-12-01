@@ -159,6 +159,7 @@ impl DcompEngine {
         let fmt_11_b_r = self.cached_text_format(design::fonts::scaled_size(11.0), true, 2)?;
         let fmt_10_b_l = self.cached_text_format(design::fonts::scaled_size(10.0), true, 1)?;
         let fmt_10_l = self.cached_text_format(design::fonts::scaled_size(10.0), false, 1)?;
+        let fmt_10_r = self.cached_text_format(design::fonts::scaled_size(10.0), false, 2)?;
         let fmt_10_c = self.cached_text_format(design::fonts::scaled_size(10.0), false, 0)?;
         let fmt_9_l = self.cached_text_format(design::fonts::scaled_size(9.0), false, 1)?;
 
@@ -390,7 +391,7 @@ impl DcompEngine {
                             }
                         }
                         if let Some((rl, rr)) = reset_span {
-                            draw_text(reset_txt, &fmt_10_l, rect(rl, y1, rr, y2), &p_brush);
+                            draw_text(reset_txt, &fmt_10_r, rect(rl, y1, rr, y2), &p_brush);
                         }
                     }
                 }
@@ -425,12 +426,37 @@ impl DcompEngine {
                     draw_vdiv(32.0, 18.0);
                     let tx = 39.0;
                     if let Some(used) = used {
-                        let bw = (width_dips * 0.24).clamp(24.0, 36.0);
-                        let bl = (width_dips - bw - 8.0).max(tx + 34.0);
+                        let (content_r, bw, reset_span) = ai_copilot_geometry(width_dips);
                         let mid = height_dips * 0.50;
-                        draw_text(value_text, &fmt_12_b_l, rect(tx, (mid - 13.5).max(2.0), bl - 5.0, mid + 1.0), &p_brush);
-                        draw_text(meta_text, &fmt_10_l, rect(tx, mid - 0.5, bl - 5.0, (mid + 12.5).min(height_dips - 2.0)), &s_brush);
-                        draw_bar(dc, bl, cy - 2.0, bw, 4.0, 2.0, design::remaining_quota_ratio(*used), 1.0, &tr_brush, *bar_color, 0.98)?;
+                        draw_text(
+                            value_text,
+                            &fmt_11_b_l,
+                            rect(tx, (mid - 12.5).max(2.0), content_r, mid + 1.0),
+                            &p_brush,
+                        );
+                        draw_bar(
+                            dc,
+                            tx,
+                            (mid + 3.5).min(height_dips - 6.0),
+                            bw,
+                            4.0,
+                            2.0,
+                            design::remaining_quota_ratio(*used),
+                            1.0,
+                            &tr_brush,
+                            *bar_color,
+                            0.98,
+                        )?;
+                        if let Some((rl, rr)) = reset_span
+                            && !meta_text.is_empty()
+                        {
+                            draw_text(
+                                meta_text,
+                                &fmt_10_r,
+                                rect(rl, 0.0, rr, height_dips),
+                                &p_brush,
+                            );
+                        }
                     } else {
                         let status = if meta_text.is_empty() { value_text.as_str() } else { meta_text.as_str() };
                         let avail_w = (width_dips - tx - 8.0).max(24.0);
@@ -1946,6 +1972,19 @@ impl DcompEngine {
                 WidgetChipSpec::Keyboard { code } => {
                     draw_card(border_rgb)?;
                     draw_text(code, &fmt_11_b_c, rect(0.0, 0.0, width_dips, height_dips), &p_brush);
+                }
+                WidgetChipSpec::Icon { icon, icon_color } => {
+                    draw_card(border_rgb)?;
+                    draw_chip_icon(
+                        self,
+                        &self.d2d_factory,
+                        dc,
+                        icon,
+                        width_dips * 0.5,
+                        cy,
+                        (height_dips * 0.42).clamp(14.0, 18.0),
+                        *icon_color,
+                    )?;
                 }
                 WidgetChipSpec::AiDual { .. }
                 | WidgetChipSpec::AiOpenCode { .. }

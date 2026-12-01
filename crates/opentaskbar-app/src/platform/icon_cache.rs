@@ -60,7 +60,9 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
 use windows_sys::Win32::UI::Shell::{
-    SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_PIDL, SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW,
+    SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_PIDL, SHGFI_USEFILEATTRIBUTES, SHGSI_ICON,
+    SHGSI_LARGEICON, SHGetFileInfoW, SHGetStockIconInfo, SHSTOCKICONINFO, SIID_RECYCLER,
+    SIID_RECYCLERFULL,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, GCLP_HICON, GCLP_HICONSM, GET_CLASS_LONG_INDEX, GetIconInfo, HICON, ICON_BIG,
@@ -1045,18 +1047,47 @@ fn from_shell_hbitmap(bitmap: HBITMAP, size: u32) -> Option<RawIcon> {
 // Built-in icon helpers & multi-tier extraction pipeline
 // ============================================================================================
 
-fn imageres_spec(res_id: i32) -> String {
+fn system_dll_spec(dll: &str, res_id: i32) -> String {
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_owned());
-    format!(r"{root}\System32\imageres.dll,{res_id}")
+    format!(r"{root}\System32\{dll},{res_id}")
 }
 
-/// Extracts the native Windows Shell Recycle Bin icon (Empty or Full) from `imageres.dll`
-/// at its native resolution up to [`RECYCLE_BIN_ICON_PX`] without upscaling smaller bitmaps,
+fn imageres_spec(res_id: i32) -> String {
+    system_dll_spec("imageres.dll", res_id)
+}
+
+fn extract_stock_icon(siid: i32, target_size: u32, allow_upscale: bool) -> Option<RawIcon> {
+    // SAFETY: `SHSTOCKICONINFO` is zero-initialized with `cbSize` set to its exact size,
+    // and the returned `hIcon` (when non-null) is owned by us and freed via `DestroyIcon`.
+    let hicon = unsafe {
+        let mut info: SHSTOCKICONINFO = std::mem::zeroed();
+        info.cbSize = size_of::<SHSTOCKICONINFO>() as u32;
+        if SHGetStockIconInfo(siid, SHGSI_ICON | SHGSI_LARGEICON, &mut info) != 0
+            || info.hIcon.is_null()
+        {
+            return None;
+        }
+        info.hIcon
+    };
+    let raw = hicon_to_bgra(hicon);
+    // SAFETY: `hicon` was returned by `SHGetStockIconInfo` with `SHGSI_ICON`.
+    unsafe {
+        let _ = DestroyIcon(hicon);
+    }
+    raw.and_then(|icon| normalize_to_square_with_upscale(icon, target_size, allow_upscale))
+}
+
+/// Extracts the native Windows Shell Recycle Bin icon (Empty or Full) at its native
+/// resolution up to [`RECYCLE_BIN_ICON_PX`] without upscaling smaller bitmaps,
 /// reusing the bounded in-memory icon cache across theme rebuilds.
+///
+/// Extraction order:
+/// 1. `imageres.dll,-55` (Empty) / `-54` (Full)
+/// 2. `shell32.dll,-32` (Empty) / `-33` (Full)
+/// 3. `SHGetStockIconInfo` (`SIID_RECYCLER` / `SIID_RECYCLERFULL`)
 pub fn extract_recycle_bin_icon(full: bool) -> Option<RawIcon> {
-    // Windows 10/11 `imageres.dll` resource IDs: -55 = Empty Recycle Bin, -54 = Full Recycle Bin.
-    let res_id = if full { -54 } else { -55 };
-    let spec = imageres_spec(res_id);
+    let imageres_id = if full { -54 } else { -55 };
+    let spec = imageres_spec(imageres_id);
     let key = MemoryCacheKey {
         spec_lower: spec.to_ascii_lowercase(),
         size: RECYCLE_BIN_ICON_PX,
@@ -1071,7 +1102,15 @@ pub fn extract_recycle_bin_icon(full: bool) -> Option<RawIcon> {
         );
         return Some(entry.icon.clone());
     }
-    let extracted = extract_private_icon_with_upscale(&spec, RECYCLE_BIN_ICON_PX, false)?;
+    let shell32_spec = system_dll_spec("shell32.dll", if full { -33 } else { -32 });
+    let stock_id = if full {
+        SIID_RECYCLERFULL
+    } else {
+        SIID_RECYCLER
+    };
+    let extracted = extract_private_icon_with_upscale(&spec, RECYCLE_BIN_ICON_PX, false)
+        .or_else(|| extract_private_icon_with_upscale(&shell32_spec, RECYCLE_BIN_ICON_PX, false))
+        .or_else(|| extract_stock_icon(stock_id, RECYCLE_BIN_ICON_PX, false))?;
     if let Ok(mut cache) = memory_cache().write() {
         let tick = MEMORY_CACHE_TICK.fetch_add(1, Ordering::Relaxed);
         cache.insert(

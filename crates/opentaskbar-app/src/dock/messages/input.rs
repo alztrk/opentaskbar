@@ -221,14 +221,14 @@ impl DockState {
                 self.hovered_stack = None;
                 self.pressed_stack = None;
                 self.stack_hover_x = None;
+                self.hover_mouse_x = None;
+                self.fisheye_anchor_x = None;
+                self.hovered_idx = None;
                 self.cancel_widget_hover();
+                self.ensure_animation();
             }
             if sdrag.active {
-                let rects = self.stack_rects_dips();
-                let spans: Vec<(f32, f32)> = rects
-                    .iter()
-                    .map(|&(l, _, r, _)| (l, (r - l).max(1.0)))
-                    .collect();
+                let spans = self.rest_stack_spans_dips();
                 let pointer_center = mx - sdrag.grab_offset_x;
                 sdrag.to_index =
                     drag_reorder_target(&spans, pointer_center, sdrag.to_index, DRAG_THRESHOLD_PX);
@@ -724,9 +724,7 @@ impl DockState {
         let (tray_rc, bin_rc, wrects) = self.right_widget_rects_dips();
         if let Some(index) = self.hit_stack(mx, my) {
             self.pressed_stack = Some(index);
-            if self.stack_visuals.len() > 1
-                && let Some(&(l, _, r, _)) = self.stack_rects_dips().get(index)
-            {
+            if let Some(&(l, _, r, _)) = self.stack_rects_dips().get(index) {
                 self.stack_drag = Some(StackDragState {
                     origin_x: mx,
                     current_x: mx,
@@ -1536,5 +1534,25 @@ mod drag_reorder_tests {
             ])
         );
         assert_eq!(reorder_stack_folders(&folders, 1, 1), None);
+    }
+
+    #[test]
+    fn stack_drag_reorder_target_moves_across_uniform_resting_spans() {
+        // Three 52-DIP folder stacks separated by 6 DIPs:
+        // [0..52], [58..110], [116..168] -> boundaries at 55.0 and 113.0.
+        let spans = [(0.0, 52.0), (58.0, 52.0), (116.0, 52.0)];
+        assert_eq!(drag_reorder_target(&spans, 59.0, 0, 6.0), 0);
+        assert_eq!(drag_reorder_target(&spans, 62.0, 0, 6.0), 1);
+        assert_eq!(drag_reorder_target(&spans, 120.0, 1, 6.0), 2);
+        assert_eq!(drag_reorder_target(&spans, 106.0, 2, 6.0), 1);
+        assert_eq!(drag_reorder_target(&spans, 48.0, 1, 6.0), 0);
+    }
+
+    #[test]
+    fn win32_capture_changed_constant_matches_official_message_id() {
+        assert_eq!(
+            windows_sys::Win32::UI::WindowsAndMessaging::WM_CAPTURECHANGED,
+            0x0215
+        );
     }
 }

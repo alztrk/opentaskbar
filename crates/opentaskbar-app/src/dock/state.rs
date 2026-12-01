@@ -758,7 +758,8 @@ pub struct DockState {
     pub(crate) bin_fading: bool,
     pub(crate) bin_empty_surf: IDCompositionSurface,
     pub(crate) bin_full_surf: IDCompositionSurface,
-    pub(crate) bin_surf_px: f32,
+    pub(crate) bin_empty_surf_px: f32,
+    pub(crate) bin_full_surf_px: f32,
     pub(crate) bin_is_full: bool,
     pub(crate) widget_visuals: Vec<WidgetVisual>,
     /// One native folder icon per `settings.stack_folders` entry (none on a light strip).
@@ -1182,27 +1183,13 @@ impl DockState {
         let bin_bg = dcomp.create_node()?;
         bin_bg.hide();
         let bin_node = dcomp.create_node()?;
-        let (bin_empty_surf, bin_full_surf, bin_surf_px) = match (
-            icon_cache::extract_recycle_bin_icon(false).and_then(|raw| {
-                let px = raw.width;
-                dcomp.create_app_icon_surface(&raw).ok().map(|s| (s, px))
-            }),
-            icon_cache::extract_recycle_bin_icon(true).and_then(|raw| {
-                let px = raw.width;
-                dcomp.create_app_icon_surface(&raw).ok().map(|s| (s, px))
-            }),
-        ) {
-            // Scale by the real extracted bitmap dimension (native up to RECYCLE_BIN_ICON_PX)
-            // so non-upscaled native icons never render at the wrong size.
-            (Some((empty, empty_px)), Some((full, full_px))) if empty_px == full_px => {
-                (empty, full, empty_px as f32)
-            }
-            _ => (
-                dcomp.create_shell_glyph_surface(ShellGlyph::RecycleBinEmpty, glyph_px, is_dark)?,
-                dcomp.create_shell_glyph_surface(ShellGlyph::RecycleBinFull, glyph_px, is_dark)?,
-                glyph_px as f32,
-            ),
-        };
+        // Empty and Full icons are extracted and sized independently because Windows's
+        // native `imageres.dll` empty (-55) and full (-54) bitmaps have different
+        // non-transparent alpha bounding boxes.
+        let (bin_empty_surf, bin_empty_surf_px) =
+            create_recycle_bin_surface(&dcomp, false, glyph_px, is_dark)?;
+        let (bin_full_surf, bin_full_surf_px) =
+            create_recycle_bin_surface(&dcomp, true, glyph_px, is_dark)?;
         let bin_is_full = widgets::is_recycle_bin_non_empty();
         bin_node.set_content(Some(if bin_is_full {
             &bin_full_surf
@@ -1331,7 +1318,8 @@ impl DockState {
             bin_fading: false,
             bin_empty_surf,
             bin_full_surf,
-            bin_surf_px,
+            bin_empty_surf_px,
+            bin_full_surf_px,
             bin_is_full,
             widget_visuals: Vec::new(),
             stack_visuals: Vec::new(),
@@ -1466,6 +1454,51 @@ impl DockState {
         state.spawn_vsync_thread();
         Ok(state)
     }
+
+    pub(crate) fn active_bin_surf_px(&self) -> f32 {
+        if self.bin_is_full {
+            self.bin_full_surf_px
+        } else {
+            self.bin_empty_surf_px
+        }
+    }
+
+    /// Re-queries the Windows Recycle Bin state and swaps the visual surface if it changed.
+    pub(crate) fn sync_recycle_bin_state(&mut self) -> bool {
+        let full = widgets::is_recycle_bin_non_empty();
+        if full == self.bin_is_full {
+            return false;
+        }
+        self.bin_is_full = full;
+        self.bin_node.set_content(Some(if full {
+            &self.bin_full_surf
+        } else {
+            &self.bin_empty_surf
+        }));
+        true
+    }
+}
+
+/// Builds a single Recycle Bin visual surface (empty or full) and returns its
+/// physical pixel edge length so each state scales independently.
+pub(crate) fn create_recycle_bin_surface(
+    dcomp: &DcompEngine,
+    full: bool,
+    glyph_px: u32,
+    is_dark: bool,
+) -> windows::core::Result<(IDCompositionSurface, f32)> {
+    if let Some(raw) = icon_cache::extract_recycle_bin_icon(full)
+        && let Ok(surf) = dcomp.create_app_icon_surface(&raw)
+    {
+        return Ok((surf, raw.width.max(1) as f32));
+    }
+    let glyph = if full {
+        ShellGlyph::RecycleBinFull
+    } else {
+        ShellGlyph::RecycleBinEmpty
+    };
+    let surf = dcomp.create_shell_glyph_surface(glyph, glyph_px, is_dark)?;
+    Ok((surf, glyph_px.max(1) as f32))
 }
 
 pub(crate) const BUBBLE_GLYPH_SCALE: f32 = 0.82;

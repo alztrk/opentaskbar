@@ -32,6 +32,37 @@ fn cursor_full_detail_limit_and_breakdown() {
     assert_eq!(d.label, "7d");
     assert_eq!(d.breakdown.len(), 2);
     assert_eq!(d.plan.as_deref(), Some("pro_plan"));
+    assert_eq!(d.reset_unix_ms, Some(1_766_582_400_000));
+}
+
+#[test]
+fn copilot_and_cursor_reset_time_uses_real_provider_data_only() {
+    let missing_copilot = serde_json::json!({
+        "quota_snapshots": { "premium_interactions": { "percent_remaining": 75.0 } }
+    });
+    assert_eq!(
+        crate::widgets::telemetry::ai::copilot_reset_text(&missing_copilot),
+        "—"
+    );
+
+    let with_date_copilot = serde_json::json!({
+        "quota_reset_date": "2030-05-01"
+    });
+    let reset = crate::widgets::telemetry::ai::copilot_reset_text(&with_date_copilot);
+    assert_ne!(reset, "—");
+    assert!(!reset.is_empty());
+
+    let cursor_nested = r#"{
+        "planUsage": { "totalPercentUsed": 45.0, "resetAt": "2030-06-15T12:00:00Z" }
+    }"#;
+    let d = parse_full_detail(cursor_nested, "aiusage_cursor").unwrap();
+    assert!(d.reset_unix_ms.is_some());
+    assert_ne!(d.reset_text, "—");
+
+    let cursor_no_reset = r#"{"planUsage": { "totalPercentUsed": 45.0 }}"#;
+    let d_missing = parse_full_detail(cursor_no_reset, "aiusage_cursor").unwrap();
+    assert_eq!(d_missing.reset_unix_ms, None);
+    assert_eq!(d_missing.reset_text, "—");
 }
 
 #[test]

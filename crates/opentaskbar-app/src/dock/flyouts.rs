@@ -647,17 +647,9 @@ impl DockState {
                         (left * dpi).round(),
                         (shell_top * dpi).round(),
                     );
-                    let dim = icon_size * 1.12;
-                    let drag_cx = (sdrag.current_x - sdrag.grab_offset_x).clamp(
-                        sm.vp_left + dim * 0.5,
-                        (sm.vp_right - dim * 0.5).max(sm.vp_left),
-                    );
-                    visual.icon.set_transform(
-                        dim * glyph_scale * dpi / icon_px,
-                        dim * glyph_scale * dpi / icon_px,
-                        (drag_cx - dim * glyph_scale * 0.5) * dpi,
-                        (icon_base_bottom - dim - 4.0 + dim * (1.0 - glyph_scale) * 0.5) * dpi,
-                    );
+                    // Rendered via top-level `self.drag_ghost` below so the dragged
+                    // folder floats above sibling stacks in z-order.
+                    visual.icon.hide();
                 } else {
                     visual.bg.hide();
                     let dim = icon_size * visual.scale.max(1.0) * visual.press_scale;
@@ -953,6 +945,42 @@ impl DockState {
             let gy = win_h - VERTICAL_EDGE_GAP - 20.0 - ghost_dim;
             let s = (ghost_dim * dpi) / icon_cache::ICON_PX as f32;
             self.drag_ghost.set_transform(s, s, gx * dpi, gy * dpi);
+        } else if let Some(sdrag) = self.stack_drag.filter(|d| d.active)
+            && let Some((source, label)) = self
+                .stack_visuals
+                .get(sdrag.from_index)
+                .map(|visual| (visual.path.clone(), visual.label.clone()))
+        {
+            let surface_gen = self
+                .icon_surfaces
+                .get(&source)
+                .map_or(0, |entry| entry.generation);
+            if self
+                .drag_ghost_source
+                .as_ref()
+                .is_none_or(|(bound, bound_gen)| bound != &source || *bound_gen != surface_gen)
+            {
+                let surf = self
+                    .icon_surfaces
+                    .get(&source)
+                    .map(|entry| entry.surface.clone())
+                    .or_else(|| self.folder_fallback_surf.clone())
+                    .or_else(|| self.fallback_surface_for(&label));
+                self.drag_ghost.set_content(surf.as_ref());
+                self.drag_ghost_source = Some((source, surface_gen));
+            }
+            let dim = icon_size * 1.12;
+            let drag_cx = (sdrag.current_x - sdrag.grab_offset_x).clamp(
+                sm.vp_left + dim * 0.5,
+                (sm.vp_right - dim * 0.5).max(sm.vp_left),
+            );
+            let s = (dim * glyph_scale * dpi) / icon_cache::ICON_PX as f32;
+            self.drag_ghost.set_transform(
+                s,
+                s,
+                (drag_cx - dim * glyph_scale * 0.5) * dpi,
+                (icon_base_bottom - dim - 4.0 + dim * (1.0 - glyph_scale) * 0.5) * dpi,
+            );
         } else {
             self.drag_ghost.hide();
         }

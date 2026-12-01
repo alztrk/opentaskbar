@@ -1025,21 +1025,53 @@ impl DockState {
         centers
     }
 
+    /// Resting (unmagnified) folder-stack horizontal `(left, width)` spans for stable drag reorder.
+    pub(crate) fn rest_stack_spans_dips(&self) -> Vec<(f32, f32)> {
+        let rest_sm = self.rest_scroll_metrics();
+        let base = self.size_profile().cell.max(1.0);
+        self.rest_stack_centers(&rest_sm, Instant::now())
+            .into_iter()
+            .map(|center| (center - base * 0.5, base))
+            .collect()
+    }
+
     pub(crate) fn hit_stack(&self, mx: f32, my: f32) -> Option<usize> {
         if self.stack_visuals.is_empty() {
             return None;
         }
         let (pill_left, pill_top, pill_w, pill_h) = self.live_pill_geometry();
-        if my < pill_top || my > pill_top + pill_h {
-            return None;
-        }
         let sm = self.scroll_metrics_for_pill(pill_left, pill_w);
         if mx < sm.vp_left || mx > sm.vp_right {
             return None;
         }
-        self.stack_rects_in(&sm, pill_top, pill_h)
-            .iter()
-            .position(|&(l, _, r, _)| mx >= l && mx <= r)
+        let in_pill_y = my >= pill_top && my <= pill_top + pill_h;
+        let in_fitts_y =
+            !layout::is_vertical(effective_edge(&self.settings)) && my > pill_top + pill_h;
+        let icon_size = self.size_profile().icon;
+        let (_, icon_base_bottom, _) = app_icon_vertical_metrics(pill_top, pill_h, icon_size);
+        let artwork_size = if self.icon_bubble.is_some() {
+            icon_container_size_dips(&self.settings)
+        } else {
+            icon_size
+        };
+        let rects = self.stack_rects_in(&sm, pill_top, pill_h);
+        for (idx, &(l, _, r, _)) in rects.iter().enumerate() {
+            if mx < l || mx > r {
+                continue;
+            }
+            if in_pill_y || in_fitts_y {
+                return Some(idx);
+            }
+            if let Some(sv) = self.stack_visuals.get(idx) {
+                let scale = sv.scale.max(1.0);
+                let dim = artwork_size * scale;
+                let top = icon_base_bottom - (icon_size * scale + dim) * 0.5;
+                if my >= top && my <= icon_base_bottom {
+                    return Some(idx);
+                }
+            }
+        }
+        None
     }
 
     /// DIP rect of a shell button, resolved from the *resting* layout so the
@@ -1338,15 +1370,17 @@ impl DockState {
         // A hidden dock is fully transparent to input: no bottom HTCLIENT band.
         // Reveal is driven by the WH_MOUSE_LL hook (WM_APP_EDGE_REVEAL), not by
         // this window receiving a mouse message at the screen edge.
+        let any_drag =
+            self.drag.is_some() || self.stack_drag.is_some() || self.widget_drag.is_some();
         if crate::dock::autohide::dock_input_transparent(
             self.target_hidden,
-            self.drag.is_some(),
+            any_drag,
             self.resize_drag.is_some(),
             self.scroll_pan.is_some(),
         ) {
             return false;
         }
-        if self.drag.is_some() {
+        if any_drag {
             return true;
         }
         let now = Instant::now();
@@ -1393,6 +1427,22 @@ impl DockState {
             let top = icon_base_bottom - lift - (icon_size * slot.scale + dim) * 0.5;
             if mx >= cx - dim * 0.5 && mx <= cx + dim * 0.5 && my >= top && my <= icon_base_bottom {
                 return true;
+            }
+        }
+        if !self.stack_visuals.is_empty() {
+            let stack_rects = self.stack_rects_in(&sm, pill_top, pill_h);
+            for (sv, &(l, _, r, _)) in self.stack_visuals.iter().zip(stack_rects.iter()) {
+                let scale = sv.scale.max(1.0);
+                let dim = artwork_size * scale;
+                let cx = (l + r) * 0.5;
+                let top = icon_base_bottom - (icon_size * scale + dim) * 0.5;
+                if mx >= cx - dim * 0.5
+                    && mx <= cx + dim * 0.5
+                    && my >= top
+                    && my <= icon_base_bottom
+                {
+                    return true;
+                }
             }
         }
         false
@@ -1492,7 +1542,10 @@ impl DockState {
     /// frame (not per slot). Fixed-width docks have no budget, so the peak is the
     /// no-overlap scale (`compute_no_overlap_max_scale`).
     pub(crate) fn target_scale_with(&self, center_x: f32, budget: &layout::ExpansionBudget) -> f32 {
-        if self.drag.is_some_and(|d| d.active) {
+        if self.drag.is_some_and(|d| d.active)
+            || self.stack_drag.is_some_and(|d| d.active)
+            || self.widget_drag.is_some_and(|d| d.active)
+        {
             return 1.0;
         }
         if !fisheye_enabled(&self.settings) || self.hover_mouse_x.is_none() {
