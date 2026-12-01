@@ -336,8 +336,8 @@ mod tests {
         assert_eq!(cities[index], "Small Town");
 
         let (country, cities, index) = weather_picker_selection(&DockSettings::default());
-        assert!(country.is_empty());
-        assert!(cities.is_empty());
+        assert_eq!(country, "");
+        assert_eq!(cities, [] as [String; 0]);
         assert_eq!(index, usize::MAX);
     }
 }

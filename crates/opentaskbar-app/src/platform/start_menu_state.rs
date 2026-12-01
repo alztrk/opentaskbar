@@ -3,10 +3,9 @@
 //! its `EVENT_OBJECT_CLOAKED` / `EVENT_OBJECT_UNCLOAKED` events as well as
 //! `EVENT_SYSTEM_FOREGROUND`.
 //!
-//! Windows 10 hosts Start inside `ShellExperienceHost.exe` as a
-//! `Windows.UI.Core.CoreWindow` with a localized "Start" title, while Windows 11
-//! uses `StartMenuExperienceHost.exe`. Both are recognized; the Win10 path is
-//! validated by class + title so other shell flyouts do not latch the state.
+//! Windows 10 2004+ and Windows 11 use StartMenuExperienceHost.exe. Other
+//! ShellExperienceHost overlays are classified separately for auto-hide;
+//! the Start state never depends on localized window titles.
 //!
 //! A Start button press within a [-60 ms, +150 ms] grace around the cloak counts
 //! as dismissing the menu rather than reopening it (`WasOpenAtPress` in reference).
@@ -42,11 +41,12 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
-    IsWindow, IsWindowVisible,
+    EnumWindows, GetForegroundWindow, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
 };
 
 use opentaskbar_core::log;
+use opentaskbar_shell::flyout_reposition::exe_is_start_host;
+use opentaskbar_shell::flyout_writer::SHELL_EXPERIENCE_EXE;
 
 const EVENT_OBJECT_CLOAKED: u32 = 0x8017;
 const EVENT_OBJECT_UNCLOAKED: u32 = 0x8018;
@@ -54,9 +54,6 @@ const EVENT_SYSTEM_FOREGROUND: u32 = 0x0003;
 const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
 const WINEVENT_SKIPOWNPROCESS: u32 = 0x0002;
 const OBJID_WINDOW: i32 = 0;
-use opentaskbar_shell::flyout_reposition::{
-    CORE_WINDOW_CLASS, SHELL_EXPERIENCE_EXE as SHELL_HOST_EXE, START_MENU_EXE,
-};
 
 /// A press and its click belong to the same gesture for at most this long.
 const PRESS_GESTURE_MAX: Duration = Duration::from_millis(1500);
@@ -79,8 +76,7 @@ unsafe extern "system" {
     fn UnhookWinEvent(hook: HANDLE) -> i32;
 }
 
-/// Which Start host owns a window. Cached per PID because the executable path
-/// is stable, while the class/title check must stay live for ShellExperienceHost.
+/// Cached shell process kind. Only StartExperience drives the Start state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum HostKind {
     #[default]
@@ -140,25 +136,16 @@ fn exe_file_name(path: &str) -> &str {
 }
 
 fn host_kind_from_exe(path: &str) -> HostKind {
-    match exe_file_name(path).to_ascii_lowercase().as_str() {
-        START_MENU_EXE => HostKind::StartExperience,
-        SHELL_HOST_EXE => HostKind::ShellExperience,
-        _ => HostKind::None,
+    if exe_is_start_host(path) {
+        HostKind::StartExperience
+    } else if exe_file_name(path)
+        .trim()
+        .eq_ignore_ascii_case(SHELL_EXPERIENCE_EXE)
+    {
+        HostKind::ShellExperience
+    } else {
+        HostKind::None
     }
-}
-
-fn class_is_core_window(class: &str) -> bool {
-    class.trim().eq_ignore_ascii_case(CORE_WINDOW_CLASS)
-}
-
-fn title_is_start(title: &str) -> bool {
-    opentaskbar_shell::flyout_reposition::is_start_title(title)
-}
-
-/// Windows 10 fallback: ShellExperienceHost hosts many shell surfaces, so a
-/// window only counts as Start when it is a CoreWindow with a localized title.
-fn is_win10_start_window(class: &str, title: &str) -> bool {
-    class_is_core_window(class) && title_is_start(title)
 }
 
 fn opened_state() -> (bool, Option<Instant>) {
@@ -331,34 +318,14 @@ fn host_kind_for_pid(pid: u32) -> HostKind {
 
 /// True when `pid` belongs to a Start / Shell host process. Exposed for
 /// `win32_ex::is_shell_overlay`, which must not treat every CoreWindow as Start.
-pub fn is_start_host_pid(pid: u32) -> bool {
+pub fn is_shell_overlay_host_pid(pid: u32) -> bool {
     host_kind_for_pid(pid) != HostKind::None
 }
 
 /// True when an executable path names a Start / Shell host (exact file name,
 /// not a bare path suffix). Works with the exe path already held by callers.
-pub fn is_start_host_exe(exe_path: &str) -> bool {
+pub fn is_shell_overlay_host_exe(exe_path: &str) -> bool {
     host_kind_from_exe(exe_path) != HostKind::None
-}
-
-fn window_class(hwnd: HWND) -> String {
-    let mut buffer = [0u16; 128];
-    // SAFETY: bounded UTF-16 buffer on a live window handle.
-    let length = unsafe { GetClassNameW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32) };
-    if length <= 0 {
-        return String::new();
-    }
-    String::from_utf16_lossy(&buffer[..(length as usize).min(buffer.len())])
-}
-
-fn window_title(hwnd: HWND) -> String {
-    let mut buffer = [0u16; 256];
-    // SAFETY: bounded UTF-16 buffer on a live window handle.
-    let length = unsafe { GetWindowTextW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32) };
-    if length <= 0 {
-        return String::new();
-    }
-    String::from_utf16_lossy(&buffer[..(length as usize).min(buffer.len())])
 }
 
 fn is_start_menu_process(hwnd: HWND) -> bool {
@@ -371,14 +338,7 @@ fn is_start_menu_process(hwnd: HWND) -> bool {
     if pid == 0 {
         return false;
     }
-    match host_kind_for_pid(pid) {
-        HostKind::None => false,
-        HostKind::StartExperience => true,
-        // Win10: the host also owns Action Center and other flyouts.
-        HostKind::ShellExperience => {
-            is_win10_start_window(&window_class(hwnd), &window_title(hwnd))
-        }
-    }
+    host_kind_for_pid(pid) == HostKind::StartExperience
 }
 
 fn is_cloaked(hwnd: HWND) -> bool {
@@ -605,7 +565,7 @@ unsafe extern "system" fn on_cloak_event(
             return;
         }
         if event_type == EVENT_OBJECT_UNCLOAKED {
-            // Win10 animates from a tiny rect: accept the event on PID/class
+            // Win10 animates from a tiny rect: accept the event on process
             // identity alone instead of discarding it via a rect>100 filter.
             remember_start_window(hwnd);
             notify_opened(hwnd as usize);

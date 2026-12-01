@@ -18,13 +18,13 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowW, GetClassNameW, GetSystemMetrics, GetWindowRect, GetWindowTextW,
+    EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetSystemMetrics, GetWindowRect,
     GetWindowThreadProcessId, IsWindow, IsWindowVisible, SM_CXSCREEN, SM_CYSCREEN, SetWindowPos,
 };
 
 use super::model::{
     Anchor, CONTROL_CENTER_CLASS, CORE_WINDOW_CLASS, PID_EXE_CACHE, PID_EXE_CACHE_TTL,
-    SEARCH_TITLES, SHELL_EXPERIENCE_EXE, START_MENU_EXE, START_TITLES, SWP_FLAGS,
+    START_MENU_EXE, SWP_FLAGS,
 };
 use crate::flyout_writer;
 
@@ -120,60 +120,25 @@ pub(crate) fn is_window_live(hwnd: usize) -> bool {
     unsafe { IsWindow(handle) == TRUE && IsWindowVisible(handle) == TRUE && !is_cloaked(handle) }
 }
 
-/// Exact executable-name match (not a partial `ends_with`), case-insensitive.
-/// Both the Windows 10/11 Start host and the Windows 11 ShellExperienceHost are
-/// accepted; a lookalike such as `evil-startmenuexperiencehost.exe` is not.
+/// Exact executable-name match (not a partial suffix), independent of UI language.
+/// Windows 10 2004+ and Windows 11 use the dedicated Start process.
 #[must_use]
 pub fn exe_is_start_host(exe: &str) -> bool {
-    let name = exe.rsplit(['\\', '/']).next().unwrap_or(exe);
-    let name = name.trim().to_ascii_lowercase();
-    name == START_MENU_EXE || name == SHELL_EXPERIENCE_EXE
+    flyout_writer::exe_file_name(exe)
+        .trim()
+        .eq_ignore_ascii_case(START_MENU_EXE)
 }
 
 fn pid_is_start_host(pid: u32) -> bool {
     process_exe_cached(pid).is_some_and(|exe| exe_is_start_host(&exe))
 }
-#[must_use]
-pub fn is_start_title(title: &str) -> bool {
-    let needle = title.trim().to_lowercase();
-    START_TITLES
-        .iter()
-        .any(|known| known.to_lowercase() == needle)
-}
 
-/// Validates a hint before moving it: non-null, live, visible, uncloaked and
-/// owned by a Start host process. The PID check is mandatory on *every* branch,
-/// including the localized CoreWindow title fallback (a cloak-event HWND may
-/// be recycled by an unrelated process).
+/// A move target must be live, visible, uncloaked and owned by the dedicated
+/// Start process. ShellExperienceHost owns other overlays, not Start on the
+/// supported Windows versions. The title is never part of window identity.
 #[must_use]
 pub fn is_valid_hwnd(hwnd: usize) -> bool {
-    if !is_window_live(hwnd) {
-        return false;
-    }
-    let handle = hwnd as HWND;
-    // SAFETY: reading the PID and class of a window that just passed liveness.
-    unsafe {
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(handle, &mut pid);
-        if pid == 0 || !pid_is_start_host(pid) {
-            return false;
-        }
-        let mut class = [0u16; 64];
-        let len = GetClassNameW(handle, class.as_mut_ptr(), class.len() as i32);
-        if len <= 0 {
-            return false;
-        }
-        let class = String::from_utf16_lossy(&class[..len as usize]);
-        if class.trim().to_lowercase() != CORE_WINDOW_CLASS {
-            // A non-CoreWindow top-level window of the Start host (the Win11
-            // XAML canvas) is still a valid move target.
-            return true;
-        }
-        let mut title = [0u16; 128];
-        let len = GetWindowTextW(handle, title.as_mut_ptr(), title.len() as i32);
-        let title = String::from_utf16_lossy(&title[..len.max(0) as usize]);
-        is_start_title(&title)
-    }
+    is_window_live(hwnd) && pid_is_start_host(window_pid(hwnd))
 }
 pub(crate) fn window_rect(hwnd: usize) -> Option<RECT> {
     if hwnd == 0 {
@@ -238,7 +203,7 @@ pub fn find_start_window() -> Option<usize> {
     if discovery.hwnd != 0 {
         return Some(discovery.hwnd);
     }
-    find_start_window_by_title()
+    largest_window(find_core_windows(&[START_MENU_EXE]))
 }
 
 unsafe extern "system" fn visit_window(hwnd: HWND, lparam: LPARAM) -> i32 {
@@ -274,24 +239,30 @@ unsafe extern "system" fn visit_window(hwnd: HWND, lparam: LPARAM) -> i32 {
     }
 }
 
-fn find_start_window_by_title() -> Option<usize> {
+/// Class-only discovery fallback for CoreWindow surfaces not returned by
+/// EnumWindows. Walk every match; the first one may belong to an unrelated app.
+fn find_core_windows(exe_names: &[&str]) -> Vec<usize> {
     let class = wide(CORE_WINDOW_CLASS);
-    for title in START_TITLES {
-        let name = wide(title);
-        // SAFETY: null-terminated UTF-16 literals; the handle is validated next.
-        let hwnd = unsafe { FindWindowW(class.as_ptr(), name.as_ptr()) };
-        if hwnd.is_null() {
-            continue;
+    let mut after: HWND = std::ptr::null_mut();
+    let mut windows = Vec::new();
+    loop {
+        // SAFETY: fixed class string, null parent/title; after is the prior sibling.
+        let hwnd = unsafe {
+            FindWindowExW(std::ptr::null_mut(), after, class.as_ptr(), std::ptr::null())
+        };
+        if hwnd.is_null() || hwnd == after {
+            break;
         }
-        // PID is mandatory here too: the title/class pair alone must never
-        // authorize moving a recycled handle owned by another process.
-        if is_valid_hwnd(hwnd as usize)
-            && window_rect(hwnd as usize).is_some_and(|r| rect_area(r) > 0)
+        after = hwnd;
+        let handle = hwnd as usize;
+        if is_window_live(handle)
+            && window_belongs_to(handle, exe_names)
+            && window_rect(handle).is_some_and(|r| rect_area(r) > 0)
         {
-            return Some(hwnd as usize);
+            windows.push(handle);
         }
     }
-    None
+    windows
 }
 /// True when `hwnd` belongs to one of the exact host executable names. Unlike
 /// a class/title match this cannot authorize moving a recycled handle owned by
@@ -311,26 +282,6 @@ fn window_belongs_to(hwnd: usize, exe_names: &[&str]) -> bool {
     })
 }
 
-/// Windows 10 Search fallback (`FindLegacySearchWindows`): a localized
-/// `Windows.UI.Core.CoreWindow` whose PID still belongs to a Search host.
-fn find_search_window_by_title() -> Option<usize> {
-    let class = wide(CORE_WINDOW_CLASS);
-    for title in SEARCH_TITLES {
-        let name = wide(title);
-        // SAFETY: null-terminated UTF-16 literals; the handle is validated next.
-        let hwnd = unsafe { FindWindowW(class.as_ptr(), name.as_ptr()) };
-        if hwnd.is_null() || !is_window_live(hwnd as usize) {
-            continue;
-        }
-        if window_belongs_to(hwnd as usize, flyout_writer::SEARCH_EXES)
-            && window_rect(hwnd as usize).is_some_and(|r| rect_area(r) > 0)
-        {
-            return Some(hwnd as usize);
-        }
-    }
-    None
-}
-
 /// Finds Search windows with the same PID check the journal writer uses. The
 /// caller picks the largest rect (matching `OrderByDescending(area)`).
 pub(crate) fn find_search_windows() -> Vec<usize> {
@@ -338,10 +289,8 @@ pub(crate) fn find_search_windows() -> Vec<usize> {
         .into_iter()
         .map(|(hwnd, _)| hwnd)
         .collect();
-    if windows.is_empty()
-        && let Some(hwnd) = find_search_window_by_title()
-    {
-        windows.push(hwnd);
+    if windows.is_empty() {
+        windows = find_core_windows(flyout_writer::SEARCH_EXES);
     }
     windows
 }

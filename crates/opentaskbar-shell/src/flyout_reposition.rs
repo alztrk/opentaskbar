@@ -5,8 +5,8 @@
 //! The public surface is deliberately tiny so the app crate can drive it from
 //! its cloak/foreground hooks:
 //!
-//! - [`find_start_window`] discovers the live Start window (PID first, class
-//!   and localized title as a fallback),
+//! - [`find_start_window`] discovers the live Start window by process identity,
+//!   with a class-only fallback,
 //! - [`reposition_flyout`] schedules a bounded, generation-cancellable move
 //!   loop for [`FlyoutKind::Start`], [`FlyoutKind::Search`] or
 //!   [`FlyoutKind::ControlCenter`]; [`reposition_start`] is the Start wrapper,
@@ -35,7 +35,7 @@ mod state;
 mod workers;
 
 pub(crate) use discovery::find_search_windows;
-pub use discovery::{exe_is_start_host, find_start_window, is_start_title, is_valid_hwnd};
+pub use discovery::{exe_is_start_host, find_start_window, is_valid_hwnd};
 pub use geometry::{
     canvas_local_x, compute_control_center_target, compute_flyout_target, compute_search_target,
     compute_target, hwnd_is_usable, is_full_screen_canvas, side_flyout_y,
@@ -44,9 +44,7 @@ pub use input::{
     close_is_verified, close_start, esc_delivery, escape_inputs, escape_messages,
     open_fallback_needed, open_is_verified, open_start_via_syscommand,
 };
-pub use model::{
-    Anchor, CORE_WINDOW_CLASS, EscDelivery, FlyoutKind, SHELL_EXPERIENCE_EXE, START_MENU_EXE,
-};
+pub use model::{Anchor, CORE_WINDOW_CLASS, EscDelivery, FlyoutKind, START_MENU_EXE};
 pub use state::{anchor_pending, is_anchored, is_enabled, mark_closed, mark_opened, set_enabled};
 pub use workers::{reposition_flyout, reposition_start};
 
@@ -60,7 +58,7 @@ use discovery::{cache_entry_fresh, cached_process_exe_with, is_window_live, pid_
 use model::{
     CONTROL_CENTER_ATTEMPTS, CONTROL_CENTER_DELAY_MS, CONTROL_CENTER_REASSERT_MS,
     PID_EXE_CACHE_TTL, SEARCH_ATTEMPTS, SEARCH_DELAY_MS, SEARCH_SETTLE_DELAY_MS,
-    SEARCH_SETTLE_FRAMES, START_TITLES,
+    SEARCH_SETTLE_FRAMES,
 };
 #[cfg(test)]
 use opentaskbar_core::settings::DockEdge;

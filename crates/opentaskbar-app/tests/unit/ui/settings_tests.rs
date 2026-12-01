@@ -148,7 +148,7 @@ fn dock_stepper_bounds_match_core_validation() {
 
 #[test]
 fn empty_weather_location_has_no_assumed_country() {
-    assert!(weather_country_for("").is_empty());
+    assert_eq!(weather_country_for(""), "");
 }
 
 #[test]

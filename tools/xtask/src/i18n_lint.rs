@@ -70,12 +70,16 @@ fn manual_language_branches(source: &str) -> Vec<usize> {
     offsets
 }
 
-/// Start title aliases are an OS compatibility fallback, not UI translations.
-/// Keep the declaration in the single shell owner instead of duplicating it.
-fn start_title_declarations(source: &str) -> impl Iterator<Item = usize> + '_ {
-    source.lines().enumerate().filter_map(|(index, line)| {
+/// Start/Search titles are localized display data, never shell identity.
+/// Detect legacy title catalogs and title-reading APIs in the detector modules.
+fn shell_title_dependencies(source: &str, detector: bool) -> impl Iterator<Item = usize> + '_ {
+    source.lines().enumerate().filter_map(move |(index, line)| {
         let trimmed = line.trim_start();
-        (!trimmed.starts_with("//") && trimmed.contains("const START_TITLES:")).then_some(index + 1)
+        let forbidden = ["START_TITLES", "SEARCH_TITLES"]
+            .iter()
+            .any(|name| trimmed.contains(name))
+            || (detector && trimmed.contains("GetWindowTextW"));
+        (!trimmed.starts_with("//") && forbidden).then_some(index + 1)
     })
 }
 
@@ -562,7 +566,6 @@ pub fn run() -> Result<String, Vec<String>> {
         }
     }
 
-    let shell_owner = root.join("crates/opentaskbar-shell/src/flyout_reposition/model.rs");
     let mut shell_sources = Vec::new();
     for crate_name in ["opentaskbar-app", "opentaskbar-shell"] {
         rust_files(
@@ -571,13 +574,12 @@ pub fn run() -> Result<String, Vec<String>> {
         );
     }
     for path in shell_sources {
-        if path == shell_owner {
-            continue;
-        }
+        let detector = path.ends_with("flyout_reposition/discovery.rs")
+            || path.ends_with("platform/start_menu_state.rs");
         if let Ok(source) = fs::read_to_string(&path) {
-            for line in start_title_declarations(&source) {
+            for line in shell_title_dependencies(&source, detector) {
                 errors.push(format!(
-                    "{}:{line}: duplicate Start title catalogue; use the shell detector",
+                    "{}:{line}: localized shell title dependency; use process identity",
                     path.display()
                 ));
             }
@@ -672,11 +674,15 @@ let e = loc::language().to_ascii_lowercase();"#;
     }
 
     #[test]
-    fn detects_duplicate_start_catalogue_declarations() {
-        let source = "// const START_TITLES: ignored\nconst START_TITLES: [&str; 1] = [];\nuse crate::START_TITLES;";
+    fn rejects_shell_title_dependencies_without_blocking_other_window_titles() {
+        let source = "// START_TITLES ignored\nconst START_TITLES: &[&str] = &[];\nconst SEARCH_TITLES: &[&str] = &[];\nGetWindowTextW(hwnd, ptr, len);";
         assert_eq!(
-            start_title_declarations(source).collect::<Vec<_>>(),
-            vec![2]
+            shell_title_dependencies(source, true).collect::<Vec<_>>(),
+            vec![2, 3, 4]
+        );
+        assert_eq!(
+            shell_title_dependencies(source, false).collect::<Vec<_>>(),
+            vec![2, 3]
         );
     }
 

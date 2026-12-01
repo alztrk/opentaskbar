@@ -227,38 +227,11 @@ fn taskbar_alignment_shifts_canvas_local_x() {
 }
 
 #[test]
-fn localized_start_titles_are_case_insensitive_and_trimmed() {
-    // Both former detectors must keep recognizing their legacy aliases.
-    for title in [
-        "Baslat",
-        "Demarrer",
-        "Startseite",
-        "Início",
-        "Avvio",
-        "Starta",
-        "Nabídka start",
-        "Štart",
-        "เริ่ม",
-    ] {
-        assert!(is_start_title(title), "{title}");
-    }
-    for title in START_TITLES {
-        assert!(is_start_title(title), "{title}");
-        assert!(
-            is_start_title(&format!("  {}  ", title.to_uppercase())),
-            "{title}"
-        );
-    }
-    assert!(!is_start_title("Search"));
-    assert!(!is_start_title(""));
-}
-
-#[test]
 fn start_host_exe_requires_exact_file_name() {
     assert!(exe_is_start_host(
         r"C:\Windows\SystemApps\StartMenuExperienceHost.exe"
     ));
-    assert!(exe_is_start_host(
+    assert!(!exe_is_start_host(
         r"C:\Windows\SystemApps\ShellExperienceHost.exe"
     ));
     assert!(exe_is_start_host("STARTMENUEXPERIENCEHOST.EXE"));
@@ -269,6 +242,8 @@ fn start_host_exe_requires_exact_file_name() {
         r"C:\Temp\startmenuexperiencehost.exe.bak"
     ));
     assert!(!exe_is_start_host("explorer.exe"));
+    assert!(!exe_is_start_host("SearchHost.exe"));
+    assert!(!exe_is_start_host("SearchApp.exe"));
 }
 
 #[test]

@@ -7,44 +7,8 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER};
 
-pub use crate::flyout_writer::{SHELL_EXPERIENCE_EXE, START_EXE as START_MENU_EXE};
+pub use crate::flyout_writer::START_EXE as START_MENU_EXE;
 pub const CORE_WINDOW_CLASS: &str = "windows.ui.core.corewindow";
-/// Localized names of the Start flyout/CoreWindow on Windows 10. Comparison is
-/// case-insensitive and trims surrounding whitespace (`START_TITLES` itself is
-/// kept in natural casing for the `FindWindowW` fallback).
-pub(crate) const START_TITLES: [&str; 30] = [
-    "Start",
-    "Başlat",
-    "Démarrer",
-    "Inicio",
-    "Iniciar",
-    "Avvia",
-    "Inizio",
-    "Käynnistä",
-    "Starten",
-    "Пуск",
-    "Старт",
-    "Έναρξη",
-    "התחלה",
-    "ابدأ",
-    "スタート",
-    "시작",
-    "开始",
-    "開始",
-    "เริ่ม",
-    "Bắt đầu",
-    "Mulai",
-    "प्रारंभ",
-    "شروع",
-    "Štart",
-    // Legacy aliases previously recognized only by the app state tracker.
-    "Baslat",
-    "Demarrer",
-    "Startseite",
-    "Início",
-    "Starta",
-    "Nabídka start",
-];
 pub(crate) const ATTEMPTS: usize = 40;
 pub(crate) const ATTEMPT_DELAY_MS: u64 = 20;
 /// `RepositionSearchAsync`: 35 attempts x 20 ms, then 5 settle frames x 30 ms.
@@ -60,7 +24,6 @@ pub(crate) const CONTROL_CENTER_DELAY_MS: u64 = 25;
 pub(crate) const CONTROL_CENTER_REASSERT_MS: u64 = 75;
 pub(crate) const SWP_FLAGS: u32 = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
 pub(crate) const CONTROL_CENTER_CLASS: &str = "ControlCenterWindow";
-pub(crate) const SEARCH_TITLES: [&str; 3] = ["Search", "Arama", "Ara"];
 /// The `is_anchored` → `is_valid_hwnd` → `pid_is_start_host` chain is polled on
 /// the dock's 200 ms tick. Reopening the process and reading its image path on
 /// every tick is pure disk/process I/O on a hot path, so both successful and

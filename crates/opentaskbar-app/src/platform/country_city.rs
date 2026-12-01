@@ -430,8 +430,7 @@ fn load_city_cache() -> HashMap<String, Vec<String>> {
     let Ok(raw) = std::fs::read_to_string(cache_file()) else {
         return HashMap::new();
     };
-    let mut cache: HashMap<String, Vec<String>> =
-        serde_json::from_str(&raw).unwrap_or_default();
+    let mut cache: HashMap<String, Vec<String>> = serde_json::from_str(&raw).unwrap_or_default();
     for cities in cache.values_mut() {
         cities.retain(|city| !LEGACY_CITY_PLACEHOLDERS.contains(&city.as_str()));
     }

@@ -382,9 +382,7 @@ fn uia_control_timeline(element: &Element, is_youtube_music: bool) -> Option<(f6
 /// Reads the real progress bar of the LibreWolf window whose app id matches `source_app_id`.
 /// Returns `None` when `source_app_id` is not LibreWolf or no unambiguous player is found.
 pub fn librewolf_timeline(source_app_id: &str, title: &str) -> Option<(f64, f64)> {
-    if title.trim().is_empty()
-        || !crate::widgets::telemetry::is_librewolf_source(source_app_id)
-    {
+    if title.trim().is_empty() || !crate::widgets::telemetry::is_librewolf_source(source_app_id) {
         return None;
     }
     let _com = ComInit::new();
