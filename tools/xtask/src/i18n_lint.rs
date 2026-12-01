@@ -37,6 +37,52 @@ const TEXT_ARGS: &[(&str, &[usize])] = &[
     ("searchable_dropdown", &[6, 7]),
 ];
 
+/// Detect direct locale-prefix branching in UI code. Passing the active locale
+/// to an API or an explicit-culture formatter remains valid.
+fn manual_language_branches(source: &str) -> Vec<usize> {
+    let mut offsets = Vec::new();
+    for name in ["loc::language", "i18n::language"] {
+        for (offset, _) in find_calls(source, name) {
+            let line_start = source[..offset].rfind('\n').map_or(0, |i| i + 1);
+            if source[line_start..offset].trim_start().starts_with("//") {
+                continue;
+            }
+            let tail: String = source[offset..]
+                .chars()
+                .take(160)
+                .filter(|ch| !ch.is_whitespace())
+                .collect();
+            let Some(after) = tail.strip_prefix(name).and_then(|s| s.strip_prefix("()")) else {
+                continue;
+            };
+            let after = after
+                .strip_prefix(".to_ascii_lowercase()")
+                .or_else(|| after.strip_prefix(".to_lowercase()"))
+                .unwrap_or(after);
+            if after.starts_with(".starts_with(\"")
+                || after.starts_with(".eq_ignore_ascii_case(\"")
+                || after.starts_with("==\"")
+            {
+                offsets.push(offset);
+            }
+        }
+    }
+    offsets
+}
+
+/// Start/Search titles are localized display data, never shell identity.
+/// Detect legacy title catalogs and title-reading APIs in the detector modules.
+fn shell_title_dependencies(source: &str, detector: bool) -> impl Iterator<Item = usize> + '_ {
+    source.lines().enumerate().filter_map(move |(index, line)| {
+        let trimmed = line.trim_start();
+        let forbidden = ["START_TITLES", "SEARCH_TITLES"]
+            .iter()
+            .any(|name| trimmed.contains(name))
+            || (detector && trimmed.contains("GetWindowTextW"));
+        (!trimmed.starts_with("//") && forbidden).then_some(index + 1)
+    })
+}
+
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -485,6 +531,13 @@ pub fn run() -> Result<String, Vec<String>> {
         };
         let display = file.display();
 
+        for offset in manual_language_branches(&text) {
+            errors.push(format!(
+                "{display}:{}: manual locale branch; use a translation key or an explicit-culture formatter",
+                line_of(&text, offset)
+            ));
+        }
+
         for key in literal_keys(&text) {
             checked_keys += 1;
             let path = crate::locale_groups::path_for(&key);
@@ -509,6 +562,26 @@ pub fn run() -> Result<String, Vec<String>> {
                     }
                     checked_calls += 1;
                 }
+            }
+        }
+    }
+
+    let mut shell_sources = Vec::new();
+    for crate_name in ["opentaskbar-app", "opentaskbar-shell"] {
+        rust_files(
+            &root.join("crates").join(crate_name).join("src"),
+            &mut shell_sources,
+        );
+    }
+    for path in shell_sources {
+        let detector = path.ends_with("flyout_reposition/discovery.rs")
+            || path.ends_with("platform/start_menu_state.rs");
+        if let Ok(source) = fs::read_to_string(&path) {
+            for line in shell_title_dependencies(&source, detector) {
+                errors.push(format!(
+                    "{}:{line}: localized shell title dependency; use process identity",
+                    path.display()
+                ));
             }
         }
     }
@@ -585,6 +658,32 @@ mod tests {
         assert_eq!(errors, [] as [std::string::String; 0]);
         assert!(locales.contains(&"tr-TR".to_owned()));
         assert_eq!(locales.len(), 14);
+    }
+
+    #[test]
+    fn detects_direct_manual_language_branches_without_blocking_locale_forwarding() {
+        let source = r#"let a = loc::language().starts_with("tr");
+let b = loc::language()
+    .to_ascii_lowercase()
+    .starts_with("de");
+let c = i18n::language() == "en-US";
+let d = formatter(loc::language());
+// loc::language().starts_with("tr")
+let e = loc::language().to_ascii_lowercase();"#;
+        assert_eq!(manual_language_branches(source).len(), 3);
+    }
+
+    #[test]
+    fn rejects_shell_title_dependencies_without_blocking_other_window_titles() {
+        let source = "// START_TITLES ignored\nconst START_TITLES: &[&str] = &[];\nconst SEARCH_TITLES: &[&str] = &[];\nGetWindowTextW(hwnd, ptr, len);";
+        assert_eq!(
+            shell_title_dependencies(source, true).collect::<Vec<_>>(),
+            vec![2, 3, 4]
+        );
+        assert_eq!(
+            shell_title_dependencies(source, false).collect::<Vec<_>>(),
+            vec![2, 3]
+        );
     }
 
     #[test]

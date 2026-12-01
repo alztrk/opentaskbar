@@ -622,7 +622,7 @@ impl DcompEngine {
                 WidgetChipSpec::Weather {
                     available,
                     icon_color,
-                    is_rain,
+                    kind,
                     temp,
                     place,
                     condition,
@@ -648,9 +648,7 @@ impl DcompEngine {
                         );
                     } else {
                         // 5-state semantic tinted icon well + crisp temp + Place/Condition + optional Hi/Lo.
-                        let glyph = match crate::widgets::telemetry::weather_kind_from_condition(
-                            condition, *is_rain,
-                        ) {
+                        let glyph = match kind {
                             crate::widgets::WeatherKind::Storm => "\u{E945}",
                             crate::widgets::WeatherKind::Snow => "\u{E9CA}",
                             crate::widgets::WeatherKind::Rain => "\u{EB42}",

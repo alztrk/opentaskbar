@@ -860,21 +860,18 @@ pub fn countdown_from_unix(reset_secs: i64, now_secs: u64) -> Option<String> {
     let (days, rem) = (remaining / 86_400, remaining % 86_400);
     let (hours, rem) = (rem / 3600, rem % 3600);
     let mins = rem / 60;
-    let is_tr = loc::language().to_ascii_lowercase().starts_with("tr");
-    Some(if is_tr {
-        if days > 0 {
-            format!("{days}g {hours}s")
-        } else if hours > 0 {
-            format!("{hours}s {mins}dk")
-        } else {
-            format!("{mins}dk")
-        }
-    } else if days > 0 {
-        format!("{days}d {hours}h")
+    Some(if days > 0 {
+        loc::t_fmt(
+            "WidgetDurationDayHour",
+            &[&days.to_string(), &hours.to_string()],
+        )
     } else if hours > 0 {
-        format!("{hours}h {mins}m")
+        loc::t_fmt(
+            "StatsUptimeHoursFormat",
+            &[&hours.to_string(), &mins.to_string()],
+        )
     } else {
-        format!("{mins}m")
+        loc::t_fmt("StatsUptimeMinutesFormat", &[&mins.to_string()])
     })
 }
 

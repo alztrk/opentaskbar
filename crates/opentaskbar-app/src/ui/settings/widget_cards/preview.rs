@@ -36,7 +36,7 @@ impl SettingsView {
             WidgetChipSpec::Weather {
                 available,
                 icon_color,
-                is_rain,
+                kind,
                 temp,
                 place,
                 condition,
@@ -45,7 +45,7 @@ impl SettingsView {
                 sample = true;
                 *available = true;
                 *icon_color = pal.warning;
-                *is_rain = false;
+                *kind = crate::widgets::WeatherKind::Clear;
                 "22°".clone_into(temp);
                 if place.is_empty() {
                     *place = loc::t("WidgetWeather");
@@ -279,7 +279,7 @@ impl SettingsView {
             WidgetChipSpec::Weather {
                 available,
                 icon_color,
-                is_rain,
+                kind,
                 temp,
                 place,
                 condition,
@@ -290,7 +290,13 @@ impl SettingsView {
                 } else {
                     let mut row = hrow(7.0)
                         .child(icon_glyph(
-                            if is_rain { "\u{E753}" } else { "\u{E706}" },
+                            match kind {
+                                crate::widgets::WeatherKind::Storm => "\u{E945}",
+                                crate::widgets::WeatherKind::Snow => "\u{E9CA}",
+                                crate::widgets::WeatherKind::Rain => "\u{EB42}",
+                                crate::widgets::WeatherKind::Cloudy => "\u{E753}",
+                                crate::widgets::WeatherKind::Clear => "\u{E706}",
+                            },
                             15.0,
                             crate::design::gpui_rgba(icon_color, 0xff),
                         ))

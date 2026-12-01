@@ -278,8 +278,8 @@ impl WidgetRuntime {
                 let wind = snap.formatted_wind(unit);
                 let mut blocks = vec![
                     FlyoutBlock::HeroHeader {
-                        glyph: weather_icon_glyph(&snap.condition),
-                        glyph_color: weather_icon_color(&snap.condition, is_dark),
+                        glyph: weather_icon_glyph(snap.kind),
+                        glyph_color: weather_icon_color(snap.kind, is_dark),
                         title: if city.is_empty() {
                             loc::t("WidgetWeather")
                         } else {
@@ -334,9 +334,14 @@ impl WidgetRuntime {
                         } else {
                             high_low.clone()
                         };
+                        let kind = snap
+                            .forecast_kinds
+                            .get(i)
+                            .copied()
+                            .unwrap_or(WeatherKind::Cloudy);
                         blocks.push(FlyoutBlock::GlyphStatRow {
-                            glyph: weather_icon_glyph(condition),
-                            glyph_color: weather_icon_color(condition, is_dark),
+                            glyph: weather_icon_glyph(kind),
+                            glyph_color: weather_icon_color(kind, is_dark),
                             icon: None,
                             label: day.clone(),
                             detail: Some(condition.clone()),
@@ -1092,11 +1097,7 @@ impl WidgetRuntime {
                     let lyrics_on = cfg.media_lyrics_enabled();
                     let lyrics_label = format!(
                         "{}: {}",
-                        if loc::language().to_ascii_lowercase().starts_with("tr") {
-                            "Sözler"
-                        } else {
-                            "Lyrics"
-                        },
+                        loc::t("WidgetLyrics"),
                         loc::t(if lyrics_on { "QuickOn" } else { "QuickOff" })
                     );
                     spec.blocks.push(FlyoutBlock::Separator);

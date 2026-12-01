@@ -87,19 +87,15 @@ pub const fn next_bluetooth_kind_override(
 
 /// Concise UI badge label for a device's kind override (`Auto` / `Mouse` / `Headset`).
 pub fn bluetooth_kind_override_label(current: Option<BluetoothDeviceKind>) -> String {
-    let is_tr = loc::language().to_ascii_lowercase().starts_with("tr");
     match current {
-        None => if is_tr { "Otomatik" } else { "Auto" }.to_owned(),
-        Some(BluetoothDeviceKind::Mouse) => if is_tr { "Fare" } else { "Mouse" }.to_owned(),
-        Some(BluetoothDeviceKind::Headphones) => {
-            if is_tr { "Kulaklık" } else { "Headset" }.to_owned()
-        }
-        Some(BluetoothDeviceKind::Keyboard) => if is_tr { "Klavye" } else { "Keyboard" }.to_owned(),
-        Some(BluetoothDeviceKind::Gamepad) => "Gamepad".to_owned(),
-        Some(BluetoothDeviceKind::Speaker) => if is_tr { "Hoparlör" } else { "Speaker" }.to_owned(),
-        Some(BluetoothDeviceKind::Watch) => if is_tr { "Saat" } else { "Watch" }.to_owned(),
-        Some(BluetoothDeviceKind::Phone) => if is_tr { "Telefon" } else { "Phone" }.to_owned(),
-        Some(BluetoothDeviceKind::Generic) => if is_tr { "Otomatik" } else { "Auto" }.to_owned(),
+        None | Some(BluetoothDeviceKind::Generic) => loc::t("Automatic"),
+        Some(BluetoothDeviceKind::Mouse) => loc::t("LauncherMouse"),
+        Some(BluetoothDeviceKind::Headphones) => loc::t("WidgetDeviceHeadset"),
+        Some(BluetoothDeviceKind::Keyboard) => loc::t("DynamicIslandShortKeyboard"),
+        Some(BluetoothDeviceKind::Gamepad) => loc::t("WidgetDeviceGamepad"),
+        Some(BluetoothDeviceKind::Speaker) => loc::t("WidgetDeviceSpeaker"),
+        Some(BluetoothDeviceKind::Watch) => loc::t("WidgetDeviceWatch"),
+        Some(BluetoothDeviceKind::Phone) => loc::t("WidgetDevicePhone"),
     }
 }
 
@@ -237,7 +233,7 @@ pub fn classify_bluetooth_device(name: &str, instance_id: &str) -> BluetoothDevi
         "rival",
         "sensei",
         "aerox",
-        "prime",
+        "steelseries prime",
         // Generic cues
         "gaming mouse",
         "optical mouse",

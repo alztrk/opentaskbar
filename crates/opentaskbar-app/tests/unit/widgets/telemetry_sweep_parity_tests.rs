@@ -162,6 +162,28 @@ fn weather_kind_classifies_five_states() {
 }
 
 #[test]
+fn weather_city_change_rejects_an_in_flight_old_response() {
+    let mut cache = WeatherCache {
+        requested_city: "Istanbul".to_owned(),
+        city: "Istanbul".to_owned(),
+        temp_c: "18°".to_owned(),
+        last_fetch: Some(Instant::now()),
+        loading: true,
+        ..WeatherCache::default()
+    };
+
+    assert!(super::weather::set_requested_city(&mut cache, "Ankara"));
+    assert!(cache.loading);
+    assert_eq!(cache.city, "");
+    assert_eq!(cache.temp_c, "");
+    assert!(cache.last_fetch.is_none());
+    assert!(!super::weather::is_current_weather_request(
+        &mut cache, "Istanbul"
+    ));
+    assert!(!cache.loading);
+}
+
+#[test]
 fn weather_geocode_strips_country_and_attaches_country_code() {
     let (tr_path, tr_hint) = build_weather_geocode_path("İstanbul, Turkey", "tr");
     assert!(tr_path.contains("name=%C4%B0stanbul"));

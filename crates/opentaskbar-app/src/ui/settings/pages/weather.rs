@@ -6,12 +6,10 @@ use crate::ui::settings::*;
 
 pub(crate) fn weather_picker_selection(settings: &DockSettings) -> (String, Vec<String>, usize) {
     let city_label = settings.weather_city.trim();
-    let city_label = if city_label.is_empty() {
-        weather_fallback_city()
-    } else {
-        city_label
-    };
-    let country = country_city::country_display_name(&weather_country_for(city_label));
+    if city_label.is_empty() {
+        return (String::new(), Vec::new(), usize::MAX);
+    }
+    let country = weather_country_for(city_label);
     let city = city_label
         .rsplit_once(", ")
         .map_or(city_label, |(city, _)| city);
@@ -55,7 +53,11 @@ impl SettingsView {
         let Some(city) = self.weather_cities.get(self.weather_city_index).cloned() else {
             return;
         };
-        self.settings.weather_city = format!("{city}, {}", self.weather_country);
+        self.settings.weather_city = if self.weather_country.is_empty() {
+            city
+        } else {
+            format!("{city}, {}", self.weather_country)
+        };
         self.auto_save(cx);
     }
 
@@ -68,10 +70,6 @@ impl SettingsView {
                 .background_executor()
                 .spawn(async { country_city::geolocate() })
                 .await;
-            let summary = detected
-                .as_ref()
-                .map(|(country, city)| format!("{city}, {country}"))
-                .unwrap_or_else(|| "denied or unavailable".to_owned());
             let _ = this.update(cx, |view, cx| {
                 if view.weather_reload_generation != generation {
                     return;
@@ -83,13 +81,11 @@ impl SettingsView {
                     view.sync_weather_picker(cx);
                     view.weather_auto_applied = true;
                     view.auto_save(cx);
-                    opentaskbar_core::log::info(format!(
-                        "Automatic weather location applied: {value}"
-                    ));
+                    opentaskbar_core::log::info("Automatic weather location applied");
                 } else {
-                    opentaskbar_core::log::info(format!(
-                        "Automatic weather location skipped (saved city or permission): {summary}"
-                    ));
+                    opentaskbar_core::log::info(
+                        "Automatic weather location skipped (saved city or permission)",
+                    );
                 }
                 cx.notify();
             });
@@ -120,6 +116,9 @@ impl SettingsView {
     /// The offline catalogue is shown immediately; the live list replaces it on arrival.
     pub(crate) fn refresh_weather_cities(&mut self, cx: &mut Context<Self>) {
         let country = self.weather_country.clone();
+        if country.is_empty() {
+            return;
+        }
         let generation = self.weather_reload_generation;
         cx.spawn(async move |this, cx| {
             let requested_country = country.clone();
@@ -134,7 +133,7 @@ impl SettingsView {
                 {
                     let selected = view.weather_cities.get(view.weather_city_index).cloned();
                     view.weather_cities = fetched;
-                    view.weather_city_index = selected.as_deref().map_or(0, |name| {
+                    view.weather_city_index = selected.as_deref().map_or(usize::MAX, |name| {
                         select_weather_city(&mut view.weather_cities, name)
                     });
                     cx.notify();
@@ -150,11 +149,16 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let cities = &self.weather_cities;
-        let city = cities
-            .get(self.weather_city_index)
-            .map(String::as_str)
-            .unwrap_or("Istanbul");
-        let mut label = format!("{city}, {}", self.weather_country);
+        let mut label = cities.get(self.weather_city_index).map_or_else(
+            || loc::t("WeatherCityHint"),
+            |city| {
+                if self.weather_country.is_empty() {
+                    city.clone()
+                } else {
+                    format!("{city}, {}", self.weather_country)
+                }
+            },
+        );
         if self.weather_auto_applied {
             label.push_str(" · ");
             label.push_str(&loc::t("WeatherLocationUsed"));
@@ -176,9 +180,8 @@ impl SettingsView {
                             this.open_dropdown = None;
                             this.weather_country = country_name.clone();
                             this.weather_cities = city_list(&this.weather_country);
-                            this.weather_city_index = 0;
+                            this.weather_city_index = usize::MAX;
                             this.weather_auto_applied = false;
-                            this.apply_weather_location(cx);
                             this.refresh_weather_cities(cx);
                             cx.notify();
                         });
@@ -327,7 +330,8 @@ mod tests {
         assert_eq!(cities[index], "Small Town");
 
         let (country, cities, index) = weather_picker_selection(&DockSettings::default());
-        assert!(country_city::country_code_for(&country).is_some_and(|code| code == "TR"));
-        assert!(matches!(cities[index].as_str(), "Istanbul" | "İstanbul"));
+        assert_eq!(country, "");
+        assert_eq!(cities, [] as [String; 0]);
+        assert_eq!(index, usize::MAX);
     }
 }
