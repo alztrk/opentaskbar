@@ -72,7 +72,11 @@ const MAX_BACKOFF_SECS: u64 = 60;
 /// A single NDJSON reply must fit in this budget; oversized lines are rejected.
 const MAX_REPLY_LINE_BYTES: usize = 512 * 1024;
 const STDERR_READ_CHUNK_BYTES: usize = 4096;
+/// Maximum raw bytes buffered for a single stderr line before discarding the remainder.
 const MAX_STDERR_LINE_BYTES: usize = 8 * 1024;
+/// Maximum UTF-8 byte length of the logged stderr message body after `from_utf8_lossy`,
+/// bounding expansion when invalid UTF-8 bytes map to 3-byte replacement characters.
+const MAX_STDERR_LOG_TEXT_BYTES: usize = MAX_STDERR_LINE_BYTES;
 const STDERR_LOG_BURST: u8 = 8;
 const STDERR_LOG_REFILL_INTERVAL: Duration = Duration::from_secs(1);
 /// In-band secret requests have their own budget, independent of reply attempts.
@@ -777,7 +781,32 @@ fn create_job(child_id: u32) -> Option<JobHandle> {
     }
 }
 
+fn spawn_stderr_reader(id: &str, stderr: std::process::ChildStderr) -> std::io::Result<()> {
+    let widget_id = id.to_owned();
+    std::thread::Builder::new()
+        .name(format!("otb-widget-stderr-{id}"))
+        .spawn(move || {
+            if let Err(error) = consume_stderr(stderr, &widget_id, |message| {
+                opentaskbar_core::log::error(message);
+            }) {
+                opentaskbar_core::log::warn(format!(
+                    "[widget:{widget_id}] stderr reader failed: {error}"
+                ));
+            }
+        })
+        .map(|_| ())
+}
+
 fn ensure_child(id: &str, spec: &CustomWidgetSpec, state: &mut SidecarState) -> Result<(), String> {
+    ensure_child_with_stderr_spawner(id, spec, state, spawn_stderr_reader)
+}
+
+fn ensure_child_with_stderr_spawner(
+    id: &str,
+    spec: &CustomWidgetSpec,
+    state: &mut SidecarState,
+    spawn_stderr: impl FnOnce(&str, std::process::ChildStderr) -> std::io::Result<()>,
+) -> Result<(), String> {
     if let Some(child) = state.child.as_mut()
         && child.try_wait().ok().flatten().is_none()
     {
@@ -828,19 +857,11 @@ fn ensure_child(id: &str, spec: &CustomWidgetSpec, state: &mut SidecarState) -> 
             terminate(state);
             loc::t("CustomWidgetStdoutUnavailable")
         })?;
-    if let Some(stderr) = state.child.as_mut().and_then(|child| child.stderr.take()) {
-        let widget_id = id.to_owned();
-        let _ = std::thread::Builder::new()
-            .name(format!("otb-widget-stderr-{id}"))
-            .spawn(move || {
-                if let Err(error) = consume_stderr(stderr, &widget_id, |message| {
-                    opentaskbar_core::log::error(message);
-                }) {
-                    opentaskbar_core::log::warn(format!(
-                        "[widget:{widget_id}] stderr reader failed: {error}"
-                    ));
-                }
-            });
+    if let Some(stderr) = state.child.as_mut().and_then(|child| child.stderr.take())
+        && let Err(error) = spawn_stderr(id, stderr)
+    {
+        terminate(state);
+        return Err(format!("failed to spawn stderr reader: {error}"));
     }
     state.pipes = Some(Pipes {
         stdin,
@@ -910,6 +931,17 @@ impl StderrLogLimiter {
     }
 }
 
+fn truncate_utf8_to_max_bytes(text: &str, max_bytes: usize) -> (&str, bool) {
+    if text.len() <= max_bytes {
+        return (text, false);
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    (&text[..end], true)
+}
+
 fn emit_stderr_line(
     bytes: &[u8],
     truncated: bool,
@@ -920,9 +952,15 @@ fn emit_stderr_line(
     if !limiter.permit(Instant::now(), widget_id, emit) {
         return;
     }
-    let text = String::from_utf8_lossy(bytes);
-    let text = text.trim();
-    let truncation_marker = if truncated { " [truncated]" } else { "" };
+    let decoded = String::from_utf8_lossy(bytes);
+    let trimmed = decoded.trim();
+    let (bounded, lossy_truncated) = truncate_utf8_to_max_bytes(trimmed, MAX_STDERR_LOG_TEXT_BYTES);
+    let text = bounded.trim_end();
+    let truncation_marker = if truncated || lossy_truncated {
+        " [truncated]"
+    } else {
+        ""
+    };
     emit(format!("[widget:{widget_id}] {text}{truncation_marker}"));
 }
 
@@ -939,7 +977,23 @@ fn consume_stderr(
     let mut discarding_long_line = false;
 
     loop {
-        let read = reader.read(&mut read_buffer)?;
+        let read = match reader.read(&mut read_buffer) {
+            Ok(read) => read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => {
+                if !discarding_long_line && line_len > 0 {
+                    emit_stderr_line(
+                        &line_buffer[..line_len],
+                        false,
+                        widget_id,
+                        &mut limiter,
+                        &mut emit,
+                    );
+                }
+                limiter.finish(widget_id, &mut emit);
+                return Err(error);
+            }
+        };
         if read == 0 {
             if !discarding_long_line && line_len > 0 {
                 emit_stderr_line(

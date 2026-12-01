@@ -42,7 +42,183 @@ fn stderr_reader_preserves_normal_errors_and_handles_invalid_utf8_and_eof() {
         empty_messages.push(message);
     })
     .unwrap();
-    assert!(empty_messages.is_empty());
+    assert_eq!(empty_messages, Vec::<String>::new());
+}
+
+#[test]
+fn stderr_reader_handles_exact_line_boundaries_and_following_normal_line() {
+    let mut input = Vec::new();
+    input.extend(vec![b'a'; MAX_STDERR_LINE_BYTES - 1]);
+    input.push(b'\n');
+    input.extend(vec![b'b'; MAX_STDERR_LINE_BYTES]);
+    input.push(b'\n');
+    input.extend(vec![b'c'; MAX_STDERR_LINE_BYTES + 1]);
+    input.push(b'\n');
+    input.extend_from_slice(b"normal after truncated\n");
+
+    let mut reader = std::io::Cursor::new(input);
+    let total_bytes = reader.get_ref().len() as u64;
+    let mut messages = Vec::new();
+
+    consume_stderr(&mut reader, "test", |message| messages.push(message)).unwrap();
+
+    assert_eq!(reader.position(), total_bytes);
+    assert_eq!(messages.len(), 4);
+    assert_eq!(
+        messages[0],
+        format!("[widget:test] {}", "a".repeat(MAX_STDERR_LINE_BYTES - 1))
+    );
+    assert_eq!(
+        messages[1],
+        format!("[widget:test] {}", "b".repeat(MAX_STDERR_LINE_BYTES))
+    );
+    assert_eq!(
+        messages[2],
+        format!(
+            "[widget:test] {} [truncated]",
+            "c".repeat(MAX_STDERR_LINE_BYTES)
+        )
+    );
+    assert_eq!(messages[3], "[widget:test] normal after truncated");
+}
+
+#[test]
+fn stderr_reader_bounds_lossy_utf8_expansion() {
+    let mut input = vec![0xFF; MAX_STDERR_LINE_BYTES];
+    input.push(b'\n');
+    input.extend_from_slice(b"recovery line\n");
+
+    let mut messages = Vec::new();
+    consume_stderr(std::io::Cursor::new(input), "test", |message| {
+        messages.push(message);
+    })
+    .unwrap();
+
+    assert_eq!(messages.len(), 2);
+    let prefix = "[widget:test] ";
+    let suffix = " [truncated]";
+    assert!(messages[0].starts_with(prefix));
+    assert!(messages[0].ends_with(suffix));
+    let body = &messages[0][prefix.len()..messages[0].len() - suffix.len()];
+    assert!(body.len() <= MAX_STDERR_LOG_TEXT_BYTES);
+    assert!(body.chars().all(|ch| ch == '\u{fffd}'));
+    assert_eq!(body.len(), (MAX_STDERR_LOG_TEXT_BYTES / 3) * 3);
+    assert_eq!(messages[1], "[widget:test] recovery line");
+}
+
+#[test]
+fn stderr_reader_retries_interrupted_and_flushes_summary_on_terminal_error() {
+    enum Step {
+        Interrupted,
+        Bytes(&'static [u8]),
+        TerminalError,
+    }
+    struct ScriptedReader {
+        steps: VecDeque<Step>,
+    }
+    impl Read for ScriptedReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            match self.steps.pop_front() {
+                Some(Step::Interrupted) => Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "transient interrupt",
+                )),
+                Some(Step::Bytes(bytes)) => {
+                    let count = bytes.len().min(buf.len());
+                    buf[..count].copy_from_slice(&bytes[..count]);
+                    Ok(count)
+                }
+                Some(Step::TerminalError) => Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "pipe broken",
+                )),
+                None => Ok(0),
+            }
+        }
+    }
+
+    let mut steps = VecDeque::new();
+    steps.push_back(Step::Interrupted);
+    steps.push_back(Step::Bytes(b"first line\n"));
+    for _ in 0..(usize::from(STDERR_LOG_BURST) + 3) {
+        steps.push_back(Step::Bytes(b"burst line\n"));
+    }
+    steps.push_back(Step::Interrupted);
+    steps.push_back(Step::Bytes(b"trailing partial"));
+    steps.push_back(Step::TerminalError);
+
+    let mut messages = Vec::new();
+    let result = consume_stderr(ScriptedReader { steps }, "test", |message| {
+        messages.push(message);
+    });
+
+    let err = result.expect_err("terminal read error must be returned");
+    assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
+    assert_eq!(messages[0], "[widget:test] first line");
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("rate limit reached"))
+    );
+    // 1 initial line + (BURST + 3) burst lines + 1 trailing partial = BURST + 5 total lines;
+    // BURST are emitted and 5 are suppressed.
+    assert!(
+        messages
+            .last()
+            .is_some_and(|message| message.contains("suppressed 5 stderr lines"))
+    );
+}
+
+#[test]
+fn ensure_child_cleans_up_and_triggers_backoff_when_stderr_spawn_fails() {
+    if !initialize_isolated_sidecar_state(
+        "ensure_child_cleans_up_and_triggers_backoff_when_stderr_spawn_fails",
+    ) {
+        return;
+    }
+
+    let tag = unique_test_tag("stderr-spawn-fail");
+    let dir = TestDir::new(&tag);
+    let spec = CustomWidgetSpec {
+        id: format!("custom:{tag}"),
+        slug: tag,
+        name: "SpawnFail".to_owned(),
+        names: HashMap::new(),
+        category: "Productivity",
+        width: 120.0,
+        poll_seconds: 5,
+        exec: vec![
+            std::env::var_os("WINDIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"))
+                .join(r"System32\cmd.exe")
+                .to_string_lossy()
+                .into_owned(),
+            "/c".to_owned(),
+            "ping -n 30 127.0.0.1 >nul".to_owned(),
+        ],
+        root: dir.path().to_path_buf(),
+        manifest_hash: "test".to_owned(),
+    };
+    let id = spec.id.clone();
+    let handle = sidecar(&id);
+    let generation = handle.generation.load(Ordering::Relaxed);
+
+    let mut state = handle.state.lock().expect("sidecar state lock");
+    let spawn_err = ensure_child_with_stderr_spawner(&id, &spec, &mut state, |_id, _stderr| {
+        Err(std::io::Error::other("simulated thread spawn failure"))
+    })
+    .expect_err("stderr thread spawn failure must fail child startup");
+    assert!(spawn_err.contains("failed to spawn stderr reader"));
+    assert!(state.child.is_none());
+    assert!(state.job.is_none());
+    assert!(state.pipes.is_none());
+    drop(state);
+
+    assert!(apply_reply(&id, Err(spawn_err), &handle, generation).is_none());
+    assert_eq!(handle.failures.load(Ordering::Relaxed), 1);
+    assert!(handle.attempt_ms.load(Ordering::Relaxed) > 0);
+    assert_eq!(error(&id), Some(loc::t("SystemDataUnavailable")));
 }
 
 #[test]
