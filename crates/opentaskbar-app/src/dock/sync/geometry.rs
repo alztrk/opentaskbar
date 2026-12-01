@@ -740,7 +740,10 @@ impl DockState {
         let gap = slot_gap(&self.settings);
         let widget_gap = widget_gap(&self.settings);
         let (app_widths, stack_widths) = if resting {
-            (vec![base; self.slots.len()], vec![base; self.stack_visuals.len()])
+            (
+                vec![base; self.slots.len()],
+                vec![base; self.stack_visuals.len()],
+            )
         } else {
             self.slot_and_stack_widths(now)
         };
@@ -753,7 +756,12 @@ impl DockState {
             cells.push(ContentCell {
                 item: ContentItem::App(index),
                 token: slot.key.clone(),
-                rect: (cursor, pill_top, cursor + width * fraction, pill_top + pill_h),
+                rect: (
+                    cursor,
+                    pill_top,
+                    cursor + width * fraction,
+                    pill_top + pill_h,
+                ),
             });
             cursor += (width + gap) * fraction;
         }
@@ -766,7 +774,12 @@ impl DockState {
             cells.push(ContentCell {
                 item: ContentItem::Stack(index),
                 token: format!("stack:{}", stack.path),
-                rect: (cursor, pill_top + inset, cursor + width, pill_top + pill_h - inset),
+                rect: (
+                    cursor,
+                    pill_top + inset,
+                    cursor + width,
+                    pill_top + pill_h - inset,
+                ),
             });
             cursor += width + widget_gap;
         }
@@ -780,16 +793,25 @@ impl DockState {
         for (index, (widget, rect)) in self.widget_visuals.iter().zip(widgets).enumerate() {
             cells.push(ContentCell {
                 item: ContentItem::Widget(index),
-                token: format!("widget:{}", settings::canonical_widget_setting_id(widget.id)),
+                token: format!(
+                    "widget:{}",
+                    settings::canonical_widget_setting_id(widget.id)
+                ),
                 rect,
             });
         }
         if layout::start_strip_group(&self.settings) == layout::StartStripGroup::InWidgets
             && is_shell_button_visible(&self.settings, ShellButton::Start)
         {
-            let index = layout::resolved_start_widget_index(&self.settings, self.widget_visuals.len());
+            let index =
+                layout::resolved_start_widget_index(&self.settings, self.widget_visuals.len());
             let left = self.widget_start_x(sm, apps_w)
-                + self.widget_visuals.iter().take(index).map(|wv| wv.width_dips + widget_gap).sum::<f32>();
+                + self
+                    .widget_visuals
+                    .iter()
+                    .take(index)
+                    .map(|wv| wv.width_dips + widget_gap)
+                    .sum::<f32>();
             cells.insert(
                 widget_start + index,
                 ContentCell {
@@ -1094,12 +1116,10 @@ impl DockState {
         let now = Instant::now();
         let (pill_left, pill_top, pill_w, pill_h) = self.rest_pill_geometry_at(now);
         let rest_sm = self.rest_scroll_metrics();
-        let center_x = self
-            .shell_center_x_with(kind, &rest_sm, true)
-            .clamp(
-                pill_left + 1.0,
-                (pill_left + pill_w - 1.0).max(pill_left + 1.0),
-            );
+        let center_x = self.shell_center_x_with(kind, &rest_sm, true).clamp(
+            pill_left + 1.0,
+            (pill_left + pill_w - 1.0).max(pill_left + 1.0),
+        );
         Some(centered_shell_rect(
             center_x,
             base,
@@ -1121,12 +1141,10 @@ impl DockState {
         let now = Instant::now();
         let (pill_left, pill_top, pill_w, pill_h) = self.live_pill_geometry_at(now);
         let sm = self.live_scroll_metrics();
-        let center_x = self
-            .shell_center_x_with(kind, &sm, false)
-            .clamp(
-                pill_left + 1.0,
-                (pill_left + pill_w - 1.0).max(pill_left + 1.0),
-            );
+        let center_x = self.shell_center_x_with(kind, &sm, false).clamp(
+            pill_left + 1.0,
+            (pill_left + pill_w - 1.0).max(pill_left + 1.0),
+        );
         let pressed = self.pressed_shell == Some(kind);
         let scale = if pressed {
             self.shell_press_scales[kind.index()]
@@ -1412,11 +1430,16 @@ impl DockState {
         // pointer to the edge keeps the app under it hoverable and clickable.
         if !layout::is_vertical(effective_edge(&self.settings))
             && my > pill_top + pill_h
-            && self.content_cells(&sm, pill_top, pill_h, now, false).iter().any(|cell| {
-                matches!(cell.item, layout::ContentItem::App(_) | layout::ContentItem::Stack(_))
-                    && mx >= cell.rect.0
-                    && mx <= cell.rect.2
-            })
+            && self
+                .content_cells(&sm, pill_top, pill_h, now, false)
+                .iter()
+                .any(|cell| {
+                    matches!(
+                        cell.item,
+                        layout::ContentItem::App(_) | layout::ContentItem::Stack(_)
+                    ) && mx >= cell.rect.0
+                        && mx <= cell.rect.2
+                })
         {
             return true;
         }

@@ -552,8 +552,7 @@ impl MediaSessionSnapshot {
     /// manager successfully reports that no session exists.
     fn session_query_failed_at(&mut self, now: Instant) {
         let since = *self.session_query_failure_since.get_or_insert(now);
-        if !self.title.is_empty() && now.saturating_duration_since(since) <= TIMELINE_PRESERVE_TTL
-        {
+        if !self.title.is_empty() && now.saturating_duration_since(since) <= TIMELINE_PRESERVE_TTL {
             self.can_seek = false;
             self.fetched_at = Some(now);
         } else {
@@ -1059,7 +1058,8 @@ pub fn refresh_media_session(cache: &Arc<Mutex<MediaSessionSnapshot>>, force: bo
                                 .map(|s| s.to_string())
                                 .is_ok_and(|src| !src.is_empty() && src == previous.source_app_id);
                             if same_source && !previous.title.is_empty() {
-                                let mut snapshot = guard.0.lock().unwrap_or_else(|e| e.into_inner());
+                                let mut snapshot =
+                                    guard.0.lock().unwrap_or_else(|e| e.into_inner());
                                 if snapshot.refresh_generation == previous.refresh_generation {
                                     snapshot.session_query_failed_at(Instant::now());
                                 }
@@ -1506,7 +1506,9 @@ mod smtc_policy_tests {
         let mut absent = snap.clone();
         absent.publish_at(MediaSessionSnapshot::default(), first_failure);
         assert!(absent.title.is_empty());
-        snap.session_query_failed_at(first_failure + TIMELINE_PRESERVE_TTL + Duration::from_secs(1));
+        snap.session_query_failed_at(
+            first_failure + TIMELINE_PRESERVE_TTL + Duration::from_secs(1),
+        );
         assert!(snap.title.is_empty());
     }
 

@@ -752,8 +752,7 @@ impl DockState {
             .copied()
         {
             self.pressed_widget = Some(wid);
-            if let Some(from_index) = self.widget_visuals.iter().position(|wv| wv.id == wid)
-            {
+            if let Some(from_index) = self.widget_visuals.iter().position(|wv| wv.id == wid) {
                 self.widget_drag = Some(WidgetDragState {
                     widget_id: wid,
                     origin_x: mx,

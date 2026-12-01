@@ -523,17 +523,32 @@ impl DockState {
         }
 
         for stack in &mut self.stack_visuals {
-            moving |= step_scalar_spring(&mut stack.slide_x, &mut stack.slide_vel_x, 0.0, dt, SPRING_SLIDE);
+            moving |= step_scalar_spring(
+                &mut stack.slide_x,
+                &mut stack.slide_vel_x,
+                0.0,
+                dt,
+                SPRING_SLIDE,
+            );
         }
         for widget in &mut self.widget_visuals {
-            moving |= step_scalar_spring(&mut widget.slide_x, &mut widget.slide_vel_x, 0.0, dt, SPRING_SLIDE);
+            moving |= step_scalar_spring(
+                &mut widget.slide_x,
+                &mut widget.slide_vel_x,
+                0.0,
+                dt,
+                SPRING_SLIDE,
+            );
         }
         moving |= self.step_chip_expansion(Some(dt));
         moving |= self.has_pending_hover_effect(now);
 
         // Keep resting geometry until both apps and folders have settled.
         let arch_active = self.slots.iter().any(|s| (s.scale - 1.0).abs() > 0.004)
-            || self.stack_visuals.iter().any(|s| (s.scale - 1.0).abs() > 0.004);
+            || self
+                .stack_visuals
+                .iter()
+                .any(|s| (s.scale - 1.0).abs() > 0.004);
         if self.hover_mouse_x.is_none() && !arch_active {
             // The arch has fully decayed: end the hover session.
             self.hover_rest_sm = None;
@@ -559,7 +574,10 @@ impl DockState {
             return;
         };
         let visible = cells.iter().map(|cell| cell.token.clone()).collect();
-        let spans = cells.iter().map(|cell| (cell.rect.0, (cell.rect.2 - cell.rect.0).max(1.0))).collect();
+        let spans = cells
+            .iter()
+            .map(|cell| (cell.rect.0, (cell.rect.2 - cell.rect.0).max(1.0)))
+            .collect();
         self.content_order_drag = Some(ContentOrderDrag {
             source,
             cells,
@@ -604,7 +622,10 @@ impl DockState {
             return;
         };
         let target = super::messages::input::drag_reorder_target(
-            &drag.spans, center, drag.target, DRAG_THRESHOLD_PX,
+            &drag.spans,
+            center,
+            drag.target,
+            DRAG_THRESHOLD_PX,
         );
         if target == drag.target {
             return;
@@ -612,10 +633,18 @@ impl DockState {
         let source = drag.source;
         let insertion = target + usize::from(target > drag.from);
         let moved = &drag.visible[drag.from];
-        let saved: Vec<String> = self.settings.dock_item_order.iter().map(|token| {
-            drag.visible.iter().find(|visible| layout::content_token_matches(token, visible))
-                .cloned().unwrap_or_else(|| token.clone())
-        }).collect();
+        let saved: Vec<String> = self
+            .settings
+            .dock_item_order
+            .iter()
+            .map(|token| {
+                drag.visible
+                    .iter()
+                    .find(|visible| layout::content_token_matches(token, visible))
+                    .cloned()
+                    .unwrap_or_else(|| token.clone())
+            })
+            .collect();
         let preview = layout::move_visible_item(&saved, &drag.visible, moved, insertion);
         let before = self.live_content_cells();
         if let Some(drag) = self.content_order_drag.as_mut() {
@@ -625,7 +654,8 @@ impl DockState {
         if self.animations_effective() {
             for next in self.live_content_cells() {
                 if next.item != source
-                    && let Some(previous) = before.iter().find(|previous| previous.item == next.item)
+                    && let Some(previous) =
+                        before.iter().find(|previous| previous.item == next.item)
                 {
                     self.slide_content_item(next.item, previous.center() - next.center());
                 }
@@ -644,7 +674,10 @@ impl DockState {
         }
         self.hover_rest_sm = None;
         if self.animations_effective()
-            && let Some(cell) = self.live_content_cells().into_iter().find(|cell| cell.item == drag.source)
+            && let Some(cell) = self
+                .live_content_cells()
+                .into_iter()
+                .find(|cell| cell.item == drag.source)
         {
             self.slide_content_item(drag.source, (center - cell.center()).clamp(-600.0, 600.0));
         }
@@ -819,7 +852,10 @@ impl DockState {
             .iter()
             .filter_map(|cell| {
                 if let layout::ContentItem::App(index) = cell.item {
-                    self.slots.get(index).filter(|slot| slot.pinned).map(|slot| slot.launch_path.clone())
+                    self.slots
+                        .get(index)
+                        .filter(|slot| slot.pinned)
+                        .map(|slot| slot.launch_path.clone())
                 } else {
                     None
                 }

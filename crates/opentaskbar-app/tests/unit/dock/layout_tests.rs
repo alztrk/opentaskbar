@@ -1657,7 +1657,11 @@ fn mixed_content_order_preserves_width_and_reserved_start() {
         make(ContentItem::Start, "start", 92.0, 40.0),
         make(ContentItem::Widget(0), "widget:Clock", 136.0, 80.0),
     ];
-    let order = vec!["widget:Clock".to_owned(), "stack:folder".to_owned(), "app:a".to_owned()];
+    let order = vec![
+        "widget:Clock".to_owned(),
+        "stack:folder".to_owned(),
+        "app:a".to_owned(),
+    ];
     let placed = ordered_content_cells(cells, &order);
     assert_eq!(placed[0].item, ContentItem::Widget(0));
     assert_eq!(placed[1].item, ContentItem::Stack(0));

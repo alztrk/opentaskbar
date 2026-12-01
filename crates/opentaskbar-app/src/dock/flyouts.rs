@@ -321,7 +321,9 @@ impl DockState {
         let mut widget_rects = Vec::with_capacity(self.widget_visuals.len());
         for cell in &content {
             match cell.item {
-                layout::ContentItem::App(index) if index < slot_count => app_centers[index] = cell.center(),
+                layout::ContentItem::App(index) if index < slot_count => {
+                    app_centers[index] = cell.center()
+                }
                 layout::ContentItem::Stack(index) => stack_rects[index] = cell.rect,
                 layout::ContentItem::Widget(index) => widget_rects.push((index, cell.rect)),
                 _ => {}
@@ -625,7 +627,6 @@ impl DockState {
                 }
                 self.slot_visuals[idx].badge_count = badge_count;
             }
-
         }
 
         self.update_stack_visuals(&stack_rects, shell_top, icon_base_bottom, icon_size);
