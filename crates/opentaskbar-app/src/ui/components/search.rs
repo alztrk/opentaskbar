@@ -483,7 +483,16 @@ pub fn searchable_dropdown(
             let track = SEARCH_MENU_H - 46.0;
             let thumb = (track * SEARCH_VIEWPORT_ROWS as f32 / filtered.len() as f32).max(16.0);
             let fraction = scroll_top as f32 / (filtered.len() - SEARCH_VIEWPORT_ROWS) as f32;
-            menu_list = menu_list.child(div().absolute().right(px(3.0)).top(px(39.0 + fraction * (track - thumb))).w(px(3.0)).h(px(thumb)).rounded(px(2.0)).bg(rgba(theme.scrollbar_thumb)));
+            menu_list = menu_list.child(
+                div()
+                    .absolute()
+                    .right(px(3.0))
+                    .top(px(39.0 + fraction * (track - thumb)))
+                    .w(px(3.0))
+                    .h(px(thumb))
+                    .rounded(px(2.0))
+                    .bg(rgba(theme.scrollbar_thumb)),
+            );
         }
         wrap = wrap.child(dropdown_popover(menu_list, 32.0));
     }
