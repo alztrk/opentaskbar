@@ -694,10 +694,15 @@ pub fn draw_menu_entries_rt(
 
         rt.PopAxisAlignedClip();
 
-        let content_h = (entries.iter().map(|entry| match entry {
-            MenuEntry::Separator => sep_h_px,
-            _ => row_h_px,
-        }).sum::<i32>() + pad_y_px * 2).max(viewport_h);
+        let content_h = (entries
+            .iter()
+            .map(|entry| match entry {
+                MenuEntry::Separator => sep_h_px,
+                _ => row_h_px,
+            })
+            .sum::<i32>()
+            + pad_y_px * 2)
+            .max(viewport_h);
         if content_h > viewport_h {
             let track_h = (viewport_h_dips - 12.0).max(1.0);
             let thumb_h = (track_h * viewport_h as f32 / content_h as f32)
