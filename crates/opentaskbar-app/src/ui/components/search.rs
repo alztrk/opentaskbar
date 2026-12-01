@@ -275,7 +275,7 @@ pub fn searchable_dropdown(
         let now = Instant::now();
         let scroll_id = id.clone();
         let fingerprint = options_fingerprint(options);
-        let (filtered, range) = SEARCH_LISTS.with(|lists| {
+        let (filtered, range, scroll_top) = SEARCH_LISTS.with(|lists| {
             let mut lists = lists.borrow_mut();
             let slot = lists.entry(scroll_id.clone()).or_default();
             let changed = slot.debounce.observe(&state.query, now);
@@ -309,6 +309,7 @@ pub fn searchable_dropdown(
                     SEARCH_VIEWPORT_ROWS,
                     SEARCH_OVERSCAN_ROWS,
                 ),
+                slot.scroll_top,
             )
         });
         let active_option_index = filtered.get(state.active).copied();
@@ -383,6 +384,7 @@ pub fn searchable_dropdown(
         };
 
         let menu_base = div()
+            .relative()
             .w(px(240.0))
             // Fixed viewport: only the virtualized slice exists in the tree.
             .h(px(SEARCH_MENU_H))
@@ -477,6 +479,12 @@ pub fn searchable_dropdown(
             ));
         }
 
+        if filtered.len() > SEARCH_VIEWPORT_ROWS {
+            let track = SEARCH_MENU_H - 46.0;
+            let thumb = (track * SEARCH_VIEWPORT_ROWS as f32 / filtered.len() as f32).max(16.0);
+            let fraction = scroll_top as f32 / (filtered.len() - SEARCH_VIEWPORT_ROWS) as f32;
+            menu_list = menu_list.child(div().absolute().right(px(3.0)).top(px(39.0 + fraction * (track - thumb))).w(px(3.0)).h(px(thumb)).rounded(px(2.0)).bg(rgba(theme.scrollbar_thumb)));
+        }
         wrap = wrap.child(dropdown_popover(menu_list, 32.0));
     }
 
