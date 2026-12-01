@@ -19,13 +19,90 @@ pub(crate) const TIMED_CHIP_BUTTON_INSET_DIPS: f32 = 7.0;
 /// so enhanced chip visuals (Media art/progress/playing, Focus ring/phase, Countdown bar,
 /// Storage drive bars, Clock Below layout, OpenRouter credit bar) stay in sync with cache keys
 /// without breaking the public `WidgetChipSpec` enum layout consumed by `ui/settings.rs`.
+/// Shared, DPI-independent geometry for the media chip's bottom timeline row (`elapsed | bar | duration`).
+/// Both time labels share the exact same vertical band (`text_top..text_bottom`), eliminating the
+/// legacy 3 DIP vertical misalignment, and adapt dynamically to long `h:mm:ss` durations.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MediaTimelineRowLayout {
+    pub elapsed_left: f32,
+    pub elapsed_right: f32,
+    pub duration_left: f32,
+    pub duration_right: f32,
+    pub text_top: f32,
+    pub text_bottom: f32,
+    pub bar_left: f32,
+    pub bar_top: f32,
+    pub bar_width: f32,
+    pub bar_height: f32,
+}
+
+pub fn media_timeline_row_layout(
+    width_dips: f32,
+    height_dips: f32,
+    measured_elapsed_w: f32,
+    measured_duration_w: f32,
+) -> MediaTimelineRowLayout {
+    const PAD_X: f32 = 8.0;
+    const GAP_X: f32 = 5.0;
+    const MIN_BAR_W: f32 = 16.0;
+    const BAR_H: f32 = 2.5;
+
+    let inner_w = (width_dips - PAD_X * 2.0).max(12.0);
+    // Reserve room for the bar + two gaps when possible; allow long `h:mm:ss` labels up to 54 DIP
+    // each instead of clamping at 34 DIP, scaling down proportionally only on very narrow chips.
+    let raw_elapsed = measured_elapsed_w.clamp(16.0, 56.0);
+    let raw_duration = measured_duration_w.clamp(16.0, 56.0);
+    let max_labels_w = (inner_w - MIN_BAR_W - GAP_X * 2.0).max(24.0);
+    let sum_labels = raw_elapsed + raw_duration;
+    let (elapsed_w, duration_w) = if sum_labels > max_labels_w && sum_labels > 0.0 {
+        let scale = max_labels_w / sum_labels;
+        (
+            (raw_elapsed * scale).max(12.0),
+            (raw_duration * scale).max(12.0),
+        )
+    } else {
+        (raw_elapsed, raw_duration)
+    };
+
+    let elapsed_left = PAD_X;
+    let elapsed_right = elapsed_left + elapsed_w;
+    let duration_right = (width_dips - PAD_X).max(elapsed_right + 8.0);
+    let duration_left = (duration_right - duration_w).max(elapsed_right + 4.0);
+    let bar_left = elapsed_right + GAP_X;
+    let bar_width = (duration_left - GAP_X - bar_left).max(0.0);
+
+    let row_h = 11.5_f32.min((height_dips * 0.28).max(9.5));
+    let text_bottom = (height_dips - 2.0).max(row_h);
+    let text_top = (text_bottom - row_h).max(0.0);
+    let bar_top = (text_top + text_bottom - BAR_H) * 0.5;
+
+    MediaTimelineRowLayout {
+        elapsed_left,
+        elapsed_right,
+        duration_left,
+        duration_right,
+        text_top,
+        text_bottom,
+        bar_left,
+        bar_top,
+        bar_width,
+        bar_height: BAR_H,
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MediaChipHint {
     pub playing: bool,
     pub progress: f32,
     pub cover_path: Option<String>,
     pub cover_pixels: Option<Arc<(u32, u32, Vec<u8>)>>,
+    pub artwork_revision: u64,
+    pub timeline_status: telemetry::TimelineStatus,
     pub has_media: bool,
+    /// True when the adaptive ambient gradient backdrop is actively composited behind the chip.
+    pub adaptive_backdrop_active: bool,
+    /// Accent RGB derived from album artwork when adaptive background is enabled.
+    pub ambient_accent: Option<Rgb>,
 }
 
 pub static CHIP_CLOCK_BELOW: AtomicBool = AtomicBool::new(false);
@@ -604,11 +681,23 @@ impl WidgetRuntime {
             "media" => {
                 let snap = self.media_snapshot();
                 let has_media = !snap.title.is_empty();
-                let progress = if snap.duration_secs > 0 {
-                    (snap.position_secs as f32 / snap.duration_secs as f32).clamp(0.0, 1.0)
+                let dur_f64 = snap.effective_duration_secs_f64();
+                let pos_f64 = snap.effective_position_secs_f64();
+                let timeline_ready = snap.timeline_status.is_ready() && dur_f64 > 0.0;
+                let progress = if timeline_ready {
+                    media_ext::progress_ratio(pos_f64, dur_f64)
                 } else {
                     0.0
                 };
+                let palette = if has_media {
+                    self.media_ambient_palette()
+                } else {
+                    None
+                };
+                let ambient_active = has_media
+                    && palette.is_some()
+                    && settings.media_adaptive_background_enabled()
+                    && settings.media_color_intensity() > 0;
                 set_chip_media_hint(MediaChipHint {
                     playing: snap.playing,
                     progress,
@@ -618,26 +707,38 @@ impl WidgetRuntime {
                         None
                     },
                     cover_pixels: snap.cover_pixels,
+                    artwork_revision: snap.artwork_revision,
+                    timeline_status: snap.timeline_status,
                     has_media,
+                    adaptive_backdrop_active: ambient_active,
+                    ambient_accent: if ambient_active {
+                        palette.map(|p| p.accent)
+                    } else {
+                        None
+                    },
                 });
                 let title = if has_media {
                     snap.title
                 } else {
                     loc::t("MediaNothingPlaying")
                 };
+                let (position_text, duration_text) = if timeline_ready {
+                    let dur_u64 = dur_f64.round().max(0.0) as u64;
+                    let pos_u64 = (pos_f64.floor().max(0.0) as u64).min(dur_u64);
+                    (
+                        media_ext::format_clock(pos_u64),
+                        media_ext::format_clock(dur_u64),
+                    )
+                } else if has_media && snap.timeline_status.is_live() {
+                    (loc::t("MediaLive"), String::new())
+                } else {
+                    (String::new(), String::new())
+                };
                 WidgetChipSpec::Media {
                     title,
                     artist: snap.artist,
-                    position_text: if snap.duration_secs > 0 {
-                        focus_break::format_mm_secs(snap.position_secs.min(snap.duration_secs))
-                    } else {
-                        "—".to_owned()
-                    },
-                    duration_text: if snap.duration_secs > 0 {
-                        focus_break::format_mm_secs(snap.duration_secs)
-                    } else {
-                        "—".to_owned()
-                    },
+                    position_text,
+                    duration_text,
                     progress,
                 }
             }

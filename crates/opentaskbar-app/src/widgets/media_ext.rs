@@ -42,7 +42,7 @@ use crate::design::Rgb;
 use crate::ui::flyout::{FlyoutBlock, FlyoutSpec};
 
 use super::diagnostics;
-use super::telemetry::MediaSessionSnapshot;
+use super::telemetry::{MediaSessionSnapshot, TimelineStatus};
 use super::uia_raw::{self, Automation, Element, ElementArray};
 
 /// `MediaWidget.GetDetails()` payload consumed by the island's 560px expanded panel.
@@ -54,6 +54,10 @@ pub struct MediaDetails {
     pub app_name: String,
     pub position_secs: u64,
     pub duration_secs: u64,
+    pub position_secs_f64: f64,
+    pub duration_secs_f64: f64,
+    pub can_seek: bool,
+    pub timeline_status: TimelineStatus,
     pub playing: bool,
     pub cover_path: Option<String>,
     pub tint: Rgb,
@@ -210,6 +214,14 @@ pub fn progress_ratio(position: f64, duration: f64) -> f32 {
 
 pub fn seek_position(ratio: f32, duration: u64) -> u64 {
     ((ratio.clamp(0.0, 1.0)) * duration as f32).round().max(0.0) as u64
+}
+
+/// Fractional-second seek target clamped to `[0.0, duration]`.
+pub fn seek_position_secs(ratio: f32, duration: f64) -> f64 {
+    if !duration.is_finite() || duration <= 0.0 || !ratio.is_finite() {
+        return 0.0;
+    }
+    (f64::from(ratio.clamp(0.0, 1.0)) * duration).clamp(0.0, duration)
 }
 
 /// Provider playback rates are clamped to a safe range (`apply_rate`). Pause is represented
@@ -499,6 +511,13 @@ impl MediaTimeline {
             .map_or(0.0, |s| (s.end_secs - s.start_secs).max(0.0))
     }
 
+    /// Returns `true` when this timeline's anchored sample belongs to `identity`.
+    pub fn matches_identity(&self, identity: &str) -> bool {
+        self.sample
+            .as_ref()
+            .is_some_and(|sample| sample.identity == identity)
+    }
+
     /// Linear extrapolation from the last anchored sample, clamped to the item duration.
     pub fn position_at(&self, timestamp: f64) -> f64 {
         let elapsed = timestamp - self.anchor_timestamp;
@@ -527,22 +546,53 @@ impl MediaTimeline {
             self.reset();
             return;
         }
-        let rate = if rate.is_finite() { rate } else { 1.0 };
+        let rate = if rate.is_finite() && rate >= 0.0 {
+            rate
+        } else {
+            1.0
+        };
+
+        let same_item = self.sample.as_ref().is_some_and(|prev| {
+            prev.identity == sample.identity && (prev.end_secs - sample.end_secs).abs() < 1e-6
+        });
+
+        // Out-of-order (older valid provider timestamp reporting an earlier position) sample for
+        // the same item must not rewind the timeline, while still applying Play/Pause or rate changes.
+        if same_item
+            && let Some(prev_sample) = self.sample.as_ref()
+            && let Some(prev_updated) = prev_sample.updated_at
+            && let Some(next_updated) = sample.updated_at
+            && next_updated >= 0.0
+            && next_updated + 1e-6 < prev_updated
+            && sample.position_secs + 1e-6 < prev_sample.position_secs
+        {
+            if !self.rate.eq(&rate) {
+                self.anchor_position = self.position_at(timestamp);
+                self.anchor_timestamp = timestamp;
+                self.rate = rate;
+            }
+            return;
+        }
 
         // Seek confirmation hold: a stale SMTC echo still reports the pre-seek position. Keep the
-        // confirmed anchor, but remember the sample so a genuinely new item is still detectable.
+        // confirmed anchor, but still apply Play/Pause or playback-rate changes so transport state
+        // never stalls during the hold window.
         if let Some(until) = self.seek_hold_until
             && timestamp < until
-            && self.sample.as_ref().is_some_and(|prev| {
-                prev.identity == sample.identity && prev.end_secs == sample.end_secs
-            })
+            && same_item
         {
             let expected = self.position_at(timestamp);
             if (sample.position_secs - expected).abs() > SEEK_STALE_TOLERANCE_SECS {
                 self.last_rejected_position = Some(sample.position_secs);
+                if !self.rate.eq(&rate) {
+                    self.anchor_position = expected;
+                    self.anchor_timestamp = timestamp;
+                    self.rate = rate;
+                }
                 return;
             }
             self.last_rejected_position = None;
+            self.seek_hold_until = None;
         }
 
         let same = self.sample.as_ref() == Some(&sample);
@@ -592,27 +642,46 @@ pub fn timeline_from_snapshot(snap: &MediaSessionSnapshot, epoch: Instant) -> Ti
         .timeline_updated_at
         .and_then(|at| at.checked_duration_since(epoch))
         .map(|d| d.as_secs_f64());
+    let end_secs = if snap.timeline_status.is_ready()
+        || (snap.timeline_status == TimelineStatus::Unknown
+            && snap.effective_duration_secs_f64() > 0.0)
+    {
+        snap.effective_duration_secs_f64()
+    } else {
+        0.0
+    };
     TimelineSample {
-        identity: format!("{}\u{1f}{}", snap.title, snap.artist),
+        identity: snap.session_identity(),
         start_secs: 0.0,
-        end_secs: snap.duration_secs as f64,
-        position_secs: snap.position_secs as f64,
+        end_secs,
+        position_secs: snap.effective_position_secs_f64(),
         updated_at,
     }
 }
 
-/// Position used by the chip/flyout: extrapolated while a timeline is available, otherwise the
-/// raw SMTC value (preserves the previous behaviour for providers without a usable timeline).
+/// Fractional-second playback position used by visual progress bars and synced lyrics.
+/// Only extrapolates when `timeline` matches the current snapshot's session identity.
+pub fn displayed_position_secs_f64(
+    timeline: &MediaTimeline,
+    snap: &MediaSessionSnapshot,
+    now_secs: f64,
+) -> f64 {
+    if timeline.duration() > 0.0 && timeline.matches_identity(&snap.session_identity()) {
+        timeline.position_at(now_secs)
+    } else {
+        snap.effective_position_secs_f64()
+    }
+}
+
+/// Integer-second position used by clock labels (`m:ss` / `h:mm:ss`).
 pub fn displayed_position(
     timeline: &MediaTimeline,
     snap: &MediaSessionSnapshot,
     now_secs: f64,
 ) -> u64 {
-    if timeline.duration() > 0.0 {
-        timeline.position_at(now_secs).round().max(0.0) as u64
-    } else {
-        snap.position_secs
-    }
+    displayed_position_secs_f64(timeline, snap, now_secs)
+        .floor()
+        .max(0.0) as u64
 }
 
 // ---------------------------------------------------------------------------
@@ -644,9 +713,13 @@ pub fn match_aumid_app_name(source_id: &str) -> Option<String> {
 /// Builds the island expanded details payload from the SMTC snapshot + current audio state.
 pub fn get_details(snap: &MediaSessionSnapshot, volume: u32, muted: bool) -> MediaDetails {
     let cover_path = find_cover_art(&snap.title, &snap.artist);
-    let tint = cover_path
+    let tint = snap
+        .cover_pixels
         .as_deref()
-        .map_or((0x9f, 0x9f, 0xf2), tint_from_path);
+        .and_then(|(w, h, px)| super::media_ambient::extract_ambient_palette(*w, *h, px))
+        .map(|p| p.accent)
+        .or_else(|| cover_path.as_deref().map(tint_from_path))
+        .unwrap_or((0x9f, 0x9f, 0xf2));
     MediaDetails {
         title: snap.title.clone(),
         artist: snap.artist.clone(),
@@ -654,6 +727,10 @@ pub fn get_details(snap: &MediaSessionSnapshot, volume: u32, muted: bool) -> Med
         app_name: match_aumid_app_name(&snap.source_app_id).unwrap_or_default(),
         position_secs: snap.position_secs,
         duration_secs: snap.duration_secs,
+        position_secs_f64: snap.effective_position_secs_f64(),
+        duration_secs_f64: snap.effective_duration_secs_f64(),
+        can_seek: snap.can_seek,
+        timeline_status: snap.timeline_status,
         playing: snap.playing,
         cover_path,
         tint,
@@ -756,8 +833,42 @@ pub fn build_media_flyout(
         large: false,
         right_meta: None,
     });
-    if details.duration_secs > 0 {
-        // C2 FlyoutBlock::SeekSlider + LiveEvent::Seek.
+    if details.timeline_status.is_ready() && details.duration_secs_f64 > 0.0 {
+        let ratio = progress_ratio(details.position_secs_f64, details.duration_secs_f64);
+        if details.can_seek {
+            // C2 FlyoutBlock::SeekSlider + LiveEvent::Seek.
+            blocks.push(FlyoutBlock::SeekSlider {
+                id: 50,
+                label: String::new(),
+                position_secs: details.position_secs as u32,
+                duration_secs: details.duration_secs as u32,
+                ratio,
+            });
+        } else {
+            blocks.push(FlyoutBlock::ProgressBar {
+                label: format_time(details.position_secs),
+                value_text: format_time(details.duration_secs),
+                ratio,
+                tone: crate::ui::flyout::BarTone::Accent,
+            });
+        }
+        if details.can_seek {
+            blocks.push(FlyoutBlock::StatRow {
+                label: format_time(details.position_secs),
+                value: format_time(details.duration_secs),
+            });
+        }
+    } else if details.timeline_status.is_live() {
+        blocks.push(FlyoutBlock::StatRow {
+            label: loc::t("MediaLive"),
+            value: if details.position_secs > 0 {
+                format_time(details.position_secs)
+            } else {
+                String::new()
+            },
+        });
+    } else if details.duration_secs > 0 {
+        // Legacy callers populating only `duration_secs` without `timeline_status`.
         blocks.push(FlyoutBlock::SeekSlider {
             id: 50,
             label: String::new(),

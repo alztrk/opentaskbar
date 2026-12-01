@@ -233,7 +233,19 @@ impl WidgetRuntime {
         self.timeline_epoch.elapsed().as_secs_f64()
     }
 
-    /// SMTC snapshot with the extrapolated playback position applied.
+    /// Returns the revision-cached adaptive ambient palette for the active SMTC cover artwork.
+    pub fn media_ambient_palette(&self) -> Option<media_ambient::AmbientPalette> {
+        let (revision, cover_pixels) = self.media_session.lock().ok().map_or((0, None), |guard| {
+            (guard.artwork_revision, guard.cover_pixels.clone())
+        });
+        let mut cache = self
+            .media_palette
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cache.resolve(revision, cover_pixels.as_deref())
+    }
+
+    /// SMTC snapshot with the extrapolated fractional and integer playback positions applied.
     pub(crate) fn media_snapshot(&self) -> telemetry::MediaSessionSnapshot {
         let mut snap = self
             .media_session
@@ -241,8 +253,10 @@ impl WidgetRuntime {
             .ok()
             .map(|guard| guard.clone())
             .unwrap_or_default();
-        snap.position_secs =
-            media_ext::displayed_position(&self.media_timeline, &snap, self.now_secs());
+        let now = self.now_secs();
+        let pos_f64 = media_ext::displayed_position_secs_f64(&self.media_timeline, &snap, now);
+        snap.position_secs_f64 = pos_f64;
+        snap.position_secs = pos_f64.floor().max(0.0) as u64;
         snap
     }
 
@@ -334,7 +348,7 @@ impl WidgetRuntime {
                 guard.optimistic_playing = Some((next_playing, now_instant));
                 guard.empty_poll_streak = 0;
                 let sample = media_ext::timeline_from_snapshot(&guard, self.timeline_epoch);
-                let rate = if next_playing { 1.0 } else { 0.0 };
+                let rate = guard.effective_playback_rate();
                 self.media_timeline.update(sample, rate, now_secs, now_secs);
                 flipped_playing = Some(next_playing);
             }
@@ -514,6 +528,9 @@ impl WidgetRuntime {
         if released & REL_MEDIA != 0 {
             // Media artwork and the track path live in the shared chip hint.
             set_chip_media_hint(MediaChipHint::default());
+            if let Ok(mut cache) = self.media_palette.lock() {
+                cache.clear();
+            }
         }
         if released & REL_AUDIO != 0 {
             self.audio_detail_cache = None;
@@ -750,7 +767,7 @@ impl WidgetRuntime {
                 playing = guard.playing;
                 let now = self.now_secs();
                 let sample = media_ext::timeline_from_snapshot(&guard, self.timeline_epoch);
-                let rate = if guard.playing { 1.0 } else { 0.0 };
+                let rate = guard.effective_playback_rate();
                 self.media_timeline.update(sample, rate, now, now);
             }
             if !playing {

@@ -113,6 +113,7 @@ fn write_cache_key_incorporates_visual_side_channel_hints() {
         cover_path: None,
         cover_pixels: None,
         has_media: true,
+        ..Default::default()
     });
     let mut k1 = String::new();
     media.write_cache_key(&mut k1);
@@ -123,6 +124,7 @@ fn write_cache_key_incorporates_visual_side_channel_hints() {
         cover_path: None,
         cover_pixels: None,
         has_media: true,
+        ..Default::default()
     });
     let mut k2 = String::new();
     media.write_cache_key(&mut k2);
