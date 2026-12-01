@@ -313,7 +313,7 @@ impl Render for SettingsView {
                         };
                         let branch = div()
                             .relative()
-                            .w(px(18.0))
+                            .w(px(10.0))
                             .h_full()
                             .flex_shrink_0()
                             .child(
@@ -331,16 +331,23 @@ impl Render for SettingsView {
                                     .absolute()
                                     .left(px(0.0))
                                     .top(px(16.0))
-                                    .w_full()
+                                    .w(px(6.0))
                                     .h(px(1.0))
-                                    .bg(rgba(if selected { t.accent } else { t.separator })),
+                                    .bg(rgba(t.separator)),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left(px(3.0))
+                                    .top(px(10.0))
+                                    .child(icon_glyph("\u{E76C}", 10.0, t.text_secondary)),
                             );
                         tree = tree.child(
                             div()
                                 .flex()
                                 .items_center()
-                                .pl(px(16.0))
-                                .h(px(32.0))
+                                .pl(px(9.0))
+                                .min_h(px(36.0))
                                 .child(branch)
                                 .child(
                                     div().flex_1().min_w_0().child(
@@ -369,10 +376,7 @@ impl Render for SettingsView {
                                                 cx.notify();
                                             }),
                                         )
-                                        .min_h(px(32.0))
-                                        .border_color(
-                                            rgba(if selected { t.accent_soft } else { 0 }),
-                                        ),
+                                        .min_h(px(36.0)),
                                     ),
                                 ),
                         );
