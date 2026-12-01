@@ -828,6 +828,8 @@ pub struct SettingsView {
     pub display_friendly_names: HashMap<String, String>,
     /// UI-only selected monitor device name on the Displays page; never mutates `target_display`.
     pub selected_display: Option<String>,
+    /// Grab offset inside the Dynamic Island preview capsule, preserved across rerenders during drag.
+    pub island_drag_grab_offset: Option<(String, f32)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -878,20 +880,42 @@ pub(crate) fn widget_placement_choices(
             format!("{island} — {all_displays}"),
         ),
     ];
-    for mon in monitors {
+    for (index, mon) in monitors.iter().enumerate() {
         choices.push((
             Some(mon.device_name.clone()),
-            format!("{island} — {}", monitor_display_name(mon, friendly_names)),
+            format!(
+                "{island} — {}",
+                monitor_option_label(index, mon, friendly_names)
+            ),
         ));
     }
     choices.push((Some("both".to_owned()), format!("{both} — {all_displays}")));
-    for mon in monitors {
+    for (index, mon) in monitors.iter().enumerate() {
         choices.push((
             Some(format!("both:{}", mon.device_name)),
-            format!("{both} — {}", monitor_display_name(mon, friendly_names)),
+            format!(
+                "{both} — {}",
+                monitor_option_label(index, mon, friendly_names)
+            ),
         ));
     }
     choices
+}
+
+/// Disambiguated monitor label for placement pickers so identical EDID monitor models
+/// stay distinguishable by display number and GDI device label without changing stored IDs.
+pub(crate) fn monitor_option_label(
+    index: usize,
+    mon: &win32::MonitorInfo,
+    friendly_names: &HashMap<String, String>,
+) -> String {
+    let friendly = monitor_display_name(mon, friendly_names);
+    let device_label = mon.display_label();
+    if friendly.eq_ignore_ascii_case(&device_label) {
+        format!("{} · {device_label}", index + 1)
+    } else {
+        format!("{} · {friendly} ({device_label})", index + 1)
+    }
 }
 
 /// Returns the Windows CCD EDID friendly name for `mon` when available, falling back to

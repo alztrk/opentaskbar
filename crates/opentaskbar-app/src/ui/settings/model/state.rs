@@ -291,6 +291,7 @@ impl SettingsView {
             display_monitors: win32::enumerate_monitors(),
             display_friendly_names: win32::friendly_monitor_names(),
             selected_display: None,
+            island_drag_grab_offset: None,
         };
         // Populate countries and the selected country's cities in the background; flags are
         // bundled, so the picker needs no network for images.
@@ -303,22 +304,16 @@ impl SettingsView {
         cx.observe_window_activation(window, Self::reload_on_activation)
             .detach();
         // Refresh the display snapshot immediately when Windows fires `WM_DISPLAYCHANGE`
-        // (hotplug, resolution/DPI/topology change) without any background polling.
-        let mut display_rx = window_chrome::subscribe_display_changes();
+        // (hotplug, resolution/DPI/topology change) using a non-blocking async waker.
+        window_chrome::reset_display_change_signal();
         cx.spawn(async move |this, cx| {
-            loop {
-                let received = cx
-                    .background_executor()
-                    .spawn(async move { display_rx.recv().is_ok().then_some(display_rx) })
-                    .await;
-                let Some(next_rx) = received else {
-                    break;
-                };
-                display_rx = next_rx;
-                let alive = this.update(cx, |view, cx| {
-                    view.refresh_display_monitors(cx);
-                });
-                if alive.is_err() {
+            while window_chrome::next_display_change().await {
+                if this
+                    .update(cx, |view, cx| {
+                        view.refresh_display_monitors(cx);
+                    })
+                    .is_err()
+                {
                     break;
                 }
             }

@@ -3,9 +3,11 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use opentaskbar_core::settings::DockEdge;
+use opentaskbar_core::settings::{DockEdge, DockShellStyle};
 
-use crate::dock::dynamic_island::{is_focus_mode_widget, resolve_dynamic_island_displays};
+use crate::dock::dynamic_island::{
+    is_focus_mode_widget, resolve_effective_dynamic_island_displays,
+};
 use crate::dock::layout::effective_edge;
 use crate::dock::{main_dock_monitor_index, monitor_matches_target, resolve_dock_monitors};
 use crate::platform::win32::MonitorInfo;
@@ -78,13 +80,13 @@ impl DisplaysSnapshot {
             .filter(|id| !focus_filter || (show_focus_widgets && is_focus_mode_widget(id)))
             .collect();
         let island_resolved =
-            resolve_dynamic_island_displays(monitors, settings, &active_widget_ids);
+            resolve_effective_dynamic_island_displays(monitors, settings, &active_widget_ids);
         let island_active: Vec<bool> = monitors
             .iter()
             .map(|mon| {
                 island_resolved
                     .iter()
-                    .any(|(candidate, _)| monitor_matches_target(candidate, &mon.device_name))
+                    .any(|(_, candidate, _)| monitor_matches_target(candidate, &mon.device_name))
             })
             .collect();
 
@@ -307,8 +309,23 @@ pub fn island_ratio_from_drag(
     (raw * 100.0).round() / 100.0
 }
 
-/// Computes the dock preview bar's proportional span along its edge from the real
-/// `DockWidthMode`, `full_width`, and monitor DIP span (without starting any renderer).
+/// Resolves the persisted drag grab offset for `device`, falling back to the capsule
+/// center when no gesture offset is active for that monitor.
+pub fn resolve_drag_grab_offset(
+    active: Option<&(String, f32)>,
+    device: &str,
+    capsule_w: f32,
+) -> f32 {
+    active
+        .filter(|(active_dev, offset)| {
+            active_dev.eq_ignore_ascii_case(device) && offset.is_finite()
+        })
+        .map_or(capsule_w * 0.5, |(_, offset)| offset.clamp(0.0, capsule_w))
+}
+
+/// Computes the dock preview bar's proportional span along its edge using the shared
+/// dock width policy (`full_width_active`, `DockShellStyle::FullWidthBar`, and
+/// `settings::effective_width`) without starting any renderer.
 pub fn preview_dock_bar_fraction(
     settings: &DockSettings,
     monitor: &MonitorInfo,
@@ -320,18 +337,17 @@ pub fn preview_dock_bar_fraction(
     }
     .max(1.0);
 
-    match settings.dock_width_mode {
-        DockWidthMode::Fill => 0.92,
-        DockWidthMode::Percent => (settings.dock_width_percent as f32 / 100.0).clamp(0.24, 0.92),
-        DockWidthMode::Pixels => (settings.dock_width_pixels as f32 / span_dips).clamp(0.24, 0.92),
-        DockWidthMode::Auto => {
-            if settings.full_width {
-                0.92
-            } else {
-                0.56
-            }
-        }
+    if crate::dock::full_width_active(settings)
+        || settings.dock_width_mode == DockWidthMode::Fill
+        || (settings.dock_width_mode == DockWidthMode::Auto
+            && settings.dock_shell_style == DockShellStyle::FullWidthBar)
+    {
+        return 0.92;
     }
+    if settings.dock_width_mode == DockWidthMode::Auto {
+        return 0.56;
+    }
+    (settings::effective_width(settings, span_dips) / span_dips).clamp(0.24, 0.92)
 }
 
 fn preview_capsule_width(tile_w: f32) -> f32 {
@@ -463,7 +479,6 @@ impl SettingsView {
             // Single coordinate-based Dynamic Island track along the top edge.
             if show_island_capsule {
                 let track_bounds: Rc<Cell<Option<(f32, f32)>>> = Rc::new(Cell::new(None));
-                let grab_offset: Rc<Cell<f32>> = Rc::new(Cell::new(capsule_w * 0.5));
                 let measure_bounds = track_bounds.clone();
 
                 let mut track = div()
@@ -519,7 +534,6 @@ impl SettingsView {
 
                 if show_per_monitor_island {
                     let down_bounds = track_bounds;
-                    let down_grab = grab_offset.clone();
                     let down_device = device.clone();
                     let drag_start_device = device.clone();
                     let drag_move_device = device.clone();
@@ -540,14 +554,16 @@ impl SettingsView {
                                         ISLAND_TRACK_INSET,
                                         ratio,
                                     ) {
-                                        // Preserving the grab point inside the capsule prevents an
-                                        // initial jump when the user starts dragging.
-                                        down_grab.set(offset);
+                                        // Persist the grab point on SettingsView so rerenders
+                                        // from `cx.notify()` or `live_save()` never reset it.
+                                        this.island_drag_grab_offset =
+                                            Some((down_device.clone(), offset));
                                         cx.notify();
                                     } else {
                                         // Direct click on the track moves the capsule center there.
                                         let center_offset = capsule_w * 0.5;
-                                        down_grab.set(center_offset);
+                                        this.island_drag_grab_offset =
+                                            Some((down_device.clone(), center_offset));
                                         let next = island_ratio_from_drag(
                                             pointer_x,
                                             left,
@@ -590,13 +606,18 @@ impl SettingsView {
                                 let left = f32::from(ev.bounds.origin.x);
                                 let width = f32::from(ev.bounds.size.width).max(1.0);
                                 let pointer_x = f32::from(ev.event.position.x);
+                                let grab = resolve_drag_grab_offset(
+                                    this.island_drag_grab_offset.as_ref(),
+                                    &drag_move_device,
+                                    payload.capsule_w,
+                                );
                                 let next = island_ratio_from_drag(
                                     pointer_x,
                                     left,
                                     width,
                                     payload.capsule_w,
                                     ISLAND_TRACK_INSET,
-                                    grab_offset.get(),
+                                    grab,
                                 );
                                 this.selected_display = Some(drag_move_device.clone());
                                 if this

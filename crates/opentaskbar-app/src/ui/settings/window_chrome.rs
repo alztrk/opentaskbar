@@ -7,8 +7,10 @@
 // Legacy lint debt in this module; new code must satisfy the workspace lints.
 #![allow(clippy::manual_midpoint)]
 use std::ffi::c_void;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Mutex;
-use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::task::{Context as TaskContext, Poll, Waker};
 
 use windows_sys::Win32::Foundation::{
     FARPROC, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
@@ -86,31 +88,77 @@ unsafe extern "system" {
     ) -> isize;
 }
 
-/// Coalesced event channel woken by `WM_DISPLAYCHANGE` on the Settings HWND so the
-/// Displays page refreshes on monitor hotplug/topology changes without polling.
-static DISPLAY_CHANGE_TX: Mutex<Option<SyncSender<()>>> = Mutex::new(None);
-
-/// Subscribes to native `WM_DISPLAYCHANGE` notifications for the live Settings window.
-/// The channel closes automatically when the window receives `WM_NCDESTROY`.
-pub fn subscribe_display_changes() -> Receiver<()> {
-    let (tx, rx) = mpsc::sync_channel(1);
-    if let Ok(mut slot) = DISPLAY_CHANGE_TX.lock() {
-        *slot = Some(tx);
-    }
-    rx
+#[derive(Default)]
+struct DisplayChangeState {
+    pending: bool,
+    closed: bool,
+    waker: Option<Waker>,
 }
 
-fn notify_display_change() {
-    if let Ok(slot) = DISPLAY_CHANGE_TX.lock()
-        && let Some(tx) = slot.as_ref()
-    {
-        let _ = tx.try_send(());
+/// Coalesced async signal woken by `WM_DISPLAYCHANGE` on the Settings HWND without
+/// blocking any GPUI executor worker thread.
+static DISPLAY_CHANGE_STATE: Mutex<DisplayChangeState> = Mutex::new(DisplayChangeState {
+    pending: false,
+    closed: false,
+    waker: None,
+});
+
+/// Resets the signal when a new Settings window opens.
+pub fn reset_display_change_signal() {
+    if let Ok(mut state) = DISPLAY_CHANGE_STATE.lock() {
+        state.pending = false;
+        state.closed = false;
+        state.waker = None;
     }
 }
 
-fn clear_display_change_subscriber() {
-    if let Ok(mut slot) = DISPLAY_CHANGE_TX.lock() {
-        *slot = None;
+/// Future resolving to `true` on the next `WM_DISPLAYCHANGE` event (coalescing bursts)
+/// or `false` once the Settings window closes (`WM_NCDESTROY`).
+pub fn next_display_change() -> impl Future<Output = bool> {
+    struct NextDisplayChange;
+
+    impl Future for NextDisplayChange {
+        type Output = bool;
+
+        fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<bool> {
+            let Ok(mut state) = DISPLAY_CHANGE_STATE.lock() else {
+                return Poll::Ready(false);
+            };
+            if state.pending {
+                state.pending = false;
+                return Poll::Ready(true);
+            }
+            if state.closed {
+                return Poll::Ready(false);
+            }
+            state.waker = Some(cx.waker().clone());
+            Poll::Pending
+        }
+    }
+
+    NextDisplayChange
+}
+
+pub(crate) fn notify_display_change() {
+    let waker = DISPLAY_CHANGE_STATE.lock().ok().and_then(|mut state| {
+        if state.closed {
+            return None;
+        }
+        state.pending = true;
+        state.waker.take()
+    });
+    if let Some(waker) = waker {
+        waker.wake();
+    }
+}
+
+pub(crate) fn clear_display_change_subscriber() {
+    let waker = DISPLAY_CHANGE_STATE.lock().ok().and_then(|mut state| {
+        state.closed = true;
+        state.waker.take()
+    });
+    if let Some(waker) = waker {
+        waker.wake();
     }
 }
 

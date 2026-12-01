@@ -1452,3 +1452,130 @@ fn display_snapshot_updates_independently_and_prefers_friendly_names() {
     );
     assert_eq!(super::monitor_display_name(&m2, &current_names), "DISPLAY2");
 }
+
+#[test]
+fn final_review_fixes_drag_persistence_async_signal_disambiguation_full_width_and_redirect_parity()
+{
+    use std::collections::HashMap;
+    use std::task::{Context, Poll, Waker};
+
+    use crate::dock::dynamic_island::resolve_effective_dynamic_island_displays;
+    use crate::platform::win32::MonitorInfo;
+    use crate::ui::settings::pages::displays::{
+        island_grab_offset_on_capsule, island_ratio_from_drag, preview_dock_bar_fraction,
+        resolve_drag_grab_offset,
+    };
+    use opentaskbar_core::settings::{DockEdge, DockShellStyle, DockWidthMode};
+
+    let m1 = MonitorInfo {
+        handle: 1,
+        device_name: r"\\.\DISPLAY1".to_owned(),
+        left: 0,
+        top: 0,
+        right: 2560,
+        bottom: 1440,
+        dpi_scale: 1.0,
+        is_primary: true,
+    };
+    let m2 = MonitorInfo {
+        handle: 2,
+        device_name: r"\\.\DISPLAY2".to_owned(),
+        left: 2560,
+        top: 0,
+        right: 5120,
+        bottom: 1440,
+        dpi_scale: 1.0,
+        is_primary: false,
+    };
+    let monitors = vec![m1.clone(), m2.clone()];
+
+    // (1) Edge-grab offset persists across multiple simulated rerenders during drag.
+    let track_left = 100.0;
+    let track_w = 240.0;
+    let capsule_w = 60.0;
+    let inset = 6.0;
+    // At ratio 0.5: capsule sits at [190..250]; grabbing near left edge (x = 194) gives offset 4.
+    let edge_offset =
+        island_grab_offset_on_capsule(194.0, track_left, track_w, capsule_w, inset, 0.5)
+            .expect("edge grab must land inside capsule");
+    assert_eq!(edge_offset, 4.0);
+    let persisted_state = Some((m2.device_name.clone(), edge_offset));
+    // Simulate 3 rerenders + drag moves: resolved grab offset stays 4.0 (never resets to 30.0).
+    for (pointer_x, expected_ratio) in [(194.0, 0.5), (210.8, 0.6), (110.0, 0.0)] {
+        let grab = resolve_drag_grab_offset(persisted_state.as_ref(), &m2.device_name, capsule_w);
+        assert_eq!(grab, 4.0);
+        assert_eq!(
+            island_ratio_from_drag(pointer_x, track_left, track_w, capsule_w, inset, grab),
+            expected_ratio
+        );
+    }
+
+    // (2) Non-blocking async WM_DISPLAYCHANGE signal coalesces bursts and exits on close.
+    crate::ui::settings::window_chrome::reset_display_change_signal();
+    let waker = Waker::noop();
+    let mut cx = Context::from_waker(waker);
+    let mut fut = std::pin::pin!(crate::ui::settings::window_chrome::next_display_change());
+    assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+    crate::ui::settings::window_chrome::notify_display_change();
+    crate::ui::settings::window_chrome::notify_display_change();
+    assert_eq!(fut.as_mut().poll(&mut cx), Poll::Ready(true));
+    let mut fut2 = std::pin::pin!(crate::ui::settings::window_chrome::next_display_change());
+    assert_eq!(fut2.as_mut().poll(&mut cx), Poll::Pending);
+    crate::ui::settings::window_chrome::clear_display_change_subscriber();
+    assert_eq!(fut2.as_mut().poll(&mut cx), Poll::Ready(false));
+    crate::ui::settings::window_chrome::reset_display_change_signal();
+
+    // (3) Identical EDID model names produce distinct dropdown labels while keeping device_name IDs.
+    let mut same_edid = HashMap::new();
+    same_edid.insert(r"\\.\display1".to_owned(), "DELL U2723QE".to_owned());
+    same_edid.insert(r"\\.\display2".to_owned(), "DELL U2723QE".to_owned());
+    let choices = super::widget_placement_choices(&monitors, &same_edid);
+    let m1_label = choices
+        .iter()
+        .find(|(val, _)| val.as_deref() == Some(r"\\.\DISPLAY1"))
+        .map(|(_, lbl)| lbl.clone())
+        .expect("m1 choice must exist");
+    let m2_label = choices
+        .iter()
+        .find(|(val, _)| val.as_deref() == Some(r"\\.\DISPLAY2"))
+        .map(|(_, lbl)| lbl.clone())
+        .expect("m2 choice must exist");
+    assert_ne!(m1_label, m2_label);
+    assert!(m1_label.contains("DISPLAY1") && m1_label.contains("DELL U2723QE"));
+    assert!(m2_label.contains("DISPLAY2") && m2_label.contains("DELL U2723QE"));
+
+    // (4) Dock preview bar reflects DockShellStyle::FullWidthBar and shared effective_width.
+    let mut full_bar_settings = DockSettings {
+        dock_width_mode: DockWidthMode::Auto,
+        full_width: false,
+        dock_shell_style: DockShellStyle::FullWidthBar,
+        ..Default::default()
+    };
+    assert_eq!(
+        preview_dock_bar_fraction(&full_bar_settings, &m1, DockEdge::Bottom),
+        0.92
+    );
+    full_bar_settings.dock_shell_style = DockShellStyle::FloatingPill;
+    full_bar_settings.dock_width_mode = DockWidthMode::Pixels;
+    full_bar_settings.dock_width_pixels = 1280;
+    assert_eq!(
+        preview_dock_bar_fraction(&full_bar_settings, &m1, DockEdge::Bottom),
+        0.5
+    );
+
+    // (5) Effective Dynamic Island display resolution includes legacy redirects consistently.
+    let mut redirect_settings = DockSettings {
+        dynamic_island_enable: true,
+        show_on_all_monitors: false,
+        ..Default::default()
+    };
+    redirect_settings.set_dynamic_island_custom_position(
+        &m1.device_name.to_ascii_lowercase(),
+        &m2.device_name,
+        40.0,
+        0.0,
+    );
+    let effective = resolve_effective_dynamic_island_displays(&monitors, &redirect_settings, &[]);
+    assert_eq!(effective.len(), 1);
+    assert_eq!(effective[0].1.device_name, m2.device_name);
+}

@@ -106,6 +106,30 @@ pub fn resolve_island_target_monitor(
     default_mon
 }
 
+/// Resolves the final `(manager_key, target_monitor, assigned_widgets)` set for
+/// per-monitor Dynamic Island mode, including legacy custom-position redirects guarded
+/// against disabled displays and duplicates. Shared by `DynamicIslandManager::apply`
+/// and the Settings Displays snapshot so UI and runtime always agree.
+pub fn resolve_effective_dynamic_island_displays(
+    monitors: &[MonitorInfo],
+    settings: &DockSettings,
+    selected_widgets: &[String],
+) -> Vec<(String, MonitorInfo, Vec<String>)> {
+    let base = resolve_dynamic_island_displays(monitors, settings, selected_widgets);
+    let mut claimed: std::collections::HashSet<String> = base
+        .iter()
+        .map(|(mon, _)| mon.device_name.to_ascii_lowercase())
+        .collect();
+    let mut resolved = Vec::with_capacity(base.len());
+    for (default_mon, widget_ids) in base {
+        let key = default_mon.device_name.to_ascii_lowercase();
+        let target = resolve_island_target_monitor(&key, default_mon, monitors, settings, &claimed);
+        claimed.insert(target.device_name.to_ascii_lowercase());
+        resolved.push((key, target, widget_ids));
+    }
+    resolved
+}
+
 /// Returns whether Dynamic Island is effectively active on `device_name` given the
 /// current connected monitor snapshot and settings (ignoring follow-mouse relocation).
 pub fn is_dynamic_island_active_on_monitor(
@@ -123,9 +147,9 @@ pub fn is_dynamic_island_active_on_monitor(
         .map(|w| w.id.to_owned())
         .filter(|id| !focus_filter || (show_focus_widgets && is_focus_mode_widget(id)))
         .collect();
-    resolve_dynamic_island_displays(monitors, settings, &selected)
+    resolve_effective_dynamic_island_displays(monitors, settings, &selected)
         .iter()
-        .any(|(mon, _)| super::super::monitors::monitor_matches_target(mon, device_name))
+        .any(|(_, mon, _)| super::super::monitors::monitor_matches_target(mon, device_name))
 }
 
 impl DynamicIslandManager {
@@ -185,9 +209,9 @@ impl DynamicIslandManager {
                 }
                 map
             } else {
-                resolve_dynamic_island_displays(monitors, settings, &selected)
+                resolve_effective_dynamic_island_displays(monitors, settings, &selected)
                     .into_iter()
-                    .map(|(mon, assigned)| (mon.device_name.to_ascii_lowercase(), (mon, assigned)))
+                    .map(|(key, mon, assigned)| (key, (mon, assigned)))
                     .collect()
             };
 
@@ -203,21 +227,24 @@ impl DynamicIslandManager {
             }
         }
 
-        // A dragged island keeps its landing spot across restarts when valid, but never
-        // redirects onto an explicitly disabled display or duplicates an existing island.
-        let mut claimed_devices: std::collections::HashSet<String> = desired
+        // For follow-mouse mode, apply any saved landing monitor when still connected.
+        // Per-monitor entries already ran `resolve_island_target_monitor` above.
+        let claimed_devices: std::collections::HashSet<String> = desired
             .values()
             .map(|(mon, _)| mon.device_name.to_ascii_lowercase())
             .collect();
         for (key, (default_mon, widget_ids)) in desired {
-            let mon = resolve_island_target_monitor(
-                &key,
-                default_mon,
-                monitors,
-                settings,
-                &claimed_devices,
-            );
-            claimed_devices.insert(mon.device_name.to_ascii_lowercase());
+            let mon = if key == FOLLOW_MOUSE_KEY {
+                resolve_island_target_monitor(
+                    &key,
+                    default_mon,
+                    monitors,
+                    settings,
+                    &claimed_devices,
+                )
+            } else {
+                default_mon
+            };
             if let Some(win) = self.windows.get_mut(&key) {
                 win.position_key.clone_from(&key);
                 win.apply(mon, widget_ids, settings, monitors, is_dark);
