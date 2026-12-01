@@ -19,8 +19,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use super::discovery::{find_search_window, find_start_window, is_window_live};
 use super::model::{ANCHORED_HWND, EscDelivery, FlyoutKind};
 use super::state::{
-    CloseSessionGuard, begin_close, bump_generation, cancelled, close_session_is_current,
-    invalidate_anchor, mark_closed,
+    begin_close, bump_generation, cancelled, close_session_is_current, invalidate_anchor,
+    mark_closed,
 };
 use crate::flyout_writer;
 
@@ -196,34 +196,41 @@ pub fn close_start(hwnd: usize) -> bool {
         hwnd
     };
     let session = begin_close(hwnd);
-    let _guard = CloseSessionGuard(session);
-    let still_current = || close_session_is_current(session);
 
     if !is_window_live(hwnd) {
         // Already gone: only clear state if this close still owns the session.
-        if still_current() {
+        if close_session_is_current(session) {
             mark_closed();
         }
         return true;
     }
     send_escape_to_window(hwnd, "StartAnchor");
-    if still_current() && wait_for_close(hwnd, Duration::from_millis(180)) {
-        mark_closed();
-        return true;
-    }
-    // Best-effort fallback. A successful post by itself is NOT a success.
-    post_escape(hwnd as HWND);
-    let verified = wait_for_close(hwnd, Duration::from_millis(120));
-    if verified {
-        if still_current() {
+    let spawned = thread::Builder::new()
+        .name("opentaskbar-start-close".into())
+        .spawn(move || {
+            if wait_for_close(hwnd, Duration::from_millis(180)) {
+                if close_session_is_current(session) {
+                    mark_closed();
+                }
+                return;
+            }
+            post_escape(hwnd as HWND);
+            if wait_for_close(hwnd, Duration::from_millis(120)) && close_session_is_current(session)
+            {
+                mark_closed();
+            } else {
+                log::warn(format!(
+                    "StartAnchor ESC could not verify close of hwnd {hwnd:#x}."
+                ));
+            }
+        });
+    if spawned.is_err() {
+        if close_session_is_current(session) {
             mark_closed();
         }
-    } else {
-        log::warn(format!(
-            "StartAnchor ESC could not verify close of hwnd {hwnd:#x}."
-        ));
+        log::error("StartAnchor could not spawn its close verification worker.");
     }
-    verified
+    true
 }
 
 /// Dismisses the native Windows Search flyout with `VK_ESCAPE` and cancels any

@@ -861,25 +861,27 @@ impl DockState {
             let hwnd = opentaskbar_shell::flyout_reposition::find_start_window()
                 .unwrap_or_else(start_menu_state::start_window);
             if hwnd != 0 {
-                let _ = opentaskbar_shell::flyout_reposition::close_start(hwnd);
+                let close_started = opentaskbar_shell::flyout_reposition::close_start(hwnd);
+                if close_started {
+                    restore_app_foreground(self.start_restore_hwnd, hwnd);
+                    return;
+                }
             }
-            // WS-B's reset() also clears start_window; the cloak alone stamps
-            // the dismissal grace, not a foreground-only change.
-            start_menu_state::reset();
-            restore_app_foreground(self.start_restore_hwnd, hwnd);
-        } else {
-            // `handle_lbutton_up` refreshes resting anchors before reaching
-            // here; republish the rect captured at press so the flyout targets
-            // the clicked (possibly magnified) button, not a whole-window rect.
-            let (owner, clicked) = start_menu_state::pressed_start_anchor();
-            if owner == self.hwnd && clicked.2 > clicked.0 && clicked.3 > clicked.1 {
-                publish_shell_button_anchor(self.hwnd, FlyoutKind::Start, clicked);
-            }
-            // `open_start_via_syscommand` already verifies the open and falls
-            // back to VK_LWIN internally - a second chord here would toggle it
-            // straight back closed.
-            let _ = opentaskbar_shell::flyout_reposition::open_start_via_syscommand(self.hwnd);
+            // A failed close must keep the verified open state intact. The cloak
+            // hook alone clears shell state after a successful dismissal.
+            return;
         }
+        // `handle_lbutton_up` refreshes resting anchors before reaching
+        // here; republish the rect captured at press so the flyout targets
+        // the clicked (possibly magnified) button, not a whole-window rect.
+        let (owner, clicked) = start_menu_state::pressed_start_anchor();
+        if owner == self.hwnd && clicked.2 > clicked.0 && clicked.3 > clicked.1 {
+            publish_shell_button_anchor(self.hwnd, FlyoutKind::Start, clicked);
+        }
+        // `open_start_via_syscommand` already verifies the open and falls
+        // back to VK_LWIN internally - a second chord here would toggle it
+        // straight back closed.
+        let _ = opentaskbar_shell::flyout_reposition::open_start_via_syscommand(self.hwnd);
         self.pressed_shell_start_was_open = false;
     }
 
@@ -900,8 +902,8 @@ impl DockState {
             || self.pressed_bin
             || self.pressed_widget.is_some()
             || self.pressed_idx.is_some();
-        release_capture(CAP_LEFT);
         if self.resize_drag.take().is_some() {
+            release_capture(CAP_LEFT);
             let _ = opentaskbar_core::settings::save_to(
                 &opentaskbar_core::settings::settings_path(),
                 &self.settings,
@@ -911,6 +913,7 @@ impl DockState {
             return;
         }
         if let Some(is_next) = self.pressed_scroll.take() {
+            release_capture(CAP_LEFT);
             if self.hit_scroll_button(mx, my) == Some(is_next) {
                 self.scroll_by_step(is_next);
             }
@@ -920,6 +923,7 @@ impl DockState {
         // Shell buttons are resolved before widgets/tray so a trailing Start
         // button cannot be swallowed by an overlapping widget chip.
         if let Some(shell) = self.pressed_shell.take() {
+            release_capture(CAP_LEFT);
             if self.animations_effective() {
                 let i = shell.index();
                 self.shell_press_scales[i] = self.shell_press_scales[i].min(0.92);
@@ -943,6 +947,7 @@ impl DockState {
         let (tray_rc, bin_rc, wrects) = self.right_widget_rects_dips();
         let sdrag = self.stack_drag.take();
         let pressed_stack = self.pressed_stack.take();
+        release_capture(CAP_LEFT);
         if let Some(sdrag) = sdrag
             && sdrag.active
         {

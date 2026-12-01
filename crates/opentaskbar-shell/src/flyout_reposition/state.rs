@@ -75,18 +75,6 @@ pub(crate) fn close_session_is_current(session: (u64, usize)) -> bool {
         .is_ok_and(|current| *current == session);
     owner && token_is_current(session.0, generation_for(FlyoutKind::Start))
 }
-/// Clears the session on drop, but only while it still belongs to this close.
-pub(crate) struct CloseSessionGuard(pub(crate) (u64, usize));
-
-impl Drop for CloseSessionGuard {
-    fn drop(&mut self) {
-        if let Ok(mut current) = CLOSE_SESSION.lock()
-            && *current == self.0
-        {
-            *current = (0, 0);
-        }
-    }
-}
 /// Invalidates a previous result without claiming a verified open. Used at the
 /// start of an open trigger so the dock never sees a stale anchor while the
 /// verification window is in progress. Returns the new generation so callers
