@@ -467,15 +467,7 @@ impl DockState {
             .effective
             .height_dips
             .unwrap_or_else(|| pill_height_dips(&self.settings));
-        let mut pill_left = (win_w - pill_w) * 0.5;
-        if !resting
-            && !layout::themed_full_width_active(&self.settings)
-            && self.fisheye_shift != 0.0
-        {
-            // macOS fixed-point anchoring: the whole strip moves so the point under
-            // the cursor stays put, while the pill stays inside the window.
-            pill_left = (pill_left + self.fisheye_shift).clamp(0.0, (win_w - pill_w).max(0.0));
-        }
+        let pill_left = layout::centered_pill_left(win_w, pill_w);
         let pill_top = win_h - self.effective.bottom_inset_dips() - pill_h;
         (pill_left, pill_top, pill_w, pill_h)
     }
@@ -1561,36 +1553,6 @@ impl DockState {
         )
     }
 
-    /// Updates the macOS fixed-point shift so the resting point under the cursor
-    /// maps onto itself (`f(p) == p`) and growth splits to both sides.
-    pub(crate) fn update_fisheye_shift(&mut self, rest_sm: &ScrollMetrics) {
-        let expands = magnification_expands_dock(&self.settings);
-        let anchor = self.hover_mouse_x.or(self.fisheye_anchor_x);
-        let Some(pointer) = anchor.filter(|_| expands && fisheye_enabled(&self.settings)) else {
-            self.fisheye_shift = 0.0;
-            return;
-        };
-        let rest_centers = self.slot_centers(rest_sm, true);
-        let (win_w, _) = self.window_dips_for_layout();
-        let (pill_left, _, pill_w, _) = self.live_pill_geometry();
-        let live_sm = self.scroll_metrics_for_pill(pill_left, pill_w);
-        // The shift actually applied this frame (after the in-window clamp).
-        let unshifted_left = (win_w - pill_w) * 0.5;
-        let applied = pill_left - unshifted_left;
-        let live_centers: Vec<f32> = self
-            .slot_centers(&live_sm, false)
-            .into_iter()
-            .map(|center| center - applied)
-            .collect();
-        let target = layout::fisheye_fixed_point_shift(&rest_centers, &live_centers, pointer);
-        // Keep the shifted pill inside the window (the reserve covers one full arch).
-        let min_shift = -unshifted_left;
-        let max_shift = (win_w - pill_w - unshifted_left).max(min_shift);
-        self.fisheye_shift = target.clamp(min_shift, max_shift);
-        if self.fisheye_shift.abs() < 0.05 {
-            self.fisheye_shift = 0.0;
-        }
-    }
 }
 
 #[cfg(test)]

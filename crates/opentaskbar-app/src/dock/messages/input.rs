@@ -222,7 +222,6 @@ impl DockState {
                 self.pressed_stack = None;
                 self.stack_hover_x = None;
                 self.hover_mouse_x = None;
-                self.fisheye_anchor_x = None;
                 self.hovered_idx = None;
                 self.cancel_widget_hover();
                 self.ensure_animation();
@@ -311,7 +310,6 @@ impl DockState {
             self.stack_hover_x = None;
             if magnifies {
                 self.begin_hover_session();
-                self.fisheye_anchor_x = Some(mx);
             }
             // Shell hover feeds the same fisheye pointer as app icons: the shell
             // glyphs then magnify around the pointer instead of staying at 1.0.
@@ -344,7 +342,6 @@ impl DockState {
                 self.hovered_shell = None;
                 self.begin_hover_session();
                 self.hover_mouse_x = Some(mx);
-                self.fisheye_anchor_x = Some(mx);
                 self.hovered_idx = None;
                 self.sync_preview_hover();
             }
@@ -454,7 +451,6 @@ impl DockState {
             // Freeze the resting layout for this hover session (P0-3/P1-5).
             self.begin_hover_session();
             self.hover_mouse_x = Some(mx);
-            self.fisheye_anchor_x = Some(mx);
             self.update_hovered_index_from_mouse();
             if self.hovered_idx != prev_idx {
                 self.sync_preview_hover();
@@ -468,7 +464,6 @@ impl DockState {
             self.hovered_shell = None;
             self.hover_mouse_x = None;
             self.hovered_idx = None;
-            self.fisheye_anchor_x = None;
             self.hover_rest_sm = None;
             self.sync_preview_hover();
             self.ensure_animation();

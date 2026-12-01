@@ -860,10 +860,6 @@ pub struct DockState {
     /// targets (rest centers) cannot drift while the strip magnifies. Cleared on
     /// mouse leave / layout changes and once the arch has fully decayed.
     pub(crate) hover_rest_sm: Option<ScrollMetrics>,
-    /// macOS fixed-point shift `p - f(p)` applied to the live strip (expanding docks).
-    pub(crate) fisheye_shift: f32,
-    /// Last pointer used for the fixed-point anchor, kept while the arch decays.
-    pub(crate) fisheye_anchor_x: Option<f32>,
     /// Pairs `WH_MOUSE_LL`-routed wheel notches with their `WM_MOUSEWHEEL` twins.
     pub(crate) wheel_dedup: layout::WheelDedup,
     /// Last foreground window outside OpenTaskbar (Keyboard Layout widget target).
@@ -1388,8 +1384,6 @@ impl DockState {
             keyboard_idx: None,
             session_max_scale: layout::MAX_FISHEYE_SCALE,
             hover_rest_sm: None,
-            fisheye_shift: 0.0,
-            fisheye_anchor_x: None,
             wheel_dedup: layout::WheelDedup::default(),
             keyboard_target_hwnd: 0,
             shell_scales: [1.0; 3],

@@ -343,35 +343,9 @@ pub fn fisheye_growth_budget(
     (max_extent - rest_extent).max(0.0)
 }
 
-/// macOS-style fixed-point anchoring. `rest_centers` / `live_centers` are the
-/// slot centers before and after magnification (same order, unshifted). The
-/// live layout maps a rest coordinate `p` to `f(p)` (piecewise linear between
-/// slot centers); returns the strip shift `p - f(p)` that keeps the point under
-/// the cursor fixed, so expansion splits to both sides of the hovered icon.
-pub fn fisheye_fixed_point_shift(rest_centers: &[f32], live_centers: &[f32], pointer: f32) -> f32 {
-    let n = rest_centers.len().min(live_centers.len());
-    if n == 0 || !pointer.is_finite() {
-        return 0.0;
-    }
-    let mapped = if pointer <= rest_centers[0] {
-        pointer + (live_centers[0] - rest_centers[0])
-    } else if pointer >= rest_centers[n - 1] {
-        pointer + (live_centers[n - 1] - rest_centers[n - 1])
-    } else {
-        let mut value = pointer;
-        for i in 0..n - 1 {
-            let (r0, r1) = (rest_centers[i], rest_centers[i + 1]);
-            if pointer >= r0 && pointer <= r1 {
-                let span = (r1 - r0).max(1e-3);
-                let t = (pointer - r0) / span;
-                value = live_centers[i] + (live_centers[i + 1] - live_centers[i]) * t;
-                break;
-            }
-        }
-        value
-    };
-    let shift = pointer - mapped;
-    if shift.is_finite() { shift } else { 0.0 }
+/// Keep the dock centered as its content width changes during magnification.
+pub fn centered_pill_left(window_width: f32, pill_width: f32) -> f32 {
+    (window_width - pill_width) * 0.5
 }
 
 // ---------------------------------------------------------------------------

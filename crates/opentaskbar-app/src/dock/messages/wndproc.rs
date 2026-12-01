@@ -1529,7 +1529,6 @@ impl DockState {
         self.begin_hover_session();
         let center = self.rest_slot_center_x(idx);
         self.hover_mouse_x = Some(center);
-        self.fisheye_anchor_x = Some(center);
         self.update_hovered_index_from_mouse();
         self.sync_preview_hover();
         self.arm_win_key_reveal();
@@ -1699,7 +1698,6 @@ impl DockState {
                     self.begin_hover_session();
                     let mx = self.rest_slot_center_x(idx);
                     self.hover_mouse_x = Some(mx);
-                    self.fisheye_anchor_x = Some(mx);
                     self.update_hovered_index_from_mouse();
                     self.sync_preview_hover();
                     self.ensure_animation();

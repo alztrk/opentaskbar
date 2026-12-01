@@ -640,13 +640,7 @@ impl DockState {
                 let (left, _, right, _) = stack_rects[slot_idx];
                 let visual = &self.stack_visuals[orig_idx];
                 if orig_idx == from {
-                    visual.bg.set_content(Some(&self.shell_bg_hover));
-                    visual.bg.set_transform(
-                        1.0,
-                        1.0,
-                        (left * dpi).round(),
-                        (shell_top * dpi).round(),
-                    );
+                    visual.bg.hide();
                     // Rendered via top-level `self.drag_ghost` below so the dragged
                     // folder floats above sibling stacks in z-order.
                     visual.icon.hide();

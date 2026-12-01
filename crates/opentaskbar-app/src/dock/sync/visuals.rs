@@ -101,8 +101,6 @@ impl DockState {
                 pin.press_scale = if pressed { 0.86 } else { 1.0 };
                 pin.press_vel = 0.0;
             }
-            self.fisheye_shift = 0.0;
-            self.fisheye_anchor_x = None;
             self.hide_progress = if self.target_hidden { 1.0 } else { 0.0 };
             self.hide_vel = 0.0;
             self.scroll_offset = self
@@ -521,14 +519,11 @@ impl DockState {
         moving |= self.step_chip_expansion(Some(dt));
         moving |= self.has_pending_hover_effect(now);
 
-        // macOS fixed-point anchoring for expanding docks: the strip shifts so the
-        // hovered point stays under the cursor and growth splits left and right.
-        self.update_fisheye_shift(&rest_sm);
-        let arch_active = self.slots.iter().any(|s| (s.scale - 1.0).abs() > 0.004);
+        // Keep resting geometry until both apps and folders have settled.
+        let arch_active = self.slots.iter().any(|s| (s.scale - 1.0).abs() > 0.004)
+            || self.stack_visuals.iter().any(|s| (s.scale - 1.0).abs() > 0.004);
         if self.hover_mouse_x.is_none() && !arch_active {
             // The arch has fully decayed: end the hover session.
-            self.fisheye_anchor_x = None;
-            self.fisheye_shift = 0.0;
             self.hover_rest_sm = None;
         }
 

@@ -176,8 +176,6 @@ impl DockState {
         self.hovered_idx = None;
         self.hovered_scroll = None;
         self.hover_mouse_x = None;
-        self.fisheye_anchor_x = None;
-        self.fisheye_shift = 0.0;
         self.stack_hover_x = None;
         self.session_max_scale = 1.0;
         self.hover_rest_sm = None;

@@ -47,7 +47,6 @@ impl DockState {
         self.pressed_stack = None;
         self.stack_hover_x = None;
         self.hover_rest_sm = None;
-        self.fisheye_anchor_x = None;
         self.hovered_widget = None;
         self.hovered_widget_sub = None;
         self.disarm_hover_intent();

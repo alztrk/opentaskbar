@@ -1645,22 +1645,14 @@ fn fixed_width_fisheye_never_grows_and_expanding_uses_the_free_room() {
 }
 
 #[test]
-fn fixed_point_shift_keeps_the_hovered_point_under_the_cursor() {
-    let rest = [100.0, 150.0, 200.0, 250.0];
-    // Uniform growth of 10 DIP per slot from the left edge.
-    let live = [105.0, 165.0, 225.0, 285.0];
-    let p = 175.0;
-    let shift = fisheye_fixed_point_shift(&rest, &live, p);
-    // f(175) = 165 + (225 - 165) * 0.5 = 195 -> shift -20.
-    assert!((shift + 20.0).abs() < 1e-4);
-    // Applying the shift maps the pointer exactly onto itself.
-    let shifted: Vec<f32> = live.iter().map(|c| c + shift).collect();
-    assert!((fisheye_fixed_point_shift(&rest, &shifted, p)).abs() < 1e-4);
-    // No magnification: no shift.
-    assert_eq!(fisheye_fixed_point_shift(&rest, &rest, p), 0.0);
-    assert_eq!(fisheye_fixed_point_shift(&[], &[], p), 0.0);
-    // Outside the strip the edge offset is used.
-    assert!((fisheye_fixed_point_shift(&rest, &live, 50.0) + 5.0).abs() < 1e-4);
+fn expanding_pill_keeps_its_center_at_every_width() {
+    let window_width = 800.0;
+    for width in [200.0, 350.0, 500.0, 800.0] {
+        let left = centered_pill_left(window_width, width);
+        assert_eq!(left + width * 0.5, window_width * 0.5);
+        assert!(left >= 0.0);
+        assert!(left + width <= window_width);
+    }
 }
 
 #[test]
