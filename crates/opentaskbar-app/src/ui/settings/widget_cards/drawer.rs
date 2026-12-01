@@ -80,6 +80,10 @@ impl SettingsView {
                     on_select: std::rc::Rc::new(move |_win, app| {
                         let _ = entity.update(app, |this, cx| {
                             this.open_dropdown = None;
+                            if target.is_some() && !widgets::registry::hardware_install_allowed(wid) {
+                                cx.notify();
+                                return;
+                            }
                             this.settings
                                 .dynamic_island_placements
                                 .retain(|k, _| !dynamic_island::same_widget_id(k, wid));
