@@ -1,13 +1,16 @@
 //! Unified widget registry, runtime state, and reference parity `DockFlyout` builders.
 //!
-//! Categories (matching `DockWidgetService.cs`):
+//! Built-in catalog categories:
 //! - `Time & Weather`    (5): `clock`, `weather`, `dayprogress`, `stopwatch`, `countdown`
 //! - `System & Hardware` (5): `stats`, `netspeed`, `battery`, `bluetoothbattery`, `storage`
-//! - `AI Quotas`         (8): `aiusage_claude`, `aiusage_codex`,
+//! - `AI Quotas`         (7): `aiusage_claude`, `aiusage_codex`,
 //!   `aiusage_opencode`, `aiusage_copilot`, `aiusage_deepseek`,
 //!   `aiusage_openrouter`, `aiusage_cursor`
 //! - `Media & Controls`  (4): `media`, `audio`, `quicksettings`, `keyboard`
-//! - `Productivity`      (4): `focus`, `clipboard`, `shelf`, `todo`
+//! - `Productivity`      (2): `focus`, `screenshot`
+//!
+//! Folder Stacks and App Groups are dock-only helpers; Show Desktop is a shell action.
+//! User-created widgets are loaded dynamically and are not part of these built-in counts.
 
 // Public API is re-exported for the dock and UI layers. Most of those re-exports are used by
 // other crates / test harnesses only, so silence `dead_code` at the re-export sites below.
