@@ -14,13 +14,29 @@ pub struct WidgetVisual {
     pub(crate) width_dips: f32,
     pub(crate) bg: VisualNode,
     pub(crate) node: VisualNode,
+    pub(crate) summary_node: Option<VisualNode>,
+    pub(crate) full_clip: Option<IDCompositionRectangleClip>,
     pub(crate) last_key: String,
+    pub(crate) has_collapsible_surfaces: bool,
     /// Collapsed width in chip layout DIPs; `0.0` for a chip that never collapses.
     pub(crate) compact_dips: f32,
     /// `0.0` collapsed to `1.0` fully expanded.
     pub(crate) expand: f32,
     pub(crate) expand_velocity: f32,
     pub(crate) glass_hover: Option<GlassChipHover>,
+}
+
+impl WidgetVisual {
+    pub(crate) fn set_chip_opacity(&self, opacity: f32) {
+        if self.has_collapsible_surfaces
+            && let Some(summary_node) = &self.summary_node
+        {
+            self.node.set_opacity(opacity * self.expand);
+            summary_node.set_opacity(opacity * (1.0 - self.expand));
+        } else {
+            self.node.set_opacity(opacity);
+        }
+    }
 }
 
 pub(crate) struct GlassChipHover {
@@ -478,6 +494,8 @@ pub struct DockState {
     pub(crate) is_dark: bool,
     pub(crate) reload_msg: u32,
     pub(crate) settings: DockSettings,
+    /// Sanitized once per settings snapshot; animation frames only read this copy.
+    pub(crate) icon_animations: opentaskbar_core::settings::IconAnimationSettings,
     /// Cached WS-1 effective geometry/density for this monitor.
     pub(crate) effective: EffectiveMetrics,
     pub(crate) pins: Vec<PinnedApp>,
@@ -741,6 +759,7 @@ impl DockState {
         light_strip: bool,
     ) -> windows::core::Result<Self> {
         let dpi = monitor.dpi_scale;
+        let icon_animations = settings.icon_animations.sanitized();
         // Theme pack, Windows accent and editor overrides must be live before the
         // first surface is drawn so startup matches a later live reload.
         crate::design::theme::sync_from_settings(&settings);
@@ -1056,6 +1075,7 @@ impl DockState {
             is_dark,
             reload_msg,
             settings,
+            icon_animations,
             effective,
             pins,
             slots: initial_slots,

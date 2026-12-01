@@ -239,7 +239,7 @@ impl DockState {
     /// Follows the pointer onto and off icons. Returns `true` when a mouse-over
     /// effect starts, so the caller can wake the animation loop.
     pub(crate) fn sync_hover_effect(&mut self, now: Instant) -> bool {
-        let animations = self.settings.icon_animations.sanitized();
+        let animations = self.icon_animations;
         if animations.mouseover.effect == IconEffect::None || !self.animations_effective() {
             self.hover_effects.clear();
             return false;
@@ -264,7 +264,7 @@ impl DockState {
     }
 
     pub(crate) fn has_pending_hover_effect(&self, now: Instant) -> bool {
-        let animations = self.settings.icon_animations.sanitized();
+        let animations = self.icon_animations;
         self.hover_effects
             .iter()
             .any(|hover| hover.pose(&animations.mouseover, now).is_some())
@@ -308,7 +308,7 @@ impl DockState {
             }
             let dragging_this = active_drag.is_some_and(|d| d.idx == idx);
             let press_target = if self.pressed_idx == Some(idx) && !dragging_this {
-                press_scale_for(self.settings.icon_animations.press_depth)
+                press_scale_for(self.icon_animations.press_depth)
             } else {
                 1.0
             };
@@ -385,7 +385,7 @@ impl DockState {
             let stack_peak = layout::compute_no_overlap_max_scale(
                 profile.cell + widget_gap(&self.settings),
                 profile.icon,
-                profile_max_scale(&self.settings),
+                profile_max_scale_with_animations(&self.settings, &self.icon_animations),
             );
             let hover_x = if active_drag.is_some() {
                 None
@@ -399,7 +399,14 @@ impl DockState {
                 .collect();
             for (idx, sv) in self.stack_visuals.iter().enumerate() {
                 let target = centers.get(idx).map_or(1.0, |&c| {
-                    fisheye_target_scale(&self.settings, hover_x, c, stack_peak, 0.0)
+                    layout::fisheye_target_scale_with_animations(
+                        &self.settings,
+                        &self.icon_animations,
+                        hover_x,
+                        c,
+                        stack_peak,
+                        0.0,
+                    )
                 });
                 if (sv.scale - target).abs() >= 0.004 || sv.scale_velocity.abs() >= 0.02 {
                     return true;
@@ -419,9 +426,13 @@ impl DockState {
 
         let tray_ht = if self.hovered_tray { 1.08 } else { 1.0 };
         let tray_pt = if self.pressed_tray { 0.86 } else { 1.0 };
-        let bin_ht = recycle_bin_target_scale(&self.settings, self.hovered_bin);
+        let bin_ht = recycle_bin_target_scale_with_animations(
+            &self.settings,
+            &self.icon_animations,
+            self.hovered_bin,
+        );
         let bin_pt = if self.pressed_bin {
-            press_scale_for(self.settings.icon_animations.press_depth)
+            press_scale_for(self.icon_animations.press_depth)
         } else {
             1.0
         };
@@ -596,7 +607,13 @@ impl DockState {
         }
         for wv in &self.widget_visuals {
             self.pill_scroll_container.add_child(&wv.bg);
+            if let Some(clip) = &wv.full_clip {
+                wv.node.set_clip(clip);
+            }
             self.pill_scroll_container.add_child(&wv.node);
+            if let Some(summary_node) = &wv.summary_node {
+                self.pill_scroll_container.add_child(summary_node);
+            }
         }
 
         self.sync_stack_visuals();
@@ -756,7 +773,7 @@ impl DockState {
     }
 
     /// Collapsed layout width for `id`, or `0.0` when it does not collapse.
-    fn widget_compact_dips_for(&self, id: &str) -> f32 {
+    pub(crate) fn widget_compact_dips_for(&self, id: &str) -> f32 {
         if !compact_ai_enabled(&self.settings) || widgets::telemetry::ai_provider_meta(id).is_none()
         {
             return 0.0;
@@ -839,9 +856,10 @@ impl DockState {
             .widget_runtime
             .chip_spec(id, &self.settings, self.is_dark);
         // A fully open chip is drawn exactly like one that cannot collapse.
-        let summary = (compact > 0.0 && expand < 1.0)
-            .then(|| compact_ai_summary(&spec))
-            .flatten();
+        let summary = (compact > 0.0).then(|| compact_ai_summary(&spec)).flatten();
+        let dual_surface = summary.is_some()
+            && self.widget_visuals[index].summary_node.is_some()
+            && self.widget_visuals[index].full_clip.is_some();
         let border_rgb = self
             .settings
             .widget_border_color
@@ -851,22 +869,43 @@ impl DockState {
         let mut key = String::with_capacity(256);
         spec.write_dock_surface_key(
             &mut key,
-            (width, widget_h),
+            (if dual_surface { open_width } else { width }, widget_h),
             self.is_dark,
             (border_rgb, border_width),
             interaction,
             chrome,
         );
+        let _ = write!(key, "|fit={fit:.3}");
         if summary.is_some() {
-            let _ = write!(key, "|collapse={expand:.3}:{open_width:.1}");
+            if dual_surface {
+                let _ = write!(key, "|collapse={compact:.1}:{open_width:.1}");
+            } else {
+                let _ = write!(key, "|collapse={expand:.3}:{open_width:.1}");
+            }
         }
         if key == self.widget_visuals[index].last_key {
             return false;
         }
-        let surface = match &summary {
-            Some((caption, value)) => self.dcomp.create_collapsible_chip_surface(
+        if dual_surface {
+            let Some((caption, value)) = summary.as_ref() else {
+                return false;
+            };
+            let Ok(full_surface) = self.dcomp.create_widget_chip_surface(
                 &spec,
-                width / fit,
+                open_width / fit,
+                widget_h / fit,
+                self.dpi * fit,
+                self.is_dark,
+                interaction,
+                border_rgb,
+                border_width,
+                chrome,
+            ) else {
+                return false;
+            };
+            let Ok(summary_surface) = self.dcomp.create_collapsible_chip_surface(
+                &spec,
+                compact,
                 widget_h / fit,
                 self.dpi * fit,
                 self.is_dark,
@@ -875,30 +914,58 @@ impl DockState {
                 border_width,
                 chrome,
                 ChipCollapse {
-                    progress: expand,
+                    progress: 0.0,
                     full_width_dips: open_width / fit,
                     caption,
                     value,
                 },
-            ),
-            None => self.dcomp.create_widget_chip_surface(
-                &spec,
-                width / fit,
-                widget_h / fit,
-                self.dpi * fit,
-                self.is_dark,
-                interaction,
-                border_rgb,
-                border_width,
-                chrome,
-            ),
-        };
-        let Ok(surface) = surface else {
-            return false;
-        };
-        let wv = &mut self.widget_visuals[index];
-        wv.node.set_content(Some(&surface));
-        wv.last_key = key;
+            ) else {
+                return false;
+            };
+            let wv = &mut self.widget_visuals[index];
+            wv.node.set_content(Some(&full_surface));
+            if let Some(summary_node) = &wv.summary_node {
+                summary_node.set_content(Some(&summary_surface));
+            }
+            wv.has_collapsible_surfaces = true;
+        } else {
+            let surface = match &summary {
+                Some((caption, value)) => self.dcomp.create_collapsible_chip_surface(
+                    &spec,
+                    width / fit,
+                    widget_h / fit,
+                    self.dpi * fit,
+                    self.is_dark,
+                    interaction,
+                    border_rgb,
+                    border_width,
+                    chrome,
+                    ChipCollapse {
+                        progress: expand,
+                        full_width_dips: open_width / fit,
+                        caption,
+                        value,
+                    },
+                ),
+                None => self.dcomp.create_widget_chip_surface(
+                    &spec,
+                    width / fit,
+                    widget_h / fit,
+                    self.dpi * fit,
+                    self.is_dark,
+                    interaction,
+                    border_rgb,
+                    border_width,
+                    chrome,
+                ),
+            };
+            let Ok(surface) = surface else {
+                return false;
+            };
+            self.widget_visuals[index].node.set_content(Some(&surface));
+            self.widget_visuals[index].has_collapsible_surfaces = false;
+        }
+        self.widget_visuals[index].last_key = key;
         true
     }
 
@@ -990,6 +1057,14 @@ impl DockState {
             if let (Ok(bg), Ok(node)) = (self.dcomp.create_node(), self.dcomp.create_node()) {
                 bg.hide();
                 let compact_dips = self.widget_compact_dips_for(wd.id);
+                let (summary_node, full_clip) = if compact_dips > 0.0 {
+                    match (self.dcomp.create_node(), self.dcomp.create_rect_clip()) {
+                        (Ok(node), Ok(clip)) => (Some(node), Some(clip)),
+                        _ => (None, None),
+                    }
+                } else {
+                    (None, None)
+                };
                 let open = self.widget_open_width_for(wd.id);
                 let width_dips = if compact_dips > 0.0 {
                     collapsible_width(compact_dips * self.widget_fit_scale(), open, 0.0)
@@ -1001,7 +1076,10 @@ impl DockState {
                     width_dips,
                     bg,
                     node,
+                    summary_node,
+                    full_clip,
                     last_key: String::new(),
+                    has_collapsible_surfaces: false,
                     compact_dips,
                     expand: 0.0,
                     expand_velocity: 0.0,

@@ -299,8 +299,13 @@ impl DockState {
 
     pub(crate) fn window_dips_for_layout(&self) -> (f32, f32) {
         let mon_w = self.mon_w_dips();
-        let (w, h) =
-            compute_window_dips_with(&self.settings, self.slots.len(), mon_w, &self.effective);
+        let (w, h) = compute_window_dips_with_animations(
+            &self.settings,
+            &self.icon_animations,
+            self.slots.len(),
+            mon_w,
+            &self.effective,
+        );
         if layout::themed_full_width_active(&self.settings) {
             (mon_w, h)
         } else {
@@ -557,7 +562,7 @@ impl DockState {
         capture_expansion_budget(
             cell,
             profile.icon,
-            profile_max_scale(&self.settings),
+            profile_max_scale_with_animations(&self.settings, &self.icon_animations),
             self.fisheye_growth_available(now),
             0.0,
             0.0,
@@ -587,7 +592,8 @@ impl DockState {
     /// `ComputeSafeLift` unchoked by `pill_top` headroom when `!magnification_expands_dock`.
     /// Deliberately excludes transient bounce/press/attention offsets so hit-testing stays rock-solid.
     pub(crate) fn slot_lift(&self, slot: &DockSlot) -> f32 {
-        let max_scale = profile_max_scale(&self.settings).min(self.session_max_scale);
+        let max_scale = profile_max_scale_with_animations(&self.settings, &self.icon_animations)
+            .min(self.session_max_scale);
         self.icon_lift(slot.scale, max_scale)
     }
 
@@ -601,8 +607,7 @@ impl DockState {
         } else {
             (icon_top - 4.0).max(0.0)
         };
-        let max_lift = self.settings.icon_animations.sanitized().magnify_lift as f32
-            * layout::small_dock_factor(pill_h);
+        let max_lift = self.icon_animations.magnify_lift as f32 * layout::small_dock_factor(pill_h);
         layout::compute_safe_lift_with(max_lift, scale, max_scale, profile.icon, headroom)
     }
 
@@ -1417,8 +1422,9 @@ impl DockState {
         if !fisheye_enabled(&self.settings) || self.hover_mouse_x.is_none() {
             return 1.0;
         }
-        fisheye_target_scale(
+        layout::fisheye_target_scale_with_animations(
             &self.settings,
+            &self.icon_animations,
             self.hover_mouse_x,
             center_x,
             budget.effective_max_scale,

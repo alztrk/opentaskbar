@@ -1532,7 +1532,7 @@ impl DockState {
         let launch_path = slot.launch_path.clone();
         let hwnds = slot.hwnds();
         if animations_on {
-            let (squish, push) = tap_impulse(self.settings.icon_animations.press_depth);
+            let (squish, push) = tap_impulse(self.icon_animations.press_depth);
             slot.press_scale = slot.press_scale.min(squish);
             slot.press_vel = slot.press_vel.min(push);
             if hwnds.is_empty() {
@@ -1567,7 +1567,7 @@ impl DockState {
         let identities: Vec<(usize, u32)> = slot.windows.iter().map(|w| (w.hwnd, w.pid)).collect();
         let launch_path = slot.launch_path.clone();
         if animations_on {
-            let (squish, push) = tap_impulse(self.settings.icon_animations.press_depth);
+            let (squish, push) = tap_impulse(self.icon_animations.press_depth);
             slot.press_scale = slot.press_scale.min(squish);
             slot.press_vel = slot.press_vel.min(push);
             if hwnds.is_empty() || shift {

@@ -6,7 +6,7 @@ use crate::dock::*;
 
 impl DockState {
     pub(crate) fn step_animations(&mut self, now: Instant) -> bool {
-        let animations = self.settings.icon_animations.sanitized();
+        let animations = self.icon_animations;
         let press_scale = press_scale_for(animations.press_depth);
         // With animations disabled there must be no spring/fisheye/bounce math on
         // the VSync path, and no exiting slots waiting for a close animation that
@@ -194,7 +194,7 @@ impl DockState {
         // spring critically damped. Shell buttons keep the stock motion.
         let speed = animations.magnify_speed as f32 / 100.0;
         let (icon_stiffness, icon_damping) = (stiffness * speed * speed, damping * speed);
-        let max_scale = profile_max_scale(&self.settings)
+        let max_scale = profile_max_scale_with_animations(&self.settings, &self.icon_animations)
             .min(self.session_max_scale)
             .max(MERGE_TARGET_SCALE);
         for (idx, slot) in self.slots.iter_mut().enumerate() {
@@ -369,7 +369,7 @@ impl DockState {
             let stack_peak = layout::compute_no_overlap_max_scale(
                 profile.cell + widget_gap(&self.settings),
                 profile.icon,
-                profile_max_scale(&self.settings),
+                profile_max_scale_with_animations(&self.settings, &self.icon_animations),
             );
             let centers: Vec<f32> = self
                 .stack_rects_dips()
@@ -383,7 +383,14 @@ impl DockState {
             };
             let (stack_k, stack_c) = layout::fisheye_spring_params(hover_x.is_some());
             for (idx, (sv, center)) in self.stack_visuals.iter_mut().zip(centers).enumerate() {
-                let target = fisheye_target_scale(&self.settings, hover_x, center, stack_peak, 0.0);
+                let target = layout::fisheye_target_scale_with_animations(
+                    &self.settings,
+                    &self.icon_animations,
+                    hover_x,
+                    center,
+                    stack_peak,
+                    0.0,
+                );
                 let (scale, velocity, settled) = layout::step_spring_with(
                     sv.scale,
                     target,
@@ -441,10 +448,14 @@ impl DockState {
         let (bin_k, bin_c) = layout::fisheye_spring_params(self.hovered_bin);
         let (bin_scale, bin_velocity, bin_settled) = layout::step_spring_with(
             self.bin_hover_scale,
-            recycle_bin_target_scale(&self.settings, self.hovered_bin),
+            recycle_bin_target_scale_with_animations(
+                &self.settings,
+                &self.icon_animations,
+                self.hovered_bin,
+            ),
             self.bin_hover_vel,
             dt,
-            profile_max_scale(&self.settings).max(1.0),
+            profile_max_scale_with_animations(&self.settings, &self.icon_animations).max(1.0),
             bin_k * speed * speed,
             bin_c * speed,
         );

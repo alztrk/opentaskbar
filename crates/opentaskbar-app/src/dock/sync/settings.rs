@@ -7,6 +7,11 @@
 use crate::dock::*;
 
 impl DockState {
+    fn replace_settings(&mut self, next: DockSettings) {
+        self.icon_animations = next.icon_animations.sanitized();
+        self.settings = next;
+    }
+
     pub(crate) fn reload_settings_live(&mut self) {
         // A settings change may disable previews or reorder the dock: close any
         // modal picker instead of leaving a stale snapshot on screen.
@@ -16,7 +21,7 @@ impl DockState {
             || ((self.settings.show_on_all_monitors || !self.monitor.is_primary)
                 && (self.settings.auto_hide != next.auto_hide))
         {
-            self.settings = next;
+            self.replace_settings(next);
             if !REBUILD_DOCKS.swap(true, Ordering::SeqCst) {
                 unsafe {
                     PostQuitMessage(0);
@@ -43,7 +48,7 @@ impl DockState {
         // Re-resolve WS-1 effective geometry/density for this monitor before any
         // rebuild; the cached values feed every subsequent hot-path frame.
         self.effective = EffectiveMetrics::for_monitor(&next, self.mon_w_dips(), self.dpi);
-        self.settings = next;
+        self.replace_settings(next);
         self.widget_runtime.sync_countdown_default(&self.settings);
         window_picker::set_picker_enabled(self.settings.previews_enabled);
         set_win_key_reveal_gate(&self.settings);
@@ -148,8 +153,18 @@ impl DockState {
     /// moves, so the move and the new frame reach the screen together. Slow
     /// shell work waits for `settle_live_resize`.
     pub(crate) fn apply_sizing_live(&mut self, next: DockSettings) {
-        self.effective = EffectiveMetrics::for_monitor(&next, self.mon_w_dips(), self.dpi);
-        self.settings = next;
+        let old_base = layout::size_profile(&self.settings).cell;
+        let old_pill_h = self
+            .effective
+            .height_dips
+            .unwrap_or_else(|| pill_height_dips(&self.settings));
+        let next_effective = EffectiveMetrics::for_monitor(&next, self.mon_w_dips(), self.dpi);
+        let next_base = layout::size_profile(&next).cell;
+        let next_pill_h = next_effective
+            .height_dips
+            .unwrap_or_else(|| pill_height_dips(&next));
+        self.effective = next_effective;
+        self.replace_settings(next);
         self.hovered_widget = None;
         self.hovered_widget_sub = None;
         self.hovered_stack = None;
@@ -158,45 +173,44 @@ impl DockState {
         self.tooltip_cache = None;
         self.tooltip_node.hide();
         let preserved_scroll = self.scroll_target.max(0.0);
-        self.rebuild_theme_surfaces();
-        self.sync_widget_visuals();
-        self.update_widget_shrink();
-        // Assign the new widths up front so `refresh_widgets` does not move the
-        // window while it is still redrawing the chips.
-        let widths: Vec<f32> = self
-            .widget_visuals
-            .iter()
-            .map(|wv| self.widget_width_for(wv.id))
-            .collect();
-        for (wv, width) in self.widget_visuals.iter_mut().zip(widths) {
-            wv.width_dips = width;
-            wv.last_key.clear();
+        if old_base != next_base || old_pill_h != next_pill_h {
+            self.rebuild_theme_surfaces();
         }
-        let _ = self.refresh_widgets();
+        self.update_widget_shrink();
+        for index in 0..self.widget_visuals.len() {
+            let id = self.widget_visuals[index].id;
+            self.widget_visuals[index].compact_dips = self.widget_compact_dips_for(id);
+            self.widget_visuals[index].width_dips = self.widget_width_for(id);
+            self.paint_dock_widget_chip(index);
+        }
         self.sync_window_bounds();
         let max_scroll = self.live_scroll_metrics().max_scroll;
         let clamped_scroll = preserved_scroll.clamp(0.0, max_scroll);
         self.scroll_offset = clamped_scroll;
         self.scroll_target = clamped_scroll;
         self.update_visuals();
-        // Re-arming the same timer id pushes the deadline back on every step.
-        self.size_settle_pending = true;
-        unsafe {
-            SetTimer(self.hwnd as HWND, TIMER_SIZE_SETTLE, SIZE_SETTLE_MS, None);
-        }
+        self.arm_size_settle();
     }
 
     /// Takes new animation settings without rebuilding anything.
     fn apply_animations_live(&mut self, next: DockSettings) {
-        self.settings = next;
+        self.replace_settings(next);
         self.hover_effects.clear();
         // A larger magnification needs more room above the dock.
         self.sync_window_bounds();
         self.update_visuals();
         // Shares the settle timer, which also absorbs duplicate broadcasts.
+        self.arm_size_settle();
+    }
+
+    fn arm_size_settle(&mut self) {
         self.size_settle_pending = true;
-        unsafe {
-            SetTimer(self.hwnd as HWND, TIMER_SIZE_SETTLE, SIZE_SETTLE_MS, None);
+        let armed = unsafe { SetTimer(self.hwnd as HWND, TIMER_SIZE_SETTLE, SIZE_SETTLE_MS, None) };
+        if armed == 0 {
+            opentaskbar_core::log::warn(
+                "Could not arm live dock-size settle timer; applying the final layout immediately",
+            );
+            self.settle_live_resize();
         }
     }
 

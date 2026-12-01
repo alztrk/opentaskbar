@@ -142,7 +142,7 @@ impl DockState {
     ) {
         let dpi = self.dpi;
         let profile = layout::size_profile(&self.settings);
-        let animations = self.settings.icon_animations.sanitized();
+        let animations = self.icon_animations;
         let click = slot_click_pose(
             &animations,
             self.bin_bounce_started,
@@ -170,7 +170,10 @@ impl DockState {
         } else {
             (shift, lift_away)
         };
-        let lift = self.icon_lift(self.bin_hover_scale, profile_max_scale(&self.settings));
+        let lift = self.icon_lift(
+            self.bin_hover_scale,
+            profile_max_scale_with_animations(&self.settings, &self.icon_animations),
+        );
         let press_dip = (1.0 - self.bin_press_scale) * 14.0;
         let x = cell_left + (profile.cell - width) * 0.5 + bounce_dx;
         let y = icon_base_bottom - lift + bounce_dy + press_dip + dim * pose.sink - height;

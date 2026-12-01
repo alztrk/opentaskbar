@@ -1954,6 +1954,7 @@ fn a_smaller_dock_is_the_standard_one_scaled_down() {
     let mut previous = 0.0;
     for pill in 20..=48 {
         let zoom = crate::design::widget_fit_scale(pill as f32);
+        assert_eq!(zoom, small_dock_factor(pill as f32));
         assert!(zoom > previous, "{pill}: {zoom}");
         previous = zoom;
     }

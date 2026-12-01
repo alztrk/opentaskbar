@@ -1032,7 +1032,7 @@ impl DockState {
             self.pressed_bin = false;
             let clicked = Self::hit_rect_in_vp(&sm, bin_rc, mx, my);
             if self.animations_effective() {
-                let (squish, push) = tap_impulse(self.settings.icon_animations.press_depth);
+                let (squish, push) = tap_impulse(self.icon_animations.press_depth);
                 self.bin_press_scale = self.bin_press_scale.min(squish);
                 self.bin_press_vel = self.bin_press_vel.min(push);
                 if clicked {
@@ -1052,7 +1052,7 @@ impl DockState {
             && wdrag.active
         {
             if let Some(wv) = self.widget_visuals.get(wdrag.from_index) {
-                wv.node.set_opacity(1.0);
+                wv.set_chip_opacity(1.0);
                 wv.bg.hide();
             }
             let visible: Vec<&'static str> = self.widget_visuals.iter().map(|wv| wv.id).collect();
@@ -1158,7 +1158,7 @@ impl DockState {
             );
             if animations_on {
                 // Inject crisp tap impulse so ultra-fast clicks always feel tactile.
-                let (squish, push) = tap_impulse(self.settings.icon_animations.press_depth);
+                let (squish, push) = tap_impulse(self.icon_animations.press_depth);
                 slot.press_scale = slot.press_scale.min(squish);
                 slot.press_vel = slot.press_vel.min(push);
                 if hwnds.is_empty() || shift {
@@ -1289,7 +1289,7 @@ impl DockState {
         let mut cancelled = false;
         if let Some(wdrag) = self.widget_drag.take() {
             if let Some(wv) = self.widget_visuals.get(wdrag.from_index) {
-                wv.node.set_opacity(1.0);
+                wv.set_chip_opacity(1.0);
                 wv.bg.hide();
             }
             cancelled = true;

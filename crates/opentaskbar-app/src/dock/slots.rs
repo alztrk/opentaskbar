@@ -1555,6 +1555,22 @@ pub fn compute_window_dips_with(
     mon_w_dips: f32,
     effective: &EffectiveMetrics,
 ) -> (f32, f32) {
+    compute_window_dips_with_animations(
+        settings,
+        &settings.icon_animations.sanitized(),
+        slot_count,
+        mon_w_dips,
+        effective,
+    )
+}
+
+pub(crate) fn compute_window_dips_with_animations(
+    settings: &DockSettings,
+    animations: &opentaskbar_core::settings::IconAnimationSettings,
+    slot_count: usize,
+    mon_w_dips: f32,
+    effective: &EffectiveMetrics,
+) -> (f32, f32) {
     let profile = layout::size_profile(settings);
     let base = profile.cell;
     let mut resting_w = resting_pill_width(settings, slot_count, mon_w_dips);
@@ -1569,7 +1585,7 @@ pub fn compute_window_dips_with(
         // window below the real resting content.
         resting_w = resting_w.max(live).min((mon_w_dips - 16.0).max(200.0));
     }
-    let peak = profile_peak(settings);
+    let peak = profile_peak_with_animations(settings, animations);
     let expands = magnification_expands_dock(settings);
     // Fixed-width magnification happens in place (zero slot extras), so it
     // needs no horizontal room. Only an expanding dock reserves a full arch so
@@ -1602,7 +1618,14 @@ pub fn compute_window_dips_with(
 
 /// Fisheye extra-scale ceiling above 1.0: never above `DockMetrics.HoverScale - 1.0 = 0.5`.
 pub fn profile_peak(settings: &DockSettings) -> f32 {
-    match settings.icon_animations.sanitized().magnify_size {
+    profile_peak_with_animations(settings, &settings.icon_animations.sanitized())
+}
+
+pub(crate) fn profile_peak_with_animations(
+    settings: &DockSettings,
+    animations: &opentaskbar_core::settings::IconAnimationSettings,
+) -> f32 {
+    match animations.magnify_size {
         Some(percent) => ((percent - 100) as f32 / 100.0).clamp(0.0, MAX_FISHEYE_SCALE - 1.0),
         // The Low / Normal / Strong presets keep their original 1.5x ceiling.
         None => settings
@@ -1617,11 +1640,30 @@ pub fn profile_max_scale(settings: &DockSettings) -> f32 {
     (1.0 + profile_peak(settings)).clamp(1.0, MAX_FISHEYE_SCALE)
 }
 
+pub(crate) fn profile_max_scale_with_animations(
+    settings: &DockSettings,
+    animations: &opentaskbar_core::settings::IconAnimationSettings,
+) -> f32 {
+    (1.0 + profile_peak_with_animations(settings, animations)).clamp(1.0, MAX_FISHEYE_SCALE)
+}
+
 /// Magnification target of the Recycle Bin. It grows to the same peak as an app
 /// icon, but in place: it has no neighbours to push aside.
 pub fn recycle_bin_target_scale(settings: &DockSettings, hovered: bool) -> f32 {
+    recycle_bin_target_scale_with_animations(
+        settings,
+        &settings.icon_animations.sanitized(),
+        hovered,
+    )
+}
+
+pub(crate) fn recycle_bin_target_scale_with_animations(
+    settings: &DockSettings,
+    animations: &opentaskbar_core::settings::IconAnimationSettings,
+    hovered: bool,
+) -> f32 {
     if hovered && fisheye_enabled(settings) {
-        profile_max_scale(settings)
+        profile_max_scale_with_animations(settings, animations)
     } else {
         1.0
     }

@@ -98,7 +98,7 @@ impl DockState {
         if self.sync_hover_effect(now) {
             self.ensure_animation();
         }
-        let animations = self.settings.icon_animations.sanitized();
+        let animations = self.icon_animations;
         let dpi = self.dpi;
         let profile = layout::size_profile(&self.settings);
         let base = profile.cell;
@@ -700,6 +700,15 @@ impl DockState {
         let animate_widget_hover = self.animations_effective();
         for (orig_idx, (wx, widget_top, right, bottom)) in widget_order.into_iter().zip(rects) {
             let wv = &mut self.widget_visuals[orig_idx];
+            if let Some(clip) = &wv.full_clip {
+                dcomp::DcompEngine::update_clip_rect(
+                    clip,
+                    0.0,
+                    0.0,
+                    (wv.width_dips * dpi).round(),
+                    (widget_h * dpi).round(),
+                );
+            }
             if let Some(wdrag) = active_widget_drag
                 && orig_idx == wdrag.from_index
             {
@@ -712,13 +721,21 @@ impl DockState {
                     .set_transform(bg_sx, bg_sy, (wx * dpi).round(), (widget_top * dpi).round());
                 let drag_x = (wdrag.current_x - wdrag.grab_offset_x - wv.width_dips * 0.5)
                     .clamp(sm.vp_left, (sm.vp_right - wv.width_dips).max(sm.vp_left));
-                wv.node.set_opacity(0.92);
+                wv.set_chip_opacity(0.92);
                 wv.node.set_transform(
                     1.0,
                     1.0,
                     (drag_x * dpi).round(),
                     ((widget_top - 3.0) * dpi).round(),
                 );
+                if let Some(summary_node) = &wv.summary_node {
+                    summary_node.set_transform(
+                        1.0,
+                        1.0,
+                        (drag_x * dpi).round(),
+                        ((widget_top - 3.0) * dpi).round(),
+                    );
+                }
             } else {
                 if glass_chips {
                     let hovered = self.hovered_widget == Some(wv.id);
@@ -741,9 +758,17 @@ impl DockState {
                     }
                     wv.bg.hide();
                 }
-                wv.node.set_opacity(1.0);
+                wv.set_chip_opacity(1.0);
                 wv.node
                     .set_transform(1.0, 1.0, (wx * dpi).round(), (widget_top * dpi).round());
+                if let Some(summary_node) = &wv.summary_node {
+                    summary_node.set_transform(
+                        1.0,
+                        1.0,
+                        (wx * dpi).round(),
+                        (widget_top * dpi).round(),
+                    );
+                }
             }
         }
 
@@ -1190,7 +1215,8 @@ impl DockState {
         let profile = layout::size_profile(&self.settings);
         let effective_max =
             if fisheye_enabled(&self.settings) && !magnification_expands_dock(&self.settings) {
-                profile_max_scale(&self.settings).min(self.session_max_scale)
+                profile_max_scale_with_animations(&self.settings, &self.icon_animations)
+                    .min(self.session_max_scale)
             } else {
                 1.0
             };
