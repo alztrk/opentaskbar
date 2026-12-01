@@ -41,8 +41,8 @@ pub use geometry::{
     compute_target, hwnd_is_usable, is_full_screen_canvas, side_flyout_y,
 };
 pub use input::{
-    close_is_verified, close_search, close_start, esc_delivery, escape_inputs, escape_messages,
-    open_fallback_needed, open_is_verified, open_start_via_syscommand,
+    StartCloseResult, close_is_verified, close_search, close_start, esc_delivery, escape_inputs,
+    escape_messages, open_fallback_needed, open_is_verified, open_start_via_syscommand,
 };
 pub use model::{Anchor, CORE_WINDOW_CLASS, EscDelivery, FlyoutKind, START_MENU_EXE};
 pub use state::{anchor_pending, is_anchored, is_enabled, mark_closed, mark_opened, set_enabled};
@@ -64,8 +64,9 @@ use model::{
 use opentaskbar_core::settings::DockEdge;
 #[cfg(test)]
 use state::{
-    begin_close, bump_generation, cancelled, clear_close_session, close_session_is_current,
-    generation_for, invalidate_anchor, override_is_enabled, token_is_current,
+    CloseSessionGuard, begin_close, bump_generation, cancelled, clear_close_session,
+    close_session_is_current, generation_for, invalidate_anchor, mark_closed_for_session,
+    override_is_enabled, token_is_current, with_close_session,
 };
 #[cfg(test)]
 use std::sync::Mutex;

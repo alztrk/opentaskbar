@@ -48,7 +48,7 @@ impl TimelineStatus {
 pub struct RawTimelineReading {
     pub start_secs: f64,
     pub end_secs: f64,
-    pub position_secs: f64,
+    pub position_secs: Option<f64>,
     pub max_seek_secs: f64,
     pub last_updated_100ns: Option<i64>,
 }
@@ -113,8 +113,7 @@ pub struct MediaSessionSnapshot {
     /// Brief optimistic Play/Pause override so a pre-command SMTC poll cannot flicker the
     /// transport icon back before the player publishes its updated state.
     pub(crate) optimistic_playing: Option<(bool, Instant)>,
-    /// Monotonic timestamp of the last valid `Ready` timeline for the current track, used to
-    /// preserve valid duration/position across transient SMTC errors within `TIMELINE_PRESERVE_TTL`.
+    /// Last time a valid timeline was received for the current track.
     pub(crate) last_valid_timeline_at: Option<Instant>,
     /// Bounded retry counter for initially pending/failing timelines on a new track.
     pub(crate) timeline_retry_count: u8,
@@ -128,8 +127,7 @@ pub type SmtcSession = windows::Media::Control::GlobalSystemMediaTransportContro
 pub const ARTWORK_RECHECK_INTERVAL: Duration = Duration::from_secs(30);
 pub const ARTWORK_MISSING_RETRY: Duration = Duration::from_millis(500);
 const OPTIMISTIC_PLAYING_HOLD: Duration = Duration::from_millis(1200);
-/// Maximum duration to keep the last valid timeline for the *same* track when a subsequent SMTC
-/// timeline query fails transiently or briefly reports zero.
+/// Bound how long a transient provider failure may reuse the prior track timeline.
 pub const TIMELINE_PRESERVE_TTL: Duration = Duration::from_secs(15);
 /// Bounded startup retry schedule (ms) when a new track arrives before its SMTC timeline is ready.
 pub const TIMELINE_RETRY_DELAYS_MS: [u64; 3] = [300, 700, 1500];
@@ -170,11 +168,9 @@ pub fn classify_timeline_reading(
     } else {
         0.0
     };
-    let pos = if raw.position_secs.is_finite() && raw.position_secs > 0.0 {
-        raw.position_secs
-    } else {
-        0.0
-    };
+    let position = raw
+        .position_secs
+        .filter(|position| position.is_finite() && *position >= start);
     let max_seek = if raw.max_seek_secs.is_finite() && raw.max_seek_secs > 0.0 {
         raw.max_seek_secs
     } else {
@@ -182,6 +178,15 @@ pub fn classify_timeline_reading(
     };
     let duration = (end - start).max(0.0);
     if duration > 0.0 && duration.is_finite() {
+        let Some(pos) = position else {
+            return ClassifiedTimeline {
+                status: TimelineStatus::TransientError,
+                start_secs: start,
+                duration_secs: duration,
+                last_updated_100ns: raw.last_updated_100ns,
+                ..ClassifiedTimeline::default()
+            };
+        };
         let rel_pos = (pos - start).clamp(0.0, duration);
         return ClassifiedTimeline {
             status: TimelineStatus::Ready,
@@ -194,7 +199,11 @@ pub fn classify_timeline_reading(
     // Positive playback position with no bounded end/seek window is classified as a live stream
     // only after startup retries have had a chance to observe a late-published `EndTime` and
     // only when the session does not advertise seekable playback position.
-    if pos > start && max_seek <= start && !can_seek && retry_count >= MAX_TIMELINE_RETRIES {
+    if let Some(pos) = position.filter(|pos| *pos > start)
+        && max_seek <= start
+        && !can_seek
+        && retry_count >= MAX_TIMELINE_RETRIES
+    {
         return ClassifiedTimeline {
             status: TimelineStatus::LiveStream,
             start_secs: start,
@@ -285,6 +294,9 @@ impl MediaSessionSnapshot {
     /// Fractional playback position, falling back to the integer field for tests/callers
     /// that only populate `position_secs`.
     pub fn effective_position_secs_f64(&self) -> f64 {
+        if self.timeline_status.is_ready() && self.position_secs_f64.is_finite() {
+            return self.position_secs_f64.max(0.0);
+        }
         if self.position_secs_f64.is_finite() && self.position_secs_f64 > 0.0 {
             self.position_secs_f64
         } else {
@@ -325,7 +337,12 @@ impl MediaSessionSnapshot {
         if next.duration_secs_f64 <= 0.0 && next.duration_secs > 0 {
             next.duration_secs_f64 = next.duration_secs as f64;
         }
-        if next.position_secs_f64 <= 0.0 && next.position_secs > 0 {
+        let valid_zero_position = next.timeline_status.is_ready()
+            && next.position_secs_f64.is_finite()
+            && next.position_secs_f64 == 0.0;
+        if valid_zero_position {
+            next.position_secs = 0;
+        } else if next.position_secs_f64 <= 0.0 && next.position_secs > 0 {
             next.position_secs_f64 = next.position_secs as f64;
         }
         if next.duration_secs == 0 && next.duration_secs_f64 > 0.0 {
@@ -350,14 +367,23 @@ impl MediaSessionSnapshot {
             && self.source_app_id == next.source_app_id
             && same_session;
 
-        // Preserve the last valid timeline for the *same* track when a subsequent SMTC poll
-        // encounters a transient API error or brief pending readout within `TIMELINE_PRESERVE_TTL`.
-        // Track or source switches never carry over stale timeline data.
+        // A provider timestamp that did not advance cannot validate a rewind to zero.
+        let stale_zero_position = same_track
+            && next.timeline_status == TimelineStatus::Ready
+            && self.timeline_status == TimelineStatus::Ready
+            && (next.duration_secs_f64 - self.effective_duration_secs_f64()).abs() < 1e-6
+            && next.position_secs_f64 == 0.0
+            && self.effective_position_secs_f64() > 0.0
+            && next
+                .timeline_updated_100ns
+                .zip(self.timeline_updated_100ns)
+                .is_some_and(|(next, previous)| next <= previous);
+
         let preserve_previous_timeline = same_track
-            && matches!(
+            && (matches!(
                 next.timeline_status,
                 TimelineStatus::TransientError | TimelineStatus::Pending
-            )
+            ) || stale_zero_position)
             && self.timeline_status == TimelineStatus::Ready
             && self.effective_duration_secs_f64() > 0.0
             && self
@@ -401,15 +427,15 @@ impl MediaSessionSnapshot {
         }
 
         if preserve_previous_timeline {
-            // Keep `position_secs*`, `duration_secs*`, `start_secs_f64`, `can_seek`,
-            // `timeline_status`, and `timeline_updated_*` intact for this transient miss.
+            // Timeline validity and current transport capability are independent signals.
+            self.can_seek = next.can_seek;
         } else {
             self.position_secs = next.position_secs;
             self.duration_secs = next.duration_secs;
             self.position_secs_f64 = next.position_secs_f64;
             self.duration_secs_f64 = next.duration_secs_f64;
             self.start_secs_f64 = next.start_secs_f64;
-            self.can_seek = next.can_seek && next.timeline_status.is_ready();
+            self.can_seek = next.can_seek;
             self.timeline_status = if !had_session
                 || (next.timeline_status == TimelineStatus::Pending
                     && self.timeline_retry_count >= MAX_TIMELINE_RETRIES)
@@ -1094,8 +1120,8 @@ pub fn query_smtc_session(
             .unwrap_or(0.0);
         let position_secs = tl
             .Position()
-            .map(|t| ticks_100ns_to_secs_f64(t.Duration))
-            .unwrap_or(0.0);
+            .ok()
+            .map(|t| ticks_100ns_to_secs_f64(t.Duration));
         let max_seek_secs = tl
             .MaxSeekTime()
             .map(|t| ticks_100ns_to_secs_f64(t.Duration))
@@ -1216,7 +1242,7 @@ mod smtc_policy_tests {
             Ok(RawTimelineReading {
                 start_secs: 10.0,
                 end_secs: 190.5,
-                position_secs: 42.25,
+                position_secs: Some(42.25),
                 max_seek_secs: 190.5,
                 last_updated_100ns: Some(123),
             }),
@@ -1226,6 +1252,31 @@ mod smtc_policy_tests {
         assert_eq!(ready.status, TimelineStatus::Ready);
         assert!((ready.duration_secs - 180.5).abs() < 1e-6);
         assert!((ready.position_secs - 32.25).abs() < 1e-6);
+
+        let valid_zero = classify_timeline_reading(
+            Ok(RawTimelineReading {
+                start_secs: 0.0,
+                end_secs: 180.0,
+                position_secs: Some(0.0),
+                ..Default::default()
+            }),
+            0,
+            true,
+        );
+        assert_eq!(valid_zero.status, TimelineStatus::Ready);
+        assert_eq!(valid_zero.position_secs, 0.0);
+
+        let missing_position = classify_timeline_reading(
+            Ok(RawTimelineReading {
+                start_secs: 0.0,
+                end_secs: 180.0,
+                position_secs: None,
+                ..Default::default()
+            }),
+            0,
+            true,
+        );
+        assert_eq!(missing_position.status, TimelineStatus::TransientError);
 
         let err = classify_timeline_reading(Err(()), 0, false);
         assert_eq!(err.status, TimelineStatus::TransientError);
@@ -1243,7 +1294,7 @@ mod smtc_policy_tests {
         let pos_without_end = RawTimelineReading {
             start_secs: 0.0,
             end_secs: 0.0,
-            position_secs: 12.5,
+            position_secs: Some(12.5),
             max_seek_secs: 0.0,
             last_updated_100ns: Some(123),
         };
@@ -1335,7 +1386,8 @@ mod smtc_policy_tests {
             t0,
         );
 
-        // Transient error on the same track within TTL preserves the valid timeline and seek capability.
+        // Transient errors on the same verified track keep the last timeline,
+        // but the failed poll cannot make old seek support authoritative.
         snap.publish_at(
             MediaSessionSnapshot {
                 title: "Track A".into(),
@@ -1350,11 +1402,12 @@ mod smtc_policy_tests {
             t0 + Duration::from_secs(3),
         );
         assert_eq!(snap.timeline_status, TimelineStatus::Ready);
-        assert!(snap.can_seek);
+        assert!(!snap.can_seek);
         assert!((snap.duration_secs_f64 - 180.0).abs() < 1e-6);
         assert!((snap.position_secs_f64 - 45.25).abs() < 1e-6);
 
-        // Once TTL expires, a persistent transient error drops stale duration and seek capability.
+        // A persistent error beyond the bounded grace period drops stale timeline data,
+        // while the current transport capability remains independent.
         let mut expired = snap.clone();
         expired.publish_at(
             MediaSessionSnapshot {
@@ -1370,7 +1423,7 @@ mod smtc_policy_tests {
             t0 + TIMELINE_PRESERVE_TTL + Duration::from_secs(1),
         );
         assert_eq!(expired.timeline_status, TimelineStatus::TransientError);
-        assert!(!expired.can_seek);
+        assert!(expired.can_seek);
         assert_eq!(expired.duration_secs_f64, 0.0);
 
         // Switching to a different track (or same title in another app) never carries old duration.
@@ -1389,6 +1442,66 @@ mod smtc_policy_tests {
         assert_eq!(snap.timeline_status, TimelineStatus::Pending);
         assert_eq!(snap.duration_secs_f64, 0.0);
         assert_eq!(snap.position_secs_f64, 0.0);
+    }
+
+    #[test]
+    fn stale_zero_position_is_ignored_but_a_newer_zero_is_a_valid_seek() {
+        let now = Instant::now();
+        let mut snap = MediaSessionSnapshot::default();
+        snap.publish_at(
+            MediaSessionSnapshot {
+                title: "Track".into(),
+                artist: "Artist".into(),
+                source_app_id: "Player.exe".into(),
+                session_id: "Player.exe#1".into(),
+                position_secs_f64: 40.0,
+                duration_secs_f64: 180.0,
+                can_seek: true,
+                timeline_status: TimelineStatus::Ready,
+                timeline_updated_100ns: Some(100),
+                ..Default::default()
+            },
+            now,
+        );
+
+        let zero = MediaSessionSnapshot {
+            position_secs: 0,
+            position_secs_f64: 0.0,
+            timeline_status: TimelineStatus::Ready,
+            ..snap.clone()
+        };
+        snap.publish_at(zero.clone(), now + Duration::from_secs(1));
+        assert_eq!(snap.position_secs_f64, 40.0);
+
+        snap.publish_at(
+            MediaSessionSnapshot {
+                timeline_updated_100ns: Some(101),
+                ..zero
+            },
+            now + Duration::from_secs(2),
+        );
+        assert_eq!(snap.position_secs_f64, 0.0);
+        assert_eq!(snap.timeline_status, TimelineStatus::Ready);
+    }
+
+    #[test]
+    fn ready_zero_position_does_not_fall_back_to_stale_integer_mirror() {
+        let now = Instant::now();
+        let mut snap = MediaSessionSnapshot::default();
+        snap.publish_at(
+            MediaSessionSnapshot {
+                title: "Track".into(),
+                source_app_id: "Player.exe".into(),
+                position_secs: 40,
+                position_secs_f64: 0.0,
+                duration_secs_f64: 180.0,
+                timeline_status: TimelineStatus::Ready,
+                ..Default::default()
+            },
+            now,
+        );
+        assert_eq!(snap.position_secs, 0);
+        assert_eq!(snap.effective_position_secs_f64(), 0.0);
     }
 
     #[test]

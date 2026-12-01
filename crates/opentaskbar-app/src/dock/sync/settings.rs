@@ -163,6 +163,7 @@ impl DockState {
         let next_pill_h = next_effective
             .height_dips
             .unwrap_or_else(|| pill_height_dips(&next));
+        let chip_geometry_changed = old_base != next_base || old_pill_h != next_pill_h;
         self.effective = next_effective;
         self.replace_settings(next);
         self.hovered_widget = None;
@@ -179,9 +180,15 @@ impl DockState {
         self.update_widget_shrink();
         for index in 0..self.widget_visuals.len() {
             let id = self.widget_visuals[index].id;
-            self.widget_visuals[index].compact_dips = self.widget_compact_dips_for(id);
-            self.widget_visuals[index].width_dips = self.widget_width_for(id);
-            self.paint_dock_widget_chip(index);
+            let compact_dips = self.widget_compact_dips_for(id);
+            let width_dips = self.widget_width_for(id);
+            let widget_geometry_changed = self.widget_visuals[index].compact_dips != compact_dips
+                || self.widget_visuals[index].width_dips != width_dips;
+            self.widget_visuals[index].compact_dips = compact_dips;
+            self.widget_visuals[index].width_dips = width_dips;
+            if chip_geometry_changed || widget_geometry_changed {
+                self.paint_dock_widget_chip(index);
+            }
         }
         self.sync_window_bounds();
         let max_scroll = self.live_scroll_metrics().max_scroll;

@@ -35,14 +35,18 @@ pub const SCREENSHOT_WIDGET_DESC: WidgetDescriptor = {
 /// Handles a left-click on the screenshot widget by capturing the screen
 /// and copying it to the clipboard.
 pub fn on_click_screenshot() -> crate::widgets::DirectClickOutcome {
-    screenshot_outcome(launch_windows_snipping())
+    let launched = launch_windows_snipping();
+    if !launched {
+        opentaskbar_core::log::error("Could not launch the Windows screen snipping overlay.");
+    }
+    screenshot_outcome(launched)
 }
 
 fn screenshot_outcome(invoked: bool) -> crate::widgets::DirectClickOutcome {
     if invoked {
         crate::widgets::DirectClickOutcome::Handled
     } else {
-        crate::widgets::DirectClickOutcome::OpenFlyout
+        crate::widgets::DirectClickOutcome::Failed
     }
 }
 
@@ -64,7 +68,7 @@ mod tests {
     fn failed_screenshot_invocation_is_not_reported_as_handled() {
         assert!(matches!(
             screenshot_outcome(false),
-            crate::widgets::DirectClickOutcome::OpenFlyout
+            crate::widgets::DirectClickOutcome::Failed
         ));
         assert!(matches!(
             screenshot_outcome(true),

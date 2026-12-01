@@ -75,7 +75,7 @@ pub const WORKER_ARG: &str = "--extract-icons";
 pub const ICON_PX: u32 = 64;
 /// The Recycle Bin is extracted sharper than ordinary slot icons; the dock scales its
 /// surface by this value instead of [`ICON_PX`].
-pub const RECYCLE_BIN_ICON_PX: u32 = 128;
+pub const RECYCLE_BIN_ICON_PX: u32 = 256;
 
 const CACHE_MAGIC: &[u8; 8] = b"OTICON09";
 const CACHE_HEADER_LEN: usize = 24;

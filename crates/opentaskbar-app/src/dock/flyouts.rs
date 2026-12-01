@@ -731,12 +731,7 @@ impl DockState {
                 && orig_idx == wdrag.from_index
             {
                 wv.glass_hover = None;
-                wv.bg.set_opacity(1.0);
-                let bg_sx = (wv.width_dips / base.max(1.0)).max(0.2);
-                let bg_sy = (widget_h / base.max(1.0)).max(0.2);
-                wv.bg.set_content(Some(&self.shell_bg_hover));
-                wv.bg
-                    .set_transform(bg_sx, bg_sy, (wx * dpi).round(), (widget_top * dpi).round());
+                wv.bg.hide();
                 let drag_x = (wdrag.current_x - wdrag.grab_offset_x - wv.width_dips * 0.5)
                     .clamp(sm.vp_left, (sm.vp_right - wv.width_dips).max(sm.vp_left));
                 if let Some(ambient) = wv.media_ambient.as_deref_mut() {

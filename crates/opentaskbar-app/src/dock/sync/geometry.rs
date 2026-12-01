@@ -27,11 +27,15 @@ impl DockState {
             return;
         }
         if self.window_snapshot_in_flight {
-            // Coalesce creation bursts, but do not lose a window created after
-            // the worker started enumerating.
+            // Coalesce creation bursts, but repeat the snapshot if a creation
+            // event arrived after enumeration began.
             self.window_snapshot_dirty = true;
         } else {
             self.request_window_snapshot();
+            // Shell reports creation before the new HWND is always enumerable.
+            // One follow-up after this snapshot closes that race without polling
+            // continuously or delaying the first update.
+            self.window_snapshot_dirty = true;
         }
     }
 
@@ -280,21 +284,7 @@ impl DockState {
             self.monitor.clone(),
             &self.effective,
         );
-        if !layout::themed_full_width_active(&self.settings) {
-            return (x, y, w, h);
-        }
-        if layout::is_vertical(effective_edge(&self.settings)) {
-            let margin = (12.0 * self.dpi).round() as i32;
-            let full_height = (self.monitor.height() - 2 * margin).max(1);
-            (
-                x,
-                self.monitor.top + (self.monitor.height() - full_height) / 2,
-                w,
-                full_height,
-            )
-        } else {
-            (self.monitor.left, y, self.monitor.width(), h)
-        }
+        (x, y, w, h)
     }
 
     pub(crate) fn window_dips_for_layout(&self) -> (f32, f32) {

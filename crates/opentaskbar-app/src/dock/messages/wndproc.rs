@@ -5,6 +5,7 @@
 // Legacy lint debt in this module; new code must satisfy the workspace lints.
 #![allow(clippy::assigning_clones, clippy::redundant_closure_for_method_calls)]
 use crate::dock::*;
+use windows_sys::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor};
 
 // HWND holding mouse capture for an active right-button gesture. Kept here
 // (rather than in `DockState`) because `WM_NCHITTEST` runs before the state
@@ -16,6 +17,7 @@ thread_local! {
     /// Buttons currently holding capture. Release only when the last one goes up;
     /// a chorded right+left release must not drop capture while right is still down.
     static CAPTURED_BUTTONS: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    static INTENTIONAL_CAPTURE_RELEASE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 pub(crate) const CAP_LEFT: u8 = 1;
 pub(crate) const CAP_RIGHT: u8 = 2;
@@ -81,9 +83,11 @@ pub(crate) fn release_capture(button: u8) {
         let next = mask.get() & !button;
         mask.set(next);
         if next == 0 {
+            INTENTIONAL_CAPTURE_RELEASE.with(|releasing| releasing.set(true));
             unsafe {
                 let _ = ReleaseCapture();
             }
+            INTENTIONAL_CAPTURE_RELEASE.with(|releasing| releasing.set(false));
         }
     });
 }
@@ -360,7 +364,8 @@ pub unsafe extern "system" fn wnd_proc(
             // Capture can be lost without a matching button-up (window teardown,
             // another app calling SetCapture). Never keep claiming hit-tests.
             clear_capture();
-            if state.cancel_widget_or_stack_drag() {
+            let intentional = INTENTIONAL_CAPTURE_RELEASE.with(std::cell::Cell::get);
+            if !intentional && state.cancel_widget_or_stack_drag() {
                 state.update_visuals();
             }
             0
@@ -479,6 +484,12 @@ pub unsafe extern "system" fn wnd_proc(
             let horizontal = (wparam & 1) != 0;
             let delta = (wparam >> 1) as u32 as i16;
             let (x, y) = layout::unpack_cursor_point(lparam);
+            let point = POINT { x, y };
+            let target = unsafe { WindowFromPoint(point) };
+            let root = unsafe { GetAncestor(target, GA_ROOT) };
+            if target.is_null() || root != hwnd {
+                return 0;
+            }
             let mut pt = POINT { x, y };
             unsafe {
                 ScreenToClient(hwnd, &mut pt);
@@ -1176,6 +1187,7 @@ impl DockState {
                                 self.reload_settings_live();
                             }
                             widgets::DirectClickOutcome::Handled
+                            | widgets::DirectClickOutcome::Failed
                             | widgets::DirectClickOutcome::OpenFlyout => {
                                 self.refresh_widgets_throttled();
                                 self.update_visuals();

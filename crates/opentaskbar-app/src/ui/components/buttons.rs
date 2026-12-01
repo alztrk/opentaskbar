@@ -21,7 +21,7 @@ pub fn ios_switch(
     } else {
         theme.text_secondary
     };
-    let focus_border = theme.text_primary;
+    let focus_border = theme.line_strong;
 
     div()
         .id(id)

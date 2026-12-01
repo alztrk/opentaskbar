@@ -861,14 +861,21 @@ impl DockState {
             let hwnd = opentaskbar_shell::flyout_reposition::find_start_window()
                 .unwrap_or_else(start_menu_state::start_window);
             if hwnd != 0 {
-                let close_started = opentaskbar_shell::flyout_reposition::close_start(hwnd);
-                if close_started {
-                    restore_app_foreground(self.start_restore_hwnd, hwnd);
-                    return;
+                let restore_hwnd = self.start_restore_hwnd;
+                match opentaskbar_shell::flyout_reposition::close_start(hwnd, move || {
+                    restore_app_foreground(restore_hwnd, hwnd);
+                }) {
+                    opentaskbar_shell::flyout_reposition::StartCloseResult::Verified
+                    | opentaskbar_shell::flyout_reposition::StartCloseResult::Scheduled => {}
+                    opentaskbar_shell::flyout_reposition::StartCloseResult::Failed => {
+                        opentaskbar_core::log::warn(
+                            "Start close was not verified; preserving the open state.",
+                        );
+                    }
                 }
             }
             // A failed close must keep the verified open state intact. The cloak
-            // hook alone clears shell state after a successful dismissal.
+            // hook or verified close worker alone clears shell state.
             return;
         }
         // `handle_lbutton_up` refreshes resting anchors before reaching
@@ -947,6 +954,8 @@ impl DockState {
         let (tray_rc, bin_rc, wrects) = self.right_widget_rects_dips();
         let sdrag = self.stack_drag.take();
         let pressed_stack = self.pressed_stack.take();
+        let wdrag = self.widget_drag.take();
+        let pressed_widget = self.pressed_widget.take();
         release_capture(CAP_LEFT);
         if let Some(sdrag) = sdrag
             && sdrag.active
@@ -1053,8 +1062,6 @@ impl DockState {
             }
             return;
         }
-        let wdrag = self.widget_drag.take();
-        let pressed_widget = self.pressed_widget.take();
         if let Some(wdrag) = wdrag
             && wdrag.active
         {
@@ -1114,6 +1121,9 @@ impl DockState {
                     }
                     widgets::DirectClickOutcome::Handled => {
                         self.refresh_widgets_throttled();
+                        self.update_visuals();
+                    }
+                    widgets::DirectClickOutcome::Failed => {
                         self.update_visuals();
                     }
                     widgets::DirectClickOutcome::OpenFlyout => {

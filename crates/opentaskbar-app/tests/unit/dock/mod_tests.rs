@@ -315,6 +315,107 @@ fn mixed_dpi_monitor_scales_window_bounds() {
 }
 
 #[test]
+fn side_dock_gaps_change_the_available_window_geometry() {
+    let settings = DockSettings {
+        edge: DockEdge::Left,
+        dock_custom_width_dips: Some(200.0),
+        ..Default::default()
+    };
+    let monitor = MonitorInfo {
+        handle: 2,
+        device_name: r"\\.\DISPLAY2".to_owned(),
+        left: -1600,
+        top: -100,
+        right: 0,
+        bottom: 900,
+        dpi_scale: 1.5,
+        is_primary: false,
+    };
+    let base = compute_window_rect(&settings, 8, monitor.clone());
+    let with_gaps = compute_window_rect_with(
+        &settings,
+        8,
+        monitor.clone(),
+        &EffectiveMetrics {
+            top_gap_dips: Some(40),
+            bottom_gap_dips: Some(20),
+            ..Default::default()
+        },
+    );
+
+    assert!(with_gaps.1 > base.1);
+    assert_eq!(with_gaps.3, base.3);
+    assert!(with_gaps.1 >= monitor.top);
+    assert!(with_gaps.1 + with_gaps.3 <= monitor.bottom);
+}
+
+#[test]
+fn full_height_side_dock_respects_top_and_bottom_gaps() {
+    let settings = DockSettings {
+        edge: DockEdge::Left,
+        dock_shell_style: opentaskbar_core::settings::DockShellStyle::FullWidthBar,
+        ..Default::default()
+    };
+    let monitor = MonitorInfo {
+        handle: 2,
+        device_name: r"\\.\DISPLAY2".to_owned(),
+        left: -1600,
+        top: -100,
+        right: 0,
+        bottom: 900,
+        dpi_scale: 1.5,
+        is_primary: false,
+    };
+    let rect = compute_window_rect_with(
+        &settings,
+        8,
+        monitor.clone(),
+        &EffectiveMetrics {
+            top_gap_dips: Some(40),
+            bottom_gap_dips: Some(20),
+            ..Default::default()
+        },
+    );
+
+    assert!(rect.1 >= monitor.top + 60);
+    assert!(rect.1 + rect.3 <= monitor.bottom - 30);
+    assert!(rect.3 < monitor.height());
+}
+
+#[test]
+fn full_width_modes_span_the_signed_monitor_bounds() {
+    let monitor = MonitorInfo {
+        handle: 2,
+        device_name: r"\\.\DISPLAY2".to_owned(),
+        left: -1920,
+        top: -120,
+        right: 0,
+        bottom: 960,
+        dpi_scale: 1.5,
+        is_primary: false,
+    };
+    let legacy = DockSettings {
+        full_width: true,
+        dock_width_mode: DockWidthMode::Pixels,
+        dock_custom_width_dips: Some(280.0),
+        ..Default::default()
+    };
+    let legacy_rect = compute_window_rect(&legacy, 8, monitor.clone());
+
+    let themed = DockSettings {
+        dock_shell_style: opentaskbar_core::settings::DockShellStyle::FullWidthBar,
+        ..Default::default()
+    };
+    let themed_rect = compute_window_rect(&themed, 8, monitor.clone());
+
+    for (x, y, width, height) in [legacy_rect, themed_rect] {
+        assert_eq!(x, monitor.left);
+        assert_eq!(width, monitor.width());
+        assert_eq!(y + height, monitor.bottom);
+    }
+}
+
+#[test]
 fn build_slots_preserves_unified_user_order() {
     let pins = vec![
         PinnedApp {

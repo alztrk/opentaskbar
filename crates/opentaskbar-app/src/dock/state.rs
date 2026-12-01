@@ -1188,8 +1188,8 @@ impl DockState {
             icon_cache::extract_recycle_bin_icon(true)
                 .and_then(|raw| dcomp.create_app_icon_surface(&raw).ok()),
         ) {
-            // The Recycle Bin is extracted at 128 px for crispness: scale by its
-            // real surface size, not the 64 px app-icon size.
+            // Extract at 256 px for high-DPI magnification; scale by its real
+            // surface size, not the 64 px app-icon size.
             (Some(empty), Some(full)) => (empty, full, icon_cache::RECYCLE_BIN_ICON_PX as f32),
             _ => (
                 dcomp.create_shell_glyph_surface(ShellGlyph::RecycleBinEmpty, glyph_px, is_dark)?,

@@ -6,6 +6,7 @@ use crate::widgets::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DirectClickOutcome {
     Handled,
+    Failed,
     SettingsChanged,
     OpenFlyout,
 }

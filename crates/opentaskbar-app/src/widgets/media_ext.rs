@@ -563,7 +563,7 @@ impl MediaTimeline {
             && let Some(prev_updated) = prev_sample.updated_at
             && let Some(next_updated) = sample.updated_at
             && next_updated >= 0.0
-            && next_updated + 1e-6 < prev_updated
+            && next_updated <= prev_updated + 1e-6
             && sample.position_secs + 1e-6 < prev_sample.position_secs
         {
             if !self.rate.eq(&rate) {

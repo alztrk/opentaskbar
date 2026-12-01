@@ -50,10 +50,14 @@ impl EffectiveMetrics {
             }
             DockHeightMode::Auto => None,
             DockHeightMode::Fill if settings.edge == DockEdge::Bottom && dpi_scale > 0.0 => {
-                positive(
-                    opentaskbar_shell::taskbar::native_bottom_taskbar_height_px() as f32
-                        / dpi_scale,
-                )
+                opentaskbar_shell::taskbar::native_bottom_taskbar_height_dips()
+                    .and_then(positive)
+                    .or_else(|| {
+                        positive(
+                            opentaskbar_shell::taskbar::native_bottom_taskbar_height_px() as f32
+                                / dpi_scale,
+                        )
+                    })
             }
             DockHeightMode::Fill => None,
         };
