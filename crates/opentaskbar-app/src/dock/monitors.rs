@@ -19,30 +19,45 @@ pub fn monitor_matches_target(monitor: &MonitorInfo, target: &str) -> bool {
             || label.eq_ignore_ascii_case(target_short))
 }
 
+/// Resolves the index of the user's chosen main dock monitor in `all_monitors`.
+/// Falls back to the Windows primary display, then index 0.
+pub fn main_dock_monitor_index(
+    all_monitors: &[MonitorInfo],
+    settings: &DockSettings,
+) -> Option<usize> {
+    if all_monitors.is_empty() {
+        return None;
+    }
+    Some(
+        settings
+            .target_display
+            .as_deref()
+            .filter(|target| !target.trim().is_empty())
+            .and_then(|target| {
+                all_monitors
+                    .iter()
+                    .position(|monitor| monitor_matches_target(monitor, target))
+            })
+            .or_else(|| all_monitors.iter().position(|monitor| monitor.is_primary))
+            .unwrap_or(0),
+    )
+}
+
 /// Resolves which monitors host dock windows and marks which one is the main dock.
 ///
 /// The main dock is always placed FIRST in the returned vector so `created.first()`
 /// and the global hotkey owner always correspond to the user's chosen main display.
+/// When `show_on_all_monitors` is `false`, only the main dock monitor is returned even
+/// if a saved `mirror_main_dock` preference is `true`.
 pub fn resolve_dock_monitors(
     all_monitors: &[MonitorInfo],
     settings: &DockSettings,
 ) -> Vec<(MonitorInfo, bool)> {
-    if all_monitors.is_empty() {
+    let Some(main_idx) = main_dock_monitor_index(all_monitors, settings) else {
         return Vec::new();
-    }
-    let main_idx = settings
-        .target_display
-        .as_deref()
-        .filter(|target| !target.trim().is_empty())
-        .and_then(|target| {
-            all_monitors
-                .iter()
-                .position(|monitor| monitor_matches_target(monitor, target))
-        })
-        .or_else(|| all_monitors.iter().position(|monitor| monitor.is_primary))
-        .unwrap_or(0);
+    };
 
-    if settings.show_on_all_monitors || settings.mirror_main_dock {
+    if settings.show_on_all_monitors {
         let mut resolved = Vec::with_capacity(all_monitors.len());
         resolved.push((all_monitors[main_idx].clone(), true));
         for (idx, monitor) in all_monitors.iter().enumerate() {

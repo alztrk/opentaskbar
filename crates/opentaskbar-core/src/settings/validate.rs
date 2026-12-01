@@ -568,6 +568,20 @@ impl DockSettings {
             errors.push("IslandCustomPositionInvalid");
         }
 
+        let extra_display_enabled_invalid = match self.extra.get("DynamicIslandDisplayEnabled") {
+            Some(Value::Object(map)) => {
+                map.len() > 16
+                    || map.iter().any(|(key, value)| {
+                        key.trim().is_empty() || key.len() > 64 || !value.is_boolean()
+                    })
+            }
+            Some(_) => true,
+            None => false,
+        };
+        if extra_display_enabled_invalid {
+            errors.push("IslandPlacementInvalid");
+        }
+
         let typed_orders_invalid = self.dynamic_island_widget_orders.len()
             > MAX_ISLAND_MONITOR_ORDERS
             || self.dynamic_island_widget_orders.iter().any(|(key, ids)| {

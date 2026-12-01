@@ -366,6 +366,55 @@ impl DockSettings {
         self.set_extra_bool("DynamicIslandFollowMouse", enabled);
     }
 
+    /// Per-display Dynamic Island enable/disable override (`Some(true)` = explicitly
+    /// enabled on this display, `Some(false)` = explicitly disabled, `None` = automatic).
+    /// Stored in `extra` so existing settings contracts stay backward compatible.
+    pub fn dynamic_island_display_override(&self, device: &str) -> Option<bool> {
+        let key = Self::island_position_key(device);
+        if key.is_empty() {
+            return None;
+        }
+        self.extra
+            .get("DynamicIslandDisplayEnabled")?
+            .as_object()?
+            .get(&key)?
+            .as_bool()
+    }
+
+    pub fn set_dynamic_island_display_enabled(&mut self, device: &str, enabled: bool) {
+        let key = Self::island_position_key(device);
+        if key.is_empty() || key.len() > 64 {
+            return;
+        }
+        let mut map = self
+            .extra
+            .get("DynamicIslandDisplayEnabled")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        if map.len() >= 16 && !map.contains_key(&key) {
+            return;
+        }
+        map.insert(key, Value::Bool(enabled));
+        self.extra
+            .insert("DynamicIslandDisplayEnabled".to_owned(), Value::Object(map));
+    }
+
+    pub fn clear_dynamic_island_display_override(&mut self, device: &str) {
+        let key = Self::island_position_key(device);
+        let Some(map) = self
+            .extra
+            .get_mut("DynamicIslandDisplayEnabled")
+            .and_then(Value::as_object_mut)
+        else {
+            return;
+        };
+        map.remove(&key);
+        if map.is_empty() {
+            self.extra.remove("DynamicIslandDisplayEnabled");
+        }
+    }
+
     /// A dragged island's saved landing spot: `(device, dx_dips, dy_dips)`.
     /// Keyed by the manager key (device name or `FOLLOW_MOUSE_KEY`) so several
     /// islands keep independent spots. Stored under `extra` so no typed field /

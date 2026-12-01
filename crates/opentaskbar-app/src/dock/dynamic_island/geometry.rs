@@ -376,7 +376,14 @@ pub fn is_widget_placed_on_connected_display(
     if !settings.is_widget_enabled(widget_id) {
         return false;
     }
-    let names: Vec<&str> = monitors.iter().map(|m| m.device_name.as_str()).collect();
+    let follow_mouse = settings.dynamic_island_follow_mouse();
+    let names: Vec<&str> = monitors
+        .iter()
+        .filter(|m| {
+            follow_mouse || settings.dynamic_island_display_override(&m.device_name) != Some(false)
+        })
+        .map(|m| m.device_name.as_str())
+        .collect();
     policy::is_assigned_to_any_display(&settings.dynamic_island_placements, widget_id, &names)
 }
 

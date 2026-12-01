@@ -2799,6 +2799,8 @@ fn resolve_dock_monitors_handles_primary_default_and_all_monitors() {
         vec![(m1.clone(), true), (m2.clone(), false)]
     );
 
+    // Turning off "Show on all displays" must keep the dock only on the main monitor
+    // even when a saved `mirror_main_dock` preference remains true.
     let mirror_only = DockSettings {
         target_display: None,
         show_on_all_monitors: false,
@@ -2807,6 +2809,17 @@ fn resolve_dock_monitors_handles_primary_default_and_all_monitors() {
     };
     assert_eq!(
         resolve_dock_monitors(&monitors, &mirror_only),
+        vec![(m1.clone(), true)]
+    );
+
+    let all_mirrored = DockSettings {
+        target_display: None,
+        show_on_all_monitors: true,
+        mirror_main_dock: true,
+        ..DockSettings::default()
+    };
+    assert_eq!(
+        resolve_dock_monitors(&monitors, &all_mirrored),
         vec![(m1, true), (m2, false)]
     );
     assert_eq!(
