@@ -412,3 +412,51 @@ fn slider_step_mapping_is_monotonic_and_bounded() {
         }
     }
 }
+
+#[test]
+fn button_size_metrics_preserve_exact_tiers_and_monotonic_scale() {
+    let default = super::ButtonSize::Default.metrics();
+    let card = super::ButtonSize::Card.metrics();
+    let compact = super::ButtonSize::Compact.metrics();
+
+    assert_eq!(default.px, 12.0);
+    assert_eq!(default.py, 7.0);
+    assert_eq!(default.radius, super::CONTROL_RADIUS);
+    assert_eq!(default.font_size, super::CONTROL_FONT_SIZE);
+    assert_eq!(default.min_height(), None);
+
+    assert_eq!(card.px, 9.0);
+    assert_eq!(card.py, 4.0);
+    assert_eq!(card.radius, 7.0);
+    assert_eq!(card.font_size, 11.5);
+    assert_eq!(
+        card.min_height(),
+        Some(crate::design::fonts::control_min_height(28.0, 11.5, 4.0))
+    );
+
+    assert_eq!(compact.px, 7.0);
+    assert_eq!(compact.py, 4.0);
+    assert_eq!(compact.radius, 6.0);
+    assert_eq!(compact.font_size, 10.5);
+    assert_eq!(
+        compact.min_height(),
+        Some(crate::design::fonts::control_min_height(24.0, 10.5, 3.0))
+    );
+
+    assert!(default.radius > card.radius && card.radius > compact.radius);
+    assert!(default.font_size > card.font_size && card.font_size > compact.font_size);
+    assert!(default.px > card.px && card.px > compact.px);
+}
+
+#[test]
+fn component_radius_and_opacity_tokens_maintain_hierarchy() {
+    assert_eq!(super::DISABLED_OPACITY, 0.45);
+    assert_eq!(super::BUTTON_ACTIVE_OPACITY, 0.84);
+    assert_eq!(super::CONTROL_INNER_RADIUS, super::CONTROL_RADIUS - 3.0);
+    const {
+        assert!(super::PANEL_RADIUS > super::POPOVER_RADIUS);
+        assert!(super::POPOVER_RADIUS > super::CONTROL_RADIUS);
+        assert!(super::CONTROL_RADIUS > super::CONTROL_INNER_RADIUS);
+        assert!(super::CONTROL_INNER_RADIUS > 0.0);
+    }
+}

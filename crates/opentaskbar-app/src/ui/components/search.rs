@@ -225,7 +225,7 @@ pub fn searchable_dropdown(
     }
     trigger_left = trigger_left.child(
         div()
-            .text_size(px(fonts::scaled_size(12.0)))
+            .text_size(px(fonts::scaled_size(CONTROL_FONT_SIZE)))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(rgba(theme.text_primary))
             .overflow_hidden()
@@ -370,7 +370,7 @@ pub fn searchable_dropdown(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(fonts::scaled_size(12.0)))
+                .text_size(px(fonts::scaled_size(CONTROL_FONT_SIZE)))
                 .text_color(rgba(theme.text_secondary))
                 .child(placeholder)
         } else {
@@ -378,7 +378,7 @@ pub fn searchable_dropdown(
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
-                .text_size(px(fonts::scaled_size(12.0)))
+                .text_size(px(fonts::scaled_size(CONTROL_FONT_SIZE)))
                 .text_color(rgba(theme.text_primary))
                 .child(state.query.clone())
         };
@@ -390,7 +390,7 @@ pub fn searchable_dropdown(
             .h(px(SEARCH_MENU_H))
             .overflow_hidden()
             .p(px(4.0))
-            .rounded(px(10.0))
+            .rounded(px(POPOVER_RADIUS))
             .bg(rgba(theme.popover_bg))
             .border_1()
             .border_color(rgba(theme.border))

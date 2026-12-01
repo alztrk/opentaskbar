@@ -80,9 +80,6 @@ pub fn button(
     button_with_state(id, theme, label, variant, true, on_click)
 }
 
-/// Opacity applied to a disabled button; it also drops hover, focus and click handling.
-pub const DISABLED_OPACITY: f32 = 0.45;
-
 /// Same as [`button`], but `enabled == false` renders a dimmed, non-interactive button
 /// (no pointer cursor, hover, keyboard focus or click handler).
 pub fn button_with_state(
@@ -93,6 +90,7 @@ pub fn button_with_state(
     enabled: bool,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
+    let metrics = ButtonSize::Default.metrics();
     let (bg, hover_bg, fg, border) = match variant {
         ButtonVariant::Primary => (
             theme.accent,
@@ -117,13 +115,13 @@ pub fn button_with_state(
     let pressed_bg = theme.accent_pressed;
     div()
         .id(id)
-        .px(px(12.0))
-        .py(px(7.0))
-        .rounded(px(CONTROL_RADIUS))
+        .px(px(metrics.px))
+        .py(px(metrics.py))
+        .rounded(px(metrics.radius))
         .bg(rgba(bg))
         .border_1()
         .border_color(rgba(border))
-        .text_size(px(fonts::scaled_size(12.0)))
+        .text_size(px(fonts::scaled_size(metrics.font_size)))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(rgba(fg))
         .flex_shrink_0()
@@ -136,7 +134,7 @@ pub fn button_with_state(
                 .hover(move |s| s.bg(rgba(hover_bg)))
                 .active(move |s| match variant {
                     ButtonVariant::Primary => s.bg(rgba(pressed_bg)),
-                    _ => s.opacity(0.84),
+                    _ => s.opacity(BUTTON_ACTIVE_OPACITY),
                 })
                 .on_click(on_click)
         })
@@ -153,6 +151,7 @@ pub fn card_button(
     on_press: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> gpui::Stateful<Div> {
     let id: SharedString = id.into();
+    let metrics = ButtonSize::Card.metrics();
     let bg = if selected {
         theme.accent_soft
     } else {
@@ -171,10 +170,10 @@ pub fn card_button(
     };
     let mut row = div()
         .id(id)
-        .min_h(px(fonts::control_min_height(28.0, 11.5, 4.0)))
-        .px(px(9.0))
-        .py(px(4.0))
-        .rounded(px(7.0))
+        .when_some(metrics.min_height(), |el, min_h| el.min_h(px(min_h)))
+        .px(px(metrics.px))
+        .py(px(metrics.py))
+        .rounded(px(metrics.radius))
         .bg(rgba(bg))
         .border_1()
         .border_color(rgba(border))
@@ -188,15 +187,15 @@ pub fn card_button(
             move |s| s.border_color(rgba(focus))
         })
         .hover(move |s| s.bg(rgba(hover)))
-        .active(|s| s.opacity(0.84))
+        .active(|s| s.opacity(BUTTON_ACTIVE_OPACITY))
         .on_click(on_press);
     if let Some(g) = glyph {
-        row = row.child(icon_glyph(g, 11.5, fg));
+        row = row.child(icon_glyph(g, metrics.font_size, fg));
     }
     row.child(
         div()
             .whitespace_nowrap()
-            .text_size(px(fonts::scaled_size(11.5)))
+            .text_size(px(fonts::scaled_size(metrics.font_size)))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(rgba(fg))
             .child(label.into()),
@@ -212,6 +211,7 @@ pub fn compact_card_button(
     on_press: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> gpui::Stateful<Div> {
     let id: SharedString = id.into();
+    let metrics = ButtonSize::Compact.metrics();
     let (bg, fg) = if accent {
         (theme.accent_soft, theme.accent)
     } else {
@@ -219,10 +219,10 @@ pub fn compact_card_button(
     };
     div()
         .id(id)
-        .min_h(px(fonts::control_min_height(24.0, 10.5, 3.0)))
-        .px(px(7.0))
-        .py(px(4.0))
-        .rounded(px(6.0))
+        .when_some(metrics.min_height(), |el, min_h| el.min_h(px(min_h)))
+        .px(px(metrics.px))
+        .py(px(metrics.py))
+        .rounded(px(metrics.radius))
         .bg(rgba(bg))
         .border_1()
         .border_color(rgba(theme.border))
@@ -236,11 +236,11 @@ pub fn compact_card_button(
             let hover = theme.surface_hover;
             move |s| s.bg(rgba(hover))
         })
-        .active(|s| s.opacity(0.84))
+        .active(|s| s.opacity(BUTTON_ACTIVE_OPACITY))
         .on_click(on_press)
         .child(
             div()
-                .text_size(px(fonts::scaled_size(10.5)))
+                .text_size(px(fonts::scaled_size(metrics.font_size)))
                 .text_color(rgba(fg))
                 .child(label.into()),
         )
@@ -287,11 +287,11 @@ pub fn segmented_item(
         .id(id)
         .px(px(9.0))
         .py(px(5.0))
-        .rounded(px(CONTROL_RADIUS - 3.0))
+        .rounded(px(CONTROL_INNER_RADIUS))
         .border_1()
         .border_color(rgba(if active { theme.border } else { 0 }))
         .bg(rgba(bg))
-        .text_size(px(fonts::scaled_size(12.0)))
+        .text_size(px(fonts::scaled_size(CONTROL_FONT_SIZE)))
         .font_weight(if active {
             gpui::FontWeight::SEMIBOLD
         } else {
@@ -305,7 +305,7 @@ pub fn segmented_item(
             move |style| style.border_color(rgba(accent))
         })
         .hover(move |s| s.bg(rgba(hover_bg)))
-        .active(|s| s.opacity(0.84))
+        .active(|s| s.opacity(BUTTON_ACTIVE_OPACITY))
         .on_click(on_click)
         .child(label.into())
         .into_any_element()
@@ -441,11 +441,40 @@ where
                 .items_center()
                 .justify_end()
                 .whitespace_nowrap()
-                .text_size(px(fonts::scaled_size(12.0)))
+                .text_size(px(fonts::scaled_size(CONTROL_FONT_SIZE)))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgba(theme.text_primary))
                 .child(value_text.into()),
         )
+}
+
+fn stepper_button(
+    id: impl Into<gpui::ElementId>,
+    theme: &UiTheme,
+    label: &'static str,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> gpui::Stateful<Div> {
+    let hover = theme.surface_hover;
+    let accent = theme.accent;
+    div()
+        .id(id)
+        .w(px(STEPPER_BUTTON_W))
+        .h(px(26.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(CONTROL_INNER_RADIUS))
+        .border_1()
+        .border_color(rgba(0))
+        .tab_index(0)
+        .focus(move |style| style.border_color(rgba(accent)))
+        .text_size(px(fonts::scaled_size(13.0)))
+        .text_color(rgba(theme.text_primary))
+        .cursor_pointer()
+        .hover(move |s| s.bg(rgba(hover)))
+        .active(|s| s.opacity(0.82))
+        .on_click(on_click)
+        .child(label)
 }
 
 pub fn stepper(
@@ -456,7 +485,6 @@ pub fn stepper(
     on_minus: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
     on_plus: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> Div {
-    let hover = theme.surface_hover;
     div()
         .min_w(px(CONTROL_RAIL_WIDTH))
         .flex()
@@ -464,39 +492,16 @@ pub fn stepper(
         .justify_between()
         .gap(px(4.0))
         .p(px(2.0))
-        .rounded(px(8.0))
+        .rounded(px(CONTROL_RADIUS))
         .bg(rgba(theme.surface_muted))
         .border_1()
         .border_color(rgba(theme.border))
         .flex_shrink_0()
-        .child(
-            div()
-                .id(id_minus)
-                .w(px(28.0))
-                .h(px(26.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(5.0))
-                .border_1()
-                .border_color(rgba(0))
-                .tab_index(0)
-                .focus({
-                    let accent = theme.accent;
-                    move |style| style.border_color(rgba(accent))
-                })
-                .text_size(px(fonts::scaled_size(13.0)))
-                .text_color(rgba(theme.text_primary))
-                .cursor_pointer()
-                .hover(move |s| s.bg(rgba(hover)))
-                .active(|s| s.opacity(0.82))
-                .on_click(on_minus)
-                .child("-"),
-        )
+        .child(stepper_button(id_minus, theme, "-", on_minus))
         .child(
             div()
                 .flex_1()
-                .min_w(px(46.0))
+                .min_w(px(STEPPER_READOUT_MIN_W))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -506,30 +511,7 @@ pub fn stepper(
                 .text_color(rgba(theme.text_primary))
                 .child(value_text.into()),
         )
-        .child(
-            div()
-                .id(id_plus)
-                .w(px(28.0))
-                .h(px(26.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(5.0))
-                .border_1()
-                .border_color(rgba(0))
-                .tab_index(0)
-                .focus({
-                    let accent = theme.accent;
-                    move |style| style.border_color(rgba(accent))
-                })
-                .text_size(px(fonts::scaled_size(13.0)))
-                .text_color(rgba(theme.text_primary))
-                .cursor_pointer()
-                .hover(move |s| s.bg(rgba(hover)))
-                .active(|s| s.opacity(0.82))
-                .on_click(on_plus)
-                .child("+"),
-        )
+        .child(stepper_button(id_plus, theme, "+", on_plus))
 }
 
 pub fn sidebar_nav_item(
