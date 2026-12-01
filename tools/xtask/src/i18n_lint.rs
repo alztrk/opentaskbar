@@ -37,6 +37,49 @@ const TEXT_ARGS: &[(&str, &[usize])] = &[
     ("searchable_dropdown", &[6, 7]),
 ];
 
+/// Detect direct locale-prefix branching in UI code. Passing the active locale
+/// to an API or an explicit-culture formatter remains valid.
+fn manual_language_branches(source: &str) -> Vec<usize> {
+    let mut offsets = Vec::new();
+    for name in ["loc::language", "i18n::language"] {
+        for (offset, _) in find_calls(source, name) {
+            let line_start = source[..offset].rfind('\n').map_or(0, |i| i + 1);
+            if source[line_start..offset].trim_start().starts_with("//") {
+                continue;
+            }
+            let tail: String = source[offset..]
+                .chars()
+                .take(160)
+                .filter(|ch| !ch.is_whitespace())
+                .collect();
+            let Some(after) = tail.strip_prefix(name).and_then(|s| s.strip_prefix("()")) else {
+                continue;
+            };
+            let after = after
+                .strip_prefix(".to_ascii_lowercase()")
+                .or_else(|| after.strip_prefix(".to_lowercase()"))
+                .unwrap_or(after);
+            if after.starts_with(".starts_with(\"")
+                || after.starts_with(".eq_ignore_ascii_case(\"")
+                || after.starts_with("==\"")
+            {
+                offsets.push(offset);
+            }
+        }
+    }
+    offsets
+}
+
+/// Start title aliases are an OS compatibility fallback, not UI translations.
+/// Keep the declaration in the single shell owner instead of duplicating it.
+fn start_title_declarations(source: &str) -> impl Iterator<Item = usize> + '_ {
+    source.lines().enumerate().filter_map(|(index, line)| {
+        let trimmed = line.trim_start();
+        (!trimmed.starts_with("//") && trimmed.contains("const START_TITLES:"))
+            .then_some(index + 1)
+    })
+}
+
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -485,6 +528,13 @@ pub fn run() -> Result<String, Vec<String>> {
         };
         let display = file.display();
 
+        for offset in manual_language_branches(&text) {
+            errors.push(format!(
+                "{display}:{}: manual locale branch; use a translation key or an explicit-culture formatter",
+                line_of(&text, offset)
+            ));
+        }
+
         for key in literal_keys(&text) {
             checked_keys += 1;
             let path = crate::locale_groups::path_for(&key);
@@ -509,6 +559,28 @@ pub fn run() -> Result<String, Vec<String>> {
                     }
                     checked_calls += 1;
                 }
+            }
+        }
+    }
+
+    let shell_owner = root.join("crates/opentaskbar-shell/src/flyout_reposition/model.rs");
+    let mut shell_sources = Vec::new();
+    for crate_name in ["opentaskbar-app", "opentaskbar-shell"] {
+        rust_files(
+            &root.join("crates").join(crate_name).join("src"),
+            &mut shell_sources,
+        );
+    }
+    for path in shell_sources {
+        if path == shell_owner {
+            continue;
+        }
+        if let Ok(source) = fs::read_to_string(&path) {
+            for line in start_title_declarations(&source) {
+                errors.push(format!(
+                    "{}:{line}: duplicate Start title catalogue; use the shell detector",
+                    path.display()
+                ));
             }
         }
     }
@@ -585,6 +657,25 @@ mod tests {
         assert_eq!(errors, [] as [std::string::String; 0]);
         assert!(locales.contains(&"tr-TR".to_owned()));
         assert_eq!(locales.len(), 14);
+    }
+
+    #[test]
+    fn detects_direct_manual_language_branches_without_blocking_locale_forwarding() {
+        let source = r#"let a = loc::language().starts_with("tr");
+let b = loc::language()
+    .to_ascii_lowercase()
+    .starts_with("de");
+let c = i18n::language() == "en-US";
+let d = formatter(loc::language());
+// loc::language().starts_with("tr")
+let e = loc::language().to_ascii_lowercase();"#;
+        assert_eq!(manual_language_branches(source).len(), 3);
+    }
+
+    #[test]
+    fn detects_duplicate_start_catalogue_declarations() {
+        let source = "// const START_TITLES: ignored\nconst START_TITLES: [&str; 1] = [];\nuse crate::START_TITLES;";
+        assert_eq!(start_title_declarations(source).collect::<Vec<_>>(), vec![2]);
     }
 
     #[test]

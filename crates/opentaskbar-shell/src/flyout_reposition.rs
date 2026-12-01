@@ -44,7 +44,9 @@ pub use input::{
     close_is_verified, close_start, esc_delivery, escape_inputs, escape_messages,
     open_fallback_needed, open_is_verified, open_start_via_syscommand,
 };
-pub use model::{Anchor, EscDelivery, FlyoutKind};
+pub use model::{
+    Anchor, CORE_WINDOW_CLASS, EscDelivery, FlyoutKind, SHELL_EXPERIENCE_EXE, START_MENU_EXE,
+};
 pub use state::{anchor_pending, is_anchored, is_enabled, mark_closed, mark_opened, set_enabled};
 pub use workers::{reposition_flyout, reposition_start};
 

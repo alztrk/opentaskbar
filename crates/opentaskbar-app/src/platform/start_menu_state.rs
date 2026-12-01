@@ -54,44 +54,14 @@ const EVENT_SYSTEM_FOREGROUND: u32 = 0x0003;
 const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
 const WINEVENT_SKIPOWNPROCESS: u32 = 0x0002;
 const OBJID_WINDOW: i32 = 0;
-const START_MENU_EXE: &str = "startmenuexperiencehost.exe";
-const SHELL_HOST_EXE: &str = "shellexperiencehost.exe";
-const CORE_WINDOW_CLASS: &str = "windows.ui.core.corewindow";
+use opentaskbar_shell::flyout_reposition::{
+    CORE_WINDOW_CLASS, SHELL_EXPERIENCE_EXE as SHELL_HOST_EXE, START_MENU_EXE,
+};
 
 /// A press and its click belong to the same gesture for at most this long.
 const PRESS_GESTURE_MAX: Duration = Duration::from_millis(1500);
 const GRACE_BEFORE_MS: i128 = -60;
 const GRACE_AFTER_MS: i128 = 150;
-
-/// Localized Start titles on Windows 10's CoreWindow. Lowercase so a single
-/// `to_lowercase()` comparison covers case-insensitive matches, including the
-/// Turkish `Başlat` and its ASCII-only `Baslat` variant.
-const START_TITLES: [&str; 24] = [
-    "start",
-    "başlat",
-    "baslat",
-    "inicio",
-    "iniciar",
-    "démarrer",
-    "demarrer",
-    "startseite",
-    "início",
-    "avvio",
-    "starta",
-    "käynnistä",
-    "nabídka start",
-    "пуск",
-    "старт",
-    "スタート",
-    "시작",
-    "开始",
-    "開始",
-    "έναρξη",
-    "התחלה",
-    "ابدأ",
-    "mulai",
-    "bắt đầu",
-];
 
 type WinEventProc = unsafe extern "system" fn(HANDLE, u32, HWND, i32, i32, u32, u32);
 
@@ -182,12 +152,7 @@ fn class_is_core_window(class: &str) -> bool {
 }
 
 fn title_is_start(title: &str) -> bool {
-    let title = title.trim();
-    if title.is_empty() {
-        return false;
-    }
-    let lower = title.to_lowercase();
-    START_TITLES.iter().any(|candidate| lower == *candidate)
+    opentaskbar_shell::flyout_reposition::is_start_title(title)
 }
 
 /// Windows 10 fallback: ShellExperienceHost hosts many shell surfaces, so a

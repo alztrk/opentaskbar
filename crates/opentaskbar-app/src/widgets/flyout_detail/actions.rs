@@ -1092,11 +1092,7 @@ impl WidgetRuntime {
                     let lyrics_on = cfg.media_lyrics_enabled();
                     let lyrics_label = format!(
                         "{}: {}",
-                        if loc::language().to_ascii_lowercase().starts_with("tr") {
-                            "Sözler"
-                        } else {
-                            "Lyrics"
-                        },
+                        loc::t("WidgetLyrics"),
                         loc::t(if lyrics_on { "QuickOn" } else { "QuickOff" })
                     );
                     spec.blocks.push(FlyoutBlock::Separator);

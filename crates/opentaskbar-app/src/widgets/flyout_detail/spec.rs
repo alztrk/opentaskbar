@@ -492,16 +492,11 @@ impl WidgetRuntime {
     pub(crate) fn build_day_progress_spec() -> FlyoutSpec {
         let info = telemetry::local_clock_info();
         let detail = telemetry::day_progress_detail();
-        let is_tr = loc::language().to_ascii_lowercase().starts_with("tr");
         let fmt_hm = |h: u32, m: u32| {
-            if is_tr {
-                format!("{h}s {m:02}dk")
-            } else {
-                format!("{h}h {m:02}m")
-            }
+            loc::t_fmt("StatsUptimeHoursFormat", &[&h.to_string(), &format!("{m:02}")])
         };
-        let elapsed_label = if is_tr { "Geçen" } else { "Elapsed" };
-        let remaining_label = if is_tr { "Kalan" } else { "Remaining" };
+        let elapsed_label = loc::t("WidgetDetailElapsed");
+        let remaining_label = loc::t("WidgetDetailRemaining");
         let month_name = telemetry::month_name(info.month);
         let year_label = info.year.to_string();
         FlyoutSpec {
@@ -521,11 +516,11 @@ impl WidgetRuntime {
                 },
                 FlyoutBlock::MetricTiles(vec![
                     (
-                        elapsed_label.to_owned(),
+                        elapsed_label,
                         fmt_hm(detail.elapsed_hours, detail.elapsed_mins),
                     ),
                     (
-                        remaining_label.to_owned(),
+                        remaining_label,
                         fmt_hm(detail.remaining_hours, detail.remaining_mins),
                     ),
                     (

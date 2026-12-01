@@ -395,11 +395,7 @@ impl WidgetRuntime {
             }
             "dayprogress" => {
                 let (day, _, _, left) = day_progress_metrics();
-                let left_suffix = if loc::language().starts_with("tr") {
-                    format!("{left}s")
-                } else {
-                    format!("{left}h")
-                };
+                let left_suffix = loc::t_fmt("WidgetDurationHour", &[&left.to_string()]);
                 WidgetChipSpec::DayProgress {
                     ratio: day,
                     percent: day_progress_percent_text(day),

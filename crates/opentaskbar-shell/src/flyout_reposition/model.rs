@@ -7,13 +7,12 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER};
 
-pub(crate) const START_MENU_EXE: &str = "startmenuexperiencehost.exe";
-pub(crate) const SHELL_EXPERIENCE_EXE: &str = "shellexperiencehost.exe";
-pub(crate) const CORE_WINDOW_CLASS: &str = "windows.ui.core.corewindow";
+pub use crate::flyout_writer::{SHELL_EXPERIENCE_EXE, START_EXE as START_MENU_EXE};
+pub const CORE_WINDOW_CLASS: &str = "windows.ui.core.corewindow";
 /// Localized names of the Start flyout/CoreWindow on Windows 10. Comparison is
 /// case-insensitive and trims surrounding whitespace (`START_TITLES` itself is
 /// kept in natural casing for the `FindWindowW` fallback).
-pub(crate) const START_TITLES: [&str; 24] = [
+pub(crate) const START_TITLES: [&str; 31] = [
     "Start",
     "Başlat",
     "Démarrer",
@@ -38,6 +37,14 @@ pub(crate) const START_TITLES: [&str; 24] = [
     "प्रारंभ",
     "شروع",
     "Štart",
+    // Legacy aliases previously recognized only by the app state tracker.
+    "Baslat",
+    "Demarrer",
+    "Startseite",
+    "Início",
+    "Avvio",
+    "Starta",
+    "Nabídka start",
 ];
 pub(crate) const ATTEMPTS: usize = 40;
 pub(crate) const ATTEMPT_DELAY_MS: u64 = 20;
