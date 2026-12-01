@@ -316,6 +316,12 @@ pub fn widget_dir(id: &str) -> Option<PathBuf> {
     spec(id).map(|s| s.root)
 }
 
+/// Content hash of a loaded custom widget's `widget.json`, used by Settings to discard
+/// stale action errors if a widget is removed externally or recreated with the same ID.
+pub fn manifest_hash(id: &str) -> Option<String> {
+    spec(id).map(|s| s.manifest_hash)
+}
+
 /// Keys of the manifest's `name` object in JSON source order. `serde_json::Map` is ordered,
 /// so `values().next()` would silently pick an arbitrary locale instead of the documented
 /// "first entry" fallback.
