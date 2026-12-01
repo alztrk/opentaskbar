@@ -260,11 +260,6 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
                 "",
                 "privacy indicators camera microphone dots indicator green orange",
             ),
-            (
-                "DynamicIslandWidgetLocation",
-                "",
-                "dynamic island widget location display dock",
-            ),
         ],
     );
     add(
