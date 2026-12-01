@@ -510,6 +510,25 @@ fn descriptor_matches(spec: &CustomWidgetSpec, descriptor: &WidgetDescriptor) ->
         && (descriptor.width_dips - spec.width).abs() < f32::EPSILON
 }
 
+/// Reads a manifest file as UTF-8 while enforcing `max_bytes` during the read itself.
+///
+/// Uses `Read::take(max_bytes + 1)` rather than relying on file metadata so oversized or
+/// concurrently growing files never cause unbounded allocation.
+fn read_bounded_utf8_file(path: &Path, max_bytes: u64) -> Option<String> {
+    let file = std::fs::File::open(path).ok()?;
+    read_bounded_utf8(file, max_bytes)
+}
+
+fn read_bounded_utf8<R: Read>(reader: R, max_bytes: u64) -> Option<String> {
+    let limit = max_bytes.saturating_add(1);
+    let mut bytes = Vec::new();
+    reader.take(limit).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > max_bytes {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
 pub fn reload() -> usize {
     let mut specs = HashMap::new();
     let mut descriptors = Vec::new();
@@ -529,12 +548,9 @@ pub fn reload() -> usize {
             };
             let dir = entry.path();
             let path = dir.join(MANIFEST_FILE);
-            let Ok(text) = std::fs::read_to_string(&path) else {
+            let Some(text) = read_bounded_utf8_file(&path, MAX_MANIFEST_BYTES) else {
                 continue;
             };
-            if text.len() as u64 > MAX_MANIFEST_BYTES {
-                continue;
-            }
             let hash = hex_hash(text.as_bytes());
             let Ok(value) = parse_json_lenient(&text) else {
                 continue;
