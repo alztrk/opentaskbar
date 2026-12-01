@@ -34,7 +34,13 @@ impl SettingsView {
         let mut sample = false;
         match &mut spec {
             WidgetChipSpec::Weather {
-                available, icon_color, is_rain, temp, place, condition, today_range,
+                available,
+                icon_color,
+                is_rain,
+                temp,
+                place,
+                condition,
+                today_range,
             } if !*available => {
                 sample = true;
                 *available = true;
@@ -47,7 +53,12 @@ impl SettingsView {
                 *condition = loc::t("WeatherClear");
                 *today_range = Some("18° / 24°".to_owned());
             }
-            WidgetChipSpec::BatteryLiquid { present, percent, charging, .. } if !*present => {
+            WidgetChipSpec::BatteryLiquid {
+                present,
+                percent,
+                charging,
+                ..
+            } if !*present => {
                 sample = true;
                 *present = true;
                 *percent = 78;
@@ -55,8 +66,18 @@ impl SettingsView {
             }
             WidgetChipSpec::Bluetooth { devices } if devices.is_empty() => {
                 sample = true;
-                devices.push((widgets::telemetry::BluetoothDeviceKind::Mouse, 84, false, false));
-                devices.push((widgets::telemetry::BluetoothDeviceKind::Generic, 62, false, false));
+                devices.push((
+                    widgets::telemetry::BluetoothDeviceKind::Mouse,
+                    84,
+                    false,
+                    false,
+                ));
+                devices.push((
+                    widgets::telemetry::BluetoothDeviceKind::Generic,
+                    62,
+                    false,
+                    false,
+                ));
             }
             WidgetChipSpec::Storage { drives } if drives.is_empty() => {
                 sample = true;
@@ -82,18 +103,25 @@ impl SettingsView {
                     }
                 }
             }
-            WidgetChipSpec::NetSpeed { down, up, down_history, up_history }
-                if down_history.is_empty() || up_history.is_empty() =>
-            {
+            WidgetChipSpec::NetSpeed {
+                down,
+                up,
+                down_history,
+                up_history,
+            } if down_history.is_empty() || up_history.is_empty() => {
                 sample = true;
                 *down = "12.4 MB/s".to_owned();
                 *up = "2.1 MB/s".to_owned();
                 *down_history = vec![0.25, 0.6, 0.45, 0.8, 0.5, 0.9, 0.7, 0.55];
                 *up_history = vec![0.2, 0.3, 0.5, 0.25, 0.4, 0.6, 0.3, 0.45];
             }
-            WidgetChipSpec::Media { title, artist, position_text, duration_text, progress }
-                if title.is_empty() || *title == loc::t("MediaNothingPlaying") =>
-            {
+            WidgetChipSpec::Media {
+                title,
+                artist,
+                position_text,
+                duration_text,
+                progress,
+            } if title.is_empty() || *title == loc::t("MediaNothingPlaying") => {
                 sample = true;
                 *title = "Midnight Drive".to_owned();
                 *artist = loc::t("WidgetPreviewSampleData");
@@ -122,7 +150,12 @@ impl SettingsView {
                     }
                 }
             }
-            WidgetChipSpec::AiCopilot { value_text, meta_text, used, .. } if used.is_none() => {
+            WidgetChipSpec::AiCopilot {
+                value_text,
+                meta_text,
+                used,
+                ..
+            } if used.is_none() => {
                 sample = true;
                 *value_text = widgets::format_percent(42);
                 *meta_text = "2h".to_owned();
@@ -140,7 +173,9 @@ impl SettingsView {
         }
         let chip_width = if sample {
             chip_width.max(match &spec {
-                WidgetChipSpec::Weather { .. } | WidgetChipSpec::Storage { .. } | WidgetChipSpec::AiOpenCode { .. } => 200.0,
+                WidgetChipSpec::Weather { .. }
+                | WidgetChipSpec::Storage { .. }
+                | WidgetChipSpec::AiOpenCode { .. } => 200.0,
                 WidgetChipSpec::Media { .. } => 176.0,
                 _ => 136.0,
             })
@@ -586,7 +621,11 @@ impl SettingsView {
                         drives.into_iter().take(3).enumerate().map(
                             |(index, (letter, capacity))| {
                                 let ratio = if sample {
-                                    Some(if index == 0 { 156.0 / 256.0 } else { 210.0 / 512.0 })
+                                    Some(if index == 0 {
+                                        156.0 / 256.0
+                                    } else {
+                                        210.0 / 512.0
+                                    })
                                 } else {
                                     widgets::chip_storage_ratio(&letter)
                                 };
