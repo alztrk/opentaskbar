@@ -544,6 +544,9 @@ impl DockSettings {
                                         && item.get("dy").and_then(Value::as_f64).is_some_and(
                                             |dy| dy.is_finite() && dy.abs() <= 100_000.0,
                                         )
+                                        && item.get("horizontalRatio").is_none_or(|ratio| {
+                                            ratio.as_f64().is_some_and(|value| value.is_finite() && (0.0..=1.0).contains(&value))
+                                        })
                                 })
                         })
                 }
