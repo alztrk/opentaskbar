@@ -838,6 +838,205 @@ impl SettingsView {
             );
         }
 
+        let all_widgets: Vec<&'static widgets::WidgetDescriptor> =
+            widgets::catalog_widgets().collect();
+        let placed_ids_raw: Vec<String> = all_widgets
+            .iter()
+            .filter(|wd| {
+                self.settings
+                    .dynamic_island_placements
+                    .keys()
+                    .any(|k| dynamic_island::same_widget_id(k, wd.id))
+            })
+            .map(|wd| settings::canonical_widget_setting_id(wd.id))
+            .collect();
+        let saved_global_order = self
+            .settings
+            .dynamic_island_widget_orders
+            .get(settings::DYNAMIC_ISLAND_ALL_DISPLAYS)
+            .map(Vec::as_slice);
+        let placed_order =
+            dynamic_island::order_widgets(&placed_ids_raw, saved_global_order, None, &[]);
+
+        let mut ordered_widgets: Vec<&'static widgets::WidgetDescriptor> =
+            Vec::with_capacity(all_widgets.len());
+        for pid in &placed_order {
+            if let Some(&wd) = all_widgets
+                .iter()
+                .find(|wd| dynamic_island::same_widget_id(wd.id, pid))
+            {
+                ordered_widgets.push(wd);
+            }
+        }
+        for &wd in &all_widgets {
+            if !ordered_widgets
+                .iter()
+                .any(|existing| dynamic_island::same_widget_id(existing.id, wd.id))
+            {
+                ordered_widgets.push(wd);
+            }
+        }
+
+        let mut placement_rows: Vec<AnyElement> = Vec::with_capacity(ordered_widgets.len());
+        for (index, wd) in ordered_widgets.into_iter().enumerate() {
+            let wid = wd.id;
+            let current = self
+                .settings
+                .dynamic_island_horizontal_ratio(&key)
+                .unwrap_or_else(|| {
+                    self.settings
+                        .dynamic_island_custom_position(&key)
+                        .map_or(0.5, |(_, dx, _)| {
+                            (dx / (monitor_width_dips * 0.75).max(1.0)).clamp(0.0, 1.0)
+                        })
+                });
+            let enabled = !di_disabled && !self.settings.dynamic_island_follow_mouse();
+            let mut targets = div().absolute().inset_0().flex();
+            if enabled {
+                for step in 0..=20 {
+                    let target = step as f32 / 20.0;
+                    let device = device.clone();
+                    let key = key.clone();
+                    let drag_device = device.clone();
+                    let drag_key = key.clone();
+                    targets = targets.child(
+                        div()
+                            .id(SharedString::from(format!("di-position-{index}-{step}")))
+                            .flex_1()
+                            .h_full()
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.settings
+                                        .set_dynamic_island_horizontal_ratio(&key, &device, target);
+                                    this.auto_save(cx);
+                                }),
+                            )
+                            .on_mouse_move(cx.listener(
+                                move |this, ev: &gpui::MouseMoveEvent, _, cx| {
+                                    if ev.pressed_button == Some(MouseButton::Left)
+                                        && this.settings.dynamic_island_horizontal_ratio(&drag_key)
+                                            != Some(target)
+                                    {
+                                        this.settings.set_dynamic_island_horizontal_ratio(
+                                            &drag_key,
+                                            &drag_device,
+                                            target,
+                                        );
+                                        this.auto_save(cx);
+                                    }
+                                },
+                            )),
+                    );
+                }
+            }
+            let preview = div()
+                .relative()
+                .w(px(width))
+                .h(px(128.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(rgba(t.border))
+                .bg(rgba(t.surface_muted))
+                .overflow_hidden()
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(6.0))
+                        .left(px(4.0 + (width - capsule - 8.0) * ratio))
+                        .w(px(capsule))
+                        .h(px(13.0))
+                        .rounded(px(6.5))
+                        .bg(rgba(t.text_primary)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .bottom(px(5.0))
+                        .left(px(80.0))
+                        .w(px(80.0))
+                        .h(px(9.0))
+                        .rounded(px(4.5))
+                        .bg(rgba(t.separator)),
+                )
+                .child(targets);
+            position_rows.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(device.clone())
+                            .child(loc::t_fmt(
+                                "OpacityPercent",
+                                &[&format!("{:.0}", ratio * 100.0)],
+                            )),
+                    )
+                    .child(preview)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(12.0))
+                            .children(
+                                [(0.0_f32, "Left"), (0.5, "Center"), (1.0, "Right")]
+                                    .into_iter()
+                                    .map(|(target, label)| {
+                                        let key = key.clone();
+                                        let device = device.clone();
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "di-position-{index}-{label}"
+                                            )))
+                                            .px(px(9.0))
+                                            .py(px(5.0))
+                                            .rounded(px(6.0))
+                                            .bg(rgba(t.surface_muted))
+                                            .when(enabled, |row| {
+                                                row.cursor_pointer().on_click(cx.listener(
+                                                    move |this, _, _, cx| {
+                                                        this.settings
+                                                            .set_dynamic_island_horizontal_ratio(
+                                                                &key, &device, target,
+                                                            );
+                                                        this.auto_save(cx);
+                                                    },
+                                                ))
+                                            })
+                                            .child(loc::t(label))
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("di-position-reset-{index}")))
+                                    .px(px(9.0))
+                                    .py(px(5.0))
+                                    .rounded(px(6.0))
+                                    .bg(rgba(t.surface_muted))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.settings.clear_dynamic_island_custom_position(&key);
+                                        this.auto_save(cx);
+                                    }))
+                                    .child(loc::t("Reset")),
+                            ),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if !position_rows.is_empty() {
+            cards.insert(
+                1,
+                section_card(t, loc::t("DynamicIslandHorizontalPosition"), position_rows)
+                    .into_any_element(),
+            );
+        }
+
         cards
     }
 }
