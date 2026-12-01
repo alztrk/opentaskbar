@@ -85,6 +85,7 @@ impl SettingsView {
     ) -> AnyElement {
         let wid = w.id;
         let enabled = self.settings.is_widget_enabled(wid);
+        let available = widgets::registry::hardware_install_allowed(wid);
         let has_inline = widget_has_card_drawer(wid);
         let expanded = has_inline && self.expanded_widget == Some(wid);
         let preview = self.render_widget_preview(wid, t, is_dark);
@@ -102,7 +103,7 @@ impl SettingsView {
             None
         };
         let stage_bg = if is_dark { 0x0d0d10ff } else { 0xe9ecf1ff };
-        let summary = self.widget_summary(wid);
+        let summary = if available { self.widget_summary(wid) } else { Some(loc::t("WidgetUnavailable")) };
 
         let cfg_button = if has_inline {
             Some(card_button(
@@ -234,6 +235,9 @@ impl SettingsView {
             enabled,
             cx.listener(move |this, _, _, cx| {
                 let next = !this.settings.is_widget_enabled(wid);
+                if next && !widgets::registry::hardware_install_allowed(wid) {
+                    return;
+                }
                 if next && this.settings.focus_mode && wid != "clock" && wid != "focus" {
                     this.settings.focus_mode = false;
                 }
@@ -348,7 +352,7 @@ impl SettingsView {
                     .when_some(custom_actions, |row, b| row.child(b))
                     .when_some(icon_button, |row, b| row.child(b))
                     .when_some(cfg_button, |row, b| row.child(b))
-                    .child(enable_switch),
+                    .child(if available || enabled { enable_switch.into_any_element() } else { div().opacity(0.4).child(enable_switch).into_any_element() }),
             );
 
         let head = if expanded {
