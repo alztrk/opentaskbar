@@ -103,7 +103,11 @@ impl SettingsView {
             None
         };
         let stage_bg = if is_dark { 0x0d0d10ff } else { 0xe9ecf1ff };
-        let summary = if available { self.widget_summary(wid) } else { Some(loc::t("WidgetUnavailable")) };
+        let summary = if available {
+            self.widget_summary(wid)
+        } else {
+            Some(loc::t("WidgetUnavailable"))
+        };
 
         let cfg_button = if has_inline {
             Some(card_button(
@@ -352,7 +356,11 @@ impl SettingsView {
                     .when_some(custom_actions, |row, b| row.child(b))
                     .when_some(icon_button, |row, b| row.child(b))
                     .when_some(cfg_button, |row, b| row.child(b))
-                    .child(if available || enabled { enable_switch.into_any_element() } else { div().opacity(0.4).child(enable_switch).into_any_element() }),
+                    .child(if available || enabled {
+                        enable_switch.into_any_element()
+                    } else {
+                        div().opacity(0.4).child(enable_switch).into_any_element()
+                    }),
             );
 
         let head = if expanded {
