@@ -510,10 +510,7 @@ pub fn cities(country: &str) -> Vec<String> {
 /// Reverse lookup used by the settings city picker (`FindCachedCountryForCity`).
 pub fn find_cached_country_for_city(city: &str) -> Option<&'static str> {
     let needle = city.trim().to_ascii_lowercase();
-    if TURKEY_CITIES
-        .iter()
-        .any(|c| c.to_ascii_lowercase() == needle)
-    {
+    if canonical_turkish_city(city.trim()).is_some() {
         return Some("TR");
     }
     if VIETNAM_CITIES

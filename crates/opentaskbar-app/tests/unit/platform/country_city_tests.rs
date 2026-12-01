@@ -39,6 +39,7 @@ fn catalogue_has_all_countries_and_81_provinces() {
 #[test]
 fn reverse_city_lookup() {
     assert_eq!(find_cached_country_for_city("İstanbul"), Some("TR"));
+    assert_eq!(find_cached_country_for_city("Istanbul"), Some("TR"));
     assert_eq!(find_cached_country_for_city("  ankara  "), Some("TR"));
     assert_eq!(find_cached_country_for_city("Atlantis"), None);
 }

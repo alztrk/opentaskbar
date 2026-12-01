@@ -248,7 +248,12 @@ fn find_core_windows(exe_names: &[&str]) -> Vec<usize> {
     loop {
         // SAFETY: fixed class string, null parent/title; after is the prior sibling.
         let hwnd = unsafe {
-            FindWindowExW(std::ptr::null_mut(), after, class.as_ptr(), std::ptr::null())
+            FindWindowExW(
+                std::ptr::null_mut(),
+                after,
+                class.as_ptr(),
+                std::ptr::null(),
+            )
         };
         if hwnd.is_null() || hwnd == after {
             break;

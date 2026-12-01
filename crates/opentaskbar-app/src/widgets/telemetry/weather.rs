@@ -277,6 +277,42 @@ pub fn select_geocode_result(
     Some((name, lat, lon))
 }
 
+pub(super) fn set_requested_city(cache: &mut WeatherCache, city: &str) -> bool {
+    if cache.requested_city.eq_ignore_ascii_case(city) {
+        return false;
+    }
+
+    cache.requested_city = city.to_owned();
+    cache.city.clear();
+    cache.temp_c.clear();
+    cache.temp_c_val = None;
+    cache.feels_like.clear();
+    cache.feels_like_c_val = None;
+    cache.condition.clear();
+    cache.humidity.clear();
+    cache.wind.clear();
+    cache.wind_kmh_val = None;
+    cache.today_range.clear();
+    cache.today_hi_c = None;
+    cache.today_lo_c = None;
+    cache.forecast_days.clear();
+    cache.forecast_hi_lo_c.clear();
+    cache.forecast_kinds.clear();
+    cache.kind = WeatherKind::default();
+    cache.is_rain = false;
+    cache.last_fetch = None;
+    true
+}
+
+pub(super) fn is_current_weather_request(cache: &mut WeatherCache, city: &str) -> bool {
+    if cache.requested_city.eq_ignore_ascii_case(city) {
+        true
+    } else {
+        cache.loading = false;
+        false
+    }
+}
+
 pub fn refresh_weather(cache: &Arc<Mutex<WeatherCache>>, city: &str, force: bool) {
     let city = city.trim();
     if city.is_empty() {
@@ -286,31 +322,10 @@ pub fn refresh_weather(cache: &Arc<Mutex<WeatherCache>>, city: &str, force: bool
         return;
     }
     let should = if let Ok(mut g) = cache.lock() {
+        let changed = set_requested_city(&mut g, city);
         let stale = g.last_fetch.is_none_or(|t| t.elapsed().as_secs() >= 1800);
-        let changed = !g.requested_city.eq_ignore_ascii_case(city);
         if !g.loading && (force || stale || changed) {
             g.loading = true;
-            if changed {
-                // A different city must never render the previous city's cached numbers.
-                g.city.clear();
-                g.temp_c.clear();
-                g.temp_c_val = None;
-                g.feels_like.clear();
-                g.feels_like_c_val = None;
-                g.condition.clear();
-                g.humidity.clear();
-                g.wind.clear();
-                g.wind_kmh_val = None;
-                g.today_range.clear();
-                g.today_hi_c = None;
-                g.today_lo_c = None;
-                g.forecast_days.clear();
-                g.forecast_hi_lo_c.clear();
-                g.forecast_kinds.clear();
-                g.kind = WeatherKind::default();
-                g.is_rain = false;
-            }
-            g.requested_city = city.to_owned();
             true
         } else {
             false
@@ -442,7 +457,7 @@ pub fn refresh_weather(cache: &Arc<Mutex<WeatherCache>>, city: &str, force: bool
 
             if let Ok(mut g) = cache.lock() {
                 // A cleared location or released widget must not receive an old response.
-                if !g.requested_city.eq_ignore_ascii_case(&city_owned) {
+                if !is_current_weather_request(&mut g, &city_owned) {
                     return;
                 }
                 g.loading = false;
