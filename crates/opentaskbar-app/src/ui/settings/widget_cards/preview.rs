@@ -2,6 +2,16 @@
 #![allow(clippy::unreadable_literal)]
 use crate::ui::settings::*;
 
+fn stats_preview_needs_fixture(columns: &[crate::dock::dcomp::SystemStatColumn]) -> bool {
+    columns.is_empty()
+}
+
+fn net_preview_needs_fixture(down: &str, up: &str, history_missing: bool) -> bool {
+    history_missing
+        && down == loc::t("SystemDataUnavailable")
+        && up == loc::t("SystemDataUnavailable")
+}
+
 impl SettingsView {
     pub(crate) fn render_widget_preview(&self, id: &str, t: &UiTheme, is_dark: bool) -> AnyElement {
         let pal = crate::design::active_palette(is_dark);
@@ -86,7 +96,7 @@ impl SettingsView {
             }
             WidgetChipSpec::SystemStats { columns } => {
                 use crate::dock::dcomp::SystemStatColumn;
-                if columns.is_empty() || columns.iter().all(|column| column.ratio == 0.0) {
+                if stats_preview_needs_fixture(columns) {
                     sample = true;
                     columns.clear();
                     for (key, pct, color) in [
@@ -108,7 +118,12 @@ impl SettingsView {
                 up,
                 down_history,
                 up_history,
-            } if down_history.is_empty() || up_history.is_empty() => {
+            } if net_preview_needs_fixture(
+                down,
+                up,
+                down_history.is_empty() || up_history.is_empty(),
+            ) =>
+            {
                 sample = true;
                 "12.4 MB/s".clone_into(down);
                 "2.1 MB/s".clone_into(up);
@@ -161,11 +176,15 @@ impl SettingsView {
                 "2h".clone_into(meta_text);
                 *used = Some(0.42);
             }
-            WidgetChipSpec::AiBalance { value_text, .. } if value_text.as_str() == "—" => {
+            WidgetChipSpec::AiBalance { value_text, .. }
+                if value_text == "-" || value_text == "—" =>
+            {
                 sample = true;
                 "$12.50".clone_into(value_text);
             }
-            WidgetChipSpec::Custom { value, .. } if value.is_empty() || value.as_str() == "—" => {
+            WidgetChipSpec::Custom { value, .. }
+                if value.is_empty() || value == "-" || value == "—" =>
+            {
                 sample = true;
                 "42".clone_into(value);
             }
@@ -937,5 +956,35 @@ impl SettingsView {
         } else {
             preview
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_fixture_does_not_replace_valid_zero_telemetry() {
+        let zero_stat = crate::dock::dcomp::SystemStatColumn {
+            label: "CPU".to_owned(),
+            value_text: "0%".to_owned(),
+            ratio: 0.0,
+            bar_color: (0, 0, 0),
+            warm_text: false,
+        };
+        assert!(!stats_preview_needs_fixture(&[zero_stat]));
+        assert!(!net_preview_needs_fixture("0 B/s", "0 B/s", true));
+    }
+
+    #[test]
+    fn preview_fixture_fills_missing_stats_and_network_data() {
+        assert!(stats_preview_needs_fixture(&[]));
+        let unavailable = loc::t("SystemDataUnavailable");
+        assert!(net_preview_needs_fixture(&unavailable, &unavailable, true));
+        assert!(!net_preview_needs_fixture(
+            &unavailable,
+            &unavailable,
+            false
+        ));
     }
 }

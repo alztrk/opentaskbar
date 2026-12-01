@@ -494,27 +494,40 @@ impl DockState {
             return 0.0;
         }
         let base = layout::size_profile(&self.settings).cell;
-        let widths = vec![base; self.slots.len()];
-        self.apps_width_from(&widths, now)
+        let gap = slot_gap(&self.settings);
+        let mut width = 0.0;
+        let mut largest_fraction = 0.0_f32;
+        for slot in &self.slots {
+            let fraction = slot.layout_fraction(now);
+            width += (base + gap) * fraction;
+            largest_fraction = largest_fraction.max(fraction);
+        }
+        (width - gap * largest_fraction).max(0.0)
     }
 
     pub(crate) fn app_strip_width_at(&self, now: Instant, resting: bool) -> f32 {
-        let apps = if resting {
-            self.rest_apps_width_at(now)
-        } else {
-            self.live_apps_width_dips_at(now)
-        };
         let folders = self.stack_visuals.len();
         if folders == 0 {
-            return apps;
+            return if resting {
+                self.rest_apps_width_at(now)
+            } else {
+                self.live_apps_width_dips_at(now)
+            };
         }
         let gap = widget_gap(&self.settings);
-        let widths = if resting {
-            vec![layout::size_profile(&self.settings).cell; folders]
-        } else {
-            self.stack_widths(now)
-        };
-        let stacks_w: f32 = widths.iter().sum::<f32>() + gap * folders.saturating_sub(1) as f32;
+        if resting {
+            let apps = self.rest_apps_width_at(now);
+            let stack_width = layout::size_profile(&self.settings).cell;
+            let stacks_w = stack_width * folders as f32 + gap * folders.saturating_sub(1) as f32;
+            return if apps == 0.0 {
+                stacks_w
+            } else {
+                apps + gap + stacks_w
+            };
+        }
+        let (slot_widths, stack_widths) = self.slot_and_stack_widths(now);
+        let apps = self.apps_width_from(&slot_widths, now);
+        let stacks_w = stack_widths.iter().sum::<f32>() + gap * folders.saturating_sub(1) as f32;
         if apps == 0.0 {
             stacks_w
         } else {
@@ -578,28 +591,38 @@ impl DockState {
             return (vec![base; slot_count], vec![base; stack_count]);
         }
         let total = slot_count + stack_count;
-        let bases = vec![base; total];
         let mut scales = Vec::with_capacity(total);
         scales.extend(self.slots.iter().map(|slot| slot.scale));
         scales.extend(self.stack_visuals.iter().map(|sv| sv.scale));
-        let extras = compute_slot_extras(&scales, &bases, available);
-        let slot_widths = extras[..slot_count]
-            .iter()
-            .map(|&extra| base + extra)
-            .collect();
-        let stack_widths = extras[slot_count..]
-            .iter()
-            .map(|&extra| base + extra)
-            .collect();
+        let extras = layout::compute_uniform_slot_extras(&scales, base, available);
+        let mut slot_widths = Vec::with_capacity(slot_count);
+        let mut stack_widths = Vec::with_capacity(stack_count);
+        for (index, extra) in extras.into_iter().enumerate() {
+            if index < slot_count {
+                slot_widths.push(base + extra);
+            } else {
+                stack_widths.push(base + extra);
+            }
+        }
         (slot_widths, stack_widths)
     }
 
     pub(crate) fn slot_widths(&self, now: Instant) -> Vec<f32> {
-        self.slot_and_stack_widths(now).0
+        let base = layout::size_profile(&self.settings).cell;
+        let scales: Vec<f32> = self.slots.iter().map(|slot| slot.scale).collect();
+        layout::compute_uniform_slot_extras(&scales, base, self.fisheye_growth_available(now))
+            .into_iter()
+            .map(|extra| base + extra)
+            .collect()
     }
 
     pub(crate) fn stack_widths(&self, now: Instant) -> Vec<f32> {
-        self.slot_and_stack_widths(now).1
+        let base = layout::size_profile(&self.settings).cell;
+        let scales: Vec<f32> = self.stack_visuals.iter().map(|stack| stack.scale).collect();
+        layout::compute_uniform_slot_extras(&scales, base, self.fisheye_growth_available(now))
+            .into_iter()
+            .map(|extra| base + extra)
+            .collect()
     }
 
     pub(crate) fn stack_lift(&self, scale: f32) -> f32 {
@@ -947,9 +970,11 @@ impl DockState {
         if count == 0 {
             return Vec::new();
         }
-        let widths = self.stack_widths(Instant::now());
+        let now = Instant::now();
+        let (slot_widths, widths) = self.slot_and_stack_widths(now);
         let gap = widget_gap(&self.settings);
-        let mut left_cursor = sm.apps_start_x + self.live_apps_width_dips();
+        let apps_width = self.apps_width_from(&slot_widths, now);
+        let mut left_cursor = sm.apps_start_x + apps_width;
         if !self.slots.is_empty() {
             left_cursor += gap;
         }
