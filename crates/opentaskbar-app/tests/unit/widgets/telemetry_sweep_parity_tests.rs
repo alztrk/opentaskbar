@@ -174,8 +174,8 @@ fn weather_city_change_rejects_an_in_flight_old_response() {
 
     assert!(super::weather::set_requested_city(&mut cache, "Ankara"));
     assert!(cache.loading);
-    assert!(cache.city.is_empty());
-    assert!(cache.temp_c.is_empty());
+    assert_eq!(cache.city, "");
+    assert_eq!(cache.temp_c, "");
     assert!(cache.last_fetch.is_none());
     assert!(!super::weather::is_current_weather_request(
         &mut cache, "Istanbul"
