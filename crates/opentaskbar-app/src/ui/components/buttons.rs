@@ -595,8 +595,11 @@ pub fn sidebar_nav_item(
                 )
                 .child(
                     div()
+                        .flex_1()
                         .min_w_0()
                         .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
                         .text_size(px(fonts::scaled_size(13.0)))
                         .font_weight(if active {
                             gpui::FontWeight::SEMIBOLD

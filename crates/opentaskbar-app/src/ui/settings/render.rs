@@ -283,14 +283,16 @@ impl Render for SettingsView {
                             cx.notify();
                         }),
                     )
-                    .child(icon_glyph(
-                        if self.widget_tree_open {
-                            "\u{E70D}"
-                        } else {
-                            "\u{E76C}"
-                        },
-                        12.0,
-                        t.text_secondary,
+                    .child(div().flex_shrink_0().ml(px(4.0)).child(
+                        icon_glyph(
+                            if self.widget_tree_open {
+                                "\u{E70D}"
+                            } else {
+                                "\u{E76C}"
+                            },
+                            12.0,
+                            t.text_secondary,
+                        ),
                     )),
                 );
                 if self.widget_tree_open {
@@ -313,7 +315,7 @@ impl Render for SettingsView {
                         };
                         let branch = div()
                             .relative()
-                            .w(px(10.0))
+                            .w(px(14.0))
                             .h_full()
                             .flex_shrink_0()
                             .child(
@@ -331,23 +333,16 @@ impl Render for SettingsView {
                                     .absolute()
                                     .left(px(0.0))
                                     .top(px(16.0))
-                                    .w(px(6.0))
+                                    .w(px(10.0))
                                     .h(px(1.0))
-                                    .bg(rgba(t.separator)),
-                            )
-                            .child(
-                                div()
-                                    .absolute()
-                                    .left(px(3.0))
-                                    .top(px(10.0))
-                                    .child(icon_glyph("\u{E76C}", 10.0, t.text_secondary)),
+                                    .bg(rgba(if selected { t.accent } else { t.separator })),
                             );
                         tree = tree.child(
                             div()
                                 .flex()
                                 .items_center()
-                                .pl(px(9.0))
-                                .min_h(px(36.0))
+                                .pl(px(12.0))
+                                .h(px(32.0))
                                 .child(branch)
                                 .child(
                                     div().flex_1().min_w_0().child(
@@ -376,7 +371,8 @@ impl Render for SettingsView {
                                                 cx.notify();
                                             }),
                                         )
-                                        .min_h(px(36.0)),
+                                        .px(px(8.0))
+                                        .min_h(px(30.0)),
                                     ),
                                 ),
                         );

@@ -218,8 +218,8 @@ fn main() {
             // press-time button rect (published by `toggle_start_menu`) wins
             // over a monitor guess from the Start window.
             let (left, top, right, bottom) = dock::start_button_anchor_for_dock(hwnd, dock_hwnd);
-            if left == right || top == bottom {
-                return;
+            if right <= left || bottom <= top {
+                return false;
             }
             let anchor = opentaskbar_shell::flyout_reposition::Anchor {
                 left,
@@ -227,7 +227,7 @@ fn main() {
                 right,
                 bottom,
             };
-            let _ = opentaskbar_shell::flyout_reposition::reposition_start(anchor, hwnd);
+            opentaskbar_shell::flyout_reposition::reposition_start(anchor, hwnd)
         });
         platform::start_menu_state::install_hook();
         platform::taskbar_pin_monitor::start_watch();
