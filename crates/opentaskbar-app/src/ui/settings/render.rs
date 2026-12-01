@@ -393,6 +393,12 @@ impl Render for SettingsView {
             match self.page {
                 SettingsPage::Dock => self.render_dock(&t, cx),
                 SettingsPage::Widgets => {
+                    if !self.custom_widget_errors.is_empty() {
+                        prune_stale_custom_widget_errors(
+                            &mut self.custom_widget_errors,
+                            widgets::custom_widgets::manifest_hash,
+                        );
+                    }
                     let columns = if content_width < px(WIDGET_COLUMNS_BREAKPOINT) {
                         1
                     } else {

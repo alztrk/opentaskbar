@@ -56,12 +56,24 @@ impl CustomWidgetAction {
     }
 }
 
+/// Drops cached custom-widget action errors for widgets that were removed externally
+/// or replaced with a different manifest under the same ID.
+pub(crate) fn prune_stale_custom_widget_errors(
+    errors: &mut HashMap<&'static str, (Option<String>, String)>,
+    mut current_hash: impl FnMut(&str) -> Option<String>,
+) {
+    errors.retain(|wid, (recorded_hash, _)| {
+        current_hash(wid).is_some_and(|live| recorded_hash.as_deref() == Some(live.as_str()))
+    });
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_custom_widget_action_with<FOpen, FEdit, FRemove, FReload>(
     wid: &'static str,
     action: CustomWidgetAction,
     widget_dir: Option<PathBuf>,
-    errors: &mut HashMap<&'static str, String>,
+    manifest_hash: Option<String>,
+    errors: &mut HashMap<&'static str, (Option<String>, String)>,
     open_folder: FOpen,
     open_editor: FEdit,
     remove_dir: FRemove,
@@ -79,7 +91,7 @@ where
             wid,
             action.log_name()
         ));
-        errors.insert(wid, action.error_message());
+        errors.insert(wid, (manifest_hash, action.error_message()));
         return false;
     };
     let target = action.target_path(&dir);
@@ -121,7 +133,7 @@ where
                 action.log_name(),
                 target.display()
             ));
-            errors.insert(wid, action.error_message());
+            errors.insert(wid, (manifest_hash, action.error_message()));
             false
         }
     }
@@ -294,6 +306,7 @@ impl SettingsView {
                             wid,
                             action,
                             widgets::custom_widgets::widget_dir(wid),
+                            widgets::custom_widgets::manifest_hash(wid),
                             &mut this.custom_widget_errors,
                             |path| spawn_command_checked("explorer.exe", path),
                             |path| spawn_command_checked("notepad.exe", path),
@@ -445,7 +458,10 @@ impl SettingsView {
             );
         }
         if widgets::custom_widgets::is_custom(wid) {
-            let action_error = self.custom_widget_errors.get(wid).cloned();
+            let action_error = self
+                .custom_widget_errors
+                .get(wid)
+                .map(|(_, msg)| msg.clone());
             let is_action_error = action_error.is_some();
             let status = action_error.or_else(|| {
                 if !widgets::custom_widgets::is_approved(wid, &self.settings) {
@@ -586,12 +602,16 @@ mod custom_widget_action_tests {
     #[test]
     fn open_folder_success_clears_previous_error() {
         let dir = make_temp_widget_dir("open_ok", true);
-        let mut errors = HashMap::from([("custom_demo", "stale".to_owned())]);
+        let mut errors = HashMap::from([(
+            "custom_demo",
+            (Some("hash-v1".to_owned()), "stale".to_owned()),
+        )]);
         let mut opened = None;
         let ok = run_custom_widget_action_with(
             "custom_demo",
             CustomWidgetAction::OpenFolder,
             Some(dir.clone()),
+            Some("hash-v1".to_owned()),
             &mut errors,
             |p| {
                 opened = Some(p.to_path_buf());
@@ -615,6 +635,7 @@ mod custom_widget_action_tests {
             "custom_demo",
             CustomWidgetAction::OpenFolder,
             Some(dir.clone()),
+            Some("hash-v1".to_owned()),
             &mut errors,
             |_| {
                 Err(std::io::Error::new(
@@ -629,7 +650,7 @@ mod custom_widget_action_tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(!ok);
         assert_eq!(
-            errors.get("custom_demo").map(String::as_str),
+            errors.get("custom_demo").map(|(_, msg)| msg.as_str()),
             Some(loc::t("ErrorWidgetOpenFolder").as_str())
         );
     }
@@ -646,6 +667,7 @@ mod custom_widget_action_tests {
             "custom_demo",
             CustomWidgetAction::OpenFolder,
             Some(missing),
+            Some("hash-v1".to_owned()),
             &mut errors,
             |_| unreachable!("explorer must not spawn for missing dir"),
             |_| unreachable!("edit must not run"),
@@ -654,7 +676,7 @@ mod custom_widget_action_tests {
         );
         assert!(!ok);
         assert_eq!(
-            errors.get("custom_demo").map(String::as_str),
+            errors.get("custom_demo").map(|(_, msg)| msg.as_str()),
             Some(loc::t("ErrorWidgetOpenFolder").as_str())
         );
     }
@@ -662,12 +684,16 @@ mod custom_widget_action_tests {
     #[test]
     fn edit_success_targets_widget_json_and_clears_previous_error() {
         let dir = make_temp_widget_dir("edit_ok", true);
-        let mut errors = HashMap::from([("custom_demo", "stale".to_owned())]);
+        let mut errors = HashMap::from([(
+            "custom_demo",
+            (Some("hash-v1".to_owned()), "stale".to_owned()),
+        )]);
         let mut edited = None;
         let ok = run_custom_widget_action_with(
             "custom_demo",
             CustomWidgetAction::Edit,
             Some(dir.clone()),
+            Some("hash-v1".to_owned()),
             &mut errors,
             |_| unreachable!("open must not run"),
             |p| {
@@ -691,6 +717,7 @@ mod custom_widget_action_tests {
             "custom_demo",
             CustomWidgetAction::Edit,
             Some(dir.clone()),
+            Some("hash-v1".to_owned()),
             &mut errors,
             |_| unreachable!("open must not run"),
             |_| unreachable!("editor must not spawn when widget.json is missing"),
@@ -700,7 +727,7 @@ mod custom_widget_action_tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(!ok);
         assert_eq!(
-            errors.get("custom_demo").map(String::as_str),
+            errors.get("custom_demo").map(|(_, msg)| msg.as_str()),
             Some(loc::t("ErrorWidgetOpenEditor").as_str())
         );
     }
@@ -713,6 +740,7 @@ mod custom_widget_action_tests {
             "custom_demo",
             CustomWidgetAction::Edit,
             Some(dir.clone()),
+            Some("hash-v1".to_owned()),
             &mut errors,
             |_| unreachable!("open must not run"),
             |_| {
@@ -727,7 +755,7 @@ mod custom_widget_action_tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(!ok);
         assert_eq!(
-            errors.get("custom_demo").map(String::as_str),
+            errors.get("custom_demo").map(|(_, msg)| msg.as_str()),
             Some(loc::t("ErrorWidgetOpenEditor").as_str())
         );
     }
@@ -735,12 +763,16 @@ mod custom_widget_action_tests {
     #[test]
     fn remove_success_reloads_widgets_and_clears_error() {
         let dir = make_temp_widget_dir("remove_ok", true);
-        let mut errors = HashMap::from([("custom_demo", "stale".to_owned())]);
+        let mut errors = HashMap::from([(
+            "custom_demo",
+            (Some("hash-v1".to_owned()), "stale".to_owned()),
+        )]);
         let reloads = AtomicUsize::new(0);
         let ok = run_custom_widget_action_with(
             "custom_demo",
             CustomWidgetAction::Remove,
             Some(dir.clone()),
+            Some("hash-v1".to_owned()),
             &mut errors,
             |_| unreachable!("open must not run"),
             |_| unreachable!("edit must not run"),
@@ -764,6 +796,7 @@ mod custom_widget_action_tests {
             "custom_demo",
             CustomWidgetAction::Remove,
             Some(dir.clone()),
+            Some("hash-v1".to_owned()),
             &mut errors,
             |_| unreachable!("open must not run"),
             |_| unreachable!("edit must not run"),
@@ -783,7 +816,7 @@ mod custom_widget_action_tests {
         assert!(still_exists);
         assert_eq!(reloads.load(Ordering::Relaxed), 0);
         assert_eq!(
-            errors.get("custom_demo").map(String::as_str),
+            errors.get("custom_demo").map(|(_, msg)| msg.as_str()),
             Some(loc::t("ErrorWidgetRemove").as_str())
         );
     }
@@ -796,6 +829,7 @@ mod custom_widget_action_tests {
                 "custom_demo",
                 action,
                 None,
+                None,
                 &mut errors,
                 |_| unreachable!("open must not run"),
                 |_| unreachable!("edit must not run"),
@@ -804,9 +838,55 @@ mod custom_widget_action_tests {
             );
             assert!(!ok);
             assert_eq!(
-                errors.get("custom_demo").map(String::as_str),
+                errors.get("custom_demo").map(|(_, msg)| msg.as_str()),
                 Some(action.error_message().as_str())
             );
         }
+    }
+
+    #[test]
+    fn prune_removes_error_when_widget_is_removed_externally() {
+        let mut errors = HashMap::from([
+            (
+                "custom_removed",
+                (Some("hash-v1".to_owned()), loc::t("ErrorWidgetRemove")),
+            ),
+            (
+                "custom_kept",
+                (
+                    Some("hash-keep".to_owned()),
+                    loc::t("ErrorWidgetOpenFolder"),
+                ),
+            ),
+        ]);
+        prune_stale_custom_widget_errors(&mut errors, |wid| match wid {
+            "custom_kept" => Some("hash-keep".to_owned()),
+            _ => None,
+        });
+        assert!(!errors.contains_key("custom_removed"));
+        assert!(errors.contains_key("custom_kept"));
+    }
+
+    #[test]
+    fn prune_removes_error_when_widget_id_is_recreated_with_new_manifest_hash() {
+        let mut errors = HashMap::from([(
+            "custom_demo",
+            (Some("hash-v1".to_owned()), loc::t("ErrorWidgetRemove")),
+        )]);
+        prune_stale_custom_widget_errors(&mut errors, |_| Some("hash-v2".to_owned()));
+        assert!(!errors.contains_key("custom_demo"));
+    }
+
+    #[test]
+    fn prune_retains_error_while_same_widget_instance_is_present() {
+        let mut errors = HashMap::from([(
+            "custom_demo",
+            (Some("hash-v1".to_owned()), loc::t("ErrorWidgetOpenEditor")),
+        )]);
+        prune_stale_custom_widget_errors(&mut errors, |_| Some("hash-v1".to_owned()));
+        assert_eq!(
+            errors.get("custom_demo").map(|(_, msg)| msg.as_str()),
+            Some(loc::t("ErrorWidgetOpenEditor").as_str())
+        );
     }
 }
