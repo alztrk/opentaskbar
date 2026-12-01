@@ -75,8 +75,7 @@ fn manual_language_branches(source: &str) -> Vec<usize> {
 fn start_title_declarations(source: &str) -> impl Iterator<Item = usize> + '_ {
     source.lines().enumerate().filter_map(|(index, line)| {
         let trimmed = line.trim_start();
-        (!trimmed.starts_with("//") && trimmed.contains("const START_TITLES:"))
-            .then_some(index + 1)
+        (!trimmed.starts_with("//") && trimmed.contains("const START_TITLES:")).then_some(index + 1)
     })
 }
 
@@ -675,7 +674,10 @@ let e = loc::language().to_ascii_lowercase();"#;
     #[test]
     fn detects_duplicate_start_catalogue_declarations() {
         let source = "// const START_TITLES: ignored\nconst START_TITLES: [&str; 1] = [];\nuse crate::START_TITLES;";
-        assert_eq!(start_title_declarations(source).collect::<Vec<_>>(), vec![2]);
+        assert_eq!(
+            start_title_declarations(source).collect::<Vec<_>>(),
+            vec![2]
+        );
     }
 
     #[test]

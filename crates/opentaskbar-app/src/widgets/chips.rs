@@ -382,11 +382,11 @@ impl WidgetRuntime {
                 } else {
                     loc::t("WeatherUnavailable").to_owned()
                 };
-                let icon_color = weather_icon_color(&condition, is_dark);
+                let icon_color = weather_icon_color(snap.kind, is_dark);
                 WidgetChipSpec::Weather {
                     available,
                     icon_color,
-                    is_rain: snap.is_rain,
+                    kind: snap.kind,
                     temp: formatted_temp,
                     place,
                     condition,

@@ -230,7 +230,14 @@ fn taskbar_alignment_shifts_canvas_local_x() {
 fn localized_start_titles_are_case_insensitive_and_trimmed() {
     // Both former detectors must keep recognizing their legacy aliases.
     for title in [
-        "Baslat", "Demarrer", "Startseite", "Início", "Avvio", "Starta", "Nabídka start", "Štart",
+        "Baslat",
+        "Demarrer",
+        "Startseite",
+        "Início",
+        "Avvio",
+        "Starta",
+        "Nabídka start",
+        "Štart",
         "เริ่ม",
     ] {
         assert!(is_start_title(title), "{title}");

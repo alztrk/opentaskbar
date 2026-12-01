@@ -233,7 +233,7 @@ pub fn classify_bluetooth_device(name: &str, instance_id: &str) -> BluetoothDevi
         "rival",
         "sensei",
         "aerox",
-        "prime",
+        "steelseries prime",
         // Generic cues
         "gaming mouse",
         "optical mouse",

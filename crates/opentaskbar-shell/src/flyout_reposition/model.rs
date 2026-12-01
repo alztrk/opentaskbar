@@ -12,7 +12,7 @@ pub const CORE_WINDOW_CLASS: &str = "windows.ui.core.corewindow";
 /// Localized names of the Start flyout/CoreWindow on Windows 10. Comparison is
 /// case-insensitive and trims surrounding whitespace (`START_TITLES` itself is
 /// kept in natural casing for the `FindWindowW` fallback).
-pub(crate) const START_TITLES: [&str; 31] = [
+pub(crate) const START_TITLES: [&str; 30] = [
     "Start",
     "Başlat",
     "Démarrer",
@@ -42,7 +42,6 @@ pub(crate) const START_TITLES: [&str; 31] = [
     "Demarrer",
     "Startseite",
     "Início",
-    "Avvio",
     "Starta",
     "Nabídka start",
 ];

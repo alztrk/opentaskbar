@@ -493,7 +493,10 @@ impl WidgetRuntime {
         let info = telemetry::local_clock_info();
         let detail = telemetry::day_progress_detail();
         let fmt_hm = |h: u32, m: u32| {
-            loc::t_fmt("StatsUptimeHoursFormat", &[&h.to_string(), &format!("{m:02}")])
+            loc::t_fmt(
+                "StatsUptimeHoursFormat",
+                &[&h.to_string(), &format!("{m:02}")],
+            )
         };
         let elapsed_label = loc::t("WidgetDetailElapsed");
         let remaining_label = loc::t("WidgetDetailRemaining");
