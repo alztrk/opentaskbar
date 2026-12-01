@@ -102,7 +102,7 @@ use self::layout::{
     compute_slot_extras, content_alignment_offset, content_strip_width, cubic_ease_out,
     drop_targets_recycle_bin, effective_animations_enabled, effective_edge,
     escape_closes_transient, fisheye_enabled, fisheye_target_scale, group_reorder,
-    has_scroll_overflow, hide_offset, insertion_index, is_full_screen_on_monitor,
+    has_scroll_overflow, hide_offset, is_full_screen_on_monitor,
     is_injected_key_event, keyboard_next_index, launch_bounce_dips, magnification_expands_dock,
     restore_hop_dips, revealed_guard_should_hide, section_width, shell_gap, show_search_button,
     show_task_view_button, slot_gap, start_menu_hide_fallback, step_scalar_spring,
