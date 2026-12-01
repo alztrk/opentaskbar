@@ -116,9 +116,9 @@ pub struct MediaSessionSnapshot {
     /// Last time a valid timeline was received for the current track.
     pub(crate) last_valid_timeline_at: Option<Instant>,
     /// First consecutive timeline failure on the current verified track.
-    timeline_failure_since: Option<Instant>,
+    pub(crate) timeline_failure_since: Option<Instant>,
     /// First consecutive failure to query the current media session.
-    session_query_failure_since: Option<Instant>,
+    pub(crate) session_query_failure_since: Option<Instant>,
     /// Bounded retry counter for initially pending/failing timelines on a new track.
     pub(crate) timeline_retry_count: u8,
     /// Guards against spawning duplicate concurrent timeline retry timers for the same track.
@@ -552,7 +552,8 @@ impl MediaSessionSnapshot {
     /// manager successfully reports that no session exists.
     fn session_query_failed_at(&mut self, now: Instant) {
         let since = *self.session_query_failure_since.get_or_insert(now);
-        if !self.title.is_empty() && now.saturating_duration_since(since) <= TIMELINE_PRESERVE_TTL {
+        if !self.title.is_empty() && now.saturating_duration_since(since) <= TIMELINE_PRESERVE_TTL
+        {
             self.can_seek = false;
             self.fetched_at = Some(now);
         } else {
