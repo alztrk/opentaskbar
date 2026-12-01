@@ -1,23 +1,71 @@
 # Agent Guidelines
 
-## File Organization
+These rules apply to all automated contributors and all changes in this repository.
 
-- **NEVER** create temporary files in the project root directory
-- Use appropriate subdirectories:
-  - `tmp/` or `.tmp/` for temporary files
-  - `build/` or `dist/` for build outputs
-  - `.cache/` for cache files
-  - `logs/` for log files
+## Attribution and commit messages
 
-## Code Quality
+- **NEVER add an AI agent, assistant, model, bot, or AI service as a co-author.** Do not add AI `Co-authored-by:` trailers, generated-by signatures, promotional footers, or equivalent self-attribution to commits, squash messages, PR descriptions, or source files.
+- Check generated commit and squash messages before submission. Disable automatic AI attribution where supported. Do not fabricate human authorship, change Git identity, remove legitimate human attribution, or rewrite existing shared history to enforce this rule.
+- Use the authorized Git identity and concise, descriptive commit messages.
 
-- Follow existing code style and conventions in the codebase
-- Use existing libraries and utilities rather than reinventing
-- Write tests for new functionality
-- Run lint/typecheck before considering work complete
+## Isolation and file organization
 
-## General
+- Fetch the latest upstream state before starting. Read relevant code, tests, repository instructions and overlapping PRs before editing.
+- Use a dedicated branch, worktree and isolated Cargo target directory for each independent task. Never modify another agent's worktree, stash, branch or build outputs.
+- Never create temporary files in the repository root. Use ignored directories such as `tmp/`, `.tmp/`, `build/`, `dist/`, `.cache/` or `logs/` as appropriate; follow existing repository conventions.
+- Never discard unrelated changes, force-push shared branches, or use destructive cleanup commands. Remove only your own clean worktree after verifying its changes are integrated and cleanup is authorized.
 
-- Read existing files before editing
-- Make minimal, focused changes
-- Don't leave debug/console.log statements in production code
+## Scope and review
+
+- Make minimal, focused changes. Separate unrelated features, bug fixes, design changes, dependency changes and mechanical text cleanup into independently reviewable commits or PRs.
+- Preserve existing behavior, public settings, defaults and design intent unless the task explicitly changes them. Do not silently redesign settings, change global tokens, remove preview features, or alter workspace build profiles.
+- Resolve overlapping PRs semantically against current master; never blindly choose one side or revert a whole commit without checking later dependencies.
+- Before closing a superseded PR, verify its intended behavior exists on master; a matching commit message alone is insufficient.
+- Push to the task branch, not directly to master. Do not merge without explicit authorization, required checks and review. Use squash merge when authorized and check the final message for prohibited attribution.
+- Review actual code and final diff, not just the PR description or agent report. Report confirmed defects separately from hypotheses.
+
+## Rust and architecture
+
+- Follow existing Rust conventions and workspace lint policy. Reuse existing libraries, utilities, design tokens and typed abstractions before adding new ones.
+- Prefer typed enums and explicit states over magic strings, ambiguous booleans and sentinel values. Distinguish missing, loading, unavailable, failed and valid zero values.
+- Keep ownership and lifetimes explicit. Avoid unnecessary clones, allocations, repeated calculations, global mutable hints, permanent leaks and unbounded caches or reads.
+- Share pure presentation, geometry and policy calculations across renderers where appropriate; keep GPUI, Direct2D and DirectComposition backend responsibilities separate. Do not introduce a new framework or broad refactor without approval.
+- Normalize settings at configuration boundaries; preserve backward compatibility and validate non-finite/out-of-range inputs.
+- Handle errors and worker/timer creation failures explicitly. Do not silently discard meaningful errors. Keep UI-facing errors localized and diagnostic logging bounded.
+- Do not leave debug statements or temporary instrumentation in production code.
+
+## UI, layout and localization
+
+- Preserve the established visual language and shared radius, typography, spacing, color and interaction tokens. Do not replace theme-dependent colors with arbitrary hardcoded values.
+- Keep layout, rendering and hit-testing consistent using the same geometry snapshot. Verify minimum/maximum sizes, negative spacing, magnification, clipping, scroll, DPI, orientation and multi-monitor behavior where relevant.
+- Reuse common icon and animation behavior for applications, folder stacks and shell buttons where semantics match.
+- Settings previews must remain informative without live telemetry. Use deterministic, configuration-aware fixtures explicitly separated from real data; never replace valid zero readings with fake samples. Do not start extra telemetry workers, network requests or sidecars merely to render a preview.
+- Keep enabled, expanded, hovered, focused, pressed, disabled and loading states distinct. Respect accessibility, keyboard navigation, contrast and reduced motion.
+- Localize all user-facing text using the existing catalog and maintain parity across all supported locales. Do not use localized display strings as internal identifiers or shell detection heuristics. Do not add broad lint exceptions to hide hardcoded text.
+
+## Performance and resource lifecycle
+
+- OpenTaskbar is a lightweight native Windows application. Treat idle CPU, private memory, GPU resources, binary size and responsiveness as first-class constraints.
+- Compute shared layout once per update when possible. Avoid duplicate vector allocations, repeated settings normalization, synchronous disk I/O in render paths and unnecessary surface rebuilds or GPU uploads.
+- Prefer bounded caches, revision-based invalidation, coalesced updates and compositor transforms/opacity over CPU-driven per-frame rendering. Do not add continuous workers or high-frequency timers without a demonstrated need.
+- Stop unnecessary timers, animations and subscriptions when hidden, disabled, suspended or idle as appropriate. Release resources on teardown, device loss and relevant state transitions. Handle partially failed COM operations and restore a consistent state.
+- Use bounded retry/backoff, generation guards and cancellation for asynchronous work. Disabled widgets and obsolete sessions must not publish stale results or re-register subscriptions.
+- Distinguish media timeline validity from current transport capabilities. Preserve valid same-session data only for a bounded period; never carry stale data across track/source changes or treat missing duration alone as proof of a live stream. Respect current seek support.
+- Do not claim measured CPU/GPU/memory improvements from source inspection or theoretical surface sizes. Report actual measurements and conditions, or explicitly state that they were not measured.
+
+## Windows integration and recovery
+
+- Treat native taskbar, AppBar, Explorer and work-area changes as safety-critical. Verify recovery readiness and OS state changes before taking over native shell behavior.
+- Handle failed registrations, state changes, timers and partial transitions with safe fallback or rollback. Preserve the user's original taskbar state and avoid duplicate work-area reservations.
+- Consider normal exit, crash, watchdog recovery, Explorer restart, display/DPI changes, multiple monitors, sleep/resume and auto-hide when changing shell integration.
+- Do not claim Windows runtime behavior is verified by compilation or source-level tests alone.
+
+## Verification and completion
+
+- Write behavior-focused regression tests for confirmed bugs and new functionality, including failure paths, boundary values, stale results and lifecycle transitions where applicable.
+- Run applicable repository checks, including `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, workspace tests and current xtask i18n, locale, policy and other repository gates. Read current CI definitions for the exact commands.
+- Never weaken assertions, delete valid tests, suppress warnings, skip required checks or bypass workflow approval merely to obtain green CI.
+- Verify required GitHub Actions checks on the final PR revision. A pending, skipped or approval-required workflow is not a successful required check.
+- Report the branch/worktree, changed behavior, commit/PR SHA, tests actually run and their results, CI status, unresolved risks, assumptions and manual verification still required.
+- Keep automated checks, manual Windows tests and performance measurements separate. Do not invent results or claim a task is fully verified when the environment cannot run the necessary checks.
+- Do not publish a public release without explicit authorization and required release validation.
