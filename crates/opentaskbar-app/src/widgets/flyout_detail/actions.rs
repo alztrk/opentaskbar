@@ -220,7 +220,11 @@ impl WidgetRuntime {
                     }
                     LiveEvent::Click(id @ (6 | 7)) => {
                         let input = id == 7;
-                        picker = if picker == Some(input) { None } else { Some(input) };
+                        picker = if picker == Some(input) {
+                            None
+                        } else {
+                            Some(input)
+                        };
                         LiveOutcome::Update(self.build_audio_mixer_spec_with_picker(picker))
                     }
                     LiveEvent::Click(5) => {
