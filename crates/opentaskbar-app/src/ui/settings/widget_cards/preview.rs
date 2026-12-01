@@ -143,7 +143,7 @@ impl SettingsView {
                 for (_, value, used, color, reset) in columns {
                     if used.is_none() {
                         sample = true;
-                        *value = widgets::format_percent(42);
+                        *value = widgets::format_percent(58);
                         *used = Some(0.42);
                         *color = pal.accent;
                         *reset = "2h".to_owned();
@@ -157,7 +157,7 @@ impl SettingsView {
                 ..
             } if used.is_none() => {
                 sample = true;
-                *value_text = widgets::format_percent(42);
+                *value_text = widgets::format_percent(58);
                 *meta_text = "2h".to_owned();
                 *used = Some(0.42);
             }
@@ -229,7 +229,7 @@ impl SettingsView {
         let mini_bar = |ratio, col, width| meter(ratio, col, width, 4.0);
         let storage_bar = |ratio, col, width| meter(ratio, col, width, 2.0);
         let quota_bar = |ratio: Option<f32>, col, width| match ratio {
-            Some(value) => mini_bar(value, col, width),
+            Some(value) => mini_bar(crate::design::remaining_quota_ratio(value), col, width),
             None => div()
                 .w(px(width))
                 .text_size(px(fonts::scaled_size(9.0)))
@@ -496,7 +496,7 @@ impl SettingsView {
                     )
                 } else {
                     let ratio = (percent as f32 / 100.0).clamp(0.04, 1.0);
-                    let fill_col = if percent <= 20 {
+                    let fill_col = if percent <= 25 {
                         (0xec, 0x5e, 0x6c)
                     } else if percent <= 50 {
                         (0xf2, 0xb8, 0x4e)
