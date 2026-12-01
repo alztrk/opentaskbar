@@ -64,6 +64,15 @@ fn side_reservation_pins_the_requested_edge() {
 }
 
 #[test]
+fn appbar_registration_requires_verified_native_state() {
+    assert!(may_register_appbar(false, true, 1, 48));
+    assert!(!may_register_appbar(false, false, 1, 48));
+    assert!(!may_register_appbar(true, true, 1, 48));
+    assert!(!may_register_appbar(false, true, 0, 48));
+    assert!(!may_register_appbar(false, true, 1, 0));
+}
+
+#[test]
 fn taskbar_re_registration_detects_replaced_window_or_pid() {
     assert!(should_re_register_taskbar(false, 0, 0, 1, 2));
     assert!(!should_re_register_taskbar(true, 1, 2, 1, 2));
@@ -192,21 +201,21 @@ fn end_replacement_session_disarms_all_hide_and_reconcile_paths() {
 fn reconcile_with_autohide_never_registers_an_appbar() {
     // Auto-hide is an absolute veto: a reservation left behind by a previous
     // non-auto-hide pass would keep maximized windows off the bottom edge.
-    assert!(!may_register_appbar(true, 0x1234, 72));
-    assert!(!may_register_appbar(true, 0x1234, 0));
-    assert!(may_register_appbar(false, 0x1234, 72));
-    assert!(!may_register_appbar(false, 0, 72));
-    assert!(!may_register_appbar(false, 0x1234, 0));
+    assert!(!may_register_appbar(true, true, 0x1234, 72));
+    assert!(!may_register_appbar(true, true, 0x1234, 0));
+    assert!(may_register_appbar(false, true, 0x1234, 72));
+    assert!(!may_register_appbar(false, false, 0x1234, 72));
+    assert!(!may_register_appbar(false, true, 0, 72));
+    assert!(!may_register_appbar(false, true, 0x1234, 0));
 }
 
 #[test]
 fn explorer_releases_its_strip_whenever_the_dock_owns_the_primary_bottom_edge() {
     // Shorter than the native taskbar: Explorer must still give up its strip.
-    assert!(releases_native_strip(false, 40));
-    assert!(releases_native_strip(true, 40));
-    assert!(releases_native_strip(true, 0));
-    // Main dock on another monitor: the primary taskbar state is untouched.
-    assert!(!releases_native_strip(false, 0));
+    assert!(releases_native_strip(40));
+    // Main dock on another monitor: the primary taskbar state is untouched,
+    // regardless of the dock's auto-hide preference.
+    assert!(!releases_native_strip(0));
 }
 
 #[test]

@@ -123,9 +123,9 @@ pub(crate) fn replacement_baseline() -> u32 {
     journal::read_state_valid().unwrap_or_else(active_state)
 }
 
-pub fn set_taskbar_state(state: u32) {
+pub fn set_taskbar_state(state: u32) -> bool {
     // GetState -> SETSTATE -> GetState, no fake HWND fallback when Explorer is absent.
-    let _ = appbar::set_and_verify_state(state, "SetState");
+    appbar::set_and_verify_state(state, "SetState")
 }
 
 /// Returns Explorer's currently reserved bottom taskbar strip height in physical pixels.
@@ -146,22 +146,23 @@ pub fn native_bottom_taskbar_height_px() -> i32 {
 /// heals a stale work-area strip left behind by a previous Explorer instance or
 /// a settings change; skipping it once the state "looks right" is what let an
 /// auto-hidden dock keep reserving the bottom edge.
-fn commit_bottom_appbar(dock_hwnd: usize, desired_total_px: i32) {
+fn commit_bottom_appbar(dock_hwnd: usize, desired_total_px: i32) -> bool {
     if dock_hwnd == 0 {
-        return;
+        return false;
     }
     let strip_px = desired_total_px.max(0);
     if strip_px == 0 {
         unregister_appbar();
-        return;
+        return true;
     }
 
     // No ABN_* WndProc is registered by the Rust dock (reconcile is driven by
     // WinEvent hooks), so advertise no callback message instead of a dead one.
     if REGISTERED_APPBAR.load(Ordering::SeqCst) != dock_hwnd {
+        unregister_appbar();
         let mut abd = appbar::create_data(dock_hwnd);
         if appbar::send(appbar::ABM_NEW, &mut abd, "Register") == 0 {
-            return;
+            return false;
         }
         REGISTERED_APPBAR.store(dock_hwnd, Ordering::SeqCst);
     }
@@ -176,17 +177,36 @@ fn commit_bottom_appbar(dock_hwnd: usize, desired_total_px: i32) {
         right: scr_w,
         bottom: scr_h,
     };
-    appbar::send(appbar::ABM_QUERYPOS, &mut abd, "Register/QUERYPOS");
+    if appbar::send(appbar::ABM_QUERYPOS, &mut abd, "Register/QUERYPOS") == 0 {
+        unregister_appbar();
+        return false;
+    }
     abd.rc.top = (abd.rc.bottom - strip_px).max(0);
-    appbar::send(appbar::ABM_SETPOS, &mut abd, "Register/SETPOS");
+    if appbar::send(appbar::ABM_SETPOS, &mut abd, "Register/SETPOS") == 0 {
+        unregister_appbar();
+        return false;
+    }
+    true
 }
 
 /// Reserves exactly the dock's height at the bottom of the primary monitor.
-pub fn register_bottom_appbar(dock_hwnd: usize, desired_total_px: i32) {
+pub fn register_bottom_appbar(dock_hwnd: usize, desired_total_px: i32) -> bool {
     if dock_hwnd == 0 || desired_total_px <= 0 {
-        return;
+        return false;
     }
-    commit_bottom_appbar(dock_hwnd, desired_total_px);
+    commit_bottom_appbar(dock_hwnd, desired_total_px)
+}
+
+fn run_after_recovery_journal<E>(
+    journal_valid: bool,
+    write_journal: impl FnOnce() -> Result<(), E>,
+    start_replacement: impl FnOnce(),
+) -> Result<(), E> {
+    if !journal_valid {
+        write_journal()?;
+    }
+    start_replacement();
+    Ok(())
 }
 
 fn unregister_appbar() {
@@ -220,32 +240,40 @@ pub fn ensure_hidden() -> bool {
 }
 
 pub fn begin_replacement(dock_hwnd: usize, auto_hide: bool, desired_total_px: i32) {
+    if desired_total_px <= 0 {
+        if session::replacement_active() {
+            end_replacement();
+        }
+        return;
+    }
     END_REPLACEMENT_DONE.store(false, Ordering::SeqCst);
     let prev = if session::replacement_active() {
         replacement_baseline()
     } else {
         active_state()
     };
-    // Arm the shell-hook drivers used by the 20/40 hide budget and the
-    // 45-attempt degraded budget before any Explorer state is changed.
-    session::configure_replacement(dock_hwnd, auto_hide, desired_total_px);
-    if !journal::has_pending()
-        && let Err(err) = journal::write_state(prev)
-    {
+    let journal_valid = journal::read_state_valid().is_some();
+    if let Err(err) = run_after_recovery_journal(
+        journal_valid,
+        || journal::write_state(prev),
+        || session::configure_replacement(dock_hwnd, auto_hide, desired_total_px),
+    ) {
         opentaskbar_core::log::warn(format!(
-            "Could not write taskbar-state recovery journal; crash recovery may be degraded: {err}"
+            "Could not write taskbar-state recovery journal; refusing to replace the native taskbar: {err}"
         ));
+        return;
     }
+    // The shell-hook drivers are armed only after the recovery journal is durable.
     // Record where Windows put its own flyouts *before* we anchor them. The
     // writer is a no-op unless `native_flyout_reposition` is enabled.
     flyout_writer::write_start();
     flyout_writer::write_search();
     flyout_writer::write_control_center();
     watchdog::arm();
-    ensure_hidden();
-
-    apply_appbar_height(dock_hwnd, auto_hide, desired_total_px, prev);
-    ensure_hidden();
+    if !apply_appbar_height(dock_hwnd, auto_hide, desired_total_px, prev) {
+        end_replacement();
+        return;
+    }
     // Bounded startup settle: 40 attempts / 10 consecutive clean passes.
     session::start_hide_retry(true);
 }
@@ -268,28 +296,31 @@ pub fn restore_from_journal() {
         // Mirror `watchdog.c` RestoreNativeTaskbars: at most 3 rounds of
         // ABM_SETSTATE + SW_SHOW + SetWindowPos, requiring two consecutive visible
         // observations. There is NO sleep after the final round.
-        session::verify_restored_with(tray as usize, session::RESTORE_ATTEMPTS, || {
-            set_taskbar_state(prev);
-            // SAFETY: restoring Explorer's primary taskbar window with SWP_SHOWWINDOW | SWP_FRAMECHANGED.
-            unsafe {
-                ShowWindow(tray, SW_SHOW);
-                SetWindowPos(
-                    tray,
-                    std::ptr::null_mut(),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE
-                        | SWP_NOSIZE
-                        | SWP_NOZORDER
-                        | SWP_NOACTIVATE
-                        | SWP_SHOWWINDOW
-                        | SWP_FRAMECHANGED,
-                );
-            }
-            set_secondary_trays_visible(true);
-        })
+        let mut state_verified = false;
+        let visible_verified =
+            session::verify_restored_with(tray as usize, session::RESTORE_ATTEMPTS, || {
+                state_verified = set_taskbar_state(prev);
+                // SAFETY: restoring Explorer's primary taskbar window with SWP_SHOWWINDOW | SWP_FRAMECHANGED.
+                unsafe {
+                    ShowWindow(tray, SW_SHOW);
+                    SetWindowPos(
+                        tray,
+                        std::ptr::null_mut(),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE
+                            | SWP_NOSIZE
+                            | SWP_NOZORDER
+                            | SWP_NOACTIVATE
+                            | SWP_SHOWWINDOW
+                            | SWP_FRAMECHANGED,
+                    );
+                }
+                set_secondary_trays_visible(true);
+            });
+        visible_verified && state_verified
     };
     opentaskbar_core::shell_result!("Restore", "Journal", true, verified, ms = 0);
     LAST_RESTORE_VERIFIED.store(verified, Ordering::SeqCst);
@@ -384,11 +415,15 @@ pub fn hide_observation() -> session::HideObservation {
     classify_hide_observation(true, was_visible, hid)
 }
 
-pub fn end_replacement() {
+fn finish_replacement(wait_for_workers: bool) {
     // Always tear the replacement session down first (hooks, hide timers,
     // reconcile workers) before restoring: otherwise the SHOW event of the
     // restore re-arms the hide timer and the taskbar disappears again.
-    session::end_replacement_session();
+    if wait_for_workers {
+        session::end_replacement_session();
+    } else {
+        session::abort_replacement_session();
+    }
     // Idempotent: a second shutdown path (e.g. ContextAction::Exit followed by
     // main() cleanup) must not run a redundant journal restore.
     if END_REPLACEMENT_DONE.swap(true, Ordering::SeqCst) {
@@ -403,6 +438,14 @@ pub fn end_replacement() {
     watchdog::notify_clean_exit();
     // Do not leave a stale authorization for a later premature call.
     watchdog::set_restore_verified(false);
+}
+
+pub fn end_replacement() {
+    finish_replacement(true);
+}
+
+pub(crate) fn abort_replacement() {
+    finish_replacement(false);
 }
 
 // ---- Native Windows shell triggers ----
@@ -676,13 +719,21 @@ pub fn update_replacement_settings(dock_hwnd: usize, auto_hide: bool, desired_to
 /// Applies a changed replacement configuration without restoring Explorer's taskbar.
 /// Reasserts both the state and work-area reservation when the config changes.
 pub fn update_appbar_height(dock_hwnd: usize, auto_hide: bool, desired_total_px: i32) {
-    if session::update_replacement_config(dock_hwnd, auto_hide, desired_total_px) {
-        apply_appbar_height(
+    if desired_total_px <= 0 {
+        if session::replacement_active() {
+            end_replacement();
+        }
+        return;
+    }
+    if session::update_replacement_config(dock_hwnd, auto_hide, desired_total_px)
+        && !apply_appbar_height(
             dock_hwnd,
             auto_hide,
             desired_total_px,
             replacement_baseline(),
-        );
+        )
+    {
+        end_replacement();
     }
 }
 
@@ -691,7 +742,12 @@ pub(crate) fn apply_appbar_height(
     auto_hide: bool,
     desired_total_px: i32,
     prev: u32,
-) {
+) -> bool {
+    let releases = session::releases_native_strip(desired_total_px);
+    let desired = session::reconcile_desired_state(prev, releases);
+    if !appbar::set_and_verify_state(desired, "UpdateHeight/State") {
+        return false;
+    }
     if auto_hide {
         // Temporarily enable Explorer's ABS_AUTOHIDE while our dock is in
         // auto-hide mode so Windows releases the ~48px bottom work-area strip
@@ -700,18 +756,22 @@ pub(crate) fn apply_appbar_height(
         // Zero the old rectangle first: a stale ABM_SETPOS can reserve the strip
         // independently of ABS_AUTOHIDE and survive an Explorer restart.
         clear_appbar_registration();
-        let desired = session::reconcile_desired_state(prev, true);
-        let _ = appbar::set_and_verify_state(desired, "UpdateHeight/Autohide");
         ensure_hidden();
-        return;
+        return true;
     }
-    let releases = session::releases_native_strip(false, desired_total_px);
-    let desired = session::reconcile_desired_state(prev, releases);
-    let _ = appbar::set_and_verify_state(desired, "UpdateHeight/State");
-    ensure_hidden();
     // Always re-commit the rectangle (including when the same HWND is already
     // registered) so a changed dock height cannot leave the old strip behind.
-    commit_bottom_appbar(dock_hwnd, desired_total_px);
+    if !commit_bottom_appbar(dock_hwnd, desired_total_px) {
+        if !appbar::set_and_verify_state(prev, "UpdateHeight/Rollback") {
+            log::warn(
+                "Could not verify taskbar state rollback after AppBar height update failure.",
+            );
+        }
+        clear_appbar_registration();
+        return false;
+    }
+    ensure_hidden();
+    true
 }
 
 pub fn new_desktop() {

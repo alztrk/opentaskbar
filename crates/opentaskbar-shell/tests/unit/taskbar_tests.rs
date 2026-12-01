@@ -1,6 +1,27 @@
 use super::*;
 
 #[test]
+fn replacement_does_not_start_if_recovery_journal_write_fails() {
+    let started = std::cell::Cell::new(false);
+    let result =
+        run_after_recovery_journal(false, || Err("journal unavailable"), || started.set(true));
+    assert!(result.is_err());
+    assert!(!started.get());
+}
+
+#[test]
+fn valid_recovery_journal_is_preserved_before_replacement() {
+    let started = std::cell::Cell::new(false);
+    let result = run_after_recovery_journal(
+        true,
+        || Err("unexpected journal overwrite"),
+        || started.set(true),
+    );
+    assert!(result.is_ok());
+    assert!(started.get());
+}
+
+#[test]
 fn search_shortcut_waits_for_modifiers_and_skips_chord_when_still_held() {
     let polls = std::cell::Cell::new(0);
     let verified = try_search_chord(
@@ -138,14 +159,19 @@ fn appbar_height_update_heals_stale_reservations() {
 #[test]
 fn end_replacement_order_tears_down_session_before_restore() {
     let src = include_str!("../../src/taskbar.rs");
-    let fn_start = src
+    let finish_start = src
+        .find("fn finish_replacement(wait_for_workers: bool)")
+        .expect("shared replacement finalizer");
+    let finish_end = src[finish_start..]
         .find("pub fn end_replacement()")
-        .expect("end_replacement function");
-    let fn_end = (fn_start + 1200).min(src.len());
-    let body = &src[fn_start..fn_end];
+        .map_or(src.len(), |offset| finish_start + offset);
+    let body = &src[finish_start..finish_end];
     let teardown = body
         .find("session::end_replacement_session()")
-        .expect("session teardown call");
+        .expect("blocking session teardown call");
+    let abort = body
+        .find("session::abort_replacement_session()")
+        .expect("non-blocking session abort call");
     let guard = body
         .find("END_REPLACEMENT_DONE.swap(true")
         .expect("idempotent guard");
@@ -156,6 +182,9 @@ fn end_replacement_order_tears_down_session_before_restore() {
         .find("watchdog::notify_clean_exit()")
         .expect("notify_clean_exit call");
     assert!(teardown < guard);
+    assert!(abort < guard);
     assert!(guard < restore);
     assert!(restore < clean);
+    assert!(src.contains("pub fn end_replacement() {\n    finish_replacement(true);"));
+    assert!(src.contains("pub(crate) fn abort_replacement() {\n    finish_replacement(false);"));
 }

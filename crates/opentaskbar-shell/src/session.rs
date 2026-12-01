@@ -300,22 +300,26 @@ pub const fn reconcile_desired_state(previous: u32, auto_hide: bool) -> u32 {
     }
 }
 
-/// Whether Explorer's own bottom strip must be released. Explorer keeps it
-/// reserved while its taskbar is only hidden, so the work area could never be
-/// shorter than the native taskbar; its auto-hide state releases it. The dock
-/// then reserves its exact height, or nothing when it auto-hides. A height of
-/// `0` means the main dock is on another monitor and Explorer is left alone.
+/// Whether Explorer's own bottom strip must be released. A positive dock height
+/// means this session owns the primary bottom edge; zero means the dock is on
+/// another monitor, so the native taskbar must remain untouched. Auto-hide only
+/// controls whether the dock registers its own reservation.
 #[must_use]
-pub const fn releases_native_strip(auto_hide: bool, desired_total_px: i32) -> bool {
-    auto_hide || desired_total_px > 0
+pub const fn releases_native_strip(desired_total_px: i32) -> bool {
+    desired_total_px > 0
 }
 
 /// Pure policy for the AppBar registration in a reconcile pass. Auto-hide is an
 /// absolute veto: even a stale registration would keep the bottom work area
 /// reserved while the UI reports *Always*.
 #[must_use]
-pub const fn may_register_appbar(auto_hide: bool, dock_hwnd: usize, desired_total_px: i32) -> bool {
-    !auto_hide && dock_hwnd != 0 && desired_total_px > 0
+pub const fn may_register_appbar(
+    auto_hide: bool,
+    state_verified: bool,
+    dock_hwnd: usize,
+    desired_total_px: i32,
+) -> bool {
+    state_verified && !auto_hide && dock_hwnd != 0 && desired_total_px > 0
 }
 
 /// One bounded recovery attempt: re-assert AppBar state, enforce hiding and
@@ -333,6 +337,10 @@ pub fn reconcile_once(
     if !replacement_active() {
         return false;
     }
+    if desired_total_px <= 0 {
+        taskbar::abort_replacement();
+        return false;
+    }
     if native_tray::try_acquire().is_none() {
         log::result("Reconcile", reason, false, false, &[]);
         return false;
@@ -343,12 +351,39 @@ pub fn reconcile_once(
     // ABS_AUTOHIDE back on in the same pass. `replacement_baseline()` (upstream's
     // stale-journal fix) keeps the pre-replacement state during Explorer recovery.
     let previous = taskbar::replacement_baseline();
-    let releases = releases_native_strip(auto_hide, desired_total_px);
+    let releases = releases_native_strip(desired_total_px);
     let desired = reconcile_desired_state(previous, releases);
-    let _ = appbar::set_and_verify_state(desired, &format!("{reason}/SetState"));
-    if may_register_appbar(auto_hide, dock_hwnd, desired_total_px) {
-        taskbar::register_bottom_appbar(dock_hwnd, desired_total_px);
-    } else if auto_hide {
+    let state_verified = appbar::set_and_verify_state(desired, &format!("{reason}/SetState"));
+    if !state_verified {
+        log::result(
+            "Reconcile",
+            reason,
+            false,
+            false,
+            &[("ms", log::elapsed_ms(start).to_string())],
+        );
+        taskbar::abort_replacement();
+        return false;
+    }
+    if may_register_appbar(auto_hide, state_verified, dock_hwnd, desired_total_px) {
+        if !taskbar::register_bottom_appbar(dock_hwnd, desired_total_px) {
+            if !appbar::set_and_verify_state(previous, &format!("{reason}/Rollback")) {
+                log::warn(format!(
+                    "Could not verify taskbar state rollback after {reason} AppBar registration failure."
+                ));
+            }
+            taskbar::clear_appbar_registration();
+            log::result(
+                "Reconcile",
+                reason,
+                false,
+                false,
+                &[("ms", log::elapsed_ms(start).to_string())],
+            );
+            taskbar::abort_replacement();
+            return false;
+        }
+    } else if auto_hide || desired_total_px <= 0 {
         // Heal a bottom reservation left behind by an earlier non-auto-hide pass
         // (or a stale ABM_SETPOS that survived an Explorer restart).
         taskbar::clear_appbar_registration();
@@ -441,6 +476,14 @@ fn sleep_while_active(ms: u64) -> bool {
 /// `EVENT_OBJECT_SHOW` raised by the restore itself re-armed the hide timer
 /// and hid the taskbar again right after shutdown. Idempotent.
 pub fn end_replacement_session() {
+    stop_replacement_session(true);
+}
+
+pub(crate) fn abort_replacement_session() {
+    stop_replacement_session(false);
+}
+
+fn stop_replacement_session(wait_for_workers: bool) {
     REPLACEMENT_ACTIVE.store(false, Ordering::SeqCst);
     {
         let mut state = runtime();
@@ -451,6 +494,9 @@ pub fn end_replacement_session() {
         state.degraded_attempts = 0;
     }
     uninstall_shell_hooks();
+    if !wait_for_workers {
+        return;
+    }
     let deadline = std::time::Instant::now() + Duration::from_millis(WORKER_STOP_TIMEOUT_MS);
     while (HIDE_RETRY_ACTIVE.load(Ordering::Acquire)
         || DEGRADED_ACTIVE.load(Ordering::Acquire)
