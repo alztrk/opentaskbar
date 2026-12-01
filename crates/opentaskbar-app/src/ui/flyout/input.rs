@@ -6,7 +6,51 @@
 #![allow(clippy::cast_lossless, clippy::verbose_bit_mask)]
 use crate::ui::flyout::*;
 use std::cell::RefCell;
-use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, PostMessageW, WM_CLOSE};
+use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+use windows_sys::Win32::Foundation::CloseHandle;
+
+thread_local! {
+    static CAPTURE_WINDOW: Cell<(usize, bool)> = const { Cell::new((0, false)) };
+}
+
+fn screen_capture_window(hwnd: HWND) -> bool {
+    if hwnd.is_null() {
+        return false;
+    }
+    CAPTURE_WINDOW.with(|cache| {
+        let (cached, result) = cache.get();
+        if cached == hwnd as usize {
+            return result;
+        }
+        // SAFETY: Win32 writes to stack-owned PID/path buffers; the process handle
+        // is closed once the image name has been queried.
+        let result = unsafe {
+            let mut pid = 0;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                false
+            } else {
+                let mut path = [0u16; 1024];
+                let mut len = path.len() as u32;
+                let ok = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len) != 0;
+                CloseHandle(process);
+                ok && std::path::Path::new(&String::from_utf16_lossy(&path[..len as usize]))
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| {
+                        ["ScreenClippingHost.exe", "SnippingTool.exe", "ScreenSketch.exe"]
+                            .iter()
+                            .any(|known| name.eq_ignore_ascii_case(known))
+                    })
+            }
+        };
+        cache.set((hwnd as usize, result));
+        result
+    })
+}
+
 
 /// Tracks a flyout HWND whose wndproc is already dispatching on this thread.
 /// `SetWindowPos` and callbacks that open menus or drag-and-drop loops can
@@ -581,6 +625,7 @@ pub unsafe extern "system" fn flyout_wnd_proc(
                 && !state.stays_open
                 && state.dragging_slider.is_none()
                 && !external_context_menu_active()
+                && !screen_capture_window(unsafe { GetForegroundWindow() })
             {
                 let mut pt = POINT::default();
                 let mut rc = RECT::default();
@@ -815,14 +860,18 @@ pub unsafe extern "system" fn flyout_wnd_proc(
         }
         WM_KILLFOCUS => {
             state.commit_editing();
-            if !state.suppress_blur && !state.stays_open && !external_context_menu_active() {
+            if !state.suppress_blur && !state.stays_open && !external_context_menu_active()
+                && !screen_capture_window(wparam as HWND)
+            {
                 state.begin_close();
             }
             0
         }
         WM_ACTIVATE if (wparam & 0xffff) == 0 => {
             state.commit_editing();
-            if !state.suppress_blur && !state.stays_open && !external_context_menu_active() {
+            if !state.suppress_blur && !state.stays_open && !external_context_menu_active()
+                && !screen_capture_window(lparam as HWND)
+            {
                 state.begin_close();
             }
             0
