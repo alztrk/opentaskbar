@@ -140,6 +140,30 @@ pub(crate) fn visible_panel_y(
     .rect
     .top
 }
+/// Position the visible Start panel using the same placement rules as a discrete popup.
+#[must_use]
+pub(crate) fn visible_start_panel_target(
+    anchor: Anchor,
+    width: i32,
+    height: i32,
+    work: Anchor,
+    edge: DockEdge,
+    dpi: u32,
+) -> (i32, i32) {
+    let rect = place_dock_popup(DockPopupPlacement {
+        anchor,
+        width,
+        height,
+        work,
+        edge,
+        dpi,
+        gap_dips: 12,
+        bottom_alignment: PopupAlignment::Center,
+    })
+    .rect;
+    (rect.left, rect.top)
+}
+
 /// Start host-window origin relative to the dock Start button.
 ///
 /// `work` is the monitor work area containing the anchor, in physical pixels;
