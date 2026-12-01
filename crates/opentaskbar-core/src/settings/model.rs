@@ -914,6 +914,14 @@ pub struct DockSettings {
     pub show_start_button: bool,
     pub show_search_button: bool,
     pub show_task_view_button: bool,
+    /// `#RRGGBB` / `#AARRGGBB` colours of the Start, Search and Task View
+    /// icons. `None` follows the theme.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_button_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_button_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_view_button_color: Option<String>,
     pub dock_width_mode: DockWidthMode,
     pub dock_width_pixels: i32,
     pub dock_width_percent: i32,
@@ -1088,6 +1096,9 @@ impl Default for DockSettings {
             show_start_button: true,
             show_search_button: true,
             show_task_view_button: true,
+            start_button_color: None,
+            search_button_color: None,
+            task_view_button_color: None,
             dock_width_mode: DockWidthMode::Auto,
             dock_width_pixels: 900,
             dock_width_percent: 60,

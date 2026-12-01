@@ -184,6 +184,9 @@
     "SettingDescShowStartButton": "Dock üzerinde Windows Başlat düğmesini gösterin veya gizleyin.",
     "SettingDescShowSearchButton": "Dock üzerinde Windows Arama düğmesini gösterin veya gizleyin.",
     "SettingDescShowTaskViewButton": "Dock üzerinde Görev Görünümü düğmesini gösterin veya gizleyin.",
+    "SettingDescStartButtonColor": "Başlat düğmesindeki Windows logosu için bir renk seçin.",
+    "SettingDescSearchButtonColor": "Dock’taki arama simgesi için bir renk seçin.",
+    "SettingDescTaskViewButtonColor": "Dock’taki Görev Görünümü simgesi için bir renk seçin.",
     "SettingDescTrayApps": "Dock üzerinde arka plan uygulamaları düğmesini gösterin veya gizleyin.",
     "SettingDescRecycleBin": "Dock üzerinde Geri Dönüşüm Kutusu kısayolunu gösterin veya gizleyin.",
     "SettingDescMiddleClickAction": "Bir uygulama simgesine orta tıkladığınızda ne olacağını seçin.",
@@ -269,6 +272,7 @@
     "SettingDescWindowsTaskbar": "Gizliyse yerel Windows görev çubuğunu yeniden görünür yapın."
   },
   "other": {
+    "TaskViewButtonColor": "Görev Görünümü simgesi rengi",
     "AnimMagnifySection": "Üzerine gelince büyütme",
     "AnimMagnifySize": "Büyütülmüş boyut",
     "AnimMagnifyRange": "Komşu simgelere yayılma",
@@ -1099,6 +1103,7 @@
     "AiUsageUnknownProvider": "Bilinmeyen AI sağlayıcısı"
   },
   "common": {
+    "SearchButtonColor": "Arama simgesi rengi",
     "RemoveWidget": "Widget’ı Kaldır",
     "ErrorThemeMissing": "Seçili tema bulunamadı.",
     "ErrorThemeInvalid": "Tema dosyası geçersiz veya güvenli değil.",
@@ -1592,6 +1597,7 @@
     "ShowStartButton": "Başlat düğmesi",
     "ShowSearchButton": "Arama düğmesi",
     "ShowTaskViewButton": "Görev Görünümü düğmesi",
+    "StartButtonColor": "Başlat düğmesi rengi",
     "MiddleClickAction": "Orta tık davranışı",
     "MiddleClickNewWindow": "Yeni pencere",
     "MiddleClickClose": "Kapat",

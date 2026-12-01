@@ -184,6 +184,9 @@
     "SettingDescShowStartButton": "Показати або приховати кнопку Пуск Windows у доці.",
     "SettingDescShowSearchButton": "Показати або приховати кнопку Пошуку Windows у доці.",
     "SettingDescShowTaskViewButton": "Показати або приховати кнопку Подання завдань у доці.",
+    "SettingDescStartButtonColor": "Виберіть колір логотипа Windows на кнопці «Пуск».",
+    "SettingDescSearchButtonColor": "Виберіть колір значка пошуку на панелі.",
+    "SettingDescTaskViewButtonColor": "Виберіть колір значка подання завдань на панелі.",
     "SettingDescTrayApps": "Показати або приховати кнопку фонових застосунків у доці.",
     "SettingDescRecycleBin": "Показати або приховати ярлик Кошика у доці.",
     "SettingDescMiddleClickAction": "Оберіть дію для середнього кліку по значку застосунку.",
@@ -269,6 +272,7 @@
     "SettingDescWindowsTaskbar": "Відновити стандартну панель завдань Windows."
   },
   "other": {
+    "TaskViewButtonColor": "Колір значка подання завдань",
     "AnimMagnifySection": "Збільшення при наведенні",
     "AnimMagnifySize": "Розмір після збільшення",
     "AnimMagnifyRange": "Вплив на сусідні значки",
@@ -1099,6 +1103,7 @@
     "AiUsageUnknownProvider": "Невідомий AI-провайдер"
   },
   "common": {
+    "SearchButtonColor": "Колір значка пошуку",
     "RemoveWidget": "Видалити віджет",
     "ErrorThemeMissing": "Вибрану тему не знайдено.",
     "ErrorThemeInvalid": "Файл теми недійсний або небезпечний.",
@@ -1592,6 +1597,7 @@
     "ShowStartButton": "Кнопка «Пуск»",
     "ShowSearchButton": "Кнопка пошуку",
     "ShowTaskViewButton": "Кнопка перегляду завдань",
+    "StartButtonColor": "Колір кнопки «Пуск»",
     "MiddleClickAction": "Дія середньої кнопки",
     "MiddleClickNewWindow": "Нове вікно",
     "MiddleClickClose": "Закрити",

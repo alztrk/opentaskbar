@@ -184,6 +184,9 @@
     "SettingDescShowStartButton": "Mostre ou oculte o botão Iniciar do Windows no dock.",
     "SettingDescShowSearchButton": "Mostre ou oculte o botão Pesquisar do Windows no dock.",
     "SettingDescShowTaskViewButton": "Mostre ou oculte o botão Visão de Tarefas no dock.",
+    "SettingDescStartButtonColor": "Escolha uma cor para o logotipo do Windows no botão Iniciar.",
+    "SettingDescSearchButtonColor": "Escolha uma cor para o ícone de pesquisa no dock.",
+    "SettingDescTaskViewButtonColor": "Escolha uma cor para o ícone da Visão de tarefas no dock.",
     "SettingDescTrayApps": "Mostre ou oculte o botão de aplicativos em segundo plano.",
     "SettingDescRecycleBin": "Mostre ou oculte o atalho da Lixeira no dock.",
     "SettingDescMiddleClickAction": "Escolha o que ocorre ao clicar com o botão do meio em um ícone.",
@@ -269,6 +272,7 @@
     "SettingDescWindowsTaskbar": "Restaure a barra de tarefas nativa do Windows se estiver oculta."
   },
   "other": {
+    "TaskViewButtonColor": "Cor do ícone da Visão de tarefas",
     "AnimMagnifySection": "Ampliação ao passar o mouse",
     "AnimMagnifySize": "Tamanho ampliado",
     "AnimMagnifyRange": "Alcance nos ícones vizinhos",
@@ -1099,6 +1103,7 @@
     "AiUsageUnknownProvider": "Provedor de IA desconhecido"
   },
   "common": {
+    "SearchButtonColor": "Cor do ícone de pesquisa",
     "RemoveWidget": "Remover widget",
     "ErrorThemeMissing": "O tema selecionado não foi encontrado.",
     "ErrorThemeInvalid": "O arquivo de tema é inválido ou inseguro.",
@@ -1592,6 +1597,7 @@
     "ShowStartButton": "Botão de Início",
     "ShowSearchButton": "Botão Pesquisar",
     "ShowTaskViewButton": "Botão Visão de Tarefas",
+    "StartButtonColor": "Cor do botão Iniciar",
     "MiddleClickAction": "Ação do clique com o botão do meio",
     "MiddleClickNewWindow": "Nova janela",
     "MiddleClickClose": "Fechar",

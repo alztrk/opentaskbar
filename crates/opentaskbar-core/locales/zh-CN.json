@@ -184,6 +184,9 @@
     "SettingDescShowStartButton": "在 Dock 上显示或隐藏 Windows 开始按钮。",
     "SettingDescShowSearchButton": "在 Dock 上显示或隐藏 Windows 搜索按钮。",
     "SettingDescShowTaskViewButton": "在 Dock 上显示或隐藏任务视图按钮。",
+    "SettingDescStartButtonColor": "为“开始”按钮上的 Windows 徽标选择颜色。",
+    "SettingDescSearchButtonColor": "为程序坞上的搜索图标选择颜色。",
+    "SettingDescTaskViewButtonColor": "为程序坞上的任务视图图标选择颜色。",
     "SettingDescTrayApps": "在 Dock 上显示或隐藏后台应用托盘按钮。",
     "SettingDescRecycleBin": "在 Dock 上显示或隐藏回收站快捷方式。",
     "SettingDescMiddleClickAction": "选择中键点击应用图标时执行的操作。",
@@ -269,6 +272,7 @@
     "SettingDescWindowsTaskbar": "如果原生 Windows 任务栏已隐藏，则恢复显示。"
   },
   "other": {
+    "TaskViewButtonColor": "任务视图图标颜色",
     "AnimMagnifySection": "悬停放大",
     "AnimMagnifySize": "放大后的大小",
     "AnimMagnifyRange": "对相邻图标的影响范围",
@@ -1099,6 +1103,7 @@
     "AiUsageUnknownProvider": "未知的 AI 提供程序"
   },
   "common": {
+    "SearchButtonColor": "搜索图标颜色",
     "RemoveWidget": "移除小组件",
     "ErrorThemeMissing": "找不到所选主题。",
     "ErrorThemeInvalid": "主题文件无效或不安全。",
@@ -1592,6 +1597,7 @@
     "ShowStartButton": "开始按钮",
     "ShowSearchButton": "搜索按钮",
     "ShowTaskViewButton": "任务视图按钮",
+    "StartButtonColor": "“开始”按钮颜色",
     "MiddleClickAction": "中键点击操作",
     "MiddleClickNewWindow": "新窗口",
     "MiddleClickClose": "关闭",

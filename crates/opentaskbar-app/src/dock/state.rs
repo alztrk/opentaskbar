@@ -489,8 +489,11 @@ pub struct DockState {
     pub(crate) tray_bg: VisualNode,
     pub(crate) tray_node: VisualNode,
     pub(crate) tray_pin_visuals: Vec<TrayPinVisual>,
-    pub(crate) bin_bg: VisualNode,
     pub(crate) bin_node: VisualNode,
+    /// Start of the Recycle Bin's click effect.
+    pub(crate) bin_bounce_started: Option<Instant>,
+    /// The last frame drew the Recycle Bin translucent.
+    pub(crate) bin_fading: bool,
     pub(crate) bin_empty_surf: IDCompositionSurface,
     pub(crate) bin_full_surf: IDCompositionSurface,
     pub(crate) bin_surf_px: f32,
@@ -814,26 +817,22 @@ impl DockState {
         ];
         let glyph_px =
             ((base * 0.68).max(layout::shell_glyph_floor_dips(pill_h)) * dpi).ceil() as u32;
+        let shell_icon =
+            |glyph: ShellGlyph, kind: ShellButton| -> windows::core::Result<VisualNode> {
+                let node = dcomp.create_node()?;
+                let surface = dcomp.create_tinted_shell_glyph_surface(
+                    glyph,
+                    glyph_px,
+                    is_dark,
+                    shell_button_color(&settings, kind),
+                )?;
+                node.set_content(Some(&surface));
+                Ok(node)
+            };
         let shell_icons = [
-            {
-                let n = dcomp.create_node()?;
-                let s = dcomp.create_shell_glyph_surface(ShellGlyph::Start, glyph_px, is_dark)?;
-                n.set_content(Some(&s));
-                n
-            },
-            {
-                let n = dcomp.create_node()?;
-                let s = dcomp.create_shell_glyph_surface(ShellGlyph::Search, glyph_px, is_dark)?;
-                n.set_content(Some(&s));
-                n
-            },
-            {
-                let n = dcomp.create_node()?;
-                let s =
-                    dcomp.create_shell_glyph_surface(ShellGlyph::TaskView, glyph_px, is_dark)?;
-                n.set_content(Some(&s));
-                n
-            },
+            shell_icon(ShellGlyph::Start, ShellButton::Start)?,
+            shell_icon(ShellGlyph::Search, ShellButton::Search)?,
+            shell_icon(ShellGlyph::TaskView, ShellButton::TaskView)?,
         ];
 
         let div_surf = dcomp.create_rounded_rect_surface(
@@ -908,8 +907,6 @@ impl DockState {
             dcomp.create_shell_glyph_surface(ShellGlyph::TrayChevron, glyph_px, is_dark)?;
         tray_node.set_content(Some(&tray_surf));
 
-        let bin_bg = dcomp.create_node()?;
-        bin_bg.hide();
         let bin_node = dcomp.create_node()?;
         let (bin_empty_surf, bin_full_surf, bin_surf_px) = match (
             icon_cache::extract_recycle_bin_icon(false)
@@ -1043,8 +1040,9 @@ impl DockState {
             tray_bg,
             tray_node,
             tray_pin_visuals: Vec::new(),
-            bin_bg,
             bin_node,
+            bin_bounce_started: None,
+            bin_fading: false,
             bin_empty_surf,
             bin_full_surf,
             bin_surf_px,

@@ -184,6 +184,9 @@
     "SettingDescShowStartButton": "Muestra u oculta el botón Inicio de Windows en el dock.",
     "SettingDescShowSearchButton": "Muestra u oculta el botón de búsqueda de Windows en el dock.",
     "SettingDescShowTaskViewButton": "Muestra u oculta el botón Vista de tareas en el dock.",
+    "SettingDescStartButtonColor": "Elige un color para el logotipo de Windows del botón Inicio.",
+    "SettingDescSearchButtonColor": "Elige un color para el icono de búsqueda del dock.",
+    "SettingDescTaskViewButtonColor": "Elige un color para el icono de Vista de tareas del dock.",
     "SettingDescTrayApps": "Muestra u oculta el botón de aplicaciones en segundo plano.",
     "SettingDescRecycleBin": "Muestra u oculta el acceso directo a la Papelera de reciclaje.",
     "SettingDescMiddleClickAction": "Elige qué ocurre al hacer clic central en un icono de aplicación.",
@@ -269,6 +272,7 @@
     "SettingDescWindowsTaskbar": "Restaura la barra de tareas nativa de Windows si está oculta."
   },
   "other": {
+    "TaskViewButtonColor": "Color del icono de Vista de tareas",
     "AnimMagnifySection": "Ampliación al pasar el cursor",
     "AnimMagnifySize": "Tamaño ampliado",
     "AnimMagnifyRange": "Alcance a iconos cercanos",
@@ -1099,6 +1103,7 @@
     "AiUsageUnknownProvider": "Proveedor de IA desconocido"
   },
   "common": {
+    "SearchButtonColor": "Color del icono de búsqueda",
     "RemoveWidget": "Quitar widget",
     "ErrorThemeMissing": "No se encontró el tema seleccionado.",
     "ErrorThemeInvalid": "El archivo de tema no es válido o no es seguro.",
@@ -1592,6 +1597,7 @@
     "ShowStartButton": "Botón Inicio",
     "ShowSearchButton": "Botón de búsqueda",
     "ShowTaskViewButton": "Botón Vista de tareas",
+    "StartButtonColor": "Color del botón Inicio",
     "MiddleClickAction": "Acción del clic central",
     "MiddleClickNewWindow": "Nueva ventana",
     "MiddleClickClose": "Cerrar",

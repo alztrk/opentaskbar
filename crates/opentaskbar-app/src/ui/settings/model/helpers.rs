@@ -315,6 +315,9 @@ pub fn setting_description_key(id: &str) -> Option<&'static str> {
         "ShowStartButton" => "SettingDescShowStartButton",
         "ShowSearchButton" => "SettingDescShowSearchButton",
         "ShowTaskViewButton" => "SettingDescShowTaskViewButton",
+        "StartButtonColor" => "SettingDescStartButtonColor",
+        "SearchButtonColor" => "SettingDescSearchButtonColor",
+        "TaskViewButtonColor" => "SettingDescTaskViewButtonColor",
         "TrayApps" => "SettingDescTrayApps",
         "RecycleBin" => "SettingDescRecycleBin",
         "WidgetShowDesktop" => "WidgetShowDesktopDescription",
@@ -823,6 +826,27 @@ pub enum BrushMode {
 pub enum BrushPickerTarget {
     ThemeToken,
     BorderSurface(usize),
+    ShellButton(crate::dock::ShellButton),
+}
+
+/// Locale key naming the colour setting of a Start, Search or Task View icon.
+pub(crate) fn shell_color_key(kind: crate::dock::ShellButton) -> &'static str {
+    match kind {
+        crate::dock::ShellButton::Start => "StartButtonColor",
+        crate::dock::ShellButton::Search => "SearchButtonColor",
+        crate::dock::ShellButton::TaskView => "TaskViewButtonColor",
+    }
+}
+
+pub(crate) fn shell_color_slot(
+    settings: &mut DockSettings,
+    kind: crate::dock::ShellButton,
+) -> &mut Option<String> {
+    match kind {
+        crate::dock::ShellButton::Start => &mut settings.start_button_color,
+        crate::dock::ShellButton::Search => &mut settings.search_button_color,
+        crate::dock::ShellButton::TaskView => &mut settings.task_view_button_color,
+    }
 }
 
 pub(crate) fn widget_placement_choices(

@@ -126,6 +126,64 @@ impl DockState {
         }
     }
 
+    /// Draws the Recycle Bin like an app icon: same size and baseline, with the
+    /// same magnification, lift, mouse-over and click effects.
+    pub(crate) fn update_recycle_bin_visual(
+        &mut self,
+        cell_left: f32,
+        icon_base_bottom: f32,
+        pill_h: f32,
+        now: Instant,
+    ) {
+        let dpi = self.dpi;
+        let profile = layout::size_profile(&self.settings);
+        let animations = self.settings.icon_animations.sanitized();
+        let click = slot_click_pose(
+            &animations,
+            self.bin_bounce_started,
+            BounceKind::Launch,
+            now,
+        );
+        let hover = self
+            .hover_effects
+            .iter()
+            .find(|hover| hover.key == RECYCLE_BIN_EFFECT_KEY)
+            .and_then(|hover| hover.pose(&animations.mouseover, now));
+        let pose = [click, hover]
+            .into_iter()
+            .flatten()
+            .fold(IconPose::REST, IconPose::combine);
+
+        let dim = profile.icon * self.bin_hover_scale * self.bin_press_scale;
+        let (width, height) = (dim * pose.scale_x, dim * pose.scale_y);
+        let small = layout::small_dock_factor(pill_h);
+        let edge = effective_edge(&self.settings);
+        let lift_away = bounce_direction(edge) * pose.lift * small;
+        let shift = pose.shift * small;
+        let (bounce_dx, bounce_dy) = if layout::is_vertical(edge) {
+            (lift_away, shift)
+        } else {
+            (shift, lift_away)
+        };
+        let lift = self.icon_lift(self.bin_hover_scale, profile_max_scale(&self.settings));
+        let press_dip = (1.0 - self.bin_press_scale) * 14.0;
+        let x = cell_left + (profile.cell - width) * 0.5 + bounce_dx;
+        let y = icon_base_bottom - lift + bounce_dy + press_dip + dim * pose.sink - height;
+
+        if pose.opacity < 1.0 || self.bin_fading {
+            self.bin_node.set_opacity(pose.opacity);
+            self.bin_fading = pose.opacity < 1.0;
+        }
+        self.bin_node.set_rotated_transform(
+            width * dpi / self.bin_surf_px,
+            height * dpi / self.bin_surf_px,
+            x * dpi,
+            y * dpi,
+            pose.angle_degrees,
+            ((x + width * 0.5) * dpi, (y + height * 0.5) * dpi),
+        );
+    }
+
     /// `"{label} ({count})"` tooltip for a folder stack. Reads ONLY from the
     /// in-memory `FolderSnapshotCache` and triggers an async background scan if
     /// stale or missing (zero synchronous `read_dir` on hover).

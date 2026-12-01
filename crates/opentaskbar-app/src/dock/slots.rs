@@ -1617,6 +1617,16 @@ pub fn profile_max_scale(settings: &DockSettings) -> f32 {
     (1.0 + profile_peak(settings)).clamp(1.0, MAX_FISHEYE_SCALE)
 }
 
+/// Magnification target of the Recycle Bin. It grows to the same peak as an app
+/// icon, but in place: it has no neighbours to push aside.
+pub fn recycle_bin_target_scale(settings: &DockSettings, hovered: bool) -> f32 {
+    if hovered && fisheye_enabled(settings) {
+        profile_max_scale(settings)
+    } else {
+        1.0
+    }
+}
+
 /// Computes exact signed physical coordinates for a monitor (supports negative X on left monitors).
 pub fn compute_window_rect(
     settings: &DockSettings,

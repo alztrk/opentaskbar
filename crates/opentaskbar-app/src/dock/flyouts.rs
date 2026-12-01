@@ -593,46 +593,9 @@ impl DockState {
             let mut right_cursor = sm.right_anchor_x;
 
             if self.settings.show_recycle_bin {
-                let bx_box = right_cursor - base;
-                let box_x_px = (bx_box * dpi).round();
-                let box_y_px = (shell_top * dpi).round();
-                // Spring-driven hover/press: fade-in the pill background and
-                // apply a centered micro-lift scale identical to shell buttons.
-                let hover_t = ((self.bin_hover_scale - 1.0) / 0.07).clamp(0.0, 1.0);
-                if self.pressed_bin {
-                    let bg_s = 0.94_f32;
-                    let bg_off = box_sz_px * (1.0 - bg_s) * 0.5;
-                    self.bin_bg.set_content(Some(&self.shell_bg_press));
-                    self.bin_bg
-                        .set_transform(bg_s, bg_s, box_x_px + bg_off, box_y_px + bg_off);
-                } else if self.hovered_bin || hover_t > 0.04 {
-                    let bg_s = if self.hovered_bin && hover_t <= 0.04 {
-                        1.0
-                    } else {
-                        0.86 + 0.14 * hover_t
-                    };
-                    let bg_off = box_sz_px * (1.0 - bg_s) * 0.5;
-                    self.bin_bg.set_content(Some(&self.shell_bg_hover));
-                    self.bin_bg
-                        .set_transform(bg_s, bg_s, box_x_px + bg_off, box_y_px + bg_off);
-                } else {
-                    self.bin_bg.hide();
-                }
-                let bin_s = self.bin_hover_scale * self.bin_press_scale;
-                let bin_dip_px = (1.0 - self.bin_press_scale) * 10.0 * dpi;
-                let target_px = if self.bin_surf_px >= 63.0 {
-                    // Native Windows 64x64 Recycle Bin icon: match app icon optical size inside button.
-                    base * 0.86 * dpi * bin_s
-                } else {
-                    glyph_surf_px * bin_s
-                };
-                let scale = target_px / self.bin_surf_px;
-                let bx_px = box_x_px + (box_sz_px - target_px) * 0.5;
-                let by_px = box_y_px + (box_sz_px - target_px) * 0.5 + bin_dip_px;
-                self.bin_node.set_transform(scale, scale, bx_px, by_px);
+                self.update_recycle_bin_visual(right_cursor - base, icon_base_bottom, pill_h, now);
                 right_cursor -= base + wg;
             } else {
-                self.bin_bg.hide();
                 self.bin_node.hide();
             }
 
@@ -686,7 +649,6 @@ impl DockState {
             self.widget_divider.hide();
             self.tray_bg.hide();
             self.tray_node.hide();
-            self.bin_bg.hide();
             self.bin_node.hide();
         }
 

@@ -3503,3 +3503,35 @@ fn reserved_strip_ends_at_the_top_of_the_visible_bar() {
         pill_height_dips(&settings).ceil() as i32
     );
 }
+
+#[test]
+fn recycle_bin_magnifies_like_an_app_icon() {
+    let mut settings = DockSettings {
+        animations_enabled: true,
+        focus_mode: false,
+        magnification_enabled: true,
+        ..DockSettings::default()
+    };
+    assert_eq!(
+        recycle_bin_target_scale(&settings, true),
+        profile_max_scale(&settings)
+    );
+    assert_eq!(recycle_bin_target_scale(&settings, false), 1.0);
+
+    // With magnification off, app icons keep their size, and so does the bin.
+    settings.magnification_enabled = false;
+    assert_eq!(recycle_bin_target_scale(&settings, true), 1.0);
+}
+
+#[test]
+fn shell_button_colors_are_independent_and_fall_back_to_the_theme() {
+    let settings = DockSettings {
+        start_button_color: Some("#FF8800".to_owned()),
+        search_button_color: Some("not a colour".to_owned()),
+        ..DockSettings::default()
+    };
+    let start = shell_button_color(&settings, ShellButton::Start).map(|c| (c.r, c.g, c.b, c.a));
+    assert_eq!(start, Some((0xff, 0x88, 0x00, 0xff)));
+    assert!(shell_button_color(&settings, ShellButton::Search).is_none());
+    assert!(shell_button_color(&settings, ShellButton::TaskView).is_none());
+}

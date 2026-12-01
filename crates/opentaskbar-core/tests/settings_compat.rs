@@ -1209,3 +1209,22 @@ fn dock_item_order_shell_tokens_do_not_disable_search_or_tray_buttons() {
     assert!(!legacy.show_tray_button);
     assert_eq!(legacy.dock_item_order, ["start"]);
 }
+
+#[test]
+fn shell_button_colors_are_saved_only_once_chosen() {
+    let unset = serde_json::to_value(DockSettings::default()).unwrap();
+    for key in [
+        "StartButtonColor",
+        "SearchButtonColor",
+        "TaskViewButtonColor",
+    ] {
+        assert!(unset.get(key).is_none(), "{key} must not be written");
+    }
+
+    let chosen: DockSettings =
+        serde_json::from_str(r##"{"TaskViewButtonColor":"#10B981"}"##).unwrap();
+    assert_eq!(chosen.task_view_button_color.as_deref(), Some("#10B981"));
+    assert_eq!(chosen.start_button_color, None);
+    let saved = serde_json::to_value(chosen).unwrap();
+    assert_eq!(saved["TaskViewButtonColor"], "#10B981");
+}

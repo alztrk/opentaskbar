@@ -15,6 +15,9 @@ pub const MOUSEOVER_JUMP_DIPS: f32 = 8.0;
 pub const LAUNCH_JUMP_DIPS: f32 = 13.0;
 pub const RESTORE_JUMP_DIPS: f32 = 3.0;
 pub const ATTENTION_JUMP_DIPS: f32 = 6.5;
+/// Mouse-over effect key of the Recycle Bin. App slot keys never start with a
+/// control character, so it cannot collide with one.
+pub const RECYCLE_BIN_EFFECT_KEY: &str = "\u{1}recycle-bin";
 /// Rest between two plays of the attention effect.
 pub const ATTENTION_PAUSE: Duration = Duration::from_millis(950);
 

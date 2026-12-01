@@ -184,6 +184,9 @@
     "SettingDescShowStartButton": "Mostra o nascondi il pulsante Start di Windows sul dock.",
     "SettingDescShowSearchButton": "Mostra o nascondi il pulsante Ricerca di Windows sul dock.",
     "SettingDescShowTaskViewButton": "Mostra o nascondi il pulsante Visualizzazione attività sul dock.",
+    "SettingDescStartButtonColor": "Scegli un colore per il logo di Windows sul pulsante Start.",
+    "SettingDescSearchButtonColor": "Scegli un colore per l’icona di ricerca nel dock.",
+    "SettingDescTaskViewButtonColor": "Scegli un colore per l’icona Visualizzazione attività nel dock.",
     "SettingDescTrayApps": "Mostra o nascondi il pulsante delle app in background sul dock.",
     "SettingDescRecycleBin": "Mostra o nascondi il collegamento al Cestino sul dock.",
     "SettingDescMiddleClickAction": "Scegli cosa succede con il clic centrale su un'icona app.",
@@ -269,6 +272,7 @@
     "SettingDescWindowsTaskbar": "Ripristina la barra delle applicazioni nativa di Windows."
   },
   "other": {
+    "TaskViewButtonColor": "Colore dell’icona Visualizzazione attività",
     "AnimMagnifySection": "Ingrandimento al passaggio",
     "AnimMagnifySize": "Dimensione ingrandita",
     "AnimMagnifyRange": "Estensione alle icone vicine",
@@ -1099,6 +1103,7 @@
     "AiUsageUnknownProvider": "Fornitore IA sconosciuto"
   },
   "common": {
+    "SearchButtonColor": "Colore dell’icona di ricerca",
     "RemoveWidget": "Rimuovi widget",
     "ErrorThemeMissing": "Il tema selezionato non è stato trovato.",
     "ErrorThemeInvalid": "Il file del tema non è valido o non è sicuro.",
@@ -1592,6 +1597,7 @@
     "ShowStartButton": "Pulsante Start",
     "ShowSearchButton": "Pulsante di ricerca",
     "ShowTaskViewButton": "Pulsante Visualizzazione attività",
+    "StartButtonColor": "Colore del pulsante Start",
     "MiddleClickAction": "Azione del clic centrale",
     "MiddleClickNewWindow": "Nuova finestra",
     "MiddleClickClose": "Chiudi",

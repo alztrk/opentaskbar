@@ -81,10 +81,11 @@ impl DockState {
             self.tray_hover_vel = 0.0;
             self.tray_press_scale = if self.pressed_tray { 0.86 } else { 1.0 };
             self.tray_press_vel = 0.0;
-            self.bin_hover_scale = if self.hovered_bin { 1.08 } else { 1.0 };
+            self.bin_hover_scale = 1.0;
             self.bin_hover_vel = 0.0;
-            self.bin_press_scale = if self.pressed_bin { 0.86 } else { 1.0 };
+            self.bin_press_scale = if self.pressed_bin { press_scale } else { 1.0 };
             self.bin_press_vel = 0.0;
+            self.bin_bounce_started = None;
             for (idx, pin) in self.tray_pin_visuals.iter_mut().enumerate() {
                 pin.hover_scale = if self.hovered_tray_pin == Some(idx) {
                     1.08
@@ -436,15 +437,39 @@ impl DockState {
                 SPRING_PRESS_RELEASE
             },
         );
-        let bin_ht = if self.hovered_bin { 1.08 } else { 1.0 };
-        moving |= step_scalar_spring(
-            &mut self.bin_hover_scale,
-            &mut self.bin_hover_vel,
-            bin_ht,
+        // The Recycle Bin moves with the app icon springs.
+        let (bin_k, bin_c) = layout::fisheye_spring_params(self.hovered_bin);
+        let (bin_scale, bin_velocity, bin_settled) = layout::step_spring_with(
+            self.bin_hover_scale,
+            recycle_bin_target_scale(&self.settings, self.hovered_bin),
+            self.bin_hover_vel,
             dt,
-            SPRING_TRAILING_HOVER,
+            profile_max_scale(&self.settings).max(1.0),
+            bin_k * speed * speed,
+            bin_c * speed,
         );
-        let bin_pt = if self.pressed_bin { 0.86 } else { 1.0 };
+        self.bin_hover_scale = bin_scale;
+        self.bin_hover_vel = bin_velocity;
+        moving |= !bin_settled;
+        if self.bin_bounce_started.is_some() {
+            if slot_click_pose(
+                &animations,
+                self.bin_bounce_started,
+                BounceKind::Launch,
+                now,
+            )
+            .is_some()
+            {
+                moving = true;
+            } else {
+                self.bin_bounce_started = None;
+            }
+        }
+        let bin_pt = if self.pressed_bin {
+            press_scale_for(animations.press_depth)
+        } else {
+            1.0
+        };
         moving |= step_scalar_spring(
             &mut self.bin_press_scale,
             &mut self.bin_press_vel,

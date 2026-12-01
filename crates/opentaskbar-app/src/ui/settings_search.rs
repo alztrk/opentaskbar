@@ -198,6 +198,17 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
                 "",
                 "task view virtual desktop gizle gorev gorunumu",
             ),
+            (
+                "StartButtonColor",
+                "",
+                "start button windows logo color colour",
+            ),
+            ("SearchButtonColor", "", "search button icon color colour"),
+            (
+                "TaskViewButtonColor",
+                "",
+                "task view button icon color colour",
+            ),
             ("TrayApps", "", "system tray icons apps"),
             ("RecycleBin", "", "trash delete files"),
             ("WidgetShowDesktop", "", "show desktop button"),
@@ -872,6 +883,9 @@ settings_rows! {
         ("SearchLabelShowDesktopStrip", "ShowDesktopButton", &["show desktop"]),
         ("SearchLabelSearchButton", "ShowSearchButton", &["search"]),
         ("SearchLabelTaskViewButton", "ShowTaskViewButton", &["task view"]),
+        ("StartButtonColor", "StartButtonColor", &["start", "windows logo", "colour"]),
+        ("SearchButtonColor", "SearchButtonColor", &["search", "colour"]),
+        ("TaskViewButtonColor", "TaskViewButtonColor", &["task view", "colour"]),
         ("SearchLabelAppGroups", "AppGroups", &["group"]),
     ],
     ("Themes", "SearchSectionThemeSurfaces") => [

@@ -184,6 +184,9 @@
     "SettingDescShowStartButton": "Windows-Start-Schaltfläche im Dock anzeigen oder ausblenden.",
     "SettingDescShowSearchButton": "Windows-Such-Schaltfläche im Dock anzeigen oder ausblenden.",
     "SettingDescShowTaskViewButton": "Schaltfläche für die Aufgabenansicht im Dock anzeigen oder ausblenden.",
+    "SettingDescStartButtonColor": "Farbe für das Windows-Logo auf der Start-Schaltfläche wählen.",
+    "SettingDescSearchButtonColor": "Farbe für das Suchsymbol im Dock wählen.",
+    "SettingDescTaskViewButtonColor": "Farbe für das Taskansicht-Symbol im Dock wählen.",
     "SettingDescTrayApps": "Schaltfläche für Hintergrund-Apps im Dock anzeigen oder ausblenden.",
     "SettingDescRecycleBin": "Papierkorb-Verknüpfung im Dock anzeigen oder ausblenden.",
     "SettingDescMiddleClickAction": "Aktion beim Mittelklick auf ein App-Symbol auswählen.",
@@ -269,6 +272,7 @@
     "SettingDescWindowsTaskbar": "Ursprüngliche Windows-Taskleiste wiederherstellen, falls sie ausgeblendet ist."
   },
   "other": {
+    "TaskViewButtonColor": "Farbe des Taskansicht-Symbols",
     "AnimMagnifySection": "Vergrößerung beim Zeigen",
     "AnimMagnifySize": "Vergrößerte Größe",
     "AnimMagnifyRange": "Wirkung auf Nachbarsymbole",
@@ -1099,6 +1103,7 @@
     "AiUsageUnknownProvider": "Unbekannter KI-Anbieter"
   },
   "common": {
+    "SearchButtonColor": "Farbe des Suchsymbols",
     "RemoveWidget": "Widget entfernen",
     "ErrorThemeMissing": "Das ausgewählte Design wurde nicht gefunden.",
     "ErrorThemeInvalid": "Die Design-Datei ist ungültig oder unsicher.",
@@ -1592,6 +1597,7 @@
     "ShowStartButton": "Start-Schaltfläche",
     "ShowSearchButton": "Suchschaltfläche",
     "ShowTaskViewButton": "Schaltfläche „Aufgabenansicht“",
+    "StartButtonColor": "Farbe der Start-Schaltfläche",
     "MiddleClickAction": "Aktion bei Mittelklick",
     "MiddleClickNewWindow": "Neues Fenster",
     "MiddleClickClose": "Schließen",

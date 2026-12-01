@@ -184,6 +184,9 @@
     "SettingDescShowStartButton": "ドックのWindowsスタートボタンの表示を切り替えます。",
     "SettingDescShowSearchButton": "ドックのWindows検索ボタンの表示を切り替えます。",
     "SettingDescShowTaskViewButton": "ドックのタスクビューボタンの表示を切り替えます。",
+    "SettingDescStartButtonColor": "スタート ボタンの Windows ロゴの色を選びます。",
+    "SettingDescSearchButtonColor": "ドックの検索アイコンの色を選びます。",
+    "SettingDescTaskViewButtonColor": "ドックのタスク ビュー アイコンの色を選びます。",
     "SettingDescTrayApps": "ドックのバックグラウンドアプリボタンの表示を切り替えます。",
     "SettingDescRecycleBin": "ドックのごみ箱ショートカットの表示を切り替えます。",
     "SettingDescMiddleClickAction": "アプリアイコンを中クリックしたときの動作を選びます。",
@@ -269,6 +272,7 @@
     "SettingDescWindowsTaskbar": "非表示になっているWindowsタスクバーを復元します。"
   },
   "other": {
+    "TaskViewButtonColor": "タスク ビュー アイコンの色",
     "AnimMagnifySection": "ポインターを合わせたときの拡大",
     "AnimMagnifySize": "拡大後のサイズ",
     "AnimMagnifyRange": "周囲のアイコンへの影響範囲",
@@ -1099,6 +1103,7 @@
     "AiUsageUnknownProvider": "不明な AI プロバイダー"
   },
   "common": {
+    "SearchButtonColor": "検索アイコンの色",
     "RemoveWidget": "ウィジェットを削除",
     "ErrorThemeMissing": "選択したテーマが見つかりません。",
     "ErrorThemeInvalid": "テーマ ファイルが無効または安全ではありません。",
@@ -1592,6 +1597,7 @@
     "ShowStartButton": "スタート ボタン",
     "ShowSearchButton": "検索ボタン",
     "ShowTaskViewButton": "タスク ビュー ボタン",
+    "StartButtonColor": "スタート ボタンの色",
     "MiddleClickAction": "中クリックの動作",
     "MiddleClickNewWindow": "新しいウィンドウ",
     "MiddleClickClose": "閉じる",

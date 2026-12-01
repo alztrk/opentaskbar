@@ -787,6 +787,27 @@ impl SettingsView {
                         ),
                     ),
                     self.target_row(
+                        "StartButtonColor",
+                        t,
+                        Some("\u{E790}"),
+                        loc::t("StartButtonColor"),
+                        self.shell_color_control(t, cx, crate::dock::ShellButton::Start),
+                    ),
+                    self.target_row(
+                        "SearchButtonColor",
+                        t,
+                        Some("\u{E790}"),
+                        loc::t("SearchButtonColor"),
+                        self.shell_color_control(t, cx, crate::dock::ShellButton::Search),
+                    ),
+                    self.target_row(
+                        "TaskViewButtonColor",
+                        t,
+                        Some("\u{E790}"),
+                        loc::t("TaskViewButtonColor"),
+                        self.shell_color_control(t, cx, crate::dock::ShellButton::TaskView),
+                    ),
+                    self.target_row(
                         "TrayApps",
                         t,
                         Some("\u{E70E}"),

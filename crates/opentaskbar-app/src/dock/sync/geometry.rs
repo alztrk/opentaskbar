@@ -466,8 +466,13 @@ impl DockState {
     /// `ComputeSafeLift` unchoked by `pill_top` headroom when `!magnification_expands_dock`.
     /// Deliberately excludes transient bounce/press/attention offsets so hit-testing stays rock-solid.
     pub(crate) fn slot_lift(&self, slot: &DockSlot) -> f32 {
-        let profile = layout::size_profile(&self.settings);
         let max_scale = profile_max_scale(&self.settings).min(self.session_max_scale);
+        self.icon_lift(slot.scale, max_scale)
+    }
+
+    /// How far an icon magnified to `scale` rises above the baseline.
+    pub(crate) fn icon_lift(&self, scale: f32, max_scale: f32) -> f32 {
+        let profile = layout::size_profile(&self.settings);
         let (_, pill_top, _, pill_h) = self.live_pill_geometry();
         let (icon_top, _, _) = app_icon_vertical_metrics(pill_top, pill_h, profile.icon);
         let headroom = if magnification_expands_dock(&self.settings) {
@@ -477,7 +482,7 @@ impl DockState {
         };
         let max_lift = self.settings.icon_animations.sanitized().magnify_lift as f32
             * layout::small_dock_factor(pill_h);
-        layout::compute_safe_lift_with(max_lift, slot.scale, max_scale, profile.icon, headroom)
+        layout::compute_safe_lift_with(max_lift, scale, max_scale, profile.icon, headroom)
     }
 
     /// Same as `live_scroll_metrics`, but reuses pill geometry the caller has already computed.

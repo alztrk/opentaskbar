@@ -241,11 +241,16 @@ impl DockState {
             self.hover_effects.clear();
             return false;
         }
-        let hovered = self
+        let hovered_slot = self
             .hovered_idx
             .and_then(|idx| self.slots.get(idx))
             .filter(|slot| !slot.is_exiting())
             .map(|slot| slot.key.as_str());
+        let hovered = if self.hovered_bin {
+            Some(RECYCLE_BIN_EFFECT_KEY)
+        } else {
+            hovered_slot
+        };
         advance_hover_effects(
             &mut self.hover_effects,
             hovered,
@@ -411,14 +416,22 @@ impl DockState {
 
         let tray_ht = if self.hovered_tray { 1.08 } else { 1.0 };
         let tray_pt = if self.pressed_tray { 0.86 } else { 1.0 };
-        let bin_ht = if self.hovered_bin { 1.08 } else { 1.0 };
-        let bin_pt = if self.pressed_bin { 0.86 } else { 1.0 };
+        let bin_ht = recycle_bin_target_scale(&self.settings, self.hovered_bin);
+        let bin_pt = if self.pressed_bin {
+            press_scale_for(self.settings.icon_animations.press_depth)
+        } else {
+            1.0
+        };
+        if self.bin_bounce_started.is_some()
+            || (self.bin_hover_scale - bin_ht).abs() >= 0.004
+            || self.bin_hover_vel.abs() >= 0.02
+        {
+            return true;
+        }
         if (self.tray_hover_scale - tray_ht).abs() > SPRING_TRAILING_HOVER.pos_eps
             || self.tray_hover_vel.abs() > SPRING_TRAILING_HOVER.vel_eps
             || (self.tray_press_scale - tray_pt).abs() > SPRING_PRESS_DOWN.pos_eps
             || self.tray_press_vel.abs() > SPRING_PRESS_DOWN.vel_eps
-            || (self.bin_hover_scale - bin_ht).abs() > SPRING_TRAILING_HOVER.pos_eps
-            || self.bin_hover_vel.abs() > SPRING_TRAILING_HOVER.vel_eps
             || (self.bin_press_scale - bin_pt).abs() > SPRING_PRESS_DOWN.pos_eps
             || self.bin_press_vel.abs() > SPRING_PRESS_DOWN.vel_eps
         {
@@ -599,8 +612,8 @@ impl DockState {
         }
         self.pill_scroll_container.add_child(&self.tray_bg);
         self.pill_scroll_container.add_child(&self.tray_node);
-        self.pill_scroll_container.add_child(&self.bin_bg);
-        self.pill_scroll_container.add_child(&self.bin_node);
+        // With the app icons, so magnification can rise above the pill.
+        self.scroll_container.add_child(&self.bin_node);
 
         self.dcomp
             .add_child(&self.dcomp.root, &self.scroll_prev_node);
@@ -1293,9 +1306,10 @@ impl DockState {
             .into_iter()
             .enumerate()
         {
+            let tint = shell_button_color(&self.settings, ShellButton::ALL[idx]);
             if let Ok(s) = self
                 .dcomp
-                .create_shell_glyph_surface(glyph, glyph_px, is_dark)
+                .create_tinted_shell_glyph_surface(glyph, glyph_px, is_dark, tint)
             {
                 self.shell_icons[idx].set_content(Some(&s));
             }

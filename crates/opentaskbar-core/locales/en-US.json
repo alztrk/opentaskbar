@@ -184,6 +184,9 @@
     "SettingDescShowStartButton": "Show or hide the Windows Start button on the dock.",
     "SettingDescShowSearchButton": "Show or hide the Windows Search button on the dock.",
     "SettingDescShowTaskViewButton": "Show or hide the Windows Task View button on the dock.",
+    "SettingDescStartButtonColor": "Pick a color for the Windows logo on the Start button.",
+    "SettingDescSearchButtonColor": "Pick a color for the Search icon on the dock.",
+    "SettingDescTaskViewButtonColor": "Pick a color for the Task View icon on the dock.",
     "SettingDescTrayApps": "Show or hide the background apps tray button on the dock.",
     "SettingDescRecycleBin": "Show or hide the Recycle Bin shortcut on the dock.",
     "SettingDescMiddleClickAction": "Choose what happens when you middle-click an app icon.",
@@ -269,6 +272,7 @@
     "SettingDescWindowsTaskbar": "Restore the native Windows taskbar if it is currently hidden."
   },
   "other": {
+    "TaskViewButtonColor": "Task View icon color",
     "AnimMagnifySection": "Hover magnification",
     "AnimMagnifySize": "Magnified size",
     "AnimMagnifyRange": "Spread to nearby icons",
@@ -1099,6 +1103,7 @@
     "AiUsageUnknownProvider": "Unknown AI provider"
   },
   "common": {
+    "SearchButtonColor": "Search icon color",
     "RemoveWidget": "Remove Widget",
     "ErrorThemeMissing": "The selected theme was not found.",
     "ErrorThemeInvalid": "The theme file is invalid or unsafe.",
@@ -1592,6 +1597,7 @@
     "ShowStartButton": "Start button",
     "ShowSearchButton": "Search button",
     "ShowTaskViewButton": "Task View button",
+    "StartButtonColor": "Start button color",
     "MiddleClickAction": "Middle-click action",
     "MiddleClickNewWindow": "New window",
     "MiddleClickClose": "Close",

@@ -184,6 +184,9 @@
     "SettingDescShowStartButton": "Toon of verberg de Windows-Startknop op het dock.",
     "SettingDescShowSearchButton": "Toon of verberg de Windows-Zoekknop op het dock.",
     "SettingDescShowTaskViewButton": "Toon of verberg de knop Taakweergave op het dock.",
+    "SettingDescStartButtonColor": "Kies een kleur voor het Windows-logo op de Startknop.",
+    "SettingDescSearchButtonColor": "Kies een kleur voor het zoekpictogram in het dock.",
+    "SettingDescTaskViewButtonColor": "Kies een kleur voor het taakweergavepictogram in het dock.",
     "SettingDescTrayApps": "Toon of verberg de knop voor achtergrond-apps op het dock.",
     "SettingDescRecycleBin": "Toon of verberg de Prullenbak-snelkoppeling op het dock.",
     "SettingDescMiddleClickAction": "Kies wat er gebeurt bij een middelklik op een app-pictogram.",
@@ -269,6 +272,7 @@
     "SettingDescWindowsTaskbar": "Herstel de standaard Windows-taakbalk als deze verborgen is."
   },
   "other": {
+    "TaskViewButtonColor": "Kleur van het taakweergavepictogram",
     "AnimMagnifySection": "Vergroting bij aanwijzen",
     "AnimMagnifySize": "Vergrote grootte",
     "AnimMagnifyRange": "Bereik naar buurpictogrammen",
@@ -1099,6 +1103,7 @@
     "AiUsageUnknownProvider": "Onbekende AI-provider"
   },
   "common": {
+    "SearchButtonColor": "Kleur van het zoekpictogram",
     "RemoveWidget": "Widget verwijderen",
     "ErrorThemeMissing": "Het geselecteerde thema is niet gevonden.",
     "ErrorThemeInvalid": "Het themabestand is ongeldig of onveilig.",
@@ -1592,6 +1597,7 @@
     "ShowStartButton": "Startknop",
     "ShowSearchButton": "Zoekknop",
     "ShowTaskViewButton": "Taakweergaveknop",
+    "StartButtonColor": "Kleur van de Startknop",
     "MiddleClickAction": "Actie bij middelklik",
     "MiddleClickNewWindow": "Nieuw venster",
     "MiddleClickClose": "Sluiten",

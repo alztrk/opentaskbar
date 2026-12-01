@@ -989,13 +989,18 @@ impl DockState {
         }
         if self.pressed_bin {
             self.pressed_bin = false;
+            let clicked = Self::hit_rect_in_vp(&sm, bin_rc, mx, my);
             if self.animations_effective() {
-                self.bin_press_scale = self.bin_press_scale.min(0.92);
-                self.bin_press_vel = self.bin_press_vel.min(-1.8);
+                let (squish, push) = tap_impulse(self.settings.icon_animations.press_depth);
+                self.bin_press_scale = self.bin_press_scale.min(squish);
+                self.bin_press_vel = self.bin_press_vel.min(push);
+                if clicked {
+                    self.bin_bounce_started = Some(Instant::now());
+                }
             }
             self.ensure_animation();
             self.update_visuals();
-            if Self::hit_rect_in_vp(&sm, bin_rc, mx, my) {
+            if clicked {
                 pins::launch("shell:RecycleBinFolder".to_owned());
             }
             return;

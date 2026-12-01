@@ -384,6 +384,23 @@ impl SettingsView {
                 self.brush_alpha = parsed.a;
                 self.brush_hex = parsed.hex();
             }
+            BrushPickerTarget::ShellButton(kind) => {
+                self.brush_mode = BrushMode::Solid;
+                let existing = crate::dock::shell_button_color(&self.settings, kind);
+                // Start from the theme colour the button has while unset.
+                let parsed = existing.unwrap_or_else(|| {
+                    let palette = crate::design::active_palette(self.is_dark());
+                    let (r, g, b) = if kind == crate::dock::ShellButton::Start {
+                        palette.accent
+                    } else {
+                        palette.text_primary
+                    };
+                    crate::design::tokens::Rgba::from_rgb(r, g, b)
+                });
+                self.brush_hsv = Hsv::from(parsed);
+                self.brush_alpha = parsed.a;
+                self.brush_hex = parsed.hex();
+            }
         }
         self.brush_picker_open = true;
         cx.notify();
@@ -391,6 +408,21 @@ impl SettingsView {
 
     pub(crate) fn apply_brush_picker_selection(&mut self, window: &Window, cx: &mut Context<Self>) {
         match self.brush_picker_target {
+            BrushPickerTarget::ShellButton(kind) => {
+                let color = self.brush_active_color();
+                let hex = if color.a == u8::MAX {
+                    format!("#{:02X}{:02X}{:02X}", color.r, color.g, color.b)
+                } else {
+                    format!(
+                        "#{:02X}{:02X}{:02X}{:02X}",
+                        color.a, color.r, color.g, color.b
+                    )
+                };
+                *shell_color_slot(&mut self.settings, kind) = Some(hex);
+                self.brush_picker_open = false;
+                self.auto_save(cx);
+                cx.notify();
+            }
             BrushPickerTarget::BorderSurface(index) => {
                 let color = self.brush_active_color();
                 let hex = format!(
@@ -434,6 +466,18 @@ impl SettingsView {
                 cx.notify();
             }
         }
+    }
+
+    /// Puts a Start, Search or Task View icon back on the theme colour.
+    pub(crate) fn reset_shell_button_color(
+        &mut self,
+        kind: crate::dock::ShellButton,
+        cx: &mut Context<Self>,
+    ) {
+        *shell_color_slot(&mut self.settings, kind) = None;
+        self.brush_picker_open = false;
+        self.auto_save(cx);
+        cx.notify();
     }
 
     pub(crate) fn reset_border_picker_color(

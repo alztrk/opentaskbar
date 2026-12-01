@@ -24,6 +24,7 @@ impl SettingsView {
         let modal_title = match self.brush_picker_target {
             BrushPickerTarget::ThemeToken => loc::t("ThemeBrushPicker"),
             BrushPickerTarget::BorderSurface(_) => loc::t("BorderColorLabel"),
+            BrushPickerTarget::ShellButton(kind) => loc::t(shell_color_key(kind)),
         };
 
         // 2D Saturation / Value field (Figma-style crisp interactive square).
@@ -602,18 +603,28 @@ impl SettingsView {
             .items_center()
             .justify_between()
             .gap(px(8.0));
-        if let BrushPickerTarget::BorderSurface(index) = self.brush_picker_target {
-            footer = footer.child(button(
-                "figma-brush-reset",
-                t,
-                loc::t("Reset"),
-                ButtonVariant::Secondary,
-                cx.listener(move |this, _, window, cx| {
-                    this.reset_border_picker_color(index, window, cx)
-                }),
-            ));
-        } else {
-            footer = footer.child(div());
+        match self.brush_picker_target {
+            BrushPickerTarget::BorderSurface(index) => {
+                footer = footer.child(button(
+                    "figma-brush-reset",
+                    t,
+                    loc::t("Reset"),
+                    ButtonVariant::Secondary,
+                    cx.listener(move |this, _, window, cx| {
+                        this.reset_border_picker_color(index, window, cx)
+                    }),
+                ));
+            }
+            BrushPickerTarget::ShellButton(kind) => {
+                footer = footer.child(button(
+                    "figma-brush-reset",
+                    t,
+                    loc::t("Reset"),
+                    ButtonVariant::Secondary,
+                    cx.listener(move |this, _, _, cx| this.reset_shell_button_color(kind, cx)),
+                ));
+            }
+            BrushPickerTarget::ThemeToken => footer = footer.child(div()),
         }
         footer = footer.child(
             div()

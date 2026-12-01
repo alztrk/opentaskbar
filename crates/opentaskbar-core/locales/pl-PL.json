@@ -184,6 +184,9 @@
     "SettingDescShowStartButton": "Pokaż lub ukryj przycisk Start systemu Windows w docku.",
     "SettingDescShowSearchButton": "Pokaż lub ukryj przycisk Wyszukiwania w docku.",
     "SettingDescShowTaskViewButton": "Pokaż lub ukryj przycisk Widok zadań w docku.",
+    "SettingDescStartButtonColor": "Wybierz kolor logo Windows na przycisku Start.",
+    "SettingDescSearchButtonColor": "Wybierz kolor ikony wyszukiwania w doku.",
+    "SettingDescTaskViewButtonColor": "Wybierz kolor ikony widoku zadań w doku.",
     "SettingDescTrayApps": "Pokaż lub ukryj przycisk aplikacji w tle w docku.",
     "SettingDescRecycleBin": "Pokaż lub ukryj skrót Kosza w docku.",
     "SettingDescMiddleClickAction": "Wybierz akcję po kliknięciu ikony środkowym przyciskiem.",
@@ -269,6 +272,7 @@
     "SettingDescWindowsTaskbar": "Przywróć systemowy pasek zadań Windows, jeśli jest ukryty."
   },
   "other": {
+    "TaskViewButtonColor": "Kolor ikony widoku zadań",
     "AnimMagnifySection": "Powiększenie po najechaniu",
     "AnimMagnifySize": "Rozmiar po powiększeniu",
     "AnimMagnifyRange": "Zasięg na sąsiednie ikony",
@@ -1099,6 +1103,7 @@
     "AiUsageUnknownProvider": "Nieznany dostawca AI"
   },
   "common": {
+    "SearchButtonColor": "Kolor ikony wyszukiwania",
     "RemoveWidget": "Usuń widżet",
     "ErrorThemeMissing": "Nie znaleziono wybranego motywu.",
     "ErrorThemeInvalid": "Plik motywu jest nieprawidłowy lub niebezpieczny.",
@@ -1592,6 +1597,7 @@
     "ShowStartButton": "Przycisk Start",
     "ShowSearchButton": "Przycisk wyszukiwania",
     "ShowTaskViewButton": "Przycisk Widok zadań",
+    "StartButtonColor": "Kolor przycisku Start",
     "MiddleClickAction": "Akcja środkowego przycisku",
     "MiddleClickNewWindow": "Nowe okno",
     "MiddleClickClose": "Zamknij",

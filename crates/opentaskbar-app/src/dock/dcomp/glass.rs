@@ -320,38 +320,66 @@ impl DcompEngine {
         size_px: u32,
         is_dark: bool,
     ) -> Result<IDCompositionSurface> {
+        self.create_tinted_shell_glyph_surface(kind, size_px, is_dark, None)
+    }
+
+    /// Same as `create_shell_glyph_surface`, in `tint` instead of the theme
+    /// colour when one is given.
+    pub fn create_tinted_shell_glyph_surface(
+        &self,
+        kind: ShellGlyph,
+        size_px: u32,
+        is_dark: bool,
+        tint: Option<design::tokens::Rgba>,
+    ) -> Result<IDCompositionSurface> {
         let pal = design::active_palette(is_dark);
 
         self.draw_surface(size_px, size_px, |dc, w, h| unsafe {
             if kind == ShellGlyph::Start {
                 // Crisp Windows 11 4-pane logo with diagonal sky-to-azure gradient.
                 let s = w / 24.0;
-                // A theme pack / editor `WindowsLogoBrush` repaints the logo in its colours.
-                let stops = themed_windows_logo_stops().unwrap_or_else(|| {
-                    if is_dark {
-                        vec![
-                            D2D1_GRADIENT_STOP {
-                                position: 0.0,
-                                color: color_rgba(0x60, 0xcd, 0xff, 1.0),
-                            },
-                            D2D1_GRADIENT_STOP {
-                                position: 1.0,
-                                color: color_rgba(0x00, 0x78, 0xd4, 1.0),
-                            },
-                        ]
-                    } else {
-                        vec![
-                            D2D1_GRADIENT_STOP {
-                                position: 0.0,
-                                color: color_rgba(0x00, 0x95, 0xf6, 1.0),
-                            },
-                            D2D1_GRADIENT_STOP {
-                                position: 1.0,
-                                color: color_rgba(0x00, 0x5f, 0xb8, 1.0),
-                            },
-                        ]
-                    }
+                // The user's own colour paints the logo flat. Otherwise a theme pack
+                // or editor `WindowsLogoBrush` repaints it in its colours.
+                let custom_stops = tint.map(|c| {
+                    let color = color_rgba(c.r, c.g, c.b, f32::from(c.a) / 255.0);
+                    vec![
+                        D2D1_GRADIENT_STOP {
+                            position: 0.0,
+                            color,
+                        },
+                        D2D1_GRADIENT_STOP {
+                            position: 1.0,
+                            color,
+                        },
+                    ]
                 });
+                let stops = custom_stops
+                    .or_else(themed_windows_logo_stops)
+                    .unwrap_or_else(|| {
+                        if is_dark {
+                            vec![
+                                D2D1_GRADIENT_STOP {
+                                    position: 0.0,
+                                    color: color_rgba(0x60, 0xcd, 0xff, 1.0),
+                                },
+                                D2D1_GRADIENT_STOP {
+                                    position: 1.0,
+                                    color: color_rgba(0x00, 0x78, 0xd4, 1.0),
+                                },
+                            ]
+                        } else {
+                            vec![
+                                D2D1_GRADIENT_STOP {
+                                    position: 0.0,
+                                    color: color_rgba(0x00, 0x95, 0xf6, 1.0),
+                                },
+                                D2D1_GRADIENT_STOP {
+                                    position: 1.0,
+                                    color: color_rgba(0x00, 0x5f, 0xb8, 1.0),
+                                },
+                            ]
+                        }
+                    });
                 let coll = dc.CreateGradientStopCollection(
                     &stops,
                     D2D1_COLOR_SPACE_SRGB,
@@ -399,11 +427,14 @@ impl DcompEngine {
                 ShellGlyph::RecycleBinEmpty => AppIcon::RecycleBinEmpty,
                 ShellGlyph::RecycleBinFull => AppIcon::RecycleBinFull,
             };
-            let color = if kind == ShellGlyph::RecycleBinFull {
+            let theme_color = if kind == ShellGlyph::RecycleBinFull {
                 pal.accent
             } else {
                 pal.text_primary
             };
+            let (color, alpha) = tint.map_or((theme_color, 0.96), |c| {
+                ((c.r, c.g, c.b), 0.96 * f32::from(c.a) / 255.0)
+            });
             let glyph_size = (w * 0.78).max(12.0);
             draw_fluent_glyph_d2d(
                 self,
@@ -417,7 +448,7 @@ impl DcompEngine {
                 },
                 glyph_size,
                 color,
-                0.96,
+                alpha,
             )?;
             Ok(())
         })

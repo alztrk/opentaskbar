@@ -392,6 +392,71 @@ impl SettingsView {
         );
     }
 
+    /// Swatch that opens the colour picker for a Start, Search or Task View
+    /// icon, with a clear button once a colour is set.
+    pub(crate) fn shell_color_control(
+        &self,
+        t: &UiTheme,
+        cx: &mut Context<Self>,
+        kind: crate::dock::ShellButton,
+    ) -> gpui::Div {
+        let color = crate::dock::shell_button_color(&self.settings, kind);
+        let id = shell_color_key(kind);
+        let swatch_rgba = color.map_or(t.border, TokenRgba::to_gpui);
+        let label = color.map_or_else(
+            || loc::t("Automatic"),
+            |c| format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b),
+        );
+        let hover = t.surface_hover;
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .id(id)
+                    .h(px(30.0))
+                    .px(px(9.0))
+                    .rounded(px(8.0))
+                    .bg(rgba(t.surface_muted))
+                    .border_1()
+                    .border_color(rgba(t.border))
+                    .flex()
+                    .items_center()
+                    .gap(px(7.0))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(rgba(hover)))
+                    .active(|s| s.opacity(0.86))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_brush_picker(BrushPickerTarget::ShellButton(kind), cx);
+                    }))
+                    .child(
+                        div()
+                            .w(px(16.0))
+                            .h(px(16.0))
+                            .rounded(px(4.0))
+                            .border_1()
+                            .border_color(rgba(t.border))
+                            .bg(rgba(swatch_rgba)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(fonts::scaled_size(11.5)))
+                            .text_color(rgba(t.text_primary))
+                            .child(label),
+                    ),
+            )
+            .when(color.is_some(), |row| {
+                row.child(compact_card_button(
+                    SharedString::from(format!("{id}-clear")),
+                    t,
+                    "\u{00D7}",
+                    false,
+                    cx.listener(move |this, _, _, cx| this.reset_shell_button_color(kind, cx)),
+                ))
+            })
+    }
+
     #[allow(clippy::too_many_arguments)] // merged WS-E settings row helper signature
     pub(crate) fn surface_row(
         &self,
