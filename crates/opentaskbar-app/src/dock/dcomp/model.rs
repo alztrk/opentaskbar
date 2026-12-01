@@ -551,7 +551,11 @@ impl WidgetChipSpec {
                 .map(|(name, used, _, reset)| {
                     let pct = used.map_or_else(
                         || opentaskbar_core::i18n::t("SystemDataUnavailable"),
-                        |value| crate::widgets::format_percent((design::remaining_quota_ratio(value) * 100.0).round() as u32),
+                        |value| {
+                            crate::widgets::format_percent(
+                                (design::remaining_quota_ratio(value) * 100.0).round() as u32,
+                            )
+                        },
                     );
                     line(name, format!("{pct} · {reset}"))
                 })
