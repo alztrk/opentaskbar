@@ -141,42 +141,42 @@ fn scroll_top_uses_one_bound_for_keyboard_and_wheel() {
 #[test]
 fn wheel_delta_moves_rows_and_clamps_at_both_ends() {
     // The virtualized list uses a 30 px row and a 6-row viewport.
+    // GPUI delivers negative delta_y when scrolling down and positive when scrolling up.
     let (len, viewport) = (100, 6);
     assert_eq!(scroll_top_from_wheel(0, 0.0, len, viewport), 0);
     assert_eq!(
-        scroll_top_from_wheel(0, -30.0, len, viewport),
-        0,
-        "top clamps"
-    );
-    assert_eq!(
         scroll_top_from_wheel(0, 30.0, len, viewport),
-        1,
-        "one row down"
+        0,
+        "scrolling up at top clamps to 0"
     );
-    assert_eq!(scroll_top_from_wheel(0, -30.0, len, viewport), 0);
     assert_eq!(
-        scroll_top_from_wheel(2, -15.0, len, viewport),
+        scroll_top_from_wheel(0, -30.0, len, viewport),
         1,
-        "half row rounds"
+        "negative delta scrolls one row down"
     );
-    assert_eq!(scroll_top_from_wheel(2, 15.0, len, viewport), 3);
     assert_eq!(
-        scroll_top_from_wheel(3, 90.0, len, viewport),
+        scroll_top_from_wheel(2, 15.0, len, viewport),
+        1,
+        "positive half row rounds up"
+    );
+    assert_eq!(scroll_top_from_wheel(2, -15.0, len, viewport), 3);
+    assert_eq!(
+        scroll_top_from_wheel(3, -90.0, len, viewport),
         6,
-        "three rows"
+        "negative delta scrolls three rows down"
     );
     assert_eq!(
-        scroll_top_from_wheel(94, 90.0, len, viewport),
+        scroll_top_from_wheel(94, -90.0, len, viewport),
         94,
         "bottom clamps at len - viewport"
     );
     // Short list never scrolls past its last row.
-    assert_eq!(scroll_top_from_wheel(0, 300.0, 3, 6), 0);
-    assert_eq!(scroll_top_from_wheel(0, 300.0, 0, 6), 0);
-    // Monotonic: larger positive deltas never move the offset upward.
+    assert_eq!(scroll_top_from_wheel(0, -300.0, 3, 6), 0);
+    assert_eq!(scroll_top_from_wheel(0, -300.0, 0, 6), 0);
+    // Monotonic: larger negative deltas never move the offset upward.
     let mut prev = 0;
     for rows in 0..20 {
-        let top = scroll_top_from_wheel(0, rows as f32 * 30.0, len, viewport);
+        let top = scroll_top_from_wheel(0, -(rows as f32) * 30.0, len, viewport);
         assert!(top >= prev);
         prev = top;
     }
@@ -410,5 +410,53 @@ fn slider_step_mapping_is_monotonic_and_bounded() {
             assert!(idx >= prev && idx < steps);
             prev = idx;
         }
+    }
+}
+
+#[test]
+fn button_size_metrics_preserve_exact_tiers_and_monotonic_scale() {
+    let default = super::ButtonSize::Default.metrics();
+    let card = super::ButtonSize::Card.metrics();
+    let compact = super::ButtonSize::Compact.metrics();
+
+    assert_eq!(default.px, 12.0);
+    assert_eq!(default.py, 7.0);
+    assert_eq!(default.radius, super::CONTROL_RADIUS);
+    assert_eq!(default.font_size, super::CONTROL_FONT_SIZE);
+    assert_eq!(default.min_height(), None);
+
+    assert_eq!(card.px, 9.0);
+    assert_eq!(card.py, 4.0);
+    assert_eq!(card.radius, 7.0);
+    assert_eq!(card.font_size, 11.5);
+    assert_eq!(
+        card.min_height(),
+        Some(crate::design::fonts::control_min_height(28.0, 11.5, 4.0))
+    );
+
+    assert_eq!(compact.px, 7.0);
+    assert_eq!(compact.py, 4.0);
+    assert_eq!(compact.radius, 6.0);
+    assert_eq!(compact.font_size, 10.5);
+    assert_eq!(
+        compact.min_height(),
+        Some(crate::design::fonts::control_min_height(24.0, 10.5, 3.0))
+    );
+
+    assert!(default.radius > card.radius && card.radius > compact.radius);
+    assert!(default.font_size > card.font_size && card.font_size > compact.font_size);
+    assert!(default.px > card.px && card.px > compact.px);
+}
+
+#[test]
+fn component_radius_and_opacity_tokens_maintain_hierarchy() {
+    assert_eq!(super::DISABLED_OPACITY, 0.45);
+    assert_eq!(super::BUTTON_ACTIVE_OPACITY, 0.84);
+    assert_eq!(super::CONTROL_INNER_RADIUS, super::CONTROL_RADIUS - 3.0);
+    const {
+        assert!(super::PANEL_RADIUS > super::POPOVER_RADIUS);
+        assert!(super::POPOVER_RADIUS > super::CONTROL_RADIUS);
+        assert!(super::CONTROL_RADIUS > super::CONTROL_INNER_RADIUS);
+        assert!(super::CONTROL_INNER_RADIUS > 0.0);
     }
 }

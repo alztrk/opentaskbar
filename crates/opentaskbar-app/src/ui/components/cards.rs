@@ -137,7 +137,7 @@ pub fn setting_row_inner(
         left = left.child(
             div()
                 .size(px(28.0))
-                .rounded(px(8.0))
+                .rounded(px(CONTROL_RADIUS))
                 .bg(rgba(theme.accent_soft))
                 .flex()
                 .items_center()
@@ -239,7 +239,7 @@ pub fn setting_row_stack_inner(
         header = header.child(
             div()
                 .size(px(28.0))
-                .rounded(px(8.0))
+                .rounded(px(CONTROL_RADIUS))
                 .bg(rgba(theme.accent_soft))
                 .flex_shrink_0()
                 .flex()

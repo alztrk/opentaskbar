@@ -393,6 +393,12 @@ impl Render for SettingsView {
             match self.page {
                 SettingsPage::Dock => self.render_dock(&t, cx),
                 SettingsPage::Widgets => {
+                    if !self.custom_widget_errors.is_empty() {
+                        prune_stale_custom_widget_errors(
+                            &mut self.custom_widget_errors,
+                            widgets::custom_widgets::manifest_hash,
+                        );
+                    }
                     let columns = if content_width < px(WIDGET_COLUMNS_BREAKPOINT) {
                         1
                     } else {
@@ -402,6 +408,7 @@ impl Render for SettingsView {
                 }
                 SettingsPage::DynamicIsland => self.render_dynamic_island(&t, cx),
                 SettingsPage::Themes => self.render_themes(&t, is_dark, window, cx),
+                SettingsPage::AiAccounts => self.render_ai_accounts(&t, window, cx),
                 SettingsPage::Shortcuts => self.render_shortcuts(&t, cx),
                 SettingsPage::Preferences => self.render_preferences(&t, cx),
                 SettingsPage::About => self.render_about(&t),

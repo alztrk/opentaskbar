@@ -82,6 +82,9 @@ pub fn clamp_scroll_top(top: usize, len: usize, viewport: usize) -> usize {
 /// Mirrors GPUI's `ScrollDelta::pixel_delta(px(SEARCH_ROW_H_PX))` followed by
 /// the same row rounding and clamp used by the wheel event handler, but stays
 /// free of window/app state so it can be unit tested exhaustively.
+///
+/// GPUI delivers negative `delta_px` when scrolling down (moving toward later
+/// rows) and positive `delta_px` when scrolling up (moving toward row 0).
 #[must_use]
 pub fn scroll_top_from_wheel(
     scroll_top: usize,
@@ -92,7 +95,7 @@ pub fn scroll_top_from_wheel(
     if delta_px == 0.0 {
         return clamp_scroll_top(scroll_top, len, viewport);
     }
-    let rows = (delta_px / SEARCH_ROW_H_PX).round() as isize;
+    let rows = (-delta_px / SEARCH_ROW_H_PX).round() as isize;
     clamp_scroll_top((scroll_top as isize + rows).max(0) as usize, len, viewport)
 }
 
@@ -225,7 +228,7 @@ pub fn searchable_dropdown(
     }
     trigger_left = trigger_left.child(
         div()
-            .text_size(px(fonts::scaled_size(12.0)))
+            .text_size(px(fonts::scaled_size(CONTROL_FONT_SIZE)))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(rgba(theme.text_primary))
             .overflow_hidden()
@@ -370,7 +373,7 @@ pub fn searchable_dropdown(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(fonts::scaled_size(12.0)))
+                .text_size(px(fonts::scaled_size(CONTROL_FONT_SIZE)))
                 .text_color(rgba(theme.text_secondary))
                 .child(placeholder)
         } else {
@@ -378,7 +381,7 @@ pub fn searchable_dropdown(
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
-                .text_size(px(fonts::scaled_size(12.0)))
+                .text_size(px(fonts::scaled_size(CONTROL_FONT_SIZE)))
                 .text_color(rgba(theme.text_primary))
                 .child(state.query.clone())
         };
@@ -390,7 +393,7 @@ pub fn searchable_dropdown(
             .h(px(SEARCH_MENU_H))
             .overflow_hidden()
             .p(px(4.0))
-            .rounded(px(10.0))
+            .rounded(px(POPOVER_RADIUS))
             .bg(rgba(theme.popover_bg))
             .border_1()
             .border_color(rgba(theme.border))

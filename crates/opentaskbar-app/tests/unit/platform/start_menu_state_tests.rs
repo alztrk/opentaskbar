@@ -60,7 +60,7 @@ fn start_host_exe_matching_is_path_based() {
         HostKind::None
     );
     assert_eq!(host_kind_from_exe(r"C:\Temp\notepad.exe"), HostKind::None);
-    assert_eq!(host_kind_from_exe("SearchHost.exe"), HostKind::None);
+    assert_eq!(host_kind_from_exe("notepad.exe"), HostKind::None);
     assert_eq!(exe_file_name(r"C:\a\b\App.exe"), "App.exe");
 }
 
@@ -311,4 +311,17 @@ fn stale_press_origin_is_not_reused_for_a_keyboard_open() {
         Some(now),
         now + PRESS_GESTURE_MAX + Duration::from_millis(1)
     ));
+}
+
+#[test]
+fn search_hosts_are_classified_separately_from_start_hosts() {
+    for exe in [
+        r"C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe",
+        r"C:\Windows\SystemApps\Microsoft.Windows.Search_cw5n1h2txyewy\SearchApp.exe",
+        r"C:\Windows\SystemApps\Microsoft.Windows.Cortana_cw5n1h2txyewy\SearchUI.exe",
+    ] {
+        assert_eq!(host_kind_from_exe(exe), HostKind::SearchHost);
+        assert!(!is_shell_overlay_host_exe(exe));
+        assert!(!is_start_host_exe(exe));
+    }
 }

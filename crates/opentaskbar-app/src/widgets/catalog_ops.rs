@@ -10,7 +10,7 @@ use opentaskbar_core::settings::DockSettings;
 
 use super::registry::canonical_widget_id;
 
-/// The complete 26-widget catalog, in category order.
+/// Built-in catalog cards and dynamically registered custom widgets, in category order.
 pub fn catalog() -> Vec<&'static super::registry::WidgetDescriptor> {
     super::registry::catalog_widgets().collect()
 }

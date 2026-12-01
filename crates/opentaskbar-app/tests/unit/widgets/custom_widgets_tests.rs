@@ -505,3 +505,77 @@ fn sidecar_process_round_trip() {
     let flyout = flyout_from_value(&reply).unwrap();
     assert_eq!(flyout.title, "TEMP");
 }
+
+#[test]
+fn bounded_manifest_read_accepts_under_and_exact_limit_files() {
+    let dir = TestDir::new(&unique_test_tag("manifest-valid"));
+    let base = r#"{"name":"Bounded","exec":["python","widget.py"]}"#;
+
+    let under_path = dir.path().join("under.json");
+    std::fs::write(&under_path, base).unwrap();
+    let under_text = read_bounded_utf8_file(&under_path, MAX_MANIFEST_BYTES).unwrap();
+    assert_eq!(under_text, base);
+    let under_val = parse_json_lenient(&under_text).unwrap();
+    assert!(parse_manifest(&under_val, &under_text, "under", dir.path(), "h").is_some());
+
+    let exact_path = dir.path().join("exact.json");
+    let mut exact = base.to_owned();
+    let pad = (MAX_MANIFEST_BYTES as usize)
+        .checked_sub(exact.len())
+        .expect("base manifest must fit within MAX_MANIFEST_BYTES");
+    exact.extend(std::iter::repeat_n(' ', pad));
+    assert_eq!(exact.len() as u64, MAX_MANIFEST_BYTES);
+    std::fs::write(&exact_path, &exact).unwrap();
+
+    let exact_text = read_bounded_utf8_file(&exact_path, MAX_MANIFEST_BYTES).unwrap();
+    assert_eq!(exact_text.len() as u64, MAX_MANIFEST_BYTES);
+    let exact_val = parse_json_lenient(&exact_text).unwrap();
+    assert!(parse_manifest(&exact_val, &exact_text, "exact", dir.path(), "h").is_some());
+}
+
+#[test]
+fn bounded_manifest_read_rejects_over_limit_files_and_unbounded_streams() {
+    struct CountingRepeat {
+        bytes_read: u64,
+    }
+    impl Read for CountingRepeat {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            buf.fill(b' ');
+            self.bytes_read += buf.len() as u64;
+            Ok(buf.len())
+        }
+    }
+
+    let dir = TestDir::new(&unique_test_tag("manifest-oversized"));
+    let base = r#"{"name":"Oversized","exec":["python","widget.py"]}"#;
+
+    let over_by_one_path = dir.path().join("over-one.json");
+    let mut over_by_one = base.to_owned();
+    let pad = (MAX_MANIFEST_BYTES as usize + 1)
+        .checked_sub(over_by_one.len())
+        .expect("base manifest must fit within MAX_MANIFEST_BYTES + 1");
+    over_by_one.extend(std::iter::repeat_n(' ', pad));
+    assert_eq!(over_by_one.len() as u64, MAX_MANIFEST_BYTES + 1);
+    std::fs::write(&over_by_one_path, &over_by_one).unwrap();
+    assert!(read_bounded_utf8_file(&over_by_one_path, MAX_MANIFEST_BYTES).is_none());
+
+    let huge_path = dir.path().join("huge.json");
+    let huge = vec![b' '; (MAX_MANIFEST_BYTES as usize) * 4];
+    std::fs::write(&huge_path, &huge).unwrap();
+    assert!(read_bounded_utf8_file(&huge_path, MAX_MANIFEST_BYTES).is_none());
+
+    let mut stream = CountingRepeat { bytes_read: 0 };
+    assert!(read_bounded_utf8(&mut stream, MAX_MANIFEST_BYTES).is_none());
+    assert_eq!(stream.bytes_read, MAX_MANIFEST_BYTES + 1);
+}
+
+#[test]
+fn bounded_manifest_read_rejects_invalid_utf8_and_missing_files() {
+    let dir = TestDir::new(&unique_test_tag("manifest-invalid-utf8"));
+    let bad_utf8_path = dir.path().join("invalid-utf8.json");
+    std::fs::write(&bad_utf8_path, b"{\"name\":\"\xff\xfe\",\"exec\":[\"a\"]}").unwrap();
+    assert!(read_bounded_utf8_file(&bad_utf8_path, MAX_MANIFEST_BYTES).is_none());
+
+    let missing_path = dir.path().join("missing.json");
+    assert!(read_bounded_utf8_file(&missing_path, MAX_MANIFEST_BYTES).is_none());
+}

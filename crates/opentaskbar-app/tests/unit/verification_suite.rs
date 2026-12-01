@@ -24,12 +24,12 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use opentaskbar_core::dynamic_island as island_policy;
 use opentaskbar_core::i18n as loc;
 use opentaskbar_core::settings::{
-    AiUsageRing, AppTheme, AutoHideMode, CATALOG_WIDGET_COUNT, ClockDateFormat, ClockDateLayout,
-    ClockDateStyle, DYNAMIC_ISLAND_ALL_DISPLAYS, DockContentAlignment, DockEdge, DockGapUnit,
-    DockHeightMode, DockPosition, DockSettings, DockSize, DockWidthMode,
-    DynamicIslandClosedDisplay, DynamicIslandIdleMode, DynamicIslandLayout, DynamicIslandStyle,
-    DynamicIslandVisibilityMode, FisheyeIntensity, MiddleClickAction, SecondaryAppScope,
-    StartButtonAction, StartButtonPlacement, SurfaceBackground, TemperatureUnit, WidgetDensityMode,
+    AiUsageRing, AppTheme, AutoHideMode, ClockDateFormat, ClockDateLayout, ClockDateStyle,
+    DYNAMIC_ISLAND_ALL_DISPLAYS, DockContentAlignment, DockEdge, DockGapUnit, DockHeightMode,
+    DockPosition, DockSettings, DockSize, DockWidthMode, DynamicIslandClosedDisplay,
+    DynamicIslandIdleMode, DynamicIslandLayout, DynamicIslandStyle, DynamicIslandVisibilityMode,
+    FisheyeIntensity, MiddleClickAction, SecondaryAppScope, StartButtonAction,
+    StartButtonPlacement, SurfaceBackground, TemperatureUnit, WidgetDensityMode,
     WidgetFlyoutTrigger, canonical_widget_setting_id, save_to, try_load_from,
 };
 use serde_json::{Value, json};
@@ -108,11 +108,6 @@ fn settings_matrix_round_trips_every_field_without_error() {
     let path = tmp.path().join("settings.json");
 
     let all_widgets = builtin_catalog_ids();
-    assert_eq!(
-        all_widgets.len(),
-        CATALOG_WIDGET_COUNT,
-        "expected exactly {CATALOG_WIDGET_COUNT} catalog widgets"
-    );
 
     let surface_modes = [
         SurfaceBackground::Glass,
@@ -1085,13 +1080,8 @@ fn all_six_builtin_and_custom_themes_transform_all_surfaces() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn all_22_widgets_island_and_popovers_are_clean_and_finite() {
+fn all_builtin_catalog_widgets_island_and_popovers_are_clean_and_finite() {
     let builtin_ids = builtin_catalog_ids();
-    assert_eq!(
-        builtin_ids.len(),
-        CATALOG_WIDGET_COUNT,
-        "expected {CATALOG_WIDGET_COUNT} built-in catalog widgets"
-    );
 
     let mut all_ids: Vec<&str> = builtin_ids.clone();
     all_ids.push("custom:sample");
@@ -1216,13 +1206,14 @@ fn all_22_widgets_island_and_popovers_are_clean_and_finite() {
         }
     }
 
-    // 4d. Dynamic Island Strip layout packing across 1, 2, 5, 10, CATALOG_WIDGET_COUNT widgets ×
+    // 4d. Dynamic Island Strip layout packing across 1, 2, 5, 10, all built-in catalog widgets ×
     //     screen widths 1024..=3840 × DPIs 1.0..=2.0.
+    let builtin_catalog_count = builtin_ids.len();
     let all_widths: Vec<f32> = builtin_ids
         .iter()
         .map(|id| runtime.widget_width_dips_with_settings(id, &default_settings))
         .collect();
-    for count in [1usize, 2, 5, 10, CATALOG_WIDGET_COUNT] {
+    for count in [1usize, 2, 5, 10, builtin_catalog_count] {
         let slice = &all_widths[..count];
         for screen_px in [1024.0_f32, 1366.0, 1920.0, 2560.0, 3840.0] {
             for dpi in [1.0_f32, 1.25, 1.5, 2.0] {
@@ -1529,7 +1520,6 @@ fn hot_paths_stay_well_within_240fps_frame_budget() {
     theme::sync_from_settings(&settings);
 
     let builtin_ids = builtin_catalog_ids();
-    assert_eq!(builtin_ids.len(), CATALOG_WIDGET_COUNT);
     let mut runtime = WidgetRuntime::default();
     let search_entries = settings_search::catalog();
     let shrink_inputs: Vec<(&'static str, f32)> = builtin_ids

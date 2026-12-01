@@ -70,10 +70,6 @@ impl SettingsView {
                 .background_executor()
                 .spawn(async { country_city::geolocate() })
                 .await;
-            let summary = detected
-                .as_ref()
-                .map(|(country, city)| format!("{city}, {country}"))
-                .unwrap_or_else(|| "denied or unavailable".to_owned());
             let _ = this.update(cx, |view, cx| {
                 if view.weather_reload_generation != generation {
                     return;
@@ -85,13 +81,11 @@ impl SettingsView {
                     view.sync_weather_picker(cx);
                     view.weather_auto_applied = true;
                     view.auto_save(cx);
-                    opentaskbar_core::log::info(format!(
-                        "Automatic weather location applied: {value}"
-                    ));
+                    opentaskbar_core::log::info("Automatic weather location applied");
                 } else {
-                    opentaskbar_core::log::info(format!(
-                        "Automatic weather location skipped (saved city or permission): {summary}"
-                    ));
+                    opentaskbar_core::log::info(
+                        "Automatic weather location skipped (saved city or permission)",
+                    );
                 }
                 cx.notify();
             });

@@ -16,11 +16,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     IsWindow, PostMessageW, SC_TASKLIST, SetForegroundWindow, WM_KEYDOWN, WM_KEYUP, WM_SYSCOMMAND,
 };
 
-use super::discovery::{find_start_window, is_window_live};
+use super::discovery::{find_search_window, find_start_window, is_window_live};
 use super::model::{ANCHORED_HWND, EscDelivery, FlyoutKind};
 use super::state::{
-    CloseSessionGuard, begin_close, cancelled, close_session_is_current, invalidate_anchor,
-    mark_closed,
+    CloseSessionGuard, begin_close, bump_generation, cancelled, close_session_is_current,
+    invalidate_anchor, mark_closed,
 };
 use crate::flyout_writer;
 
@@ -130,26 +130,7 @@ fn post_escape(handle: HWND) {
         }
     }
 }
-/// Dismisses the flyout with an `VK_ESCAPE` pair and verifies the specific
-/// HWND is gone before clearing state.
-///
-/// `mark_closed()` is fenced by a token/HWND session: a new open clears the
-/// session and advances the generation, so a delayed close can no longer
-/// invalidate the newer open's worker. If the flyout cannot be focused, no
-/// global `SendInput` is injected — the ESC is posted directly to its HWND so
-/// it cannot land in an unrelated foreground window.
-pub fn close_start(hwnd: usize) -> bool {
-    let session = begin_close(hwnd);
-    let _guard = CloseSessionGuard(session);
-    let still_current = || close_session_is_current(session);
-
-    if !is_window_live(hwnd) {
-        // Already gone: only clear state if this close still owns the session.
-        if still_current() {
-            mark_closed();
-        }
-        return true;
-    }
+fn send_escape_to_window(hwnd: usize, label: &str) {
     let handle = hwnd as HWND;
     // SAFETY: focusing a window that just passed the liveness check.
     let focused = unsafe { SetForegroundWindow(handle) != 0 };
@@ -167,24 +148,71 @@ pub fn close_start(hwnd: usize) -> bool {
                 ) == inputs.len() as u32
             };
             if !sent {
-                log::warn(format!(
-                    "StartAnchor ESC SendInput failed for hwnd {hwnd:#x}."
-                ));
+                log::warn(format!("{label} ESC SendInput failed for hwnd {hwnd:#x}."));
             }
         }
         EscDelivery::Posted => {
             log::warn(format!(
-                "StartAnchor could not focus hwnd {hwnd:#x}; posting ESC directly."
+                "{label} could not focus hwnd {hwnd:#x}; posting ESC directly."
             ));
             post_escape(handle);
         }
     }
+}
+
+fn search_is_closed(hwnd: usize) -> bool {
+    close_is_verified(is_window_live(hwnd), find_search_window() == Some(hwnd))
+}
+
+fn wait_for_search_close(hwnd: usize, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if search_is_closed(hwnd) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(30));
+    }
+}
+
+/// Dismisses the flyout with an `VK_ESCAPE` pair and verifies the specific
+/// HWND is gone before clearing state.
+///
+/// `mark_closed()` is fenced by a token/HWND session: a new open clears the
+/// session and advances the generation, so a delayed close can no longer
+/// invalidate the newer open's worker. If the flyout cannot be focused, no
+/// global `SendInput` is injected — the ESC is posted directly to its HWND so
+/// it cannot land in an unrelated foreground window.
+pub fn close_start(hwnd: usize) -> bool {
+    // Win11 can report an auxiliary/transient Start HWND from cloak hooks while
+    // the visible Start panel lives on a different handle. Prefer a live handle.
+    let hwnd = if is_window_live(hwnd) {
+        hwnd
+    } else if let Some(live) = find_start_window() {
+        live
+    } else {
+        hwnd
+    };
+    let session = begin_close(hwnd);
+    let _guard = CloseSessionGuard(session);
+    let still_current = || close_session_is_current(session);
+
+    if !is_window_live(hwnd) {
+        // Already gone: only clear state if this close still owns the session.
+        if still_current() {
+            mark_closed();
+        }
+        return true;
+    }
+    send_escape_to_window(hwnd, "StartAnchor");
     if still_current() && wait_for_close(hwnd, Duration::from_millis(180)) {
         mark_closed();
         return true;
     }
     // Best-effort fallback. A successful post by itself is NOT a success.
-    post_escape(handle);
+    post_escape(hwnd as HWND);
     let verified = wait_for_close(hwnd, Duration::from_millis(120));
     if verified {
         if still_current() {
@@ -193,6 +221,32 @@ pub fn close_start(hwnd: usize) -> bool {
     } else {
         log::warn(format!(
             "StartAnchor ESC could not verify close of hwnd {hwnd:#x}."
+        ));
+    }
+    verified
+}
+
+/// Dismisses the native Windows Search flyout with `VK_ESCAPE` and cancels any
+/// in-flight Search reposition worker so a second button click closes Search
+/// cleanly instead of reopening it.
+pub fn close_search(hwnd: usize) -> bool {
+    let _: u64 = bump_generation(FlyoutKind::Search);
+    let hwnd = if is_window_live(hwnd) {
+        hwnd
+    } else if let Some(live) = find_search_window() {
+        live
+    } else {
+        return true;
+    };
+    send_escape_to_window(hwnd, "SearchAnchor");
+    if wait_for_search_close(hwnd, Duration::from_millis(180)) {
+        return true;
+    }
+    post_escape(hwnd as HWND);
+    let verified = wait_for_search_close(hwnd, Duration::from_millis(120));
+    if !verified {
+        log::warn(format!(
+            "SearchAnchor ESC could not verify close of hwnd {hwnd:#x}."
         ));
     }
     verified

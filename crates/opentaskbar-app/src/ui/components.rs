@@ -25,15 +25,28 @@ use opentaskbar_core::i18n as loc;
 use crate::design::{self, fonts, gpui_rgba};
 
 const PANEL_RADIUS: f32 = 14.0;
+const POPOVER_RADIUS: f32 = 10.0;
 pub(crate) const CONTROL_RADIUS: f32 = 8.0;
+/// Concentric inner radius for controls nested inside a `CONTROL_RADIUS` container
+/// (segmented track items and stepper buttons).
+const CONTROL_INNER_RADIUS: f32 = CONTROL_RADIUS - 3.0;
 pub(crate) const ROW_INSET: f32 = 16.0;
+/// Base font size for standard GPUI controls (buttons, dropdown triggers/options,
+/// segmented items, slider readouts) authored for the 13 px reference scale.
+const CONTROL_FONT_SIZE: f32 = 12.0;
+/// Shared press-state opacity for non-primary buttons, card pills, and segmented items.
+const BUTTON_ACTIVE_OPACITY: f32 = 0.84;
 /// Shared width of right-column controls (dropdown triggers, steppers) so a card's
 /// controls form one aligned vertical rail.
 const CONTROL_RAIL_WIDTH: f32 = 164.0;
 /// Fixed, right-aligned slider readout column wide enough for localized mode + value labels.
 const SLIDER_VALUE_WIDTH: f32 = 144.0;
-// Stepper = 2 x 28px buttons + 46px readout + gaps/padding/border; it must fit the rail.
-const _: () = assert!(CONTROL_RAIL_WIDTH >= 28.0 * 2.0 + 46.0 + 8.0 + 4.0 + 2.0);
+const STEPPER_BUTTON_W: f32 = 28.0;
+const STEPPER_READOUT_MIN_W: f32 = 46.0;
+// Stepper = 2 x STEPPER_BUTTON_W buttons + STEPPER_READOUT_MIN_W readout + gaps/padding/border;
+// it must fit the rail.
+const _: () =
+    assert!(CONTROL_RAIL_WIDTH >= STEPPER_BUTTON_W * 2.0 + STEPPER_READOUT_MIN_W + 8.0 + 4.0 + 2.0);
 
 /// Rows kept alive in a virtualized searchable dropdown at once. A 10 000-city
 /// list costs ~10 row elements per keystroke instead of 10 000.
@@ -251,7 +264,65 @@ pub enum ButtonVariant {
     Destructive,
 }
 
+/// Opacity applied to a disabled interactive button; it also drops hover, focus and click handling.
 pub const DISABLED_OPACITY: f32 = 0.45;
+
+/// Semantic button size tiers shared across standard, card, and compact action buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ButtonSize {
+    Default,
+    Card,
+    Compact,
+}
+
+/// Geometry and typography metrics for one [`ButtonSize`] tier.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ButtonMetrics {
+    pub px: f32,
+    pub py: f32,
+    pub radius: f32,
+    pub font_size: f32,
+    pub min_height_base: Option<f32>,
+    pub min_height_inset: f32,
+}
+
+impl ButtonSize {
+    pub(crate) const fn metrics(self) -> ButtonMetrics {
+        match self {
+            Self::Default => ButtonMetrics {
+                px: 12.0,
+                py: 7.0,
+                radius: CONTROL_RADIUS,
+                font_size: CONTROL_FONT_SIZE,
+                min_height_base: None,
+                min_height_inset: 0.0,
+            },
+            Self::Card => ButtonMetrics {
+                px: 9.0,
+                py: 4.0,
+                radius: 7.0,
+                font_size: 11.5,
+                min_height_base: Some(28.0),
+                min_height_inset: 4.0,
+            },
+            Self::Compact => ButtonMetrics {
+                px: 7.0,
+                py: 4.0,
+                radius: 6.0,
+                font_size: 10.5,
+                min_height_base: Some(24.0),
+                min_height_inset: 3.0,
+            },
+        }
+    }
+}
+
+impl ButtonMetrics {
+    pub(crate) fn min_height(self) -> Option<f32> {
+        self.min_height_base
+            .map(|base| fonts::control_min_height(base, self.font_size, self.min_height_inset))
+    }
+}
 
 /// Callback invoked when a dropdown option is selected.
 pub type DropdownSelectHandler = std::rc::Rc<dyn Fn(&mut gpui::Window, &mut gpui::App)>;
