@@ -50,7 +50,7 @@ fn copilot_and_cursor_reset_time_uses_real_provider_data_only() {
     });
     let reset = crate::widgets::telemetry::ai::copilot_reset_text(&with_date_copilot);
     assert_ne!(reset, "—");
-    assert!(!reset.is_empty());
+    assert_ne!(reset, "");
 
     let cursor_nested = r#"{
         "planUsage": { "totalPercentUsed": 45.0, "resetAt": "2030-06-15T12:00:00Z" }
