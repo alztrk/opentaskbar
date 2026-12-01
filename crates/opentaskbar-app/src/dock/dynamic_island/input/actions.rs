@@ -436,7 +436,7 @@ impl DynamicIslandWindow {
                     WidgetChipSpec::AiDual { rows, .. } => rows.first().map(|row| {
                         let value = row.1.map_or_else(
                             || "—".to_owned(),
-                            |used| crate::widgets::format_percent((used * 100.0).round() as u32),
+                            |used| crate::widgets::format_percent((crate::design::remaining_quota_ratio(used) * 100.0).round() as u32),
                         );
                         truncate_line(&format!("{} {value}", row.0), 32)
                     }),
