@@ -80,7 +80,8 @@ impl SettingsView {
                     on_select: std::rc::Rc::new(move |_win, app| {
                         let _ = entity.update(app, |this, cx| {
                             this.open_dropdown = None;
-                            if target.is_some() && !widgets::registry::hardware_install_allowed(wid) {
+                            if target.is_some() && !widgets::registry::hardware_install_allowed(wid)
+                            {
                                 cx.notify();
                                 return;
                             }
