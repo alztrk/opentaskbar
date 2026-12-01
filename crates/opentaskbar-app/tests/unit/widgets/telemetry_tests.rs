@@ -358,17 +358,22 @@ fn ai_provider_refresh_resets_loading_with_cooldown_on_spawn_failure() {
 }
 
 #[test]
-fn recycle_bin_query_resets_in_flight_and_respects_ttl_on_spawn_failure() {
-    let full = AtomicBool::new(true);
-    let querying = AtomicBool::new(false);
-    let last_query_ms = AtomicU64::new(0);
+fn recycle_bin_query_handles_spawn_failure_completion_and_ttl() {
+    static FULL: AtomicBool = AtomicBool::new(true);
+    static QUERYING: AtomicBool = AtomicBool::new(false);
+    static LAST_QUERY_MS: AtomicU64 = AtomicU64::new(0);
+
+    FULL.store(true, Ordering::Release);
+    QUERYING.store(false, Ordering::Release);
+    LAST_QUERY_MS.store(0, Ordering::Release);
 
     let mut attempts = 0usize;
-    let cached = is_recycle_bin_non_empty_with_spawner(
+    let cached = is_recycle_bin_non_empty_with(
         10_000,
-        &full,
-        &querying,
-        &last_query_ms,
+        &FULL,
+        &QUERYING,
+        &LAST_QUERY_MS,
+        || (false, 10_005),
         |name, _work| {
             assert_eq!(name, "opentaskbar-bin-query");
             attempts += 1;
@@ -377,15 +382,16 @@ fn recycle_bin_query_resets_in_flight_and_respects_ttl_on_spawn_failure() {
     );
     assert!(cached);
     assert_eq!(attempts, 1);
-    assert!(!querying.load(Ordering::Acquire));
-    assert_eq!(last_query_ms.load(Ordering::Acquire), 10_000);
+    assert!(!QUERYING.load(Ordering::Acquire));
+    assert_eq!(LAST_QUERY_MS.load(Ordering::Acquire), 10_000);
 
     // Within the 5 s TTL cooldown, another call must not retry spawning.
-    let _ = is_recycle_bin_non_empty_with_spawner(
+    let _ = is_recycle_bin_non_empty_with(
         12_000,
-        &full,
-        &querying,
-        &last_query_ms,
+        &FULL,
+        &QUERYING,
+        &LAST_QUERY_MS,
+        || (false, 12_005),
         |_name, _work| {
             attempts += 1;
             Ok(())
@@ -394,29 +400,102 @@ fn recycle_bin_query_resets_in_flight_and_respects_ttl_on_spawn_failure() {
     assert_eq!(attempts, 1);
 
     // Once the TTL expires, a new spawn succeeds and holds `querying == true` until completion.
-    let _ = is_recycle_bin_non_empty_with_spawner(
+    let mut deferred_work: Option<Box<dyn FnOnce() + Send + 'static>> = None;
+    let _ = is_recycle_bin_non_empty_with(
         15_000,
-        &full,
-        &querying,
-        &last_query_ms,
-        |_name, _work| {
+        &FULL,
+        &QUERYING,
+        &LAST_QUERY_MS,
+        || (false, 15_020),
+        |_name, work| {
             attempts += 1;
+            deferred_work = Some(work);
             Ok(())
         },
     );
     assert_eq!(attempts, 2);
-    assert!(querying.load(Ordering::Acquire));
+    assert!(QUERYING.load(Ordering::Acquire));
 
     // Concurrent call while in flight must not spawn a duplicate worker.
-    let _ = is_recycle_bin_non_empty_with_spawner(
+    let _ = is_recycle_bin_non_empty_with(
         25_000,
-        &full,
-        &querying,
-        &last_query_ms,
+        &FULL,
+        &QUERYING,
+        &LAST_QUERY_MS,
+        || (true, 25_020),
         |_name, _work| {
             attempts += 1;
             Ok(())
         },
     );
     assert_eq!(attempts, 2);
+
+    // Running the spawned worker closure must update the injected state and release `querying`.
+    deferred_work.expect("worker closure captured")();
+    assert!(!FULL.load(Ordering::Acquire));
+    assert!(!QUERYING.load(Ordering::Acquire));
+    assert_eq!(LAST_QUERY_MS.load(Ordering::Acquire), 15_020);
+
+    // Within 5 s of completion, the refreshed value is returned without spawning.
+    let refreshed = is_recycle_bin_non_empty_with(
+        19_000,
+        &FULL,
+        &QUERYING,
+        &LAST_QUERY_MS,
+        || (true, 19_010),
+        |_name, _work| {
+            attempts += 1;
+            Ok(())
+        },
+    );
+    assert!(!refreshed);
+    assert_eq!(attempts, 2);
+}
+
+#[test]
+fn recycle_bin_query_concurrent_callers_recheck_ttl_after_gate() {
+    use std::sync::Barrier;
+    use std::sync::atomic::AtomicUsize;
+
+    static FULL: AtomicBool = AtomicBool::new(false);
+    static QUERYING: AtomicBool = AtomicBool::new(false);
+    static LAST_QUERY_MS: AtomicU64 = AtomicU64::new(0);
+    static SPAWN_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+    FULL.store(false, Ordering::Release);
+    QUERYING.store(false, Ordering::Release);
+    LAST_QUERY_MS.store(0, Ordering::Release);
+    SPAWN_COUNT.store(0, Ordering::Release);
+
+    let threads = 8usize;
+    let barrier = Arc::new(Barrier::new(threads));
+    let mut handles = Vec::with_capacity(threads);
+    for _ in 0..threads {
+        let barrier = Arc::clone(&barrier);
+        handles.push(std::thread::spawn(move || {
+            barrier.wait();
+            is_recycle_bin_non_empty_with(
+                50_000,
+                &FULL,
+                &QUERYING,
+                &LAST_QUERY_MS,
+                || (true, 50_005),
+                |_name, work| {
+                    SPAWN_COUNT.fetch_add(1, Ordering::AcqRel);
+                    // Complete synchronously so waiting threads could otherwise pass the
+                    // initial TTL check before observing the updated `LAST_QUERY_MS`.
+                    work();
+                    Ok(())
+                },
+            )
+        }));
+    }
+    for handle in handles {
+        handle.join().expect("worker thread must not panic");
+    }
+
+    assert_eq!(SPAWN_COUNT.load(Ordering::Acquire), 1);
+    assert!(FULL.load(Ordering::Acquire));
+    assert!(!QUERYING.load(Ordering::Acquire));
+    assert_eq!(LAST_QUERY_MS.load(Ordering::Acquire), 50_005);
 }
