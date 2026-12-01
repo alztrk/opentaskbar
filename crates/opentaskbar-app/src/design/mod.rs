@@ -295,15 +295,20 @@ pub fn meter_color(p: &Palette, ratio: f32) -> Rgb {
     }
 }
 
-/// Semantic threshold color for remaining-level bars like Battery (`<=15%` red, `<=30%` amber, `>30%` green).
+/// Remaining capacity: low is critical (<=25% red, <=50% warning, otherwise success).
 pub fn level_color(p: &Palette, ratio: f32) -> Rgb {
-    if ratio <= 0.15 {
+    if ratio <= 0.25 {
         p.danger
-    } else if ratio <= 0.30 {
+    } else if ratio <= 0.50 {
         p.warning
     } else {
         p.success
     }
+}
+
+/// Convert a provider's consumed quota into the remaining presentation ratio.
+pub fn remaining_quota_ratio(used: f32) -> f32 {
+    (1.0 - used).clamp(0.0, 1.0)
 }
 
 #[cfg(test)]
