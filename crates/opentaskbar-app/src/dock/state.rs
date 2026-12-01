@@ -254,7 +254,7 @@ pub(crate) struct GlassChipHover {
     pub(crate) started: Instant,
 }
 
-/// One folder stack drawn as its own native folder icon in the trailing group.
+/// One folder stack drawn as its own native folder icon.
 pub struct StackVisual {
     pub(crate) path: String,
     pub(crate) slide_x: f32,
@@ -541,6 +541,8 @@ pub struct DragState {
 /// once, before magnification or landing animations can change their geometry.
 pub(crate) struct ContentOrderDrag {
     pub(crate) source: layout::ContentItem,
+    pub(crate) pointer_x: f32,
+    pub(crate) scroll_offset: f32,
     pub(crate) cells: Vec<layout::ContentCell>,
     pub(crate) visible: Vec<String>,
     pub(crate) spans: Vec<(f32, f32)>,
@@ -551,13 +553,11 @@ pub(crate) struct ContentOrderDrag {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WidgetDragState {
-    pub(crate) widget_id: &'static str,
     pub(crate) origin_x: f32,
     pub(crate) current_x: f32,
     pub(crate) grab_offset_x: f32,
     pub(crate) active: bool,
     pub(crate) from_index: usize,
-    pub(crate) to_index: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -567,7 +567,6 @@ pub struct StackDragState {
     pub(crate) grab_offset_x: f32,
     pub(crate) active: bool,
     pub(crate) from_index: usize,
-    pub(crate) to_index: usize,
 }
 
 pub struct SlotVisuals {

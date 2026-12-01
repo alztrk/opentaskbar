@@ -294,7 +294,16 @@ impl DockState {
         if self.has_pending_hover_effect(now) {
             return true;
         }
-        if self.has_pending_chip_motion() {
+        if self.has_pending_chip_motion()
+            || self.stack_visuals.iter().any(|stack| {
+                stack.slide_x.abs() > SPRING_SLIDE.pos_eps
+                    || stack.slide_vel_x.abs() > SPRING_SLIDE.vel_eps
+            })
+            || self.widget_visuals.iter().any(|widget| {
+                widget.slide_x.abs() > SPRING_SLIDE.pos_eps
+                    || widget.slide_vel_x.abs() > SPRING_SLIDE.vel_eps
+            })
+        {
             return true;
         }
         if self.scroll_pan.is_none() && (self.scroll_target - self.scroll_offset).abs() > 0.3 {
@@ -308,7 +317,10 @@ impl DockState {
         }
         let active_drag = self.drag.filter(|d| d.active);
         let merge_target = active_drag.and_then(|d| d.merge_target);
-        let fisheye_on = fisheye_enabled(&self.settings) && active_drag.is_none();
+        let fisheye_on = fisheye_enabled(&self.settings)
+            && active_drag.is_none()
+            && !self.stack_drag.is_some_and(|drag| drag.active)
+            && !self.widget_drag.is_some_and(|drag| drag.active);
         let rest_sm = self.rest_scroll_metrics();
         let budget = self.fisheye_budget_at(now);
         let resting_centers = self.slot_centers(&rest_sm, true);
@@ -811,7 +823,7 @@ impl DockState {
     }
 
     pub(crate) fn has_pending_chip_motion(&self) -> bool {
-        self.widget_visuals.iter().any(|wv| {
+        self.content_order_drag.is_none() && self.widget_visuals.iter().any(|wv| {
             wv.compact_dips > 0.0
                 && ((wv.expand - self.chip_expand_target(wv.id)).abs() > SPRING_CHIP_EXPAND.pos_eps
                     || wv.expand_velocity.abs() > SPRING_CHIP_EXPAND.vel_eps)
@@ -821,6 +833,9 @@ impl DockState {
     /// Advances every opening or closing chip by `dt` and redraws the ones that
     /// moved. `None` snaps them to rest (animations disabled).
     pub(crate) fn step_chip_expansion(&mut self, dt: Option<f32>) -> bool {
+        if self.content_order_drag.is_some() {
+            return false;
+        }
         let mut moving = false;
         for index in 0..self.widget_visuals.len() {
             let wv = &self.widget_visuals[index];
@@ -1145,11 +1160,19 @@ impl DockState {
         // A newly enabled/removed widget changes the strip width; the window
         // must follow, or the pill stays clamped to the old window (bogus
         // overflow + scroll chevrons) until some unrelated resize happens.
-        let structure_changed = self.sync_widget_visuals();
+        let ordering = self.content_order_drag.is_some();
+        let structure_changed = !ordering && self.sync_widget_visuals();
         self.widget_runtime.tick(&self.settings);
         // The islands share this runtime: they only re-render what changed.
         if let Some(island) = &mut self.dynamic_island {
             island.tick();
+        }
+        if ordering {
+            let mut changed = false;
+            for index in 0..self.widget_visuals.len() {
+                changed |= self.paint_dock_widget_chip(index);
+            }
+            return changed;
         }
         self.update_widget_shrink();
         let mut changed = false;

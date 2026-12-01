@@ -628,10 +628,6 @@ impl DockState {
         self.slot_and_stack_widths(now).0
     }
 
-    pub(crate) fn stack_widths(&self, now: Instant) -> Vec<f32> {
-        self.slot_and_stack_widths(now).1
-    }
-
     pub(crate) fn stack_lift(&self, scale: f32) -> f32 {
         let max_scale = profile_max_scale_with_animations(&self.settings, &self.icon_animations)
             .min(self.session_max_scale);
@@ -916,8 +912,7 @@ impl DockState {
         self.shell_center_x_with(kind, sm, false)
     }
 
-    /// Same as `shell_center_x_in` for an explicit apps width (resting layouts
-    /// pass the unmagnified width so `InWidgets` Start matches its rest slot).
+    /// Same as `shell_center_x_in` for either resting or live content geometry.
     pub(crate) fn shell_center_x_with(
         &self,
         kind: ShellButton,
@@ -1027,8 +1022,7 @@ impl DockState {
         (tray, bin, widget_rects)
     }
 
-    /// Folder-stack cells, left to right in `stack_visuals` order (`0..len`).
-    /// Trailing layout: `| [Folder...] [PinnedTray...] [Tray] [Bin]`.
+    /// Folder-stack cells indexed by backing visual identity, with mixed placement.
     pub(crate) fn stack_rects_dips(&self) -> Vec<DipRect> {
         let count = self.stack_visuals.len();
         if count == 0 {
@@ -1106,8 +1100,8 @@ impl DockState {
     }
 
     /// DIP rect of a shell button, resolved from the *resting* layout so the
-    /// Start/Search anchors (and their flyouts) never follow a magnified,
-    /// shifted strip (P1-7). `None` means the button is hidden.
+    /// Start/Search anchors (and their flyouts) never follow magnification.
+    /// `None` means the button is hidden.
     pub(crate) fn shell_button_anchor_dips(&self, kind: ShellButton) -> Option<DipRect> {
         if !is_shell_button_visible(&self.settings, kind) {
             return None;

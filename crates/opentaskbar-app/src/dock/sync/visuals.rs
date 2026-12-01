@@ -13,7 +13,9 @@ impl DockState {
         // will never be ticked. Snap EVERY animated channel to target in one pass.
         if !self.animations_effective() {
             let previous_count = self.slots.len();
-            self.slots.retain(|slot| !slot.is_exiting());
+            if self.content_order_drag.is_none() {
+                self.slots.retain(|slot| !slot.is_exiting());
+            }
             if self.slots.len() != previous_count {
                 self.rebuild_visual_tree();
                 self.sync_window_bounds();
@@ -560,7 +562,7 @@ impl DockState {
         moving
     }
 
-    pub(crate) fn begin_content_order_drag(&mut self, source: layout::ContentItem) {
+    pub(crate) fn begin_content_order_drag(&mut self, source: layout::ContentItem, pointer_x: f32) {
         let now = Instant::now();
         let sm = self.rest_scroll_metrics();
         let (_, top, _, height) = self.rest_pill_geometry_at(now);
@@ -578,8 +580,11 @@ impl DockState {
             .iter()
             .map(|cell| (cell.rect.0, (cell.rect.2 - cell.rect.0).max(1.0)))
             .collect();
+        self.scroll_target = self.scroll_offset;
         self.content_order_drag = Some(ContentOrderDrag {
             source,
+            pointer_x,
+            scroll_offset: self.scroll_offset,
             cells,
             visible,
             spans,
@@ -617,11 +622,13 @@ impl DockState {
         }
     }
 
-    pub(crate) fn update_content_order_drag(&mut self, center: f32) {
+    pub(crate) fn update_content_order_drag(&mut self, pointer_x: f32) {
         let Some(drag) = self.content_order_drag.as_ref() else {
             return;
         };
-        let target = super::messages::input::drag_reorder_target(
+        let center = drag.cells[drag.from].center() + (pointer_x - drag.pointer_x)
+            + (self.scroll_offset - drag.scroll_offset);
+        let target = drag_reorder_target(
             &drag.spans,
             center,
             drag.target,
@@ -669,6 +676,11 @@ impl DockState {
             return;
         };
         if let Some(order) = drag.preview {
+            if let (layout::ContentItem::App(from), layout::ContentItem::App(to)) =
+                (drag.source, drag.cells[drag.target].item)
+            {
+                self.reorder_group_members(from, to);
+            }
             self.settings.dock_item_order = order;
             self.persist_pin_order();
         }
@@ -687,6 +699,18 @@ impl DockState {
     pub(crate) fn cancel_content_order_drag(&mut self) {
         if self.content_order_drag.take().is_some() {
             self.hover_rest_sm = None;
+            for slot in &mut self.slots {
+                slot.slide_x = 0.0;
+                slot.slide_vel_x = 0.0;
+            }
+            for stack in &mut self.stack_visuals {
+                stack.slide_x = 0.0;
+                stack.slide_vel_x = 0.0;
+            }
+            for widget in &mut self.widget_visuals {
+                widget.slide_x = 0.0;
+                widget.slide_vel_x = 0.0;
+            }
         }
     }
 
@@ -700,6 +724,8 @@ impl DockState {
             self.hover_mouse_x = None;
             self.hovered_idx = None;
             self.hovered_shell = None;
+            self.hovered_stack = None;
+            self.stack_hover_x = None;
             // `MainWindow.DragDrop`: only an external file drag hovering a
             // running app for 450 ms brings that app forward.
             if layout::drag_hover_allowed(external_file_drag_active()) {
@@ -714,14 +740,16 @@ impl DockState {
                 }
             }
         }
+        self.drag = Some(drag);
         if drag.active && !self.slots.is_empty() {
             let center_x = mx - drag.grab_offset_x;
             let mut spans = vec![(0.0, 0.0); self.slots.len()];
-            if let Some(order) = &self.content_order_drag {
-                for cell in &order.cells {
-                    if let layout::ContentItem::App(index) = cell.item {
-                        spans[index] = (cell.rect.0, cell.rect.2 - cell.rect.0);
-                    }
+            for cell in self.live_content_cells() {
+                if let layout::ContentItem::App(index) = cell.item {
+                    spans[index] = (
+                        cell.rect.0 + self.slots[index].slide_x,
+                        cell.rect.2 - cell.rect.0,
+                    );
                 }
             }
             let pinned_flags: Vec<bool> = self
@@ -752,7 +780,7 @@ impl DockState {
                         let _ = KillTimer(self.hwnd as HWND, TIMER_DRAG_MERGE);
                     }
                 }
-                self.update_content_order_drag(center_x);
+                self.update_content_order_drag(mx);
             }
         }
         self.drag = Some(drag);
@@ -846,6 +874,57 @@ impl DockState {
 
     /// Keeps a group's persisted member order in sync when a drag reorders two
     /// slots that belong to the same app group (`MainWindow.Groups`).
+    pub(crate) fn reorder_group_members(&mut self, from_idx: usize, to_idx: usize) {
+        let Some((from_path, to_path)) = self
+            .slots
+            .get(from_idx)
+            .zip(self.slots.get(to_idx))
+            .map(|(a, b)| (a.launch_path.clone(), b.launch_path.clone()))
+        else {
+            return;
+        };
+        let Some(group_id) = self
+            .settings
+            .app_groups
+            .iter()
+            .find(|group| {
+                group
+                    .executable_paths
+                    .iter()
+                    .any(|path| path.eq_ignore_ascii_case(&from_path))
+            })
+            .map(|group| group.id.clone())
+        else {
+            return;
+        };
+        let Some(group) = self
+            .settings
+            .app_groups
+            .iter_mut()
+            .find(|group| group.id == group_id)
+        else {
+            return;
+        };
+        if !group
+            .executable_paths
+            .iter()
+            .any(|path| path.eq_ignore_ascii_case(&to_path))
+        {
+            return;
+        }
+        let from = group
+            .executable_paths
+            .iter()
+            .position(|path| path.eq_ignore_ascii_case(&from_path));
+        let to = group
+            .executable_paths
+            .iter()
+            .position(|path| path.eq_ignore_ascii_case(&to_path));
+        if let (Some(from), Some(to)) = (from, to) {
+            group.executable_paths = group_reorder(&group.executable_paths, from, to);
+        }
+    }
+
     pub(crate) fn persist_pin_order(&mut self) {
         let order: Vec<String> = self
             .live_content_cells()
@@ -862,10 +941,12 @@ impl DockState {
             })
             .collect();
         self.settings.pin_order = Some(order);
-        let _ = opentaskbar_core::settings::save_to(
-            &opentaskbar_core::settings::settings_path(),
-            &self.settings,
-        );
+        if let Err(error) = settings::save_to(&settings::settings_path(), &self.settings) {
+            opentaskbar_core::log::error(format!("Could not save dock settings: {error}"));
+        } else if self.reload_msg != 0 {
+            // SAFETY: PostMessageW queues the existing settings-reload notification.
+            unsafe { PostMessageW(HWND_BROADCAST, self.reload_msg, self.hwnd, 0) };
+        }
     }
 
     pub(crate) fn finish_drag(&mut self) -> bool {
