@@ -739,7 +739,18 @@
     "GlassRimNone": "Geen",
     "GlassNoiseLabel": "Glasruis",
     "QuickThemeSwitcher": "Snelle themawisselaar",
-    "QuickThemeSwitcherHint": "Wissel met één klik tussen uw favoriete thema's."
+    "QuickThemeSwitcherHint": "Wissel met één klik tussen uw favoriete thema's.",
+    "MediaLive": "Live",
+    "MediaAdaptiveBackground": "Adaptieve achtergrond",
+    "MediaAdaptiveBackgroundDescription": "Haalt dominante kleuren uit de albumhoes voor de achtergrond van de mediakaart.",
+    "MediaAnimatedGradient": "Geanimeerd verloop",
+    "MediaAnimatedGradientDescription": "Animeert de achtergrondverlooplagen achter de mediabediening vloeiend.",
+    "MediaAnimationSpeed": "Animatiesnelheid",
+    "MediaAnimationSpeedDescription": "Past aan hoe snel het achtergrondverloop beweegt.",
+    "MediaColorIntensity": "Kleurintensiteit",
+    "MediaColorIntensityDescription": "Regelt de zichtbaarheid van de uit de albumhoes gehaalde achtergrondkleuren.",
+    "MediaPauseWhenIdle": "Animatie pauzeren bij inactiviteit",
+    "MediaPauseWhenIdleDescription": "Pauzeert de achtergrondanimatie wanneer het afspelen is gepauzeerd."
   },
   "widgets": {
     "DynamicIslandReplaceVolumeOsd": "De volume-indicator van Windows vervangen",

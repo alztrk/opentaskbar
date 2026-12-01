@@ -24,6 +24,7 @@ pub mod diagnostics;
 pub mod focus_break;
 pub mod hover;
 pub mod lyrics;
+pub mod media_ambient;
 pub mod media_ext;
 pub mod registry;
 pub mod speedtest;

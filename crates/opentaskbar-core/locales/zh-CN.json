@@ -739,7 +739,18 @@
     "GlassRimNone": "无",
     "GlassNoiseLabel": "玻璃噪点",
     "QuickThemeSwitcher": "快速主题切换",
-    "QuickThemeSwitcherHint": "一键切换您最喜欢的主题。"
+    "QuickThemeSwitcherHint": "一键切换您最喜欢的主题。",
+    "MediaLive": "直播",
+    "MediaAdaptiveBackground": "自适应背景",
+    "MediaAdaptiveBackgroundDescription": "从专辑封面提取主色调作为媒体卡片背景。",
+    "MediaAnimatedGradient": "动态渐变",
+    "MediaAnimatedGradientDescription": "在媒体控件后方平滑动态呈现环境渐变图层。",
+    "MediaAnimationSpeed": "动画速度",
+    "MediaAnimationSpeedDescription": "调节环境背景渐变的移动速度。",
+    "MediaColorIntensity": "色彩强度",
+    "MediaColorIntensityDescription": "控制从专辑封面提取的背景色彩可见度。",
+    "MediaPauseWhenIdle": "暂停播放时停止动画",
+    "MediaPauseWhenIdleDescription": "媒体暂停播放时自动暂停背景渐变动画。"
   },
   "widgets": {
     "DynamicIslandReplaceVolumeOsd": "替换 Windows 音量浮层",

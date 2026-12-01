@@ -739,7 +739,18 @@
     "GlassRimNone": "Yok",
     "GlassNoiseLabel": "Cam greni",
     "QuickThemeSwitcher": "Hızlı tema değiştirici",
-    "QuickThemeSwitcherHint": "Favori temalarınız arasında tek tıkla geçin."
+    "QuickThemeSwitcherHint": "Favori temalarınız arasında tek tıkla geçin.",
+    "MediaLive": "Canlı",
+    "MediaAdaptiveBackground": "Uyarlanabilir arka plan",
+    "MediaAdaptiveBackgroundDescription": "Medya kartı arka planı için albüm kapağından baskın renkleri çıkarır.",
+    "MediaAnimatedGradient": "Hareketli gradyan",
+    "MediaAnimatedGradientDescription": "Medya kontrollerinin arkasındaki ortam gradyan katmanlarını yumuşakça hareket ettirir.",
+    "MediaAnimationSpeed": "Animasyon hızı",
+    "MediaAnimationSpeedDescription": "Ortam arka plan gradyanının hareket hızını ayarlar.",
+    "MediaColorIntensity": "Renk yoğunluğu",
+    "MediaColorIntensityDescription": "Albüm kapağından çıkarılan arka plan renklerinin görünürlüğünü kontrol eder.",
+    "MediaPauseWhenIdle": "Duraklatıldığında animasyonu durdur",
+    "MediaPauseWhenIdleDescription": "Oynatma duraklatıldığında ortam arka plan animasyonunu durdurur."
   },
   "widgets": {
     "DynamicIslandReplaceVolumeOsd": "Windows ses düzeyi göstergesini değiştir",
