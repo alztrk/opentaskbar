@@ -598,13 +598,14 @@ pub fn empty_recycle_bin() {
     let _ = std::thread::Builder::new()
         .name("opentaskbar-empty-bin".into())
         .spawn(|| unsafe {
-            let _ = SHEmptyRecycleBinW(
+            let result = SHEmptyRecycleBinW(
                 std::ptr::null_mut(),
                 std::ptr::null(),
                 SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
             );
-            // Invalidate the TTL so the very next hover refresh re-queries the now-empty
-            // bin instead of showing the stale "full" state for up to 5 s.
+            if result == 0 {
+                RECYCLE_BIN_FULL.store(false, Ordering::Release);
+            }
             RECYCLE_BIN_LAST_QUERY_MS.store(0, Ordering::Release);
         });
 }
