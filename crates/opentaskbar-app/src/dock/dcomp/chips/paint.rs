@@ -105,7 +105,6 @@ impl DcompEngine {
         let stroke = self.round_stroke.clone();
 
         let div_c = color_rgba(pal.border_rgb.0, pal.border_rgb.1, pal.border_rgb.2, 0.85);
-        let (sel_fill_c, sel_stroke_c) = chip_selection_colors(&pal, is_dark);
         let surf_sel_c = if is_dark {
             color_rgba(0xff, 0xff, 0xff, 0.08)
         } else {
@@ -1304,7 +1303,7 @@ impl DcompEngine {
                 } => {
                     draw_card(border_rgb)?;
                     let hint = crate::widgets::chip_media_hint();
-                    let art_sz = 28.0_f32.min(height_dips - 12.0).max(16.0);
+                    let art_sz = 28.0_f32.min(height_dips - 20.0).max(14.0);
                     let art_y = if hint.has_media { ((height_dips - 14.0 - art_sz) * 0.5).max(3.0) } else { cy - art_sz * 0.5 };
                     let art_rect = rect(7.0, art_y, 7.0 + art_sz, art_y + art_sz);
                     let art_rr = D2D1_ROUNDED_RECT { rect: art_rect, radiusX: 7.0, radiusY: 7.0 };
@@ -1421,8 +1420,9 @@ impl DcompEngine {
                     } else {
                         let controls_l = (width_dips - 88.0).max(info_l + 24.0);
                         let mid = (height_dips - 14.0) * 0.50;
-                        draw_text(title, &fmt_11_b_l, rect(info_l, 3.0, controls_l - 6.0, mid + 3.0), &p_brush);
-                        if !artist.is_empty() {
+                        let title_bottom = if height_dips >= 46.0 && !artist.is_empty() { mid + 3.0 } else { height_dips - 14.0 };
+                        draw_text(title, &fmt_11_b_l, rect(info_l, 3.0, controls_l - 6.0, title_bottom), &p_brush);
+                        if height_dips >= 46.0 && !artist.is_empty() {
                             draw_text(artist, &fmt_10_l, rect(info_l, mid + 2.0, controls_l - 6.0, height_dips - 12.0), &s_brush);
                         }
 
