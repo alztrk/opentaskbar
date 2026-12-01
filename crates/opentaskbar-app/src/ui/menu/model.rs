@@ -294,12 +294,8 @@ pub fn should_close_submenu(
             return false;
         }
     }
-    if elapsed_ms_since_open.is_some_and(|ms| ms <= grace_ms)
-        && parent_rect.is_some_and(|r| pt_in_rect(&r, x, y))
-    {
-        return false;
-    }
-    true
+    !(elapsed_ms_since_open.is_some_and(|ms| ms <= grace_ms)
+        && parent_rect.is_some_and(|r| pt_in_rect(&r, x, y)))
 }
 
 /// Row indices that can receive keyboard selection. Separators are skipped so
