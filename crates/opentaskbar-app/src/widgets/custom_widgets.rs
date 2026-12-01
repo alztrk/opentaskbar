@@ -71,6 +71,10 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MAX_BACKOFF_SECS: u64 = 60;
 /// A single NDJSON reply must fit in this budget; oversized lines are rejected.
 const MAX_REPLY_LINE_BYTES: usize = 512 * 1024;
+const STDERR_READ_CHUNK_BYTES: usize = 4096;
+const MAX_STDERR_LINE_BYTES: usize = 8 * 1024;
+const STDERR_LOG_BURST: u8 = 8;
+const STDERR_LOG_REFILL_INTERVAL: Duration = Duration::from_secs(1);
 /// In-band secret requests have their own budget, independent of reply attempts.
 const MAX_SECRET_REQUESTS: u32 = 8;
 const MAX_REPLY_ATTEMPTS: u32 = 4;
@@ -823,11 +827,12 @@ fn ensure_child(id: &str, spec: &CustomWidgetSpec, state: &mut SidecarState) -> 
         let _ = std::thread::Builder::new()
             .name(format!("otb-widget-stderr-{id}"))
             .spawn(move || {
-                let mut reader = BufReader::new(stderr);
-                let mut line = String::new();
-                while reader.read_line(&mut line).unwrap_or(0) > 0 {
-                    opentaskbar_core::log::error(format!("[widget:{widget_id}] {}", line.trim()));
-                    line.clear();
+                if let Err(error) = consume_stderr(stderr, &widget_id, |message| {
+                    opentaskbar_core::log::error(message);
+                }) {
+                    opentaskbar_core::log::warn(format!(
+                        "[widget:{widget_id}] stderr reader failed: {error}"
+                    ));
                 }
             });
     }
@@ -836,6 +841,138 @@ fn ensure_child(id: &str, spec: &CustomWidgetSpec, state: &mut SidecarState) -> 
         stdout: BufReader::new(stdout),
     });
     Ok(())
+}
+
+struct StderrLogLimiter {
+    tokens: u8,
+    last_refill: Instant,
+    suppressed_lines: u64,
+    suppression_notice_emitted: bool,
+}
+
+impl StderrLogLimiter {
+    fn new(now: Instant) -> Self {
+        Self {
+            tokens: STDERR_LOG_BURST,
+            last_refill: now,
+            suppressed_lines: 0,
+            suppression_notice_emitted: false,
+        }
+    }
+
+    fn refill(&mut self, now: Instant) {
+        let elapsed = now.saturating_duration_since(self.last_refill).as_secs()
+            / STDERR_LOG_REFILL_INTERVAL.as_secs();
+        if elapsed == 0 {
+            return;
+        }
+        let available = (STDERR_LOG_BURST - self.tokens) as u64;
+        let added = elapsed.min(available);
+        self.tokens += added as u8;
+        if self.tokens == STDERR_LOG_BURST {
+            self.last_refill = now;
+        } else {
+            self.last_refill += STDERR_LOG_REFILL_INTERVAL * added as u32;
+        }
+    }
+
+    fn permit(&mut self, now: Instant, widget_id: &str, emit: &mut impl FnMut(String)) -> bool {
+        self.refill(now);
+        if self.tokens > 0 {
+            self.tokens -= 1;
+            return true;
+        }
+
+        self.suppressed_lines = self.suppressed_lines.saturating_add(1);
+        if !self.suppression_notice_emitted {
+            emit(format!(
+                "[widget:{widget_id}] stderr rate limit reached; additional output is suppressed"
+            ));
+            self.suppression_notice_emitted = true;
+        }
+        false
+    }
+
+    fn finish(&mut self, widget_id: &str, emit: &mut impl FnMut(String)) {
+        if self.suppressed_lines > 0 {
+            emit(format!(
+                "[widget:{widget_id}] suppressed {} stderr lines due to rate limiting",
+                self.suppressed_lines
+            ));
+            self.suppressed_lines = 0;
+        }
+    }
+}
+
+fn emit_stderr_line(
+    bytes: &[u8],
+    truncated: bool,
+    widget_id: &str,
+    limiter: &mut StderrLogLimiter,
+    emit: &mut impl FnMut(String),
+) {
+    if !limiter.permit(Instant::now(), widget_id, emit) {
+        return;
+    }
+    let text = String::from_utf8_lossy(bytes);
+    let text = text.trim();
+    let truncation_marker = if truncated { " [truncated]" } else { "" };
+    emit(format!("[widget:{widget_id}] {text}{truncation_marker}"));
+}
+
+/// Drains stderr with fixed-size storage, even when a sidecar never writes a newline.
+fn consume_stderr(
+    mut reader: impl Read,
+    widget_id: &str,
+    mut emit: impl FnMut(String),
+) -> std::io::Result<()> {
+    let mut limiter = StderrLogLimiter::new(Instant::now());
+    let mut read_buffer = [0; STDERR_READ_CHUNK_BYTES];
+    let mut line_buffer = [0; MAX_STDERR_LINE_BYTES];
+    let mut line_len = 0;
+    let mut discarding_long_line = false;
+
+    loop {
+        let read = reader.read(&mut read_buffer)?;
+        if read == 0 {
+            if !discarding_long_line && line_len > 0 {
+                emit_stderr_line(
+                    &line_buffer[..line_len],
+                    false,
+                    widget_id,
+                    &mut limiter,
+                    &mut emit,
+                );
+            }
+            limiter.finish(widget_id, &mut emit);
+            return Ok(());
+        }
+
+        for &byte in &read_buffer[..read] {
+            if byte == b'\n' {
+                if !discarding_long_line {
+                    emit_stderr_line(
+                        &line_buffer[..line_len],
+                        false,
+                        widget_id,
+                        &mut limiter,
+                        &mut emit,
+                    );
+                }
+                line_len = 0;
+                discarding_long_line = false;
+            } else if !discarding_long_line {
+                if line_len < MAX_STDERR_LINE_BYTES {
+                    line_buffer[line_len] = byte;
+                    line_len += 1;
+                } else {
+                    emit_stderr_line(&line_buffer, true, widget_id, &mut limiter, &mut emit);
+                    line_len = 0;
+                    discarding_long_line = true;
+                }
+            }
+        }
+    }
 }
 
 /// Reads one bounded NDJSON line. An oversized / unterminated line is an error, never an

@@ -3,6 +3,80 @@
 use super::*;
 
 #[test]
+fn stderr_reader_truncates_long_lines_and_drains_unterminated_output() {
+    let mut input = vec![b'x'; MAX_STDERR_LINE_BYTES + 32];
+    input.push(b'\n');
+    input.extend(vec![b'y'; MAX_STDERR_LINE_BYTES + 32]);
+    let mut reader = std::io::Cursor::new(input);
+    let total_bytes = reader.get_ref().len() as u64;
+    let mut messages = Vec::new();
+
+    consume_stderr(&mut reader, "test", |message| messages.push(message)).unwrap();
+
+    assert_eq!(reader.position(), total_bytes);
+    assert_eq!(messages.len(), 2);
+    assert!(
+        messages
+            .iter()
+            .all(|message| message.ends_with("[truncated]"))
+    );
+    assert!(messages.iter().all(|message| {
+        message.len() <= "[widget:test] ".len() + MAX_STDERR_LINE_BYTES + " [truncated]".len()
+    }));
+}
+
+#[test]
+fn stderr_reader_preserves_normal_errors_and_handles_invalid_utf8_and_eof() {
+    let mut reader = std::io::Cursor::new(b"\xffpermission denied\r\npartial error".to_vec());
+    let mut messages = Vec::new();
+
+    consume_stderr(&mut reader, "test", |message| messages.push(message)).unwrap();
+
+    assert_eq!(messages.len(), 2);
+    assert!(messages[0].contains('\u{fffd}'));
+    assert!(messages[0].ends_with("permission denied"));
+    assert_eq!(messages[1], "[widget:test] partial error");
+
+    let mut empty_messages = Vec::new();
+    consume_stderr(std::io::Cursor::new([]), "test", |message| {
+        empty_messages.push(message);
+    })
+    .unwrap();
+    assert!(empty_messages.is_empty());
+}
+
+#[test]
+fn stderr_rate_limiter_bounds_memory_and_suppresses_intense_output() {
+    let now = Instant::now();
+    let mut limiter = StderrLogLimiter::new(now);
+    let mut messages = Vec::new();
+
+    for _ in 0..100_000 {
+        if limiter.permit(now, "test", &mut |message| messages.push(message)) {
+            messages.push("stderr line".to_owned());
+        }
+    }
+    let refilled_at = now + STDERR_LOG_REFILL_INTERVAL;
+    assert!(limiter.permit(refilled_at, "test", &mut |message| messages.push(message)));
+    messages.push("refilled stderr line".to_owned());
+    limiter.finish("test", &mut |message| messages.push(message));
+
+    assert!(std::mem::size_of::<StderrLogLimiter>() <= 32);
+    assert_eq!(messages.len(), STDERR_LOG_BURST as usize + 3);
+    assert!(messages[STDERR_LOG_BURST as usize].contains("rate limit reached"));
+    assert_eq!(
+        messages[STDERR_LOG_BURST as usize + 1],
+        "refilled stderr line"
+    );
+    assert!(
+        messages
+            .last()
+            .unwrap()
+            .contains("suppressed 99992 stderr lines")
+    );
+}
+
+#[test]
 fn shared_watchdog_worker_fires_due_entries() {
     // One worker thread must expire a due entry without any per-request sleeper thread.
     let sidecar = Arc::new(Sidecar::new());
@@ -452,13 +526,14 @@ fn invalidated_sidecar_discards_late_replies() {
 }
 
 #[test]
-fn sidecar_process_round_trip() {
+fn sidecar_process_round_trip_while_draining_oversized_stderr() {
     let _guard = crate::design::theme::theme_test_guard();
     let dir = TestDir::new(&unique_test_tag("sidecar"));
     let script = dir.path().join("sidecar.ps1");
     std::fs::write(
             &script,
-            r#"while (($line = [Console]::In.ReadLine()) -ne $null) {
+            r#"[Console]::Error.Write(('x' * 1048576))
+while (($line = [Console]::In.ReadLine()) -ne $null) {
     $msg = $line | ConvertFrom-Json
     if ($msg.cmd -eq 'poll') {
         '{"protocol":1,"seq":' + $msg.seq + ',"chip":{"label":"TEMP","value":"42","ratio":0.5},"flyout":{"title":"TEMP","blocks":[{"kind":"stat","label":"Kur","value":"42"}]}}'
