@@ -295,6 +295,18 @@ fn generic_icon_cache() -> &'static RwLock<BoundedIconCache<RawIcon>> {
     })
 }
 
+fn lock_bounded_cache_write<V: IconEntryBytes>(
+    lock: &RwLock<BoundedIconCache<V>>,
+) -> std::sync::RwLockWriteGuard<'_, BoundedIconCache<V>> {
+    lock.write().unwrap_or_else(|poisoned| {
+        // A panic mid-update may have left `bytes` out of step with `entries`.
+        let mut guard = poisoned.into_inner();
+        guard.recompute_bytes();
+        lock.clear_poison();
+        guard
+    })
+}
+
 fn current_pack_rev() -> u64 {
     if !super::icon_pack::theme_application_icons_enabled() {
         return 0;
@@ -1787,11 +1799,7 @@ pub fn instant_generic_icon_for_path(path: &Path, is_dir: bool) -> Option<(u32, 
     }?;
 
     {
-        let mut guard = generic_icon_cache().write().unwrap_or_else(|poisoned| {
-            let mut guard = poisoned.into_inner();
-            guard.recompute_bytes();
-            guard
-        });
+        let mut guard = lock_bounded_cache_write(generic_icon_cache());
         guard.insert(key, extracted.clone());
     }
     Some(raw_to_tuple(extracted))
@@ -2378,6 +2386,36 @@ mod bounded_cache_tests {
             (guard.retained_bytes(), actual)
         };
         assert_eq!(retained, actual);
+    }
+
+    #[test]
+    // Intentionally panics while holding the write guard to poison the RwLock.
+    #[allow(clippy::significant_drop_tightening)]
+    fn poisoned_write_lock_recomputes_bytes_and_clears_poison() {
+        let cache = Arc::new(RwLock::new(BoundedIconCache::new(8, 256)));
+        let poison_handle = {
+            let cache = Arc::clone(&cache);
+            std::thread::spawn(move || {
+                let mut guard = cache.write().unwrap();
+                guard.insert(".txt".to_owned(), icon(24));
+                // Simulate a panic mid-update that left `bytes` inconsistent.
+                guard.bytes = 999;
+                panic!("simulated panic while holding write lock");
+            })
+        };
+        assert!(poison_handle.join().is_err());
+        assert!(cache.is_poisoned());
+
+        let (recovered_bytes, after_insert_bytes) = {
+            let mut guard = lock_bounded_cache_write(&cache);
+            let recovered = guard.retained_bytes();
+            guard.insert(".md".to_owned(), icon(16));
+            (recovered, guard.retained_bytes())
+        };
+        assert_eq!(recovered_bytes, 24);
+        assert_eq!(after_insert_bytes, 40);
+        assert!(!cache.is_poisoned());
+        assert!(cache.write().is_ok());
     }
 
     #[test]
