@@ -17,6 +17,9 @@ impl DockState {
         // modal picker instead of leaving a stale snapshot on screen.
         window_picker::request_close_all();
         let next = settings::load_from(&settings::settings_path());
+        if self.settings != next {
+            self.cancel_widget_or_stack_drag();
+        }
         if monitor_topology_changed(&self.settings, &next)
             || ((self.settings.show_on_all_monitors || !self.monitor.is_primary)
                 && (self.settings.auto_hide != next.auto_hide))

@@ -9,6 +9,71 @@ use crate::dock::layout::*;
 // Ordering (reference DockItemOrdering).
 // ---------------------------------------------------------------------------
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ContentItem {
+    App(usize),
+    Stack(usize),
+    Widget(usize),
+    Start,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ContentCell {
+    pub(crate) item: ContentItem,
+    pub(crate) token: String,
+    pub(crate) rect: crate::dock::DipRect,
+}
+
+impl ContentCell {
+    pub(crate) fn center(&self) -> f32 {
+        (self.rect.0 + self.rect.2) * 0.5
+    }
+}
+
+pub(crate) fn content_token_matches(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+        || a.strip_prefix("widget:")
+            .zip(b.strip_prefix("widget:"))
+            .is_some_and(|(a, b)| widget_order_matches(a, b))
+}
+
+/// Reassign content cells to persisted order while retaining the original
+/// spacing, total extent and the reserved Start position. The gap separating
+/// split islands remains at the same boundary, not attached to a moving item.
+pub(crate) fn ordered_content_cells(
+    mut cells: Vec<ContentCell>,
+    saved: &[String],
+) -> Vec<ContentCell> {
+    if cells.len() < 2 || saved.is_empty() {
+        return cells;
+    }
+    let mut left = cells[0].rect.0;
+    let gaps: Vec<f32> = cells
+        .windows(2)
+        .map(|pair| pair[1].rect.0 - pair[0].rect.2)
+        .collect();
+    let start = cells
+        .iter()
+        .position(|cell| cell.item == ContentItem::Start)
+        .map(|index| (index, cells.remove(index)));
+    cells.sort_by_key(|cell| {
+        saved
+            .iter()
+            .position(|token| content_token_matches(token, &cell.token))
+            .unwrap_or(usize::MAX)
+    });
+    if let Some((index, cell)) = start {
+        cells.insert(index, cell);
+    }
+    for (index, cell) in cells.iter_mut().enumerate() {
+        let width = cell.rect.2 - cell.rect.0;
+        cell.rect.0 = left;
+        cell.rect.2 = left + width;
+        left = cell.rect.2 + gaps.get(index).copied().unwrap_or(0.0);
+    }
+    cells
+}
+
 pub const PINNED_LEAD_TOKENS: [&str; 3] = ["start", "search", "taskview"];
 pub const PINNED_TRAIL_TOKENS: [&str; 2] = ["tray", "bin"];
 

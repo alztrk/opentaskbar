@@ -54,6 +54,10 @@ impl DockState {
                 };
                 slot.indicator_active_vel = 0.0;
             }
+            for widget in &mut self.widget_visuals {
+                widget.slide_x = 0.0;
+                widget.slide_vel_x = 0.0;
+            }
             self.step_chip_expansion(None);
             self.hover_effects.clear();
             self.shell_scales = [1.0; 3];
@@ -70,6 +74,8 @@ impl DockState {
             for (idx, sv) in self.stack_visuals.iter_mut().enumerate() {
                 sv.scale = 1.0;
                 sv.scale_velocity = 0.0;
+                sv.slide_x = 0.0;
+                sv.slide_vel_x = 0.0;
                 sv.press_scale = if self.pressed_stack == Some(idx) {
                     0.86
                 } else {
@@ -109,7 +115,7 @@ impl DockState {
             self.last_frame = None;
             return false;
         }
-        if self.drag.is_none() {
+        if self.drag.is_none() && self.stack_drag.is_none() && self.widget_drag.is_none() {
             let previous_count = self.slots.len();
             self.slots.retain(|slot| {
                 !slot.is_exiting()
@@ -516,6 +522,12 @@ impl DockState {
             );
         }
 
+        for stack in &mut self.stack_visuals {
+            moving |= step_scalar_spring(&mut stack.slide_x, &mut stack.slide_vel_x, 0.0, dt, SPRING_SLIDE);
+        }
+        for widget in &mut self.widget_visuals {
+            moving |= step_scalar_spring(&mut widget.slide_x, &mut widget.slide_vel_x, 0.0, dt, SPRING_SLIDE);
+        }
         moving |= self.step_chip_expansion(Some(dt));
         moving |= self.has_pending_hover_effect(now);
 
@@ -531,6 +543,118 @@ impl DockState {
             self.last_frame = None;
         }
         moving
+    }
+
+    pub(crate) fn begin_content_order_drag(&mut self, source: layout::ContentItem) {
+        let now = Instant::now();
+        let sm = self.rest_scroll_metrics();
+        let (_, top, _, height) = self.rest_pill_geometry_at(now);
+        let cells: Vec<_> = self
+            .content_cells(&sm, top, height, now, true)
+            .into_iter()
+            .filter(|cell| cell.item != layout::ContentItem::Start)
+            .filter(|cell| !matches!(cell.item, layout::ContentItem::App(index) if self.slots[index].is_exiting()))
+            .collect();
+        let Some(from) = cells.iter().position(|cell| cell.item == source) else {
+            return;
+        };
+        let visible = cells.iter().map(|cell| cell.token.clone()).collect();
+        let spans = cells.iter().map(|cell| (cell.rect.0, (cell.rect.2 - cell.rect.0).max(1.0))).collect();
+        self.content_order_drag = Some(ContentOrderDrag {
+            source,
+            cells,
+            visible,
+            spans,
+            from,
+            target: from,
+            preview: None,
+        });
+    }
+
+    fn live_content_cells(&self) -> Vec<layout::ContentCell> {
+        let now = Instant::now();
+        let (left, top, width, height) = self.live_pill_geometry_at(now);
+        let sm = self.scroll_metrics_for_pill_at(left, width, now);
+        self.content_cells(&sm, top, height, now, false)
+    }
+
+    fn slide_content_item(&mut self, item: layout::ContentItem, delta: f32) {
+        match item {
+            layout::ContentItem::App(index) => {
+                if let Some(slot) = self.slots.get_mut(index) {
+                    slot.slide_x += delta;
+                }
+            }
+            layout::ContentItem::Stack(index) => {
+                if let Some(stack) = self.stack_visuals.get_mut(index) {
+                    stack.slide_x += delta;
+                }
+            }
+            layout::ContentItem::Widget(index) => {
+                if let Some(widget) = self.widget_visuals.get_mut(index) {
+                    widget.slide_x += delta;
+                }
+            }
+            layout::ContentItem::Start => {}
+        }
+    }
+
+    pub(crate) fn update_content_order_drag(&mut self, center: f32) {
+        let Some(drag) = self.content_order_drag.as_ref() else {
+            return;
+        };
+        let target = super::messages::input::drag_reorder_target(
+            &drag.spans, center, drag.target, DRAG_THRESHOLD_PX,
+        );
+        if target == drag.target {
+            return;
+        }
+        let source = drag.source;
+        let insertion = target + usize::from(target > drag.from);
+        let moved = &drag.visible[drag.from];
+        let saved: Vec<String> = self.settings.dock_item_order.iter().map(|token| {
+            drag.visible.iter().find(|visible| layout::content_token_matches(token, visible))
+                .cloned().unwrap_or_else(|| token.clone())
+        }).collect();
+        let preview = layout::move_visible_item(&saved, &drag.visible, moved, insertion);
+        let before = self.live_content_cells();
+        if let Some(drag) = self.content_order_drag.as_mut() {
+            drag.target = target;
+            drag.preview = Some(preview);
+        }
+        if self.animations_effective() {
+            for next in self.live_content_cells() {
+                if next.item != source
+                    && let Some(previous) = before.iter().find(|previous| previous.item == next.item)
+                {
+                    self.slide_content_item(next.item, previous.center() - next.center());
+                }
+            }
+        }
+        self.ensure_animation();
+    }
+
+    pub(crate) fn finish_content_order_drag(&mut self, center: f32) {
+        let Some(drag) = self.content_order_drag.take() else {
+            return;
+        };
+        if let Some(order) = drag.preview {
+            self.settings.dock_item_order = order;
+            self.persist_pin_order();
+        }
+        self.hover_rest_sm = None;
+        if self.animations_effective()
+            && let Some(cell) = self.live_content_cells().into_iter().find(|cell| cell.item == drag.source)
+        {
+            self.slide_content_item(drag.source, (center - cell.center()).clamp(-600.0, 600.0));
+        }
+        self.ensure_animation();
+    }
+
+    pub(crate) fn cancel_content_order_drag(&mut self) {
+        if self.content_order_drag.take().is_some() {
+            self.hover_rest_sm = None;
+        }
     }
 
     pub(crate) fn update_drag(&mut self, mx: f32) {
@@ -559,13 +683,14 @@ impl DockState {
         }
         if drag.active && !self.slots.is_empty() {
             let center_x = mx - drag.grab_offset_x;
-            let sm = self.live_scroll_metrics();
-            let centers = self.slot_centers(&sm, true);
-            let cell_w = self.size_profile().cell;
-            let spans: Vec<(f32, f32)> = centers
-                .iter()
-                .map(|&center| (center - cell_w * 0.5, cell_w))
-                .collect();
+            let mut spans = vec![(0.0, 0.0); self.slots.len()];
+            if let Some(order) = &self.content_order_drag {
+                for cell in &order.cells {
+                    if let layout::ContentItem::App(index) = cell.item {
+                        spans[index] = (cell.rect.0, cell.rect.2 - cell.rect.0);
+                    }
+                }
+            }
             let pinned_flags: Vec<bool> = self
                 .slots
                 .iter()
@@ -594,28 +719,7 @@ impl DockState {
                         let _ = KillTimer(self.hwnd as HWND, TIMER_DRAG_MERGE);
                     }
                 }
-                // Hysteresis stops the insertion caret flickering between neighbours.
-                let target =
-                    insertion_index(&spans, center_x, drag.idx as isize, DRAG_THRESHOLD_PX)
-                        .min(self.slots.len().saturating_sub(1));
-                if target != drag.idx && target < self.slots.len() && drag.idx < self.slots.len() {
-                    let step = self.size_profile().cell + slot_gap(&self.settings);
-                    let old_idx = drag.idx;
-                    self.reorder_group_members(old_idx, target);
-                    let item = self.slots.remove(old_idx);
-                    self.slots.insert(target, item);
-                    if target > old_idx {
-                        for slot in &mut self.slots[old_idx..target] {
-                            slot.slide_x += step;
-                        }
-                    } else {
-                        for slot in &mut self.slots[(target + 1)..=old_idx] {
-                            slot.slide_x -= step;
-                        }
-                    }
-                    drag.idx = target;
-                    self.pressed_idx = Some(target);
-                }
+                self.update_content_order_drag(center_x);
             }
         }
         self.drag = Some(drag);
@@ -709,63 +813,17 @@ impl DockState {
 
     /// Keeps a group's persisted member order in sync when a drag reorders two
     /// slots that belong to the same app group (`MainWindow.Groups`).
-    pub(crate) fn reorder_group_members(&mut self, from_idx: usize, to_idx: usize) {
-        let Some((from_path, to_path)) = self
-            .slots
-            .get(from_idx)
-            .zip(self.slots.get(to_idx))
-            .map(|(a, b)| (a.launch_path.clone(), b.launch_path.clone()))
-        else {
-            return;
-        };
-        let Some(group_id) = self
-            .settings
-            .app_groups
-            .iter()
-            .find(|group| {
-                group
-                    .executable_paths
-                    .iter()
-                    .any(|path| path.eq_ignore_ascii_case(&from_path))
-            })
-            .map(|group| group.id.clone())
-        else {
-            return;
-        };
-        let Some(group) = self
-            .settings
-            .app_groups
-            .iter_mut()
-            .find(|group| group.id == group_id)
-        else {
-            return;
-        };
-        if !group
-            .executable_paths
-            .iter()
-            .any(|path| path.eq_ignore_ascii_case(&to_path))
-        {
-            return;
-        }
-        let from = group
-            .executable_paths
-            .iter()
-            .position(|path| path.eq_ignore_ascii_case(&from_path));
-        let to = group
-            .executable_paths
-            .iter()
-            .position(|path| path.eq_ignore_ascii_case(&to_path));
-        if let (Some(from), Some(to)) = (from, to) {
-            group.executable_paths = group_reorder(&group.executable_paths, from, to);
-        }
-    }
-
     pub(crate) fn persist_pin_order(&mut self) {
         let order: Vec<String> = self
-            .slots
+            .live_content_cells()
             .iter()
-            .filter(|s| s.pinned)
-            .map(|s| s.launch_path.clone())
+            .filter_map(|cell| {
+                if let layout::ContentItem::App(index) = cell.item {
+                    self.slots.get(index).filter(|slot| slot.pinned).map(|slot| slot.launch_path.clone())
+                } else {
+                    None
+                }
+            })
             .collect();
         self.settings.pin_order = Some(order);
         let _ = opentaskbar_core::settings::save_to(
@@ -786,26 +844,23 @@ impl DockState {
         if drag.active {
             if let Some(target_idx) = drag.merge_target {
                 self.drag = None;
+                self.cancel_content_order_drag();
                 self.merge_slots_into_app_group(drag.idx, target_idx);
                 return true;
             }
-            // Seed seamless drag landing before clearing `self.drag` so the real
-            // icon glides smoothly from the floating ghost's position & scale into
-            // its slot with zero teleport.
-            let target_center_x = self.live_slot_center_x(drag.idx);
             let ghost_center_x = drag.current_x - drag.grab_offset_x;
-            let animate = self.animations_effective();
-            if animate && let Some(slot) = self.slots.get_mut(drag.idx) {
-                slot.slide_x = (ghost_center_x - target_center_x).clamp(-600.0, 600.0);
-                slot.slide_vel_x = 0.0;
+            self.drag = None;
+            self.finish_content_order_drag(ghost_center_x);
+            if self.animations_effective()
+                && let Some(slot) = self.slots.get_mut(drag.idx)
+            {
                 slot.scale = 1.14;
                 slot.scale_velocity = 0.0;
             }
-            self.drag = None;
-            self.persist_pin_order();
             return true;
         }
         self.drag = None;
+        self.cancel_content_order_drag();
         false
     }
 

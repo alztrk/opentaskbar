@@ -112,6 +112,8 @@ impl DockState {
                 0.0
             };
             let visual = &self.stack_visuals[index];
+            let left = left + visual.slide_x;
+            let right = right + visual.slide_x;
             let box_x_px = (left * dpi).round();
             let box_y_px = (shell_top * dpi).round();
             if pressed && !fisheye_on {

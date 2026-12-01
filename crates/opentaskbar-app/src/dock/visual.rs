@@ -371,7 +371,6 @@ impl DockState {
             }
         }
 
-        let rest_apps_w = self.app_strip_width_at(now, true);
         for kind in ShellButton::ALL {
             let i = kind.index();
             let scale_target = if !fisheye_on
@@ -380,7 +379,7 @@ impl DockState {
             {
                 1.0
             } else {
-                let center = self.shell_center_x_with(kind, &rest_sm, rest_apps_w);
+                let center = self.shell_center_x_with(kind, &rest_sm, true);
                 self.target_scale_with(center, &budget)
             };
             if (self.shell_scales[i] - scale_target).abs() >= 0.004
@@ -721,6 +720,8 @@ impl DockState {
             bg.hide();
             icon.hide();
             self.stack_visuals.push(StackVisual {
+                slide_x: 0.0,
+                slide_vel_x: 0.0,
                 label: layout::stack_label(&path),
                 path,
                 bg,
@@ -1094,6 +1095,8 @@ impl DockState {
                     None
                 };
                 self.widget_visuals.push(WidgetVisual {
+                    slide_x: 0.0,
+                    slide_vel_x: 0.0,
                     id: wd.id,
                     width_dips,
                     bg,

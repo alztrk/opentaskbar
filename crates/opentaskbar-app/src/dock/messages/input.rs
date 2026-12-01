@@ -197,14 +197,7 @@ impl DockState {
                 let _ = self.widget_runtime.hover.end_slider_capture(Instant::now());
             }
             if wdrag.active {
-                let (_, _, wrects) = self.right_widget_rects_dips();
-                let spans: Vec<(f32, f32)> = wrects
-                    .iter()
-                    .map(|(_, (l, _, r, _))| (*l, (r - l).max(1.0)))
-                    .collect();
-                let pointer_center = mx - wdrag.grab_offset_x;
-                wdrag.to_index =
-                    drag_reorder_target(&spans, pointer_center, wdrag.to_index, DRAG_THRESHOLD_PX);
+                self.update_content_order_drag(mx - wdrag.grab_offset_x);
                 self.widget_drag = Some(wdrag);
                 self.update_visuals();
             } else {
@@ -227,10 +220,7 @@ impl DockState {
                 self.ensure_animation();
             }
             if sdrag.active {
-                let spans = self.rest_stack_spans_dips();
-                let pointer_center = mx - sdrag.grab_offset_x;
-                sdrag.to_index =
-                    drag_reorder_target(&spans, pointer_center, sdrag.to_index, DRAG_THRESHOLD_PX);
+                self.update_content_order_drag(mx - sdrag.grab_offset_x);
                 self.stack_drag = Some(sdrag);
                 self.update_visuals();
             } else {
@@ -728,6 +718,7 @@ impl DockState {
                     from_index: index,
                     to_index: index,
                 });
+                self.begin_content_order_drag(layout::ContentItem::Stack(index));
             }
             self.ensure_animation();
             self.update_visuals();
@@ -761,8 +752,7 @@ impl DockState {
             .copied()
         {
             self.pressed_widget = Some(wid);
-            if self.widget_visuals.len() > 1
-                && let Some(from_index) = self.widget_visuals.iter().position(|wv| wv.id == wid)
+            if let Some(from_index) = self.widget_visuals.iter().position(|wv| wv.id == wid)
             {
                 self.widget_drag = Some(WidgetDragState {
                     widget_id: wid,
@@ -773,6 +763,7 @@ impl DockState {
                     from_index,
                     to_index: from_index,
                 });
+                self.begin_content_order_drag(layout::ContentItem::Widget(from_index));
             }
             // Explicit click wins over the post-flyout suppression window.
             self.widget_runtime.hover.clear_suppression();
@@ -800,6 +791,7 @@ impl DockState {
                 merge_candidate: None,
                 merge_target: None,
             });
+            self.begin_content_order_drag(layout::ContentItem::App(idx));
             self.ensure_animation();
             self.update_visuals();
         }
@@ -953,17 +945,12 @@ impl DockState {
         if let Some(sdrag) = sdrag
             && sdrag.active
         {
-            if let Some(reordered) = reorder_stack_folders(
-                &self.settings.stack_folders,
-                sdrag.from_index,
-                sdrag.to_index,
-            ) {
-                self.settings.stack_folders = reordered;
-                self.save_and_reload_settings();
-            } else {
-                self.update_visuals();
-            }
+            self.finish_content_order_drag(sdrag.current_x - sdrag.grab_offset_x);
+            self.update_visuals();
             return;
+        }
+        if pressed_stack.is_some() {
+            self.cancel_content_order_drag();
         }
         if let Some(index) = pressed_stack {
             if self.animations_effective()
@@ -1062,19 +1049,12 @@ impl DockState {
                 wv.set_chip_opacity(1.0);
                 wv.bg.hide();
             }
-            let visible: Vec<&'static str> = self.widget_visuals.iter().map(|wv| wv.id).collect();
-            if let Some(reordered) = reorder_widgets_in_order(
-                &visible,
-                &self.settings.widget_order,
-                wdrag.from_index,
-                wdrag.to_index,
-            ) {
-                self.settings.widget_order = reordered;
-                self.save_and_reload_settings();
-            } else {
-                self.update_visuals();
-            }
+            self.finish_content_order_drag(wdrag.current_x - wdrag.grab_offset_x);
+            self.update_visuals();
             return;
+        }
+        if pressed_widget.is_some() {
+            self.cancel_content_order_drag();
         }
         if let Some(wid) = pressed_widget {
             self.update_visuals();
@@ -1320,6 +1300,18 @@ impl DockState {
         if self.stack_drag.take().is_some() {
             self.pressed_stack = None;
             cancelled = true;
+        }
+        if self.drag.take().is_some() {
+            self.pressed_idx = None;
+            self.drag_hover_started = None;
+            unsafe {
+                let _ = KillTimer(self.hwnd as HWND, TIMER_DRAG_HOVER);
+                let _ = KillTimer(self.hwnd as HWND, TIMER_DRAG_MERGE);
+            }
+            cancelled = true;
+        }
+        if cancelled {
+            self.cancel_content_order_drag();
         }
         cancelled
     }

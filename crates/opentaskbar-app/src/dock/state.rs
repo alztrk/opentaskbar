@@ -11,6 +11,8 @@ use std::rc::Rc;
 
 pub struct WidgetVisual {
     pub(crate) id: &'static str,
+    pub(crate) slide_x: f32,
+    pub(crate) slide_vel_x: f32,
     pub(crate) width_dips: f32,
     pub(crate) bg: VisualNode,
     pub(crate) media_ambient: Option<Box<MediaAmbientVisuals>>,
@@ -255,6 +257,8 @@ pub(crate) struct GlassChipHover {
 /// One folder stack drawn as its own native folder icon in the trailing group.
 pub struct StackVisual {
     pub(crate) path: String,
+    pub(crate) slide_x: f32,
+    pub(crate) slide_vel_x: f32,
     pub(crate) label: String,
     /// Hover/press backdrop (inside the pill clip).
     pub(crate) bg: VisualNode,
@@ -531,6 +535,18 @@ pub struct DragState {
     pub(crate) merge_candidate: Option<usize>,
     /// Confirmed merge target after holding inside the center 40% zone for ~220ms.
     pub(crate) merge_target: Option<usize>,
+}
+
+/// One order transaction for all movable content. Pointer targets are measured
+/// once, before magnification or landing animations can change their geometry.
+pub(crate) struct ContentOrderDrag {
+    pub(crate) source: layout::ContentItem,
+    pub(crate) cells: Vec<layout::ContentCell>,
+    pub(crate) visible: Vec<String>,
+    pub(crate) spans: Vec<(f32, f32)>,
+    pub(crate) from: usize,
+    pub(crate) target: usize,
+    pub(crate) preview: Option<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -851,6 +867,7 @@ pub struct DockState {
     pub(crate) drag: Option<DragState>,
     pub(crate) widget_drag: Option<WidgetDragState>,
     pub(crate) stack_drag: Option<StackDragState>,
+    pub(crate) content_order_drag: Option<ContentOrderDrag>,
     pub(crate) resize_drag: Option<ResizeDragState>,
     /// Keyboard navigation cursor over dock slots.
     pub(crate) keyboard_idx: Option<usize>,
@@ -1380,6 +1397,7 @@ impl DockState {
             drag: None,
             widget_drag: None,
             stack_drag: None,
+            content_order_drag: None,
             resize_drag: None,
             keyboard_idx: None,
             session_max_scale: layout::MAX_FISHEYE_SCALE,

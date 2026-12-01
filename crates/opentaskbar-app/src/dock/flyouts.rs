@@ -103,7 +103,6 @@ impl DockState {
         let profile = self.size_profile();
         let base = profile.cell;
         let icon_size = profile.icon;
-        let gap = slot_gap(&self.settings);
         let (win_w, win_h) = self.window_dips_for_layout();
         let (pill_left, pill_top, pill_w, pill_h) = self.live_pill_geometry_at(now);
 
@@ -315,14 +314,24 @@ impl DockState {
 
         // 3. Unified app slots (inside clipped scroll container).
         let active_drag = self.drag.filter(|d| d.active);
-        let mut cursor_x = sm.apps_start_x;
+        let content = self.content_cells(&sm, pill_top, pill_h, now, false);
         let slot_count = self.slots.len().min(self.slot_visuals.len());
-        let slot_widths = self.slot_widths(now);
+        let mut app_centers = vec![sm.apps_start_x; slot_count];
+        let mut stack_rects = vec![(0.0, 0.0, 0.0, 0.0); self.stack_visuals.len()];
+        let mut widget_rects = Vec::with_capacity(self.widget_visuals.len());
+        for cell in &content {
+            match cell.item {
+                layout::ContentItem::App(index) if index < slot_count => app_centers[index] = cell.center(),
+                layout::ContentItem::Stack(index) => stack_rects[index] = cell.rect,
+                layout::ContentItem::Widget(index) => widget_rects.push((index, cell.rect)),
+                _ => {}
+            }
+        }
         let (indicator_min, indicator_max, indicator_height, indicator_radius) =
             indicator_dimensions(self.settings.active_indicator_style);
         let dot_surf_w_px = (indicator_max * dpi).ceil();
         let dot_surf_h_px = (indicator_height * dpi).ceil();
-        for (idx, &slot_w) in slot_widths.iter().enumerate().take(slot_count) {
+        for (idx, &slot_center) in app_centers.iter().enumerate() {
             let dragging_this = active_drag.is_some_and(|d| d.idx == idx);
             let press_factor = self.slots[idx].press_scale;
             let press_dip_dips = (1.0 - press_factor) * 14.0;
@@ -422,7 +431,6 @@ impl DockState {
             } else {
                 let (width, height, sink) =
                     (dim * pose.scale_x, dim * pose.scale_y, dim * pose.sink);
-                let slot_center = cursor_x + slot_w * layout_frac * 0.5;
                 // Effects scale with the dock; positive lift moves away from the
                 // screen edge on every dock edge, shift runs along the dock.
                 let lift_away = bounce_direction(edge) * pose.lift * small;
@@ -618,70 +626,19 @@ impl DockState {
                 self.slot_visuals[idx].badge_count = badge_count;
             }
 
-            cursor_x += (slot_w + gap) * layout_frac;
         }
 
-        let stack_rects = self.stack_rects_in(&sm, pill_top, pill_h);
         self.update_stack_visuals(&stack_rects, shell_top, icon_base_bottom, icon_size);
         if let Some(sdrag) = self.stack_drag.filter(|d| d.active)
-            && !stack_rects.is_empty()
-            && self.stack_visuals.len() >= stack_rects.len()
+            && let Some(visual) = self.stack_visuals.get(sdrag.from_index)
         {
-            let count = stack_rects.len();
-            let from = sdrag.from_index.min(count - 1);
-            let to = sdrag.to_index.min(count - 1);
-            let mut order: Vec<usize> = (0..count).collect();
-            if from != to {
-                let moved = order.remove(from);
-                order.insert(to, moved);
-            }
-            let icon_px = icon_cache::ICON_PX as f32;
-            for (slot_idx, &orig_idx) in order.iter().enumerate() {
-                let (left, _, right, _) = stack_rects[slot_idx];
-                let visual = &self.stack_visuals[orig_idx];
-                if orig_idx == from {
-                    visual.bg.hide();
-                    // Rendered via top-level `self.drag_ghost` below so the dragged
-                    // folder floats above sibling stacks in z-order.
-                    visual.icon.hide();
-                } else {
-                    visual.bg.hide();
-                    let dim = icon_size * visual.scale.max(1.0) * visual.press_scale;
-                    let center = (left + right) * 0.5;
-                    visual.icon.set_transform(
-                        dim * glyph_scale * dpi / icon_px,
-                        dim * glyph_scale * dpi / icon_px,
-                        (center - dim * glyph_scale * 0.5) * dpi,
-                        (icon_base_bottom - dim + dim * (1.0 - glyph_scale) * 0.5) * dpi,
-                    );
-                }
-            }
+            visual.bg.hide();
+            visual.icon.hide();
         }
 
-        // 4. Widgets inline right after apps and folder shortcuts.
         let widget_h = base;
         let wg = widget_gap(&self.settings);
         let active_widget_drag = self.widget_drag.filter(|d| d.active);
-        let mut widget_order: Vec<usize> = (0..self.widget_visuals.len()).collect();
-        if let Some(wdrag) = active_widget_drag
-            && !widget_order.is_empty()
-        {
-            let from = wdrag.from_index.min(widget_order.len() - 1);
-            let to = wdrag.to_index.min(widget_order.len() - 1);
-            if from != to {
-                let moved = widget_order.remove(from);
-                widget_order.insert(to, moved);
-            }
-        }
-        let rects: Vec<_> = self
-            .widget_rects_in(
-                &sm,
-                (apps_w, pill_top, pill_h),
-                widget_order
-                    .iter()
-                    .map(|&idx| self.widget_visuals[idx].width_dips),
-            )
-            .collect();
         let glass_chips = dcomp::ChipChrome::for_dock(&self.settings) == dcomp::ChipChrome::Glass;
         let animate_widget_hover = self.animations_effective();
         let os_animations = crate::platform::win32::client_area_animations_enabled();
@@ -702,8 +659,10 @@ impl DockState {
             },
         );
         let media_chip_radius_px = dcomp::preview_chip_radius(widget_h) * dpi;
-        for (orig_idx, (wx, widget_top, right, bottom)) in widget_order.into_iter().zip(rects) {
+        for (orig_idx, (wx, widget_top, right, bottom)) in widget_rects {
             let wv = &mut self.widget_visuals[orig_idx];
+            let wx = wx + wv.slide_x;
+            let right = right + wv.slide_x;
             if let Some(clip) = &wv.full_clip {
                 dcomp::DcompEngine::update_clip_rect(
                     clip,
