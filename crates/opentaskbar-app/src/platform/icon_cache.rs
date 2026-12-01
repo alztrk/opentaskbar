@@ -234,12 +234,20 @@ impl<V: IconEntryBytes> BoundedIconCache<V> {
         self.bytes
     }
 
+    /// Recomputes `bytes` from retained entries (used when recovering a poisoned lock).
+    fn recompute_bytes(&mut self) {
+        self.bytes = self.entries.values().map(IconEntryBytes::icon_bytes).sum();
+    }
+
     /// Inserts `value`, dropping every retained entry when either cap would break. A payload
     /// larger than the whole budget is not cached at all.
     fn insert(&mut self, key: String, value: V) {
         let size = value.icon_bytes();
         if size > self.max_bytes || self.max_entries == 0 {
             return;
+        }
+        if let Some(previous) = self.entries.remove(&key) {
+            self.bytes = self.bytes.saturating_sub(previous.icon_bytes());
         }
         if self.entries.len() >= self.max_entries
             || self.bytes.saturating_add(size) > self.max_bytes
@@ -1779,9 +1787,11 @@ pub fn instant_generic_icon_for_path(path: &Path, is_dir: bool) -> Option<(u32, 
     }?;
 
     {
-        let mut guard = generic_icon_cache()
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = generic_icon_cache().write().unwrap_or_else(|poisoned| {
+            let mut guard = poisoned.into_inner();
+            guard.recompute_bytes();
+            guard
+        });
         guard.insert(key, extracted.clone());
     }
     Some(raw_to_tuple(extracted))
@@ -2260,6 +2270,114 @@ mod bounded_cache_tests {
                 .get("missing.exe")
                 .is_some_and(|entry| entry.is_none())
         );
+    }
+
+    #[test]
+    fn reinserting_same_key_with_same_size_does_not_inflate_bytes_or_evict() {
+        let mut cache = BoundedIconCache::new(4, 64);
+        for step in 0..4 {
+            cache.insert(format!("k{step}"), icon(16));
+        }
+        assert_eq!(cache.entries.len(), 4);
+        assert_eq!(cache.retained_bytes(), 64);
+
+        // Repeatedly replacing an existing key at full entry and byte capacity
+        // must subtract the previous payload and avoid spurious eviction.
+        for _ in 0..5 {
+            cache.insert("k1".to_owned(), icon(16));
+        }
+        assert_eq!(cache.entries.len(), 4);
+        assert_eq!(cache.retained_bytes(), 64);
+        for step in 0..4 {
+            assert!(cache.get(&format!("k{step}")).is_some());
+        }
+    }
+
+    #[test]
+    fn reinserting_same_key_with_different_sizes_updates_bytes_and_eviction() {
+        let mut cache = BoundedIconCache::new(4, 64);
+        cache.insert("a".to_owned(), icon(40));
+        cache.insert("b".to_owned(), icon(16));
+        assert_eq!(cache.retained_bytes(), 56);
+
+        // Shrink existing entry: retained total drops and siblings stay intact.
+        cache.insert("a".to_owned(), icon(20));
+        assert_eq!(cache.entries.len(), 2);
+        assert_eq!(cache.retained_bytes(), 36);
+        assert!(cache.get("b").is_some());
+
+        // Grow existing entry right up to the exact byte cap without eviction.
+        cache.insert("a".to_owned(), icon(48));
+        assert_eq!(cache.entries.len(), 2);
+        assert_eq!(cache.retained_bytes(), 64);
+        assert!(cache.get("b").is_some());
+
+        // Grow existing entry beyond the remaining budget: triggers wholesale clear.
+        cache.insert("a".to_owned(), icon(56));
+        assert_eq!(cache.entries.len(), 1);
+        assert_eq!(cache.retained_bytes(), 56);
+        assert!(cache.get("a").is_some());
+        assert!(cache.get("b").is_none());
+
+        // Oversized replacement (> max_bytes) is rejected and leaves existing entry intact.
+        cache.insert("a".to_owned(), icon(128));
+        assert_eq!(cache.entries.len(), 1);
+        assert_eq!(cache.retained_bytes(), 56);
+    }
+
+    #[test]
+    fn option_cache_reinserting_some_and_none_tracks_bytes_accurately() {
+        let mut cache: BoundedIconCache<Option<RawIcon>> = BoundedIconCache::new(4, 64);
+        cache.insert("app.exe".to_owned(), None);
+        cache.insert("other.exe".to_owned(), Some(icon(24)));
+        assert_eq!(cache.retained_bytes(), 24);
+
+        cache.insert("app.exe".to_owned(), Some(icon(32)));
+        assert_eq!(cache.entries.len(), 2);
+        assert_eq!(cache.retained_bytes(), 56);
+
+        cache.insert("app.exe".to_owned(), Some(icon(16)));
+        assert_eq!(cache.entries.len(), 2);
+        assert_eq!(cache.retained_bytes(), 40);
+
+        cache.insert("app.exe".to_owned(), None);
+        assert_eq!(cache.entries.len(), 2);
+        assert_eq!(cache.retained_bytes(), 24);
+    }
+
+    #[test]
+    fn concurrent_reinserts_on_same_key_keep_byte_accounting_exact() {
+        let cache = Arc::new(RwLock::new(BoundedIconCache::new(16, 256)));
+        let handles: Vec<_> = (0..6)
+            .map(|tid| {
+                let cache = Arc::clone(&cache);
+                std::thread::spawn(move || {
+                    for round in 0..40 {
+                        let key = format!(".ext{}", (round + tid) % 4);
+                        let size = 16 + ((round + tid) % 4) * 8;
+                        let (retained, actual, len) = {
+                            let mut guard = cache.write().unwrap();
+                            guard.insert(key, icon(size));
+                            let actual: usize =
+                                guard.entries.values().map(IconEntryBytes::icon_bytes).sum();
+                            (guard.retained_bytes(), actual, guard.entries.len())
+                        };
+                        assert_eq!(retained, actual);
+                        assert!(retained <= 256);
+                        assert!(len <= 16);
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let (retained, actual) = {
+            let guard = cache.read().unwrap();
+            let actual: usize = guard.entries.values().map(IconEntryBytes::icon_bytes).sum();
+            (guard.retained_bytes(), actual)
+        };
+        assert_eq!(retained, actual);
     }
 
     #[test]
