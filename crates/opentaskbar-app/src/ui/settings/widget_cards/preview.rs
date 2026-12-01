@@ -65,8 +65,9 @@ impl SettingsView {
             }
             WidgetChipSpec::SystemStats { columns } => {
                 use crate::dock::dcomp::SystemStatColumn;
-                if columns.is_empty() {
+                if columns.is_empty() || columns.iter().all(|column| column.ratio == 0.0) {
                     sample = true;
+                    columns.clear();
                     for (key, pct, color) in [
                         ("StatsCpuShort", 24, pal.widget_blue),
                         ("StatsRamShort", 50, pal.widget_accent),
@@ -127,17 +128,25 @@ impl SettingsView {
                 *meta_text = "2h".to_owned();
                 *used = Some(0.42);
             }
-            WidgetChipSpec::AiBalance { value_text, .. } if value_text == "—" => {
+            WidgetChipSpec::AiBalance { value_text, .. } if value_text.as_str() == "—" => {
                 sample = true;
                 *value_text = "$12.50".to_owned();
             }
-            WidgetChipSpec::Custom { value, .. } if value.is_empty() || value == "—" => {
+            WidgetChipSpec::Custom { value, .. } if value.is_empty() || value.as_str() == "—" => {
                 sample = true;
                 *value = "42".to_owned();
             }
             _ => {}
         }
-        let chip_width = if sample { chip_width.max(136.0) } else { chip_width };
+        let chip_width = if sample {
+            chip_width.max(match &spec {
+                WidgetChipSpec::Weather { .. } | WidgetChipSpec::Storage { .. } | WidgetChipSpec::AiOpenCode { .. } => 200.0,
+                WidgetChipSpec::Media { .. } => 176.0,
+                _ => 136.0,
+            })
+        } else {
+            chip_width
+        };
         let chip = |inner: gpui::Div| -> AnyElement {
             let content = div()
                 .w(px(chip_width))
@@ -155,23 +164,7 @@ impl SettingsView {
                 .gap(px(8.0))
                 .overflow_hidden()
                 .child(inner);
-            if sample {
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(3.0))
-                    .child(content)
-                    .child(
-                        div()
-                            .text_size(px(fonts::scaled_size(9.0)))
-                            .text_color(rgba(t.dock_preview_sub))
-                            .child(loc::t("WidgetPreviewSampleData")),
-                    )
-                    .into_any_element()
-            } else {
-                content.into_any_element()
-            }
+            content.into_any_element()
         };
         let meter = |ratio: f32, col: (u8, u8, u8), bar_w: f32, height: f32| {
             let Some(fill_w) = preview_meter_fill_width(ratio, bar_w) else {
@@ -230,7 +223,7 @@ impl SettingsView {
         let vcol = |gap: f32| div().flex().flex_col().gap(px(gap));
         let fg = t.dock_preview_fg;
         let sub = t.dock_preview_sub;
-        match spec {
+        let preview = match spec {
             WidgetChipSpec::Clock {
                 time,
                 date,
@@ -881,6 +874,23 @@ impl SettingsView {
                 }
                 chip(inner)
             }
+        };
+        if sample {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(3.0))
+                .child(preview)
+                .child(
+                    div()
+                        .text_size(px(fonts::scaled_size(9.0)))
+                        .text_color(rgba(t.dock_preview_sub))
+                        .child(loc::t("WidgetPreviewSampleData")),
+                )
+                .into_any_element()
+        } else {
+            preview
         }
     }
 }
