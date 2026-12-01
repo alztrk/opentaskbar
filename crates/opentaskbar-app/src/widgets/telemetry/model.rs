@@ -594,10 +594,10 @@ pub fn is_recycle_bin_non_empty() -> bool {
     RECYCLE_BIN_FULL.load(Ordering::Acquire)
 }
 
-pub fn empty_recycle_bin() {
+pub fn empty_recycle_bin(owner_hwnd: usize, refresh_message: u32) {
     let _ = std::thread::Builder::new()
         .name("opentaskbar-empty-bin".into())
-        .spawn(|| unsafe {
+        .spawn(move || unsafe {
             let result = SHEmptyRecycleBinW(
                 std::ptr::null_mut(),
                 std::ptr::null(),
@@ -607,6 +607,8 @@ pub fn empty_recycle_bin() {
                 RECYCLE_BIN_FULL.store(false, Ordering::Release);
             }
             RECYCLE_BIN_LAST_QUERY_MS.store(0, Ordering::Release);
+            // The owner may have been destroyed; PostMessageW then fails harmlessly.
+            PostMessageW(owner_hwnd as _, refresh_message, 0, 0);
         });
 }
 
