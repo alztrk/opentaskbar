@@ -510,6 +510,12 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                     y += audio_slider_section_height_px(true, dpi);
                 } else {
                     let card_top = y + s(21.0);
+                    if matches!(*mute_id, 1 | 3) {
+                        targets.push(HitTarget::click(
+                            if *mute_id == 1 { 6 } else { 7 },
+                            rect_i32(pad, card_top, pad + content_w, card_top + s(30.0)),
+                        ));
+                    }
                     let mute_sz = s(26.0);
                     let row_top = card_top + s(32.0);
                     let mute_l = pad + s(8.0);
