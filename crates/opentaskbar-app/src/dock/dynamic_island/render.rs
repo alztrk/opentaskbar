@@ -28,10 +28,8 @@ impl DynamicIslandWindow {
         let init_h = (COMPACT_HEIGHT_DIPS * monitor.dpi_scale).ceil() as i32;
         // Spawn already at the persisted spot so a restarted island never flashes
         // at the monitor top before the first `position_window()`.
-        let init_offset = settings
-            .dynamic_island_custom_position(position_key)
-            .map(|(_, dx, dy)| IslandPositionOffset::new(dx, dy));
-        let (init_x, init_y) = island_window_origin(&monitor, init_w, init_h, init_offset);
+        let (init_x, init_y) =
+            island_settings_origin(&monitor, init_w, init_h, settings, position_key);
 
         let hwnd = unsafe {
             CreateWindowExW(
@@ -684,11 +682,13 @@ impl DynamicIslandWindow {
         let (win_w, win_h) = self.window_size_px();
         // One source of truth for placement: default top-center, or the saved
         // drag offset clamped inside the (possibly negative-origin) monitor.
-        let saved = self
-            .settings
-            .dynamic_island_custom_position(&self.position_key)
-            .map(|(_, dx, dy)| IslandPositionOffset::new(dx, dy));
-        let (x, y) = island_window_origin(&self.monitor, win_w, win_h, saved);
+        let (x, y) = island_settings_origin(
+            &self.monitor,
+            win_w,
+            win_h,
+            &self.settings,
+            &self.position_key,
+        );
         let bounds = (x, y, win_w, win_h);
         if self.window_bounds != Some(bounds)
             && unsafe {
