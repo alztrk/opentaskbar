@@ -197,25 +197,31 @@ impl WidgetRuntime {
             }
             // Exact `AudioWidget.PopulateFlyout` (live interactive Output + Input mixer!)
             "audio" => {
+                let mut picker = None;
                 let init = self.build_audio_mixer_spec();
                 show_live!("audio", init, |ev| match ev {
                     LiveEvent::Click(1) => {
                         toggle_audio_mute();
                         (self.audio_vol, self.audio_muted) = get_audio_state();
-                        LiveOutcome::Update(self.build_audio_mixer_spec())
+                        LiveOutcome::Update(self.build_audio_mixer_spec_with_picker(picker))
                     }
                     LiveEvent::Slider { id: 2, ratio } => {
                         set_audio_volume((ratio * 100.0).round() as u32);
                         (self.audio_vol, self.audio_muted) = get_audio_state();
-                        LiveOutcome::Update(self.build_audio_mixer_spec())
+                        LiveOutcome::Update(self.build_audio_mixer_spec_with_picker(picker))
                     }
                     LiveEvent::Click(3) => {
                         telemetry::toggle_mic_mute();
-                        LiveOutcome::Update(self.build_audio_mixer_spec())
+                        LiveOutcome::Update(self.build_audio_mixer_spec_with_picker(picker))
                     }
                     LiveEvent::Slider { id: 4, ratio } => {
                         telemetry::set_mic_volume((ratio * 100.0).round() as u32);
-                        LiveOutcome::Update(self.build_audio_mixer_spec())
+                        LiveOutcome::Update(self.build_audio_mixer_spec_with_picker(picker))
+                    }
+                    LiveEvent::Click(id @ (6 | 7)) => {
+                        let input = id == 7;
+                        picker = if picker == Some(input) { None } else { Some(input) };
+                        LiveOutcome::Update(self.build_audio_mixer_spec_with_picker(picker))
                     }
                     LiveEvent::Click(5) => {
                         pins::launch("ms-settings:sound".to_owned());
@@ -224,14 +230,14 @@ impl WidgetRuntime {
                     // Per-app mixers from WS-G diagnostics (ids 100..199).
                     LiveEvent::Click(id) if (100..200).contains(&id) && id % 2 == 0 => {
                         toggle_app_mute(((id - 100) / 2) as usize);
-                        LiveOutcome::Update(self.build_audio_mixer_spec())
+                        LiveOutcome::Update(self.build_audio_mixer_spec_with_picker(picker))
                     }
                     LiveEvent::Slider { id, ratio } if (101..200).contains(&id) && id % 2 == 1 => {
                         set_app_vol(((id - 101) / 2) as usize, ratio);
-                        LiveOutcome::Update(self.build_audio_mixer_spec())
+                        LiveOutcome::Update(self.build_audio_mixer_spec_with_picker(picker))
                     }
-                    // C4 `platform::core_audio::set_default_device` — output (200..=205) & input (300..=305).
-                    LiveEvent::Click(id @ (200..=205 | 300..=305)) => {
+                    // C4 `platform::core_audio::set_default_device` — output (200..=299) & input (300..=399).
+                    LiveEvent::Click(id @ (200..=299 | 300..=399)) => {
                         let (devices, base) = if id < 300 {
                             (audio_output_devices(), 200)
                         } else {
@@ -240,7 +246,8 @@ impl WidgetRuntime {
                         if let Some((device_id, _)) = devices.get((id - base) as usize) {
                             crate::platform::core_audio::set_default_device(device_id);
                         }
-                        LiveOutcome::Update(self.build_audio_mixer_spec())
+                        picker = None;
+                        LiveOutcome::Update(self.build_audio_mixer_spec_with_picker(picker))
                     }
                     _ => LiveOutcome::Close,
                 });
