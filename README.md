@@ -24,10 +24,12 @@ OpenTaskbar replaces the Windows taskbar with a floating row of app icons. Hover
 
 - **See what's open.** Hover over an app icon to see its open windows. Click a window to switch to it, or use the × on its preview to close it.
 - **Keep your apps handy.** Drag an app onto the dock to pin it. Move icons around, put related apps in a group, or make a folder stack. Drag an icon off the dock to unpin it.
-- **Reach Windows controls.** Start, Search, Task View and the Recycle Bin have their own buttons. Right-click an app to see its Windows Jump List (pinned tasks and recent files).
+- **Reach Windows controls.** Start, Search, Task View and the Recycle Bin have their own buttons. Give the Start, Search and Task View icons their own colors, or leave them matching your theme. The Recycle Bin is the same size as your app icons and magnifies and animates like them. Right-click an app to see its Windows Jump List (pinned tasks and recent files).
 - **Hide it when you want.** Choose to keep it always visible, hide it when a window covers it, or hide it until you move your mouse to its edge. It also gets out of the way for fullscreen games and videos.
-- **Make it look like yours.** Move it to the bottom, left or right of your screen; change its size, corners and see-through look; pick one of six color themes or add your own. You can even change the app icons — see [Themes](docs/guides/themes.md).
-- **See useful things at a glance.** 23 built-in widgets appear in the catalog, including clock & date, weather, day progress, stopwatch, countdown, system stats, net speed, battery, Bluetooth battery, storage, seven AI quota providers, media, audio, quick settings, keyboard layout, focus, and screenshot. Folder Stacks and App Groups are dock-only helpers; Show Desktop is a shell action. You can also [add custom widgets](docs/guides/custom-widgets.md), which are loaded dynamically.
+- **Make it look like yours.** Move it to the bottom, left or right of your screen; change its size, corners and see-through look; pick one of six color themes or add your own. Make the dock much smaller or larger, size its icons separately and pull them closer together — see [Customize your dock](#customize-your-dock). You can even change the app icons — see [Themes](docs/guides/themes.md).
+- **Animate your icons.** Tune how much icons magnify, and choose what happens when you point at, open, restore or close an app, or when an app needs attention.
+- **See useful things at a glance.** 23 built-in widgets appear in the catalog, including clock & date, weather, day progress, stopwatch, countdown, system stats, net speed, battery, Bluetooth battery, storage, seven AI quota providers, media, audio, quick settings, keyboard layout, focus, and screenshot. Folder Stacks and App Groups are dock-only helpers; Show Desktop is a shell action. You can also [add custom widgets](docs/guides/custom-widgets.md), which are loaded dynamically. Turn on **Compact AI usage** to shrink each AI quota to its logo and what is left of the 5 hour limit; point at one to expand it.
+- **Use your whole screen.** With the dock at the bottom, maximized windows end right at its top, even when the dock is shorter than the Windows taskbar, and follow it when you resize it.
 - **Use every screen.** Have a dock on each monitor, or use the optional strip at the top of the screen.
 - **Never lose your taskbar.** If OpenTaskbar closes or crashes, the normal Windows taskbar comes back by itself. You can also restore it any time with `OpenTaskbar.exe --restore`.
 
@@ -38,6 +40,25 @@ OpenTaskbar replaces the Windows taskbar with a floating row of app icons. Hover
 | <img src="docs/guides/screenshots/settings-general.jpg" alt="Dock settings" width="460" /> | <img src="docs/guides/screenshots/settings-themes.jpg" alt="Theme gallery" width="460" /> |
 
 </div>
+
+## Customize your dock
+
+Changes apply while the dock is running.
+
+| Setting | Where | What you can choose |
+| :--- | :--- | :--- |
+| **Dock size** | Settings → Dock | Extra small, Small, Compact, Medium, Large or Extra large |
+| **Taskbar scale** | Settings → Dock | 50% to 150% of the chosen size, in 1% steps. Docks thinner than the standard one shrink widgets, spacing and indicators along with them |
+| **Icon size** | Settings → Dock | 70% to 120%, without changing the size of the dock |
+| **Icon spacing** | Settings → Dock | Down to -16 px, which brings icons closer without letting them touch |
+| **Compact AI usage** | Settings → Dock | Collapses AI quota widgets until you point at them. Off by default |
+| **Start, Search and Task View colors** | Settings → Dock, under **Start Button & Mouse** | Any color. **×** or **Reset** goes back to **Auto**, which follows your theme |
+| **Hover magnification** | Settings → Animations | Magnified size (up to 200%), spread to nearby icons, speed and lift |
+| **Click press** | Settings → Animations | How far an icon presses in, or not at all |
+| **Mouse-over, launch, window restore and attention effects** | Settings → Animations | None, hop, bounce, pulse, swing, spin, jelly, shake or blink, each with strength, duration and repeat. A mouse-over effect can also repeat while you hover |
+| **New and closing icon effects** | Settings → Animations | New icons can grow and rise, fade, pop or spin; closing icons can shrink and fade, fade, drop or spin. Either can be turned off |
+
+The Settings window itself has a flat, neutral look: small corners, grey focus and selection colors, and themes listed with samples of their colors.
 
 ## Mouse shortcuts
 
@@ -78,6 +99,9 @@ cd opentaskbar
 cargo run --bin OpenTaskBar                 # start the dock
 cargo run --bin OpenTaskBar -- --settings   # open Settings only
 
+# `cargo run` builds are optimized too (see `[profile.dev]`): the dock redraws on
+# the UI thread once per display refresh and stutters when unoptimized.
+
 # Same gates as CI
 cargo check --workspace
 cargo fmt --all -- --check
@@ -112,6 +136,10 @@ cargo xtask release clean --dry-run
 Development releases automatically use `vX.Y.Z-<8-character Git HEAD SHA>` (for example `v0.3.5-0123abcd`); stable releases retain `vX.Y.Z-stable`. The workspace uses `X.Y.Z-dev` or `X.Y.Z-stable`; older `dev.N` tags remain accepted for compatibility. The Release workflow accepts an empty tag input. Explicit tags must match the numeric workspace version, channel, MSIX identity and, for commit tags, Git HEAD. No source version is automatically incremented. The shipped app embeds the release tag and compares same-base development updates by GitHub publication time, not SHA order. Windows paths are normalized for external packaging tools; UPX operates on a relative staging filename and verifies the packed executable before promotion. The native release CLI fails fast and writes outputs under artifacts/. Both architectures are built by all. MSI includes 13 language transforms per architecture; MSIX remains unsigned for Microsoft Store submission. Portable EXEs and MSI installers are unsigned. The manifest generator derives package-manager hashes from verified release checksums. Publication is still an owner-authorized GitHub Actions operation; the CLI does not publish releases. Git is located automatically from PATH, the Git for Windows registry, standard installation directories and common portable/package-manager locations (including GitHub Desktop). For an unusual installation, set `OPENTASKBAR_GIT` to the absolute executable path. `cargo xtask release doctor` reports the resolved executable and version. A clean Git checkout is required: the release tool records the commit and payload SHA-256 in artifacts/release-provenance/. Packaging checks every artifact and promotes a verified staging directory; on failure the previous tagged release bundle is kept. Do not run concurrent release commands. If an interrupted run leaves artifacts/release.backup or artifacts/release.lock, verify that no release process is active before recovering the backup or removing the stale lock. Test the full pipeline without publishing via Actions → Manual Packaging → full_release on the branch under review. WinGet validation uses the installed winget client; if unavailable on CI, run validate-manifests locally. The old PowerShell packaging scripts have been retired.
 
 Tests cover deterministic settings/i18n/shell-recovery logic; real Windows behavior needs the manual checks in [docs/development/windows-reliability-audit.md](docs/development/windows-reliability-audit.md). Design notes: [docs/development/windows-taskbar-model.md](docs/development/windows-taskbar-model.md).
+
+### Work area
+
+A bottom dock reserves only its visible bar and bottom gap, on every monitor it is on. Windows will not reserve less than the native taskbar's height while that taskbar is merely hidden, so OpenTaskbar also switches the hidden taskbar to auto-hide while the dock runs, including when the dock itself stays visible. The original state is recorded in the recovery journal first, and is restored by the watchdog or `--restore`.
 
 ### Command line
 
