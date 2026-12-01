@@ -430,11 +430,11 @@ impl DockState {
             return;
         }
 
-        let apps_left = sm.vp_left;
+        let apps_left = sm.vp_left.max(sm.apps_start_x);
         let apps_right = sm
             .vp_right
             .min(sm.apps_start_x + self.app_strip_width_at(Instant::now(), false) + 8.0);
-        if mx >= apps_left && mx <= apps_right && !self.slots.is_empty() {
+        if mx >= apps_left && mx <= apps_right && self.app_fisheye_hit(mx, my) {
             if self.hovered_shell.is_some() {
                 self.hovered_shell = None;
                 self.pressed_shell = None;
@@ -463,6 +463,8 @@ impl DockState {
             self.hovered_shell = None;
             self.hover_mouse_x = None;
             self.hovered_idx = None;
+            self.fisheye_anchor_x = None;
+            self.hover_rest_sm = None;
             self.sync_preview_hover();
             self.ensure_animation();
             self.update_visuals();
