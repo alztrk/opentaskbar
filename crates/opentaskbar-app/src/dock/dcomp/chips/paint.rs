@@ -1535,20 +1535,18 @@ impl DcompEngine {
                         let scrim = color_rgba(scrim_rgb.0, scrim_rgb.1, scrim_rgb.2, scrim_alpha);
                         let scrim_b = dc.CreateSolidColorBrush(&scrim, None)?;
                         dc.FillRoundedRectangle(&card_rr, &scrim_b);
-                        let rim_col = if let Some(border) = border_rgb {
-                            color_rgba(border.0, border.1, border.2, 0.85)
-                        } else if is_dark {
-                            color_rgba(0xff, 0xff, 0xff, 0.16)
-                        } else {
-                            color_rgba(0x0f, 0x17, 0x2a, 0.12)
-                        };
-                        let rim_b = dc.CreateSolidColorBrush(&rim_col, None)?;
-                        dc.DrawRoundedRectangle(
-                            &card_rr,
-                            &rim_b,
-                            border_width_dips.max(0.85),
-                            None,
-                        );
+                        if let Some(border) = border_rgb
+                            && border_width_dips > 0.0
+                        {
+                            let rim_col = color_rgba(border.0, border.1, border.2, 0.85);
+                            let rim_b = dc.CreateSolidColorBrush(&rim_col, None)?;
+                            dc.DrawRoundedRectangle(
+                                &card_rr,
+                                &rim_b,
+                                border_width_dips,
+                                None,
+                            );
+                        }
                         draw_chip_overlay(dc, width_dips, height_dips, is_dark, interaction)?;
                     } else {
                         draw_card(border_rgb)?;
