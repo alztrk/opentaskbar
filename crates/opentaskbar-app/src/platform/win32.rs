@@ -188,9 +188,9 @@ fn widget_settings_menu_label(widget_id: &str) -> String {
         } else {
             localized.as_str()
         };
-        format!("{widget_label} - {}", loc::t("Settings"))
+        format!("{widget_label} — {}", loc::t("Settings"))
     } else {
-        format!("{} - {}", loc::t("Widgets"), loc::t("Settings"))
+        format!("{} — {}", loc::t("Widgets"), loc::t("Settings"))
     }
 }
 

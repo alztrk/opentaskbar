@@ -51,7 +51,7 @@ pub const PROFILE_RADIUS_DIPS: [f32; 3] = [16.0, 19.0, 22.0];
 pub const PROFILE_SECONDARY_SHELF_DIPS: [f32; 3] = [52.0, 60.0, 68.0];
 /// Full dock window height (headroom + shelf) per profile.
 pub const PROFILE_HEADROOM_DIPS: [f32; 3] = [76.0, 84.0, 92.0];
-/// `DockMetrics.HoverScale` ceiling - magnification never exceeds 1.5x.
+/// `DockMetrics.HoverScale` ceiling — magnification never exceeds 1.5x.
 pub const MAX_FISHEYE_SCALE: f32 = 1.5;
 /// `DockMetrics.AutoHideDelayMs`: delayed hide after the pointer leaves the dock.
 pub const AUTOHIDE_DELAY_MS: u64 = 400;
@@ -131,7 +131,7 @@ pub fn aggregate_by_executable_path(settings: &DockSettings) -> bool {
         .unwrap_or(true)
 }
 
-/// `DockMetrics.For(size, scale, padding)` - scaled profile. The icon padding is
+/// `DockMetrics.For(size, scale, padding)` — scaled profile. The icon padding is
 /// *not* folded into `cell`: it is applied exactly once, through [`gap_for`].
 /// That keeps the cell square and makes every section (shell/apps/widgets) grow
 /// by the same amount when spacing changes.

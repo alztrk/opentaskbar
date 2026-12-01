@@ -118,19 +118,7 @@ pub fn preserve_calendar_navigation(current: &FlyoutSpec, next: &mut FlyoutSpec)
 /// (`Pazar`/`Pazartesi` -> `Paz`/`Pzt`, `Cuma`/`Cumartesi` -> `Cum`/`Cmt`).
 #[must_use]
 pub fn weekday_short_label_for_lang(day_of_week: u32, lang: &str) -> String {
-    if lang.to_ascii_lowercase().starts_with("tr") {
-        return match day_of_week % 7 {
-            0 => "Paz",
-            1 => "Pzt",
-            2 => "Sal",
-            3 => "Çar",
-            4 => "Per",
-            5 => "Cum",
-            _ => "Cmt",
-        }
-        .to_owned();
-    }
-    telemetry::weekday_short_name(day_of_week)
+    loc::weekday_short(lang, day_of_week)
 }
 
 /// Short localized weekday label (`Sun`, `Mon`, ...) for a .NET day index.

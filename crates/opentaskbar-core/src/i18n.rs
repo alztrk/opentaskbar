@@ -261,6 +261,22 @@ pub fn tr(culture: &str, key: &str) -> String {
     lookup(culture, key).unwrap_or_else(|| key.to_owned())
 }
 
+/// Abbreviated weekday in the requested culture (Sunday = 0).
+pub fn weekday_short(culture: &str, day_of_week: u32) -> String {
+    tr(
+        culture,
+        match day_of_week % 7 {
+            0 => "WidgetWeekdayShortSun",
+            1 => "WidgetWeekdayShortMon",
+            2 => "WidgetWeekdayShortTue",
+            3 => "WidgetWeekdayShortWed",
+            4 => "WidgetWeekdayShortThu",
+            5 => "WidgetWeekdayShortFri",
+            _ => "WidgetWeekdayShortSat",
+        },
+    )
+}
+
 /// Sorted catalog keys for `culture`; empty when the tag is unsupported.
 ///
 /// Exposed so the integration key-parity tests can assert that all 14 embedded

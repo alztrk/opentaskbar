@@ -229,7 +229,7 @@ fn start_worker(
             return;
         }
         // A cloak-event HWND can be recycled; revalidate every round, then
-        // fall back to PID + class/title discovery.
+        // fall back to PID + class discovery.
         let hwnd = if is_valid_hwnd(hwnd_hint) {
             hwnd_hint
         } else {

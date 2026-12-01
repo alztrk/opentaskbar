@@ -10,7 +10,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// `ABS_AUTOHIDE | ABS_ALWAYSONTOP` - `SupportedTaskbarState`.
+/// `ABS_AUTOHIDE | ABS_ALWAYSONTOP` — `SupportedTaskbarState`.
 pub const SUPPORTED_STATE_MASK: u32 = 0x03;
 /// A missing/damaged journal must restore a *visible* taskbar, never a guessed hidden state.
 pub const DEFAULT_STATE: u32 = 0;

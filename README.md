@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="resources/assets/brand/readme-cover-transparent-dark.svg" />
-  <img src="resources/assets/brand/readme-cover-transparent-light.svg" alt="OpenTaskbar - A dock for Windows, like the one on macOS." width="100%" />
+  <img src="resources/assets/brand/readme-cover-transparent-light.svg" alt="OpenTaskbar — A dock for Windows, like the one on macOS." width="100%" />
 </picture>
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D6?style=flat-square&logo=windows)](https://github.com/alztrk/opentaskbar)
@@ -18,7 +18,7 @@
 
 </div>
 
-OpenTaskbar replaces the Windows taskbar with a floating row of app icons. Hover over an icon and it grows; click it and the app opens. It works on Windows 10 and 11. Use the MSI installer to put it in whichever folder you want, or just run the portable EXE - neither option needs administrator rights.
+OpenTaskbar replaces the Windows taskbar with a floating row of app icons. Hover over an icon and it grows; click it and the app opens. It works on Windows 10 and 11. Use the MSI installer to put it in whichever folder you want, or just run the portable EXE — neither option needs administrator rights.
 
 ## What you can do with it
 
@@ -26,7 +26,7 @@ OpenTaskbar replaces the Windows taskbar with a floating row of app icons. Hover
 - **Keep your apps handy.** Drag an app onto the dock to pin it. Move icons around, put related apps in a group, or make a folder stack. Drag an icon off the dock to unpin it.
 - **Reach Windows controls.** Start, Search, Task View and the Recycle Bin have their own buttons. Right-click an app to see its Windows Jump List (pinned tasks and recent files).
 - **Hide it when you want.** Choose to keep it always visible, hide it when a window covers it, or hide it until you move your mouse to its edge. It also gets out of the way for fullscreen games and videos.
-- **Make it look like yours.** Move it to the bottom, left or right of your screen; change its size, corners and see-through look; pick one of six color themes or add your own. You can even change the app icons - see [Themes](docs/guides/themes.md).
+- **Make it look like yours.** Move it to the bottom, left or right of your screen; change its size, corners and see-through look; pick one of six color themes or add your own. You can even change the app icons — see [Themes](docs/guides/themes.md).
 - **See useful things at a glance.** 23 built-in widgets appear in the catalog, including clock & date, weather, day progress, stopwatch, countdown, system stats, net speed, battery, Bluetooth battery, storage, seven AI quota providers, media, audio, quick settings, keyboard layout, focus, and screenshot. Folder Stacks and App Groups are dock-only helpers; Show Desktop is a shell action. You can also [add custom widgets](docs/guides/custom-widgets.md), which are loaded dynamically.
 - **Use every screen.** Have a dock on each monitor, or use the optional strip at the top of the screen.
 - **Never lose your taskbar.** If OpenTaskbar closes or crashes, the normal Windows taskbar comes back by itself. You can also restore it any time with `OpenTaskbar.exe --restore`.
@@ -54,7 +54,7 @@ OpenTaskbar replaces the Windows taskbar with a floating row of app icons. Hover
 1. Go to [GitHub Releases](https://github.com/alztrk/opentaskbar/releases) and download the MSI installer: `OpenTaskbar-v0.3.5-stable-win-x64.msi` (most PCs) or `OpenTaskbar-v0.3.5-stable-win-x86.msi` (32-bit Windows).
 2. Double-click it and pick any folder you like on the **Destination Folder** page. It installs for your user only, adds a Start Menu shortcut, and can be removed from Settings → Apps. No admin rights or extra software needed.
 
-Prefer not to install anything? Download `OpenTaskbar-v0.3.5-stable-win-x64.exe` (or the x86 build) instead and double-click it - it runs from wherever you put it. The portable build checks for new versions itself. Releases also include a ZIP, checksums and release notes.
+Prefer not to install anything? Download `OpenTaskbar-v0.3.5-stable-win-x64.exe` (or the x86 build) instead and double-click it — it runs from wherever you put it. The portable build checks for new versions itself. Releases also include a ZIP, checksums and release notes.
 
 You need Windows 10 (version 2004 or newer) or Windows 11. See [Installing](docs/guides/installing.md) for language transforms, silent deployment and package-manager notes.
 
@@ -62,7 +62,7 @@ To change the language or the look, open **Settings → Appearance**. There are 
 
 ## Privacy and license
 
-OpenTaskbar doesn't collect anything about you. The portable build checks for updates by default; turn that off in Settings if you don't want the check. Otherwise it only goes online when you turn on a feature that needs it, such as weather, and your credentials stay on your computer. See [PRIVACY.md](PRIVACY.md). It's free under the MIT license - see [LICENSE](LICENSE).
+OpenTaskbar doesn't collect anything about you. The portable build checks for updates by default; turn that off in Settings if you don't want the check. Otherwise it only goes online when you turn on a feature that needs it, such as weather, and your credentials stay on your computer. See [PRIVACY.md](PRIVACY.md). It's free under the MIT license — see [LICENSE](LICENSE).
 
 <details>
 <summary><strong>Technical details (for developers)</strong></summary>

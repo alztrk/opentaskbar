@@ -581,20 +581,6 @@ pub fn snapshot_profile(
     }
 }
 
-/// Fallback city shown when no weather city is configured, spelled the way the UI language
-/// writes it ("İstanbul" in Turkish).
-pub fn weather_fallback_city_for(language: &str) -> &'static str {
-    if language.starts_with("tr") {
-        "İstanbul"
-    } else {
-        "Istanbul"
-    }
-}
-
-pub fn weather_fallback_city() -> &'static str {
-    weather_fallback_city_for(loc::language())
-}
-
 /// Short clock-format label for widget summaries, derived from the existing
 /// `ClockFormat24Hour` / `ClockFormat12Hour` strings by dropping their "(14:32)" example.
 pub fn short_clock_format_label(full: &str) -> &str {
@@ -612,15 +598,12 @@ pub fn clock_weekday_is_redundant(date: &str, weekday: &str) -> bool {
 /// to the offline reverse lookup when the suffix is not in the catalogue.
 pub fn weather_country_for(city_label: &str) -> String {
     if let Some((_, country)) = city_label.rsplit_once(", ") {
-        return country.to_owned();
+        return country_city::country_display_name(country);
     }
     let name = city_label.split(", ").next().unwrap_or(city_label);
-    let code = country_city::find_cached_country_for_city(name).unwrap_or("TR");
-    country_city::countries()
-        .into_iter()
-        .find(|(iso, _)| iso == code)
-        .map(|(_, display)| display)
-        .unwrap_or_else(|| "Turkey".to_owned())
+    country_city::find_cached_country_for_city(name)
+        .map(country_city::country_display_name)
+        .unwrap_or_default()
 }
 
 pub fn notify_docks_reload() {
@@ -723,7 +706,7 @@ pub struct SettingsView {
     /// Collapsible advanced token inspector in Theme Studio.
     pub advanced_tokens_open: bool,
     /// Per-provider API key/token input buffers & focus handles (masked in UI, never persisted
-    /// to settings.json - written only to Windows DPAPI and immediately cleared).
+    /// to settings.json — written only to Windows DPAPI and immediately cleared).
     pub ai_secret_buffers: HashMap<&'static str, String>,
     pub ai_secret_selections: HashMap<&'static str, Range<usize>>,
     pub ai_secret_focus: HashMap<&'static str, FocusHandle>,
@@ -826,20 +809,20 @@ pub(crate) fn widget_placement_choices(
         (None, dock),
         (
             Some(settings::DYNAMIC_ISLAND_ALL_DISPLAYS.to_owned()),
-            format!("{island} - {all_displays}"),
+            format!("{island} — {all_displays}"),
         ),
     ];
     for mon in monitors {
         choices.push((
             Some(mon.device_name.clone()),
-            format!("{island} - {}", mon.display_label()),
+            format!("{island} — {}", mon.display_label()),
         ));
     }
-    choices.push((Some("both".to_owned()), format!("{both} - {all_displays}")));
+    choices.push((Some("both".to_owned()), format!("{both} — {all_displays}")));
     for mon in monitors {
         choices.push((
             Some(format!("both:{}", mon.device_name)),
-            format!("{both} - {}", mon.display_label()),
+            format!("{both} — {}", mon.display_label()),
         ));
     }
     choices

@@ -45,7 +45,8 @@ const FLAG_NAME: &str = "native_flyout_reposition";
 /// reposition workers so discovery and journaling cannot drift apart.
 pub const START_EXE: &str = "startmenuexperiencehost.exe";
 pub const SEARCH_EXES: &[&str] = &["searchhost.exe", "searchapp.exe"];
-pub const CONTROL_CENTER_EXES: &[&str] = &["shellexperiencehost.exe", "systemsettings.exe"];
+pub const SHELL_EXPERIENCE_EXE: &str = "shellexperiencehost.exe";
+pub const CONTROL_CENTER_EXES: &[&str] = &[SHELL_EXPERIENCE_EXE, "systemsettings.exe"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FlyoutPosition {

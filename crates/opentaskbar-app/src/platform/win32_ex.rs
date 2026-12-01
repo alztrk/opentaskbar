@@ -89,7 +89,7 @@ pub fn is_shell_overlay(hwnd: usize) -> bool {
     let mut pid = 0u32;
     // SAFETY: querying the PID of a window supplied by the caller/OS.
     unsafe { GetWindowThreadProcessId(handle, &mut pid) };
-    crate::platform::start_menu_state::is_start_host_pid(pid)
+    crate::platform::start_menu_state::is_shell_overlay_host_pid(pid)
 }
 
 /// Overlay check for callers that already hold the window's executable path
@@ -103,7 +103,7 @@ pub fn is_shell_overlay_for(hwnd: usize, exe_path: &str) -> bool {
     };
     is_shell_overlay_for_class(
         &class,
-        crate::platform::start_menu_state::is_start_host_exe(exe_path),
+        crate::platform::start_menu_state::is_shell_overlay_host_exe(exe_path),
     )
 }
 

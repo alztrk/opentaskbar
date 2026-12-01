@@ -96,7 +96,7 @@ pub struct AiUsageCache {
     pub providers: HashMap<String, AiUsageSnapshot>,
 }
 
-/// `AiSecretStore.EntropyBytes` - must never change or old blobs become unreadable.
+/// `AiSecretStore.EntropyBytes` — must never change or old blobs become unreadable.
 pub const AI_SECRET_ENTROPY: &[u8; 28] = b"OpenTaskbar.AiSecretStore.v1";
 
 /// Reads an encrypted per-user DPAPI secret stored by `AiSecretStore.cs` (never logged).
@@ -860,21 +860,18 @@ pub fn countdown_from_unix(reset_secs: i64, now_secs: u64) -> Option<String> {
     let (days, rem) = (remaining / 86_400, remaining % 86_400);
     let (hours, rem) = (rem / 3600, rem % 3600);
     let mins = rem / 60;
-    let is_tr = loc::language().to_ascii_lowercase().starts_with("tr");
-    Some(if is_tr {
-        if days > 0 {
-            format!("{days}g {hours}s")
-        } else if hours > 0 {
-            format!("{hours}s {mins}dk")
-        } else {
-            format!("{mins}dk")
-        }
-    } else if days > 0 {
-        format!("{days}d {hours}h")
+    Some(if days > 0 {
+        loc::t_fmt(
+            "WidgetDurationDayHour",
+            &[&days.to_string(), &hours.to_string()],
+        )
     } else if hours > 0 {
-        format!("{hours}h {mins}m")
+        loc::t_fmt(
+            "StatsUptimeHoursFormat",
+            &[&hours.to_string(), &mins.to_string()],
+        )
     } else {
-        format!("{mins}m")
+        loc::t_fmt("StatsUptimeMinutesFormat", &[&mins.to_string()])
     })
 }
 
@@ -894,17 +891,17 @@ pub fn format_reset_iso(iso: &str) -> String {
         }
         return hm;
     }
-    "-".to_owned()
+    "—".to_owned()
 }
 
 pub fn format_reset_from_ms_or_dash(ms: Option<i64>) -> String {
     let Some(ms) = ms.filter(|&v| v > 0) else {
-        return "-".to_owned();
+        return "—".to_owned();
     };
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    countdown_from_unix(ms / 1000, now_secs).unwrap_or_else(|| "-".to_owned())
+    countdown_from_unix(ms / 1000, now_secs).unwrap_or_else(|| "—".to_owned())
 }
 
 pub fn parse_pct_01(v: &serde_json::Value) -> Option<f32> {
@@ -1002,7 +999,7 @@ pub fn fetch_ai_snapshot(provider_id: &str) -> AiUsageSnapshot {
                             .get("resets_at")
                             .and_then(|v| v.as_str())
                             .map(format_reset_iso)
-                            .unwrap_or_else(|| "-".to_owned());
+                            .unwrap_or_else(|| "—".to_owned());
                         snap.windows.push(AiWindowData {
                             label: lbl.to_owned(),
                             used,
@@ -1040,7 +1037,7 @@ pub fn fetch_ai_snapshot(provider_id: &str) -> AiUsageSnapshot {
                                 .or_else(|| w.get("resets_at"))
                                 .and_then(|v| v.as_str())
                                 .map(format_reset_iso)
-                                .unwrap_or_else(|| "-".to_owned())
+                                .unwrap_or_else(|| "—".to_owned())
                         };
                         snap.windows.push(AiWindowData {
                             label: lbl.to_owned(),
@@ -1083,7 +1080,7 @@ pub fn fetch_ai_snapshot(provider_id: &str) -> AiUsageSnapshot {
                                     .or_else(|| obj.get("reset_at"))
                                     .and_then(|v| v.as_str())
                                     .map(format_reset_iso)
-                                    .unwrap_or_else(|| "-".to_owned())
+                                    .unwrap_or_else(|| "—".to_owned())
                             };
                             snap.windows.push(AiWindowData {
                                 label: lbl.to_owned(),
@@ -1156,6 +1153,22 @@ pub fn refresh_ai_provider(
     provider_id: &'static str,
     force: bool,
 ) {
+    refresh_ai_provider_with_spawner(cache, provider_id, force, |name, work| {
+        std::thread::Builder::new()
+            .name(name)
+            .spawn(work)
+            .map(|_| ())
+    });
+}
+
+pub(crate) fn refresh_ai_provider_with_spawner<S>(
+    cache: &Arc<Mutex<AiUsageCache>>,
+    provider_id: &'static str,
+    force: bool,
+    spawn: S,
+) where
+    S: FnOnce(String, Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()>,
+{
     let should = if let Ok(mut g) = cache.lock() {
         let entry = g.providers.entry(provider_id.to_owned()).or_default();
         let stale = entry
@@ -1173,15 +1186,27 @@ pub fn refresh_ai_provider(
     if !should {
         return;
     }
-    let cache = Arc::clone(cache);
-    let _ = std::thread::Builder::new()
-        .name(format!("otb-{provider_id}"))
-        .spawn(move || {
+    let worker_cache = Arc::clone(cache);
+    let spawned = spawn(
+        format!("otb-{provider_id}"),
+        Box::new(move || {
             let snap = fetch_ai_snapshot(provider_id);
-            if let Ok(mut g) = cache.lock() {
+            if let Ok(mut g) = worker_cache.lock() {
                 g.providers.insert(provider_id.to_owned(), snap);
             }
-        });
+        }),
+    )
+    .is_ok();
+    if !spawned
+        && let Ok(mut g) = cache.lock()
+        && let Some(entry) = g.providers.get_mut(provider_id)
+    {
+        // Clear `loading` so future refreshes are not permanently wedged, and stamp
+        // `last_fetch` so 1 Hz polling respects the 300 s cooldown while `force = true`
+        // can still retry immediately.
+        entry.loading = false;
+        entry.last_fetch = Some(Instant::now());
+    }
 }
 
 /// Checks whether credentials or a CLI installation exist for `provider_id`.
@@ -1230,7 +1255,7 @@ pub fn ai_fetch_full(id: &str) -> AiFullDetail {
     let mut out = AiFullDetail {
         provider_id: id.to_owned(),
         label: "5h".to_owned(),
-        reset_text: "-".to_owned(),
+        reset_text: "—".to_owned(),
         ..Default::default()
     };
 

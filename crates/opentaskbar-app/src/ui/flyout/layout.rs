@@ -226,7 +226,7 @@ pub fn draw_slider_track(
 ///
 /// Three 30 DIP square action pills are separated by 5 DIP gaps; a gap belongs
 /// to no target. `stop` force-terminates the owning process (`PROCESS_TERMINATE`)
-/// while `close` sends `WM_CLOSE` for a graceful shutdown - both stay visible so
+/// while `close` sends `WM_CLOSE` for a graceful shutdown — both stay visible so
 /// the user can pick the explicit stop action restored in the tray flyout.
 pub fn app_row_targets(left: i32, right: i32, top: i32, dpi: f32) -> [RECT; 4] {
     let action_w = (30.0 * dpi).round() as i32;
@@ -292,7 +292,7 @@ pub fn action_row_badge_width(badge: &str, content_wf: f32, dpi: f32) -> f32 {
             'i' | 'l' | 'I' | '!' | '.' | ',' | ':' | ';' | '|' | '\'' | '1'
         ) {
             0.42
-        } else if matches!(ch, 'm' | 'w' | 'M' | 'W' | '@' | '%' | '-') {
+        } else if matches!(ch, 'm' | 'w' | 'M' | 'W' | '@' | '%' | '—') {
             0.85
         } else if ch.is_ascii() {
             0.62

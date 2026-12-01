@@ -169,7 +169,7 @@ impl SettingsView {
 
         let mut out: Vec<AnyElement> = vec![
             // -----------------------------------------------------------------
-            // SECTION 0: Theme Gallery - 15 curated shell presets with live previews
+            // SECTION 0: Theme Gallery — 15 curated shell presets with live previews
             // -----------------------------------------------------------------
             self.render_theme_gallery(t, is_dark, cx),
             section_card(t, loc::t("ThemePack"), gallery_rows).into_any_element(),

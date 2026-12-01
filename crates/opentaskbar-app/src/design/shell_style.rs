@@ -69,7 +69,7 @@ pub struct ShellPreset {
 
 /// All fifteen curated presets, led by `liquid_glass_2`. Order is the gallery order.
 pub const SHELL_PRESETS: &[ShellPreset] = &[
-    // 1. Liquid Glass 2 - the flagship look.
+    // 1. Liquid Glass 2 — the flagship look.
     ShellPreset {
         id: "liquid_glass_2",
         label_key: "ThemePresetLiquidGlass2",
@@ -285,7 +285,7 @@ pub const SHELL_PRESETS: &[ShellPreset] = &[
         accent_override: None,
         quick_settings_featured: false,
     },
-    // 9. LayerMica UI - needs the widened 2.0 vibrancy headroom.
+    // 9. LayerMica UI — needs the widened 2.0 vibrancy headroom.
     ShellPreset {
         id: "layer_mica_ui",
         label_key: "ThemePresetLayerMicaUi",
@@ -339,7 +339,7 @@ pub const SHELL_PRESETS: &[ShellPreset] = &[
         accent_override: None,
         quick_settings_featured: false,
     },
-    // 11. Rosé Pine - solid matte palette with explicit color overrides.
+    // 11. Rosé Pine — solid matte palette with explicit color overrides.
     ShellPreset {
         id: "rose_pine",
         label_key: "ThemePresetRosePine",
@@ -555,7 +555,7 @@ fn sync_preset_tokens(extra: &mut Map<String, Value>, preset: &ShellPreset) {
 /// - `Capsule`: perfectly round ends (`pill_height_dips * 0.5`).
 /// - `Squircle`: soft superellipse feel (`pill_height_dips * 0.36`, clamped to `12..=24`).
 /// - `Subtle`: the fixed 8 DIP micro-radius.
-/// - `Theme`: the pre-gallery behavior - the explicit `dock_corner_radius` override
+/// - `Theme`: the pre-gallery behavior — the explicit `dock_corner_radius` override
 ///   or the size-profile/theme token (`DockSettings::corner_radius_dips`).
 pub fn resolve_dock_corner_radius(settings: &DockSettings, pill_height_dips: f32) -> f32 {
     match settings.dock_corner_style {

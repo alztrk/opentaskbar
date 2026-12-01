@@ -110,7 +110,7 @@ fn window_fallback_skips_helper_executables() {
 
 #[test]
 fn app_row_ids_follow_the_four_action_stride() {
-    // open | pin | stop | close - contiguous ids per row, never overlapping.
+    // open | pin | stop | close — contiguous ids per row, never overlapping.
     for i in 0..8u32 {
         let base = APP_ROW_ID_BASE + i * APP_ROW_ID_STRIDE;
         assert_eq!(

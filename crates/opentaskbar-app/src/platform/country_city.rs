@@ -1,10 +1,10 @@
 //! Country/city catalogue and weather helpers (`CountryCityService.cs`, `CountryFlag.cs`,
 //! `WeatherService.cs` parity).
 //!
-//! - `countries()` / `cities(country)` - full ISO 3166-1 offline catalogue (all countries) plus
+//! - `countries()` / `cities(country)` — full ISO 3166-1 offline catalogue (all countries) plus
 //!   the countriesnow.space API, cached on disk, and all 81 Turkish provinces.
-//! - `find_cached_country_for_city()` - reverse lookup over the offline catalogue.
-//! - `fetch_cities()` / `fetch_countries()` - live countriesnow.space queries with on-disk
+//! - `find_cached_country_for_city()` — reverse lookup over the offline catalogue.
+//! - `fetch_cities()` / `fetch_countries()` — live countriesnow.space queries with on-disk
 //!   caches under `%LOCALAPPDATA%\OpenTaskbar`. Flag images are bundled as embedded assets.
 //! - Weather helpers: language normalisation, `dayCount` clamping (reference keeps 1..7),
 //!   `describe()` icon keys for the forecast rows.
@@ -366,8 +366,8 @@ pub const TURKEY_CITIES: &[&str] = &[
     "Karabük",
 ];
 
-/// Offline fallback for other countries (small, deterministic).
-const GENERIC_CITIES: &[&str] = &[
+/// Legacy placeholder values: strip these from old on-disk caches.
+const LEGACY_CITY_PLACEHOLDERS: &[&str] = &[
     "Capital City",
     "North District",
     "South District",
@@ -430,7 +430,12 @@ fn load_city_cache() -> HashMap<String, Vec<String>> {
     let Ok(raw) = std::fs::read_to_string(cache_file()) else {
         return HashMap::new();
     };
-    serde_json::from_str(&raw).unwrap_or_default()
+    let mut cache: HashMap<String, Vec<String>> = serde_json::from_str(&raw).unwrap_or_default();
+    for cities in cache.values_mut() {
+        cities.retain(|city| !LEGACY_CITY_PLACEHOLDERS.contains(&city.as_str()));
+    }
+    cache.retain(|_, cities| !cities.is_empty());
+    cache
 }
 
 fn load_countries_cache() -> Vec<(String, String)> {
@@ -499,16 +504,13 @@ pub fn cities(country: &str) -> Vec<String> {
         "TH" => return THAILAND_CITIES.iter().map(|s| (*s).to_owned()).collect(),
         _ => {}
     }
-    GENERIC_CITIES.iter().map(|s| (*s).to_owned()).collect()
+    Vec::new()
 }
 
 /// Reverse lookup used by the settings city picker (`FindCachedCountryForCity`).
 pub fn find_cached_country_for_city(city: &str) -> Option<&'static str> {
     let needle = city.trim().to_ascii_lowercase();
-    if TURKEY_CITIES
-        .iter()
-        .any(|c| c.to_ascii_lowercase() == needle)
-    {
+    if canonical_turkish_city(city.trim()).is_some() {
         return Some("TR");
     }
     if VIETNAM_CITIES
@@ -749,6 +751,10 @@ pub fn fetch_cities(country: &str) -> Vec<String> {
     })
     .filter(|v| !v.is_empty())
     .unwrap_or_else(|| cities(country));
+    // Failed requests must not persist an empty result or block a later retry.
+    if list.is_empty() {
+        return list;
+    }
     if let Ok(mut map) = CACHE.lock() {
         map.insert(key.clone(), list.clone());
     }
@@ -948,7 +954,7 @@ try {
 
 /// Best-effort Windows geolocation: checks the capability consent store, asks WinRT for
 /// permission, then resolves a `(country, city)` pair from the civic address, reverse geocoding
-/// of the coordinate fix, or the offline catalogue. `None` means denied/unavailable - callers
+/// of the coordinate fix, or the offline catalogue. `None` means denied/unavailable — callers
 /// silently keep their saved location.
 pub fn geolocate() -> Option<(String, String)> {
     if registry_location_permission() == Some(false) {

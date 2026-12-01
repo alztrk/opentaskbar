@@ -1,4 +1,4 @@
-//! Live application window picker - pure policy + public entry point (issue #174).
+//! Live application window picker — pure policy + public entry point (issue #174).
 //!
 //! Rust implementation of `AppWindowPicker` / `MainWindow.WindowPicker` pair. All geometry,
 //! ordering, paging and navigation decisions live here as side-effect-free functions
@@ -45,7 +45,7 @@ impl PickerApp {
 
 /// `AppWindowPicker.Matches`: AUMID is compared first when both are present,
 /// otherwise the executable paths are compared. An entirely empty identity matches
-/// every window - that is the mode used by [`show`], whose caller has already
+/// every window — that is the mode used by [`show`], whose caller has already
 /// scoped the snapshot to the clicked dock icon.
 pub fn matches_window(app: &PickerApp, window: &RunningWindow) -> bool {
     let app_aumid = app.aumid.trim();

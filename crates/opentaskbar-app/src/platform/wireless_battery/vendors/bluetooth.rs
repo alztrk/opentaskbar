@@ -612,8 +612,8 @@ pub fn winrt_bluetooth_connected(address: u64, cancel: &AtomicBool) -> Option<bo
     state
 }
 
-/// Reads Bluetooth battery percentages from Windows PnP (`DEVPKEY_Bluetooth_Battery`) -
-/// AirPods/Beats, Sony WH/WF, Bose, Jabra, Galaxy Buds, HFP/BLE peripherals - with zero
+/// Reads Bluetooth battery percentages from Windows PnP (`DEVPKEY_Bluetooth_Battery`) —
+/// AirPods/Beats, Sony WH/WF, Bose, Jabra, Galaxy Buds, HFP/BLE peripherals — with zero
 /// PowerShell spawns. `DEVPKEY_Device_IsPresent` only means "paired and enumerated": a
 /// switched-off headset keeps its last battery value there. A reading is therefore live
 /// only when the physical link is verified (`DEVPKEY_Device_IsConnected` on the node or any

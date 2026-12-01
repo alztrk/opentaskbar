@@ -125,7 +125,7 @@ pub(crate) fn cursor_at_monitor_edge(
 }
 
 /// Pure hit-test policy. A dock that is hiding / hidden must be completely
-/// transparent to pointer input - including the screen-edge band that the old
+/// transparent to pointer input — including the screen-edge band that the old
 /// `hide_progress > 0.5` branch kept as `HTCLIENT`. Using the target flag (not
 /// the slide progress) also makes the dock hittable again the instant a reveal
 /// starts. An interactive drag that began while the dock was still visible

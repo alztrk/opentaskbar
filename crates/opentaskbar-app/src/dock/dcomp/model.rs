@@ -234,7 +234,7 @@ pub enum WidgetChipSpec {
     Weather {
         available: bool,
         icon_color: Rgb,
-        is_rain: bool,
+        kind: crate::widgets::WeatherKind,
         temp: String,
         place: String,
         condition: String,
@@ -268,7 +268,7 @@ pub enum WidgetChipSpec {
         charging: bool,
         wave_phase: f32,
     },
-    /// `BluetoothBatteryWidget.cs`: horizontal connected device tiles (`device-kind icon + %`) or centered `-`
+    /// `BluetoothBatteryWidget.cs`: horizontal connected device tiles (`device-kind icon + %`) or centered `—`
     Bluetooth {
         /// `(kind, percent, low_warning, full_charge)`
         devices: Vec<(

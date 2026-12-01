@@ -30,7 +30,7 @@ pub const ABM_GETSTATE: u32 = 4;
 pub const ABM_GETTASKBARPOS: u32 = 5;
 pub const ABM_SETSTATE: u32 = 10;
 
-/// `ABE_*` values are 0/1/2/3 - never the bogus 0x40/0x42 flags an older
+/// `ABE_*` values are 0/1/2/3 — never the bogus 0x40/0x42 flags an older
 /// secondary-shelf caller used for side docks.
 pub const ABE_LEFT: u32 = 0;
 pub const ABE_TOP: u32 = 1;

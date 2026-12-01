@@ -91,7 +91,7 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
         }
     };
 
-    // Dock - layout & dimensions
+    // Dock — layout & dimensions
     add(
         SettingsPage::Dock,
         &dock_layout,
@@ -122,7 +122,7 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
             ("DockTopGap", "", "top gap pixels percent margin"),
         ],
     );
-    // Dock - behavior & displays
+    // Dock — behavior & displays
     add(
         SettingsPage::Dock,
         &dock_behavior,
@@ -164,7 +164,7 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
             ),
         ],
     );
-    // Dock - interactions (row_ids must stay identical to `target_row` ids in `ui/settings.rs`)
+    // Dock — interactions (row_ids must stay identical to `target_row` ids in `ui/settings.rs`)
     add(
         SettingsPage::Dock,
         "SectionInteractions",
@@ -323,7 +323,7 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
             ),
         ],
     );
-    // Widgets - inline card settings
+    // Widgets — inline card settings
     const WIDGET_SETTINGS: &[(&str, &str, &str, &str, &str)] = &[
         (
             "clock",

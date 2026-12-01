@@ -500,7 +500,7 @@ impl DockSettings {
 
         // Dynamic Island order/placement maps: keys/values must be supported widget IDs
         // (catalog widgets, hidden legacy aliases or `custom:<slug>`), unique under the reference
-        // OrdinalIgnoreCase comparer - `"Clock"` and `"clock"` are the same placement. The caps
+        // OrdinalIgnoreCase comparer — `"Clock"` and `"clock"` are the same placement. The caps
         // are safety limits, not the catalog card count.
         let typed_placements_invalid = self.dynamic_island_placements.len() > MAX_ISLAND_PLACEMENTS
             || has_duplicate_keys_ignore_case(self.dynamic_island_placements.keys())

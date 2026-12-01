@@ -31,7 +31,7 @@ pub fn forecast_describe_wmo(code: i64) -> (&'static str, bool) {
 }
 
 // ============================================================================================
-// Full AI detail (`AiUsageService.Parse` parity - used by WS-C's AI flyout).
+// Full AI detail (`AiUsageService.Parse` parity — used by WS-C's AI flyout).
 // ============================================================================================
 
 /// Pay-as-you-go spend block (`AiUsageSpend`).
@@ -138,7 +138,7 @@ pub fn full_reset_from_ms(ms: Option<i64>) -> String {
         let (h, m) = (rem / 3600, (rem % 3600) / 60);
         format!("{month:02}-{day:02} {h:02}:{m:02}")
     })
-    .unwrap_or_else(|| "-".to_owned())
+    .unwrap_or_else(|| "—".to_owned())
 }
 
 pub fn civil_from_days(z: i64) -> (i32, i32) {
@@ -372,7 +372,7 @@ pub fn parse_full_detail(json: &str, provider_id: &str) -> Option<AiFullDetail> 
             out.label = loc::t("AiUsageBalance");
             out.credits = Some(balance);
             out.plan = Some(format!("{balance:.2} {currency}"));
-            out.reset_text = "-".to_owned();
+            out.reset_text = "—".to_owned();
             out.limit_reached = !full_bool(&root, "is_available") || balance <= 0.0;
         }
         "aiusage_openrouter" | "openrouter" => {
@@ -388,7 +388,7 @@ pub fn parse_full_detail(json: &str, provider_id: &str) -> Option<AiFullDetail> 
             out.label = loc::t("AiUsageCreditsLabel");
             out.credits = Some(remaining);
             out.plan = Some(format!("${remaining:.2}"));
-            out.reset_text = "-".to_owned();
+            out.reset_text = "—".to_owned();
             out.limit_reached = total > 0.0 && remaining <= 0.0;
         }
         "aiusage_cursor" | "cursor" => {
