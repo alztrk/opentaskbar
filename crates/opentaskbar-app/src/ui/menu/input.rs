@@ -555,11 +555,6 @@ unsafe extern "system" fn menu_wnd_proc(
                         (*pane_ptr).scroll_y = next;
                         (*pane_ptr).hovered = None;
                     }
-                    if !session_ptr.is_null() {
-                        unsafe {
-                            (*session_ptr).close_submenu();
-                        }
-                    }
                     unsafe {
                         InvalidateRect(hwnd, std::ptr::null(), 0);
                     }

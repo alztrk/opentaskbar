@@ -9,7 +9,8 @@ pub fn guid_eq(a: windows_sys::core::GUID, b: windows_sys::core::GUID) -> bool {
 }
 
 pub fn full_width_active(settings: &DockSettings) -> bool {
-    settings.full_width && settings.dock_width_mode == DockWidthMode::Auto
+    settings.full_width
+        || settings.dock_shell_style == opentaskbar_core::settings::DockShellStyle::FullWidthBar
 }
 
 #[derive(Clone, Debug, Default)]
@@ -112,6 +113,14 @@ pub fn is_sizing_only_change(current: &DockSettings, next: &DockSettings) -> boo
     probe.dock_icon_scale = next.dock_icon_scale;
     probe.dock_icon_padding = next.dock_icon_padding;
     probe.dock_bottom_gap_pixels = next.dock_bottom_gap_pixels;
+    probe.dock_top_gap_pixels = next.dock_top_gap_pixels;
+    probe.dock_top_gap_percent = next.dock_top_gap_percent;
+    probe.dock_top_gap_unit = next.dock_top_gap_unit;
+    probe.dock_bottom_gap_percent = next.dock_bottom_gap_percent;
+    probe.dock_bottom_gap_unit = next.dock_bottom_gap_unit;
+    probe.dock_width_mode = next.dock_width_mode;
+    probe.dock_custom_width_dips = next.dock_custom_width_dips;
+    probe.edge = next.edge;
     probe == *next
 }
 

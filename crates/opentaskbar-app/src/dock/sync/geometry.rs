@@ -439,9 +439,13 @@ impl DockState {
     pub(crate) fn pill_geometry_impl(&self, now: Instant, resting: bool) -> (f32, f32, f32, f32) {
         let mon_w = self.mon_w_dips();
         let (win_w, win_h) = self.window_dips_for_layout();
-        let max_w = (mon_w - 16.0).max(200.0);
+        let max_w = if layout::themed_full_width_active(&self.settings) {
+            mon_w
+        } else {
+            (mon_w - 16.0).max(200.0)
+        };
         let pill_w = if layout::themed_full_width_active(&self.settings) {
-            max_w
+            mon_w
         } else if let Some(fixed_w) = self.effective.width_dips {
             fixed_w.min(win_w).min(max_w)
         } else {
@@ -466,7 +470,10 @@ impl DockState {
             .height_dips
             .unwrap_or_else(|| pill_height_dips(&self.settings));
         let mut pill_left = (win_w - pill_w) * 0.5;
-        if !resting && self.fisheye_shift != 0.0 {
+        if !resting
+            && !layout::themed_full_width_active(&self.settings)
+            && self.fisheye_shift != 0.0
+        {
             // macOS fixed-point anchoring: the whole strip moves so the point under
             // the cursor stays put, while the pill stays inside the window.
             pill_left = (pill_left + self.fisheye_shift).clamp(0.0, (win_w - pill_w).max(0.0));
