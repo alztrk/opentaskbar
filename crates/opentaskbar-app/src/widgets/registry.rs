@@ -422,7 +422,7 @@ pub const BUILTINS: &[WidgetDescriptor] = &[
         "WidgetKeyboardLayout",
         "Media & Controls",
         60.0,
-        false,
+        true,
         true,
         HardwareNeed::None,
         ShrinkPriority::Normal,
