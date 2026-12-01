@@ -274,7 +274,8 @@ pub fn build_ai_flyout(
         });
     }
     for (idx, w) in ordered_windows.iter().enumerate() {
-        let pct_val = (w.used * 100.0).round() as u32;
+        let remaining = crate::design::remaining_quota_ratio(w.used);
+        let pct_val = (remaining * 100.0).round() as u32;
         let pct_str = super::format_percent(pct_val);
         let reset_trimmed = w.reset_text.trim();
         let reset_is_dup = reset_trimmed.is_empty()
@@ -294,8 +295,8 @@ pub fn build_ai_flyout(
         blocks.push(FlyoutBlock::ProgressBar {
             label,
             value_text,
-            ratio: w.used,
-            tone: BarTone::Usage,
+            ratio: remaining,
+            tone: BarTone::Level,
         });
     }
 
