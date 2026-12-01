@@ -75,11 +75,6 @@ impl SettingsSearchEntry {
 /// Keys mirror the rows rendered in `settings.rs` and are translated with the active locale.
 pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
     let dock_layout = format!("{} & {}", loc::t("SectionDockLayout"), loc::t("Dimensions"));
-    let dock_behavior = format!(
-        "{} & {}",
-        loc::t("SectionBehavior"),
-        loc::t("SectionDisplays")
-    );
     let mut entries = Vec::with_capacity(96);
 
     let mut add = |page: SettingsPage, section: &str, items: &[(&str, &str, &'static str)]| {
@@ -145,18 +140,42 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
             ("DockTopGap", "", "top gap pixels percent margin"),
         ],
     );
-    // Dock — behavior & displays
+    // Dock — behavior
     add(
         SettingsPage::Dock,
-        &dock_behavior,
+        "SectionBehavior",
         &[
             ("AutoHide", "", "hide smart always never"),
+            ("FocusMode", "", "focus mode minimal widgets"),
+            ("RevealDockOnWinKey", "", "windows key reveal show hotkey"),
+            ("CurrentDesktopOnly", "", "virtual desktop current only"),
+            (
+                "PreviewsEnabled",
+                "",
+                "hover thumbnail preview disabled hint",
+            ),
+            (
+                "WheelVolume",
+                "WheelVolumeEnabled",
+                "mouse wheel over dock change volume",
+            ),
+        ],
+    );
+    // Displays (unified Dock & Dynamic Island multi-monitor settings)
+    add(
+        SettingsPage::Displays,
+        "SectionDisplays",
+        &[
             (
                 "TargetDisplay",
                 "",
-                "main dock display monitor screen 2 secondary ekran ikinci",
+                "main dock display monitor screen 2 secondary ekran ikinci coklu ekran",
             ),
-            ("AllMonitors", "", "multi monitor displays all screens"),
+            (
+                "AllMonitors",
+                "",
+                "multi monitor displays all screens coklu ekran",
+            ),
             (
                 "MirrorMainDock",
                 "",
@@ -172,18 +191,15 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
                 "",
                 "secondary monitor widgets clock stats ekran",
             ),
-            ("FocusMode", "", "focus mode minimal widgets"),
-            ("RevealDockOnWinKey", "", "windows key reveal show hotkey"),
-            ("CurrentDesktopOnly", "", "virtual desktop current only"),
             (
-                "PreviewsEnabled",
+                "DynamicIslandHorizontalPosition",
                 "",
-                "hover thumbnail preview disabled hint",
+                "dynamic island position horizontal left center right reset display monitor konum",
             ),
             (
-                "WheelVolume",
-                "WheelVolumeEnabled",
-                "mouse wheel over dock change volume",
+                "DynamicIslandFollowMouse",
+                "",
+                "dynamic island follow active mouse cursor display monitor fare",
             ),
         ],
     );
@@ -278,11 +294,6 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
                 "DynamicIslandAutoClose",
                 "",
                 "dynamic island auto collapse close delay seconds timeout",
-            ),
-            (
-                "DynamicIslandFollowMouse",
-                "",
-                "dynamic island follow active mouse cursor display monitor",
             ),
             (
                 "DynamicIslandScale",

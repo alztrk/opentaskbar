@@ -55,14 +55,13 @@ impl SettingsView {
             .into_any_element()
         });
 
-        let monitors = win32::enumerate_monitors();
         let current_placement = self
             .settings
             .dynamic_island_placements
             .iter()
             .find(|(k, _)| dynamic_island::same_widget_id(k, wid))
             .map(|(_, v)| v.clone());
-        let choices = widget_placement_choices(&monitors);
+        let choices = widget_placement_choices(&self.display_monitors);
         let place_opts: Vec<DropdownOption> = choices
             .into_iter()
             .map(|(target, label)| {
@@ -80,25 +79,13 @@ impl SettingsView {
                     on_select: std::rc::Rc::new(move |_win, app| {
                         let _ = entity.update(app, |this, cx| {
                             this.open_dropdown = None;
-                            if target.is_some() && !widgets::registry::hardware_install_allowed(wid)
-                            {
+                            if !apply_widget_island_placement(
+                                &mut this.settings,
+                                wid,
+                                target.as_deref(),
+                            ) {
                                 cx.notify();
                                 return;
-                            }
-                            this.settings
-                                .dynamic_island_placements
-                                .retain(|k, _| !dynamic_island::same_widget_id(k, wid));
-                            if let Some(ref dev) = target {
-                                this.settings.set_widget_enabled(wid, true);
-                                if wid == "media" {
-                                    this.settings.show_media = true;
-                                } else if wid == "clipboard" {
-                                    this.settings.set_clipboard_history_enabled(true);
-                                }
-                                let canonical = settings::canonical_widget_setting_id(wid);
-                                this.settings
-                                    .dynamic_island_placements
-                                    .insert(canonical, dev.clone());
                             }
                             this.auto_save(cx);
                         });

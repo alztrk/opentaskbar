@@ -491,111 +491,11 @@ impl SettingsView {
             ));
         }
 
-        let monitors = win32::enumerate_monitors();
-        let normalize_display =
-            |value: &str| value.trim().trim_start_matches(r"\\.\").trim().to_owned();
-        let display_matches = |saved: &str, mon: &win32::MonitorInfo| {
-            let trimmed = saved.trim();
-            if trimmed.is_empty() {
-                return false;
-            }
-            let label = mon.display_label();
-            if mon.device_name.eq_ignore_ascii_case(trimmed) || label.eq_ignore_ascii_case(trimmed)
-            {
-                return true;
-            }
-            let short = normalize_display(trimmed);
-            !short.is_empty()
-                && (normalize_display(&mon.device_name).eq_ignore_ascii_case(&short)
-                    || label.eq_ignore_ascii_case(&short))
-        };
-        let saved_target = self
-            .settings
-            .target_display
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let mut target_display_choices: Vec<(Option<String>, String, bool)> =
-            vec![(None, loc::t("TargetDisplayPrimary"), saved_target.is_none())];
-        let mut matched_connected = false;
-        for mon in &monitors {
-            let selected = saved_target.is_some_and(|saved| display_matches(saved, mon));
-            if selected {
-                matched_connected = true;
-            }
-            target_display_choices.push((
-                Some(mon.device_name.clone()),
-                format!("{} ({}×{})", mon.display_label(), mon.width(), mon.height()),
-                selected,
-            ));
-        }
-        if let Some(saved) = saved_target
-            && !matched_connected
-        {
-            let short = normalize_display(saved);
-            let display_name = if short.is_empty() {
-                saved
-            } else {
-                short.as_str()
-            };
-            target_display_choices.push((
-                Some(saved.to_owned()),
-                format!(
-                    "{display_name} ({})",
-                    loc::t("DynamicIslandDisplayDisconnected")
-                ),
-                true,
-            ));
-        }
-        let target_display_opts: Vec<DropdownOption> = target_display_choices
-            .into_iter()
-            .map(|(choice, label, selected)| {
-                let entity = cx.entity().downgrade();
-                DropdownOption {
-                    label: SharedString::from(label),
-                    flag_path: None,
-                    glyph: None,
-                    selected,
-                    on_select: std::rc::Rc::new(move |_win, app| {
-                        let choice = choice.clone();
-                        let _ = entity.update(app, |this, cx| {
-                            this.open_dropdown = None;
-                            this.settings.target_display = choice;
-                            this.auto_save(cx);
-                        });
-                    }),
-                }
-            })
-            .collect();
-        let target_display_dd =
-            self.make_dropdown("dock-target-display", t, target_display_opts, cx);
-        let secondary_apps_dd = self.enum_dropdown(
-            "dock-secondary-apps",
-            t,
-            vec![
-                (
-                    loc::t("SecondaryAppsCurrent"),
-                    SecondaryAppScope::CurrentMonitorOnly,
-                ),
-                (loc::t("SecondaryAppsAll"), SecondaryAppScope::AllMonitors),
-            ],
-            self.settings.secondary_apps,
-            |this, scope, cx| {
-                this.settings.secondary_apps = scope;
-                this.auto_save(cx);
-            },
-            cx,
-        );
-
         vec![
             section_card(t, loc::t("SectionDockLayout"), layout_rows).into_any_element(),
             section_card(
                 t,
-                format!(
-                    "{} & {}",
-                    loc::t("SectionBehavior"),
-                    loc::t("SectionDisplays")
-                ),
+                loc::t("SectionBehavior"),
                 vec![
                     self.target_row(
                         "AutoHide",
@@ -604,73 +504,25 @@ impl SettingsView {
                         loc::t("AutoHide"),
                         autohide_dd,
                     ),
-                    self.target_row_desc(
-                        "TargetDisplay",
+                    setting_row_desc(
                         t,
                         Some("\u{E7F4}"),
-                        loc::t("TargetDisplay"),
-                        loc::t("TargetDisplayDescription"),
-                        target_display_dd,
-                    ),
-                    self.target_row_desc(
-                        "AllMonitors",
-                        t,
-                        Some("\u{E7F4}"),
-                        loc::t("AllMonitors"),
-                        loc::t("AllMonitorsDescription"),
-                        self.bool_switch(
-                            "sw-allmon",
+                        loc::t("SectionDisplays"),
+                        loc::t("SettingsPageDisplaysDescription"),
+                        button(
+                            "dock-open-displays",
                             t,
-                            self.settings.show_on_all_monitors,
-                            |s| &mut s.show_on_all_monitors,
-                            cx,
-                        ),
-                    ),
-                    dim_when(
-                        !self.settings.show_on_all_monitors,
-                        self.target_row_desc(
-                            "MirrorMainDock",
-                            t,
-                            Some("\u{E7F4}"),
-                            loc::t("MirrorMainDock"),
-                            loc::t("MirrorMainDockDescription"),
-                            self.bool_switch(
-                                "sw-mirror-dock",
-                                t,
-                                self.settings.mirror_main_dock,
-                                |s| &mut s.mirror_main_dock,
-                                cx,
-                            ),
-                        ),
-                    )
-                    .into_any_element(),
-                    dim_when(
-                        !self.settings.show_on_all_monitors,
-                        self.target_row_desc(
-                            "SecondaryApps",
-                            t,
-                            Some("\u{E7C4}"),
-                            loc::t("SecondaryApps"),
-                            loc::t("SecondaryAppsDescription"),
-                            secondary_apps_dd,
-                        ),
-                    )
-                    .into_any_element(),
-                    dim_when(
-                        !self.settings.show_on_all_monitors,
-                        self.target_row_desc(
-                            "SecondaryWidgets",
-                            t,
-                            Some("\u{E74C}"),
-                            loc::t("SecondaryWidgets"),
-                            loc::t("SecondaryWidgetsDescription"),
-                            self.bool_switch(
-                                "sw-secondary-widgets",
-                                t,
-                                self.settings.secondary_widgets,
-                                |s| &mut s.secondary_widgets,
-                                cx,
-                            ),
+                            loc::t("DisplayOpenSettings"),
+                            ButtonVariant::Secondary,
+                            cx.listener(|this, _, _, cx| {
+                                this.open_dropdown = None;
+                                this.page = SettingsPage::Displays;
+                                this.display_monitors = win32::enumerate_monitors();
+                                this.highlight_row = None;
+                                this.scroll_anchor = None;
+                                this.scroll_handle.set_offset(gpui::point(px(0.0), px(0.0)));
+                                cx.notify();
+                            }),
                         ),
                     )
                     .into_any_element(),

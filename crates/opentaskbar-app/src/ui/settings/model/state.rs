@@ -288,6 +288,8 @@ impl SettingsView {
             } else {
                 "AiCursorNotSignedIn"
             }),
+            display_monitors: win32::enumerate_monitors(),
+            selected_display: None,
         };
         // Populate countries and the selected country's cities in the background; flags are
         // bundled, so the picker needs no network for images.
@@ -306,7 +308,15 @@ impl SettingsView {
         if !window.is_window_active() {
             return;
         }
+        let next_monitors = win32::enumerate_monitors();
+        let monitors_changed = next_monitors != self.display_monitors;
+        if monitors_changed {
+            self.display_monitors = next_monitors;
+        }
         let Ok(latest) = settings::try_load_from(&settings::settings_path()) else {
+            if monitors_changed {
+                cx.notify();
+            }
             return;
         };
         if latest == self.saved_settings {

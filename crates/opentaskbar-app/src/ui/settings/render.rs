@@ -237,6 +237,9 @@ impl Render for SettingsView {
                     this.cancel_hotkey_recording(Self::window_hwnd(window) as isize, cx);
                     if this.page != p {
                         this.page = p;
+                        if p == SettingsPage::Displays {
+                            this.display_monitors = win32::enumerate_monitors();
+                        }
                         this.highlight_row = None;
                         this.scroll_anchor = None;
                         this.scroll_handle.set_offset(gpui::point(px(0.0), px(0.0)));
@@ -408,6 +411,9 @@ impl Render for SettingsView {
                     self.render_widgets(&t, is_dark, columns, window, cx)
                 }
                 SettingsPage::DynamicIsland => self.render_dynamic_island(&t, cx),
+                SettingsPage::Displays => {
+                    self.render_displays(&t, f32::from(content_width).max(320.0), cx)
+                }
                 SettingsPage::Themes => self.render_themes(&t, is_dark, window, cx),
                 SettingsPage::AiAccounts => self.render_ai_accounts(&t, window, cx),
                 SettingsPage::Shortcuts => self.render_shortcuts(&t, cx),

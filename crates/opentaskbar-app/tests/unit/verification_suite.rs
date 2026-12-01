@@ -1388,6 +1388,7 @@ fn every_search_entry_maps_to_real_target_row() {
         include_str!("../../src/ui/settings/pages/ai_auth.rs"),
         include_str!("../../src/ui/settings/pages/animations.rs"),
         include_str!("../../src/ui/settings/pages/backup_ui.rs"),
+        include_str!("../../src/ui/settings/pages/displays.rs"),
         include_str!("../../src/ui/settings/pages/dock.rs"),
         include_str!("../../src/ui/settings/pages/island.rs"),
         include_str!("../../src/ui/settings/pages/preferences.rs"),

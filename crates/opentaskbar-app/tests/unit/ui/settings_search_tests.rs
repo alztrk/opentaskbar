@@ -166,13 +166,20 @@ fn new_runtime_rows_are_searchable() {
     );
     for row_id in [
         "TargetDisplay",
+        "AllMonitors",
         "MirrorMainDock",
         "SecondaryApps",
         "SecondaryWidgets",
+        "DynamicIslandHorizontalPosition",
+        "DynamicIslandFollowMouse",
     ] {
+        let entry = catalog
+            .iter()
+            .find(|entry| entry.row_id == row_id)
+            .unwrap_or_else(|| panic!("missing display search entry {row_id}"));
         assert!(
-            catalog.iter().any(|entry| entry.row_id == row_id),
-            "missing display search entry {row_id}"
+            matches!(entry.page, SettingsPage::Displays),
+            "display search entry {row_id} must route to SettingsPage::Displays"
         );
     }
     for query in ["ekran", "monitor", "2", "display"] {
@@ -183,4 +190,12 @@ fn new_runtime_rows_are_searchable() {
             hit_ids(&hits)
         );
     }
+    let pos_hits = search(&catalog, "konum");
+    assert!(
+        pos_hits
+            .iter()
+            .any(|entry| entry.row_id == "DynamicIslandHorizontalPosition"),
+        "'konum' must find DynamicIslandHorizontalPosition: {:?}",
+        hit_ids(&pos_hits)
+    );
 }

@@ -137,6 +137,7 @@ pub enum SettingsPage {
     Animations,
     Widgets,
     DynamicIsland,
+    Displays,
     Themes,
     AiAccounts,
     Shortcuts,
@@ -145,11 +146,12 @@ pub enum SettingsPage {
 }
 
 impl SettingsPage {
-    pub(crate) const TOP: [Self; 5] = [
+    pub(crate) const TOP: [Self; 6] = [
         Self::Dock,
         Self::Animations,
         Self::Widgets,
         Self::DynamicIsland,
+        Self::Displays,
         Self::Themes,
     ];
     pub(crate) const BOTTOM: [Self; 4] = [
@@ -165,6 +167,7 @@ impl SettingsPage {
             Self::Animations => loc::t("Animations"),
             Self::Widgets => loc::t("Widgets"),
             Self::DynamicIsland => loc::t("DynamicIslandTitle"),
+            Self::Displays => loc::t("SectionDisplays"),
             Self::Themes => loc::t("Themes"),
             Self::AiAccounts => loc::t("AiAccountsHeading"),
             Self::Shortcuts => loc::t("Shortcuts"),
@@ -179,6 +182,7 @@ impl SettingsPage {
             Self::Animations => crate::design::icons::AppIcon::Activity,
             Self::Widgets => crate::design::icons::AppIcon::NavWidgets,
             Self::DynamicIsland => crate::design::icons::AppIcon::NavDynamicIsland,
+            Self::Displays => crate::design::icons::AppIcon::Monitor,
             Self::Themes => crate::design::icons::AppIcon::NavThemes,
             Self::AiAccounts => crate::design::icons::AppIcon::Shield,
             Self::Shortcuts => crate::design::icons::AppIcon::Terminal,
@@ -197,6 +201,7 @@ impl SettingsPage {
             Self::Animations => loc::t("SettingsPageAnimationsDescription"),
             Self::Widgets => loc::t("SettingsPageWidgetsDescription"),
             Self::DynamicIsland => loc::t("DynamicIslandEnableDescription"),
+            Self::Displays => loc::t("SettingsPageDisplaysDescription"),
             Self::Themes => loc::t("SettingsPageThemesDescription"),
             Self::AiAccounts => loc::t("SettingDescAiUsageAccount"),
             Self::Shortcuts => loc::t("SettingsPageShortcuts"),
@@ -817,6 +822,10 @@ pub struct SettingsView {
     pub spatial_glass: Option<SpatialGlassHost>,
     pub last_glass_hwnd_state: Option<(bool, bool)>,
     pub ai_status: String,
+    /// Authoritative monitor snapshot shared by the Displays page and widget placement drawers.
+    pub display_monitors: Vec<win32::MonitorInfo>,
+    /// UI-only selected monitor device name on the Displays page; never mutates `target_display`.
+    pub selected_display: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -880,6 +889,34 @@ pub(crate) fn widget_placement_choices(
         ));
     }
     choices
+}
+
+/// Shared single-source mutation for assigning (or clearing) a widget's Dynamic Island
+/// placement. Used by both the widget drawer and the Displays page so both stay in sync.
+pub(crate) fn apply_widget_island_placement(
+    settings: &mut DockSettings,
+    wid: &str,
+    target: Option<&str>,
+) -> bool {
+    if target.is_some() && !widgets::registry::hardware_install_allowed(wid) {
+        return false;
+    }
+    settings
+        .dynamic_island_placements
+        .retain(|k, _| !dynamic_island::same_widget_id(k, wid));
+    if let Some(dev) = target {
+        settings.set_widget_enabled(wid, true);
+        if wid == "media" {
+            settings.show_media = true;
+        } else if wid == "clipboard" {
+            settings.set_clipboard_history_enabled(true);
+        }
+        let canonical = settings::canonical_widget_setting_id(wid);
+        settings
+            .dynamic_island_placements
+            .insert(canonical, dev.to_owned());
+    }
+    true
 }
 
 #[cfg(test)]

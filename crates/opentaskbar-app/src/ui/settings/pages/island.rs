@@ -1,6 +1,5 @@
 // Best-effort filesystem/registration cleanup; failures are intentionally ignored.
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
-use crate::ui::components::{CONTROL_RADIUS, ROW_INSET};
 use crate::ui::settings::*;
 
 impl SettingsView {
@@ -9,7 +8,6 @@ impl SettingsView {
         t: &UiTheme,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let monitors = win32::enumerate_monitors();
         let di_opacity_pct = (self.settings.dynamic_island_opacity * 100.0).round() as i32;
         let di_scale = self.settings.dynamic_island_scale();
         let di_scale_pct = (di_scale * 100.0).round() as i32;
@@ -23,7 +21,7 @@ impl SettingsView {
         };
 
         let di_disabled = !self.settings.dynamic_island_enable;
-        let mut cards = vec![
+        vec![
             section_card(
                 t,
                 loc::t("DynamicIslandTitle"),
@@ -153,19 +151,24 @@ impl SettingsView {
                     .into_any_element(),
                     dim_when(
                         di_disabled,
-                        self.target_row(
-                            "DynamicIslandFollowMouse",
+                        setting_row_desc(
                             t,
-                            Some("\u{E962}"),
-                            loc::t("DynamicIslandFollowMouse"),
-                            ios_switch(
-                                "di-follow-mouse",
+                            Some("\u{E7F4}"),
+                            loc::t("SectionDisplays"),
+                            loc::t("SettingsPageDisplaysDescription"),
+                            button(
+                                "di-open-displays",
                                 t,
-                                self.settings.dynamic_island_follow_mouse(),
+                                loc::t("DisplayOpenSettings"),
+                                ButtonVariant::Secondary,
                                 cx.listener(|this, _, _, cx| {
-                                    let next = !this.settings.dynamic_island_follow_mouse();
-                                    this.settings.set_dynamic_island_follow_mouse(next);
-                                    this.auto_save(cx);
+                                    this.open_dropdown = None;
+                                    this.page = SettingsPage::Displays;
+                                    this.display_monitors = win32::enumerate_monitors();
+                                    this.highlight_row = None;
+                                    this.scroll_anchor = None;
+                                    this.scroll_handle.set_offset(gpui::point(px(0.0), px(0.0)));
+                                    cx.notify();
                                 }),
                             ),
                         ),
@@ -672,312 +675,6 @@ impl SettingsView {
                 ],
             )
             .into_any_element(),
-        ];
-
-        // The monitor preview uses the same saved manager keys as the live island.
-        let mut position_rows = Vec::new();
-        for (index, monitor) in monitors.iter().enumerate() {
-            let device = monitor.device_name.clone();
-            let display_name = monitor.display_label();
-            let resolution = format!("{}×{}", monitor.width(), monitor.height());
-            let key = device.clone();
-            let width = 280.0_f32;
-            let height = 148.0_f32;
-            let capsule = 68.0_f32;
-            let monitor_width_dips = monitor.width() as f32 / monitor.dpi_scale.max(0.5);
-            let ratio = self
-                .settings
-                .dynamic_island_horizontal_ratio(&key)
-                .unwrap_or_else(|| {
-                    self.settings
-                        .dynamic_island_custom_position(&key)
-                        .map_or(0.5, |(_, dx, _)| {
-                            (dx / (monitor_width_dips * 0.75).max(1.0)).clamp(0.0, 1.0)
-                        })
-                });
-            let enabled = !di_disabled && !self.settings.dynamic_island_follow_mouse();
-            let mut targets = div().absolute().inset_0().flex();
-            if enabled {
-                for step in 0..=20 {
-                    let target = step as f32 / 20.0;
-                    let device = device.clone();
-                    let key = key.clone();
-                    let drag_device = device.clone();
-                    let drag_key = key.clone();
-                    targets = targets.child(
-                        div()
-                            .id(SharedString::from(format!("di-position-{index}-{step}")))
-                            .flex_1()
-                            .h_full()
-                            .cursor_pointer()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.settings
-                                        .set_dynamic_island_horizontal_ratio(&key, &device, target);
-                                    this.auto_save(cx);
-                                }),
-                            )
-                            .on_mouse_move(cx.listener(
-                                move |this, ev: &gpui::MouseMoveEvent, _, cx| {
-                                    if ev.pressed_button == Some(MouseButton::Left)
-                                        && this.settings.dynamic_island_horizontal_ratio(&drag_key)
-                                            != Some(target)
-                                    {
-                                        this.settings.set_dynamic_island_horizontal_ratio(
-                                            &drag_key,
-                                            &drag_device,
-                                            target,
-                                        );
-                                        this.auto_save(cx);
-                                    }
-                                },
-                            )),
-                    );
-                }
-            }
-            let preview = div()
-                .relative()
-                .flex_shrink_0()
-                .w(px(width))
-                .h(px(height))
-                .rounded(px(10.0))
-                .border_1()
-                .border_color(rgba(t.border))
-                .bg(rgba(t.surface_muted))
-                .overflow_hidden()
-                // Center reference guide so 50% alignment is immediately legible.
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(0.0))
-                        .left(px(width * 0.5 - 0.5))
-                        .w(px(1.0))
-                        .h(px(26.0))
-                        .bg(rgba(t.separator)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(8.0))
-                        .left(px(8.0 + (width - capsule - 16.0) * ratio))
-                        .w(px(capsule))
-                        .h(px(14.0))
-                        .rounded(px(7.0))
-                        .bg(rgba(t.accent)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .bottom(px(7.0))
-                        .left(px((width - 92.0) * 0.5))
-                        .w(px(92.0))
-                        .h(px(8.0))
-                        .rounded(px(4.0))
-                        .bg(rgba(t.separator)),
-                )
-                .child(targets);
-
-            let mut title_row = div().flex().items_center().gap(px(8.0)).min_w_0().child(
-                div()
-                    .text_size(px(fonts::scaled_size(13.0)))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rgba(t.text_primary))
-                    .child(display_name),
-            );
-            if monitor.is_primary {
-                title_row = title_row.child(
-                    div()
-                        .px(px(7.0))
-                        .py(px(2.0))
-                        .rounded(px(5.0))
-                        .bg(rgba(t.surface_muted))
-                        .border_1()
-                        .border_color(rgba(t.border))
-                        .text_size(px(fonts::scaled_size(11.0)))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(rgba(t.text_secondary))
-                        .child(loc::t("TargetDisplayPrimary")),
-                );
-            }
-
-            let header = div()
-                .w_full()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.0))
-                        .min_w_0()
-                        .child(
-                            div()
-                                .size(px(28.0))
-                                .flex_shrink_0()
-                                .rounded(px(8.0))
-                                .bg(rgba(t.accent_soft))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon_glyph("\u{E7F4}", 13.0, t.accent)),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.0))
-                                .min_w_0()
-                                .child(title_row)
-                                .child(
-                                    div()
-                                        .text_size(px(fonts::scaled_size(11.0)))
-                                        .text_color(rgba(t.text_secondary))
-                                        .child(resolution),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .px(px(10.0))
-                        .py(px(4.0))
-                        .rounded(px(CONTROL_RADIUS))
-                        .bg(rgba(t.accent_soft))
-                        .border_1()
-                        .border_color(rgba(t.border))
-                        .text_size(px(fonts::scaled_size(12.0)))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgba(t.accent))
-                        .child(loc::t_fmt(
-                            "OpacityPercent",
-                            &[&format!("{:.0}", ratio * 100.0)],
-                        )),
-                );
-
-            let segmented = div()
-                .w_full()
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .p(px(4.0))
-                .rounded(px(CONTROL_RADIUS + 2.0))
-                .bg(rgba(t.surface_muted))
-                .border_1()
-                .border_color(rgba(t.border))
-                .children(
-                    [(0.0_f32, "Left"), (0.5, "Center"), (1.0, "Right")]
-                        .into_iter()
-                        .map(|(target, label)| {
-                            let key = key.clone();
-                            let device = device.clone();
-                            let active = (ratio - target).abs() < 0.025;
-                            let hover_bg = if active {
-                                t.accent_hover
-                            } else {
-                                t.surface_hover
-                            };
-                            let hover_fg = if active { t.accent_fg } else { t.text_primary };
-                            div()
-                                .id(SharedString::from(format!("di-position-{index}-{label}")))
-                                .flex_1()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .px(px(10.0))
-                                .py(px(6.0))
-                                .rounded(px(CONTROL_RADIUS))
-                                .text_size(px(fonts::scaled_size(12.0)))
-                                .font_weight(if active {
-                                    gpui::FontWeight::SEMIBOLD
-                                } else {
-                                    gpui::FontWeight::MEDIUM
-                                })
-                                .bg(rgba(if active { t.accent } else { 0x0000_0000 }))
-                                .text_color(rgba(if active {
-                                    t.accent_fg
-                                } else {
-                                    t.text_secondary
-                                }))
-                                .when(enabled, |row| {
-                                    row.cursor_pointer()
-                                        .hover(move |s| {
-                                            s.bg(rgba(hover_bg)).text_color(rgba(hover_fg))
-                                        })
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.settings.set_dynamic_island_horizontal_ratio(
-                                                &key, &device, target,
-                                            );
-                                            this.auto_save(cx);
-                                        }))
-                                })
-                                .child(loc::t(label))
-                        }),
-                );
-
-            let reset_key = key.clone();
-            let controls = div()
-                .flex_1()
-                .min_w(px(200.0))
-                .flex()
-                .flex_col()
-                .justify_between()
-                .gap(px(12.0))
-                .child(segmented)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_end()
-                        .child(button_with_state(
-                            SharedString::from(format!("di-position-reset-{index}")),
-                            t,
-                            loc::t("Reset"),
-                            ButtonVariant::Secondary,
-                            enabled,
-                            cx.listener(move |this, _, _, cx| {
-                                this.settings
-                                    .clear_dynamic_island_custom_position(&reset_key);
-                                this.auto_save(cx);
-                            }),
-                        )),
-                );
-
-            position_rows.push(
-                dim_when(
-                    !enabled,
-                    div()
-                        .w_full()
-                        .px(px(ROW_INSET))
-                        .py(px(14.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(14.0))
-                        .child(header)
-                        .child(
-                            div()
-                                .w_full()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap(px(16.0))
-                                .child(preview)
-                                .child(controls),
-                        ),
-                )
-                .into_any_element(),
-            );
-        }
-        if !position_rows.is_empty() {
-            cards.insert(
-                1,
-                section_card(t, loc::t("DynamicIslandHorizontalPosition"), position_rows)
-                    .into_any_element(),
-            );
-        }
-
-        cards
+        ]
     }
 }
