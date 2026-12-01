@@ -158,14 +158,17 @@ impl WidgetRuntime {
             } else {
                 (audio_output_devices(), 200, "\u{E7F5}", &out_name, 1)
             };
-            let choices = devices.iter().take(100).enumerate().map(|(i, (_, name))| {
-                FlyoutBlock::BadgeRow {
-                    id: base + i as u32,
-                    code: glyph.to_owned(),
-                    title: name.clone(),
-                    active: name.eq_ignore_ascii_case(active),
-                }
-            });
+            let choices =
+                devices
+                    .iter()
+                    .take(100)
+                    .enumerate()
+                    .map(|(i, (_, name))| FlyoutBlock::BadgeRow {
+                        id: base + i as u32,
+                        code: glyph.to_owned(),
+                        title: name.clone(),
+                        active: name.eq_ignore_ascii_case(active),
+                    });
             blocks.splice(position..position, choices);
         }
         // Per-app rows are deduplicated in `diagnostics` and rendered as compact cards with real
