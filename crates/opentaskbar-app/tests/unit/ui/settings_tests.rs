@@ -147,9 +147,8 @@ fn dock_stepper_bounds_match_core_validation() {
 }
 
 #[test]
-fn weather_fallback_city_follows_language() {
-    assert_eq!(super::weather_fallback_city_for("tr-TR"), "İstanbul");
-    assert_eq!(super::weather_fallback_city_for("en-US"), "Istanbul");
+fn empty_weather_location_has_no_assumed_country() {
+    assert!(weather_country_for("").is_empty());
 }
 
 #[test]

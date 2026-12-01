@@ -25,8 +25,10 @@ impl SettingsView {
                     .weather_city
                     .split(", ")
                     .next()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(weather_fallback_city());
+                    .filter(|s| !s.is_empty());
+                let Some(city) = city else {
+                    return Some(loc::t("WeatherCityHint"));
+                };
                 let unit = match self.settings.weather_unit {
                     TemperatureUnit::Celsius => "°C",
                     TemperatureUnit::Fahrenheit => "°F",

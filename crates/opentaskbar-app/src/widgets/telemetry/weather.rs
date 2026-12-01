@@ -278,11 +278,13 @@ pub fn select_geocode_result(
 }
 
 pub fn refresh_weather(cache: &Arc<Mutex<WeatherCache>>, city: &str, force: bool) {
-    let city = if city.trim().is_empty() {
-        "Istanbul"
-    } else {
-        city.trim()
-    };
+    let city = city.trim();
+    if city.is_empty() {
+        if let Ok(mut g) = cache.lock() {
+            *g = WeatherCache::default();
+        }
+        return;
+    }
     let should = if let Ok(mut g) = cache.lock() {
         let stale = g.last_fetch.is_none_or(|t| t.elapsed().as_secs() >= 1800);
         let changed = !g.requested_city.eq_ignore_ascii_case(city);
@@ -439,6 +441,10 @@ pub fn refresh_weather(cache: &Arc<Mutex<WeatherCache>>, city: &str, force: bool
             });
 
             if let Ok(mut g) = cache.lock() {
+                // A cleared location or released widget must not receive an old response.
+                if !g.requested_city.eq_ignore_ascii_case(&city_owned) {
+                    return;
+                }
                 g.loading = false;
                 // A failed fetch must stay retryable and must not relabel stale data with a new city.
                 if let Some((

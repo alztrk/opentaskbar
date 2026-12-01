@@ -29,7 +29,7 @@ fn catalogue_has_all_countries_and_81_provinces() {
     assert_eq!(TURKEY_CITIES.len(), 81);
     assert_eq!(cities("TR").len(), 81);
     assert_eq!(cities("turkiye").len(), 81);
-    assert!(cities("DE").len() >= 8);
+    assert!(!cities("DE").iter().any(|city| city == "Capital City"));
     assert!(cities("VN").contains(&"Hanoi".to_owned()));
     assert!(cities("Thailand").contains(&"Bangkok".to_owned()));
     assert_eq!(find_cached_country_for_city("Da Nang"), Some("VN"));

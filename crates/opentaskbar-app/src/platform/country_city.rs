@@ -366,8 +366,8 @@ pub const TURKEY_CITIES: &[&str] = &[
     "Karabük",
 ];
 
-/// Offline fallback for other countries (small, deterministic).
-const GENERIC_CITIES: &[&str] = &[
+/// Legacy placeholder values: strip these from old on-disk caches.
+const LEGACY_CITY_PLACEHOLDERS: &[&str] = &[
     "Capital City",
     "North District",
     "South District",
@@ -430,7 +430,13 @@ fn load_city_cache() -> HashMap<String, Vec<String>> {
     let Ok(raw) = std::fs::read_to_string(cache_file()) else {
         return HashMap::new();
     };
-    serde_json::from_str(&raw).unwrap_or_default()
+    let mut cache: HashMap<String, Vec<String>> =
+        serde_json::from_str(&raw).unwrap_or_default();
+    for cities in cache.values_mut() {
+        cities.retain(|city| !LEGACY_CITY_PLACEHOLDERS.contains(&city.as_str()));
+    }
+    cache.retain(|_, cities| !cities.is_empty());
+    cache
 }
 
 fn load_countries_cache() -> Vec<(String, String)> {
@@ -499,7 +505,7 @@ pub fn cities(country: &str) -> Vec<String> {
         "TH" => return THAILAND_CITIES.iter().map(|s| (*s).to_owned()).collect(),
         _ => {}
     }
-    GENERIC_CITIES.iter().map(|s| (*s).to_owned()).collect()
+    Vec::new()
 }
 
 /// Reverse lookup used by the settings city picker (`FindCachedCountryForCity`).
@@ -749,6 +755,10 @@ pub fn fetch_cities(country: &str) -> Vec<String> {
     })
     .filter(|v| !v.is_empty())
     .unwrap_or_else(|| cities(country));
+    // Failed requests must not persist an empty result or block a later retry.
+    if list.is_empty() {
+        return list;
+    }
     if let Ok(mut map) = CACHE.lock() {
         map.insert(key.clone(), list.clone());
     }
