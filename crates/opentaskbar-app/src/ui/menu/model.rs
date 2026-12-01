@@ -285,6 +285,15 @@ pub fn should_close_submenu(
     if parent_row_rect.is_some_and(|r| pt_in_rect(&r, x, y)) {
         return false;
     }
+    // The horizontal bridge is safe for as long as the submenu is open, not
+    // just during the first 200 ms. This also handles a submenu flipped left.
+    if let (Some(row), Some(sub)) = (parent_row_rect, submenu_rect) {
+        let bridge_left = row.left.min(sub.right);
+        let bridge_right = row.right.max(sub.left);
+        if x >= bridge_left && x < bridge_right && y >= row.top && y < row.bottom {
+            return false;
+        }
+    }
     if elapsed_ms_since_open.is_some_and(|ms| ms <= grace_ms)
         && parent_rect.is_some_and(|r| pt_in_rect(&r, x, y))
     {
