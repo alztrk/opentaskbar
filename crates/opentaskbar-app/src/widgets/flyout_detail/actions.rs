@@ -1156,7 +1156,8 @@ impl WidgetRuntime {
                     }
                     LiveEvent::Click(id) if id >= 1000 => {
                         let snap = self.media_snapshot();
-                        let dur = (snap.duration_secs > 0).then_some(snap.duration_secs);
+                        let dur_f64 = snap.effective_duration_secs_f64();
+                        let dur = (dur_f64 > 0.0).then_some(dur_f64.round() as u64);
                         let line_idx = (id - 1000) as usize;
                         let target_ms = self.lyrics.as_mut().and_then(|cache| {
                             cache
@@ -1164,7 +1165,11 @@ impl WidgetRuntime {
                                 .and_then(|synced| synced.lines.get(line_idx))
                                 .map(|line| line.time_ms)
                         });
-                        if let Some(ms) = target_ms {
+                        if let Some(ms) = target_ms
+                            && snap.can_seek
+                            && snap.timeline_status.is_ready()
+                            && dur_f64 > 0.0
+                        {
                             let target_secs = ms / 1000;
                             if telemetry::media_seek(target_secs) {
                                 let now = self.now_secs();

@@ -232,10 +232,9 @@ pub fn close_start(hwnd: usize, on_verified: impl FnOnce() + Send + 'static) -> 
         .name("opentaskbar-start-close".into())
         .spawn(move || {
             let _guard = CloseSessionGuard(session);
-            if !close_session_is_current(session) {
+            if !with_close_session(session, || send_escape_to_window(hwnd, "StartAnchor")) {
                 return;
             }
-            send_escape_to_window(hwnd, "StartAnchor");
             if wait_for_close(hwnd, Duration::from_millis(180)) {
                 complete_start_close(session, on_verified);
                 return;

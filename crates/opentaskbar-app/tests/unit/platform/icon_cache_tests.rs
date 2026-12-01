@@ -221,6 +221,23 @@ fn normalize_to_square_preserves_aspect_ratio_and_centers() {
 }
 
 #[test]
+fn normalize_to_square_without_upscale_preserves_native_resolution() {
+    let mut pixels = Vec::with_capacity(32 * 24 * 4);
+    for _ in 0..(32 * 24) {
+        pixels.extend_from_slice(&[255, 0, 0, 255]);
+    }
+    let icon = RawIcon {
+        width: 32,
+        height: 24,
+        pixels: Arc::from(pixels),
+    };
+    let norm = normalize_to_square_with_upscale(icon, RECYCLE_BIN_ICON_PX, false)
+        .expect("normalized without upscale");
+    // Must stay at native 32x32 rather than inflating to a blurry 256x256 bitmap.
+    assert_eq!((norm.width, norm.height), (32, 32));
+}
+
+#[test]
 fn mrt_asset_selection_prefers_unplated_targetsize_then_scale() {
     let candidates = vec![
         PathBuf::from(r"C:\Pkg\Assets\Square44x44Logo.png"),

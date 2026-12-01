@@ -1571,7 +1571,7 @@ pub(crate) fn compute_window_dips_with_animations(
     mon_w_dips: f32,
     effective: &EffectiveMetrics,
 ) -> (f32, f32) {
-    let profile = layout::size_profile(settings);
+    let profile = effective.size_profile(settings);
     let base = profile.cell;
     let mut resting_w = resting_pill_width(settings, slot_count, mon_w_dips);
     // WS-1 `effective_width` overrides Auto/Pixels/Percent width modes.
@@ -1701,19 +1701,20 @@ pub fn compute_window_rect_with(
     if layout::is_vertical(edge) {
         // Side docks: the strip length runs along Y, thickness along X. Height is content
         // driven (`ResizeSideDockToContent`); width keeps the magnification headroom.
+        let side_profile = effective.size_profile(settings);
         let side_h = settings.dock_custom_width_dips.unwrap_or_else(|| {
             layout::side_dock_height_dips(
                 slot_count + 3,
-                layout::size_profile(settings).cell + slot_gap(settings),
+                side_profile.cell + slot_gap(settings),
                 22.0,
                 settings.show_desktop_button,
                 monitor.height() as f32 / dpi - 24.0,
             )
         });
         let cross = if magnification_expands_dock(settings) {
-            layout::size_profile(settings).shelf
+            side_profile.shelf
         } else {
-            layout::size_profile(settings).shelf + layout::HEADROOM_DIPS
+            side_profile.shelf + layout::HEADROOM_DIPS
         };
         let (x, _, w, h) = layout::window_rect_for_edge(
             edge,

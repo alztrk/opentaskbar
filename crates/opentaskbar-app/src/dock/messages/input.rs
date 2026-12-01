@@ -147,7 +147,7 @@ impl DockState {
             let natural_w = if vertical {
                 layout::side_dock_height_dips(
                     self.slots.len() + 3,
-                    layout::size_profile(&self.settings).cell + slot_gap(&self.settings),
+                    self.size_profile().cell + slot_gap(&self.settings),
                     22.0,
                     self.settings.show_desktop_button,
                     self.monitor.height() as f32 / self.dpi - 24.0,
@@ -1108,6 +1108,14 @@ impl DockState {
                     self.update_visuals();
                     return;
                 }
+                // Dismiss any active flyout/tooltip and clear pending focus return
+                // before launching the native snipping overlay so nothing steals
+                // foreground back from ScreenClippingHost.
+                if wid == "screenshot" {
+                    crate::ui::flyout::dismiss_active_flyout();
+                    self.hide_tooltip_for_flyout();
+                    self.flyout_focus_return = 0;
+                }
                 let outcome =
                     self.widget_runtime
                         .handle_direct_click(wid, rel_x, width, &mut self.settings);
@@ -1371,10 +1379,7 @@ impl DockState {
         }
         let sm = self.live_scroll_metrics();
         if sm.max_scroll > 0.5 && delta != 0 {
-            let step = wheel_scroll_step(
-                layout::size_profile(&self.settings).cell,
-                slot_gap(&self.settings),
-            );
+            let step = wheel_scroll_step(self.size_profile().cell, slot_gap(&self.settings));
             let signed =
                 wheel_to_axis_delta(delta, horizontal, effective_edge(&self.settings), step);
             let base = if (self.scroll_offset - self.scroll_target).abs() > 1.0

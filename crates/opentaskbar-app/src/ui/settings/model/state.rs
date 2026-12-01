@@ -250,6 +250,7 @@ impl SettingsView {
             theme_status: String::new(),
             save_pending: false,
             save_generation: 0,
+            save_task: None,
             last_live_save: None,
             update_status: String::new(),
             update_release: None,
@@ -568,8 +569,9 @@ impl SettingsView {
         self.save_generation = self.save_generation.wrapping_add(1);
         let generation = self.save_generation;
         cx.notify();
-        cx.spawn(async move |this, cx| {
-            // True trailing-edge debounce: only the final generation after a 250 ms quiet window flushes.
+        self.save_task = Some(cx.spawn(async move |this, cx| {
+            // True trailing-edge debounce: replacing `save_task` cancels any prior
+            // timer immediately so rapid edits never accumulate detached tasks.
             cx.background_executor()
                 .timer(Duration::from_millis(250))
                 .await;
@@ -578,8 +580,7 @@ impl SettingsView {
                     view.flush_pending_save(cx);
                 }
             });
-        })
-        .detach();
+        }));
     }
 
     /// Save path for the dock sizing sliders. The dock only sees what is on
@@ -591,12 +592,13 @@ impl SettingsView {
         let generation = self.save_generation;
         let delay = live_save_delay(self.last_live_save, Instant::now());
         if delay.is_zero() {
+            self.save_task = None;
             self.last_live_save = Some(Instant::now());
             self.save_settings(cx);
             return;
         }
         cx.notify();
-        cx.spawn(async move |this, cx| {
+        self.save_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
             let _ = this.update(cx, |view, cx| {
                 if view.save_pending && view.save_generation == generation {
@@ -604,8 +606,7 @@ impl SettingsView {
                     view.save_settings(cx);
                 }
             });
-        })
-        .detach();
+        }));
     }
 
     pub(crate) fn save_immediately(&mut self, cx: &mut Context<Self>) {

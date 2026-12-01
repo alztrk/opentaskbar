@@ -137,10 +137,18 @@ impl UiTheme {
             dock_preview_bg: gpui_rgba(p.dock_pill, 0xf2),
             dock_preview_fg: gpui_rgba(p.text_primary, 0xff),
             dock_preview_sub: gpui_rgba(p.text_secondary, 0xff),
-            border: if is_dark { 0xffffff16 } else { 0x00000014 },
+            border: if is_dark {
+                0xffffff16
+            } else {
+                gpui_rgba(p.border_rgb, 0xff)
+            },
             border_width: 1.0,
-            separator: if is_dark { 0xffffff10 } else { 0x0000000e },
-            line_strong: if is_dark { 0xffffff73 } else { 0x00000066 },
+            separator: if is_dark {
+                0xffffff10
+            } else {
+                gpui_rgba(p.sep_rgb, 0xff)
+            },
+            line_strong: if is_dark { 0xffffff73 } else { 0x71717aff },
             text_primary: gpui_rgba(p.text_primary, 0xff),
             text_secondary: gpui_rgba(p.text_secondary, 0xff),
             accent: gpui_rgba(p.accent, 0xff),
@@ -243,17 +251,18 @@ impl UiTheme {
                     t.text_secondary = 0xe2e8_f0dc;
                     t.switch_off = 0xffff_ff36;
                 } else {
+                    let p = design::LIGHT;
                     t.canvas_bg = 0x0000_0000;
-                    t.sidebar_bg = 0xffff_ff28;
-                    t.surface = 0xffff_ff4c;
-                    t.surface_muted = 0x0000_0010;
-                    t.surface_hover = 0x0000_001b;
-                    t.popover_bg = 0xf8fa_fcf5;
-                    t.border = 0x0000_001f;
-                    t.separator = 0x0000_0015;
-                    t.text_primary = 0x0f17_2aff;
-                    t.text_secondary = 0x2632_45eb;
-                    t.switch_off = 0x0000_002e;
+                    t.sidebar_bg = gpui_rgba(p.sidebar, 0x66);
+                    t.surface = gpui_rgba(p.surface, 0xa8);
+                    t.surface_muted = gpui_rgba(p.elevated, 0x80);
+                    t.surface_hover = gpui_rgba(p.hover, 0x99);
+                    t.popover_bg = gpui_rgba(p.surface, 0xf7);
+                    t.border = gpui_rgba(p.border_rgb, 0xd8);
+                    t.separator = gpui_rgba(p.sep_rgb, 0xb8);
+                    t.text_primary = gpui_rgba(p.text_primary, 0xff);
+                    t.text_secondary = gpui_rgba(p.text_secondary, 0xff);
+                    t.switch_off = gpui_rgba(p.switch_off, 0xd8);
                 }
                 t
             }

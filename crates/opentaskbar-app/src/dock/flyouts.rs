@@ -100,7 +100,7 @@ impl DockState {
         }
         let animations = self.icon_animations;
         let dpi = self.dpi;
-        let profile = layout::size_profile(&self.settings);
+        let profile = self.size_profile();
         let base = profile.cell;
         let icon_size = profile.icon;
         let gap = slot_gap(&self.settings);
@@ -1249,7 +1249,7 @@ impl DockState {
             .last_window_rect
             .unwrap_or_else(|| self.window_rect_for_layout());
         let (_, pill_top, _, _) = self.live_pill_geometry();
-        let profile = layout::size_profile(&self.settings);
+        let profile = self.size_profile();
         let effective_max =
             if fisheye_enabled(&self.settings) && !magnification_expands_dock(&self.settings) {
                 profile_max_scale_with_animations(&self.settings, &self.icon_animations)
@@ -1520,7 +1520,7 @@ impl DockState {
             })
             .map(|idx| {
                 let cx = self.rest_slot_center_x(idx);
-                let cell = layout::size_profile(&self.settings).cell;
+                let cell = self.size_profile().cell;
                 let (_, pill_top, _, pill_h) = self.live_pill_geometry();
                 self.flyout_anchor_px((
                     cx - cell * 0.5,
@@ -2162,7 +2162,7 @@ impl DockState {
             self.widget_runtime.last_tick = now;
             self.widget_runtime.advance_timers(&self.settings, elapsed);
         }
-        let widget_h = layout::size_profile(&self.settings).cell;
+        let widget_h = self.size_profile().cell;
         let fit = self.widget_fit_scale();
         let border_rgb = self
             .settings

@@ -413,6 +413,17 @@ fn has_visible_pixels(pixels: &[u8], width: u32, height: u32) -> bool {
 /// Normalizes a validated straight-BGRA icon onto a `target_size x target_size` square canvas,
 /// cropping transparent outer padding, preserving aspect ratio and rejecting blank outputs.
 fn normalize_to_square(icon: RawIcon, target_size: u32) -> Option<RawIcon> {
+    normalize_to_square_with_upscale(icon, target_size, true)
+}
+
+/// Same as [`normalize_to_square`], except when `allow_upscale` is `false` the output square
+/// is capped at the cropped source's native max edge so small source bitmaps are never
+/// inflated into larger blurry textures.
+fn normalize_to_square_with_upscale(
+    icon: RawIcon,
+    target_size: u32,
+    allow_upscale: bool,
+) -> Option<RawIcon> {
     if target_size == 0
         || target_size > MAX_DIM
         || !has_visible_pixels(&icon.pixels, icon.width, icon.height)
@@ -437,19 +448,23 @@ fn normalize_to_square(icon: RawIcon, target_size: u32) -> Option<RawIcon> {
     }
     let width = right - left;
     let height = bottom - top;
-    if width == target_size && height == target_size && icon.width == width && icon.height == height
-    {
+    let out_size = if allow_upscale {
+        target_size
+    } else {
+        target_size.min(width.max(height)).max(1)
+    };
+    if width == out_size && height == out_size && icon.width == width && icon.height == height {
         return Some(icon);
     }
 
     let (scaled_w, scaled_h) = if width >= height {
-        let h = ((f64::from(height) * f64::from(target_size) / f64::from(width)).round() as u32)
-            .clamp(1, target_size);
-        (target_size, h)
+        let h = ((f64::from(height) * f64::from(out_size) / f64::from(width)).round() as u32)
+            .clamp(1, out_size);
+        (out_size, h)
     } else {
-        let w = ((f64::from(width) * f64::from(target_size) / f64::from(height)).round() as u32)
-            .clamp(1, target_size);
-        (w, target_size)
+        let w = ((f64::from(width) * f64::from(out_size) / f64::from(height)).round() as u32)
+            .clamp(1, out_size);
+        (w, out_size)
     };
 
     // Convert straight BGRA to premultiplied RGBA so resampling does not create dark edge halos.
@@ -470,17 +485,21 @@ fn normalize_to_square(icon: RawIcon, target_size: u32) -> Option<RawIcon> {
 
     let src = image::RgbaImage::from_raw(icon.width, icon.height, premul_rgba)?;
     let cropped = image::imageops::crop_imm(&src, left, top, width, height);
-    let resized = image::imageops::resize(
-        &*cropped,
-        scaled_w,
-        scaled_h,
-        image::imageops::FilterType::Lanczos3,
-    );
+    let resized = if scaled_w == width && scaled_h == height {
+        cropped.to_image()
+    } else {
+        image::imageops::resize(
+            &*cropped,
+            scaled_w,
+            scaled_h,
+            image::imageops::FilterType::Lanczos3,
+        )
+    };
 
-    let target = target_size as usize;
+    let target = out_size as usize;
     let mut canvas = vec![0u8; target * target * 4];
-    let offset_x = ((target_size - scaled_w) / 2) as usize;
-    let offset_y = ((target_size - scaled_h) / 2) as usize;
+    let offset_x = ((out_size - scaled_w) / 2) as usize;
+    let offset_y = ((out_size - scaled_h) / 2) as usize;
     let resized_raw = resized.as_raw();
     let sw = scaled_w as usize;
 
@@ -509,9 +528,9 @@ fn normalize_to_square(icon: RawIcon, target_size: u32) -> Option<RawIcon> {
         }
     }
 
-    has_visible_pixels(&canvas, target_size, target_size).then(|| RawIcon {
-        width: target_size,
-        height: target_size,
+    has_visible_pixels(&canvas, out_size, out_size).then(|| RawIcon {
+        width: out_size,
+        height: out_size,
         pixels: Arc::from(canvas),
     })
 }
@@ -1032,12 +1051,38 @@ fn imageres_spec(res_id: i32) -> String {
 }
 
 /// Extracts the native Windows Shell Recycle Bin icon (Empty or Full) from `imageres.dll`
-/// as a crisp [`RECYCLE_BIN_ICON_PX`]-square BGRA32 image.
+/// at its native resolution up to [`RECYCLE_BIN_ICON_PX`] without upscaling smaller bitmaps,
+/// reusing the bounded in-memory icon cache across theme rebuilds.
 pub fn extract_recycle_bin_icon(full: bool) -> Option<RawIcon> {
     // Windows 10/11 `imageres.dll` resource IDs: -55 = Empty Recycle Bin, -54 = Full Recycle Bin.
     let res_id = if full { -54 } else { -55 };
-    extract_private_icon(&imageres_spec(res_id), RECYCLE_BIN_ICON_PX)
-        .filter(|raw| raw.width == RECYCLE_BIN_ICON_PX && raw.height == RECYCLE_BIN_ICON_PX)
+    let spec = imageres_spec(res_id);
+    let key = MemoryCacheKey {
+        spec_lower: spec.to_ascii_lowercase(),
+        size: RECYCLE_BIN_ICON_PX,
+        pack_rev: 0,
+    };
+    if let Ok(cache) = memory_cache().read()
+        && let Some(entry) = cache.entries.get(&key)
+    {
+        entry.last_used.store(
+            MEMORY_CACHE_TICK.fetch_add(1, Ordering::Relaxed),
+            Ordering::Relaxed,
+        );
+        return Some(entry.icon.clone());
+    }
+    let extracted = extract_private_icon_with_upscale(&spec, RECYCLE_BIN_ICON_PX, false)?;
+    if let Ok(mut cache) = memory_cache().write() {
+        let tick = MEMORY_CACHE_TICK.fetch_add(1, Ordering::Relaxed);
+        cache.insert(
+            key,
+            &extracted,
+            tick,
+            MEMORY_CACHE_CAPACITY,
+            MEMORY_CACHE_MAX_BYTES,
+        );
+    }
+    Some(extracted)
 }
 
 /// Extracts the native Windows folder icon (`imageres.dll,-3`) as an [`ICON_PX`]-square
@@ -1090,6 +1135,14 @@ pub fn process_flyout_icon(exe_path: &str) -> Option<crate::ui::flyout::FlyoutIc
 
 /// Extracts directly from `.exe` / `.ico` / `.dll` via `PrivateExtractIconsW` (mirrors `GetExecutableIcon`).
 fn extract_private_icon(spec: &str, size: u32) -> Option<RawIcon> {
+    extract_private_icon_with_upscale(spec, size, true)
+}
+
+fn extract_private_icon_with_upscale(
+    spec: &str,
+    size: u32,
+    allow_upscale: bool,
+) -> Option<RawIcon> {
     let (path, index) = split_icon_location(spec);
     let lower = path.to_lowercase();
     if !(lower.ends_with(".exe") || lower.ends_with(".ico") || lower.ends_with(".dll")) {
@@ -1115,7 +1168,7 @@ fn extract_private_icon(spec: &str, size: u32) -> Option<RawIcon> {
         }
         let icon = hicon_to_bgra(hicon);
         DestroyIcon(hicon);
-        icon.and_then(|raw| normalize_to_square(raw, size))
+        icon.and_then(|raw| normalize_to_square_with_upscale(raw, size, allow_upscale))
     }
 }
 

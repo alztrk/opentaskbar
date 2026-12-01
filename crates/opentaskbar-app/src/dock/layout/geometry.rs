@@ -168,6 +168,17 @@ pub fn aggregate_by_executable_path(settings: &DockSettings) -> bool {
 /// That keeps the cell square and makes every section (shell/apps/widgets) grow
 /// by the same amount when spacing changes.
 pub fn size_profile(settings: &DockSettings) -> SizeProfile {
+    size_profile_for_height(settings, None)
+}
+
+/// Resolves the dock size profile against an optional effective shelf height
+/// override (for example `DockHeightMode::Fill`, `Pixels`, or `Percent`), so
+/// app icons, cells, shell buttons, folder stacks, Recycle Bin, and widgets
+/// stay proportional to the actual visible dock height.
+pub fn size_profile_for_height(
+    settings: &DockSettings,
+    effective_height_dips: Option<f32>,
+) -> SizeProfile {
     let i = profile_index(settings.size);
     let scale = if settings.dock_scale.is_finite() {
         settings
@@ -184,30 +195,40 @@ pub fn size_profile(settings: &DockSettings) -> SizeProfile {
         1.0
     };
     let shelf = PROFILE_SHELF_DIPS[i];
-    let scaled_shelf = (shelf * scale).round().max(dock_metrics::MIN_SHELF);
-    let cell_h = (PROFILE_CELL_DIPS[i] * scale)
-        .round()
-        .max(dock_metrics::MIN_CELL);
+    let base_scaled_shelf = (shelf * scale).round().max(dock_metrics::MIN_SHELF);
+    let (scaled_shelf, effective_scale) = match effective_height_dips {
+        Some(h) if h.is_finite() && h > 0.0 => {
+            let clamped = h.round().max(dock_metrics::MIN_SHELF);
+            (clamped, clamped / shelf)
+        }
+        _ => (base_scaled_shelf, scale),
+    };
+    let cell_h = (PROFILE_CELL_DIPS[i] * effective_scale).round().clamp(
+        dock_metrics::MIN_CELL,
+        (scaled_shelf - 4.0).max(dock_metrics::MIN_CELL),
+    );
     // The icon must fit its cell and leave the indicator room on the shelf.
     let shelf_room = scaled_shelf - ICON_RESERVED_SHELF_DIPS * small_dock_factor(scaled_shelf);
     let max_icon = (cell_h - 2.0)
         .min(shelf_room.floor())
         .max(dock_metrics::MIN_ICON);
-    let radius = (PROFILE_RADIUS_DIPS[i] * scale).round().clamp(6.0, 30.0);
-    let secondary_shelf = (PROFILE_SECONDARY_SHELF_DIPS[i] * scale).round();
+    let radius = (PROFILE_RADIUS_DIPS[i] * effective_scale)
+        .round()
+        .clamp(6.0, 30.0);
+    let secondary_shelf = (PROFILE_SECONDARY_SHELF_DIPS[i] * effective_scale).round();
     // `WindowHeight = Headroom + Shelf`. When magnification is allowed to expand
     // the dock itself, the extra headroom strip is no longer reserved.
     let headroom = if magnification_expands_dock(settings) {
         0.0
     } else {
-        (PROFILE_HEADROOM_DIPS[i] - shelf + shelf * scale)
+        (PROFILE_HEADROOM_DIPS[i] - shelf + scaled_shelf)
             .round()
             .max(0.0)
     };
     SizeProfile {
         shelf: scaled_shelf,
         cell: cell_h,
-        icon: (PROFILE_ICON_DIPS[i] * scale * icon_scale)
+        icon: (PROFILE_ICON_DIPS[i] * effective_scale * icon_scale)
             .round()
             .clamp(dock_metrics::MIN_ICON, max_icon),
         radius,

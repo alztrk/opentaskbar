@@ -854,7 +854,7 @@ impl DockState {
     /// Draws widget `index` if its content, size or interaction changed since
     /// its last surface. Returns `true` when it was redrawn.
     pub(crate) fn paint_dock_widget_chip(&mut self, index: usize) -> bool {
-        let widget_h = layout::size_profile(&self.settings).cell;
+        let widget_h = self.size_profile().cell;
         let fit = self.widget_fit_scale();
         let chrome = dcomp::ChipChrome::for_dock(&self.settings);
         let Some(wv) = self.widget_visuals.get(index) else {
@@ -1271,7 +1271,7 @@ impl DockState {
     pub(crate) fn rebuild_theme_surfaces(&mut self) {
         let dpi = self.dpi;
         let is_dark = self.is_dark;
-        let base = layout::size_profile(&self.settings).cell;
+        let base = self.size_profile().cell;
         let pill_h = self
             .effective
             .height_dips
@@ -1591,15 +1591,26 @@ impl DockState {
         {
             self.tray_node.set_content(Some(&s));
         }
-        if let (Some(empty), Some(full)) = (
-            icon_cache::extract_recycle_bin_icon(false)
-                .and_then(|raw| self.dcomp.create_app_icon_surface(&raw).ok()),
-            icon_cache::extract_recycle_bin_icon(true)
-                .and_then(|raw| self.dcomp.create_app_icon_surface(&raw).ok()),
-        ) {
+        if let (Some((empty, empty_px)), Some((full, full_px))) = (
+            icon_cache::extract_recycle_bin_icon(false).and_then(|raw| {
+                let px = raw.width;
+                self.dcomp
+                    .create_app_icon_surface(&raw)
+                    .ok()
+                    .map(|s| (s, px))
+            }),
+            icon_cache::extract_recycle_bin_icon(true).and_then(|raw| {
+                let px = raw.width;
+                self.dcomp
+                    .create_app_icon_surface(&raw)
+                    .ok()
+                    .map(|s| (s, px))
+            }),
+        ) && empty_px == full_px
+        {
             self.bin_empty_surf = empty;
             self.bin_full_surf = full;
-            self.bin_surf_px = icon_cache::RECYCLE_BIN_ICON_PX as f32;
+            self.bin_surf_px = empty_px as f32;
         } else {
             if let Ok(s) = self.dcomp.create_shell_glyph_surface(
                 ShellGlyph::RecycleBinEmpty,

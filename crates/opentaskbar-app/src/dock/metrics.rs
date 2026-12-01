@@ -9,8 +9,7 @@ pub fn guid_eq(a: windows_sys::core::GUID, b: windows_sys::core::GUID) -> bool {
 }
 
 pub fn full_width_active(settings: &DockSettings) -> bool {
-    settings.full_width
-        || settings.dock_shell_style == opentaskbar_core::settings::DockShellStyle::FullWidthBar
+    layout::themed_full_width_active(settings)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -77,6 +76,10 @@ impl EffectiveMetrics {
             widget_densities,
             live_rest_content_dips: None,
         }
+    }
+
+    pub(crate) fn size_profile(&self, settings: &DockSettings) -> layout::SizeProfile {
+        layout::size_profile_for_height(settings, self.height_dips)
     }
 
     pub(crate) fn bottom_inset_dips(&self) -> f32 {
@@ -361,6 +364,26 @@ fn compact_stopwatch_has_room_for_minutes_and_seconds() {
         - STOPWATCH_TEXT_GAP_DIPS;
     // Allow 9 DIP per character, above the 11 DIP semibold UI font's tabular advances.
     assert!(available >= 5.0 * 9.0);
+}
+
+#[cfg(test)]
+#[test]
+fn effective_height_drives_proportional_icon_and_cell_profile() {
+    let settings = DockSettings {
+        size: opentaskbar_core::settings::DockSize::ExtraLarge,
+        ..DockSettings::default()
+    };
+    let unscaled = layout::size_profile(&settings);
+    let fill_48 = layout::size_profile_for_height(&settings, Some(48.0));
+    assert_eq!(fill_48.shelf, 48.0);
+    assert!(fill_48.cell < unscaled.cell);
+    assert!(fill_48.icon < unscaled.icon);
+    assert!(fill_48.cell < fill_48.shelf);
+    assert!(fill_48.icon < fill_48.cell);
+    assert_eq!(
+        full_width_active(&settings),
+        layout::themed_full_width_active(&settings)
+    );
 }
 
 pub fn app_icon_vertical_metrics(pill_top: f32, pill_h: f32, icon_size: f32) -> (f32, f32, f32) {

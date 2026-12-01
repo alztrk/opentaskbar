@@ -950,7 +950,7 @@ impl DockState {
         let (pill_left, _, _, _) = self.live_pill_geometry();
         let center = self.live_slot_center_x(idx);
         let cx = pill.left + ((center - pill_left) * self.dpi).round() as i32;
-        let half = (layout::size_profile(&self.settings).cell * 0.5 * self.dpi).round() as i32;
+        let half = (self.size_profile().cell * 0.5 * self.dpi).round() as i32;
         Some(crate::ui::menu::MenuAnchor {
             visible_rect: windows::Win32::Foundation::RECT {
                 left: cx - half,

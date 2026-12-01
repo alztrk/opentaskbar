@@ -119,6 +119,12 @@ pub struct MediaSessionSnapshot {
     pub(crate) timeline_retry_count: u8,
     /// Guards against spawning duplicate concurrent timeline retry timers for the same track.
     pub(crate) timeline_retry_scheduled: bool,
+    /// Set when a preserved `Ready` timeline saw a transient error/stale zero so a bounded
+    /// recovery refresh is still scheduled instead of waiting for the 15 s hold to expire.
+    pub(crate) timeline_needs_recovery: bool,
+    /// Set on the first suspicious mid-track `0.0` reading while playing (unstamped or newer
+    /// timestamp) so a second consecutive `0.0` confirms a genuine seek-to-zero.
+    pub(crate) pending_zero_confirm: bool,
 }
 
 pub type SmtcCoverPixels = Arc<(u32, u32, Vec<u8>)>;
@@ -368,22 +374,33 @@ impl MediaSessionSnapshot {
             && same_session;
 
         // A provider timestamp that did not advance cannot validate a rewind to zero.
-        let stale_zero_position = same_track
+        let is_zero_rewind = same_track
             && next.timeline_status == TimelineStatus::Ready
             && self.timeline_status == TimelineStatus::Ready
             && (next.duration_secs_f64 - self.effective_duration_secs_f64()).abs() < 1e-6
             && next.position_secs_f64 == 0.0
-            && self.effective_position_secs_f64() > 0.0
+            && self.effective_position_secs_f64() > 0.0;
+        let stale_zero_position = is_zero_rewind
             && next
                 .timeline_updated_100ns
                 .zip(self.timeline_updated_100ns)
                 .is_some_and(|(next, previous)| next <= previous);
+        // When a playing track suddenly reports 0.0 mid-track without an older timestamp
+        // (unstamped provider or newer-timestamp glitch), require one consecutive zero
+        // confirmation before rewinding so transient glitches never flash the bar to 0
+        // while genuine seeks to 0 are still accepted cleanly.
+        let unconfirmed_midtrack_zero = is_zero_rewind
+            && !stale_zero_position
+            && self.playing
+            && self.effective_position_secs_f64() > 2.0
+            && !self.pending_zero_confirm;
 
         let preserve_previous_timeline = same_track
             && (matches!(
                 next.timeline_status,
                 TimelineStatus::TransientError | TimelineStatus::Pending
-            ) || stale_zero_position)
+            ) || stale_zero_position
+                || unconfirmed_midtrack_zero)
             && self.timeline_status == TimelineStatus::Ready
             && self.effective_duration_secs_f64() > 0.0
             && self
@@ -424,11 +441,17 @@ impl MediaSessionSnapshot {
             self.last_valid_timeline_at = None;
             self.timeline_retry_count = 0;
             self.timeline_retry_scheduled = false;
+            self.timeline_needs_recovery = false;
+            self.pending_zero_confirm = false;
         }
 
         if preserve_previous_timeline {
             // Timeline validity and current transport capability are independent signals.
             self.can_seek = next.can_seek;
+            self.timeline_needs_recovery = true;
+            if unconfirmed_midtrack_zero {
+                self.pending_zero_confirm = true;
+            }
         } else {
             self.position_secs = next.position_secs;
             self.duration_secs = next.duration_secs;
@@ -436,8 +459,10 @@ impl MediaSessionSnapshot {
             self.duration_secs_f64 = next.duration_secs_f64;
             self.start_secs_f64 = next.start_secs_f64;
             self.can_seek = next.can_seek;
+            self.pending_zero_confirm = false;
             self.timeline_status = if !had_session
                 || (next.timeline_status == TimelineStatus::Pending
+                    && self.last_valid_timeline_at.is_none()
                     && self.timeline_retry_count >= MAX_TIMELINE_RETRIES)
             {
                 TimelineStatus::Unknown
@@ -449,11 +474,13 @@ impl MediaSessionSnapshot {
                 self.last_valid_timeline_at = Some(now);
                 self.timeline_retry_count = 0;
                 self.timeline_retry_scheduled = false;
+                self.timeline_needs_recovery = false;
             } else if !had_session || self.timeline_status == TimelineStatus::LiveStream {
                 TIMELINE_RETRY_GEN.fetch_add(1, Ordering::AcqRel);
                 self.last_valid_timeline_at = None;
                 self.timeline_retry_count = 0;
                 self.timeline_retry_scheduled = false;
+                self.timeline_needs_recovery = false;
             }
             if !same_timeline {
                 self.timeline_updated_100ns = next.timeline_updated_100ns;
@@ -472,16 +499,16 @@ impl MediaSessionSnapshot {
         };
     }
 
-    /// Returns the next bounded retry delay when a live session's timeline is still pending
-    /// or transiently unavailable, advancing the retry counter atomically.
+    /// Returns the next bounded retry delay when a live session's timeline is still pending,
+    /// transiently unavailable, or preserving a prior `Ready` timeline after a transient error,
+    /// advancing the retry counter atomically.
     pub fn claim_timeline_retry_delay(&mut self) -> Option<Duration> {
-        if self.title.is_empty()
-            || self.timeline_retry_scheduled
-            || !matches!(
+        let needs_retry = self.timeline_needs_recovery
+            || matches!(
                 self.timeline_status,
                 TimelineStatus::Pending | TimelineStatus::TransientError
-            )
-        {
+            );
+        if self.title.is_empty() || self.timeline_retry_scheduled || !needs_retry {
             return None;
         }
         let idx = usize::from(self.timeline_retry_count);
@@ -1502,6 +1529,84 @@ mod smtc_policy_tests {
         );
         assert_eq!(snap.position_secs, 0);
         assert_eq!(snap.effective_position_secs_f64(), 0.0);
+    }
+
+    #[test]
+    fn preserved_ready_timeline_schedules_recovery_and_confirms_ambiguous_zero() {
+        let t0 = Instant::now();
+        let mut snap = MediaSessionSnapshot::default();
+        snap.publish_at(
+            MediaSessionSnapshot {
+                title: "Song".into(),
+                artist: "Artist".into(),
+                source_app_id: "Spotify.exe".into(),
+                session_id: "Spotify.exe#1".into(),
+                playing: true,
+                position_secs_f64: 50.0,
+                duration_secs_f64: 200.0,
+                can_seek: true,
+                timeline_status: TimelineStatus::Ready,
+                timeline_updated_100ns: Some(100),
+                ..Default::default()
+            },
+            t0,
+        );
+
+        // A transient error preserves Ready AND still allows a bounded recovery retry.
+        snap.publish_at(
+            MediaSessionSnapshot {
+                title: "Song".into(),
+                artist: "Artist".into(),
+                source_app_id: "Spotify.exe".into(),
+                session_id: "Spotify.exe#1".into(),
+                playing: true,
+                can_seek: true,
+                timeline_status: TimelineStatus::TransientError,
+                ..Default::default()
+            },
+            t0 + Duration::from_secs(2),
+        );
+        assert_eq!(snap.timeline_status, TimelineStatus::Ready);
+        assert!(snap.claim_timeline_retry_delay().is_some());
+
+        // A single playing mid-track 0.0 with a newer timestamp does not immediately drop to 0.
+        snap.publish_at(
+            MediaSessionSnapshot {
+                title: "Song".into(),
+                artist: "Artist".into(),
+                source_app_id: "Spotify.exe".into(),
+                session_id: "Spotify.exe#1".into(),
+                playing: true,
+                position_secs_f64: 0.0,
+                duration_secs_f64: 200.0,
+                can_seek: true,
+                timeline_status: TimelineStatus::Ready,
+                timeline_updated_100ns: Some(200),
+                ..Default::default()
+            },
+            t0 + Duration::from_secs(3),
+        );
+        assert!((snap.position_secs_f64 - 50.0).abs() < 1e-6);
+
+        // A second consecutive 0.0 confirms a genuine seek-to-zero.
+        snap.publish_at(
+            MediaSessionSnapshot {
+                title: "Song".into(),
+                artist: "Artist".into(),
+                source_app_id: "Spotify.exe".into(),
+                session_id: "Spotify.exe#1".into(),
+                playing: true,
+                position_secs_f64: 0.0,
+                duration_secs_f64: 200.0,
+                can_seek: true,
+                timeline_status: TimelineStatus::Ready,
+                timeline_updated_100ns: Some(201),
+                ..Default::default()
+            },
+            t0 + Duration::from_secs(4),
+        );
+        assert_eq!(snap.position_secs_f64, 0.0);
+        assert_eq!(snap.timeline_status, TimelineStatus::Ready);
     }
 
     #[test]
