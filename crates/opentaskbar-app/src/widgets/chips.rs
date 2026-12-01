@@ -459,11 +459,11 @@ impl WidgetRuntime {
                 } else {
                     loc::t("WeatherUnavailable").to_owned()
                 };
-                let icon_color = weather_icon_color(&condition, is_dark);
+                let icon_color = weather_icon_color(snap.kind, is_dark);
                 WidgetChipSpec::Weather {
                     available,
                     icon_color,
-                    is_rain: snap.is_rain,
+                    kind: snap.kind,
                     temp: formatted_temp,
                     place,
                     condition,
@@ -472,11 +472,7 @@ impl WidgetRuntime {
             }
             "dayprogress" => {
                 let (day, _, _, left) = day_progress_metrics();
-                let left_suffix = if loc::language().starts_with("tr") {
-                    format!("{left}s")
-                } else {
-                    format!("{left}h")
-                };
+                let left_suffix = loc::t_fmt("WidgetDurationHour", &[&left.to_string()]);
                 WidgetChipSpec::DayProgress {
                     ratio: day,
                     percent: day_progress_percent_text(day),

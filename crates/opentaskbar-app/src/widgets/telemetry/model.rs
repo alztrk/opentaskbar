@@ -338,20 +338,7 @@ pub fn short_name(full: String) -> String {
 /// Locale-aware short weekday label (`0 = Sunday .. 6 = Saturday`).
 /// Avoids Turkish 3-char collisions (`Pazar`/`Pazartesi` -> `Paz`/`Pzt`, `Cuma`/`Cumartesi` -> `Cum`/`Cmt`).
 pub fn weekday_short_name(index: u32) -> String {
-    let idx = index % 7;
-    if loc::language().to_ascii_lowercase().starts_with("tr") {
-        return match idx {
-            0 => "Paz",
-            1 => "Pzt",
-            2 => "Sal",
-            3 => "Çar",
-            4 => "Per",
-            5 => "Cum",
-            _ => "Cmt",
-        }
-        .to_owned();
-    }
-    short_name(weekday_name(idx))
+    loc::weekday_short(loc::language(), index)
 }
 
 /// Short weekday for Monday-first calendar headers (`0 = Monday`).

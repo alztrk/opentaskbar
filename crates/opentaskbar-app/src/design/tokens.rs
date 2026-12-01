@@ -634,7 +634,9 @@ impl TokenKind {
             return kind;
         }
         let lower = key.to_ascii_lowercase();
-        if lower.contains("font") || lower.contains("family") {
+        if lower.contains("font") && lower.contains("size") {
+            TokenKind::Double
+        } else if lower.contains("font") || lower.contains("family") {
             TokenKind::FontFamily
         } else if lower.contains("mode") || lower == "dockbackgroundmode" {
             TokenKind::Mode

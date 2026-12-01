@@ -32,36 +32,6 @@ pub fn weather_kind_from_wmo(code: i64) -> WeatherKind {
     }
 }
 
-pub fn weather_kind_from_condition(condition: &str, is_rain: bool) -> WeatherKind {
-    let c = condition.to_lowercase();
-    if c.contains("thunder") || c.contains("storm") || c.contains("fırtına") || c.contains("gök")
-    {
-        WeatherKind::Storm
-    } else if c.contains("snow") || c.contains("kar") || c.contains("sleet") || c.contains("ice") {
-        WeatherKind::Snow
-    } else if c.contains("rain")
-        || c.contains("shower")
-        || c.contains("drizzle")
-        || c.contains("yağmur")
-        || c.contains("sağanak")
-    {
-        WeatherKind::Rain
-    } else if c.contains("fog")
-        || c.contains("mist")
-        || c.contains("haze")
-        || c.contains("sis")
-        || c.contains("cloud")
-        || c.contains("overcast")
-        || c.contains("bulut")
-    {
-        WeatherKind::Cloudy
-    } else if is_rain {
-        WeatherKind::Rain
-    } else {
-        WeatherKind::Clear
-    }
-}
-
 #[derive(Clone, Default)]
 pub struct WeatherCache {
     /// Display name resolved by the API; kept separate from the user's requested city so a
@@ -85,6 +55,8 @@ pub struct WeatherCache {
     pub forecast_days: Vec<(String, String, String)>,
     /// Numeric forecast extremes paired with `forecast_days` for °C / °F re-formatting.
     pub forecast_hi_lo_c: Vec<(Option<f64>, Option<f64>)>,
+    /// WMO-derived categories paired with forecast rows.
+    pub forecast_kinds: Vec<WeatherKind>,
     pub last_fetch: Option<Instant>,
     pub loading: bool,
 }
@@ -305,6 +277,42 @@ pub fn select_geocode_result(
     Some((name, lat, lon))
 }
 
+pub(super) fn set_requested_city(cache: &mut WeatherCache, city: &str) -> bool {
+    if cache.requested_city.eq_ignore_ascii_case(city) {
+        return false;
+    }
+
+    cache.requested_city = city.to_owned();
+    cache.city.clear();
+    cache.temp_c.clear();
+    cache.temp_c_val = None;
+    cache.feels_like.clear();
+    cache.feels_like_c_val = None;
+    cache.condition.clear();
+    cache.humidity.clear();
+    cache.wind.clear();
+    cache.wind_kmh_val = None;
+    cache.today_range.clear();
+    cache.today_hi_c = None;
+    cache.today_lo_c = None;
+    cache.forecast_days.clear();
+    cache.forecast_hi_lo_c.clear();
+    cache.forecast_kinds.clear();
+    cache.kind = WeatherKind::default();
+    cache.is_rain = false;
+    cache.last_fetch = None;
+    true
+}
+
+pub(super) fn is_current_weather_request(cache: &mut WeatherCache, city: &str) -> bool {
+    if cache.requested_city.eq_ignore_ascii_case(city) {
+        true
+    } else {
+        cache.loading = false;
+        false
+    }
+}
+
 pub fn refresh_weather(cache: &Arc<Mutex<WeatherCache>>, city: &str, force: bool) {
     refresh_weather_with_spawner(cache, city, force, |name, work| {
         std::thread::Builder::new()
@@ -322,34 +330,18 @@ pub(crate) fn refresh_weather_with_spawner<S>(
 ) where
     S: FnOnce(String, Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()>,
 {
-    let city = if city.trim().is_empty() {
-        "Istanbul"
-    } else {
-        city.trim()
-    };
+    let city = city.trim();
+    if city.is_empty() {
+        if let Ok(mut g) = cache.lock() {
+            *g = WeatherCache::default();
+        }
+        return;
+    }
     let should = if let Ok(mut g) = cache.lock() {
+        let changed = set_requested_city(&mut g, city);
         let stale = g.last_fetch.is_none_or(|t| t.elapsed().as_secs() >= 1800);
-        let changed = !g.requested_city.eq_ignore_ascii_case(city);
         if !g.loading && (force || stale || changed) {
             g.loading = true;
-            if changed {
-                // A different city must never render the previous city's cached numbers.
-                g.city.clear();
-                g.temp_c.clear();
-                g.temp_c_val = None;
-                g.feels_like.clear();
-                g.feels_like_c_val = None;
-                g.condition.clear();
-                g.humidity.clear();
-                g.wind.clear();
-                g.wind_kmh_val = None;
-                g.today_range.clear();
-                g.today_hi_c = None;
-                g.today_lo_c = None;
-                g.forecast_days.clear();
-                g.forecast_hi_lo_c.clear();
-            }
-            g.requested_city = city.to_owned();
             true
         } else {
             false
@@ -431,6 +423,7 @@ pub(crate) fn refresh_weather_with_spawner<S>(
 
                 let mut forecast = Vec::new();
                 let mut forecast_hi_lo = Vec::new();
+                let mut forecast_kinds = Vec::new();
                 if let (Some(ts), Some(mxs), Some(mns), Some(cds)) = (times, maxs, mins, codes) {
                     let n = ts.len().min(mxs.len()).min(mns.len()).min(cds.len());
                     for i in 1..n.min(4) {
@@ -447,7 +440,9 @@ pub(crate) fn refresh_weather_with_spawner<S>(
                         } else {
                             date_str.to_owned()
                         };
-                        let (dc, _) = describe_wmo(cds[i].as_i64().unwrap_or(0));
+                        let code = cds[i].as_i64().unwrap_or(-1);
+                        let (dc, _) = describe_wmo(code);
+                        forecast_kinds.push(weather_kind_from_wmo(code));
                         let hi = mxs[i].as_f64().unwrap_or(0.0).round() as i32;
                         let lo = mns[i].as_f64().unwrap_or(0.0).round() as i32;
                         forecast.push((day_lbl, dc, format!("{hi}° / {lo}°")));
@@ -472,10 +467,15 @@ pub(crate) fn refresh_weather_with_spawner<S>(
                     today_lo_c,
                     forecast,
                     forecast_hi_lo,
+                    forecast_kinds,
                 ))
             });
 
             if let Ok(mut g) = worker_cache.lock() {
+                // A cleared location or released widget must not receive an old response.
+                if !is_current_weather_request(&mut g, &city_owned) {
+                    return;
+                }
                 g.loading = false;
                 // A failed fetch must stay retryable and must not relabel stale data with a new city.
                 if let Some((
@@ -495,6 +495,7 @@ pub(crate) fn refresh_weather_with_spawner<S>(
                     lo_c,
                     fc,
                     fc_hi_lo,
+                    fc_kinds,
                 )) = parsed
                 {
                     g.last_fetch = Some(Instant::now());
@@ -514,6 +515,7 @@ pub(crate) fn refresh_weather_with_spawner<S>(
                     g.today_lo_c = lo_c;
                     g.forecast_days = fc;
                     g.forecast_hi_lo_c = fc_hi_lo;
+                    g.forecast_kinds = fc_kinds;
                 }
             }
         }),

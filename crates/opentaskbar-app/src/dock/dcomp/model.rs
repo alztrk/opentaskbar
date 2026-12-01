@@ -234,7 +234,7 @@ pub enum WidgetChipSpec {
     Weather {
         available: bool,
         icon_color: Rgb,
-        is_rain: bool,
+        kind: crate::widgets::WeatherKind,
         temp: String,
         place: String,
         condition: String,

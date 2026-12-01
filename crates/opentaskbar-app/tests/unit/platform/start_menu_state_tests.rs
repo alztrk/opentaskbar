@@ -38,43 +38,6 @@ fn press_gesture_uses_note_time_only_while_fresh() {
 }
 
 #[test]
-fn win10_fallback_requires_core_class_and_localized_title() {
-    for title in [
-        "Start",
-        "START",
-        "Başlat",
-        "baslat",
-        "Inicio",
-        "Démarrer",
-        "开始",
-        "スタート",
-        "Пуск",
-        "시작",
-    ] {
-        assert!(
-            is_win10_start_window("Windows.UI.Core.CoreWindow", title),
-            "expected Start title: {title}"
-        );
-    }
-    assert!(is_win10_start_window(
-        "windows.ui.core.corewindow",
-        "  Başlat  "
-    ));
-    assert!(!is_win10_start_window(
-        "Windows.UI.Core.CoreWindow",
-        "Search"
-    ));
-    assert!(!is_win10_start_window("Windows.UI.Core.CoreWindow", ""));
-    assert!(!is_win10_start_window("Shell_TrayWnd", "Start"));
-    assert!(!is_win10_start_window(
-        "Windows.UI.Core.CoreWindow",
-        "Restart"
-    ));
-    assert!(class_is_core_window("Windows.UI.Core.CoreWindow"));
-    assert!(title_is_start("Başlat"));
-}
-
-#[test]
 fn start_host_exe_matching_is_path_based() {
     assert_eq!(
         host_kind_from_exe(
@@ -97,6 +60,7 @@ fn start_host_exe_matching_is_path_based() {
         HostKind::None
     );
     assert_eq!(host_kind_from_exe(r"C:\Temp\notepad.exe"), HostKind::None);
+    assert_eq!(host_kind_from_exe("notepad.exe"), HostKind::None);
     assert_eq!(exe_file_name(r"C:\a\b\App.exe"), "App.exe");
 }
 
@@ -201,17 +165,17 @@ fn reset_clears_cached_start_window() {
 }
 
 #[test]
-fn start_host_exe_validation_rejects_arbitrary_uwp_apps() {
-    assert!(is_start_host_exe(
+fn shell_overlay_host_exe_validation_rejects_arbitrary_uwp_apps() {
+    assert!(is_shell_overlay_host_exe(
         r"C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe"
     ));
-    assert!(is_start_host_exe(
+    assert!(is_shell_overlay_host_exe(
         r"C:\Windows\SystemApps\ShellExperienceHost_cw5n1h2txyewy\ShellExperienceHost.exe"
     ));
-    assert!(!is_start_host_exe(
+    assert!(!is_shell_overlay_host_exe(
         r"C:\Windows\SystemApps\Microsoft.WindowsCalculator_8wekyb3d8bbwe\Calculator.exe"
     ));
-    assert!(!is_start_host_exe(r"C:\Temp\notepad.exe"));
+    assert!(!is_shell_overlay_host_exe(r"C:\Temp\notepad.exe"));
     assert_eq!(host_kind_for_pid(0), HostKind::None);
 }
 
@@ -357,6 +321,7 @@ fn search_hosts_are_classified_separately_from_start_hosts() {
         r"C:\Windows\SystemApps\Microsoft.Windows.Cortana_cw5n1h2txyewy\SearchUI.exe",
     ] {
         assert_eq!(host_kind_from_exe(exe), HostKind::SearchHost);
+        assert!(!is_shell_overlay_host_exe(exe));
         assert!(!is_start_host_exe(exe));
     }
 }

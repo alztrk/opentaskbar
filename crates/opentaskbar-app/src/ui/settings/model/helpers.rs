@@ -581,20 +581,6 @@ pub fn snapshot_profile(
     }
 }
 
-/// Fallback city shown when no weather city is configured, spelled the way the UI language
-/// writes it ("İstanbul" in Turkish).
-pub fn weather_fallback_city_for(language: &str) -> &'static str {
-    if language.starts_with("tr") {
-        "İstanbul"
-    } else {
-        "Istanbul"
-    }
-}
-
-pub fn weather_fallback_city() -> &'static str {
-    weather_fallback_city_for(loc::language())
-}
-
 /// Short clock-format label for widget summaries, derived from the existing
 /// `ClockFormat24Hour` / `ClockFormat12Hour` strings by dropping their "(14:32)" example.
 pub fn short_clock_format_label(full: &str) -> &str {
@@ -612,15 +598,12 @@ pub fn clock_weekday_is_redundant(date: &str, weekday: &str) -> bool {
 /// to the offline reverse lookup when the suffix is not in the catalogue.
 pub fn weather_country_for(city_label: &str) -> String {
     if let Some((_, country)) = city_label.rsplit_once(", ") {
-        return country.to_owned();
+        return country_city::country_display_name(country);
     }
     let name = city_label.split(", ").next().unwrap_or(city_label);
-    let code = country_city::find_cached_country_for_city(name).unwrap_or("TR");
-    country_city::countries()
-        .into_iter()
-        .find(|(iso, _)| iso == code)
-        .map(|(_, display)| display)
-        .unwrap_or_else(|| "Turkey".to_owned())
+    country_city::find_cached_country_for_city(name)
+        .map(country_city::country_display_name)
+        .unwrap_or_default()
 }
 
 pub fn notify_docks_reload() {

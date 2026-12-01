@@ -23,7 +23,7 @@ const LANGS: &[&str] = &[
     "ru-RU", "tr-TR", "uk-UA", "zh-CN",
 ];
 
-const EXPECTED_KEY_COUNT: usize = 1878;
+const EXPECTED_KEY_COUNT: usize = 1894;
 
 const C3_NEW_KEYS: &[&str] = &[
     // Window picker and magnification labels.
@@ -357,6 +357,36 @@ fn no_catalog_regresses_to_more_english_identical_values() {
             "{tag} has {identical} en-US-identical values (budget {budget})",
         );
     }
+}
+
+#[test]
+fn new_widget_keys_and_weekdays_resolve_in_every_catalog() {
+    for tag in LANGS {
+        for key in [
+            "WidgetDeviceHeadset",
+            "WidgetDeviceGamepad",
+            "WidgetDeviceSpeaker",
+            "WidgetDeviceWatch",
+            "WidgetDevicePhone",
+            "WidgetDetailRemaining",
+            "WidgetLyrics",
+            "WidgetDurationHour",
+            "WidgetDurationDayHour",
+            "WidgetWeekdayShortSun",
+            "WidgetWeekdayShortMon",
+            "WidgetWeekdayShortTue",
+            "WidgetWeekdayShortWed",
+            "WidgetWeekdayShortThu",
+            "WidgetWeekdayShortFri",
+            "WidgetWeekdayShortSat",
+        ] {
+            assert_ne!(i18n::tr(tag, key), key, "{tag}/{key}");
+        }
+    }
+    assert_eq!(i18n::weekday_short("tr-TR", 1), "Pzt");
+    assert_eq!(i18n::weekday_short("de-DE", 1), "Mo");
+    assert_eq!(i18n::weekday_short("ja-JP", 1), "月");
+    assert_eq!(i18n::weekday_short("en-US", 7), "Sun");
 }
 
 #[test]

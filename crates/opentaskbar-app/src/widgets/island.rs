@@ -383,8 +383,8 @@ pub fn weather_display(
 }
 
 /// Native Windows 10/11 `Segoe Fluent Icons` weather glyph.
-pub fn weather_icon_glyph(condition: &str) -> u16 {
-    match telemetry::weather_kind_from_condition(condition, false) {
+pub const fn weather_icon_glyph(kind: WeatherKind) -> u16 {
+    match kind {
         WeatherKind::Storm => 0xE945,  // LightningBolt
         WeatherKind::Snow => 0xE9CA,   // Frigid / Snowflake
         WeatherKind::Rain => 0xEB42,   // Drop / Rain
@@ -395,9 +395,9 @@ pub fn weather_icon_glyph(condition: &str) -> u16 {
 
 /// Semantic accent color for weather glyphs (warm amber sun, cool sky rain, frost snow,
 /// slate cloud, amber storm) adapted for Dark and Light contrast.
-pub fn weather_icon_color(condition: &str, is_dark: bool) -> Rgb {
+pub fn weather_icon_color(kind: WeatherKind, is_dark: bool) -> Rgb {
     let pal = design::palette(is_dark);
-    match telemetry::weather_kind_from_condition(condition, false) {
+    match kind {
         WeatherKind::Storm => pal.warning,
         WeatherKind::Clear => {
             if is_dark {
