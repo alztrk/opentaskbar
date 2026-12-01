@@ -234,6 +234,8 @@ const EXTRA_HOTKEYS: [(i32, &str); 1] = [(HOTKEY_ISLAND_TOGGLE, "IslandToggleHot
 const ALL_HOTKEY_IDS: [i32; 3] = [HOTKEY_LAUNCHER_ID, HOTKEY_DOCK_ID, HOTKEY_ISLAND_TOGGLE];
 /// Background folder snapshot scan finished; drained into `DockState::folder_snapshots`.
 const WM_APP_FOLDER_SNAPSHOT: u32 = WM_APP + 0x22;
+/// Recycle bin worker completed; redraw the cached icon immediately.
+const WM_APP_RECYCLE_BIN_REFRESH: u32 = WM_APP + 0x23;
 /// Folder snapshot cache TTL for stack hover tooltips and instant stack flyout opens.
 const FOLDER_SNAPSHOT_TTL: Duration = Duration::from_secs(15);
 /// Maximum retries after an initial icon extraction miss (`1.5s -> 5s -> 15s -> 45s`).
