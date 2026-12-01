@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use opentaskbar_core::settings::{DockEdge, DockShellStyle};
+use opentaskbar_core::settings::DockEdge;
 
 use crate::dock::dynamic_island::{
     is_focus_mode_widget, resolve_effective_dynamic_island_displays,
@@ -337,11 +337,7 @@ pub fn preview_dock_bar_fraction(
     }
     .max(1.0);
 
-    if crate::dock::full_width_active(settings)
-        || settings.dock_width_mode == DockWidthMode::Fill
-        || (settings.dock_width_mode == DockWidthMode::Auto
-            && settings.dock_shell_style == DockShellStyle::FullWidthBar)
-    {
+    if crate::dock::full_width_active(settings) || settings.dock_width_mode == DockWidthMode::Fill {
         return 0.92;
     }
     if settings.dock_width_mode == DockWidthMode::Auto {

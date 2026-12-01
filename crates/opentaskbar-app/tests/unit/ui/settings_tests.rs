@@ -1220,6 +1220,12 @@ fn dynamic_island_position_drag_presets_reset_and_legacy_compat() {
     );
     settings.dock_width_mode = DockWidthMode::Percent;
     settings.dock_width_percent = 70;
+    // Unified Full Width policy: explicit full_width stays full-width until cleared.
+    assert_eq!(
+        preview_dock_bar_fraction(&settings, &mon, DockEdge::Bottom),
+        0.92
+    );
+    settings.full_width = false;
     assert_eq!(
         preview_dock_bar_fraction(&settings, &mon, DockEdge::Bottom),
         0.70
