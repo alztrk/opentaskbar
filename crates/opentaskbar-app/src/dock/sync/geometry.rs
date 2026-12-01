@@ -1267,6 +1267,36 @@ impl DockState {
         false
     }
 
+    /// Magnification must start on visible app artwork, not on the empty
+    /// pill padding or the invisible window reserved for the animation.
+    pub(crate) fn app_fisheye_hit(&self, mx: f32, my: f32) -> bool {
+        let (pill_left, pill_top, pill_w, pill_h) = self.live_pill_geometry();
+        let sm = self.scroll_metrics_for_pill(pill_left, pill_w);
+        if mx < sm.vp_left || mx > sm.vp_right {
+            return false;
+        }
+        let icon_size = layout::size_profile(&self.settings).icon;
+        let (_, bottom, _) = app_icon_vertical_metrics(pill_top, pill_h, icon_size);
+        let artwork = if self.icon_bubble.is_some() {
+            icon_container_size_dips(&self.settings)
+        } else {
+            icon_size
+        };
+        let centers = self.slot_centers(&sm, false);
+        self.slots.iter().enumerate().any(|(idx, slot)| {
+            if slot.is_exiting() {
+                return false;
+            }
+            let dim = artwork * slot.scale;
+            let icon_bottom = bottom - self.slot_lift(slot);
+            let top = icon_bottom - (icon_size * slot.scale + dim) * 0.5;
+            mx >= centers[idx] - dim * 0.5
+                && mx <= centers[idx] + dim * 0.5
+                && my >= top
+                && my <= icon_bottom
+        })
+    }
+
     pub(crate) fn hit_shell_button(&self, mx: f32, my: f32) -> Option<ShellButton> {
         let base = layout::size_profile(&self.settings).cell;
         let (pill_left, pill_top, pill_w, pill_h) = self.live_pill_geometry();
