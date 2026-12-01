@@ -321,6 +321,25 @@ pub fn island_window_origin(
     )
 }
 
+/// Resolve the settings editor's normalized horizontal position, falling back
+/// to the legacy freely dragged DIP offset when no ratio is saved.
+pub(crate) fn island_settings_origin(
+    monitor: &MonitorInfo,
+    win_w: i32,
+    win_h: i32,
+    settings: &DockSettings,
+    key: &str,
+) -> (i32, i32) {
+    let saved = settings
+        .dynamic_island_custom_position(key)
+        .map(|(_, dx, dy)| IslandPositionOffset::new(dx, dy));
+    let (x, y) = island_window_origin(monitor, win_w, win_h, saved);
+    let x = settings.dynamic_island_horizontal_ratio(key).map_or(x, |ratio| {
+        monitor.left + ((monitor.width() - win_w).max(0) as f32 * ratio).round() as i32
+    });
+    (x, y)
+}
+
 /// Whether a pointer travel passed the move threshold on either axis.
 pub fn island_move_threshold_reached(dx: i32, dy: i32, threshold_px: i32) -> bool {
     dx.abs() >= threshold_px.max(1) || dy.abs() >= threshold_px.max(1)
