@@ -551,11 +551,7 @@ pub fn sidebar_nav_item(
     } else {
         theme.text_secondary
     };
-    let icon_col = if active {
-        theme.accent
-    } else {
-        theme.text_secondary
-    };
+    let icon_col = fg;
     let hover = if active {
         theme.surface_muted
     } else {
@@ -571,15 +567,13 @@ pub fn sidebar_nav_item(
         .justify_between()
         .px(px(10.0))
         .min_h(px(38.0))
-        .rounded(px(CONTROL_RADIUS))
+        .rounded(px(6.0))
         .border_1()
         .border_color(rgba(0))
         .bg(rgba(bg))
         .tab_index(0)
         .focus({
-            // Subtle keyboard ring: a clicked (and therefore focused) active tab must not look
-            // stuck in a bright focus state; the accent pill carries the selection instead.
-            let ring = theme.accent_soft;
+            let ring = theme.separator;
             move |style| style.border_color(rgba(ring))
         })
         .cursor_pointer()
@@ -603,7 +597,6 @@ pub fn sidebar_nav_item(
                     div()
                         .min_w_0()
                         .overflow_hidden()
-                        .whitespace_nowrap()
                         .text_size(px(fonts::scaled_size(13.0)))
                         .font_weight(if active {
                             gpui::FontWeight::SEMIBOLD
@@ -617,18 +610,6 @@ pub fn sidebar_nav_item(
 
     if let Some(cnt) = count_badge {
         row = row.child(badge(theme, cnt, active));
-    }
-    if active {
-        row = row.child(
-            div()
-                .absolute()
-                .left(px(1.0))
-                .top(px(11.0))
-                .bottom(px(11.0))
-                .w(px(3.0))
-                .rounded(px(1.5))
-                .bg(rgba(theme.accent)),
-        );
     }
     row
 }
