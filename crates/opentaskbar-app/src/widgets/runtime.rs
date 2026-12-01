@@ -642,6 +642,15 @@ impl WidgetRuntime {
             .is_ok_and(|snap| snap.playing && !snap.title.is_empty())
     }
 
+    /// Whether the Media widget is enabled, playing, and has a valid bounded timeline that
+    /// needs periodic progress/clock redraws (driven at 4 Hz instead of the 2 s idle widget timer).
+    pub fn has_active_media_progress(&self, settings: &DockSettings) -> bool {
+        !settings.focus_mode
+            && settings.is_widget_enabled("media")
+            && self.is_media_playing()
+            && self.media_timeline.duration() > 0.0
+    }
+
     pub fn tick(&mut self, settings: &DockSettings) {
         self.tick_timers(settings);
         let now = self.last_tick;

@@ -80,15 +80,27 @@ impl MediaAmbientVisuals {
         })
     }
 
+    pub(crate) fn release_surfaces(&mut self) {
+        for i in 0..3 {
+            self.curr_blobs[i].set_content(None);
+            self.prev_blobs[i].set_content(None);
+            self.curr_surfaces[i] = None;
+        }
+        self.bound_palette = None;
+        self.bound_size_px = (0, 0);
+    }
+
     pub(crate) fn hide_and_pause(&mut self) {
         self.clip_node.hide();
         self.prev_group.set_opacity(0.0);
         self.curr_group.set_opacity(0.0);
-        if self.bound_mode.is_animated() {
-            for blob in self.curr_blobs.iter().chain(self.prev_blobs.iter()) {
-                blob.set_transform(1.0, 1.0, 0.0, 0.0);
-            }
+        for blob in self.curr_blobs.iter().chain(self.prev_blobs.iter()) {
+            // Clear cached matrix so compositor-driven element animations are always replaced
+            // by a static matrix even if the blob previously sat at the same origin.
+            blob.state.matrix.set(None);
+            blob.set_transform(1.0, 1.0, 0.0, 0.0);
         }
+        self.release_surfaces();
         self.bound_mode = crate::widgets::media_ambient::AmbientRenderMode::Disabled;
     }
 
@@ -163,6 +175,9 @@ impl MediaAmbientVisuals {
             self.bound_palette = Some(palette);
         } else if mode_changed {
             self.prev_group.set_opacity(0.0);
+            for prev_blob in &self.prev_blobs {
+                prev_blob.set_content(None);
+            }
             self.curr_group.set_opacity(mode.opacity());
         }
 

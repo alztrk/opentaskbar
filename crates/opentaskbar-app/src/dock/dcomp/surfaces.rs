@@ -503,6 +503,9 @@ impl DcompEngine {
             if node.transform.SetMatrix(&mat).is_err() {
                 return;
             }
+            // Invalidate cached static matrix before binding element animations so a partial
+            // failure (e.g. X succeeds, Y fails) always restores the clean static matrix.
+            node.state.matrix.set(None);
             if let (Ok(anim_x), Ok(anim_y)) = (
                 self.dcomp_device.CreateAnimation(),
                 self.dcomp_device.CreateAnimation(),
@@ -521,10 +524,14 @@ impl DcompEngine {
                 && node.transform.SetMatrixElement(2, 0, &anim_x).is_ok()
                 && node.transform.SetMatrixElement(2, 1, &anim_y).is_ok()
             {
-                node.state.matrix.set(None);
                 self.dirty.set(true);
             } else {
-                node.set_transform(scale_x, scale_y, base_x, base_y);
+                // Unconditionally overwrite the matrix to clear any partially bound X animation.
+                let _ = node.transform.SetMatrix(&mat);
+                node.state
+                    .matrix
+                    .set(Some([scale_x.max(0.01), scale_y.max(0.01), base_x, base_y]));
+                self.dirty.set(true);
             }
         }
     }

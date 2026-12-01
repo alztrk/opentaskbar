@@ -721,17 +721,12 @@ impl SettingsView {
                 };
                 let media_w = chip_width.max(216.0);
                 let art_sz = (chip_height - 20.0).clamp(16.0, 28.0);
-                let scrim_bg = if is_dark {
-                    crate::design::gpui_rgba(
-                        (0x0c, 0x0e, 0x14),
-                        (widgets::media_ambient::AMBIENT_DARK_SCRIM_ALPHA * 255.0).round() as u8,
-                    )
-                } else {
-                    crate::design::gpui_rgba(
-                        (0xff, 0xff, 0xff),
-                        (widgets::media_ambient::AMBIENT_LIGHT_SCRIM_ALPHA * 255.0).round() as u8,
-                    )
-                };
+                let (scrim_rgb, scrim_alpha) =
+                    widgets::media_ambient::adaptive_scrim_for_foreground(pal.text_primary);
+                let scrim_bg = crate::design::gpui_rgba(
+                    scrim_rgb,
+                    (scrim_alpha * 255.0).round().clamp(0.0, 255.0) as u8,
+                );
                 let has_timeline = !position_text.is_empty() && !duration_text.is_empty();
                 let is_live = !position_text.is_empty() && duration_text.is_empty();
 

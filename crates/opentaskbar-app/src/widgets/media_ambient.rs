@@ -273,7 +273,7 @@ pub fn extract_ambient_palette(width: u32, height: u32, bgra: &[u8]) -> Option<A
         cand_len += 1;
     }
 
-    candidates[..cand_len].sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    candidates[..cand_len].sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
     let mut chosen = [(0u8, 0u8, 0u8); 3];
     let mut chosen_len = 0usize;
@@ -404,6 +404,33 @@ pub fn composite_over(fg: Rgb, alpha: f32, bg: Rgb) -> Rgb {
             .round()
             .clamp(0.0, 255.0) as u8,
     )
+}
+
+/// Computes an adaptive scrim `(rgb, alpha)` tailored to the active theme's `text_primary`
+/// foreground color (including custom theme packs) so foreground text stays WCAG AA (>= 4.5:1)
+/// even at 100% ambient color intensity.
+pub fn adaptive_scrim_for_foreground(text_primary: Rgb) -> (Rgb, f32) {
+    let fg_luma = relative_luminance(text_primary);
+    let use_dark_scrim = fg_luma >= 0.36;
+    let (scrim_rgb, base_alpha, worst_ambient) = if use_dark_scrim {
+        (
+            (0x0c, 0x0e, 0x14),
+            AMBIENT_DARK_SCRIM_ALPHA,
+            (230, 210, 140),
+        )
+    } else {
+        ((0xff, 0xff, 0xff), AMBIENT_LIGHT_SCRIM_ALPHA, (30, 20, 60))
+    };
+    let worst_norm = normalize_ambient_color(worst_ambient);
+    let mut alpha = base_alpha;
+    while alpha < 0.86 {
+        let surface = composite_over(scrim_rgb, alpha, worst_norm);
+        if wcag_contrast_ratio(text_primary, surface) >= 4.5 {
+            return (scrim_rgb, alpha);
+        }
+        alpha = (alpha + 0.04).min(0.86);
+    }
+    (scrim_rgb, alpha)
 }
 
 fn rgb_distance_sq(a: Rgb, b: Rgb) -> i32 {
@@ -612,6 +639,27 @@ mod tests {
             wcag_contrast_ratio(dark_text, light_surface) >= 4.5,
             "light theme scrim must keep >= 4.5:1 contrast"
         );
+
+        // Custom theme foreground colors (muted light silver, deep navy) also maintain
+        // WCAG AA (>= 4.5:1) via `adaptive_scrim_for_foreground`.
+        for custom_fg in [
+            (0xf8, 0xfa, 0xfc),
+            (0xc8, 0xd0, 0xdc),
+            (0x18, 0x18, 0x1b),
+            (0x24, 0x2e, 0x42),
+        ] {
+            let (scrim_rgb, alpha) = adaptive_scrim_for_foreground(custom_fg);
+            let worst = if relative_luminance(custom_fg) >= 0.36 {
+                normalize_ambient_color((230, 210, 140))
+            } else {
+                normalize_ambient_color((30, 20, 60))
+            };
+            let surface = composite_over(scrim_rgb, alpha, worst);
+            assert!(
+                wcag_contrast_ratio(custom_fg, surface) >= 4.5,
+                "custom foreground {custom_fg:?} must keep >= 4.5:1 contrast"
+            );
+        }
     }
 
     #[test]

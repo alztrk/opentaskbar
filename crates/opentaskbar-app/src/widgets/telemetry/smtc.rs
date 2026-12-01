@@ -145,9 +145,14 @@ static SMTC_EVENTS_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// Classifies a raw SMTC timeline query result without conflating API failures, initial startup
 /// latency, live streams, and genuinely unknown durations.
+///
+/// Normal media that briefly publishes `position > 0` before `EndTime` arrives stays `Pending`
+/// until startup retries are exhausted (or if `can_seek` is advertised), preventing false
+/// `LiveStream` classification.
 pub fn classify_timeline_reading(
     reading: Result<RawTimelineReading, ()>,
     retry_count: u8,
+    can_seek: bool,
 ) -> ClassifiedTimeline {
     let Ok(raw) = reading else {
         return ClassifiedTimeline {
@@ -186,8 +191,10 @@ pub fn classify_timeline_reading(
             last_updated_100ns: raw.last_updated_100ns,
         };
     }
-    // Positive playback position with no bounded end/seek window indicates a live stream.
-    if pos > start && max_seek <= start {
+    // Positive playback position with no bounded end/seek window is classified as a live stream
+    // only after startup retries have had a chance to observe a late-published `EndTime` and
+    // only when the session does not advertise seekable playback position.
+    if pos > start && max_seek <= start && !can_seek && retry_count >= MAX_TIMELINE_RETRIES {
         return ClassifiedTimeline {
             status: TimelineStatus::LiveStream,
             start_secs: start,
@@ -387,6 +394,7 @@ impl MediaSessionSnapshot {
         self.active_sessions = next.active_sessions;
 
         if !same_track {
+            TIMELINE_RETRY_GEN.fetch_add(1, Ordering::AcqRel);
             self.last_valid_timeline_at = None;
             self.timeline_retry_count = 0;
             self.timeline_retry_scheduled = false;
@@ -401,7 +409,7 @@ impl MediaSessionSnapshot {
             self.position_secs_f64 = next.position_secs_f64;
             self.duration_secs_f64 = next.duration_secs_f64;
             self.start_secs_f64 = next.start_secs_f64;
-            self.can_seek = next.can_seek;
+            self.can_seek = next.can_seek && next.timeline_status.is_ready();
             self.timeline_status = if !had_session
                 || (next.timeline_status == TimelineStatus::Pending
                     && self.timeline_retry_count >= MAX_TIMELINE_RETRIES)
@@ -411,10 +419,12 @@ impl MediaSessionSnapshot {
                 next.timeline_status
             };
             if self.timeline_status == TimelineStatus::Ready && self.duration_secs_f64 > 0.0 {
+                TIMELINE_RETRY_GEN.fetch_add(1, Ordering::AcqRel);
                 self.last_valid_timeline_at = Some(now);
                 self.timeline_retry_count = 0;
                 self.timeline_retry_scheduled = false;
             } else if !had_session || self.timeline_status == TimelineStatus::LiveStream {
+                TIMELINE_RETRY_GEN.fetch_add(1, Ordering::AcqRel);
                 self.last_valid_timeline_at = None;
                 self.timeline_retry_count = 0;
                 self.timeline_retry_scheduled = false;
@@ -642,6 +652,14 @@ fn sync_smtc_event_subscriptions(
     };
 
     let mut bridge = SMTC_EVENT_BRIDGE.lock().unwrap_or_else(|e| e.into_inner());
+    // Reject late subscription attempts from an in-flight worker that started before
+    // `clear_media_session` bumped `refresh_generation`, preventing leaked WinRT handlers.
+    let still_current = cache
+        .lock()
+        .is_ok_and(|snap| snap.refresh_generation == refresh_generation);
+    if !still_current {
+        return;
+    }
     let generation_changed = bridge.generation != refresh_generation;
     let manager_changed = generation_changed || bridge.manager.as_ref() != Some(manager);
 
@@ -1100,7 +1118,7 @@ pub fn query_smtc_session(
     } else {
         0
     };
-    let classified = classify_timeline_reading(raw_timeline, retry_count);
+    let classified = classify_timeline_reading(raw_timeline, retry_count, can_seek);
     let pos_secs = classified.position_secs.floor().max(0.0) as u64;
     let dur_secs = classified.duration_secs.round().max(0.0) as u64;
     Some(MediaSessionSnapshot {
@@ -1115,7 +1133,7 @@ pub fn query_smtc_session(
         duration_secs_f64: classified.duration_secs,
         start_secs_f64: classified.start_secs,
         playback_rate,
-        can_seek: can_seek && classified.status.is_ready(),
+        can_seek,
         timeline_status: classified.status,
         timeline_updated_100ns: classified.last_updated_100ns,
         artwork,
@@ -1203,33 +1221,46 @@ mod smtc_policy_tests {
                 last_updated_100ns: Some(123),
             }),
             0,
+            true,
         );
         assert_eq!(ready.status, TimelineStatus::Ready);
         assert!((ready.duration_secs - 180.5).abs() < 1e-6);
         assert!((ready.position_secs - 32.25).abs() < 1e-6);
 
-        let err = classify_timeline_reading(Err(()), 0);
+        let err = classify_timeline_reading(Err(()), 0, false);
         assert_eq!(err.status, TimelineStatus::TransientError);
 
-        let pending = classify_timeline_reading(Ok(RawTimelineReading::default()), 0);
+        let pending = classify_timeline_reading(Ok(RawTimelineReading::default()), 0, false);
         assert_eq!(pending.status, TimelineStatus::Pending);
 
-        let unknown =
-            classify_timeline_reading(Ok(RawTimelineReading::default()), MAX_TIMELINE_RETRIES);
+        let unknown = classify_timeline_reading(
+            Ok(RawTimelineReading::default()),
+            MAX_TIMELINE_RETRIES,
+            false,
+        );
         assert_eq!(unknown.status, TimelineStatus::Unknown);
 
-        let live = classify_timeline_reading(
-            Ok(RawTimelineReading {
-                start_secs: 0.0,
-                end_secs: 0.0,
-                position_secs: 125.5,
-                max_seek_secs: 0.0,
-                last_updated_100ns: Some(123),
-            }),
-            0,
+        let pos_without_end = RawTimelineReading {
+            start_secs: 0.0,
+            end_secs: 0.0,
+            position_secs: 12.5,
+            max_seek_secs: 0.0,
+            last_updated_100ns: Some(123),
+        };
+        // Normal media that publishes position before EndTime stays Pending while retries remain.
+        assert_eq!(
+            classify_timeline_reading(Ok(pos_without_end), 0, false).status,
+            TimelineStatus::Pending
         );
+        // Seekable media without EndTime yet is never misclassified as a live stream.
+        assert_eq!(
+            classify_timeline_reading(Ok(pos_without_end), MAX_TIMELINE_RETRIES, true).status,
+            TimelineStatus::Unknown
+        );
+        // Only non-seekable media that still lacks EndTime after startup retries is LiveStream.
+        let live = classify_timeline_reading(Ok(pos_without_end), MAX_TIMELINE_RETRIES, false);
         assert_eq!(live.status, TimelineStatus::LiveStream);
-        assert!((live.position_secs - 125.5).abs() < 1e-6);
+        assert!((live.position_secs - 12.5).abs() < 1e-6);
         assert_eq!(live.duration_secs, 0.0);
     }
 
@@ -1304,7 +1335,7 @@ mod smtc_policy_tests {
             t0,
         );
 
-        // Transient error on the same track within TTL preserves the valid timeline.
+        // Transient error on the same track within TTL preserves the valid timeline and seek capability.
         snap.publish_at(
             MediaSessionSnapshot {
                 title: "Track A".into(),
@@ -1312,14 +1343,35 @@ mod smtc_policy_tests {
                 source_app_id: "Spotify.exe".into(),
                 session_id: "Spotify.exe#1".into(),
                 playing: true,
+                can_seek: false,
                 timeline_status: TimelineStatus::TransientError,
                 ..Default::default()
             },
             t0 + Duration::from_secs(3),
         );
         assert_eq!(snap.timeline_status, TimelineStatus::Ready);
+        assert!(snap.can_seek);
         assert!((snap.duration_secs_f64 - 180.0).abs() < 1e-6);
         assert!((snap.position_secs_f64 - 45.25).abs() < 1e-6);
+
+        // Once TTL expires, a persistent transient error drops stale duration and seek capability.
+        let mut expired = snap.clone();
+        expired.publish_at(
+            MediaSessionSnapshot {
+                title: "Track A".into(),
+                artist: "Artist".into(),
+                source_app_id: "Spotify.exe".into(),
+                session_id: "Spotify.exe#1".into(),
+                playing: true,
+                can_seek: true,
+                timeline_status: TimelineStatus::TransientError,
+                ..Default::default()
+            },
+            t0 + TIMELINE_PRESERVE_TTL + Duration::from_secs(1),
+        );
+        assert_eq!(expired.timeline_status, TimelineStatus::TransientError);
+        assert!(!expired.can_seek);
+        assert_eq!(expired.duration_secs_f64, 0.0);
 
         // Switching to a different track (or same title in another app) never carries old duration.
         snap.publish_at(

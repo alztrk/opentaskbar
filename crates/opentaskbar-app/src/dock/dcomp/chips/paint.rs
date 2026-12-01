@@ -1307,21 +1307,11 @@ impl DcompEngine {
                         // intensity without redrawing the backdrop on foreground updates.
                         let r = card_style.radius(height_dips);
                         let card_rr = rrect(0.5, 0.5, width_dips - 0.5, height_dips - 0.5, r);
-                        let scrim = if is_dark {
-                            color_rgba(
-                                0x0c,
-                                0x0e,
-                                0x14,
-                                crate::widgets::media_ambient::AMBIENT_DARK_SCRIM_ALPHA,
-                            )
-                        } else {
-                            color_rgba(
-                                0xff,
-                                0xff,
-                                0xff,
-                                crate::widgets::media_ambient::AMBIENT_LIGHT_SCRIM_ALPHA,
-                            )
-                        };
+                        let (scrim_rgb, scrim_alpha) =
+                            crate::widgets::media_ambient::adaptive_scrim_for_foreground(
+                                pal.text_primary,
+                            );
+                        let scrim = color_rgba(scrim_rgb.0, scrim_rgb.1, scrim_rgb.2, scrim_alpha);
                         let scrim_b = dc.CreateSolidColorBrush(&scrim, None)?;
                         dc.FillRoundedRectangle(&card_rr, &scrim_b);
                         let rim_col = if let Some(border) = border_rgb {
