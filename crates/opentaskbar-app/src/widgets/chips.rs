@@ -198,7 +198,7 @@ impl WidgetRuntime {
                 .unwrap_or_default();
             let ring = resolved_ai_usage_ring(settings, ai.id);
             let ordered = order_ai_windows(&snap.windows, ring);
-            let bar_accent = |used: f32| -> Rgb { design::meter_color(&pal, used) };
+            let bar_accent = |used: f32| -> Rgb { design::level_color(&pal, design::remaining_quota_ratio(used)) };
             return match ai.id {
                 "aiusage_claude" | "aiusage_codex" => {
                     let s_win = snap.windows.iter().find(|w| w.label == "5h");
@@ -267,14 +267,10 @@ impl WidgetRuntime {
                         .into_iter()
                         .map(|lbl| {
                             if let Some(w) = snap.windows.iter().find(|w| w.label == lbl) {
-                                let col = if w.used >= 0.75 {
-                                    bar_accent(w.used)
-                                } else {
-                                    pal.success
-                                };
+                                let col = bar_accent(w.used);
                                 (
                                     lbl.to_owned(),
-                                    format_percent((w.used * 100.0).round() as u32),
+                                    format_percent((design::remaining_quota_ratio(w.used) * 100.0).round() as u32),
                                     Some(w.used),
                                     col,
                                     w.reset_text.clone(),
@@ -303,13 +299,9 @@ impl WidgetRuntime {
                 "aiusage_copilot" => {
                     let brand = ai_provider_color_for_theme("aiusage_copilot", is_dark);
                     if let Some(w) = ordered.first() {
-                        let col = if w.used >= 0.75 {
-                            bar_accent(w.used)
-                        } else {
-                            brand
-                        };
+                        let col = bar_accent(w.used);
                         WidgetChipSpec::AiCopilot {
-                            value_text: format_percent((w.used * 100.0).round() as u32),
+                            value_text: format_percent((design::remaining_quota_ratio(w.used) * 100.0).round() as u32),
                             meta_text: w.reset_text.clone(),
                             used: Some(w.used),
                             bar_color: col,
