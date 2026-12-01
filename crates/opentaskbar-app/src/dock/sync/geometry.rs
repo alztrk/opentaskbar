@@ -639,16 +639,9 @@ impl DockState {
     }
 
     pub(crate) fn stack_lift(&self, scale: f32) -> f32 {
-        let profile = layout::size_profile(&self.settings);
-        let max_scale = profile_max_scale(&self.settings).min(self.session_max_scale);
-        let (_, pill_top, _, pill_h) = self.live_pill_geometry();
-        let (icon_top, _, _) = app_icon_vertical_metrics(pill_top, pill_h, profile.icon);
-        let headroom = if magnification_expands_dock(&self.settings) {
-            (pill_h - profile.icon - 4.0).max(0.0)
-        } else {
-            (icon_top - 4.0).max(0.0)
-        };
-        compute_safe_lift(scale, max_scale, profile.icon, headroom)
+        let max_scale = profile_max_scale_with_animations(&self.settings, &self.icon_animations)
+            .min(self.session_max_scale);
+        self.icon_lift(scale, max_scale)
     }
 
     /// `ComputeSafeLift` unchoked by `pill_top` headroom when `!magnification_expands_dock`.
