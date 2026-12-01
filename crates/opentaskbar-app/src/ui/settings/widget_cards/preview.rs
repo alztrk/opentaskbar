@@ -46,7 +46,7 @@ impl SettingsView {
                 *available = true;
                 *icon_color = pal.warning;
                 *is_rain = false;
-                *temp = "22°".to_owned();
+                "22°".clone_into(temp);
                 if place.is_empty() {
                     *place = loc::t("WidgetWeather");
                 }
@@ -110,8 +110,8 @@ impl SettingsView {
                 up_history,
             } if down_history.is_empty() || up_history.is_empty() => {
                 sample = true;
-                *down = "12.4 MB/s".to_owned();
-                *up = "2.1 MB/s".to_owned();
+                "12.4 MB/s".clone_into(down);
+                "2.1 MB/s".clone_into(up);
                 *down_history = vec![0.25, 0.6, 0.45, 0.8, 0.5, 0.9, 0.7, 0.55];
                 *up_history = vec![0.2, 0.3, 0.5, 0.25, 0.4, 0.6, 0.3, 0.45];
             }
@@ -123,10 +123,10 @@ impl SettingsView {
                 progress,
             } if title.is_empty() || *title == loc::t("MediaNothingPlaying") => {
                 sample = true;
-                *title = "Midnight Drive".to_owned();
+                "Midnight Drive".clone_into(title);
                 *artist = loc::t("WidgetPreviewSampleData");
-                *position_text = "1:24".to_owned();
-                *duration_text = "3:42".to_owned();
+                "1:24".clone_into(position_text);
+                "3:42".clone_into(duration_text);
                 *progress = 0.38;
             }
             WidgetChipSpec::AiDual { rows, .. } => {
@@ -135,7 +135,7 @@ impl SettingsView {
                         sample = true;
                         *used = Some(if index == 0 { 0.36 } else { 0.62 });
                         *color = pal.accent;
-                        *reset = "2h".to_owned();
+                        "2h".clone_into(reset);
                     }
                 }
             }
@@ -146,7 +146,7 @@ impl SettingsView {
                         *value = widgets::format_percent(42);
                         *used = Some(0.42);
                         *color = pal.accent;
-                        *reset = "2h".to_owned();
+                        "2h".clone_into(reset);
                     }
                 }
             }
@@ -158,16 +158,16 @@ impl SettingsView {
             } if used.is_none() => {
                 sample = true;
                 *value_text = widgets::format_percent(42);
-                *meta_text = "2h".to_owned();
+                "2h".clone_into(meta_text);
                 *used = Some(0.42);
             }
             WidgetChipSpec::AiBalance { value_text, .. } if value_text.as_str() == "—" => {
                 sample = true;
-                *value_text = "$12.50".to_owned();
+                "$12.50".clone_into(value_text);
             }
             WidgetChipSpec::Custom { value, .. } if value.is_empty() || value.as_str() == "—" => {
                 sample = true;
-                *value = "42".to_owned();
+                "42".clone_into(value);
             }
             _ => {}
         }
