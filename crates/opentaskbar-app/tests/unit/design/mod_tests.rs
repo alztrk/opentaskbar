@@ -33,3 +33,12 @@ fn surface_colors_accept_short_hex_and_named_colors() {
     assert_eq!(parse_hex_rgb("Transparent"), Some((0, 0, 0)));
     assert_eq!(parse_hex_rgb("not-a-color"), None);
 }
+
+#[test]
+fn remaining_quota_and_low_capacity_colors() {
+    let pal = super::palette(true);
+    assert!((super::remaining_quota_ratio(0.76) - 0.24).abs() < 0.001);
+    assert_eq!(super::level_color(&pal, 0.24), pal.danger);
+    assert_eq!(super::level_color(&pal, 0.4), pal.warning);
+    assert_eq!(super::level_color(&pal, 0.8), pal.success);
+}
