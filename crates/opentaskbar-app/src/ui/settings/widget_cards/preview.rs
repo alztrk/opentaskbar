@@ -28,8 +28,118 @@ impl SettingsView {
         };
         let chip_bd = if is_dark { 0xffffff1c } else { 0x00000016 };
         let track_bg = if is_dark { 0xffffff1f } else { 0x00000018 };
+        let mut spec = self.widget_runtime.chip_spec(id, &self.settings, is_dark);
+        // Sample values are local to Settings. Never write them to telemetry or
+        // provider authentication state, and preserve real values when available.
+        let mut sample = false;
+        match &mut spec {
+            WidgetChipSpec::Weather {
+                available, icon_color, is_rain, temp, place, condition, today_range,
+            } if !*available => {
+                sample = true;
+                *available = true;
+                *icon_color = pal.warning;
+                *is_rain = false;
+                *temp = "22°".to_owned();
+                if place.is_empty() {
+                    *place = loc::t("WidgetWeather");
+                }
+                *condition = loc::t("WeatherClear");
+                *today_range = Some("18° / 24°".to_owned());
+            }
+            WidgetChipSpec::BatteryLiquid { present, percent, charging, .. } if !*present => {
+                sample = true;
+                *present = true;
+                *percent = 78;
+                *charging = true;
+            }
+            WidgetChipSpec::Bluetooth { devices } if devices.is_empty() => {
+                sample = true;
+                devices.push((widgets::telemetry::BluetoothDeviceKind::Mouse, 84, false, false));
+                devices.push((widgets::telemetry::BluetoothDeviceKind::Generic, 62, false, false));
+            }
+            WidgetChipSpec::Storage { drives } if drives.is_empty() => {
+                sample = true;
+                drives.push(("C:".to_owned(), "156 / 256 GB".to_owned()));
+                drives.push(("D:".to_owned(), "210 / 512 GB".to_owned()));
+            }
+            WidgetChipSpec::SystemStats { columns } => {
+                use crate::dock::dcomp::SystemStatColumn;
+                if columns.is_empty() {
+                    sample = true;
+                    for (key, pct, color) in [
+                        ("StatsCpuShort", 24, pal.widget_blue),
+                        ("StatsRamShort", 50, pal.widget_accent),
+                    ] {
+                        columns.push(SystemStatColumn {
+                            label: loc::t(key),
+                            value_text: widgets::format_percent(pct),
+                            ratio: pct as f32 / 100.0,
+                            bar_color: color,
+                            warm_text: false,
+                        });
+                    }
+                }
+            }
+            WidgetChipSpec::NetSpeed { down, up, down_history, up_history }
+                if down_history.is_empty() || up_history.is_empty() =>
+            {
+                sample = true;
+                *down = "12.4 MB/s".to_owned();
+                *up = "2.1 MB/s".to_owned();
+                *down_history = vec![0.25, 0.6, 0.45, 0.8, 0.5, 0.9, 0.7, 0.55];
+                *up_history = vec![0.2, 0.3, 0.5, 0.25, 0.4, 0.6, 0.3, 0.45];
+            }
+            WidgetChipSpec::Media { title, artist, position_text, duration_text, progress }
+                if title.is_empty() || *title == loc::t("MediaNothingPlaying") =>
+            {
+                sample = true;
+                *title = "Midnight Drive".to_owned();
+                *artist = loc::t("WidgetPreviewSampleData");
+                *position_text = "1:24".to_owned();
+                *duration_text = "3:42".to_owned();
+                *progress = 0.38;
+            }
+            WidgetChipSpec::AiDual { rows, .. } => {
+                for (index, (_, used, color, reset)) in rows.iter_mut().enumerate() {
+                    if used.is_none() {
+                        sample = true;
+                        *used = Some(if index == 0 { 0.36 } else { 0.62 });
+                        *color = pal.accent;
+                        *reset = "2h".to_owned();
+                    }
+                }
+            }
+            WidgetChipSpec::AiOpenCode { columns } => {
+                for (_, value, used, color, reset) in columns {
+                    if used.is_none() {
+                        sample = true;
+                        *value = widgets::format_percent(42);
+                        *used = Some(0.42);
+                        *color = pal.accent;
+                        *reset = "2h".to_owned();
+                    }
+                }
+            }
+            WidgetChipSpec::AiCopilot { value_text, meta_text, used, .. } if used.is_none() => {
+                sample = true;
+                *value_text = widgets::format_percent(42);
+                *meta_text = "2h".to_owned();
+                *used = Some(0.42);
+            }
+            WidgetChipSpec::AiBalance { value_text, .. } if value_text == "—" => {
+                sample = true;
+                *value_text = "$12.50".to_owned();
+            }
+            WidgetChipSpec::Custom { value, .. } if value.is_empty() || value == "—" => {
+                sample = true;
+                *value = "42".to_owned();
+            }
+            _ => {}
+        }
+        let chip_width = if sample { chip_width.max(136.0) } else { chip_width };
         let chip = |inner: gpui::Div| -> AnyElement {
-            div()
+            let content = div()
                 .w(px(chip_width))
                 .h(px(chip_height))
                 .flex_shrink_0()
@@ -44,11 +154,25 @@ impl SettingsView {
                 .items_center()
                 .gap(px(8.0))
                 .overflow_hidden()
-                .child(inner)
-                .into_any_element()
+                .child(inner);
+            if sample {
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(3.0))
+                    .child(content)
+                    .child(
+                        div()
+                            .text_size(px(fonts::scaled_size(9.0)))
+                            .text_color(rgba(t.dock_preview_sub))
+                            .child(loc::t("WidgetPreviewSampleData")),
+                    )
+                    .into_any_element()
+            } else {
+                content.into_any_element()
+            }
         };
-
-        let spec = self.widget_runtime.chip_spec(id, &self.settings, is_dark);
         let meter = |ratio: f32, col: (u8, u8, u8), bar_w: f32, height: f32| {
             let Some(fill_w) = preview_meter_fill_width(ratio, bar_w) else {
                 return div()
@@ -106,31 +230,6 @@ impl SettingsView {
         let vcol = |gap: f32| div().flex().flex_col().gap(px(gap));
         let fg = t.dock_preview_fg;
         let sub = t.dock_preview_sub;
-        let ai_data_missing = match &spec {
-            WidgetChipSpec::AiDual { rows, .. } => rows.iter().all(|row| row.1.is_none()),
-            WidgetChipSpec::AiOpenCode { columns } => {
-                columns.iter().all(|column| column.2.is_none())
-            }
-            WidgetChipSpec::AiCopilot { used, .. } => used.is_none(),
-            WidgetChipSpec::AiBalance { value_text, .. } => value_text == "—",
-            _ => false,
-        };
-        if id.starts_with("aiusage_") && ai_data_missing {
-            let auth = widgets::telemetry::ai_auth_probe(id);
-            let status = if auth.env_override || auth.has_token {
-                loc::t("SystemDataUnavailable")
-            } else {
-                loc::t("AiUsageAccountSignInRequired")
-            };
-            return chip(
-                hrow(7.0)
-                    // Keep the provider's real brand mark even while its quota is unknown: the
-                    // preview must still identify which provider card it belongs to.
-                    .child(ai_brand_badge(id, widgets::ai_provider_color(id), is_dark))
-                    .child(txt(10.0, sub, status)),
-            );
-        }
-
         match spec {
             WidgetChipSpec::Clock {
                 time,
@@ -394,7 +493,7 @@ impl SettingsView {
                     };
                     div()
                         .w(px(96.0))
-                        .h(px(42.0))
+                        .h(px(chip_height))
                         .p(px(4.0))
                         .rounded(px(12.0))
                         .bg(rgba(chip_bg))
@@ -493,7 +592,11 @@ impl SettingsView {
                     chip(div().h_full().flex().items_center().gap(px(0.0)).children(
                         drives.into_iter().take(3).enumerate().map(
                             |(index, (letter, capacity))| {
-                                let ratio = widgets::chip_storage_ratio(&letter);
+                                let ratio = if sample {
+                                    Some(if index == 0 { 156.0 / 256.0 } else { 210.0 / 512.0 })
+                                } else {
+                                    widgets::chip_storage_ratio(&letter)
+                                };
                                 let pct = ratio.map(|r| (r * 100.0).round() as u32);
                                 let bar_color = match pct {
                                     Some(used) if used >= 90 => pal.danger,
