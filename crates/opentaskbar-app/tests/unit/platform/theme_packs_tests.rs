@@ -62,7 +62,7 @@ fn ids_are_sanitized_and_validated() {
     assert!(!is_safe_id("a..b"));
     assert!(!is_safe_id(""));
     assert!(!is_safe_id(&"a".repeat(121)));
-    assert_eq!(built_in_ids().len(), 6);
+    assert_eq!(built_in_ids().len(), 12);
     assert!(is_built_in("Catppuccin"));
     assert!(!is_built_in("custom"));
 }

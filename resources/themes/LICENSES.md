@@ -8,9 +8,15 @@ License.
 
 | Theme | Palette / color scheme by | Upstream project |
 | :--- | :--- | :--- |
+| Ayu Mirage | Demian Ferreiro (Ayu Theme) | https://github.com/ayu-theme/ayu-colors |
 | Catppuccin Mocha | Catppuccin Community | https://github.com/catppuccin/catppuccin |
+| Dracula | Zeno Rocha and Dracula Theme contributors | https://github.com/dracula/dracula-theme |
+| Everforest | sainnhe | https://github.com/sainnhe/everforest |
 | Gruvbox Material | morhetz (Gruvbox) and sainnhe (Gruvbox Material) | https://github.com/morhetz/gruvbox and https://github.com/sainnhe/gruvbox-material |
+| Kanagawa | rebelot | https://github.com/rebelot/kanagawa.nvim |
 | Nord | Arctic Ice Studio | https://github.com/ArcticIceStudio/nord |
+| One Dark | Atom / GitHub | https://github.com/atom/atom |
+| Rosé Pine | Rosé Pine | https://github.com/rose-pine/rose-pine-theme |
 | Solarized | Ethan Schoonover | https://github.com/altercation/solarized |
 | Tokyo Night | enkia | https://github.com/enkia/tokyo-night-vscode-theme |
 
