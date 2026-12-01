@@ -6,9 +6,13 @@
 #![allow(clippy::cast_lossless, clippy::verbose_bit_mask)]
 use crate::ui::flyout::*;
 use std::cell::RefCell;
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, PostMessageW, WM_CLOSE};
-use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows_sys::Win32::Foundation::CloseHandle;
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
+};
 
 thread_local! {
     static CAPTURE_WINDOW: Cell<(usize, bool)> = const { Cell::new((0, false)) };
@@ -40,9 +44,13 @@ fn screen_capture_window(hwnd: HWND) -> bool {
                     .file_name()
                     .and_then(|name| name.to_str())
                     .is_some_and(|name| {
-                        ["ScreenClippingHost.exe", "SnippingTool.exe", "ScreenSketch.exe"]
-                            .iter()
-                            .any(|known| name.eq_ignore_ascii_case(known))
+                        [
+                            "ScreenClippingHost.exe",
+                            "SnippingTool.exe",
+                            "ScreenSketch.exe",
+                        ]
+                        .iter()
+                        .any(|known| name.eq_ignore_ascii_case(known))
                     })
             }
         };
@@ -50,7 +58,6 @@ fn screen_capture_window(hwnd: HWND) -> bool {
         result
     })
 }
-
 
 /// Tracks a flyout HWND whose wndproc is already dispatching on this thread.
 /// `SetWindowPos` and callbacks that open menus or drag-and-drop loops can
@@ -860,7 +867,9 @@ pub unsafe extern "system" fn flyout_wnd_proc(
         }
         WM_KILLFOCUS => {
             state.commit_editing();
-            if !state.suppress_blur && !state.stays_open && !external_context_menu_active()
+            if !state.suppress_blur
+                && !state.stays_open
+                && !external_context_menu_active()
                 && !screen_capture_window(wparam as HWND)
             {
                 state.begin_close();
@@ -869,7 +878,9 @@ pub unsafe extern "system" fn flyout_wnd_proc(
         }
         WM_ACTIVATE if (wparam & 0xffff) == 0 => {
             state.commit_editing();
-            if !state.suppress_blur && !state.stays_open && !external_context_menu_active()
+            if !state.suppress_blur
+                && !state.stays_open
+                && !external_context_menu_active()
                 && !screen_capture_window(lparam as HWND)
             {
                 state.begin_close();
