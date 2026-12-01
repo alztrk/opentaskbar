@@ -29,13 +29,25 @@ fn dropdown_scroll_shell(
 ) -> gpui::Stateful<Div> {
     let content = count as f32 * (fonts::control_min_height(30.0, 12.0, 4.0) + 2.0) + 8.0;
     let viewport = POPOVER_MAX_H;
-    let mut shell = div().id(SharedString::from(format!("scroll-shell-{id}"))).relative().child(menu);
+    let mut shell = div()
+        .id(SharedString::from(format!("scroll-shell-{id}")))
+        .relative()
+        .child(menu);
     if content > viewport {
         let track = viewport - 12.0;
         let thumb = (track * viewport / content).max(16.0);
         let offset: f32 = (-handle.offset().y).into();
         let fraction = (offset / (content - viewport)).clamp(0.0, 1.0);
-        shell = shell.child(div().absolute().right(px(3.0)).top(px(6.0 + fraction * (track - thumb))).w(px(3.0)).h(px(thumb)).rounded(px(2.0)).bg(rgba(theme.scrollbar_thumb)));
+        shell = shell.child(
+            div()
+                .absolute()
+                .right(px(3.0))
+                .top(px(6.0 + fraction * (track - thumb)))
+                .w(px(3.0))
+                .h(px(thumb))
+                .rounded(px(2.0))
+                .bg(rgba(theme.scrollbar_thumb)),
+        );
     }
     shell
 }
@@ -291,7 +303,10 @@ pub fn dropdown_labeled(
             ));
         }
 
-        wrap = wrap.child(dropdown_popover(dropdown_scroll_shell(id.as_ref(), menu_list, theme, &handle, options.len()), 32.0));
+        wrap = wrap.child(dropdown_popover(
+            dropdown_scroll_shell(id.as_ref(), menu_list, theme, &handle, options.len()),
+            32.0,
+        ));
     }
 
     wrap
@@ -392,7 +407,10 @@ pub fn icon_action_menu(
             ));
         }
 
-        wrap = wrap.child(dropdown_popover(dropdown_scroll_shell(id.as_ref(), menu_list, theme, &handle, options.len()), 30.0));
+        wrap = wrap.child(dropdown_popover(
+            dropdown_scroll_shell(id.as_ref(), menu_list, theme, &handle, options.len()),
+            30.0,
+        ));
     }
 
     wrap
