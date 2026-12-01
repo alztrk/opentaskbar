@@ -314,6 +314,22 @@ pub(super) fn is_current_weather_request(cache: &mut WeatherCache, city: &str) -
 }
 
 pub fn refresh_weather(cache: &Arc<Mutex<WeatherCache>>, city: &str, force: bool) {
+    refresh_weather_with_spawner(cache, city, force, |name, work| {
+        std::thread::Builder::new()
+            .name(name)
+            .spawn(work)
+            .map(|_| ())
+    });
+}
+
+pub(crate) fn refresh_weather_with_spawner<S>(
+    cache: &Arc<Mutex<WeatherCache>>,
+    city: &str,
+    force: bool,
+    spawn: S,
+) where
+    S: FnOnce(String, Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()>,
+{
     let city = city.trim();
     if city.is_empty() {
         if let Ok(mut g) = cache.lock() {
@@ -336,7 +352,7 @@ pub fn refresh_weather(cache: &Arc<Mutex<WeatherCache>>, city: &str, force: bool
     if !should {
         return;
     }
-    let cache = Arc::clone(cache);
+    let worker_cache = Arc::clone(cache);
     let city_owned = city.to_owned();
     let lang_prefix = loc::language()
         .split(['-', '_'])
@@ -344,9 +360,9 @@ pub fn refresh_weather(cache: &Arc<Mutex<WeatherCache>>, city: &str, force: bool
         .filter(|s| s.len() == 2)
         .unwrap_or("en")
         .to_ascii_lowercase();
-    let _ = std::thread::Builder::new()
-        .name("opentaskbar-weather".into())
-        .spawn(move || {
+    let spawned = spawn(
+        "opentaskbar-weather".into(),
+        Box::new(move || {
             let (geo_path, country_hint) = build_weather_geocode_path(&city_owned, &lang_prefix);
             let geo = winhttp_get("geocoding-api.open-meteo.com", &geo_path, &[])
                 .filter(|(st, _)| *st == 200)
@@ -455,7 +471,7 @@ pub fn refresh_weather(cache: &Arc<Mutex<WeatherCache>>, city: &str, force: bool
                 ))
             });
 
-            if let Ok(mut g) = cache.lock() {
+            if let Ok(mut g) = worker_cache.lock() {
                 // A cleared location or released widget must not receive an old response.
                 if !is_current_weather_request(&mut g, &city_owned) {
                     return;
@@ -502,7 +518,12 @@ pub fn refresh_weather(cache: &Arc<Mutex<WeatherCache>>, city: &str, force: bool
                     g.forecast_kinds = fc_kinds;
                 }
             }
-        });
+        }),
+    )
+    .is_ok();
+    if !spawned && let Ok(mut g) = cache.lock() {
+        g.loading = false;
+    }
 }
 
 // --- AI Provider Usage & Balance (exact `AiSecretStore.cs` DPAPI + `AiUsageService.cs`) ---
