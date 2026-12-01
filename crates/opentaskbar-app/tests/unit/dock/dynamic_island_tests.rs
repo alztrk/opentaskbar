@@ -401,12 +401,13 @@ fn position_window_is_the_single_placement_source() {
         .next()
         .unwrap_or("");
     assert!(
-        body.contains("island_window_origin("),
-        "position_window must delegate placement to island_window_origin"
+        body.contains("island_settings_origin("),
+        "position_window must delegate placement to island_settings_origin"
     );
     assert!(
-        body.contains("dynamic_island_custom_position("),
-        "position_window must honour the saved drag offset"
+        code.contains("dynamic_island_custom_position(")
+            && code.contains("dynamic_island_horizontal_ratio("),
+        "settings placement must honour saved drag offsets and horizontal ratios"
     );
 }
 
