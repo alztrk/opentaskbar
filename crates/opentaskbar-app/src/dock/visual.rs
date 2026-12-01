@@ -524,6 +524,9 @@ impl DockState {
         }
         for wv in &self.widget_visuals {
             self.pill_scroll_container.add_child(&wv.bg);
+            if let Some(ambient) = &wv.media_ambient {
+                self.pill_scroll_container.add_child(&ambient.clip_node);
+            }
             self.pill_scroll_container.add_child(&wv.node);
         }
 
@@ -736,10 +739,16 @@ impl DockState {
             if let (Ok(bg), Ok(node)) = (self.dcomp.create_node(), self.dcomp.create_node()) {
                 bg.hide();
                 let width_dips = self.widget_width_for(wd.id);
+                let media_ambient = if wd.id == "media" {
+                    MediaAmbientVisuals::new(&self.dcomp).map(Box::new)
+                } else {
+                    None
+                };
                 self.widget_visuals.push(WidgetVisual {
                     id: wd.id,
                     width_dips,
                     bg,
+                    media_ambient,
                     node,
                     last_key: String::new(),
                     glass_hover: None,

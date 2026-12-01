@@ -409,76 +409,241 @@ impl SettingsView {
                 loc::t("StorageCompactMode"),
                 self.widget_bool_switch("sw-storage-compact", t, "StorageCompactMode", cx),
             )],
-            "media" => vec![
-                self.target_row(
-                    "ShowMedia",
-                    t,
-                    Some("\u{E8D6}"),
-                    loc::t("WidgetShowInDockMedia"),
-                    ios_switch(
-                        "sw-show-media",
+            "media" => {
+                let adaptive_on = self.settings.media_adaptive_background_enabled();
+                let animated_on = self.settings.media_animated_gradient_enabled();
+                let speed = self.settings.media_animation_speed();
+                let intensity = self.settings.media_color_intensity();
+                let pause_idle = self.settings.media_pause_animation_when_idle();
+                let speed_label = if (speed - speed.round()).abs() < 1e-4 {
+                    format!("{speed:.0}x")
+                } else if ((speed * 10.0) - (speed * 10.0).round()).abs() < 1e-4 {
+                    format!("{speed:.1}x")
+                } else {
+                    format!("{speed:.2}x")
+                };
+                let speed_ratio = ((speed - DockSettings::MEDIA_ANIMATION_SPEED_MIN)
+                    / (DockSettings::MEDIA_ANIMATION_SPEED_MAX
+                        - DockSettings::MEDIA_ANIMATION_SPEED_MIN))
+                    as f32;
+                let intensity_ratio = intensity as f32 / 100.0;
+
+                vec![
+                    self.target_row(
+                        "ShowMedia",
                         t,
-                        self.settings.show_media,
-                        cx.listener(|this, _, _, cx| {
-                            let next = !this.settings.show_media;
-                            this.settings.show_media = next;
-                            if next && this.settings.focus_mode {
-                                this.settings.focus_mode = false;
-                            }
-                            this.settings.set_widget_enabled("media", next);
-                            this.auto_save(cx);
-                        }),
+                        Some("\u{E8D6}"),
+                        loc::t("WidgetShowInDockMedia"),
+                        ios_switch(
+                            "sw-show-media",
+                            t,
+                            self.settings.show_media,
+                            cx.listener(|this, _, _, cx| {
+                                let next = !this.settings.show_media;
+                                this.settings.show_media = next;
+                                if next && this.settings.focus_mode {
+                                    this.settings.focus_mode = false;
+                                }
+                                this.settings.set_widget_enabled("media", next);
+                                this.auto_save(cx);
+                            }),
+                        ),
                     ),
-                ),
-                self.target_row(
-                    "MediaWaveformEnabled",
-                    t,
-                    Some("\u{E9D2}"),
-                    loc::t("MediaWaveformEnabled"),
-                    ios_switch(
-                        "sw-media-waveform",
+                    self.target_row_desc(
+                        "MediaAdaptiveBackground",
                         t,
-                        self.settings.media_waveform_enabled(),
-                        cx.listener(|this, _, _, cx| {
-                            let next = !this.settings.media_waveform_enabled();
-                            this.settings.set_media_waveform_enabled(next);
-                            this.auto_save(cx);
-                        }),
+                        Some("\u{E790}"),
+                        loc::t("MediaAdaptiveBackground"),
+                        loc::t("MediaAdaptiveBackgroundDescription"),
+                        ios_switch(
+                            "sw-media-adaptive-bg",
+                            t,
+                            adaptive_on,
+                            cx.listener(|this, _, _, cx| {
+                                let next = !this.settings.media_adaptive_background_enabled();
+                                this.settings.set_media_adaptive_background_enabled(next);
+                                this.auto_save(cx);
+                            }),
+                        ),
                     ),
-                ),
-                self.target_row(
-                    "MediaLyricsEnabled",
-                    t,
-                    Some("\u{E8D6}"),
-                    loc::t("MediaLyricsEnabled"),
-                    ios_switch(
-                        "sw-media-lyrics",
+                    dim_when(
+                        !adaptive_on,
+                        self.target_row_desc(
+                            "MediaAnimatedGradient",
+                            t,
+                            Some("\u{E945}"),
+                            loc::t("MediaAnimatedGradient"),
+                            loc::t("MediaAnimatedGradientDescription"),
+                            ios_switch(
+                                "sw-media-animated-gradient",
+                                t,
+                                animated_on,
+                                cx.listener(|this, _, _, cx| {
+                                    if !this.settings.media_adaptive_background_enabled() {
+                                        return;
+                                    }
+                                    let next = !this.settings.media_animated_gradient_enabled();
+                                    this.settings.set_media_animated_gradient_enabled(next);
+                                    this.auto_save(cx);
+                                }),
+                            ),
+                        ),
+                    )
+                    .into_any_element(),
+                    dim_when(
+                        !adaptive_on || !animated_on,
+                        self.target_row_desc(
+                            "MediaAnimationSpeed",
+                            t,
+                            Some("\u{EC4A}"),
+                            loc::t("MediaAnimationSpeed"),
+                            loc::t("MediaAnimationSpeedDescription"),
+                            self.setting_slider(
+                                "sl-media-anim-speed",
+                                t,
+                                speed_ratio,
+                                12,
+                                speed_label,
+                                |this, i, _, cx| {
+                                    if !this.settings.media_adaptive_background_enabled()
+                                        || !this.settings.media_animated_gradient_enabled()
+                                    {
+                                        return;
+                                    }
+                                    let next = DockSettings::MEDIA_ANIMATION_SPEED_MIN
+                                        + (i as f64) * DockSettings::MEDIA_ANIMATION_SPEED_STEP;
+                                    if (this.settings.media_animation_speed() - next).abs() > 1e-4 {
+                                        this.settings.set_media_animation_speed(next);
+                                        this.auto_save(cx);
+                                    }
+                                },
+                                cx,
+                            ),
+                        ),
+                    )
+                    .into_any_element(),
+                    dim_when(
+                        !adaptive_on,
+                        self.target_row_desc(
+                            "MediaColorIntensity",
+                            t,
+                            Some("\u{E7B3}"),
+                            loc::t("MediaColorIntensity"),
+                            loc::t("MediaColorIntensityDescription"),
+                            self.setting_slider(
+                                "sl-media-color-intensity",
+                                t,
+                                intensity_ratio,
+                                21,
+                                loc::t_fmt("OpacityPercent", &[&intensity.to_string()]),
+                                |this, i, _, cx| {
+                                    if !this.settings.media_adaptive_background_enabled() {
+                                        return;
+                                    }
+                                    let next =
+                                        (i as u32) * DockSettings::MEDIA_COLOR_INTENSITY_STEP;
+                                    if this.settings.media_color_intensity() != next {
+                                        this.settings.set_media_color_intensity(next);
+                                        this.auto_save(cx);
+                                    }
+                                },
+                                cx,
+                            ),
+                        ),
+                    )
+                    .into_any_element(),
+                    dim_when(
+                        !adaptive_on || !animated_on,
+                        self.target_row_desc(
+                            "MediaPauseWhenIdle",
+                            t,
+                            Some("\u{E769}"),
+                            loc::t("MediaPauseWhenIdle"),
+                            loc::t("MediaPauseWhenIdleDescription"),
+                            ios_switch(
+                                "sw-media-pause-idle",
+                                t,
+                                pause_idle,
+                                cx.listener(|this, _, _, cx| {
+                                    if !this.settings.media_adaptive_background_enabled()
+                                        || !this.settings.media_animated_gradient_enabled()
+                                    {
+                                        return;
+                                    }
+                                    let next = !this.settings.media_pause_animation_when_idle();
+                                    this.settings.set_media_pause_animation_when_idle(next);
+                                    this.auto_save(cx);
+                                }),
+                            ),
+                        ),
+                    )
+                    .into_any_element(),
+                    self.target_row(
+                        "MediaWaveformEnabled",
                         t,
-                        self.settings.media_lyrics_enabled(),
-                        cx.listener(|this, _, _, cx| {
-                            let next = !this.settings.media_lyrics_enabled();
-                            this.settings.set_media_lyrics_enabled(next);
-                            this.auto_save(cx);
-                        }),
+                        Some("\u{E9D2}"),
+                        loc::t("MediaWaveformEnabled"),
+                        ios_switch(
+                            "sw-media-waveform",
+                            t,
+                            self.settings.media_waveform_enabled(),
+                            cx.listener(|this, _, _, cx| {
+                                let next = !this.settings.media_waveform_enabled();
+                                this.settings.set_media_waveform_enabled(next);
+                                this.auto_save(cx);
+                            }),
+                        ),
                     ),
-                ),
-                self.target_row(
-                    "MediaLyricsPillEnabled",
-                    t,
-                    Some("\u{E8A1}"),
-                    loc::t("MediaLyricsPillEnabled"),
-                    ios_switch(
-                        "sw-media-lyrics-pill",
+                    self.target_row(
+                        "MediaLyricsEnabled",
                         t,
-                        self.settings.media_lyrics_pill_enabled(),
-                        cx.listener(|this, _, _, cx| {
-                            let next = !this.settings.media_lyrics_pill_enabled();
-                            this.settings.set_media_lyrics_pill_enabled(next);
-                            this.auto_save(cx);
-                        }),
+                        Some("\u{E8D6}"),
+                        loc::t("MediaLyricsEnabled"),
+                        ios_switch(
+                            "sw-media-lyrics",
+                            t,
+                            self.settings.media_lyrics_enabled(),
+                            cx.listener(|this, _, _, cx| {
+                                let next = !this.settings.media_lyrics_enabled();
+                                this.settings.set_media_lyrics_enabled(next);
+                                this.auto_save(cx);
+                            }),
+                        ),
                     ),
-                ),
-            ],
+                    self.target_row(
+                        "MediaLyricsPillEnabled",
+                        t,
+                        Some("\u{E8A1}"),
+                        loc::t("MediaLyricsPillEnabled"),
+                        ios_switch(
+                            "sw-media-lyrics-pill",
+                            t,
+                            self.settings.media_lyrics_pill_enabled(),
+                            cx.listener(|this, _, _, cx| {
+                                let next = !this.settings.media_lyrics_pill_enabled();
+                                this.settings.set_media_lyrics_pill_enabled(next);
+                                this.auto_save(cx);
+                            }),
+                        ),
+                    ),
+                    self.target_row(
+                        "ResetMediaAmbient",
+                        t,
+                        Some("\u{E777}"),
+                        loc::t("ResetDefaults"),
+                        button(
+                            "btn-reset-media-ambient",
+                            t,
+                            loc::t("Reset"),
+                            ButtonVariant::Secondary,
+                            cx.listener(|this, _, _, cx| {
+                                this.settings.reset_media_ambient_settings();
+                                this.auto_save(cx);
+                            }),
+                        ),
+                    ),
+                ]
+            }
             "quicksettings" => vec![self.target_row(
                 "QuickPowerActionsEnabled",
                 t,
