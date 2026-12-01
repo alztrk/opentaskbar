@@ -20,6 +20,20 @@ impl DockState {
     }
 
     pub(crate) fn widget_anim_interval_ms(&self) -> u32 {
+        let needs_high_fps = effective_animations_enabled(
+            self.settings.animations_enabled,
+            self.settings.focus_mode,
+        ) && self.widget_runtime.needs_animation_tick(&self.settings);
+        if !needs_high_fps
+            && self
+                .widget_runtime
+                .has_active_media_progress(&self.settings)
+        {
+            // Media progress bar & clock tick at 4 Hz (250 ms) while playing; `write_cache_key`
+            // only repaints when the displayed second or 0.5% progress quantum actually changes,
+            // and `KillTimer` parks this timer at 0 Hz the moment playback pauses.
+            return 250;
+        }
         let hz = win32::monitor_refresh_hz(&self.monitor.device_name);
         let fps = self
             .settings
@@ -171,6 +185,12 @@ impl DockState {
         self.last_animation_request = None;
         self.hide_preview_now();
         self.disarm_hover_intent();
+        for wv in &mut self.widget_visuals {
+            if let Some(ambient) = wv.media_ambient.as_deref_mut() {
+                ambient.hide_and_pause();
+            }
+        }
+        self.dcomp.commit();
         unsafe {
             let hwnd = self.hwnd as HWND;
             let _ = KillTimer(hwnd, TIMER_POLL);
@@ -525,6 +545,9 @@ impl DockState {
         }
         for wv in &self.widget_visuals {
             self.pill_scroll_container.add_child(&wv.bg);
+            if let Some(ambient) = &wv.media_ambient {
+                self.pill_scroll_container.add_child(&ambient.clip_node);
+            }
             self.pill_scroll_container.add_child(&wv.node);
         }
 
@@ -737,10 +760,16 @@ impl DockState {
             if let (Ok(bg), Ok(node)) = (self.dcomp.create_node(), self.dcomp.create_node()) {
                 bg.hide();
                 let width_dips = self.widget_width_for(wd.id);
+                let media_ambient = if wd.id == "media" {
+                    MediaAmbientVisuals::new(&self.dcomp).map(Box::new)
+                } else {
+                    None
+                };
                 self.widget_visuals.push(WidgetVisual {
                     id: wd.id,
                     width_dips,
                     bg,
+                    media_ambient,
                     node,
                     last_key: String::new(),
                     glass_hover: None,

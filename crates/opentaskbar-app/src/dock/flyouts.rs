@@ -699,6 +699,24 @@ impl DockState {
             .collect();
         let glass_chips = dcomp::ChipChrome::for_dock(&self.settings) == dcomp::ChipChrome::Glass;
         let animate_widget_hover = self.animations_effective();
+        let os_animations = crate::platform::win32::client_area_animations_enabled();
+        let dock_visible = !self.is_suspended() && self.hide_progress < 0.98;
+        let media_palette = if self.widget_visuals.iter().any(|wv| wv.id == "media") {
+            self.widget_runtime.media_ambient_palette()
+        } else {
+            None
+        };
+        let media_playing = self.widget_runtime.is_media_playing();
+        let media_ambient_mode = crate::widgets::media_ambient::resolve_ambient_mode(
+            &self.settings,
+            crate::widgets::media_ambient::AmbientModeInput {
+                has_palette: media_palette.is_some(),
+                playing: media_playing,
+                os_animations,
+                visible: dock_visible,
+            },
+        );
+        let media_chip_radius_px = dcomp::preview_chip_radius(widget_h) * dpi;
         for (orig_idx, (wx, widget_top, right, bottom)) in widget_order.into_iter().zip(rects) {
             let wv = &mut self.widget_visuals[orig_idx];
             if let Some(wdrag) = active_widget_drag
@@ -713,6 +731,18 @@ impl DockState {
                     .set_transform(bg_sx, bg_sy, (wx * dpi).round(), (widget_top * dpi).round());
                 let drag_x = (wdrag.current_x - wdrag.grab_offset_x - wv.width_dips * 0.5)
                     .clamp(sm.vp_left, (sm.vp_right - wv.width_dips).max(sm.vp_left));
+                if let Some(ambient) = wv.media_ambient.as_deref_mut() {
+                    ambient.sync_and_position(
+                        &self.dcomp,
+                        media_palette,
+                        media_ambient_mode,
+                        (drag_x * dpi).round(),
+                        ((widget_top - 3.0) * dpi).round(),
+                        (wv.width_dips * dpi).round(),
+                        (widget_h * dpi).round(),
+                        media_chip_radius_px,
+                    );
+                }
                 wv.node.set_opacity(0.92);
                 wv.node.set_transform(
                     1.0,
@@ -741,6 +771,18 @@ impl DockState {
                         wv.bg.set_content(None);
                     }
                     wv.bg.hide();
+                }
+                if let Some(ambient) = wv.media_ambient.as_deref_mut() {
+                    ambient.sync_and_position(
+                        &self.dcomp,
+                        media_palette,
+                        media_ambient_mode,
+                        (wx * dpi).round(),
+                        (widget_top * dpi).round(),
+                        ((right - wx) * dpi).round(),
+                        ((bottom - widget_top) * dpi).round(),
+                        media_chip_radius_px,
+                    );
                 }
                 wv.node.set_opacity(1.0);
                 wv.node

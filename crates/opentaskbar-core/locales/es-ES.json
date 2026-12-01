@@ -739,7 +739,18 @@
     "GlassRimNone": "Ninguno",
     "GlassNoiseLabel": "Ruido de cristal",
     "QuickThemeSwitcher": "Cambiador rápido de temas",
-    "QuickThemeSwitcherHint": "Cambia entre tus temas favoritos con un solo clic."
+    "QuickThemeSwitcherHint": "Cambia entre tus temas favoritos con un solo clic.",
+    "MediaLive": "En directo",
+    "MediaAdaptiveBackground": "Fondo adaptable",
+    "MediaAdaptiveBackgroundDescription": "Extrae los colores dominantes de la carátula del álbum para el fondo de la tarjeta multimedia.",
+    "MediaAnimatedGradient": "Degradado animado",
+    "MediaAnimatedGradientDescription": "Anima suavemente las capas de degradado ambiental detrás de los controles multimedia.",
+    "MediaAnimationSpeed": "Velocidad de animación",
+    "MediaAnimationSpeedDescription": "Ajusta la rapidez con la que se mueve el degradado de fondo ambiental.",
+    "MediaColorIntensity": "Intensidad de color",
+    "MediaColorIntensityDescription": "Controla la visibilidad de los colores de fondo extraídos de la carátula.",
+    "MediaPauseWhenIdle": "Pausar animación en reposo",
+    "MediaPauseWhenIdleDescription": "Pausa la animación del fondo ambiental mientras la reproducción está en pausa."
   },
   "widgets": {
     "WidgetDeviceHeadset": "Auriculares",

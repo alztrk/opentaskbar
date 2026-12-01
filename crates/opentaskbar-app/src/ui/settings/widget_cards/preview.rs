@@ -708,34 +708,214 @@ impl SettingsView {
                 position_text,
                 duration_text,
                 progress,
-            } => chip(
-                hrow(7.0)
+            } => {
+                // Use live cover palette when playing, or extract from the deterministic sample
+                // artwork buffer through the exact same `extract_ambient_palette` algorithm.
+                let live_palette = (!sample)
+                    .then(|| self.widget_runtime.media_ambient_palette())
+                    .flatten();
+                let preview_palette = live_palette.or_else(|| {
+                    let art = widgets::media_ambient::sample_preview_artwork();
+                    widgets::media_ambient::extract_ambient_palette(art.0, art.1, &art.2)
+                });
+                let os_animations = crate::platform::win32::client_area_animations_enabled();
+                let playing_preview = if sample {
+                    true
+                } else {
+                    self.widget_runtime.is_media_playing()
+                };
+                let ambient_mode = widgets::media_ambient::resolve_ambient_mode(
+                    &self.settings,
+                    widgets::media_ambient::AmbientModeInput {
+                        has_palette: preview_palette.is_some(),
+                        playing: playing_preview,
+                        os_animations,
+                        visible: true,
+                    },
+                );
+                let accent_rgb = if ambient_mode.is_active() {
+                    preview_palette.map_or(pal.accent, |p| p.accent)
+                } else {
+                    pal.accent
+                };
+                let media_w = chip_width.max(216.0);
+                let art_sz = (chip_height - 20.0).clamp(16.0, 28.0);
+                let (scrim_rgb, scrim_alpha) =
+                    widgets::media_ambient::adaptive_scrim_for_foreground(pal.text_primary);
+                let scrim_bg = crate::design::gpui_rgba(
+                    scrim_rgb,
+                    (scrim_alpha * 255.0).round().clamp(0.0, 255.0) as u8,
+                );
+                let has_timeline = !position_text.is_empty() && !duration_text.is_empty();
+                let is_live = !position_text.is_empty() && duration_text.is_empty();
+
+                let mut card = div()
+                    .relative()
+                    .w(px(media_w))
+                    .h(px(chip_height))
+                    .flex_shrink_0()
+                    .rounded(px(chip_radius))
+                    .bg(rgba(chip_bg))
+                    .when(widget_surface.background != SurfaceBackground::None, |c| {
+                        c.border_1().border_color(rgba(chip_bd))
+                    })
+                    .overflow_hidden();
+
+                if let Some(palette) = preview_palette
+                    && ambient_mode.is_active()
+                {
+                    let opacity = ambient_mode.opacity();
+                    let positions = match ambient_mode {
+                        widgets::media_ambient::AmbientRenderMode::Animated {
+                            cycle_secs, ..
+                        } => widgets::media_ambient::ambient_blob_positions(
+                            self.widget_runtime.now_secs() as f32,
+                            cycle_secs,
+                        ),
+                        _ => widgets::media_ambient::ambient_blob_positions(0.0, 0.0),
+                    };
+                    let blob_w = (media_w * 0.68).max(chip_height * 1.4);
+                    let blob_h = (chip_height * 1.85).max(blob_w * 0.55);
+                    let blob_alpha = ((opacity * 0.78) * 255.0).round().clamp(0.0, 255.0) as u8;
+                    for (i, &(nx, ny)) in positions.iter().enumerate() {
+                        let bx = media_w * nx - blob_w * 0.5;
+                        let by = chip_height * ny - blob_h * 0.5;
+                        card = card.child(
+                            div()
+                                .absolute()
+                                .left(px(bx))
+                                .top(px(by))
+                                .w(px(blob_w))
+                                .h(px(blob_h))
+                                .rounded(px(blob_h * 0.5))
+                                .bg(c_rgba(palette.colors[i], blob_alpha)),
+                        );
+                    }
+                    card = card.child(div().absolute().inset_0().bg(rgba(scrim_bg)));
+                }
+
+                // Foreground matches the live dock Media chip: album art, title/artist, transport
+                // controls on the upper band and a full-width dynamic progress row on the bottom.
+                let art_box = div()
+                    .size(px(art_sz))
+                    .flex_shrink_0()
+                    .rounded(px(6.0))
+                    .bg(c_rgba(
+                        preview_palette.map_or(pal.accent, |p| p.colors[0]),
+                        0xe6,
+                    ))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon_glyph(
+                        "\u{E8D6}",
+                        (art_sz * 0.5).clamp(10.0, 14.0),
+                        0xffff_ffff,
+                    ));
+
+                let top_row = div()
+                    .w_full()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap(px(7.0))
+                    .overflow_hidden()
+                    .child(art_box)
                     .child(
                         vcol(0.0)
-                            .max_w(px(96.0))
+                            .flex_1()
+                            .min_w_0()
                             .overflow_hidden()
-                            .child(txt_w(10.0, gpui::FontWeight::SEMIBOLD, fg, title))
-                            .child(txt(
-                                9.0,
-                                sub,
-                                if artist.is_empty() {
-                                    "Media".to_owned()
-                                } else {
-                                    artist
-                                },
-                            ))
                             .child(
-                                hrow(3.0)
-                                    .child(txt(8.0, sub, position_text))
-                                    .child(mini_bar(progress, pal.accent, 28.0))
-                                    .child(txt(8.0, sub, duration_text)),
-                            ),
+                                txt_w(10.5, gpui::FontWeight::SEMIBOLD, fg, title)
+                                    .whitespace_nowrap()
+                                    .overflow_hidden(),
+                            )
+                            .when(!artist.is_empty(), |col| {
+                                col.child(
+                                    txt(9.0, sub, artist).whitespace_nowrap().overflow_hidden(),
+                                )
+                            }),
                     )
-                    .child(vdiv())
-                    .child(icon_glyph("\u{E892}", 10.0, fg))
-                    .child(icon_glyph("\u{E768}", 11.0, fg))
-                    .child(icon_glyph("\u{E893}", 10.0, fg)),
-            ),
+                    .child(
+                        hrow(4.0)
+                            .flex_shrink_0()
+                            .child(icon_glyph("\u{E892}", 10.0, fg))
+                            .child(
+                                div()
+                                    .size(px(20.0))
+                                    .rounded(px(6.0))
+                                    .bg(c_rgba(accent_rgb, 0x38))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(icon_glyph(
+                                        if playing_preview {
+                                            "\u{E769}"
+                                        } else {
+                                            "\u{E768}"
+                                        },
+                                        10.5,
+                                        crate::design::gpui_rgba(accent_rgb, 0xff),
+                                    )),
+                            )
+                            .child(icon_glyph("\u{E893}", 10.0, fg)),
+                    );
+
+                let mut foreground = div()
+                    .relative()
+                    .w_full()
+                    .h_full()
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .child(top_row);
+
+                if has_timeline {
+                    let bar_pct = (progress.clamp(0.0, 1.0) * 100.0).round();
+                    foreground = foreground.child(
+                        div()
+                            .w_full()
+                            .h(px(11.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(5.0))
+                            .child(txt(8.5, sub, position_text).flex_shrink_0())
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .h(px(2.5))
+                                    .rounded(px(1.25))
+                                    .bg(rgba(track_bg))
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .w(gpui::relative(bar_pct / 100.0))
+                                            .h_full()
+                                            .rounded(px(1.25))
+                                            .bg(c_rgba(accent_rgb, 0xff)),
+                                    ),
+                            )
+                            .child(txt(8.5, sub, duration_text).flex_shrink_0()),
+                    );
+                } else if is_live {
+                    foreground = foreground.child(
+                        hrow(4.0)
+                            .h(px(11.0))
+                            .child(
+                                div()
+                                    .size(px(5.0))
+                                    .rounded(px(2.5))
+                                    .bg(c_rgba(pal.danger, 0xf2)),
+                            )
+                            .child(txt(8.5, sub, position_text)),
+                    );
+                }
+
+                card.child(foreground).into_any_element()
+            }
             WidgetChipSpec::Audio { volume, muted } => {
                 let silent = muted || volume == 0;
                 let glyph = if silent {

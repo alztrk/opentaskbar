@@ -739,7 +739,18 @@
     "GlassRimNone": "Brak",
     "GlassNoiseLabel": "Ziarno szkła",
     "QuickThemeSwitcher": "Szybka zmiana motywu",
-    "QuickThemeSwitcherHint": "Przechodź między ulubionymi motywami jednym kliknięciem."
+    "QuickThemeSwitcherHint": "Przechodź między ulubionymi motywami jednym kliknięciem.",
+    "MediaLive": "Na żywo",
+    "MediaAdaptiveBackground": "Adaptacyjne tło",
+    "MediaAdaptiveBackgroundDescription": "Wyodrębnia dominujące kolory z okładki albumu jako tło karty multimediów.",
+    "MediaAnimatedGradient": "Animowany gradient",
+    "MediaAnimatedGradientDescription": "Płynnie animuje warstwy gradientu tła za elementami sterowania multimediami.",
+    "MediaAnimationSpeed": "Szybkość animacji",
+    "MediaAnimationSpeedDescription": "Dostosowuje szybkość ruchu gradientu tła.",
+    "MediaColorIntensity": "Intensywność kolorów",
+    "MediaColorIntensityDescription": "Kontroluje widoczność kolorów tła wyodrębnionych z okładki albumu.",
+    "MediaPauseWhenIdle": "Wstrzymaj animację w bezczynności",
+    "MediaPauseWhenIdleDescription": "Wstrzymuje animację tła, gdy odtwarzanie jest wstrzymane."
   },
   "widgets": {
     "WidgetDeviceHeadset": "Słuchawki",

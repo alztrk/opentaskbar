@@ -219,7 +219,16 @@ fn send_media_key_input(vk: u16) {
 
 /// Seeks the active SMTC session to `secs` from the start of the current track.
 pub fn media_seek(secs: u64) -> bool {
+    media_seek_secs(secs as f64)
+}
+
+/// Seeks the active SMTC session to fractional `secs` from the start of the current track,
+/// honouring `StartTime`, `EndTime`, and `Controls().IsPlaybackPositionEnabled()`.
+pub fn media_seek_secs(secs: f64) -> bool {
     use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
+    if !secs.is_finite() || secs < 0.0 {
+        return false;
+    }
     let manager = match GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
         .and_then(|op| op.join())
     {
@@ -229,7 +238,32 @@ pub fn media_seek(secs: u64) -> bool {
     let Some(session) = select_smtc_session(&manager) else {
         return false;
     };
-    let ticks = (secs.min(u32::MAX as u64) as i64).saturating_mul(10_000_000);
+    let can_seek = session
+        .GetPlaybackInfo()
+        .ok()
+        .and_then(|info| info.Controls().ok())
+        .and_then(|controls| controls.IsPlaybackPositionEnabled().ok())
+        .unwrap_or(false);
+    if !can_seek {
+        return false;
+    }
+    let (start_ticks, end_ticks) = session
+        .GetTimelineProperties()
+        .ok()
+        .map(|tl| {
+            let start = tl.StartTime().map(|t| t.Duration.max(0)).unwrap_or(0);
+            let end = tl.EndTime().map(|t| t.Duration.max(0)).unwrap_or(0);
+            (start, end)
+        })
+        .unwrap_or((0, 0));
+    let span_ticks = end_ticks.saturating_sub(start_ticks);
+    let offset_ticks = (secs.min(u32::MAX as f64) * 10_000_000.0).round() as i64;
+    let clamped_offset = if span_ticks > 0 {
+        offset_ticks.clamp(0, span_ticks)
+    } else {
+        offset_ticks.max(0)
+    };
+    let ticks = start_ticks.saturating_add(clamped_offset);
     session
         .TryChangePlaybackPositionAsync(ticks)
         .and_then(|op| op.join())

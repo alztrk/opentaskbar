@@ -739,7 +739,18 @@
     "GlassRimNone": "없음",
     "GlassNoiseLabel": "유리 노이즈",
     "QuickThemeSwitcher": "빠른 테마 전환기",
-    "QuickThemeSwitcherHint": "클릭 한 번으로 즐겨 찾는 테마 사이를 전환하세요."
+    "QuickThemeSwitcherHint": "클릭 한 번으로 즐겨 찾는 테마 사이를 전환하세요.",
+    "MediaLive": "라이브",
+    "MediaAdaptiveBackground": "적응형 배경",
+    "MediaAdaptiveBackgroundDescription": "앨범 아트워크에서 주요 색상을 추출하여 미디어 카드 배경에 적용합니다.",
+    "MediaAnimatedGradient": "애니메이션 그라데이션",
+    "MediaAnimatedGradientDescription": "미디어 컨트롤 뒤의 앰비언트 그라데이션 레이어를 부드럽게 움직입니다.",
+    "MediaAnimationSpeed": "애니메이션 속도",
+    "MediaAnimationSpeedDescription": "앰비언트 배경 그라데이션의 이동 속도를 조절합니다.",
+    "MediaColorIntensity": "색상 강도",
+    "MediaColorIntensityDescription": "앨범 아트에서 추출한 배경 색상의 선명도를 조절합니다.",
+    "MediaPauseWhenIdle": "일시 중지 시 애니메이션 멈춤",
+    "MediaPauseWhenIdleDescription": "재생이 일시 중지된 동안 앰비언트 배경 애니메이션을 멈춥니다."
   },
   "widgets": {
     "WidgetDeviceHeadset": "헤드셋",

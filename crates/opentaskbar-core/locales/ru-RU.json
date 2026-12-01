@@ -739,7 +739,18 @@
     "GlassRimNone": "Нет",
     "GlassNoiseLabel": "Зерно стекла",
     "QuickThemeSwitcher": "Быстрое переключение тем",
-    "QuickThemeSwitcherHint": "Переключайте любимые темы одним щелчком."
+    "QuickThemeSwitcherHint": "Переключайте любимые темы одним щелчком.",
+    "MediaLive": "Эфир",
+    "MediaAdaptiveBackground": "Адаптивный фон",
+    "MediaAdaptiveBackgroundDescription": "Извлекает основные цвета из обложки альбома для фона карточки медиа.",
+    "MediaAnimatedGradient": "Анимированный градиент",
+    "MediaAnimatedGradientDescription": "Плавно анимирует слои фонового градиента за элементами управления медиа.",
+    "MediaAnimationSpeed": "Скорость анимации",
+    "MediaAnimationSpeedDescription": "Настраивает скорость движения фонового градиента.",
+    "MediaColorIntensity": "Насыщенность цвета",
+    "MediaColorIntensityDescription": "Регулирует видимость фоновых цветов, извлечённых из обложки альбома.",
+    "MediaPauseWhenIdle": "Пауза анимации при простое",
+    "MediaPauseWhenIdleDescription": "Приостанавливает фоновую анимацию, когда воспроизведение поставлено на паузу."
   },
   "widgets": {
     "WidgetDeviceHeadset": "Гарнитура",

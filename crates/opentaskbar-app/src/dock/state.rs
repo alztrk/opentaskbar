@@ -13,9 +13,214 @@ pub struct WidgetVisual {
     pub(crate) id: &'static str,
     pub(crate) width_dips: f32,
     pub(crate) bg: VisualNode,
+    pub(crate) media_ambient: Option<Box<MediaAmbientVisuals>>,
     pub(crate) node: VisualNode,
     pub(crate) last_key: String,
     pub(crate) glass_hover: Option<GlassChipHover>,
+}
+
+/// Compositor-driven 3-layer mesh gradient visuals owned exclusively by the Media widget.
+/// Clipped strictly to the chip's rounded card bounds; supports 600 ms palette crossfades
+/// without accumulating COM visuals or redrawing per frame.
+pub(crate) struct MediaAmbientVisuals {
+    pub(crate) clip_node: VisualNode,
+    pub(crate) clip: windows::Win32::Graphics::DirectComposition::IDCompositionRectangleClip,
+    pub(crate) prev_group: VisualNode,
+    pub(crate) prev_blobs: [VisualNode; 3],
+    pub(crate) curr_group: VisualNode,
+    pub(crate) curr_blobs: [VisualNode; 3],
+    pub(crate) curr_surfaces: [Option<IDCompositionSurface>; 3],
+    pub(crate) bound_palette: Option<crate::widgets::media_ambient::AmbientPalette>,
+    pub(crate) bound_mode: crate::widgets::media_ambient::AmbientRenderMode,
+    pub(crate) bound_size_px: (u32, u32),
+}
+
+impl MediaAmbientVisuals {
+    pub(crate) fn new(dcomp: &DcompEngine) -> Option<Self> {
+        let clip_node = dcomp.create_node().ok()?;
+        let clip = dcomp.create_rect_clip().ok()?;
+        clip_node.set_clip(&clip);
+        clip_node.hide();
+
+        let prev_group = dcomp.create_node().ok()?;
+        let curr_group = dcomp.create_node().ok()?;
+        prev_group.set_opacity(0.0);
+        curr_group.set_opacity(0.0);
+
+        let prev_blobs = [
+            dcomp.create_node().ok()?,
+            dcomp.create_node().ok()?,
+            dcomp.create_node().ok()?,
+        ];
+        let curr_blobs = [
+            dcomp.create_node().ok()?,
+            dcomp.create_node().ok()?,
+            dcomp.create_node().ok()?,
+        ];
+        for blob in &prev_blobs {
+            prev_group.add_child(blob);
+        }
+        for blob in &curr_blobs {
+            curr_group.add_child(blob);
+        }
+        clip_node.add_child(&prev_group);
+        clip_node.add_child(&curr_group);
+
+        Some(Self {
+            clip_node,
+            clip,
+            prev_group,
+            prev_blobs,
+            curr_group,
+            curr_blobs,
+            curr_surfaces: [None, None, None],
+            bound_palette: None,
+            bound_mode: crate::widgets::media_ambient::AmbientRenderMode::Disabled,
+            bound_size_px: (0, 0),
+        })
+    }
+
+    pub(crate) fn release_surfaces(&mut self) {
+        for i in 0..3 {
+            self.curr_blobs[i].set_content(None);
+            self.prev_blobs[i].set_content(None);
+            self.curr_surfaces[i] = None;
+        }
+        self.bound_palette = None;
+        self.bound_size_px = (0, 0);
+    }
+
+    pub(crate) fn hide_and_pause(&mut self) {
+        self.clip_node.hide();
+        self.prev_group.set_opacity(0.0);
+        self.curr_group.set_opacity(0.0);
+        for blob in self.curr_blobs.iter().chain(self.prev_blobs.iter()) {
+            // Clear cached matrix so compositor-driven element animations are always replaced
+            // by a static matrix even if the blob previously sat at the same origin.
+            blob.state.matrix.set(None);
+            blob.set_transform(1.0, 1.0, 0.0, 0.0);
+        }
+        self.release_surfaces();
+        self.bound_mode = crate::widgets::media_ambient::AmbientRenderMode::Disabled;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn sync_and_position(
+        &mut self,
+        dcomp: &DcompEngine,
+        palette: Option<crate::widgets::media_ambient::AmbientPalette>,
+        mode: crate::widgets::media_ambient::AmbientRenderMode,
+        x_px: f32,
+        y_px: f32,
+        w_px: f32,
+        h_px: f32,
+        radius_px: f32,
+    ) {
+        use crate::widgets::media_ambient::{
+            AMBIENT_BLOB_EDGE_PX, AMBIENT_CROSSFADE_SECS, AmbientRenderMode,
+        };
+
+        let Some(palette) = palette.filter(|_| mode.is_active()) else {
+            self.hide_and_pause();
+            return;
+        };
+
+        let size_px = (w_px.round().max(1.0) as u32, h_px.round().max(1.0) as u32);
+        DcompEngine::update_rounded_clip_rect(
+            &self.clip,
+            0.0,
+            0.0,
+            w_px.max(1.0),
+            h_px.max(1.0),
+            radius_px,
+            radius_px,
+        );
+        self.clip_node.set_transform(1.0, 1.0, x_px, y_px);
+
+        let palette_changed = self.bound_palette != Some(palette);
+        let size_changed = self.bound_size_px != size_px;
+        let mode_changed = self.bound_mode != mode;
+
+        if palette_changed {
+            let had_prev = self.bound_palette.is_some() && self.bound_mode.is_active();
+            let prev_alpha = self.bound_mode.opacity();
+            // Move current surfaces to previous layer for a 600 ms crossfade without allocating
+            // extra visual nodes.
+            for i in 0..3 {
+                if let Some(old_surf) = self.curr_surfaces[i].take() {
+                    self.prev_blobs[i].set_content(Some(&old_surf));
+                }
+                if let Ok(new_surf) = dcomp.create_ambient_blob_surface(palette.colors[i]) {
+                    self.curr_blobs[i].set_content(Some(&new_surf));
+                    self.curr_surfaces[i] = Some(new_surf);
+                }
+            }
+            if had_prev && mode.is_animated() {
+                dcomp.animate_node_opacity(
+                    &self.prev_group,
+                    prev_alpha,
+                    0.0,
+                    AMBIENT_CROSSFADE_SECS,
+                );
+                dcomp.animate_node_opacity(
+                    &self.curr_group,
+                    0.0,
+                    mode.opacity(),
+                    AMBIENT_CROSSFADE_SECS,
+                );
+            } else {
+                self.prev_group.set_opacity(0.0);
+                self.curr_group.set_opacity(mode.opacity());
+            }
+            self.bound_palette = Some(palette);
+        } else if mode_changed {
+            self.prev_group.set_opacity(0.0);
+            for prev_blob in &self.prev_blobs {
+                prev_blob.set_content(None);
+            }
+            self.curr_group.set_opacity(mode.opacity());
+        }
+
+        if palette_changed || size_changed || mode_changed {
+            let edge = AMBIENT_BLOB_EDGE_PX as f32;
+            let blob_w = (w_px * 0.92).max(h_px * 1.45);
+            let blob_h = (h_px * 2.15).max(blob_w * 0.62);
+            let sx = blob_w / edge;
+            let sy = blob_h / edge;
+            let period = match mode {
+                AmbientRenderMode::Animated { cycle_secs, .. } => Some(cycle_secs),
+                AmbientRenderMode::Static { .. } | AmbientRenderMode::Disabled => None,
+            };
+            const LAYERS: [(f32, f32, f32, f32, f32, f32); 3] = [
+                (0.24, 0.34, 0.22, 0.20, 0.0, 66.0),
+                (0.76, 0.64, 0.20, 0.22, 120.0, 210.0),
+                (0.50, 0.48, 0.24, 0.18, 240.0, 312.0),
+            ];
+            for (i, &(bx, by, ax, ay, px_deg, py_deg)) in LAYERS.iter().enumerate() {
+                let base_x = w_px * bx - blob_w * 0.5;
+                let base_y = h_px * by - blob_h * 0.5;
+                let amp_x = w_px * ax;
+                let amp_y = h_px * ay;
+                dcomp.apply_ambient_blob_motion(
+                    &self.curr_blobs[i],
+                    base_x,
+                    base_y,
+                    amp_x,
+                    amp_y,
+                    sx,
+                    sy,
+                    period,
+                    px_deg,
+                    py_deg,
+                );
+                if palette_changed {
+                    self.prev_blobs[i].set_transform(sx, sy, base_x, base_y);
+                }
+            }
+            self.bound_size_px = size_px;
+            self.bound_mode = mode;
+        }
+    }
 }
 
 pub(crate) struct GlassChipHover {

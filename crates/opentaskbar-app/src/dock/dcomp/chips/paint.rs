@@ -1299,10 +1299,49 @@ impl DcompEngine {
                     duration_text,
                     progress,
                 } => {
-                    draw_card(border_rgb)?;
                     let hint = crate::widgets::chip_media_hint();
-                    let art_sz = 28.0_f32.min(height_dips - 20.0).max(14.0);
-                    let art_y = if hint.has_media { ((height_dips - 14.0 - art_sz) * 0.5).max(3.0) } else { cy - art_sz * 0.5 };
+                    if hint.adaptive_backdrop_active && hint.has_media {
+                        // Adaptive ambient gradient sits in a dedicated DirectComposition visual
+                        // behind this foreground surface. Paint a translucent contrast scrim
+                        // clipped to the exact card radius so text/icons remain crisp at 100%
+                        // intensity without redrawing the backdrop on foreground updates.
+                        let r = card_style.radius(height_dips);
+                        let card_rr = rrect(0.5, 0.5, width_dips - 0.5, height_dips - 0.5, r);
+                        let (scrim_rgb, scrim_alpha) =
+                            crate::widgets::media_ambient::adaptive_scrim_for_foreground(
+                                pal.text_primary,
+                            );
+                        let scrim = color_rgba(scrim_rgb.0, scrim_rgb.1, scrim_rgb.2, scrim_alpha);
+                        let scrim_b = dc.CreateSolidColorBrush(&scrim, None)?;
+                        dc.FillRoundedRectangle(&card_rr, &scrim_b);
+                        let rim_col = if let Some(border) = border_rgb {
+                            color_rgba(border.0, border.1, border.2, 0.85)
+                        } else if is_dark {
+                            color_rgba(0xff, 0xff, 0xff, 0.16)
+                        } else {
+                            color_rgba(0x0f, 0x17, 0x2a, 0.12)
+                        };
+                        let rim_b = dc.CreateSolidColorBrush(&rim_col, None)?;
+                        dc.DrawRoundedRectangle(
+                            &card_rr,
+                            &rim_b,
+                            border_width_dips.max(0.85),
+                            None,
+                        );
+                        draw_chip_overlay(dc, width_dips, height_dips, is_dark, interaction)?;
+                    } else {
+                        draw_card(border_rgb)?;
+                    }
+                    let has_timeline_row = hint.has_media
+                        && (hint.timeline_status.is_ready() || hint.timeline_status.is_live());
+                    let bottom_reserve = if has_timeline_row { 14.0_f32 } else { 0.0_f32 };
+                    let top_band_h = (height_dips - bottom_reserve).max(16.0);
+                    let art_sz = 28.0_f32.min(top_band_h - 6.0).max(14.0);
+                    let art_y = if has_timeline_row {
+                        ((top_band_h - art_sz) * 0.5).max(3.0)
+                    } else {
+                        cy - art_sz * 0.5
+                    };
                     let art_rect = rect(7.0, art_y, 7.0 + art_sz, art_y + art_sz);
                     let art_rr = D2D1_ROUNDED_RECT { rect: art_rect, radiusX: 7.0, radiusY: 7.0 };
                     let decoded_cover = hint.cover_pixels.clone().or_else(|| {
@@ -1384,6 +1423,7 @@ impl DcompEngine {
                     let info_l = 7.0 + art_sz + 8.0;
                     let bh = 26.0_f32.min(height_dips - 8.0).max(20.0);
                     let by = cy - bh * 0.5;
+                    let accent_rgb = hint.ambient_accent.unwrap_or(pal.accent);
                     if !hint.has_media {
                         let play_w = 26.0_f32;
                         let play_x = (width_dips - play_w - 7.0).max(info_l + 24.0);
@@ -1417,35 +1457,83 @@ impl DcompEngine {
                         )?;
                     } else {
                         let controls_l = (width_dips - 88.0).max(info_l + 24.0);
-                        let mid = (height_dips - 14.0) * 0.50;
-                        let title_bottom = if height_dips >= 46.0 && !artist.is_empty() { mid + 3.0 } else { height_dips - 14.0 };
-                        draw_text(title, &fmt_11_b_l, rect(info_l, 3.0, controls_l - 6.0, title_bottom), &p_brush);
-                        if height_dips >= 46.0 && !artist.is_empty() {
-                            draw_text(artist, &fmt_10_l, rect(info_l, mid + 2.0, controls_l - 6.0, height_dips - 12.0), &s_brush);
+                        let mid = top_band_h * 0.50;
+                        let show_artist = top_band_h >= 28.0 && !artist.is_empty();
+                        let title_bottom = if show_artist { mid + 2.0 } else { top_band_h };
+                        let title_top = if show_artist { 3.0 } else { 0.0 };
+                        draw_text(
+                            title,
+                            &fmt_11_b_l,
+                            rect(info_l, title_top, controls_l - 6.0, title_bottom),
+                            &p_brush,
+                        );
+                        if show_artist {
+                            draw_text(
+                                artist,
+                                &fmt_10_l,
+                                rect(info_l, mid + 1.0, controls_l - 6.0, top_band_h),
+                                &s_brush,
+                            );
                         }
 
-                        let elapsed_w = measure_text_w(position_text, &fmt_9_l).min(34.0);
-                        let duration_w = measure_text_w(duration_text, &fmt_9_l).min(34.0);
-                        let time_y = height_dips - 12.0;
-                        draw_text(position_text, &fmt_9_l, rect(8.0, time_y, 8.0 + elapsed_w, height_dips - 1.0), &s_brush);
-                        let duration_x = (width_dips - 8.0 - duration_w).max(8.0 + elapsed_w + 8.0);
-                        draw_text(duration_text, &fmt_9_l, rect(duration_x, time_y, width_dips - 8.0, height_dips - 4.0), &s_brush);
-                        let bar_x = 8.0 + elapsed_w + 5.0;
-                        let bar_width = duration_x - bar_x - 5.0;
-                        if bar_width > 4.0 {
-                            draw_bar(
-                                dc,
-                                bar_x,
-                                height_dips - 7.0,
-                                bar_width,
-                                2.5,
-                                1.25,
-                                *progress,
-                                1.5,
-                                &tr_brush,
-                                pal.accent,
-                                0.94,
+                        if hint.timeline_status.is_ready() {
+                            let raw_elapsed = measure_text_w(position_text, &fmt_9_l);
+                            let raw_duration = measure_text_w(duration_text, &fmt_9_l);
+                            let row = crate::widgets::media_timeline_row_layout(
+                                width_dips,
+                                height_dips,
+                                raw_elapsed,
+                                raw_duration,
+                            );
+                            draw_text(
+                                position_text,
+                                &fmt_9_l,
+                                rect(row.elapsed_left, row.text_top, row.elapsed_right, row.text_bottom),
+                                &s_brush,
+                            );
+                            draw_text(
+                                duration_text,
+                                &fmt_9_l,
+                                rect(row.duration_left, row.text_top, row.duration_right, row.text_bottom),
+                                &s_brush,
+                            );
+                            if row.bar_width > 4.0 {
+                                draw_bar(
+                                    dc,
+                                    row.bar_left,
+                                    row.bar_top,
+                                    row.bar_width,
+                                    row.bar_height,
+                                    row.bar_height * 0.5,
+                                    *progress,
+                                    1.5,
+                                    &tr_brush,
+                                    accent_rgb,
+                                    0.94,
+                                )?;
+                            }
+                        } else if hint.timeline_status.is_live() {
+                            let time_top = (height_dips - 13.0).max(top_band_h);
+                            let time_bottom = (height_dips - 1.5).max(time_top + 10.0);
+                            let dot_cy = (time_top + time_bottom) * 0.5;
+                            let live_b = dc.CreateSolidColorBrush(
+                                &color_rgba(pal.danger.0, pal.danger.1, pal.danger.2, 0.95),
+                                None,
                             )?;
+                            dc.FillEllipse(
+                                &D2D1_ELLIPSE {
+                                    point: Vector2 { X: 11.0, Y: dot_cy },
+                                    radiusX: 2.5,
+                                    radiusY: 2.5,
+                                },
+                                &live_b,
+                            );
+                            draw_text(
+                                position_text,
+                                &fmt_9_l,
+                                rect(17.0, time_top, width_dips - 8.0, time_bottom),
+                                &s_brush,
+                            );
                         }
 
                         // 3 sub-buttons: 0=Prev, 1=Play/Pause (dynamic glyph), 2=Next
@@ -1456,12 +1544,15 @@ impl DcompEngine {
                             (controls_l + 56.0, 25.0, "\u{E893}", false),
                         ];
                         for (i, (bx, bw, glyph, has_base_bg)) in btns.iter().enumerate() {
-                            let control_h = bh.min((height_dips - 14.0).max(16.0));
-                            let control_y = ((height_dips - 14.0 - control_h) * 0.5).max(2.0);
+                            let control_h = bh.min(top_band_h.max(16.0));
+                            let control_y = ((top_band_h - control_h) * 0.5).max(2.0);
                             let brc = rect(*bx, control_y, bx + bw, control_y + control_h);
                             let rr = D2D1_ROUNDED_RECT { rect: brc, radiusX: 7.0, radiusY: 7.0 };
                             if i == 1 && hint.playing {
-                                let accent_fill = dc.CreateSolidColorBrush(&color_rgba(pal.accent.0, pal.accent.1, pal.accent.2, 0.20), None)?;
+                                let accent_fill = dc.CreateSolidColorBrush(
+                                    &color_rgba(accent_rgb.0, accent_rgb.1, accent_rgb.2, 0.22),
+                                    None,
+                                )?;
                                 dc.FillRoundedRectangle(&rr, &accent_fill);
                             } else if active_sub == Some(i as u8) {
                                 let hb = dc.CreateSolidColorBrush(
@@ -1473,7 +1564,7 @@ impl DcompEngine {
                                 dc.FillRoundedRectangle(&rr, &surf_sel_b);
                             }
                             let glyph_col = if i == 1 && hint.playing {
-                                pal.accent
+                                accent_rgb
                             } else {
                                 pal.text_primary
                             };

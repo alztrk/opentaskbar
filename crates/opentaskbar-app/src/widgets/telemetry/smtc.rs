@@ -2,6 +2,8 @@
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
 // Legacy lint debt in this module; new code must satisfy the workspace lints.
 #![allow(clippy::map_unwrap_or, clippy::redundant_closure_for_method_calls)]
+use std::sync::LazyLock;
+
 use crate::widgets::telemetry::*;
 
 pub const PKEY_DEVICE_FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
@@ -19,16 +21,74 @@ pub struct SmtcSessionSummary {
     pub playing: bool,
 }
 
+/// Explicit timeline availability state distinguishing ready timelines, live streams,
+/// pending initial startup, transient WinRT errors, and genuinely duration-less media.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TimelineStatus {
+    #[default]
+    Unknown,
+    Pending,
+    TransientError,
+    LiveStream,
+    Ready,
+}
+
+impl TimelineStatus {
+    pub const fn is_ready(self) -> bool {
+        matches!(self, Self::Ready)
+    }
+
+    pub const fn is_live(self) -> bool {
+        matches!(self, Self::LiveStream)
+    }
+}
+
+/// Raw SMTC timeline properties in fractional seconds before classification.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RawTimelineReading {
+    pub start_secs: f64,
+    pub end_secs: f64,
+    pub position_secs: f64,
+    pub max_seek_secs: f64,
+    pub last_updated_100ns: Option<i64>,
+}
+
+/// Classified timeline snapshot produced from a raw SMTC reading.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ClassifiedTimeline {
+    pub status: TimelineStatus,
+    pub start_secs: f64,
+    pub position_secs: f64,
+    pub duration_secs: f64,
+    pub last_updated_100ns: Option<i64>,
+}
+
 /// Live Windows SMTC (System Media Transport Controls) session snapshot.
 #[derive(Clone, Debug, Default)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct MediaSessionSnapshot {
     pub title: String,
     pub artist: String,
     /// SMTC `SourceAppUserModelId`; used by `media_ext::librewolf_timeline` to gate the UIA scan.
     pub source_app_id: String,
+    /// Stable per-session discriminator (derived from the active SMTC session identity) so two
+    /// sessions playing identically named tracks do not share timeline or seek-hold state.
+    pub session_id: String,
     pub playing: bool,
     pub position_secs: u64,
     pub duration_secs: u64,
+    /// Fractional-second playback position preserved from SMTC `TimeSpan` ticks (100ns) / UIA.
+    pub position_secs_f64: f64,
+    /// Fractional-second track duration preserved from SMTC `TimeSpan` ticks (100ns) / UIA.
+    pub duration_secs_f64: f64,
+    /// Raw SMTC `StartTime` offset in seconds (non-zero for some streams/players).
+    pub start_secs_f64: f64,
+    /// Provider-reported playback rate (e.g. 0.5x, 1.0x, 1.5x, 2.0x), or `None` when omitted.
+    pub playback_rate: Option<f64>,
+    /// Whether the active SMTC session advertises `IsPlaybackPositionEnabled` (seek support).
+    pub can_seek: bool,
+    /// Explicit timeline readiness/error/live classification.
+    pub timeline_status: TimelineStatus,
     /// Raw SMTC `LastUpdatedTime.UniversalTime` (100ns ticks since 1601-01-01 UTC), or `None`
     /// for unstamped providers and UIA live readouts.
     pub timeline_updated_100ns: Option<i64>,
@@ -53,6 +113,13 @@ pub struct MediaSessionSnapshot {
     /// Brief optimistic Play/Pause override so a pre-command SMTC poll cannot flicker the
     /// transport icon back before the player publishes its updated state.
     pub(crate) optimistic_playing: Option<(bool, Instant)>,
+    /// Monotonic timestamp of the last valid `Ready` timeline for the current track, used to
+    /// preserve valid duration/position across transient SMTC errors within `TIMELINE_PRESERVE_TTL`.
+    pub(crate) last_valid_timeline_at: Option<Instant>,
+    /// Bounded retry counter for initially pending/failing timelines on a new track.
+    pub(crate) timeline_retry_count: u8,
+    /// Guards against spawning duplicate concurrent timeline retry timers for the same track.
+    pub(crate) timeline_retry_scheduled: bool,
 }
 
 pub type SmtcCoverPixels = Arc<(u32, u32, Vec<u8>)>;
@@ -61,8 +128,103 @@ pub type SmtcSession = windows::Media::Control::GlobalSystemMediaTransportContro
 pub const ARTWORK_RECHECK_INTERVAL: Duration = Duration::from_secs(30);
 pub const ARTWORK_MISSING_RETRY: Duration = Duration::from_millis(500);
 const OPTIMISTIC_PLAYING_HOLD: Duration = Duration::from_millis(1200);
+/// Maximum duration to keep the last valid timeline for the *same* track when a subsequent SMTC
+/// timeline query fails transiently or briefly reports zero.
+pub const TIMELINE_PRESERVE_TTL: Duration = Duration::from_secs(15);
+/// Bounded startup retry schedule (ms) when a new track arrives before its SMTC timeline is ready.
+pub const TIMELINE_RETRY_DELAYS_MS: [u64; 3] = [300, 700, 1500];
+pub const MAX_TIMELINE_RETRIES: u8 = TIMELINE_RETRY_DELAYS_MS.len() as u8;
+/// Minimum spacing between event-driven SMTC refreshes to prevent callback storms.
+const SMTC_EVENT_COALESCE: Duration = Duration::from_millis(80);
+/// Fallback poll cadence when WinRT SMTC event subscriptions are active (non-LibreWolf).
+const SMTC_EVENT_FALLBACK_POLL_SECS: u64 = 3;
 
 static FAST_MEDIA_REFRESH_GEN: AtomicU64 = AtomicU64::new(0);
+static TIMELINE_RETRY_GEN: AtomicU64 = AtomicU64::new(0);
+static SMTC_EVENTS_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Classifies a raw SMTC timeline query result without conflating API failures, initial startup
+/// latency, live streams, and genuinely unknown durations.
+///
+/// Normal media that briefly publishes `position > 0` before `EndTime` arrives stays `Pending`
+/// until startup retries are exhausted (or if `can_seek` is advertised), preventing false
+/// `LiveStream` classification.
+pub fn classify_timeline_reading(
+    reading: Result<RawTimelineReading, ()>,
+    retry_count: u8,
+    can_seek: bool,
+) -> ClassifiedTimeline {
+    let Ok(raw) = reading else {
+        return ClassifiedTimeline {
+            status: TimelineStatus::TransientError,
+            ..ClassifiedTimeline::default()
+        };
+    };
+    let start = if raw.start_secs.is_finite() && raw.start_secs > 0.0 {
+        raw.start_secs
+    } else {
+        0.0
+    };
+    let end = if raw.end_secs.is_finite() && raw.end_secs > 0.0 {
+        raw.end_secs
+    } else {
+        0.0
+    };
+    let pos = if raw.position_secs.is_finite() && raw.position_secs > 0.0 {
+        raw.position_secs
+    } else {
+        0.0
+    };
+    let max_seek = if raw.max_seek_secs.is_finite() && raw.max_seek_secs > 0.0 {
+        raw.max_seek_secs
+    } else {
+        0.0
+    };
+    let duration = (end - start).max(0.0);
+    if duration > 0.0 && duration.is_finite() {
+        let rel_pos = (pos - start).clamp(0.0, duration);
+        return ClassifiedTimeline {
+            status: TimelineStatus::Ready,
+            start_secs: start,
+            position_secs: rel_pos,
+            duration_secs: duration,
+            last_updated_100ns: raw.last_updated_100ns,
+        };
+    }
+    // Positive playback position with no bounded end/seek window is classified as a live stream
+    // only after startup retries have had a chance to observe a late-published `EndTime` and
+    // only when the session does not advertise seekable playback position.
+    if pos > start && max_seek <= start && !can_seek && retry_count >= MAX_TIMELINE_RETRIES {
+        return ClassifiedTimeline {
+            status: TimelineStatus::LiveStream,
+            start_secs: start,
+            position_secs: (pos - start).max(0.0),
+            duration_secs: 0.0,
+            last_updated_100ns: raw.last_updated_100ns,
+        };
+    }
+    let status = if retry_count < MAX_TIMELINE_RETRIES {
+        TimelineStatus::Pending
+    } else {
+        TimelineStatus::Unknown
+    };
+    ClassifiedTimeline {
+        status,
+        start_secs: start,
+        position_secs: 0.0,
+        duration_secs: 0.0,
+        last_updated_100ns: raw.last_updated_100ns,
+    }
+}
+
+/// Converts a WinRT `TimeSpan` (100ns ticks) to non-negative fractional seconds.
+pub(crate) fn ticks_100ns_to_secs_f64(ticks: i64) -> f64 {
+    if ticks <= 0 {
+        0.0
+    } else {
+        ticks as f64 / 10_000_000.0
+    }
+}
 
 /// Strict gate for the LibreWolf UIA timeline fallback so `EnumProcesses` + UIA never runs
 /// for Spotify, Chrome, Edge, Firefox, or any other media app.
@@ -101,6 +263,45 @@ pub fn smtc_updated_instant(
 }
 
 impl MediaSessionSnapshot {
+    /// Effective playback rate for timeline extrapolation: `0.0` while paused, otherwise the
+    /// clamped provider-reported playback rate (defaulting to `1.0` when omitted).
+    pub fn effective_playback_rate(&self) -> f64 {
+        if !self.playing {
+            0.0
+        } else {
+            crate::widgets::media_ext::apply_rate(self.playback_rate.unwrap_or(1.0))
+        }
+    }
+
+    /// Stable track + source + session identity so identically titled media from different
+    /// apps or sessions never share timeline anchors or seek-hold windows.
+    pub fn session_identity(&self) -> String {
+        format!(
+            "{}\u{1f}{}\u{1f}{}\u{1f}{}",
+            self.source_app_id, self.session_id, self.title, self.artist
+        )
+    }
+
+    /// Fractional playback position, falling back to the integer field for tests/callers
+    /// that only populate `position_secs`.
+    pub fn effective_position_secs_f64(&self) -> f64 {
+        if self.position_secs_f64.is_finite() && self.position_secs_f64 > 0.0 {
+            self.position_secs_f64
+        } else {
+            self.position_secs as f64
+        }
+    }
+
+    /// Fractional track duration, falling back to the integer field for tests/callers
+    /// that only populate `duration_secs`.
+    pub fn effective_duration_secs_f64(&self) -> f64 {
+        if self.duration_secs_f64.is_finite() && self.duration_secs_f64 > 0.0 {
+            self.duration_secs_f64
+        } else {
+            self.duration_secs as f64
+        }
+    }
+
     pub(crate) fn apply_artwork(&mut self, cover: Option<SmtcCoverPixels>, state: ArtworkState) {
         let same_pixels = match (&self.cover_pixels, &cover) {
             (None, None) => true,
@@ -115,26 +316,71 @@ impl MediaSessionSnapshot {
     }
 
     pub(crate) fn publish(&mut self, next: Self) {
-        let now = Instant::now();
+        self.publish_at(next, Instant::now());
+    }
+
+    /// Deterministic timestamped variant of [`Self::publish`] for unit tests.
+    pub fn publish_at(&mut self, mut next: Self, now: Instant) {
+        // Normalize integer/fractional mirrors for callers/tests that set only one pair.
+        if next.duration_secs_f64 <= 0.0 && next.duration_secs > 0 {
+            next.duration_secs_f64 = next.duration_secs as f64;
+        }
+        if next.position_secs_f64 <= 0.0 && next.position_secs > 0 {
+            next.position_secs_f64 = next.position_secs as f64;
+        }
+        if next.duration_secs == 0 && next.duration_secs_f64 > 0.0 {
+            next.duration_secs = next.duration_secs_f64.round().max(0.0) as u64;
+        }
+        if next.position_secs == 0 && next.position_secs_f64 > 0.0 {
+            next.position_secs = next.position_secs_f64.floor().max(0.0) as u64;
+        }
+        if next.timeline_status == TimelineStatus::Unknown && next.duration_secs_f64 > 0.0 {
+            next.timeline_status = TimelineStatus::Ready;
+        }
+
         // An empty title means this poll found no SMTC session: grow the empty-session
         // backoff. Any live session resets it so playback is picked up at the fast cadence.
         let had_session = !next.title.is_empty();
-        let same_track = self.title == next.title
+        let same_session = self.session_id.is_empty()
+            || next.session_id.is_empty()
+            || self.session_id == next.session_id;
+        let same_track = had_session
+            && self.title == next.title
             && self.artist == next.artist
-            && self.source_app_id == next.source_app_id;
+            && self.source_app_id == next.source_app_id
+            && same_session;
+
+        // Preserve the last valid timeline for the *same* track when a subsequent SMTC poll
+        // encounters a transient API error or brief pending readout within `TIMELINE_PRESERVE_TTL`.
+        // Track or source switches never carry over stale timeline data.
+        let preserve_previous_timeline = same_track
+            && matches!(
+                next.timeline_status,
+                TimelineStatus::TransientError | TimelineStatus::Pending
+            )
+            && self.timeline_status == TimelineStatus::Ready
+            && self.effective_duration_secs_f64() > 0.0
+            && self
+                .last_valid_timeline_at
+                .is_some_and(|at| now.saturating_duration_since(at) <= TIMELINE_PRESERVE_TTL);
+
         let same_timeline = same_track
-            && self.position_secs == next.position_secs
-            && self.duration_secs == next.duration_secs
-            && self.timeline_updated_100ns == next.timeline_updated_100ns;
+            && (preserve_previous_timeline
+                || ((self.effective_position_secs_f64() - next.position_secs_f64).abs() < 1e-6
+                    && (self.effective_duration_secs_f64() - next.duration_secs_f64).abs() < 1e-6
+                    && self.timeline_updated_100ns == next.timeline_updated_100ns
+                    && self.timeline_status == next.timeline_status));
+
         self.apply_artwork(next.cover_pixels, next.artwork);
         self.title = next.title;
         self.artist = next.artist;
         self.source_app_id = next.source_app_id;
+        self.session_id = next.session_id;
         if let Some((expected, at)) = self.optimistic_playing {
             if !same_track
                 || !had_session
                 || next.playing == expected
-                || at.elapsed() >= OPTIMISTIC_PLAYING_HOLD
+                || now.saturating_duration_since(at) >= OPTIMISTIC_PLAYING_HOLD
             {
                 self.optimistic_playing = None;
                 self.playing = next.playing;
@@ -144,16 +390,54 @@ impl MediaSessionSnapshot {
         } else {
             self.playing = next.playing;
         }
-        self.position_secs = next.position_secs;
-        self.duration_secs = next.duration_secs;
+        self.playback_rate = next.playback_rate;
         self.active_sessions = next.active_sessions;
-        if !same_timeline {
-            self.timeline_updated_100ns = next.timeline_updated_100ns;
-            self.timeline_updated_at = next.timeline_updated_at.or_else(|| {
-                now_filetime_100ns()
-                    .and_then(|ft| smtc_updated_instant(next.timeline_updated_100ns, ft, now))
-            });
+
+        if !same_track {
+            TIMELINE_RETRY_GEN.fetch_add(1, Ordering::AcqRel);
+            self.last_valid_timeline_at = None;
+            self.timeline_retry_count = 0;
+            self.timeline_retry_scheduled = false;
         }
+
+        if preserve_previous_timeline {
+            // Keep `position_secs*`, `duration_secs*`, `start_secs_f64`, `can_seek`,
+            // `timeline_status`, and `timeline_updated_*` intact for this transient miss.
+        } else {
+            self.position_secs = next.position_secs;
+            self.duration_secs = next.duration_secs;
+            self.position_secs_f64 = next.position_secs_f64;
+            self.duration_secs_f64 = next.duration_secs_f64;
+            self.start_secs_f64 = next.start_secs_f64;
+            self.can_seek = next.can_seek && next.timeline_status.is_ready();
+            self.timeline_status = if !had_session
+                || (next.timeline_status == TimelineStatus::Pending
+                    && self.timeline_retry_count >= MAX_TIMELINE_RETRIES)
+            {
+                TimelineStatus::Unknown
+            } else {
+                next.timeline_status
+            };
+            if self.timeline_status == TimelineStatus::Ready && self.duration_secs_f64 > 0.0 {
+                TIMELINE_RETRY_GEN.fetch_add(1, Ordering::AcqRel);
+                self.last_valid_timeline_at = Some(now);
+                self.timeline_retry_count = 0;
+                self.timeline_retry_scheduled = false;
+            } else if !had_session || self.timeline_status == TimelineStatus::LiveStream {
+                TIMELINE_RETRY_GEN.fetch_add(1, Ordering::AcqRel);
+                self.last_valid_timeline_at = None;
+                self.timeline_retry_count = 0;
+                self.timeline_retry_scheduled = false;
+            }
+            if !same_timeline {
+                self.timeline_updated_100ns = next.timeline_updated_100ns;
+                self.timeline_updated_at = next.timeline_updated_at.or_else(|| {
+                    now_filetime_100ns()
+                        .and_then(|ft| smtc_updated_instant(next.timeline_updated_100ns, ft, now))
+                });
+            }
+        }
+
         self.fetched_at = Some(now);
         self.empty_poll_streak = if had_session {
             0
@@ -161,9 +445,30 @@ impl MediaSessionSnapshot {
             self.empty_poll_streak.saturating_add(1)
         };
     }
+
+    /// Returns the next bounded retry delay when a live session's timeline is still pending
+    /// or transiently unavailable, advancing the retry counter atomically.
+    pub fn claim_timeline_retry_delay(&mut self) -> Option<Duration> {
+        if self.title.is_empty()
+            || self.timeline_retry_scheduled
+            || !matches!(
+                self.timeline_status,
+                TimelineStatus::Pending | TimelineStatus::TransientError
+            )
+        {
+            return None;
+        }
+        let idx = usize::from(self.timeline_retry_count);
+        let delay_ms = *TIMELINE_RETRY_DELAYS_MS.get(idx)?;
+        self.timeline_retry_count = self.timeline_retry_count.saturating_add(1);
+        self.timeline_retry_scheduled = true;
+        Some(Duration::from_millis(delay_ms))
+    }
 }
 
 pub fn clear_media_session(cache: &Mutex<MediaSessionSnapshot>) {
+    unsubscribe_smtc_events();
+    TIMELINE_RETRY_GEN.fetch_add(1, Ordering::AcqRel);
     let mut snapshot = cache.lock().unwrap_or_else(|e| e.into_inner());
     if !snapshot.in_flight && snapshot.fetched_at.is_none() && snapshot.cover_pixels.is_none() {
         return;
@@ -203,15 +508,263 @@ pub(crate) fn smtc_poll_interval_secs(empty_poll_streak: u32) -> u64 {
     }
 }
 
-/// Effective SMTC poll cadence: 1 s while a live session is active so track changes and
-/// external play/pause toggles surface quickly; exponential backoff (`3 s -> 10 s -> 30 s`)
-/// when idle so idle CPU stays near 0%.
+/// Effective SMTC poll cadence: 1 s while a live session is active without event push (or for
+/// LibreWolf UIA fallback), 3 s low-cost safety fallback while WinRT SMTC event subscriptions
+/// are active, and exponential backoff (`3 s -> 10 s -> 30 s`) when idle.
 pub(crate) fn effective_smtc_poll_interval(has_session: bool, empty_poll_streak: u32) -> Duration {
+    effective_smtc_poll_interval_with_events(has_session, empty_poll_streak, false, false)
+}
+
+pub(crate) fn effective_smtc_poll_interval_with_events(
+    has_session: bool,
+    empty_poll_streak: u32,
+    events_active: bool,
+    is_librewolf: bool,
+) -> Duration {
     if has_session && empty_poll_streak == 0 {
-        Duration::from_secs(1)
+        if events_active && !is_librewolf {
+            Duration::from_secs(SMTC_EVENT_FALLBACK_POLL_SECS)
+        } else {
+            Duration::from_secs(1)
+        }
     } else {
         Duration::from_secs(smtc_poll_interval_secs(empty_poll_streak))
     }
+}
+
+/// Manages WinRT SMTC event subscriptions and unsubscribes cleanly on session change or widget
+/// disable. Event handlers never perform blocking COM calls; they coalesce bursts and trigger
+/// the existing non-blocking `refresh_media_session` worker.
+#[derive(Default)]
+struct SmtcEventBridge {
+    manager: Option<windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager>,
+    manager_current_token: Option<i64>,
+    manager_sessions_token: Option<i64>,
+    session: Option<SmtcSession>,
+    timeline_token: Option<i64>,
+    playback_token: Option<i64>,
+    media_props_token: Option<i64>,
+    last_trigger: Arc<Mutex<Option<Instant>>>,
+    generation: u64,
+}
+
+impl SmtcEventBridge {
+    fn clear_session(&mut self) {
+        if let Some(session) = self.session.take() {
+            if let Some(token) = self.timeline_token.take() {
+                let _ = session.RemoveTimelinePropertiesChanged(token);
+            }
+            if let Some(token) = self.playback_token.take() {
+                let _ = session.RemovePlaybackInfoChanged(token);
+            }
+            if let Some(token) = self.media_props_token.take() {
+                let _ = session.RemoveMediaPropertiesChanged(token);
+            }
+        } else {
+            self.timeline_token = None;
+            self.playback_token = None;
+            self.media_props_token = None;
+        }
+    }
+
+    fn clear_all(&mut self) {
+        self.clear_session();
+        if let Some(manager) = self.manager.take() {
+            if let Some(token) = self.manager_current_token.take() {
+                let _ = manager.RemoveCurrentSessionChanged(token);
+            }
+            if let Some(token) = self.manager_sessions_token.take() {
+                let _ = manager.RemoveSessionsChanged(token);
+            }
+        } else {
+            self.manager_current_token = None;
+            self.manager_sessions_token = None;
+        }
+        SMTC_EVENTS_ACTIVE.store(false, Ordering::Release);
+    }
+
+    fn is_subscribed(&self) -> bool {
+        self.manager_current_token.is_some()
+            && (self.session.is_none()
+                || (self.timeline_token.is_some()
+                    && self.playback_token.is_some()
+                    && self.media_props_token.is_some()))
+    }
+}
+
+static SMTC_EVENT_BRIDGE: LazyLock<Mutex<SmtcEventBridge>> =
+    LazyLock::new(|| Mutex::new(SmtcEventBridge::default()));
+
+/// Coalesced event-trigger policy used by WinRT SMTC callbacks and unit tests.
+pub(crate) fn should_dispatch_smtc_event(
+    last_trigger: &Mutex<Option<Instant>>,
+    now: Instant,
+    min_spacing: Duration,
+) -> bool {
+    let mut guard = last_trigger.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.is_some_and(|prev| now.saturating_duration_since(prev) < min_spacing) {
+        return false;
+    }
+    *guard = Some(now);
+    true
+}
+
+/// Removes all active WinRT SMTC event subscriptions and drops COM session references.
+pub fn unsubscribe_smtc_events() {
+    let mut bridge = SMTC_EVENT_BRIDGE.lock().unwrap_or_else(|e| e.into_inner());
+    bridge.generation = bridge.generation.wrapping_add(1);
+    bridge.clear_all();
+}
+
+/// Returns whether WinRT SMTC event subscriptions are currently active.
+pub fn smtc_events_active() -> bool {
+    SMTC_EVENTS_ACTIVE.load(Ordering::Acquire)
+}
+
+fn trigger_smtc_event_refresh(
+    cache: &Arc<Mutex<MediaSessionSnapshot>>,
+    last_trigger: &Arc<Mutex<Option<Instant>>>,
+    expected_refresh_gen: u64,
+) {
+    if !should_dispatch_smtc_event(last_trigger, Instant::now(), SMTC_EVENT_COALESCE) {
+        return;
+    }
+    let still_current = cache
+        .lock()
+        .is_ok_and(|snap| snap.refresh_generation == expected_refresh_gen);
+    if !still_current {
+        return;
+    }
+    refresh_media_session(cache, true);
+}
+
+fn sync_smtc_event_subscriptions(
+    manager: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager,
+    session: Option<&SmtcSession>,
+    cache: &Arc<Mutex<MediaSessionSnapshot>>,
+    refresh_generation: u64,
+) {
+    use windows::Foundation::TypedEventHandler;
+    use windows::Media::Control::{
+        CurrentSessionChangedEventArgs, GlobalSystemMediaTransportControlsSession,
+        GlobalSystemMediaTransportControlsSessionManager, MediaPropertiesChangedEventArgs,
+        PlaybackInfoChangedEventArgs, SessionsChangedEventArgs, TimelinePropertiesChangedEventArgs,
+    };
+
+    let mut bridge = SMTC_EVENT_BRIDGE.lock().unwrap_or_else(|e| e.into_inner());
+    // Reject late subscription attempts from an in-flight worker that started before
+    // `clear_media_session` bumped `refresh_generation`, preventing leaked WinRT handlers.
+    let still_current = cache
+        .lock()
+        .is_ok_and(|snap| snap.refresh_generation == refresh_generation);
+    if !still_current {
+        return;
+    }
+    let generation_changed = bridge.generation != refresh_generation;
+    let manager_changed = generation_changed || bridge.manager.as_ref() != Some(manager);
+
+    if manager_changed {
+        bridge.clear_all();
+        bridge.generation = refresh_generation;
+        let last_trigger = Arc::clone(&bridge.last_trigger);
+        let cache_current = Arc::clone(cache);
+        let lt_current = Arc::clone(&last_trigger);
+        let current_handler = TypedEventHandler::<
+            GlobalSystemMediaTransportControlsSessionManager,
+            CurrentSessionChangedEventArgs,
+        >::new(move |_, _| {
+            trigger_smtc_event_refresh(&cache_current, &lt_current, refresh_generation);
+            Ok(())
+        });
+        bridge.manager_current_token = manager.CurrentSessionChanged(&current_handler).ok();
+
+        let cache_sessions = Arc::clone(cache);
+        let lt_sessions = Arc::clone(&last_trigger);
+        let sessions_handler = TypedEventHandler::<
+            GlobalSystemMediaTransportControlsSessionManager,
+            SessionsChangedEventArgs,
+        >::new(move |_, _| {
+            trigger_smtc_event_refresh(&cache_sessions, &lt_sessions, refresh_generation);
+            Ok(())
+        });
+        bridge.manager_sessions_token = manager.SessionsChanged(&sessions_handler).ok();
+        bridge.manager = Some(manager.clone());
+    }
+
+    let session_changed = generation_changed || bridge.session.as_ref() != session;
+    if session_changed {
+        bridge.clear_session();
+        if let Some(active) = session {
+            let last_trigger = Arc::clone(&bridge.last_trigger);
+
+            let cache_tl = Arc::clone(cache);
+            let lt_tl = Arc::clone(&last_trigger);
+            let tl_handler = TypedEventHandler::<
+                GlobalSystemMediaTransportControlsSession,
+                TimelinePropertiesChangedEventArgs,
+            >::new(move |_, _| {
+                trigger_smtc_event_refresh(&cache_tl, &lt_tl, refresh_generation);
+                Ok(())
+            });
+            bridge.timeline_token = active.TimelinePropertiesChanged(&tl_handler).ok();
+
+            let cache_pb = Arc::clone(cache);
+            let lt_pb = Arc::clone(&last_trigger);
+            let pb_handler = TypedEventHandler::<
+                GlobalSystemMediaTransportControlsSession,
+                PlaybackInfoChangedEventArgs,
+            >::new(move |_, _| {
+                trigger_smtc_event_refresh(&cache_pb, &lt_pb, refresh_generation);
+                Ok(())
+            });
+            bridge.playback_token = active.PlaybackInfoChanged(&pb_handler).ok();
+
+            let cache_mp = Arc::clone(cache);
+            let lt_mp = Arc::clone(&last_trigger);
+            let mp_handler = TypedEventHandler::<
+                GlobalSystemMediaTransportControlsSession,
+                MediaPropertiesChangedEventArgs,
+            >::new(move |_, _| {
+                trigger_smtc_event_refresh(&cache_mp, &lt_mp, refresh_generation);
+                Ok(())
+            });
+            bridge.media_props_token = active.MediaPropertiesChanged(&mp_handler).ok();
+
+            bridge.session = Some(active.clone());
+        }
+    }
+
+    SMTC_EVENTS_ACTIVE.store(bridge.is_subscribed(), Ordering::Release);
+}
+
+fn schedule_timeline_retry(
+    cache: &Arc<Mutex<MediaSessionSnapshot>>,
+    delay: Duration,
+    expected_refresh_gen: u64,
+) {
+    let retry_gen = TIMELINE_RETRY_GEN.fetch_add(1, Ordering::AcqRel) + 1;
+    let worker_cache = Arc::clone(cache);
+    let _ = std::thread::Builder::new()
+        .name("media-smtc-tl-retry".to_owned())
+        .spawn(move || {
+            std::thread::sleep(delay);
+            if TIMELINE_RETRY_GEN.load(Ordering::Acquire) != retry_gen {
+                return;
+            }
+            let should_refresh = {
+                let mut snap = worker_cache.lock().unwrap_or_else(|e| e.into_inner());
+                snap.timeline_retry_scheduled = false;
+                snap.refresh_generation == expected_refresh_gen
+                    && !snap.title.is_empty()
+                    && matches!(
+                        snap.timeline_status,
+                        TimelineStatus::Pending | TimelineStatus::TransientError
+                    )
+            };
+            if should_refresh {
+                refresh_media_session(&worker_cache, true);
+            }
+        });
 }
 
 /// Resolves the user-selected SMTC session (when chosen via the multi-session switcher)
@@ -338,12 +891,14 @@ pub fn refresh_media_session(cache: &Arc<Mutex<MediaSessionSnapshot>>, force: bo
     let (guard, previous) = {
         let mut snapshot = cache.lock().unwrap_or_else(|e| e.into_inner());
         let has_session = !snapshot.title.is_empty();
+        let interval = effective_smtc_poll_interval_with_events(
+            has_session,
+            snapshot.empty_poll_streak,
+            smtc_events_active(),
+            is_librewolf_source(&snapshot.source_app_id),
+        );
         if snapshot.in_flight
-            || (!force
-                && snapshot.fetched_at.is_some_and(|t| {
-                    t.elapsed()
-                        < effective_smtc_poll_interval(has_session, snapshot.empty_poll_streak)
-                }))
+            || (!force && snapshot.fetched_at.is_some_and(|t| t.elapsed() < interval))
         {
             return;
         }
@@ -370,6 +925,12 @@ pub fn refresh_media_session(cache: &Arc<Mutex<MediaSessionSnapshot>>, force: bo
                 Ok(manager) => {
                     let active_sessions = enumerate_smtc_sessions(&manager);
                     let session = select_smtc_session(&manager);
+                    sync_smtc_event_subscriptions(
+                        &manager,
+                        session.as_ref(),
+                        &guard.0,
+                        previous.refresh_generation,
+                    );
                     let mut next = session
                         .as_ref()
                         .and_then(|session| query_smtc_session(session, &previous))
@@ -385,8 +946,16 @@ pub fn refresh_media_session(cache: &Arc<Mutex<MediaSessionSnapshot>>, force: bo
                             &next.title,
                         )
                     {
-                        next.position_secs = pos.round().max(0.0) as u64;
+                        next.position_secs_f64 = pos.max(0.0);
+                        next.duration_secs_f64 = dur.max(0.0);
+                        next.position_secs = pos.floor().max(0.0) as u64;
                         next.duration_secs = dur.round().max(0.0) as u64;
+                        next.start_secs_f64 = 0.0;
+                        next.timeline_status = if dur > 0.0 {
+                            TimelineStatus::Ready
+                        } else {
+                            TimelineStatus::Unknown
+                        };
                         next.timeline_updated_100ns = None;
                         next.timeline_updated_at = None;
                     }
@@ -397,10 +966,18 @@ pub fn refresh_media_session(cache: &Arc<Mutex<MediaSessionSnapshot>>, force: bo
                 }
                 Err(_) => MediaSessionSnapshot::default(),
             };
-            let mut snapshot = guard.0.lock().unwrap_or_else(|e| e.into_inner());
-            if snapshot.refresh_generation == previous.refresh_generation {
-                // The worker holds an extra reference to the previous session until unlock.
-                snapshot.publish(next);
+            let retry_delay = {
+                let mut snapshot = guard.0.lock().unwrap_or_else(|e| e.into_inner());
+                if snapshot.refresh_generation == previous.refresh_generation {
+                    // The worker holds an extra reference to the previous session until unlock.
+                    snapshot.publish(next);
+                    snapshot.claim_timeline_retry_delay()
+                } else {
+                    None
+                }
+            };
+            if let Some(delay) = retry_delay {
+                schedule_timeline_retry(&guard.0, delay, previous.refresh_generation);
             }
         });
 }
@@ -486,45 +1063,79 @@ pub fn query_smtc_session(
             cover,
         )
     };
-    let playing = session
-        .GetPlaybackInfo()
-        .ok()
+    let session_id = {
+        use windows_core::Interface;
+        format!("{source_app_id}#{:x}", session.as_raw() as usize)
+    };
+    let playback_info = session.GetPlaybackInfo().ok();
+    let playing = playback_info
+        .as_ref()
         .and_then(|info| info.PlaybackStatus().ok())
         .is_some_and(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
-    let (pos_secs, dur_secs, timeline_updated_100ns) = session
-        .GetTimelineProperties()
-        .ok()
-        .map(|tl| {
-            let start = tl
-                .StartTime()
-                .map(|t| (t.Duration.max(0) / 10_000_000) as u64)
-                .unwrap_or(0);
-            let pos = tl
-                .Position()
-                .map(|t| (t.Duration.max(0) / 10_000_000) as u64)
-                .unwrap_or(0);
-            let end = tl
-                .EndTime()
-                .map(|t| (t.Duration.max(0) / 10_000_000) as u64)
-                .unwrap_or(0);
-            let dur = end.saturating_sub(start);
-            let rel_pos = pos.saturating_sub(start).min(dur);
-            let updated = tl
-                .LastUpdatedTime()
-                .ok()
-                .map(|dt| dt.UniversalTime)
-                .filter(|&ticks| ticks > 0);
-            (rel_pos, dur, updated)
-        })
-        .unwrap_or((0, 0, None));
+    let playback_rate = playback_info
+        .as_ref()
+        .and_then(|info| info.PlaybackRate().ok())
+        .and_then(|rate_ref| rate_ref.Value().ok())
+        .filter(|rate| rate.is_finite() && *rate > 0.0);
+    let can_seek = playback_info
+        .as_ref()
+        .and_then(|info| info.Controls().ok())
+        .and_then(|controls| controls.IsPlaybackPositionEnabled().ok())
+        .unwrap_or(false);
+
+    let raw_timeline = session.GetTimelineProperties().map_err(|_| ()).map(|tl| {
+        let start_secs = tl
+            .StartTime()
+            .map(|t| ticks_100ns_to_secs_f64(t.Duration))
+            .unwrap_or(0.0);
+        let end_secs = tl
+            .EndTime()
+            .map(|t| ticks_100ns_to_secs_f64(t.Duration))
+            .unwrap_or(0.0);
+        let position_secs = tl
+            .Position()
+            .map(|t| ticks_100ns_to_secs_f64(t.Duration))
+            .unwrap_or(0.0);
+        let max_seek_secs = tl
+            .MaxSeekTime()
+            .map(|t| ticks_100ns_to_secs_f64(t.Duration))
+            .unwrap_or(0.0);
+        let last_updated_100ns = tl
+            .LastUpdatedTime()
+            .ok()
+            .map(|dt| dt.UniversalTime)
+            .filter(|&ticks| ticks > 0);
+        RawTimelineReading {
+            start_secs,
+            end_secs,
+            position_secs,
+            max_seek_secs,
+            last_updated_100ns,
+        }
+    });
+    let retry_count = if same_track {
+        previous.timeline_retry_count
+    } else {
+        0
+    };
+    let classified = classify_timeline_reading(raw_timeline, retry_count, can_seek);
+    let pos_secs = classified.position_secs.floor().max(0.0) as u64;
+    let dur_secs = classified.duration_secs.round().max(0.0) as u64;
     Some(MediaSessionSnapshot {
         title,
         artist,
         source_app_id,
+        session_id,
         playing,
         position_secs: pos_secs,
         duration_secs: dur_secs,
-        timeline_updated_100ns,
+        position_secs_f64: classified.position_secs,
+        duration_secs_f64: classified.duration_secs,
+        start_secs_f64: classified.start_secs,
+        playback_rate,
+        can_seek,
+        timeline_status: classified.status,
+        timeline_updated_100ns: classified.last_updated_100ns,
         artwork,
         cover_pixels,
         ..MediaSessionSnapshot::default()
@@ -597,5 +1208,228 @@ mod smtc_policy_tests {
         });
         assert!(!snap.playing);
         assert!(snap.optimistic_playing.is_none());
+    }
+
+    #[test]
+    fn timeline_classification_distinguishes_ready_pending_unknown_live_and_error() {
+        let ready = classify_timeline_reading(
+            Ok(RawTimelineReading {
+                start_secs: 10.0,
+                end_secs: 190.5,
+                position_secs: 42.25,
+                max_seek_secs: 190.5,
+                last_updated_100ns: Some(123),
+            }),
+            0,
+            true,
+        );
+        assert_eq!(ready.status, TimelineStatus::Ready);
+        assert!((ready.duration_secs - 180.5).abs() < 1e-6);
+        assert!((ready.position_secs - 32.25).abs() < 1e-6);
+
+        let err = classify_timeline_reading(Err(()), 0, false);
+        assert_eq!(err.status, TimelineStatus::TransientError);
+
+        let pending = classify_timeline_reading(Ok(RawTimelineReading::default()), 0, false);
+        assert_eq!(pending.status, TimelineStatus::Pending);
+
+        let unknown = classify_timeline_reading(
+            Ok(RawTimelineReading::default()),
+            MAX_TIMELINE_RETRIES,
+            false,
+        );
+        assert_eq!(unknown.status, TimelineStatus::Unknown);
+
+        let pos_without_end = RawTimelineReading {
+            start_secs: 0.0,
+            end_secs: 0.0,
+            position_secs: 12.5,
+            max_seek_secs: 0.0,
+            last_updated_100ns: Some(123),
+        };
+        // Normal media that publishes position before EndTime stays Pending while retries remain.
+        assert_eq!(
+            classify_timeline_reading(Ok(pos_without_end), 0, false).status,
+            TimelineStatus::Pending
+        );
+        // Seekable media without EndTime yet is never misclassified as a live stream.
+        assert_eq!(
+            classify_timeline_reading(Ok(pos_without_end), MAX_TIMELINE_RETRIES, true).status,
+            TimelineStatus::Unknown
+        );
+        // Only non-seekable media that still lacks EndTime after startup retries is LiveStream.
+        let live = classify_timeline_reading(Ok(pos_without_end), MAX_TIMELINE_RETRIES, false);
+        assert_eq!(live.status, TimelineStatus::LiveStream);
+        assert!((live.position_secs - 12.5).abs() < 1e-6);
+        assert_eq!(live.duration_secs, 0.0);
+    }
+
+    #[test]
+    fn initial_missing_timeline_retries_boundedly_and_recovers_without_play_pause() {
+        let t0 = Instant::now();
+        let mut snap = MediaSessionSnapshot::default();
+        snap.publish_at(
+            MediaSessionSnapshot {
+                title: "Opening Track".into(),
+                artist: "Artist".into(),
+                source_app_id: "Spotify.exe".into(),
+                session_id: "Spotify.exe#1".into(),
+                playing: true,
+                timeline_status: TimelineStatus::Pending,
+                ..Default::default()
+            },
+            t0,
+        );
+        assert_eq!(snap.timeline_status, TimelineStatus::Pending);
+
+        for expected_ms in TIMELINE_RETRY_DELAYS_MS {
+            assert_eq!(
+                snap.claim_timeline_retry_delay(),
+                Some(Duration::from_millis(expected_ms))
+            );
+            // Duplicate claim while a retry is already scheduled is rejected.
+            assert_eq!(snap.claim_timeline_retry_delay(), None);
+            snap.timeline_retry_scheduled = false;
+        }
+        // Bounded: no infinite retries after MAX_TIMELINE_RETRIES.
+        assert_eq!(snap.claim_timeline_retry_delay(), None);
+
+        // Once the provider finally publishes a ready timeline, duration appears automatically.
+        snap.publish_at(
+            MediaSessionSnapshot {
+                title: "Opening Track".into(),
+                artist: "Artist".into(),
+                source_app_id: "Spotify.exe".into(),
+                session_id: "Spotify.exe#1".into(),
+                playing: true,
+                position_secs_f64: 1.75,
+                duration_secs_f64: 215.5,
+                can_seek: true,
+                timeline_status: TimelineStatus::Ready,
+                ..Default::default()
+            },
+            t0 + Duration::from_secs(2),
+        );
+        assert_eq!(snap.timeline_status, TimelineStatus::Ready);
+        assert!((snap.duration_secs_f64 - 215.5).abs() < 1e-6);
+        assert_eq!(snap.timeline_retry_count, 0);
+    }
+
+    #[test]
+    fn transient_timeline_error_preserves_valid_duration_within_ttl_but_resets_on_track_change() {
+        let t0 = Instant::now();
+        let mut snap = MediaSessionSnapshot::default();
+        snap.publish_at(
+            MediaSessionSnapshot {
+                title: "Track A".into(),
+                artist: "Artist".into(),
+                source_app_id: "Spotify.exe".into(),
+                session_id: "Spotify.exe#1".into(),
+                playing: true,
+                position_secs_f64: 45.25,
+                duration_secs_f64: 180.0,
+                can_seek: true,
+                timeline_status: TimelineStatus::Ready,
+                ..Default::default()
+            },
+            t0,
+        );
+
+        // Transient error on the same track within TTL preserves the valid timeline and seek capability.
+        snap.publish_at(
+            MediaSessionSnapshot {
+                title: "Track A".into(),
+                artist: "Artist".into(),
+                source_app_id: "Spotify.exe".into(),
+                session_id: "Spotify.exe#1".into(),
+                playing: true,
+                can_seek: false,
+                timeline_status: TimelineStatus::TransientError,
+                ..Default::default()
+            },
+            t0 + Duration::from_secs(3),
+        );
+        assert_eq!(snap.timeline_status, TimelineStatus::Ready);
+        assert!(snap.can_seek);
+        assert!((snap.duration_secs_f64 - 180.0).abs() < 1e-6);
+        assert!((snap.position_secs_f64 - 45.25).abs() < 1e-6);
+
+        // Once TTL expires, a persistent transient error drops stale duration and seek capability.
+        let mut expired = snap.clone();
+        expired.publish_at(
+            MediaSessionSnapshot {
+                title: "Track A".into(),
+                artist: "Artist".into(),
+                source_app_id: "Spotify.exe".into(),
+                session_id: "Spotify.exe#1".into(),
+                playing: true,
+                can_seek: true,
+                timeline_status: TimelineStatus::TransientError,
+                ..Default::default()
+            },
+            t0 + TIMELINE_PRESERVE_TTL + Duration::from_secs(1),
+        );
+        assert_eq!(expired.timeline_status, TimelineStatus::TransientError);
+        assert!(!expired.can_seek);
+        assert_eq!(expired.duration_secs_f64, 0.0);
+
+        // Switching to a different track (or same title in another app) never carries old duration.
+        snap.publish_at(
+            MediaSessionSnapshot {
+                title: "Track A".into(),
+                artist: "Artist".into(),
+                source_app_id: "chrome.exe".into(),
+                session_id: "chrome.exe#2".into(),
+                playing: true,
+                timeline_status: TimelineStatus::Pending,
+                ..Default::default()
+            },
+            t0 + Duration::from_secs(4),
+        );
+        assert_eq!(snap.timeline_status, TimelineStatus::Pending);
+        assert_eq!(snap.duration_secs_f64, 0.0);
+        assert_eq!(snap.position_secs_f64, 0.0);
+    }
+
+    #[test]
+    fn smtc_event_coalescing_and_fallback_poll_policy_prevent_storms() {
+        let t0 = Instant::now();
+        let last = Mutex::new(None);
+        assert!(should_dispatch_smtc_event(&last, t0, SMTC_EVENT_COALESCE));
+        assert!(!should_dispatch_smtc_event(
+            &last,
+            t0 + Duration::from_millis(20),
+            SMTC_EVENT_COALESCE
+        ));
+        assert!(should_dispatch_smtc_event(
+            &last,
+            t0 + SMTC_EVENT_COALESCE,
+            SMTC_EVENT_COALESCE
+        ));
+
+        assert_eq!(
+            effective_smtc_poll_interval_with_events(true, 0, true, false),
+            Duration::from_secs(SMTC_EVENT_FALLBACK_POLL_SECS)
+        );
+        assert_eq!(
+            effective_smtc_poll_interval_with_events(true, 0, true, true),
+            Duration::from_secs(1)
+        );
+    }
+
+    #[test]
+    fn clear_media_session_advances_generation_and_clears_event_state() {
+        let cache = Mutex::new(MediaSessionSnapshot {
+            title: "Song".into(),
+            fetched_at: Some(Instant::now()),
+            refresh_generation: 7,
+            ..Default::default()
+        });
+        clear_media_session(&cache);
+        let snap = cache.lock().unwrap();
+        assert_eq!(snap.title, "");
+        assert_eq!(snap.refresh_generation, 8);
+        drop(snap);
+        assert!(!smtc_events_active());
     }
 }

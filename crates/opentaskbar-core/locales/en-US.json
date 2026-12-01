@@ -739,7 +739,18 @@
     "GlassRimNone": "None",
     "GlassNoiseLabel": "Glass noise",
     "QuickThemeSwitcher": "Quick theme switcher",
-    "QuickThemeSwitcherHint": "Jump between your favorite themes with a single click."
+    "QuickThemeSwitcherHint": "Jump between your favorite themes with a single click.",
+    "MediaLive": "Live",
+    "MediaAdaptiveBackground": "Adaptive background",
+    "MediaAdaptiveBackgroundDescription": "Extract dominant colors from album artwork for the media card background.",
+    "MediaAnimatedGradient": "Animated gradient",
+    "MediaAnimatedGradientDescription": "Gently animate the ambient gradient layers behind the media controls.",
+    "MediaAnimationSpeed": "Animation speed",
+    "MediaAnimationSpeedDescription": "Adjust how quickly the ambient background gradient moves.",
+    "MediaColorIntensity": "Color intensity",
+    "MediaColorIntensityDescription": "Control the visibility of the extracted album art background colors.",
+    "MediaPauseWhenIdle": "Pause animation when idle",
+    "MediaPauseWhenIdleDescription": "Pause the ambient background animation while playback is paused."
   },
   "widgets": {
     "WidgetDeviceHeadset": "Headset",
