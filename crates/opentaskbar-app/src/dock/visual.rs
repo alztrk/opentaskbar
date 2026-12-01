@@ -823,11 +823,13 @@ impl DockState {
     }
 
     pub(crate) fn has_pending_chip_motion(&self) -> bool {
-        self.content_order_drag.is_none() && self.widget_visuals.iter().any(|wv| {
-            wv.compact_dips > 0.0
-                && ((wv.expand - self.chip_expand_target(wv.id)).abs() > SPRING_CHIP_EXPAND.pos_eps
-                    || wv.expand_velocity.abs() > SPRING_CHIP_EXPAND.vel_eps)
-        })
+        self.content_order_drag.is_none()
+            && self.widget_visuals.iter().any(|wv| {
+                wv.compact_dips > 0.0
+                    && ((wv.expand - self.chip_expand_target(wv.id)).abs()
+                        > SPRING_CHIP_EXPAND.pos_eps
+                        || wv.expand_velocity.abs() > SPRING_CHIP_EXPAND.vel_eps)
+            })
     }
 
     /// Advances every opening or closing chip by `dt` and redraws the ones that

@@ -626,14 +626,10 @@ impl DockState {
         let Some(drag) = self.content_order_drag.as_ref() else {
             return;
         };
-        let center = drag.cells[drag.from].center() + (pointer_x - drag.pointer_x)
+        let center = drag.cells[drag.from].center()
+            + (pointer_x - drag.pointer_x)
             + (self.scroll_offset - drag.scroll_offset);
-        let target = drag_reorder_target(
-            &drag.spans,
-            center,
-            drag.target,
-            DRAG_THRESHOLD_PX,
-        );
+        let target = drag_reorder_target(&drag.spans, center, drag.target, DRAG_THRESHOLD_PX);
         if target == drag.target {
             return;
         }
@@ -697,19 +693,21 @@ impl DockState {
     }
 
     pub(crate) fn cancel_content_order_drag(&mut self) {
-        if self.content_order_drag.take().is_some() {
+        if let Some(drag) = self.content_order_drag.take() {
             self.hover_rest_sm = None;
-            for slot in &mut self.slots {
-                slot.slide_x = 0.0;
-                slot.slide_vel_x = 0.0;
-            }
-            for stack in &mut self.stack_visuals {
-                stack.slide_x = 0.0;
-                stack.slide_vel_x = 0.0;
-            }
-            for widget in &mut self.widget_visuals {
-                widget.slide_x = 0.0;
-                widget.slide_vel_x = 0.0;
+            if drag.preview.is_some() {
+                for slot in &mut self.slots {
+                    slot.slide_x = 0.0;
+                    slot.slide_vel_x = 0.0;
+                }
+                for stack in &mut self.stack_visuals {
+                    stack.slide_x = 0.0;
+                    stack.slide_vel_x = 0.0;
+                }
+                for widget in &mut self.widget_visuals {
+                    widget.slide_x = 0.0;
+                    widget.slide_vel_x = 0.0;
+                }
             }
         }
     }
