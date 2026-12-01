@@ -494,6 +494,12 @@ pub unsafe extern "system" fn wnd_proc(
             state.drain_notification_badges();
             0
         }
+        WM_APP_RECYCLE_BIN_REFRESH => {
+            if state.refresh_widgets() {
+                state.update_visuals();
+            }
+            0
+        }
         WM_APP_FOLDER_SNAPSHOT => {
             state.drain_folder_snapshots();
             0
@@ -992,7 +998,7 @@ impl DockState {
             match action {
                 RecycleBinAction::Open => pins::launch("shell:RecycleBinFolder".to_owned()),
                 RecycleBinAction::Empty => {
-                    widgets::empty_recycle_bin();
+                    widgets::empty_recycle_bin(self.hwnd, WM_APP_RECYCLE_BIN_REFRESH);
                     self.refresh_widgets_throttled();
                     self.update_visuals();
                 }
