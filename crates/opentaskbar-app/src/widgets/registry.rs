@@ -793,6 +793,14 @@ pub fn hardware_available(id: &str, network: bool, battery: bool, audio: bool, b
     }
 }
 
+/// Only reject a device when a local capability probe establishes absence.
+pub fn hardware_install_allowed(id: &str) -> bool {
+    match descriptor_for(id).map(|widget| widget.hardware) {
+        Some(HardwareNeed::Battery) => super::sample_battery().has_battery,
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 #[path = "../../tests/unit/widgets/registry_tests.rs"]
 mod tests;
