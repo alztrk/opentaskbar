@@ -567,7 +567,10 @@ impl DcompEngine {
                 drawn
             };
 
-            if let Some(collapse) = collapse {
+            // A collapsed media chip is its card and artwork; the sound wave is
+            // made of compositor nodes and the rest of the chip is not drawn.
+            let media_summary = collapse.is_some() && matches!(spec, WidgetChipSpec::Media { .. });
+            if let Some(collapse) = collapse.filter(|_| !media_summary) {
                 draw_card(border_rgb)?;
                 let full = || draw_ai_body(collapse.full_width_dips);
                 let summary = || -> Result<()> {
@@ -1796,6 +1799,7 @@ impl DcompEngine {
                     position_text,
                     duration_text,
                     progress,
+                    time_left,
                 } => {
                     let hint = crate::widgets::chip_media_hint();
                     let is_bare = chrome == ChipChrome::Bare;
@@ -1833,6 +1837,7 @@ impl DcompEngine {
                         }
                     }
                     let has_timeline_row = !is_bare
+                        && time_left.is_none()
                         && hint.has_media
                         && (hint.timeline_status.is_ready() || hint.timeline_status.is_live());
                     let bottom_reserve = if has_timeline_row { 14.0_f32 } else { 0.0_f32 };
@@ -1925,6 +1930,10 @@ impl DcompEngine {
                         )?;
                     }
 
+                    if media_summary {
+                        return Ok(());
+                    }
+
                     let info_l = 7.0 + art_sz + 8.0;
                     let bh = 26.0_f32.min(height_dips - 8.0).max(20.0);
                     let by = cy - bh * 0.5;
@@ -1963,6 +1972,15 @@ impl DcompEngine {
                     } else {
                         let controls_l =
                             (width_dips - if is_bare { 98.0 } else { 88.0 }).max(info_l + 24.0);
+                        // The time left sits between the title and the controls.
+                        let time_left_w = time_left
+                            .as_deref()
+                            .map_or(0.0, |text| measure_text_w(text, &fmt_11_b_l));
+                        let text_r = if time_left_w > 0.0 {
+                            controls_l - 12.0 - time_left_w
+                        } else {
+                            controls_l - 6.0
+                        };
                         let mid = top_band_h * 0.50;
                         let show_artist = top_band_h >= 28.0 && !artist.is_empty();
                         let title_bottom = if show_artist { mid + 2.0 } else { top_band_h };
@@ -1970,14 +1988,24 @@ impl DcompEngine {
                         draw_text(
                             title,
                             &fmt_11_b_l,
-                            rect(info_l, title_top, controls_l - 6.0, title_bottom),
+                            rect(info_l, title_top, text_r, title_bottom),
                             &p_brush,
                         );
                         if show_artist {
                             draw_text(
                                 artist,
                                 &fmt_10_l,
-                                rect(info_l, mid + 1.0, controls_l - 6.0, top_band_h),
+                                rect(info_l, mid + 1.0, text_r, top_band_h),
+                                &s_brush,
+                            );
+                        }
+                        if let Some(text) = time_left.as_deref()
+                            && time_left_w > 0.0
+                        {
+                            draw_text(
+                                text,
+                                &fmt_11_b_l,
+                                rect(controls_l - 6.0 - time_left_w, 0.0, controls_l - 4.0, top_band_h),
                                 &s_brush,
                             );
                         }

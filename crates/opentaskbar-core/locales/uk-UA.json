@@ -180,6 +180,7 @@
     "SettingDescDockScale": "Налаштуйте загальний масштаб дока та його значків.",
     "SettingDescDockIconScale": "Збільшуйте або зменшуйте значки дока, не змінюючи сам док.",
     "SettingDescAiUsageCompact": "Показувати ліміти ШІ як логотип і залишок 5-годинного ліміту. Наведіть вказівник, щоб розгорнути.",
+    "SettingDescMediaCompact": "Показувати поточне відтворення як обкладинку альбому та звукову хвилю. Наведіть вказівник, щоб побачити назву, виконавця та час, що залишився.",
     "SettingDescDockIconPadding": "Налаштуйте горизонтальний відступ між значками дока.",
     "SettingDescResetDockWidth": "Скинути ширину дока до автоматичного значення.",
     "SettingDescLayoutFullWidth": "Розтягнути док на всю ширину монітора.",
@@ -838,6 +839,7 @@
   },
   "widgets": {
     "AiUsageCompact": "Компактне використання ШІ",
+    "WidgetMediaCompact": "Компактний медіаплеєр",
     "WidgetDeviceHeadset": "Гарнітура",
     "WidgetDeviceGamepad": "Геймпад",
     "WidgetDeviceSpeaker": "Динамік",

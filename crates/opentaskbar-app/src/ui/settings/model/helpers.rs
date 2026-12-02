@@ -325,6 +325,7 @@ pub fn setting_description_key(id: &str) -> Option<&'static str> {
         "DockBottomGap" => "DockBottomGapDescription",
         "DockIconScale" => "SettingDescDockIconScale",
         "AiUsageCompact" => "SettingDescAiUsageCompact",
+        "WidgetMediaCompact" => "SettingDescMediaCompact",
         "DockIconPadding" => "SettingDescDockIconPadding",
         "LayoutFullWidth" => "SettingDescLayoutFullWidth",
         "AutoHide" => "SettingDescAutoHide",

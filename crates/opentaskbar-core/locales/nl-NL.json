@@ -180,6 +180,7 @@
     "SettingDescDockScale": "Pas de totale grootte van het dock en de pictogrammen aan.",
     "SettingDescDockIconScale": "Maak dockpictogrammen groter of kleiner zonder het dock zelf te wijzigen.",
     "SettingDescAiUsageCompact": "Toon AI-limieten als logo met wat er over is van de limiet van 5 uur. Beweeg eroverheen om uit te vouwen.",
+    "SettingDescMediaCompact": "Toon de huidige media als albumhoes met een geluidsgolf. Beweeg erover om titel, artiest en resterende tijd te zien.",
     "SettingDescDockIconPadding": "Pas de horizontale ruimte tussen pictogrammen op het dock aan.",
     "SettingDescResetDockWidth": "Herstel de dockbreedte naar de automatische standaardgrootte.",
     "SettingDescLayoutFullWidth": "Rek het dock uit over de volledige breedte van het scherm.",
@@ -838,6 +839,7 @@
   },
   "widgets": {
     "AiUsageCompact": "Compact AI-gebruik",
+    "WidgetMediaCompact": "Compacte media",
     "WidgetDeviceHeadset": "Koptelefoon",
     "WidgetDeviceGamepad": "Spelcontroller",
     "WidgetDeviceSpeaker": "Luidspreker",

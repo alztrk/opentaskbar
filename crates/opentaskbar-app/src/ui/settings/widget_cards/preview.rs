@@ -137,6 +137,7 @@ impl SettingsView {
                 position_text,
                 duration_text,
                 progress,
+                ..
             } if title.is_empty() || *title == loc::t("MediaNothingPlaying") => {
                 sample = true;
                 "Midnight Drive".clone_into(title);
@@ -823,6 +824,7 @@ impl SettingsView {
                 position_text,
                 duration_text,
                 progress,
+                ..
             } => {
                 // Use live cover palette when playing, or extract from the deterministic sample
                 // artwork buffer through the exact same `extract_ambient_palette` algorithm.

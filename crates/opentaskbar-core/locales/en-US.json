@@ -180,6 +180,7 @@
     "SettingDescDockScale": "Adjust the overall size of the dock and its icons.",
     "SettingDescDockIconScale": "Make dock icons larger or smaller without changing the dock itself.",
     "SettingDescAiUsageCompact": "Show AI limits as the logo and what is left of the 5 hour limit. Hover over one to expand it.",
+    "SettingDescMediaCompact": "Show the playing media as its album art and a sound wave. Hover over it to see the title, artist and time left.",
     "SettingDescDockIconPadding": "Adjust horizontal spacing between icons on the dock.",
     "SettingDescResetDockWidth": "Restore the dock width to its automatic default size.",
     "SettingDescLayoutFullWidth": "Stretch the dock across the full width of the monitor.",
@@ -838,6 +839,7 @@
   },
   "widgets": {
     "AiUsageCompact": "Compact AI usage",
+    "WidgetMediaCompact": "Compact media",
     "WidgetDeviceHeadset": "Headset",
     "WidgetDeviceGamepad": "Gamepad",
     "WidgetDeviceSpeaker": "Speaker",

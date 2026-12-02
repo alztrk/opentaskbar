@@ -858,6 +858,10 @@ unsafe extern "system" fn dock_wnd_proc(
             state.settle_live_resize();
             0
         }
+        WM_TIMER if wparam == TIMER_MEDIA_WAVE => {
+            state.step_media_wave();
+            0
+        }
         WM_TIMER if wparam == TIMER_DRAG_MERGE => {
             unsafe {
                 let _ = KillTimer(hwnd, TIMER_DRAG_MERGE);
@@ -1159,6 +1163,7 @@ unsafe extern "system" fn dock_wnd_proc(
                 KillTimer(hwnd, TIMER_HOTKEY_CAPTURE);
                 KillTimer(hwnd, TIMER_DRAG_MERGE);
                 KillTimer(hwnd, TIMER_WINDOW_CREATION);
+                KillTimer(hwnd, TIMER_MEDIA_WAVE);
                 WTSUnRegisterSessionNotification(hwnd);
                 if state.power_notify != 0 {
                     let _ = UnregisterPowerSettingNotification(state.power_notify);
