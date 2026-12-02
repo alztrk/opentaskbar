@@ -27,6 +27,10 @@ pub struct WidgetVisual {
     pub(crate) expand: f32,
     pub(crate) expand_velocity: f32,
     pub(crate) glass_hover: Option<GlassChipHover>,
+    /// Sound wave bars of a collapsed media chip; empty for every other chip.
+    pub(crate) wave_nodes: Vec<VisualNode>,
+    /// Top-left of the chip in window pixels, as last positioned.
+    pub(crate) wave_origin_px: Option<(f32, f32)>,
 }
 
 impl WidgetVisual {
@@ -954,6 +958,12 @@ pub struct DockState {
     pub(crate) size_settle_pending: bool,
     /// Mouse-over effects: the hovered icon's, plus any still playing out.
     pub(crate) hover_effects: Vec<HoverEffect>,
+    /// Bar heights (`0..=100`) of the collapsed media chip's sound wave.
+    pub(crate) media_wave_bars: [u8; 4],
+    /// Colour the wave bars were last drawn in.
+    pub(crate) media_wave_color: Option<(u8, u8, u8)>,
+    /// `TIMER_MEDIA_WAVE` is running.
+    pub(crate) media_wave_timer: bool,
     /// Rate-limits animation wake-ups to one per VSync frame (>=8 ms).
     pub(crate) last_animation_request: Option<Instant>,
     /// Dynamic Island page/expanded state (headless policy, shared with the dock host).
@@ -1454,6 +1464,9 @@ impl DockState {
             settings_reload_pending: false,
             size_settle_pending: false,
             hover_effects: Vec::new(),
+            media_wave_bars: [0; 4],
+            media_wave_color: None,
+            media_wave_timer: false,
             last_animation_request: None,
             island: IslandState::new(Vec::new()),
             scroll_offset: 0.0,

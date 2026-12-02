@@ -176,6 +176,7 @@
     "SettingDescDockScale": "调整 Dock 及其图标的整体大小。",
     "SettingDescDockIconScale": "放大或缩小停靠栏图标，而不改变停靠栏本身。",
     "SettingDescAiUsageCompact": "将 AI 限额显示为徽标和 5 小时限额的剩余量。将鼠标悬停在上面即可展开。",
+    "SettingDescMediaCompact": "将正在播放的媒体显示为专辑封面和声波。将鼠标悬停在上面可查看标题、艺术家和剩余时间。",
     "SettingDescDockIconPadding": "调整 Dock 上图标之间的水平间距。",
     "SettingDescResetDockWidth": "将 Dock 宽度重置为自动默认大小。",
     "SettingDescLayoutFullWidth": "将 Dock 拉伸至显示器全宽。",
@@ -817,6 +818,7 @@
   },
   "widgets": {
     "AiUsageCompact": "紧凑显示 AI 用量",
+    "WidgetMediaCompact": "紧凑媒体",
     "WidgetDeviceHeadset": "耳机",
     "WidgetDeviceGamepad": "游戏手柄",
     "WidgetDeviceSpeaker": "扬声器",

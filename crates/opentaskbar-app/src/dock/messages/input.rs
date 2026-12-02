@@ -329,6 +329,15 @@ impl DockState {
             let rel_x = (mx - rc.0) / fit;
             let w = ((rc.2 - rc.0) / fit).max(1.0);
             match id {
+                // The compact media chip shows its buttons once it is open.
+                "media"
+                    if self
+                        .widget_visuals
+                        .iter()
+                        .any(|wv| wv.id == id && wv.compact_dips > 0.0 && wv.expand < 0.98) =>
+                {
+                    None
+                }
                 "media" => {
                     let controls_l = w - 88.0;
                     if rel_x < controls_l {
