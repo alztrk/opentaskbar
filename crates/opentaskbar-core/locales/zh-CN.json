@@ -462,7 +462,7 @@
     "MirrorMainDock": "镜像主停靠栏",
     "MirrorMainDockDescription": "在其他显示器上使用主停靠栏的布局、固定应用和小组件。",
     "RevealDockOnWinKey": "按下 Windows 键时显示停靠栏",
-    "RevealDockOnWinKeyDescription": "启用自动隐藏时，轻按 Windows 键立即显示停靠栏。",
+    "RevealDockOnWinKeyDescription": "当停靠栏因自动隐藏或全屏应用而隐藏时，轻按 Windows 键可立即显示停靠栏。",
     "SecondaryAppsDescription": "选择在副显示器程序坞上显示的打开窗口。",
     "SecondaryAppsCurrent": "仅此显示器上的窗口",
     "SecondaryAppsAll": "所有打开的窗口",

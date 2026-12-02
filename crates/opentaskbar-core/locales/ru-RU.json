@@ -462,7 +462,7 @@
     "MirrorMainDock": "Дублировать основной док",
     "MirrorMainDockDescription": "Использовать оформление, закреплённые приложения и виджеты основного дока на других экранах.",
     "RevealDockOnWinKey": "Показывать док при нажатии клавиши Windows",
-    "RevealDockOnWinKeyDescription": "Сразу показывает скрытый док при одиночном нажатии клавиши Windows.",
+    "RevealDockOnWinKeyDescription": "Сразу показывает док при нажатии клавиши Windows, когда он скрыт при автоматическом скрытии или полноэкранным приложением.",
     "SecondaryAppsDescription": "Выберите, какие открытые окна отображать на дополнительных панелях.",
     "SecondaryAppsCurrent": "Только окна на этом мониторе",
     "SecondaryAppsAll": "Все открытые окна",

@@ -462,7 +462,7 @@
     "MirrorMainDock": "Hauptdock spiegeln",
     "MirrorMainDockDescription": "Layout, angeheftete Apps und Widgets des Hauptdocks auf anderen Bildschirmen anzeigen.",
     "RevealDockOnWinKey": "Dock beim Drücken der Windows-Taste anzeigen",
-    "RevealDockOnWinKeyDescription": "Zeigt das automatisch ausgeblendete Dock sofort an, wenn die Windows-Taste gedrückt wird.",
+    "RevealDockOnWinKeyDescription": "Zeigt das Dock sofort an, wenn die Windows-Taste gedrückt wird, während es durch automatisches Ausblenden oder eine Vollbild-App verborgen ist.",
     "SecondaryAppsDescription": "Festlegen, welche geöffneten Fenster auf weiteren Bildschirmen erscheinen.",
     "SecondaryAppsCurrent": "Nur Fenster auf diesem Bildschirm",
     "SecondaryAppsAll": "Alle geöffneten Fenster",

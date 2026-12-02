@@ -659,9 +659,12 @@ pub fn win_key_reveal_allowed(gate: bool, injected: bool, modifier: bool) -> boo
 }
 
 /// Single decision table for the Win-key reveal and its grace window: a Win tap
-/// only reveals an auto-hidden dock when the option is on *and* auto-hide is active.
-pub fn win_key_reveal_enabled(reveal_dock_on_win_key: bool, auto_hide: AutoHideMode) -> bool {
-    reveal_dock_on_win_key && auto_hide != AutoHideMode::Disabled
+/// reveals the dock whenever the option is on. Fullscreen apps suppress the dock
+/// in *every* `AutoHideMode` — including the default `AutoHideMode::Disabled` —
+/// so the reveal must work there too. The mode stays in the signature so call
+/// sites stay explicit about the policy they gate.
+pub fn win_key_reveal_enabled(reveal_dock_on_win_key: bool, _auto_hide: AutoHideMode) -> bool {
+    reveal_dock_on_win_key
 }
 
 /// Start flyout policy: when Start is open but the shell reposition thread could

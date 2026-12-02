@@ -326,8 +326,13 @@ fn search_hosts_are_classified_separately_from_start_hosts() {
     }
 }
 
+static GLOBAL_START_STATE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 #[test]
 fn mark_closed_window_clears_open_state_and_excludes_cloaked_handle() {
+    let _guard = GLOBAL_START_STATE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     reset();
     let hwnd = 0x00b5_05deusize;
     if let Ok(mut state) = STATE.lock() {
@@ -357,4 +362,79 @@ fn mark_closed_window_clears_open_state_and_excludes_cloaked_handle() {
         true
     ));
     reset();
+}
+
+#[test]
+fn auxiliary_empty_rect_window_does_not_replace_real_start_window_while_open() {
+    // While Start is open with a real non-empty window, an auxiliary 0x0 window
+    // must not overwrite the cached handle.
+    assert!(!should_replace_start_window(true, true, false));
+    // A fresh open or a real window replacing an earlier auxiliary window is allowed.
+    assert!(should_replace_start_window(false, true, false));
+    assert!(should_replace_start_window(true, false, true));
+    assert!(should_replace_start_window(true, true, true));
+    assert!(should_replace_start_window(true, false, false));
+}
+
+#[test]
+fn state_change_notifications_are_edge_triggered_and_handle_aware() {
+    // Genuine open and close transitions always notify.
+    assert!(should_notify_state_changed(false, true, 0, 0x1001));
+    assert!(should_notify_state_changed(true, false, 0x1001, 0));
+    // Repeated closed events (spurious auxiliary cloaks) must NOT notify.
+    assert!(!should_notify_state_changed(false, false, 0, 0));
+    assert!(!should_notify_state_changed(false, false, 0x1001, 0));
+    // Repeated open on the same HWND is deduplicated.
+    assert!(!should_notify_state_changed(true, true, 0x1001, 0x1001));
+    // A distinct non-zero Start HWND replacing an auxiliary window notifies.
+    assert!(should_notify_state_changed(true, true, 0x1001, 0x2002));
+    // Zero next HWND while staying open does not spuriously notify.
+    assert!(!should_notify_state_changed(true, true, 0x1001, 0));
+}
+
+#[test]
+fn win_key_reveal_is_suppressed_briefly_after_cloak_close() {
+    let closed = Instant::now();
+    assert!(!closed_within(None, closed, WIN_KEY_CLOSE_SUPPRESS_MS));
+    assert!(closed_within(
+        Some(closed),
+        closed,
+        WIN_KEY_CLOSE_SUPPRESS_MS
+    ));
+    assert!(closed_within(
+        Some(closed),
+        closed + Duration::from_millis(100),
+        WIN_KEY_CLOSE_SUPPRESS_MS
+    ));
+    assert!(closed_within(
+        Some(closed),
+        closed + Duration::from_millis(WIN_KEY_CLOSE_SUPPRESS_MS - 1),
+        WIN_KEY_CLOSE_SUPPRESS_MS
+    ));
+    assert!(!closed_within(
+        Some(closed),
+        closed + Duration::from_millis(WIN_KEY_CLOSE_SUPPRESS_MS),
+        WIN_KEY_CLOSE_SUPPRESS_MS
+    ));
+    assert!(!closed_within(
+        Some(closed),
+        closed + Duration::from_millis(500),
+        WIN_KEY_CLOSE_SUPPRESS_MS
+    ));
+}
+
+#[test]
+fn state_change_callback_swallows_panics_across_winevent_boundary() {
+    let _guard = GLOBAL_START_STATE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    fn panicking_subscriber(_open: bool, _hwnd: usize) {
+        panic!("simulated subscriber panic");
+    }
+
+    on_state_changed(panicking_subscriber);
+    notify_state_changed(true, 0x1234);
+    if let Ok(mut slot) = ON_STATE_CHANGED.lock() {
+        *slot = None;
+    }
 }

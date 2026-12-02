@@ -462,7 +462,7 @@
     "MirrorMainDock": "メイン ドックをミラーリング",
     "MirrorMainDockDescription": "他のディスプレイにもメイン ドックの配置、ピン留めアプリ、ウィジェットを表示します。",
     "RevealDockOnWinKey": "Windows キーを押したときにドックを表示",
-    "RevealDockOnWinKeyDescription": "自動非表示の有効時に Windows キーを単独で押すとドックを即座に表示します。",
+    "RevealDockOnWinKeyDescription": "自動非表示や全画面アプリによってドックが隠れているとき、Windows キーを押すとドックを即座に表示します。",
     "SecondaryAppsDescription": "サブディスプレイのドックに表示する開いているウィンドウを選択します。",
     "SecondaryAppsCurrent": "このディスプレイのウィンドウのみ",
     "SecondaryAppsAll": "すべての開いているウィンドウ",

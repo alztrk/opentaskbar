@@ -462,7 +462,7 @@
     "MirrorMainDock": "Дублювати основний док",
     "MirrorMainDockDescription": "Використовувати макет, закріплені програми та віджети основного дока на інших екранах.",
     "RevealDockOnWinKey": "Показувати док при натисканні клавіші Windows",
-    "RevealDockOnWinKeyDescription": "Миттєво показує прихований док після натискання клавіші Windows.",
+    "RevealDockOnWinKeyDescription": "Миттєво показує док під час натискання клавіші Windows, коли його приховано в режимі автоприховування або повноекранною програмою.",
     "SecondaryAppsDescription": "Виберіть вікна для відображення на додаткових панелях.",
     "SecondaryAppsCurrent": "Лише вікна на цьому моніторі",
     "SecondaryAppsAll": "Усі відкриті вікна",

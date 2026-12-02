@@ -147,7 +147,11 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
         &[
             ("AutoHide", "", "hide smart always never"),
             ("FocusMode", "", "focus mode minimal widgets"),
-            ("RevealDockOnWinKey", "", "windows key reveal show hotkey"),
+            (
+                "RevealDockOnWinKey",
+                "",
+                "windows key reveal show hotkey fullscreen",
+            ),
             ("CurrentDesktopOnly", "", "virtual desktop current only"),
             (
                 "PreviewsEnabled",

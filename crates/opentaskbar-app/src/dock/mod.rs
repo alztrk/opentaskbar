@@ -51,7 +51,7 @@ use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmFlush, DwmGetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    MONITOR_DEFAULTTONEAREST, MonitorFromWindow, ScreenToClient,
+    MONITOR_DEFAULTTONEAREST, MonitorFromPoint, MonitorFromWindow, ScreenToClient,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Power::{
@@ -231,6 +231,9 @@ const WM_APP_NOTIFICATION_BADGE: u32 = WM_APP + 7;
 const WM_APP_SHELL_FLYOUT: u32 = WM_APP + 8;
 /// Window enumeration reply ready; drain it without waiting for TIMER_POLL.
 const WM_APP_WINDOW_SNAPSHOT: u32 = WM_APP + 9;
+/// Start-menu state change posted from the WinEvent hook (WS-D): wakes hidden
+/// docks instantly on Start open/close and re-asserts the topmost Z-order.
+const WM_APP_START_MENU_STATE: u32 = WM_APP + 10;
 const WM_HOTKEY: u32 = 0x0312;
 const WM_CLOSE: u32 = 0x0010;
 const HOTKEY_LAUNCHER_ID: i32 = 0x4F01;

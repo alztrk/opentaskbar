@@ -462,7 +462,7 @@
     "MirrorMainDock": "Klonuj główny dok",
     "MirrorMainDockDescription": "Używaj układu, przypiętych aplikacji i widżetów głównego doku na pozostałych ekranach.",
     "RevealDockOnWinKey": "Pokaż dok po naciśnięciu klawisza Windows",
-    "RevealDockOnWinKeyDescription": "Natychmiast pokazuje automatycznie ukryty dok po naciśnięciu klawisza Windows.",
+    "RevealDockOnWinKeyDescription": "Natychmiast pokazuje dok po naciśnięciu klawisza Windows, gdy jest ukryty przez automatyczne ukrywanie lub aplikację w trybie pełnoekranowym.",
     "SecondaryAppsDescription": "Wybierz okna wyświetlane na dokach dodatkowych ekranów.",
     "SecondaryAppsCurrent": "Tylko okna na tym ekranie",
     "SecondaryAppsAll": "Wszystkie otwarte okna",

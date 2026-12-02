@@ -462,7 +462,7 @@
     "MirrorMainDock": "Duplica il dock principale",
     "MirrorMainDockDescription": "Usa layout, app aggiunte e widget del dock principale sugli altri schermi.",
     "RevealDockOnWinKey": "Mostra il dock premendo il tasto Windows",
-    "RevealDockOnWinKeyDescription": "Mostra subito il dock nascosto automaticamente quando si preme il tasto Windows.",
+    "RevealDockOnWinKeyDescription": "Mostra subito il dock quando si preme il tasto Windows mentre è nascosto dall'occultamento automatico o da un'app a schermo intero.",
     "SecondaryAppsDescription": "Scegli quali finestre aperte visualizzare sui dock secondari.",
     "SecondaryAppsCurrent": "Solo finestre su questo schermo",
     "SecondaryAppsAll": "Tutte le finestre aperte",

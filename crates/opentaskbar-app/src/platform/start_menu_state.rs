@@ -35,13 +35,14 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, HWND, LPARAM};
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, HWND, LPARAM, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetForegroundWindow, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
+    EnumWindows, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, IsWindow,
+    IsWindowVisible,
 };
 
 use opentaskbar_core::log;
@@ -129,6 +130,10 @@ static FOREGROUND_HOOK: AtomicIsize = AtomicIsize::new(0);
 static INSTALL: Mutex<()> = Mutex::new(());
 type OpenedCallback = fn(usize, usize) -> bool;
 static ON_OPENED: Mutex<Option<OpenedCallback>> = Mutex::new(None);
+/// State-change subscriber for the dock wake path (WS-D): `(menu just opened,
+/// Start HWND)` on a fresh open, `(menu closed, 0)` on a genuine dismissal.
+type StateChangedCallback = fn(bool, usize);
+static ON_STATE_CHANGED: Mutex<Option<StateChangedCallback>> = Mutex::new(None);
 /// One notification per HWND in an open session. Foreground and uncloak can
 /// arrive in either order, including more than 100 ms apart.
 static LAST_OPENED_NOTIFY: Mutex<Option<usize>> = Mutex::new(None);
@@ -500,8 +505,10 @@ fn cached_start_is_open() -> bool {
 // State transitions and public API.
 // ---------------------------------------------------------------------------
 
-fn mark_open() {
+fn mark_open() -> bool {
+    let mut transitioned = false;
     if let Ok(mut state) = STATE.lock() {
+        transitioned = !state.is_open;
         let (is_open, closed_at) = opened_state();
         state.is_open = is_open;
         state.closed_at = closed_at;
@@ -509,6 +516,7 @@ fn mark_open() {
         // UNCLOAKED event is the only signal that clears that exclusion.
         state.closed_window = 0;
     }
+    transitioned
 }
 
 /// Cloak is authoritative and always refreshes the dismissal timestamp, even
@@ -522,34 +530,126 @@ pub fn mark_closed() {
     }
 }
 
+/// Suppression window (ms) after a genuine Start-menu cloak dismissal during
+/// which a late `WM_APP_WINKEY_REVEAL` (from pressing Win a second time to
+/// close Start) must not re-arm a fresh grace flash over a fullscreen app.
+pub(crate) const WIN_KEY_CLOSE_SUPPRESS_MS: u64 = 250;
+
+/// Pure check: true when Start was dismissed via a real cloak within `window_ms`
+/// of `now`. Used to break the cross-hook race between `EVENT_OBJECT_CLOAKED`
+/// and a closing `Win` keyup.
+#[must_use]
+pub(crate) fn closed_within(closed_at: Option<Instant>, now: Instant, window_ms: u64) -> bool {
+    closed_at.is_some_and(|at| now.saturating_duration_since(at) < Duration::from_millis(window_ms))
+}
+
+/// True when Start just dismissed via a real cloak within
+/// `WIN_KEY_CLOSE_SUPPRESS_MS`.
+#[must_use]
+pub fn closed_recently(now: Instant) -> bool {
+    let closed_at = STATE.lock().ok().and_then(|state| state.closed_at);
+    closed_within(closed_at, now, WIN_KEY_CLOSE_SUPPRESS_MS)
+}
+
+/// Edge-triggered notification policy for `on_state_changed`:
+/// - fires on every genuine open/close transition (`was_open != is_open`), and
+/// - fires while open when a distinct non-zero Start HWND replaces the previous
+///   handle (so a real Start window on Monitor 2 still wakes its dock if an
+///   auxiliary CoreWindow uncloaked first).
+///
+/// Repeated open/close events with no state or handle change are suppressed.
+#[must_use]
+pub(crate) const fn should_notify_state_changed(
+    was_open: bool,
+    is_open: bool,
+    previous_hwnd: usize,
+    next_hwnd: usize,
+) -> bool {
+    if was_open != is_open {
+        return true;
+    }
+    is_open && next_hwnd != 0 && next_hwnd != previous_hwnd
+}
+
 /// Records a verified close for `hwnd` from `close_start`, clearing the cached
 /// open flag and excluding that cloaked handle from live open checks so the
 /// Start button cannot remain stuck thinking Start is still open.
 pub fn mark_closed_window(hwnd: usize) {
     clear_open_notification();
     clear_pressed_origin();
+    let mut was_open = false;
     if let Ok(mut state) = STATE.lock() {
+        was_open = state.is_open;
         state.is_open = false;
         state.closed_at = Some(Instant::now());
         if hwnd != 0 {
             state.closed_window = hwnd;
         }
     }
+    if should_notify_state_changed(was_open, false, 0, 0) {
+        notify_state_changed(false, 0);
+    }
 }
 
 /// Foreground moved away from Start: clear the cached flag only. No grace stamp
-/// is created here, so a later press is not mistaken for a reopen.
-fn mark_foreground_inactive() {
+/// is created here, so a later press is not mistaken for a reopen. Returns
+/// `true` when the cached open state actually transitioned `true -> false`.
+fn mark_foreground_inactive() -> bool {
+    let mut transitioned = false;
     if let Ok(mut state) = STATE.lock() {
+        transitioned = state.is_open;
         let (is_open, closed_at) = foreground_closed_state(state.closed_at);
         state.is_open = is_open;
         state.closed_at = closed_at;
     }
+    transitioned
 }
 
-fn remember_start_window(hwnd: HWND) {
+/// Pure guard preventing an empty-rect `(0, 0, 0, 0)` auxiliary
+/// `StartMenuExperienceHost` CoreWindow that uncloaks *after* the real Start
+/// window from overwriting the cached `start_window` handle and losing
+/// multi-monitor scoping.
+#[must_use]
+pub(crate) const fn should_replace_start_window(
+    was_open: bool,
+    current_has_rect: bool,
+    next_has_rect: bool,
+) -> bool {
+    !(was_open && current_has_rect && !next_has_rect)
+}
+
+fn window_has_non_empty_rect(hwnd: usize) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    let handle = hwnd as HWND;
+    // SAFETY: read-only Win32 queries on a shell window handle.
+    unsafe {
+        if IsWindow(handle) == 0 {
+            return false;
+        }
+        let mut rc: RECT = std::mem::zeroed();
+        GetWindowRect(handle, &mut rc) != 0 && rc.right > rc.left && rc.bottom > rc.top
+    }
+}
+
+/// Records `hwnd` as the active Start window unless Start is already open with
+/// a live non-empty window and `hwnd` is a zero-sized auxiliary CoreWindow.
+/// Returns `(previous_hwnd, effective_active_hwnd)`.
+fn remember_start_window(hwnd: HWND) -> (usize, usize) {
+    let next = hwnd as usize;
+    let next_has_rect = window_has_non_empty_rect(next);
     if let Ok(mut state) = STATE.lock() {
-        state.start_window = hwnd as usize;
+        let prev = state.start_window;
+        let current_has_rect = prev != 0 && prev != next && window_has_non_empty_rect(prev);
+        if should_replace_start_window(state.is_open, current_has_rect, next_has_rect) {
+            state.start_window = next;
+            (prev, next)
+        } else {
+            (prev, prev)
+        }
+    } else {
+        (0, next)
     }
 }
 
@@ -559,6 +659,27 @@ fn remember_start_window(hwnd: HWND) {
 pub fn on_opened(cb: fn(usize, usize) -> bool) {
     if let Ok(mut callback) = ON_OPENED.lock() {
         *callback = Some(cb);
+    }
+}
+
+/// Registers the callback fired when the cached Start-menu open state changes:
+/// `(true, Start HWND)` on a fresh open, `(false, 0)` on a genuine close. Used
+/// by the dock to wake hidden docks immediately on Start open/close (WS-D),
+/// including when an elevated fullscreen app's UIPI block keeps the low-level
+/// keyboard hook from ever delivering the Win tap.
+pub fn on_state_changed(cb: fn(bool, usize)) {
+    if let Ok(mut callback) = ON_STATE_CHANGED.lock() {
+        *callback = Some(cb);
+    }
+}
+
+/// Fires the registered state-change subscriber. Runs inside `catch_unwind` so
+/// a panicking callback can never unwind across the WinEvent boundary.
+fn notify_state_changed(open: bool, hwnd: usize) {
+    let callback = ON_STATE_CHANGED.lock().ok().and_then(|slot| *slot);
+    if let Some(cb) = callback {
+        // Never unwind across the WinEvent boundary.
+        let _ = catch_unwind(|| cb(open, hwnd));
     }
 }
 
@@ -643,9 +764,14 @@ unsafe extern "system" fn on_cloak_event(
         if event_type == EVENT_OBJECT_UNCLOAKED {
             // Win10 animates from a tiny rect: accept the event on process
             // identity alone instead of discarding it via a rect>100 filter.
-            remember_start_window(hwnd);
+            let (prev_hwnd, active_hwnd) = remember_start_window(hwnd);
             notify_opened(hwnd as usize);
-            mark_open();
+            // Notify on a fresh open (false -> true) or when a distinct Start
+            // HWND replaces an earlier auxiliary window while open.
+            let was_open = !mark_open();
+            if should_notify_state_changed(was_open, true, prev_hwnd, active_hwnd) {
+                notify_state_changed(true, active_hwnd);
+            }
             return;
         }
         if event_type == EVENT_OBJECT_CLOAKED {
@@ -663,18 +789,25 @@ unsafe extern "system" fn on_cloak_event(
                 cloak_transition_with(Instant::now(), other.is_some(), || {
                     opentaskbar_shell::flyout_reposition::mark_closed()
                 });
-            if let Some(hwnd) = other {
-                remember_start_window(hwnd as HWND);
+            let (prev_hwnd, next_hwnd) = if let Some(other_hwnd) = other {
+                remember_start_window(other_hwnd as HWND)
             } else {
                 clear_open_notification();
                 clear_pressed_origin();
-            }
+                (start_window(), 0)
+            };
+            let mut was_open = false;
             if let Ok(mut state) = STATE.lock() {
+                was_open = state.is_open;
                 state.is_open = is_open;
                 state.closed_at = closed_at;
                 // Exclude this cloaked handle from live open checks until it
                 // uncloaks again, so a real dismissal still toggles correctly.
                 state.closed_window = if is_open { 0 } else { hwnd as usize };
+            }
+            let effective_next = if is_open { next_hwnd } else { 0 };
+            if should_notify_state_changed(was_open, is_open, prev_hwnd, effective_next) {
+                notify_state_changed(is_open, effective_next);
             }
         }
     }
@@ -706,12 +839,17 @@ unsafe extern "system" fn on_foreground_event(
     }
     let is_start = is_start_menu_process(hwnd) && is_on_screen(hwnd);
     if is_start {
-        remember_start_window(hwnd);
+        let (prev_hwnd, active_hwnd) = remember_start_window(hwnd);
         // Some shell builds show Start without a matching uncloak event.
         // The same session gate prevents a later uncloak cancelling this work.
         notify_opened(hwnd as usize);
+        let was_open = !mark_open();
+        if should_notify_state_changed(was_open, true, prev_hwnd, active_hwnd) {
+            notify_state_changed(true, active_hwnd);
+        }
+    } else {
+        on_foreground_changed(false);
     }
-    on_foreground_changed(is_start);
 }
 
 fn install_hook_handle(min: u32, max: u32, callback: WinEventProc, slot: &AtomicIsize) {
@@ -793,9 +931,15 @@ pub fn is_open_now() -> bool {
 /// here: only a real CLOAKED event may create the dismissal grace window.
 pub fn on_foreground_changed(is_start_menu: bool) {
     if is_start_menu {
-        mark_open();
+        // A fresh open (false -> true) notifies the dock wake path; repeated
+        // foreground events within an open session stay deduplicated.
+        if mark_open() {
+            notify_state_changed(true, start_window());
+        }
     } else if !is_start_menu_open_now() {
-        mark_foreground_inactive();
+        if mark_foreground_inactive() {
+            notify_state_changed(false, 0);
+        }
         clear_open_notification();
     }
 }

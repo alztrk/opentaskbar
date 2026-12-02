@@ -462,7 +462,7 @@
     "MirrorMainDock": "Hoofddock spiegelen",
     "MirrorMainDockDescription": "Gebruik de indeling, vastgezette apps en widgets van het hoofddock op andere schermen.",
     "RevealDockOnWinKey": "Dock tonen bij indrukken van Windows-toets",
-    "RevealDockOnWinKeyDescription": "Toont het automatisch verborgen dock direct wanneer je op de Windows-toets tikt.",
+    "RevealDockOnWinKeyDescription": "Toont het dock direct wanneer je op de Windows-toets tikt terwijl het verborgen is door automatisch verbergen of een app op volledig scherm.",
     "SecondaryAppsDescription": "Kies welke geopende vensters op secundaire docks worden weergegeven.",
     "SecondaryAppsCurrent": "Alleen vensters op dit scherm",
     "SecondaryAppsAll": "Alle geopende vensters",

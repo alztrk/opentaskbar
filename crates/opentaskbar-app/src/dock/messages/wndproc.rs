@@ -507,10 +507,58 @@ pub unsafe extern "system" fn wnd_proc(
             0
         }
         WM_APP_WINKEY_REVEAL => {
-            if WIN_KEY_REVEAL_GATE.load(Ordering::Relaxed) {
-                state.arm_win_key_reveal();
+            if state.is_suspended() {
+                return 0;
+            }
+            let now = Instant::now();
+            // Refresh fullscreen state immediately before monitor scoping so a
+            // newly launched fullscreen app is never missed by the 1 s throttle.
+            state.refresh_fullscreen_state_now(now);
+            if WIN_KEY_REVEAL_GATE.load(Ordering::Relaxed)
+                && !crate::platform::start_menu_state::closed_recently(now)
+            {
+                // Multi-monitor scoping: prefer the monitor snapshotted on Win
+                // *keydown* (in `wparam`, before Shell/Start steals foreground),
+                // falling back to the live foreground/cursor monitor if `0`.
+                let target_monitor = if wparam != 0 {
+                    wparam
+                } else {
+                    foreground_monitor_or_cursor_fallback()
+                };
+                if crate::dock::autohide::should_arm_win_key_reveal_on_monitor(
+                    state.fullscreen_on_own_monitor,
+                    target_monitor,
+                    state.monitor.handle,
+                ) {
+                    state.arm_win_key_reveal();
+                }
             }
             state.evaluate_auto_hide();
+            if !state.target_hidden {
+                // Re-assert top-of-topmost Z-order so a dock revealed from
+                // `SW_HIDE` over a fullscreen app or Start does not stay buried.
+                state.raise_dock_topmost();
+            }
+            0
+        }
+        WM_APP_START_MENU_STATE => {
+            if state.is_suspended() {
+                return 0;
+            }
+            // Posted by `notify_start_menu_state_changed` from the Start-menu
+            // WinEvent hook: wakes hidden docks instantly on Start open/close.
+            let open = wparam != 0;
+            if !open {
+                // Dismissing Start (clicking the fullscreen app, tapping Win
+                // again) ends the hold immediately, while a fresh Win tap with
+                // Start closed still gets the full grace window.
+                state.win_key_reveal_until = None;
+            }
+            state.evaluate_auto_hide();
+            if open && !state.target_hidden {
+                // Promote to top-of-topmost right after Start finishes uncloaking.
+                state.raise_dock_topmost();
+            }
             0
         }
         WM_APP_EDGE_REVEAL => {
@@ -1758,6 +1806,9 @@ impl DockState {
                     self.set_target_hidden(false);
                 }
                 self.evaluate_auto_hide();
+                if !self.target_hidden {
+                    self.raise_dock_topmost();
+                }
             }
             VK_ESCAPE => {
                 if self.cancel_widget_or_stack_drag() {

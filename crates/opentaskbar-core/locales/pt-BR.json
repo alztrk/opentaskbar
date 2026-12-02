@@ -462,7 +462,7 @@
     "MirrorMainDock": "Espelhar o dock principal",
     "MirrorMainDockDescription": "Usa o layout, os aplicativos fixados e os widgets do dock principal em outras telas.",
     "RevealDockOnWinKey": "Mostrar o dock ao pressionar a tecla Windows",
-    "RevealDockOnWinKeyDescription": "Mostra imediatamente o dock oculto automaticamente ao tocar na tecla Windows.",
+    "RevealDockOnWinKeyDescription": "Mostra imediatamente o dock ao tocar na tecla Windows quando ele está oculto pelo modo de ocultar automaticamente ou por um aplicativo em tela cheia.",
     "SecondaryAppsDescription": "Escolha quais janelas abertas aparecem nos docks secundários.",
     "SecondaryAppsCurrent": "Apenas janelas nesta tela",
     "SecondaryAppsAll": "Todas as janelas abertas",

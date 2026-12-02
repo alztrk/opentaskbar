@@ -320,6 +320,104 @@ pub(crate) const fn edge_reveal_requested(
     at_edge && target_hidden && !fullscreen_on_own_monitor
 }
 
+/// Pure check: true only when a window rect has positive width and height.
+/// Auxiliary `StartMenuExperienceHost` CoreWindows can briefly report a
+/// `(0, 0, 0, 0)` rect whose origin maps to the primary monitor via
+/// `MonitorFromWindow`; rejecting empty rects prevents poisoning Monitor 2.
+#[must_use]
+pub(crate) const fn window_rect_is_non_empty(left: i32, top: i32, right: i32, bottom: i32) -> bool {
+    right > left && bottom > top
+}
+
+/// Resolves the monitor hosting a live, non-empty HWND, returning `0` (unknown)
+/// for dead or zero-sized auxiliary shell windows.
+#[must_use]
+fn live_window_monitor(hwnd: usize) -> usize {
+    if hwnd == 0 {
+        return 0;
+    }
+    let handle = hwnd as HWND;
+    // SAFETY: read-only Win32 window queries for a cached shell HWND.
+    unsafe {
+        if IsWindow(handle) == 0 {
+            return 0;
+        }
+        let mut rc: RECT = std::mem::zeroed();
+        if GetWindowRect(handle, &mut rc) == 0
+            || !window_rect_is_non_empty(rc.left, rc.top, rc.right, rc.bottom)
+        {
+            return 0;
+        }
+        MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST) as usize
+    }
+}
+
+/// True when the Start menu is open on the dock's own monitor. A closed menu
+/// never matches. The `0` handles cover the synthetic single-monitor fallback
+/// and an unknown Start HWND monitor: both match rather than dead-lock the
+/// Win-key hold for every single-monitor user.
+#[must_use]
+pub(crate) const fn start_menu_matches_monitor(
+    start_menu_open: bool,
+    start_monitor: usize,
+    dock_monitor: usize,
+) -> bool {
+    if !start_menu_open {
+        return false;
+    }
+    dock_monitor == 0 || start_monitor == 0 || start_monitor == dock_monitor
+}
+
+/// Win-key hold: the short grace window or an open Start menu on this dock's
+/// monitor keeps the dock revealed for the whole menu session, but only while
+/// the setting is on. Holding through the open Start session also covers the
+/// UIPI fallback — an elevated fullscreen app can block the low-level keyboard
+/// hook entirely, while the WinEvent Start hook still fires — and the Windows 11
+/// bottom-center Start that never anchors above the dock.
+#[must_use]
+pub(crate) const fn effective_win_key_hold(
+    reveal_dock_on_win_key: bool,
+    win_key_grace_active: bool,
+    start_menu_open_on_own_monitor: bool,
+) -> bool {
+    reveal_dock_on_win_key && (win_key_grace_active || start_menu_open_on_own_monitor)
+}
+
+/// Multi-monitor scoping for the Win-key reveal: a dock that is not
+/// fullscreen-suppressed arms exactly as before. A fullscreen-suppressed dock
+/// only arms when the monitor that received the Win tap (the foreground
+/// window's, else the cursor's) is its own, so pressing Win on Monitor 2 never
+/// flashes the dock over a fullscreen game on Monitor 1.
+#[must_use]
+pub(crate) const fn should_arm_win_key_reveal_on_monitor(
+    fullscreen_on_own_monitor: bool,
+    target_monitor: usize,
+    dock_monitor: usize,
+) -> bool {
+    if !fullscreen_on_own_monitor {
+        return true;
+    }
+    dock_monitor == 0 || target_monitor == 0 || target_monitor == dock_monitor
+}
+
+/// Revealed-guard arming: the 200 ms guard must also tick for a dock revealed
+/// over a fullscreen app while auto-hide is `Disabled`, or while an active
+/// Win-key hold is in effect, so the dock re-hides cleanly once Start closes
+/// and the grace expires. A hiding/hidden dock never needs the guard.
+#[must_use]
+pub(crate) const fn should_arm_revealed_guard(
+    auto_hide: AutoHideMode,
+    target_hidden: bool,
+    fullscreen_on_own_monitor: bool,
+    win_key_hold_active: bool,
+) -> bool {
+    // `matches!` keeps this `const fn`: `AutoHideMode`'s PartialEq is not const.
+    !target_hidden
+        && (!matches!(auto_hide, AutoHideMode::Disabled)
+            || fullscreen_on_own_monitor
+            || win_key_hold_active)
+}
+
 impl DockState {
     pub(crate) fn evaluate_auto_hide(&mut self) {
         self.evaluate_auto_hide_inner(true);
@@ -360,15 +458,21 @@ impl DockState {
             .last_fullscreen_scan
             .is_none_or(|t| now.saturating_duration_since(t) >= layout::OVERLAP_SCAN_MIN_INTERVAL)
         {
-            self.last_fullscreen_scan = Some(now);
-            let was_hidden = self.fullscreen_on_own_monitor;
-            self.fullscreen_on_own_monitor = win32::is_any_fullscreen_on_monitor(&self.monitor);
-            if self.fullscreen_on_own_monitor && !was_hidden {
-                // A modal picker covers the game while its window is alive.
-                window_picker::request_close_all();
-            }
-            self.refresh_fullscreen_any_monitor();
+            self.refresh_fullscreen_state_now(now);
         }
+    }
+
+    /// Unthrottled fullscreen refresh for explicit, debounced user gestures
+    /// (`WM_APP_WINKEY_REVEAL`) so monitor scoping never reads a stale flag.
+    pub(crate) fn refresh_fullscreen_state_now(&mut self, now: Instant) {
+        self.last_fullscreen_scan = Some(now);
+        let was_hidden = self.fullscreen_on_own_monitor;
+        self.fullscreen_on_own_monitor = win32::is_any_fullscreen_on_monitor(&self.monitor);
+        if self.fullscreen_on_own_monitor && !was_hidden {
+            // A modal picker covers the game while its window is alive.
+            window_picker::request_close_all();
+        }
+        self.refresh_fullscreen_any_monitor();
     }
 
     /// Refreshes the native-only multi-monitor coverage input.
@@ -433,12 +537,10 @@ impl DockState {
                 .and_then(|p| p.try_borrow().ok())
                 .is_some_and(|p| p.is_visible() || p.is_pointer_inside());
 
-        let win_key_hold = win_key_reveal_enabled(
+        let win_key_grace_active = win_key_reveal_enabled(
             self.settings.reveal_dock_on_win_key,
             self.settings.auto_hide,
-        ) && self
-            .win_key_reveal_until
-            .is_some_and(|until| Instant::now() < until);
+        ) && self.win_key_reveal_until.is_some_and(|until| now < until);
         let edge = effective_edge(&self.settings);
         let mut pt = POINT { x: 0, y: 0 };
         let at_edge = unsafe { GetCursorPos(&mut pt) != 0 }
@@ -469,6 +571,24 @@ impl DockState {
         // Cached state only: `is_open_now()` walks windows and is reserved for
         // the WinEvent hook, where it does not block the UI thread.
         let start_menu_open = crate::platform::start_menu_state::is_open();
+        // Cheap scoping: validate the cached Start HWND has a live, non-empty
+        // rect before `MonitorFromWindow`, and only while Start is open.
+        let start_monitor = if start_menu_open {
+            live_window_monitor(crate::platform::start_menu_state::start_window())
+        } else {
+            0
+        };
+        let start_menu_open_on_own_monitor =
+            start_menu_matches_monitor(start_menu_open, start_monitor, self.monitor.handle);
+        // Start staying open on this monitor holds the reveal for the whole menu
+        // session — covering the unanchorable Windows 11 Start, and the UIPI
+        // fallback where an elevated fullscreen app blocks the keyboard hook and
+        // `win_key_grace_active` never arms.
+        let win_key_hold = effective_win_key_hold(
+            self.settings.reveal_dock_on_win_key,
+            win_key_grace_active,
+            start_menu_open_on_own_monitor,
+        );
         let anchor_pending = opentaskbar_shell::flyout_reposition::anchor_pending();
         if allow_cross_process
             && (anchor_pending != self.last_anchor_pending
@@ -490,7 +610,7 @@ impl DockState {
             || self.resize_drag.is_some()
             || self.scroll_pan.is_some();
         let start_fallback = start_menu_hide_fallback(
-            start_menu_open,
+            start_menu_open_on_own_monitor,
             anchored,
             anchor_pending,
             self.settings.auto_hide,
@@ -502,7 +622,7 @@ impl DockState {
             pointer_busy,
             at_edge,
             overlap,
-            start_menu_open,
+            start_menu_open_on_own_monitor,
             interaction_locked,
             win_key_hold,
         );
@@ -515,8 +635,15 @@ impl DockState {
         self.set_target_hidden(should_hide);
         self.sync_window_input_and_visibility();
         // 200 ms revealed guard: catches missed WM_MOUSELEAVE and foreground shifts.
+        // A dock revealed over a fullscreen app with auto-hide `Disabled` also
+        // arms, so the guard re-hides it once Start closes and the grace expires.
         unsafe {
-            if self.settings.auto_hide != AutoHideMode::Disabled && !self.target_hidden {
+            if should_arm_revealed_guard(
+                self.settings.auto_hide,
+                self.target_hidden,
+                self.fullscreen_on_own_monitor,
+                win_key_hold,
+            ) {
                 SetTimer(
                     self.hwnd as HWND,
                     TIMER_REVEALED_GUARD,
@@ -664,7 +791,6 @@ impl DockState {
         if want_hidden && !was_hidden {
             self.clear_transient_input_for_hide(hwnd);
         }
-
         let mut native = self.native_window;
         native.reconcile(
             desired,
@@ -680,6 +806,12 @@ impl DockState {
             },
         );
         self.native_window = native;
+        if was_hidden && self.native_window.visibility == NativeDockVisibility::Interactive {
+            // Revealing from `SW_HIDE` over a fullscreen app, a maximized window
+            // or the Start menu: re-assert the topmost band right away so the
+            // dock lands on top of the Z-order without stealing keyboard focus.
+            self.raise_dock_topmost();
+        }
     }
 
     /// Drops the cached native state so the next sync re-applies it from scratch.
@@ -692,6 +824,29 @@ impl DockState {
         // SAFETY: `self.hwnd` is this dock's live HWND on the owning UI thread.
         let currently_hidden = self.hwnd != 0 && unsafe { IsWindowVisible(self.hwnd as HWND) == 0 };
         self.native_window.invalidate(currently_hidden);
+    }
+
+    /// Re-asserts `HWND_TOPMOST` membership and promotes the dock to the top of
+    /// the topmost band (`HWND_TOP`) without activating it or flickering through
+    /// `HWND_NOTOPMOST`. Never raises a hiding/hidden dock: a tucked or
+    /// fullscreen-suppressed HWND must stay out of Z-order (PR #243).
+    pub(crate) fn raise_dock_topmost(&self) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            HWND_TOP, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+            SetWindowPos,
+        };
+        if self.hwnd == 0 || self.target_hidden {
+            return;
+        }
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        // SAFETY: `self.hwnd` is this dock's live HWND on the owning UI thread;
+        // `HWND_TOPMOST` ensures topmost band membership and `HWND_TOP` promotes
+        // an already-topmost window above peer topmost windows without moving,
+        // resizing, activating, or disturbing owned popups.
+        unsafe {
+            SetWindowPos(self.hwnd as HWND, HWND_TOPMOST, 0, 0, 0, 0, flags);
+            SetWindowPos(self.hwnd as HWND, HWND_TOP, 0, 0, 0, 0, flags);
+        }
     }
 
     /// Updates `self.target_hidden` while keeping `HIDDEN_DOCK_COUNT` synchronized.
@@ -1173,6 +1328,20 @@ mod tests {
     }
 
     #[test]
+    fn win_key_reveal_enabled_truth_table() {
+        // Fullscreen suppression applies in every mode (including the default
+        // Disabled), so the reveal must be gated by the setting alone.
+        for mode in [
+            AutoHideMode::Disabled,
+            AutoHideMode::Smart,
+            AutoHideMode::Always,
+        ] {
+            assert!(win_key_reveal_enabled(true, mode));
+            assert!(!win_key_reveal_enabled(false, mode));
+        }
+    }
+
+    #[test]
     fn multi_monitor_caches_and_edges_stay_independent() {
         let left_vertical = monitor(10, -1080, -300, 0, 1620);
         let mut primary = monitor(20, 0, 0, 2560, 1440);
@@ -1359,6 +1528,277 @@ mod tests {
             false,
             false,
             true,
+        ));
+    }
+
+    #[test]
+    fn effective_win_key_hold_truth_table() {
+        // The setting is the master gate in every combination.
+        assert!(!effective_win_key_hold(false, true, true));
+        assert!(!effective_win_key_hold(false, false, false));
+        // Grace window alone keeps the reveal alive.
+        assert!(effective_win_key_hold(true, true, false));
+        // Start open on the dock's monitor holds the reveal even after the
+        // 600 ms grace expired (or never armed under a UIPI block).
+        assert!(effective_win_key_hold(true, false, true));
+        // Neither grace nor an open Start menu: no hold.
+        assert!(!effective_win_key_hold(true, false, false));
+    }
+
+    #[test]
+    fn start_menu_matches_monitor_scopes_the_hold() {
+        // Closed menu never matches, regardless of handles.
+        assert!(!start_menu_matches_monitor(false, 10, 10));
+        assert!(!start_menu_matches_monitor(false, 0, 0));
+        // Same monitor matches.
+        assert!(start_menu_matches_monitor(true, 10, 10));
+        // Different monitor does not.
+        assert!(!start_menu_matches_monitor(true, 20, 10));
+        // Single-monitor synthetic fallback and unknown Start HWND match.
+        assert!(start_menu_matches_monitor(true, 10, 0));
+        assert!(start_menu_matches_monitor(true, 0, 10));
+    }
+
+    #[test]
+    fn win_key_reveal_arms_only_on_the_target_monitor_in_fullscreen() {
+        // Non-fullscreen docks arm exactly as before.
+        assert!(should_arm_win_key_reveal_on_monitor(false, 20, 10));
+        assert!(should_arm_win_key_reveal_on_monitor(false, 10, 10));
+        // Fullscreen on Monitor 1: the dock there arms, Monitor 2's does not.
+        assert!(should_arm_win_key_reveal_on_monitor(true, 10, 10));
+        assert!(!should_arm_win_key_reveal_on_monitor(true, 20, 10));
+        // Synthetic single-monitor fallback and unknown target arm.
+        assert!(should_arm_win_key_reveal_on_monitor(true, 10, 0));
+        assert!(should_arm_win_key_reveal_on_monitor(true, 0, 10));
+    }
+
+    #[test]
+    fn revealed_guard_arms_for_fullscreen_and_win_key_reveals() {
+        // Disabled on the desktop: nothing to guard.
+        assert!(!should_arm_revealed_guard(
+            AutoHideMode::Disabled,
+            false,
+            false,
+            false
+        ));
+        // Disabled but revealed over a fullscreen app: guard must tick so the
+        // dock re-hides once Start closes and the grace expires.
+        assert!(should_arm_revealed_guard(
+            AutoHideMode::Disabled,
+            false,
+            true,
+            false
+        ));
+        // Disabled on the desktop but held by the Win-key grace/Start session.
+        assert!(should_arm_revealed_guard(
+            AutoHideMode::Disabled,
+            false,
+            false,
+            true
+        ));
+        // Smart/Always revealed docks keep the existing guard behaviour.
+        assert!(should_arm_revealed_guard(
+            AutoHideMode::Smart,
+            false,
+            false,
+            false
+        ));
+        assert!(should_arm_revealed_guard(
+            AutoHideMode::Always,
+            false,
+            false,
+            false
+        ));
+        // A hiding/hidden dock never needs the guard.
+        assert!(!should_arm_revealed_guard(
+            AutoHideMode::Always,
+            true,
+            true,
+            true
+        ));
+    }
+
+    #[test]
+    fn fullscreen_disabled_mode_reveals_on_win_key_then_rehides() {
+        let hold = effective_win_key_hold(true, true, true);
+        assert!(!resolve_auto_hide_should_hide(
+            AutoHideMode::Disabled,
+            true,
+            false,
+            false,
+            false,
+            true,
+            true,
+            false,
+            hold,
+        ));
+        // Start closed and grace expired: fullscreen suppression wins again.
+        assert!(resolve_auto_hide_should_hide(
+            AutoHideMode::Disabled,
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+        ));
+    }
+
+    #[test]
+    fn fullscreen_smart_always_stay_revealed_while_start_is_open() {
+        for mode in [AutoHideMode::Smart, AutoHideMode::Always] {
+            // Grace expired (600 ms) but Start is still open on this monitor.
+            let hold = effective_win_key_hold(true, false, true);
+            assert!(!resolve_auto_hide_should_hide(
+                mode, true, false, false, false, true, true, false, hold,
+            ));
+            // Start closes: the fullscreen app hides the dock again.
+            assert!(resolve_auto_hide_should_hide(
+                mode, true, false, false, false, false, false, false, false,
+            ));
+        }
+    }
+
+    #[test]
+    fn maximized_unanchored_start_keeps_dock_revealed_until_close() {
+        for mode in [AutoHideMode::Smart, AutoHideMode::Always] {
+            // Maximized window overlaps the dock (overlap=true), Start could not
+            // be anchored (fallback=true) but the Win-key hold is active.
+            let hold = effective_win_key_hold(true, false, true);
+            assert!(!resolve_auto_hide_should_hide(
+                mode, false, true, false, false, true, true, false, hold,
+            ));
+            // Start closes while the maximized window remains: overlap/Always
+            // hides the dock again (start_fallback=false, start_menu_open=false).
+            assert!(resolve_auto_hide_should_hide(
+                mode, false, false, false, false, true, false, false, false,
+            ));
+        }
+    }
+
+    #[test]
+    fn composed_start_menu_policy_matrix_scopes_monitors_and_settings() {
+        // Composes `start_menu_matches_monitor` + `effective_win_key_hold` +
+        // `start_menu_hide_fallback` + `resolve_auto_hide_should_hide` end-to-end.
+        const OWN_MON: usize = 10;
+        const OTHER_MON: usize = 20;
+
+        for mode in [
+            AutoHideMode::Disabled,
+            AutoHideMode::Smart,
+            AutoHideMode::Always,
+        ] {
+            for (fullscreen, overlap) in [(true, true), (false, true), (false, false)] {
+                for (start_open, start_mon) in [(true, OWN_MON), (true, OTHER_MON), (false, 0)] {
+                    for reveal_on in [true, false] {
+                        let start_on_own =
+                            start_menu_matches_monitor(start_open, start_mon, OWN_MON);
+                        let hold = effective_win_key_hold(reveal_on, false, start_on_own);
+                        // Unanchored Start (`anchored=false, pending=false`) on own monitor.
+                        let fallback = start_menu_hide_fallback(start_on_own, false, false, mode);
+                        let should_hide = resolve_auto_hide_should_hide(
+                            mode,
+                            fullscreen,
+                            fallback,
+                            false,
+                            false,
+                            overlap,
+                            start_on_own,
+                            false,
+                            hold,
+                        );
+                        let expected_hide = if hold {
+                            false
+                        } else if fullscreen || fallback {
+                            true
+                        } else {
+                            match mode {
+                                AutoHideMode::Disabled => false,
+                                AutoHideMode::Smart => overlap && !start_on_own,
+                                AutoHideMode::Always => !start_on_own,
+                            }
+                        };
+                        assert_eq!(
+                            should_hide, expected_hide,
+                            "mode={mode:?} fs={fullscreen} ov={overlap} open={start_open} mon={start_mon} reveal={reveal_on}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn start_menu_on_other_monitor_does_not_hold_this_dock() {
+        let on_own = start_menu_matches_monitor(true, 20, 10);
+        assert!(!on_own);
+        let hold = effective_win_key_hold(true, false, on_own);
+        assert!(!hold);
+        // Fullscreen dock on Monitor 1 stays hidden when Start opens on Monitor 2.
+        assert!(resolve_auto_hide_should_hide(
+            AutoHideMode::Disabled,
+            true,
+            false,
+            false,
+            false,
+            true,
+            on_own,
+            false,
+            hold,
+        ));
+        // Maximized Smart/Always dock on Monitor 1 also stays hidden when Start is on Monitor 2.
+        for mode in [AutoHideMode::Smart, AutoHideMode::Always] {
+            assert!(resolve_auto_hide_should_hide(
+                mode, false, false, false, false, true, on_own, false, hold,
+            ));
+        }
+    }
+
+    #[test]
+    fn disabled_mode_does_not_arm_guard_when_win_key_reveal_is_off() {
+        let hold = effective_win_key_hold(false, false, true);
+        assert!(!hold);
+        assert!(!should_arm_revealed_guard(
+            AutoHideMode::Disabled,
+            false,
+            false,
+            hold,
+        ));
+    }
+
+    #[test]
+    fn empty_window_rect_is_rejected_for_monitor_scoping() {
+        assert!(!window_rect_is_non_empty(0, 0, 0, 0));
+        assert!(!window_rect_is_non_empty(100, 100, 100, 200));
+        assert!(!window_rect_is_non_empty(100, 200, 50, 300));
+        assert!(window_rect_is_non_empty(0, 0, 640, 720));
+        assert!(window_rect_is_non_empty(-1920, 0, -1280, 720));
+    }
+
+    #[test]
+    fn collect_live_dock_hwnds_filters_zero_entries() {
+        assert_eq!(
+            collect_live_dock_hwnds(&[0, 0x101, 0, 0x202]),
+            vec![0x101, 0x202]
+        );
+        assert_eq!(collect_live_dock_hwnds(&[0, 0]), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn fullscreen_stays_hidden_when_win_key_reveal_is_off() {
+        let hold = effective_win_key_hold(false, false, true);
+        assert!(resolve_auto_hide_should_hide(
+            AutoHideMode::Smart,
+            true,
+            false,
+            false,
+            false,
+            true,
+            true,
+            false,
+            hold,
         ));
     }
 
@@ -1882,5 +2322,23 @@ mod tests {
             );
         }
         let _ = child.wait();
+    }
+
+    #[test]
+    fn passive_edge_hover_stays_suppressed_in_fullscreen() {
+        assert!(!edge_reveal_requested(true, true, true));
+        assert!(resolve_auto_hide_should_hide(
+            AutoHideMode::Smart,
+            true,
+            false,
+            false,
+            true,
+            true,
+            false,
+            false,
+            false,
+        ));
+        // Outside fullscreen the edge band still reveals normally.
+        assert!(edge_reveal_requested(true, true, false));
     }
 }

@@ -28,6 +28,33 @@ thread_local! {
     /// Debounce stamp for `WM_APP_WINKEY_REVEAL` (~120 ms) so Win-key spam doesn't stutter.
     static LAST_WIN_REVEAL_POST: std::cell::Cell<Option<Instant>> =
         const { std::cell::Cell::new(None) };
+    /// Monitor snapshotted on Win *keydown* (before Windows switches foreground
+    /// to Start or the shell), forwarded via `wparam` of `WM_APP_WINKEY_REVEAL`.
+    static WIN_KEY_DOWN_MONITOR: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Pure filter selecting non-zero dock HWNDs to receive wake messages.
+#[must_use]
+pub(crate) fn collect_live_dock_hwnds(hwnds: &[usize]) -> Vec<usize> {
+    hwnds.iter().copied().filter(|&h| h != 0).collect()
+}
+
+/// Monitor that owns the active Win tap: foreground window's monitor, falling
+/// back to the cursor's monitor when no foreground window exists.
+#[must_use]
+pub(crate) fn foreground_monitor_or_cursor_fallback() -> usize {
+    // SAFETY: read-only Win32 queries; both monitor lookups are side-effect free.
+    unsafe {
+        let foreground = GetForegroundWindow();
+        if !foreground.is_null() {
+            return MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST) as usize;
+        }
+        let mut pt = POINT { x: 0, y: 0 };
+        if GetCursorPos(&mut pt) != 0 {
+            return MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST) as usize;
+        }
+        0
+    }
 }
 
 /// Posted by `win_key_hook` for `Win+1..9` (`wParam = slot index 0..8`, `lParam = shift_down`).
@@ -51,6 +78,37 @@ const WIN_KEY_REVEAL_DEBOUNCE_MS: u64 = 120;
 /// True while `win_key_hook` should intercept hardware volume keys and route them to
 /// the Dynamic Island Volume HUD instead of Windows's default volume OSD.
 pub(crate) static REPLACE_VOLUME_OSD: AtomicBool = AtomicBool::new(false);
+
+/// Process-wide mirror of the thread-local `DOCK_HWNDS` list, updated wherever
+/// `DOCK_HWNDS` is populated and cleared so `notify_start_menu_state_changed`
+/// can safely post wake messages from any caller (including WinEvent callbacks).
+static ACTIVE_DOCK_HWNDS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+/// Posts `WM_APP_START_MENU_STATE` to every active dock window: `wparam` is
+/// `usize::from(open)` and `lparam` is the Start HWND (`0` on close). Registered
+/// as the `start_menu_state::on_state_changed` subscriber from `main` so an
+/// elevated fullscreen app that blocks `WH_KEYBOARD_LL` (UIPI) cannot stop
+/// hidden docks from waking on Start open/close.
+pub fn notify_start_menu_state_changed(open: bool, start_hwnd: usize) {
+    let hwnds = {
+        let guard = ACTIVE_DOCK_HWNDS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        collect_live_dock_hwnds(&guard)
+    };
+    for hwnd in hwnds {
+        // SAFETY: HWNDs were published by live dock windows on their UI thread;
+        // `PostMessageW` is thread-safe and safely fails if a window already closed.
+        unsafe {
+            let _ = PostMessageW(
+                hwnd as HWND,
+                WM_APP_START_MENU_STATE,
+                usize::from(open),
+                start_hwnd as isize,
+            );
+        }
+    }
+}
 
 #[link(name = "user32")]
 unsafe extern "system" {
@@ -295,9 +353,12 @@ pub fn sync_island_alert_forwarding(settings: &DockSettings) {
     }
 }
 
-/// Installs or removes the global `WH_KEYBOARD_LL` hook on the dock UI thread so
-/// Windows only routes system-wide keystrokes through `OpenTaskBar.exe` when
-/// Win-key dock reveal is actually enabled (`reveal_dock_on_win_key && auto_hide != Disabled`).
+/// Installs or removes the global `WH_KEYBOARD_LL` hook on the dock UI thread.
+/// The hook serves three consumers: the Win-key dock reveal (gated per event by
+/// `WIN_KEY_REVEAL_GATE`, so keystrokes are ignored while the setting is off),
+/// the `Win+1..9` dock slot shortcuts, and the hardware volume keys routed to
+/// the Dynamic Island volume OSD. It is installed whenever any of these
+/// features can consume events, not only while Win-key reveal is enabled.
 pub fn sync_keyboard_hook(enabled: bool) {
     KEYBOARD_HOOK.with(|slot| {
         let current = slot.get();
@@ -423,11 +484,18 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 if is_win {
                     WIN_COMBO_CONSUMED.with(|flag| flag.set(false));
+                    // Snapshot the active monitor *before* Windows routes the
+                    // Win key and shifts foreground focus to Start/Shell.
+                    WIN_KEY_DOWN_MONITOR
+                        .with(|slot| slot.set(foreground_monitor_or_cursor_fallback()));
+                } else {
+                    WIN_KEY_DOWN_MONITOR.with(|slot| slot.set(0));
                 }
                 WIN_KEY_ALONE.with(|flag| flag.set(is_win));
             }
             _ => {
                 if is_win && was_alone {
+                    let target_monitor = WIN_KEY_DOWN_MONITOR.with(|slot| slot.replace(0));
                     let now = Instant::now();
                     let allowed = LAST_WIN_REVEAL_POST.with(|slot| {
                         if win_key_reveal_debounce_allowed(slot.get(), now) {
@@ -441,7 +509,12 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
                         DOCK_HWNDS.with(|list| {
                             for hwnd in list.borrow().iter() {
                                 unsafe {
-                                    let _ = PostMessageW(*hwnd as HWND, WM_APP_WINKEY_REVEAL, 0, 0);
+                                    let _ = PostMessageW(
+                                        *hwnd as HWND,
+                                        WM_APP_WINKEY_REVEAL,
+                                        target_monitor,
+                                        0,
+                                    );
                                 }
                             }
                         });
@@ -1040,6 +1113,15 @@ pub fn run(mut settings: DockSettings) {
             guard.clear();
             guard.extend(created.iter().map(|(hwnd, _)| *hwnd as usize));
         });
+        // Mirror the thread-local list for Start-menu wake notifications
+        // (`notify_start_menu_state_changed`).
+        {
+            let mut active = ACTIVE_DOCK_HWNDS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            active.clear();
+            active.extend(created.iter().map(|(hwnd, _)| *hwnd as usize));
+        }
         if let Some((main_hwnd, _)) = created.first() {
             register_global_hotkeys(*main_hwnd as HWND, &settings);
         }
@@ -1096,6 +1178,10 @@ pub fn run(mut settings: DockSettings) {
             crate::platform::radio::stop_state_monitor();
         }
         DOCK_HWNDS.with(|list| list.borrow_mut().clear());
+        ACTIVE_DOCK_HWNDS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
         if let Ok(mut anchors) = SHELL_BUTTON_ANCHORS.lock() {
             anchors.clear();
         }
