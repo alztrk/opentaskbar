@@ -325,3 +325,36 @@ fn search_hosts_are_classified_separately_from_start_hosts() {
         assert!(!is_start_host_exe(exe));
     }
 }
+
+#[test]
+fn mark_closed_window_clears_open_state_and_excludes_cloaked_handle() {
+    reset();
+    let hwnd = 0x00b5_05deusize;
+    if let Ok(mut state) = STATE.lock() {
+        state.is_open = true;
+        state.start_window = hwnd;
+        state.closed_window = 0;
+    }
+    assert!(is_open());
+
+    mark_closed_window(hwnd);
+
+    assert!(!is_open());
+    let (closed_window, has_closed_at) = STATE
+        .lock()
+        .map(|s| (s.closed_window, s.closed_at.is_some()))
+        .unwrap_or((0, false));
+    assert_eq!(closed_window, hwnd);
+    assert!(has_closed_at);
+    // Cloaked handle matching closed_window must no longer count as open.
+    assert!(!window_counts_as_open(
+        hwnd,
+        closed_window,
+        true,
+        true,
+        true,
+        true,
+        true
+    ));
+    reset();
+}

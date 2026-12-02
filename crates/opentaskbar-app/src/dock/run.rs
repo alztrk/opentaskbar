@@ -747,7 +747,11 @@ pub fn run(mut settings: DockSettings) {
     SHELLHOOK_MSG.store(shellhook_msg, Ordering::Relaxed);
 
     REBUILD_DOCKS.store(false, Ordering::SeqCst);
-    let ex_style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
+    // Omit WS_EX_NOACTIVATE so WM_MOUSEACTIVATE can selectively return
+    // MA_ACTIVATE when clicking an app icon over an open Windows Start/Search
+    // flyout (natively light-dismissing it and granting SetForegroundWindow
+    // permission), while returning MA_NOACTIVATE for all ordinary clicks.
+    let ex_style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP;
 
     loop {
         let startup_t0 = Instant::now();
@@ -806,7 +810,7 @@ pub fn run(mut settings: DockSettings) {
                     ex_style,
                     class_name.as_ptr(),
                     wide("OpenTaskBar").as_ptr(),
-                    WS_POPUP | WS_VISIBLE,
+                    WS_POPUP,
                     rect.0,
                     rect.1,
                     rect.2,
@@ -822,6 +826,14 @@ pub fn run(mut settings: DockSettings) {
             }
             let hwnd_val = hwnd as usize;
             win32::configure_native_dock_hwnd(hwnd_val);
+            // Show without activating so startup never steals focus from the
+            // user's active window now that activation is gated in WM_MOUSEACTIVATE.
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
+                    hwnd,
+                    windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE,
+                );
+            }
             let power_notify = unsafe {
                 DragAcceptFiles(hwnd, 1);
                 let _ = WTSRegisterSessionNotification(hwnd, 0);

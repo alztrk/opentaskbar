@@ -5,7 +5,22 @@
 // Legacy lint debt in this module; new code must satisfy the workspace lints.
 #![allow(clippy::assigning_clones, clippy::redundant_closure_for_method_calls)]
 use crate::dock::*;
-use windows_sys::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, WM_CAPTURECHANGED};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GA_ROOT, GetAncestor, MA_ACTIVATE, MA_NOACTIVATE, WM_CAPTURECHANGED, WM_MOUSEACTIVATE,
+};
+
+/// Returns `true` when clicking the dock should activate it on `WM_MOUSEACTIVATE`
+/// so Windows natively light-dismisses an open Start/Search/Quick Settings shell
+/// flyout and grants foreground permission for switching to the clicked app.
+/// Start and Search button clicks stay `MA_NOACTIVATE` so `WM_LBUTTONDOWN` can
+/// still observe whether the shell menu was open before toggling it.
+#[must_use]
+fn should_activate_on_mouse_down(
+    shell_flyout_foreground: bool,
+    hit_shell: Option<ShellButton>,
+) -> bool {
+    shell_flyout_foreground && !matches!(hit_shell, Some(ShellButton::Start | ShellButton::Search))
+}
 
 // HWND holding mouse capture for an active right-button gesture. Kept here
 // (rather than in `DockState`) because `WM_NCHITTEST` runs before the state
@@ -303,6 +318,23 @@ pub unsafe extern "system" fn wnd_proc(
             }
             state.handle_mouse_leave();
             0
+        }
+        WM_MOUSEACTIVATE => {
+            let mut pt = POINT { x: 0, y: 0 };
+            unsafe {
+                GetCursorPos(&mut pt);
+                ScreenToClient(hwnd, &mut pt);
+            }
+            let mx = pt.x as f32 / state.dpi;
+            let my = pt.y as f32 / state.dpi;
+            if should_activate_on_mouse_down(
+                tracker::is_shell_flyout_foreground(),
+                state.hit_shell_button(mx, my),
+            ) {
+                MA_ACTIVATE as isize
+            } else {
+                MA_NOACTIVATE as isize
+            }
         }
         WM_LBUTTONDOWN => {
             let mx = loword_i16(lparam) / state.dpi;

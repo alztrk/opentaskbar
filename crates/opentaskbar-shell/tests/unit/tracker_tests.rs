@@ -81,6 +81,25 @@ fn process_info_rejects_an_invalid_pid_and_aumid_rejects_a_null_handle() {
 }
 
 #[test]
+fn shell_flyout_exe_matches_start_search_and_shell_hosts_only() {
+    for exe in [
+        r"C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe",
+        r"C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe",
+        r"C:\Windows\SystemApps\Microsoft.Windows.Search_cw5n1h2txyewy\SearchApp.exe",
+        r"C:\Windows\SystemApps\ShellExperienceHost_cw5n1h2txyewy\ShellExperienceHost.exe",
+    ] {
+        assert!(is_shell_flyout_exe(exe), "{exe}");
+    }
+    for exe in [
+        r"C:\Windows\explorer.exe",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Temp\fake-searchhost.exe",
+    ] {
+        assert!(!is_shell_flyout_exe(exe), "{exe}");
+    }
+}
+
+#[test]
 fn async_snapshot_delivers_a_vector_without_blocking() {
     let (tx, rx) = mpsc::channel();
     enumerate_windows_async(tx);

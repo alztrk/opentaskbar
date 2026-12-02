@@ -436,8 +436,13 @@ pub struct DynamicIslandWindow {
     pub(crate) overlay_deadline: Option<Instant>,
     pub(crate) paused_overlay_ms: Option<u32>,
     pub(crate) chrome_node: VisualNode,
-    /// GPU-composited cover-art mesh gradient behind the expanded Media card.
+    /// GPU-composited organic mesh gradient behind Media, Weather, and Clock pages.
     pub(crate) media_ambient: Option<Box<crate::dock::state::MediaAmbientVisuals>>,
+    /// Atmospheric particle/celestial Direct2D visual behind Weather and Clock pages.
+    pub(crate) atmosphere_node: VisualNode,
+    pub(crate) atmosphere_clip: IDCompositionRectangleClip,
+    pub(crate) atmosphere: IslandAtmosphereState,
+    pub(crate) atmosphere_timer: bool,
     pub(crate) viewport_node: VisualNode,
     pub(crate) viewport_clip: IDCompositionRectangleClip,
     /// One visual per widget (`page_ids`), positioned by its page group.
@@ -489,6 +494,9 @@ pub struct DynamicIslandWindow {
     pub(crate) refresh_hz: u32,
     pub(crate) last_fullscreen_scan: Option<Instant>,
     pub(crate) fullscreen_cached: bool,
+    /// True while `WS_EX_TRANSPARENT` is applied so pointer input passes straight
+    /// through to cross-process screen-capture overlays or while hiding.
+    pub(crate) input_passthrough: bool,
     /// Surface cache keys: an unchanged key skips the redraw, and a render pass that
     /// changed nothing skips `IDCompositionDevice::Commit`.
     pub(crate) page_keys: Vec<String>,

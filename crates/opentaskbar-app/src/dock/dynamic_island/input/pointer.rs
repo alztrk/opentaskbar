@@ -50,7 +50,7 @@ impl DynamicIslandWindow {
         if self.slide_anim.is_some()
             || self.is_dragging
             || self.current_presentation() != Presentation::Full
-            || self.media_detail_expanded()
+            || self.unified_detail_expanded()
         {
             return None;
         }

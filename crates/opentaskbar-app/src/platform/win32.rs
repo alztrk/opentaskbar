@@ -27,7 +27,7 @@ use std::collections::HashMap;
 use opentaskbar_core::i18n as loc;
 use opentaskbar_core::settings::DockSettings;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_BORDER_COLOR, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_WINDOW_CORNER_PREFERENCE,
     DwmGetWindowAttribute, DwmSetWindowAttribute,
@@ -38,7 +38,10 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::System::ProcessStatus::K32EmptyWorkingSet;
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    QueryFullProcessImageNameW,
+};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, VK_CONTROL, VK_SHIFT,
@@ -807,6 +810,139 @@ pub fn is_any_fullscreen_on_monitor(monitor: &MonitorInfo) -> bool {
     scan.found
 }
 
+/// True when `exe_path` belongs to a dedicated Windows screen-capture overlay host
+/// (such as `ScreenClippingHost.exe` for `Win+Shift+S`).
+#[must_use]
+pub fn is_screen_capture_exe(exe_path: &str) -> bool {
+    let file = exe_path.rsplit(['\\', '/']).next().unwrap_or(exe_path);
+    file.eq_ignore_ascii_case("screenclippinghost.exe")
+}
+
+/// True when a foreground window is a topmost borderless overlay covering `monitor`
+/// (e.g. Windows 11 Snipping Tool capture surface, ShareX, Lightshot, Greenshot,
+/// Flameshot, Snipaste). Kept separate from `is_any_fullscreen_on_monitor` so
+/// `WS_EX_TOOLWINDOW` capture overlays are detected without hiding Dynamic Island
+/// from screenshots.
+#[must_use]
+pub fn is_topmost_fullscreen_overlay(
+    style: u32,
+    ex_style: u32,
+    cloaked: bool,
+    rect: (i32, i32, i32, i32),
+    monitor: &MonitorInfo,
+) -> bool {
+    if cloaked || (ex_style & WS_EX_TOPMOST) == 0 || (style & WS_CAPTION) != 0 {
+        return false;
+    }
+    let tol = 4;
+    rect.0 <= monitor.left + tol
+        && rect.1 <= monitor.top + tol
+        && rect.2 >= monitor.right - tol
+        && rect.3 >= monitor.bottom - tol
+}
+
+fn pid_is_screen_capture_exe(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    thread_local! {
+        static LAST_CAPTURE_PID: std::cell::Cell<(u32, bool)> = const { std::cell::Cell::new((0, false)) };
+    }
+    if let Some(cached) = LAST_CAPTURE_PID.with(|cell| {
+        let (last_pid, is_cap) = cell.get();
+        (last_pid == pid).then_some(is_cap)
+    }) {
+        return cached;
+    }
+    // SAFETY: `OpenProcess` with `PROCESS_QUERY_LIMITED_INFORMATION` is read-only and
+    // the returned handle is closed before returning.
+    let is_cap = unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            false
+        } else {
+            let mut buf = [0u16; 260];
+            let mut len = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len) != 0;
+            CloseHandle(handle);
+            if ok && len > 0 {
+                let path = String::from_utf16_lossy(&buf[..len as usize]);
+                is_screen_capture_exe(&path)
+            } else {
+                false
+            }
+        }
+    };
+    LAST_CAPTURE_PID.with(|cell| cell.set((pid, is_cap)));
+    is_cap
+}
+
+/// True while a screen-capture overlay (`Win+Shift+S` / Snipping Tool or a topmost
+/// borderless fullscreen capture overlay) owns the foreground on `monitor`.
+/// Dynamic Island uses this to enable `WS_EX_TRANSPARENT` click-through while
+/// staying visible so the user can still capture it in screenshots.
+pub fn is_screen_capture_overlay_active(monitor: &MonitorInfo) -> bool {
+    if monitor.handle == 0 {
+        return false;
+    }
+    // SAFETY: read-only Win32 queries on the current foreground HWND.
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() || IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0 || pid == GetCurrentProcessId() {
+            return false;
+        }
+        let mut cloaked_val: u32 = 0;
+        let cloaked = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED as u32,
+            (&mut cloaked_val as *mut u32).cast(),
+            size_of::<u32>() as u32,
+        ) == 0
+            && cloaked_val != 0;
+        if cloaked {
+            return false;
+        }
+        let mut cls = [0u16; 64];
+        let len = GetClassNameW(hwnd, cls.as_mut_ptr(), cls.len() as i32);
+        if len > 0 {
+            let name = String::from_utf16_lossy(&cls[..len as usize]);
+            if matches!(
+                name.as_str(),
+                "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+            ) {
+                return false;
+            }
+        }
+        if pid_is_screen_capture_exe(pid) {
+            return true;
+        }
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        let mut rc: RECT = std::mem::zeroed();
+        let hr = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+            (&mut rc as *mut RECT).cast(),
+            size_of::<RECT>() as u32,
+        );
+        if hr != 0 && GetWindowRect(hwnd, &mut rc) == 0 {
+            return false;
+        }
+        is_topmost_fullscreen_overlay(
+            style,
+            ex_style,
+            cloaked,
+            (rc.left, rc.top, rc.right, rc.bottom),
+            monitor,
+        )
+    }
+}
+
 /// Reads Windows' `AppsUseLightTheme` registry value (returns `true` for Dark mode, fixing Issue #88).
 pub fn read_system_is_dark() -> bool {
     let subkey = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
@@ -892,8 +1028,7 @@ pub fn configure_native_dock_hwnd(hwnd_val: usize) {
     // SAFETY: `hwnd` is a live top-level window owned by the current thread.
     unsafe {
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as usize;
-        let next = (ex & !(WS_EX_APPWINDOW as usize))
-            | (WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE) as usize;
+        let next = (ex & !(WS_EX_APPWINDOW as usize)) | (WS_EX_TOOLWINDOW | WS_EX_TOPMOST) as usize;
         set_window_long_ptr(hwnd, GWL_EXSTYLE, next as isize);
 
         // Enable Windows 11 HostBackdropBrush sampling on transparent WS_EX_NOREDIRECTIONBITMAP

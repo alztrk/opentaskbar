@@ -522,6 +522,21 @@ pub fn mark_closed() {
     }
 }
 
+/// Records a verified close for `hwnd` from `close_start`, clearing the cached
+/// open flag and excluding that cloaked handle from live open checks so the
+/// Start button cannot remain stuck thinking Start is still open.
+pub fn mark_closed_window(hwnd: usize) {
+    clear_open_notification();
+    clear_pressed_origin();
+    if let Ok(mut state) = STATE.lock() {
+        state.is_open = false;
+        state.closed_at = Some(Instant::now());
+        if hwnd != 0 {
+            state.closed_window = hwnd;
+        }
+    }
+}
+
 /// Foreground moved away from Start: clear the cached flag only. No grace stamp
 /// is created here, so a later press is not mistaken for a reopen.
 fn mark_foreground_inactive() {

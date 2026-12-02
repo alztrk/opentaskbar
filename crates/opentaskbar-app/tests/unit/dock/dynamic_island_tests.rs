@@ -940,3 +940,123 @@ fn auto_close_delay_uses_fast_close_for_auto_hide_and_unexpanded_reveal() {
         None
     );
 }
+
+#[test]
+fn clock_detail_layout_separates_summary_and_calendar_columns() {
+    let layout = island_clock_detail_layout(
+        FIXED_WIDTH_DIPS,
+        MEDIA_EXPANDED_HEADER_DIPS,
+        CLOCK_EXPANDED_HEIGHT_DIPS,
+        DETAILS_BOTTOM_WITH_DOTS_DIPS,
+    );
+    let clock = layout.clock.expect("clock sub-layout");
+    assert_eq!(layout.buttons.len(), 1, "single settings icon button");
+    assert!(layout.media.is_none());
+    assert!(clock.time_rect.3 < clock.weekday_rect.1);
+    assert!(clock.weekday_rect.3 < clock.date_rect.1);
+    assert!(clock.date_rect.3 < clock.tz_rect.1);
+    assert!(clock.progress_label.3 <= clock.progress_bar.1);
+    assert!(clock.time_rect.2 < clock.divider_x);
+    assert!(clock.divider_x < clock.cal_header.0);
+    assert!(clock.cal_header.3 < clock.cal_weekdays.1);
+    assert!(clock.cal_weekdays.3 < clock.cal_grid.1);
+    assert!(clock.cal_grid.3 <= layout.panel.3);
+    assert!(clock.cal_grid.2 <= layout.panel.2);
+}
+
+#[test]
+fn screen_capture_overlay_detection_matches_snipping_and_topmost_overlays_only() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        WS_CAPTION, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    };
+
+    let mon = MonitorInfo {
+        handle: 1,
+        device_name: r"\\.\DISPLAY1".to_owned(),
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+        dpi_scale: 1.0,
+        is_primary: true,
+    };
+
+    assert!(win32::is_screen_capture_exe(
+        r"C:\Windows\SystemApps\MicrosoftWindows.Client.CBS\ScreenClippingHost.exe"
+    ));
+    assert!(!win32::is_screen_capture_exe(r"C:\Windows\notepad.exe"));
+
+    // Topmost borderless fullscreen capture overlay (even with WS_EX_TOOLWINDOW) matches.
+    assert!(win32::is_topmost_fullscreen_overlay(
+        0,
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+        false,
+        (0, 0, 1920, 1080),
+        &mon,
+    ));
+    // Non-topmost fullscreen or titled maximized windows do not trigger passthrough.
+    assert!(!win32::is_topmost_fullscreen_overlay(
+        0,
+        0,
+        false,
+        (0, 0, 1920, 1080),
+        &mon,
+    ));
+    assert!(!win32::is_topmost_fullscreen_overlay(
+        WS_CAPTION,
+        WS_EX_TOPMOST,
+        false,
+        (0, 0, 1920, 1080),
+        &mon,
+    ));
+    // Cloaked or partial topmost overlays (e.g. small floating PiP) do not match.
+    assert!(!win32::is_topmost_fullscreen_overlay(
+        0,
+        WS_EX_TOPMOST,
+        true,
+        (0, 0, 1920, 1080),
+        &mon,
+    ));
+    assert!(!win32::is_topmost_fullscreen_overlay(
+        0,
+        WS_EX_TOPMOST,
+        false,
+        (1400, 700, 1900, 1000),
+        &mon,
+    ));
+}
+
+#[test]
+fn weather_detail_layout_and_atmospheric_palettes_cover_all_modes() {
+    let layout = island_weather_detail_layout(
+        FIXED_WIDTH_DIPS,
+        MEDIA_EXPANDED_HEADER_DIPS,
+        WEATHER_EXPANDED_HEIGHT_DIPS,
+        DETAILS_BOTTOM_WITH_DOTS_DIPS,
+        3,
+    );
+    let weather = layout.weather.expect("weather sub-layout");
+    assert_eq!(layout.buttons.len(), 1, "single refresh icon button");
+    assert_eq!(weather.forecast_rows.len(), 3);
+    assert!(weather.hero_icon.2 < weather.hero_temp.0);
+    assert!(weather.hero_temp.3 < weather.city_rect.1);
+    assert!(weather.city_rect.3 < weather.cond_rect.1);
+    assert!(weather.hero_temp.2 < weather.divider_x);
+    assert!(weather.divider_x < weather.forecast_title.0);
+    assert!(weather.forecast_rows[0].3 <= weather.forecast_rows[1].1 + 0.5);
+    assert!(weather.forecast_rows[2].3 <= layout.panel.3);
+
+    // Clear weather switches cleanly between daylight azure and clear-night indigo.
+    let clear_day = weather_ambient_palette(crate::widgets::WeatherKind::Clear, 12 * 60);
+    let clear_night = weather_ambient_palette(crate::widgets::WeatherKind::Clear, 2 * 60);
+    assert_ne!(clear_day.colors, clear_night.colors);
+
+    // 24-hour clock sky transitions smoothly across night, dawn, noon, and sunset.
+    let night = clock_sky_palette(2 * 60);
+    let dawn = clock_sky_palette(6 * 60 + 30);
+    let noon = clock_sky_palette(14 * 60);
+    let sunset = clock_sky_palette(18 * 60 + 30);
+    assert_ne!(night.colors, dawn.colors);
+    assert_ne!(dawn.colors, noon.colors);
+    assert_ne!(noon.colors, sunset.colors);
+}

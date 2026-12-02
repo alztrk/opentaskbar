@@ -810,6 +810,7 @@ impl DockState {
             if hwnd != 0 {
                 let restore_hwnd = self.start_restore_hwnd;
                 match opentaskbar_shell::flyout_reposition::close_start(hwnd, move || {
+                    crate::platform::start_menu_state::mark_closed_window(hwnd);
                     restore_app_foreground(restore_hwnd, hwnd);
                 }) {
                     opentaskbar_shell::flyout_reposition::StartCloseResult::Verified

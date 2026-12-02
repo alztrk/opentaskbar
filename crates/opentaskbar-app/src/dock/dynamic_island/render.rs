@@ -6,7 +6,9 @@
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
 // Legacy lint debt in this module; new code must satisfy the workspace lints.
 #![allow(clippy::single_match_else)]
-use crate::dock::dcomp::IslandMediaDetail;
+use crate::dock::dcomp::{
+    IslandClockDetail, IslandMediaDetail, IslandWeatherDetail, IslandWeatherForecastRow,
+};
 use crate::dock::dynamic_island::*;
 use opentaskbar_core::settings::SurfaceBackground;
 
@@ -88,6 +90,11 @@ impl DynamicIslandWindow {
         if let Some(ref ambient) = media_ambient {
             entrance_node.add_child(&ambient.clip_node);
         }
+        let atmosphere_node = dcomp.create_node().ok()?;
+        let atmosphere_clip = dcomp.create_rect_clip().ok()?;
+        atmosphere_node.set_clip(&atmosphere_clip);
+        atmosphere_node.hide();
+        entrance_node.add_child(&atmosphere_node);
         let bar_clip = dcomp.create_rect_clip().ok()?;
         DcompEngine::update_clip_rect(&bar_clip, 0.0, 0.0, 8.0, 16.0);
         for node in &wave_nodes {
@@ -138,6 +145,10 @@ impl DynamicIslandWindow {
             paused_overlay_ms: None,
             chrome_node,
             media_ambient,
+            atmosphere_node,
+            atmosphere_clip,
+            atmosphere: IslandAtmosphereState::default(),
+            atmosphere_timer: false,
             viewport_node,
             viewport_clip,
             page_nodes: Vec::new(),
@@ -176,6 +187,7 @@ impl DynamicIslandWindow {
             refresh_hz,
             last_fullscreen_scan: None,
             fullscreen_cached: false,
+            input_passthrough: false,
             page_keys: Vec::new(),
             page_pos: Vec::new(),
             page_base: Vec::new(),
@@ -365,6 +377,18 @@ impl DynamicIslandWindow {
             ambient.hide_and_pause();
             dirty = true;
         }
+        if self.atmosphere_timer {
+            unsafe {
+                KillTimer(self.hwnd as HWND, TIMER_ATMOSPHERE);
+            }
+            self.atmosphere_timer = false;
+            self.atmosphere.reset_clock();
+        }
+        if self.atmosphere_node.try_set_content(None).is_ok() {
+            self.atmosphere_node.hide();
+            self.atmosphere.release_surface();
+            dirty = true;
+        }
         if dirty {
             self.dcomp.commit_if_dirty();
         }
@@ -465,14 +489,15 @@ impl DynamicIslandWindow {
     pub(crate) fn height_dips(&self) -> f32 {
         match self.current_presentation() {
             Presentation::Full => {
-                if self.island.expanded
-                    && self
-                        .current_widget_id()
-                        .is_some_and(|id| registry::canonical_widget_id(id) == "media")
-                {
-                    MEDIA_EXPANDED_HEIGHT_DIPS
+                if self.island.expanded {
+                    match self.current_widget_id().map(registry::canonical_widget_id) {
+                        Some("media") => MEDIA_EXPANDED_HEIGHT_DIPS,
+                        Some("clock") => CLOCK_EXPANDED_HEIGHT_DIPS,
+                        Some("weather") => WEATHER_EXPANDED_HEIGHT_DIPS,
+                        _ => policy::island_height_dips(true),
+                    }
                 } else {
-                    policy::island_height_dips(self.island.expanded)
+                    policy::island_height_dips(false)
                 }
             }
             Presentation::Minimal => MINIMAL_HEIGHT_DIPS,
@@ -636,7 +661,7 @@ impl DynamicIslandWindow {
     }
 
     pub(crate) fn header_layout(&self) -> IslandHeaderLayout {
-        let header_h = if self.media_detail_expanded() {
+        let header_h = if self.unified_detail_expanded() {
             MEDIA_EXPANDED_HEADER_DIPS
         } else {
             COMPACT_HEIGHT_DIPS
@@ -763,6 +788,22 @@ impl DynamicIslandWindow {
                 .is_some_and(|id| registry::canonical_widget_id(id) == "media")
     }
 
+    /// True while the active page is the Clock widget in Full presentation.
+    pub(crate) fn is_clock_page_active(&self) -> bool {
+        self.current_presentation() == Presentation::Full
+            && self
+                .current_widget_id()
+                .is_some_and(|id| registry::canonical_widget_id(id) == "clock")
+    }
+
+    /// True while the active page is the Weather widget in Full presentation.
+    pub(crate) fn is_weather_page_active(&self) -> bool {
+        self.current_presentation() == Presentation::Full
+            && self
+                .current_widget_id()
+                .is_some_and(|id| registry::canonical_widget_id(id) == "weather")
+    }
+
     /// True while the expanded detail card is showing the dedicated Media layout,
     /// which already includes artwork, controls, and timeline so the header chip
     /// would only duplicate it.
@@ -770,33 +811,119 @@ impl DynamicIslandWindow {
         self.island.expanded && self.is_media_page_active()
     }
 
-    /// Synchronizes the GPU-driven cover-art ambient backdrop behind the Media
-    /// page (both minimized and expanded), scaling opacity for Glass and Solid.
+    /// True while an expanded detail card (Media, Clock, or Weather) owns its own
+    /// full header content and hides the compact header chip to avoid duplication.
+    pub(crate) fn unified_detail_expanded(&self) -> bool {
+        self.island.expanded
+            && (self.is_media_page_active()
+                || self.is_clock_page_active()
+                || self.is_weather_page_active())
+    }
+
+    fn current_atmosphere_scene(&mut self) -> Option<AtmosphereScene> {
+        if !self.is_visible || self.current_presentation() != Presentation::Full {
+            return None;
+        }
+        let info = widgets::telemetry::local_clock_info();
+        let minutes_of_day = info.hour * 60 + info.minute;
+        if self.is_weather_page_active() {
+            let kind = self
+                .runtime
+                .get()
+                .weather
+                .lock()
+                .ok()
+                .map(|w| w.kind)
+                .unwrap_or_default();
+            Some(AtmosphereScene::Weather {
+                kind,
+                minutes_of_day,
+            })
+        } else if self.is_clock_page_active() {
+            Some(AtmosphereScene::Clock { minutes_of_day })
+        } else {
+            None
+        }
+    }
+
+    /// Synchronizes the GPU-driven organic ambient mesh gradient behind Media
+    /// (cover art), Weather (condition palette), and Clock (24-hour sky palette),
+    /// plus the atmospheric particle/celestial Direct2D layer for Weather & Clock.
     pub(crate) fn sync_media_ambient(&mut self) {
         use crate::widgets::media_ambient::{
             AmbientModeInput, AmbientRenderMode, resolve_ambient_mode,
         };
-        if !self.is_visible || !self.is_media_page_active() {
+        let scene = self.current_atmosphere_scene();
+        let is_media = self.is_visible && self.is_media_page_active();
+        if !is_media && scene.is_none() {
             if let Some(ambient) = self.media_ambient.as_deref_mut() {
                 ambient.hide_and_pause();
             }
+            self.stop_atmosphere();
             return;
         }
-        let palette = self.runtime.get().media_ambient_palette();
-        let playing = self.runtime.get().is_media_playing();
+
+        let (palette, animate_mesh) = if is_media {
+            let pal = self.runtime.get().media_ambient_palette();
+            let playing = self.runtime.get().is_media_playing();
+            (pal, playing)
+        } else if let Some(AtmosphereScene::Weather {
+            kind,
+            minutes_of_day,
+        }) = scene
+        {
+            (Some(weather_ambient_palette(kind, minutes_of_day)), true)
+        } else if let Some(AtmosphereScene::Clock { minutes_of_day }) = scene {
+            (Some(clock_sky_palette(minutes_of_day)), true)
+        } else {
+            (None, false)
+        };
+
         let os_animations = crate::platform::win32::client_area_animations_enabled();
-        let base_mode = resolve_ambient_mode(
-            &self.settings,
-            AmbientModeInput {
-                has_palette: palette.is_some(),
-                playing,
-                os_animations,
-                visible: true,
-            },
-        );
+        let base_mode = if is_media {
+            resolve_ambient_mode(
+                &self.settings,
+                AmbientModeInput {
+                    has_palette: palette.is_some(),
+                    playing: animate_mesh,
+                    os_animations,
+                    visible: true,
+                },
+            )
+        } else if palette.is_some() {
+            let anim_on = os_animations
+                && effective_animations_enabled(
+                    self.settings.animations_enabled,
+                    self.settings.focus_mode,
+                );
+            if anim_on {
+                AmbientRenderMode::Animated {
+                    opacity: 0.92,
+                    cycle_secs: 20.0,
+                }
+            } else {
+                AmbientRenderMode::Static { opacity: 0.85 }
+            }
+        } else {
+            AmbientRenderMode::Disabled
+        };
+
         let surface_scale = match self.settings.dynamic_island_background {
-            SurfaceBackground::Glass => 0.48,
-            SurfaceBackground::Solid | SurfaceBackground::TrueBlack => 0.62,
+            SurfaceBackground::Glass => {
+                if self.is_dark {
+                    0.56
+                } else {
+                    0.38
+                }
+            }
+            SurfaceBackground::Solid => {
+                if self.is_dark {
+                    0.62
+                } else {
+                    0.40
+                }
+            }
+            SurfaceBackground::TrueBlack => 0.48,
             SurfaceBackground::None => 0.45,
         };
         let mode = match base_mode {
@@ -804,11 +931,11 @@ impl DynamicIslandWindow {
                 opacity,
                 cycle_secs,
             } => AmbientRenderMode::Animated {
-                opacity: (opacity * surface_scale).clamp(0.14, 0.62),
+                opacity: (opacity * surface_scale).clamp(0.14, 0.64),
                 cycle_secs,
             },
             AmbientRenderMode::Static { opacity } => AmbientRenderMode::Static {
-                opacity: (opacity * surface_scale).clamp(0.14, 0.62),
+                opacity: (opacity * surface_scale).clamp(0.14, 0.64),
             },
             AmbientRenderMode::Disabled => AmbientRenderMode::Disabled,
         };
@@ -830,6 +957,99 @@ impl DynamicIslandWindow {
                 radius_px,
             );
         }
+
+        if let Some(sc) = scene {
+            self.render_atmosphere_frame(sc);
+            self.update_atmosphere_timer(true);
+        } else {
+            self.stop_atmosphere();
+        }
+    }
+
+    pub(crate) fn stop_atmosphere(&mut self) {
+        if self.atmosphere_timer {
+            unsafe {
+                KillTimer(self.hwnd as HWND, TIMER_ATMOSPHERE);
+            }
+            self.atmosphere_timer = false;
+            self.atmosphere.reset_clock();
+        }
+        self.atmosphere_node.hide();
+        let _ = self.atmosphere_node.try_set_content(None);
+        self.atmosphere.release_surface();
+    }
+
+    pub(crate) fn update_atmosphere_timer(&mut self, active_scene: bool) {
+        let wanted = active_scene
+            && self.is_visible
+            && !self.flyout_open
+            && !is_modal_flyout_active()
+            && effective_animations_enabled(
+                self.settings.animations_enabled,
+                self.settings.focus_mode,
+            );
+        if wanted == self.atmosphere_timer {
+            return;
+        }
+        self.atmosphere_timer = wanted;
+        // SAFETY: `self.hwnd` is this island's live window on the owning UI thread.
+        unsafe {
+            if wanted {
+                self.atmosphere.reset_clock();
+                SetTimer(
+                    self.hwnd as HWND,
+                    TIMER_ATMOSPHERE,
+                    ATMOSPHERE_INTERVAL_MS,
+                    None,
+                );
+            } else {
+                KillTimer(self.hwnd as HWND, TIMER_ATMOSPHERE);
+                self.atmosphere.reset_clock();
+            }
+        }
+    }
+
+    fn render_atmosphere_frame(&mut self, scene: AtmosphereScene) {
+        let dpi = self.dpi();
+        let w = self.capsule_width();
+        let h = self.height_dips();
+        let w_px = (w * dpi).ceil().max(1.0);
+        let h_px = (h * dpi).ceil().max(1.0);
+        let radius_px = self.corner_radius_dips() * dpi;
+        let top_radius_px = if self.top_flush() { 0.0 } else { radius_px };
+        DcompEngine::update_rounded_clip_rect(
+            &self.atmosphere_clip,
+            0.0,
+            0.0,
+            w_px,
+            h_px,
+            top_radius_px,
+            radius_px,
+        );
+        if let Ok(surf) =
+            self.atmosphere
+                .render_surface(&self.dcomp, scene, w, h, dpi, self.is_dark)
+            && self.atmosphere_node.try_set_content(Some(&surf)).is_ok()
+        {
+            self.atmosphere_node.set_opacity(1.0);
+            self.atmosphere_node.set_transform(1.0, 1.0, 0.0, 0.0);
+        }
+    }
+
+    pub(crate) fn step_atmosphere(&mut self) {
+        if !self.atmosphere_timer || !self.is_visible || is_modal_flyout_active() {
+            return;
+        }
+        let Some(scene) = self.current_atmosphere_scene() else {
+            self.stop_atmosphere();
+            self.dcomp.commit_if_dirty();
+            return;
+        };
+        let w = self.capsule_width();
+        let h = self.height_dips();
+        self.atmosphere.step(scene, w, h);
+        self.render_atmosphere_frame(scene);
+        self.dcomp.commit();
     }
 
     pub(crate) fn render_all(&mut self) {
@@ -849,7 +1069,7 @@ impl DynamicIslandWindow {
         self.sync_media_ambient();
         match presentation {
             Presentation::Full => {
-                if self.media_detail_expanded() {
+                if self.unified_detail_expanded() {
                     self.viewport_node.hide();
                 } else {
                     self.viewport_node.set_transform(1.0, 1.0, 0.0, 0.0);
@@ -1018,10 +1238,12 @@ impl DynamicIslandWindow {
         let vp_w = header.content_width();
         if group.len() == 1
             && let Some(&idx) = group.first()
-            && self
-                .page_ids
-                .get(idx)
-                .is_some_and(|id| registry::canonical_widget_id(id) == "media")
+            && self.page_ids.get(idx).is_some_and(|id| {
+                matches!(
+                    registry::canonical_widget_id(id),
+                    "media" | "clock" | "weather"
+                )
+            })
         {
             return vec![(
                 idx,
@@ -1176,7 +1398,10 @@ impl DynamicIslandWindow {
             } else {
                 island_geo::DETAILS_PADDING_BOTTOM_DIPS
             };
-            let is_media = registry::canonical_widget_id(&id) == "media";
+            let canonical_id = registry::canonical_widget_id(&id);
+            let is_media = canonical_id == "media";
+            let is_clock = canonical_id == "clock";
+            let is_weather = canonical_id == "weather";
             let media_detail = if is_media {
                 let snap = self.runtime.get().media_snapshot();
                 let has_media = !snap.title.is_empty();
@@ -1207,12 +1432,188 @@ impl DynamicIslandWindow {
             } else {
                 None
             };
+            let clock_detail = if is_clock {
+                let info = widgets::telemetry::local_clock_info();
+                let (time_text, _) = widgets::telemetry::format_clock(&info, &self.settings);
+                let weekday_text = widgets::telemetry::weekday_name(
+                    widgets::telemetry::weekday_of(info.year, info.month, info.day),
+                );
+                let month_full = loc::t(widgets::telemetry::month_key(info.month));
+                let date_text = format!("{} {} {}", info.day, month_full, info.year);
+                let month_year_label = format!("{} {}", month_full, info.year);
+                let (day_ratio, _, _, left_hrs) = widgets::telemetry::day_progress_metrics();
+                let day_progress_text = format!(
+                    "{} · {}",
+                    widgets::day_progress_percent_text(day_ratio),
+                    loc::t_fmt("DayProgressRemaining", &[&left_hrs.to_string()]),
+                );
+                let first_day = info.first_day_of_week % 7;
+                let weekday_headers = std::array::from_fn(|i| {
+                    widgets::telemetry::weekday_short_name((first_day + i as u32) % 7)
+                });
+                Some(IslandClockDetail {
+                    time_text,
+                    weekday_text,
+                    date_text,
+                    tz_label: info.tz_label,
+                    day_progress: day_ratio.clamp(0.0, 1.0),
+                    day_progress_text,
+                    month_year_label,
+                    weekday_headers,
+                    year: info.year,
+                    month: info.month,
+                    today_day: info.day,
+                    first_day_of_week: first_day,
+                })
+            } else {
+                None
+            };
+            let weather_detail = if is_weather {
+                let snap = self
+                    .runtime
+                    .get()
+                    .weather
+                    .lock()
+                    .ok()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                let unit = widgets::weather_unit(&self.settings);
+                let (temp_text, feels_text, range_text) =
+                    widgets::weather_display(&snap, &self.settings);
+                let available = !snap.temp_c.is_empty();
+                let city_text = if snap.city.is_empty() {
+                    self.settings.weather_city.clone()
+                } else {
+                    snap.city.clone()
+                };
+                let condition_text = if snap.condition.is_empty() {
+                    loc::t("WeatherUnavailable")
+                } else {
+                    snap.condition.clone()
+                };
+                let today_range_text = if range_text.is_empty() {
+                    String::new()
+                } else {
+                    let mut parts = range_text.split('/');
+                    let hi = parts.next().map_or("", str::trim);
+                    let lo = parts.next().map_or("", str::trim);
+                    if !hi.is_empty() && !lo.is_empty() {
+                        format!("↑{hi} ↓{lo}")
+                    } else {
+                        range_text
+                    }
+                };
+                let feels_like_pill = if !available || feels_text.is_empty() {
+                    String::new()
+                } else {
+                    loc::t_fmt("WeatherFeelsLike", &[&feels_text])
+                };
+                let humidity_pill = if snap.humidity.is_empty() {
+                    String::new()
+                } else {
+                    format!("{} {}", loc::t("WeatherHumidity"), snap.humidity)
+                };
+                let wind_pill = snap.formatted_wind(unit);
+
+                // Compute global min/max across forecast days for proportional thermal bars.
+                let mut span_min = f64::INFINITY;
+                let mut span_max = f64::NEG_INFINITY;
+                for &(hi, lo) in snap.forecast_hi_lo_c.iter().take(3) {
+                    if let Some(v) = lo {
+                        span_min = span_min.min(v);
+                    }
+                    if let Some(v) = hi {
+                        span_max = span_max.max(v);
+                    }
+                }
+                let span = if span_min.is_finite() && span_max.is_finite() {
+                    (span_max - span_min).max(1.0)
+                } else {
+                    1.0
+                };
+                let forecast: Vec<IslandWeatherForecastRow> = snap
+                    .forecast_days
+                    .iter()
+                    .take(3)
+                    .enumerate()
+                    .map(|(i, (day, _, raw_range))| {
+                        let kind = snap.forecast_kinds.get(i).copied().unwrap_or(snap.kind);
+                        let (hi_c, lo_c) = snap
+                            .forecast_hi_lo_c
+                            .get(i)
+                            .copied()
+                            .unwrap_or((None, None));
+                        let (low_text, high_text) = match (lo_c, hi_c) {
+                            (Some(lo), Some(hi)) => (
+                                widgets::telemetry::format_temperature(lo, unit),
+                                widgets::telemetry::format_temperature(hi, unit),
+                            ),
+                            _ => {
+                                let mut parts = raw_range.split('/');
+                                let hi = parts.next().map_or("—", str::trim).to_owned();
+                                let lo = parts.next().map_or("—", str::trim).to_owned();
+                                (lo, hi)
+                            }
+                        };
+                        let (bar_start, bar_end) = match (lo_c, hi_c) {
+                            (Some(lo), Some(hi)) if span_min.is_finite() => (
+                                ((lo - span_min) / span) as f32,
+                                ((hi - span_min) / span) as f32,
+                            ),
+                            _ => (0.15, 0.85),
+                        };
+                        IslandWeatherForecastRow {
+                            day: day.clone(),
+                            kind,
+                            low_text,
+                            high_text,
+                            bar_start,
+                            bar_end,
+                        }
+                    })
+                    .collect();
+
+                Some(IslandWeatherDetail {
+                    available,
+                    kind: snap.kind,
+                    temp_text: if available {
+                        temp_text
+                    } else {
+                        "—".to_owned()
+                    },
+                    city_text,
+                    condition_text,
+                    today_range_text,
+                    feels_like_pill,
+                    humidity_pill,
+                    wind_pill,
+                    forecast_title: loc::t("WeatherForecast3Days"),
+                    forecast,
+                })
+            } else {
+                None
+            };
             let layout = if is_media {
                 island_media_detail_layout(
                     self.width_dips,
                     MEDIA_EXPANDED_HEADER_DIPS,
                     MEDIA_EXPANDED_HEIGHT_DIPS,
                     bottom_inset,
+                )
+            } else if is_clock {
+                island_clock_detail_layout(
+                    self.width_dips,
+                    MEDIA_EXPANDED_HEADER_DIPS,
+                    CLOCK_EXPANDED_HEIGHT_DIPS,
+                    bottom_inset,
+                )
+            } else if is_weather {
+                island_weather_detail_layout(
+                    self.width_dips,
+                    MEDIA_EXPANDED_HEADER_DIPS,
+                    WEATHER_EXPANDED_HEIGHT_DIPS,
+                    bottom_inset,
+                    weather_detail.as_ref().map_or(0, |w| w.forecast.len()),
                 )
             } else {
                 island_detail_layout_with_bottom_inset(
@@ -1245,6 +1646,34 @@ impl DynamicIslandWindow {
                     media.artwork_revision,
                 );
             }
+            if let Some(ref clock) = clock_detail {
+                let _ = write!(
+                    key,
+                    "|clock={}|{}|{}|{}|{}|{}-{}-{}|{}",
+                    clock.time_text,
+                    clock.date_text,
+                    clock.tz_label,
+                    clock.day_progress_text,
+                    (clock.day_progress * 200.0).round() as u32,
+                    clock.year,
+                    clock.month,
+                    clock.today_day,
+                    clock.first_day_of_week,
+                );
+            }
+            if let Some(ref weather) = weather_detail {
+                let _ = write!(
+                    key,
+                    "|weather={}|{:?}|{}|{}|{}|{}|{}",
+                    weather.available,
+                    weather.kind,
+                    weather.temp_text,
+                    weather.city_text,
+                    weather.condition_text,
+                    weather.today_range_text,
+                    weather.forecast.len(),
+                );
+            }
             let mut dirty = false;
             if key != self.detail_key {
                 let mut shown = spec.clone();
@@ -1261,6 +1690,8 @@ impl DynamicIslandWindow {
                     pressed_button: self.pressed_action,
                     open_full_label: &label,
                     media: media_detail.as_ref(),
+                    clock: clock_detail.as_ref(),
+                    weather: weather_detail.as_ref(),
                 };
                 match self.dcomp.create_island_detail_surface(&render) {
                     Ok(surf) => {

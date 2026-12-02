@@ -68,7 +68,7 @@ impl DynamicIslandWindow {
             self.release_overlay_surface();
         }
         if presentation == Presentation::Full {
-            if self.media_detail_expanded() {
+            if self.unified_detail_expanded() {
                 self.viewport_node.set_opacity(0.0);
                 self.viewport_node.hide();
             } else {
@@ -466,13 +466,7 @@ impl DynamicIslandWindow {
             Presentation::Minimal => {
                 self.minimal_is_lyric || self.closed_display == DynamicIslandClosedDisplay::Music
             }
-            Presentation::Full => {
-                !self.pin_visible()
-                    && self
-                        .current_widget_id()
-                        .is_some_and(|id| registry::canonical_widget_id(id) == "media")
-            }
-            Presentation::Overlay => false,
+            Presentation::Full | Presentation::Overlay => false,
         }
     }
 
@@ -878,7 +872,7 @@ impl DynamicIslandWindow {
         self.chrome_node.set_opacity(alpha);
         match self.presentation {
             Presentation::Full => {
-                if self.media_detail_expanded() {
+                if self.unified_detail_expanded() {
                     self.viewport_node.set_opacity(0.0);
                     self.viewport_node.hide();
                 } else {

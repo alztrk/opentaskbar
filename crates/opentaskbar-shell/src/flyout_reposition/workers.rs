@@ -267,6 +267,31 @@ fn start_worker(
     work: Anchor,
 ) {
     let _pending = PendingGuard(token);
+    // Fast path: if this Start canvas was already measured on an earlier open,
+    // move it immediately (0 ms settle delay) so it appears directly at the
+    // Start button instead of flashing at monitor center first.
+    if !cancelled(FlyoutKind::Start, token, writer_token)
+        && let Some((hwnd, pid, cached_panel)) =
+            try_fast_reposition_cached_canvas(anchor, edge, work)
+    {
+        let placement = StartPlacement {
+            anchor,
+            edge,
+            work,
+            original: (work.left, work.top),
+            pid,
+            canvas: true,
+        };
+        monitor_while_open(
+            hwnd,
+            token,
+            writer_token,
+            placement,
+            Some(cached_panel),
+            true,
+        );
+        return;
+    }
     let mut previous_rect = None;
     for _ in 0..ATTEMPTS {
         thread::sleep(Duration::from_millis(ATTEMPT_DELAY_MS));
@@ -332,7 +357,7 @@ fn start_worker(
             pid,
             canvas,
         };
-        monitor_while_open(hwnd, token, writer_token, placement);
+        monitor_while_open(hwnd, token, writer_token, placement, None, false);
         return;
     }
     let still_current = {
@@ -578,6 +603,41 @@ fn cached_clean_canvas_panel(
         .map(|entry| entry.panel)
 }
 
+/// Immediately repositions a previously measured full-screen Start canvas on
+/// reopen before the 40-150 ms settle/UIA loop runs, eliminating the visible
+/// jump from monitor center to the Start button.
+fn try_fast_reposition_cached_canvas(
+    anchor: Anchor,
+    edge: DockEdge,
+    work: Anchor,
+) -> Option<(usize, u32, LockedCanvasPanel)> {
+    let entry = CLEAN_CANVAS_PANEL.lock().ok().and_then(|slot| *slot)?;
+    if entry.work != work || !is_valid_hwnd(entry.hwnd) || window_pid(entry.hwnd) != entry.pid {
+        return None;
+    }
+    let dpi = dpi_for(entry.hwnd);
+    if dpi != entry.dpi {
+        return None;
+    }
+    let placement = StartPlacement {
+        anchor,
+        edge,
+        work,
+        original: (work.left, work.top),
+        pid: entry.pid,
+        canvas: true,
+    };
+    let target = entry.panel.target_host_origin(placement, dpi);
+    if !panel_target_within_work_bounds(work, target, entry.panel) {
+        return None;
+    }
+    if apply_position(entry.hwnd, target.0, target.1) {
+        remember_moved_canvas(entry.hwnd, entry.pid, (work.left, work.top));
+        return Some((entry.hwnd, entry.pid, entry.panel));
+    }
+    None
+}
+
 #[must_use]
 fn host_at_resting_origin(host: RECT, work: Anchor) -> bool {
     host.left == work.left && host.top == work.top
@@ -761,7 +821,14 @@ fn finish_start_placement(
 
 /// After the bounded positioning pass, only monitor liveness and Search.
 /// The Start host is never moved again until a new open session is scheduled.
-fn monitor_while_open(hwnd: usize, token: u64, writer_token: u64, placement: StartPlacement) {
+fn monitor_while_open(
+    hwnd: usize,
+    token: u64,
+    writer_token: u64,
+    placement: StartPlacement,
+    initial_panel: Option<LockedCanvasPanel>,
+    initial_canvas_moved: bool,
+) {
     let StartPlacement {
         anchor,
         edge,
@@ -770,16 +837,20 @@ fn monitor_while_open(hwnd: usize, token: u64, writer_token: u64, placement: Sta
         pid,
         canvas,
     } = placement;
-    let _apartment = AutomationApartment::initialize();
+    let _apartment = if initial_panel.is_none() {
+        AutomationApartment::initialize()
+    } else {
+        None
+    };
     let mut automation = _apartment.as_ref().and_then(|_| {
         // SAFETY: COM is initialized on this monitor thread.
         unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.ok()
     });
     let deadline = Instant::now() + START_PLACEMENT_TIMEOUT;
     let mut budget = CorrectionBudget::default();
-    let mut locked_panel: Option<LockedCanvasPanel> = None;
+    let mut locked_panel: Option<LockedCanvasPanel> = initial_panel;
     let mut uia_misses = 0u8;
-    let mut canvas_moved = false;
+    let mut canvas_moved = initial_canvas_moved;
     let mut last_detail = "ok";
     let mut positioning = true;
     let mut first_tick = true;

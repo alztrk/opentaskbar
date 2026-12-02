@@ -4,8 +4,10 @@
 #![allow(clippy::undocumented_unsafe_blocks)] // legacy Win32 wrappers; new unsafe blocks must carry SAFETY comments
 
 use std::collections::HashMap;
+use std::mem::size_of;
 use std::sync::OnceLock;
 use std::sync::mpsc::{self, SyncSender};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND as WinHwnd, PROPERTYKEY, RPC_E_CHANGED_MODE};
 use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
@@ -21,6 +23,9 @@ use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows_sys::Win32::System::Threading::{
     AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, INPUT_0, INPUT_KEYBOARD, MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput, VK_ESCAPE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, BringWindowToTop, EnumChildWindows, EnumWindows, GW_OWNER,
@@ -752,6 +757,71 @@ pub fn find_app_window(pid: u32) -> Option<usize> {
     search.hwnd
 }
 
+const SHELL_FLYOUT_EXES: [&str; 5] = [
+    "startmenuexperiencehost.exe",
+    "searchhost.exe",
+    "searchapp.exe",
+    "searchui.exe",
+    "shellexperiencehost.exe",
+];
+
+#[must_use]
+fn is_shell_flyout_exe(path: &str) -> bool {
+    let name = crate::flyout_writer::exe_file_name(path)
+        .trim()
+        .to_ascii_lowercase();
+    SHELL_FLYOUT_EXES.contains(&name.as_str())
+}
+
+fn is_shell_flyout_window(hwnd: HWND) -> bool {
+    if hwnd.is_null() {
+        return false;
+    }
+    let mut pid = 0u32;
+    // SAFETY: querying the PID of a live foreground window handle.
+    unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+    pid != 0 && process_image_path(pid).is_some_and(|path| is_shell_flyout_exe(&path))
+}
+
+/// True when the current foreground window belongs to a native Windows shell
+/// flyout (Start, Search, or Quick Settings / ShellExperienceHost).
+#[must_use]
+pub fn is_shell_flyout_foreground() -> bool {
+    // SAFETY: read-only foreground window query.
+    unsafe { is_shell_flyout_window(GetForegroundWindow()) }
+}
+
+/// Dismisses an active Windows shell flyout (Start, Search, Quick Settings)
+/// with `VK_ESCAPE` so its AppContainer foreground lock is released before we
+/// focus a desktop app window from a `WS_EX_NOACTIVATE` dock click.
+fn dismiss_shell_flyout_foreground(flyout: HWND) {
+    // SAFETY: injecting a standard Escape keystroke to the active shell flyout.
+    let sent = unsafe {
+        let mapped = MapVirtualKeyW(u32::from(VK_ESCAPE), MAPVK_VK_TO_VSC);
+        let scan = if mapped == 0 { 1 } else { mapped as u16 };
+        let inputs = crate::flyout_reposition::escape_inputs(scan).map(|ki| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 { ki },
+        });
+        SendInput(
+            inputs.len() as u32,
+            inputs.as_ptr(),
+            size_of::<INPUT>() as i32,
+        ) == inputs.len() as u32
+    };
+    if !sent {
+        return;
+    }
+    let deadline = Instant::now() + Duration::from_millis(150);
+    while Instant::now() < deadline {
+        // SAFETY: read-only foreground query.
+        if unsafe { GetForegroundWindow() } != flyout {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Activates and restores a specific window, including when a `WS_EX_NOACTIVATE`
 /// dock click fires while a Windows shell flyout (Start or Search) holds the
 /// foreground lock.
@@ -764,6 +834,11 @@ pub fn activate_window(hwnd_val: usize) {
     unsafe {
         if IsWindow(hwnd) == 0 {
             return;
+        }
+        let initial_fg = GetForegroundWindow();
+        let was_shell_flyout = initial_fg != hwnd && is_shell_flyout_window(initial_fg);
+        if was_shell_flyout {
+            dismiss_shell_flyout_foreground(initial_fg);
         }
         if IsIconic(hwnd) != 0 {
             ShowWindow(hwnd, SW_RESTORE);
@@ -800,11 +875,15 @@ pub fn activate_window(hwnd_val: usize) {
             let _ = AttachThreadInput(current_thread, foreground_thread, 0);
         }
 
-        // Shell UWP/AppContainer flyouts (StartMenuExperienceHost, SearchHost)
-        // can reject AttachThreadInput from a non-activating dock; SwitchToThisWindow
-        // triggers the shell Alt+Tab switch path and light-dismisses the overlay.
         if GetForegroundWindow() != hwnd {
             SwitchToThisWindow(hwnd, 1);
+        }
+        let final_fg = GetForegroundWindow();
+        if final_fg != hwnd {
+            opentaskbar_core::log::warn(format!(
+                "activate_window could not focus {hwnd_val:#x} (shell_flyout={was_shell_flyout}, fg={:#x}, attached_fg={attached_fg}).",
+                final_fg as usize
+            ));
         }
     }
 }

@@ -341,6 +341,7 @@ impl DynamicIslandWindow {
             TIMER_TRANSITION,
             TIMER_GULP,
             TIMER_WAVEFORM,
+            TIMER_ATMOSPHERE,
             TIMER_HOVER_EXPAND,
             TIMER_AUTO_CLOSE,
             TIMER_OVERLAY,
@@ -351,6 +352,8 @@ impl DynamicIslandWindow {
         }
         self.fast_tick = false;
         self.waveform_timer = false;
+        self.atmosphere_timer = false;
+        self.atmosphere.reset_clock();
         self.hide_last_tick = None;
         if let Some(slide) = self.slide_anim.take() {
             self.slide_offset_px = slide.to_px;
@@ -519,6 +522,8 @@ impl DynamicIslandWindow {
             && (base_visible || (woken && !fullscreen_blocks));
 
         let next_hidden = !should_show;
+        let capture_active = should_show && win32::is_screen_capture_overlay_active(&self.monitor);
+        self.set_input_passthrough(capture_active || next_hidden);
         let animate = effective_animations_enabled(
             self.settings.animations_enabled,
             self.settings.focus_mode,
@@ -571,6 +576,45 @@ impl DynamicIslandWindow {
         }
     }
 
+    /// Toggles `WS_EX_TRANSPARENT` on this island's HWND without altering Z-order,
+    /// allowing pointer events to pass through to cross-process screen-capture
+    /// overlays (such as Snipping Tool / `Win+Shift+S`) while keeping the island
+    /// visible in the screenshot.
+    pub(crate) fn set_input_passthrough(&mut self, passthrough: bool) {
+        if self.input_passthrough == passthrough {
+            return;
+        }
+        self.input_passthrough = passthrough;
+        if passthrough && self.pointer_inside {
+            self.handle_mouse_leave();
+        }
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, SWP_FRAMECHANGED, SWP_NOSIZE, WS_EX_TRANSPARENT,
+        };
+        let hwnd = self.hwnd as HWND;
+        // SAFETY: `self.hwnd` is this island's live window on the owning UI thread.
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            let next = if passthrough {
+                ex | WS_EX_TRANSPARENT
+            } else {
+                ex & !WS_EX_TRANSPARENT
+            };
+            if next != ex {
+                set_window_long_ptr(hwnd, GWL_EXSTYLE, next as isize);
+                SetWindowPos(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+                );
+            }
+        }
+    }
+
     pub(crate) fn show_window(&mut self) {
         self.is_visible = true;
         // Render before revealing: the reveal frame lands with fully drawn content
@@ -579,19 +623,25 @@ impl DynamicIslandWindow {
             self.position_window();
         }
         self.render_all();
+        let capture_active = win32::is_screen_capture_overlay_active(&self.monitor);
+        if capture_active {
+            self.set_input_passthrough(true);
+        }
         unsafe {
             ShowWindow(self.hwnd as HWND, SW_SHOWNOACTIVATE);
-            SetWindowPos(
-                self.hwnd as HWND,
-                HWND_TOPMOST,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOACTIVATE
-                    | SWP_NOMOVE
-                    | windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOSIZE,
-            );
+            if !capture_active {
+                SetWindowPos(
+                    self.hwnd as HWND,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE
+                        | SWP_NOMOVE
+                        | windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOSIZE,
+                );
+            }
         }
         self.update_fast_tick();
     }
