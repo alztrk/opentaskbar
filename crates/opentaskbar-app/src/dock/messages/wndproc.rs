@@ -659,6 +659,10 @@ pub unsafe extern "system" fn wnd_proc(
             state.settle_live_resize();
             0
         }
+        WM_TIMER if wparam == TIMER_MEDIA_WAVE => {
+            state.step_media_wave();
+            0
+        }
         WM_TIMER if wparam == TIMER_DRAG_MERGE => {
             unsafe {
                 let _ = KillTimer(hwnd, TIMER_DRAG_MERGE);

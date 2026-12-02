@@ -199,6 +199,9 @@ const TIMER_DRAG_MERGE: usize = 13;
 /// Runs the slow shell work once a live resize has stopped changing the size.
 const TIMER_SIZE_SETTLE: usize = 14;
 const SIZE_SETTLE_MS: u32 = 250;
+/// 15 Hz sound wave of the collapsed media chip, armed only while it is playing.
+const TIMER_MEDIA_WAVE: usize = 15;
+const MEDIA_WAVE_INTERVAL_MS: u32 = 66;
 
 /// `GUID_SESSION_DISPLAY_STATUS` (`{2B84C20E-AD23-4DDF-93DB-05FFBD7EFCA5}`).
 const GUID_SESSION_DISPLAY_STATUS: windows_sys::core::GUID =

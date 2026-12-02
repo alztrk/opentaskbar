@@ -176,6 +176,7 @@
     "SettingDescDockScale": "Настройте общий масштаб дока и его значков.",
     "SettingDescDockIconScale": "Увеличивайте или уменьшайте значки дока, не изменяя сам док.",
     "SettingDescAiUsageCompact": "Показывать лимиты ИИ в виде логотипа и остатка 5-часового лимита. Наведите указатель, чтобы развернуть.",
+    "SettingDescMediaCompact": "Показывать воспроизводимое как обложку альбома и звуковую волну. Наведите указатель, чтобы увидеть название, исполнителя и оставшееся время.",
     "SettingDescDockIconPadding": "Настройте горизонтальный отступ между значками дока.",
     "SettingDescResetDockWidth": "Сбросить ширину дока к автоматическому значению.",
     "SettingDescLayoutFullWidth": "Растянуть док на всю ширину монитора.",
@@ -817,6 +818,7 @@
   },
   "widgets": {
     "AiUsageCompact": "Компактное использование ИИ",
+    "WidgetMediaCompact": "Компактный медиаплеер",
     "WidgetDeviceHeadset": "Гарнитура",
     "WidgetDeviceGamepad": "Геймпад",
     "WidgetDeviceSpeaker": "Динамик",
