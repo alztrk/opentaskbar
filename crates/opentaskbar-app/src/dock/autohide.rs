@@ -901,4 +901,759 @@ mod tests {
         sync_hidden_dock_count(0x202, false);
         assert_eq!(hidden_dock_count(), 0);
     }
+
+    #[derive(Default)]
+    struct MockNativeOps {
+        passthrough_calls: Vec<bool>,
+        hidden_calls: Vec<bool>,
+        corner_calls: Vec<bool>,
+        fail_passthrough: bool,
+        fail_hidden: bool,
+        fail_corner: bool,
+    }
+
+    fn run_reconcile(
+        cache: &mut NativeWindowCache,
+        ops: &mut MockNativeOps,
+        desired: NativeDockVisibility,
+        corner_visible: bool,
+    ) {
+        cache.reconcile(
+            desired,
+            corner_visible,
+            |passthrough| {
+                ops.passthrough_calls.push(passthrough);
+                !ops.fail_passthrough
+            },
+            |hide| {
+                ops.hidden_calls.push(hide);
+                !ops.fail_hidden
+            },
+            |visible| {
+                ops.corner_calls.push(visible);
+                !ops.fail_corner
+            },
+        );
+    }
+
+    #[test]
+    fn native_window_cache_steady_frames_issue_zero_native_calls() {
+        let mut cache = NativeWindowCache::new_visible(true);
+        let mut ops = MockNativeOps::default();
+
+        // Steady visible frames: zero Win32 calls.
+        for _ in 0..10 {
+            let desired = native_dock_visibility(false, false, 0.0, false);
+            let corner = show_desktop_corner_should_be_visible(true, false, desired);
+            run_reconcile(&mut cache, &mut ops, desired, corner);
+        }
+        assert_eq!(ops.passthrough_calls, [] as [bool; 0]);
+        assert_eq!(ops.hidden_calls, [] as [bool; 0]);
+        assert_eq!(ops.corner_calls, [] as [bool; 0]);
+
+        // Tuck animation frames (0.0 .. 0.98): only ONE style write at start,
+        // then zero native calls for every subsequent animation frame until >= 0.99.
+        for step in 0..20 {
+            let progress = step as f32 * 0.049; // 0.0 .. 0.931
+            let desired = native_dock_visibility(true, false, progress, false);
+            let corner = show_desktop_corner_should_be_visible(true, false, desired);
+            run_reconcile(&mut cache, &mut ops, desired, corner);
+        }
+        assert_eq!(ops.passthrough_calls, vec![true]);
+        assert_eq!(ops.hidden_calls, [] as [bool; 0]);
+        assert_eq!(ops.corner_calls, [] as [bool; 0]);
+
+        // Crosses >= 0.99 threshold: hides dock HWND and Show Desktop corner once,
+        // with no redundant style write on Passthrough -> Hidden.
+        for progress in [0.99, 1.0, 1.0] {
+            let desired = native_dock_visibility(true, false, progress, false);
+            let corner = show_desktop_corner_should_be_visible(true, false, desired);
+            run_reconcile(&mut cache, &mut ops, desired, corner);
+        }
+        assert_eq!(ops.passthrough_calls, vec![true]);
+        assert_eq!(ops.hidden_calls, vec![true]);
+        assert_eq!(ops.corner_calls, vec![false]);
+
+        // Edge reveal: clears WS_EX_TRANSPARENT, shows dock HWND and corner once.
+        for progress in [1.0, 0.5, 0.0] {
+            let desired = native_dock_visibility(false, false, progress, false);
+            let corner = show_desktop_corner_should_be_visible(true, false, desired);
+            run_reconcile(&mut cache, &mut ops, desired, corner);
+        }
+        assert_eq!(ops.passthrough_calls, vec![true, false]);
+        assert_eq!(ops.hidden_calls, vec![true, false]);
+        assert_eq!(ops.corner_calls, vec![false, true]);
+    }
+
+    #[test]
+    fn native_window_cache_handles_interrupted_tuck_and_reveal() {
+        let mut cache = NativeWindowCache::new_visible(true);
+        let mut ops = MockNativeOps::default();
+
+        // Visible -> Hiding (progress 0.4) -> Revealing (progress 0.4): never calls ShowWindow.
+        run_reconcile(
+            &mut cache,
+            &mut ops,
+            native_dock_visibility(true, false, 0.4, false),
+            true,
+        );
+        run_reconcile(
+            &mut cache,
+            &mut ops,
+            native_dock_visibility(false, false, 0.4, false),
+            true,
+        );
+        assert_eq!(ops.passthrough_calls, vec![true, false]);
+        assert_eq!(ops.hidden_calls, [] as [bool; 0]);
+        assert_eq!(ops.corner_calls, [] as [bool; 0]);
+
+        // Revealing -> Hiding again mid-reveal: flips back to Passthrough without ShowWindow.
+        run_reconcile(
+            &mut cache,
+            &mut ops,
+            native_dock_visibility(true, false, 0.2, false),
+            true,
+        );
+        assert_eq!(ops.passthrough_calls, vec![true, false, true]);
+        assert_eq!(ops.hidden_calls, [] as [bool; 0]);
+    }
+
+    #[test]
+    fn native_window_cache_fullscreen_and_interaction_lock_transitions() {
+        let mut cache = NativeWindowCache::new_visible(true);
+        let mut ops = MockNativeOps::default();
+
+        // Normal auto-hide while interaction locked stays Interactive until unlocked.
+        let locked_hide = native_dock_visibility(true, false, 1.0, true);
+        assert_eq!(locked_hide, NativeDockVisibility::Interactive);
+        run_reconcile(&mut cache, &mut ops, locked_hide, true);
+        assert_eq!(ops.hidden_calls, [] as [bool; 0]);
+        assert_eq!(ops.passthrough_calls, [] as [bool; 0]);
+
+        // Fullscreen overrides even an active interaction lock immediately.
+        let fs_locked = native_dock_visibility(true, true, 0.0, true);
+        assert_eq!(fs_locked, NativeDockVisibility::Hidden);
+        let fs_corner = show_desktop_corner_should_be_visible(true, true, fs_locked);
+        assert!(!fs_corner);
+        run_reconcile(&mut cache, &mut ops, fs_locked, fs_corner);
+        assert_eq!(ops.hidden_calls, vec![true]);
+        assert_eq!(ops.corner_calls, vec![false]);
+
+        // Fullscreen exits while Always auto-hide keeps target_hidden = true at progress 0.5:
+        // transitions Hidden -> Passthrough (sets WS_EX_TRANSPARENT before showing).
+        let after_fs_tucking = native_dock_visibility(true, false, 0.5, false);
+        assert_eq!(after_fs_tucking, NativeDockVisibility::Passthrough);
+        let corner_after_fs = show_desktop_corner_should_be_visible(true, false, after_fs_tucking);
+        run_reconcile(&mut cache, &mut ops, after_fs_tucking, corner_after_fs);
+        assert_eq!(ops.passthrough_calls, vec![true]);
+        assert_eq!(ops.hidden_calls, vec![true, false]);
+        assert_eq!(ops.corner_calls, vec![false, true]);
+    }
+
+    #[test]
+    fn native_window_cache_failed_ops_do_not_commit_and_invalidation_forces_recheck() {
+        let mut cache = NativeWindowCache::new_visible(true);
+        let mut ops = MockNativeOps {
+            fail_passthrough: true,
+            ..Default::default()
+        };
+
+        // Failed style write must not commit passthrough; next frame retries.
+        run_reconcile(
+            &mut cache,
+            &mut ops,
+            NativeDockVisibility::Passthrough,
+            true,
+        );
+        assert_eq!(cache.passthrough, Some(false));
+        assert_eq!(ops.passthrough_calls, vec![true]);
+
+        ops.fail_passthrough = false;
+        run_reconcile(
+            &mut cache,
+            &mut ops,
+            NativeDockVisibility::Passthrough,
+            true,
+        );
+        assert_eq!(cache.passthrough, Some(true));
+        assert_eq!(ops.passthrough_calls, vec![true, true]);
+
+        // Failed hide must not commit Hidden; next frame retries.
+        ops.fail_hidden = true;
+        ops.fail_corner = true;
+        run_reconcile(&mut cache, &mut ops, NativeDockVisibility::Hidden, false);
+        assert_eq!(cache.visibility, NativeDockVisibility::Passthrough);
+        assert_eq!(cache.corner_visible, Some(true));
+
+        ops.fail_hidden = false;
+        ops.fail_corner = false;
+        run_reconcile(&mut cache, &mut ops, NativeDockVisibility::Hidden, false);
+        assert_eq!(cache.visibility, NativeDockVisibility::Hidden);
+        assert_eq!(cache.corner_visible, Some(false));
+        assert_eq!(ops.hidden_calls, vec![true, true]);
+        assert_eq!(ops.corner_calls, vec![false, false]);
+
+        // Invalidation clears style/corner certainty and seeds visibility from OS.
+        cache.invalidate(false);
+        run_reconcile(
+            &mut cache,
+            &mut ops,
+            NativeDockVisibility::Interactive,
+            true,
+        );
+        assert_eq!(cache.visibility, NativeDockVisibility::Interactive);
+        assert_eq!(cache.passthrough, Some(false));
+        assert_eq!(cache.corner_visible, Some(true));
+    }
+
+    #[test]
+    fn show_desktop_corner_policy_tracks_dock_visibility_and_fullscreen() {
+        for enabled in [false, true] {
+            for fullscreen in [false, true] {
+                for vis in [
+                    NativeDockVisibility::Interactive,
+                    NativeDockVisibility::Passthrough,
+                    NativeDockVisibility::Hidden,
+                ] {
+                    let expected = enabled && !fullscreen && vis != NativeDockVisibility::Hidden;
+                    assert_eq!(
+                        show_desktop_corner_should_be_visible(enabled, fullscreen, vis),
+                        expected
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn multi_monitor_caches_and_edges_stay_independent() {
+        let left_vertical = monitor(10, -1080, -300, 0, 1620);
+        let mut primary = monitor(20, 0, 0, 2560, 1440);
+        primary.dpi_scale = 1.5;
+
+        // Edge hit on left vertical monitor does not trigger primary, and vice versa.
+        assert!(cursor_at_monitor_edge(
+            DockEdge::Left,
+            left_vertical.clone(),
+            -1079,
+            500,
+            1.0
+        ));
+        assert!(!cursor_at_monitor_edge(
+            DockEdge::Bottom,
+            primary.clone(),
+            -1079,
+            500,
+            1.5
+        ));
+        assert!(cursor_at_monitor_edge(
+            DockEdge::Bottom,
+            primary,
+            1280,
+            1439,
+            1.5
+        ));
+
+        // Fullscreen hiding monitor 1 leaves monitor 2 interactive and untouched.
+        let mut cache_m1 = NativeWindowCache::new_visible(true);
+        let mut cache_m2 = NativeWindowCache::new_visible(true);
+        let mut ops1 = MockNativeOps::default();
+        let mut ops2 = MockNativeOps::default();
+
+        run_reconcile(
+            &mut cache_m1,
+            &mut ops1,
+            NativeDockVisibility::Hidden,
+            false,
+        );
+        run_reconcile(
+            &mut cache_m2,
+            &mut ops2,
+            NativeDockVisibility::Interactive,
+            true,
+        );
+        assert_eq!(cache_m1.visibility, NativeDockVisibility::Hidden);
+        assert_eq!(cache_m2.visibility, NativeDockVisibility::Interactive);
+        assert_eq!(ops1.hidden_calls, vec![true]);
+        assert_eq!(ops2.hidden_calls, [] as [bool; 0]);
+    }
+
+    const CROSS_PROC_HELPER_ENV: &str = "OPENTASKBAR_CROSS_PROC_TARGET_RECT";
+
+    #[test]
+    fn cross_process_target_window_helper() {
+        use std::io::{BufRead, Write};
+        use std::sync::atomic::{AtomicU32, Ordering as AtomicOrdering};
+        use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+            HWND_TOPMOST, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT,
+            RegisterClassExW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetWindowPos, ShowWindow,
+            TranslateMessage, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
+            WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        };
+
+        let Ok(spec) = std::env::var(CROSS_PROC_HELPER_ENV) else {
+            return;
+        };
+        let parts: Vec<i32> = spec.split(',').filter_map(|s| s.parse().ok()).collect();
+        if parts.len() != 4 {
+            return;
+        }
+        let (x, y, w, h) = (parts[0], parts[1], parts[2], parts[3]);
+
+        static LDOWN_COUNT: AtomicU32 = AtomicU32::new(0);
+        static RDOWN_COUNT: AtomicU32 = AtomicU32::new(0);
+        static DBL_COUNT: AtomicU32 = AtomicU32::new(0);
+        static WHEEL_COUNT: AtomicU32 = AtomicU32::new(0);
+
+        unsafe extern "system" fn target_proc(
+            hwnd: HWND,
+            msg: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            match msg {
+                WM_LBUTTONDOWN => {
+                    LDOWN_COUNT.fetch_add(1, AtomicOrdering::SeqCst);
+                    0
+                }
+                WM_RBUTTONDOWN => {
+                    RDOWN_COUNT.fetch_add(1, AtomicOrdering::SeqCst);
+                    0
+                }
+                WM_LBUTTONDBLCLK => {
+                    DBL_COUNT.fetch_add(1, AtomicOrdering::SeqCst);
+                    0
+                }
+                WM_MOUSEWHEEL => {
+                    WHEEL_COUNT.fetch_add(1, AtomicOrdering::SeqCst);
+                    0
+                }
+                // SAFETY: delegates all standard window messages to DefWindowProcW.
+                _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+            }
+        }
+
+        let class_name = opentaskbar_core::wide("OpenTaskBarCrossProcTarget");
+        // SAFETY: registering a local test window class and creating a non-activating
+        // popup target window in this child process.
+        unsafe {
+            let hinst = GetModuleHandleW(std::ptr::null());
+            let wc = WNDCLASSEXW {
+                cbSize: size_of::<WNDCLASSEXW>() as u32,
+                style: CS_DBLCLKS,
+                lpfnWndProc: Some(target_proc),
+                hInstance: hinst,
+                lpszClassName: class_name.as_ptr(),
+                ..std::mem::zeroed()
+            };
+            RegisterClassExW(&wc);
+            let hwnd = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                class_name.as_ptr(),
+                opentaskbar_core::wide("target").as_ptr(),
+                WS_POPUP,
+                x,
+                y,
+                w,
+                h,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                hinst,
+                std::ptr::null(),
+            );
+            assert!(!hwnd.is_null());
+            SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let mut msg: MSG = std::mem::zeroed();
+            while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+
+            let mut stdout = std::io::stdout().lock();
+            let _ = writeln!(stdout, "READY {}", hwnd as usize);
+            let _ = stdout.flush();
+
+            let (tx, rx) = std::sync::mpsc::channel::<()>();
+            std::thread::spawn(move || {
+                let mut line = String::new();
+                let _ = std::io::stdin().lock().read_line(&mut line);
+                let _ = tx.send(());
+            });
+
+            loop {
+                while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                if rx.try_recv().is_ok() {
+                    break;
+                }
+                MsgWaitForMultipleObjects(0, std::ptr::null(), 0, 15, QS_ALLINPUT);
+            }
+            let _ = writeln!(
+                stdout,
+                "COUNTS {} {} {} {}",
+                LDOWN_COUNT.load(AtomicOrdering::SeqCst),
+                RDOWN_COUNT.load(AtomicOrdering::SeqCst),
+                DBL_COUNT.load(AtomicOrdering::SeqCst),
+                WHEEL_COUNT.load(AtomicOrdering::SeqCst),
+            );
+            let _ = stdout.flush();
+            DestroyWindow(hwnd);
+        }
+    }
+
+    #[test]
+    fn real_win32_hidden_dock_and_corner_pass_cross_process_hit_testing() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::process::{Command, Stdio};
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+        use windows_sys::Win32::Foundation::SIZE;
+        use windows_sys::Win32::Graphics::Gdi::{
+            AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
+            CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject,
+            SelectObject,
+        };
+        use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWL_EXSTYLE,
+            GetForegroundWindow, GetWindowLongPtrW, HWND_TOPMOST, IsWindowVisible, PM_REMOVE,
+            PeekMessageW, PostMessageW, RegisterClassExW, SMTO_ABORTIFHUNG, SW_HIDE,
+            SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageTimeoutW,
+            SetWindowPos, ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow,
+            WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONDOWN, WM_USER,
+            WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+            WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
+        };
+
+        const WM_APP_TEST_PING: u32 = WM_USER + 77;
+        static PINGS_RECEIVED: AtomicUsize = AtomicUsize::new(0);
+
+        unsafe extern "system" fn dock_test_proc(
+            hwnd: HWND,
+            msg: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            if msg == WM_APP_TEST_PING {
+                PINGS_RECEIVED.fetch_add(1, AtomicOrdering::SeqCst);
+                return 1;
+            }
+            // SAFETY: delegates all other messages to DefWindowProcW.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let mut child = match Command::new(exe)
+            .arg("--exact")
+            .arg("dock::autohide::tests::cross_process_target_window_helper")
+            .arg("--nocapture")
+            .env(CROSS_PROC_HELPER_ENV, "180,180,360,120")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+
+        let Some(stdout) = child.stdout.take() else {
+            let _ = child.kill();
+            return;
+        };
+        let mut reader = BufReader::new(stdout);
+        let mut target_hwnd_val = 0usize;
+        for _ in 0..32 {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    if let Some(val) = line
+                        .trim()
+                        .strip_prefix("READY ")
+                        .and_then(|s| s.parse::<usize>().ok())
+                    {
+                        target_hwnd_val = val;
+                        break;
+                    }
+                }
+            }
+        }
+        assert_ne!(
+            target_hwnd_val, 0,
+            "child test process must report its target HWND"
+        );
+        let target_hwnd = target_hwnd_val as HWND;
+
+        let dock_pt = POINT { x: 260, y: 230 };
+        let corner_pt = POINT { x: 515, y: 230 };
+        let mut verified_desktop_hit_testing = false;
+
+        // SAFETY: creates temporary dock and corner test windows on the UI thread,
+        // verifies WindowFromPoint across processes, and destroys all test windows.
+        unsafe {
+            let mut msg: MSG = std::mem::zeroed();
+            let pump = |msg: &mut MSG| {
+                while PeekMessageW(msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    TranslateMessage(msg);
+                    DispatchMessageW(msg);
+                }
+            };
+            pump(&mut msg);
+
+            // If the test desktop has no interactive window station (e.g. locked session)
+            // or a system modal covers the test rect, WindowFromPoint won't see the
+            // child window at all — skip assertions rather than false-failing.
+            let baseline_dock_pt = WindowFromPoint(dock_pt);
+            let baseline_corner_pt = WindowFromPoint(corner_pt);
+            if baseline_dock_pt == target_hwnd && baseline_corner_pt == target_hwnd {
+                verified_desktop_hit_testing = true;
+                let hinst = GetModuleHandleW(std::ptr::null());
+                let dock_class = opentaskbar_core::wide("OpenTaskBarAutoHideTestDock");
+                let corner_class = opentaskbar_core::wide("OpenTaskBarAutoHideTestCorner");
+                let wc_dock = WNDCLASSEXW {
+                    cbSize: size_of::<WNDCLASSEXW>() as u32,
+                    lpfnWndProc: Some(dock_test_proc),
+                    hInstance: hinst,
+                    lpszClassName: dock_class.as_ptr(),
+                    ..std::mem::zeroed()
+                };
+                let wc_corner = WNDCLASSEXW {
+                    cbSize: size_of::<WNDCLASSEXW>() as u32,
+                    lpfnWndProc: Some(DefWindowProcW),
+                    hInstance: hinst,
+                    lpszClassName: corner_class.as_ptr(),
+                    ..std::mem::zeroed()
+                };
+                RegisterClassExW(&wc_dock);
+                RegisterClassExW(&wc_corner);
+
+                // Omit WS_EX_NOACTIVATE on dock_hwnd just like production `run.rs`
+                // so SW_SHOWNOACTIVATE is genuinely verified not to steal focus.
+                let dock_hwnd = CreateWindowExW(
+                    WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP,
+                    dock_class.as_ptr(),
+                    opentaskbar_core::wide("dock").as_ptr(),
+                    WS_POPUP,
+                    180,
+                    180,
+                    320,
+                    90,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    hinst,
+                    std::ptr::null(),
+                );
+                let corner_hwnd = CreateWindowExW(
+                    WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED,
+                    corner_class.as_ptr(),
+                    opentaskbar_core::wide("").as_ptr(),
+                    WS_POPUP,
+                    505,
+                    180,
+                    20,
+                    90,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    hinst,
+                    std::ptr::null(),
+                );
+                assert!(!dock_hwnd.is_null() && !corner_hwnd.is_null());
+
+                // Paint alpha=1 invisible hit-testable pixels matching ShowDesktopCorner.
+                let dc = CreateCompatibleDC(std::ptr::null_mut());
+                let bmi = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: 20,
+                        biHeight: -90,
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB,
+                        ..std::mem::zeroed()
+                    },
+                    ..std::mem::zeroed()
+                };
+                let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+                let bmp =
+                    CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+                if !dc.is_null() && !bmp.is_null() && !bits.is_null() {
+                    let old = SelectObject(dc, bmp as _);
+                    let px_slice = std::slice::from_raw_parts_mut(bits.cast::<u8>(), 20 * 90 * 4);
+                    for px in px_slice.as_chunks_mut::<4>().0 {
+                        px[0] = 0;
+                        px[1] = 0;
+                        px[2] = 0;
+                        px[3] = 1;
+                    }
+                    let sz = SIZE { cx: 20, cy: 90 };
+                    let src = POINT { x: 0, y: 0 };
+                    let blend = BLENDFUNCTION {
+                        BlendOp: AC_SRC_OVER as u8,
+                        BlendFlags: 0,
+                        SourceConstantAlpha: 255,
+                        AlphaFormat: AC_SRC_ALPHA as u8,
+                    };
+                    let _ = UpdateLayeredWindow(
+                        corner_hwnd,
+                        std::ptr::null_mut(),
+                        std::ptr::null(),
+                        &sz,
+                        dc,
+                        &src,
+                        0,
+                        &blend,
+                        ULW_ALPHA,
+                    );
+                    SelectObject(dc, old);
+                }
+                if !bmp.is_null() {
+                    DeleteObject(bmp as _);
+                }
+                if !dc.is_null() {
+                    DeleteDC(dc);
+                }
+
+                SetWindowPos(
+                    dock_hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+                );
+                SetWindowPos(
+                    corner_hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+                );
+                ShowWindow(dock_hwnd, SW_SHOWNOACTIVATE);
+                ShowWindow(corner_hwnd, SW_SHOWNOACTIVATE);
+                pump(&mut msg);
+
+                // 1) Visible: dock and alpha=1 corner intercept WindowFromPoint.
+                assert_eq!(WindowFromPoint(dock_pt), dock_hwnd);
+                assert_eq!(WindowFromPoint(corner_pt), corner_hwnd);
+
+                // 2) Passthrough during tuck: WS_EX_TRANSPARENT style is genuinely applied.
+                assert!(apply_hwnd_passthrough(dock_hwnd, true));
+                let ex_passthrough = GetWindowLongPtrW(dock_hwnd, GWL_EXSTYLE) as u32;
+                assert_ne!(ex_passthrough & WS_EX_TRANSPARENT, 0);
+                pump(&mut msg);
+
+                // 3) Hidden (tuck complete / fullscreen): SW_HIDE removes dock AND corner
+                // from cross-process hit testing; target process owns both points.
+                assert!(apply_hwnd_hidden(dock_hwnd, true));
+                ShowWindow(corner_hwnd, SW_HIDE);
+                pump(&mut msg);
+                assert_eq!(IsWindowVisible(dock_hwnd), 0);
+                assert_eq!(IsWindowVisible(corner_hwnd), 0);
+                let hit_dock = WindowFromPoint(dock_pt);
+                let hit_corner = WindowFromPoint(corner_pt);
+                assert_eq!(hit_dock, target_hwnd);
+                assert_eq!(hit_corner, target_hwnd);
+
+                // Cross-process WM_NCHITTEST and pointer events dispatched to the
+                // hit-test winners reach the other process's HWND.
+                let lparam_pt = ((dock_pt.y as u16 as isize) << 16) | (dock_pt.x as u16 as isize);
+                let mut hit_res: usize = 0;
+                let sent = SendMessageTimeoutW(
+                    hit_dock,
+                    WM_NCHITTEST,
+                    0,
+                    lparam_pt,
+                    SMTO_ABORTIFHUNG,
+                    500,
+                    &mut hit_res,
+                );
+                assert_ne!(sent, 0);
+                assert_eq!(hit_res, 1);
+
+                for (hwnd_target, msg_id, wparam_val) in [
+                    (hit_dock, WM_LBUTTONDOWN, 0x0001usize),
+                    (hit_corner, WM_LBUTTONDOWN, 0x0001usize),
+                    (hit_dock, WM_RBUTTONDOWN, 0x0002usize),
+                    (hit_dock, WM_LBUTTONDBLCLK, 0x0001usize),
+                    (hit_dock, WM_MOUSEWHEEL, (120i16 as u16 as usize) << 16),
+                ] {
+                    let mut reply: usize = 0;
+                    let ok = SendMessageTimeoutW(
+                        hwnd_target,
+                        msg_id,
+                        wparam_val,
+                        0,
+                        SMTO_ABORTIFHUNG,
+                        500,
+                        &mut reply,
+                    );
+                    assert_ne!(ok, 0);
+                }
+
+                // Hidden dock HWND still receives private WM_APP_* messages (edge reveal).
+                let pings_before = PINGS_RECEIVED.load(AtomicOrdering::SeqCst);
+                let _ = PostMessageW(dock_hwnd, WM_APP_TEST_PING, 0, 0);
+                pump(&mut msg);
+                assert_eq!(
+                    PINGS_RECEIVED.load(AtomicOrdering::SeqCst),
+                    pings_before + 1
+                );
+
+                // 4) Reveal: clears WS_EX_TRANSPARENT, restores with SW_SHOWNOACTIVATE
+                // without stealing foreground focus, and becomes hit-testable again.
+                let fg_before = GetForegroundWindow();
+                assert!(apply_hwnd_passthrough(dock_hwnd, false));
+                assert!(apply_hwnd_hidden(dock_hwnd, false));
+                ShowWindow(corner_hwnd, SW_SHOWNOACTIVATE);
+                pump(&mut msg);
+                assert_ne!(IsWindowVisible(dock_hwnd), 0);
+                assert_eq!(
+                    GetWindowLongPtrW(dock_hwnd, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT,
+                    0
+                );
+                assert_eq!(WindowFromPoint(dock_pt), dock_hwnd);
+                assert_eq!(WindowFromPoint(corner_pt), corner_hwnd);
+                if fg_before != dock_hwnd {
+                    assert_ne!(GetForegroundWindow(), dock_hwnd);
+                }
+
+                DestroyWindow(corner_hwnd);
+                DestroyWindow(dock_hwnd);
+            }
+        }
+
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = writeln!(stdin, "exit");
+        }
+        if verified_desktop_hit_testing {
+            let mut saw_counts = false;
+            for _ in 0..32 {
+                let mut line = String::new();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        if let Some(counts) = line.trim().strip_prefix("COUNTS ") {
+                            assert_eq!(counts, "2 1 1 1");
+                            saw_counts = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            assert!(
+                saw_counts,
+                "child process must report cross-process pointer event counts"
+            );
+        }
+        let _ = child.wait();
+    }
 }

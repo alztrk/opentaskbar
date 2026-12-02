@@ -344,3 +344,43 @@ unsafe extern "system" fn corner_wnd_proc(
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::IsWindow;
+
+    #[test]
+    fn show_desktop_corner_toggles_real_hwnd_visibility_and_destroys_on_drop() {
+        let mon = MonitorInfo {
+            handle: 1,
+            device_name: "DISPLAY1".to_owned(),
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+            dpi_scale: 1.0,
+            is_primary: true,
+        };
+        let Some(corner) =
+            ShowDesktopCorner::new_for_edge(DockEdge::Bottom, mon.clone(), 48.0, true, true)
+        else {
+            return;
+        };
+        let hwnd = corner.hwnd;
+        // SAFETY: `hwnd` is owned by `corner` and alive on this test thread.
+        unsafe {
+            assert_ne!(IsWindow(hwnd), 0);
+            assert_ne!(IsWindowVisible(hwnd), 0);
+            assert!(corner.set_visible(false));
+            assert_eq!(IsWindowVisible(hwnd), 0);
+            assert!(corner.update_for_edge(DockEdge::Bottom, mon.clone(), 48.0, false, false));
+            assert_eq!(IsWindowVisible(hwnd), 0);
+            assert!(corner.set_visible(true));
+            assert_ne!(IsWindowVisible(hwnd), 0);
+        }
+        drop(corner);
+        // SAFETY: verifies Drop destroyed the Win32 HWND cleanly.
+        assert_eq!(unsafe { IsWindow(hwnd) }, 0);
+    }
+}

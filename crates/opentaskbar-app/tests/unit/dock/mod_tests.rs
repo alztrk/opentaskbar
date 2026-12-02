@@ -3122,6 +3122,112 @@ fn edge_reveal_hook_is_installed_and_posts_the_private_message() {
 }
 
 #[test]
+fn native_visibility_sync_is_single_authoritative_and_never_inverted() {
+    let autohide = include_str!("../../../src/dock/autohide.rs");
+    let setter_start = autohide
+        .find("pub(crate) fn set_target_hidden")
+        .expect("set_target_hidden");
+    let setter_end = autohide[setter_start..]
+        .find("pub(crate) fn is_overlapped_by_window")
+        .map(|off| setter_start + off)
+        .expect("is_overlapped_by_window");
+    let setter_body = &autohide[setter_start..setter_end];
+    assert!(
+        !setter_body.contains("sync_window_input_and_visibility("),
+        "set_target_hidden must not duplicate the sync run by evaluate_auto_hide_inner"
+    );
+    assert!(
+        !autohide.contains("if visible != hide_hwnd"),
+        "inverted IsWindowVisible guard must never reappear"
+    );
+
+    let wndproc = include_str!("../../../src/dock/messages/wndproc.rs");
+    let cap_start = wndproc
+        .find("WM_CAPTURECHANGED =>")
+        .expect("WM_CAPTURECHANGED arm");
+    let cap_end = wndproc[cap_start..]
+        .find("WM_RBUTTONUP =>")
+        .map(|off| cap_start + off)
+        .expect("WM_RBUTTONUP arm");
+    let cap_body = &wndproc[cap_start..cap_end];
+    assert!(
+        cap_body.contains("resize_drag.take()") && cap_body.contains("scroll_pan.take()"),
+        "unintentional capture loss must clear resize/scroll interaction locks"
+    );
+
+    let act_start = wndproc
+        .find("WM_MOUSEACTIVATE =>")
+        .expect("WM_MOUSEACTIVATE arm");
+    let act_end = wndproc[act_start..]
+        .find("WM_LBUTTONDOWN =>")
+        .map(|off| act_start + off)
+        .expect("WM_LBUTTONDOWN arm");
+    let act_body = &wndproc[act_start..act_end];
+    assert!(
+        act_body.contains("dock_input_transparent("),
+        "a passthrough dock must never activate on mouse down"
+    );
+}
+
+#[test]
+fn native_dock_visibility_and_corner_policies_cover_all_lifecycle_modes() {
+    use crate::dock::autohide::{
+        NativeDockVisibility, native_dock_visibility, show_desktop_corner_should_be_visible,
+    };
+
+    assert_eq!(
+        native_dock_visibility(false, false, 0.0, false),
+        NativeDockVisibility::Interactive
+    );
+    assert_eq!(
+        native_dock_visibility(true, false, 0.0, false),
+        NativeDockVisibility::Passthrough
+    );
+    assert_eq!(
+        native_dock_visibility(true, false, 0.98, false),
+        NativeDockVisibility::Passthrough
+    );
+    assert_eq!(
+        native_dock_visibility(true, false, 0.99, false),
+        NativeDockVisibility::Hidden
+    );
+    assert_eq!(
+        native_dock_visibility(true, false, 1.0, true),
+        NativeDockVisibility::Interactive
+    );
+    assert_eq!(
+        native_dock_visibility(true, true, 0.0, true),
+        NativeDockVisibility::Hidden
+    );
+
+    assert!(show_desktop_corner_should_be_visible(
+        true,
+        false,
+        NativeDockVisibility::Interactive
+    ));
+    assert!(show_desktop_corner_should_be_visible(
+        true,
+        false,
+        NativeDockVisibility::Passthrough
+    ));
+    assert!(!show_desktop_corner_should_be_visible(
+        true,
+        false,
+        NativeDockVisibility::Hidden
+    ));
+    assert!(!show_desktop_corner_should_be_visible(
+        true,
+        true,
+        NativeDockVisibility::Interactive
+    ));
+    assert!(!show_desktop_corner_should_be_visible(
+        false,
+        false,
+        NativeDockVisibility::Interactive
+    ));
+}
+
+#[test]
 fn window_close_timer_backs_off_to_250ms_when_idle_and_runs_50ms_during_transitions() {
     let now = Instant::now();
     assert_eq!(
