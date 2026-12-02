@@ -341,8 +341,27 @@ impl DockState {
         self.cached_anchored.is_some_and(|(_, value)| value)
     }
 
-    /// A dock hides for a fullscreen app on **its own** monitor. Scans are throttled
-    /// with the same 1 s budget as the overlap scan and never run from the 200 ms
+    /// Monitor whose area the hidden dock removes from cross-process hit testing:
+    /// the dock's own monitor when it hosts the only dock, otherwise every
+    /// monitor while a fullscreen app on *any* monitor suppresses the dock.
+    ///
+    /// `WS_EX_TRANSPARENT` does not produce cross-process click-through for a
+    /// topmost layered window, so `SW_HIDE` is the only reliable path. Limiting
+    /// the check to the dock's own monitor left a `SW_HIDE`-ed dock on another
+    /// monitor next to a fullscreen app (game/video) where it still held its HWND.
+    pub(crate) fn fullscreen_coverage_monitor(&self) -> Option<&MonitorInfo> {
+        if self.all_monitors.len() <= 1 {
+            return Some(&self.monitor);
+        }
+        self.all_monitors
+            .iter()
+            .find(|monitor| win32::is_any_fullscreen_on_monitor(monitor))
+    }
+
+    /// A dock hides for a fullscreen app covering the dock's monitor (or, in a
+    /// multi-monitor setup, a fullscreen app on any monitor, since the hidden
+    /// dock's hit-testing must be removed there too). Scans are throttled with
+    /// the same 1 s budget as the overlap scan and never run from the 200 ms
     /// revealed-guard tick.
     pub(crate) fn refresh_fullscreen_state(&mut self, now: Instant) {
         if self
@@ -351,7 +370,7 @@ impl DockState {
         {
             self.last_fullscreen_scan = Some(now);
             let was_hidden = self.fullscreen_on_own_monitor;
-            self.fullscreen_on_own_monitor = win32::is_any_fullscreen_on_monitor(&self.monitor);
+            self.fullscreen_on_own_monitor = self.fullscreen_coverage_monitor().is_some();
             if self.fullscreen_on_own_monitor && !was_hidden {
                 // A modal picker covers the game while its window is alive.
                 window_picker::request_close_all();
