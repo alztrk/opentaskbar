@@ -397,6 +397,10 @@ impl DockState {
             self.update_hovered_index_from_mouse();
             if self.hovered_idx != prev_idx {
                 self.sync_preview_hover();
+                // Start the icon's mouse-over effect now, not at the next frame:
+                // a pointer that crosses several icons between two frames would
+                // otherwise skip the effects of the icons it passed.
+                self.sync_hover_effect(Instant::now());
             }
             if fisheye_enabled(&self.settings) {
                 self.ensure_animation();
