@@ -416,7 +416,7 @@ impl DockState {
             return;
         }
 
-        if self.app_fisheye_hit(mx, my) {
+        if self.app_fisheye_continues(mx, my) {
             if self.hovered_shell.is_some() {
                 self.hovered_shell = None;
                 self.pressed_shell = None;
