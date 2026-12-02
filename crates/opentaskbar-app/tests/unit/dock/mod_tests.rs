@@ -3050,6 +3050,24 @@ fn hidden_dock_is_transparent_even_at_the_bottom_edge() {
 }
 
 #[test]
+fn auto_hidden_dock_hides_native_hwnd_after_tuck_and_immediately_in_fullscreen() {
+    use crate::dock::autohide::dock_native_window_should_hide;
+    // Visible dock must never hide its HWND.
+    assert!(!dock_native_window_should_hide(false, false, 0.0, false));
+    assert!(!dock_native_window_should_hide(false, true, 1.0, false));
+    // Fullscreen suppression hides immediately regardless of tuck progress.
+    assert!(dock_native_window_should_hide(true, true, 0.0, false));
+    // Normal auto-hide stays visible during the tuck animation (WS_EX_TRANSPARENT
+    // handles click-through), then hides the HWND once fully tucked.
+    assert!(!dock_native_window_should_hide(true, false, 0.5, false));
+    assert!(dock_native_window_should_hide(true, false, 0.99, false));
+    assert!(dock_native_window_should_hide(true, false, 1.0, false));
+    // Active drag/resize/pan never hides the HWND out from under the user.
+    assert!(!dock_native_window_should_hide(true, true, 1.0, true));
+    assert!(!dock_native_window_should_hide(true, false, 1.0, true));
+}
+
+#[test]
 fn edge_band_mouse_move_requests_reveal_only_while_hidden_outside_fullscreen() {
     use crate::dock::autohide::edge_reveal_requested;
     for fullscreen in [false, true] {

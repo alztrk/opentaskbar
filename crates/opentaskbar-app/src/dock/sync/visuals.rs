@@ -111,6 +111,7 @@ impl DockState {
             }
             self.hide_progress = if self.target_hidden { 1.0 } else { 0.0 };
             self.hide_vel = 0.0;
+            self.sync_window_input_and_visibility();
             self.scroll_offset = self
                 .scroll_target
                 .clamp(0.0, self.live_scroll_metrics().max_scroll);
@@ -173,6 +174,7 @@ impl DockState {
         ) {
             moving = true;
         }
+        self.sync_window_input_and_visibility();
 
         // Fisheye targets come from the *resting* layout (frozen per hover
         // session) and the budget is computed once per frame: O(N), and the

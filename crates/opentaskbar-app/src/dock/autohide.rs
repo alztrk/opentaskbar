@@ -121,7 +121,7 @@ pub(crate) fn cursor_at_monitor_edge(
 }
 
 /// Pure hit-test policy. A dock that is hiding / hidden must be completely
-/// transparent to pointer input — including the screen-edge band that the old
+/// transparent to pointer input - including the screen-edge band that the old
 /// `hide_progress > 0.5` branch kept as `HTCLIENT`. Using the target flag (not
 /// the slide progress) also makes the dock hittable again the instant a reveal
 /// starts. An interactive drag that began while the dock was still visible
@@ -134,6 +134,25 @@ pub(crate) const fn dock_input_transparent(
     scroll_pan_active: bool,
 ) -> bool {
     target_hidden && !(drag_active || resize_active || scroll_pan_active)
+}
+
+/// True when the native dock HWND should be hidden with `ShowWindow(SW_HIDE)` so
+/// it is completely removed from cross-process hit testing.
+///
+/// Fullscreen suppression hides the HWND immediately; normal auto-hide hides it
+/// once the tuck animation completes (`hide_progress >= 0.99`), while
+/// `WS_EX_TRANSPARENT` keeps the HWND click-through during the tuck itself.
+#[must_use]
+pub(crate) fn dock_native_window_should_hide(
+    target_hidden: bool,
+    fullscreen_on_own_monitor: bool,
+    hide_progress: f32,
+    interaction_locked: bool,
+) -> bool {
+    if !target_hidden || interaction_locked {
+        return false;
+    }
+    fullscreen_on_own_monitor || hide_progress >= 0.99
 }
 
 /// Pure policy for the low-level `WH_MOUSE_LL` edge reveal: a pointer moving in
@@ -303,7 +322,7 @@ impl DockState {
         // Keep `HIDDEN_DOCK_COUNT` synchronized even if a caller toggled
         // `target_hidden` directly before re-evaluating auto-hide.
         self.set_target_hidden(should_hide);
-        self.sync_fullscreen_window_visibility();
+        self.sync_window_input_and_visibility();
         // 200 ms revealed guard: catches missed WM_MOUSELEAVE and foreground shifts.
         unsafe {
             if self.settings.auto_hide != AutoHideMode::Disabled && !self.target_hidden {
@@ -319,25 +338,80 @@ impl DockState {
         }
     }
 
-    /// DirectComposition opacity/translation and HTTRANSPARENT do not remove
-    /// a topmost HWND from cross-process hit testing. Hide the native window
-    /// for fullscreen suppression, independently of normal auto-hide motion.
-    fn sync_fullscreen_window_visibility(&mut self) {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow};
+    /// DirectComposition opacity/translation and `WM_NCHITTEST -> HTTRANSPARENT` do
+    /// not pass clicks through a topmost HWND to other processes in Win32.
+    ///
+    /// Apply `WS_EX_TRANSPARENT` immediately whenever the dock is hiding/hidden so
+    /// pointer input reaches underlying apps during the tuck slide, and hide the
+    /// native HWND with `SW_HIDE` once tucked (or immediately on fullscreen
+    /// suppression). Global `WH_MOUSE_LL` edge-reveal and `WM_APP_*` messages still
+    /// deliver to a hidden HWND and restore it with `SW_SHOWNOACTIVATE`.
+    pub(crate) fn sync_window_input_and_visibility(&mut self) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, GetWindowLongPtrW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, ShowWindow,
+            WS_EX_TRANSPARENT,
+        };
 
-        let hwnd = self.hwnd as HWND;
-        let suppress = self.fullscreen_on_own_monitor && self.target_hidden;
         if let Some(corner) = &self.show_desktop_corner {
             corner
                 .set_visible(self.settings.show_desktop_button && !self.fullscreen_on_own_monitor);
         }
+        if self.hwnd == 0 {
+            return;
+        }
+        let hwnd = self.hwnd as HWND;
+        let drag_active =
+            self.drag.is_some() || self.stack_drag.is_some() || self.widget_drag.is_some();
+        let resize_active = self.resize_drag.is_some();
+        let scroll_pan_active = self.scroll_pan.is_some();
+        let interaction_locked = drag_active || resize_active || scroll_pan_active;
+
+        let passthrough = dock_input_transparent(
+            self.target_hidden,
+            drag_active,
+            resize_active,
+            scroll_pan_active,
+        );
+        // SAFETY: `self.hwnd` is this dock's live HWND on the owning UI thread.
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            let next = if passthrough {
+                ex | WS_EX_TRANSPARENT
+            } else {
+                ex & !WS_EX_TRANSPARENT
+            };
+            if next != ex {
+                crate::platform::win32_helpers::set_window_long_ptr(
+                    hwnd,
+                    GWL_EXSTYLE,
+                    next as isize,
+                );
+                SetWindowPos(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+                );
+            }
+        }
+
+        let hide_hwnd = dock_native_window_should_hide(
+            self.target_hidden,
+            self.fullscreen_on_own_monitor,
+            self.hide_progress,
+            interaction_locked,
+        );
         // SAFETY: hwnd is the dock's live HWND on the owning UI thread.
         let visible = unsafe { IsWindowVisible(hwnd) != 0 };
-        if visible != suppress {
+        if visible != hide_hwnd {
             return;
         }
 
-        if suppress {
+        if hide_hwnd {
             cancel_capture_for_dock(hwnd);
             self.cancel_widget_or_stack_drag();
             self.resize_drag = None;
@@ -357,7 +431,14 @@ impl DockState {
         }
         // SAFETY: hwnd remains live; showing without activation preserves app focus.
         unsafe {
-            ShowWindow(hwnd, if suppress { SW_HIDE } else { SW_SHOWNOACTIVATE });
+            ShowWindow(
+                hwnd,
+                if hide_hwnd {
+                    SW_HIDE
+                } else {
+                    SW_SHOWNOACTIVATE
+                },
+            );
         }
     }
 
@@ -372,6 +453,7 @@ impl DockState {
             return false;
         }
         self.target_hidden = hidden;
+        self.sync_window_input_and_visibility();
         self.ensure_animation();
         true
     }
