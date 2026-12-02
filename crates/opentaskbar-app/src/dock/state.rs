@@ -968,6 +968,9 @@ pub struct DockState {
     pub(crate) hide_vel: f32,
     pub(crate) hide_opacity_applied: f32,
     pub(crate) target_hidden: bool,
+    /// Cached Win32 state for the dock HWND and Show Desktop corner so
+    /// `sync_window_input_and_visibility` only calls Win32 APIs on transitions.
+    pub(crate) native_window: crate::dock::autohide::NativeWindowCache,
     /// Single Win-key grace deadline shared by the low-level hook, keyboard
     /// navigation and direct Win32 key paths (#164). Always armed through
     /// `arm_win_key_reveal` so the setting gate cannot be bypassed.
@@ -1296,6 +1299,7 @@ impl DockState {
         );
         let target_fps = Arc::new(AtomicU32::new(initial_fps));
         let effective = EffectiveMetrics::for_monitor(&settings, monitor.width() as f32 / dpi, dpi);
+        let initial_corner_visible = show_desktop_corner.is_some() && settings.show_desktop_button;
         let mut state = Self {
             hwnd,
             monitor,
@@ -1465,6 +1469,12 @@ impl DockState {
             hide_vel: 0.0,
             hide_opacity_applied: 1.0,
             target_hidden: false,
+            // Startup (`run.rs`) creates the HWND without `WS_EX_TRANSPARENT`,
+            // shows it with `SW_SHOWNOACTIVATE`, and creates the corner with
+            // `initial_corner_visible`.
+            native_window: crate::dock::autohide::NativeWindowCache::new_visible(
+                initial_corner_visible,
+            ),
             win_key_reveal_until: None,
             last_frame: None,
             last_window_rect: Some(initial_rect),

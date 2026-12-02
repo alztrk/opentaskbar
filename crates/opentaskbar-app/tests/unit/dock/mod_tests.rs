@@ -3055,15 +3055,17 @@ fn auto_hidden_dock_hides_native_hwnd_after_tuck_and_immediately_in_fullscreen()
     // Visible dock must never hide its HWND.
     assert!(!dock_native_window_should_hide(false, false, 0.0, false));
     assert!(!dock_native_window_should_hide(false, true, 1.0, false));
-    // Fullscreen suppression hides immediately regardless of tuck progress.
+    // Fullscreen suppression hides immediately regardless of tuck progress or an
+    // active drag/resize/pan (which is cancelled on hide so no grab can stick).
     assert!(dock_native_window_should_hide(true, true, 0.0, false));
+    assert!(dock_native_window_should_hide(true, true, 0.0, true));
+    assert!(dock_native_window_should_hide(true, true, 1.0, true));
     // Normal auto-hide stays visible during the tuck animation (WS_EX_TRANSPARENT
     // handles click-through), then hides the HWND once fully tucked.
     assert!(!dock_native_window_should_hide(true, false, 0.5, false));
     assert!(dock_native_window_should_hide(true, false, 0.99, false));
     assert!(dock_native_window_should_hide(true, false, 1.0, false));
-    // Active drag/resize/pan never hides the HWND out from under the user.
-    assert!(!dock_native_window_should_hide(true, true, 1.0, true));
+    // Outside fullscreen, active drag/resize/pan keeps the HWND alive until done.
     assert!(!dock_native_window_should_hide(true, false, 1.0, true));
 }
 

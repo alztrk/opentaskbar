@@ -52,6 +52,9 @@ impl DockState {
         // rebuild; the cached values feed every subsequent hot-path frame.
         self.effective = EffectiveMetrics::for_monitor(&next, self.mon_w_dips(), self.dpi);
         self.replace_settings(next);
+        // Settings reload is a full rebuild: styles/visibility may have changed
+        // outside the per-frame sync, so force a fresh native-state read.
+        self.invalidate_native_visibility();
         self.widget_runtime.sync_countdown_default(&self.settings);
         window_picker::set_picker_enabled(self.settings.previews_enabled);
         set_win_key_reveal_gate(&self.settings);
@@ -269,6 +272,7 @@ impl DockState {
     /// current thickness. Changing the work area makes Windows re-lay out every
     /// maximized window.
     fn sync_shell_reservation(&mut self) {
+        let corner_visible = self.desired_show_desktop_visible();
         if let Some(ref corner) = self.show_desktop_corner {
             let corner_h = self
                 .effective
@@ -279,13 +283,15 @@ impl DockState {
                 } else {
                     self.settings.dock_bottom_gap_pixels.max(0) as f32
                 };
-            corner.update_for_edge(
+            if corner.update_for_edge(
                 effective_edge(&self.settings),
                 self.monitor.clone(),
                 corner_h,
                 self.is_dark,
-                self.settings.show_desktop_button && !self.fullscreen_on_own_monitor,
-            );
+                corner_visible,
+            ) {
+                self.native_window.corner_visible = Some(corner_visible);
+            }
         }
         let desired_total_px = self.effective.reserved_strip_px(&self.settings, self.dpi);
         self.sync_monitor_appbar(desired_total_px);

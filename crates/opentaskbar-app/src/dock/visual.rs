@@ -214,6 +214,7 @@ impl DockState {
             SetTimer(hwnd, TIMER_WIDGETS, 2000, None);
         }
         self.overlap_dirty = true;
+        self.invalidate_native_visibility();
         self.sync_slots(false);
         self.sync_window_close_timer();
         let _ = self.refresh_widgets();

@@ -63,6 +63,9 @@ impl DockState {
         self.hovered_idx = None;
         self.last_mouse_move = None;
         self.win_key_reveal_until = None;
+        // A session switch can change the desktop/HWND state outside this dock;
+        // force the next sync to re-read the real Win32 state.
+        self.invalidate_native_visibility();
         // Session switch/lock is a genuine shell change: request a rescan, still
         // subject to the 1 s minimum interval.
         self.overlap_dirty = true;

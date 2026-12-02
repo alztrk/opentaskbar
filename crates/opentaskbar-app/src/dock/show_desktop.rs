@@ -233,7 +233,7 @@ impl ShowDesktopCorner {
         height_dips: f32,
         is_dark: bool,
         visible: bool,
-    ) {
+    ) -> bool {
         let (x, y, w, h) = Self::strip_rect(edge, monitor.clone(), height_dips);
         unsafe {
             if !self.state.is_null() {
@@ -246,15 +246,17 @@ impl ShowDesktopCorner {
             }
             SetWindowPos(self.hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
         }
-        self.set_visible(visible);
+        self.set_visible(visible)
     }
 
     /// The alpha=1 corner is still clickable even when its pixels are invisible.
-    pub(crate) fn set_visible(&self, visible: bool) {
+    /// Returns `true` when the native window visibility matches `visible` after
+    /// the call.
+    pub(crate) fn set_visible(&self, visible: bool) -> bool {
         // SAFETY: this corner owns the live HWND and its state on the UI thread.
         unsafe {
             if (IsWindowVisible(self.hwnd) != 0) == visible {
-                return;
+                return true;
             }
             if !visible && !self.state.is_null() {
                 (*self.state).hovered = false;
@@ -262,6 +264,7 @@ impl ShowDesktopCorner {
                 (*self.state).render();
             }
             ShowWindow(self.hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+            (IsWindowVisible(self.hwnd) != 0) == visible
         }
     }
 

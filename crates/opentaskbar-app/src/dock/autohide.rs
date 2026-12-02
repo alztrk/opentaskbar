@@ -136,23 +136,165 @@ pub(crate) const fn dock_input_transparent(
     target_hidden && !(drag_active || resize_active || scroll_pan_active)
 }
 
+/// Requested native input/visibility state for the dock HWND. Tracked separately
+/// from the real Win32 state so native calls only happen on transitions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum NativeDockVisibility {
+    /// Fully visible and accepting pointer input.
+    Interactive,
+    /// Visible but with `WS_EX_TRANSPARENT` set during the tuck/reveal slide.
+    Passthrough,
+    /// Removed from cross-process hit testing with `ShowWindow(SW_HIDE)`.
+    Hidden,
+}
+
 /// True when the native dock HWND should be hidden with `ShowWindow(SW_HIDE)` so
 /// it is completely removed from cross-process hit testing.
 ///
-/// Fullscreen suppression hides the HWND immediately; normal auto-hide hides it
-/// once the tuck animation completes (`hide_progress >= 0.99`), while
-/// `WS_EX_TRANSPARENT` keeps the HWND click-through during the tuck itself.
+/// Fullscreen suppression takes priority over an active interaction: the existing
+/// auto-hide policy already gives fullscreen ownership of the monitor's pointer
+/// input in every mode (`resolve_auto_hide_should_hide`). Keeping a dock visible
+/// under a fullscreen app just because a drag is still active would defeat that
+/// policy and leave an invisible input blocker on screen. The hide path releases
+/// capture and clears drag state, so no stuck grab survives.
+///
+/// Normal auto-hide hides the HWND once the tuck animation completes
+/// (`hide_progress >= 0.99`), while `WS_EX_TRANSPARENT` keeps the HWND
+/// click-through during the tuck itself.
 #[must_use]
-pub(crate) fn dock_native_window_should_hide(
+pub(crate) const fn dock_native_window_should_hide(
     target_hidden: bool,
     fullscreen_on_own_monitor: bool,
     hide_progress: f32,
     interaction_locked: bool,
 ) -> bool {
-    if !target_hidden || interaction_locked {
+    if !target_hidden {
         return false;
     }
-    fullscreen_on_own_monitor || hide_progress >= 0.99
+    if fullscreen_on_own_monitor {
+        return true;
+    }
+    !interaction_locked && hide_progress >= 0.99
+}
+
+/// Single authoritative mapping from auto-hide inputs to the desired native HWND
+/// state. Kept pure so the state machine can be tested without a real HWND.
+#[must_use]
+pub(crate) const fn native_dock_visibility(
+    target_hidden: bool,
+    fullscreen_on_own_monitor: bool,
+    hide_progress: f32,
+    interaction_locked: bool,
+) -> NativeDockVisibility {
+    if dock_native_window_should_hide(
+        target_hidden,
+        fullscreen_on_own_monitor,
+        hide_progress,
+        interaction_locked,
+    ) {
+        return NativeDockVisibility::Hidden;
+    }
+    // A hidden dock that still holds an interaction grab keeps its HWND
+    // interactive until the grab ends, matching `dock_input_transparent`.
+    if target_hidden && !interaction_locked {
+        return NativeDockVisibility::Passthrough;
+    }
+    NativeDockVisibility::Interactive
+}
+
+/// Cached Win32 state for the dock HWND and its auxiliary Show Desktop corner.
+/// Separating the desired state from the last successfully applied native state
+/// prevents per-frame Win32 queries/writes and avoids committing failed calls.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct NativeWindowCache {
+    pub visibility: NativeDockVisibility,
+    pub passthrough: Option<bool>,
+    pub corner_visible: Option<bool>,
+}
+
+impl NativeWindowCache {
+    pub(crate) const fn new_visible(corner_visible: bool) -> Self {
+        Self {
+            visibility: NativeDockVisibility::Interactive,
+            passthrough: Some(false),
+            corner_visible: Some(corner_visible),
+        }
+    }
+
+    pub(crate) const fn invalidate(&mut self, currently_hidden: bool) {
+        self.visibility = if currently_hidden {
+            NativeDockVisibility::Hidden
+        } else {
+            NativeDockVisibility::Interactive
+        };
+        self.passthrough = None;
+        self.corner_visible = None;
+    }
+
+    /// Reconciles the native window state against `desired` and `corner_visible`,
+    /// invoking native callbacks only on actual transitions. Callbacks return
+    /// `true` when the native post-condition is verified.
+    pub(crate) fn reconcile(
+        &mut self,
+        desired: NativeDockVisibility,
+        corner_visible: bool,
+        mut apply_passthrough: impl FnMut(bool) -> bool,
+        mut apply_hidden: impl FnMut(bool) -> bool,
+        mut apply_corner_visible: impl FnMut(bool) -> bool,
+    ) {
+        let want_hidden = desired == NativeDockVisibility::Hidden;
+        // Skip stripping `WS_EX_TRANSPARENT` when hiding (`SW_HIDE` removes the
+        // window anyway); reconcile the style before showing again.
+        let desired_passthrough = if want_hidden {
+            self.passthrough
+        } else {
+            Some(desired == NativeDockVisibility::Passthrough)
+        };
+
+        if desired == self.visibility
+            && desired_passthrough == self.passthrough
+            && Some(corner_visible) == self.corner_visible
+        {
+            return;
+        }
+
+        if let Some(passthrough) = desired_passthrough
+            && self.passthrough != Some(passthrough)
+            && apply_passthrough(passthrough)
+        {
+            self.passthrough = Some(passthrough);
+        }
+
+        let was_hidden = self.visibility == NativeDockVisibility::Hidden;
+        if want_hidden != was_hidden {
+            if apply_hidden(want_hidden) {
+                self.visibility = desired;
+            }
+        } else {
+            // Interactive <-> Passthrough needs no ShowWindow call.
+            self.visibility = desired;
+        }
+
+        if self.corner_visible != Some(corner_visible) && apply_corner_visible(corner_visible) {
+            self.corner_visible = Some(corner_visible);
+        }
+    }
+}
+
+/// Pure policy for the Show Desktop corner layered HWND.
+///
+/// Its idle pixels use `alpha = 1` (visually invisible but hit-testable), so
+/// it must be hidden whenever the dock HWND is removed from cross-process hit
+/// testing (fullscreen suppression or completed auto-hide tuck).
+#[must_use]
+pub(crate) const fn show_desktop_corner_should_be_visible(
+    show_desktop_button: bool,
+    fullscreen_on_own_monitor: bool,
+    dock_visibility: NativeDockVisibility,
+) -> bool {
+    show_desktop_button
+        && !fullscreen_on_own_monitor
+        && !matches!(dock_visibility, NativeDockVisibility::Hidden)
 }
 
 /// Pure policy for the low-level `WH_MOUSE_LL` edge reveal: a pointer moving in
@@ -320,7 +462,10 @@ impl DockState {
         );
 
         // Keep `HIDDEN_DOCK_COUNT` synchronized even if a caller toggled
-        // `target_hidden` directly before re-evaluating auto-hide.
+        // `target_hidden` directly before re-evaluating auto-hide. The single
+        // native visibility sync below covers both this decision and any
+        // concurrent fullscreen/drag/capture changes (`set_target_hidden` no
+        // longer syncs on its own).
         self.set_target_hidden(should_hide);
         self.sync_window_input_and_visibility();
         // 200 ms revealed guard: catches missed WM_MOUSELEAVE and foreground shifts.
@@ -337,109 +482,169 @@ impl DockState {
             }
         }
     }
+}
 
-    /// DirectComposition opacity/translation and `WM_NCHITTEST -> HTTRANSPARENT` do
-    /// not pass clicks through a topmost HWND to other processes in Win32.
-    ///
-    /// Apply `WS_EX_TRANSPARENT` immediately whenever the dock is hiding/hidden so
-    /// pointer input reaches underlying apps during the tuck slide, and hide the
-    /// native HWND with `SW_HIDE` once tucked (or immediately on fullscreen
-    /// suppression). Global `WH_MOUSE_LL` edge-reveal and `WM_APP_*` messages still
-    /// deliver to a hidden HWND and restore it with `SW_SHOWNOACTIVATE`.
-    pub(crate) fn sync_window_input_and_visibility(&mut self) {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GWL_EXSTYLE, GetWindowLongPtrW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, ShowWindow,
-            WS_EX_TRANSPARENT,
-        };
+/// Applies or removes `WS_EX_TRANSPARENT` on `hwnd` and flushes frame styles.
+/// Returns `true` only when the resulting extended style is verified.
+pub(crate) unsafe fn apply_hwnd_passthrough(hwnd: HWND, passthrough: bool) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowLongPtrW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_NOZORDER, SetWindowPos, WS_EX_TRANSPARENT,
+    };
 
-        if let Some(corner) = &self.show_desktop_corner {
-            corner
-                .set_visible(self.settings.show_desktop_button && !self.fullscreen_on_own_monitor);
-        }
-        if self.hwnd == 0 {
-            return;
-        }
-        let hwnd = self.hwnd as HWND;
-        let drag_active =
-            self.drag.is_some() || self.stack_drag.is_some() || self.widget_drag.is_some();
-        let resize_active = self.resize_drag.is_some();
-        let scroll_pan_active = self.scroll_pan.is_some();
-        let interaction_locked = drag_active || resize_active || scroll_pan_active;
+    // SAFETY: caller guarantees `hwnd` is a live window on the current thread.
+    let ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+    // `GetWindowLongPtrW` returns 0 on failure. GWL_EXSTYLE can never
+    // legitimately be 0 for a dock/popup window (TOOLWINDOW/TOPMOST), so treat
+    // 0 as a failed read and leave the cache dirty for retry.
+    if ex == 0 {
+        return false;
+    }
+    let next = if passthrough {
+        ex | WS_EX_TRANSPARENT
+    } else {
+        ex & !WS_EX_TRANSPARENT
+    };
+    if next == ex {
+        return true;
+    }
+    // SAFETY: `hwnd` is live on the UI thread; updating `GWL_EXSTYLE` in place.
+    let previous =
+        crate::platform::win32_helpers::set_window_long_ptr(hwnd, GWL_EXSTYLE, next as isize);
+    if previous as u32 != ex {
+        return false;
+    }
+    // SAFETY: `hwnd` is live; `SWP_FRAMECHANGED` commits extended style changes
+    // without moving, resizing, reordering, or activating the window.
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+        ) != 0
+    }
+}
 
-        let passthrough = dock_input_transparent(
-            self.target_hidden,
-            drag_active,
-            resize_active,
-            scroll_pan_active,
-        );
-        // SAFETY: `self.hwnd` is this dock's live HWND on the owning UI thread.
-        unsafe {
-            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-            let next = if passthrough {
-                ex | WS_EX_TRANSPARENT
-            } else {
-                ex & !WS_EX_TRANSPARENT
-            };
-            if next != ex {
-                crate::platform::win32_helpers::set_window_long_ptr(
-                    hwnd,
-                    GWL_EXSTYLE,
-                    next as isize,
-                );
-                SetWindowPos(
-                    hwnd,
-                    std::ptr::null_mut(),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
-                );
-            }
-        }
+/// Shows (`SW_SHOWNOACTIVATE`) or hides (`SW_HIDE`) `hwnd`, verifying the
+/// resulting `IsWindowVisible` state so failed calls do not poison caches.
+pub(crate) unsafe fn apply_hwnd_hidden(hwnd: HWND, hide: bool) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow};
 
-        let hide_hwnd = dock_native_window_should_hide(
+    // SAFETY: caller guarantees `hwnd` is a live window on the current thread.
+    unsafe {
+        ShowWindow(hwnd, if hide { SW_HIDE } else { SW_SHOWNOACTIVATE });
+        (IsWindowVisible(hwnd) == 0) == hide
+    }
+}
+
+impl DockState {
+    pub(crate) fn desired_native_visibility(&self) -> NativeDockVisibility {
+        let interaction_locked = self.drag.is_some()
+            || self.stack_drag.is_some()
+            || self.widget_drag.is_some()
+            || self.resize_drag.is_some()
+            || self.scroll_pan.is_some();
+        native_dock_visibility(
             self.target_hidden,
             self.fullscreen_on_own_monitor,
             self.hide_progress,
             interaction_locked,
-        );
-        // SAFETY: hwnd is the dock's live HWND on the owning UI thread.
-        let visible = unsafe { IsWindowVisible(hwnd) != 0 };
-        if visible != hide_hwnd {
+        )
+    }
+
+    pub(crate) fn desired_show_desktop_visible(&self) -> bool {
+        let desired = self.desired_native_visibility();
+        self.show_desktop_corner.is_some()
+            && show_desktop_corner_should_be_visible(
+                self.settings.show_desktop_button,
+                self.fullscreen_on_own_monitor,
+                desired,
+            )
+    }
+
+    fn clear_transient_input_for_hide(&mut self, hwnd: HWND) {
+        cancel_capture_for_dock(hwnd);
+        self.cancel_widget_or_stack_drag();
+        self.resize_drag = None;
+        self.scroll_pan = None;
+        self.pressed_idx = None;
+        self.pressed_shell = None;
+        self.pressed_stack = None;
+        self.pressed_scroll = None;
+        self.pressed_tray = false;
+        self.pressed_tray_pin = None;
+        self.pressed_bin = false;
+        self.hide_preview_now();
+        self.disarm_hover_intent();
+        self.hover_flyout_pending = None;
+        self.tracking_mouse = false;
+        self.last_mouse_move = None;
+    }
+
+    /// Reconciles the desired native HWND state with the state actually applied.
+    ///
+    /// DirectComposition opacity/translation and `WM_NCHITTEST -> HTTRANSPARENT`
+    /// do not pass clicks through a topmost HWND to other processes. `SW_HIDE` is
+    /// the only documented way to remove the dock from cross-process hit testing;
+    /// `WS_EX_TRANSPARENT` is retained from #243 as a best-effort same-thread
+    /// measure during the tuck slide. The global `WH_MOUSE_LL` edge-reveal hook
+    /// and `WM_APP_*` messages still reach a hidden HWND and restore it with
+    /// `SW_SHOWNOACTIVATE` (no focus steal).
+    ///
+    /// All native calls are transition-driven via `native_window`: on an
+    /// unchanged frame this is a single comparison, with no Win32 queries or
+    /// writes. The cache is invalidated whenever the HWND can have changed
+    /// outside this function (see `invalidate_native_visibility`).
+    pub(crate) fn sync_window_input_and_visibility(&mut self) {
+        if self.hwnd == 0 {
             return;
         }
-
-        if hide_hwnd {
-            cancel_capture_for_dock(hwnd);
-            self.cancel_widget_or_stack_drag();
-            self.resize_drag = None;
-            self.scroll_pan = None;
-            self.pressed_idx = None;
-            self.pressed_shell = None;
-            self.pressed_stack = None;
-            self.pressed_scroll = None;
-            self.pressed_tray = false;
-            self.pressed_tray_pin = None;
-            self.pressed_bin = false;
-            self.hide_preview_now();
-            self.disarm_hover_intent();
-            self.hover_flyout_pending = None;
-            self.tracking_mouse = false;
-            self.last_mouse_move = None;
-        }
-        // SAFETY: hwnd remains live; showing without activation preserves app focus.
-        unsafe {
-            ShowWindow(
-                hwnd,
-                if hide_hwnd {
-                    SW_HIDE
-                } else {
-                    SW_SHOWNOACTIVATE
-                },
+        let hwnd = self.hwnd as HWND;
+        let desired = self.desired_native_visibility();
+        let corner_visible = self.show_desktop_corner.is_some()
+            && show_desktop_corner_should_be_visible(
+                self.settings.show_desktop_button,
+                self.fullscreen_on_own_monitor,
+                desired,
             );
+
+        let want_hidden = desired == NativeDockVisibility::Hidden;
+        let was_hidden = self.native_window.visibility == NativeDockVisibility::Hidden;
+        if want_hidden && !was_hidden {
+            self.clear_transient_input_for_hide(hwnd);
         }
+
+        let mut native = self.native_window;
+        native.reconcile(
+            desired,
+            corner_visible,
+            // SAFETY: `hwnd` is this dock's live HWND on the owning UI thread.
+            |passthrough| unsafe { apply_hwnd_passthrough(hwnd, passthrough) },
+            // SAFETY: `hwnd` is this dock's live HWND on the owning UI thread.
+            |want_hidden| unsafe { apply_hwnd_hidden(hwnd, want_hidden) },
+            |visible| {
+                self.show_desktop_corner
+                    .as_ref()
+                    .is_none_or(|corner| corner.set_visible(visible))
+            },
+        );
+        self.native_window = native;
+    }
+
+    /// Drops the cached native state so the next sync re-applies it from scratch.
+    /// Call after any event that can change the HWND or its styles outside
+    /// `sync_window_input_and_visibility` (HWND rebuild, session switch, settings
+    /// reload, DPI/monitor changes).
+    pub(crate) fn invalidate_native_visibility(&mut self) {
+        // Seed from the real HWND once. This is a rare event (session switch,
+        // settings reload, sleep/resume), not a per-frame cost.
+        // SAFETY: `self.hwnd` is this dock's live HWND on the owning UI thread.
+        let currently_hidden = self.hwnd != 0 && unsafe { IsWindowVisible(self.hwnd as HWND) == 0 };
+        self.native_window.invalidate(currently_hidden);
     }
 
     /// Updates `self.target_hidden` while keeping `HIDDEN_DOCK_COUNT` synchronized.
@@ -453,7 +658,9 @@ impl DockState {
             return false;
         }
         self.target_hidden = hidden;
-        self.sync_window_input_and_visibility();
+        // Native visibility is reconciled by `evaluate_auto_hide_inner`, which
+        // every caller invokes immediately after this setter. Keeping the sync
+        // here as well would issue duplicate Win32 calls on the same transition.
         self.ensure_animation();
         true
     }

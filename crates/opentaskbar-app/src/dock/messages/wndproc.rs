@@ -121,7 +121,9 @@ pub(crate) fn cancel_capture_for_dock(hwnd: HWND) {
         if GetCapture() == hwnd {
             clear_capture();
             ReleaseCapture();
-        } else if RBUTTON_CAPTURE_OWNER.with(|owner| owner.get() == hwnd as usize) {
+        } else if GetCapture().is_null()
+            || RBUTTON_CAPTURE_OWNER.with(|owner| owner.get() == hwnd as usize)
+        {
             clear_capture();
         }
     }
@@ -320,6 +322,14 @@ pub unsafe extern "system" fn wnd_proc(
             0
         }
         WM_MOUSEACTIVATE => {
+            if crate::dock::autohide::dock_input_transparent(
+                state.target_hidden,
+                state.drag.is_some() || state.stack_drag.is_some() || state.widget_drag.is_some(),
+                state.resize_drag.is_some(),
+                state.scroll_pan.is_some(),
+            ) {
+                return MA_NOACTIVATE as isize;
+            }
             let mut pt = POINT { x: 0, y: 0 };
             unsafe {
                 GetCursorPos(&mut pt);
@@ -409,11 +419,22 @@ pub unsafe extern "system" fn wnd_proc(
         }
         WM_CAPTURECHANGED => {
             // Capture can be lost without a matching button-up (window teardown,
-            // another app calling SetCapture). Never keep claiming hit-tests.
+            // another app calling SetCapture). Never keep claiming hit-tests or
+            // interaction locks that would pin auto-hide open forever.
             clear_capture();
             let intentional = INTENTIONAL_CAPTURE_RELEASE.with(std::cell::Cell::get);
-            if !intentional && state.cancel_widget_or_stack_drag() {
-                state.update_visuals();
+            if !intentional {
+                let mut changed = state.cancel_widget_or_stack_drag();
+                if state.resize_drag.take().is_some() {
+                    changed = true;
+                }
+                if state.scroll_pan.take().is_some() {
+                    changed = true;
+                }
+                if changed {
+                    state.evaluate_auto_hide();
+                    state.update_visuals();
+                }
             }
             0
         }
