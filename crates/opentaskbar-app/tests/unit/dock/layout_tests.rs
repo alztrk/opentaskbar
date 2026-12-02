@@ -1167,6 +1167,18 @@ fn identical_mouse_moves_are_coalesced() {
 }
 
 #[test]
+fn hover_session_survives_gaps_but_starts_only_on_artwork() {
+    // Nothing is magnified yet: padding next to an icon must not start a session.
+    assert!(!hover_session_continues(false, false, true));
+    assert!(hover_session_continues(false, true, true));
+    // Running session: padding and gaps between icons keep the arch alive...
+    assert!(hover_session_continues(true, false, true));
+    assert!(hover_session_continues(true, true, true));
+    // ...but leaving the app strip still ends it.
+    assert!(!hover_session_continues(true, false, false));
+}
+
+#[test]
 fn deferred_settings_reload_flag_coalesces_and_consumes() {
     let mut pending = false;
     assert!(claim_deferred_reload(&mut pending));
