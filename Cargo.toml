@@ -155,6 +155,23 @@ unused_self = "allow"
 used_underscore_binding = "allow"
 no_effect_underscore_binding = "allow"
 
+# Local dev/test builds keep line tables (file:line in panic backtraces) for
+# workspace crates and no debug info for dependencies. `profile.test` inherits
+# these settings. Use `cargo build --profile debugging` for a full debugger
+# session. See https://doc.rust-lang.org/cargo/guide/build-performance.html
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.debugging]
+inherits = "dev"
+debug = true
+
+[profile.debugging.package."*"]
+debug = true
+
 [profile.release]
 opt-level = "z"
 lto = "thin"
