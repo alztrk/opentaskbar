@@ -19,6 +19,14 @@ Thank you for your interest in contributing to OpenTaskbar!
 cargo build --workspace
 ```
 
+For local release testing, build the app with more codegen units and without thin LTO:
+
+```pwsh
+cargo build --profile release-fast -p opentaskbar-app
+```
+
+The executable is written to `artifacts/cargo/release-fast/OpenTaskBar.exe`. Release packaging uses the size-optimized `release` profile.
+
 Cargo writes compiler output to `artifacts/cargo` (`.cargo/config.toml`). List that directory by profile, then delete only stale profiles. `clean` prints a plan unless `--yes` is present, and it does not run as part of the build. `debug` and `release` stay until you name them. See [docs/development/cargo-target.md](../docs/development/cargo-target.md).
 
 ```pwsh
