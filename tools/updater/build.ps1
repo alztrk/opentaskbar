@@ -11,6 +11,7 @@ param (
 $ErrorActionPreference = "Stop"
 
 $source = Join-Path $PSScriptRoot "updater.c"
+$scriptPath = if ($PSCommandPath) { $PSCommandPath } else { Join-Path $PSScriptRoot "build.ps1" }
 $expectedMachine = if ($Architecture -eq 'x86') { 0x014C } else { 0x8664 }
 
 function Get-PeMachine {
@@ -33,16 +34,84 @@ function Get-PeMachine {
     }
 }
 
+function Get-Sha256Hex {
+    param ([byte[]]$Bytes)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = $sha.ComputeHash($Bytes)
+        return ([System.BitConverter]::ToString($hash) -replace '-', '').ToLowerInvariant()
+    } finally {
+        $sha.Dispose()
+    }
+}
+
+function Get-FileSha256Hex {
+    param ([string]$Path)
+    return Get-Sha256Hex -Bytes ([System.IO.File]::ReadAllBytes($Path))
+}
+
+function Get-BuildStamp {
+    param (
+        [string]$Arch,
+        [uint16]$ExpectedMachine,
+        [string]$SourcePath,
+        [string]$BuildScriptPath
+    )
+    $sourceHash = Get-FileSha256Hex -Path $SourcePath
+    $scriptHash = Get-FileSha256Hex -Path $BuildScriptPath
+    $envPayload = "{0}`0{1}`0{2}" -f ([string]$env:CL), ([string]$env:_CL_), ([string]$env:LINK)
+    $envHash = Get-Sha256Hex -Bytes ([System.Text.Encoding]::UTF8.GetBytes($envPayload))
+    return (@(
+        "schema=1"
+        "arch=$Arch"
+        ("machine=0x{0:X4}" -f $ExpectedMachine)
+        "source_sha256=$sourceHash"
+        "script_sha256=$scriptHash"
+        "env_sha256=$envHash"
+    ) -join "`n") + "`n"
+}
+
+function Test-OutputUpToDate {
+    param (
+        [string]$OutputPath,
+        [string]$StampPath,
+        [uint16]$ExpectedMachine,
+        [string]$ExpectedStamp,
+        [string[]]$Inputs
+    )
+    if (-not (Test-Path -LiteralPath $OutputPath -PathType Leaf)) { return $false }
+    if (-not (Test-Path -LiteralPath $StampPath -PathType Leaf)) { return $false }
+    if ((Get-PeMachine -Path $OutputPath) -ne $ExpectedMachine) { return $false }
+    $outputTime = (Get-Item -LiteralPath $OutputPath).LastWriteTimeUtc
+    foreach ($inputPath in $Inputs) {
+        if (-not (Test-Path -LiteralPath $inputPath -PathType Leaf)) { return $false }
+        if ($outputTime -lt (Get-Item -LiteralPath $inputPath).LastWriteTimeUtc) { return $false }
+    }
+    try {
+        $actualStamp = [System.IO.File]::ReadAllText($StampPath, [System.Text.UTF8Encoding]::new($false))
+        return $actualStamp -ceq $ExpectedStamp
+    } catch {
+        return $false
+    }
+}
+
 if (-not (Test-Path -LiteralPath $OutputDir -PathType Container)) {
     New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
 }
+# Normalize to an absolute path: .NET File APIs resolve relative paths against
+# [Environment]::CurrentDirectory, which does not follow Set-Location/Push-Location.
+$OutputDir = (Resolve-Path -LiteralPath $OutputDir).Path
 $outputExe = Join-Path $OutputDir "OpenTaskbarUpdater.exe"
+$stampFile = "$outputExe.stamp"
+$expectedStamp = Get-BuildStamp -Arch $Architecture -ExpectedMachine $expectedMachine -SourcePath $source -BuildScriptPath $scriptPath
 
-if (-not $Force -and (Test-Path -LiteralPath $outputExe -PathType Leaf) `
-    -and (Get-PeMachine -Path $outputExe) -eq $expectedMachine `
-    -and (Get-Item $outputExe).LastWriteTimeUtc -ge (Get-Item $source).LastWriteTimeUtc) {
+if (-not $Force -and (Test-OutputUpToDate -OutputPath $outputExe -StampPath $stampFile -ExpectedMachine $expectedMachine -ExpectedStamp $expectedStamp -Inputs @($source, $scriptPath))) {
     exit 0
 }
+
+Remove-Item -LiteralPath $stampFile -Force -ErrorAction SilentlyContinue
+# Drop any stale binary too, so a failed compile can never leave an old EXE behind.
+Remove-Item -LiteralPath $outputExe -Force -ErrorAction SilentlyContinue
 
 $objectFile = Join-Path $env:TEMP ("opentaskbar-updater-{0}-{1}.obj" -f $Architecture, $PID)
 if (Test-Path -LiteralPath $objectFile) { Remove-Item -LiteralPath $objectFile -Force }
@@ -61,6 +130,7 @@ function Invoke-Compiler {
     try {
         & $Compile | Out-Null
         if ($LASTEXITCODE -eq 0 -and (Test-CompiledBinary)) {
+            [System.IO.File]::WriteAllText($stampFile, $expectedStamp, [System.Text.UTF8Encoding]::new($false))
             return $true
         }
     } catch {
