@@ -6,6 +6,7 @@ gated against it by `cargo xtask gate version`.
 
 ## Unreleased
 
+- The app executable now carries version details, so Task Manager's Startup apps and Explorer show the name and publisher "OpenTaskbar" instead of the file name.
 - Fixed OpenTaskbar re-enabling itself on launch after being disabled in Task Manager's Startup apps, and fixed the startup switch in MSIX builds, which looked up a task ID the manifest does not declare.
 - Added an optional Genie window transition for eligible single-window dock actions. The effect uses a short-lived window capture and respects the Windows animation preference.
 - Refined the Genie transition so the edge nearest the dock forms a curved neck before the rest of the window follows into the icon.

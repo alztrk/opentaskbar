@@ -89,7 +89,14 @@ fn main() {
     println!("cargo:rerun-if-changed=resources/OpenTaskBar.ico");
 
     if env::var_os("CARGO_CFG_WINDOWS").is_some() {
-        embed_resource::compile("resources/opentaskbar.rc", embed_resource::NONE)
+        let numbers = format!(
+            "OT_VERSION_NUMBERS={},{},{},0",
+            env!("CARGO_PKG_VERSION_MAJOR"),
+            env!("CARGO_PKG_VERSION_MINOR"),
+            env!("CARGO_PKG_VERSION_PATCH"),
+        );
+        let string = format!("OT_VERSION_STRING=\"{version}\"");
+        embed_resource::compile("resources/opentaskbar.rc", [numbers, string])
             .manifest_optional()
             .unwrap();
         build_native_updater();

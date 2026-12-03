@@ -1,1 +1,29 @@
 1 ICON "OpenTaskBar.ico"
+
+// Name, publisher and version shown by Task Manager's Startup apps and Explorer.
+// OT_VERSION_NUMBERS and OT_VERSION_STRING are defined by build.rs.
+1 VERSIONINFO
+FILEVERSION OT_VERSION_NUMBERS
+PRODUCTVERSION OT_VERSION_NUMBERS
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "OpenTaskbar"
+            VALUE "FileDescription", "OpenTaskbar"
+            VALUE "FileVersion", OT_VERSION_STRING
+            VALUE "InternalName", "OpenTaskbar"
+            VALUE "LegalCopyright", "Copyright (c) 2026 OpenTaskbar contributors"
+            VALUE "OriginalFilename", "OpenTaskbar.exe"
+            VALUE "ProductName", "OpenTaskbar"
+            VALUE "ProductVersion", OT_VERSION_STRING
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
