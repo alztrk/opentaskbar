@@ -349,7 +349,7 @@ fn every_shell_flyout_open_path_posts_the_anchor_request() {
         include_str!("../../../src/dock/dynamic_island/strip.rs"),
         include_str!("../../../src/dock/mod.rs"),
     );
-    let main_src = include_str!("../../../src/main.rs");
+    let main_src = include_str!("../../../src/lib.rs");
     for needle in [
         "self.request_flyout_anchor(FlyoutKind::Search);",
         "state.request_flyout_anchor(FlyoutKind::Search);",

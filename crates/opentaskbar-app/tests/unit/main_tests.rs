@@ -22,7 +22,7 @@ fn startup_paths_live_in_the_shared_localappdata_folder() {
 
 #[test]
 fn palette_listener_is_not_discarded_in_apply_startup_context() {
-    let src = include_str!("../../src/main.rs");
+    let src = include_str!("../../src/lib.rs");
     let prod = src.split("#[cfg(test)]").next().unwrap_or(src);
     let discarded = ["let _ = ", "design::windows_palette::install_listener()"].concat();
     assert!(
@@ -37,7 +37,7 @@ fn palette_listener_is_not_discarded_in_apply_startup_context() {
 
 #[test]
 fn main_exits_cleanly_after_teardown() {
-    let src = include_str!("../../src/main.rs");
+    let src = include_str!("../../src/lib.rs");
     let prod = src.split("#[cfg(test)]").next().unwrap_or(src);
     assert!(
         prod.contains("platform::start_menu_state::uninstall_hook()"),

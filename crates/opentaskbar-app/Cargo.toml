@@ -7,9 +7,19 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[lib]
+name = "opentaskbar_app"
+path = "src/lib.rs"
+# Internal app crate (`publish = false`, zero rustdoc tests); keep disabled so
+# `cargo test --workspace` does not compile a second non-test `rlib` for 0 doctests.
+doctest = false
+
 [[bin]]
 name = "OpenTaskBar"
 path = "src/main.rs"
+# Thin wrapper (`opentaskbar_app::run()` only, zero tests); `cargo build` and
+# `cargo clippy --workspace --all-targets` still compile and lint `src/main.rs`.
+test = false
 
 [lints]
 workspace = true
