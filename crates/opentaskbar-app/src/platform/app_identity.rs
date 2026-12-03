@@ -23,7 +23,7 @@ unsafe extern "system" {
     fn GetCurrentPackageFullName(length: *mut u32, full_name: *mut u16) -> i32;
 }
 
-pub const STARTUP_TASK_ID: &str = "OpenTaskbarStartup";
+pub const STARTUP_TASK_ID: &str = "OpenTaskbarRustStartup";
 pub const STORE_UPDATES_URI: &str = "ms-windows-store://downloadsandupdates";
 
 const ERROR_SUCCESS: i32 = 0;

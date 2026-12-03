@@ -2,7 +2,9 @@ use super::*;
 
 #[test]
 fn constants_match_the_manifest_contract() {
-    assert_eq!(startup_task_id(), "OpenTaskbarStartup");
+    // The packaged startup switch can only find the task the manifest declares.
+    let manifest = include_str!("../../../../../packaging/msix/AppxManifest.Rust.xml");
+    assert!(manifest.contains(&format!("TaskId=\"{}\"", startup_task_id())));
     assert_eq!(store_update_uri(), STORE_UPDATES_URI);
     assert_eq!(supports_in_app_updates(), !is_packaged());
 }

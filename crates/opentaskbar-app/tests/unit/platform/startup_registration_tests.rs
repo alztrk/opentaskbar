@@ -59,6 +59,18 @@ fn startup_approved_flag_uses_low_bit() {
 }
 
 #[test]
+fn task_manager_disabled_entry_is_inactive_and_left_alone() {
+    let command = Some(r#""C:\Old\OpenTaskbar.exe""#);
+    let disabled: &[u8] = &[3, 0, 0, 0];
+    assert!(!is_registered_and_active(command, Some(disabled)));
+    assert!(!should_update_run_registration(
+        command,
+        Some(disabled),
+        r"C:\New\OpenTaskbar.exe"
+    ));
+}
+
+#[test]
 fn startup_paths_with_multibyte_stems_do_not_panic() {
     // `ğ` occupies bytes 10..12, so a naive `name[..11]` slice panics here.
     assert!(!is_startup_path(r"C:\Apps\OpenTaskbağ.exe"));

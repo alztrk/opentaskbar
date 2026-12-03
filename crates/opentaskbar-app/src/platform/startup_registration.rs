@@ -633,51 +633,13 @@ fn sync_unpackaged_run_entry(normalized: &str) {
     }
 }
 
-/// Ensures the `StartupApproved\Run` byte 0 is in the enabled state when our Run
-/// entry exists but Task Manager's flag was left disabled by an older build.
-fn ensure_startup_approved_byte0() {
-    let Some(read_key) = open_key(RUN_KEY, false) else {
-        return;
-    };
-    let command = read_string(read_key, VALUE_NAME);
-    // SAFETY: key handle closed before returning.
-    unsafe { RegCloseKey(read_key) };
-    let Some(command) = command else {
-        return;
-    };
-    let (exe, _) = parse_run_command(&command);
-    let Some(exe) = exe.and_then(|exe| try_normalize_path(&expand_environment_variables(&exe)))
-    else {
-        return;
-    };
-    if !Path::new(&exe).is_file() {
-        return;
-    }
-    let Some(approved_key) = open_key(STARTUP_APPROVED_RUN_KEY, false) else {
-        return;
-    };
-    let data = read_binary(approved_key, VALUE_NAME);
-    // SAFETY: key handle closed before returning.
-    unsafe { RegCloseKey(approved_key) };
-    if data
-        .as_deref()
-        .is_some_and(|bytes| is_startup_approved_enabled(Some(bytes)))
-    {
-        return;
-    }
-    if let Some(key) = open_key(STARTUP_APPROVED_RUN_KEY, true) {
-        write_binary(key, VALUE_NAME, &ENABLED_STARTUP_APPROVED_BYTES);
-        // SAFETY: key handle closed before returning.
-        unsafe { RegCloseKey(key) };
-    }
-}
-
 /// Single entry point used on every normal startup (and by the Settings UI).
 ///
-/// Repairs the portable Run key and its `StartupApproved\Run` byte 0, refreshes
-/// a stale portable target using PE file versions, and rewrites Startup-folder
-/// shortcuts whose target contains environment variables. Packaged builds only
-/// observe the manifest `StartupTask` and remove stale unpackaged Run entries.
+/// Repairs the portable Run key, refreshes a stale portable target using PE file
+/// versions, and rewrites Startup-folder shortcuts whose target contains
+/// environment variables. Never changes the `StartupApproved\Run` flag, which
+/// holds the user's Task Manager choice. Packaged builds only observe the
+/// manifest `StartupTask` and remove stale unpackaged Run entries.
 pub fn sync_all() -> Option<&'static str> {
     match app_identity::startup_policy() {
         StartupPolicy::MsixStartupTask => {
@@ -702,7 +664,6 @@ pub fn sync_all() -> Option<&'static str> {
                 return Some("StartupPathError");
             }
             sync_unpackaged_run_entry(&normalized);
-            ensure_startup_approved_byte0();
             let result = refresh_portable_target();
             if let Some(folder) = startup_folder()
                 && folder.is_dir()
