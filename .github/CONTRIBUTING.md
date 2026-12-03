@@ -19,6 +19,14 @@ Thank you for your interest in contributing to OpenTaskbar!
 cargo build --workspace
 ```
 
+Cargo writes compiler output to `artifacts/cargo` (`.cargo/config.toml`). List that directory by profile, then delete only stale profiles. `clean` prints a plan unless `--yes` is present, and it does not run as part of the build. `debug` and `release` stay until you name them. See [docs/development/cargo-target.md](../docs/development/cargo-target.md).
+
+```pwsh
+cargo xtask target status
+cargo xtask target clean --dry-run
+cargo xtask target clean --yes
+```
+
 To produce a portable EXE and verify it:
 ```pwsh
 cargo xtask release build --arch x64

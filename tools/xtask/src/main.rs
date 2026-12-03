@@ -26,6 +26,7 @@ mod msi;
 mod policy;
 mod portable;
 mod release;
+mod target_dir;
 mod version;
 
 use std::path::{Path, PathBuf};
@@ -72,6 +73,7 @@ fn flag(args: &[String], name: &str) -> bool {
 
 fn usage() {
     eprintln!("Usage: cargo xtask release --help");
+    eprintln!("Usage: cargo xtask target --help");
     eprintln!(
         "Usage: cargo xtask gate <locale|i18n|version|portable|manifests|msi|policy> [options]"
     );
@@ -125,6 +127,15 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("release: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if args.first().map(String::as_str) == Some("target") {
+        return match target_dir::run(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("target: {error}");
                 ExitCode::FAILURE
             }
         };

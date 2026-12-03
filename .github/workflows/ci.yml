@@ -258,13 +258,17 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: linux-xtask
-      - name: Native release CLI regression checks
+      - name: Native release and target CLI regression checks
         run: |
           cargo test --locked -p opentaskbar-xtask release::
+          cargo test --locked -p opentaskbar-xtask target_dir::
           cargo xtask release --help
           cargo xtask release all --dry-run
           cargo xtask release all --tag "$(cargo xtask release tag)" --dry-run
           cargo xtask release clean --dry-run
+          cargo xtask target --help
+          cargo xtask target status
+          cargo xtask target clean --dry-run
       - run: cargo fmt --all -- --check
       - run: cargo xtask gate policy
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
