@@ -120,3 +120,6 @@ strip = "symbols"
 inherits = "release"
 lto = false
 codegen-units = 16
+
+[patch.crates-io]
+gpui = { git = "https://github.com/alztrk/opentaskbar-gpui", rev = "7e4ff896a79fa8f3e450ad4578ce0438a5eafb99" }

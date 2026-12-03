@@ -1654,8 +1654,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "979b45cfa6ec723b6f42330915a1b3769b930d02b2d505f9697f8ca602bee707"
+source = "git+https://github.com/alztrk/opentaskbar-gpui?rev=7e4ff896a79fa8f3e450ad4578ce0438a5eafb99#7e4ff896a79fa8f3e450ad4578ce0438a5eafb99"
 dependencies = [
  "anyhow",
  "async-task",
@@ -2226,7 +2225,6 @@ dependencies = [
  "qoi",
  "ravif",
  "rayon",
- "rgb",
  "tiff",
  "zune-core",
  "zune-jpeg",
