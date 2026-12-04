@@ -1,0 +1,143 @@
+name: Nightly Compile Evaluation
+
+# Manual measurement of nightly-only compile speed options (issue #261). It never runs on
+# push, pull_request or release, does not use or write the shared rust-cache, and nothing here
+# is read by ci.yml or release.yml. Nightly is installed next to stable and is never the default.
+on:
+  workflow_dispatch:
+    inputs:
+      nightly_toolchain:
+        description: 'Nightly toolchain (pin a date such as nightly-2026-12-02 to repeat a run)'
+        type: string
+        default: 'nightly'
+      parallel_frontend:
+        description: 'Measure -Zthreads and --jobs-frontend (parallel rustc front end)'
+        type: boolean
+        default: false
+      frontend_threads:
+        description: 'Front end threads (windows-latest has 4 vCPUs)'
+        type: string
+        default: '4'
+      hint_mostly_unused:
+        description: 'Measure hint-mostly-unused on the windows and windows-sys crates'
+        type: boolean
+        default: false
+      section_timings:
+        description: 'Collect -Zsection-timings (diagnostic only)'
+        type: boolean
+        default: false
+      build_analysis:
+        description: 'Collect -Zbuild-analysis sessions and rebuild reasons (diagnostic only)'
+        type: boolean
+        default: false
+      cranelift:
+        description: 'Try the Cranelift backend (skipped with a note if the component is missing)'
+        type: boolean
+        default: false
+      test_compile:
+        description: 'Include cargo test --workspace --no-run'
+        type: boolean
+        default: true
+      incremental:
+        description: 'Include the one-file incremental rebuild'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-compile-eval-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  authorize:
+    name: Authorize repository owner
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require repository owner
+        shell: bash
+        env:
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          if [[ "$ACTOR" != "$OWNER" || "$TRIGGERING_ACTOR" != "$OWNER" ]]; then
+            echo "Only the repository owner may run this workflow" >&2
+            exit 1
+          fi
+
+  measure:
+    needs: authorize
+    name: Measure (Windows x64)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # Stable stays the default toolchain. Nightly is only reachable as `cargo +nightly`.
+      - name: Toolchains
+        shell: bash
+        env:
+          NIGHTLY: ${{ inputs.nightly_toolchain }}
+          CRANELIFT: ${{ inputs.cranelift }}
+        run: |
+          if [[ ! "$NIGHTLY" =~ ^nightly(-[0-9]{4}-[0-9]{2}-[0-9]{2})?$ ]]; then
+            echo "nightly_toolchain must be 'nightly' or 'nightly-YYYY-MM-DD'" >&2
+            exit 1
+          fi
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup toolchain install "$NIGHTLY" --profile minimal --no-self-update
+          if [[ "$CRANELIFT" == "true" ]]; then
+            rustup component add rustc-codegen-cranelift-preview --toolchain "$NIGHTLY" \
+              || echo "::warning::rustc-codegen-cranelift-preview is not available for $NIGHTLY"
+          fi
+          rustup default
+          rustc +stable --version
+          rustc "+$NIGHTLY" --version
+
+      - name: Measure
+        shell: pwsh
+        env:
+          NIGHTLY: ${{ inputs.nightly_toolchain }}
+          THREADS: ${{ inputs.frontend_threads }}
+          PARALLEL_FRONTEND: ${{ inputs.parallel_frontend }}
+          HINT_MOSTLY_UNUSED: ${{ inputs.hint_mostly_unused }}
+          SECTION_TIMINGS: ${{ inputs.section_timings }}
+          BUILD_ANALYSIS: ${{ inputs.build_analysis }}
+          CRANELIFT: ${{ inputs.cranelift }}
+          TEST_COMPILE: ${{ inputs.test_compile }}
+          INCREMENTAL: ${{ inputs.incremental }}
+        run: |
+          $scenarios = @('stable', 'nightly')
+          if ($env:PARALLEL_FRONTEND -eq 'true') { $scenarios += 'parallel-frontend', 'jobs-frontend' }
+          if ($env:HINT_MOSTLY_UNUSED -eq 'true') { $scenarios += 'hint-windows', 'hint-windows-sys' }
+          if ($env:SECTION_TIMINGS -eq 'true') { $scenarios += 'section-timings' }
+          if ($env:BUILD_ANALYSIS -eq 'true') { $scenarios += 'build-analysis' }
+          if ($env:CRANELIFT -eq 'true') { $scenarios += 'cranelift' }
+          $arguments = @{
+              Scenario         = $scenarios
+              NightlyToolchain = $env:NIGHTLY
+              FrontendThreads  = [int]$env:THREADS
+              OutputDir        = Join-Path $env:RUNNER_TEMP 'nightly-compile-eval'
+          }
+          if ($env:TEST_COMPILE -ne 'true') { $arguments['SkipTests'] = $true }
+          if ($env:INCREMENTAL -ne 'true') { $arguments['SkipIncremental'] = $true }
+          ./tools/benchmark-nightly-compile.ps1 @arguments
+          Get-Content (Join-Path $env:RUNNER_TEMP 'nightly-compile-eval/summary.md') | Add-Content $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: nightly-compile-eval
+          path: |
+            ${{ runner.temp }}/nightly-compile-eval/summary.json
+            ${{ runner.temp }}/nightly-compile-eval/summary.md
+            ${{ runner.temp }}/nightly-compile-eval/timings/
+            ${{ runner.temp }}/nightly-compile-eval/build-analysis/
+            ${{ runner.temp }}/nightly-compile-eval/config-*.toml
+          if-no-files-found: warn
+          retention-days: 30
