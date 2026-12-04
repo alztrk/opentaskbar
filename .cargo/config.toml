@@ -6,6 +6,13 @@ target-dir = "artifacts/cargo"
 # development is strongly encouraged to. Set RUSTC_WRAPPER="" to bypass.
 rustc-wrapper = "sccache"
 
+# Cargo compiles workspace members incrementally in the dev profile, and sccache
+# refuses incremental crates by default. "cache" also caches them (the incremental
+# directory is restored on a hit); CI sets CARGO_INCREMENTAL=0, where this is a
+# no-op. See https://github.com/mozilla/sccache/blob/main/docs/Rust.md.
+[env]
+SCCACHE_ALLOW_INCREMENTAL = "cache"
+
 [alias]
 xtask = "run --locked --quiet -p opentaskbar-xtask --"
 
