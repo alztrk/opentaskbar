@@ -150,5 +150,4 @@ pub use self::runtime::*;
 pub use self::widget_screenshot::on_click_screenshot;
 
 #[cfg(test)]
-#[path = "../../tests/unit/widgets/mod_tests.rs"]
 mod tests;

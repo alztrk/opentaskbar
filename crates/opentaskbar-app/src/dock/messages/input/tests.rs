@@ -36,7 +36,7 @@ fn right_capture_claims_hit_testing_to_avoid_taskbar_passthrough() {
 
 #[test]
 fn start_flyout_uses_the_clicked_button_anchor() {
-    let input = include_str!("../../../src/dock/messages/input.rs");
+    let input = include_str!("../input.rs");
     let up = input
         .split("pub(crate) fn handle_lbutton_up")
         .nth(1)
@@ -53,7 +53,7 @@ fn start_flyout_uses_the_clicked_button_anchor() {
     assert!(input.contains("publish_shell_button_anchor(self.hwnd, FlyoutKind::Start, clicked)"));
     assert!(up.contains("ShellButton::Start => self.toggle_start_menu()"));
 
-    let wndproc = include_str!("../../../src/dock/messages/wndproc.rs");
+    let wndproc = include_str!("../wndproc.rs");
     // Shell-button right-clicks resolve a button-cell anchor, and the shared
     // right-click wrapper supplies the click point via with_explicit_menu_origin.
     assert!(wndproc.contains("if let Some(shell) = self.hit_shell_button(mx, my)"));
@@ -62,7 +62,7 @@ fn start_flyout_uses_the_clicked_button_anchor() {
 
 #[test]
 fn click_handlers_hit_test_the_click_point_in_both_down_and_up() {
-    let src = include_str!("../../../src/dock/messages/input.rs");
+    let src = include_str!("../input.rs");
     let down = src
         .split("pub(crate) fn handle_lbutton_down")
         .nth(1)

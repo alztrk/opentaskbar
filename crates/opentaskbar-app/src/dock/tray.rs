@@ -1180,7 +1180,6 @@ pub(super) fn open_background_apps_flyout(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/dock/tray_tests.rs"]
 mod tests;
 
 #[cfg(test)]

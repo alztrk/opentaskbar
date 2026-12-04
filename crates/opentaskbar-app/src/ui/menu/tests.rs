@@ -828,7 +828,7 @@ fn blank_pane_is_rejected_without_a_renderer() {
     assert!(has_renderer(false, true));
     assert!(has_renderer(true, true));
 
-    let src = include_str!("../../../src/ui/menu/input.rs");
+    let src = include_str!("input.rs");
     assert!(
         src.contains("monitor_work_area_at(monitor_point.x, monitor_point.y)"),
         "monitor selection must use the explicit menu point"
@@ -1088,9 +1088,9 @@ fn keyboard_page_home_end_navigation_never_parks_on_a_separator() {
 
 #[test]
 fn tall_menus_cap_the_viewport_before_placement_and_handle_wheel() {
-    let input = include_str!("../../../src/ui/menu/input.rs");
-    let menu = include_str!("../../../src/ui/menu.rs");
-    let paint = include_str!("../../../src/ui/menu/paint.rs");
+    let input = include_str!("input.rs");
+    let menu = include_str!("../menu.rs");
+    let paint = include_str!("paint.rs");
     assert!(
         input.contains("capped_viewport_height_px(") && input.contains("content_h,"),
         "root menus must cap their viewport before computing placement"

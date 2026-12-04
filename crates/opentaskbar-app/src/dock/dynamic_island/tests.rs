@@ -347,7 +347,7 @@ fn island_window_origin_ignores_non_finite_offsets() {
 
 #[test]
 fn island_pointer_input_does_not_move_or_save_window_position() {
-    let pointer = include_str!("../../../src/dock/dynamic_island/input/pointer.rs");
+    let pointer = include_str!("input/pointer.rs");
     assert!(
         !pointer.contains("SetWindowPos(")
             && !pointer.contains("set_dynamic_island_custom_position(")
@@ -365,10 +365,10 @@ fn island_pointer_input_does_not_move_or_save_window_position() {
 #[test]
 fn position_window_is_the_single_placement_source() {
     let src = concat!(
-        include_str!("../../../src/dock/dynamic_island/atmosphere.rs"),
-        include_str!("../../../src/dock/dynamic_island/geometry.rs"),
-        include_str!("../../../src/dock/dynamic_island/render.rs"),
-        include_str!("../../../src/dock/dynamic_island/input/pointer.rs"),
+        include_str!("atmosphere.rs"),
+        include_str!("geometry.rs"),
+        include_str!("render.rs"),
+        include_str!("input/pointer.rs"),
     );
     let code = src.split("#[cfg(test)]").next().unwrap_or(src);
     let body = code
@@ -392,17 +392,17 @@ fn position_window_is_the_single_placement_source() {
 #[test]
 fn island_flyouts_and_menus_open_below_the_island() {
     let src = concat!(
-        include_str!("../../../src/dock/dynamic_island/atmosphere.rs"),
-        include_str!("../../../src/dock/dynamic_island/geometry.rs"),
-        include_str!("../../../src/dock/dynamic_island/input.rs"),
-        include_str!("../../../src/dock/dynamic_island/input/actions.rs"),
-        include_str!("../../../src/dock/dynamic_island/input/helpers.rs"),
-        include_str!("../../../src/dock/dynamic_island/input/keyboard.rs"),
-        include_str!("../../../src/dock/dynamic_island/input/pointer.rs"),
-        include_str!("../../../src/dock/dynamic_island/model.rs"),
-        include_str!("../../../src/dock/dynamic_island/render.rs"),
-        include_str!("../../../src/dock/dynamic_island/strip.rs"),
-        include_str!("../../../src/dock/dynamic_island.rs"),
+        include_str!("atmosphere.rs"),
+        include_str!("geometry.rs"),
+        include_str!("input.rs"),
+        include_str!("input/actions.rs"),
+        include_str!("input/helpers.rs"),
+        include_str!("input/keyboard.rs"),
+        include_str!("input/pointer.rs"),
+        include_str!("model.rs"),
+        include_str!("render.rs"),
+        include_str!("strip.rs"),
+        include_str!("../dynamic_island.rs"),
     );
     let code = src.split("#[cfg(test)]").next().unwrap_or(src);
     assert!(code.contains("open_widget_flyout_on_edge("));

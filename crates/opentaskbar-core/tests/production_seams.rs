@@ -383,7 +383,7 @@ fn production_enumerate_monitors_matches_the_seam() {
         ],
     );
     common::assert_source_has(
-        "crates/opentaskbar-app/tests/unit/platform/win32_tests.rs",
+        "crates/opentaskbar-app/src/platform/win32/tests.rs",
         &[
             "enumerate_monitors_seam_handles_negative_origins_and_dpi",
             "enumerate_monitors_seam_orders_primary_first_without_a_display",

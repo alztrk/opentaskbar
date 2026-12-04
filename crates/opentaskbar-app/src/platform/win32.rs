@@ -1819,5 +1819,4 @@ pub fn trim_working_set() {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/win32_tests.rs"]
 mod tests;

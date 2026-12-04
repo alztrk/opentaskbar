@@ -41,7 +41,7 @@ impl PartialEq for WidgetPackManifest {
 impl WidgetPackManifest {
     /// Manual (de)serialization avoids a direct `serde` dependency in this crate; the
     /// workspace only exposes `serde_json`, which is enough for manifest parsing.
-    pub fn from_str(text: &str) -> Result<Self, String> {
+    pub(crate) fn from_str(text: &str) -> Result<Self, String> {
         let value = parse_json_lenient(text)?;
         Self::from_value(&value)
     }
@@ -366,5 +366,4 @@ pub fn parse_numbers(value: &Value) -> Option<[f64; 4]> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/design/widget_pack_tests.rs"]
 mod tests;

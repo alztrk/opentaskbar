@@ -1294,5 +1294,4 @@ pub fn show(monitor: usize, windows: Vec<RunningWindow>, anchor: (i32, i32, i32,
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/dock/window_picker_tests.rs"]
 mod tests;

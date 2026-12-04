@@ -269,15 +269,15 @@ fn flyout_class_has_no_rectangular_drop_shadow() {
     assert_eq!(FLYOUT_CLASS_STYLE & CS_DROPSHADOW, 0);
     assert_eq!(FLYOUT_CLASS_NAME, "OpenTaskBarFlyout");
     let code = concat!(
-        include_str!("../../../src/ui/flyout/input.rs"),
-        include_str!("../../../src/ui/flyout/layout.rs"),
-        include_str!("../../../src/ui/flyout/model.rs"),
-        include_str!("../../../src/ui/flyout/render.rs"),
-        include_str!("../../../src/ui/flyout/render/helpers.rs"),
-        include_str!("../../../src/ui/flyout/render/methods.rs"),
-        include_str!("../../../src/ui/flyout/render/paint.rs"),
-        include_str!("../../../src/ui/flyout/spec.rs"),
-        include_str!("../../../src/ui/flyout.rs"),
+        include_str!("input.rs"),
+        include_str!("layout.rs"),
+        include_str!("model.rs"),
+        include_str!("render.rs"),
+        include_str!("render/helpers.rs"),
+        include_str!("render/methods.rs"),
+        include_str!("render/paint.rs"),
+        include_str!("spec.rs"),
+        include_str!("../flyout.rs"),
     );
     let register = code
         .find("let wc = WNDCLASSEXW {")

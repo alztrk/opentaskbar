@@ -1807,5 +1807,4 @@ pub fn remap_native_app_menu_entries(entries: Vec<MenuEntry>) -> (Vec<(u32, u32)
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/dock/slots_tests.rs"]
 mod tests;

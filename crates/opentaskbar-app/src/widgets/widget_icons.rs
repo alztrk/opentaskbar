@@ -269,5 +269,4 @@ pub use opentaskbar_widgets::artwork::{
 };
 
 #[cfg(test)]
-#[path = "../../tests/unit/widgets/widget_icons_tests.rs"]
 mod tests;
