@@ -26,7 +26,6 @@ use std::collections::HashMap;
 
 use opentaskbar_core::i18n as loc;
 use opentaskbar_core::settings::DockSettings;
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_BORDER_COLOR, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_WINDOW_CORNER_PREFERENCE,
@@ -1016,17 +1015,14 @@ pub fn extract_dropped_files(hdrop_val: usize) -> Vec<String> {
     out
 }
 
-/// Starts a native Win32 caption drag on a borderless GPUI window.
-pub fn start_native_window_drag(window: &gpui::Window) {
-    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+/// Starts a native Win32 caption drag on a borderless window identified by its raw `HWND`.
+pub fn start_native_window_drag_hwnd(hwnd_val: usize) {
+    if hwnd_val == 0 {
         return;
-    };
-    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
-        return;
-    };
-    let hwnd = win32.hwnd.get() as HWND;
-    // SAFETY: the window handle belongs to this GPUI window and point is writable.
-    // Queue the move so the native modal loop starts after GPUI releases its app borrow.
+    }
+    let hwnd = hwnd_val as HWND;
+    // SAFETY: `hwnd` is a live top-level window and `point` is stack-allocated and writable.
+    // Queue the move so the native modal loop starts after the caller releases any UI borrow.
     unsafe {
         let mut point = POINT { x: 0, y: 0 };
         if GetCursorPos(&mut point) == 0 {
@@ -1034,7 +1030,7 @@ pub fn start_native_window_drag(window: &gpui::Window) {
         }
         let coords = ((point.x as u32 & 0xffff) | ((point.y as u32 & 0xffff) << 16)) as LPARAM;
         let _ = ReleaseCapture();
-        // A synthetic non-client mouse-down would be sent back through GPUI's input callback.
+        // A synthetic non-client mouse-down would be sent back through the window's input callback.
         let _ = PostMessageW(hwnd, WM_SYSCOMMAND, (SC_MOVE | HTCAPTION) as WPARAM, coords);
     }
 }

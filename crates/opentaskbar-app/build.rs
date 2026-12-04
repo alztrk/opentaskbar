@@ -75,6 +75,7 @@ fn main() {
     println!("cargo:rustc-env=OT_DISPLAY_VERSION=v{version}");
     println!("cargo:rerun-if-changed=resources/opentaskbar.rc");
     println!("cargo:rerun-if-changed=resources/OpenTaskBar.ico");
+    println!("cargo:rerun-if-changed=resources/opentaskbar.manifest.xml");
 
     if env::var_os("CARGO_CFG_WINDOWS").is_some() {
         embed_resource::compile("resources/opentaskbar.rc", embed_resource::NONE)

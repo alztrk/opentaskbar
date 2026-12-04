@@ -5,53 +5,20 @@
 //! 2. Concurrent save/read contention stress on Windows (`save_to` vs `try_load_from`).
 //! 3. End-to-end live theme transformation across all 6 built-in themes, Windows Default,
 //!    and a freshly created custom theme across Dark & Light modes, `SpatialGlassConfig`,
-//!    `UiTheme`, and `preview_swatches`.
+//!    and `preview_swatches`.
 //! 4. All built-in catalog widgets + `custom:sample` across chip specs, island detail specs,
-//!    canonical placement/ordering/moving, Dynamic Island Strip packing, and viewport popover
-//!    placement sweeps.
-//! 5. Settings search catalog integrity (no duplicates, valid target rows, localized strings,
-//!    zero unformatted `{0}` placeholders).
-//! 6. Real microsecond frame-time/performance benchmark guard for 240 FPS hot paths.
-
-#![cfg(windows)]
-// Integration tests exercise failure paths by design: `unwrap`/`expect`/`panic!`
-// keep assertions terse, and `let _ = ...` is best-effort cleanup of temp files.
-#![cfg_attr(
-    test,
-    allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::let_underscore_must_use,
-        clippy::let_underscore_untyped
-    )
-)]
-// Two `syn` majors come from third-party build/proc-macro dependencies; the
-// workspace dependency versions are outside this crate's control.
-#![allow(clippy::multiple_crate_versions)]
+//!    canonical placement/ordering/moving, and Dynamic Island Strip packing.
+//! 5. Real microsecond frame-time/performance benchmark guard for 240 FPS hot paths.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use opentaskbar_app::testing::{
-    self, HudMonitor, LyricsCache, MAX_BODY_CHARS, MAX_CACHED_TRACKS, MAX_NOTIFICATIONS,
-    NotificationMirror, SettingsSearchCatalog, SpatialGlassConfig, SyncedLyrics, ThemeManager,
-    ThemePack, ThemePackManifest, TokenMap, UiTheme, WIDGET_BUILTINS, WidgetPackManifest,
-    WidgetRuntime, catalog_widgets, compute_popover_placement, compute_target_fps,
-    effective_dock_background, group_content_width, island_detail_layout, island_header_layout,
-    island_side_cluster_dips, island_width_for_content, pack_strip_pages, preview_swatches,
-    refresh_widget_poll_snapshot, resolved_ai_usage_ring, save_custom_theme, strip_max_width_dips,
-    target_fps_for_hz, theme, theme_packs, themes_resource_dir, widget_lazy_subsystems_allocated,
-    widget_shrink_factors, widgets_override,
-};
 use opentaskbar_core::dynamic_island as island_policy;
-use opentaskbar_core::dynamic_island::geometry::{COMPACT_HEIGHT_DIPS, EXPANDED_HEIGHT_DIPS};
-use opentaskbar_core::i18n as loc;
 use opentaskbar_core::settings::{
     AiUsageRing, AppTheme, AutoHideMode, ClockDateFormat, ClockDateLayout, ClockDateStyle,
     DYNAMIC_ISLAND_ALL_DISPLAYS, DockContentAlignment, DockEdge, DockGapUnit, DockHeightMode,
@@ -63,13 +30,21 @@ use opentaskbar_core::settings::{
 };
 use serde_json::{Value, json};
 
-static THEME_LOCK: Mutex<()> = Mutex::new(());
-
-fn theme_test_guard() -> MutexGuard<'static, ()> {
-    THEME_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
+use crate::design;
+use crate::design::spatial_glass::SpatialGlassConfig;
+use crate::design::theme::{self, ThemeManager};
+use crate::design::tokens::TokenMap;
+use crate::design::widget_pack::WidgetPackManifest;
+use crate::dock;
+use crate::dock::dynamic_island::{
+    self, group_content_width, island_detail_layout, island_header_layout,
+    island_width_for_content, pack_strip_pages, strip_max_width_dips,
+};
+use crate::platform::theme_packs::{
+    self, ThemePack, ThemePackManifest, preview_swatches, save_custom_theme, widgets_override,
+};
+use crate::widgets::{self, WidgetRuntime, registry};
+use opentaskbar_core::dynamic_island::geometry::{COMPACT_HEIGHT_DIPS, EXPANDED_HEIGHT_DIPS};
 
 const BUILTIN_THEMES: [&str; 6] = [
     "catppuccin",
@@ -110,7 +85,7 @@ impl Drop for TempDirGuard {
 }
 
 fn builtin_catalog_ids() -> Vec<&'static str> {
-    WIDGET_BUILTINS
+    registry::BUILTINS
         .iter()
         .filter(|w| w.catalog)
         .map(|w| w.id)
@@ -609,14 +584,17 @@ fn settings_matrix_round_trips_every_field_without_error() {
         assert_eq!(loaded.countdown_default_minutes(), countdown);
         assert_eq!(loaded.ai_usage_ring, ring);
         assert_eq!(
-            resolved_ai_usage_ring(&loaded, "aiusage_claude"),
+            widgets::resolved_ai_usage_ring(&loaded, "aiusage_claude"),
             claude_override
         );
         assert_eq!(
-            resolved_ai_usage_ring(&loaded, "aiusage_cursor"),
+            widgets::resolved_ai_usage_ring(&loaded, "aiusage_cursor"),
             cursor_override
         );
-        assert_eq!(resolved_ai_usage_ring(&loaded, "aiusage_codex"), ring);
+        assert_eq!(
+            widgets::resolved_ai_usage_ring(&loaded, "aiusage_codex"),
+            ring
+        );
         assert_eq!(loaded.animation_fps, s.animation_fps);
         assert_eq!(loaded.animation_fps_cap, s.animation_fps_cap);
         assert_eq!(loaded.oled_reduce_glow_enabled, s.oled_reduce_glow_enabled);
@@ -838,7 +816,7 @@ fn concurrent_save_and_read_never_fails() {
 
 #[test]
 fn all_six_builtin_and_custom_themes_transform_all_surfaces() {
-    let _guard = theme_test_guard();
+    let _guard = theme::theme_test_guard();
     let _ = theme_packs::install_bundled();
 
     let tmp = TempDirGuard::new("custom-theme-e2e");
@@ -912,7 +890,7 @@ fn all_six_builtin_and_custom_themes_transform_all_surfaces() {
             ..DockSettings::default()
         };
         theme::sync_from_settings(&default_settings);
-        let stock_palette = testing::active_palette(is_dark);
+        let stock_palette = design::active_palette(is_dark);
         assert!(
             !theme::has_active_theme_customization(),
             "Windows Default must not report active theme customization"
@@ -922,9 +900,6 @@ fn all_six_builtin_and_custom_themes_transform_all_surfaces() {
             (None, None),
             "Windows Default must keep neutral Clear Crystal tint"
         );
-
-        let stock_solid = UiTheme::for_settings_background(is_dark, SurfaceBackground::Solid);
-        let stock_glass = UiTheme::for_settings_background(is_dark, SurfaceBackground::Glass);
 
         let mut seen_signatures = HashSet::new();
 
@@ -944,7 +919,7 @@ fn all_six_builtin_and_custom_themes_transform_all_surfaces() {
                 "{id} ({app_theme:?}) must activate theme customization"
             );
 
-            let pal = testing::active_palette(is_dark);
+            let pal = design::active_palette(is_dark);
             assert!(
                 pal.accent != stock_palette.accent
                     || pal.dock_pill != stock_palette.dock_pill
@@ -1011,33 +986,8 @@ fn all_six_builtin_and_custom_themes_transform_all_surfaces() {
             assert_eq!(true_black_glass.rim_rgb, None);
             assert!(!true_black_glass.shadows_visible());
 
-            // UiTheme reflects active theme in Solid & Glass while keeping TrueBlack strictly pure black.
-            let ui_solid = UiTheme::for_settings_background(is_dark, SurfaceBackground::Solid);
-            let ui_glass = UiTheme::for_settings_background(is_dark, SurfaceBackground::Glass);
-            let ui_black = UiTheme::for_settings_background(is_dark, SurfaceBackground::TrueBlack);
-            assert!(
-                ui_solid.canvas_bg != stock_solid.canvas_bg
-                    || ui_solid.accent != stock_solid.accent
-                    || ui_solid.surface != stock_solid.surface,
-                "{id} ({app_theme:?}) Solid UiTheme must reflect active theme"
-            );
-            assert!(
-                ui_glass.surface != stock_glass.surface
-                    || ui_glass.accent != stock_glass.accent
-                    || ui_glass.border != stock_glass.border,
-                "{id} ({app_theme:?}) Glass UiTheme must reflect active theme"
-            );
-            assert_eq!(
-                ui_black.canvas_bg, 0x0000_00ff,
-                "{id} TrueBlack canvas must remain strictly 0x0000_00ff"
-            );
-            assert_eq!(
-                ui_black.sidebar_bg, 0x0000_00ff,
-                "{id} TrueBlack sidebar must remain strictly 0x0000_00ff"
-            );
-
             // Preview swatches from the bundled pack on disk.
-            let pack = ThemePack::load(&Path::new(themes_resource_dir()).join(id))
+            let pack = ThemePack::load(&Path::new(crate::resource!("themes")).join(id))
                 .unwrap_or_else(|e| panic!("load built-in theme {id}: {e}"));
             let sw = preview_swatches(&pack, app_theme);
             assert!(sw.surface.a > 0 && sw.accent.a > 0 && sw.text.a > 0 && sw.border.a > 0);
@@ -1060,7 +1010,7 @@ fn all_six_builtin_and_custom_themes_transform_all_surfaces() {
         theme::apply_pack_tokens_to_palette(&custom_tokens);
         theme::apply_token_overrides(TokenMap::new());
 
-        let custom_pal = testing::active_palette(is_dark);
+        let custom_pal = design::active_palette(is_dark);
         assert_ne!(
             custom_pal.accent, stock_palette.accent,
             "custom theme ({app_theme:?}) must override accent"
@@ -1083,8 +1033,6 @@ fn all_six_builtin_and_custom_themes_transform_all_surfaces() {
                 && custom_swatches.text.a > 0
                 && custom_swatches.border.a > 0
         );
-        let ui_black = UiTheme::for_settings_background(is_dark, SurfaceBackground::TrueBlack);
-        assert_eq!(ui_black.canvas_bg, 0x0000_00ff);
     }
 
     // Restore clean Windows Default theme state so later tests start from stock defaults.
@@ -1239,7 +1187,8 @@ fn all_builtin_catalog_widgets_island_and_popovers_are_clean_and_finite() {
                     max_strip_w.is_finite() && max_strip_w > 0.0,
                     "strip_max_width_dips invalid for {screen_px}@{dpi}"
                 );
-                let side_overhead = island_side_cluster_dips(count > 1, true) * 2.0 + 40.0;
+                let side_overhead =
+                    dynamic_island::island_side_cluster_dips(count > 1, true) * 2.0 + 40.0;
                 let content_budget = (max_strip_w - side_overhead).max(160.0);
                 let gap = 8.0_f32;
                 let pages = pack_strip_pages(slice, content_budget, gap);
@@ -1291,235 +1240,15 @@ fn all_builtin_catalog_widgets_island_and_popovers_are_clean_and_finite() {
             }
         }
     }
-
-    // 4e. Viewport Popover Placement Sweep across trigger_top 40..=700 (step 10)
-    //     on viewports 740px, 620px, 520px.
-    let gap = 4.0_f32;
-    let margin = 8.0_f32;
-    let top_clearance = 36.0_f32;
-    let trigger_h = 30.0_f32;
-    let vp_w = 900.0_f32;
-    for vp_h in [740.0_f32, 620.0, 520.0] {
-        for (menu_w, menu_h) in [(180.0_f32, 160.0_f32), (240.0, 220.0), (260.0, 240.0)] {
-            for trigger_right in [80.0_f32, 450.0, 880.0, 960.0] {
-                let mut trigger_top = 40.0_f32;
-                while trigger_top <= 700.0 {
-                    let (x, y, flipped_up) = compute_popover_placement(
-                        trigger_top,
-                        trigger_right,
-                        trigger_h,
-                        menu_w,
-                        menu_h,
-                        vp_w,
-                        vp_h,
-                        gap,
-                        margin,
-                        top_clearance,
-                    );
-                    assert!(x.is_finite() && y.is_finite());
-                    // Never enters the 36px titlebar (+ margin).
-                    assert!(
-                        y >= top_clearance + margin - 0.01,
-                        "popover entered titlebar: y={y} < {} (vp_h={vp_h}, trigger_top={trigger_top})",
-                        top_clearance + margin
-                    );
-                    // Never clips below viewport bottom when menu fits inside viewport.
-                    if top_clearance + margin + menu_h + margin <= vp_h {
-                        assert!(
-                            y + menu_h <= vp_h - margin + 0.01,
-                            "popover clipped below viewport: y={y}, menu_h={menu_h}, vp_h={vp_h}, trigger_top={trigger_top}"
-                        );
-                    }
-                    // Never overlaps trigger when flipped up and space above fits the menu.
-                    let space_above = (trigger_top - top_clearance - margin).max(0.0);
-                    if flipped_up && space_above >= menu_h + gap {
-                        assert!(
-                            y + menu_h <= trigger_top - gap + 0.01,
-                            "flipped-up popover overlapped trigger: y={y}, menu_h={menu_h}, trigger_top={trigger_top}"
-                        );
-                    }
-                    // Never exits left/right viewport bounds.
-                    assert!(
-                        x >= margin - 0.01,
-                        "popover exited left bound: x={x}, vp_w={vp_w}, trigger_right={trigger_right}"
-                    );
-                    assert!(
-                        x + menu_w <= vp_w - margin + 0.01,
-                        "popover exited right bound: x={x}, menu_w={menu_w}, vp_w={vp_w}, trigger_right={trigger_right}"
-                    );
-                    trigger_top += 10.0;
-                }
-            }
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
-// 5. Search Catalog Integrity Check
-// ---------------------------------------------------------------------------
-
-#[test]
-fn every_search_entry_maps_to_real_target_row() {
-    // The catalog test switches the process-wide UI language. Running it in a
-    // dedicated test process prevents concurrent tests from observing that change.
-    if !std::env::args().any(|arg| arg == "--exact") {
-        let executable = std::env::current_exe().expect("test executable path");
-        let output = std::process::Command::new(executable)
-            .args(["--exact", "every_search_entry_maps_to_real_target_row"])
-            .output()
-            .expect("run isolated catalog test");
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            output.status.success() && stdout.contains("1 passed; 0 failed"),
-            "isolated catalog test failed: {stdout}\n{stderr}"
-        );
-        return;
-    }
-    // Settings is split into a module tree; scan the facade plus every module file so the
-    // rendered-target catalogue still sees identical combined source text.
-    let settings_src = concat!(
-        include_str!("../src/ui/settings.rs"),
-        include_str!("../src/ui/settings/backup.rs"),
-        include_str!("../src/ui/settings/model.rs"),
-        include_str!("../src/ui/settings/model/actions.rs"),
-        include_str!("../src/ui/settings/model/fields.rs"),
-        include_str!("../src/ui/settings/model/helpers.rs"),
-        include_str!("../src/ui/settings/model/state.rs"),
-        include_str!("../src/ui/settings/render.rs"),
-        include_str!("../src/ui/settings/theme_editor.rs"),
-        include_str!("../src/ui/settings/widget_cards.rs"),
-        include_str!("../src/ui/settings/widget_cards/ai_drawer.rs"),
-        include_str!("../src/ui/settings/widget_cards/card.rs"),
-        include_str!("../src/ui/settings/widget_cards/drawer.rs"),
-        include_str!("../src/ui/settings/widget_cards/helpers.rs"),
-        include_str!("../src/ui/settings/widget_cards/preview.rs"),
-        include_str!("../src/ui/settings/window_chrome.rs"),
-        include_str!("../src/ui/settings/pages/mod.rs"),
-        include_str!("../src/ui/settings/pages/about.rs"),
-        include_str!("../src/ui/settings/pages/ai_auth.rs"),
-        include_str!("../src/ui/settings/pages/animations.rs"),
-        include_str!("../src/ui/settings/pages/backup_ui.rs"),
-        include_str!("../src/ui/settings/pages/displays.rs"),
-        include_str!("../src/ui/settings/pages/dock.rs"),
-        include_str!("../src/ui/settings/pages/island.rs"),
-        include_str!("../src/ui/settings/pages/prayer.rs"),
-        include_str!("../src/ui/settings/pages/preferences.rs"),
-        include_str!("../src/ui/settings/pages/search.rs"),
-        include_str!("../src/ui/settings/pages/themes.rs"),
-        include_str!("../src/ui/settings/pages/themes/accent.rs"),
-        include_str!("../src/ui/settings/pages/themes/brush_picker.rs"),
-        include_str!("../src/ui/settings/pages/themes/cards.rs"),
-        include_str!("../src/ui/settings/pages/themes/gallery.rs"),
-        include_str!("../src/ui/settings/pages/themes/page.rs"),
-        include_str!("../src/ui/settings/pages/themes/presets.rs"),
-        include_str!("../src/ui/settings/pages/themes/studio.rs"),
-        include_str!("../src/ui/settings/pages/weather.rs"),
-        include_str!("../src/ui/settings/pages/widgets.rs"),
-    );
-    let mut rendered_targets: HashSet<String> = HashSet::new();
-
-    for marker in [
-        "self.target_row(",
-        "self.target_row_desc(",
-        "self.mark_target(",
-    ] {
-        for (offset, _) in settings_src.match_indices(marker) {
-            let after = &settings_src[offset + marker.len()..];
-            if let Some(first_arg) = after.split(',').next()
-                && let Some(id) = first_arg
-                    .trim()
-                    .strip_prefix('"')
-                    .and_then(|s| s.split('"').next())
-            {
-                rendered_targets.insert(id.to_owned());
-            }
-        }
-    }
-    // Helper calls `self.surface_row(t, cx, elem_id, "SurfaceX", ...)` and
-    // `self.surface_opacity_row(t, cx, "SurfaceOpacityLabel:X", ...)` delegate to `self.target_row`.
-    for (marker, arg_index) in [
-        ("self.surface_row(", 3usize),
-        ("self.surface_opacity_row(", 2usize),
-    ] {
-        for (offset, _) in settings_src.match_indices(marker) {
-            let after = &settings_src[offset + marker.len()..];
-            if let Some(arg) = after.split(',').nth(arg_index)
-                && let Some(id) = arg
-                    .trim()
-                    .strip_prefix('"')
-                    .and_then(|s| s.split('"').next())
-            {
-                rendered_targets.insert(id.to_owned());
-            }
-        }
-    }
-    // Widget catalog cards are rendered dynamically with `widget-{id}`.
-    for w in catalog_widgets() {
-        rendered_targets.insert(format!("widget-{}", w.id));
-    }
-
-    let prev_lang = loc::language();
-    for lang in ["en-US", "tr-TR"] {
-        assert!(loc::set_language(lang), "must switch to {lang}");
-        let entries = SettingsSearchCatalog::load().items();
-        assert!(!entries.is_empty(), "search catalog must not be empty");
-
-        let mut seen_row_ids = HashSet::new();
-        for entry in &entries {
-            assert!(
-                !entry.row_id.trim().is_empty(),
-                "search entry has empty row_id"
-            );
-            assert!(
-                seen_row_ids.insert(entry.row_id.clone()),
-                "duplicate search catalog row_id '{}' in locale {lang}",
-                entry.row_id
-            );
-            assert!(
-                rendered_targets.contains(&entry.row_id),
-                "search catalog row_id '{}' does not match any rendered target row in ui/settings.rs",
-                entry.row_id
-            );
-            assert!(
-                !entry.title.trim().is_empty(),
-                "empty title for row_id '{}' in {lang}",
-                entry.row_id
-            );
-            assert!(
-                !entry.section.trim().is_empty(),
-                "empty section for row_id '{}' in {lang}",
-                entry.row_id
-            );
-            assert!(
-                !entry.keywords.trim().is_empty(),
-                "empty keywords for row_id '{}' in {lang}",
-                entry.row_id
-            );
-            assert!(
-                !entry.title.contains("{0}") && !entry.title.contains("{1}"),
-                "unformatted placeholder in title '{}' for '{}' ({lang})",
-                entry.title,
-                entry.row_id
-            );
-            assert!(
-                !entry.section.contains("{0}") && !entry.section.contains("{1}"),
-                "unformatted placeholder in section '{}' for '{}' ({lang})",
-                entry.section,
-                entry.row_id
-            );
-        }
-    }
-    let _ = loc::set_language(prev_lang);
-}
-
-// ---------------------------------------------------------------------------
-// 6. Real Frame-Time / Performance Benchmark Guard (240 FPS = 4,167 µs budget)
+// 5. Real Frame-Time / Performance Benchmark Guard (240 FPS = 4,167 µs budget)
 // ---------------------------------------------------------------------------
 
 #[test]
 fn hot_paths_stay_well_within_240fps_frame_budget() {
-    let _guard = theme_test_guard();
+    let _guard = theme::theme_test_guard();
     let _ = theme_packs::install_bundled();
 
     let mut settings = DockSettings {
@@ -1536,14 +1265,13 @@ fn hot_paths_stay_well_within_240fps_frame_budget() {
 
     let builtin_ids = builtin_catalog_ids();
     let mut runtime = WidgetRuntime::default();
-    let search_entries = SettingsSearchCatalog::load();
     let shrink_inputs: Vec<(&'static str, f32)> = builtin_ids
         .iter()
         .map(|&id| (id, runtime.widget_width_dips_with_settings(id, &settings)))
         .collect();
 
     // Warm up one-time lazy caches (drives, AI auth probe cache, audio detail cache, i18n).
-    refresh_widget_poll_snapshot(&mut runtime);
+    runtime.poll_snapshot.refresh();
     for &id in &builtin_ids {
         let _ = runtime.chip_spec(id, &settings, true);
         let _ = runtime.island_detail_spec(id, &settings);
@@ -1551,19 +1279,18 @@ fn hot_paths_stay_well_within_240fps_frame_budget() {
 
     const ITERS: u32 = 200;
 
-    // 6a. Theme resolution + surface tint + GPUI UiTheme.
+    // 5a. Theme resolution + surface tint.
     let t0 = Instant::now();
     for _ in 0..ITERS {
-        let pal = testing::active_palette(true);
+        let pal = design::active_palette(true);
         let (tint, rim) = theme::theme_surface_tint("DockMaterial", "DockBorderMaterial");
-        let ui = UiTheme::for_settings_background(true, SurfaceBackground::Glass);
-        std::hint::black_box((pal.accent, tint, rim, ui.surface));
+        std::hint::black_box((pal.accent, tint, rim));
     }
     let theme_avg_us = t0.elapsed().as_secs_f64() * 1_000_000.0 / f64::from(ITERS);
 
     let builtin_count = builtin_ids.len();
 
-    // 6b. WidgetRuntime::chip_spec across all built-in widgets.
+    // 5b. WidgetRuntime::chip_spec across all built-in widgets.
     let t1 = Instant::now();
     for _ in 0..ITERS {
         for &id in &builtin_ids {
@@ -1573,7 +1300,7 @@ fn hot_paths_stay_well_within_240fps_frame_budget() {
     }
     let chips_avg_us = t1.elapsed().as_secs_f64() * 1_000_000.0 / f64::from(ITERS);
 
-    // 6c. WidgetRuntime::island_detail_spec across all built-in widgets.
+    // 5c. WidgetRuntime::island_detail_spec across all built-in widgets.
     let t2 = Instant::now();
     for _ in 0..ITERS {
         for &id in &builtin_ids {
@@ -1583,30 +1310,19 @@ fn hot_paths_stay_well_within_240fps_frame_budget() {
     }
     let island_detail_avg_us = t2.elapsed().as_secs_f64() * 1_000_000.0 / f64::from(ITERS);
 
-    // 6d. Popover placement + settings_search queries.
-    let t3 = Instant::now();
-    for i in 0..ITERS {
-        let top = 40.0 + ((i % 66) as f32) * 10.0;
-        let placed =
-            compute_popover_placement(top, 820.0, 30.0, 220.0, 200.0, 900.0, 740.0, 4.0, 8.0, 36.0);
-        let hits = search_entries.search_len("dynamic island");
-        std::hint::black_box((placed, hits));
-    }
-    let popover_search_avg_us = t3.elapsed().as_secs_f64() * 1_000_000.0 / f64::from(ITERS);
-
-    // 6e. Dock background + target FPS + ShrinkPriority compaction math.
+    // 5d. Dock background + target FPS + ShrinkPriority compaction math.
     let t4 = Instant::now();
     for _ in 0..ITERS {
-        let bg = effective_dock_background(&settings, false, true);
-        let fps_live = compute_target_fps(&settings, "");
-        let fps_hz = target_fps_for_hz(&settings, 240);
-        let shrunk = widget_shrink_factors(&shrink_inputs, 140.0, 2);
+        let bg = dock::effective_dock_background(&settings, false, true);
+        let fps_live = dock::compute_target_fps(&settings, "");
+        let fps_hz = dock::target_fps_for_hz(&settings, 240);
+        let shrunk = dock::widget_shrink_factors(&shrink_inputs, 140.0, 2);
         std::hint::black_box((bg, fps_live, fps_hz, shrunk.len()));
     }
     let dock_math_avg_us = t4.elapsed().as_secs_f64() * 1_000_000.0 / f64::from(ITERS);
 
     eprintln!(
-        "[PERF 240FPS GUARD ({ITERS} iters)] theme={theme_avg_us:.1}us | chip_spec({builtin_count})={chips_avg_us:.1}us | island_detail({builtin_count})={island_detail_avg_us:.1}us | popover+search={popover_search_avg_us:.1}us | dock_bg+fps+shrink={dock_math_avg_us:.1}us"
+        "[PERF 240FPS GUARD ({ITERS} iters)] theme={theme_avg_us:.1}us | chip_spec({builtin_count})={chips_avg_us:.1}us | island_detail({builtin_count})={island_detail_avg_us:.1}us | dock_bg+fps+shrink={dock_math_avg_us:.1}us"
     );
 
     // Restore clean Windows Default theme state.
@@ -1627,10 +1343,6 @@ fn hot_paths_stay_well_within_240fps_frame_budget() {
         "island_detail_spec({builtin_count}) hot path regressed: {island_detail_avg_us:.1} us/iter"
     );
     assert!(
-        popover_search_avg_us < 5_000.0,
-        "popover+search hot path regressed: {popover_search_avg_us:.1} us/iter"
-    );
-    assert!(
         dock_math_avg_us < 5_000.0,
         "dock bg+fps+shrink hot path regressed: {dock_math_avg_us:.1} us/iter"
     );
@@ -1642,10 +1354,16 @@ fn hot_paths_stay_well_within_240fps_frame_budget() {
 
 #[test]
 fn disabled_features_stay_lazy_and_memory_bounded() {
+    use crate::platform::hud_monitor::HudMonitor;
+    use crate::platform::notification_listener::{
+        MAX_BODY_CHARS, MAX_NOTIFICATIONS, NotificationMirror,
+    };
+    use crate::widgets::lyrics::{LyricsCache, MAX_CACHED_TRACKS, SyncedLyrics};
+
     // 7a. Default WidgetRuntime must keep all opt-in lazy subsystems unallocated.
     let runtime = WidgetRuntime::default();
     assert_eq!(
-        widget_lazy_subsystems_allocated(&runtime),
+        runtime.lazy_subsystems_allocated(),
         0,
         "expected 0 lazy subsystems allocated by default"
     );

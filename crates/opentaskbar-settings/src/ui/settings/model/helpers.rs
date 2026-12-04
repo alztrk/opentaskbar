@@ -12,8 +12,11 @@
 )]
 use crate::ui::settings::*;
 
-pub const SETTINGS_ARG: &str = "--settings";
-pub const RELOAD_MSG_NAME: &str = "OpenTaskBarReloadSettings";
+pub use crate::ui::settings_process::{
+    RELOAD_MSG_NAME, SETTINGS_ARG, SETTINGS_CHILDREN, close_spawned_settings_windows,
+    notify_docks_reload, spawn_settings_window,
+};
+pub use opentaskbar_core::settings::snapshot_profile;
 
 /// The settings window is a fixed-size dialog: both bounds and minimum size use these values,
 /// and `WindowOptions::is_resizable` is false, so no resize handle is rendered.
@@ -52,83 +55,6 @@ pub fn parse_hex_color(value: &str) -> Option<u32> {
         return None;
     }
     TokenRgba::from_hex(value).map(TokenRgba::to_gpui)
-}
-
-/// Settings runs in its own `--settings` process so GPUI memory is released when the window
-/// closes. Keep the children so dock shutdown can close them too (`CloseForShutdown` parity).
-pub static SETTINGS_CHILDREN: Mutex<Vec<std::process::Child>> = Mutex::new(Vec::new());
-
-pub fn spawn_settings_window() {
-    // Single-instance Settings: focus the live window instead of starting a second process.
-    // (The `--settings` process also holds a named mutex, so a racing launch still dedups.)
-    if window_chrome::focus_existing_settings_window() {
-        return;
-    }
-    let Ok(exe) = std::env::current_exe() else {
-        opentaskbar_core::log::error("Cannot open Settings: current_exe failed.");
-        return;
-    };
-    match std::process::Command::new(exe).arg(SETTINGS_ARG).spawn() {
-        Ok(child) => {
-            if let Ok(mut children) = SETTINGS_CHILDREN.lock() {
-                // Drop exited children: a reused PID must never receive our WM_CLOSE.
-                children.retain_mut(|existing| matches!(existing.try_wait(), Ok(None)));
-                children.push(child);
-            }
-        }
-        Err(error) => opentaskbar_core::log::error(format!("Cannot open Settings: {error}")),
-    }
-}
-
-/// Posts WM_CLOSE to the Settings windows spawned by this dock. Called after the dock message
-/// loop ends, so quitting from the taskbar cannot leave a stray Settings window/process behind.
-pub fn close_spawned_settings_windows() {
-    let Ok(mut children) = SETTINGS_CHILDREN.lock() else {
-        return;
-    };
-    // Keep the Child handles alive through the enumeration: holding them prevents PID reuse.
-    children.retain_mut(|child| matches!(child.try_wait(), Ok(None)));
-    let pids: Vec<u32> = children.iter().map(|child| child.id()).collect();
-    if pids.is_empty() {
-        return;
-    }
-
-    struct CloseContext {
-        pids: Vec<u32>,
-        closed: Vec<bool>,
-    }
-    unsafe extern "system" fn close_settings_window(hwnd: HWND, lparam: LPARAM) -> i32 {
-        // SAFETY: `lparam` points at a live `CloseContext` for the duration of `EnumWindows`.
-        unsafe {
-            let context = &mut *(lparam as *mut CloseContext);
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(hwnd, &mut pid);
-            if let Some(index) = context.pids.iter().position(|candidate| *candidate == pid)
-                && IsWindowVisible(hwnd) != 0
-                && PostMessageW(hwnd, WM_CLOSE, 0, 0) != 0
-            {
-                context.closed[index] = true;
-            }
-        }
-        1
-    }
-
-    let closed = vec![false; pids.len()];
-    let mut context = CloseContext { pids, closed };
-    // SAFETY: the callback only touches `context`, which outlives the enumeration.
-    unsafe {
-        EnumWindows(
-            Some(close_settings_window),
-            &mut context as *mut CloseContext as LPARAM,
-        );
-    }
-    // A Settings process with no window yet (opened just before Exit) would otherwise survive
-    // and show a window after the dock is gone. No window means nothing to save gracefully.
-    for (child, closed) in children.iter_mut().zip(context.closed) {
-        if !closed {
-            let _ = child.kill();
-        }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -609,38 +535,6 @@ pub fn resolve_startup_toggle(
     }
 }
 
-/// Snapshot the full profile contract (19 fields incl. name, i.e. the 15+ payload fields the
-/// reference profile service persists) so creating/saving a profile never drops layout, widget,
-/// theme or hotkey state. Applying is delegated to the cfg workstream's
-/// `settings::apply_full_profile`, which is the single authoritative mapper.
-pub fn snapshot_profile(
-    settings: &DockSettings,
-    name: String,
-) -> opentaskbar_core::settings::DockProfile {
-    opentaskbar_core::settings::DockProfile {
-        name,
-        position: settings.position,
-        size: settings.size,
-        auto_hide: settings.auto_hide,
-        enabled_widgets: settings.enabled_widgets.clone(),
-        hidden_apps: settings.user_unpinned_apps.clone(),
-        installed_widgets: settings.installed_widgets.clone(),
-        widget_order: settings.widget_order.clone(),
-        dock_item_order: settings.dock_item_order.clone(),
-        dock_width_mode: Some(settings.dock_width_mode),
-        dock_width_pixels: Some(settings.dock_width_pixels),
-        dock_width_percent: Some(settings.dock_width_percent),
-        theme: Some(settings.theme),
-        theme_pack: Some(settings.theme_pack.clone()),
-        theme_application_icons: Some(settings.theme_application_icons),
-        launcher_hotkey: Some(settings.launcher_hotkey),
-        dock_hotkey: Some(settings.dock_hotkey),
-        custom_launcher_hotkey: settings.custom_launcher_hotkey.clone(),
-        custom_dock_hotkey: settings.custom_dock_hotkey.clone(),
-        extra: settings.extra.clone(),
-    }
-}
-
 /// Short clock-format label for widget summaries, derived from the existing
 /// `ClockFormat24Hour` / `ClockFormat12Hour` strings by dropping their "(14:32)" example.
 pub fn short_clock_format_label(full: &str) -> &str {
@@ -664,16 +558,6 @@ pub fn weather_country_for(city_label: &str) -> String {
     country_city::find_cached_country_for_city(name)
         .map(country_city::country_display_name)
         .unwrap_or_default()
-}
-
-pub fn notify_docks_reload() {
-    let wide: Vec<u16> = RELOAD_MSG_NAME.encode_utf16().chain(Some(0)).collect();
-    unsafe {
-        let msg = RegisterWindowMessageW(wide.as_ptr());
-        if msg != 0 {
-            SendNotifyMessageW(HWND_BROADCAST, msg, 0, 0);
-        }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -36,6 +36,9 @@ pub struct Release {
     pub download_url: Option<String>,
     pub size: Option<u64>,
     pub sha256: Option<String>,
+    pub archive_url: Option<String>,
+    pub archive_size: Option<u64>,
+    pub archive_sha256: Option<String>,
 }
 
 fn format_display_version(tag: &str) -> String {
@@ -115,6 +118,20 @@ fn select_asset<'a>(assets: &'a [Value], architecture: &str) -> Option<&'a Value
     matching.or(legacy).or(first_exe)
 }
 
+fn select_archive_asset<'a>(assets: &'a [Value], architecture: &str) -> Option<&'a Value> {
+    let suffix = format!("-{architecture}.zip");
+    let marker = format!("-win-{architecture}.zip");
+    assets.iter().find(|asset| {
+        asset
+            .get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|name| {
+                let lower = name.to_ascii_lowercase();
+                lower.ends_with(&marker) || lower.ends_with(&suffix)
+            })
+    })
+}
+
 fn parse_release_candidate(root: &Value) -> Option<(Version, Release)> {
     if root.get("draft").and_then(Value::as_bool).unwrap_or(false) {
         return None;
@@ -135,10 +152,9 @@ fn parse_release_candidate(root: &Value) -> Option<(Version, Release)> {
     } else {
         "x86"
     };
-    let asset = root
-        .get("assets")
-        .and_then(Value::as_array)
-        .and_then(|assets| select_asset(assets, architecture));
+    let assets = root.get("assets").and_then(Value::as_array);
+    let asset = assets.and_then(|list| select_asset(list, architecture));
+    let archive = assets.and_then(|list| select_archive_asset(list, architecture));
     Some((
         parsed,
         Release {
@@ -151,6 +167,15 @@ fn parse_release_candidate(root: &Value) -> Option<(Version, Release)> {
                 .map(str::to_owned),
             size: asset.and_then(|a| a.get("size")).and_then(Value::as_u64),
             sha256: asset
+                .and_then(|a| a.get("digest"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            archive_url: archive
+                .and_then(|a| a.get("browser_download_url"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            archive_size: archive.and_then(|a| a.get("size")).and_then(Value::as_u64),
+            archive_sha256: archive
                 .and_then(|a| a.get("digest"))
                 .and_then(Value::as_str)
                 .map(str::to_owned),
@@ -506,6 +531,9 @@ pub struct DetailedRelease {
     pub download_url: Option<String>,
     pub size: Option<i64>,
     pub sha256: Option<String>,
+    pub archive_url: Option<String>,
+    pub archive_size: Option<i64>,
+    pub archive_sha256: Option<String>,
 }
 
 /// Builds the typed release shape from the canonical release used by the UI.
@@ -518,6 +546,9 @@ impl From<&Release> for DetailedRelease {
             download_url: release.download_url.clone(),
             size: release.size.map(|value| value as i64),
             sha256: release.sha256.clone(),
+            archive_url: release.archive_url.clone(),
+            archive_size: release.archive_size.map(|value| value as i64),
+            archive_sha256: release.archive_sha256.clone(),
         }
     }
 }
@@ -550,6 +581,9 @@ impl From<DetailedRelease> for Release {
             download_url: value.download_url,
             size: value.size.map(|size| size.max(0) as u64),
             sha256: value.sha256,
+            archive_url: value.archive_url,
+            archive_size: value.archive_size.map(|size| size.max(0) as u64),
+            archive_sha256: value.archive_sha256,
         }
     }
 }
@@ -635,23 +669,28 @@ pub fn parse_release_detailed(
         .and_then(Value::as_str)
         .map(str::to_owned)
         .unwrap_or_else(releases_page);
-    let (download_url, size, sha256) = root
-        .get("assets")
-        .and_then(Value::as_array)
-        .and_then(|assets| select_asset(assets, arch.unwrap_or(architecture())))
-        .map(|asset| {
-            (
-                asset
-                    .get("browser_download_url")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-                asset.get("size").and_then(Value::as_i64),
-                asset
-                    .get("digest")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-            )
-        })
+    let target_arch = arch.unwrap_or(architecture());
+    let assets = root.get("assets").and_then(Value::as_array);
+    let extract_asset = |asset: &Value| {
+        (
+            asset
+                .get("browser_download_url")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            asset.get("size").and_then(Value::as_i64),
+            asset
+                .get("digest")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        )
+    };
+    let (download_url, size, sha256) = assets
+        .and_then(|list| select_asset(list, target_arch))
+        .map(extract_asset)
+        .unwrap_or((None, None, None));
+    let (archive_url, archive_size, archive_sha256) = assets
+        .and_then(|list| select_archive_asset(list, target_arch))
+        .map(extract_asset)
         .unwrap_or((None, None, None));
     let release = DetailedRelease {
         version,
@@ -660,6 +699,9 @@ pub fn parse_release_detailed(
         download_url,
         size,
         sha256,
+        archive_url,
+        archive_size,
+        archive_sha256,
     };
     release.is_newer_than(current).then_some(release)
 }
@@ -785,6 +827,105 @@ pub fn start_background_watcher() {
         });
 }
 
+/// Resolves the dock executable to update when the updater is invoked from either
+/// `OpenTaskBar.exe` or the companion `OpenTaskBarSettings.exe` binary.
+pub fn target_dock_executable(current_exe: &Path) -> PathBuf {
+    crate::ui::settings_process::resolve_dock_executable(current_exe)
+}
+
+/// Resolves the sibling Settings binary path to update (or install) alongside `dock_target`.
+///
+/// Prefers an existing `OpenTaskBarSettings.exe` or arch-suffixed `OpenTaskbarSettings-{x64,x86}.exe`
+/// sibling. When no sibling Settings binary exists yet (for example when upgrading from a legacy
+/// single-EXE install), defaults to `OpenTaskBarSettings.exe` beside `dock_target` so a verified
+/// dual-binary `.zip` update installs both binaries atomically.
+pub fn resolve_settings_update_target(dock_target: &Path) -> Option<PathBuf> {
+    let dir = dock_target.parent()?;
+    if dir.as_os_str().is_empty() {
+        return None;
+    }
+    let standard = dir.join(crate::ui::settings_process::SETTINGS_EXE_NAME);
+    if standard.is_file() {
+        return Some(standard);
+    }
+    if let Some(stem) = dock_target.file_stem().and_then(std::ffi::OsStr::to_str) {
+        let lower = stem.to_ascii_lowercase();
+        for suffix in ["-x64", "-x86"] {
+            if lower.ends_with(suffix) {
+                let candidate = dir.join(format!("OpenTaskbarSettings{suffix}.exe"));
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    Some(standard)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut hex = String::with_capacity(64);
+    for byte in sha256(bytes) {
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
+}
+
+fn extract_archive_binaries(archive_bytes: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    use std::io::{Cursor, Read};
+
+    let mut zip = zip::ZipArchive::new(Cursor::new(archive_bytes)).ok()?;
+    let mut dock_bytes = None;
+    let mut settings_bytes = None;
+    for index in 0..zip.len() {
+        let entry = zip.by_index(index).ok()?;
+        if entry.is_dir() {
+            continue;
+        }
+        let name = entry.name().ok()?.replace('\\', "/");
+        if name.contains('/') {
+            continue;
+        }
+        let target_slot = if name.eq_ignore_ascii_case("OpenTaskBar.exe") {
+            &mut dock_bytes
+        } else if name.eq_ignore_ascii_case("OpenTaskBarSettings.exe") {
+            &mut settings_bytes
+        } else {
+            continue;
+        };
+        if entry.size() < 2 || entry.size() > MAX_PAYLOAD_BYTES as u64 {
+            return None;
+        }
+        let mut buf = Vec::with_capacity(entry.size() as usize);
+        if entry
+            .take(MAX_PAYLOAD_BYTES as u64 + 1)
+            .read_to_end(&mut buf)
+            .is_err()
+            || buf.len() > MAX_PAYLOAD_BYTES
+            || buf.len() < 2
+            || buf[0] != b'M'
+            || buf[1] != b'Z'
+        {
+            return None;
+        }
+        *target_slot = Some(buf);
+    }
+    Some((dock_bytes?, settings_bytes?))
+}
+
+fn verify_expected_digest(bytes: &[u8], sha256_digest: Option<&str>) -> Option<String> {
+    if !is_valid_sha256_digest(sha256_digest) {
+        return None;
+    }
+    let expected = sha256_digest?.get(7..)?;
+    let expected_bytes = (0..expected.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&expected[i..i + 2], 16))
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    constant_time_eq(&sha256(bytes), &expected_bytes).then(|| expected.to_owned())
+}
+
 fn apply_update(
     release: &DetailedRelease,
     force_elevation: bool,
@@ -793,9 +934,66 @@ fn apply_update(
     if !supports_in_app_updates() {
         return UpdateOutcome::failure("UpdateFailed", None);
     }
-    let Some(target) = get_executable_path() else {
+    let Some(current_exe) = get_executable_path() else {
         return UpdateOutcome::failure("ErrorUpdatePath", None);
     };
+    let target = target_dock_executable(&current_exe);
+    let settings_target = resolve_settings_update_target(&target);
+
+    // When the release provides a verified ZIP archive, update (or self-heal/install) both
+    // OpenTaskBar.exe and OpenTaskBarSettings.exe atomically in one updater transaction.
+    if let (Some(settings_dst), Some(archive_url), Some(archive_digest)) = (
+        settings_target.as_deref(),
+        release.archive_url.as_deref(),
+        release.archive_sha256.as_deref(),
+    ) && is_valid_sha256_digest(Some(archive_digest))
+    {
+        let (status, archive_bytes) = match http_get_detailed(archive_url, release.archive_size) {
+            Ok(result) => result,
+            Err(_) => return UpdateOutcome::failure("ErrorUpdateFailed", None),
+        };
+        if !(200..300).contains(&status) {
+            return UpdateOutcome::failure("ErrorUpdateHttp", Some(i32::from(status)));
+        }
+        if release
+            .archive_size
+            .is_some_and(|expected| expected > 0 && archive_bytes.len() as i64 != expected)
+        {
+            return UpdateOutcome::failure("ErrorUpdateSizeMismatch", None);
+        }
+        if verify_expected_digest(&archive_bytes, Some(archive_digest)).is_none() {
+            return UpdateOutcome::failure("ErrorUpdateExecutableInvalid", None);
+        }
+        let Some((dock_bytes, settings_bytes)) = extract_archive_binaries(&archive_bytes) else {
+            return UpdateOutcome::failure("ErrorUpdateExecutableInvalid", None);
+        };
+        if dock_bytes.len() < 1_000_000 || settings_bytes.len() < 1_000_000 {
+            return UpdateOutcome::failure("ErrorUpdateSizeInvalid", None);
+        }
+        if automatic
+            && !opentaskbar_core::settings::try_load_from(&opentaskbar_core::paths::settings_path())
+                .is_ok_and(|settings| settings.check_updates && settings.auto_update)
+        {
+            return UpdateOutcome::failure("ErrorUpdateFailed", None);
+        }
+        let dock_hex = sha256_hex(&dock_bytes);
+        let settings_hex = sha256_hex(&settings_bytes);
+        if !stage_and_launch_updater_with_settings(
+            &dock_bytes,
+            &dock_hex,
+            &target,
+            Some((&settings_bytes, &settings_hex, settings_dst)),
+            force_elevation,
+        ) {
+            return UpdateOutcome::failure("ErrorUpdateFailed", None);
+        }
+        return UpdateOutcome {
+            success: true,
+            error_key: None,
+            http_status: None,
+        };
+    }
+
     let Some(url) = release.download_url.as_deref() else {
         #[cfg(windows)]
         if !automatic {
@@ -837,19 +1035,9 @@ fn apply_update(
     if bytes.len() < 2 || bytes[0] != b'M' || bytes[1] != b'Z' {
         return UpdateOutcome::failure("ErrorUpdateExecutableInvalid", None);
     }
-    let Some(expected) = release.sha256.as_deref().and_then(|value| value.get(7..)) else {
+    let Some(expected) = verify_expected_digest(&bytes, release.sha256.as_deref()) else {
         return UpdateOutcome::failure("ErrorUpdateExecutableInvalid", None);
     };
-    let expected_bytes = (0..expected.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&expected[i..i + 2], 16))
-        .collect::<Result<Vec<_>, _>>();
-    if expected_bytes
-        .map(|expected| !constant_time_eq(&sha256(&bytes), &expected))
-        .unwrap_or(true)
-    {
-        return UpdateOutcome::failure("ErrorUpdateExecutableInvalid", None);
-    }
 
     // Opting out while the download was in progress must also cancel the install.
     if automatic
@@ -858,7 +1046,7 @@ fn apply_update(
     {
         return UpdateOutcome::failure("ErrorUpdateFailed", None);
     }
-    if !stage_and_launch_updater(&bytes, expected, &target, force_elevation) {
+    if !stage_and_launch_updater(&bytes, &expected, &target, force_elevation) {
         return UpdateOutcome::failure("ErrorUpdateFailed", None);
     }
     UpdateOutcome {
@@ -983,17 +1171,47 @@ fn stage_and_launch_updater(
     target: &Path,
     force_elevation: bool,
 ) -> bool {
+    stage_and_launch_updater_with_settings(bytes, digest, target, None, force_elevation)
+}
+
+#[cfg(windows)]
+fn stage_and_launch_updater_with_settings(
+    bytes: &[u8],
+    digest: &str,
+    target: &Path,
+    settings: Option<(&[u8], &str, &Path)>,
+    force_elevation: bool,
+) -> bool {
     let Ok(dir) = create_update_dir() else {
         return false;
     };
     let updater_exe = dir.join("OpenTaskbarUpdater.exe");
     let payload = dir.join("payload.exe");
+    let settings_payload = dir.join("payload-settings.exe");
+    let staged_settings = match settings {
+        Some((settings_bytes, settings_digest, settings_dst)) => {
+            if write_new_file(&settings_payload, settings_bytes).is_err() {
+                let _ = fs::remove_dir(&dir);
+                return false;
+            }
+            Some((settings_payload.as_path(), settings_dst, settings_digest))
+        }
+        None => None,
+    };
     let spawned = write_new_file(&payload, bytes).is_ok()
         && write_new_file(&updater_exe, UPDATER_BYTES).is_ok()
-        && launch_updater(&updater_exe, &payload, target, digest, force_elevation);
+        && launch_updater(
+            &updater_exe,
+            &payload,
+            target,
+            digest,
+            staged_settings,
+            force_elevation,
+        );
     if !spawned {
         let _ = fs::remove_file(updater_exe);
         let _ = fs::remove_file(payload);
+        let _ = fs::remove_file(settings_payload);
         let _ = fs::remove_dir(dir);
     }
     spawned
@@ -1004,23 +1222,73 @@ fn stage_and_launch_updater(_: &[u8], _: &str, _: &Path, _: bool) -> bool {
     false
 }
 
+#[cfg(not(windows))]
+fn stage_and_launch_updater_with_settings(
+    _: &[u8],
+    _: &str,
+    _: &Path,
+    _: Option<(&[u8], &str, &Path)>,
+    _: bool,
+) -> bool {
+    false
+}
+
 /// Discovers the running dock process PID (via its `OpenTaskBarDock` top-level window) so an
-/// update triggered from `--settings` still closes the dock cleanly before replacing the binary.
+/// update triggered from `OpenTaskBarSettings.exe` still closes the dock cleanly before replacing it.
 #[cfg(windows)]
-fn find_dock_pid() -> u32 {
+fn find_dock_pid() -> Option<u32> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId};
     let class: Vec<u16> = "OpenTaskBarDock\0".encode_utf16().collect();
     // SAFETY: null-terminated UTF-16 class name; null window title matches any title.
     let hwnd = unsafe { FindWindowW(class.as_ptr(), std::ptr::null()) };
     if hwnd.is_null() {
-        return std::process::id();
+        return None;
     }
     let mut pid: u32 = 0;
     // SAFETY: valid HWND returned by FindWindowW.
     unsafe {
         GetWindowThreadProcessId(hwnd, &mut pid);
     }
-    if pid != 0 { pid } else { std::process::id() }
+    (pid != 0).then_some(pid)
+}
+
+/// Discovers a live companion Settings window PID owned by another process so an update
+/// triggered from `OpenTaskBar.exe` closes Settings cleanly before swapping its binary.
+#[cfg(windows)]
+fn find_settings_pid() -> Option<u32> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let hwnd = crate::ui::settings_process::find_settings_window()?;
+    let mut pid: u32 = 0;
+    // SAFETY: valid HWND returned by EnumWindows in `find_settings_window`.
+    unsafe {
+        GetWindowThreadProcessId(hwnd, &mut pid);
+    }
+    (pid != 0).then_some(pid)
+}
+
+/// Resolves `(dock_pid, settings_pid)` to pass to the native updater helper.
+///
+/// - When invoked from `OpenTaskBarSettings.exe`, passes the discovered dock PID (`0` when no
+///   dock is running so the updater skips waiting on the dock) and `Some(self_pid)`.
+/// - When invoked from `OpenTaskBar.exe`, uses the discovered dock PID (falling back to
+///   `self_pid`) and passes any distinct live Settings PID as `--settings-pid`.
+#[must_use]
+pub fn resolve_updater_pids(
+    is_settings_process: bool,
+    self_pid: u32,
+    found_dock_pid: Option<u32>,
+    found_settings_pid: Option<u32>,
+) -> (u32, Option<u32>) {
+    if is_settings_process {
+        let dock_pid = found_dock_pid
+            .filter(|&pid| pid != 0 && pid != self_pid)
+            .unwrap_or(0);
+        (dock_pid, (self_pid != 0).then_some(self_pid))
+    } else {
+        let dock_pid = found_dock_pid.filter(|&pid| pid != 0).unwrap_or(self_pid);
+        let settings_pid = found_settings_pid.filter(|&pid| pid != 0 && pid != dock_pid);
+        (dock_pid, settings_pid)
+    }
 }
 
 /// Builds the command-line arguments consumed by `tools/updater/updater.c`.
@@ -1031,7 +1299,19 @@ pub fn build_updater_args(
     target_exe: &Path,
     digest: &str,
 ) -> Vec<OsString> {
-    let mut args = Vec::with_capacity(5);
+    build_updater_args_with_settings(dock_pid, settings_pid, temp_exe, target_exe, digest, None)
+}
+
+/// Builds updater CLI arguments, optionally including companion `OpenTaskBarSettings.exe` replacement.
+pub fn build_updater_args_with_settings(
+    dock_pid: u32,
+    settings_pid: Option<u32>,
+    temp_exe: &Path,
+    target_exe: &Path,
+    digest: &str,
+    settings: Option<(&Path, &Path, &str)>,
+) -> Vec<OsString> {
+    let mut args = Vec::with_capacity(if settings.is_some() { 8 } else { 5 });
     args.push(format!("--pid={dock_pid}").into());
     if let Some(spid) = settings_pid
         && spid != 0
@@ -1046,6 +1326,15 @@ pub fn build_updater_args(
     dst.push(target_exe);
     args.push(dst);
     args.push(format!("--sha256={digest}").into());
+    if let Some((settings_temp, settings_target, settings_digest)) = settings {
+        let mut ssrc = OsString::from("--settings-src=");
+        ssrc.push(settings_temp);
+        args.push(ssrc);
+        let mut sdst = OsString::from("--settings-dst=");
+        sdst.push(settings_target);
+        args.push(sdst);
+        args.push(format!("--settings-sha256={settings_digest}").into());
+    }
     args
 }
 
@@ -1077,6 +1366,7 @@ fn launch_updater(
     temp_exe: &Path,
     target: &Path,
     digest: &str,
+    settings: Option<(&Path, &Path, &str)>,
     force_elevation: bool,
 ) -> bool {
     use std::io::Read;
@@ -1114,9 +1404,27 @@ fn launch_updater(
     }
 
     let self_pid = std::process::id();
-    let dock_pid = find_dock_pid();
-    let settings_pid = (self_pid != dock_pid).then_some(self_pid);
-    let args = build_updater_args(dock_pid, settings_pid, temp_exe, target, digest);
+    let is_settings_process = get_executable_path()
+        .is_some_and(|exe| crate::ui::settings_process::is_settings_executable(&exe));
+    let live_settings_pid = if is_settings_process {
+        None
+    } else {
+        find_settings_pid()
+    };
+    let (dock_pid, settings_pid) = resolve_updater_pids(
+        is_settings_process,
+        self_pid,
+        find_dock_pid(),
+        live_settings_pid,
+    );
+    let args = build_updater_args_with_settings(
+        dock_pid,
+        settings_pid,
+        temp_exe,
+        target,
+        digest,
+        settings,
+    );
     if force_elevation || !is_directory_writable(parent, nonce) {
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
         let verb = super::win32_helpers::wide("runas");

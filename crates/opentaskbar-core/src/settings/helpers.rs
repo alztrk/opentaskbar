@@ -1394,6 +1394,35 @@ pub fn apply_full_profile(settings: &mut DockSettings, profile: &DockProfile) {
     );
 }
 
+/// Snapshot the full profile contract (19 fields incl. name, i.e. the 15+ payload fields the
+/// reference profile service persists) so creating/saving a profile never drops layout, widget,
+/// theme or hotkey state. Applying is delegated to [`apply_full_profile`], which is the single
+/// authoritative mapper.
+pub fn snapshot_profile(settings: &DockSettings, name: String) -> DockProfile {
+    DockProfile {
+        name,
+        position: settings.position,
+        size: settings.size,
+        auto_hide: settings.auto_hide,
+        enabled_widgets: settings.enabled_widgets.clone(),
+        hidden_apps: settings.user_unpinned_apps.clone(),
+        installed_widgets: settings.installed_widgets.clone(),
+        widget_order: settings.widget_order.clone(),
+        dock_item_order: settings.dock_item_order.clone(),
+        dock_width_mode: Some(settings.dock_width_mode),
+        dock_width_pixels: Some(settings.dock_width_pixels),
+        dock_width_percent: Some(settings.dock_width_percent),
+        theme: Some(settings.theme),
+        theme_pack: Some(settings.theme_pack.clone()),
+        theme_application_icons: Some(settings.theme_application_icons),
+        launcher_hotkey: Some(settings.launcher_hotkey),
+        dock_hotkey: Some(settings.dock_hotkey),
+        custom_launcher_hotkey: settings.custom_launcher_hotkey.clone(),
+        custom_dock_hotkey: settings.custom_dock_hotkey.clone(),
+        extra: settings.extra.clone(),
+    }
+}
+
 // ---- Legacy migration (reference DockSettingsStore.NormalizeLegacyJson + Migrate*) ----
 
 #[cfg(test)]

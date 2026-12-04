@@ -209,6 +209,8 @@ jobs:
           test -s artifacts/release/release-notes.md
           test ! -e artifacts/release/OpenTaskbar-x64.exe
           test ! -e artifacts/release/OpenTaskbar-x86.exe
+          test ! -e artifacts/release/OpenTaskbarSettings-x64.exe
+          test ! -e artifacts/release/OpenTaskbarSettings-x86.exe
 
       # Sigstore-backed SLSA provenance. The checksums file already uses the
       # `<sha256> *<name>` format expected by actions/attest's subject-checksums input.

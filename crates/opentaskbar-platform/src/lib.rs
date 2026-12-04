@@ -45,6 +45,7 @@ pub mod pins;
 pub mod privacy_dots;
 pub mod radio;
 pub mod render_mode;
+pub mod settings_exe;
 pub mod shell_files;
 pub mod shell_shortcuts_ex;
 pub mod start_menu_state;

@@ -500,9 +500,13 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     let root = crate::repo_root();
     let commit = super::provenance::commit(&root)?;
     let cultures = cultures(&root)?;
+    let machine = if arch == "x64" { 0x8664 } else { 0x014c };
     let payload = root.join(format!("artifacts/release/OpenTaskbar-{arch}.exe"));
-    super::validate(&payload, if arch == "x64" { 0x8664 } else { 0x014c })?;
-    super::provenance::check(&root, &payload, &commit, tag, None)?;
+    let settings_payload = root.join(format!("artifacts/release/OpenTaskbarSettings-{arch}.exe"));
+    super::validate(&payload, machine)?;
+    super::validate(&settings_payload, machine)?;
+    super::provenance::check(&root, &payload, &commit, tag, &[])?;
+    super::provenance::check(&root, &settings_payload, &commit, tag, &[])?;
     let wix = resolve_wix(&root, install)?;
     let output = root.join("artifacts/msi-rust");
     fs::create_dir_all(&output).map_err(|error| error.to_string())?;
@@ -518,6 +522,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
             format!("Platform={arch}"),
             format!("Version={version}.{field}"),
             format!("Payload={}", payload.display()),
+            format!("SettingsPayload={}", settings_payload.display()),
             format!("Readme={}", root.join("README.md").display()),
             format!("License={}", license.display()),
             format!("LicenseRtf={}", rtf.display()),
@@ -601,10 +606,17 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         if super::provenance::commit(&root)? != commit {
             return Err("source changed during MSI build".to_owned());
         }
-        super::provenance::check(&root, &payload, &commit, tag, None)?;
+        super::provenance::check(&root, &payload, &commit, tag, &[])?;
+        super::provenance::check(&root, &settings_payload, &commit, tag, &[])?;
         let destination = output.join(format!("{base}.msi"));
         fs::rename(&msi, &destination).map_err(|error| error.to_string())?;
-        super::provenance::record(&root, &destination, &commit, tag, Some(&payload))
+        super::provenance::record(
+            &root,
+            &destination,
+            &commit,
+            tag,
+            &[&payload, &settings_payload],
+        )
     })();
     let cleanup = fs::remove_dir_all(&staging);
     result?;

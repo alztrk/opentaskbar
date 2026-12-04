@@ -22,17 +22,21 @@ fn stamp(root: &Path, artifact: &Path) -> Result<PathBuf, String> {
         .join(format!("{name}.json")))
 }
 
-fn metadata(
-    artifact: &Path,
-    commit: &str,
-    tag: &str,
-    payload: Option<&Path>,
-) -> Result<Value, String> {
+fn metadata(artifact: &Path, commit: &str, tag: &str, payloads: &[&Path]) -> Result<Value, String> {
+    let mut hashes = Vec::with_capacity(payloads.len());
+    for payload in payloads {
+        hashes.push(super::archive::file_hash(payload)?);
+    }
+    let payload_field = match hashes.as_slice() {
+        [] => Value::Null,
+        [single] => Value::String(single.clone()),
+        many => Value::Array(many.iter().cloned().map(Value::String).collect()),
+    };
     Ok(json!({
         "commit": commit,
         "tag": tag,
         "sha256": super::archive::file_hash(artifact)?,
-        "payloadSha256": payload.map(super::archive::file_hash).transpose()?,
+        "payloadSha256": payload_field,
     }))
 }
 
@@ -41,12 +45,12 @@ pub(super) fn record(
     artifact: &Path,
     commit: &str,
     tag: &str,
-    payload: Option<&Path>,
+    payloads: &[&Path],
 ) -> Result<(), String> {
     let path = stamp(root, artifact)?;
     let parent = path.parent().ok_or("missing provenance directory")?;
     fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    let value = metadata(artifact, commit, tag, payload)?;
+    let value = metadata(artifact, commit, tag, payloads)?;
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
     fs::write(
         &temp,
@@ -61,7 +65,7 @@ pub(super) fn check(
     artifact: &Path,
     commit: &str,
     tag: &str,
-    payload: Option<&Path>,
+    payloads: &[&Path],
 ) -> Result<(), String> {
     let path = stamp(root, artifact)?;
     let bytes = fs::read(&path).map_err(|error| {
@@ -71,7 +75,7 @@ pub(super) fn check(
         )
     })?;
     let actual: Value = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-    if actual != metadata(artifact, commit, tag, payload)? {
+    if actual != metadata(artifact, commit, tag, payloads)? {
         return Err(format!(
             "stale or modified artifact: {}; rebuild it",
             artifact.display()
@@ -90,15 +94,17 @@ mod tests {
             .expect("temporary test directory");
         let root = stage.path();
         let payload = root.join("payload.exe");
+        let settings = root.join("settings.exe");
         let installer = root.join("installer.msi");
         fs::write(&payload, b"payload").expect("fixture");
+        fs::write(&settings, b"settings").expect("fixture");
         fs::write(&installer, b"installer").expect("fixture");
         record(
             root,
             &installer,
             "commit-one",
             "v1.2.3-0123abcd",
-            Some(&payload),
+            &[&payload, &settings],
         )
         .expect("stamp");
         assert!(
@@ -107,7 +113,7 @@ mod tests {
                 &installer,
                 "commit-one",
                 "v1.2.3-0123abcd",
-                Some(&payload)
+                &[&payload, &settings]
             )
             .is_ok()
         );
@@ -117,18 +123,18 @@ mod tests {
                 &installer,
                 "commit-two",
                 "v1.2.3-0123abcd",
-                Some(&payload)
+                &[&payload, &settings]
             )
             .is_err()
         );
-        fs::write(&payload, b"other").expect("modified payload");
+        fs::write(&settings, b"modified-settings").expect("modified settings");
         assert!(
             check(
                 root,
                 &installer,
                 "commit-one",
                 "v1.2.3-0123abcd",
-                Some(&payload)
+                &[&payload, &settings]
             )
             .is_err()
         );

@@ -69,7 +69,7 @@ use crate::design::spatial_glass::{
 };
 use crate::design::{self, Rgb};
 use crate::platform::win32;
-use crate::ui::text_input::{MAX_TEXT_CHARS, normalize_numeric, push_char};
+use crate::ui::input_helpers::{MAX_TEXT_CHARS, normalize_numeric, push_char};
 use crate::widgets::telemetry;
 
 use opentaskbar_core::placement::{

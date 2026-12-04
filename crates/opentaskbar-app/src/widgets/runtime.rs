@@ -230,7 +230,7 @@ const REL_PRAYER: u64 = 1 << 9;
 
 impl WidgetRuntime {
     /// Monotonic seconds on the media timeline clock.
-    pub(crate) fn now_secs(&self) -> f64 {
+    pub fn now_secs(&self) -> f64 {
         self.timeline_epoch.elapsed().as_secs_f64()
     }
 

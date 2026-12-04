@@ -53,11 +53,17 @@ fn palette_listener_is_not_discarded_in_apply_startup_context() {
         prod.contains("-> design::windows_palette::PaletteListener"),
         "apply_startup_context must return PaletteListener"
     );
+    let main_src = include_str!("../src/main.rs");
+    let main_prod = main_src.split("#[cfg(test)]").next().unwrap_or(main_src);
+    assert!(
+        main_prod.contains("let _palette_listener = apply_startup_context(&settings);"),
+        "main must keep the PaletteListener guard alive"
+    );
 }
 
 #[test]
 fn main_exits_cleanly_after_teardown() {
-    let src = include_str!("../src/lib.rs");
+    let src = include_str!("../src/main.rs");
     let prod = src.split("#[cfg(test)]").next().unwrap_or(src);
     assert!(
         prod.contains("platform::start_menu_state::uninstall_hook()"),
@@ -82,7 +88,7 @@ fn open_taskbar_binary_extract_icons_worker_exits_cleanly_on_eof() {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     let output = Command::new(env!("CARGO_BIN_EXE_OpenTaskBar"))
-        .arg(opentaskbar_app::testing::ICON_CACHE_WORKER_ARG)
+        .arg(opentaskbar_app::platform::icon_cache::WORKER_ARG)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -113,7 +119,7 @@ fn open_taskbar_binary_extract_icons_worker_handles_empty_spec_request() {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_OpenTaskBar"))
-        .arg(opentaskbar_app::testing::ICON_CACHE_WORKER_ARG)
+        .arg(opentaskbar_app::platform::icon_cache::WORKER_ARG)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

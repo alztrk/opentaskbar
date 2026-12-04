@@ -8,7 +8,6 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
-use std::sync::Mutex;
 use std::time::Instant;
 
 use std::ops::Range;
@@ -34,11 +33,6 @@ use opentaskbar_core::settings::{
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde_json::{Map, Value, json};
-use windows_sys::Win32::Foundation::{HWND, LPARAM};
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowThreadProcessId, HWND_BROADCAST, IsWindowVisible, PostMessageW,
-    RegisterWindowMessageW, SendNotifyMessageW, WM_CLOSE,
-};
 
 use crate::design::brush::{BrushSpec, GradientSpec, Hsv, MAX_GRADIENT_STOPS};
 use crate::design::fonts;
@@ -131,10 +125,10 @@ pub fn run_settings_window() {
     let settings_unreadable = startup.unreadable;
     opentaskbar_core::log::info("Settings: configuration loaded");
     Application::new()
-        .with_assets(fonts::EmbeddedAssets)
+        .with_assets(crate::assets::EmbeddedAssets)
         .run(move |cx: &mut App| {
             opentaskbar_core::log::info("Settings: GPUI initialized");
-            let _ = fonts::load_bundled_fonts(cx);
+            let _ = crate::assets::load_bundled_fonts(cx);
             cx.bind_keys([
                 KeyBinding::new("tab", TabNext, None),
                 KeyBinding::new("shift-tab", TabPrevious, None),

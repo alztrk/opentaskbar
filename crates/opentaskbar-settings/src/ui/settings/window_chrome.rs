@@ -23,36 +23,31 @@ use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
 };
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::Controls::MARGINS;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, EnumWindows, GWL_STYLE, GetPropW, GetSystemMetrics, GetWindowLongPtrW,
-    GetWindowRect, GetWindowThreadProcessId, HTBORDER, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT,
-    HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, ICON_BIG, ICON_SMALL, IMAGE_ICON,
-    IsIconic, IsWindowVisible, IsZoomed, LR_DEFAULTCOLOR, LoadImageW, PostMessageW, RemovePropW,
-    SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_RESTORE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetPropW,
-    SetWindowPos, ShowWindow, WM_APP, WM_DISPLAYCHANGE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
-    WM_SETICON, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
-    WS_THICKFRAME,
+    GWL_STYLE, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, HTBORDER, HTBOTTOM,
+    HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, ICON_BIG,
+    ICON_SMALL, IMAGE_ICON, IsZoomed, LR_DEFAULTCOLOR, LoadImageW, PostMessageW, RemovePropW,
+    SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetPropW, SetWindowPos, WM_APP, WM_DISPLAYCHANGE,
+    WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_SETICON, WS_BORDER, WS_CAPTION, WS_DLGFRAME,
+    WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 
 use crate::platform::win32_helpers::{set_window_long_ptr, wide};
-
-/// Window property that marks the live Settings HWND (cross-process, via a global atom).
-pub const SETTINGS_WINDOW_PROP: &str = "OpenTaskbarSettingsWindow";
-/// Per-session named mutex owned by the running `--settings` process.
-pub const SETTINGS_MUTEX_NAME: &str = r"Local\OpenTaskbar.SettingsWindow";
+pub use crate::ui::settings_process::{
+    SETTINGS_MUTEX_NAME, SETTINGS_WINDOW_PROP, focus_existing_settings_window,
+};
 /// `SetWindowSubclass` id for the non-client subclass.
 pub const NC_SUBCLASS_ID: usize = 0x4F54_4E43; // "OTNC"
 /// Private message (WM_APP range; GPUI only uses WM_USER-based ids) that re-runs
 /// WM_NCCALCSIZE from the message loop after the subclass is installed.
 pub const WM_APP_REFRAME: u32 = WM_APP + 0x0A11;
-/// Application icon resource id embedded in `OpenTaskBar.exe` (`1 ICON "OpenTaskBar.ico"`).
+/// Application icon resource id embedded in `OpenTaskBarSettings.exe` (`1 ICON "../../opentaskbar-app/resources/OpenTaskBar.ico"`).
 pub const APP_ICON_RESOURCE_ID: usize = 1;
 pub const ERROR_ALREADY_EXISTS: u32 = 183;
 pub const WCA_ACCENT_POLICY: i32 = 19;
@@ -424,60 +419,6 @@ pub fn mark_settings_window(hwnd: usize) {
             std::ptr::dangling_mut::<core::ffi::c_void>(),
         );
     }
-}
-
-/// Finds a live Settings window owned by another process.
-pub fn find_settings_window() -> Option<HWND> {
-    struct Search {
-        prop: Vec<u16>,
-        own_pid: u32,
-        found: HWND,
-    }
-    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> i32 {
-        // SAFETY: `lparam` points at the live `Search` for the duration of EnumWindows.
-        unsafe {
-            let search = &mut *(lparam as *mut Search);
-            if GetPropW(hwnd, search.prop.as_ptr()).is_null() {
-                return 1;
-            }
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(hwnd, &mut pid);
-            if pid == search.own_pid {
-                return 1;
-            }
-            search.found = hwnd;
-        }
-        0
-    }
-    let mut search = Search {
-        prop: wide(SETTINGS_WINDOW_PROP),
-        // SAFETY: trivial process id query.
-        own_pid: unsafe { GetCurrentProcessId() },
-        found: std::ptr::null_mut(),
-    };
-    // SAFETY: the callback only touches `search`, which outlives the enumeration.
-    unsafe {
-        EnumWindows(Some(visit), &mut search as *mut Search as LPARAM);
-    }
-    (!search.found.is_null()).then_some(search.found)
-}
-
-/// Restores (if minimized) and focuses an existing Settings window. Returns `true` when one
-/// was found, in which case no second Settings process/window must be created.
-pub fn focus_existing_settings_window() -> bool {
-    let Some(hwnd) = find_settings_window() else {
-        return false;
-    };
-    // SAFETY: plain show/focus calls on a window that was alive during enumeration;
-    // a window that closed in between makes these calls fail harmlessly.
-    unsafe {
-        if IsIconic(hwnd) != 0 || IsWindowVisible(hwnd) == 0 {
-            ShowWindow(hwnd, SW_RESTORE);
-        }
-        BringWindowToTop(hwnd);
-        SetForegroundWindow(hwnd);
-    }
-    true
 }
 
 /// Per-session ownership of the Settings window, held for the `--settings` process lifetime.

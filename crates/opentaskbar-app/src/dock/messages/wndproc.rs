@@ -1616,7 +1616,8 @@ impl DockState {
                 if let Some(name) =
                     crate::ui::prompt::ask_name(self.hwnd, self.is_dark, &title, &label, "")
                 {
-                    let snap = crate::ui::settings::snapshot_profile(&self.settings, name.clone());
+                    let snap =
+                        opentaskbar_core::settings::snapshot_profile(&self.settings, name.clone());
                     self.settings
                         .profiles
                         .retain(|p| !p.name.eq_ignore_ascii_case(&name));
@@ -1984,7 +1985,7 @@ mod profile_tests {
             )]),
             ..DockSettings::default()
         };
-        let profile = crate::ui::settings::snapshot_profile(&source, "Work".to_owned());
+        let profile = opentaskbar_core::settings::snapshot_profile(&source, "Work".to_owned());
         let mut target = DockSettings {
             theme: AppTheme::Light,
             theme_application_icons: true,
@@ -2031,8 +2032,10 @@ mod profile_tests {
         assert_eq!(target.installed_widgets, source.installed_widgets);
         assert_eq!(target.theme_pack, "nord");
 
-        let empty =
-            crate::ui::settings::snapshot_profile(&DockSettings::default(), "Empty".to_owned());
+        let empty = opentaskbar_core::settings::snapshot_profile(
+            &DockSettings::default(),
+            "Empty".to_owned(),
+        );
         apply_dock_profile(&mut target, &empty);
         assert!(target.enabled_widgets.is_empty() && target.installed_widgets.is_empty());
         assert!(target.widget_order.is_empty() && target.dock_item_order.is_empty());

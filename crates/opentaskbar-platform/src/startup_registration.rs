@@ -562,9 +562,12 @@ pub fn set_enabled(enabled: bool) -> Option<&'static str> {
             }
         }
         StartupPolicy::RunKey => {
-            let exe = std::env::current_exe().ok()?;
-            let path = exe.to_string_lossy();
             let normalized = if enabled {
+                let Ok(current) = std::env::current_exe() else {
+                    return Some("StartupPathError");
+                };
+                let exe = crate::settings_exe::resolve_dock_executable(&current);
+                let path = exe.to_string_lossy();
                 if !is_valid_startup_executable(&path, None) {
                     return Some("StartupPathError");
                 }
@@ -688,9 +691,10 @@ pub fn sync_all() -> Option<&'static str> {
             None
         }
         StartupPolicy::RunKey => {
-            let Ok(exe) = std::env::current_exe() else {
+            let Ok(current) = std::env::current_exe() else {
                 return Some("StartupPathError");
             };
+            let exe = crate::settings_exe::resolve_dock_executable(&current);
             let raw = exe.to_string_lossy();
             if !is_valid_startup_executable(&raw, Some(&std::env::temp_dir().to_string_lossy())) {
                 return Some("StartupPathError");
@@ -827,7 +831,8 @@ pub fn refresh_portable_target() -> Option<&'static str> {
     let Ok(current) = std::env::current_exe() else {
         return None;
     };
-    let path = current.to_string_lossy();
+    let exe = crate::settings_exe::resolve_dock_executable(&current);
+    let path = exe.to_string_lossy();
     if !is_startup_path(&path) || !Path::new(path.as_ref()).is_file() {
         return None;
     }

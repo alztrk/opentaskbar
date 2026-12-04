@@ -95,6 +95,66 @@ fn validate(path: &Path, expected: u16) -> Result<(), String> {
     Ok(())
 }
 
+fn build_crate(root: &Path, package: &str, target: &str, tag: &str) -> Result<(), String> {
+    let status = Command::new("cargo")
+        .args([
+            "build",
+            "--locked",
+            "-p",
+            package,
+            "--release",
+            "--target",
+            target,
+        ])
+        .env("OPENTASKBAR_RELEASE_TAG", tag)
+        .current_dir(root)
+        .status()
+        .map_err(|error| error.to_string())?;
+    if !status.success() {
+        return Err(format!("Cargo build for {package} failed: {status}"));
+    }
+    Ok(())
+}
+
+fn stage_binary(
+    root: &Path,
+    output: &Path,
+    source: &Path,
+    destination: &Path,
+    staging_prefix: &str,
+    arch: &str,
+    machine: u16,
+) -> Result<(), String> {
+    validate(source, machine)?;
+    let staging = output.join(format!(
+        ".{staging_prefix}-{arch}-{}.tmp.exe",
+        std::process::id()
+    ));
+    let result: Result<(), String> = (|| {
+        std::fs::copy(source, &staging).map_err(|error| error.to_string())?;
+        let upx = root.join("tools/upx/upx.exe");
+        if upx.is_file() {
+            // UPX does not reliably accept Windows verbatim paths. Use the
+            // staging directory as cwd and pass only the local file name.
+            let payload = staging
+                .file_name()
+                .and_then(std::ffi::OsStr::to_str)
+                .ok_or("invalid UPX staging filename")?;
+            execute(output, &upx, &["--best", payload])?;
+            execute(output, &upx, &["-t", payload])?;
+        } else {
+            eprintln!("warning: UPX not found; skipping compression");
+        }
+        validate(&staging, machine)?;
+        std::fs::rename(&staging, destination).map_err(|error| error.to_string())?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&staging);
+    }
+    result
+}
+
 fn build(options: &Options, tag: &str) -> Result<(), String> {
     let (target, machine) = if options.arch == "x64" {
         ("x86_64-pc-windows-msvc", 0x8664)
@@ -105,6 +165,7 @@ fn build(options: &Options, tag: &str) -> Result<(), String> {
         println!("rustup target add {target}");
     }
     println!("cargo build --locked -p opentaskbar-app --release --target {target}");
+    println!("cargo build --locked -p opentaskbar-settings --release --target {target}");
     if options.dry_run {
         return Ok(());
     }
@@ -117,62 +178,44 @@ fn build(options: &Options, tag: &str) -> Result<(), String> {
     if !options.skip_target_install {
         execute(&root, Path::new("rustup"), &["target", "add", target])?;
     }
-    let status = Command::new("cargo")
-        .args([
-            "build",
-            "--locked",
-            "-p",
-            "opentaskbar-app",
-            "--release",
-            "--target",
-            target,
-        ])
-        .env("OPENTASKBAR_RELEASE_TAG", tag)
-        .current_dir(&root)
-        .status()
-        .map_err(|error| error.to_string())?;
-    if !status.success() {
-        return Err(format!("Cargo build failed: {status}"));
-    }
-    let target_dir = crate::target_dir::locate_target_dir_from(&root, &root)?;
-    let source = target_dir.join(target).join("release/OpenTaskBar.exe");
-    validate(&source, machine)?;
+    // Build the dock and GPUI Settings binaries in separate Cargo invocations so
+    // `gpui`'s feature unification never leaks extra codecs into `OpenTaskBar.exe`.
+    build_crate(&root, "opentaskbar-app", target, tag)?;
+    build_crate(&root, "opentaskbar-settings", target, tag)?;
+
+    let cargo_release = root.join("artifacts/cargo").join(target).join("release");
     let output = root.join("artifacts/release");
     std::fs::create_dir_all(&output).map_err(|error| error.to_string())?;
-    let destination = output.join(format!("OpenTaskbar-{}.exe", options.arch));
-    let staging = output.join(format!(
-        ".portable-{}-{}.tmp.exe",
-        options.arch,
-        std::process::id()
-    ));
-    let result: Result<(), String> = (|| {
-        std::fs::copy(&source, &staging).map_err(|error| error.to_string())?;
-        let upx = root.join("tools/upx/upx.exe");
-        if upx.is_file() {
-            // UPX does not reliably accept Windows verbatim paths. Use the
-            // staging directory as cwd and pass only the local file name.
-            let payload = staging
-                .file_name()
-                .and_then(std::ffi::OsStr::to_str)
-                .ok_or("invalid UPX staging filename")?;
-            execute(&output, &upx, &["--best", payload])?;
-            execute(&output, &upx, &["-t", payload])?;
-        } else {
-            eprintln!("warning: UPX not found; skipping compression");
-        }
-        validate(&staging, machine)?;
-        std::fs::rename(&staging, &destination).map_err(|error| error.to_string())?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&staging);
-    }
-    result?;
+
+    let dock_destination = output.join(format!("OpenTaskbar-{}.exe", options.arch));
+    stage_binary(
+        &root,
+        &output,
+        &cargo_release.join("OpenTaskBar.exe"),
+        &dock_destination,
+        "portable",
+        &options.arch,
+        machine,
+    )?;
+
+    let settings_destination = output.join(format!("OpenTaskbarSettings-{}.exe", options.arch));
+    stage_binary(
+        &root,
+        &output,
+        &cargo_release.join("OpenTaskBarSettings.exe"),
+        &settings_destination,
+        "portable-settings",
+        &options.arch,
+        machine,
+    )?;
+
     if provenance::commit(&root)? != commit {
         return Err("source changed during portable build".to_owned());
     }
-    provenance::record(&root, &destination, &commit, tag, None)?;
-    println!("Portable executable: {}", destination.display());
+    provenance::record(&root, &dock_destination, &commit, tag, &[])?;
+    provenance::record(&root, &settings_destination, &commit, tag, &[])?;
+    println!("Portable executable: {}", dock_destination.display());
+    println!("Settings executable: {}", settings_destination.display());
     Ok(())
 }
 

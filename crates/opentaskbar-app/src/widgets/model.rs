@@ -247,7 +247,7 @@ impl Default for WidgetRuntime {
 }
 
 impl WidgetRuntime {
-    pub(crate) fn with_settings(settings: &DockSettings) -> Self {
+    pub fn with_settings(settings: &DockSettings) -> Self {
         let countdown_default_secs = u64::from(settings.countdown_default_minutes()) * 60;
         Self {
             stats: telemetry::SystemStatsSampler::default(),

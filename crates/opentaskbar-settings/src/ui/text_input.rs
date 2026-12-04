@@ -113,98 +113,11 @@ where
     }
 }
 
-/// Shared capacity for both in-app text entry engines (GPUI Settings and the C2 flyout).
-pub const MAX_TEXT_CHARS: usize = 64;
-
-/// Single source of truth for numeric character acceptance. A sign is only legal
-/// at the start and a decimal separator only once, so `"--5"` / `"1.2.3"` can
-/// never become an unparsable committed value.
-#[must_use]
-pub fn is_numeric_char(ch: char, buffer: &str) -> bool {
-    match ch {
-        '0'..='9' => true,
-        '-' => buffer.is_empty(),
-        '.' => !buffer.is_empty() && !buffer.ends_with('-') && !buffer.contains('.'),
-        _ => false,
-    }
-}
-
-/// Appends one printable character, enforcing the shared character limit.
-/// Returns `true` when the buffer changed.
-pub fn push_char(buffer: &mut String, ch: char, numeric: bool, max_chars: usize) -> bool {
-    if ch.is_control() || buffer.chars().count() >= max_chars {
-        return false;
-    }
-    if numeric && !is_numeric_char(ch, buffer) {
-        return false;
-    }
-    buffer.push(ch);
-    true
-}
-
-/// Clamps a numeric buffer to `min..=max`, normalizing integral values (`5.0` → `5`).
-///
-/// A reversed or non-finite bound is normalized instead of panicking: custom
-/// widget manifests may contain `min > max`, and `f64::clamp` panics in that case.
-pub fn normalize_numeric(buffer: &mut String, min: f64, max: f64) {
-    let Ok(value) = buffer.parse::<f64>() else {
-        return;
-    };
-    let value = if min.is_finite() && max.is_finite() {
-        let (lo, hi) = if min <= max { (min, max) } else { (max, min) };
-        value.clamp(lo, hi)
-    } else {
-        value
-    };
-    *buffer = if value.fract() == 0.0 {
-        format!("{value:.0}")
-    } else {
-        format!("{value}")
-    };
-}
-
-/// Applies a GPUI keystroke to a text buffer. Returns `true` when the buffer changed.
-///
-/// Only single printable characters are accepted; modifier-only and navigation keys are ignored.
-pub fn apply_keystroke(
-    buffer: &mut String,
-    key: &str,
-    key_char: Option<&str>,
-    numeric: bool,
-) -> bool {
-    match key {
-        "backspace" => {
-            let changed = buffer.pop().is_some();
-            return changed;
-        }
-        "delete" => {
-            if buffer.is_empty() {
-                return false;
-            }
-            buffer.clear();
-            return true;
-        }
-        "escape" | "enter" | "tab" | "shift" | "control" | "alt" | "windows" | "capslock"
-        | "up" | "down" | "left" | "right" | "home" | "end" | "pageup" | "pagedown" => {
-            return false;
-        }
-        _ => {}
-    }
-    let ch = key_char
-        .filter(|s| !s.is_empty())
-        .unwrap_or(key)
-        .chars()
-        .next();
-    let Some(ch) = ch else {
-        return false;
-    };
-    push_char(buffer, ch, numeric, MAX_TEXT_CHARS)
-}
-
-/// Clamps a numeric buffer to `min..=max`, normalizing integral values (`5.0` → `5`).
-pub fn clamp_numeric(buffer: &mut String, min: f64, max: f64) {
-    normalize_numeric(buffer, min, max);
-}
+pub use opentaskbar_app::ui::input_helpers::apply_keystroke;
+#[cfg(test)]
+use opentaskbar_app::ui::input_helpers::{
+    MAX_TEXT_CHARS, clamp_numeric, normalize_numeric, push_char,
+};
 
 #[cfg(test)]
 mod tests;

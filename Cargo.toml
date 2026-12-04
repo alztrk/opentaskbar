@@ -6,6 +6,7 @@ members = [
   "crates/opentaskbar-platform",
   "crates/opentaskbar-widgets",
   "crates/opentaskbar-app",
+  "crates/opentaskbar-settings",
   "tools/xtask",
 ]
 

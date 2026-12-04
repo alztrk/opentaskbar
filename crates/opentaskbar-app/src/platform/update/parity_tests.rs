@@ -243,3 +243,192 @@ fn updater_parameters_preserve_unicode_spaced_paths() {
     );
     assert!(updater_parameters(&[OsString::from("bad\"argument")]).is_none());
 }
+
+#[test]
+fn target_dock_executable_resolves_sibling_when_called_from_settings_binary() {
+    let dir = std::env::temp_dir().join(format!("ot-update-target-{}", std::process::id()));
+    let _ = fs::create_dir_all(&dir);
+    let dock = dir.join("OpenTaskBar.exe");
+    let settings = dir.join("OpenTaskBarSettings.exe");
+    fs::write(&dock, b"MZ").unwrap();
+    fs::write(&settings, b"MZ").unwrap();
+
+    assert_eq!(target_dock_executable(&settings), dock);
+    assert_eq!(target_dock_executable(&dock), dock);
+    assert_eq!(
+        resolve_settings_update_target(&dock).as_deref(),
+        Some(settings.as_path())
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn resolve_settings_update_target_self_heals_missing_settings_and_preserves_arch_sibling() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let base = std::env::temp_dir().join(format!(
+        "ot-update-self-heal-{}-{nanos}",
+        std::process::id()
+    ));
+
+    // Legacy single-EXE install (e.g. upgrading from v0.3.4 without OpenTaskBarSettings.exe)
+    // defaults to sibling OpenTaskBarSettings.exe so dual-binary ZIP updates self-heal it.
+    let single_dir = base.join("single");
+    fs::create_dir_all(&single_dir).unwrap();
+    let legacy_dock = single_dir.join("OpenTaskbar-v0.3.4-stable-win-x64.exe");
+    fs::write(&legacy_dock, b"MZ").unwrap();
+    assert_eq!(
+        resolve_settings_update_target(&legacy_dock).as_deref(),
+        Some(single_dir.join("OpenTaskBarSettings.exe").as_path())
+    );
+
+    // Existing arch-suffixed Settings binary is preserved in place.
+    let arch_dir = base.join("arch");
+    fs::create_dir_all(&arch_dir).unwrap();
+    let arch_dock = arch_dir.join("OpenTaskbar-x64.exe");
+    let arch_settings = arch_dir.join("OpenTaskbarSettings-x64.exe");
+    fs::write(&arch_dock, b"MZ").unwrap();
+    fs::write(&arch_settings, b"MZ").unwrap();
+    assert_eq!(
+        resolve_settings_update_target(&arch_dock).as_deref(),
+        Some(arch_settings.as_path())
+    );
+    assert_eq!(target_dock_executable(&arch_settings), arch_dock);
+
+    // Bare executable path without a parent directory returns None.
+    assert_eq!(
+        resolve_settings_update_target(Path::new("OpenTaskBar.exe")),
+        None
+    );
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn resolve_updater_pids_handles_all_dock_and_settings_combinations() {
+    // Settings triggered update while dock is running.
+    assert_eq!(
+        resolve_updater_pids(true, 4300, Some(4200), None),
+        (4200, Some(4300))
+    );
+    // Settings triggered update while dock is NOT running: dock_pid=0, settings_pid=self.
+    assert_eq!(
+        resolve_updater_pids(true, 4300, None, None),
+        (0, Some(4300))
+    );
+    // Settings triggered update when found_dock_pid erroneously matches self_pid: deduplicated to 0.
+    assert_eq!(
+        resolve_updater_pids(true, 4300, Some(4300), None),
+        (0, Some(4300))
+    );
+    // Dock triggered update while Settings is open.
+    assert_eq!(
+        resolve_updater_pids(false, 4200, Some(4200), Some(4300)),
+        (4200, Some(4300))
+    );
+    // Dock triggered update when FindWindowW didn't find a dock yet, with Settings open.
+    assert_eq!(
+        resolve_updater_pids(false, 4200, None, Some(4300)),
+        (4200, Some(4300))
+    );
+    // Dock triggered update while Settings is closed.
+    assert_eq!(
+        resolve_updater_pids(false, 4200, Some(4200), None),
+        (4200, None)
+    );
+    // Same-PID deduplication when dock reports its own PID as settings PID.
+    assert_eq!(
+        resolve_updater_pids(false, 4200, Some(4200), Some(4200)),
+        (4200, None)
+    );
+    // Passing dock_pid=0 still emits --settings-pid when Settings runs without a dock.
+    let settings_only_args = build_updater_args(
+        0,
+        Some(4300),
+        Path::new(r"C:\Temp\new.exe"),
+        Path::new(r"C:\App\OpenTaskBar.exe"),
+        "deadbeef",
+    );
+    assert_eq!(
+        settings_only_args,
+        [
+            "--pid=0",
+            "--settings-pid=4300",
+            r"--src=C:\Temp\new.exe",
+            r"--dst=C:\App\OpenTaskBar.exe",
+            "--sha256=deadbeef",
+        ]
+        .map(OsString::from)
+    );
+}
+
+#[test]
+fn build_updater_args_with_settings_includes_settings_payload_flags() {
+    let args = build_updater_args_with_settings(
+        4200,
+        Some(4300),
+        Path::new(r"C:\Temp\dock.exe"),
+        Path::new(r"C:\App\OpenTaskBar.exe"),
+        "aaaa",
+        Some((
+            Path::new(r"C:\Temp\settings.exe"),
+            Path::new(r"C:\App\OpenTaskBarSettings.exe"),
+            "bbbb",
+        )),
+    );
+    assert_eq!(
+        args,
+        [
+            "--pid=4200",
+            "--settings-pid=4300",
+            r"--src=C:\Temp\dock.exe",
+            r"--dst=C:\App\OpenTaskBar.exe",
+            "--sha256=aaaa",
+            r"--settings-src=C:\Temp\settings.exe",
+            r"--settings-dst=C:\App\OpenTaskBarSettings.exe",
+            "--settings-sha256=bbbb",
+        ]
+        .map(OsString::from)
+    );
+}
+
+#[test]
+fn extract_archive_binaries_reads_both_executables_and_rejects_incomplete_zips() {
+    use std::io::{Cursor, Write};
+    use zip::write::SimpleFileOptions;
+
+    let build_zip = |entries: &[(&str, &[u8])]| -> Vec<u8> {
+        let mut buf = Vec::new();
+        {
+            let mut writer = zip::ZipWriter::new(Cursor::new(&mut buf));
+            let opts = SimpleFileOptions::default();
+            for (name, bytes) in entries {
+                writer.start_file(*name, opts).unwrap();
+                writer.write_all(bytes).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        buf
+    };
+
+    let valid = build_zip(&[
+        ("OpenTaskBar.exe", b"MZdock-payload"),
+        ("OpenTaskBarSettings.exe", b"MZsettings-payload"),
+        ("README.md", b"docs"),
+    ]);
+    let (dock, settings) = extract_archive_binaries(&valid).expect("both binaries");
+    assert_eq!(dock, b"MZdock-payload");
+    assert_eq!(settings, b"MZsettings-payload");
+
+    let missing_settings = build_zip(&[("OpenTaskBar.exe", b"MZdock-only")]);
+    assert!(extract_archive_binaries(&missing_settings).is_none());
+
+    let bad_magic = build_zip(&[
+        ("OpenTaskBar.exe", b"MZdock"),
+        ("OpenTaskBarSettings.exe", b"NOPE"),
+    ]);
+    assert!(extract_archive_binaries(&bad_magic).is_none());
+}

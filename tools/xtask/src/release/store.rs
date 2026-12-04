@@ -94,9 +94,13 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     let root = crate::repo_root();
     let commit = super::provenance::commit(&root)?;
     let tool = sdk_tool()?;
+    let machine = if arch == "x64" { 0x8664 } else { 0x014c };
     let payload = root.join(format!("artifacts/release/OpenTaskbar-{arch}.exe"));
-    super::validate(&payload, if arch == "x64" { 0x8664 } else { 0x014c })?;
-    super::provenance::check(&root, &payload, &commit, tag, None)?;
+    let settings_payload = root.join(format!("artifacts/release/OpenTaskbarSettings-{arch}.exe"));
+    super::validate(&payload, machine)?;
+    super::validate(&settings_payload, machine)?;
+    super::provenance::check(&root, &payload, &commit, tag, &[])?;
+    super::provenance::check(&root, &settings_payload, &commit, tag, &[])?;
     let output = root.join("artifacts/msix-rust");
     fs::create_dir_all(&output).map_err(|error| error.to_string())?;
     let staging = output.join(format!("staging-{arch}-{}", std::process::id()));
@@ -105,6 +109,8 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     let temporary = output.join(format!(".msix-{arch}-{}.tmp.msix", std::process::id()));
     let result: Result<(), String> = (|| {
         fs::copy(&payload, staging.join("OpenTaskBar.exe")).map_err(|e| e.to_string())?;
+        fs::copy(&settings_payload, staging.join("OpenTaskBarSettings.exe"))
+            .map_err(|e| e.to_string())?;
         fs::copy(root.join("README.md"), staging.join("README.md")).map_err(|e| e.to_string())?;
         copy_tree(&root.join("packaging/msix/Assets"), &staging.join("Assets"))
             .map_err(|e| e.to_string())?;
@@ -131,9 +137,16 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         if super::provenance::commit(&root)? != commit {
             return Err("source changed during MSIX build".to_owned());
         }
-        super::provenance::check(&root, &payload, &commit, tag, None)?;
+        super::provenance::check(&root, &payload, &commit, tag, &[])?;
+        super::provenance::check(&root, &settings_payload, &commit, tag, &[])?;
         fs::rename(&temporary, &destination).map_err(|error| error.to_string())?;
-        super::provenance::record(&root, &destination, &commit, tag, Some(&payload))
+        super::provenance::record(
+            &root,
+            &destination,
+            &commit,
+            tag,
+            &[&payload, &settings_payload],
+        )
     })();
     let cleanup = fs::remove_dir_all(&staging);
     if result.is_err() {

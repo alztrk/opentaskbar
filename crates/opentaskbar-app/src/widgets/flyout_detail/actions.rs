@@ -1518,7 +1518,7 @@ impl WidgetRuntime {
                         LiveOutcome::Update(build_qs_spec(self, settings))
                     }
                     LiveEvent::Click(8) => {
-                        crate::ui::settings::spawn_settings_window();
+                        crate::ui::settings_process::spawn_settings_window();
                         LiveOutcome::Close
                     }
                     LiveEvent::Click(9) => {

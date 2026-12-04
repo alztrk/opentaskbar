@@ -69,3 +69,71 @@ fn startup_paths_with_multibyte_stems_do_not_panic() {
     assert!(is_startup_path(r"C:\Apps\OpenTaskbar-2.exe"));
     assert!(!is_startup_path(r"C:\Apps\OpenTaskbarX.exe"));
 }
+
+#[test]
+fn settings_executables_are_rejected_directly_but_resolve_to_valid_dock_targets() {
+    use crate::settings_exe::{is_settings_executable, resolve_dock_executable};
+
+    // Never register the companion Settings executable itself in HKCU\...\Run.
+    assert!(!is_startup_path(r"C:\Apps\OpenTaskBarSettings.exe"));
+    assert!(!is_startup_path(r"C:\Apps\OpenTaskbarSettings-x64.exe"));
+    assert!(!is_startup_path(r"C:\Apps\OpenTaskbarSettings-x86.exe"));
+    assert!(is_settings_executable(Path::new(
+        r"C:\Apps\OpenTaskBarSettings.exe"
+    )));
+    assert!(is_settings_executable(Path::new(
+        r"C:\Apps\OpenTaskbarSettings-x64.exe"
+    )));
+    assert!(is_settings_executable(Path::new(
+        r"C:\Apps\OpenTaskbarSettings-x86.exe"
+    )));
+    assert!(!is_settings_executable(Path::new(
+        r"C:\Apps\OpenTaskBar.exe"
+    )));
+    assert!(!is_settings_executable(Path::new(
+        r"C:\Apps\OpenTaskbar-x64.exe"
+    )));
+
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = TempDir(
+        std::env::temp_dir().join(format!("ot-startup-resolve-{}-{nanos}", std::process::id())),
+    );
+    std::fs::create_dir_all(&dir.0).expect("create temp dir");
+
+    let cases = [
+        ("OpenTaskBarSettings.exe", "OpenTaskBar.exe"),
+        ("OpenTaskbarSettings-x64.exe", "OpenTaskbar-x64.exe"),
+        ("OpenTaskbarSettings-x86.exe", "OpenTaskbar-x86.exe"),
+    ];
+    for (settings_name, dock_name) in cases {
+        let settings_path = dir.0.join(settings_name);
+        let dock_path = dir.0.join(dock_name);
+        std::fs::write(&settings_path, b"MZ").expect("write settings stub");
+        std::fs::write(&dock_path, b"MZ").expect("write dock stub");
+
+        let resolved = resolve_dock_executable(&settings_path);
+        assert_eq!(resolved, dock_path);
+        assert!(is_startup_path(&resolved.to_string_lossy()));
+        assert!(is_valid_startup_executable(
+            &resolved.to_string_lossy(),
+            None
+        ));
+
+        // Dock executables resolve to themselves unchanged and remain valid startup targets.
+        assert_eq!(resolve_dock_executable(&dock_path), dock_path);
+        assert!(is_valid_startup_executable(
+            &dock_path.to_string_lossy(),
+            None
+        ));
+    }
+}

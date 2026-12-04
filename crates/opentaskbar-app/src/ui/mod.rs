@@ -1,17 +1,16 @@
-//! Reusable UI surfaces: GPUI design system, Settings window, shared DockFlyout, and popup menu.
-// Legacy Win32/DirectComposition/GPUI FFI glue; new unsafe blocks must carry SAFETY comments.
+//! Reusable Win32 UI surfaces: shared DockFlyout, popup menu, hotkey capture, modal prompts,
+//! and the companion Settings process launcher contract.
+// Legacy Win32/DirectComposition FFI glue; new unsafe blocks must carry SAFETY comments.
 #![allow(clippy::borrow_as_ptr, clippy::undocumented_unsafe_blocks)]
 // Best-effort filesystem/registration cleanup; failures are intentionally ignored.
 #![allow(clippy::let_underscore_untyped)]
 
-pub mod components;
 pub mod flyout;
 pub mod hotkey_capture;
-pub mod menu;
+pub mod input_helpers;
+pub(crate) mod menu;
 pub mod prompt;
-pub mod settings;
-pub mod settings_search;
-pub mod text_input;
+pub mod settings_process;
 
 use std::cell::RefCell;
 use std::collections::HashSet;

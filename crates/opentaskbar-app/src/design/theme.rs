@@ -1348,13 +1348,12 @@ impl ThemeState {
 /// `ThemeManager`, bundled theme resources, and the sidecar/registry tests that
 /// install or read those resources. Tests must take [`theme_test_guard`] before
 /// mutating or observing any of it.
-#[cfg(test)]
-pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
+static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 /// Serializes tests that share the live palette, bundled theme files or sidecar state.
 /// Poisoning is recovered from: a failing test must not deadlock every later test.
-#[cfg(test)]
-pub(crate) fn theme_test_guard() -> std::sync::MutexGuard<'static, ()> {
+#[doc(hidden)]
+pub fn theme_test_guard() -> std::sync::MutexGuard<'static, ()> {
     TEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

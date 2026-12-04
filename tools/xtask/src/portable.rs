@@ -109,6 +109,40 @@ fn smoke_test(exe: &Path) -> Result<(), String> {
     }
 }
 
+fn verify_sibling_settings_pe(
+    directory: &Path,
+    architecture: &str,
+    expected: u16,
+) -> Result<String, String> {
+    let candidates = [
+        format!("OpenTaskbarSettings-{architecture}.exe"),
+        "OpenTaskBarSettings.exe".to_owned(),
+    ];
+    let mut verified_name: Option<String> = None;
+    for settings_name in &candidates {
+        let settings_exe = directory.join(settings_name);
+        if settings_exe.is_file() {
+            let settings_machine = pe_machine(&settings_exe)?;
+            if settings_machine != expected {
+                return Err(format!(
+                    "Wrong PE machine for {settings_name}: 0x{settings_machine:04X}, expected 0x{expected:04X} ({architecture})."
+                ));
+            }
+            if verified_name.is_none() {
+                verified_name = Some(settings_name.clone());
+            }
+        }
+    }
+    verified_name.ok_or_else(|| {
+        format!(
+            "Companion Settings executable is missing next to the portable dock EXE in {} (expected {} or {}).",
+            directory.display(),
+            candidates[0],
+            candidates[1],
+        )
+    })
+}
+
 pub fn run(
     output_dir: Option<String>,
     executable_name: Option<String>,
@@ -152,6 +186,10 @@ pub fn run(
             "Wrong PE machine for {name}: 0x{machine:04X}, expected 0x{expected:04X} ({architecture})."
         )]);
     }
+    let settings_name = match verify_sibling_settings_pe(&directory, &architecture, expected) {
+        Ok(settings_name) => settings_name,
+        Err(error) => return Err(vec![error]),
+    };
     let sidecars = match sidecar_dlls(&directory) {
         Ok(names) => names,
         Err(error) => return Err(vec![error]),
@@ -166,18 +204,105 @@ pub fn run(
         return Err(vec![error]);
     }
     Ok(format!(
-        "Portable EXE OK: {name} PE machine 0x{machine:04X} ({architecture}), no sidecar DLLs, icon-worker smoke test passed."
+        "Portable EXE OK: {name} + {settings_name} PE machine 0x{machine:04X} ({architecture}), no sidecar DLLs, icon-worker smoke test passed."
     ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "ot-xtask-portable-{label}-{}-{nanos}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&path).expect("create temp dir");
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn minimal_pe(machine: u16) -> Vec<u8> {
+        let mut bytes = vec![0u8; 0x48];
+        bytes[0..2].copy_from_slice(b"MZ");
+        bytes[0x3C..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+        bytes[0x40..0x44].copy_from_slice(b"PE\0\0");
+        bytes[0x44..0x46].copy_from_slice(&machine.to_le_bytes());
+        bytes
+    }
 
     #[test]
     fn architecture_is_inferred_from_the_asset_name() {
         assert_eq!(infer_architecture("OpenTaskbar-x64.exe"), Some("x64"));
         assert_eq!(infer_architecture("OpenTaskbar-x86.exe"), Some("x86"));
         assert_eq!(infer_architecture("OpenTaskbar.exe"), None);
+    }
+
+    #[test]
+    fn sibling_settings_pe_check_rejects_missing_and_mismatched_binaries() {
+        let missing_dir = TempDir::new("missing");
+        let missing_err = verify_sibling_settings_pe(&missing_dir.0, "x64", MACHINE_X64)
+            .expect_err("missing sibling Settings binary must fail");
+        assert!(missing_err.contains("OpenTaskbarSettings-x64.exe"));
+        assert!(missing_err.contains("OpenTaskBarSettings.exe"));
+
+        // `run` must also fail before the smoke test when only the dock EXE is present.
+        fs::write(
+            missing_dir.0.join("OpenTaskbar-x64.exe"),
+            minimal_pe(MACHINE_X64),
+        )
+        .expect("write dock pe");
+        let run_err = run(
+            Some(missing_dir.0.to_string_lossy().into_owned()),
+            Some("OpenTaskbar-x64.exe".to_owned()),
+            Some("x64".to_owned()),
+        )
+        .expect_err("portable gate must reject missing Settings binary");
+        assert!(
+            run_err
+                .iter()
+                .any(|msg| msg.contains("Companion Settings executable is missing"))
+        );
+
+        let arch_dir = TempDir::new("arch");
+        fs::write(
+            arch_dir.0.join("OpenTaskbarSettings-x64.exe"),
+            minimal_pe(MACHINE_X64),
+        )
+        .expect("write x64 settings pe");
+        assert_eq!(
+            verify_sibling_settings_pe(&arch_dir.0, "x64", MACHINE_X64).as_deref(),
+            Ok("OpenTaskbarSettings-x64.exe")
+        );
+
+        let standard_dir = TempDir::new("standard");
+        fs::write(
+            standard_dir.0.join("OpenTaskBarSettings.exe"),
+            minimal_pe(MACHINE_X86),
+        )
+        .expect("write x86 settings pe");
+        assert_eq!(
+            verify_sibling_settings_pe(&standard_dir.0, "x86", MACHINE_X86).as_deref(),
+            Ok("OpenTaskBarSettings.exe")
+        );
+
+        let wrong_arch_err = verify_sibling_settings_pe(&standard_dir.0, "x64", MACHINE_X64)
+            .expect_err("wrong architecture Settings binary must fail");
+        assert!(wrong_arch_err.contains("Wrong PE machine"));
     }
 }

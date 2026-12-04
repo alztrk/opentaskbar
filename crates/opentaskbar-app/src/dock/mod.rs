@@ -126,7 +126,7 @@ use crate::ui::flyout::{
     LiveUpdateHandle,
 };
 use crate::ui::menu::{self, BorderStyle, MenuEntry};
-use crate::ui::settings as settings_ui;
+use crate::ui::settings_process as settings_ui;
 use crate::widgets::{self, HOVER_INTENT_MS, HoverChange, HoverPhase, WidgetRuntime, registry};
 
 use opentaskbar_core::wide;

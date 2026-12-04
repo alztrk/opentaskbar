@@ -184,7 +184,7 @@ pub(crate) fn win_key_reveal_debounce_allowed(last: Option<Instant>, now: Instan
     })
 }
 
-/// Spawns the on-demand GPUI Settings window focused on `widget_id`'s settings card
+/// Spawns the on-demand GPUI Settings binary focused on `widget_id`'s settings card
 /// (`["--settings", "--settings-widget", canonical_id]`).
 pub(crate) fn spawn_settings_for_widget(widget_id: &str) {
     let trimmed = widget_id.trim();
@@ -197,24 +197,11 @@ pub(crate) fn spawn_settings_for_widget(widget_id: &str) {
     } else {
         registry::canonical_widget_id(trimmed)
     };
-    let Ok(exe) = std::env::current_exe() else {
-        opentaskbar_core::log::error("Cannot open widget settings: current_exe failed.");
-        return;
-    };
-    match std::process::Command::new(exe)
-        .args([settings_ui::SETTINGS_ARG, "--settings-widget", target])
-        .spawn()
-    {
-        Ok(child) => {
-            if let Ok(mut children) = settings_ui::SETTINGS_CHILDREN.lock() {
-                children.retain_mut(|existing| matches!(existing.try_wait(), Ok(None)));
-                children.push(child);
-            }
-        }
-        Err(error) => {
-            opentaskbar_core::log::error(format!("Cannot open widget settings: {error}"));
-        }
-    }
+    let _ = settings_ui::spawn_settings_with_args([
+        settings_ui::SETTINGS_ARG,
+        settings_ui::SETTINGS_WIDGET_ARG,
+        target,
+    ]);
 }
 
 pub(crate) fn hotkey_signature(hwnd: usize, settings: &DockSettings) -> HotkeySignature {

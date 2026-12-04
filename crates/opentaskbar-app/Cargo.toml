@@ -17,7 +17,7 @@ doctest = false
 [[bin]]
 name = "OpenTaskBar"
 path = "src/main.rs"
-# Thin wrapper (`opentaskbar_app::run()` only, zero tests); `cargo build` and
+# Dock entry point (mode dispatch only, zero tests); `cargo build` and
 # `cargo clippy --workspace --all-targets` still compile and lint `src/main.rs`.
 test = false
 
@@ -25,11 +25,9 @@ test = false
 workspace = true
 
 [dependencies]
-gpui.workspace = true
-image.workspace = true
+image = { workspace = true, features = ["png", "jpeg", "ico", "bmp"] }
 opentaskbar-core = { path = "../opentaskbar-core" }
 opentaskbar-shell = { path = "../opentaskbar-shell" }
-raw-window-handle.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 zip.workspace = true

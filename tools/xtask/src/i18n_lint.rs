@@ -550,6 +550,7 @@ pub fn run() -> Result<String, Vec<String>> {
         "opentaskbar-platform",
         "opentaskbar-widgets",
         "opentaskbar-app",
+        "opentaskbar-settings",
     ] {
         rust_files(
             &root.join("crates").join(crate_name).join("src"),

@@ -539,12 +539,7 @@ impl IntoElement for ViewportPopover {
     }
 }
 
-/// Navigation policy shared by the popup menu (wrap) and searchable dropdowns (clamp).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StepMode {
-    Wrap,
-    Clamp,
-}
+pub use opentaskbar_app::ui::input_helpers::{StepMode, step_index};
 
 /// State of a [`searchable_dropdown`]. Kept outside the component so the owning entity can
 /// update it from GPUI key events and share it with the filter logic in tests.

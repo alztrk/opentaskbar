@@ -28,7 +28,86 @@ static BOOL CALLBACK ClosePidWindowsProc(HWND hwnd, LPARAM lParam) {
     return TRUE;
 }
 
-static BOOL CloseAndWaitPid(DWORD pid, LPCWSTR exePath) {
+static BOOL PathMatchesAny(LPCWSTR imagePath, LPCWSTR exe1, LPCWSTR exe2, LPCWSTR exe3) {
+    if (exe1 && exe1[0] &&
+        CompareStringOrdinal(imagePath, -1, exe1, -1, TRUE) == CSTR_EQUAL) {
+        return TRUE;
+    }
+    if (exe2 && exe2[0] &&
+        CompareStringOrdinal(imagePath, -1, exe2, -1, TRUE) == CSTR_EQUAL) {
+        return TRUE;
+    }
+    if (exe3 && exe3[0] &&
+        CompareStringOrdinal(imagePath, -1, exe3, -1, TRUE) == CSTR_EQUAL) {
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL EndsWithIgnoreCase(LPCWSTR text, LPCWSTR suffix) {
+    if (!text || !suffix) {
+        return FALSE;
+    }
+    size_t textLen = wcslen(text);
+    size_t suffixLen = wcslen(suffix);
+    if (textLen < suffixLen) {
+        return FALSE;
+    }
+    return CompareStringOrdinal(text + (textLen - suffixLen), -1, suffix, -1, TRUE) == CSTR_EQUAL;
+}
+
+static BOOL SameParentDirectory(LPCWSTR left, LPCWSTR right) {
+    if (!left || !right || !left[0] || !right[0]) {
+        return FALSE;
+    }
+    WCHAR leftFull[UPDATER_PATH_CAP];
+    WCHAR rightFull[UPDATER_PATH_CAP];
+    LPWSTR leftFile = NULL;
+    LPWSTR rightFile = NULL;
+    DWORD leftLen = GetFullPathNameW(left, UPDATER_PATH_CAP, leftFull, &leftFile);
+    DWORD rightLen = GetFullPathNameW(right, UPDATER_PATH_CAP, rightFull, &rightFile);
+    if (leftLen == 0 || leftLen >= UPDATER_PATH_CAP ||
+        rightLen == 0 || rightLen >= UPDATER_PATH_CAP ||
+        !leftFile || !rightFile ||
+        leftFile <= leftFull || rightFile <= rightFull ||
+        !leftFile[0] || !rightFile[0] ||
+        wcschr(leftFile, L':') != NULL || wcschr(rightFile, L':') != NULL) {
+        return FALSE;
+    }
+    size_t leftDirLen = (size_t)(leftFile - leftFull);
+    size_t rightDirLen = (size_t)(rightFile - rightFull);
+    if (leftDirLen != rightDirLen) {
+        return FALSE;
+    }
+    if (CompareStringOrdinal(leftFull, (int)leftDirLen, rightFull, (int)rightDirLen, TRUE) != CSTR_EQUAL) {
+        return FALSE;
+    }
+    // Companion Settings destination must be a distinct file in the dock's parent directory.
+    if (CompareStringOrdinal(leftFull, -1, rightFull, -1, TRUE) == CSTR_EQUAL) {
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL BuildSiblingPath(LPCWSTR referencePath, LPCWSTR fileName, WCHAR out[UPDATER_PATH_CAP]) {
+    if (!referencePath || !fileName) {
+        return FALSE;
+    }
+    const WCHAR *lastSlash = wcsrchr(referencePath, L'\\');
+    if (!lastSlash) {
+        return FALSE;
+    }
+    size_t prefixLen = (size_t)(lastSlash - referencePath + 1);
+    size_t nameLen = wcslen(fileName);
+    if (prefixLen + nameLen >= UPDATER_PATH_CAP) {
+        return FALSE;
+    }
+    wmemcpy(out, referencePath, prefixLen);
+    wmemcpy(out + prefixLen, fileName, nameLen + 1);
+    return TRUE;
+}
+
+static BOOL CloseAndWaitPid(DWORD pid, LPCWSTR exe1, LPCWSTR exe2, LPCWSTR exe3) {
     if (pid == 0) {
         return TRUE;
     }
@@ -41,7 +120,7 @@ static BOOL CloseAndWaitPid(DWORD pid, LPCWSTR exePath) {
     DWORD wait = WaitForSingleObject(hProc, 0);
     if (wait == WAIT_TIMEOUT &&
         QueryFullProcessImageNameW(hProc, 0, imagePath, &len) &&
-        CompareStringOrdinal(imagePath, -1, exePath, -1, TRUE) == CSTR_EQUAL) {
+        PathMatchesAny(imagePath, exe1, exe2, exe3)) {
         CloseEnumCtx ctx = {pid};
         EnumWindows(ClosePidWindowsProc, (LPARAM)&ctx);
         wait = WaitForSingleObject(hProc, GRACEFUL_WAIT_MS);
@@ -120,6 +199,44 @@ cleanup:
     return ok;
 }
 
+static BOOL SwapFileWithBackup(
+    LPCWSTR dstPath,
+    LPCWSTR newPath,
+    LPCWSTR bakPath,
+    BOOL allowCreate,
+    BOOL *usedBackup,
+    BOOL *rollbackFailed
+) {
+    *usedBackup = FALSE;
+    *rollbackFailed = FALSE;
+    for (int attempt = 0; attempt < SWAP_RETRIES; attempt++) {
+        if (ReplaceFileW(dstPath, newPath, bakPath, 0, NULL, NULL)) {
+            *usedBackup = TRUE;
+            return TRUE;
+        }
+        DWORD error = GetLastError();
+        if (allowCreate && (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)) {
+            if (MoveFileExW(newPath, dstPath, MOVEFILE_WRITE_THROUGH)) {
+                return TRUE;
+            }
+            error = GetLastError();
+        }
+        if (error == ERROR_UNABLE_TO_MOVE_REPLACEMENT_2) {
+            // ReplaceFile can move the original to the backup before reporting failure.
+            if (!MoveFileExW(bakPath, dstPath, MOVEFILE_WRITE_THROUGH)) {
+                *rollbackFailed = TRUE;
+            }
+            return FALSE;
+        }
+        if (error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION &&
+            error != ERROR_ACCESS_DENIED && error != ERROR_USER_MAPPED_FILE) {
+            return FALSE;
+        }
+        Sleep(SWAP_SLEEP_MS);
+    }
+    return FALSE;
+}
+
 static BOOL LaunchExecutable(LPCWSTR exePath) {
     WCHAR dir[UPDATER_PATH_CAP];
     if (wcsncpy_s(dir, UPDATER_PATH_CAP, exePath, _TRUNCATE) != 0) {
@@ -171,6 +288,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
     LPCWSTR srcPath = NULL;
     LPCWSTR dstPath = NULL;
     LPCWSTR sha256 = NULL;
+    LPCWSTR settingsSrcPath = NULL;
+    LPCWSTR settingsDstPath = NULL;
+    LPCWSTR settingsSha256 = NULL;
 
     for (int i = 1; i < argc; i++) {
         if (wcsncmp(argv[i], L"--pid=", 6) == 0) {
@@ -183,22 +303,54 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
             dstPath = argv[i] + 6;
         } else if (wcsncmp(argv[i], L"--sha256=", 9) == 0) {
             sha256 = argv[i] + 9;
+        } else if (wcsncmp(argv[i], L"--settings-src=", 15) == 0) {
+            settingsSrcPath = argv[i] + 15;
+        } else if (wcsncmp(argv[i], L"--settings-dst=", 15) == 0) {
+            settingsDstPath = argv[i] + 15;
+        } else if (wcsncmp(argv[i], L"--settings-sha256=", 18) == 0) {
+            settingsSha256 = argv[i] + 18;
         }
     }
 
     BYTE expected[SHA256_SIZE];
+    BYTE settingsExpected[SHA256_SIZE];
+    BOOL hasSettingsUpdate = (settingsSrcPath != NULL || settingsDstPath != NULL || settingsSha256 != NULL);
     if (!srcPath || !dstPath || !srcPath[0] || !dstPath[0] || !ParseDigest(sha256, expected)) {
+        LocalFree(argv);
+        return 2;
+    }
+    if (hasSettingsUpdate &&
+        (!settingsSrcPath || !settingsDstPath || !settingsSrcPath[0] || !settingsDstPath[0] ||
+         !ParseDigest(settingsSha256, settingsExpected) ||
+         !SameParentDirectory(dstPath, settingsDstPath))) {
         LocalFree(argv);
         return 2;
     }
 
     WCHAR bakPath[UPDATER_PATH_CAP], newPath[UPDATER_PATH_CAP], lockPath[UPDATER_PATH_CAP];
+    WCHAR settingsBakPath[UPDATER_PATH_CAP], settingsNewPath[UPDATER_PATH_CAP];
+    WCHAR defaultSettingsExe[UPDATER_PATH_CAP];
+    WCHAR archSettingsExe[UPDATER_PATH_CAP];
+    defaultSettingsExe[0] = L'\0';
+    archSettingsExe[0] = L'\0';
     unsigned long pid = GetCurrentProcessId();
     if (_snwprintf_s(bakPath, UPDATER_PATH_CAP, _TRUNCATE, L"%ls.bak.%lu", dstPath, pid) < 0 ||
         _snwprintf_s(newPath, UPDATER_PATH_CAP, _TRUNCATE, L"%ls.new.%lu", dstPath, pid) < 0 ||
         _snwprintf_s(lockPath, UPDATER_PATH_CAP, _TRUNCATE, L"%ls.update-lock", dstPath) < 0) {
         LocalFree(argv);
         return 4;
+    }
+    if (hasSettingsUpdate &&
+        (_snwprintf_s(settingsBakPath, UPDATER_PATH_CAP, _TRUNCATE, L"%ls.bak.%lu", settingsDstPath, pid) < 0 ||
+         _snwprintf_s(settingsNewPath, UPDATER_PATH_CAP, _TRUNCATE, L"%ls.new.%lu", settingsDstPath, pid) < 0)) {
+        LocalFree(argv);
+        return 4;
+    }
+    BuildSiblingPath(dstPath, L"OpenTaskBarSettings.exe", defaultSettingsExe);
+    if (EndsWithIgnoreCase(dstPath, L"-x64.exe")) {
+        BuildSiblingPath(dstPath, L"OpenTaskbarSettings-x64.exe", archSettingsExe);
+    } else if (EndsWithIgnoreCase(dstPath, L"-x86.exe")) {
+        BuildSiblingPath(dstPath, L"OpenTaskbarSettings-x86.exe", archSettingsExe);
     }
 
     // Serialize all updaters for this destination, including Settings and the watcher.
@@ -211,7 +363,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
 
     int result = 3;
     BOOL staged = FALSE;
-    HANDLE source = CreateFileW(srcPath, GENERIC_READ | DELETE, FILE_SHARE_READ, NULL,
+    BOOL settingsStaged = FALSE;
+    HANDLE source = INVALID_HANDLE_VALUE;
+    HANDLE settingsSource = INVALID_HANDLE_VALUE;
+
+    source = CreateFileW(srcPath, GENERIC_READ | DELETE, FILE_SHARE_READ, NULL,
         OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (source == INVALID_HANDLE_VALUE) {
         goto cleanup;
@@ -232,49 +388,103 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
         goto cleanup;
     }
 
-    // Give the dock a chance to restore Explorer and signal a clean exit to its watchdog.
-    // A hung dock or PID mismatch must abort installation.
-    if (!CloseAndWaitPid(settingsPid, dstPath) || !CloseAndWaitPid(dockPid, dstPath)) {
+    if (hasSettingsUpdate) {
+        settingsSource = CreateFileW(settingsSrcPath, GENERIC_READ | DELETE, FILE_SHARE_READ, NULL,
+            OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+        if (settingsSource == INVALID_HANDLE_VALUE) {
+            goto cleanup;
+        }
+        if (GetFileAttributesW(settingsBakPath) != INVALID_FILE_ATTRIBUTES ||
+            GetLastError() != ERROR_FILE_NOT_FOUND) {
+            result = 4;
+            goto cleanup;
+        }
+        HANDLE settingsOutput = CreateFileW(settingsNewPath, GENERIC_WRITE, 0, NULL, CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL, NULL);
+        if (settingsOutput == INVALID_HANDLE_VALUE) {
+            goto cleanup;
+        }
+        settingsStaged = TRUE;
+        BOOL settingsVerified = StagePayload(settingsSource, settingsOutput, settingsExpected);
+        CloseHandle(settingsOutput);
+        if (!settingsVerified) {
+            goto cleanup;
+        }
+    }
+
+    // Give both Settings (OpenTaskBarSettings.exe or legacy OpenTaskBar.exe) and the dock
+    // a chance to exit cleanly and signal the watchdog before swapping executables.
+    LPCWSTR settingsMatch = hasSettingsUpdate ? settingsDstPath : defaultSettingsExe;
+    LPCWSTR settingsArchMatch = hasSettingsUpdate ? NULL : archSettingsExe;
+    if (!CloseAndWaitPid(settingsPid, settingsMatch, dstPath, settingsArchMatch) ||
+        (dockPid != 0 && !CloseAndWaitPid(dockPid, dstPath, NULL, NULL))) {
         result = 7;
         goto cleanup;
     }
 
     result = 5;
-    for (int attempt = 0; attempt < SWAP_RETRIES; attempt++) {
-        if (ReplaceFileW(dstPath, newPath, bakPath, 0, NULL, NULL)) {
-            staged = FALSE;
-            if (LaunchExecutable(dstPath)) {
-                DeleteFileW(bakPath);
-                result = 0;
-                goto cleanup;
+    BOOL dockUsedBak = FALSE;
+    BOOL dockRollbackFailed = FALSE;
+    if (SwapFileWithBackup(dstPath, newPath, bakPath, FALSE, &dockUsedBak, &dockRollbackFailed)) {
+        staged = FALSE;
+        BOOL settingsOk = TRUE;
+        BOOL settingsUsedBak = FALSE;
+        BOOL settingsRollbackFailed = FALSE;
+        if (hasSettingsUpdate) {
+            settingsOk = SwapFileWithBackup(
+                settingsDstPath,
+                settingsNewPath,
+                settingsBakPath,
+                TRUE,
+                &settingsUsedBak,
+                &settingsRollbackFailed
+            );
+            if (settingsOk) {
+                settingsStaged = FALSE;
             }
-            result = 6;
-            if (!MoveFileExW(bakPath, dstPath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-                result = 8;
-                goto cleanup;
+        }
+        if (settingsOk && LaunchExecutable(dstPath)) {
+            if (dockUsedBak) DeleteFileW(bakPath);
+            if (settingsUsedBak) DeleteFileW(settingsBakPath);
+            result = 0;
+            goto cleanup;
+        }
+        result = settingsOk ? 6 : 5;
+        if (settingsUsedBak) {
+            if (!MoveFileExW(settingsBakPath, settingsDstPath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+                settingsRollbackFailed = TRUE;
             }
-            break;
+        } else if (hasSettingsUpdate && !settingsStaged) {
+            DeleteFileW(settingsDstPath);
         }
-        DWORD error = GetLastError();
-        if (error == ERROR_UNABLE_TO_MOVE_REPLACEMENT_2) {
-            // ReplaceFile can move the original to the backup before reporting failure.
-            if (!MoveFileExW(bakPath, dstPath, MOVEFILE_WRITE_THROUGH)) {
-                result = 8;
-                goto cleanup;
-            }
-            break;
+        if (dockUsedBak &&
+            !MoveFileExW(bakPath, dstPath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            result = 8;
+            goto cleanup;
         }
-        if (error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION &&
-            error != ERROR_ACCESS_DENIED && error != ERROR_USER_MAPPED_FILE) {
-            break;
+        if (settingsRollbackFailed) {
+            result = 8;
+            goto cleanup;
         }
-        Sleep(SWAP_SLEEP_MS);
+    } else if (dockRollbackFailed) {
+        result = 8;
+        goto cleanup;
     }
     LaunchExecutable(dstPath);
 
 cleanup:
     if (staged) {
         DeleteFileW(newPath);
+    }
+    if (settingsStaged) {
+        DeleteFileW(settingsNewPath);
+    }
+    if (settingsSource != INVALID_HANDLE_VALUE) {
+        if (result == 0) {
+            FILE_DISPOSITION_INFO disposition = {TRUE};
+            SetFileInformationByHandle(settingsSource, FileDispositionInfo, &disposition, sizeof(disposition));
+        }
+        CloseHandle(settingsSource);
     }
     if (source != INVALID_HANDLE_VALUE) {
         if (result == 0) {

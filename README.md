@@ -98,7 +98,8 @@ git clone https://github.com/alztrk/opentaskbar.git
 cd opentaskbar
 
 cargo run --bin OpenTaskBar                 # start the dock
-cargo run --bin OpenTaskBar -- --settings   # open Settings only
+cargo run --bin OpenTaskBarSettings         # open Settings directly
+cargo run --bin OpenTaskBar -- --settings   # compatibility: delegates to OpenTaskBarSettings
 
 # Dev and test builds keep only line tables for workspace crates and no debug
 # info for dependencies (see `[profile.dev]`). For a full debugger session use:
@@ -186,7 +187,8 @@ The built-in catalog is generated from `crates/opentaskbar-app/src/widgets/regis
 | :--- | :--- |
 | `opentaskbar-core` | Settings schema, i18n (14 catalogs), paths, logging, deterministic logic |
 | `opentaskbar-shell` | Taskbar journal, AppBar reservation, flyout repositioning, watchdog |
-| `opentaskbar-app` | DirectComposition dock and GPUI Settings UI, widget catalog, Win32 platform layer |
+| `opentaskbar-app` | Zero-GPUI DirectComposition dock (`OpenTaskBar.exe`), widget catalog, design tokens, Win32 platform layer |
+| `opentaskbar-settings` | On-demand GPUI Settings UI (`OpenTaskBarSettings.exe`), controls, theme editor, search catalog |
 
 Bundled resources live in `resources/fonts/`, `resources/assets/` and `resources/themes/`; the root also holds `packaging/msix/`, `scripts/`, `tests/reference/locales/` and `tools/watchdog/`. User guides are in `docs/guides/`, engineering notes in `docs/development/`. CI lives in `.github/workflows/`: `ci.yml` (fmt, clippy, tests, release build), `rust-ci.yml` (watchdog/x86 and locale gates) and `release.yml` (packaging with SLSA attestation and an optional VirusTotal scan).
 

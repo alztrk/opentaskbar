@@ -292,11 +292,8 @@ pub fn control_min_height(base_height: f32, text_base_size: f32, vertical_inset:
 mod tests;
 
 // ---- Bundled assets (WS-F) ----
-use std::borrow::Cow;
 
-use gpui::{App, AssetSource, SharedString};
-
-/// Inter family name exposed to GPUI styles.
+/// Inter family name exposed to GPUI styles and DirectWrite.
 pub const INTER_FAMILY: &str = "Inter";
 
 pub const FONT_REGULAR: &[u8] =
@@ -330,12 +327,6 @@ pub fn inter_font_file(weight: u16) -> Option<&'static str> {
 pub fn inter_family_for_weight(weight: u16) -> &'static str {
     debug_assert!(INTER_WEIGHTS.contains(&weight), "unsupported Inter weight");
     INTER_FAMILY
-}
-
-/// Registers Inter with GPUI. Call once from app startup before creating windows.
-pub fn load_bundled_fonts(cx: &mut App) -> gpui::Result<()> {
-    let fonts = bundled_fonts().into_iter().map(Cow::Borrowed).collect();
-    cx.text_system().add_fonts(fonts)
 }
 
 pub const FLAG_LOCALES: [&str; 14] = [
@@ -744,36 +735,29 @@ pub fn widget_pack_path(id: &str) -> &'static str {
     embedded_path(&format!("themes/{id}/widgets/pack.json"))
 }
 
-/// Embedded asset source. Pass to `gpui::Application::with_assets(EmbeddedAssets)`.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct EmbeddedAssets;
+/// Looks up an embedded asset by normalized forward-slash path.
+pub fn embedded_asset_bytes(path: &str) -> Option<&'static [u8]> {
+    let key = path.replace('\\', "/");
+    EMBEDDED_ASSETS
+        .iter()
+        .find(|(candidate, _)| *candidate == key)
+        .map(|(_, bytes)| *bytes)
+}
 
-impl AssetSource for EmbeddedAssets {
-    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        let key = path.replace('\\', "/");
-        let bytes: Option<&'static [u8]> = EMBEDDED_ASSETS
-            .iter()
-            .find(|(candidate, _)| *candidate == key)
-            .map(|(_, bytes)| *bytes);
-        Ok(bytes.map(Cow::Borrowed))
-    }
-
-    fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
-        let prefix = path.replace('\\', "/");
-        let prefix = prefix.trim_end_matches('/');
-        let entries: Vec<SharedString> = all_paths()
-            .into_iter()
-            .filter(|candidate| {
-                prefix.is_empty()
-                    || candidate.starts_with(&format!("{prefix}/"))
-                    || candidate
-                        .strip_prefix(prefix)
-                        .is_some_and(|rest| rest.starts_with('/'))
-            })
-            .map(SharedString::from)
-            .collect();
-        Ok(entries)
-    }
+/// Lists all embedded asset paths underneath `path` (or all paths when empty).
+pub fn list_embedded_assets(path: &str) -> Vec<&'static str> {
+    let prefix = path.replace('\\', "/");
+    let prefix = prefix.trim_end_matches('/');
+    all_paths()
+        .into_iter()
+        .filter(|candidate| {
+            prefix.is_empty()
+                || candidate.starts_with(&format!("{prefix}/"))
+                || candidate
+                    .strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
+        .collect()
 }
 
 #[cfg(test)]

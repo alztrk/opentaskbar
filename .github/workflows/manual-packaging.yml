@@ -150,7 +150,9 @@ jobs:
         with:
           key: release-${{ matrix.target }}
       - shell: bash
-        run: cargo build --locked -p opentaskbar-app --release --target ${{ matrix.target }}
+        run: |
+          cargo build --locked -p opentaskbar-app --release --target ${{ matrix.target }}
+          cargo build --locked -p opentaskbar-settings --release --target ${{ matrix.target }}
 
   msix:
     needs: authorize

@@ -7,8 +7,8 @@ OpenTaskbar ships three ways to run the dock. All of them work on Windows 10
 | :--- | :--- | :--- |
 | `OpenTaskbar-vX.Y.Z-stable-win-x64.msi` | Per-user installer (x64) | Most people; choose any install folder |
 | `OpenTaskbar-vX.Y.Z-stable-win-x86.msi` | Per-user installer (32-bit Windows) | 32-bit systems |
-| `OpenTaskbar-vX.Y.Z-stable-win-x64.exe` | Portable executable | No install at all; run from any folder |
-| `OpenTaskbar-vX.Y.Z-stable-win-x64.zip` | Portable EXE + README + LICENSE | Archiving, Scoop, manual deployment |
+| `OpenTaskbar-vX.Y.Z-stable-win-x64.zip` | Portable archive (`OpenTaskBar.exe` + `OpenTaskBarSettings.exe` + README + LICENSE) | No install at all; extract and run from any folder, archiving, Scoop |
+| `OpenTaskbar-vX.Y.Z-stable-win-x64.exe` | Standalone dock-only executable | Legacy in-place updater compatibility (does not include `OpenTaskBarSettings.exe`) |
 | `OpenTaskbar_X.Y.Z.0_{x64,x86}.msix` | Store-ready package | Store / sideloading workflows |
 
 Downloads are on the [releases page](https://github.com/alztrk/opentaskbar/releases).
@@ -81,12 +81,14 @@ scoop install opentaskbar
 
 ## Troubleshooting
 
-- **Windows SmartScreen warns about an unsigned installer.** The project generates unsigned MSIX packages for Store submission; Microsoft Store signs distributed packages. Community MSI and portable EXE files are unsigned.
+- **Windows SmartScreen warns about an unsigned installer.** The project generates unsigned MSIX packages for Store submission; Microsoft Store signs distributed packages. Community MSI and portable ZIP/EXE files are unsigned.
   Verify the download source and compare its SHA-256 with `checksums.txt` before deciding whether to run it.
 - **"Destination Folder" is greyed out during repair/uninstall.** That is
   expected; the folder is restored from the recorded value. To move the app,
   uninstall it and install again into the new folder.
 - **The dock disappeared.** Run `OpenTaskbar.exe --restore`, or simply restart
   OpenTaskbar; the native taskbar is restored automatically when the app exits.
-- **I want no installer at all.** Use the portable EXE from the same release;
-  it behaves identically and has its own update check.
+- **I want no installer at all.** Download and extract the portable `.zip` archive
+  from the same release; it ships both `OpenTaskBar.exe` and
+  `OpenTaskBarSettings.exe` and has its own update check. (The standalone `.exe`
+  asset is dock-only and kept for legacy updater compatibility.)

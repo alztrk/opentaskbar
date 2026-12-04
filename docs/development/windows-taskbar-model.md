@@ -4,7 +4,7 @@
 > Audit "hangi senaryoları test etmeliyiz?" sorusunu cevaplar; bu döküman "Windows gerçekte nasıl çalışıyor ve
 > Rust uygulaması hangi mekanizmalara dayanıyor?" sorusunu cevaplar.
 >
-> Uygulama Rust-only'dır: kök workspace `Cargo.toml` + `crates/{opentaskbar-core,opentaskbar-shell,opentaskbar-app}`.
+> Uygulama Rust-only'dır: kök workspace `Cargo.toml` + `crates/{opentaskbar-core,opentaskbar-shell,opentaskbar-app,opentaskbar-settings}`.
 > Kaynaklar en sonda listelenmiştir. Belgelenmemiş davranışlar (`SetWindowBand`, `SHELLTRAYDATA` ofsetleri,
 > Win11 `TaskbarCreated` değişimi) her Windows sürüm yükseltmesinde yeniden doğrulanmalıdır.
 
@@ -93,7 +93,7 @@ Değer değişmediyse `SetWindowPos` çağrısını atlamak gerekir; aksi halde 
 | Shell oturumu / `TaskbarCreated` | `crates/opentaskbar-shell/src/session.rs` | Kayıtlı mesaj, `wParam` kaynak etiketi (self/restore), idempotent yeniden kurulum |
 | Pencere takibi ve kuralları | `crates/opentaskbar-shell/src/tracker.rs`, `window_rules.rs` | Taskbar düğmesi olan gerçek uygulama pencereleri, cloak/hidden/sahip filtreleri |
 | Auto-hide / fullscreen | `crates/opentaskbar-app/src/dock/{mod,autohide,shell_buttons,messages,run}.rs`, `dock/layout.rs`, `platform/win32.rs` | Per-monitör 500 ms fullscreen taraması, shell overlay filtresi, flyout açıkken görünür kalma |
-| DirectComposition dock ve GPUI ayarlar | `crates/opentaskbar-app/src/dock/`, `ui/`, `widgets/` | Fisheye, sürükle-bırak, 22 katalog widget'ı, on-demand GPUI Settings penceresi |
+| DirectComposition dock ve GPUI ayarlar | `crates/opentaskbar-app/src/{dock,ui,widgets}/`, `crates/opentaskbar-settings/src/` | Fisheye, sürükle-bırak, 23 katalog widget'ı, ayrı `OpenTaskBarSettings.exe` sürecinde on-demand GPUI Settings penceresi |
 | Paylaşılan veri | `crates/opentaskbar-core/src/paths.rs` | `%LOCALAPPDATA%\OpenTaskbar`: `settings.json`, `log.txt`, `Themes\`, `secrets\`, journal'lar |
 | Deterministik kontroller | `crates/opentaskbar-core/tests/` | `shell_recovery.rs`, `production_seams.rs`, `i18n_parity.rs`, `dock_layout_extra.rs`, diğer sözleşme testleri |
 

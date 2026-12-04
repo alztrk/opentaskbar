@@ -73,7 +73,7 @@ use crate::platform::hud_monitor::{HudEvent, HudMonitor};
 use crate::platform::notification_listener::{IslandNotification, NotificationMirror};
 use crate::platform::privacy_dots::PrivacyProbe;
 use crate::platform::win32::{self, ForegroundProbe, MonitorInfo, WidgetContextAction};
-use crate::ui::settings as settings_ui;
+use crate::ui::settings_process as settings_ui;
 use crate::widgets::{self, IslandDetailSpec, WidgetRuntime, registry};
 
 // All geometry comes from the reference vectors in `opentaskbar_core::dynamic_island::geometry`.

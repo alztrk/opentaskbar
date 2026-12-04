@@ -89,6 +89,7 @@ fn check_source_rules(root: &Path, errors: &mut Vec<String>) {
         "opentaskbar-platform",
         "opentaskbar-widgets",
         "opentaskbar-app",
+        "opentaskbar-settings",
     ] {
         rust_files(
             &root.join("crates").join(crate_name).join("src"),
@@ -104,10 +105,11 @@ fn check_source_rules(root: &Path, errors: &mut Vec<String>) {
             continue;
         }
         let normalized = file.to_string_lossy().replace('\\', "/");
-        let is_gpui_ui = normalized.contains("/crates/opentaskbar-app/src/ui/");
+        let is_gpui_ui = normalized.contains("/crates/opentaskbar-settings/src/ui/");
         let is_focus_module =
-            normalized.ends_with("/crates/opentaskbar-app/src/ui/components/focus.rs");
-        let is_ui_components = normalized.contains("/crates/opentaskbar-app/src/ui/components/");
+            normalized.ends_with("/crates/opentaskbar-settings/src/ui/components/focus.rs");
+        let is_ui_components =
+            normalized.contains("/crates/opentaskbar-settings/src/ui/components/");
         for (index, line) in text.lines().enumerate() {
             let trimmed = line.trim();
             if trimmed.starts_with("//") {

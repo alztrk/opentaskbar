@@ -16,18 +16,17 @@ fn all_assets_embedded() {
 
 #[test]
 fn asset_source_lists_and_loads_every_path() {
-    let assets = EmbeddedAssets;
     let paths = all_paths();
     for path in paths {
-        assert!(assets.load(path).unwrap().is_some(), "missing {path}");
+        assert!(embedded_asset_bytes(path).is_some(), "missing {path}");
     }
-    assert_eq!(assets.list("themes").unwrap().len(), 26);
-    assert_eq!(assets.list("flags").unwrap().len(), 16 + 249);
+    assert_eq!(list_embedded_assets("themes").len(), 26);
+    assert_eq!(list_embedded_assets("flags").len(), 16 + 249);
     for (code, _) in crate::platform::country_city::COUNTRIES {
         assert!(
-            assets.load(&format!("flags/{code}.png")).unwrap().is_some(),
+            embedded_asset_bytes(&format!("flags/{code}.png")).is_some(),
             "missing bundled flag for {code}"
         );
     }
-    assert!(assets.load("flags/xx-XX.png").unwrap().is_none());
+    assert!(embedded_asset_bytes("flags/xx-XX.png").is_none());
 }

@@ -22,10 +22,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{Map, Value};
 use zip::write::SimpleFileOptions;
 
-use gpui::AssetSource;
 use image::{Rgba, RgbaImage};
 
-use crate::design::fonts::{BUNDLED_THEME_IDS, EmbeddedAssets};
+use crate::design::fonts::{BUNDLED_THEME_IDS, embedded_asset_bytes, list_embedded_assets};
 use crate::design::tokens::{CornerRadius, Gradient, Rgba as TokenRgba, TokenMap};
 use crate::design::widget_pack::{WidgetPackManifest, WidgetTokenResolution};
 
@@ -770,8 +769,7 @@ pub fn root() -> PathBuf {
 pub fn install_bundled() -> Result<usize, String> {
     let destination_root = root();
     fs::create_dir_all(&destination_root).map_err(|e| e.to_string())?;
-    let assets = EmbeddedAssets;
-    let paths = assets.list("themes").map_err(|e| e.to_string())?;
+    let paths = list_embedded_assets("themes");
     if paths.is_empty() {
         return Err("No built-in theme resources were found.".into());
     }
@@ -793,11 +791,9 @@ pub fn install_bundled() -> Result<usize, String> {
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let bytes = assets
-            .load(path.as_ref())
-            .map_err(|e| e.to_string())?
+        let bytes = embedded_asset_bytes(path)
             .ok_or_else(|| format!("Built-in theme resource '{path}' is missing."))?;
-        fs::write(&destination, bytes.as_ref()).map_err(|e| e.to_string())?;
+        fs::write(&destination, bytes).map_err(|e| e.to_string())?;
         installed += 1;
     }
     Ok(installed)

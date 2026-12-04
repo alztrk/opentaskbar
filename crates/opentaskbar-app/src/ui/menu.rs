@@ -69,7 +69,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use opentaskbar_core::settings::{DockSettings, SurfaceBackground, clear_crystal_tint_alpha};
 
-use super::components::{StepMode, step_index};
+use super::input_helpers::{StepMode, step_index};
 use super::{ModalStep, modal_loop, register_popup_class};
 use crate::design::fonts;
 use crate::design::icons::{self, AppIcon};

@@ -74,7 +74,8 @@ pub fn ensure_registered() -> bool {
             (value.len() * 2) as u32,
         );
         if let Ok(exe) = std::env::current_exe() {
-            let icon = wide(&exe.to_string_lossy());
+            let dock_exe = crate::settings_exe::resolve_dock_executable(&exe);
+            let icon = wide(&dock_exe.to_string_lossy());
             let name = wide("IconUri");
             let _ = RegSetValueExW(
                 key,

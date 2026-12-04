@@ -8,8 +8,7 @@ fn built_in_ids_and_install_manifest_count() {
     assert_eq!(built_in_ids().len(), 12);
     assert!(is_built_in_theme("Tokyo-Night"));
     assert!(!is_built_in_theme("unknown"));
-    let assets = EmbeddedAssets;
-    assert_eq!(assets.list("themes").unwrap().len(), 26);
+    assert_eq!(list_embedded_assets("themes").len(), 26);
     for id in built_in_ids() {
         let manifest = ThemePack::load(&Path::new(crate::resource!("themes")).join(id))
             .unwrap_or_else(|e| panic!("{id}: {e}"));
