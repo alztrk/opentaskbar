@@ -1,5 +1,10 @@
 [build]
 target-dir = "artifacts/cargo"
+# sccache caches rustc and C/C++ (cl.exe) compilations across target dirs, so a
+# fresh build reuses work instead of recompiling the dependency graph. Requires
+# sccache on PATH (https://github.com/mozilla/sccache); CI installs it and local
+# development is strongly encouraged to. Set RUSTC_WRAPPER="" to bypass.
+rustc-wrapper = "sccache"
 
 [alias]
 xtask = "run --locked --quiet -p opentaskbar-xtask --"

@@ -7,11 +7,6 @@ on:
     branches: [master]
   pull_request:
   workflow_dispatch:
-    inputs:
-      compiler_cache:
-        description: Test sccache with GitHub Actions cache
-        type: boolean
-        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -26,6 +21,8 @@ env:
   CARGO_PROFILE_TEST_DEBUG: "0"
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: always
+  # sccache keeps its compilation cache in the GitHub Actions cache.
+  SCCACHE_GHA_ENABLED: "true"
 
 jobs:
   changes:
@@ -86,16 +83,14 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: windows-x64-clippy-nosymbols-${{ inputs.compiler_cache || false }}
+          key: windows-x64-clippy-nosymbols
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/master' }}
 
-      - name: Set up experimental compiler cache
-        if: github.event_name == 'workflow_dispatch' && inputs.compiler_cache
+      - name: Set up compiler cache
         uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
 
-      - name: Enable experimental compiler cache
-        if: github.event_name == 'workflow_dispatch' && inputs.compiler_cache
+      - name: Enable compiler cache
         run: |
           "RUSTC_WRAPPER=sccache" >> $env:GITHUB_ENV
           "SCCACHE_GHA_ENABLED=true" >> $env:GITHUB_ENV
@@ -104,7 +99,7 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Compiler cache statistics
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.compiler_cache
+        if: always()
         run: sccache --show-stats
 
   rust-tests:
@@ -126,16 +121,14 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: windows-x64-tests-nosymbols-${{ inputs.compiler_cache || false }}
+          key: windows-x64-tests-nosymbols
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/master' }}
 
-      - name: Set up experimental compiler cache
-        if: github.event_name == 'workflow_dispatch' && inputs.compiler_cache
+      - name: Set up compiler cache
         uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
 
-      - name: Enable experimental compiler cache
-        if: github.event_name == 'workflow_dispatch' && inputs.compiler_cache
+      - name: Enable compiler cache
         run: |
           "RUSTC_WRAPPER=sccache" >> $env:GITHUB_ENV
           "SCCACHE_GHA_ENABLED=true" >> $env:GITHUB_ENV
@@ -144,7 +137,7 @@ jobs:
         run: cargo test --workspace
 
       - name: Compiler cache statistics
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.compiler_cache
+        if: always()
         run: sccache --show-stats
 
   rust-build:
@@ -166,16 +159,14 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: windows-x64-build-nosymbols-${{ inputs.compiler_cache || false }}
+          key: windows-x64-build-nosymbols
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/master' }}
 
-      - name: Set up experimental compiler cache
-        if: github.event_name == 'workflow_dispatch' && inputs.compiler_cache
+      - name: Set up compiler cache
         uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
 
-      - name: Enable experimental compiler cache
-        if: github.event_name == 'workflow_dispatch' && inputs.compiler_cache
+      - name: Enable compiler cache
         run: |
           "RUSTC_WRAPPER=sccache" >> $env:GITHUB_ENV
           "SCCACHE_GHA_ENABLED=true" >> $env:GITHUB_ENV
@@ -188,7 +179,7 @@ jobs:
         run: cargo xtask gate i18n
 
       - name: Compiler cache statistics
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.compiler_cache
+        if: always()
         run: sccache --show-stats
 
       - name: Upload Cargo timing report
@@ -221,6 +212,9 @@ jobs:
           cache-on-failure: true
           key: msrv-1.95
           cache-bin: true
+
+      - name: Set up compiler cache
+        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
 
       - name: Build with the declared MSRV
         run: cargo +1.95 check --workspace --all-targets
@@ -258,6 +252,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: linux-xtask
+
+      - name: Set up compiler cache
+        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+
       - name: Native release and target CLI regression checks
         run: |
           cargo test --locked -p opentaskbar-xtask release::

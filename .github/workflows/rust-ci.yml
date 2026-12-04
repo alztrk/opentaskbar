@@ -52,6 +52,8 @@ env:
   CARGO_PROFILE_TEST_DEBUG: "0"
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: always
+  # sccache keeps its compilation cache in the GitHub Actions cache.
+  SCCACHE_GHA_ENABLED: "true"
 
 jobs:
   locale-parity:
@@ -69,6 +71,8 @@ jobs:
         with:
           cache-on-failure: true
           key: locale-parity
+      - name: Set up compiler cache
+        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
       - name: Verify frozen reference, Rust catalogs and MSIX languages
         shell: bash
         working-directory: .

@@ -63,6 +63,9 @@ jobs:
           queries: ${{ github.event_name != 'pull_request' && 'security-extended' || '' }}
           build-mode: manual
 
+      - name: Set up compiler cache
+        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+
       - name: Build native watchdog (x64)
         run: cargo build --locked -p opentaskbar-shell --target-dir artifacts/tmp/watchdog-codeql
 

@@ -39,6 +39,10 @@ concurrency:
   group: manual-packaging-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  # sccache keeps its compilation cache in the GitHub Actions cache.
+  SCCACHE_GHA_ENABLED: "true"
+
 jobs:
   authorize:
     name: Authorize repository owner
@@ -77,6 +81,9 @@ jobs:
         with:
           key: i686-embedded-watchdog
 
+      - name: Set up compiler cache
+        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+
       # Cargo runs crates/opentaskbar-shell/build.rs, which builds the watchdog
       # for this target, validates its PE machine, and embeds it in the app EXE.
       - name: Verify x86 portable EXE (embedded watchdog included)
@@ -108,6 +115,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: msi-installer-${{ matrix.runtime }}
+
+      - name: Set up compiler cache
+        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
 
       # Reuses the portable EXE built in this job, then checks the MSI itself:
       # ICEs, Destination Folder dialog, per-user scope and a real silent
@@ -149,6 +159,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: release-${{ matrix.target }}
+
+      - name: Set up compiler cache
+        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+
       - shell: bash
         run: |
           cargo build --locked -p opentaskbar --release --target ${{ matrix.target }}
@@ -167,6 +181,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: msix-${{ matrix.runtime }}
+
+      - name: Set up compiler cache
+        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+
       - shell: bash
         run: |
           runtime='${{ matrix.runtime }}'
@@ -197,6 +215,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: native-release-full
+
+      - name: Set up compiler cache
+        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+
       - name: Build and verify complete release
         shell: bash
         run: |
