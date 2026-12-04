@@ -164,8 +164,7 @@ fn build(options: &Options, tag: &str) -> Result<(), String> {
     if !options.skip_target_install {
         println!("rustup target add {target}");
     }
-    println!("cargo build --locked -p opentaskbar-app --release --target {target}");
-    println!("cargo build --locked -p opentaskbar-settings --release --target {target}");
+    println!("cargo build --locked -p opentaskbar --release --target {target}");
     if options.dry_run {
         return Ok(());
     }
@@ -178,10 +177,9 @@ fn build(options: &Options, tag: &str) -> Result<(), String> {
     if !options.skip_target_install {
         execute(&root, Path::new("rustup"), &["target", "add", target])?;
     }
-    // Build the dock and GPUI Settings binaries in separate Cargo invocations so
-    // `gpui`'s feature unification never leaks extra codecs into `OpenTaskBar.exe`.
-    build_crate(&root, "opentaskbar-app", target, tag)?;
-    build_crate(&root, "opentaskbar-settings", target, tag)?;
+    // One Cargo invocation builds the single shipped `OpenTaskBar.exe`
+    // (zero-GPUI dock runtime + default-on GPUI Settings UI feature).
+    build_crate(&root, "opentaskbar", target, tag)?;
 
     let cargo_release = root.join("artifacts/cargo").join(target).join("release");
     let output = root.join("artifacts/release");
@@ -198,24 +196,11 @@ fn build(options: &Options, tag: &str) -> Result<(), String> {
         machine,
     )?;
 
-    let settings_destination = output.join(format!("OpenTaskbarSettings-{}.exe", options.arch));
-    stage_binary(
-        &root,
-        &output,
-        &cargo_release.join("OpenTaskBarSettings.exe"),
-        &settings_destination,
-        "portable-settings",
-        &options.arch,
-        machine,
-    )?;
-
     if provenance::commit(&root)? != commit {
         return Err("source changed during portable build".to_owned());
     }
     provenance::record(&root, &dock_destination, &commit, tag, &[])?;
-    provenance::record(&root, &settings_destination, &commit, tag, &[])?;
     println!("Portable executable: {}", dock_destination.display());
-    println!("Settings executable: {}", settings_destination.display());
     Ok(())
 }
 

@@ -1,9 +1,11 @@
-//! On-demand GPUI Settings binary (`OpenTaskBarSettings.exe`).
+//! On-demand GPUI Settings UI library (`opentaskbar_settings`).
 //!
-//! Launched by `OpenTaskBar.exe` (or directly with optional `--settings` /
-//! `--settings-widget <id>` / `--software-render` arguments) so the dock itself
-//! compiles and ships without `gpui`, and closing Settings releases 100% of GPUI
-//! RAM/VRAM back to Windows.
+//! Hosts the full GPUI Settings window. The product binary
+//! (`crates/opentaskbar` -> `OpenTaskBar.exe`) dispatches `--settings` /
+//! `--settings-widget` invocations to [`run`], and the dock spawns a separate
+//! `--settings` process so closing Settings releases 100% of GPUI RAM/VRAM back
+//! to Windows. Building the product binary with `--no-default-features` drops
+//! this crate (and `gpui`) entirely for a dock-only fast build.
 
 // Legacy lint debt in moved settings modules; new code must satisfy the workspace lints.
 #![allow(clippy::duplicated_attributes)]
@@ -13,10 +15,9 @@
 #![allow(clippy::bool_to_int_with_if)]
 // Best-effort filesystem/registration cleanup; failures are intentionally ignored.
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
-#![cfg_attr(windows, windows_subsystem = "windows")]
 // Two `syn` majors and two `windows` majors come from `gpui`; outside this crate's control.
 #![allow(clippy::multiple_crate_versions)]
-// Binary crate hosts pure settings/search helpers exercised by unit tests and `verification_suite`.
+// Library crate hosts pure settings/search helpers exercised by unit tests and `verification_suite`.
 #![allow(dead_code)]
 // Tests exercise failure paths by design: `unwrap`/`expect`/`panic!` keep assertions
 // terse, and `let _ = ...` is best-effort cleanup of temp files/directories.
@@ -33,12 +34,13 @@ mod ui;
 #[path = "../tests/unit/verification_suite.rs"]
 mod verification_suite;
 
-fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-
+/// Runs the Settings window: applies render mode, DPI awareness, logging, the
+/// panic hook, settings/i18n/fonts, and the palette listener, then opens the
+/// GPUI Settings window and blocks until it closes.
+pub fn run(args: &[String]) {
     #[cfg(windows)]
     {
-        platform::render_mode::apply_cli_args(&args);
+        platform::render_mode::apply_cli_args(args);
         opentaskbar_app::enable_dpi_awareness();
         opentaskbar_core::log::init(opentaskbar_core::paths::rust_log_path());
         std::panic::set_hook(Box::new(|info| {
@@ -62,14 +64,14 @@ fn main() {
 #[cfg(all(test, windows))]
 mod main_tests {
     #[test]
-    fn settings_main_keeps_palette_listener_alive() {
-        let src = include_str!("main.rs");
+    fn settings_run_keeps_palette_listener_alive() {
+        let src = include_str!("lib.rs");
         let prod = src.split("mod main_tests").next().unwrap_or(src);
         assert!(
             prod.contains(
                 "let _palette_listener = opentaskbar_app::apply_startup_context(&settings);"
             ),
-            "settings main must keep the PaletteListener guard alive for process lifetime"
+            "settings run must keep the PaletteListener guard alive for process lifetime"
         );
     }
 }

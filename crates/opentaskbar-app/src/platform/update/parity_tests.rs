@@ -396,7 +396,7 @@ fn build_updater_args_with_settings_includes_settings_payload_flags() {
 }
 
 #[test]
-fn extract_archive_binaries_reads_both_executables_and_rejects_incomplete_zips() {
+fn extract_archive_binaries_reads_single_and_dual_payloads_and_rejects_bad_zips() {
     use std::io::{Cursor, Write};
     use zip::write::SimpleFileOptions;
 
@@ -421,10 +421,17 @@ fn extract_archive_binaries_reads_both_executables_and_rejects_incomplete_zips()
     ]);
     let (dock, settings) = extract_archive_binaries(&valid).expect("both binaries");
     assert_eq!(dock, b"MZdock-payload");
-    assert_eq!(settings, b"MZsettings-payload");
+    assert_eq!(settings.as_deref(), Some(&b"MZsettings-payload"[..]));
 
-    let missing_settings = build_zip(&[("OpenTaskBar.exe", b"MZdock-only")]);
-    assert!(extract_archive_binaries(&missing_settings).is_none());
+    // Single-binary release ZIPs carry only the dock; the Settings payload is optional.
+    let dock_only = build_zip(&[("OpenTaskBar.exe", b"MZdock-only")]);
+    let (dock, settings) = extract_archive_binaries(&dock_only).expect("dock-only ZIP");
+    assert_eq!(dock, b"MZdock-only");
+    assert_eq!(settings, None);
+
+    // The dock binary is required; a ZIP without it is invalid.
+    let missing_dock = build_zip(&[("OpenTaskBarSettings.exe", b"MZsettings")]);
+    assert!(extract_archive_binaries(&missing_dock).is_none());
 
     let bad_magic = build_zip(&[
         ("OpenTaskBar.exe", b"MZdock"),

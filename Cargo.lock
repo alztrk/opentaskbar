@@ -3002,11 +3002,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
+name = "opentaskbar"
+version = "0.3.5-dev"
+dependencies = [
+ "embed-resource",
+ "opentaskbar-app",
+ "opentaskbar-core",
+ "opentaskbar-settings",
+]
+
+[[package]]
 name = "opentaskbar-app"
 version = "0.3.5-dev"
 dependencies = [
  "cc",
- "embed-resource",
  "image",
  "opentaskbar-core",
  "opentaskbar-platform",
@@ -3049,7 +3058,6 @@ dependencies = [
 name = "opentaskbar-settings"
 version = "0.3.5-dev"
 dependencies = [
- "embed-resource",
  "gpui",
  "opentaskbar-app",
  "opentaskbar-core",

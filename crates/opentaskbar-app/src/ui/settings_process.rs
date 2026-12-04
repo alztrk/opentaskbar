@@ -1,11 +1,10 @@
 //! Zero-GPUI Settings process launcher, single-instance focus helper, and IPC contract.
 //!
-//! The dock (`OpenTaskBar.exe`) spawns the companion GPUI Settings binary
-//! (`OpenTaskBarSettings.exe`) from its own installation directory on demand, so the
-//! dock binary never links against `gpui` and Settings frees 100% of GPUI memory on close.
+//! The dock (`OpenTaskBar.exe`) re-invokes itself with `--settings` on demand; the product
+//! binary dispatches that request to the GPUI Settings UI in the child process, so the dock
+//! runtime never links against `gpui` and closing Settings frees 100% of GPUI memory.
 
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Mutex;
 
@@ -19,9 +18,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::platform::win32_helpers::wide;
 
-/// Companion Settings executable name installed alongside `OpenTaskBar.exe`.
+/// Legacy companion Settings executable name, still used by the updater's
+/// dual-binary ZIP updates and the platform sibling-resolution contract.
 pub const SETTINGS_EXE_NAME: &str = "OpenTaskBarSettings.exe";
-/// CLI flag preserved for direct Settings invocation and `OpenTaskBar.exe --settings` forwarding.
+/// CLI flag preserved for direct Settings invocation and `OpenTaskBar.exe --settings` dispatch.
 pub const SETTINGS_ARG: &str = "--settings";
 /// Deep-link CLI flag opening Settings directly on a widget card.
 pub const SETTINGS_WIDGET_ARG: &str = "--settings-widget";
@@ -47,39 +47,6 @@ pub fn is_settings_cli_request(args: &[String]) -> bool {
 // registration, toast activation, and the updater share one implementation;
 // re-exported here to keep the settings-process launch contract in one module.
 pub use opentaskbar_platform::settings_exe::{is_settings_executable, resolve_dock_executable};
-
-/// Resolves the companion Settings executable located beside `current_exe`.
-///
-/// Prefers `OpenTaskBarSettings.exe` in the same directory; when `current_exe` is an
-/// architecture-suffixed staging/portable binary such as `OpenTaskbar-x64.exe`, falls back
-/// to the matching `OpenTaskbarSettings-x64.exe` sibling.
-#[must_use]
-pub fn resolve_settings_executable(current_exe: &Path) -> Option<PathBuf> {
-    let dir = current_exe.parent()?;
-    let standard = dir.join(SETTINGS_EXE_NAME);
-    if standard.is_file() {
-        return Some(standard);
-    }
-    if let Some(stem) = current_exe.file_stem().and_then(OsStr::to_str) {
-        let lower = stem.to_ascii_lowercase();
-        for suffix in ["-x64", "-x86"] {
-            if lower.ends_with(suffix) {
-                let candidate = dir.join(format!("OpenTaskbarSettings{suffix}.exe"));
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Resolves the companion Settings executable beside the running dock process.
-#[must_use]
-pub fn settings_executable_path() -> Option<PathBuf> {
-    let current = std::env::current_exe().ok()?;
-    resolve_settings_executable(&current)
-}
 
 /// Finds a live Settings window owned by another process.
 #[must_use]
@@ -145,16 +112,16 @@ fn track_settings_child(child: Child) {
     }
 }
 
-/// Spawns `OpenTaskBarSettings.exe` with `args` and tracks the child for clean dock shutdown.
+/// Spawns a `--settings` re-invocation of this executable with `args` and tracks the
+/// child for clean dock shutdown. The product binary dispatches the request to the
+/// GPUI Settings UI in the child process, which frees all GPUI memory on close.
 pub fn spawn_settings_with_args<I, S>(args: I) -> bool
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let Some(exe) = settings_executable_path() else {
-        opentaskbar_core::log::error(format!(
-            "Cannot open Settings: sibling {SETTINGS_EXE_NAME} was not found."
-        ));
+    let Ok(exe) = std::env::current_exe() else {
+        opentaskbar_core::log::error("Cannot open Settings: current_exe failed.");
         return false;
     };
     match Command::new(&exe).args(args).spawn() {
@@ -180,35 +147,6 @@ pub fn spawn_settings_window() {
         return;
     }
     let _ = spawn_settings_with_args([SETTINGS_ARG]);
-}
-
-/// Compatibility shim for manual `OpenTaskBar.exe --settings ...` invocations.
-///
-/// Spawns sibling `OpenTaskBarSettings.exe` with the forwarded arguments without tracking
-/// it in the dock child registry, so the caller can exit immediately.
-pub fn forward_settings_cli(args: &[String]) -> bool {
-    let has_widget_target = args
-        .iter()
-        .any(|arg| arg == SETTINGS_WIDGET_ARG || arg.starts_with("--settings-widget="));
-    if !has_widget_target && focus_existing_settings_window() {
-        return true;
-    }
-    let Some(exe) = settings_executable_path() else {
-        opentaskbar_core::log::error(format!(
-            "Cannot forward Settings CLI: sibling {SETTINGS_EXE_NAME} was not found."
-        ));
-        return false;
-    };
-    match Command::new(&exe).args(args).spawn() {
-        Ok(_) => true,
-        Err(error) => {
-            opentaskbar_core::log::error(format!(
-                "Cannot forward Settings CLI ({}): {error}",
-                exe.display()
-            ));
-            false
-        }
-    }
 }
 
 /// Posts `WM_CLOSE` to Settings windows spawned by this dock. Called after the dock message
@@ -274,56 +212,6 @@ pub fn notify_docks_reload() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new(label: &str) -> Self {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let dir = std::env::temp_dir().join(format!(
-                "ot-settings-proc-{label}-{}-{nanos}",
-                std::process::id()
-            ));
-            fs::create_dir_all(&dir).expect("create temp dir");
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    #[test]
-    fn resolves_standard_and_arch_suffixed_settings_siblings() {
-        let tmp = TempDir::new("resolve");
-        let dock_exe = tmp.0.join("OpenTaskBar.exe");
-        fs::write(&dock_exe, b"MZ").expect("dock stub");
-        assert_eq!(resolve_settings_executable(&dock_exe), None);
-
-        let settings_exe = tmp.0.join(SETTINGS_EXE_NAME);
-        fs::write(&settings_exe, b"MZ").expect("settings stub");
-        assert_eq!(
-            resolve_settings_executable(&dock_exe).as_deref(),
-            Some(settings_exe.as_path())
-        );
-
-        let arch_tmp = TempDir::new("resolve-arch");
-        let arch_dock = arch_tmp.0.join("OpenTaskbar-x64.exe");
-        let arch_settings = arch_tmp.0.join("OpenTaskbarSettings-x64.exe");
-        fs::write(&arch_dock, b"MZ").expect("arch dock stub");
-        fs::write(&arch_settings, b"MZ").expect("arch settings stub");
-        assert_eq!(
-            resolve_settings_executable(&arch_dock).as_deref(),
-            Some(arch_settings.as_path())
-        );
-    }
 
     #[test]
     fn recognizes_settings_cli_flags() {

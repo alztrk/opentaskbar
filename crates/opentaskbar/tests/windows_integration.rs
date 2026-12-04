@@ -42,7 +42,7 @@ fn startup_paths_live_in_the_shared_localappdata_folder() {
 
 #[test]
 fn palette_listener_is_not_discarded_in_apply_startup_context() {
-    let src = include_str!("../src/lib.rs");
+    let src = include_str!("../../opentaskbar-app/src/lib.rs");
     let prod = src.split("#[cfg(test)]").next().unwrap_or(src);
     let discarded = ["let _ = ", "design::windows_palette::install_listener()"].concat();
     assert!(
@@ -53,17 +53,15 @@ fn palette_listener_is_not_discarded_in_apply_startup_context() {
         prod.contains("-> design::windows_palette::PaletteListener"),
         "apply_startup_context must return PaletteListener"
     );
-    let main_src = include_str!("../src/main.rs");
-    let main_prod = main_src.split("#[cfg(test)]").next().unwrap_or(main_src);
     assert!(
-        main_prod.contains("let _palette_listener = apply_startup_context(&settings);"),
-        "main must keep the PaletteListener guard alive"
+        prod.contains("let _palette_listener = apply_startup_context(&settings);"),
+        "the dock run must keep the PaletteListener guard alive"
     );
 }
 
 #[test]
 fn main_exits_cleanly_after_teardown() {
-    let src = include_str!("../src/main.rs");
+    let src = include_str!("../../opentaskbar-app/src/lib.rs");
     let prod = src.split("#[cfg(test)]").next().unwrap_or(src);
     assert!(
         prod.contains("platform::start_menu_state::uninstall_hook()"),

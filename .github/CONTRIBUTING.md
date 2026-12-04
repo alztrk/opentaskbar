@@ -22,7 +22,7 @@ cargo build --workspace
 For local release testing, build the app with more codegen units and without thin LTO:
 
 ```pwsh
-cargo build --profile release-fast -p opentaskbar-app
+cargo build --profile release-fast -p opentaskbar
 ```
 
 The executable is written to `artifacts/cargo/release-fast/OpenTaskBar.exe`. Release packaging uses the size-optimized `release` profile.
@@ -92,7 +92,7 @@ Ensure all checks pass before submitting a pull request. Live Windows shell beha
 1. **Focused Changes:** Keep pull requests focused on a single topic. Avoid scope creep or bundling unrelated changes.
 2. **Preserve Compatibility:** Do not introduce breaking configuration or storage format changes without migration safety. User data lives in the shared `%LOCALAPPDATA%\OpenTaskbar\` folder.
 3. **Coding Standards:**
-   - Follow existing architecture: `opentaskbar-core` (settings/i18n/paths), `opentaskbar-shell` (shell journal, taskbar, watchdog), `opentaskbar-app` (zero-GPUI DirectComposition dock, widgets, design tokens, and Win32 platform layer), and `opentaskbar-settings` (on-demand GPUI Settings binary).
+   - Follow existing architecture: `opentaskbar-core` (settings/i18n/paths), `opentaskbar-shell` (shell journal, taskbar, watchdog), `opentaskbar-app` (zero-GPUI DirectComposition dock runtime, widgets, design tokens, and Win32 platform layer), `opentaskbar-settings` (on-demand GPUI Settings UI library), and the `opentaskbar` product binary (the single `OpenTaskBar.exe` dispatching dock vs Settings modes).
    - Use idiomatic Rust with workspace lint settings; keep platform P/Invoke code isolated in the app crate.
    - Write clear, meaningful comments in English explaining *why*, not just *what*.
    - Never commit credentials, personal data, or build artifacts.

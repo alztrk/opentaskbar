@@ -2,18 +2,17 @@
 <!--
   OpenTaskbar MSI authoring (WiX v5, .NET tool 5.0.2).
 
-  The app ships the DirectComposition dock (OpenTaskbar.exe) alongside its
-  on-demand GPUI Settings binary (OpenTaskBarSettings.exe); settings and the
-  watchdog live in %LOCALAPPDATA%\OpenTaskbar\. Therefore the installer is
-  per-user and its default destination is %LOCALAPPDATA%\Programs\OpenTaskbar,
-  but WixUI_InstallDir gives the user a Destination Folder page with Browse, so
+  The app ships a single OpenTaskbar.exe (DirectComposition dock plus its
+  on-demand GPUI Settings UI); settings and the watchdog live in
+  %LOCALAPPDATA%\OpenTaskbar\. Therefore the installer is per-user and its
+  default destination is %LOCALAPPDATA%\Programs\OpenTaskbar, but
+  WixUI_InstallDir gives the user a Destination Folder page with Browse, so
   any writable directory can be chosen. No elevation is required.
 
   Build-time variables (supplied by cargo xtask release msi):
     Platform        - x64 or x86 (selects the matching upgrade/component GUIDs)
     Version         - numeric X.Y.Z.N from the tag (N: 0 dev, 1 stable)
-    Payload         - full path to the portable dock EXE to embed
-    SettingsPayload - full path to the companion GPUI Settings EXE to embed
+    Payload         - full path to the portable EXE to embed
     Readme          - full path to README.md
     License         - full path to LICENSE
     LicenseRtf      - full path to the RTF rendering of LICENSE (WixUILicenseRtf)
@@ -25,7 +24,6 @@
   <?if $(var.Platform) = x64 ?>
     <?define UpgradeCode = "{704ED8E7-19EB-4490-95F8-71534A140DA2}" ?>
     <?define ExeGuid = "{D67B772F-A294-48D7-83C5-E4D86BD7D9C0}" ?>
-    <?define SettingsExeGuid = "{A4D9B831-3E7B-4C5A-9A2E-81C6F4D72B90}" ?>
     <?define ReadmeGuid = "{729ADD2B-6CFF-4CA1-B453-691041E62233}" ?>
     <?define LicenseGuid = "{64EC5ADB-A5EB-4ABE-A066-66F34546F55D}" ?>
     <?define ShortcutGuid = "{EA8F7643-5569-4281-8D6A-975E4F5A4CF3}" ?>
@@ -33,7 +31,6 @@
   <?elseif $(var.Platform) = x86 ?>
     <?define UpgradeCode = "{6E10C590-7AFE-4F1F-98F4-B0EB217EF2C5}" ?>
     <?define ExeGuid = "{C2EBA9C8-B68B-429B-A46F-CADF3F01A8AD}" ?>
-    <?define SettingsExeGuid = "{F2C6E194-8B35-4A1D-B7C2-5E90D3A81F44}" ?>
     <?define ReadmeGuid = "{EF4DB804-583E-473B-AF2F-2D28E5AE5A62}" ?>
     <?define LicenseGuid = "{1370D350-2DCA-41F6-9A44-4D826050AA51}" ?>
     <?define ShortcutGuid = "{B285F504-4FBE-4DB6-8156-EDEF726F1962}" ?>
@@ -114,11 +111,6 @@
         <RegistryValue Root="HKCU" Key="Software\OpenTaskbar\MSI\$(var.Platform)"
                        Name="InstallFolder" Type="string" Value="[INSTALLFOLDER]" KeyPath="no" />
       </Component>
-      <Component Id="SettingsExecutable" Guid="$(var.SettingsExeGuid)">
-        <File Id="OpenTaskBarSettingsExe" Source="$(var.SettingsPayload)" Name="OpenTaskBarSettings.exe" KeyPath="no" />
-        <RegistryValue Root="HKCU" Key="Software\OpenTaskbar\MSI\$(var.Platform)\Files"
-                       Name="OpenTaskBarSettings.exe" Type="integer" Value="1" KeyPath="yes" />
-      </Component>
       <Component Id="AppReadme" Guid="$(var.ReadmeGuid)">
         <File Id="ReadmeFile" Source="$(var.Readme)" Name="README.md" KeyPath="no" />
         <RegistryValue Root="HKCU" Key="Software\OpenTaskbar\MSI\$(var.Platform)\Files"
@@ -171,7 +163,6 @@
 
     <Feature Id="Main" Title="OpenTaskbar" Level="1">
       <ComponentRef Id="AppExecutable" />
-      <ComponentRef Id="SettingsExecutable" />
       <ComponentRef Id="AppReadme" />
       <ComponentRef Id="AppLicense" />
       <ComponentRef Id="StartMenuShortcut" />

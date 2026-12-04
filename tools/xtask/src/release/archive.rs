@@ -122,20 +122,15 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
     let stage = super::workspace::Stage::new(&root.join("artifacts"), "release-stage")?;
     let output = stage.path();
     for (arch, machine) in [("x64", 0x8664), ("x86", 0x014c)] {
-        for name in [
-            format!("OpenTaskbar-{arch}.exe"),
-            format!("OpenTaskbarSettings-{arch}.exe"),
-        ] {
-            let payload = live.join(&name);
-            super::validate(&payload, machine)?;
-            super::provenance::check(&root, &payload, &commit, &tag, &[])?;
-            fs::copy(&payload, output.join(name)).map_err(|error| error.to_string())?;
-        }
+        let name = format!("OpenTaskbar-{arch}.exe");
+        let payload = live.join(&name);
+        super::validate(&payload, machine)?;
+        super::provenance::check(&root, &payload, &commit, &tag, &[])?;
+        fs::copy(&payload, output.join(name)).map_err(|error| error.to_string())?;
     }
     let mut assets = Vec::new();
     for arch in ["x64", "x86"] {
         let source = output.join(format!("OpenTaskbar-{arch}.exe"));
-        let settings_source = output.join(format!("OpenTaskbarSettings-{arch}.exe"));
         let base = format!("OpenTaskbar-{tag}-win-{arch}");
         let exe = output.join(format!("{base}.exe"));
         let zip = output.join(format!("{base}.zip"));
@@ -144,7 +139,6 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
             &zip,
             &[
                 ("OpenTaskBar.exe", &source),
-                ("OpenTaskBarSettings.exe", &settings_source),
                 ("README.md", &root.join("README.md")),
                 ("LICENSE", &root.join("LICENSE")),
             ],
@@ -153,7 +147,7 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
         assets.push(asset(&zip, arch, "rust-archive")?);
         let msi = root.join("artifacts/msi-rust").join(format!("{base}.msi"));
         if msi.is_file() {
-            super::provenance::check(&root, &msi, &commit, &tag, &[&source, &settings_source])?;
+            super::provenance::check(&root, &msi, &commit, &tag, &[&source])?;
             let destination = output.join(format!("{base}.msi"));
             fs::copy(&msi, &destination).map_err(|e| e.to_string())?;
             assets.push(asset(&destination, arch, "rust-installer")?);
@@ -165,14 +159,7 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
         let source = root.join("artifacts/msix-rust").join(&name);
         if source.is_file() {
             let payload = output.join(format!("OpenTaskbar-{arch}.exe"));
-            let settings_payload = output.join(format!("OpenTaskbarSettings-{arch}.exe"));
-            super::provenance::check(
-                &root,
-                &source,
-                &commit,
-                &tag,
-                &[&payload, &settings_payload],
-            )?;
+            super::provenance::check(&root, &source, &commit, &tag, &[&payload])?;
             let destination = output.join(name);
             fs::copy(&source, &destination).map_err(|error| error.to_string())?;
             assets.push(asset(&destination, arch, "rust-msix")?);
@@ -382,13 +369,7 @@ pub(super) fn verify_command(args: &[String]) -> Result<(), String> {
         for entry in fs::read_dir(&output).map_err(|error| error.to_string())? {
             let entry = entry.map_err(|error| error.to_string())?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            if matches!(
-                name.as_str(),
-                "OpenTaskbar-x64.exe"
-                    | "OpenTaskbar-x86.exe"
-                    | "OpenTaskbarSettings-x64.exe"
-                    | "OpenTaskbarSettings-x86.exe"
-            ) {
+            if matches!(name.as_str(), "OpenTaskbar-x64.exe" | "OpenTaskbar-x86.exe") {
                 continue;
             }
             if !entry

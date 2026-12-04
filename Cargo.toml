@@ -7,6 +7,7 @@ members = [
   "crates/opentaskbar-widgets",
   "crates/opentaskbar-app",
   "crates/opentaskbar-settings",
+  "crates/opentaskbar",
   "tools/xtask",
 ]
 
@@ -22,9 +23,10 @@ repository = "https://github.com/alztrk/opentaskbar"
 
 [workspace.dependencies]
 cc = "1.11"
-gpui = { version = "0.2.2", default-features = false, features = [
-  "windows-manifest",
-] }
+# gpui's `windows-manifest` feature is intentionally off: the product binary
+# embeds its own identical manifest from `crates/opentaskbar-app/resources`,
+# and lld-link rejects the duplicate MANIFEST resource otherwise.
+gpui = { version = "0.2.2", default-features = false }
 image = { version = "0.25", default-features = false }
 raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }

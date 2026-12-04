@@ -871,7 +871,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex
 }
 
-fn extract_archive_binaries(archive_bytes: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+fn extract_archive_binaries(archive_bytes: &[u8]) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
     use std::io::{Cursor, Read};
 
     let mut zip = zip::ZipArchive::new(Cursor::new(archive_bytes)).ok()?;
@@ -910,7 +910,9 @@ fn extract_archive_binaries(archive_bytes: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> 
         }
         *target_slot = Some(buf);
     }
-    Some((dock_bytes?, settings_bytes?))
+    // The dock binary is required; the Settings companion is optional so
+    // single-binary release ZIPs update without a second payload.
+    Some((dock_bytes?, settings_bytes))
 }
 
 fn verify_expected_digest(bytes: &[u8], sha256_digest: Option<&str>) -> Option<String> {
@@ -940,10 +942,10 @@ fn apply_update(
     let target = target_dock_executable(&current_exe);
     let settings_target = resolve_settings_update_target(&target);
 
-    // When the release provides a verified ZIP archive, update (or self-heal/install) both
-    // OpenTaskBar.exe and OpenTaskBarSettings.exe atomically in one updater transaction.
-    if let (Some(settings_dst), Some(archive_url), Some(archive_digest)) = (
-        settings_target.as_deref(),
+    // When the release provides a verified ZIP archive, update (or self-heal/install)
+    // OpenTaskBar.exe — plus OpenTaskBarSettings.exe when a legacy dual-binary archive
+    // still carries it — atomically in one updater transaction.
+    if let (Some(archive_url), Some(archive_digest)) = (
         release.archive_url.as_deref(),
         release.archive_sha256.as_deref(),
     ) && is_valid_sha256_digest(Some(archive_digest))
@@ -967,7 +969,11 @@ fn apply_update(
         let Some((dock_bytes, settings_bytes)) = extract_archive_binaries(&archive_bytes) else {
             return UpdateOutcome::failure("ErrorUpdateExecutableInvalid", None);
         };
-        if dock_bytes.len() < 1_000_000 || settings_bytes.len() < 1_000_000 {
+        if dock_bytes.len() < 1_000_000
+            || settings_bytes
+                .as_ref()
+                .is_some_and(|bytes| bytes.len() < 1_000_000)
+        {
             return UpdateOutcome::failure("ErrorUpdateSizeInvalid", None);
         }
         if automatic
@@ -977,12 +983,20 @@ fn apply_update(
             return UpdateOutcome::failure("ErrorUpdateFailed", None);
         }
         let dock_hex = sha256_hex(&dock_bytes);
-        let settings_hex = sha256_hex(&settings_bytes);
+        let settings_hex = settings_bytes.as_deref().map(sha256_hex);
+        let staged_settings = match (
+            settings_bytes.as_deref(),
+            settings_hex.as_deref(),
+            settings_target.as_deref(),
+        ) {
+            (Some(bytes), Some(hex), Some(dst)) => Some((bytes, hex, dst)),
+            _ => None,
+        };
         if !stage_and_launch_updater_with_settings(
             &dock_bytes,
             &dock_hex,
             &target,
-            Some((&settings_bytes, &settings_hex, settings_dst)),
+            staged_settings,
             force_elevation,
         ) {
             return UpdateOutcome::failure("ErrorUpdateFailed", None);

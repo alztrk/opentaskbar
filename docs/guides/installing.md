@@ -7,8 +7,8 @@ OpenTaskbar ships three ways to run the dock. All of them work on Windows 10
 | :--- | :--- | :--- |
 | `OpenTaskbar-vX.Y.Z-stable-win-x64.msi` | Per-user installer (x64) | Most people; choose any install folder |
 | `OpenTaskbar-vX.Y.Z-stable-win-x86.msi` | Per-user installer (32-bit Windows) | 32-bit systems |
-| `OpenTaskbar-vX.Y.Z-stable-win-x64.zip` | Portable archive (`OpenTaskBar.exe` + `OpenTaskBarSettings.exe` + README + LICENSE) | No install at all; extract and run from any folder, archiving, Scoop |
-| `OpenTaskbar-vX.Y.Z-stable-win-x64.exe` | Standalone dock-only executable | Legacy in-place updater compatibility (does not include `OpenTaskBarSettings.exe`) |
+| `OpenTaskbar-vX.Y.Z-stable-win-x64.zip` | Portable archive (`OpenTaskBar.exe` + README + LICENSE) | No install at all; extract and run from any folder, archiving, Scoop |
+| `OpenTaskbar-vX.Y.Z-stable-win-x64.exe` | Standalone executable (same single binary) | Legacy in-place updater compatibility |
 | `OpenTaskbar_X.Y.Z.0_{x64,x86}.msix` | Store-ready package | Store / sideloading workflows |
 
 Downloads are on the [releases page](https://github.com/alztrk/opentaskbar/releases).
@@ -89,6 +89,6 @@ scoop install opentaskbar
 - **The dock disappeared.** Run `OpenTaskbar.exe --restore`, or simply restart
   OpenTaskbar; the native taskbar is restored automatically when the app exits.
 - **I want no installer at all.** Download and extract the portable `.zip` archive
-  from the same release; it ships both `OpenTaskBar.exe` and
-  `OpenTaskBarSettings.exe` and has its own update check. (The standalone `.exe`
-  asset is dock-only and kept for legacy updater compatibility.)
+  from the same release; it ships `OpenTaskBar.exe` (dock and Settings in one
+  binary) and has its own update check. (The standalone `.exe` asset is the same
+  single binary, kept for legacy updater compatibility.)

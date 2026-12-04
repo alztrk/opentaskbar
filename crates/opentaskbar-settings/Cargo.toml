@@ -7,9 +7,13 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
-[[bin]]
-name = "OpenTaskBarSettings"
-path = "src/main.rs"
+[lib]
+name = "opentaskbar_settings"
+path = "src/lib.rs"
+# Internal settings crate (`publish = false`, zero rustdoc tests); keep disabled so
+# `cargo test --workspace` does not compile a second non-test `rlib` for 0 doctests.
+# The shipped `OpenTaskBar.exe` binary lives in `crates/opentaskbar`.
+doctest = false
 
 [lints]
 workspace = true
@@ -34,6 +38,3 @@ windows-sys = { workspace = true, features = [
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
-
-[target.'cfg(windows)'.build-dependencies]
-embed-resource = "3.0.12"

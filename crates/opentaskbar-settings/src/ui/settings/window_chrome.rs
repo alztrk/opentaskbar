@@ -47,7 +47,8 @@ pub const NC_SUBCLASS_ID: usize = 0x4F54_4E43; // "OTNC"
 /// Private message (WM_APP range; GPUI only uses WM_USER-based ids) that re-runs
 /// WM_NCCALCSIZE from the message loop after the subclass is installed.
 pub const WM_APP_REFRAME: u32 = WM_APP + 0x0A11;
-/// Application icon resource id embedded in `OpenTaskBarSettings.exe` (`1 ICON "../../opentaskbar-app/resources/OpenTaskBar.ico"`).
+/// Application icon resource id embedded in `OpenTaskBar.exe`
+/// (`crates/opentaskbar-app/resources/opentaskbar.rc`: `1 ICON "OpenTaskBar.ico"`).
 pub const APP_ICON_RESOURCE_ID: usize = 1;
 pub const ERROR_ALREADY_EXISTS: u32 = 183;
 pub const WCA_ACCENT_POLICY: i32 = 19;

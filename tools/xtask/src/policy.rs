@@ -90,6 +90,7 @@ fn check_source_rules(root: &Path, errors: &mut Vec<String>) {
         "opentaskbar-widgets",
         "opentaskbar-app",
         "opentaskbar-settings",
+        "opentaskbar",
     ] {
         rust_files(
             &root.join("crates").join(crate_name).join("src"),

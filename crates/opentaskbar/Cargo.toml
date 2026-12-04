@@ -1,0 +1,32 @@
+[package]
+name = "opentaskbar"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "OpenTaskBar"
+path = "src/main.rs"
+# Product entry point (mode dispatch only, zero tests); `cargo build` and
+# `cargo clippy --workspace --all-targets` still compile and lint `src/main.rs`.
+test = false
+
+[features]
+default = ["settings"]
+# GPUI Settings UI behind the default-on feature; `--no-default-features`
+# drops `opentaskbar-settings` (and the whole `gpui` stack) for dock-only builds.
+settings = ["dep:opentaskbar-settings"]
+
+[lints]
+workspace = true
+
+[dependencies]
+opentaskbar-app = { path = "../opentaskbar-app" }
+opentaskbar-core = { path = "../opentaskbar-core" }
+opentaskbar-settings = { path = "../opentaskbar-settings", optional = true }
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3.0.12"

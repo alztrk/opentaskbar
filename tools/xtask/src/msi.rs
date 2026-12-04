@@ -148,12 +148,6 @@ fn run_smoke_install(
             install_dir.display()
         ));
     }
-    if !install_dir.join("OpenTaskBarSettings.exe").is_file() {
-        return Err(format!(
-            "MSI did not install OpenTaskBarSettings.exe into the custom folder {}.",
-            install_dir.display()
-        ));
-    }
 
     let mut uninstall_cmd = Command::new("msiexec.exe");
     uninstall_cmd.arg("/x").arg(&msi_canonical);
@@ -252,10 +246,6 @@ pub fn run(
         ("WIXUI_INSTALLDIR", "install directory property"),
         ("Scope=\"perUser\"", "per-user install scope"),
         ("Name=\"OpenTaskbar.exe\"", "OpenTaskbar.exe payload"),
-        (
-            "Name=\"OpenTaskBarSettings.exe\"",
-            "OpenTaskBarSettings.exe payload",
-        ),
     ];
     let product_name = format!("Name=\"OpenTaskbar ({architecture})\"");
     let missing: Vec<&str> = required
