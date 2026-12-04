@@ -539,7 +539,12 @@ pub fn run() -> Result<String, Vec<String>> {
     }
 
     let mut files = Vec::new();
-    for crate_name in ["opentaskbar-core", "opentaskbar-app"] {
+    for crate_name in [
+        "opentaskbar-core",
+        "opentaskbar-platform",
+        "opentaskbar-widgets",
+        "opentaskbar-app",
+    ] {
         rust_files(
             &root.join("crates").join(crate_name).join("src"),
             &mut files,
@@ -590,7 +595,12 @@ pub fn run() -> Result<String, Vec<String>> {
     }
 
     let mut shell_sources = Vec::new();
-    for crate_name in ["opentaskbar-app", "opentaskbar-shell"] {
+    for crate_name in [
+        "opentaskbar-app",
+        "opentaskbar-platform",
+        "opentaskbar-shell",
+        "opentaskbar-widgets",
+    ] {
         rust_files(
             &root.join("crates").join(crate_name).join("src"),
             &mut shell_sources,
@@ -598,7 +608,7 @@ pub fn run() -> Result<String, Vec<String>> {
     }
     for path in shell_sources {
         let detector = path.ends_with("flyout_reposition/discovery.rs")
-            || path.ends_with("platform/start_menu_state.rs");
+            || path.ends_with("opentaskbar-platform/src/start_menu_state.rs");
         if let Ok(source) = fs::read_to_string(&path) {
             for line in shell_title_dependencies(&source, detector) {
                 errors.push(format!(

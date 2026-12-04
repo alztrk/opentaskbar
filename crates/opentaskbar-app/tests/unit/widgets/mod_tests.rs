@@ -403,14 +403,12 @@ fn bluetooth_summary_pairs_reuse_the_cache_until_the_revision_moves() {
 #[test]
 fn media_runtime_exposes_timeline_position_without_rebuilding_state() {
     let mut runtime = WidgetRuntime::default();
-    let snapshot = telemetry::MediaSessionSnapshot {
-        title: "Song".into(),
-        artist: "Artist".into(),
-        playing: true,
-        position_secs: 10,
-        duration_secs: 100,
-        ..Default::default()
-    };
+    let mut snapshot = telemetry::MediaSessionSnapshot::default();
+    snapshot.title = "Song".into();
+    snapshot.artist = "Artist".into();
+    snapshot.playing = true;
+    snapshot.position_secs = 10;
+    snapshot.duration_secs = 100;
     {
         let mut guard = runtime.media_session.lock().unwrap();
         *guard = snapshot;

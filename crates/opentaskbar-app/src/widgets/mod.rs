@@ -11,6 +11,12 @@
 //!
 //! Folder Stacks and App Groups are dock-only helpers; Show Desktop is a shell action.
 //! User-created widgets are loaded dynamically and are not part of these built-in counts.
+//!
+//! Core widget telemetry providers, media/lyrics state machines, diagnostics,
+//! raw UIA helpers, bounded artwork decoding, hover coordination, ambient
+//! palette extraction, and poll snapshot caching live in the standalone
+//! `opentaskbar-widgets` crate (zero `gpui` dependency) and are re-exported
+//! here alongside the registry/catalog metadata and dock/flyout adapters.
 
 // Public API is re-exported for the dock and UI layers. Most of those re-exports are used by
 // other crates / test harnesses only, so silence `dead_code` at the re-export sites below.
@@ -20,19 +26,48 @@
 pub mod ai_flyout;
 pub mod catalog_ops;
 pub mod custom_widgets;
-pub mod diagnostics;
 pub mod focus_break;
-pub mod hover;
-pub mod lyrics;
-pub mod media_ambient;
-pub mod media_ext;
+mod media_flyout;
 pub mod registry;
 pub mod speedtest;
-pub mod telemetry;
-pub mod uia_raw;
 pub mod widget_icons;
 pub mod widget_screenshot;
-pub mod widget_snapshot;
+
+pub use opentaskbar_widgets::{
+    diagnostics, hover, lyrics, media_ambient, uia_raw, widget_snapshot,
+};
+
+pub mod media_ext {
+    pub use super::media_flyout::build_media_flyout;
+    pub use opentaskbar_widgets::media_ext::*;
+}
+
+pub mod telemetry {
+    pub use opentaskbar_widgets::telemetry::*;
+
+    /// Spawns the single background prayer-time transaction and wakes `live_update`
+    /// when the refresh completes.
+    pub fn request_prayer_refresh(
+        state: &std::sync::Arc<std::sync::Mutex<PrayerRuntime>>,
+        key: PrayerRefreshKey,
+        manual: bool,
+        live_update: &std::sync::Arc<std::sync::Mutex<Option<crate::ui::flyout::LiveUpdateHandle>>>,
+    ) {
+        let live_update = std::sync::Arc::clone(live_update);
+        opentaskbar_widgets::telemetry::request_prayer_refresh_with(
+            state,
+            key,
+            manual,
+            move || {
+                if let Ok(slot) = live_update.lock()
+                    && let Some(handle) = slot.as_ref()
+                {
+                    handle.notify();
+                }
+            },
+        );
+    }
+}
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -76,6 +111,8 @@ pub use media_ext::{
     format_time as format_media_time, get_details as get_media_details, playing_glyph, seek_ratio,
     volume_from_wheel, volume_from_wheel_step,
 };
+#[allow(unused_imports)]
+pub use opentaskbar_widgets::{MediaTimelineRowLayout, media_timeline_row_layout};
 #[allow(unused_imports)]
 pub use registry::{
     WIDGET_ALIASES, WIDGET_CATEGORIES, WidgetDensity, WidgetDescriptor, WidgetLayout, WidgetOption,

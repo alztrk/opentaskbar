@@ -20,13 +20,13 @@ image.workspace = true
 opentaskbar-core = { path = "../opentaskbar-core" }
 opentaskbar-shell = { path = "../opentaskbar-shell" }
 raw-window-handle.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 zip.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-roxmltree = "0.21"
+opentaskbar-platform = { path = "../opentaskbar-platform" }
+opentaskbar-widgets = { path = "../opentaskbar-widgets" }
 windows = { workspace = true, features = [
   "Graphics_Capture",
   "Graphics_DirectX_Direct3D11",
