@@ -87,5 +87,4 @@ pub fn relaxed_json(input: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/json_ext_tests.rs"]
 mod tests;

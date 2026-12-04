@@ -750,5 +750,4 @@ pub fn stop_host() {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/tray_host_tests.rs"]
 mod tests;

@@ -300,5 +300,4 @@ pub fn handle_activation_argument(argument: &str) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/toast_tracking_tests.rs"]
 mod tracking_tests;

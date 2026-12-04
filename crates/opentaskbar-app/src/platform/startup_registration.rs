@@ -861,5 +861,4 @@ pub fn refresh_portable_target() -> Option<&'static str> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/startup_registration_tests.rs"]
 mod tests;

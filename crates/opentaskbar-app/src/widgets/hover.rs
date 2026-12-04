@@ -256,5 +256,4 @@ impl WidgetHoverCoordinator {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/widgets/hover_tests.rs"]
 mod tests;

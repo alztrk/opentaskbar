@@ -104,21 +104,16 @@ pub use self::smtc::*;
 pub use self::weather::*;
 
 #[cfg(test)]
-#[path = "../../tests/unit/widgets/telemetry_night_light_tests.rs"]
 mod night_light_tests;
 
 #[cfg(test)]
-#[path = "../../tests/unit/widgets/telemetry_tests.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "../../tests/unit/widgets/telemetry_full_detail_tests.rs"]
 mod full_detail_tests;
 
 #[cfg(test)]
-#[path = "../../tests/unit/widgets/telemetry_sweep_parity_tests.rs"]
 mod sweep_parity_tests;
 
 #[cfg(test)]
-#[path = "../../tests/unit/widgets/telemetry_media_snapshot_tests.rs"]
 mod media_snapshot_tests;

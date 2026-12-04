@@ -61,5 +61,4 @@ impl Drop for ComApartment {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/com_tests.rs"]
 mod tests;

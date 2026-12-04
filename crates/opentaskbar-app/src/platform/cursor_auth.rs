@@ -605,5 +605,4 @@ pub fn parse_refresh_response(body: &str, old_refresh: &str) -> RefreshResult {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/cursor_auth_tests.rs"]
 mod tests;

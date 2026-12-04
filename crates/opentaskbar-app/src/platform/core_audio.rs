@@ -637,5 +637,4 @@ pub fn set_app_mute(id: &str, muted: bool) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/core_audio_tests.rs"]
 mod tests;

@@ -51,13 +51,116 @@ mod dock;
 mod platform;
 #[cfg(windows)]
 mod ui;
-#[cfg(all(test, windows))]
-#[path = "../tests/unit/verification_suite.rs"]
-mod verification_suite;
 #[cfg(windows)]
 mod widgets;
 #[cfg(windows)]
 mod window_picker;
+
+/// Narrow integration-test surface used by `crates/opentaskbar-app/tests/`.
+///
+/// Keeps `opentaskbar_app`'s public API minimal (`run()` plus this hidden
+/// facade) without making internal application modules broadly `pub`.
+#[cfg(windows)]
+#[doc(hidden)]
+pub mod testing {
+    pub use crate::design::active_palette;
+    pub use crate::design::spatial_glass::SpatialGlassConfig;
+    pub use crate::design::theme::{
+        self, ThemeManager, apply_pack_tokens_to_palette, apply_token_overrides,
+        has_active_theme_customization, sync_from_settings, theme_surface_tint,
+    };
+    pub use crate::design::tokens::TokenMap;
+    pub use crate::design::widget_pack::WidgetPackManifest;
+    pub use crate::dock::dynamic_island::{
+        group_content_width, island_detail_layout, island_header_layout, island_side_cluster_dips,
+        island_width_for_content, pack_strip_pages, strip_max_width_dips,
+    };
+    pub use crate::dock::{
+        compute_target_fps, effective_dock_background, target_fps_for_hz, widget_shrink_factors,
+    };
+    pub use crate::platform::hud_monitor::HudMonitor;
+    pub use crate::platform::icon_cache::WORKER_ARG as ICON_CACHE_WORKER_ARG;
+    pub use crate::platform::notification_listener::{
+        MAX_BODY_CHARS, MAX_NOTIFICATIONS, NotificationMirror,
+    };
+    pub use crate::platform::theme_packs::{
+        self, ThemePack, ThemePackManifest, preview_swatches, save_custom_theme, widgets_override,
+    };
+    pub use crate::ui::components::UiTheme;
+    pub use crate::widgets::lyrics::{LyricsCache, MAX_CACHED_TRACKS, SyncedLyrics};
+    pub use crate::widgets::registry::BUILTINS as WIDGET_BUILTINS;
+    pub use crate::widgets::{WidgetRuntime, catalog_widgets, resolved_ai_usage_ring};
+
+    pub struct SearchCatalogItem {
+        pub row_id: String,
+        pub title: String,
+        pub section: String,
+        pub keywords: &'static str,
+    }
+
+    pub struct SettingsSearchCatalog(Vec<crate::ui::settings_search::SettingsSearchEntry>);
+
+    impl SettingsSearchCatalog {
+        pub fn load() -> Self {
+            Self(crate::ui::settings_search::catalog())
+        }
+
+        pub fn items(&self) -> Vec<SearchCatalogItem> {
+            self.0
+                .iter()
+                .map(|entry| SearchCatalogItem {
+                    row_id: entry.row_id.clone(),
+                    title: entry.title.clone(),
+                    section: entry.section.clone(),
+                    keywords: entry.keywords,
+                })
+                .collect()
+        }
+
+        pub fn search_len(&self, query: &str) -> usize {
+            crate::ui::settings_search::search(&self.0, query).len()
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn compute_popover_placement(
+        trigger_top: f32,
+        trigger_right: f32,
+        trigger_h: f32,
+        menu_w: f32,
+        menu_h: f32,
+        vp_w: f32,
+        vp_h: f32,
+        gap: f32,
+        margin: f32,
+        top_clearance: f32,
+    ) -> (f32, f32, bool) {
+        crate::ui::components::compute_popover_placement(
+            trigger_top,
+            trigger_right,
+            trigger_h,
+            menu_w,
+            menu_h,
+            vp_w,
+            vp_h,
+            gap,
+            margin,
+            top_clearance,
+        )
+    }
+
+    pub const fn themes_resource_dir() -> &'static str {
+        crate::resource!("themes")
+    }
+
+    pub fn refresh_widget_poll_snapshot(runtime: &mut WidgetRuntime) {
+        runtime.poll_snapshot.refresh();
+    }
+
+    pub fn widget_lazy_subsystems_allocated(runtime: &WidgetRuntime) -> usize {
+        runtime.lazy_subsystems_allocated()
+    }
+}
 
 #[cfg(windows)]
 fn enable_dpi_awareness() {
@@ -264,7 +367,3 @@ pub fn run() {
         std::process::exit(if panicked { 1 } else { 0 });
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/unit/main_tests.rs"]
-mod tests;

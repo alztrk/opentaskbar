@@ -334,5 +334,4 @@ pub fn loopback_get(authority: &str, path: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/http_tests.rs"]
 mod tests;

@@ -419,7 +419,6 @@ pub fn set_app_mute(id: &str, muted: bool) -> bool {
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
-#[path = "../../tests/unit/widgets/diagnostics_tests.rs"]
 mod tests;
 
 // ---------------------------------------------------------------------------
@@ -579,5 +578,4 @@ pub fn select_and_release(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/widgets/diagnostics_ws_g_tests.rs"]
 mod ws_g_tests;

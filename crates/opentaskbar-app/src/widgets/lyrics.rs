@@ -867,7 +867,6 @@ fn percent_encode(input: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/widgets/lyrics_tests.rs"]
 mod tests;
 
 #[cfg(test)]

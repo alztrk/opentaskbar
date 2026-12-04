@@ -257,5 +257,4 @@ pub fn is_widget_installed(id: &str, settings: &DockSettings) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/widgets/catalog_ops_tests.rs"]
 mod tests;

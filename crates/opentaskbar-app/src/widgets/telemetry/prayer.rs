@@ -1314,5 +1314,4 @@ fn run_prayer_transaction(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/widgets/prayer_tests.rs"]
 mod tests;

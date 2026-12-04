@@ -488,5 +488,4 @@ fn friendly_app_name(key: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/privacy_dots_tests.rs"]
 mod tests;

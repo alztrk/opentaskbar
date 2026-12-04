@@ -339,5 +339,4 @@ pub fn decode_artwork_bounded(bytes: &[u8]) -> Option<Arc<(u32, u32, Vec<u8>)>> 
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/widgets/widget_icons_tests.rs"]
 mod tests;

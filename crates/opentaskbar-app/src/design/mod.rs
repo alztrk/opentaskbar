@@ -322,5 +322,4 @@ pub fn remaining_quota_ratio(used: f32) -> f32 {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/design/mod_tests.rs"]
 mod tests;

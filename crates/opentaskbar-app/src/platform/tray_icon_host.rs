@@ -639,5 +639,4 @@ pub fn is_running() -> bool {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/tray_icon_host_tests.rs"]
 mod tests;

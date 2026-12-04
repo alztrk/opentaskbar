@@ -1154,7 +1154,6 @@ fn icon_executable_fallback(icon_location: &str) -> String {
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/jumplist_tests.rs"]
 mod tests;
 
 // ---------------------------------------------------------------------------
@@ -1342,5 +1341,4 @@ pub fn explorer_select(path: &str) -> BuildLaunchInfo {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/jumplist_ws_g_tests.rs"]
 mod ws_g_tests;

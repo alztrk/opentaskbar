@@ -823,5 +823,4 @@ pub fn hardware_install_allowed(id: &str) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/widgets/registry_tests.rs"]
 mod tests;

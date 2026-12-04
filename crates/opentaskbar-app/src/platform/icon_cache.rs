@@ -2313,10 +2313,8 @@ pub fn hover_variant_key(spec: &str, hovered: bool) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/icon_cache_icon_provider_tests.rs"]
 mod icon_provider_tests;
 #[cfg(test)]
-#[path = "../../tests/unit/platform/icon_cache_tests.rs"]
 mod tests;
 
 #[cfg(test)]

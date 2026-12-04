@@ -798,5 +798,4 @@ mod abi_tests {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/radio_tests.rs"]
 mod tests;

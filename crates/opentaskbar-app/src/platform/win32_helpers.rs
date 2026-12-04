@@ -113,5 +113,4 @@ pub fn set_window_long_ptr(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/win32_helpers_tests.rs"]
 mod tests;

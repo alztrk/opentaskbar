@@ -405,5 +405,4 @@ pub fn stop_watch() {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/taskbar_pin_monitor_tests.rs"]
 mod tests;

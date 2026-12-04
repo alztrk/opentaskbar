@@ -222,7 +222,6 @@ pub fn transfer_to_desktop(paths: &[String], copy: bool) -> Result<(), String> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/shell_files_tests.rs"]
 mod tests;
 
 // ---------------------------------------------------------------------------
@@ -353,5 +352,4 @@ pub fn resolve_destination(base: &str, name: &str) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/shell_files_ws_g_tests.rs"]
 mod ws_g_tests;

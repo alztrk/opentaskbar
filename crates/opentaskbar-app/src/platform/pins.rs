@@ -1080,5 +1080,4 @@ pub fn pin_from_path(raw_path: &str) -> Option<PinnedApp> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/pins_tests.rs"]
 mod tests;

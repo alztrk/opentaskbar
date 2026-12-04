@@ -549,7 +549,7 @@ fn production_accuracy_fixes_are_wired() {
         &["pub fn is_uncertain(self)"],
     );
     common::assert_source_has(
-        "crates/opentaskbar-app/tests/unit/platform/wireless_battery_ws_g_tests.rs",
+        "crates/opentaskbar-app/src/platform/wireless_battery/ws_g_tests.rs",
         &[
             "fn accuracy_live_gatt_beats_windows_pnp_for_same_physical_device(",
             "fn accuracy_disconnected_device_expires_after_31_minutes_without_renewal(",
@@ -575,7 +575,7 @@ fn production_accuracy_fixes_are_wired() {
         ],
     );
     common::assert_source_has(
-        "crates/opentaskbar-app/tests/unit/platform/wireless_vendors_ext_tests.rs",
+        "crates/opentaskbar-app/src/platform/wireless_vendors_ext/tests.rs",
         &[
             "fn keychron_via_raw_hid_probe_is_removed(",
             "fn hyperx_cloud_flight_big_endian_millivolt_curve(",
@@ -596,7 +596,7 @@ fn production_accuracy_fixes_are_wired() {
         ],
     );
     common::assert_source_has(
-        "crates/opentaskbar-app/tests/unit/widgets/telemetry_tests.rs",
+        "crates/opentaskbar-app/src/widgets/telemetry/tests.rs",
         &["fn late_fallback_generation_never_reverts_a_fresh_reading("],
     );
     common::assert_source_has(

@@ -1042,5 +1042,4 @@ mod dc_renderer {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/design/d2d_tests.rs"]
 mod tests;

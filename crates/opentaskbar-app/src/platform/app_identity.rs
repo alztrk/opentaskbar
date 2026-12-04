@@ -169,5 +169,4 @@ pub fn startup_task_enabled() -> bool {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/app_identity_tests.rs"]
 mod tests;

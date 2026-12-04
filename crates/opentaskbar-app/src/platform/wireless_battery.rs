@@ -47,9 +47,7 @@ pub use self::poll::*;
 pub use self::vendors::*;
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/wireless_battery_tests.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/wireless_battery_ws_g_tests.rs"]
 mod ws_g_tests;

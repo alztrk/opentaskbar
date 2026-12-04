@@ -1119,5 +1119,4 @@ pub fn is_start_menu_open_now() -> bool {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/start_menu_state_tests.rs"]
 mod tests;

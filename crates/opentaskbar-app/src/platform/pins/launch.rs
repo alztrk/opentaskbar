@@ -392,5 +392,4 @@ fn execute_shell_target(target: &str, elevated: bool, args: Option<&str>) -> Res
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/platform/pins/launch_tests.rs"]
 mod tests;

@@ -1042,5 +1042,4 @@ pub fn forecast_path(lat: f64, lon: f64, language: &str, day_count: i32) -> Stri
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/country_city_tests.rs"]
 mod tests;

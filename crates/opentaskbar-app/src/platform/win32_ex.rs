@@ -215,5 +215,4 @@ pub fn display_for(name: &str) -> Option<DisplayInfo> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/win32_ex_tests.rs"]
 mod tests;

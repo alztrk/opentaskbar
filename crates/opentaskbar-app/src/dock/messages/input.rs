@@ -1509,7 +1509,6 @@ impl Drop for DockState {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/dock/input_tests.rs"]
 mod tests;
 
 #[cfg(test)]

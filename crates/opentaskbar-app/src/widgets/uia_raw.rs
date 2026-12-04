@@ -395,5 +395,4 @@ impl ElementArray {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/widgets/uia_raw_tests.rs"]
 mod tests;

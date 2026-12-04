@@ -308,7 +308,6 @@ pub fn find_icon(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/icon_pack_tests.rs"]
 mod tests;
 
 // ---- reference icon-pack parity (WS-F) ----
@@ -651,5 +650,4 @@ pub fn resolve_inside_pack(root: &Path, relative: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/icon_pack_parity_tests.rs"]
 mod parity_tests;

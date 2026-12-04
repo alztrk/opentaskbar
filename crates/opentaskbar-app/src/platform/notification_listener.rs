@@ -651,5 +651,4 @@ fn read_toast(item: &UserNotification) -> Option<Candidate> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/notification_listener_tests.rs"]
 mod tests;

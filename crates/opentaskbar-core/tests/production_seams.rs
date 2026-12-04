@@ -245,7 +245,7 @@ fn production_night_light_round_trips_the_encoded_payload() {
         &["fn encode_night_light_toggle(", "fn decode_night_light_on("],
     );
     common::assert_source_has(
-        "crates/opentaskbar-app/tests/unit/widgets/telemetry_night_light_tests.rs",
+        "crates/opentaskbar-app/src/widgets/telemetry/night_light_tests.rs",
         &[
             "night_light_encode_decode_round_trip",
             "encode_night_light_toggle(&[], on)",
@@ -384,7 +384,7 @@ fn production_enumerate_monitors_matches_the_seam() {
         ],
     );
     common::assert_source_has(
-        "crates/opentaskbar-app/tests/unit/platform/win32_tests.rs",
+        "crates/opentaskbar-app/src/platform/win32/tests.rs",
         &[
             "enumerate_monitors_seam_handles_negative_origins_and_dpi",
             "enumerate_monitors_seam_orders_primary_first_without_a_display",

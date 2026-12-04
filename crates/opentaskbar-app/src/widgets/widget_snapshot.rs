@@ -115,5 +115,4 @@ impl WidgetPollSnapshot {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/widgets/widget_snapshot_tests.rs"]
 mod tests;

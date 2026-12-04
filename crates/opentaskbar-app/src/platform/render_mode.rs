@@ -104,5 +104,4 @@ pub fn clear_override() {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/render_mode_tests.rs"]
 mod tests;

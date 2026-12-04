@@ -1537,5 +1537,4 @@ pub fn vendor_token_for_vid(vid: u16) -> Option<&'static str> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/wireless_vendors_ext_tests.rs"]
 mod tests;

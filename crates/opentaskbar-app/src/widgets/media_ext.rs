@@ -1467,5 +1467,4 @@ pub fn cycle_media_session() -> bool {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/widgets/media_ext_tests.rs"]
 mod tests;

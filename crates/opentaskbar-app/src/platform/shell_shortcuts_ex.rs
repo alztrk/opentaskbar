@@ -179,5 +179,4 @@ fn key_input(vk: u16, flags: u32, scan: u16) -> INPUT {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/shell_shortcuts_ex_tests.rs"]
 mod tests;

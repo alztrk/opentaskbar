@@ -1144,5 +1144,4 @@ mod win {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/platform/hud_monitor_tests.rs"]
 mod tests;
