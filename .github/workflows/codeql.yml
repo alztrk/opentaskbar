@@ -47,6 +47,11 @@ jobs:
     name: Analyze (C/C++)
     runs-on: windows-latest
     timeout-minutes: 60
+    env:
+      # The repo config enables sccache as rustc-wrapper, but it stalls this
+      # job's watchdog build on the CodeQL runner. The build runs once per PR,
+      # so caching adds no value here; bypass the wrapper instead.
+      RUSTC_WRAPPER: ""
     permissions:
       actions: read
       contents: read
@@ -62,9 +67,6 @@ jobs:
           languages: c-cpp
           queries: ${{ github.event_name != 'pull_request' && 'security-extended' || '' }}
           build-mode: manual
-
-      - name: Set up compiler cache
-        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
 
       - name: Build native watchdog (x64)
         run: cargo build --locked -p opentaskbar-shell --target-dir artifacts/tmp/watchdog-codeql
