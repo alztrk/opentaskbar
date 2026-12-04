@@ -6,7 +6,7 @@ Keep feature lists minimal: every enabled feature expands generated Win32/WinRT 
 
 ## Duplicate versions in `Cargo.lock`
 
-- **`windows 0.61.3`**: Pulled in solely by `gpui 0.2.2`. Removing `gpui` from the dock graph (#252) removes `windows 0.61.3` from the dock build.
+- **`windows 0.61.3`**: Pulled in solely by `gpui 0.2.2`. The dock split planned in #270 (issue #252) will remove `windows 0.61.3` from the dock build when it lands.
 - **`windows-sys 0.61.2` (target vs. host)**:
   - The target build unifies OpenTaskbar's 21 features with 30 additional features (`Wdk_*`, `Win32_Networking_WinSock`, `Win32_Security_Authentication_*`, `Win32_System_IO`, `Win32_System_Pipes`, etc.) pulled in by `gpui`'s async/networking stack (`async-io`, `polling`, `rustix`, `schannel`, `socket2`, `tokio`, `stacker`, `tempfile`) and `zip`.
   - A second, smaller `windows-sys 0.61.2` host unit (13 resolved features) is compiled for build scripts, proc-macros, and `opentaskbar-xtask` (`winapi-util`, `winreg`, `embed-resource`).

@@ -48,7 +48,7 @@ fn raw_variant_layout_matches_com_abi() {
     let empty = BSTR::from("");
     let empty_var = RawVariant::from_bstr_ref(&empty);
     assert_eq!(empty_var.vt, VT_BSTR);
-    assert!(unsafe { empty_var.data.bstr_val }.is_null());
+    assert_eq!(unsafe { empty_var.data.bstr_val }, empty.as_ptr());
 
     let text = BSTR::from("progress");
     let text_var = RawVariant::from_bstr_ref(&text);

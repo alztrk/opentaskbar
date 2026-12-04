@@ -60,11 +60,7 @@ impl RawVariant {
     /// Borrows `bstr`'s COM `BSTR` pointer for a synchronous `[in]` call.
     /// The caller must keep `bstr` alive until the COM call returns.
     fn from_bstr_ref(bstr: &BSTR) -> Self {
-        let bstr_val = if bstr.is_empty() {
-            ptr::null()
-        } else {
-            bstr.as_ptr()
-        };
+        let bstr_val = bstr.as_ptr();
         Self {
             vt: VT_BSTR,
             reserved1: 0,
