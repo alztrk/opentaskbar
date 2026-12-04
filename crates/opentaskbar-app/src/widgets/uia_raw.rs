@@ -17,8 +17,63 @@ use std::ffi::c_void;
 use std::marker::PhantomData;
 use std::ptr;
 
-use windows::Win32::System::Variant::VARIANT;
 use windows::core::{BSTR, GUID};
+
+const VT_I4: u16 = 3;
+const VT_BSTR: u16 = 8;
+
+/// Minimal COM `VARIANT` layout matching `oaidl.h` on both x86 (16 B) and
+/// x86_64 (24 B), 8-byte aligned. Keeping this local avoids enabling the
+/// `Win32_System_Ole` feature (~930 KB plus 1,100+ OLE-gated methods across
+/// Shell, Accessibility, and COM) in `windows 0.62` solely for
+/// `IUIAutomation::CreatePropertyCondition`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+union RawVariantData {
+    l_val: i32,
+    bstr_val: *const u16,
+    _align_i64: i64,
+    _record_pair: [usize; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct RawVariant {
+    vt: u16,
+    reserved1: u16,
+    reserved2: u16,
+    reserved3: u16,
+    data: RawVariantData,
+}
+
+impl RawVariant {
+    const fn from_i32(value: i32) -> Self {
+        Self {
+            vt: VT_I4,
+            reserved1: 0,
+            reserved2: 0,
+            reserved3: 0,
+            data: RawVariantData { l_val: value },
+        }
+    }
+
+    /// Borrows `bstr`'s COM `BSTR` pointer for a synchronous `[in]` call.
+    /// The caller must keep `bstr` alive until the COM call returns.
+    fn from_bstr_ref(bstr: &BSTR) -> Self {
+        let bstr_val = if bstr.is_empty() {
+            ptr::null()
+        } else {
+            bstr.as_ptr()
+        };
+        Self {
+            vt: VT_BSTR,
+            reserved1: 0,
+            reserved2: 0,
+            reserved3: 0,
+            data: RawVariantData { bstr_val },
+        }
+    }
+}
 
 pub type ComPtr = *mut c_void;
 
@@ -86,7 +141,8 @@ struct AutomationVtbl {
     _p20: usize,
     _p21: usize,
     _p22: usize,
-    create_property_condition: unsafe extern "system" fn(ComPtr, i32, VARIANT, *mut ComPtr) -> i32,
+    create_property_condition:
+        unsafe extern "system" fn(ComPtr, i32, RawVariant, *mut ComPtr) -> i32,
 }
 
 /// IUIAutomationElement vtable (0-based slots, `IUnknown` occupies 0..2).
@@ -157,6 +213,8 @@ const _: () = assert!(size_of::<ElementVtbl>() == 24 * size_of::<usize>());
 const _: () = assert!(size_of::<ArrayVtbl>() == 5 * size_of::<usize>());
 const _: () = assert!(size_of::<RangeValueVtbl>() == usize::BITS as usize);
 const _: () = assert!(size_of::<ValueVtbl>() == 5 * size_of::<usize>());
+const _: () = assert!(size_of::<RawVariant>() == 8 + 2 * size_of::<usize>());
+const _: () = assert!(align_of::<RawVariant>() == 8);
 
 unsafe fn vtable<T>(ptr: ComPtr) -> &'static T {
     // SAFETY: `ptr` is a live COM object whose first field points at its vtable.
@@ -247,12 +305,12 @@ impl Automation {
 
     pub fn property_condition_i32(&self, property_id: i32, value: i32) -> Option<Com> {
         let mut out: ComPtr = ptr::null_mut();
-        // SAFETY: the VARIANT is passed by value per COM ABI and released after the call.
+        // SAFETY: `RawVariant` matches COM `VARIANT` ABI (VT_I4 has no heap ownership).
         let hr = unsafe {
             (vtable::<AutomationVtbl>(self.0.as_ptr()).create_property_condition)(
                 self.0.as_ptr(),
                 property_id,
-                VARIANT::from(value),
+                RawVariant::from_i32(value),
                 &mut out,
             )
         };
@@ -261,12 +319,13 @@ impl Automation {
 
     pub fn property_condition_text(&self, property_id: i32, value: &str) -> Option<Com> {
         let mut out: ComPtr = ptr::null_mut();
-        // SAFETY: the BSTR-backed VARIANT is passed by value and freed after the call.
+        let bstr = BSTR::from(value);
+        // SAFETY: `bstr` remains live for the synchronous `[in]` COM call and is freed on drop.
         let hr = unsafe {
             (vtable::<AutomationVtbl>(self.0.as_ptr()).create_property_condition)(
                 self.0.as_ptr(),
                 property_id,
-                VARIANT::from(value),
+                RawVariant::from_bstr_ref(&bstr),
                 &mut out,
             )
         };
