@@ -236,6 +236,9 @@ fn packaged_uri_cache_keys_are_scoped_by_owning_package() {
         app_a.cache_key().as_deref(),
         Some("jl:pkg:packagea_123!app|ms-appx:///profileicons/pwsh.png")
     );
+}
+
+#[test]
 fn explorer_quick_access_splits_pinned_and_capped_frequent_folders() {
     let folder = |title: &str, pinned: bool| QuickAccessFolder {
         title: title.to_owned(),
@@ -247,7 +250,7 @@ fn explorer_quick_access_splits_pinned_and_capped_frequent_folders() {
     let mut commands = HashMap::new();
     let mut next_command = 1;
 
-    let groups = quick_access_groups(folders, &mut commands, &mut next_command);
+    let groups = quick_access_groups(folders, EXPLORER_APP_ID, &mut commands, &mut next_command);
 
     let kinds: Vec<_> = groups.iter().map(|group| group.kind).collect();
     assert_eq!(
@@ -260,13 +263,25 @@ fn explorer_quick_access_splits_pinned_and_capped_frequent_folders() {
     let first = &groups[0].entries[0];
     assert_eq!(first.title, "Desktop");
     assert_eq!(commands[&first.command_id].target, "C:/Desktop");
+    let source = first
+        .icon_source
+        .as_ref()
+        .expect("Quick Access icon source");
+    assert_eq!(source.target_path, "C:/Desktop");
+    assert!(source.cache_key().is_some());
+    assert!(source.lookup_cached_icon(32).is_none());
 }
 
 #[test]
 fn explorer_quick_access_without_folders_has_no_groups() {
     let mut commands = HashMap::new();
     let mut next_command = 1;
-    let groups = quick_access_groups(Vec::new(), &mut commands, &mut next_command);
+    let groups = quick_access_groups(
+        Vec::new(),
+        EXPLORER_APP_ID,
+        &mut commands,
+        &mut next_command,
+    );
     assert_eq!(groups, Vec::new());
     assert_eq!(commands.len(), 0);
 }

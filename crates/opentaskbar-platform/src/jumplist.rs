@@ -940,10 +940,13 @@ fn read_inner(
     };
     *activation_hwnd = window;
 
-    if app_id.eq_ignore_ascii_case(EXPLORER_APP_ID) {
+    if app_id.eq_ignore_ascii_case(EXPLORER_APP_ID)
+        && let Some(folders) = read_quick_access_folders()
+    {
         let mut next_command = 1i32;
         groups.extend(quick_access_groups(
-            read_quick_access_folders(),
+            folders,
+            &app_id,
             commands,
             &mut next_command,
         ));
@@ -1141,6 +1144,7 @@ struct QuickAccessFolder {
 /// Splits Quick Access folders into the Pinned and Frequent groups Explorer shows.
 fn quick_access_groups(
     folders: Vec<QuickAccessFolder>,
+    fallback_app_id: &str,
     commands: &mut HashMap<i32, Launch>,
     next_command: &mut i32,
 ) -> Vec<JumpListGroup> {
@@ -1162,6 +1166,12 @@ fn quick_access_groups(
         }
         let id = *next_command;
         *next_command += 1;
+        let icon_source = JumpListIconSource {
+            target_path: folder.target.clone(),
+            app_user_model_id: fallback_app_id.to_owned(),
+            fallback_app_id: fallback_app_id.to_owned(),
+            ..Default::default()
+        };
         commands.insert(
             id,
             Launch {
@@ -1174,6 +1184,7 @@ fn quick_access_groups(
             command_id: id,
             title: folder.title,
             icon: None,
+            icon_source: Some(icon_source),
             is_separator: false,
         });
     }
@@ -1195,9 +1206,10 @@ fn quick_access_groups(
     .collect()
 }
 
-/// Reads Explorer's Quick Access folders. Failures yield an empty list: the jump
-/// list then simply has no folder groups.
-fn read_quick_access_folders() -> Vec<QuickAccessFolder> {
+/// Reads Explorer's Quick Access folders. `None` means the query failed, so the
+/// caller can fall back to Explorer's normal jump list; `Some(empty)` means the
+/// Quick Access view really has no folders.
+fn read_quick_access_folders() -> Option<Vec<QuickAccessFolder>> {
     use windows::Win32::Foundation::PROPERTYKEY;
     use windows::Win32::System::Com::CoTaskMemFree as co_task_mem_free;
     use windows::Win32::UI::Shell::PropertiesSystem::PSGetPropertyKeyFromName;
@@ -1223,10 +1235,10 @@ fn read_quick_access_folders() -> Vec<QuickAccessFolder> {
             &HSTRING::from(QUICK_ACCESS_FOLDERS),
             None,
         ) else {
-            return folders;
+            return None;
         };
         let Ok(items) = root.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems) else {
-            return folders;
+            return None;
         };
         let mut pinned_key = PROPERTYKEY::default();
         let has_pinned_key =
@@ -1258,7 +1270,7 @@ fn read_quick_access_folders() -> Vec<QuickAccessFolder> {
             });
         }
     }
-    folders
+    Some(folders)
 }
 
 /// Reads one of the automatic categories: 0 = pinned, 1 = recent, 2 = frequent.
