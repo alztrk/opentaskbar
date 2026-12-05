@@ -71,10 +71,22 @@ pub fn resolve_dock_monitors(
     }
 }
 
+/// Combines Windows' display DPI with the user's per-display dock multiplier.
+/// The result applies to dock-local DIP geometry; monitor bounds stay physical pixels.
+pub fn display_dock_dpi_scale(monitor: &MonitorInfo, settings: &DockSettings) -> f32 {
+    monitor.dpi_scale * settings.display_dock_scale(&monitor.device_name) as f32
+}
+
 pub fn monitor_topology_changed(prev: &DockSettings, next: &DockSettings) -> bool {
     prev.target_display != next.target_display
         || prev.show_on_all_monitors != next.show_on_all_monitors
         || prev.mirror_main_dock != next.mirror_main_dock
+        || prev
+            .extra
+            .get(opentaskbar_core::settings::DISPLAY_DOCK_SCALE_KEY)
+            != next
+                .extra
+                .get(opentaskbar_core::settings::DISPLAY_DOCK_SCALE_KEY)
 }
 
 /// One dock window's shell-button rect, in physical screen coordinates. The

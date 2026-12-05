@@ -1203,7 +1203,9 @@ pub fn run(mut settings: DockSettings) {
 
         let mut created: Vec<(HWND, *mut DockState)> = Vec::new();
 
-        for (monitor, is_main) in target_monitors {
+        for (mut monitor, is_main) in target_monitors {
+            // Scale dock-local DIPs while retaining the monitor's physical screen bounds.
+            monitor.dpi_scale = monitors::display_dock_dpi_scale(&monitor, &settings);
             let dpi_scale = monitor.dpi_scale;
             let mon_handle = monitor.handle;
             let monitor_is_primary = monitor.is_primary;

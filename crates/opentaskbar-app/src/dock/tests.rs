@@ -4184,3 +4184,14 @@ fn dock_surface_key_tracks_quarter_hours_and_visible_clock_seconds_independently
     assert_ne!(key(614, "10:00"), key(615, "10:00"));
     assert_ne!(key(600, "10:00:00"), key(600, "10:00:01"));
 }
+
+#[test]
+fn changing_a_display_dock_size_rebuilds_the_docks() {
+    let prev = DockSettings::default();
+    let mut next = prev.clone();
+    assert!(!monitor_topology_changed(&prev, &next));
+    next.set_display_dock_scale("DISPLAY2", 1.2);
+    assert!(monitor_topology_changed(&prev, &next));
+    next.set_display_dock_scale("DISPLAY2", 1.0);
+    assert!(!monitor_topology_changed(&prev, &next));
+}
