@@ -1145,7 +1145,9 @@ pub fn run(mut settings: DockSettings) {
 
         let mut created: Vec<(HWND, *mut DockState)> = Vec::new();
 
-        for (monitor, is_main) in target_monitors {
+        for (mut monitor, is_main) in target_monitors {
+            // The user's per-display dock size lays the dock out as if the display had that DPI.
+            monitor.dpi_scale *= settings.display_dock_scale(&monitor.device_name) as f32;
             let dpi_scale = monitor.dpi_scale;
             let mon_handle = monitor.handle;
             let monitor_is_primary = monitor.is_primary;

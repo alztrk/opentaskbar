@@ -75,6 +75,12 @@ pub fn monitor_topology_changed(prev: &DockSettings, next: &DockSettings) -> boo
     prev.target_display != next.target_display
         || prev.show_on_all_monitors != next.show_on_all_monitors
         || prev.mirror_main_dock != next.mirror_main_dock
+        || prev
+            .extra
+            .get(opentaskbar_core::settings::DISPLAY_DOCK_SCALE_KEY)
+            != next
+                .extra
+                .get(opentaskbar_core::settings::DISPLAY_DOCK_SCALE_KEY)
 }
 
 /// One dock window's shell-button rect, in physical screen coordinates. The
