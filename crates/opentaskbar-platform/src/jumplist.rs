@@ -50,7 +50,11 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use opentaskbar_core::i18n as loc;
-use windows::core::GUID;
+use windows::Win32::UI::Shell::{
+    IShellItem, IShellLinkW, SHCreateItemFromIDList, SIGDN, SIGDN_DESKTOPABSOLUTEPARSING,
+    SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY, SIGDN_URL,
+};
+use windows::core::{GUID, Interface};
 
 // ---------------------------------------------------------------------------
 // Raw Win32 entry points (kept local so this file is self-contained).
@@ -87,11 +91,6 @@ unsafe extern "system" {
         interface_id: *const GUID,
         result: *mut *mut c_void,
     ) -> i32;
-    fn SHCreateItemFromIDList(
-        pidl: *const c_void,
-        interface_id: *const GUID,
-        result: *mut *mut c_void,
-    ) -> i32;
     fn ShellExecuteExW(info: *mut ShellExecuteInfoW) -> i32;
 }
 
@@ -122,10 +121,6 @@ const VT_BSTR: u16 = 8;
 const VT_BOOL: u16 = 11;
 const VT_LPWSTR: u16 = 31;
 const SLGP_RAWPATH: u32 = 4;
-const SIGDN_NORMALDISPLAY: u32 = 0;
-const SIGDN_DESKTOPABSOLUTEPARSING: u32 = 0x8002_8000;
-const SIGDN_FILESYSPATH: u32 = 0x8005_8000;
-const SIGDN_URL: u32 = 0x8006_8000;
 const SEE_MASK_FLAG_NO_UI: u32 = 0x0000_0400;
 const SW_SHOWNORMAL: i32 = 1;
 
@@ -582,6 +577,20 @@ impl Drop for ComPtr {
             self.0 = null_mut();
         }
     }
+}
+
+/// Transfers one owned reference from a raw [`ComPtr`] into a typed Windows
+/// interface so new call sites use the generated safe wrappers instead of
+/// indexing the COM vtable manually.
+fn take_typed_com<T: Interface>(com: ComPtr) -> Option<T> {
+    if com.0.is_null() {
+        return None;
+    }
+    // SAFETY: `com` owns a live reference; `from_raw` adopts that reference and
+    // `forget` prevents the raw wrapper from releasing it a second time.
+    let typed = unsafe { T::from_raw(com.0) };
+    std::mem::forget(com);
+    Some(typed)
 }
 
 /// RAII wrapper for a `PIDLIST_ABSOLUTE` allocated by Shell COM APIs
@@ -1148,25 +1157,16 @@ fn add_automatic(
     );
 }
 
-fn read_shell_item_display_name(shell_item: &ComPtr, sigdn: u32) -> Option<String> {
-    // IShellItem::GetDisplayName (slot 5).
-    let get_display_name: unsafe extern "system" fn(*mut c_void, u32, *mut *mut u16) -> i32 =
-        unsafe { com_method(shell_item.as_ptr(), 5) };
-    let mut name_ptr = null_mut();
-    // SAFETY: `shell_item` is a live IShellItem and `name_ptr` is freed via CoTaskMemFree.
-    if unsafe { get_display_name(shell_item.as_ptr(), sigdn, &mut name_ptr) } >= 0
-        && !name_ptr.is_null()
-    {
-        let value = from_wide(name_ptr);
-        unsafe { CoTaskMemFree(name_ptr.cast()) };
-        if !value.trim().is_empty() {
-            return Some(value);
-        }
-    }
-    None
+fn read_shell_item_display_name(shell_item: &IShellItem, sigdn: SIGDN) -> Option<String> {
+    // SAFETY: `shell_item` is a live typed shell item; the returned string is
+    // owned by the caller and released with `CoTaskMemFree`.
+    let name = unsafe { shell_item.GetDisplayName(sigdn) }.ok()?;
+    let value = unsafe { name.to_string() }.ok();
+    unsafe { CoTaskMemFree(name.0.cast()) };
+    value.filter(|value| !value.trim().is_empty())
 }
 
-fn read_shell_item_target(shell_item: &ComPtr) -> Option<String> {
+fn read_shell_item_target(shell_item: &IShellItem) -> Option<String> {
     read_shell_item_display_name(shell_item, SIGDN_FILESYSPATH)
         .or_else(|| read_shell_item_display_name(shell_item, SIGDN_DESKTOPABSOLUTEPARSING))
         .or_else(|| read_shell_item_display_name(shell_item, SIGDN_URL))
@@ -1236,8 +1236,8 @@ fn add_group(
             continue;
         }
 
-        let shell_item = item.query(&IID_ISHELLITEM);
-        let link = item.query(&IID_ISHELLLINKW);
+        let shell_item: Option<IShellItem> = item.query(&IID_ISHELLITEM).and_then(take_typed_com);
+        let link: Option<IShellLinkW> = item.query(&IID_ISHELLLINKW).and_then(take_typed_com);
 
         let mut label = store
             .as_ref()
@@ -1249,20 +1249,11 @@ fn add_group(
             label = read_shell_item_display_name(si, SIGDN_NORMALDISPLAY);
         }
         if label.as_deref().is_none_or(|value| value.trim().is_empty())
-            && let Some(link_ptr) = link.as_ref()
+            && let Some(link_ref) = link.as_ref()
         {
-            // IShellLinkW::GetDescription (slot 6) as last-resort display title.
+            // IShellLinkW::GetDescription as last-resort display title.
             let mut desc_buf = vec![0u16; 1024];
-            let get_desc: unsafe extern "system" fn(*mut c_void, *mut u16, i32) -> i32 =
-                unsafe { com_method(link_ptr.as_ptr(), 6) };
-            if unsafe {
-                get_desc(
-                    link_ptr.as_ptr(),
-                    desc_buf.as_mut_ptr(),
-                    desc_buf.len() as i32,
-                )
-            } >= 0
-            {
+            if unsafe { link_ref.GetDescription(&mut desc_buf) }.is_ok() {
                 let desc = resolve_text(from_wide_buffer(&desc_buf));
                 if !desc.trim().is_empty() {
                     label = Some(desc);
@@ -1315,8 +1306,8 @@ fn add_group(
 /// Extracts an owned launch description and icon source metadata from a Jump List item
 /// (`IShellLinkW`, `IShellItem`, and `IPropertyStore`).
 fn read_launch_and_icon(
-    link: Option<&ComPtr>,
-    shell_item: Option<&ComPtr>,
+    link: Option<&IShellLinkW>,
+    shell_item: Option<&IShellItem>,
     store: Option<&ComPtr>,
     is_task: bool,
     fallback_app_id: &str,
@@ -1330,26 +1321,10 @@ fn read_launch_and_icon(
     if let Some(link) = link {
         let mut buffer = vec![0u16; 4096];
 
-        // IShellLinkW::GetPath (slot 3): try SLGP_RAWPATH first, then default flags.
-        let get_path: unsafe extern "system" fn(
-            *mut c_void,
-            *mut u16,
-            i32,
-            *mut c_void,
-            u32,
-        ) -> i32 = unsafe { com_method(link.as_ptr(), 3) };
+        // IShellLinkW::GetPath: try SLGP_RAWPATH first, then default flags.
         for flags in [SLGP_RAWPATH, 0] {
             buffer.fill(0);
-            if unsafe {
-                get_path(
-                    link.as_ptr(),
-                    buffer.as_mut_ptr(),
-                    buffer.len() as i32,
-                    null_mut(),
-                    flags,
-                )
-            } >= 0
-            {
+            if unsafe { link.GetPath(&mut buffer, std::ptr::null_mut(), flags) }.is_ok() {
                 let candidate = expand_env_vars(&from_wide_buffer(&buffer));
                 if !candidate.trim().is_empty() {
                     target = candidate;
@@ -1358,62 +1333,34 @@ fn read_launch_and_icon(
             }
         }
 
-        // IShellLinkW::GetWorkingDirectory (slot 8).
         buffer.fill(0);
-        let get_dir: unsafe extern "system" fn(*mut c_void, *mut u16, i32) -> i32 =
-            unsafe { com_method(link.as_ptr(), 8) };
-        if unsafe { get_dir(link.as_ptr(), buffer.as_mut_ptr(), buffer.len() as i32) } >= 0 {
+        if unsafe { link.GetWorkingDirectory(&mut buffer) }.is_ok() {
             working_dir = expand_env_vars(&from_wide_buffer(&buffer));
         }
 
-        // IShellLinkW::GetArguments (slot 10).
         buffer.fill(0);
-        let get_args: unsafe extern "system" fn(*mut c_void, *mut u16, i32) -> i32 =
-            unsafe { com_method(link.as_ptr(), 10) };
-        if unsafe { get_args(link.as_ptr(), buffer.as_mut_ptr(), buffer.len() as i32) } >= 0 {
+        if unsafe { link.GetArguments(&mut buffer) }.is_ok() {
             args = from_wide_buffer(&buffer);
         }
 
-        // IShellLinkW::GetIconLocation (slot 16).
         buffer.fill(0);
-        let get_icon: unsafe extern "system" fn(*mut c_void, *mut u16, i32, *mut i32) -> i32 =
-            unsafe { com_method(link.as_ptr(), 16) };
-        if unsafe {
-            get_icon(
-                link.as_ptr(),
-                buffer.as_mut_ptr(),
-                buffer.len() as i32,
-                &mut icon_index,
-            )
-        } >= 0
-        {
+        if unsafe { link.GetIconLocation(&mut buffer, &mut icon_index) }.is_ok() {
             raw_icon_path = from_wide_buffer(&buffer);
         }
 
-        // IShellLinkW::GetIDList (slot 4): virtual shell targets (e.g. This PC,
-        // Downloads, Quick Access) have no GetPath but do carry a PIDL.
-        if target.trim().is_empty() {
-            let get_id_list: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32 =
-                unsafe { com_method(link.as_ptr(), 4) };
-            let mut pidl_raw = null_mut();
-            if unsafe { get_id_list(link.as_ptr(), &mut pidl_raw) } >= 0 && !pidl_raw.is_null() {
-                let pidl = OwnedPidl(pidl_raw);
-                let mut si_raw = null_mut();
-                // SAFETY: `pidl.0` is a valid PIDL owned for the duration of the call.
-                if unsafe {
-                    SHCreateItemFromIDList(
-                        pidl.0.cast_const(),
-                        &IID_ISHELLITEM as *const GUID,
-                        &mut si_raw,
-                    )
-                } >= 0
-                    && !si_raw.is_null()
-                {
-                    let pidl_item = unsafe { ComPtr::from_raw(si_raw) };
-                    if let Some(resolved) = read_shell_item_target(&pidl_item) {
-                        target = resolved;
-                    }
-                }
+        // Virtual shell targets (e.g. This PC, Downloads, Quick Access) have no
+        // GetPath but do carry a PIDL.
+        if target.trim().is_empty()
+            && let Ok(pidl_raw) = unsafe { link.GetIDList() }
+            && !pidl_raw.is_null()
+        {
+            let pidl = OwnedPidl(pidl_raw.cast());
+            // SAFETY: `pidl.0` is a valid PIDL owned for the duration of the call.
+            if let Ok(pidl_item) =
+                unsafe { SHCreateItemFromIDList::<IShellItem>(pidl.0.cast_const().cast()) }
+                && let Some(resolved) = read_shell_item_target(&pidl_item)
+            {
+                target = resolved;
             }
         }
     }
