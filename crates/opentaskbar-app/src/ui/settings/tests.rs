@@ -1377,7 +1377,7 @@ fn per_monitor_dynamic_island_toggle_preserves_widget_placements_and_orders() {
     // Disabling DISPLAY1 as well leaves clock visible on the dock so it never vanishes.
     settings.focus_mode = false;
     settings.set_dynamic_island_display_enabled(&m1.device_name, false);
-    assert!(is_widget_visible_on_dock(&settings, "clock", &monitors));
+    assert!(is_widget_visible_on_dock(&settings, "clock", &monitors, ""));
 
     // Round-trip serialization preserves per-display overrides.
     settings.set_dynamic_island_display_enabled(&m2.device_name, true);
@@ -1535,6 +1535,20 @@ fn final_review_fixes_drag_persistence_async_signal_disambiguation_full_width_an
     assert_ne!(m1_label, m2_label);
     assert!(m1_label.contains("DISPLAY1") && m1_label.contains("DELL U2723QE"));
     assert!(m2_label.contains("DISPLAY2") && m2_label.contains("DELL U2723QE"));
+    // Each display also exposes a taskbar-only placement that stores `dock:<device>`.
+    for monitor in &monitors {
+        let dock_id = format!(
+            "{}:{}",
+            opentaskbar_core::dynamic_island::DOCK_DISPLAY_PLACEMENT_PREFIX,
+            monitor.device_name
+        );
+        let dock_choice = choices
+            .iter()
+            .find(|(val, _)| val.as_deref() == Some(dock_id.as_str()))
+            .map(|(_, lbl)| lbl.clone())
+            .expect("per-dock placement choice must exist");
+        assert!(dock_choice.contains(&monitor.display_label()));
+    }
 
     // (4) Dock preview bar reflects DockShellStyle::FullWidthBar and shared effective_width.
     let mut full_bar_settings = DockSettings {
