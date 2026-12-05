@@ -648,6 +648,7 @@ impl WidgetRuntime {
                     up: network_speed_text(self.net.tx_bps),
                     down_history,
                     up_history,
+                    compact: netspeed_compact(settings),
                 }
             }
             "battery" => {

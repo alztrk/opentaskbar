@@ -154,10 +154,6 @@ fn dynamic_width_helpers_adapt_to_settings_and_counts() {
     );
     assert!(netspeed_width_dips(false) >= 110.0);
     assert!(netspeed_width_dips(true) < 110.0);
-    assert!(!netspeed_hides_graph(110.0));
-    assert!(netspeed_hides_graph(109.9));
-    assert!(netspeed_hides_graph(netspeed_width_dips(true)));
-    assert!(!netspeed_hides_graph(netspeed_width_dips(false)));
     assert!(storage_width_dips(2, false) > storage_width_dips(1, true));
     assert!(bluetooth_width_dips(2) > bluetooth_width_dips(0));
 }
@@ -200,4 +196,22 @@ fn bluetooth_tooltip_tile_matches_the_painted_tile() {
         Some(2)
     );
     assert_eq!(bluetooth_tile_at(10.0, width, 0), None);
+}
+
+#[test]
+fn netspeed_compact_uses_one_decision_for_switch_and_density() {
+    use opentaskbar_core::settings::WidgetDensityMode;
+
+    let mut settings = DockSettings::default();
+    assert!(!netspeed_compact(&settings));
+
+    settings.global_widget_density = WidgetDensityMode::Compact;
+    assert!(netspeed_compact(&settings));
+
+    settings.global_widget_density = WidgetDensityMode::Full;
+    settings
+        .extra
+        .insert("NetSpeedCompactMode".into(), serde_json::Value::Bool(true));
+    assert!(netspeed_compact(&settings));
+    assert!(netspeed_width_dips(netspeed_compact(&settings)) < 110.0);
 }

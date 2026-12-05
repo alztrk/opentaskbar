@@ -878,10 +878,8 @@ impl WidgetRuntime {
                 == WidgetDensityMode::Compact;
         let prayer_hours = setting_bool(settings, telemetry::PRAYER_COUNTDOWN_HOURS_SETTING, false);
         self.prayer_width = prayer_width_dips_for(prayer_compact, prayer_hours);
-        let netspeed_compact = setting_bool(settings, "NetSpeedCompactMode", false)
-            || opentaskbar_core::settings::resolve_widget_density(settings, "netspeed")
-                == WidgetDensityMode::Compact;
-        self.netspeed_width = netspeed_width_dips(netspeed_compact);
+        let netspeed_is_compact = netspeed_compact(settings);
+        self.netspeed_width = netspeed_width_dips(netspeed_is_compact);
         let storage_primary_only = setting_bool(settings, "StorageCompactMode", false);
         let storage_density_compact =
             opentaskbar_core::settings::resolve_widget_density(settings, "storage")
@@ -1307,12 +1305,7 @@ impl WidgetRuntime {
                     setting_bool(settings, telemetry::PRAYER_COUNTDOWN_HOURS_SETTING, false);
                 prayer_width_dips_for(compact, hours)
             }
-            "netspeed" => {
-                let compact = setting_bool(settings, "NetSpeedCompactMode", false)
-                    || opentaskbar_core::settings::resolve_widget_density(settings, "netspeed")
-                        == WidgetDensityMode::Compact;
-                netspeed_width_dips(compact)
-            }
+            "netspeed" => netspeed_width_dips(netspeed_compact(settings)),
             "stats" => stats_width_dips(self.stats_col_count),
             "storage" => {
                 let primary_only = setting_bool(settings, "StorageCompactMode", false);

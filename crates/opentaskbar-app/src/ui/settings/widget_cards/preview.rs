@@ -119,6 +119,7 @@ impl SettingsView {
                 up,
                 down_history,
                 up_history,
+                ..
             } if net_preview_needs_fixture(
                 down,
                 up,
@@ -580,6 +581,7 @@ impl SettingsView {
                 up,
                 down_history,
                 up_history,
+                compact,
             } => {
                 let down_col: (u8, u8, u8) = (0x22, 0xc5, 0x5e);
                 let up_col: (u8, u8, u8) = (0xec, 0x48, 0x99);
@@ -617,7 +619,7 @@ impl SettingsView {
                 let speed_rows = vcol(2.0)
                     .child(speed_line("\u{E74B}", down_col, &down))
                     .child(speed_line("\u{E74A}", up_col, &up));
-                if crate::widgets::netspeed_hides_graph(chip_width) {
+                if compact {
                     chip(hrow(8.0).child(speed_rows))
                 } else {
                     let stacked_charts = vcol(2.5)
