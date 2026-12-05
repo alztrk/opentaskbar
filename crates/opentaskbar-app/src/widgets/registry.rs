@@ -665,8 +665,16 @@ pub fn weather_width_dips(compact: bool) -> f32 {
     if compact { 152.0 } else { 196.0 }
 }
 
-/// Dynamic Net Speed chip width (`156` with the sparkline lanes, `96` compact speeds only;
-/// the chip painter drops the lanes below `110`).
+/// Minimum chip width that has room for the two sparkline lanes.
+pub const NETSPEED_GRAPH_MIN_WIDTH_DIPS: f32 = 110.0;
+
+/// Whether the Net Speed chip is too narrow for its sparkline lanes.
+#[must_use]
+pub fn netspeed_hides_graph(width_dips: f32) -> bool {
+    width_dips < NETSPEED_GRAPH_MIN_WIDTH_DIPS
+}
+
+/// Dynamic Net Speed chip width (`156` with the sparkline lanes, `96` compact speeds only).
 pub fn netspeed_width_dips(compact: bool) -> f32 {
     if compact { 96.0 } else { 156.0 }
 }

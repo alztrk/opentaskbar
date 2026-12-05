@@ -1308,7 +1308,7 @@ impl DcompEngine {
                     // Vibrant emerald green for Download (top lane) and pink for Upload (bottom lane).
                     let down_col: (u8, u8, u8) = (0x22, 0xc5, 0x5e);
                     let up_col: (u8, u8, u8) = (0xec, 0x48, 0x99);
-                    let rx = if width_dips >= 110.0 {
+                    let rx = if !crate::widgets::netspeed_hides_graph(width_dips) {
                         let sx = 8.0_f32;
                         let sw = (width_dips * 0.30).clamp(32.0, 44.0);
                         let lane_gap = 2.5_f32;

@@ -154,6 +154,10 @@ fn dynamic_width_helpers_adapt_to_settings_and_counts() {
     );
     assert!(netspeed_width_dips(false) >= 110.0);
     assert!(netspeed_width_dips(true) < 110.0);
+    assert!(!netspeed_hides_graph(110.0));
+    assert!(netspeed_hides_graph(109.9));
+    assert!(netspeed_hides_graph(netspeed_width_dips(true)));
+    assert!(!netspeed_hides_graph(netspeed_width_dips(false)));
     assert!(storage_width_dips(2, false) > storage_width_dips(1, true));
     assert!(bluetooth_width_dips(2) > bluetooth_width_dips(0));
 }
