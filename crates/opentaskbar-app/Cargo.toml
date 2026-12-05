@@ -24,6 +24,9 @@ test = false
 [lints]
 workspace = true
 
+[features]
+store = ["opentaskbar-platform/store", "opentaskbar-shell/store"]
+
 [dependencies]
 gpui.workspace = true
 image.workspace = true

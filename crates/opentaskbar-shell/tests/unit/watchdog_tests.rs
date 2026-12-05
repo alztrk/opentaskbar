@@ -105,6 +105,7 @@ fn clean_exit_is_manual_reset_but_heartbeat_is_auto_reset() {
     assert!(!is_signalled(&auto), "consumed by the liveness check");
 }
 
+#[cfg(not(feature = "store"))]
 #[test]
 fn watchdog_binary_refresh_is_byte_exact_and_app_dir_wins() {
     assert!(needs_watchdog_refresh(None, WATCHDOG_BYTES));
@@ -144,6 +145,27 @@ fn watchdog_binary_refresh_is_byte_exact_and_app_dir_wins() {
     );
     let _ = fs::remove_file(&app_exe);
     let _ = fs::remove_file(&stale_exe);
+}
+
+#[cfg(feature = "store")]
+#[test]
+fn store_watchdog_uses_packaged_side_by_side_binary_only() {
+    let unique = format!(
+        "ot-watchdog-store-{}",
+        TEST_ID.fetch_add(1, Ordering::Relaxed)
+    );
+    let packaged = std::env::temp_dir().join(format!("{unique}-packaged.exe"));
+    let missing = std::env::temp_dir().join(format!("{unique}-missing.exe"));
+    std::fs::write(&packaged, b"MZ").expect("temp packaged exe must be writable");
+
+    assert_eq!(
+        select_packaged_watchdog_path(Some(packaged.clone())),
+        Some(packaged.clone())
+    );
+    assert_eq!(select_packaged_watchdog_path(Some(missing)), None);
+    assert_eq!(select_packaged_watchdog_path(None), None);
+
+    let _ = std::fs::remove_file(&packaged);
 }
 
 #[test]
