@@ -17,9 +17,9 @@ pub mod gpu_preference;
 pub mod country_city {
     pub use opentaskbar_platform::country_city::*;
 
-    /// Best-effort Windows geolocation wired to the telemetry reverse geocoder.
-    pub fn geolocate() -> Option<(String, String)> {
-        opentaskbar_platform::country_city::geolocate_with(|lat, lon, lang| {
+    /// Resolves an explicit location fix off the UI thread.
+    pub fn resolve_detected_location(sample: GeolocationSample) -> Option<(String, String)> {
+        sample.resolve_with(|lat, lon, lang| {
             crate::widgets::telemetry::reverse_geocode(lat, lon, lang)
                 .map(|geo| (geo.country, geo.name))
         })

@@ -5,6 +5,7 @@
 // Legacy lint debt in this module; new code must satisfy the workspace lints.
 #![allow(clippy::assigning_clones, clippy::redundant_closure_for_method_calls)]
 use crate::dock::*;
+use windows_sys::Win32::System::Shutdown::{EWX_LOGOFF, ExitWindowsEx};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GA_ROOT, GetAncestor, MA_ACTIVATE, MA_NOACTIVATE, WM_CAPTURECHANGED, WM_MOUSEACTIVATE,
 };
@@ -1769,13 +1770,15 @@ impl DockState {
             ContextAction::EventViewer => pins::launch("eventvwr.msc".to_owned()),
             ContextAction::NetworkConnections => pins::launch("ncpa.cpl".to_owned()),
             ContextAction::LockWorkstation => {
-                pins::launch_with_args(
-                    "rundll32.exe".to_owned(),
-                    "user32.dll,LockWorkStation".to_owned(),
-                );
+                if !opentaskbar_platform::privacy_dots::lock_workstation() {
+                    opentaskbar_core::log::error("Could not lock the workstation");
+                }
             }
             ContextAction::SignOut => {
-                pins::launch_with_args("shutdown.exe".to_owned(), "/l".to_owned());
+                // SAFETY: logs off the current interactive session without forcing applications closed.
+                if unsafe { ExitWindowsEx(EWX_LOGOFF, 0) } == 0 {
+                    opentaskbar_core::log::error("Could not sign out of the current session");
+                }
             }
             ContextAction::RestartComputer => {
                 pins::launch_with_args("shutdown.exe".to_owned(), "/r /t 0".to_owned());
@@ -1784,11 +1787,18 @@ impl DockState {
                 pins::launch_with_args("shutdown.exe".to_owned(), "/s /t 0".to_owned());
             }
             ContextAction::SleepComputer => {
-                // bHibernate=0 (sleep/S3), bForce=1, bWakeupEventsDisabled=0.
-                pins::launch_with_args(
-                    "rundll32.exe".to_owned(),
-                    "powrprof.dll,SetSuspendState 0,1,0".to_owned(),
-                );
+                if let Err(error) = std::thread::Builder::new()
+                    .name("opentaskbar-suspend".to_owned())
+                    .spawn(|| {
+                        if !opentaskbar_platform::privacy_dots::sleep_system() {
+                            opentaskbar_core::log::error("Could not suspend the system");
+                        }
+                    })
+                {
+                    opentaskbar_core::log::error(format!(
+                        "Could not start the suspend worker: {error}"
+                    ));
+                }
             }
             ContextAction::ShowDesktop => opentaskbar_shell::taskbar::show_desktop(),
             ContextAction::RestoreTaskbar => {
