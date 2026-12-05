@@ -749,6 +749,12 @@ impl WidgetRuntime {
         }
     }
 
+    /// Live 4-bar audio peak waveform of the collapsed media chip: flat while
+    /// nothing is playing.
+    pub fn compact_media_wave_bars(&self) -> [u8; 4] {
+        media_ext::sample_audio_waveform_bars(self.is_media_playing())
+    }
+
     /// Live 4-bar audio peak waveform for the Dynamic Island media pill.
     pub fn media_waveform_bars(&self, settings: &DockSettings) -> [u8; 4] {
         media_ext::sample_audio_waveform_bars(

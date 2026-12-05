@@ -180,6 +180,7 @@
     "SettingDescDockScale": "Ajusta el tamaño general del dock y sus iconos.",
     "SettingDescDockIconScale": "Agranda o reduce los iconos del dock sin cambiar el propio dock.",
     "SettingDescAiUsageCompact": "Muestra los límites de IA como el logotipo y lo que queda del límite de 5 horas. Pasa el cursor por encima para ampliarlo.",
+    "SettingDescMediaCompact": "Muestra el contenido que se reproduce como su carátula y una onda de sonido. Pasa el cursor por encima para ver el título, el artista y el tiempo restante.",
     "SettingDescDockIconPadding": "Ajusta el espacio horizontal entre los iconos del dock.",
     "SettingDescResetDockWidth": "Restablece el ancho del dock a su tamaño automático predeterminado.",
     "SettingDescLayoutFullWidth": "Extiende el dock a todo el ancho del monitor.",
@@ -839,6 +840,7 @@
   },
   "widgets": {
     "AiUsageCompact": "Uso de IA compacto",
+    "WidgetMediaCompact": "Medios compactos",
     "WidgetDeviceHeadset": "Auriculares",
     "WidgetDeviceGamepad": "Mando",
     "WidgetDeviceSpeaker": "Altavoz",

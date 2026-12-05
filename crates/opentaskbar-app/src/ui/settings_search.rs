@@ -132,6 +132,11 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
                 "",
                 "ai usage limit compact collapse hover expand",
             ),
+            (
+                "WidgetMediaCompact",
+                "",
+                "media music spotify album art cover sound wave compact collapse hover expand",
+            ),
             ("DockBottomGap", "", "bottom margin distance pixels"),
             (
                 "DockContentEdgePad",

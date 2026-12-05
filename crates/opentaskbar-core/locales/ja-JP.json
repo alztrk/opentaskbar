@@ -180,6 +180,7 @@
     "SettingDescDockScale": "ドックとアイコン全体のサイズを調整します。",
     "SettingDescDockIconScale": "ドックの大きさを変えずに、ドックのアイコンを拡大または縮小します。",
     "SettingDescAiUsageCompact": "AI の上限をロゴと 5 時間枠の残量で表示します。ポインターを合わせると展開します。",
+    "SettingDescMediaCompact": "再生中のメディアをアルバムアートとサウンドウェーブで表示します。ポインターを合わせると、タイトル、アーティスト、残り時間が表示されます。",
     "SettingDescDockIconPadding": "ドック上のアイコン間の横間隔を調整します。",
     "SettingDescResetDockWidth": "ドック幅を自動の既定サイズに戻します。",
     "SettingDescLayoutFullWidth": "ドックをモニター全幅に広げます。",
@@ -839,6 +840,7 @@
   },
   "widgets": {
     "AiUsageCompact": "AI 使用状況をコンパクト表示",
+    "WidgetMediaCompact": "コンパクトなメディア",
     "WidgetDeviceHeadset": "ヘッドセット",
     "WidgetDeviceGamepad": "ゲームパッド",
     "WidgetDeviceSpeaker": "スピーカー",

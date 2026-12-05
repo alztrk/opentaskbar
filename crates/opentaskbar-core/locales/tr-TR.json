@@ -180,6 +180,7 @@
     "SettingDescDockScale": "Dock'un ve simgelerinin genel boyutunu ayarlayın.",
     "SettingDescDockIconScale": "Dock’un boyutunu değiştirmeden dock simgelerini büyütün veya küçültün.",
     "SettingDescAiUsageCompact": "Yapay zekâ sınırlarını logo ve 5 saatlik sınırdan kalan miktar olarak gösterir. Genişletmek için üzerine gelin.",
+    "SettingDescMediaCompact": "Çalan medyayı albüm kapağı ve ses dalgası olarak gösterir. Başlığı, sanatçıyı ve kalan süreyi görmek için üzerine gelin.",
     "SettingDescDockIconPadding": "Dock üzerindeki simgeler arasındaki yatay boşluğu ayarlayın.",
     "SettingDescResetDockWidth": "Dock genişliğini otomatik varsayılan boyutuna sıfırlayın.",
     "SettingDescLayoutFullWidth": "Dock'u ekranın tam genişliği boyunca uzatın.",
@@ -839,6 +840,7 @@
   },
   "widgets": {
     "AiUsageCompact": "Kompakt yapay zekâ kullanımı",
+    "WidgetMediaCompact": "Kompakt medya",
     "WidgetDeviceHeadset": "Kulaklık",
     "WidgetDeviceGamepad": "Oyun kumandası",
     "WidgetDeviceSpeaker": "Hoparlör",
