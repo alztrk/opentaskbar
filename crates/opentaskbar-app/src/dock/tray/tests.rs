@@ -611,8 +611,24 @@ fn live_background_apps_and_resource_benchmark() {
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, GetProcessHandleCount, GetProcessTimes,
     };
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetGuiResources(hprocess: windows_sys::Win32::Foundation::HANDLE, uiflags: u32) -> u32;
+    }
+    const GR_GDIOBJECTS: u32 = 0;
+    const GR_USEROBJECTS: u32 = 1;
 
-    fn sample_resources() -> (u64, u64, u32, u64) {
+    #[derive(Clone, Copy)]
+    struct Sample {
+        private_kb: u64,
+        working_set_kb: u64,
+        handles: u32,
+        gdi: u32,
+        user: u32,
+        cpu_100ns: u64,
+    }
+
+    fn sample_resources() -> Sample {
         let proc = unsafe { GetCurrentProcess() };
         let mut mem: PROCESS_MEMORY_COUNTERS_EX = unsafe { std::mem::zeroed() };
         mem.cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
@@ -625,6 +641,8 @@ fn live_background_apps_and_resource_benchmark() {
         }
         let mut handles = 0u32;
         unsafe { GetProcessHandleCount(proc, &raw mut handles) };
+        let gdi = unsafe { GetGuiResources(proc, GR_GDIOBJECTS) };
+        let user = unsafe { GetGuiResources(proc, GR_USEROBJECTS) };
         let mut ct = FILETIME::default();
         let mut et = FILETIME::default();
         let mut kt = FILETIME::default();
@@ -632,60 +650,69 @@ fn live_background_apps_and_resource_benchmark() {
         unsafe { GetProcessTimes(proc, &raw mut ct, &raw mut et, &raw mut kt, &raw mut ut) };
         let cpu_100ns = (u64::from(kt.dwHighDateTime) << 32 | u64::from(kt.dwLowDateTime))
             + (u64::from(ut.dwHighDateTime) << 32 | u64::from(ut.dwLowDateTime));
-        (
-            mem.PrivateUsage as u64,
-            mem.WorkingSetSize as u64,
+        Sample {
+            private_kb: (mem.PrivateUsage as u64) / 1024,
+            working_set_kb: (mem.WorkingSetSize as u64) / 1024,
             handles,
+            gdi,
+            user,
             cpu_100ns,
-        )
+        }
     }
 
-    let before = sample_resources();
-    let t0 = std::time::Instant::now();
+    // Warm-up: start live_tray and perform initial enumeration so cold OS/DLL
+    // one-time handles are separated from steady-state leak detection.
     assert!(live_tray::start());
-    std::thread::sleep(std::time::Duration::from_millis(800));
-    let t_enum = std::time::Instant::now();
-    let apps = enumerate_background_apps();
-    let enum_ms = t_enum.elapsed().as_secs_f64() * 1000.0;
+    std::thread::sleep(std::time::Duration::from_millis(1_500));
+    let initial = enumerate_background_apps();
 
-    let idle_start = sample_resources();
-    std::thread::sleep(std::time::Duration::from_secs(1));
-    let idle_end = sample_resources();
+    let warm = sample_resources();
+    let t_stress = std::time::Instant::now();
+    for _ in 0..1_000 {
+        let _ = enumerate_background_apps();
+    }
+    let stress_ms = t_stress.elapsed().as_secs_f64() * 1000.0;
+    let after_stress = sample_resources();
 
-    println!(
-        "=== RESOURCE DELTA (live_tray start+800ms) ===\n  private_kb: {} -> {} (delta {:+} KB)\n  working_set_kb: {} -> {} (delta {:+} KB)\n  handles: {} -> {} (delta {:+})\n  idle_1s_cpu_ms: {:.3} ms\n  enumerate_background_apps: {:.2} ms ({} rows)",
-        before.0 / 1024,
-        idle_start.0 / 1024,
-        (idle_start.0 as i64 - before.0 as i64) / 1024,
-        before.1 / 1024,
-        idle_start.1 / 1024,
-        (idle_start.1 as i64 - before.1 as i64) / 1024,
-        before.2,
-        idle_start.2,
-        i64::from(idle_start.2) - i64::from(before.2),
-        (idle_end.3.saturating_sub(idle_start.3)) as f64 / 10_000.0,
-        enum_ms,
-        apps.len()
-    );
-    println!(
-        "=== ENUMERATE_BACKGROUND_APPS ({} rows, total {:.0}ms) ===",
-        apps.len(),
-        t0.elapsed().as_millis()
-    );
-    for app in &apps {
-        println!(
-            "  name={:?} tip={:?} pid={} hwnd=0x{:x} tray_hwnd=0x{:x} uid={:?} cb=0x{:x} ver={} key={:?} exe={}",
-            app.name,
-            app.tooltip,
-            app.pid,
-            app.hwnd,
-            app.tray_hwnd,
-            app.tray_uid,
-            app.callback_message,
-            app.tray_version,
-            app.key,
-            app.exe_path
-        );
+    // 10 consecutive start/stop lifecycle cycles.
+    for _ in 0..10 {
+        live_tray::stop();
+        assert!(live_tray::start());
     }
     live_tray::stop();
+    let after_cycles = sample_resources();
+
+    println!(
+        "=== 1000x ENUMERATE STRESS ({:.2} ms total, {:.3} ms/call, {} rows) ===\n  private_kb: {} -> {} (delta {:+} KB)\n  working_set_kb: {} -> {} (delta {:+} KB)\n  handles: {} -> {} (delta {:+})\n  gdi: {} -> {} (delta {:+})\n  user: {} -> {} (delta {:+})",
+        stress_ms,
+        stress_ms / 1000.0,
+        initial.len(),
+        warm.private_kb,
+        after_stress.private_kb,
+        after_stress.private_kb as i64 - warm.private_kb as i64,
+        warm.working_set_kb,
+        after_stress.working_set_kb,
+        after_stress.working_set_kb as i64 - warm.working_set_kb as i64,
+        warm.handles,
+        after_stress.handles,
+        i64::from(after_stress.handles) - i64::from(warm.handles),
+        warm.gdi,
+        after_stress.gdi,
+        i64::from(after_stress.gdi) - i64::from(warm.gdi),
+        warm.user,
+        after_stress.user,
+        i64::from(after_stress.user) - i64::from(warm.user),
+    );
+    println!(
+        "=== AFTER 10x START/STOP CYCLES ===\n  private_kb: {} (delta {:+} KB)\n  handles: {} (delta {:+})\n  gdi: {} (delta {:+})\n  user: {} (delta {:+})",
+        after_cycles.private_kb,
+        after_cycles.private_kb as i64 - after_stress.private_kb as i64,
+        after_cycles.handles,
+        i64::from(after_cycles.handles) - i64::from(after_stress.handles),
+        after_cycles.gdi,
+        i64::from(after_cycles.gdi) - i64::from(after_stress.gdi),
+        after_cycles.user,
+        i64::from(after_cycles.user) - i64::from(after_stress.user),
+    );
+    let _ = warm.cpu_100ns;
 }

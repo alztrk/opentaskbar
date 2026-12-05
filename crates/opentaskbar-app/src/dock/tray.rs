@@ -1360,7 +1360,7 @@ pub(super) fn show_pinned_app_menu(
     // 1) Real Windows notification-icon right-click protocol (exact owner HWND,
     // uID, uCallbackMessage, and version).
     if let Some(ref live_app) = app
-        && post_live_tray_context_menu(live_app, placement.point) == TrayContextMenuResult::Opened
+        && post_live_tray_context_menu(live_app, placement.point) == TrayContextMenuResult::Posted
     {
         return false;
     }
@@ -1929,13 +1929,11 @@ pub(super) fn open_background_apps_flyout(
         // NVIDIA, Wallpaper Engine, Tailscale, Discord, OBS, Microsoft 365, etc.
         if let Some(app) = live_app.as_ref() {
             match post_live_tray_context_menu(app, click_point) {
-                TrayContextMenuResult::Opened => {
+                TrayContextMenuResult::Posted => {
                     flyout::hold_external_context_menu();
                     return false;
                 }
-                TrayContextMenuResult::NoMenuOpened
-                | TrayContextMenuResult::AccessDenied
-                | TrayContextMenuResult::Unavailable => {}
+                TrayContextMenuResult::AccessDenied | TrayContextMenuResult::Unavailable => {}
             }
 
             // 2) Framework fallbacks for apps whose `NIM_ADD` pre-dated the spy

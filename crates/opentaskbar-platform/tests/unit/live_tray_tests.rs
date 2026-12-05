@@ -206,6 +206,15 @@ fn context_menu_messages_follow_legacy_and_v4_protocols() {
 }
 
 #[test]
+fn rapid_start_and_immediate_stop_never_deadlocks() {
+    for _ in 0..3 {
+        assert!(start());
+        stop();
+        assert!(!is_running());
+    }
+}
+
+#[test]
 #[ignore = "live interactive Windows desktop diagnostic"]
 fn live_windows_tray_discovery_diagnostic() {
     let started = start();
