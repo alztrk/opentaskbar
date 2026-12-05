@@ -1,40 +1,43 @@
 use super::*;
 
-fn build_shell_tray_packet(
+#[derive(Default)]
+struct PacketSpec<'a> {
     message: u32,
     hwnd: u32,
     uid: u32,
     flags: u32,
     callback_message: u32,
-    tooltip: Option<&str>,
+    tooltip: Option<&'a str>,
     state: Option<(u32, u32)>,
     version: Option<u32>,
     guid: Option<[u8; 16]>,
-) -> Vec<u8> {
+}
+
+fn build_shell_tray_packet(spec: PacketSpec<'_>) -> Vec<u8> {
     let mut buf = vec![0u8; 964];
     buf[0..4].copy_from_slice(&SHELL_TRAY_SIGNATURE.to_le_bytes());
-    buf[4..8].copy_from_slice(&message.to_le_bytes());
+    buf[4..8].copy_from_slice(&spec.message.to_le_bytes());
     // NOTIFYICONDATA32W cbSize = 956
     buf[NID_OFFSET_CBSIZE..NID_OFFSET_CBSIZE + 4].copy_from_slice(&956u32.to_le_bytes());
-    buf[NID_OFFSET_HWND..NID_OFFSET_HWND + 4].copy_from_slice(&hwnd.to_le_bytes());
-    buf[NID_OFFSET_UID..NID_OFFSET_UID + 4].copy_from_slice(&uid.to_le_bytes());
-    buf[NID_OFFSET_FLAGS..NID_OFFSET_FLAGS + 4].copy_from_slice(&flags.to_le_bytes());
+    buf[NID_OFFSET_HWND..NID_OFFSET_HWND + 4].copy_from_slice(&spec.hwnd.to_le_bytes());
+    buf[NID_OFFSET_UID..NID_OFFSET_UID + 4].copy_from_slice(&spec.uid.to_le_bytes());
+    buf[NID_OFFSET_FLAGS..NID_OFFSET_FLAGS + 4].copy_from_slice(&spec.flags.to_le_bytes());
     buf[NID_OFFSET_CALLBACK..NID_OFFSET_CALLBACK + 4]
-        .copy_from_slice(&callback_message.to_le_bytes());
-    if let Some(tip) = tooltip {
+        .copy_from_slice(&spec.callback_message.to_le_bytes());
+    if let Some(tip) = spec.tooltip {
         for (i, unit) in tip.encode_utf16().take(NID_TIP_CHARS - 1).enumerate() {
             let off = NID_OFFSET_TIP + i * 2;
             buf[off..off + 2].copy_from_slice(&unit.to_le_bytes());
         }
     }
-    if let Some((s, m)) = state {
+    if let Some((s, m)) = spec.state {
         buf[NID_OFFSET_STATE..NID_OFFSET_STATE + 4].copy_from_slice(&s.to_le_bytes());
         buf[NID_OFFSET_STATE_MASK..NID_OFFSET_STATE_MASK + 4].copy_from_slice(&m.to_le_bytes());
     }
-    if let Some(v) = version {
+    if let Some(v) = spec.version {
         buf[NID_OFFSET_VERSION..NID_OFFSET_VERSION + 4].copy_from_slice(&v.to_le_bytes());
     }
-    if let Some(g) = guid {
+    if let Some(g) = spec.guid {
         buf[NID_OFFSET_GUID..NID_OFFSET_GUID + 16].copy_from_slice(&g);
     }
     buf
@@ -44,17 +47,14 @@ fn build_shell_tray_packet(
 fn parse_shell_tray_data_rejects_bad_signature_and_truncated_buffers() {
     assert!(parse_shell_tray_data(&[]).is_none());
     assert!(parse_shell_tray_data(&[0u8; 31]).is_none());
-    let mut bad = build_shell_tray_packet(
-        NIM_ADD,
-        0x100,
-        1,
-        NIF_MESSAGE,
-        0x8001,
-        None,
-        None,
-        None,
-        None,
-    );
+    let mut bad = build_shell_tray_packet(PacketSpec {
+        message: NIM_ADD,
+        hwnd: 0x100,
+        uid: 1,
+        flags: NIF_MESSAGE,
+        callback_message: 0x8001,
+        ..Default::default()
+    });
     bad[0] = 0xFF;
     assert!(parse_shell_tray_data(&bad).is_none());
 }
@@ -65,17 +65,17 @@ fn parse_shell_tray_data_extracts_guid_tooltip_state_and_version() {
         0x24, 0x19, 0xED, 0xFB, 0x0E, 0x0F, 0xE6, 0x4A, 0x87, 0xD3, 0x24, 0x6D, 0xCD, 0x41, 0xEE,
         0xE1,
     ];
-    let packet = build_shell_tray_packet(
-        NIM_ADD,
-        0x0012_3456,
-        7,
-        NIF_MESSAGE | NIF_TIP | NIF_STATE | NIF_GUID,
-        0x0403,
-        Some("Tailscale: Connected"),
-        Some((0, NIS_HIDDEN)),
-        None,
-        Some(guid_bytes),
-    );
+    let packet = build_shell_tray_packet(PacketSpec {
+        message: NIM_ADD,
+        hwnd: 0x0012_3456,
+        uid: 7,
+        flags: NIF_MESSAGE | NIF_TIP | NIF_STATE | NIF_GUID,
+        callback_message: 0x0403,
+        tooltip: Some("Tailscale: Connected"),
+        state: Some((0, NIS_HIDDEN)),
+        guid: Some(guid_bytes),
+        ..Default::default()
+    });
     let parsed = parse_shell_tray_data(&packet).expect("valid packet");
     assert_eq!(parsed.message, NIM_ADD);
     assert_eq!(parsed.hwnd, 0x0012_3456);
@@ -88,17 +88,15 @@ fn parse_shell_tray_data_extracts_guid_tooltip_state_and_version() {
         Some("fbed1924-0f0e-4ae6-87d3-246dcd41eee1")
     );
 
-    let ver_packet = build_shell_tray_packet(
-        NIM_SETVERSION,
-        0x0012_3456,
-        7,
-        NIF_GUID,
-        0,
-        None,
-        None,
-        Some(NOTIFYICON_VERSION_4),
-        Some(guid_bytes),
-    );
+    let ver_packet = build_shell_tray_packet(PacketSpec {
+        message: NIM_SETVERSION,
+        hwnd: 0x0012_3456,
+        uid: 7,
+        flags: NIF_GUID,
+        version: Some(NOTIFYICON_VERSION_4),
+        guid: Some(guid_bytes),
+        ..Default::default()
+    });
     let ver = parse_shell_tray_data(&ver_packet).expect("valid version packet");
     assert_eq!(ver.version, Some(NOTIFYICON_VERSION_4));
 }
@@ -106,32 +104,27 @@ fn parse_shell_tray_data_extracts_guid_tooltip_state_and_version() {
 #[test]
 fn store_updates_tooltip_in_place_without_duplicating_and_keeps_distinct_uids() {
     let mut store = LiveTrayStore::default();
-    let add = parse_shell_tray_data(&build_shell_tray_packet(
-        NIM_ADD,
-        0x1000,
-        1,
-        NIF_MESSAGE | NIF_TIP,
-        0x8001,
-        Some("Steam - eşitleme"),
-        None,
-        None,
-        None,
-    ))
+    let add = parse_shell_tray_data(&build_shell_tray_packet(PacketSpec {
+        message: NIM_ADD,
+        hwnd: 0x1000,
+        uid: 1,
+        flags: NIF_MESSAGE | NIF_TIP,
+        callback_message: 0x8001,
+        tooltip: Some("Steam - eşitleme"),
+        ..Default::default()
+    }))
     .unwrap();
     store.apply(add, 25480, r"C:\Program Files (x86)\Steam\steam.exe".into());
 
     // Tooltip update via NIM_MODIFY must update in place, not duplicate.
-    let modify = parse_shell_tray_data(&build_shell_tray_packet(
-        NIM_MODIFY,
-        0x1000,
-        1,
-        NIF_TIP,
-        0,
-        Some("Steam"),
-        None,
-        None,
-        None,
-    ))
+    let modify = parse_shell_tray_data(&build_shell_tray_packet(PacketSpec {
+        message: NIM_MODIFY,
+        hwnd: 0x1000,
+        uid: 1,
+        flags: NIF_TIP,
+        tooltip: Some("Steam"),
+        ..Default::default()
+    }))
     .unwrap();
     store.apply(
         modify,
@@ -144,17 +137,15 @@ fn store_updates_tooltip_in_place_without_duplicating_and_keeps_distinct_uids() 
     assert_eq!(store.visible_icons()[0].callback_message, 0x8001);
 
     // Second distinct icon (different UID) from the same exe must be preserved.
-    let second = parse_shell_tray_data(&build_shell_tray_packet(
-        NIM_ADD,
-        0x1000,
-        2,
-        NIF_MESSAGE | NIF_TIP,
-        0x8002,
-        Some("Steam Secondary"),
-        None,
-        None,
-        None,
-    ))
+    let second = parse_shell_tray_data(&build_shell_tray_packet(PacketSpec {
+        message: NIM_ADD,
+        hwnd: 0x1000,
+        uid: 2,
+        flags: NIF_MESSAGE | NIF_TIP,
+        callback_message: 0x8002,
+        tooltip: Some("Steam Secondary"),
+        ..Default::default()
+    }))
     .unwrap();
     store.apply(
         second,
@@ -164,17 +155,14 @@ fn store_updates_tooltip_in_place_without_duplicating_and_keeps_distinct_uids() 
     assert_eq!(store.visible_icons().len(), 2);
 
     // Setting NIS_HIDDEN hides the icon without losing its registration.
-    let hide = parse_shell_tray_data(&build_shell_tray_packet(
-        NIM_MODIFY,
-        0x1000,
-        2,
-        NIF_STATE,
-        0,
-        None,
-        Some((NIS_HIDDEN, NIS_HIDDEN)),
-        None,
-        None,
-    ))
+    let hide = parse_shell_tray_data(&build_shell_tray_packet(PacketSpec {
+        message: NIM_MODIFY,
+        hwnd: 0x1000,
+        uid: 2,
+        flags: NIF_STATE,
+        state: Some((NIS_HIDDEN, NIS_HIDDEN)),
+        ..Default::default()
+    }))
     .unwrap();
     store.apply(
         hide,
@@ -184,9 +172,12 @@ fn store_updates_tooltip_in_place_without_duplicating_and_keeps_distinct_uids() 
     assert_eq!(store.visible_icons().len(), 1);
 
     // NIM_DELETE removes the icon cleanly.
-    let del = parse_shell_tray_data(&build_shell_tray_packet(
-        NIM_DELETE, 0x1000, 1, 0, 0, None, None, None, None,
-    ))
+    let del = parse_shell_tray_data(&build_shell_tray_packet(PacketSpec {
+        message: NIM_DELETE,
+        hwnd: 0x1000,
+        uid: 1,
+        ..Default::default()
+    }))
     .unwrap();
     store.apply(del, 25480, String::new());
     assert!(store.visible_icons().is_empty());

@@ -490,7 +490,7 @@ fn build_background_apps_from_live_preserves_multi_icon_apps_and_skips_hidden_or
     let windows = vec![window(
         r"C:\Program Files (x86)\Steam\steam.exe",
         25480,
-        918308,
+        918_308,
     )];
     let apps = build_background_apps_from_live(live, &windows, |path, _tip| {
         if path.to_ascii_lowercase().ends_with("steam.exe") {
@@ -501,7 +501,7 @@ fn build_background_apps_from_live_preserves_multi_icon_apps_and_skips_hidden_or
     });
     assert_eq!(apps.len(), 2);
     assert!(apps.iter().all(|a| a.name == "Steam"));
-    assert_eq!(apps[0].hwnd, 918308);
+    assert_eq!(apps[0].hwnd, 918_308);
     assert_eq!(apps[0].tray_hwnd, 0x1001);
     assert_eq!(apps[0].tooltip.as_deref(), Some("Steam - eşitleme"));
     let mut uids: Vec<Option<u32>> = apps.iter().map(|a| a.tray_uid).collect();

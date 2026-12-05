@@ -90,9 +90,9 @@ const NID_OFFSET_GUID: usize = 944;
 
 #[repr(C)]
 struct CopyDataStruct {
-    dw_data: usize,
-    cb_data: u32,
-    lp_data: *const c_void,
+    tag: usize,
+    size: u32,
+    payload: *const c_void,
 }
 
 /// Canonical key for a live system tray icon.
@@ -308,21 +308,20 @@ impl LiveTrayStore {
         };
 
         match event.message {
-            NIM_DELETE => {
-                if self.icons.remove(&key).is_none() {
-                    // Fallback: an icon may be deleted by GUID after being added
-                    // with (hwnd, uid) or vice versa.
-                    self.icons.retain(|_, icon| {
-                        let same_guid = event
-                            .guid
-                            .as_ref()
-                            .is_some_and(|g| icon.guid.as_ref() == Some(g));
-                        let same_hwnd_uid =
-                            event.hwnd != 0 && icon.hwnd == event.hwnd && icon.uid == event.uid;
-                        !(same_guid || same_hwnd_uid)
-                    });
-                }
+            NIM_DELETE if self.icons.remove(&key).is_none() => {
+                // Fallback: an icon may be deleted by GUID after being added
+                // with (hwnd, uid) or vice versa.
+                self.icons.retain(|_, icon| {
+                    let same_guid = event
+                        .guid
+                        .as_ref()
+                        .is_some_and(|g| icon.guid.as_ref() == Some(g));
+                    let same_hwnd_uid =
+                        event.hwnd != 0 && icon.hwnd == event.hwnd && icon.uid == event.uid;
+                    !(same_guid || same_hwnd_uid)
+                });
             }
+            NIM_DELETE => {}
             NIM_SETVERSION => {
                 if let Some(version) = event.version {
                     if let Some(icon) = self.icons.get_mut(&key) {
@@ -472,7 +471,7 @@ fn process_image_path(pid: u32) -> String {
         }
         let mut buf = [0u16; 1024];
         let mut len = buf.len() as u32;
-        let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len);
+        let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &raw mut len);
         CloseHandle(handle);
         if ok != 0 && len > 0 {
             String::from_utf16_lossy(&buf[..len as usize])
@@ -494,7 +493,7 @@ fn is_live_icon_valid(icon: &LiveTrayIcon) -> bool {
     }
     let mut current_pid = 0u32;
     // SAFETY: `hwnd` was just validated with `IsWindow`.
-    unsafe { GetWindowThreadProcessId(hwnd, &mut current_pid) };
+    unsafe { GetWindowThreadProcessId(hwnd, &raw mut current_pid) };
     if current_pid == 0 || current_pid == std::process::id() {
         return false;
     }
@@ -519,7 +518,7 @@ pub fn post_tray_context_menu(icon: &LiveTrayIcon, click_point: POINT) -> TrayCo
     let hwnd = icon.hwnd as HWND;
     let mut pid = 0u32;
     // SAFETY: `hwnd` was just validated by `is_live_icon_valid`.
-    unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+    unsafe { GetWindowThreadProcessId(hwnd, &raw mut pid) };
     if pid == 0 {
         return TrayContextMenuResult::Unavailable;
     }
@@ -574,7 +573,7 @@ fn mirror_explorer_rect(spy_hwnd: HWND) {
     };
     let mut rc = RECT::default();
     // SAFETY: `explorer.hwnd` is a validated Explorer `Shell_TrayWnd` handle.
-    if unsafe { GetWindowRect(explorer.hwnd as HWND, &mut rc) } != 0 {
+    if unsafe { GetWindowRect(explorer.hwnd as HWND, &raw mut rc) } != 0 {
         let w = (rc.right - rc.left).max(1);
         let h = (rc.bottom - rc.top).max(1);
         // SAFETY: repositions our own hidden spy window above Explorer in Z-order
@@ -619,19 +618,19 @@ unsafe extern "system" fn spy_wnd_proc(
             // SAFETY: `lparam` is a valid `COPYDATASTRUCT` pointer for the
             // duration of `WM_COPYDATA`.
             let cds = unsafe { &*(lparam as *const CopyDataStruct) };
-            if cds.dw_data == COPYDATA_TRAY_NOTIFY
-                && !cds.lp_data.is_null()
-                && cds.cb_data >= SHELL_TRAY_MIN_BYTES as u32
+            if cds.tag == COPYDATA_TRAY_NOTIFY
+                && !cds.payload.is_null()
+                && cds.size >= SHELL_TRAY_MIN_BYTES as u32
             {
-                // SAFETY: `lp_data` holds `cb_data` readable bytes for `WM_COPYDATA`.
+                // SAFETY: `payload` holds `size` readable bytes for `WM_COPYDATA`.
                 let bytes = unsafe {
-                    std::slice::from_raw_parts(cds.lp_data.cast::<u8>(), cds.cb_data as usize)
+                    std::slice::from_raw_parts(cds.payload.cast::<u8>(), cds.size as usize)
                 };
                 if let Some(event) = parse_shell_tray_data(bytes) {
                     let mut pid = 0u32;
                     if event.hwnd != 0 {
                         // SAFETY: Win32 validates the candidate HWND.
-                        unsafe { GetWindowThreadProcessId(event.hwnd as HWND, &mut pid) };
+                        unsafe { GetWindowThreadProcessId(event.hwnd as HWND, &raw mut pid) };
                     }
                     // Skip our own hosted pinned-tray mirror icons so we never
                     // list OpenTaskbar's own duplicate icons.
@@ -697,18 +696,15 @@ pub fn start() -> bool {
     let handle = std::thread::Builder::new()
         .name("opentaskbar-live-tray".to_owned())
         .spawn(run_spy_thread);
-    match handle {
-        Ok(thread) => {
-            *SPY_THREAD
-                .get_or_init(|| Mutex::new(None))
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner) = Some(thread);
-            true
-        }
-        Err(_) => {
-            SPY_RUNNING.store(false, Ordering::Release);
-            false
-        }
+    if let Ok(thread) = handle {
+        *SPY_THREAD
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(thread);
+        true
+    } else {
+        SPY_RUNNING.store(false, Ordering::Release);
+        false
     }
 }
 
@@ -724,7 +720,7 @@ fn run_spy_thread() {
         ..unsafe { std::mem::zeroed() }
     };
     // SAFETY: registering a process-local `Shell_TrayWnd` class for our spy.
-    let atom = unsafe { RegisterClassExW(&wc) };
+    let atom = unsafe { RegisterClassExW(&raw const wc) };
 
     let tc_name = wide("TaskbarCreated");
     // SAFETY: registers the standard shell restart broadcast message.
@@ -777,9 +773,9 @@ fn run_spy_thread() {
     let mut msg: MSG = unsafe { std::mem::zeroed() };
     // SAFETY: standard Win32 message loop for this thread's window.
     unsafe {
-        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+        while GetMessageW(&raw mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+            TranslateMessage(&raw const msg);
+            DispatchMessageW(&raw const msg);
         }
     }
 
