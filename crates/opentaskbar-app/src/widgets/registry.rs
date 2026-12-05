@@ -721,13 +721,17 @@ pub fn bluetooth_width_dips(visible_device_count: usize) -> f32 {
     }
 }
 
-/// Dynamic SystemStats chip width matching visible stat columns (`1..=4`).
+/// CPU, CPU temperature, RAM, GPU and GPU temperature.
+pub const STATS_MAX_COLUMNS: usize = 5;
+
+/// Dynamic SystemStats chip width matching visible stat columns (`1..=STATS_MAX_COLUMNS`).
 pub fn stats_width_dips(col_count: u8) -> f32 {
     match col_count {
         1 => 64.0,
         2 => 114.0,
         3 => 168.0,
-        _ => 226.0,
+        4 => 226.0,
+        _ => 282.0,
     }
 }
 
