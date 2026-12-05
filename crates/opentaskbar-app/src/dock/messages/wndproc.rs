@@ -5,6 +5,7 @@
 // Legacy lint debt in this module; new code must satisfy the workspace lints.
 #![allow(clippy::assigning_clones, clippy::redundant_closure_for_method_calls)]
 use crate::dock::*;
+use windows_sys::Win32::System::Shutdown::{EWX_LOGOFF, ExitWindowsEx};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GA_ROOT, GetAncestor, MA_ACTIVATE, MA_NOACTIVATE, WM_CAPTURECHANGED, WM_MOUSEACTIVATE,
 };
@@ -153,7 +154,32 @@ pub(crate) fn screen_point_from_dock(left: i32, top: i32, dpi: f32, mx: f32, my:
     }
 }
 
+/// Dock window procedure. Dispatches to [`dock_wnd_proc`], then scopes the
+/// Escape keyboard hook to dock item drags: a message that started (or armed)
+/// a drag installs it and the one that ended or cancelled the last drag
+/// removes it, so no global keyboard hook runs while nothing is dragged.
 pub unsafe extern "system" fn wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let result = unsafe { dock_wnd_proc(hwnd, msg, wparam, lparam) };
+    // A nested call for a window whose outer frame still owns its state must
+    // not read it; the outer frame reconciles once it returns.
+    if !DockWndProcGuard::is_entered(hwnd as usize) {
+        let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const DockState };
+        let drag_active = !ptr.is_null()
+            && msg != WM_DESTROY
+            // SAFETY: the pointer is the live `DockState` owned by this window
+            // and no other frame on this thread is borrowing it.
+            && unsafe { &*ptr }.any_drag_active();
+        sync_escape_hook_for_drag(hwnd as usize, drag_active);
+    }
+    result
+}
+
+unsafe extern "system" fn dock_wnd_proc(
     hwnd: HWND,
     msg: u32,
     wparam: WPARAM,
@@ -535,7 +561,7 @@ pub unsafe extern "system" fn wnd_proc(
             0
         }
         WM_APP_DOCK_ESCAPE => {
-            // Posted by the always-on Escape hook: the dock rarely owns
+            // Posted by the drag-scoped Escape hook: the dock rarely owns
             // `WM_KEYDOWN` mid-drag. Cancels a dock item gesture only; with no
             // gesture active it does nothing (flyouts keep their keyed path).
             if state.cancel_active_drag() {
@@ -758,6 +784,19 @@ pub unsafe extern "system" fn wnd_proc(
             state.cancel_genie(true);
             // SAFETY: forward the original, unchanged window message to default processing.
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        windows_sys::Win32::UI::WindowsAndMessaging::WM_DEVICECHANGE => {
+            // A device was added or removed (for example a wireless mouse switched to its
+            // cable): re-probe wireless batteries now instead of waiting for the next poll.
+            // Bursts of notifications coalesce into one queued refresh.
+            if wparam as u32 == windows_sys::Win32::UI::WindowsAndMessaging::DBT_DEVNODES_CHANGED
+                && state.settings.is_widget_enabled("bluetoothbattery")
+            {
+                state
+                    .widget_runtime
+                    .refresh_bluetooth_devices_forced(&state.settings);
+            }
+            1
         }
         WM_POWERBROADCAST => {
             if wparam as u32 == PBT_POWERSETTINGCHANGE && lparam != 0 {
@@ -1101,9 +1140,9 @@ pub unsafe extern "system" fn wnd_proc(
         WM_DESTROY => {
             state.cancel_genie(false);
             crate::ui::flyout::dismiss_active_flyout();
+            sync_escape_hook_for_drag(hwnd as usize, false);
             if !state.is_secondary {
                 sync_keyboard_hook(false);
-                sync_escape_hook(false);
             }
             unsafe {
                 KillTimer(hwnd, TIMER_POLL);
@@ -1756,13 +1795,15 @@ impl DockState {
             ContextAction::EventViewer => pins::launch("eventvwr.msc".to_owned()),
             ContextAction::NetworkConnections => pins::launch("ncpa.cpl".to_owned()),
             ContextAction::LockWorkstation => {
-                pins::launch_with_args(
-                    "rundll32.exe".to_owned(),
-                    "user32.dll,LockWorkStation".to_owned(),
-                );
+                if !opentaskbar_platform::privacy_dots::lock_workstation() {
+                    opentaskbar_core::log::error("Could not lock the workstation");
+                }
             }
             ContextAction::SignOut => {
-                pins::launch_with_args("shutdown.exe".to_owned(), "/l".to_owned());
+                // SAFETY: logs off the current interactive session without forcing applications closed.
+                if unsafe { ExitWindowsEx(EWX_LOGOFF, 0) } == 0 {
+                    opentaskbar_core::log::error("Could not sign out of the current session");
+                }
             }
             ContextAction::RestartComputer => {
                 pins::launch_with_args("shutdown.exe".to_owned(), "/r /t 0".to_owned());
@@ -1771,11 +1812,18 @@ impl DockState {
                 pins::launch_with_args("shutdown.exe".to_owned(), "/s /t 0".to_owned());
             }
             ContextAction::SleepComputer => {
-                // bHibernate=0 (sleep/S3), bForce=1, bWakeupEventsDisabled=0.
-                pins::launch_with_args(
-                    "rundll32.exe".to_owned(),
-                    "powrprof.dll,SetSuspendState 0,1,0".to_owned(),
-                );
+                if let Err(error) = std::thread::Builder::new()
+                    .name("opentaskbar-suspend".to_owned())
+                    .spawn(|| {
+                        if !opentaskbar_platform::privacy_dots::sleep_system() {
+                            opentaskbar_core::log::error("Could not suspend the system");
+                        }
+                    })
+                {
+                    opentaskbar_core::log::error(format!(
+                        "Could not start the suspend worker: {error}"
+                    ));
+                }
             }
             ContextAction::ShowDesktop => opentaskbar_shell::taskbar::show_desktop(),
             ContextAction::RestoreTaskbar => {

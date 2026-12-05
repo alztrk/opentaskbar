@@ -376,6 +376,13 @@ impl DockState {
                 // Three toggles plus the Control Center chevron (`3`).
                 "quicksettings" => Some(layout::quick_settings_zone(rel_x, w)),
                 "focus" | "stopwatch" | "countdown" => Some(if rel_x >= w - 36.0 { 1 } else { 0 }),
+                "bluetoothbattery" => crate::widgets::bluetooth_tile_at(
+                    rel_x,
+                    w,
+                    self.widget_runtime
+                        .shown_bluetooth_device_names(&self.settings)
+                        .len(),
+                ),
                 _ => None,
             }
         });
@@ -409,7 +416,7 @@ impl DockState {
             return;
         }
 
-        if self.app_fisheye_hit(mx, my) {
+        if self.app_fisheye_continues(mx, my) {
             if self.hovered_shell.is_some() {
                 self.hovered_shell = None;
                 self.pressed_shell = None;
@@ -427,6 +434,10 @@ impl DockState {
             self.update_hovered_index_from_mouse();
             if self.hovered_idx != prev_idx {
                 self.sync_preview_hover();
+                // Start the icon's mouse-over effect now, not at the next frame:
+                // a pointer that crosses several icons between two frames would
+                // otherwise skip the effects of the icons it passed.
+                self.sync_hover_effect(Instant::now());
             }
             if fisheye_enabled(&self.settings) {
                 self.ensure_animation();

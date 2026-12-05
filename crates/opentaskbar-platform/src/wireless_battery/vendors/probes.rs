@@ -371,6 +371,9 @@ pub fn probe_asus_rog(
     let mut result = Vec::new();
     // Physical identities (not PIDs): two identical ROG mice stay two rows.
     let mut seen_ids = HashSet::new();
+    let mut seen_hid_ids = HashSet::new();
+    // One pair-list read per receiver names both its keyboard and mouse tiles.
+    let mut omni_pairs: HashMap<String, Vec<u16>> = HashMap::new();
     for device in devices {
         if budget.expired(cancel) {
             break;
@@ -380,62 +383,109 @@ pub fn probe_asus_rog(
             || !matches!(device.input_len, 64 | 65)
             || !matches!(device.output_len, 64 | 65)
             || is_ignored_wired_product(&device.product)
-            || seen_ids.contains(&device.id("hid"))
         {
+            continue;
+        }
+        let Some(query) = asus_rog_query(device.pid, &device.path) else {
+            continue;
+        };
+        // An OMNI receiver carries a keyboard and a mouse: each gets its own tile.
+        let id = if is_asus_omni_receiver(device.pid) {
+            let role = match query {
+                AsusRogQuery::Keyboard { .. } => "keyboard",
+                AsusRogQuery::Mouse { .. } => "mouse",
+            };
+            format!("{}:{role}", device.id("rog"))
+        } else {
+            device.id("rog")
+        };
+        if seen_ids.contains(&id) {
             continue;
         }
         let Some(session) = HidSession::open(&device.path, false) else {
             continue;
         };
-        let out_len = (device.output_len as usize).max(64);
-        let in_len = (device.input_len as usize).max(64);
-        let request = build_asus_request(out_len);
-        let mut response = vec![0u8; in_len];
+        let request = build_asus_request(query, device.output_len as usize);
+        let mut response = vec![0u8; (device.input_len as usize).max(64)];
         let Some(bytes) = session.transact(
             &request,
             &mut response,
             220,
-            |pkt| {
-                let r = normalize_framing(pkt);
-                r.len() >= 6 && r[0] == ASUS_CMD_CATEGORY && r[1] == ASUS_CMD_GET_BATTERY
-            },
+            |pkt| is_asus_reply(query, pkt),
             cancel,
         ) else {
             continue;
         };
-        let name = if device.product.trim().is_empty() {
-            "ASUS ROG Wireless".to_owned()
-        } else {
-            device.product.trim().to_owned()
+        let Some((level, charging)) = parse_asus_rog_reply(query, &response[..bytes]) else {
+            continue;
         };
-        let id = device.id("rog");
-        if let Some(parsed) = parse_asus_rog(&response[..bytes], &id, &name) {
-            let kind = crate::wireless_vendors_ext::classify_wireless_device_kind(
-                device.vid,
-                device.pid,
-                &parsed.name,
-                BatterySource::AsusRogHid,
-                &parsed.id,
-            );
-            seen_ids.insert(device.id("hid"));
-            result.push(reading_with_meta(
-                parsed.id,
-                parsed.name,
-                percent_01(parsed.level),
-                parsed.connected,
-                parsed.charging,
-                BatterySource::AsusRogHid,
-                kind,
-                None,
-            ));
-        }
+        let paired_model = if is_asus_omni_receiver(device.pid) {
+            let paired = omni_pairs
+                .entry(device.id("hid"))
+                .or_insert_with(|| asus_omni_pair_list(devices, device, cancel));
+            asus_omni_model_name(query, paired)
+        } else {
+            None
+        };
+        let name = match paired_model {
+            Some(model) => model.to_owned(),
+            None if device.product.trim().is_empty() => "ASUS ROG Wireless".to_owned(),
+            None => device.product.trim().to_owned(),
+        };
+        seen_ids.insert(id.clone());
+        seen_hid_ids.insert(device.id("hid"));
+        result.push(reading_with_meta(
+            id,
+            name,
+            percent_01(i32::from(level)),
+            true,
+            charging,
+            BatterySource::AsusRogHid,
+            query.device_kind(),
+            None,
+        ));
     }
-    // Standard HID stays available when the vendor exchange answered nothing.
+    // Standard HID stays available when the vendor exchange answered nothing; a cabled
+    // device has no battery tile either way.
     let fallback = probe_standard_hid(devices, cancel, BatterySource::AsusRogHid, |d| {
-        d.vid == ASUS_VID && !seen_ids.contains(&d.id("hid"))
+        d.vid == ASUS_VID && !is_asus_rog_cabled(d.pid) && !seen_hid_ids.contains(&d.id("hid"))
     });
     result.extend(fallback);
     result
+}
+
+/// Product ids paired with the OMNI receiver that owns `collection`, read from the receiver's
+/// `mi_02&col01` collection. Empty when that collection is missing or does not answer.
+fn asus_omni_pair_list(
+    devices: &[HidDevice],
+    collection: &HidDevice,
+    cancel: &AtomicBool,
+) -> Vec<u16> {
+    let receiver = collection.id("hid");
+    let Some(control) = devices.iter().find(|d| {
+        d.vid == collection.vid
+            && d.pid == collection.pid
+            && d.path.to_ascii_lowercase().contains("&mi_02&col01")
+            && d.id("hid") == receiver
+    }) else {
+        return Vec::new();
+    };
+    let Some(session) = HidSession::open(&control.path, false) else {
+        return Vec::new();
+    };
+    let mut request = vec![0u8; (control.output_len as usize).max(64)];
+    request[..ASUS_OMNI_PAIR_LIST_REQUEST.len()].copy_from_slice(&ASUS_OMNI_PAIR_LIST_REQUEST);
+    let mut response = vec![0u8; (control.input_len as usize).max(64)];
+    session
+        .transact(
+            &request,
+            &mut response,
+            220,
+            |pkt| !parse_asus_omni_pair_list(pkt).is_empty(),
+            cancel,
+        )
+        .map(|bytes| parse_asus_omni_pair_list(&response[..bytes]))
+        .unwrap_or_default()
 }
 
 /// Discards input reports already queued on a vendor channel (another app's answers, a

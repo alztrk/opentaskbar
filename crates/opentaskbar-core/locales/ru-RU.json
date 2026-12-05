@@ -1,5 +1,6 @@
 {
   "settings": {
+    "SettingDescReplaceWindowsTaskbar": "Скрывать панель задач Windows во время работы OpenTaskbar. Изменения вступят в силу после перезапуска OpenTaskbar.",
     "SettingsPageAnimationsDescription": "Выберите и настройте эффекты значков дока.",
     "SettingDescDynamicIslandReplaceVolumeOsd": "Показывать индикатор громкости Dynamic Island при нажатии клавиш громкости.",
     "SettingDescTrayPinsInFlyoutOnly": "Закреплённые фоновые приложения показываются вверху меню фоновых приложений, а не на панели задач.",
@@ -165,6 +166,7 @@
     "SettingDescWeatherUnit": "Выберите градусы Цельсия или Фаренгейта для погоды.",
     "SettingDescWeatherCountry": "Выберите страну для фильтрации списка городов.",
     "SettingDescWeatherCity": "Выберите город, отображаемый в виджете погоды.",
+    "SettingDescWeatherDetectLocation": "Использует службы определения местоположения Windows. При необходимости координаты отправляются на api.bigdatacloud.net для определения вашего города.",
     "SettingDescWeatherRefreshCities": "Перезагрузить список городов для выбранной страны.",
     "SettingDescAiUsageCursorAccount": "Подключите или отключите аккаунт Cursor для учёта лимитов.",
     "SettingDescAiUsageAccount": "Управляйте API-ключом или входом для этого провайдера ИИ.",
@@ -279,6 +281,7 @@
     "SettingsPageDisplaysDescription": "Настройте расположение Dock и Dynamic Island на подключённых мониторах."
   },
   "other": {
+    "ReplaceWindowsTaskbar": "Заменить панель задач Windows",
     "TaskViewButtonColor": "Цвет значка представления задач",
     "AnimMagnifySection": "Увеличение при наведении",
     "AnimMagnifySize": "Размер при увеличении",
@@ -451,6 +454,7 @@
     "PlacementInWidgets": "В виджетах",
     "WheelVolume": "Управление громкостью колесиком мыши",
     "WheelVolumeDescription": "Колесо мыши над виджетом звука меняет громкость.",
+    "StoreUpdates": "Обновления Microsoft Store",
     "CheckUpdatesSetting": "Автоматически проверять наличие обновлений",
     "CheckUpdatesSettingDescription": "Уведомлять о выходе новой версии OpenTaskbar.",
     "Country": "Страна",
@@ -508,6 +512,7 @@
     "SourceCode": "Исходный код",
     "Gradient": "Градиент",
     "Preferences": "Параметры",
+    "PrivacyPolicy": "Политика конфиденциальности",
     "About": "О программе",
     "Windows": "Windows",
     "Today": "Сегодня",
@@ -1421,6 +1426,7 @@
     "BackupReadFailed": "Не удалось прочитать резервную копию",
     "BackupSummary": "Сводка резервной копии",
     "BackupValid": "Резервная копия действительна",
+    "OpenMicrosoftStore": "Открыть Microsoft Store",
     "OpenRepository": "Открыть репозиторий",
     "SearchMatchesCount": "Совпадающие результаты",
     "SearchSectionDockUtilities": "Служебные программы панели",
@@ -1484,7 +1490,8 @@
     "WeatherToday": "Сегодня",
     "WeatherForecast3Days": "Прогноз на 3 дня",
     "WeatherCity": "Город для прогноза",
-    "WeatherCityHint": "Оставьте поле пустым, чтобы использовать службы определения местоположения Windows.",
+    "WeatherCityHint": "Выберите город для прогноза погоды.",
+    "WeatherDetectLocation": "Определить местоположение",
     "NetworkDownload": "Скачивание",
     "NetworkUpload": "Отдача",
     "NetworkTotalReceived": "Всего скачано",
@@ -1766,7 +1773,9 @@
     "DockWidthPixelsLabel": "Ширина панели (px)",
     "TrayAppNameFallback": "Приложение",
     "TrayFallbackAppName": "Приложение",
-    "DockWidthPixelsValue": "{0} ({1}px)"
+    "DockWidthPixelsValue": "{0} ({1}px)",
+    "TaskbarReplacementConsentTitle": "Заменить панель задач Windows?",
+    "TaskbarReplacementConsentMessage": "OpenTaskbar может скрыть панель задач Windows и использовать вместо неё док.\n\nПанель задач Windows автоматически вернётся при выходе из OpenTaskbar, а в любой момент её можно вернуть кнопкой «Восстановить панель задач Windows» в параметрах.\n\nВыберите «Да», чтобы скрыть панель задач Windows, или «Нет», чтобы оставить её и использовать док рядом с ней."
   },
   "themes": {
     "Theme": "Тема",
