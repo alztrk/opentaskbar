@@ -31,10 +31,10 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    EnumChildWindows, FindWindowW, GetClassNameW, GetMessageW, GetPropW, IsWindow, MSG,
-    MSGFLT_ALLOW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
-    SMTO_ABORTIFHUNG, SendMessageTimeoutW, SetPropW, WM_APP, WM_CLOSE, WM_DESTROY, WM_USER,
-    WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
+    EnumChildWindows, GetClassNameW, GetMessageW, GetPropW, IsWindow, MSG, MSGFLT_ALLOW,
+    PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SMTO_ABORTIFHUNG,
+    SendMessageTimeoutW, SetPropW, WM_APP, WM_CLOSE, WM_DESTROY, WM_USER, WNDCLASSEXW,
+    WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 use crate::icon_cache::{RawIcon, hicon_to_bgra};
@@ -351,14 +351,12 @@ fn find_band(tray: HWND) -> Option<HWND> {
 }
 
 fn install(tap: HWND) -> Option<Installation> {
-    let tray_class = wide("Shell_TrayWnd");
     let prop = wide(TASKBAND_PROP);
-    // SAFETY: NUL-terminated strings; a stale `tray` only makes the calls fail.
+    // Always target Explorer's real `Shell_TrayWnd`, never OpenTaskbar's own
+    // `live_tray` forwarding spy window.
+    let tray = opentaskbar_shell::native_tray::find()?.hwnd as HWND;
+    // SAFETY: NUL-terminated property name; `tray` was validated by `native_tray::find()`.
     unsafe {
-        let tray = FindWindowW(tray_class.as_ptr(), std::ptr::null());
-        if tray.is_null() {
-            return None;
-        }
         let band = find_band(tray)?;
         (SetPropW(tray, prop.as_ptr(), tap) != 0).then_some(Installation { tray, band })
     }
@@ -381,13 +379,15 @@ fn uninstall(tap: HWND, installation: Installation) {
 /// Hands `TaskbandHWND` back without the tap thread's state, for the drop path
 /// where the thread already exited. Only restores a property still naming `tap`.
 fn uninstall_stale(tap: usize) {
-    let tray_class = wide("Shell_TrayWnd");
     let prop = wide(TASKBAND_PROP);
-    // SAFETY: NUL-terminated strings; the property is only written after it is
-    // verified to still name our tap, and a stale tray only makes the calls fail.
+    let Some(lease) = opentaskbar_shell::native_tray::find() else {
+        return;
+    };
+    let tray = lease.hwnd as HWND;
+    // SAFETY: NUL-terminated property name; the property is only written after it is
+    // verified to still name our tap, and `tray` was validated by `native_tray::find()`.
     unsafe {
-        let tray = FindWindowW(tray_class.as_ptr(), std::ptr::null());
-        if tray.is_null() || GetPropW(tray, prop.as_ptr()) != tap as HWND {
+        if GetPropW(tray, prop.as_ptr()) != tap as HWND {
             return;
         }
         if let Some(band) = find_band(tray) {

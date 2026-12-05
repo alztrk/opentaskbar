@@ -29,12 +29,14 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW,
-    DestroyWindow, DispatchMessageW, GetMessageW, GetWindowRect, GetWindowThreadProcessId,
-    HWND_BROADCAST, HWND_TOPMOST, IsWindow, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage,
-    RegisterClassExW, RegisterWindowMessageW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW,
-    SendNotifyMessageW, SetWindowPos, TranslateMessage, UnregisterClassW, WM_CONTEXTMENU,
-    WM_COPYDATA, WM_DESTROY, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_USER, WNDCLASSEXW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    DestroyWindow, DispatchMessageW, FindWindowW, GUI_INMENUMODE, GUI_POPUPMENUMODE, GUITHREADINFO,
+    GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetWindowRect, GetWindowThreadProcessId,
+    HWND_BROADCAST, HWND_TOPMOST, IsWindow, IsWindowVisible, MSG, MSGFLT_ALLOW, PostMessageW,
+    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SMTO_ABORTIFHUNG, SMTO_NORMAL,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageTimeoutW, SendNotifyMessageW, SetWindowPos,
+    TranslateMessage, UnregisterClassW, WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_NULL,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_USER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::tray_host;
@@ -166,8 +168,12 @@ pub struct ParsedTrayEvent {
 /// Outcome of sending a native tray context menu trigger.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayContextMenuResult {
-    /// Callback message(s) were posted to the verified owner HWND.
-    Posted,
+    /// Callback message(s) were delivered and the target entered menu mode,
+    /// displayed a popup menu, or took foreground to show its own menu.
+    Opened,
+    /// Callback message(s) were processed by the target thread without opening
+    /// any menu (e.g., an icon that ignores right-clicks).
+    NoMenuOpened,
     /// Blocked by UIPI (`ERROR_ACCESS_DENIED`, e.g. elevated target process).
     AccessDenied,
     /// Owner HWND is invalid, recycled, or lacks a callback message.
@@ -509,8 +515,40 @@ fn is_live_icon_valid(icon: &LiveTrayIcon) -> bool {
     true
 }
 
+/// Probes whether the target process/thread opened a native Win32 or custom
+/// popup menu after receiving a tray callback.
+fn target_opened_menu(target_thread: u32, target_pid: u32, prev_foreground: HWND) -> bool {
+    let mut gui: GUITHREADINFO = unsafe { std::mem::zeroed() };
+    gui.cbSize = size_of::<GUITHREADINFO>() as u32;
+    // SAFETY: `gui` is initialized with `cbSize`; read-only kernel query.
+    if unsafe { GetGUIThreadInfo(target_thread, &raw mut gui) } != 0
+        && (gui.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE)) != 0
+    {
+        return true;
+    }
+    let menu_cls = wide("#32768");
+    // SAFETY: read-only lookup of any visible Win32 popup menu window.
+    let menu_hwnd = unsafe { FindWindowW(menu_cls.as_ptr(), std::ptr::null()) };
+    if !menu_hwnd.is_null() && unsafe { IsWindowVisible(menu_hwnd) } != 0 {
+        return true;
+    }
+    // SAFETY: read-only query of the current foreground window.
+    let fg = unsafe { GetForegroundWindow() };
+    if !fg.is_null() && fg != prev_foreground {
+        let mut fg_pid = 0u32;
+        // SAFETY: querying the PID of the current foreground HWND.
+        unsafe { GetWindowThreadProcessId(fg, &raw mut fg_pid) };
+        if fg_pid == target_pid {
+            return true;
+        }
+    }
+    false
+}
+
 /// Delivers a native Windows notification-icon right-click to `icon`'s owner
-/// `HWND` using its exact `uID`, `uCallbackMessage`, and protocol `version`.
+/// `HWND` using its exact `uID`, `uCallbackMessage`, and protocol `version`,
+/// then verifies via a FIFO `WM_NULL` sentinel + kernel menu/foreground state
+/// whether the target actually opened a menu instead of ignoring the message.
 pub fn post_tray_context_menu(icon: &LiveTrayIcon, click_point: POINT) -> TrayContextMenuResult {
     if icon.callback_message == 0 || !is_live_icon_valid(icon) {
         return TrayContextMenuResult::Unavailable;
@@ -518,10 +556,13 @@ pub fn post_tray_context_menu(icon: &LiveTrayIcon, click_point: POINT) -> TrayCo
     let hwnd = icon.hwnd as HWND;
     let mut pid = 0u32;
     // SAFETY: `hwnd` was just validated by `is_live_icon_valid`.
-    unsafe { GetWindowThreadProcessId(hwnd, &raw mut pid) };
-    if pid == 0 {
+    let target_thread = unsafe { GetWindowThreadProcessId(hwnd, &raw mut pid) };
+    if pid == 0 || target_thread == 0 {
         return TrayContextMenuResult::Unavailable;
     }
+
+    // SAFETY: read-only query before posting so we can detect foreground transfer.
+    let prev_foreground = unsafe { GetForegroundWindow() };
 
     // Grant foreground rights before posting so the app's `SetForegroundWindow`
     // + `TrackPopupMenu` succeeds cleanly.
@@ -546,10 +587,30 @@ pub fn post_tray_context_menu(icon: &LiveTrayIcon, click_point: POINT) -> TrayCo
             }
         }
     }
-    if any_posted {
-        TrayContextMenuResult::Posted
+    if !any_posted {
+        return TrayContextMenuResult::Unavailable;
+    }
+
+    // FIFO sentinel: if the target ignores our posted callback, `WM_NULL`
+    // returns in <1 ms with no menu/foreground change; if it enters a modal
+    // `TrackPopupMenu` or shows a custom popup, `target_opened_menu` is true.
+    let mut sentinel_result = 0usize;
+    // SAFETY: `WM_NULL` is a documented no-op sentinel with a short timeout.
+    let sentinel_ok = unsafe {
+        SendMessageTimeoutW(
+            hwnd,
+            WM_NULL,
+            0,
+            0,
+            SMTO_ABORTIFHUNG | SMTO_NORMAL,
+            80,
+            &raw mut sentinel_result,
+        )
+    };
+    if target_opened_menu(target_thread, pid, prev_foreground) || sentinel_ok == 0 {
+        TrayContextMenuResult::Opened
     } else {
-        TrayContextMenuResult::Unavailable
+        TrayContextMenuResult::NoMenuOpened
     }
 }
 
@@ -645,12 +706,28 @@ unsafe extern "system" fn spy_wnd_proc(
             }
         }
         // Always forward every `WM_COPYDATA` (AppBar, NotifyIcon, GetRect, etc.)
-        // directly to Explorer's real `Shell_TrayWnd` so native Windows behavior
-        // stays 100% intact.
-        if let Some(explorer) = native_tray::find() {
-            // SAFETY: forwarding the live `WM_COPYDATA` synchronously to
-            // Explorer's validated `Shell_TrayWnd`.
-            return unsafe { SendMessageW(explorer.hwnd as HWND, WM_COPYDATA, wparam, lparam) };
+        // to Explorer's real `Shell_TrayWnd` with a bounded timeout so a hung
+        // Explorer can never deadlock the spy thread or calling apps.
+        if let Some(explorer) = native_tray::find()
+            && explorer.hwnd != hwnd as usize
+        {
+            let mut result = 0usize;
+            // SAFETY: forwarding the live `WM_COPYDATA` to Explorer's validated
+            // `Shell_TrayWnd` with `SMTO_ABORTIFHUNG` and a 2 s cap.
+            let ok = unsafe {
+                SendMessageTimeoutW(
+                    explorer.hwnd as HWND,
+                    WM_COPYDATA,
+                    wparam,
+                    lparam,
+                    SMTO_ABORTIFHUNG | SMTO_NORMAL,
+                    2_000,
+                    &raw mut result,
+                )
+            };
+            if ok != 0 {
+                return result as LRESULT;
+            }
         }
         return 0;
     }
@@ -801,6 +878,10 @@ pub fn stop() {
     {
         let _ = thread.join();
     }
+    store()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
     SPY_RUNNING.store(false, Ordering::Release);
 }
 

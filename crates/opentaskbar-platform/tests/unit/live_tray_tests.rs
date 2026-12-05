@@ -204,3 +204,28 @@ fn context_menu_messages_follow_legacy_and_v4_protocols() {
         ]
     );
 }
+
+#[test]
+#[ignore = "live interactive Windows desktop diagnostic"]
+fn live_windows_tray_discovery_diagnostic() {
+    let started = start();
+    assert!(started, "live_tray spy must start");
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    let icons = snapshot();
+    println!("=== LIVE TRAY SNAPSHOT ({} icons) ===", icons.len());
+    for icon in &icons {
+        println!(
+            "  pid={} hwnd=0x{:x} uid={} ver={} cb=0x{:x} guid={:?} tip={:?} exe={}",
+            icon.pid,
+            icon.hwnd,
+            icon.uid,
+            icon.version,
+            icon.callback_message,
+            icon.guid,
+            icon.tooltip,
+            icon.exe_path
+        );
+    }
+    stop();
+    assert!(!is_running(), "live_tray spy must stop cleanly");
+}
