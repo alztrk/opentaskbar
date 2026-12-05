@@ -71,10 +71,10 @@ mod imp {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow,
-        DispatchMessageW, EnumChildWindows, GetClassNameW, GetMessageW, GetPropW,
-        IsWindow, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage, RegisterClassExW,
-        RegisterWindowMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, SetPropW, WM_APP, WM_CLOSE,
-        WM_DESTROY, WM_USER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
+        DispatchMessageW, EnumChildWindows, GetClassNameW, GetMessageW, GetPropW, IsWindow, MSG,
+        MSGFLT_ALLOW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
+        SMTO_ABORTIFHUNG, SendMessageTimeoutW, SetPropW, WM_APP, WM_CLOSE, WM_DESTROY, WM_USER,
+        WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
     };
 
     use super::OverlayIcon;
