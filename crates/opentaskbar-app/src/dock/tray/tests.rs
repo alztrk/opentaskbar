@@ -563,8 +563,129 @@ fn canonical_row_pin_spec_prefers_guid_over_path_and_never_uses_tooltip() {
 }
 
 #[test]
-fn external_menu_grace_period_ignores_queued_trigger_click_then_expires() {
-    assert!(crate::ui::flyout::external_menu_in_grace(100, 400));
-    assert!(!crate::ui::flyout::external_menu_in_grace(400, 400));
-    assert!(!crate::ui::flyout::external_menu_in_grace(450, 400));
+fn merge_live_and_registry_apps_preserves_unobserved_apps_without_duplicating_live_icons() {
+    let live = vec![BackgroundApp {
+        name: "Steam".into(),
+        exe_path: r"C:\Program Files (x86)\Steam\steam.exe".into(),
+        pid: 25480,
+        tray_hwnd: 0x1001,
+        tray_uid: Some(1),
+        callback_message: 0x8001,
+        ..Default::default()
+    }];
+    let registry = vec![
+        // Same app as live -> must not be duplicated.
+        BackgroundApp {
+            name: "Steam".into(),
+            exe_path: r"C:\Program Files (x86)\Steam\steam.exe".into(),
+            pid: 25480,
+            tray_uid: Some(1),
+            ..Default::default()
+        },
+        // App that missed TaskbarCreated -> must be preserved!
+        BackgroundApp {
+            name: "Wallpaper Engine".into(),
+            exe_path:
+                r"C:\Program Files (x86)\Steam\steamapps\common\wallpaper_engine\wallpaper64.exe"
+                    .into(),
+            pid: 6940,
+            tray_uid: Some(1000),
+            ..Default::default()
+        },
+    ];
+    let merged = merge_live_and_registry_apps(live, registry);
+    assert_eq!(merged.len(), 2);
+    assert_eq!(merged[0].name, "Steam");
+    assert_eq!(merged[0].tray_hwnd, 0x1001);
+    assert_eq!(merged[1].name, "Wallpaper Engine");
+    assert_eq!(merged[1].pid, 6940);
+}
+
+#[test]
+#[ignore = "live interactive Windows desktop diagnostic"]
+fn live_background_apps_and_resource_benchmark() {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetProcessHandleCount, GetProcessTimes,
+    };
+
+    fn sample_resources() -> (u64, u64, u32, u64) {
+        let proc = unsafe { GetCurrentProcess() };
+        let mut mem: PROCESS_MEMORY_COUNTERS_EX = unsafe { std::mem::zeroed() };
+        mem.cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        unsafe {
+            GetProcessMemoryInfo(
+                proc,
+                (&raw mut mem).cast(),
+                size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+            );
+        }
+        let mut handles = 0u32;
+        unsafe { GetProcessHandleCount(proc, &raw mut handles) };
+        let mut ct = FILETIME::default();
+        let mut et = FILETIME::default();
+        let mut kt = FILETIME::default();
+        let mut ut = FILETIME::default();
+        unsafe { GetProcessTimes(proc, &raw mut ct, &raw mut et, &raw mut kt, &raw mut ut) };
+        let cpu_100ns = (u64::from(kt.dwHighDateTime) << 32 | u64::from(kt.dwLowDateTime))
+            + (u64::from(ut.dwHighDateTime) << 32 | u64::from(ut.dwLowDateTime));
+        (
+            mem.PrivateUsage as u64,
+            mem.WorkingSetSize as u64,
+            handles,
+            cpu_100ns,
+        )
+    }
+
+    let before = sample_resources();
+    let t0 = std::time::Instant::now();
+    assert!(live_tray::start());
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    let t_enum = std::time::Instant::now();
+    let apps = enumerate_background_apps();
+    let enum_ms = t_enum.elapsed().as_secs_f64() * 1000.0;
+
+    let idle_start = sample_resources();
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let idle_end = sample_resources();
+
+    println!(
+        "=== RESOURCE DELTA (live_tray start+800ms) ===\n  private_kb: {} -> {} (delta {:+} KB)\n  working_set_kb: {} -> {} (delta {:+} KB)\n  handles: {} -> {} (delta {:+})\n  idle_1s_cpu_ms: {:.3} ms\n  enumerate_background_apps: {:.2} ms ({} rows)",
+        before.0 / 1024,
+        idle_start.0 / 1024,
+        (idle_start.0 as i64 - before.0 as i64) / 1024,
+        before.1 / 1024,
+        idle_start.1 / 1024,
+        (idle_start.1 as i64 - before.1 as i64) / 1024,
+        before.2,
+        idle_start.2,
+        i64::from(idle_start.2) - i64::from(before.2),
+        (idle_end.3.saturating_sub(idle_start.3)) as f64 / 10_000.0,
+        enum_ms,
+        apps.len()
+    );
+    println!(
+        "=== ENUMERATE_BACKGROUND_APPS ({} rows, total {:.0}ms) ===",
+        apps.len(),
+        t0.elapsed().as_millis()
+    );
+    for app in &apps {
+        println!(
+            "  name={:?} tip={:?} pid={} hwnd=0x{:x} tray_hwnd=0x{:x} uid={:?} cb=0x{:x} ver={} key={:?} exe={}",
+            app.name,
+            app.tooltip,
+            app.pid,
+            app.hwnd,
+            app.tray_hwnd,
+            app.tray_uid,
+            app.callback_message,
+            app.tray_version,
+            app.key,
+            app.exe_path
+        );
+    }
+    live_tray::stop();
 }

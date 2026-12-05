@@ -520,11 +520,14 @@ impl RunningProcessMap {
         };
         let wanted_full = exe_lower(exe_path);
         let mut fallback_unknown_path_pid = 0u32;
+        let current_session = process_session_id(std::process::id());
         for pid in pids {
-            // Session 0 processes are non-interactive Windows services (such as
-            // `OfficeClickToRun.exe` or service-mode `nvcontainer.exe`) and
-            // cannot own an interactive user-session tray icon.
-            if process_session_id(pid) == Some(0) {
+            // Only processes in the current interactive user session can own a
+            // tray icon in this desktop; Session 0 services (such as
+            // `OfficeClickToRun.exe` or `NVDisplay.Container.exe`) and
+            // inaccessible SYSTEM processes are excluded.
+            let pid_session = process_session_id(pid);
+            if current_session.is_some() && pid_session != current_session {
                 continue;
             }
             match self.full_path_lower(pid) {
@@ -789,10 +792,13 @@ pub(crate) fn merge_background_apps(
         let win = by_path.get(&lower).copied();
         let (hwnd, pid) = win.map_or((0, 0), |win| (win.hwnd, win.pid));
         let row = BackgroundApp {
+            // Defer disk PE `VERSIONINFO` reads until after non-running
+            // historical rows (`pid == 0`) are filtered out; keep the cleaned
+            // tooltip/name here so `merge_background_apps` stays pure and fast.
             name: if icon.name.trim().is_empty() {
-                friendly_name(path)
+                stem_name(path)
             } else {
-                resolve_stable_app_name(path, Some(&icon.name))
+                icon.name.clone()
             },
             tooltip: clean_tooltip_line(Some(&icon.name)),
             exe_path: path.to_owned(),
@@ -909,10 +915,48 @@ pub(crate) fn build_background_apps_from_live(
     apps
 }
 
-/// Enumerates live background apps. Prefers the event-driven `live_tray`
-/// snapshot (exact `Shell_NotifyIcon` registrations) when available, and falls
-/// back to `NotifyIconSettings` + interactive process matching when the spy
-/// has not yet observed icons.
+/// Pure merge of live `Shell_NotifyIcon` observations with interactive
+/// `NotifyIconSettings` fallback rows.
+///
+/// Live icons are authoritative (they carry exact `tray_hwnd`, `tray_uid`,
+/// `callback_message`, and `tray_version`). Any interactive registry app that
+/// did not re-register after `TaskbarCreated` (for example an elevated app or
+/// an app that ignores `TaskbarCreated`) is preserved instead of being dropped,
+/// while avoiding duplicates by GUID, `(exe_path, uid)`, or `exe_path`.
+pub(crate) fn merge_live_and_registry_apps(
+    live_apps: Vec<BackgroundApp>,
+    registry_apps: Vec<BackgroundApp>,
+) -> Vec<BackgroundApp> {
+    if live_apps.is_empty() {
+        return registry_apps;
+    }
+    let mut out = live_apps;
+    for reg in registry_apps {
+        let reg_exe = exe_lower(&reg.exe_path);
+        let reg_guid = reg.tray_guid.as_deref().map(str::to_ascii_lowercase);
+        let already_live = out.iter().any(|live| {
+            let same_guid = reg_guid.is_some()
+                && live.tray_guid.as_deref().map(str::to_ascii_lowercase) == reg_guid;
+            let same_exe = !reg_exe.is_empty() && exe_lower(&live.exe_path) == reg_exe;
+            let same_exe_and_uid = same_exe
+                && match (live.tray_uid, reg.tray_uid) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => true,
+                };
+            same_guid || same_exe_and_uid
+        });
+        if !already_live {
+            out.push(reg);
+        }
+    }
+    out.sort_by_key(|app| app.name.to_lowercase());
+    out
+}
+
+/// Enumerates live background apps by merging the event-driven `live_tray`
+/// snapshot (exact `Shell_NotifyIcon` registrations) with interactive
+/// `NotifyIconSettings` fallback rows so apps that missed `TaskbarCreated`
+/// are never dropped.
 pub fn enumerate_background_apps() -> Vec<BackgroundApp> {
     let windows: Vec<RunningWindow> = tracker::enumerate_windows();
     // Only eligible windows may become app rows, but the unfiltered snapshot is
@@ -924,7 +968,9 @@ pub fn enumerate_background_apps() -> Vec<BackgroundApp> {
         .collect();
 
     let live = live_tray::snapshot();
-    if !live.is_empty() {
+    let live_apps = if live.is_empty() {
+        Vec::new()
+    } else {
         let mut apps = build_background_apps_from_live(live, &app_windows, resolve_stable_app_name);
         let preferred: Vec<usize> = apps
             .iter()
@@ -937,13 +983,44 @@ pub fn enumerate_background_apps() -> Vec<BackgroundApp> {
             })
             .collect();
         apply_hwnd_fallback(&mut apps, &windows, &preferred);
-        return apps;
+        apps
+    };
+
+    // When the event-driven `live_tray` spy is running and has observed active
+    // icons, it is the authoritative source of currently registered tray icons
+    // (preventing historical `NotifyIconSettings` entries for browsers, shells,
+    // or non-tray background processes from appearing as phantom tray icons).
+    // We still merge promoted (`IsPromoted == 1`) interactive-session registry
+    // icons so elevated apps whose `TaskbarCreated` was blocked by UIPI stay visible.
+    if !live_apps.is_empty() {
+        let promoted_registry: Vec<TrayIconInfo> = tray_host::enumerate_tray_icons()
+            .into_iter()
+            .filter(|icon| icon.is_promoted)
+            .collect();
+        if promoted_registry.is_empty() {
+            return live_apps;
+        }
+        let mut processes = RunningProcessMap::capture();
+        let mut reg_apps = merge_background_apps(promoted_registry, app_windows);
+        attach_hwnd_fallbacks_with_snapshot(&mut reg_apps, &windows, &mut processes);
+        let mut reg_apps =
+            filter_and_deduplicate_live_apps(reg_apps, |path| Path::new(path).exists());
+        for app in &mut reg_apps {
+            app.name = resolve_stable_app_name(&app.exe_path, app.tooltip.as_deref());
+        }
+        return merge_live_and_registry_apps(live_apps, reg_apps);
     }
 
     let mut processes = RunningProcessMap::capture();
-    let mut apps = merge_background_apps(tray_host::enumerate_tray_icons(), app_windows);
-    attach_hwnd_fallbacks_with_snapshot(&mut apps, &windows, &mut processes);
-    filter_and_deduplicate_live_apps(apps, |path| Path::new(path).exists())
+    let mut registry_apps = merge_background_apps(tray_host::enumerate_tray_icons(), app_windows);
+    attach_hwnd_fallbacks_with_snapshot(&mut registry_apps, &windows, &mut processes);
+    let mut registry_apps =
+        filter_and_deduplicate_live_apps(registry_apps, |path| Path::new(path).exists());
+    for app in &mut registry_apps {
+        app.name = resolve_stable_app_name(&app.exe_path, app.tooltip.as_deref());
+    }
+    registry_apps.sort_by_key(|app| app.name.to_lowercase());
+    registry_apps
 }
 
 /// Title Qt (5 and 6) gives the hidden top-level window that receives its tray
@@ -1283,7 +1360,7 @@ pub(super) fn show_pinned_app_menu(
     // 1) Real Windows notification-icon right-click protocol (exact owner HWND,
     // uID, uCallbackMessage, and version).
     if let Some(ref live_app) = app
-        && post_live_tray_context_menu(live_app, placement.point) == TrayContextMenuResult::Posted
+        && post_live_tray_context_menu(live_app, placement.point) == TrayContextMenuResult::Opened
     {
         return false;
     }
@@ -1852,11 +1929,13 @@ pub(super) fn open_background_apps_flyout(
         // NVIDIA, Wallpaper Engine, Tailscale, Discord, OBS, Microsoft 365, etc.
         if let Some(app) = live_app.as_ref() {
             match post_live_tray_context_menu(app, click_point) {
-                TrayContextMenuResult::Posted => {
+                TrayContextMenuResult::Opened => {
                     flyout::hold_external_context_menu();
                     return false;
                 }
-                TrayContextMenuResult::AccessDenied | TrayContextMenuResult::Unavailable => {}
+                TrayContextMenuResult::NoMenuOpened
+                | TrayContextMenuResult::AccessDenied
+                | TrayContextMenuResult::Unavailable => {}
             }
 
             // 2) Framework fallbacks for apps whose `NIM_ADD` pre-dated the spy
