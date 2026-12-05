@@ -411,12 +411,24 @@ pub fn is_widget_visible_on_dock(
     monitors: &[MonitorInfo],
     dock_device: &str,
 ) -> bool {
-    if !policy::dock_display_allows_widget(
-        &settings.dynamic_island_placements,
-        widget_id,
-        dock_device,
-    ) {
-        return false;
+    if let Some(target) =
+        policy::dock_display_target(&settings.dynamic_island_placements, widget_id)
+    {
+        let target_is_connected = monitors
+            .iter()
+            .any(|monitor| monitor.device_name.eq_ignore_ascii_case(target));
+        let allowed_device = if target_is_connected {
+            Some(target)
+        } else {
+            monitors
+                .iter()
+                .find(|monitor| monitor.is_primary)
+                .or_else(|| monitors.first())
+                .map(|monitor| monitor.device_name.as_str())
+        };
+        if allowed_device.is_some_and(|device| !device.eq_ignore_ascii_case(dock_device)) {
+            return false;
+        }
     }
     settings
         .dynamic_island_placements

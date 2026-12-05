@@ -594,6 +594,16 @@ fn dock_display_placement_limits_widget_to_the_selected_taskbar() {
     assert!(is_widget_visible_on_dock(
         &settings, "clock", &monitors, "DISPLAY2"
     ));
+
+    settings
+        .dynamic_island_placements
+        .insert("Clock".to_owned(), "dock:DISPLAY3".to_owned());
+    assert!(is_widget_visible_on_dock(
+        &settings, "clock", &monitors, "DISPLAY1"
+    ));
+    assert!(!is_widget_visible_on_dock(
+        &settings, "clock", &monitors, "DISPLAY2"
+    ));
 }
 
 #[test]
