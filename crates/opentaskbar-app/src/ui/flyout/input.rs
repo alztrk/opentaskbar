@@ -793,7 +793,9 @@ pub unsafe extern "system" fn flyout_wnd_proc(
                 // the resulting WM_KILLFOCUS instead of dismissing underneath it.
                 state.stays_open = stays_open_for_external_menu(true, state.base_stays_open);
                 state.sync_dismiss_timer();
-            } else if EXTERNAL_MENU_ACTIVE.swap(false, Ordering::AcqRel) {
+            } else if !external_menu_hold_grace_active()
+                && EXTERNAL_MENU_ACTIVE.swap(false, Ordering::AcqRel)
+            {
                 state.stays_open = stays_open_for_external_menu(false, state.base_stays_open);
                 // The external menu is gone. Only dismiss the flyout when the
                 // click that ended it landed outside the flyout; clicking the
@@ -917,7 +919,9 @@ pub unsafe extern "system" fn flyout_wnd_proc(
                         state.sync_dismiss_timer();
                         if should_close {
                             state.begin_close();
-                        } else {
+                        } else if !external_context_menu_active() {
+                            // Never steal foreground back when an external
+                            // target process is opening its native popup menu.
                             unsafe {
                                 SetForegroundWindow(hwnd);
                             }

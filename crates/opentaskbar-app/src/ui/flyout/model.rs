@@ -44,7 +44,34 @@ pub const WM_APP_LIVE_UPDATE: u32 = 0x800A;
 
 /// Tracks the native `WM_COMMAND`/`#32768` context menu opened from a flyout.
 pub static EXTERNAL_MENU_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Monotonic millisecond deadline until which a queued `WM_APP_MENU_CANDIDATE`
+/// from the triggering `WM_RBUTTONUP` must not clear `EXTERNAL_MENU_ACTIVE`.
+static EXTERNAL_MENU_HOLD_UNTIL_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+/// Grace window covering the triggering right-click's queued hook event and the
+/// target process's asynchronous popup menu creation.
+const EXTERNAL_MENU_HOLD_GRACE_MS: u64 = 300;
 pub static HOOK_TARGET: AtomicUsize = AtomicUsize::new(0);
+
+fn monotonic_ms() -> u64 {
+    static ORIGIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    ORIGIN.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+/// Pure check for whether a queued `WM_APP_MENU_CANDIDATE` arrived within the
+/// triggering right-click's hold grace period.
+#[must_use]
+pub const fn external_menu_in_grace(now_ms: u64, hold_until_ms: u64) -> bool {
+    now_ms < hold_until_ms
+}
+
+#[must_use]
+pub fn external_menu_hold_grace_active() -> bool {
+    external_menu_in_grace(
+        monotonic_ms(),
+        EXTERNAL_MENU_HOLD_UNTIL_MS.load(Ordering::Acquire),
+    )
+}
 
 /// Clears the low-level-hook target only when `session_hwnd` still owns it.
 /// A nested flyout session runs its whole modal loop inside the outer session's
@@ -92,6 +119,10 @@ pub fn external_context_menu_active() -> bool {
 /// suppression used for the dock's own menus cannot cover it. The existing
 /// menu-candidate hook clears this on the next outside click.
 pub fn hold_external_context_menu() {
+    EXTERNAL_MENU_HOLD_UNTIL_MS.store(
+        monotonic_ms().saturating_add(EXTERNAL_MENU_HOLD_GRACE_MS),
+        Ordering::Release,
+    );
     EXTERNAL_MENU_ACTIVE.store(true, Ordering::Release);
 }
 
