@@ -844,6 +844,7 @@ impl DockState {
         }
 
         self.position_media_wave();
+        self.update_media_wave_timer();
 
         // 4a. Trailing shell group pinned to the right edge (`[Divider] [PinnedTray...] [Tray] [Bin]`).
         // The background-apps group (`[PinnedTray...] [Tray]`) is a movable

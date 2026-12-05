@@ -1399,10 +1399,11 @@ impl DockState {
     /// Whether the collapsed media chip's sound wave should move: only while a
     /// track plays, the dock is on screen and animations are on.
     fn media_wave_wanted(&self) -> bool {
-        self.widget_visuals
-            .iter()
-            .any(|wv| !wv.wave_nodes.is_empty() && media_wave_opacity(wv.expand) > 0.0)
-            && self.animations_effective()
+        self.widget_visuals.iter().any(|wv| {
+            !wv.wave_nodes.is_empty()
+                && wv.wave_origin_px.is_some()
+                && media_wave_opacity(wv.expand) > 0.0
+        }) && self.animations_effective()
             && !self.is_suspended()
             && self.hide_progress < 0.98
             && self.widget_runtime.is_media_playing()
