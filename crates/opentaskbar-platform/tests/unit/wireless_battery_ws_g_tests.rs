@@ -93,8 +93,76 @@ fn asus_rog_vendor() {
     assert!(r.charging);
     assert_eq!(r.source, BatterySource::AsusRogHid);
     assert!(is_asus_interface(&desc(0x0B05, 0x1234, 0xFF00, 64)));
-    let req = build_asus_request(65);
-    assert_eq!(&req[1..3], &[0x12, 0x07]);
+}
+
+/// Replies captured from a ROG Azoth Extreme on its cable and a Harpe Ace Extreme on an OMNI
+/// receiver; the levels match what Armoury Crate shows.
+#[test]
+fn asus_rog_queries_follow_the_device_connection() {
+    let mouse = AsusRogQuery::Mouse { report_id: 0x03 };
+    let keyboard = AsusRogQuery::Keyboard { report_id: 0x02 };
+    let omni = r"\?\hid#vid_0b05&pid_1ace&mi_02&col03#d&25cd057a&0&0002#{4d1e55b2}";
+    assert_eq!(asus_rog_query(0x1ACE, omni), Some(mouse));
+    assert_eq!(
+        asus_rog_query(0x1ACE, &omni.replace("col03", "col02")),
+        Some(keyboard)
+    );
+    assert_eq!(
+        asus_rog_query(0x1ACE, &omni.replace("col03", "col01")),
+        None
+    );
+    // A cabled keyboard or mouse is charging, so it gets no tile.
+    assert_eq!(asus_rog_query(0x1B3F, ""), None);
+    assert_eq!(asus_rog_query(0x1B67, ""), None);
+    assert_eq!(
+        asus_rog_query(0x1A85, ""),
+        Some(AsusRogQuery::Keyboard { report_id: 0 })
+    );
+    assert_eq!(
+        asus_rog_query(0x1A94, ""),
+        Some(AsusRogQuery::Mouse { report_id: 0 })
+    );
+
+    assert_eq!(&build_asus_request(mouse, 64)[..3], &[0x03, 0x12, 0x07]);
+    assert_eq!(&build_asus_request(keyboard, 64)[..3], &[0x02, 0x12, 0x01]);
+    assert_eq!(
+        build_asus_request(AsusRogQuery::Keyboard { report_id: 0 }, 65).len(),
+        65
+    );
+
+    let mut harpe = vec![0u8; 64];
+    harpe[..13].copy_from_slice(&[3, 0x12, 7, 0, 0, 0x64, 2, 0x14, 0x46, 0x10, 0, 0, 1]);
+    assert_eq!(parse_asus_rog_reply(mouse, &harpe), Some((100, false)));
+    harpe[5] = 42;
+    harpe[10] = 1;
+    assert_eq!(parse_asus_rog_reply(mouse, &harpe), Some((42, true)));
+
+    let mut azoth = vec![0u8; 65];
+    azoth[..12].copy_from_slice(&[0, 0x12, 1, 0, 0, 0, 0x64, 2, 1, 1, 0x14, 0x64]);
+    let wired = AsusRogQuery::Keyboard { report_id: 0 };
+    assert_eq!(parse_asus_rog_reply(wired, &azoth), Some((100, true)));
+    // The keyboard reply is not a mouse battery answer, and the other way round.
+    assert_eq!(
+        parse_asus_rog_reply(AsusRogQuery::Mouse { report_id: 0 }, &azoth),
+        None
+    );
+}
+
+#[test]
+fn asus_rog_reply_rejects_errors_and_sleeping_peripherals() {
+    let keyboard = AsusRogQuery::Keyboard { report_id: 0x02 };
+    let mut error = vec![0u8; 64];
+    error[..3].copy_from_slice(&[2, 0xFF, 0xAA]);
+    assert!(!is_asus_reply(keyboard, &error));
+    assert_eq!(parse_asus_rog_reply(keyboard, &error), None);
+
+    let mouse = AsusRogQuery::Mouse { report_id: 0x03 };
+    let mut asleep = vec![0u8; 64];
+    asleep[..3].copy_from_slice(&[3, 0x12, 7]);
+    assert_eq!(parse_asus_rog_reply(mouse, &asleep), None);
+    asleep[5] = 101;
+    assert_eq!(parse_asus_rog_reply(mouse, &asleep), None);
+    assert_eq!(parse_asus_rog_reply(mouse, &asleep[..8]), None);
 }
 
 #[test]
@@ -1013,4 +1081,30 @@ fn bluetooth_identity_comes_from_the_address_not_the_name() {
         physical_key("razer:1532:00B7:0A1B2C3D"),
         physical_key("hid:1532:00B7:0A1B2C3D")
     );
+}
+
+/// Pair list captured from an OMNI receiver with an Azoth Extreme and a Harpe Ace Extreme.
+#[test]
+fn asus_omni_tiles_take_the_paired_model_names() {
+    let mut reply = vec![0u8; 64];
+    reply[..13].copy_from_slice(&[1, 0xA0, 0, 2, 0, 0x42, 0x1B, 2, 4, 0x69, 0x1B, 3, 5]);
+    let paired = parse_asus_omni_pair_list(&reply);
+    assert_eq!(paired, vec![0x1B42, 0x1B69]);
+    let keyboard = AsusRogQuery::Keyboard { report_id: 0x02 };
+    let mouse = AsusRogQuery::Mouse { report_id: 0x03 };
+    assert_eq!(
+        asus_omni_model_name(keyboard, &paired),
+        Some("ROG Azoth Extreme")
+    );
+    assert_eq!(
+        asus_omni_model_name(mouse, &paired),
+        Some("ROG Harpe Ace Extreme")
+    );
+
+    // An unknown model or a missing peripheral leaves the receiver's own name in place.
+    assert_eq!(asus_omni_model_name(mouse, &[0x1B42, 0x9999]), None);
+    assert_eq!(asus_omni_model_name(keyboard, &[]), None);
+    reply[1] = 0xFF;
+    assert_eq!(parse_asus_omni_pair_list(&reply), Vec::<u16>::new());
+    assert_eq!(parse_asus_omni_pair_list(&[1, 0xA0]), Vec::<u16>::new());
 }

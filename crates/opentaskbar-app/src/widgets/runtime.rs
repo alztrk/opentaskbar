@@ -133,10 +133,10 @@ pub fn wireless_reading_to_row(
     })
 }
 
-/// Returns `true` only when the PowerShell PnP fallback is permitted and needed: native
+/// Returns `true` only when the PnP fallback is permitted and needed: native
 /// providers returned no visible rows, native Bluetooth did not observe candidates that were
 /// merely hidden by `IgnoredWirelessDevices`, and `"bluetooth"` is not disabled.
-pub fn should_run_powershell_fallback(
+pub fn should_run_pnp_fallback(
     settings: &DockSettings,
     rows_empty: bool,
     had_native_bluetooth: bool,
@@ -144,8 +144,8 @@ pub fn should_run_powershell_fallback(
     rows_empty && !had_native_bluetooth && wireless_battery::allows_bluetooth_fallback(settings)
 }
 
-/// Applies `IgnoredWirelessDevices` and `WirelessDeviceAliases` to PowerShell PnP fallback rows.
-pub fn filter_powershell_fallback_rows(
+/// Applies `IgnoredWirelessDevices` and `WirelessDeviceAliases` to PnP fallback rows.
+pub fn filter_pnp_fallback_rows(
     settings: &DockSettings,
     rows: Vec<BluetoothBatteryDevice>,
 ) -> Vec<BluetoothBatteryDevice> {
@@ -162,7 +162,27 @@ pub fn filter_powershell_fallback_rows(
         .collect()
 }
 
-/// One refresh pass tagged with `generation`: native providers first, then the PowerShell PnP
+/// Rows shown from one native pass: only devices verified as connected now, so a mouse
+/// switched to its cable or a headset turned off disappears instead of lingering as
+/// last-known. Also reports whether the pass found no device at all, which (unlike a pass
+/// with only disconnected devices) may still warrant the PnP fallback.
+pub(crate) fn connected_wireless_rows(
+    readings: Vec<wireless_battery::WirelessReading>,
+) -> (Vec<BluetoothBatteryDevice>, bool) {
+    let rows: Vec<BluetoothBatteryDevice> = readings
+        .into_iter()
+        .filter_map(wireless_reading_to_row)
+        .collect();
+    let none_found = rows.is_empty();
+    (
+        rows.into_iter()
+            .filter(BluetoothBatteryDevice::is_live)
+            .collect(),
+        none_found,
+    )
+}
+
+/// One refresh pass tagged with `generation`: native providers first, then the PnP
 /// fallback only when they reported nothing, native Bluetooth did not merely filter out ignored
 /// devices, and Bluetooth is not disabled. A failed fallback keeps the previous rows but marks
 /// them stale; nothing older than an applied generation can overwrite it.
@@ -173,21 +193,14 @@ pub fn run_wireless_refresh(
     generation: u64,
 ) {
     let outcome = wireless_battery::read_all_with_settings_forced_outcome(settings, force);
-    let rows: Vec<BluetoothBatteryDevice> = outcome
-        .readings
-        .into_iter()
-        .filter_map(wireless_reading_to_row)
-        .collect();
-    let snapshot = if should_run_powershell_fallback(
-        settings,
-        rows.is_empty(),
-        outcome.had_native_bluetooth,
-    ) {
-        telemetry::query_bluetooth_battery_powershell()
-            .map(|ps_rows| filter_powershell_fallback_rows(settings, ps_rows))
-    } else {
-        Ok(rows)
-    };
+    let (rows, native_rows_empty) = connected_wireless_rows(outcome.readings);
+    let snapshot =
+        if should_run_pnp_fallback(settings, native_rows_empty, outcome.had_native_bluetooth) {
+            telemetry::query_bluetooth_battery_pnp()
+                .map(|pnp_rows| filter_pnp_fallback_rows(settings, pnp_rows))
+        } else {
+            Ok(rows)
+        };
     if let Ok(mut guard) = cache.lock() {
         match snapshot {
             Ok(rows) => {
@@ -727,6 +740,10 @@ impl WidgetRuntime {
                 in_flight.clear();
                 in_flight.shrink_to_fit();
             }
+            if let Ok(mut retry_at) = self.ai_full_retry_at.lock() {
+                retry_at.clear();
+                retry_at.shrink_to_fit();
+            }
             self.ai_detected_cache.clear();
             self.ai_detected_cache.shrink_to_fit();
         }
@@ -1195,7 +1212,7 @@ impl WidgetRuntime {
         for ai in telemetry::AI_PROVIDERS {
             if settings.is_widget_enabled(ai.id) {
                 telemetry::refresh_ai_provider(&self.ai_usage, ai.id, false);
-                if self.ai_full_detail(ai.id).is_none() {
+                if self.ai_full_detail(ai.id).is_none() && self.ai_full_retry_due(ai.id) {
                     self.refresh_ai_full(ai.id);
                 }
             }

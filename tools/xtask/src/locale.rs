@@ -14,7 +14,7 @@ const LANGS: [&str; 14] = [
     "ru-RU", "tr-TR", "uk-UA", "zh-CN",
 ];
 const EXPECTED_REFERENCE_KEYS: usize = 1046;
-const EXPECTED_RUST_KEYS: usize = 2038;
+const EXPECTED_RUST_KEYS: usize = 2047;
 
 const REQUIRED: &[&str] = &[
     "HudNumLockOn",
@@ -107,6 +107,8 @@ const REQUIRED: &[&str] = &[
     "DropdownSearchPlaceholder",
     "DropdownNoResults",
     "WeatherLocationUsed",
+    "WeatherDetectLocation",
+    "SettingDescWeatherDetectLocation",
     // Prayer Times widget.
     "WidgetPrayer",
     "PrayerChooseCity",

@@ -142,7 +142,7 @@ fn bt_row(id: &str, percent: u32) -> BluetoothBatteryDevice {
 #[test]
 fn late_fallback_generation_never_reverts_a_fresh_reading() {
     let mut cache = BluetoothBatteryCache::default();
-    // Generation 1 started first (slow PowerShell fallback), generation 2 is the
+    // Generation 1 started first (slow PnP fallback), generation 2 is the
     // forced manual refresh that finished first with the fresh native reading.
     assert!(apply_bluetooth_snapshot(
         &mut cache,
@@ -160,39 +160,6 @@ fn late_fallback_generation_never_reverts_a_fresh_reading() {
     // A newer generation still applies (including an honest empty result).
     assert!(apply_bluetooth_snapshot(&mut cache, 3, Vec::new()));
     assert!(cache.devices.is_empty());
-}
-
-#[test]
-fn powershell_fallback_keys_by_instance_and_requires_a_live_link() {
-    let text = "Buds Pro Hands-Free AG|BTHENUM\\{0000111E}_X\\7&1&0&A0B1C2D3E4F5_C00000000|True|80\n\
-                    Buds Pro Hands-Free AG|BTHENUM\\{0000111E}_X\\7&1&0&112233445566_C00000000|True|35\n\
-                    Old Headset|BTHENUM\\{0000111E}_X\\7&1&0&665544332211_C00000000|False|90\n\
-                    Broken|BTHENUM\\X|True|abc";
-    let rows = parse_bluetooth_powershell_lines(text);
-    assert_eq!(
-        rows.len(),
-        2,
-        "same-name devices stay separate; offline is skipped"
-    );
-    assert_eq!(rows[0].percent, 80);
-    assert_eq!(rows[1].percent, 35);
-    assert_ne!(rows[0].id, rows[1].id);
-    assert!(rows.iter().all(BluetoothBatteryDevice::is_live));
-    assert!(rows[0].matches_ignore_entry(&rows[0].id.to_ascii_lowercase()));
-    assert!(!rows[1].matches_ignore_entry(&rows[0].id));
-    assert_eq!(rows[0].id, "bt:A0B1C2D3E4F5");
-    assert_eq!(rows[1].id, "bt:112233445566");
-    // DEV_<12 hex> also canonicalizes to bt:<MAC12_UPPER>; non-MAC instances keep bt-pnp:.
-    let extra = "BLE Mouse|BTHLE\\DEV_aabbccddeeff\\7&1&0|True|64\n\
-                     HFP Audio|BTHHFENUM\\BthHFPAudio\\8&3A2B&0&97|True|50";
-    let extra_rows = parse_bluetooth_powershell_lines(extra);
-    assert_eq!(extra_rows.len(), 2);
-    assert_eq!(extra_rows[0].id, "bt:AABBCCDDEEFF");
-    assert!(extra_rows[0].matches_ignore_entry("bt-pnp:BTHLE\\DEV_AABBCCDDEEFF\\7&1&0"));
-    assert_eq!(
-        extra_rows[1].id,
-        "bt-pnp:BTHHFENUM\\BTHHFPAUDIO\\8&3A2B&0&97"
-    );
 }
 
 #[test]
@@ -498,4 +465,90 @@ fn recycle_bin_query_concurrent_callers_recheck_ttl_after_gate() {
     assert!(FULL.load(Ordering::Acquire));
     assert!(!QUERYING.load(Ordering::Acquire));
     assert_eq!(LAST_QUERY_MS.load(Ordering::Acquire), 50_005);
+}
+
+fn claude_window(label: &str, used: f32, reset_unix_ms: Option<i64>) -> AiWindowData {
+    AiWindowData {
+        label: label.to_owned(),
+        used,
+        reset_text: "1h".to_owned(),
+        reset_unix_ms,
+    }
+}
+
+#[test]
+fn failed_ai_fetch_keeps_recent_readings_until_their_window_resets() {
+    let now_ms = 1_000_000;
+    let previous = AiUsageSnapshot {
+        windows: vec![
+            claude_window("5h", 0.4, Some(now_ms - 1)),
+            claude_window("7d", 0.2, Some(now_ms + 60_000)),
+        ],
+        last_fetch: Some(Instant::now()),
+        data_at: Some(Instant::now()),
+        has_cred: true,
+        ..Default::default()
+    };
+    // A rate-limited fetch returns credentials but no readings.
+    let failed = AiUsageSnapshot {
+        last_fetch: Some(Instant::now()),
+        has_cred: true,
+        ..Default::default()
+    };
+
+    let merged = merge_ai_snapshot(Some(&previous), failed.clone(), now_ms);
+    // The 5h window already reset, so only the still-current 7d reading survives.
+    assert_eq!(merged.windows.len(), 1);
+    assert_eq!(merged.windows[0].label, "7d");
+    assert_eq!(merged.data_at, previous.data_at);
+
+    // Signed out: never show the previous account's readings.
+    let signed_out = AiUsageSnapshot {
+        has_cred: false,
+        ..failed.clone()
+    };
+    assert!(
+        merge_ai_snapshot(Some(&previous), signed_out, now_ms)
+            .windows
+            .is_empty()
+    );
+
+    // Readings older than the bounded TTL are dropped instead of shown indefinitely.
+    let old = AiUsageSnapshot {
+        data_at: Instant::now().checked_sub(Duration::from_mins(31)),
+        ..previous.clone()
+    };
+    assert!(
+        merge_ai_snapshot(Some(&old), failed, now_ms)
+            .windows
+            .is_empty()
+    );
+}
+
+#[test]
+fn successful_ai_fetch_replaces_previous_readings() {
+    let previous = AiUsageSnapshot {
+        windows: vec![claude_window("5h", 0.9, None)],
+        data_at: Some(Instant::now()),
+        has_cred: true,
+        ..Default::default()
+    };
+    let fetched_at = Instant::now();
+    let next = AiUsageSnapshot {
+        windows: vec![claude_window("5h", 0.1, None)],
+        last_fetch: Some(fetched_at),
+        has_cred: true,
+        ..Default::default()
+    };
+    let merged = merge_ai_snapshot(Some(&previous), next, 0);
+    assert!((merged.windows[0].used - 0.1).abs() < f32::EPSILON);
+    assert_eq!(merged.data_at, Some(fetched_at));
+}
+
+#[test]
+fn failed_full_ai_fetch_backs_off_instead_of_polling_every_tick() {
+    assert_eq!(ai_full_retry_delay(None), Duration::from_mins(5));
+    assert_eq!(ai_full_retry_delay(Some(5)), Duration::from_mins(1));
+    assert_eq!(ai_full_retry_delay(Some(900)), Duration::from_mins(15));
+    assert_eq!(ai_full_retry_delay(Some(86_400)), Duration::from_mins(30));
 }
