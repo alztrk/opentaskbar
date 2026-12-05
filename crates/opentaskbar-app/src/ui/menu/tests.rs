@@ -1348,6 +1348,106 @@ fn two_section_layout_pins_footer_below_divider_and_skips_empty_top() {
     assert_eq!(footer_only.top_count, footer.len());
 }
 
+#[test]
+fn filter_standard_system_commands_uses_command_ids_not_localized_labels() {
+    use super::{filter_standard_system_commands, is_standard_window_syscommand};
+
+    // Standard Win32 system commands in Turkish, English, Japanese, and with low-4-bit flags.
+    let standard = vec![
+        MenuEntry::item(
+            encode_native_command(0xF120, true),
+            MenuIcon::None,
+            "Önceki boyut",
+        ),
+        MenuEntry::item(encode_native_command(0xF010, true), MenuIcon::None, "Taşı"),
+        MenuEntry::item(
+            encode_native_command(0xF000, true),
+            MenuIcon::None,
+            "Pencere büyüklüğünü ayarla",
+        ),
+        MenuEntry::item(
+            encode_native_command(0xF020, true),
+            MenuIcon::None,
+            "Simge durumuna küçült",
+        ),
+        MenuEntry::item(
+            encode_native_command(0xF032, true),
+            MenuIcon::None,
+            "最大化",
+        ),
+        MenuEntry::Separator,
+        MenuEntry::item(encode_native_command(0xF060, true), MenuIcon::None, "Close"),
+    ];
+    assert!(
+        filter_standard_system_commands(standard).is_empty(),
+        "standard SC_* commands and their orphan separators must all be filtered out"
+    );
+
+    // Custom app-added system menu commands (< 0xF000) and app menu bar commands
+    // (system == false, even if labeled 'Close') must be preserved.
+    let mixed = vec![
+        MenuEntry::item(
+            encode_native_command(0xF120, true),
+            MenuIcon::None,
+            "Restore",
+        ),
+        MenuEntry::Separator,
+        MenuEntry::item(
+            encode_native_command(0x0100, true),
+            MenuIcon::None,
+            "Restart Session",
+        ),
+        MenuEntry::Separator,
+        MenuEntry::Separator,
+        MenuEntry::submenu(
+            MenuIcon::None,
+            "File",
+            vec![
+                MenuEntry::item(encode_native_command(101, false), MenuIcon::None, "New Tab"),
+                MenuEntry::item(
+                    encode_native_command(0xF060, false),
+                    MenuIcon::None,
+                    "Close",
+                ),
+            ],
+        ),
+        MenuEntry::submenu(
+            MenuIcon::None,
+            "EmptyAfterFilter",
+            vec![MenuEntry::item(
+                encode_native_command(0xF060, true),
+                MenuIcon::None,
+                "Close",
+            )],
+        ),
+        MenuEntry::Separator,
+        MenuEntry::item(encode_native_command(0xF060, true), MenuIcon::None, "Close"),
+    ];
+    assert!(!is_standard_window_syscommand(encode_native_command(
+        0x0100, true
+    )));
+    assert!(!is_standard_window_syscommand(encode_native_command(
+        0xF060, false
+    )));
+    assert!(is_standard_window_syscommand(encode_native_command(
+        0xF060, true
+    )));
+
+    let kept = filter_standard_system_commands(mixed);
+    assert_eq!(
+        kept.len(),
+        3,
+        "expected custom sys cmd, single separator, and File submenu"
+    );
+    assert!(matches!(&kept[0], MenuEntry::Item { label, .. } if label == "Restart Session"));
+    assert!(matches!(&kept[1], MenuEntry::Separator));
+    let MenuEntry::Submenu { label, items, .. } = &kept[2] else {
+        panic!("expected File submenu to be preserved");
+    };
+    assert_eq!(label, "File");
+    assert_eq!(items.len(), 2);
+}
+
 mod native_command_probe {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};

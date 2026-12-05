@@ -1148,43 +1148,6 @@ impl DockState {
         screen_point_from_dock(left, top, self.dpi, mx, my)
     }
 
-    /// Cached app button image for a dock slot, used as the icon of the app's
-    /// own labelled row in its context menu. Returns `None` when no cached
-    /// pixels exist, which leaves that row without an icon.
-    pub(crate) fn app_context_menu_bitmap(
-        &self,
-        slot: &crate::dock::DockSlot,
-    ) -> Option<crate::ui::menu::MenuBitmap> {
-        let mut candidates: Vec<String> = Vec::new();
-        for cand in &slot.icon_candidates {
-            if !cand.trim().is_empty() && !candidates.iter().any(|c| c.eq_ignore_ascii_case(cand)) {
-                candidates.push(cand.clone());
-            }
-        }
-        if !slot.icon_source.trim().is_empty()
-            && !candidates
-                .iter()
-                .any(|c| c.eq_ignore_ascii_case(&slot.icon_source))
-        {
-            candidates.push(slot.icon_source.clone());
-        }
-        if !slot.launch_path.trim().is_empty()
-            && !candidates
-                .iter()
-                .any(|c| c.eq_ignore_ascii_case(&slot.launch_path))
-        {
-            candidates.push(slot.launch_path.clone());
-        }
-        for cand in candidates {
-            if let Some(raw) = crate::platform::icon_cache::read_cached_raw(&cand) {
-                return Some(crate::ui::menu::MenuBitmap::new(
-                    raw.width, raw.height, raw.pixels,
-                ));
-            }
-        }
-        None
-    }
-
     /// Menu anchor for a right click: the clicked icon's column on a bottom/top
     /// dock (or its row on a side dock), with the pill's vertical bounds and
     /// edge so the menu still opens outside the visible dock.
@@ -1542,23 +1505,17 @@ impl DockState {
                 .first()
                 .and_then(|first| resolve_terminate_exe(&slot, first, &self.running_windows))
                 .map(str::to_owned);
-            // Show the clicked app's own cached button image on its labelled menu
-            // row. Resolving from the cache mirrors the dock/flyout icon path; no
-            // image means that row simply has no icon (never a generic glyph).
-            let app_image = self.app_context_menu_bitmap(&slot);
             // The app's own menu commands are merged into the normal right-click
             // menu by show_app_context_menu; no Ctrl modifier is required.
             let action = win32::show_app_context_menu(
                 self.hwnd,
                 window,
                 self.is_dark,
-                &slot.label,
                 &slot.launch_path,
                 slot.pinned,
                 running,
                 &self.settings,
                 self.dock_menu_anchor(),
-                app_image,
             );
             self.reassert_taskbar_hidden_after_modal();
             match action {
