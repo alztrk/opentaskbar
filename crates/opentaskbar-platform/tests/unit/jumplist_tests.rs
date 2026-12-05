@@ -236,4 +236,37 @@ fn packaged_uri_cache_keys_are_scoped_by_owning_package() {
         app_a.cache_key().as_deref(),
         Some("jl:pkg:packagea_123!app|ms-appx:///profileicons/pwsh.png")
     );
+fn explorer_quick_access_splits_pinned_and_capped_frequent_folders() {
+    let folder = |title: &str, pinned: bool| QuickAccessFolder {
+        title: title.to_owned(),
+        target: format!("C:/{title}"),
+        pinned,
+    };
+    let mut folders = vec![folder("Desktop", true), folder("Downloads", true)];
+    folders.extend((0..12).map(|index| folder(&format!("Project{index}"), false)));
+    let mut commands = HashMap::new();
+    let mut next_command = 1;
+
+    let groups = quick_access_groups(folders, &mut commands, &mut next_command);
+
+    let kinds: Vec<_> = groups.iter().map(|group| group.kind).collect();
+    assert_eq!(
+        kinds,
+        [JumpListGroupKind::Pinned, JumpListGroupKind::Frequent]
+    );
+    assert_eq!(groups[0].entries.len(), 2);
+    assert_eq!(groups[1].entries.len(), MAX_FREQUENT_FOLDERS);
+    assert_eq!(commands.len(), 2 + MAX_FREQUENT_FOLDERS);
+    let first = &groups[0].entries[0];
+    assert_eq!(first.title, "Desktop");
+    assert_eq!(commands[&first.command_id].target, "C:/Desktop");
+}
+
+#[test]
+fn explorer_quick_access_without_folders_has_no_groups() {
+    let mut commands = HashMap::new();
+    let mut next_command = 1;
+    let groups = quick_access_groups(Vec::new(), &mut commands, &mut next_command);
+    assert_eq!(groups, Vec::new());
+    assert_eq!(commands.len(), 0);
 }
