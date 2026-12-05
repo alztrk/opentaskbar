@@ -180,7 +180,11 @@ fn store_updates_tooltip_in_place_without_duplicating_and_keeps_distinct_uids() 
     }))
     .unwrap();
     store.apply(del, 25480, String::new());
-    assert!(store.visible_icons().is_empty());
+    assert_eq!(
+        store.visible_icons().len(),
+        0,
+        "deleted icon must disappear"
+    );
 }
 
 #[test]
