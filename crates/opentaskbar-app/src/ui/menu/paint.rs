@@ -250,15 +250,43 @@ pub fn compute_menu_width_dips_with_formats(
     }
 }
 
-/// Uploads a straight-BGRA32 app icon into a D2D bitmap and draws it in the
-/// row's icon column. The bitmap is render-target-bound, so it is created per
-/// paint (the payload is small, ~16 KiB, and only app-labelled rows carry one).
+/// Computes the pixel-snapped DIP destination rect for a menu row bitmap icon.
+///
+/// Matches the 16 DIP optical weight of Windows 11 context menu icons and
+/// centers the bitmap inside the same 24 DIP icon column (`left + 6 .. left + 30`)
+/// used by Fluent glyphs so mixed glyph/bitmap rows align cleanly across DPIs.
+#[must_use]
+pub(crate) fn menu_item_image_rect(left: f32, top: f32, bottom: f32, dpi: f32) -> D2D_RECT_F {
+    let dpi = if dpi.is_finite() && dpi > 0.0 {
+        dpi.max(0.5)
+    } else {
+        1.0
+    };
+    let row_h = (bottom - top).max(0.0);
+    let max_side = (row_h - 8.0).clamp(12.0, 22.0);
+    let side_dips = fonts::scaled_size(16.0).clamp(14.0, max_side);
+    // Snap size and top-left to physical pixels to avoid half-pixel resampling blur.
+    let side = ((side_dips * dpi).round().max(1.0)) / dpi;
+    let icon_left = ((left + 6.0 + (24.0 - side) * 0.5) * dpi).round() / dpi;
+    let icon_top = ((top + (row_h - side) * 0.5) * dpi).round() / dpi;
+    D2D_RECT_F {
+        left: icon_left,
+        top: icon_top,
+        right: icon_left + side,
+        bottom: icon_top + side,
+    }
+}
+
+/// Uploads a straight-BGRA32 app or Jump List icon into a D2D bitmap and draws
+/// it in the row's icon column. The bitmap is render-target-bound and released
+/// automatically when this function returns.
 fn draw_menu_item_image(
     rt: &ID2D1RenderTarget,
     image: &MenuBitmap,
     left: f32,
     top: f32,
     bottom: f32,
+    dpi: f32,
 ) {
     if !image.is_usable() {
         return;
@@ -298,14 +326,7 @@ fn draw_menu_item_image(
     }) else {
         return;
     };
-    let side = (bottom - top).clamp(12.0, 24.0);
-    let icon_left = left + 6.0;
-    let dst = D2D_RECT_F {
-        left: icon_left,
-        top: top + ((bottom - top) - side) * 0.5,
-        right: icon_left + side,
-        bottom: bottom - ((bottom - top) - side) * 0.5,
-    };
+    let dst = menu_item_image_rect(left, top, bottom, dpi);
     unsafe {
         rt.DrawBitmap(
             &bitmap,
@@ -536,7 +557,7 @@ pub fn draw_menu_entries_rt(
                             &icon_br
                         };
                         if let Some(image) = image.as_ref().filter(|img| img.is_usable()) {
-                            draw_menu_item_image(rt, image, left, top, bottom);
+                            draw_menu_item_image(rt, image, left, top, bottom, dpi);
                         } else {
                             draw_menu_icon_glyph(rt, fmts, *icon, left, top, bottom, glyph_brush);
                         }

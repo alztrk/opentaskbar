@@ -133,6 +133,70 @@ fn app_entry_carries_its_own_image_when_supplied() {
 }
 
 #[test]
+fn async_menu_icon_updates_populate_root_and_submenu_items_without_affecting_others() {
+    let good_bgra: std::sync::Arc<[u8]> = std::sync::Arc::from(vec![255u8; 4 * 32 * 32]);
+    let good = super::MenuBitmap::new(32, 32, good_bgra);
+    let bad = super::MenuBitmap::new(32, 32, vec![0u8; 4]);
+
+    let mut entries = vec![
+        MenuEntry::item(10, MenuIcon::None, "New chat"),
+        MenuEntry::Separator,
+        MenuEntry::submenu(
+            MenuIcon::Layers,
+            "Recent",
+            vec![
+                MenuEntry::item(11, MenuIcon::None, "Chat 1"),
+                MenuEntry::item(12, MenuIcon::None, "Chat 2"),
+            ],
+        ),
+    ];
+
+    assert!(!super::apply_menu_icon_updates(
+        &mut entries,
+        &[(999, good.clone())]
+    ));
+    assert!(!super::apply_menu_icon_updates(&mut entries, &[(10, bad)]));
+    assert!(super::apply_menu_icon_updates(
+        &mut entries,
+        &[(10, good.clone()), (11, good.clone())],
+    ));
+
+    let MenuEntry::Item { image: top_img, .. } = &entries[0] else {
+        panic!("top-level task must stay an item");
+    };
+    assert!(top_img.as_ref().is_some_and(super::MenuBitmap::is_usable));
+
+    let MenuEntry::Submenu { items, .. } = &entries[2] else {
+        panic!("category must stay a submenu");
+    };
+    let MenuEntry::Item { image: sub0, .. } = &items[0] else {
+        panic!("first submenu child must be an item");
+    };
+    let MenuEntry::Item { image: sub1, .. } = &items[1] else {
+        panic!("second submenu child must be an item");
+    };
+    assert!(sub0.as_ref().is_some_and(super::MenuBitmap::is_usable));
+    assert!(sub1.is_none());
+}
+
+#[test]
+fn menu_item_image_rect_centers_in_icon_column_and_snaps_across_dpis() {
+    for dpi in [1.0_f32, 1.25, 1.5, 2.0] {
+        let rc = super::menu_item_image_rect(5.0, 10.0, 42.0, dpi);
+        let side = rc.right - rc.left;
+        assert!((side - (rc.bottom - rc.top)).abs() < 1e-3);
+        // Must fit cleanly inside the 24 DIP icon column [5+6, 5+30] and never overlap text at 5+36.
+        assert!(rc.left >= 5.0 + 6.0 - 1.0 / dpi);
+        assert!(rc.right <= 5.0 + 30.0 + 1.0 / dpi);
+        assert!(rc.right < 5.0 + 36.0);
+        // Physical pixel snapping: coordinates * dpi are whole numbers.
+        assert!(((rc.left * dpi) - (rc.left * dpi).round()).abs() < 1e-3);
+        assert!(((rc.top * dpi) - (rc.top * dpi).round()).abs() < 1e-3);
+        assert!(((side * dpi) - (side * dpi).round()).abs() < 1e-3);
+    }
+}
+
+#[test]
 fn native_commands_encode_system_flag_without_losing_the_id() {
     let app = encode_native_command(42, false);
     let sys = encode_native_command(0xF020, true);

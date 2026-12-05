@@ -84,6 +84,9 @@ use opentaskbar_core::placement::{
 };
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
+/// Posted by background icon loaders to wake the open popup menu when new
+/// Jump List bitmaps are ready on `MenuSession::icon_rx`.
+pub(crate) const WM_MENU_ICONS_READY: u32 = 0x8001;
 const DWMWCP_ROUND: u32 = 2;
 const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
 const DWMSBT_TRANSIENTWINDOW: u32 = 3; // Windows 11 Acrylic backdrop
@@ -103,6 +106,47 @@ const MENU_MAX_H_DIPS: f32 = 600.0;
 /// Time the pointer is allowed to travel from a parent row into the submenu
 /// before the submenu is considered abandoned.
 const SUBMENU_HOVER_GRACE_MS: u64 = 200;
+
+/// Asynchronous icon update delivered to an open popup menu: `(entry_id, bitmap)`.
+pub type MenuIconUpdate = (u32, MenuBitmap);
+
+/// Callback invoked once the popup menu HWND exists, receiving `(root_hwnd, dpi, tx, cancel)`
+/// so callers can resolve icons off the UI thread and post [`WM_MENU_ICONS_READY`].
+pub type MenuIconLoader = Box<
+    dyn FnOnce(usize, f32, std::sync::mpsc::Sender<MenuIconUpdate>, std::sync::Arc<AtomicBool>)
+        + Send,
+>;
+
+/// Applies incoming icon updates to matching `MenuEntry::Item` rows (top-level
+/// and inside nested submenus). Returns `true` if any visible entry changed.
+pub(crate) fn apply_menu_icon_updates(
+    entries: &mut [MenuEntry],
+    updates: &[MenuIconUpdate],
+) -> bool {
+    if updates.is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    for entry in entries {
+        match entry {
+            MenuEntry::Item { id, image, .. } => {
+                if let Some((_, bitmap)) = updates.iter().rev().find(|(uid, _)| *uid == *id)
+                    && bitmap.is_usable()
+                {
+                    *image = Some(bitmap.clone());
+                    changed = true;
+                }
+            }
+            MenuEntry::Submenu { items, .. } => {
+                if apply_menu_icon_updates(items, updates) {
+                    changed = true;
+                }
+            }
+            MenuEntry::Separator => {}
+        }
+    }
+    changed
+}
 
 /// Optional icon image for a menu row, supplied by the caller when the row
 /// should show an app's own button image instead of a Fluent glyph. Pixels are
@@ -444,6 +488,7 @@ pub(crate) struct MenuSession {
     submenus: Vec<OpenSubmenu>,
     selected_id: Option<u32>,
     done: AtomicBool,
+    icon_rx: Option<std::sync::mpsc::Receiver<MenuIconUpdate>>,
 }
 
 use opentaskbar_core::wide;

@@ -1847,11 +1847,31 @@ pub fn show_app_context_menu(
     let mut jump_entries = Vec::new();
     let mut jump_commands = HashMap::new();
     let mut jump_session = None;
+    let mut pending_jump_icons: Vec<(u32, crate::platform::jumplist::JumpListIconSource)> =
+        Vec::new();
     // A closed pinned app must resolve its shortcut, not the dock's own HWND.
     let identity_hwnd = app_window.unwrap_or(0);
-    if let Some(list) =
-        crate::platform::jumplist::read_jump_list(identity_hwnd, Some(app_launch_path))
-    {
+    // Read Jump List metadata on a clean worker STA thread with a bounded wait
+    // so COM apartment mismatches never drop entries and a slow shell never hangs
+    // the dock UI thread.
+    let jump_list = {
+        let launch_path = app_launch_path.to_owned();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = std::thread::Builder::new()
+            .name("opentaskbar-jumplist-read".into())
+            .spawn(move || {
+                let list =
+                    crate::platform::jumplist::read_jump_list(identity_hwnd, Some(&launch_path));
+                if let Err(std::sync::mpsc::SendError(Some(list))) = tx.send(list) {
+                    crate::platform::jumplist::release_session(list.session_id);
+                }
+            });
+        rx.recv_timeout(std::time::Duration::from_millis(250))
+            .ok()
+            .flatten()
+    };
+    let initial_icon_px = crate::platform::icon_cache::jumplist_icon_px_for_dpi(dpi_scale(hwnd));
+    if let Some(list) = jump_list {
         use crate::platform::jumplist::JumpListGroupKind;
 
         jump_session = Some(list.session_id);
@@ -1879,9 +1899,23 @@ pub fn show_app_context_menu(
                     continue;
                 }
                 jump_commands.insert(next_id, entry.command_id);
-                items.push(MenuEntry::item(
+                let cached_icon = entry.icon.clone().or_else(|| {
+                    entry
+                        .icon_source
+                        .as_ref()
+                        .and_then(|src| src.lookup_cached_icon(initial_icon_px))
+                });
+                let bitmap = cached_icon
+                    .map(|icon| menu::MenuBitmap::new(icon.width, icon.height, icon.pixels));
+                if bitmap.is_none()
+                    && let Some(source) = entry.icon_source.clone()
+                {
+                    pending_jump_icons.push((next_id, source));
+                }
+                items.push(MenuEntry::item_with_image(
                     next_id,
                     MenuIcon::None,
+                    bitmap,
                     entry.title.clone(),
                 ));
                 next_id += 1;
@@ -1925,13 +1959,42 @@ pub fn show_app_context_menu(
     let (top_entries, bottom_entries) =
         build_app_context_menu_sections(jump_entries, native_entries, pinned, running);
 
-    let chosen = menu::show_popup_menu_with_sections(
+    let icon_loader: Option<menu::MenuIconLoader> = if pending_jump_icons.is_empty() {
+        None
+    } else {
+        Some(Box::new(move |root_hwnd, menu_dpi, tx, cancel| {
+            let target_px = crate::platform::icon_cache::jumplist_icon_px_for_dpi(menu_dpi);
+            let _ = std::thread::Builder::new()
+                .name("opentaskbar-jumplist-icons".into())
+                .spawn(move || {
+                    for (menu_id, source) in pending_jump_icons {
+                        if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                            break;
+                        }
+                        if let Some(icon) = source.resolve_icon(target_px) {
+                            let bitmap =
+                                menu::MenuBitmap::new(icon.width, icon.height, icon.pixels);
+                            if tx.send((menu_id, bitmap)).is_err() {
+                                break;
+                            }
+                            // SAFETY: `PostMessageW` to a closed HWND is a safe no-op;
+                            // `WM_MENU_ICONS_READY` carries no pointers in wparam/lparam.
+                            unsafe {
+                                PostMessageW(root_hwnd as HWND, menu::WM_MENU_ICONS_READY, 0, 0);
+                            }
+                        }
+                    }
+                });
+        }))
+    };
+    let chosen = menu::show_popup_menu_with_sections_and_icons(
         hwnd,
         is_dark,
         &top_entries,
         &bottom_entries,
         BorderStyle::from_menu_settings(is_dark, settings),
         anchor,
+        icon_loader,
     )
     .unwrap_or(0);
     let action = match chosen {

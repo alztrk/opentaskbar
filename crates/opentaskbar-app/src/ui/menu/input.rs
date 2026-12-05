@@ -284,6 +284,31 @@ pub fn show_popup_menu_at_point_with_sections(
     anchor: Option<MenuAnchor>,
     point: POINT,
 ) -> Option<u32> {
+    show_popup_menu_at_point_with_sections_and_icons(
+        owner_hwnd,
+        is_dark,
+        top_entries,
+        footer_entries,
+        border,
+        anchor,
+        point,
+        None,
+    )
+}
+
+/// Like [`show_popup_menu_at_point_with_sections`], with an optional
+/// asynchronous icon loader that resolves Jump List bitmaps on a worker thread
+/// and posts [`WM_MENU_ICONS_READY`] without blocking the UI thread.
+pub fn show_popup_menu_at_point_with_sections_and_icons(
+    owner_hwnd: usize,
+    is_dark: bool,
+    top_entries: &[MenuEntry],
+    footer_entries: &[MenuEntry],
+    border: BorderStyle,
+    anchor: Option<MenuAnchor>,
+    point: POINT,
+    icon_loader: Option<MenuIconLoader>,
+) -> Option<u32> {
     if top_entries.is_empty() && footer_entries.is_empty() {
         return None;
     }
@@ -339,15 +364,31 @@ pub fn show_popup_menu_at_point_with_sections(
         submenus: Vec::new(),
         selected_id: None,
         done: AtomicBool::new(false),
+        icon_rx: None,
     });
     let session_info = session.info();
     let mut root = create_pane_window(session_info, combined, layout, x, y, 0, Some(formats))?;
     session.root = (&mut *root) as *mut MenuPane;
 
+    let icon_cancel = std::sync::Arc::new(AtomicBool::new(false));
+    if let Some(loader) = icon_loader {
+        let (tx, rx) = std::sync::mpsc::channel();
+        session.icon_rx = Some(rx);
+        loader(
+            root.hwnd as usize,
+            dpi,
+            tx,
+            std::sync::Arc::clone(&icon_cancel),
+        );
+    }
+
     modal_loop(
         || session.done.load(Ordering::Acquire),
         |_| ModalStep::Continue,
     );
+
+    icon_cancel.store(true, Ordering::Release);
+    session.icon_rx = None;
 
     let selected = session.selected_id;
     while let Some(mut sub) = session.submenus.pop() {
@@ -381,6 +422,27 @@ pub fn show_popup_menu_with_sections(
     border: BorderStyle,
     anchor: Option<MenuAnchor>,
 ) -> Option<u32> {
+    show_popup_menu_with_sections_and_icons(
+        owner_hwnd,
+        is_dark,
+        top_entries,
+        footer_entries,
+        border,
+        anchor,
+        None,
+    )
+}
+
+/// Like [`show_popup_menu_with_sections`], with an optional asynchronous icon loader.
+pub fn show_popup_menu_with_sections_and_icons(
+    owner_hwnd: usize,
+    is_dark: bool,
+    top_entries: &[MenuEntry],
+    footer_entries: &[MenuEntry],
+    border: BorderStyle,
+    anchor: Option<MenuAnchor>,
+    icon_loader: Option<MenuIconLoader>,
+) -> Option<u32> {
     let explicit = take_explicit_menu_origin();
     let (point, anchor) = match explicit {
         Some(origin) => (origin.point, origin.anchor.or(anchor)),
@@ -392,7 +454,7 @@ pub fn show_popup_menu_with_sections(
             (pt, anchor)
         }
     };
-    show_popup_menu_at_point_with_sections(
+    show_popup_menu_at_point_with_sections_and_icons(
         owner_hwnd,
         is_dark,
         top_entries,
@@ -400,6 +462,7 @@ pub fn show_popup_menu_with_sections(
         border,
         anchor,
         point,
+        icon_loader,
     )
 }
 
@@ -415,6 +478,26 @@ pub fn show_popup_menu_with_anchor(
     anchor: Option<MenuAnchor>,
 ) -> Option<u32> {
     show_popup_menu_with_sections(owner_hwnd, is_dark, entries, &[], border, anchor)
+}
+
+/// Like [`show_popup_menu_with_anchor`], with an optional asynchronous icon loader.
+pub fn show_popup_menu_with_anchor_and_icons(
+    owner_hwnd: usize,
+    is_dark: bool,
+    entries: &[MenuEntry],
+    border: BorderStyle,
+    anchor: Option<MenuAnchor>,
+    icon_loader: Option<MenuIconLoader>,
+) -> Option<u32> {
+    show_popup_menu_with_sections_and_icons(
+        owner_hwnd,
+        is_dark,
+        entries,
+        &[],
+        border,
+        anchor,
+        icon_loader,
+    )
 }
 
 unsafe extern "system" fn menu_wnd_proc(
@@ -457,6 +540,37 @@ unsafe extern "system" fn menu_wnd_proc(
         WM_PAINT => {
             unsafe {
                 (&mut *pane_ptr).paint();
+            }
+            0
+        }
+        WM_MENU_ICONS_READY => {
+            if !session_ptr.is_null() {
+                let mut updates = Vec::new();
+                // SAFETY: `session_ptr` is live while the modal loop runs, and
+                // we do not hold any borrow of `pane_ptr` in this arm.
+                unsafe {
+                    if let Some(ref rx) = (*session_ptr).icon_rx {
+                        while let Ok(update) = rx.try_recv() {
+                            updates.push(update);
+                        }
+                    }
+                    if !updates.is_empty() {
+                        let root_ptr = (*session_ptr).root;
+                        if !root_ptr.is_null()
+                            && apply_menu_icon_updates(&mut (*root_ptr).entries, &updates)
+                        {
+                            InvalidateRect((*root_ptr).hwnd, std::ptr::null(), 0);
+                        }
+                        // Apply to every open submenu level, not only the
+                        // deepest one, so a late result still reaches a parent
+                        // or child pane that is on screen.
+                        for sub in &mut (*session_ptr).submenus {
+                            if apply_menu_icon_updates(&mut sub.pane.entries, &updates) {
+                                InvalidateRect(sub.pane.hwnd, std::ptr::null(), 0);
+                            }
+                        }
+                    }
+                }
             }
             0
         }
