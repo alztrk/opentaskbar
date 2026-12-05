@@ -1246,8 +1246,13 @@ fn read_quick_access_folders() -> Option<Vec<QuickAccessFolder>> {
         while folders.len() < MAX_GROUP_ENTRIES + MAX_FREQUENT_FOLDERS {
             let mut slot = [None];
             let mut fetched = 0u32;
-            if items.Next(&mut slot, Some(&mut fetched)).is_err() || fetched == 0 {
-                break;
+            match items.Next(&mut slot, Some(&mut fetched)) {
+                Ok(()) if fetched > 0 => {}
+                // Exhausted normally.
+                Ok(()) => break,
+                // A partial enumeration is a failed query; the caller must fall
+                // back to Explorer's normal jump list rather than show half of it.
+                Err(_) => return None,
             }
             let Some(item) = slot[0].take() else {
                 break;

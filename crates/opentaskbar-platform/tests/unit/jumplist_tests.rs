@@ -285,3 +285,49 @@ fn explorer_quick_access_without_folders_has_no_groups() {
     assert_eq!(groups, Vec::new());
     assert_eq!(commands.len(), 0);
 }
+
+#[test]
+fn explorer_quick_access_groups_pinned_first_even_when_enumerated_mixed() {
+    let folder = |title: &str, pinned: bool| QuickAccessFolder {
+        title: title.to_owned(),
+        target: format!("C:/{title}"),
+        pinned,
+    };
+    let folders = vec![
+        folder("RecentA", false),
+        folder("PinnedB", true),
+        folder("RecentC", false),
+        folder("PinnedD", true),
+    ];
+    let mut commands = HashMap::new();
+    let mut next_command = 1;
+
+    let groups = quick_access_groups(folders, EXPLORER_APP_ID, &mut commands, &mut next_command);
+
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0].kind, JumpListGroupKind::Pinned);
+    assert_eq!(
+        groups[0]
+            .entries
+            .iter()
+            .map(|entry| entry.title.as_str())
+            .collect::<Vec<_>>(),
+        ["PinnedB", "PinnedD"]
+    );
+    assert_eq!(groups[1].kind, JumpListGroupKind::Frequent);
+    assert_eq!(
+        groups[1]
+            .entries
+            .iter()
+            .map(|entry| entry.title.as_str())
+            .collect::<Vec<_>>(),
+        ["RecentA", "RecentC"]
+    );
+    for entry in groups.iter().flat_map(|group| &group.entries) {
+        assert_eq!(
+            commands[&entry.command_id].target,
+            format!("C:/{}", entry.title)
+        );
+        assert!(entry.icon_source.is_some());
+    }
+}
