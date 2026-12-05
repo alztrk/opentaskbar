@@ -395,9 +395,8 @@ impl SettingsView {
                 )],
             )
             .into_any_element(),
-            if opentaskbar_platform::app_identity::is_packaged() {
-                section_card(
-                    t,
+            section_card(
+                t,
                 loc::t("ReplaceWindowsTaskbar"),
                 vec![self.target_row_desc(
                     "ReplaceWindowsTaskbar",
@@ -415,8 +414,9 @@ impl SettingsView {
                 )],
             )
             .into_any_element(),
-            section_card(
-                t,
+            if opentaskbar_platform::app_identity::is_packaged() {
+                section_card(
+                    t,
                     loc::t("CheckForUpdates"),
                     vec![
                         self.target_row(

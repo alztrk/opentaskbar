@@ -772,14 +772,18 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
         "Preferences",
         &[("Language", "", "locale culture language translation")],
     );
+    add(
+        SettingsPage::Preferences,
+        "ReplaceWindowsTaskbar",
+        &[(
+            "ReplaceWindowsTaskbar",
+            "",
+            "windows taskbar dock replace alongside",
+        )],
+    );
     if opentaskbar_platform::app_identity::is_packaged() {
         add(
             SettingsPage::Preferences,
-        "ReplaceWindowsTaskbar",
-        &[("ReplaceWindowsTaskbar", "", "windows taskbar dock replace alongside")],
-    );
-    add(
-        SettingsPage::Preferences,
             "CheckForUpdates",
             &[("StoreUpdates", "", "microsoft store update version")],
         );
