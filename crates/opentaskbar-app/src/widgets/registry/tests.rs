@@ -57,7 +57,8 @@ fn shell_helpers_keep_old_visibility_rules() {
     assert!(!widget_has_flyout("showdesktop"));
     assert!(WidgetOption::for_id("showdesktop").is_some());
     assert!(WidgetOption::for_id("clock").unwrap().has_settings);
-    assert!(!WidgetOption::for_id("netspeed").unwrap().has_settings);
+    assert!(!WidgetOption::for_id("battery").unwrap().has_settings);
+    assert!(WidgetOption::for_id("netspeed").unwrap().has_settings);
     assert!(WidgetOption::for_id("weather").unwrap().live_preview);
     assert!(widget_descriptor("stacks").is_some_and(|d| !d.catalog && d.dock_descriptor));
     assert!(WidgetOption::for_id("stacks").is_none());
@@ -146,6 +147,13 @@ fn dynamic_width_helpers_adapt_to_settings_and_counts() {
     assert_eq!(weather_width_dips(true), 152.0);
     assert_eq!(prayer_width_dips(false), 152.0);
     assert_eq!(prayer_width_dips(true), 90.0);
+    // The full chip keeps the sparkline lanes (painted from 110 DIPs up); compact drops them.
+    assert_eq!(
+        netspeed_width_dips(false),
+        widget_descriptor("netspeed").map_or(0.0, |d| d.width_dips)
+    );
+    assert!(netspeed_width_dips(false) >= 110.0);
+    assert!(netspeed_width_dips(true) < 110.0);
     assert!(storage_width_dips(2, false) > storage_width_dips(1, true));
     assert!(bluetooth_width_dips(2) > bluetooth_width_dips(0));
 }
@@ -188,4 +196,22 @@ fn bluetooth_tooltip_tile_matches_the_painted_tile() {
         Some(2)
     );
     assert_eq!(bluetooth_tile_at(10.0, width, 0), None);
+}
+
+#[test]
+fn netspeed_compact_uses_one_decision_for_switch_and_density() {
+    use opentaskbar_core::settings::WidgetDensityMode;
+
+    let mut settings = DockSettings::default();
+    assert!(!netspeed_compact(&settings));
+
+    settings.global_widget_density = WidgetDensityMode::Compact;
+    assert!(netspeed_compact(&settings));
+
+    settings.global_widget_density = WidgetDensityMode::Full;
+    settings
+        .extra
+        .insert("NetSpeedCompactMode".into(), serde_json::Value::Bool(true));
+    assert!(netspeed_compact(&settings));
+    assert!(netspeed_width_dips(netspeed_compact(&settings)) < 110.0);
 }
