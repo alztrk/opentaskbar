@@ -6,7 +6,9 @@
 #![allow(clippy::cast_lossless, clippy::verbose_bit_mask)]
 use crate::ui::flyout::*;
 use std::cell::RefCell;
-use windows_sys::Win32::UI::WindowsAndMessaging::{KillTimer, PostMessageW, SetTimer, WM_CLOSE};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    KillTimer, PM_REMOVE, PeekMessageW, PostMessageW, SetTimer, WM_CLOSE,
+};
 
 /// Focus-loss close delay; long enough for a capture overlay to take over.
 const BLUR_CLOSE_DELAY_MS: u32 = 180;
@@ -793,9 +795,7 @@ pub unsafe extern "system" fn flyout_wnd_proc(
                 // the resulting WM_KILLFOCUS instead of dismissing underneath it.
                 state.stays_open = stays_open_for_external_menu(true, state.base_stays_open);
                 state.sync_dismiss_timer();
-            } else if !external_menu_hold_grace_active()
-                && EXTERNAL_MENU_ACTIVE.swap(false, Ordering::AcqRel)
-            {
+            } else if EXTERNAL_MENU_ACTIVE.swap(false, Ordering::AcqRel) {
                 state.stays_open = stays_open_for_external_menu(false, state.base_stays_open);
                 // The external menu is gone. Only dismiss the flyout when the
                 // click that ended it landed outside the flyout; clicking the
@@ -915,6 +915,20 @@ pub unsafe extern "system" fn flyout_wnd_proc(
                             KillTimer(hwnd, TIMER_DISMISS);
                         }
                         let should_close = cb(id);
+                        // Drain any queued hook candidate from this triggering
+                        // right-click so it cannot immediately clear the newly
+                        // armed external-menu hold state.
+                        let mut queued = MSG::default();
+                        while unsafe {
+                            PeekMessageW(
+                                &raw mut queued,
+                                hwnd,
+                                WM_APP_MENU_CANDIDATE,
+                                WM_APP_MENU_CANDIDATE,
+                                PM_REMOVE,
+                            )
+                        } != 0
+                        {}
                         state.suppress_blur = false;
                         state.sync_dismiss_timer();
                         if should_close {
@@ -1029,9 +1043,14 @@ pub unsafe extern "system" fn flyout_wnd_proc(
             0
         }
         WM_ACTIVATE => {
-            // Regaining focus cancels a pending deferred close.
+            // Regaining focus cancels a pending deferred close and releases any
+            // external-menu hold (for example after Escape dismisses a popup).
             // SAFETY: cancelling our own timer.
             unsafe { KillTimer(hwnd, TIMER_BLUR_CLOSE) };
+            if EXTERNAL_MENU_ACTIVE.swap(false, Ordering::AcqRel) {
+                state.stays_open = stays_open_for_external_menu(false, state.base_stays_open);
+                state.sync_dismiss_timer();
+            }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_TIMER if wparam == TIMER_BLUR_CLOSE => {
