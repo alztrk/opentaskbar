@@ -1,5 +1,6 @@
 {
   "settings": {
+    "SettingDescReplaceWindowsTaskbar": "Nasconde la barra delle applicazioni di Windows mentre OpenTaskbar è in esecuzione. Le modifiche si applicano al riavvio di OpenTaskbar.",
     "SettingsPageAnimationsDescription": "Scegli e regola gli effetti delle icone del dock.",
     "SettingDescDynamicIslandReplaceVolumeOsd": "Mostra l’indicatore del volume di Dynamic Island quando premi i tasti del volume.",
     "SettingDescTrayPinsInFlyoutOnly": "Le app in background fissate compaiono in cima al menu delle app in background invece che sulla barra delle applicazioni.",
@@ -280,6 +281,7 @@
     "SettingsPageDisplaysDescription": "Organizza Dock e Dynamic Island sui monitor collegati."
   },
   "other": {
+    "ReplaceWindowsTaskbar": "Sostituisci la barra delle applicazioni di Windows",
     "TaskViewButtonColor": "Colore dell’icona Visualizzazione attività",
     "AnimMagnifySection": "Ingrandimento al passaggio",
     "AnimMagnifySize": "Dimensione ingrandita",
@@ -1771,7 +1773,9 @@
     "DockWidthPixelsLabel": "Larghezza del dock (px)",
     "TrayAppNameFallback": "App",
     "TrayFallbackAppName": "App",
-    "DockWidthPixelsValue": "{0} ({1}px)"
+    "DockWidthPixelsValue": "{0} ({1}px)",
+    "TaskbarReplacementConsentTitle": "Sostituire la barra delle applicazioni di Windows?",
+    "TaskbarReplacementConsentMessage": "OpenTaskbar può nascondere la barra delle applicazioni di Windows e usare il dock al suo posto.\n\nLa barra delle applicazioni di Windows torna automaticamente quando OpenTaskbar viene chiuso, e puoi ripristinarla in qualsiasi momento con «Ripristina la barra delle applicazioni di Windows» nelle Impostazioni.\n\nScegli Sì per nascondere la barra delle applicazioni di Windows oppure No per mantenerla e usare il dock accanto."
   },
   "themes": {
     "Theme": "Tema",

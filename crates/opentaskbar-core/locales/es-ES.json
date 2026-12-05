@@ -1,5 +1,6 @@
 {
   "settings": {
+    "SettingDescReplaceWindowsTaskbar": "Oculta la barra de tareas de Windows mientras se ejecuta OpenTaskbar. Los cambios se aplican al reiniciar OpenTaskbar.",
     "SettingsPageAnimationsDescription": "Elige y ajusta los efectos de los iconos del dock.",
     "SettingDescDynamicIslandReplaceVolumeOsd": "Usa el indicador de volumen de Dynamic Island al pulsar las teclas de volumen.",
     "SettingDescTrayPinsInFlyoutOnly": "Las apps en segundo plano ancladas aparecen al principio del menú de apps en segundo plano en lugar de en la barra de tareas.",
@@ -280,6 +281,7 @@
     "SettingsPageDisplaysDescription": "Organiza el Dock y Dynamic Island en tus monitores conectados."
   },
   "other": {
+    "ReplaceWindowsTaskbar": "Reemplazar la barra de tareas de Windows",
     "TaskViewButtonColor": "Color del icono de Vista de tareas",
     "AnimMagnifySection": "Ampliación al pasar el cursor",
     "AnimMagnifySize": "Tamaño ampliado",
@@ -1771,7 +1773,9 @@
     "DockWidthPixelsLabel": "Ancho del dock (px)",
     "TrayAppNameFallback": "Aplicación",
     "TrayFallbackAppName": "Aplicación",
-    "DockWidthPixelsValue": "{0} ({1}px)"
+    "DockWidthPixelsValue": "{0} ({1}px)",
+    "TaskbarReplacementConsentTitle": "¿Reemplazar la barra de tareas de Windows?",
+    "TaskbarReplacementConsentMessage": "OpenTaskbar puede ocultar la barra de tareas de Windows y usar el dock en su lugar.\n\nLa barra de tareas de Windows vuelve automáticamente al cerrar OpenTaskbar, y puedes recuperarla en cualquier momento con «Restaurar la barra de tareas de Windows» en Configuración.\n\nElige Sí para ocultar la barra de tareas de Windows o No para conservarla y usar el dock junto a ella."
   },
   "themes": {
     "Theme": "Tema",

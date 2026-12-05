@@ -154,7 +154,32 @@ pub(crate) fn screen_point_from_dock(left: i32, top: i32, dpi: f32, mx: f32, my:
     }
 }
 
+/// Dock window procedure. Dispatches to [`dock_wnd_proc`], then scopes the
+/// Escape keyboard hook to dock item drags: a message that started (or armed)
+/// a drag installs it and the one that ended or cancelled the last drag
+/// removes it, so no global keyboard hook runs while nothing is dragged.
 pub unsafe extern "system" fn wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let result = unsafe { dock_wnd_proc(hwnd, msg, wparam, lparam) };
+    // A nested call for a window whose outer frame still owns its state must
+    // not read it; the outer frame reconciles once it returns.
+    if !DockWndProcGuard::is_entered(hwnd as usize) {
+        let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const DockState };
+        let drag_active = !ptr.is_null()
+            && msg != WM_DESTROY
+            // SAFETY: the pointer is the live `DockState` owned by this window
+            // and no other frame on this thread is borrowing it.
+            && unsafe { &*ptr }.any_drag_active();
+        sync_escape_hook_for_drag(hwnd as usize, drag_active);
+    }
+    result
+}
+
+unsafe extern "system" fn dock_wnd_proc(
     hwnd: HWND,
     msg: u32,
     wparam: WPARAM,
@@ -536,7 +561,7 @@ pub unsafe extern "system" fn wnd_proc(
             0
         }
         WM_APP_DOCK_ESCAPE => {
-            // Posted by the always-on Escape hook: the dock rarely owns
+            // Posted by the drag-scoped Escape hook: the dock rarely owns
             // `WM_KEYDOWN` mid-drag. Cancels a dock item gesture only; with no
             // gesture active it does nothing (flyouts keep their keyed path).
             if state.cancel_active_drag() {
@@ -1115,9 +1140,9 @@ pub unsafe extern "system" fn wnd_proc(
         WM_DESTROY => {
             state.cancel_genie(false);
             crate::ui::flyout::dismiss_active_flyout();
+            sync_escape_hook_for_drag(hwnd as usize, false);
             if !state.is_secondary {
                 sync_keyboard_hook(false);
-                sync_escape_hook(false);
             }
             unsafe {
                 KillTimer(hwnd, TIMER_POLL);

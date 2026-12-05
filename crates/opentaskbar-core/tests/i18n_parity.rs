@@ -23,7 +23,7 @@ const LANGS: &[&str] = &[
     "ru-RU", "tr-TR", "uk-UA", "zh-CN",
 ];
 
-const EXPECTED_KEY_COUNT: usize = 2041;
+const EXPECTED_KEY_COUNT: usize = 2045;
 
 const C3_NEW_KEYS: &[&str] = &[
     // Window picker and magnification labels.
@@ -32,6 +32,8 @@ const C3_NEW_KEYS: &[&str] = &[
     "WindowPickerNext",
     "WindowPickerPage",
     "MagnificationExpandsDock",
+    "ReplaceWindowsTaskbar",
+    "SettingDescReplaceWindowsTaskbar",
     "MagnificationExpandsDockDescription",
     // Search, alignment, preview, focus and widget labels.
     "SearchNoResults",

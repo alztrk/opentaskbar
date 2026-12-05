@@ -1,5 +1,6 @@
 {
   "settings": {
+    "SettingDescReplaceWindowsTaskbar": "OpenTaskbar の実行中に Windows タスクバーを非表示にします。変更は OpenTaskbar の再起動後に反映されます。",
     "SettingsPageAnimationsDescription": "ドックのアイコン効果を選んで調整します。",
     "SettingDescDynamicIslandReplaceVolumeOsd": "音量キーを押したときに Dynamic Island の音量表示を使います。",
     "SettingDescTrayPinsInFlyoutOnly": "ピン留めしたバックグラウンド アプリをタスクバーではなく、バックグラウンド アプリ メニューの先頭に表示します。",
@@ -280,6 +281,7 @@
     "SettingsPageDisplaysDescription": "接続されたモニター全体で Dock と Dynamic Island の配置を管理します。"
   },
   "other": {
+    "ReplaceWindowsTaskbar": "Windows タスクバーを置き換える",
     "TaskViewButtonColor": "タスク ビュー アイコンの色",
     "AnimMagnifySection": "ポインターを合わせたときの拡大",
     "AnimMagnifySize": "拡大後のサイズ",
@@ -1771,7 +1773,9 @@
     "DockWidthPixelsLabel": "ドックの幅 (px)",
     "TrayAppNameFallback": "アプリ",
     "TrayFallbackAppName": "アプリ",
-    "DockWidthPixelsValue": "{0} ({1}px)"
+    "DockWidthPixelsValue": "{0} ({1}px)",
+    "TaskbarReplacementConsentTitle": "Windows タスクバーを置き換えますか？",
+    "TaskbarReplacementConsentMessage": "OpenTaskbar は Windows タスクバーを非表示にして、代わりに Dock を使用できます。\n\nWindows タスクバーは OpenTaskbar の終了時に自動的に元に戻ります。また、設定の「Windows タスクバーを復元」でいつでも元に戻せます。\n\nWindows タスクバーを非表示にする場合は [はい]、残したまま Dock を併用する場合は [いいえ] を選んでください。"
   },
   "themes": {
     "Theme": "テーマ",

@@ -1,5 +1,6 @@
 {
   "settings": {
+    "SettingDescReplaceWindowsTaskbar": "Ukryj pasek zadań systemu Windows, gdy działa OpenTaskbar. Zmiany zostaną zastosowane po ponownym uruchomieniu OpenTaskbar.",
     "SettingsPageAnimationsDescription": "Wybierz i dostosuj efekty ikon doku.",
     "SettingDescDynamicIslandReplaceVolumeOsd": "Po naciśnięciu klawiszy głośności używaj wskaźnika głośności Dynamic Island.",
     "SettingDescTrayPinsInFlyoutOnly": "Przypięte aplikacje w tle są wyświetlane na górze menu aplikacji w tle zamiast na pasku zadań.",
@@ -280,6 +281,7 @@
     "SettingsPageDisplaysDescription": "Zarządzaj rozmieszczeniem Docka i Dynamic Island na podłączonych monitorach."
   },
   "other": {
+    "ReplaceWindowsTaskbar": "Zastąp pasek zadań systemu Windows",
     "TaskViewButtonColor": "Kolor ikony widoku zadań",
     "AnimMagnifySection": "Powiększenie po najechaniu",
     "AnimMagnifySize": "Rozmiar po powiększeniu",
@@ -1771,7 +1773,9 @@
     "DockWidthPixelsLabel": "Szerokość docku (px)",
     "TrayAppNameFallback": "Aplikacja",
     "TrayFallbackAppName": "Aplikacja",
-    "DockWidthPixelsValue": "{0} ({1} px)"
+    "DockWidthPixelsValue": "{0} ({1} px)",
+    "TaskbarReplacementConsentTitle": "Zastąpić pasek zadań Windows?",
+    "TaskbarReplacementConsentMessage": "OpenTaskbar może ukryć pasek zadań Windows i używać zamiast niego docka.\n\nPasek zadań Windows wraca automatycznie po zamknięciu OpenTaskbar, a w każdej chwili możesz go przywrócić opcją „Przywróć pasek zadań Windows” w Ustawieniach.\n\nWybierz Tak, aby ukryć pasek zadań Windows, lub Nie, aby go zachować i używać docka obok niego."
   },
   "themes": {
     "Theme": "Motyw",

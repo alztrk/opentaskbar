@@ -1,5 +1,6 @@
 {
   "settings": {
+    "SettingDescReplaceWindowsTaskbar": "OpenTaskbar çalışırken Windows görev çubuğunu gizler. Değişiklikler OpenTaskbar yeniden başlatıldığında uygulanır.",
     "SettingsPageAnimationsDescription": "Dock simgelerinin efektlerini seçip ayarlayın.",
     "SettingDescDynamicIslandReplaceVolumeOsd": "Ses tuşlarına bastığınızda Dynamic Island’ın ses düzeyi göstergesini kullan.",
     "SettingDescTrayPinsInFlyoutOnly": "Sabitlenmiş arka plan uygulamaları görev çubuğu yerine arka plan uygulamaları menüsünün en üstünde gösterilir.",
@@ -280,6 +281,7 @@
     "SettingsPageDisplaysDescription": "Dock ve Dinamik Ada yerleşimini bağlı ekranlarınızda yönetin."
   },
   "other": {
+    "ReplaceWindowsTaskbar": "Windows görev çubuğunu değiştir",
     "TaskViewButtonColor": "Görev Görünümü simgesi rengi",
     "AnimMagnifySection": "Üzerine gelince büyütme",
     "AnimMagnifySize": "Büyütülmüş boyut",
@@ -1771,7 +1773,9 @@
     "DockWidthPixelsLabel": "Dock genişliği (px)",
     "TrayAppNameFallback": "Uygulama",
     "TrayFallbackAppName": "Uygulama",
-    "DockWidthPixelsValue": "{0} ({1} px)"
+    "DockWidthPixelsValue": "{0} ({1} px)",
+    "TaskbarReplacementConsentTitle": "Windows görev çubuğu değiştirilsin mi?",
+    "TaskbarReplacementConsentMessage": "OpenTaskbar, Windows görev çubuğunu gizleyip onun yerine dock'u kullanabilir.\n\nOpenTaskbar kapandığında Windows görev çubuğu otomatik olarak geri gelir; ayrıca Ayarlar'daki \"Windows görev çubuğunu geri yükle\" ile istediğiniz zaman geri getirebilirsiniz.\n\nWindows görev çubuğunu gizlemek için Evet'i, korumak ve dock'u yanında kullanmak için Hayır'ı seçin."
   },
   "themes": {
     "Theme": "Tema",

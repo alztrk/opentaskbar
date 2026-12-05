@@ -1,5 +1,6 @@
 {
   "settings": {
+    "SettingDescReplaceWindowsTaskbar": "Приховувати панель завдань Windows під час роботи OpenTaskbar. Зміни наберуть чинності після перезапуску OpenTaskbar.",
     "SettingsPageAnimationsDescription": "Виберіть і налаштуйте ефекти значків дока.",
     "SettingDescDynamicIslandReplaceVolumeOsd": "Показувати індикатор гучності Dynamic Island після натискання клавіш гучності.",
     "SettingDescTrayPinsInFlyoutOnly": "Закріплені фонові програми показуються вгорі меню фонових програм, а не на панелі завдань.",
@@ -280,6 +281,7 @@
     "SettingsPageDisplaysDescription": "Налаштуйте розташування Dock і Dynamic Island на підключених моніторах."
   },
   "other": {
+    "ReplaceWindowsTaskbar": "Замінити панель завдань Windows",
     "TaskViewButtonColor": "Колір значка подання завдань",
     "AnimMagnifySection": "Збільшення при наведенні",
     "AnimMagnifySize": "Розмір після збільшення",
@@ -1771,7 +1773,9 @@
     "DockWidthPixelsLabel": "Ширина панелі (px)",
     "TrayAppNameFallback": "Застосунок",
     "TrayFallbackAppName": "Застосунок",
-    "DockWidthPixelsValue": "{0} ({1}px)"
+    "DockWidthPixelsValue": "{0} ({1}px)",
+    "TaskbarReplacementConsentTitle": "Замінити панель задач Windows?",
+    "TaskbarReplacementConsentMessage": "OpenTaskbar може приховати панель задач Windows і використовувати замість неї док.\n\nПанель задач Windows автоматично повернеться після виходу з OpenTaskbar, а будь-коли її можна повернути кнопкою «Відновити панель задач Windows» у налаштуваннях.\n\nВиберіть «Так», щоб приховати панель задач Windows, або «Ні», щоб залишити її та використовувати док поруч."
   },
   "themes": {
     "Theme": "Тема",

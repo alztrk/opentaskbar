@@ -95,10 +95,13 @@ const ESCAPE_LONG_HOLD_MS: u128 = 100;
 pub(crate) const ESCAPE_BURST_GUARD_MS: u64 = 300;
 
 thread_local! {
-    /// `WH_KEYBOARD_LL` Escape hook state on the dock UI thread: the
-    /// always-installed hook forwarding Escape (`WM_APP_DOCK_ESCAPE`).
+    /// `WH_KEYBOARD_LL` Escape hook state on the dock UI thread: the hook
+    /// forwarding Escape (`WM_APP_DOCK_ESCAPE`) while a dock item drag is active.
     pub(crate) static ESCAPE_HOOK: std::cell::Cell<HHOOK> =
         const { std::cell::Cell::new(std::ptr::null_mut()) };
+    /// Dock windows that currently have an active or armed item drag.
+    static DRAG_ACTIVE_DOCKS: std::cell::RefCell<Vec<usize>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[cfg(test)]
@@ -187,6 +190,57 @@ pub(crate) fn replace_volume_osd_enabled(settings: &DockSettings) -> bool {
 
 pub(crate) fn sync_replace_volume_osd(settings: &DockSettings) {
     REPLACE_VOLUME_OSD.store(replace_volume_osd_enabled(settings), Ordering::Relaxed);
+}
+
+/// Pure gate for the global `WH_KEYBOARD_LL` hook ([`win_key_hook`]): it is
+/// installed only while at least one of its consumers is enabled.
+#[must_use]
+pub(crate) const fn keyboard_hook_required(
+    win_key_reveal: bool,
+    replace_volume_osd: bool,
+    win_slot_shortcuts: bool,
+) -> bool {
+    win_key_reveal || replace_volume_osd || win_slot_shortcuts
+}
+
+/// Whether `settings` needs [`win_key_hook`]: Win-key dock reveal, the Dynamic
+/// Island volume OSD, or the `Win+1..9` dock slot shortcuts. The slot shortcuts
+/// stand in for the Windows taskbar's own, so they are active only while the
+/// dock replaces it; alongside the native taskbar Windows keeps handling them.
+#[must_use]
+pub(crate) fn keyboard_hook_required_for(settings: &DockSettings) -> bool {
+    keyboard_hook_required(
+        win_key_reveal_enabled(settings.reveal_dock_on_win_key, settings.auto_hide),
+        replace_volume_osd_enabled(settings),
+        crate::taskbar_consent::replacement_enabled(),
+    )
+}
+
+/// Adds or removes `hwnd` from the docks with an active or armed item drag and
+/// reports whether any dock still has one.
+pub(crate) fn update_drag_active_docks(docks: &mut Vec<usize>, hwnd: usize, active: bool) -> bool {
+    let present = docks.contains(&hwnd);
+    if active && !present {
+        docks.push(hwnd);
+    } else if !active && present {
+        docks.retain(|&dock| dock != hwnd);
+    }
+    !docks.is_empty()
+}
+
+/// Scopes the Escape hook ([`escape_cancel_hook`]) to dock drags: it is
+/// installed when a dock item drag starts (or is armed by a press) and removed
+/// as soon as no dock has one, instead of running a permanent global hook.
+pub(crate) fn sync_escape_hook_for_drag(hwnd: usize, drag_active: bool) {
+    let any_active = DRAG_ACTIVE_DOCKS
+        .with(|docks| update_drag_active_docks(&mut docks.borrow_mut(), hwnd, drag_active));
+    sync_escape_hook(any_active);
+}
+
+/// Forgets every tracked drag and removes the Escape hook (dock teardown).
+pub(crate) fn clear_escape_hook_drags() {
+    DRAG_ACTIVE_DOCKS.with(|docks| docks.borrow_mut().clear());
+    sync_escape_hook(false);
 }
 
 #[must_use]
@@ -414,8 +468,9 @@ pub fn sync_island_alert_forwarding(settings: &DockSettings) {
 /// The hook serves three consumers: the Win-key dock reveal (gated per event by
 /// `WIN_KEY_REVEAL_GATE`, so keystrokes are ignored while the setting is off),
 /// the `Win+1..9` dock slot shortcuts, and the hardware volume keys routed to
-/// the Dynamic Island volume OSD. It is installed whenever any of these
-/// features can consume events, not only while Win-key reveal is enabled.
+/// the Dynamic Island volume OSD. Callers pass [`keyboard_hook_required_for`]
+/// so the hook is installed only while at least one of these features is
+/// enabled, and removed as soon as none is.
 pub fn sync_keyboard_hook(enabled: bool) {
     KEYBOARD_HOOK.with(|slot| {
         let current = slot.get();
@@ -439,12 +494,12 @@ pub fn sync_keyboard_hook(enabled: bool) {
     });
 }
 
-/// Installs or removes the dedicated, always-on `WH_KEYBOARD_LL` hook that routes
-/// Escape to the dock windows (`WM_APP_DOCK_ESCAPE`). A dock slot drag keeps
-/// `WM_MOUSEACTIVATE` at `MA_NOACTIVATE`, so the dock never owns `WM_KEYDOWN`
-/// while dragging and cannot rely on [`win_key_hook`] (installed only for the
-/// optional Win-key reveal). Failure is non-fatal and logged: every other Escape
-/// path keeps working.
+/// Installs or removes the dedicated `WH_KEYBOARD_LL` hook that routes Escape to
+/// the dock windows (`WM_APP_DOCK_ESCAPE`) while a dock item drag is active (see
+/// [`sync_escape_hook_for_drag`]). A dock slot drag keeps `WM_MOUSEACTIVATE` at
+/// `MA_NOACTIVATE`, so the dock never owns `WM_KEYDOWN` while dragging and
+/// cannot rely on [`win_key_hook`] (installed only for its optional features).
+/// Failure is non-fatal and logged: every other Escape path keeps working.
 pub fn sync_escape_hook(enabled: bool) {
     ESCAPE_HOOK.with(|slot| {
         let current = slot.get();
@@ -1368,7 +1423,7 @@ pub fn run(mut settings: DockSettings) {
                         SetTimer(hwnd, TIMER_WIDGETS, 2000, None);
                     }
                     created.push((hwnd, ptr));
-                    if is_main {
+                    if is_main && crate::taskbar_consent::replacement_enabled() {
                         let replacement_appbar_px = if monitor_is_primary {
                             main_desired_total_px
                         } else {
@@ -1437,8 +1492,8 @@ pub fn run(mut settings: DockSettings) {
             unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_wheel_hook), hinstance, 0) };
         let edge_hook: HHOOK =
             unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(edge_reveal_hook), hinstance, 0) };
-        sync_keyboard_hook(true);
-        sync_escape_hook(true);
+        // The Escape hook is installed on demand when a dock item drag starts.
+        sync_keyboard_hook(keyboard_hook_required_for(&settings));
         let alert_hook = install_notification_alert_hook();
 
         let mut msg: MSG = unsafe { std::mem::zeroed() };
@@ -1472,7 +1527,7 @@ pub fn run(mut settings: DockSettings) {
             }
         }
         sync_keyboard_hook(false);
-        sync_escape_hook(false);
+        clear_escape_hook_drags();
         if !alert_hook.is_null() {
             unsafe {
                 let _ = UnhookWinEvent(alert_hook);
@@ -1586,5 +1641,36 @@ mod run_fix_tests {
         );
         settings.dynamic_island_enable = false;
         assert!(!replace_volume_osd_enabled(&settings));
+    }
+
+    #[test]
+    fn keyboard_hook_is_installed_only_for_an_enabled_consumer() {
+        use super::keyboard_hook_required;
+        assert!(!keyboard_hook_required(false, false, false));
+        assert!(keyboard_hook_required(true, false, false));
+        assert!(keyboard_hook_required(false, true, false));
+        assert!(keyboard_hook_required(false, false, true));
+    }
+
+    #[test]
+    fn escape_hook_tracks_drags_across_docks() {
+        use super::update_drag_active_docks;
+        let mut docks = Vec::new();
+        assert!(!update_drag_active_docks(&mut docks, 1, false));
+        assert!(update_drag_active_docks(&mut docks, 1, true));
+        assert!(update_drag_active_docks(&mut docks, 1, true));
+        assert_eq!(docks, vec![1]);
+        assert!(update_drag_active_docks(&mut docks, 2, true));
+        assert!(update_drag_active_docks(&mut docks, 1, false));
+        assert!(!update_drag_active_docks(&mut docks, 2, false));
+        assert_eq!(docks, Vec::<usize>::new());
+    }
+
+    #[test]
+    fn startup_never_installs_a_permanent_escape_hook() {
+        let source = include_str!("run.rs");
+        let forbidden = ["sync_escape_hook(", "true);"].concat();
+        assert!(!source.contains(&forbidden));
+        assert!(source.contains("sync_keyboard_hook(keyboard_hook_required_for(&settings));"));
     }
 }

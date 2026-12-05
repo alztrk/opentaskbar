@@ -1,5 +1,6 @@
 {
   "settings": {
+    "SettingDescReplaceWindowsTaskbar": "OpenTaskbar 运行时隐藏 Windows 任务栏。更改将在重新启动 OpenTaskbar 后生效。",
     "SettingsPageAnimationsDescription": "选择并调整停靠栏图标的效果。",
     "SettingDescDynamicIslandReplaceVolumeOsd": "按下音量键时，显示 Dynamic Island 的音量浮层。",
     "SettingDescTrayPinsInFlyoutOnly": "固定的后台应用显示在后台应用菜单顶部，而不是任务栏上。",
@@ -280,6 +281,7 @@
     "SettingsPageDisplaysDescription": "在已连接的显示器上统一管理 Dock 和灵动岛的布局。"
   },
   "other": {
+    "ReplaceWindowsTaskbar": "替换 Windows 任务栏",
     "TaskViewButtonColor": "任务视图图标颜色",
     "AnimMagnifySection": "悬停放大",
     "AnimMagnifySize": "放大后的大小",
@@ -1771,7 +1773,9 @@
     "DockWidthPixelsLabel": "任务栏宽度 (px)",
     "TrayAppNameFallback": "应用",
     "TrayFallbackAppName": "应用",
-    "DockWidthPixelsValue": "{0} ({1}px)"
+    "DockWidthPixelsValue": "{0} ({1}px)",
+    "TaskbarReplacementConsentTitle": "要替换 Windows 任务栏吗？",
+    "TaskbarReplacementConsentMessage": "OpenTaskbar 可以隐藏 Windows 任务栏，并用 Dock 代替它。\n\n退出 OpenTaskbar 时，Windows 任务栏会自动恢复；你也可以随时在设置中使用“还原 Windows 任务栏”将其恢复。\n\n选择“是”隐藏 Windows 任务栏，或选择“否”保留它并同时使用 Dock。"
   },
   "themes": {
     "Theme": "主题",
