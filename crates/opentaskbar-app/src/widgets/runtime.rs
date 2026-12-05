@@ -194,16 +194,13 @@ pub fn run_wireless_refresh(
 ) {
     let outcome = wireless_battery::read_all_with_settings_forced_outcome(settings, force);
     let (rows, native_rows_empty) = connected_wireless_rows(outcome.readings);
-    let snapshot = if should_run_pnp_fallback(
-        settings,
-        native_rows_empty,
-        outcome.had_native_bluetooth,
-    ) {
-        telemetry::query_bluetooth_battery_pnp()
-            .map(|pnp_rows| filter_pnp_fallback_rows(settings, pnp_rows))
-    } else {
-        Ok(rows)
-    };
+    let snapshot =
+        if should_run_pnp_fallback(settings, native_rows_empty, outcome.had_native_bluetooth) {
+            telemetry::query_bluetooth_battery_pnp()
+                .map(|pnp_rows| filter_pnp_fallback_rows(settings, pnp_rows))
+        } else {
+            Ok(rows)
+        };
     if let Ok(mut guard) = cache.lock() {
         match snapshot {
             Ok(rows) => {
