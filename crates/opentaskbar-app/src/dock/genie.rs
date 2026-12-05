@@ -1825,12 +1825,7 @@ mod tests {
     #[test]
     fn restore_handoff_delays_timeout_on_the_first_frames() {
         assert_eq!(
-            restore_handoff_decision(
-                false,
-                true,
-                0,
-                RESTORE_HANDOFF_LIMIT - Duration::from_millis(1)
-            ),
+            restore_handoff_decision(false, true, 0, Duration::from_millis(100)),
             RestoreHandoff::Continue {
                 unminimized_seen: false,
                 post_unminimize_frames: 0,

@@ -299,6 +299,7 @@ pub fn show_popup_menu_at_point_with_sections(
 /// Like [`show_popup_menu_at_point_with_sections`], with an optional
 /// asynchronous icon loader that resolves Jump List bitmaps on a worker thread
 /// and posts [`WM_MENU_ICONS_READY`] without blocking the UI thread.
+#[allow(clippy::too_many_arguments)]
 pub fn show_popup_menu_at_point_with_sections_and_icons(
     owner_hwnd: usize,
     is_dark: bool,
