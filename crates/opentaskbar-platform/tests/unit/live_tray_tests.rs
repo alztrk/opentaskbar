@@ -1,0 +1,215 @@
+use super::*;
+
+fn build_shell_tray_packet(
+    message: u32,
+    hwnd: u32,
+    uid: u32,
+    flags: u32,
+    callback_message: u32,
+    tooltip: Option<&str>,
+    state: Option<(u32, u32)>,
+    version: Option<u32>,
+    guid: Option<[u8; 16]>,
+) -> Vec<u8> {
+    let mut buf = vec![0u8; 964];
+    buf[0..4].copy_from_slice(&SHELL_TRAY_SIGNATURE.to_le_bytes());
+    buf[4..8].copy_from_slice(&message.to_le_bytes());
+    // NOTIFYICONDATA32W cbSize = 956
+    buf[NID_OFFSET_CBSIZE..NID_OFFSET_CBSIZE + 4].copy_from_slice(&956u32.to_le_bytes());
+    buf[NID_OFFSET_HWND..NID_OFFSET_HWND + 4].copy_from_slice(&hwnd.to_le_bytes());
+    buf[NID_OFFSET_UID..NID_OFFSET_UID + 4].copy_from_slice(&uid.to_le_bytes());
+    buf[NID_OFFSET_FLAGS..NID_OFFSET_FLAGS + 4].copy_from_slice(&flags.to_le_bytes());
+    buf[NID_OFFSET_CALLBACK..NID_OFFSET_CALLBACK + 4]
+        .copy_from_slice(&callback_message.to_le_bytes());
+    if let Some(tip) = tooltip {
+        for (i, unit) in tip.encode_utf16().take(NID_TIP_CHARS - 1).enumerate() {
+            let off = NID_OFFSET_TIP + i * 2;
+            buf[off..off + 2].copy_from_slice(&unit.to_le_bytes());
+        }
+    }
+    if let Some((s, m)) = state {
+        buf[NID_OFFSET_STATE..NID_OFFSET_STATE + 4].copy_from_slice(&s.to_le_bytes());
+        buf[NID_OFFSET_STATE_MASK..NID_OFFSET_STATE_MASK + 4].copy_from_slice(&m.to_le_bytes());
+    }
+    if let Some(v) = version {
+        buf[NID_OFFSET_VERSION..NID_OFFSET_VERSION + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    if let Some(g) = guid {
+        buf[NID_OFFSET_GUID..NID_OFFSET_GUID + 16].copy_from_slice(&g);
+    }
+    buf
+}
+
+#[test]
+fn parse_shell_tray_data_rejects_bad_signature_and_truncated_buffers() {
+    assert!(parse_shell_tray_data(&[]).is_none());
+    assert!(parse_shell_tray_data(&[0u8; 31]).is_none());
+    let mut bad = build_shell_tray_packet(
+        NIM_ADD,
+        0x100,
+        1,
+        NIF_MESSAGE,
+        0x8001,
+        None,
+        None,
+        None,
+        None,
+    );
+    bad[0] = 0xFF;
+    assert!(parse_shell_tray_data(&bad).is_none());
+}
+
+#[test]
+fn parse_shell_tray_data_extracts_guid_tooltip_state_and_version() {
+    let guid_bytes = [
+        0x24, 0x19, 0xED, 0xFB, 0x0E, 0x0F, 0xE6, 0x4A, 0x87, 0xD3, 0x24, 0x6D, 0xCD, 0x41, 0xEE,
+        0xE1,
+    ];
+    let packet = build_shell_tray_packet(
+        NIM_ADD,
+        0x0012_3456,
+        7,
+        NIF_MESSAGE | NIF_TIP | NIF_STATE | NIF_GUID,
+        0x0403,
+        Some("Tailscale: Connected"),
+        Some((0, NIS_HIDDEN)),
+        None,
+        Some(guid_bytes),
+    );
+    let parsed = parse_shell_tray_data(&packet).expect("valid packet");
+    assert_eq!(parsed.message, NIM_ADD);
+    assert_eq!(parsed.hwnd, 0x0012_3456);
+    assert_eq!(parsed.uid, 7);
+    assert_eq!(parsed.callback_message, Some(0x0403));
+    assert_eq!(parsed.tooltip.as_deref(), Some("Tailscale: Connected"));
+    assert_eq!(parsed.hidden, Some(false));
+    assert_eq!(
+        parsed.guid.as_deref(),
+        Some("fbed1924-0f0e-4ae6-87d3-246dcd41eee1")
+    );
+
+    let ver_packet = build_shell_tray_packet(
+        NIM_SETVERSION,
+        0x0012_3456,
+        7,
+        NIF_GUID,
+        0,
+        None,
+        None,
+        Some(NOTIFYICON_VERSION_4),
+        Some(guid_bytes),
+    );
+    let ver = parse_shell_tray_data(&ver_packet).expect("valid version packet");
+    assert_eq!(ver.version, Some(NOTIFYICON_VERSION_4));
+}
+
+#[test]
+fn store_updates_tooltip_in_place_without_duplicating_and_keeps_distinct_uids() {
+    let mut store = LiveTrayStore::default();
+    let add = parse_shell_tray_data(&build_shell_tray_packet(
+        NIM_ADD,
+        0x1000,
+        1,
+        NIF_MESSAGE | NIF_TIP,
+        0x8001,
+        Some("Steam - eşitleme"),
+        None,
+        None,
+        None,
+    ))
+    .unwrap();
+    store.apply(add, 25480, r"C:\Program Files (x86)\Steam\steam.exe".into());
+
+    // Tooltip update via NIM_MODIFY must update in place, not duplicate.
+    let modify = parse_shell_tray_data(&build_shell_tray_packet(
+        NIM_MODIFY,
+        0x1000,
+        1,
+        NIF_TIP,
+        0,
+        Some("Steam"),
+        None,
+        None,
+        None,
+    ))
+    .unwrap();
+    store.apply(
+        modify,
+        25480,
+        r"C:\Program Files (x86)\Steam\steam.exe".into(),
+    );
+
+    assert_eq!(store.visible_icons().len(), 1);
+    assert_eq!(store.visible_icons()[0].tooltip, "Steam");
+    assert_eq!(store.visible_icons()[0].callback_message, 0x8001);
+
+    // Second distinct icon (different UID) from the same exe must be preserved.
+    let second = parse_shell_tray_data(&build_shell_tray_packet(
+        NIM_ADD,
+        0x1000,
+        2,
+        NIF_MESSAGE | NIF_TIP,
+        0x8002,
+        Some("Steam Secondary"),
+        None,
+        None,
+        None,
+    ))
+    .unwrap();
+    store.apply(
+        second,
+        25480,
+        r"C:\Program Files (x86)\Steam\steam.exe".into(),
+    );
+    assert_eq!(store.visible_icons().len(), 2);
+
+    // Setting NIS_HIDDEN hides the icon without losing its registration.
+    let hide = parse_shell_tray_data(&build_shell_tray_packet(
+        NIM_MODIFY,
+        0x1000,
+        2,
+        NIF_STATE,
+        0,
+        None,
+        Some((NIS_HIDDEN, NIS_HIDDEN)),
+        None,
+        None,
+    ))
+    .unwrap();
+    store.apply(
+        hide,
+        25480,
+        r"C:\Program Files (x86)\Steam\steam.exe".into(),
+    );
+    assert_eq!(store.visible_icons().len(), 1);
+
+    // NIM_DELETE removes the icon cleanly.
+    let del = parse_shell_tray_data(&build_shell_tray_packet(
+        NIM_DELETE, 0x1000, 1, 0, 0, None, None, None, None,
+    ))
+    .unwrap();
+    store.apply(del, 25480, String::new());
+    assert!(store.visible_icons().is_empty());
+}
+
+#[test]
+fn context_menu_messages_follow_legacy_and_v4_protocols() {
+    let pt = POINT { x: -120, y: 840 };
+
+    let legacy = context_menu_messages(42, 0, pt);
+    assert_eq!(
+        legacy,
+        vec![(42, WM_RBUTTONDOWN as isize), (42, WM_RBUTTONUP as isize),]
+    );
+
+    let v4 = context_menu_messages(42, NOTIFYICON_VERSION_4, pt);
+    let expected_wp = pack_point_wparam(pt);
+    assert_eq!(
+        v4,
+        vec![
+            (expected_wp, pack_v4_lparam(WM_RBUTTONDOWN, 42)),
+            (expected_wp, pack_v4_lparam(WM_RBUTTONUP, 42)),
+            (expected_wp, pack_v4_lparam(WM_CONTEXTMENU, 42)),
+        ]
+    );
+}
