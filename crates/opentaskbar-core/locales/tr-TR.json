@@ -1766,7 +1766,9 @@
     "DockWidthPixelsLabel": "Dock genişliği (px)",
     "TrayAppNameFallback": "Uygulama",
     "TrayFallbackAppName": "Uygulama",
-    "DockWidthPixelsValue": "{0} ({1} px)"
+    "DockWidthPixelsValue": "{0} ({1} px)",
+    "TaskbarReplacementConsentTitle": "Windows görev çubuğu değiştirilsin mi?",
+    "TaskbarReplacementConsentMessage": "OpenTaskbar, Windows görev çubuğunu gizleyip onun yerine dock'u kullanabilir.\n\nOpenTaskbar kapandığında Windows görev çubuğu otomatik olarak geri gelir; ayrıca Ayarlar'daki \"Windows görev çubuğunu geri yükle\" ile istediğiniz zaman geri getirebilirsiniz.\n\nWindows görev çubuğunu gizlemek için Evet'i, korumak ve dock'u yanında kullanmak için Hayır'ı seçin."
   },
   "themes": {
     "Theme": "Tema",

@@ -1766,7 +1766,9 @@
     "DockWidthPixelsLabel": "Ширина панелі (px)",
     "TrayAppNameFallback": "Застосунок",
     "TrayFallbackAppName": "Застосунок",
-    "DockWidthPixelsValue": "{0} ({1}px)"
+    "DockWidthPixelsValue": "{0} ({1}px)",
+    "TaskbarReplacementConsentTitle": "Замінити панель задач Windows?",
+    "TaskbarReplacementConsentMessage": "OpenTaskbar може приховати панель задач Windows і використовувати замість неї док.\n\nПанель задач Windows автоматично повернеться після виходу з OpenTaskbar, а будь-коли її можна повернути кнопкою «Відновити панель задач Windows» у налаштуваннях.\n\nВиберіть «Так», щоб приховати панель задач Windows, або «Ні», щоб залишити її та використовувати док поруч."
   },
   "themes": {
     "Theme": "Тема",

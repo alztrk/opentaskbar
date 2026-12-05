@@ -1766,7 +1766,9 @@
     "DockWidthPixelsLabel": "ドックの幅 (px)",
     "TrayAppNameFallback": "アプリ",
     "TrayFallbackAppName": "アプリ",
-    "DockWidthPixelsValue": "{0} ({1}px)"
+    "DockWidthPixelsValue": "{0} ({1}px)",
+    "TaskbarReplacementConsentTitle": "Windows タスクバーを置き換えますか？",
+    "TaskbarReplacementConsentMessage": "OpenTaskbar は Windows タスクバーを非表示にして、代わりに Dock を使用できます。\n\nWindows タスクバーは OpenTaskbar の終了時に自動的に元に戻ります。また、設定の「Windows タスクバーを復元」でいつでも元に戻せます。\n\nWindows タスクバーを非表示にする場合は [はい]、残したまま Dock を併用する場合は [いいえ] を選んでください。"
   },
   "themes": {
     "Theme": "テーマ",

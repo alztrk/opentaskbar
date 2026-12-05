@@ -1766,7 +1766,9 @@
     "DockWidthPixelsLabel": "Largeur du dock (px)",
     "TrayAppNameFallback": "Application",
     "TrayFallbackAppName": "Application",
-    "DockWidthPixelsValue": "{0} ({1}px)"
+    "DockWidthPixelsValue": "{0} ({1}px)",
+    "TaskbarReplacementConsentTitle": "Remplacer la barre des tâches Windows ?",
+    "TaskbarReplacementConsentMessage": "OpenTaskbar peut masquer la barre des tâches Windows et utiliser le dock à sa place.\n\nLa barre des tâches Windows réapparaît automatiquement à la fermeture d’OpenTaskbar, et vous pouvez la rétablir à tout moment avec « Restaurer la barre des tâches Windows » dans les Paramètres.\n\nChoisissez Oui pour masquer la barre des tâches Windows, ou Non pour la conserver et utiliser le dock à côté."
   },
   "themes": {
     "Theme": "Thème",

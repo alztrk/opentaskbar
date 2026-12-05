@@ -232,3 +232,26 @@ fn clean_exit_signal_waits_for_verified_restore() {
     set_restore_verified(false);
     assert!(!is_restore_verified());
 }
+
+#[test]
+fn native_watchdog_restores_a_hidden_taskbar_without_a_journal() {
+    let source = include_str!("../../../../tools/watchdog/watchdog.c");
+    let restore = source
+        .split("static void RestoreNativeTaskbars")
+        .nth(1)
+        .expect("RestoreNativeTaskbars must exist");
+    let fallback = restore
+        .split("if (!journalLoaded)")
+        .nth(1)
+        .expect("a missing journal must have an explicit fallback");
+    let visible_check = fallback
+        .find("IsWindowVisible(hPrimary)")
+        .expect("the fallback must check whether the taskbar is hidden");
+    let default_state = fallback
+        .find("state = 0;")
+        .expect("a hidden taskbar is restored with the default state");
+    assert!(visible_check < default_state);
+    // The restore loop (ABM_SETSTATE + SW_SHOW) runs after the fallback.
+    let show = restore.find("ShowWindow(hPrimary, SW_SHOW)").unwrap();
+    assert!(restore.find("if (!journalLoaded)").unwrap() < show);
+}
