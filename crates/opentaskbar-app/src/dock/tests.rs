@@ -922,6 +922,7 @@ fn dock_timer_ids_are_unique() {
         TIMER_WINDOW_CREATION,
         TIMER_CLOCK_SECOND,
         TIMER_FULLSCREEN_RECHECK,
+        TIMER_MEDIA_WAVE,
     ];
     assert_eq!(
         ids.len(),
@@ -929,6 +930,20 @@ fn dock_timer_ids_are_unique() {
         "dock timer IDs must be unique; a duplicate makes one WM_TIMER arm dead and \
          lets one feature's KillTimer stop another"
     );
+}
+
+#[test]
+fn media_wave_timer_retry_waits_until_backoff_deadline() {
+    let now = std::time::Instant::now();
+    let retry_after = now + std::time::Duration::from_secs(1);
+
+    assert!(media_wave_retry_allowed(None, now));
+    assert!(!media_wave_retry_allowed(Some(retry_after), now));
+    assert!(!media_wave_retry_allowed(
+        Some(retry_after),
+        retry_after - std::time::Duration::from_nanos(1)
+    ));
+    assert!(media_wave_retry_allowed(Some(retry_after), retry_after));
 }
 
 #[test]

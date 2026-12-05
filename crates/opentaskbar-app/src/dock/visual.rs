@@ -1413,27 +1413,46 @@ impl DockState {
     /// Starts or stops the 15 Hz wave timer; a stopped wave settles flat.
     pub(crate) fn update_media_wave_timer(&mut self) {
         let wanted = self.media_wave_wanted();
-        if wanted == self.media_wave_timer {
+        if !wanted {
+            if self.media_wave_timer {
+                // SAFETY: `self.hwnd` is this dock's live window.
+                unsafe { KillTimer(self.hwnd as HWND, TIMER_MEDIA_WAVE) };
+            }
+            self.media_wave_timer = false;
+            self.media_wave_retry_after = None;
+            if self.media_wave_bars != [0; 4] {
+                self.media_wave_bars = [0; 4];
+                self.position_media_wave();
+                self.dcomp.commit_if_dirty();
+            }
             return;
         }
-        self.media_wave_timer = wanted;
-        // SAFETY: `self.hwnd` is this dock's live window.
-        unsafe {
-            if wanted {
-                SetTimer(
-                    self.hwnd as HWND,
-                    TIMER_MEDIA_WAVE,
-                    MEDIA_WAVE_INTERVAL_MS,
-                    None,
-                );
-            } else {
-                KillTimer(self.hwnd as HWND, TIMER_MEDIA_WAVE);
-            }
+
+        if self.media_wave_timer {
+            return;
         }
-        if !wanted && self.media_wave_bars != [0; 4] {
-            self.media_wave_bars = [0; 4];
-            self.position_media_wave();
-            self.dcomp.commit_if_dirty();
+        let now = Instant::now();
+        if !media_wave_retry_allowed(self.media_wave_retry_after, now) {
+            return;
+        }
+
+        // SAFETY: `self.hwnd` is this dock's live window.
+        let timer = unsafe {
+            SetTimer(
+                self.hwnd as HWND,
+                TIMER_MEDIA_WAVE,
+                MEDIA_WAVE_INTERVAL_MS,
+                None,
+            )
+        };
+        if timer == 0 {
+            self.media_wave_retry_after = now.checked_add(Duration::from_secs(1));
+            opentaskbar_core::log::warn(
+                "Could not start compact media waveform timer; retrying shortly",
+            );
+        } else {
+            self.media_wave_timer = true;
+            self.media_wave_retry_after = None;
         }
     }
 

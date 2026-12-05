@@ -4,6 +4,13 @@ use crate::dock::dcomp::{ChipCollapse, WidgetChipSpec};
 use crate::dock::layout::ScalarSpringParams;
 use crate::dock::*;
 
+pub(crate) fn media_wave_retry_allowed(retry_after: Option<Instant>, now: Instant) -> bool {
+    match retry_after {
+        Some(retry_after) => now >= retry_after,
+        None => true,
+    }
+}
+
 pub fn guid_eq(a: windows_sys::core::GUID, b: windows_sys::core::GUID) -> bool {
     a.data1 == b.data1 && a.data2 == b.data2 && a.data3 == b.data3 && a.data4 == b.data4
 }

@@ -1044,6 +1044,8 @@ pub struct DockState {
     pub(crate) media_wave_color: Option<(u8, u8, u8)>,
     /// `TIMER_MEDIA_WAVE` is running.
     pub(crate) media_wave_timer: bool,
+    /// Backoff deadline after `SetTimer` fails for the media wave.
+    pub(crate) media_wave_retry_after: Option<Instant>,
     /// Rate-limits animation wake-ups to one per VSync frame (>=8 ms).
     pub(crate) last_animation_request: Option<Instant>,
     /// Dynamic Island page/expanded state (headless policy, shared with the dock host).
@@ -1572,6 +1574,7 @@ impl DockState {
             media_wave_bars: [0; 4],
             media_wave_color: None,
             media_wave_timer: false,
+            media_wave_retry_after: None,
             last_animation_request: None,
             island: IslandState::new(Vec::new()),
             scroll_offset: 0.0,
