@@ -156,6 +156,30 @@ const JUMPLIST_ID_MAX: u32 = 2399;
 /// this range so they cannot collide with dock/jumplist ids.
 const APP_NATIVE_MENU_ID_BASE: u32 = 2400;
 const APP_NATIVE_MENU_ID_MAX: u32 = 2599;
+/// One Jump List icon worker at a time across menus. Rapid open/close cannot keep
+/// spawning threads when a shell icon lookup is temporarily blocked.
+static JUMPLIST_ICON_WORKER_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+/// One Jump List metadata worker at a time. A shell call stuck past the metadata
+/// wait must not let every subsequent right-click spawn another 250 ms worker.
+static JUMPLIST_READ_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+struct JumpListReadGuard;
+
+impl Drop for JumpListReadGuard {
+    fn drop(&mut self) {
+        JUMPLIST_READ_ACTIVE.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
+struct JumpListIconWorkerGuard;
+
+impl Drop for JumpListIconWorkerGuard {
+    fn drop(&mut self) {
+        JUMPLIST_ICON_WORKER_ACTIVE.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
 
 thread_local! {
     static APP_NATIVE_MENU_COMMANDS: RefCell<HashMap<u32, u32>> = RefCell::new(HashMap::new());
@@ -1854,21 +1878,39 @@ pub fn show_app_context_menu(
     // Read Jump List metadata on a clean worker STA thread with a bounded wait
     // so COM apartment mismatches never drop entries and a slow shell never hangs
     // the dock UI thread.
-    let jump_list = {
+    let jump_list = if JUMPLIST_READ_ACTIVE
+        .compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+        )
+        .is_err()
+    {
+        // A previous read is still stuck inside the shell; open the menu now
+        // without Jump List data instead of blocking again.
+        None
+    } else {
         let launch_path = app_launch_path.to_owned();
         let (tx, rx) = std::sync::mpsc::channel();
-        let _ = std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name("opentaskbar-jumplist-read".into())
             .spawn(move || {
+                let _guard = JumpListReadGuard;
                 let list =
                     crate::platform::jumplist::read_jump_list(identity_hwnd, Some(&launch_path));
                 if let Err(std::sync::mpsc::SendError(Some(list))) = tx.send(list) {
                     crate::platform::jumplist::release_session(list.session_id);
                 }
             });
-        rx.recv_timeout(std::time::Duration::from_millis(250))
-            .ok()
-            .flatten()
+        if spawned.is_err() {
+            JUMPLIST_READ_ACTIVE.store(false, std::sync::atomic::Ordering::Release);
+            None
+        } else {
+            rx.recv_timeout(std::time::Duration::from_millis(250))
+                .ok()
+                .flatten()
+        }
     };
     let initial_icon_px = crate::platform::icon_cache::jumplist_icon_px_for_dpi(dpi_scale(hwnd));
     if let Some(list) = jump_list {
@@ -1963,10 +2005,24 @@ pub fn show_app_context_menu(
         None
     } else {
         Some(Box::new(move |root_hwnd, menu_dpi, tx, cancel| {
+            if JUMPLIST_ICON_WORKER_ACTIVE
+                .compare_exchange(
+                    false,
+                    true,
+                    std::sync::atomic::Ordering::AcqRel,
+                    std::sync::atomic::Ordering::Acquire,
+                )
+                .is_err()
+            {
+                // A previous menu's worker still owns a blocked shell call. Show
+                // cached icons for this menu instead of stacking another thread.
+                return;
+            }
             let target_px = crate::platform::icon_cache::jumplist_icon_px_for_dpi(menu_dpi);
-            let _ = std::thread::Builder::new()
+            let spawned = std::thread::Builder::new()
                 .name("opentaskbar-jumplist-icons".into())
                 .spawn(move || {
+                    let _guard = JumpListIconWorkerGuard;
                     for (menu_id, source) in pending_jump_icons {
                         if cancel.load(std::sync::atomic::Ordering::Acquire) {
                             break;
@@ -1985,6 +2041,9 @@ pub fn show_app_context_menu(
                         }
                     }
                 });
+            if spawned.is_err() {
+                JUMPLIST_ICON_WORKER_ACTIVE.store(false, std::sync::atomic::Ordering::Release);
+            }
         }))
     };
     let chosen = menu::show_popup_menu_with_sections_and_icons(

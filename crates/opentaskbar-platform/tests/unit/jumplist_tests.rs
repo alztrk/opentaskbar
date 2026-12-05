@@ -237,3 +237,97 @@ fn packaged_uri_cache_keys_are_scoped_by_owning_package() {
         Some("jl:pkg:packagea_123!app|ms-appx:///profileicons/pwsh.png")
     );
 }
+
+#[test]
+fn explorer_quick_access_splits_pinned_and_capped_frequent_folders() {
+    let folder = |title: &str, pinned: bool| QuickAccessFolder {
+        title: title.to_owned(),
+        target: format!("C:/{title}"),
+        pinned,
+    };
+    let mut folders = vec![folder("Desktop", true), folder("Downloads", true)];
+    folders.extend((0..12).map(|index| folder(&format!("Project{index}"), false)));
+    let mut commands = HashMap::new();
+    let mut next_command = 1;
+
+    let groups = quick_access_groups(folders, EXPLORER_APP_ID, &mut commands, &mut next_command);
+
+    let kinds: Vec<_> = groups.iter().map(|group| group.kind).collect();
+    assert_eq!(
+        kinds,
+        [JumpListGroupKind::Pinned, JumpListGroupKind::Frequent]
+    );
+    assert_eq!(groups[0].entries.len(), 2);
+    assert_eq!(groups[1].entries.len(), MAX_FREQUENT_FOLDERS);
+    assert_eq!(commands.len(), 2 + MAX_FREQUENT_FOLDERS);
+    let first = &groups[0].entries[0];
+    assert_eq!(first.title, "Desktop");
+    assert_eq!(commands[&first.command_id].target, "C:/Desktop");
+    let source = first
+        .icon_source
+        .as_ref()
+        .expect("Quick Access icon source");
+    assert_eq!(source.target_path, "C:/Desktop");
+    assert!(source.cache_key().is_some());
+    assert!(source.lookup_cached_icon(32).is_none());
+}
+
+#[test]
+fn explorer_quick_access_without_folders_has_no_groups() {
+    let mut commands = HashMap::new();
+    let mut next_command = 1;
+    let groups = quick_access_groups(
+        Vec::new(),
+        EXPLORER_APP_ID,
+        &mut commands,
+        &mut next_command,
+    );
+    assert_eq!(groups, Vec::new());
+    assert_eq!(commands.len(), 0);
+}
+
+#[test]
+fn explorer_quick_access_groups_pinned_first_even_when_enumerated_mixed() {
+    let folder = |title: &str, pinned: bool| QuickAccessFolder {
+        title: title.to_owned(),
+        target: format!("C:/{title}"),
+        pinned,
+    };
+    let folders = vec![
+        folder("RecentA", false),
+        folder("PinnedB", true),
+        folder("RecentC", false),
+        folder("PinnedD", true),
+    ];
+    let mut commands = HashMap::new();
+    let mut next_command = 1;
+
+    let groups = quick_access_groups(folders, EXPLORER_APP_ID, &mut commands, &mut next_command);
+
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0].kind, JumpListGroupKind::Pinned);
+    assert_eq!(
+        groups[0]
+            .entries
+            .iter()
+            .map(|entry| entry.title.as_str())
+            .collect::<Vec<_>>(),
+        ["PinnedB", "PinnedD"]
+    );
+    assert_eq!(groups[1].kind, JumpListGroupKind::Frequent);
+    assert_eq!(
+        groups[1]
+            .entries
+            .iter()
+            .map(|entry| entry.title.as_str())
+            .collect::<Vec<_>>(),
+        ["RecentA", "RecentC"]
+    );
+    for entry in groups.iter().flat_map(|group| &group.entries) {
+        assert_eq!(
+            commands[&entry.command_id].target,
+            format!("C:/{}", entry.title)
+        );
+        assert!(entry.icon_source.is_some());
+    }
+}

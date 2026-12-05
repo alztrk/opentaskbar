@@ -282,6 +282,8 @@ pub enum WidgetChipSpec {
         up: String,
         down_history: Vec<f32>,
         up_history: Vec<f32>,
+        /// Graph-free compact view, independent of the density scale.
+        compact: bool,
     },
     /// `BatteryWidget.cs`: full-card horizontal liquid fill gradient + shadowed white `%` + bolt
     BatteryLiquid {

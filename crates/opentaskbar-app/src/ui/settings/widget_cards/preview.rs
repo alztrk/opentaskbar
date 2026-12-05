@@ -119,6 +119,7 @@ impl SettingsView {
                 up,
                 down_history,
                 up_history,
+                ..
             } if net_preview_needs_fixture(
                 down,
                 up,
@@ -210,13 +211,16 @@ impl SettingsView {
             _ => {}
         }
         let chip_width = if sample {
-            chip_width.max(match &spec {
+            match &spec {
+                // Net Speed must show the real compact/full width so its preview
+                // matches the dock chip instead of always reserving the graph.
+                WidgetChipSpec::NetSpeed { .. } => chip_width,
                 WidgetChipSpec::Weather { .. }
                 | WidgetChipSpec::Storage { .. }
-                | WidgetChipSpec::AiOpenCode { .. } => 200.0,
-                WidgetChipSpec::Media { .. } => 176.0,
-                _ => 136.0,
-            })
+                | WidgetChipSpec::AiOpenCode { .. } => chip_width.max(200.0),
+                WidgetChipSpec::Media { .. } => chip_width.max(176.0),
+                _ => chip_width.max(136.0),
+            }
         } else {
             chip_width
         };
@@ -577,6 +581,7 @@ impl SettingsView {
                 up,
                 down_history,
                 up_history,
+                compact,
             } => {
                 let down_col: (u8, u8, u8) = (0x22, 0xc5, 0x5e);
                 let up_col: (u8, u8, u8) = (0xec, 0x48, 0x99);
@@ -611,16 +616,22 @@ impl SettingsView {
                                 .bg(c_rgba(col, 0xd8))
                         }))
                 };
-                let stacked_charts = vcol(2.5)
-                    .child(chart_lane(down_history, down_col))
-                    .child(chart_lane(up_history, up_col));
-                chip(
-                    hrow(8.0).child(stacked_charts).child(vdiv()).child(
-                        vcol(2.0)
-                            .child(speed_line("\u{E74B}", down_col, &down))
-                            .child(speed_line("\u{E74A}", up_col, &up)),
-                    ),
-                )
+                let speed_rows = vcol(2.0)
+                    .child(speed_line("\u{E74B}", down_col, &down))
+                    .child(speed_line("\u{E74A}", up_col, &up));
+                if compact {
+                    chip(hrow(8.0).child(speed_rows))
+                } else {
+                    let stacked_charts = vcol(2.5)
+                        .child(chart_lane(down_history, down_col))
+                        .child(chart_lane(up_history, up_col));
+                    chip(
+                        hrow(8.0)
+                            .child(stacked_charts)
+                            .child(vdiv())
+                            .child(speed_rows),
+                    )
+                }
             }
             WidgetChipSpec::BatteryLiquid {
                 present,
