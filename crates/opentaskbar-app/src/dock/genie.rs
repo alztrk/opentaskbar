@@ -212,20 +212,61 @@ struct WindowPlacementSnapshot {
     maximized: bool,
 }
 
+/// Reads the target window's current `DWMWA_TRANSITIONS_FORCEDISABLED` value.
+/// Returns `None` when DWM refuses the query (for example an elevated window),
+/// in which case callers must not mutate the target's animation policy.
+fn transitions_forced_disabled(window: Window) -> Option<i32> {
+    let mut disabled: i32 = 0;
+    // SAFETY: `DWMWA_TRANSITIONS_FORCEDISABLED` expects a 4-byte `BOOL`.
+    let hr = unsafe {
+        DwmGetWindowAttribute(
+            window.hwnd().0,
+            DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+            (&raw mut disabled).cast(),
+            std::mem::size_of::<i32>() as u32,
+        )
+    };
+    (hr >= 0).then_some(disabled)
+}
+
 /// Suppresses Windows' native DWM minimize/restore transition animation on a
-/// target HWND while Genie drives the visual transition, and unconditionally
-/// re-enables DWM transitions on drop.
+/// target HWND while Genie drives the visual transition.
+///
+/// The previous value is read first so that a window which already disabled its
+/// own DWM transitions keeps that setting, and only the value OpenTaskbar
+/// actually changed is restored on drop.
 struct TransitionSuppression {
     window: Window,
-    active: bool,
+    /// Value to restore, present only when OpenTaskbar changed the attribute.
+    restore: Option<i32>,
+    /// Whether native transitions are known to be disabled for the duration of
+    /// the animation (either by us or by the target application).
+    safe: bool,
 }
 
 impl TransitionSuppression {
     fn disable(window: Window) -> Self {
+        let Some(previous) = transitions_forced_disabled(window) else {
+            // Unknown prior state: mutating the attribute could leave the target
+            // permanently without transitions, so fall back to a native
+            // transition instead of animating on top of an unknown policy.
+            return Self {
+                window,
+                restore: None,
+                safe: false,
+            };
+        };
+        if previous != 0 {
+            // The target already suppressed its own transitions; honour it and
+            // do not write anything, so Drop has nothing to restore.
+            return Self {
+                window,
+                restore: None,
+                safe: true,
+            };
+        }
         let disabled: i32 = 1;
         // SAFETY: `DWMWA_TRANSITIONS_FORCEDISABLED` takes a 4-byte `BOOL`.
-        // Best-effort: elevated windows may return `E_ACCESSDENIED`, in which
-        // case `active` stays false and Drop is a no-op.
         let hr = unsafe {
             DwmSetWindowAttribute(
                 window.hwnd().0,
@@ -236,25 +277,39 @@ impl TransitionSuppression {
         };
         Self {
             window,
-            active: hr >= 0,
+            restore: (hr >= 0).then_some(previous),
+            safe: hr >= 0,
         }
+    }
+
+    fn safe(&self) -> bool {
+        self.safe
     }
 }
 
 impl Drop for TransitionSuppression {
     fn drop(&mut self) {
-        if self.active && self.window.live() {
-            let disabled: i32 = 0;
-            // SAFETY: window PID was just revalidated; `DWMWA_TRANSITIONS_FORCEDISABLED`
-            // takes a 4-byte `BOOL`.
-            unsafe {
-                let _ = DwmSetWindowAttribute(
-                    self.window.hwnd().0,
-                    DWMWA_TRANSITIONS_FORCEDISABLED as u32,
-                    (&raw const disabled).cast(),
-                    std::mem::size_of::<i32>() as u32,
-                );
-            }
+        let Some(original) = self.restore else {
+            return;
+        };
+        // Revalidate the HWND/PID pair before writing: the window may have been
+        // destroyed or its handle reused while the animation owned the guard.
+        if !self.window.live() {
+            return;
+        }
+        // Do not clobber a policy another actor installed while we held the
+        // guard; restore only the value OpenTaskbar itself wrote.
+        if transitions_forced_disabled(self.window) != Some(1) {
+            return;
+        }
+        // SAFETY: `DWMWA_TRANSITIONS_FORCEDISABLED` takes a 4-byte `BOOL`.
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                self.window.hwnd().0,
+                DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+                (&raw const original).cast(),
+                std::mem::size_of::<i32>() as u32,
+            );
         }
     }
 }
@@ -412,6 +467,10 @@ enum Stage {
     Restoring {
         image: Image,
         overlay: Overlay,
+        /// Keeps native DWM transitions disabled for the whole restore so the
+        /// final un-minimize cannot play a second animation. Declared after
+        /// `overlay` so the overlay tears down first.
+        _suppression: TransitionSuppression,
         geometry: Geometry,
         start: Instant,
         foreground: usize,
@@ -434,8 +493,16 @@ enum Stage {
 
 enum StepOutcome {
     Continue(Stage),
-    MinimizeComplete { image: Image, expires: Instant },
+    MinimizeComplete {
+        image: Image,
+        expires: Instant,
+    },
+    /// The window was confirmed restored and foreground handoff succeeded.
     RestoreComplete,
+    /// The animated handoff could not confirm a restored window (timeout,
+    /// re-minimize, render failure). Any native fallback has already run, but
+    /// this must not be recorded as a successful foreground change.
+    RestoreAbandoned,
     RefusedMinimize,
     Abort,
 }
@@ -552,7 +619,13 @@ enum RestoreHandoff {
         unminimized_seen: bool,
         post_unminimize_frames: u8,
     },
+    /// The window is confirmed un-minimized after a full composition frame.
     Complete,
+    /// The window is still iconic at the safety cap.
+    TimedOut,
+    /// The window un-minimized and then became iconic again: a newer user
+    /// action superseded this handoff, so it must not restore or record anything.
+    Cancelled,
 }
 
 /// Pure handoff policy after `activate_window` is invoked at the end of a Genie
@@ -567,29 +640,33 @@ fn restore_handoff_decision(
     post_unminimize_frames: u8,
     elapsed: Duration,
 ) -> RestoreHandoff {
-    if elapsed >= RESTORE_HANDOFF_LIMIT {
-        return RestoreHandoff::Complete;
-    }
-    if is_minimized_now {
-        return RestoreHandoff::Continue {
-            unminimized_seen,
-            post_unminimize_frames,
-        };
-    }
-    if unminimized_seen {
-        let next_frames = post_unminimize_frames.saturating_add(1);
-        if next_frames >= RESTORE_HANDOFF_VSYNC_FRAMES {
-            RestoreHandoff::Complete
+    if !is_minimized_now {
+        if unminimized_seen {
+            let next_frames = post_unminimize_frames.saturating_add(1);
+            if next_frames >= RESTORE_HANDOFF_VSYNC_FRAMES {
+                RestoreHandoff::Complete
+            } else {
+                RestoreHandoff::Continue {
+                    unminimized_seen: true,
+                    post_unminimize_frames: next_frames,
+                }
+            }
         } else {
             RestoreHandoff::Continue {
                 unminimized_seen: true,
-                post_unminimize_frames: next_frames,
+                post_unminimize_frames: 0,
             }
         }
+    } else if unminimized_seen {
+        // It was restored under us and then minimized again; the current state
+        // belongs to a newer user action, not to this restore.
+        RestoreHandoff::Cancelled
+    } else if elapsed >= RESTORE_HANDOFF_LIMIT {
+        RestoreHandoff::TimedOut
     } else {
         RestoreHandoff::Continue {
-            unminimized_seen: true,
-            post_unminimize_frames: 0,
+            unminimized_seen: false,
+            post_unminimize_frames,
         }
     }
 }
@@ -947,9 +1024,15 @@ impl DockState {
                 Stage::Minimizing { .. } => {}
                 Stage::CompletingRestore { .. } => {
                     // `activate_window` was already called when entering this stage;
-                    // do not invoke it a second time. Just record foreground and let
-                    // the overlay and DWM suppression guard drop cleanly.
-                    self.record_restored_foreground(transition.window.hwnd);
+                    // never invoke it a second time. If the window is still iconic
+                    // this handoff never succeeded, so only a finishing cancellation
+                    // may fall back to a native restore and no foreground success is
+                    // recorded.
+                    if finish_pending && transition.window.live() && transition.window.minimized() {
+                        super::tracker::activate_window(transition.window.hwnd);
+                    } else if !transition.window.minimized() {
+                        self.record_restored_foreground(transition.window.hwnd);
+                    }
                 }
             }
         }
@@ -1024,9 +1107,12 @@ impl DockState {
         // While this window already has a healthy transition in flight, swallow
         // further clicks instead of tearing the overlay down and starting a new
         // capture. A stalled transition (VSync stopped, capture hung) must not
-        // swallow clicks forever: past the timeout it is abandoned below.
+        // swallow clicks forever: past the timeout it is abandoned below. A
+        // completing restore is not swallowed, because a fresh click there is a
+        // new user action that must take priority over the old handoff.
         if let Some(transition) = &self.genie
             && transition.window == window
+            && !matches!(transition.stage, Stage::CompletingRestore { .. })
             && now.duration_since(transition.started) < TRANSITION_TIMEOUT
         {
             return true;
@@ -1058,6 +1144,14 @@ impl DockState {
                 point,
                 edge,
             };
+            // Suppress the native restore animation for the whole flight. If the
+            // target's DWM policy cannot be read or disabled, skip the custom
+            // animation and let the caller perform a native restore instead of
+            // risking a second animation on top of it.
+            let suppression = TransitionSuppression::disable(window);
+            if !suppression.safe() {
+                return false;
+            }
             let overlay = match Overlay::new(&image.gpu, geometry.surface()).and_then(|overlay| {
                 overlay
                     .draw_first(
@@ -1082,6 +1176,7 @@ impl DockState {
             Stage::Restoring {
                 image,
                 overlay,
+                _suppression: suppression,
                 geometry,
                 start: Instant::now(),
                 foreground,
@@ -1164,6 +1259,10 @@ impl DockState {
                 // follow-up click sees this window as active even while
                 // `GetForegroundWindow` has not finished switching yet.
                 self.record_restored_foreground(window.hwnd);
+            }
+            Ok(StepOutcome::RestoreAbandoned) => {
+                // The handoff never confirmed a restored window; only native
+                // resources were cleaned up, so do not report a foreground change.
             }
             Ok(StepOutcome::RefusedMinimize) => {
                 self.genie_cache.retain(|cached| cached.window != window);
@@ -1268,8 +1367,14 @@ fn step(
                     overlay.show();
                     // Suppress Windows' native DWM minimize animation before
                     // `ShowWindow(SW_MINIMIZE)` so it cannot fight Genie or race
-                    // with an immediate follow-up restore.
+                    // with an immediate follow-up restore. If the target's DWM
+                    // policy cannot be read or disabled, drop the overlay and let
+                    // the platform play its own single native animation.
                     let suppression = TransitionSuppression::disable(window);
+                    if !suppression.safe() {
+                        window.minimize(dock_hwnd, last_foreground);
+                        return Ok(StepOutcome::Abort);
+                    }
                     window.minimize(dock_hwnd, last_foreground);
                     // Cross-process `ShowWindow(SW_MINIMIZE)` can update `IsIconic`
                     // asynchronously a few milliseconds later; let `Stage::Minimizing`
@@ -1351,6 +1456,7 @@ fn step(
         Stage::Restoring {
             image,
             overlay,
+            _suppression,
             geometry,
             start,
             mut foreground,
@@ -1371,7 +1477,7 @@ fn step(
                 // Present the exact unwarped final frame (`progress = 0.0`) so
                 // the overlay matches the target window's screen rect 1:1 before
                 // restoring the real HWND underneath it.
-                let _ = overlay.draw_first(
+                let final_frame = overlay.draw_first(
                     &image.gpu,
                     &image.snapshot,
                     geometry.rect,
@@ -1379,18 +1485,37 @@ fn step(
                     geometry.edge,
                     0.0,
                 );
-                // Disable Windows' native DWM restore animation BEFORE calling
-                // `ShowWindow(SW_RESTORE)` so the window does not play a second
-                // slide-up animation after Genie completes.
-                let suppression = TransitionSuppression::disable(window);
-                super::tracker::activate_window(window.hwnd);
-                return Ok(StepOutcome::Continue(Stage::CompletingRestore {
-                    overlay,
-                    _suppression: suppression,
-                    started: now,
-                    unminimized_seen: !window.minimized(),
-                    post_unminimize_frames: 0,
-                }));
+                match final_frame {
+                    Ok(true) => {
+                        // `activate_window` is called exactly once here; the
+                        // CompletingRestore stage never restores it again.
+                        super::tracker::activate_window(window.hwnd);
+                        return Ok(StepOutcome::Continue(Stage::CompletingRestore {
+                            overlay,
+                            _suppression,
+                            started: now,
+                            unminimized_seen: !window.minimized(),
+                            post_unminimize_frames: 0,
+                        }));
+                    }
+                    Ok(false) => {
+                        opentaskbar_core::log::warn(
+                            "Genie: final restore frame was not presented; using native restore",
+                        );
+                    }
+                    Err(error) => {
+                        log_error("presenting final restore frame", &error);
+                    }
+                }
+                // The final frame is unusable: tear the overlay down (which also
+                // restores the window's DWM transitions) before the native
+                // restore so nothing transparent can be left covering the app.
+                drop(overlay);
+                drop(_suppression);
+                if window.live() && window.minimized() {
+                    super::tracker::activate_window(window.hwnd);
+                }
+                return Ok(StepOutcome::RestoreComplete);
             }
             let progress = 1.0 - ease_in_out(elapsed.as_secs_f32() / TRAVEL.as_secs_f32());
             if let Err(error) = overlay.draw(
@@ -1407,6 +1532,7 @@ fn step(
             Ok(StepOutcome::Continue(Stage::Restoring {
                 image,
                 overlay,
+                _suppression,
                 geometry,
                 start,
                 foreground,
@@ -1438,6 +1564,18 @@ fn step(
                     unminimized_seen,
                     post_unminimize_frames,
                 })),
+                RestoreHandoff::TimedOut => {
+                    // The window refused to un-minimize within the cap. Release
+                    // the overlay/suppression and perform one native restore so
+                    // the app can never stay invisible or inert.
+                    drop(overlay);
+                    drop(_suppression);
+                    if window.live() && window.minimized() {
+                        super::tracker::activate_window(window.hwnd);
+                    }
+                    Ok(StepOutcome::RestoreAbandoned)
+                }
+                RestoreHandoff::Cancelled => Ok(StepOutcome::Abort),
             }
         }
     }
@@ -1662,10 +1800,41 @@ mod tests {
             RestoreHandoff::Complete
         );
 
-        // Case 3: wedged window refuses to un-minimize -> safety cap prevents hanging.
+        // Case 3: wedged window refuses to un-minimize -> timeout is distinct
+        // from a successful restore.
         assert_eq!(
             restore_handoff_decision(false, true, 0, RESTORE_HANDOFF_LIMIT),
-            RestoreHandoff::Complete
+            RestoreHandoff::TimedOut
+        );
+    }
+
+    #[test]
+    fn restore_handoff_cancels_when_a_newer_minimize_supersedes_it() {
+        // The window un-minimized, then became iconic again before the handoff
+        // completed: a newer user action owns the window now.
+        assert_eq!(
+            restore_handoff_decision(true, true, 0, Duration::from_millis(16)),
+            RestoreHandoff::Cancelled
+        );
+        assert_eq!(
+            restore_handoff_decision(true, true, 0, RESTORE_HANDOFF_LIMIT),
+            RestoreHandoff::Cancelled
+        );
+    }
+
+    #[test]
+    fn restore_handoff_delays_timeout_on_the_first_frames() {
+        assert_eq!(
+            restore_handoff_decision(
+                false,
+                true,
+                0,
+                RESTORE_HANDOFF_LIMIT - Duration::from_millis(1)
+            ),
+            RestoreHandoff::Continue {
+                unminimized_seen: false,
+                post_unminimize_frames: 0,
+            }
         );
     }
 
