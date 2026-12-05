@@ -55,9 +55,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     IsIconic, IsWindowVisible, IsZoomed, MF_DISABLED, MF_GRAYED, MF_SEPARATOR, MF_STRING,
     PostMessageW, SC_MOVE, SM_CXSCREEN, SM_CYSCREEN, SPI_GETCLIENTAREAANIMATION,
     SPI_GETHIGHCONTRAST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SetForegroundWindow, SetWindowPos, SystemParametersInfoW, TPM_LEFTALIGN, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TPM_TOPALIGN, TrackPopupMenuEx, WM_SYSCOMMAND, WS_CAPTION, WS_EX_APPWINDOW,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_THICKFRAME,
+    SetForegroundWindow, SetWindowPos, SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
+    TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TPM_TOPALIGN, TrackPopupMenuEx, WM_SYSCOMMAND,
+    WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_THICKFRAME,
 };
 use windows_sys::core::BOOL;
 
@@ -1574,6 +1574,29 @@ pub fn show_app_jump_list_menu(
     click_point: POINT,
     pinned: bool,
 ) -> JumpListMenuOutcome {
+    show_app_jump_list_menu_at(
+        owner_hwnd,
+        app_window,
+        app_launch_path,
+        click_point,
+        pinned,
+        false,
+        false,
+    )
+}
+
+/// Like [`show_app_jump_list_menu`], with explicit alignment so menus anchored
+/// to a bottom or right dock pill open cleanly away from the pill.
+#[allow(clippy::too_many_arguments)]
+pub fn show_app_jump_list_menu_at(
+    owner_hwnd: usize,
+    app_window: Option<usize>,
+    app_launch_path: &str,
+    click_point: POINT,
+    pinned: bool,
+    align_bottom: bool,
+    align_right: bool,
+) -> JumpListMenuOutcome {
     use crate::platform::jumplist;
     let mut outcome = JumpListMenuOutcome::default();
     let window = app_window.unwrap_or(0);
@@ -1660,10 +1683,20 @@ pub fn show_app_jump_list_menu(
     unsafe { SetForegroundWindow(owner_hwnd as HWND) };
     // SAFETY: `menu` is a live popup menu owned by this function; the owner HWND
     // belongs to the dock and the coordinates are screen-space.
+    let halign = if align_right {
+        TPM_RIGHTALIGN
+    } else {
+        TPM_LEFTALIGN
+    };
+    let valign = if align_bottom {
+        TPM_BOTTOMALIGN
+    } else {
+        TPM_TOPALIGN
+    };
     let chosen = unsafe {
         TrackPopupMenuEx(
             menu,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN | TPM_TOPALIGN,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON | halign | valign,
             click_point.x,
             click_point.y,
             owner_hwnd as HWND,

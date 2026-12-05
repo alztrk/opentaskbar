@@ -577,6 +577,11 @@ impl SettingsView {
                 opened = this.open_dropdown.as_deref() != Some(toggle_id.as_str());
                 if opened {
                     this.open_dropdown = Some(toggle_id.clone());
+                    match toggle_id.as_str() {
+                        "weather-city" => this.ensure_weather_cities_loaded(cx),
+                        "prayer-city" => this.ensure_prayer_cities_loaded(cx),
+                        _ => {}
+                    }
                 } else {
                     this.open_dropdown = None;
                     this.clear_picker_state(&toggle_id);

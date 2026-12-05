@@ -507,6 +507,24 @@ pub fn cities(country: &str) -> Vec<String> {
     Vec::new()
 }
 
+/// Returns `true` when `country` already has a complete city list locally (all
+/// 81 Turkish provinces offline, or an API-populated cache entry) rather than an
+/// empty list or the small 8-city static fallback (`VN` / `TH`).
+pub fn has_full_city_list(country: &str) -> bool {
+    let trimmed = country.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let code = code_for(trimmed).unwrap_or_else(|| trimmed.to_owned());
+    if is_turkey(trimmed) || code.eq_ignore_ascii_case("TR") {
+        return true;
+    }
+    CACHE.lock().is_ok_and(|map| {
+        map.get(&code.to_ascii_uppercase())
+            .is_some_and(|list| !list.is_empty())
+    })
+}
+
 /// Reverse lookup used by the settings city picker (`FindCachedCountryForCity`).
 pub fn find_cached_country_for_city(city: &str) -> Option<&'static str> {
     let needle = city.trim().to_ascii_lowercase();

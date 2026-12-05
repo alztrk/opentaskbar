@@ -108,6 +108,11 @@ impl Gpu {
         })
     }
 
+    pub(super) fn warm_capture() {
+        let _ = GraphicsCaptureSession::IsSupported();
+        let _ = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
+    }
+
     fn context(&self) -> Result<MutexGuard<'_, ID3D11DeviceContext>> {
         // Capture and drawing use the same immediate context from different
         // threads. A poisoned lock only means a previous holder panicked; the
@@ -246,13 +251,24 @@ impl Capture {
             let bottom = self.crop.bottom.clamp(top + 1, size.Height);
             let width = (right - left) as u32;
             let height = (bottom - top) as u32;
-            desc.Width = width;
-            desc.Height = height;
-            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE.0 as u32;
-            desc.MiscFlags = 0;
+            let copy_desc = D3D11_TEXTURE2D_DESC {
+                Width: width,
+                Height: height,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: desc.Format,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                CPUAccessFlags: 0,
+                MiscFlags: 0,
+            };
             let mut texture = None;
             gpu.device
-                .CreateTexture2D(&raw const desc, None, Some(&raw mut texture))?;
+                .CreateTexture2D(&raw const copy_desc, None, Some(&raw mut texture))?;
             let texture = missing(texture)?;
             let crop = D3D11_BOX {
                 left: left as u32,
@@ -272,6 +288,8 @@ impl Capture {
                 0,
                 Some(&raw const crop),
             );
+            drop(source);
+            let _ = frame.Close();
             let mut view = None;
             gpu.device
                 .CreateShaderResourceView(&texture, None, Some(&raw mut view))?;
@@ -312,9 +330,9 @@ impl Drop for OverlayWindow {
 }
 
 pub(super) struct Overlay {
-    _target: IDCompositionTarget,
-    _visual: IDCompositionVisual,
-    _composition: IDCompositionDevice,
+    target: IDCompositionTarget,
+    visual: IDCompositionVisual,
+    composition: IDCompositionDevice,
     window: OverlayWindow,
     swap_chain: IDXGISwapChain1,
     target_view: ID3D11RenderTargetView,
@@ -323,8 +341,26 @@ pub(super) struct Overlay {
     bounds: RECT,
 }
 
+impl Drop for Overlay {
+    fn drop(&mut self) {
+        // Detach and commit before `OverlayWindow` runs `DestroyWindow` so rapid
+        // back-to-back transitions never leave stale DWM composition targets queued.
+        // SAFETY: all COM objects live on this owning UI thread until `drop` ends.
+        unsafe {
+            let _ = self.visual.SetContent(None);
+            let _ = self.target.SetRoot(None);
+            let _ = self.composition.Commit();
+        }
+    }
+}
+
 impl Overlay {
     pub(super) fn new(gpu: &Gpu, bounds: RECT) -> Result<Self> {
+        if bounds.right <= bounds.left || bounds.bottom <= bounds.top {
+            return Err(Error::from_hresult(
+                windows::Win32::Foundation::E_INVALIDARG,
+            ));
+        }
         let width = (bounds.right - bounds.left) as u32;
         let height = (bounds.bottom - bounds.top) as u32;
         // SAFETY: this method owns the window and all graphics objects on the dock thread.
@@ -416,9 +452,9 @@ impl Overlay {
                 window,
                 swap_chain,
                 bounds,
-                _target: target,
-                _visual: visual,
-                _composition: composition,
+                target,
+                visual,
+                composition,
                 target_view: missing(target_view)?,
                 sampler: missing(sampler)?,
                 constants: missing(constants)?,
@@ -508,13 +544,14 @@ impl Overlay {
         }
         drop(context);
         // SAFETY: all commands for this buffer were submitted and the overlay owns the swap chain.
-        // The first frame presents without vsync so it cannot be skipped while the
-        // window is still on screen; later frames stay paced by the dock's VSync loop.
+        // Composition swap chains are already presented tear-free on DWM VSync, and our
+        // dock tick loop is VSync-paced (`DwmFlush`). SyncInterval=0 avoids beat-frequency
+        // `DXGI_ERROR_WAS_STILL_DRAWING` drops when ticks arrive slightly ahead of VSync.
         let status = unsafe {
             if first {
                 self.swap_chain.Present(0, DXGI_PRESENT(0))
             } else {
-                self.swap_chain.Present(1, DXGI_PRESENT_DO_NOT_WAIT)
+                self.swap_chain.Present(0, DXGI_PRESENT_DO_NOT_WAIT)
             }
         };
         if status == DXGI_ERROR_WAS_STILL_DRAWING {

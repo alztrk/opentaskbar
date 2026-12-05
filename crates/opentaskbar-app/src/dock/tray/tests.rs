@@ -290,3 +290,135 @@ fn nested_native_menu_commands_are_remapped_and_dispatched() {
     };
     assert!(matches!(deeper[0], MenuEntry::Item { id, .. } if id >= NATIVE_MENU_COMMAND_BASE));
 }
+
+#[test]
+fn match_pinned_app_resolves_both_path_and_registry_guid_keys() {
+    let guid = "guid:6d809377-6af0-444b-8957-a3773f02200e";
+    let apps = vec![
+        BackgroundApp {
+            name: "Tailscale".into(),
+            exe_path: r"C:\Program Files\Tailscale\tailscale-ipn.exe".into(),
+            hwnd: 0,
+            pid: 5150,
+            key: Some(guid.into()),
+        },
+        BackgroundApp {
+            name: "OBS".into(),
+            exe_path: r"C:\Program Files\obs-studio\bin\64bit\obs64.exe".into(),
+            hwnd: 42,
+            pid: 6260,
+            key: None,
+        },
+    ];
+    assert_eq!(
+        match_pinned_app(&apps, guid).map(|app| app.pid),
+        Some(5150),
+        "pinned registry guid key must match the live app even when path lookup differs"
+    );
+    assert_eq!(
+        match_pinned_app(&apps, r"c:\program files\obs-studio\bin\64bit\obs64.exe")
+            .map(|app| app.pid),
+        Some(6260)
+    );
+}
+
+#[test]
+fn pinned_menu_anchor_places_bottom_and_side_dock_menus_away_from_pill() {
+    let click = POINT { x: 1400, y: 1058 };
+    let bottom_anchor = menu::MenuAnchor {
+        visible_rect: windows::Win32::Foundation::RECT {
+            left: 1380,
+            top: 1020,
+            right: 1420,
+            bottom: 1072,
+        },
+        edge: Some(menu::MenuEdge::Bottom),
+    };
+    let bottom = pinned_menu_anchor_point(click, Some(bottom_anchor));
+    assert_eq!((bottom.point.x, bottom.point.y), (1400, 1020));
+    assert!(bottom.align_bottom);
+    assert!(!bottom.align_right);
+
+    let right_anchor = menu::MenuAnchor {
+        visible_rect: windows::Win32::Foundation::RECT {
+            left: 1860,
+            top: 200,
+            right: 1912,
+            bottom: 880,
+        },
+        edge: Some(menu::MenuEdge::Right),
+    };
+    let right = pinned_menu_anchor_point(POINT { x: 1885, y: 540 }, Some(right_anchor));
+    assert_eq!((right.point.x, right.point.y), (1860, 540));
+    assert!(!right.align_bottom);
+    assert!(right.align_right);
+
+    let left_anchor = menu::MenuAnchor {
+        visible_rect: windows::Win32::Foundation::RECT {
+            left: 8,
+            top: 200,
+            right: 60,
+            bottom: 880,
+        },
+        edge: Some(menu::MenuEdge::Left),
+    };
+    let left = pinned_menu_anchor_point(POINT { x: 32, y: 540 }, Some(left_anchor));
+    assert_eq!((left.point.x, left.point.y), (60, 540));
+    assert!(!left.align_bottom);
+    assert!(!left.align_right);
+
+    assert_eq!(
+        pack_point_wparam(POINT {
+            x: 0x0578,
+            y: 0x03FC,
+        }),
+        (0x03FC << 16) | 0x0578
+    );
+    // Signed multi-monitor coordinates (left of primary) must survive u16 packing.
+    assert_eq!(
+        pack_point_wparam(POINT { x: -200, y: 500 }),
+        (usize::from(500u16) << 16) | usize::from((-200i16) as u16)
+    );
+}
+
+#[test]
+fn pinned_fallback_menu_exposes_open_unpin_and_live_process_actions() {
+    let stopped = build_pinned_fallback_entries(false, false);
+    assert!(
+        stopped
+            .iter()
+            .any(|e| matches!(e, MenuEntry::Item { id: 1, .. }))
+    );
+    assert!(
+        stopped
+            .iter()
+            .any(|e| matches!(e, MenuEntry::Item { id: 2, .. }))
+    );
+    assert!(
+        !stopped
+            .iter()
+            .any(|e| matches!(e, MenuEntry::Item { id: 3 | 4, .. }))
+    );
+
+    let live = build_pinned_fallback_entries(true, true);
+    assert!(
+        live.iter()
+            .any(|e| matches!(e, MenuEntry::Item { id: 1, .. }))
+    );
+    assert!(
+        live.iter()
+            .any(|e| matches!(e, MenuEntry::Item { id: 2, .. }))
+    );
+    assert!(
+        live.iter()
+            .any(|e| matches!(e, MenuEntry::Item { id: 3, .. }))
+    );
+    assert!(live.iter().any(|e| matches!(
+        e,
+        MenuEntry::Item {
+            id: 4,
+            destructive: true,
+            ..
+        }
+    )));
+}

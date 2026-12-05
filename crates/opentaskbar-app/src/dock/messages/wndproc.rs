@@ -299,6 +299,19 @@ pub unsafe extern "system" fn wnd_proc(
                 }
                 state.sync_window_bounds();
                 state.update_visuals();
+            } else {
+                // `CS_DBLCLKS` is registered solely so double-clicking a resize edge
+                // resets custom dock width. Rapid clicks elsewhere on the dock (within
+                // Windows's double-click window, e.g. back-to-back app / Genie toggles)
+                // must still press like `WM_LBUTTONDOWN` instead of dropping before up.
+                if escape_click_latch_pending() {
+                    clear_escape_click_latch();
+                    return 0;
+                }
+                state.handle_lbutton_down(mx, my);
+                if crate::platform::start_menu_state::is_open() {
+                    crate::platform::start_menu_state::on_dock_activated();
+                }
             }
             0
         }
@@ -1200,6 +1213,25 @@ impl DockState {
                 edge: base.edge,
             });
         }
+        let (tray_rc, _, _) = self.right_widget_rects_dips();
+        if let Some(index) = self.hit_tray_pin(tray_rc, mx, my)
+            && let Some(tray) = tray_rc
+        {
+            let cell = tray_pin_cell(self.size_profile().cell);
+            let count = self.tray_pin_visuals.len();
+            let (left, _, right, _) =
+                tray_pin_rect(tray, cell, widget_gap(&self.settings), count, index);
+            let (pill_left, _, _, _) = self.live_pill_geometry();
+            return Some(crate::ui::menu::MenuAnchor {
+                visible_rect: windows::Win32::Foundation::RECT {
+                    left: pill.left + ((left - pill_left) * self.dpi).round() as i32,
+                    top: pill.top,
+                    right: pill.left + ((right - pill_left) * self.dpi).round() as i32,
+                    bottom: pill.bottom,
+                },
+                edge: base.edge,
+            });
+        }
         let idx = self.app_slot_at(mx, my)?;
         let (pill_left, _, _, _) = self.live_pill_geometry();
         let center = self.live_slot_center_x(idx);
@@ -1252,14 +1284,21 @@ impl DockState {
             self.show_stack_context_menu(index);
             return;
         }
-        if let Some(index) = self.hit_tray_pin(tray_rc, mx, my) {
-            let path = self.settings.user_pinned_background_apps[index].clone();
+        if let Some(index) = self.hit_tray_pin(tray_rc, mx, my)
+            && let Some(path) = self
+                .settings
+                .user_pinned_background_apps
+                .get(index)
+                .cloned()
+        {
+            let click_point = self.click_screen_point(mx, my);
             self.hover_flyout_open = true;
             let unpin = tray::show_pinned_app_menu(
                 self.hwnd,
                 self.is_dark,
                 &self.settings,
                 &path,
+                click_point,
                 self.dock_menu_anchor(),
             );
             self.reassert_taskbar_hidden_after_modal();

@@ -105,7 +105,7 @@ impl DockState {
                         } else {
                             last_post = Instant::now();
                         }
-                    } else if last_post.elapsed() > Duration::from_millis(500) {
+                    } else if last_post.elapsed() > Duration::from_millis(120) {
                         // The pending tick never reached the window. Force a new
                         // one so a lost message cannot freeze the animation loop.
                         tick_pending.store(false, Ordering::Release);
@@ -321,6 +321,9 @@ impl DockState {
     }
 
     pub(crate) fn has_pending_motion(&self, now: Instant) -> bool {
+        if self.genie.is_some() {
+            return true;
+        }
         if self.has_pending_hover_effect(now) {
             return true;
         }

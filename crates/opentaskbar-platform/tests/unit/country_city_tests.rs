@@ -157,3 +157,19 @@ fn weather_helpers() {
     assert!(path.contains("forecast_days=3"));
     assert!(path.contains("language=tr"));
 }
+
+#[test]
+fn has_full_city_list_distinguishes_complete_offline_turkey_from_partial_fallbacks() {
+    assert!(has_full_city_list("TR"));
+    assert!(has_full_city_list("Turkey"));
+    assert!(!has_full_city_list(""));
+    // Uncached fallback/remote countries stay false until the API populates CACHE.
+    assert!(!has_full_city_list("ZZ"));
+    // Vietnam/Thailand ship only an 8-city fallback offline so the UI upgrades them via API.
+    if !CACHE.lock().is_ok_and(|m| m.contains_key("VN")) {
+        assert!(!has_full_city_list("VN"));
+    }
+    if !CACHE.lock().is_ok_and(|m| m.contains_key("TH")) {
+        assert!(!has_full_city_list("TH"));
+    }
+}
