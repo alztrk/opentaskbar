@@ -182,21 +182,21 @@ fn hwnd_fallback_fills_only_rows_without_a_window() {
             exe_path: r"C:\Apps\One.exe".into(),
             hwnd: 10,
             pid: 1,
-            key: None,
+            ..Default::default()
         },
         BackgroundApp {
             name: "Tray only".into(),
             exe_path: r"C:\Apps\Two.exe".into(),
             hwnd: 0,
             pid: 2,
-            key: None,
+            ..Default::default()
         },
         BackgroundApp {
             name: "No process".into(),
             exe_path: r"C:\Apps\Three.exe".into(),
             hwnd: 0,
             pid: 0,
-            key: None,
+            ..Default::default()
         },
     ];
     let windows = vec![
@@ -213,7 +213,7 @@ fn hwnd_fallback_fills_only_rows_without_a_window() {
         exe_path: r"C:\Apps\Two.exe".into(),
         hwnd: 0,
         pid: 2,
-        key: None,
+        ..Default::default()
     }];
     apply_hwnd_fallback(&mut fresh, &windows, &[0]);
     assert_eq!(
@@ -301,13 +301,14 @@ fn match_pinned_app_resolves_both_path_and_registry_guid_keys() {
             hwnd: 0,
             pid: 5150,
             key: Some(guid.into()),
+            ..Default::default()
         },
         BackgroundApp {
             name: "OBS".into(),
             exe_path: r"C:\Program Files\obs-studio\bin\64bit\obs64.exe".into(),
             hwnd: 42,
             pid: 6260,
-            key: None,
+            ..Default::default()
         },
     ];
     assert_eq!(
@@ -421,4 +422,149 @@ fn pinned_fallback_menu_exposes_open_unpin_and_live_process_actions() {
             ..
         }
     )));
+}
+
+#[test]
+fn build_background_apps_from_live_preserves_multi_icon_apps_and_skips_hidden_or_helpers() {
+    let live = vec![
+        LiveTrayIcon {
+            hwnd: 0x1001,
+            uid: 1,
+            guid: None,
+            callback_message: 0x8001,
+            version: 0,
+            tooltip: "Steam - eşitleme".into(),
+            hidden: false,
+            pid: 25480,
+            exe_path: r"C:\Program Files (x86)\Steam\steam.exe".into(),
+        },
+        // Duplicate of the same (hwnd, uid) must be dropped.
+        LiveTrayIcon {
+            hwnd: 0x1001,
+            uid: 1,
+            guid: None,
+            callback_message: 0x8001,
+            version: 0,
+            tooltip: "Steam - eşitleme".into(),
+            hidden: false,
+            pid: 25480,
+            exe_path: r"C:\Program Files (x86)\Steam\steam.exe".into(),
+        },
+        // Second distinct icon (uid 2) from the same exe must be preserved.
+        LiveTrayIcon {
+            hwnd: 0x1001,
+            uid: 2,
+            guid: None,
+            callback_message: 0x8002,
+            version: 4,
+            tooltip: "Steam Secondary".into(),
+            hidden: false,
+            pid: 25480,
+            exe_path: r"C:\Program Files (x86)\Steam\steam.exe".into(),
+        },
+        // Hidden icon (NIS_HIDDEN) must not be listed.
+        LiveTrayIcon {
+            hwnd: 0x2001,
+            uid: 1,
+            guid: None,
+            callback_message: 0x8003,
+            version: 0,
+            tooltip: "Hidden Icon".into(),
+            hidden: true,
+            pid: 3000,
+            exe_path: r"C:\Apps\Hidden.exe".into(),
+        },
+        // Known helper executable must not be listed.
+        LiveTrayIcon {
+            hwnd: 0x3001,
+            uid: 1,
+            guid: None,
+            callback_message: 0x8004,
+            version: 0,
+            tooltip: "Explorer".into(),
+            hidden: false,
+            pid: 4000,
+            exe_path: r"C:\Windows\explorer.exe".into(),
+        },
+    ];
+    let windows = vec![window(
+        r"C:\Program Files (x86)\Steam\steam.exe",
+        25480,
+        918308,
+    )];
+    let apps = build_background_apps_from_live(live, &windows, |path, _tip| {
+        if path.to_ascii_lowercase().ends_with("steam.exe") {
+            "Steam".to_owned()
+        } else {
+            stem_name(path)
+        }
+    });
+    assert_eq!(apps.len(), 2);
+    assert!(apps.iter().all(|a| a.name == "Steam"));
+    assert_eq!(apps[0].hwnd, 918308);
+    assert_eq!(apps[0].tray_hwnd, 0x1001);
+    assert_eq!(apps[0].tooltip.as_deref(), Some("Steam - eşitleme"));
+    let mut uids: Vec<Option<u32>> = apps.iter().map(|a| a.tray_uid).collect();
+    uids.sort();
+    assert_eq!(uids, vec![Some(1), Some(2)]);
+}
+
+#[test]
+fn protected_system_processes_cannot_be_terminated() {
+    assert!(is_protected_system_process(0, r"C:\Apps\User.exe"));
+    assert!(is_protected_system_process(4, r"C:\Apps\User.exe"));
+    assert!(is_protected_system_process(
+        std::process::id(),
+        r"C:\Apps\User.exe"
+    ));
+    assert!(is_protected_system_process(
+        999_999,
+        r"C:\Windows\explorer.exe"
+    ));
+    assert!(is_protected_system_process(
+        999_999,
+        r"C:\Windows\System32\svchost.exe"
+    ));
+    assert!(is_protected_system_process(
+        999_999,
+        r"C:\Windows\System32\lsass.exe"
+    ));
+    assert!(!is_protected_system_process(
+        999_999,
+        r"C:\Program Files (x86)\Steam\steam.exe"
+    ));
+}
+
+#[test]
+fn canonical_row_pin_spec_prefers_guid_over_path_and_never_uses_tooltip() {
+    let app_with_guid = BackgroundApp {
+        name: "Tailscale".into(),
+        tooltip: Some("Tailscale: Connected".into()),
+        exe_path: r"C:\Program Files\Tailscale\tailscale-ipn.exe".into(),
+        key: Some("guid:fbed1924-0f0e-4ae6-87d3-246dcd41eee1".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        canonical_row_pin_spec(Some(&app_with_guid), &app_with_guid.exe_path),
+        "guid:fbed1924-0f0e-4ae6-87d3-246dcd41eee1"
+    );
+
+    let app_without_guid = BackgroundApp {
+        name: "Steam".into(),
+        tooltip: Some("Steam - eşitleme".into()),
+        exe_path: r"C:\Program Files (x86)\Steam\steam.exe".into(),
+        key: Some(r"path:c:\program files (x86)\steam\steam.exe".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        canonical_row_pin_spec(Some(&app_without_guid), &app_without_guid.exe_path),
+        r"C:\Program Files (x86)\Steam\steam.exe"
+    );
+}
+
+#[test]
+fn external_menu_grace_period_ignores_queued_trigger_click_then_expires() {
+    assert!(crate::ui::flyout::external_menu_in_grace(100, 400));
+    assert!(!crate::ui::flyout::external_menu_in_grace(400, 400));
+    assert!(!crate::ui::flyout::external_menu_in_grace(450, 400));
 }

@@ -1125,6 +1125,9 @@ pub fn run(mut settings: DockSettings) {
                 )),
             }
         }
+        // Start the event-driven live system tray observer so active tray icons
+        // report their exact owner HWND, uID, GUID, callback message, and version.
+        crate::platform::live_tray::start();
         // Host pinned tray icons from the first frame; live pin changes are reconciled in
         // `reload_settings_live()`. Without this, icons only appeared after a settings edit.
         if !settings.user_pinned_background_apps.is_empty() {
@@ -1481,6 +1484,7 @@ pub fn run(mut settings: DockSettings) {
             unregister_global_hotkeys(owner as HWND);
         }
         if !rebuilding {
+            crate::platform::live_tray::stop();
             tray_host::stop_host();
             crate::platform::radio::stop_state_monitor();
         }
