@@ -838,7 +838,8 @@
     "DisplayOpenSettings": "Manage displays",
     "DisplaySingleMonitorHint": "One display connected. Multi-display options unlock when another monitor is attached.",
     "DisplayDisconnectedNote": "Saved main display ({0}) is disconnected. Using the primary display until it reconnects.",
-    "AppGroupDefaultName": "Group {0}"
+    "AppGroupDefaultName": "Group {0}",
+    "QuickThemeResetHint": "Click the selected theme again to return to the default look."
   },
   "widgets": {
     "AiUsageCompact": "Compact AI usage",

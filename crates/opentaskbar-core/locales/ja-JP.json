@@ -838,7 +838,8 @@
     "DisplayOpenSettings": "ディスプレイを管理",
     "DisplaySingleMonitorHint": "接続されているディスプレイは 1 台です。別のモニターを接続するとマルチディスプレイ設定が有効になります。",
     "DisplayDisconnectedNote": "保存済みのメインディスプレイ ({0}) が切断されています。再接続されるまでプライマリ画面を使用します。",
-    "AppGroupDefaultName": "グループ {0}"
+    "AppGroupDefaultName": "グループ {0}",
+    "QuickThemeResetHint": "選択中のテーマをもう一度クリックすると既定の外観に戻ります。"
   },
   "widgets": {
     "AiUsageCompact": "AI 使用状況をコンパクト表示",

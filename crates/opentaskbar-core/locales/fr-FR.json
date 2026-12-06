@@ -838,7 +838,8 @@
     "DisplayOpenSettings": "Gérer les écrans",
     "DisplaySingleMonitorHint": "Un seul écran connecté. Les options multi-écrans s'activent dès qu'un autre écran est branché.",
     "DisplayDisconnectedNote": "L'écran principal enregistré ({0}) est déconnecté. Utilisation de l'écran principal jusqu'à sa reconnexion.",
-    "AppGroupDefaultName": "Groupe {0}"
+    "AppGroupDefaultName": "Groupe {0}",
+    "QuickThemeResetHint": "Cliquez à nouveau sur le thème sélectionné pour revenir à l’apparence par défaut."
   },
   "widgets": {
     "AiUsageCompact": "Utilisation de l’IA compacte",

@@ -838,7 +838,8 @@
     "DisplayOpenSettings": "Gerenciar telas",
     "DisplaySingleMonitorHint": "Uma tela conectada. As opções de várias telas são habilitadas ao conectar outro monitor.",
     "DisplayDisconnectedNote": "A tela principal salva ({0}) está desconectada. Usando a tela primária até reconectar.",
-    "AppGroupDefaultName": "Grupo {0}"
+    "AppGroupDefaultName": "Grupo {0}",
+    "QuickThemeResetHint": "Clique novamente no tema selecionado para voltar à aparência padrão."
   },
   "widgets": {
     "AiUsageCompact": "Uso de IA compacto",

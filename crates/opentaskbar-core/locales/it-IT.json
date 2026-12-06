@@ -838,7 +838,8 @@
     "DisplayOpenSettings": "Gestisci schermi",
     "DisplaySingleMonitorHint": "Uno schermo collegato. Le opzioni multischermo si attivano collegando un altro monitor.",
     "DisplayDisconnectedNote": "Lo schermo principale salvato ({0}) è scollegato. Uso lo schermo principale finché non viene ricollegato.",
-    "AppGroupDefaultName": "Gruppo {0}"
+    "AppGroupDefaultName": "Gruppo {0}",
+    "QuickThemeResetHint": "Fai di nuovo clic sul tema selezionato per tornare all’aspetto predefinito."
   },
   "widgets": {
     "AiUsageCompact": "Utilizzo IA compatto",

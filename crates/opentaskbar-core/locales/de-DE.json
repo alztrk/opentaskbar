@@ -838,7 +838,8 @@
     "DisplayOpenSettings": "Bildschirme verwalten",
     "DisplaySingleMonitorHint": "Ein Bildschirm verbunden. Mehrmonitor-Optionen werden aktiv, sobald ein weiterer Bildschirm verbunden ist.",
     "DisplayDisconnectedNote": "Gespeicherter Hauptbildschirm ({0}) ist getrennt. Bis zur erneuten Verbindung wird der Primärbildschirm verwendet.",
-    "AppGroupDefaultName": "Gruppe {0}"
+    "AppGroupDefaultName": "Gruppe {0}",
+    "QuickThemeResetHint": "Klicken Sie erneut auf das ausgewählte Design, um zum Standardaussehen zurückzukehren."
   },
   "widgets": {
     "AiUsageCompact": "Kompakte KI-Nutzung",

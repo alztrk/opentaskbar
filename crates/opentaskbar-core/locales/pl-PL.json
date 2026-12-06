@@ -838,7 +838,8 @@
     "DisplayOpenSettings": "Zarządzaj ekranami",
     "DisplaySingleMonitorHint": "Podłączono jeden ekran. Opcje wielu ekranów odblokują się po podłączeniu kolejnego monitora.",
     "DisplayDisconnectedNote": "Zapisany główny ekran ({0}) jest odłączony. Do czasu ponownego podłączenia używany jest ekran podstawowy.",
-    "AppGroupDefaultName": "Grupa {0}"
+    "AppGroupDefaultName": "Grupa {0}",
+    "QuickThemeResetHint": "Kliknij ponownie wybrany motyw, aby wrócić do domyślnego wyglądu."
   },
   "widgets": {
     "AiUsageCompact": "Kompaktowe użycie AI",
