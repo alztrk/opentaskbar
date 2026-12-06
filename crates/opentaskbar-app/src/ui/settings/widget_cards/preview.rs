@@ -90,6 +90,29 @@ impl SettingsView {
         // provider authentication state, and preserve real values when available.
         let mut sample = false;
         match &mut spec {
+            WidgetChipSpec::Custom {
+                label,
+                value,
+                ratio,
+                color,
+                ..
+            } if crate::widgets::telemetry::FinanceWidget::from_id(id).is_some()
+                && matches!(value.as_str(), "—" | "…") =>
+            {
+                sample = true;
+                *value = crate::widgets::finance::sample_value(id);
+                *color = crate::widgets::ai_provider_color_for_theme(id, is_dark);
+                if id.eq_ignore_ascii_case("fin_total_revenue") {
+                    *ratio = Some(0.82);
+                    *label = format!(
+                        "{} · {}",
+                        crate::widgets::format_percent(82),
+                        loc::t_fmt("FinancePaceShort", &[&crate::widgets::format_percent(94)])
+                    );
+                } else if let Some(fw) = crate::widgets::telemetry::FinanceWidget::from_id(id) {
+                    fw.short_name().clone_into(label);
+                }
+            }
             WidgetChipSpec::Weather {
                 available,
                 icon_color,
@@ -1385,11 +1408,10 @@ impl SettingsView {
                             .flex_shrink_0()
                             .into_any_element()
                     }
-                    // PathData is rendered by the native D2D chip; keep the
-                    // familiar fallback glyph in the lightweight GPUI preview.
-                    WidgetIcon::PathData(_) => {
-                        icon_glyph("\u{E81E}", 13.0, tint).into_any_element()
-                    }
+                    WidgetIcon::PathData(data) => path_data_canvas(&data, color, 13.0).map_or_else(
+                        || icon_glyph("\u{E81E}", 13.0, tint).into_any_element(),
+                        IntoElement::into_any_element,
+                    ),
                 };
                 let mut column = vcol(0.0)
                     .child(txt_w(11.0, gpui::FontWeight::SEMIBOLD, fg, value))

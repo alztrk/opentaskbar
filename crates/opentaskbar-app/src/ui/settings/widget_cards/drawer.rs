@@ -132,6 +132,13 @@ impl SettingsView {
             | "aiusage_deepseek" | "aiusage_openrouter" | "aiusage_cursor" => {
                 self.render_ai_provider_drawer(wid, t, window, cx)
             }
+            _ if widgets::telemetry::FinanceWidget::from_id(wid).is_some() => {
+                if let Some(widget) = widgets::telemetry::FinanceWidget::from_id(wid) {
+                    self.render_finance_drawer(widget, t, window, cx)
+                } else {
+                    Vec::new()
+                }
+            }
             "prayer" => self.render_prayer_picker(t, cx),
             "clock" => vec![
                 self.target_row(

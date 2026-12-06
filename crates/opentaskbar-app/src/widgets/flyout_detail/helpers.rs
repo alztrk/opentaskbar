@@ -7,6 +7,9 @@ impl WidgetRuntime {
     /// update path (WS-7 `LiveEvent::Update`) so Clock / Stats / Focus / Countdown / Stopwatch /
     /// NetSpeed show live data instead of a frozen snapshot.
     pub fn live_spec(&mut self, id: &str, settings: &DockSettings, is_dark: bool) -> FlyoutSpec {
+        if let Some(widget) = telemetry::FinanceWidget::from_id(id) {
+            return crate::widgets::finance::flyout(widget, settings, is_dark);
+        }
         if let Some(spec) = custom_widgets::flyout(id) {
             return spec;
         }

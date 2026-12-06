@@ -390,6 +390,13 @@ const SHARED_VALUE_KEYS: &[&str] = &[
     "DateFormatDdMmYy",
     "DateFormatDdMmYyyyDots",
     "WeatherWindSpeedMph",
+    "WidgetFinStripe",
+    "WidgetFinPolar",
+    "WidgetFinLemonSqueezy",
+    "WidgetFinPaddle",
+    "WidgetFinGumroad",
+    "WidgetFinDodo",
+    "WidgetFinShopify",
 ];
 
 fn is_format_or_term(key: &str, value: &str) -> bool {

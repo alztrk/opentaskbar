@@ -561,7 +561,7 @@ pub fn is_retired_ai_provider_widget(id: &str) -> bool {
 }
 
 /// All `DockWidgetService` IDs, including the hidden legacy aliases `Date` and `ShowDesktop`.
-pub const SUPPORTED_WIDGET_IDS: [&str; 26] = [
+pub const SUPPORTED_WIDGET_IDS: [&str; 34] = [
     "Clock",
     "Prayer",
     "Weather",
@@ -580,6 +580,14 @@ pub const SUPPORTED_WIDGET_IDS: [&str; 26] = [
     "AiUsageDeepSeek",
     "AiUsageOpenRouter",
     "AiUsageCursor",
+    "FinTotalRevenue",
+    "FinStripe",
+    "FinPolar",
+    "FinLemonSqueezy",
+    "FinPaddle",
+    "FinGumroad",
+    "FinDodo",
+    "FinShopify",
     "Media",
     "Audio",
     "QuickSettings",
@@ -1090,6 +1098,14 @@ pub struct DockSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_shell_preset: Option<String>,
 
+    // ---- Finance / Revenue widgets (opt-in; API keys live only in Windows DPAPI) ----
+    /// Monthly revenue goal in USD used by `fin_total_revenue` (`1.0..=100_000_000.0`, default `15000.0`).
+    #[serde(default = "default_finance_monthly_goal_usd")]
+    pub finance_monthly_goal_usd: f64,
+    /// Non-secret Shopify store hostname (`<shop>.myshopify.com`, HTTPS-only).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub shopify_store_domain: String,
+
     /// Unknown keys from other OpenTaskbar builds preserved on round-trip save.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -1265,6 +1281,9 @@ impl Default for DockSettings {
             glass_rim_style: GlassRimStyle::Sheen,
             glass_noise: 0.0,
             active_shell_preset: None,
+
+            finance_monthly_goal_usd: default_finance_monthly_goal_usd(),
+            shopify_store_domain: String::new(),
 
             extra: Map::new(),
         }

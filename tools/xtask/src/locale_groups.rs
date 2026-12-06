@@ -77,6 +77,7 @@ const RULES: &[(&str, &[&str])] = &[
             "Hud",
             "Notification",
             "Prayer",
+            "Finance",
         ],
     ),
     (
@@ -164,6 +165,8 @@ mod tests {
         assert_eq!(path_for("WeatherCity"), "telemetry.WeatherCity");
         assert_eq!(category_for("PrayerFajr"), "widgets");
         assert_eq!(path_for("PrayerMethodLabel"), "widgets.PrayerMethodLabel");
+        assert_eq!(category_for("FinanceConfigure"), "widgets");
+        assert_eq!(path_for("FinanceNet30d"), "widgets.FinanceNet30d");
         assert_eq!(category_for("MiddleClickClose"), "dock");
         assert_eq!(category_for("ThemeFieldName"), "themes");
         assert_eq!(category_for("CompletelyUnknown"), "other");

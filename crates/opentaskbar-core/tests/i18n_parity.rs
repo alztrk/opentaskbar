@@ -23,7 +23,7 @@ const LANGS: &[&str] = &[
     "ru-RU", "tr-TR", "uk-UA", "zh-CN",
 ];
 
-const EXPECTED_KEY_COUNT: usize = 2064;
+const EXPECTED_KEY_COUNT: usize = 2104;
 
 const C3_NEW_KEYS: &[&str] = &[
     // Window picker and magnification labels.
@@ -354,19 +354,19 @@ const TRANSLATED_EVERYWHERE: &[&str] = &[
 /// feature labels) are intentionally unchanged here. A mass overwrite with English text raises
 /// the count and fails the gate; adding a real translation only lowers it.
 const ENGLISH_IDENTICAL_BUDGET: &[(&str, usize)] = &[
-    ("de-DE", 175),
-    ("es-ES", 213),
-    ("fr-FR", 234),
-    ("it-IT", 225),
-    ("ja-JP", 199),
-    ("ko-KR", 198),
-    ("nl-NL", 248),
-    ("pl-PL", 211),
-    ("pt-BR", 222),
-    ("ru-RU", 67),
-    ("tr-TR", 53),
-    ("uk-UA", 188),
-    ("zh-CN", 193),
+    ("de-DE", 182),
+    ("es-ES", 220),
+    ("fr-FR", 241),
+    ("it-IT", 232),
+    ("ja-JP", 207),
+    ("ko-KR", 206),
+    ("nl-NL", 255),
+    ("pl-PL", 218),
+    ("pt-BR", 229),
+    ("ru-RU", 74),
+    ("tr-TR", 60),
+    ("uk-UA", 195),
+    ("zh-CN", 201),
 ];
 
 #[test]

@@ -1346,12 +1346,60 @@ fn canonicalize_placements_preserves_recent_alias_updates() {
 
 #[test]
 fn retired_agent_monitor_id_is_not_a_supported_widget() {
-    assert_eq!(SUPPORTED_WIDGET_IDS.len(), 26);
-    assert_eq!(CATALOG_WIDGET_COUNT, 24);
+    assert_eq!(SUPPORTED_WIDGET_IDS.len(), 34);
+    assert_eq!(CATALOG_WIDGET_COUNT, 32);
 
     for retired in ["Clipboard", "FileShelf", "Todo", "AiAgents", "agents"] {
         assert!(!is_supported_widget_id(retired), "{retired}");
     }
+}
+
+#[test]
+fn finance_widget_ids_and_settings_validation() {
+    for (snake, pascal) in [
+        ("fin_total_revenue", "FinTotalRevenue"),
+        ("fin_stripe", "FinStripe"),
+        ("fin_polar", "FinPolar"),
+        ("fin_lemon_squeezy", "FinLemonSqueezy"),
+        ("fin_paddle", "FinPaddle"),
+        ("fin_gumroad", "FinGumroad"),
+        ("fin_dodo", "FinDodo"),
+        ("fin_shopify", "FinShopify"),
+    ] {
+        assert_eq!(canonical_widget_setting_id(snake), pascal);
+        assert!(is_supported_widget_id(pascal));
+    }
+
+    let mut s = DockSettings::default();
+    assert_eq!(s.finance_monthly_goal_usd, 15_000.0);
+    assert_eq!(s.shopify_store_domain, "");
+    assert_eq!(s.validate(), [] as [&str; 0]);
+
+    s.finance_monthly_goal_usd = 0.0;
+    assert!(s.validate().contains(&"FinanceMonthlyGoalOutOfRange"));
+    s.finance_monthly_goal_usd = f64::NAN;
+    assert!(s.validate().contains(&"FinanceMonthlyGoalOutOfRange"));
+    s.finance_monthly_goal_usd = 25_000.0;
+
+    assert_eq!(
+        normalize_shopify_store_domain("  HTTPS://My-Store.myshopify.com/  "),
+        "my-store.myshopify.com"
+    );
+    assert!(is_valid_shopify_store_domain("my-store.myshopify.com"));
+    assert!(!is_valid_shopify_store_domain(
+        "http://my-store.myshopify.com"
+    ));
+    assert!(!is_valid_shopify_store_domain("evil.example.com"));
+    assert!(!is_valid_shopify_store_domain("sub.my-store.myshopify.com"));
+    assert!(!is_valid_shopify_store_domain(
+        "my-store.myshopify.com/admin"
+    ));
+    assert!(!is_valid_shopify_store_domain("-bad.myshopify.com"));
+
+    s.shopify_store_domain = "http://bad.myshopify.com".to_owned();
+    assert!(s.validate().contains(&"ShopifyStoreDomainInvalid"));
+    s.shopify_store_domain = "my-store.myshopify.com".to_owned();
+    assert_eq!(s.validate(), [] as [&str; 0]);
 }
 
 #[test]

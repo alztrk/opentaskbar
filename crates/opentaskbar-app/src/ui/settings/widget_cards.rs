@@ -5,11 +5,13 @@ use crate::ui::settings::*;
 mod ai_drawer;
 mod card;
 mod drawer;
+mod finance_drawer;
 mod helpers;
 mod preview;
 
 pub use self::ai_drawer::*;
 pub use self::card::*;
 pub use self::drawer::*;
+pub use self::finance_drawer::*;
 pub use self::helpers::*;
 pub use self::preview::*;

@@ -40,6 +40,17 @@ OpenTaskbar only makes outbound HTTPS requests when a relevant feature is enable
   | OpenRouter | `openrouter.ai/api/v1/credits` |
   | Cursor | `api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage` and `/aiserver.v1.DashboardService/GetPlanInfo`. If you choose to sign in, your browser opens `cursor.com/loginDeepControl`, and OpenTaskbar polls `api2.cursor.sh/auth/poll` with the login identifier and PKCE verifier. The resulting tokens are stored locally with DPAPI. |
 
+- **Finance widgets — payment and commerce APIs:** all Finance widgets (`Total Revenue`, `Stripe`, `Polar`, `Lemon Squeezy`, `Paddle`, `Gumroad`, `Dodo Payments`, and `Shopify`) are opt-in (disabled by default) and make zero network traffic until enabled and configured. When enabled and configured, OpenTaskbar makes read-only HTTPS GET requests at most once every 10 minutes (respecting HTTP `429` / `Retry-After` backoff) directly to the official provider endpoint:
+  - Stripe: `api.stripe.com/v1/balance_transactions`
+  - Polar: `api.polar.sh/v1/orders/`
+  - Lemon Squeezy: `api.lemonsqueezy.com/v1/orders`
+  - Paddle: `api.paddle.com/transactions`
+  - Gumroad: `api.gumroad.com/v2/sales`
+  - Dodo Payments: `live.dodopayments.com/payments`
+  - Shopify: `<shop>.myshopify.com/admin/api/2025-01/orders.json` (HTTPS-only, validated to end with `.myshopify.com`)
+
+  All Finance API keys and tokens are entered in Settings and stored exclusively in OpenTaskbar's Windows DPAPI secret store (never plaintext in `settings.json`, logs, or backups). Each credential is sent only to its corresponding provider, and aggregated revenue totals stay in memory.
+
 - **Update checks — GitHub Releases API (portable builds only):** the portable build may query `api.github.com/repos/alztrk/opentaskbar/releases/latest` or `api.github.com/repos/alztrk/opentaskbar/releases` for version information. When you install an update, it downloads the matching architecture asset from GitHub Releases over HTTPS, including GitHub's download redirects, and verifies its digest. Disable updates in Settings to stop this check. The updater stages files under `%TEMP%\OpenTaskbar\update`. Microsoft Store builds rely exclusively on the Microsoft Store for updates.
 - **Net Speed test (user-triggered only):** the speed-test button in the Net Speed widget opens parallel HTTPS streams to `speed.cloudflare.com` to measure download throughput and connection latency. No account or credential is used, and the test measures download traffic only.
 - **Custom widgets (optional):** if you add a custom widget, OpenTaskbar runs the program in that widget's folder as a separate process (sidecar), in a kill-on-close Job Object, only after you approve its manifest hash. Editing the manifest revokes that approval. Approving the new hash restarts the sidecar with the updated code. The sidecar program controls its own network requests. The host keeps widget data local. The host only fulfills requests for stored DPAPI-encrypted secrets under the requesting widget's own `widget:<slug>:` namespace, using names such as `widget:<slug>:<key>`. Requests outside that namespace receive an empty result. The host returns the value over the local sidecar connection and does not log it or send it to the developer. Sidecar stderr goes to the local log. Sidecars are not fully sandboxed, so only install widgets from sources you trust. See [docs/guides/custom-widgets.md](docs/guides/custom-widgets.md).

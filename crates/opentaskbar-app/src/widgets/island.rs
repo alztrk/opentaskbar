@@ -716,6 +716,9 @@ impl WidgetRuntime {
             has_full_flyout,
         };
 
+        if let Some(widget) = telemetry::FinanceWidget::from_id(id) {
+            return super::finance::island(widget, settings);
+        }
         if custom_widgets::is_custom(id) {
             let chip = custom_widgets::chip(id);
             let details = custom_widgets::details(id);
@@ -1452,6 +1455,9 @@ impl WidgetRuntime {
         } else {
             canonical_widget_id(widget_id)
         };
+        if let Some(widget) = telemetry::FinanceWidget::from_id(id) {
+            return super::finance::handle_island_action(widget, action_id, settings);
+        }
         if custom_widgets::is_custom(id) {
             if action_id == "refresh" {
                 custom_widgets::poll_widget(id, settings);

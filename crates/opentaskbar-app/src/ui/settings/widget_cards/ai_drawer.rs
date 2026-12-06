@@ -417,11 +417,11 @@ impl SettingsView {
 
         if let (Some(secret_key), Some(focus_handle)) = (
             widgets::telemetry::ai_secret_key_for_provider(wid),
-            self.ai_secret_focus.get(wid).cloned(),
+            self.widget_input_focus.get(wid).cloned(),
         ) {
             let has_dpapi = widgets::telemetry::has_dpapi_secret(secret_key);
             let raw_buf = self
-                .ai_secret_buffers
+                .widget_input_buffers
                 .get(wid)
                 .map(String::as_str)
                 .unwrap_or("");
@@ -505,7 +505,7 @@ impl SettingsView {
                 if !focus_for_keys.is_focused(window) {
                     return;
                 }
-                if this.handle_text_field_key_down(ActiveTextField::AiSecret(wid), event, cx) {
+                if this.handle_text_field_key_down(ActiveTextField::WidgetInput(wid), event, cx) {
                     cx.stop_propagation();
                 }
             }))
@@ -527,7 +527,7 @@ impl SettingsView {
                     has_input && !is_testing,
                     cx.listener(move |this, _, _, cx| {
                         let trimmed = this
-                            .ai_secret_buffers
+                            .widget_input_buffers
                             .get(wid)
                             .map(|s| s.trim().to_owned())
                             .unwrap_or_default();
@@ -535,8 +535,8 @@ impl SettingsView {
                             return;
                         }
                         if widgets::telemetry::save_dpapi_secret(secret_key, &trimmed) {
-                            this.ai_secret_buffers.remove(wid);
-                            this.ai_secret_selections.remove(wid);
+                            this.widget_input_buffers.remove(wid);
+                            this.widget_input_selections.remove(wid);
                             this.ai_testing.insert(wid);
                             this.ai_test_status.remove(wid);
                             this.invalidate_ai_identity(wid);
@@ -572,8 +572,8 @@ impl SettingsView {
                     has_dpapi || !raw_buf.is_empty(),
                     cx.listener(move |this, _, _, cx| {
                         widgets::telemetry::clear_dpapi_secret(secret_key);
-                        this.ai_secret_buffers.remove(wid);
-                        this.ai_secret_selections.remove(wid);
+                        this.widget_input_buffers.remove(wid);
+                        this.widget_input_selections.remove(wid);
                         this.ai_test_status.remove(wid);
                         this.invalidate_ai_identity(wid);
                         notify_docks_reload();

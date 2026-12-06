@@ -130,6 +130,24 @@ impl WidgetRuntime {
             }
         };
 
+        if let Some(widget) = telemetry::FinanceWidget::from_id(id) {
+            let init = crate::widgets::finance::flyout(widget, settings, is_dark);
+            show_live!(id, init, |ev| match ev {
+                LiveEvent::Click(action_id) => {
+                    if crate::widgets::finance::handle_flyout_action(widget, action_id, settings) {
+                        LiveOutcome::Close
+                    } else {
+                        LiveOutcome::Update(crate::widgets::finance::flyout(
+                            widget, settings, is_dark,
+                        ))
+                    }
+                }
+                _ =>
+                    LiveOutcome::Update(crate::widgets::finance::flyout(widget, settings, is_dark,)),
+            });
+            return false;
+        }
+
         if custom_widgets::is_custom(id) {
             let init = custom_widgets::flyout(id).unwrap_or_else(|| FlyoutSpec {
                 atmosphere: None,

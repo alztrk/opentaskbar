@@ -195,6 +195,9 @@ impl WidgetRuntime {
     /// Builds the exact reference 1-to-1 `WidgetChipSpec` rendered onto the dock pill.
     pub fn chip_spec(&self, id: &str, settings: &DockSettings, is_dark: bool) -> WidgetChipSpec {
         let pal = design::active_palette(is_dark);
+        if let Some(widget) = telemetry::FinanceWidget::from_id(id) {
+            return super::finance::chip(widget, settings, is_dark);
+        }
         if custom_widgets::is_custom(id) {
             let details = custom_widgets::details(id);
             let fallback_icon =
@@ -897,6 +900,9 @@ impl WidgetRuntime {
         sub: Option<u8>,
         settings: &DockSettings,
     ) -> String {
+        if let Some(widget) = telemetry::FinanceWidget::from_id(id) {
+            return super::finance::tooltip(widget, settings);
+        }
         if let Some(ai) = telemetry::ai_provider_meta(id) {
             let status = if telemetry::ai_provider_detected(ai.id) {
                 loc::t("AiUsageAccountConnected")
