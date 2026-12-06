@@ -92,6 +92,33 @@ impl WidgetRuntime {
         edge: flyout::FlyoutEdge,
         settings: &mut DockSettings,
     ) -> bool {
+        self.open_widget_flyout_with_chip_refresh(
+            id,
+            owner_hwnd,
+            is_dark,
+            anchor_x,
+            anchor_y,
+            edge,
+            settings,
+            &mut |_| {},
+        )
+    }
+
+    /// Like [`Self::open_widget_flyout_on_edge`]; live flyouts whose values the
+    /// dock chip also shows pass each fresh chip spec to `refresh_chip`, because
+    /// the dock cannot repaint while its flyout runs.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_widget_flyout_with_chip_refresh(
+        &mut self,
+        id: &str,
+        owner_hwnd: usize,
+        is_dark: bool,
+        anchor_x: i32,
+        anchor_y: i32,
+        edge: flyout::FlyoutEdge,
+        settings: &mut DockSettings,
+        refresh_chip: &mut dyn FnMut(&WidgetChipSpec),
+    ) -> bool {
         // Media is flyout-free unless its opt-in player flyout is enabled.
         let has_flyout =
             widget_has_flyout(id) || (id == "media" && media_player_flyout_enabled(settings));
@@ -272,8 +299,14 @@ impl WidgetRuntime {
                         }
                         LiveOutcome::Update(Self::build_calendar_spec(shown_y, shown_m, selected))
                     }
-                    // Live tick: keep the clock/time header current.
-                    _ => LiveOutcome::Update(self.live_spec("clock", settings, is_dark)),
+                    // Live tick: keep the clock/time header current. The dock's own
+                    // seconds timer waits while this flyout runs, so the dock clock is
+                    // repainted from here.
+                    _ => {
+                        let spec = self.live_spec("clock", settings, is_dark);
+                        refresh_chip(&self.chip_spec("clock", settings, is_dark));
+                        LiveOutcome::Update(spec)
+                    }
                 });
             }
             // Exact `AudioWidget.PopulateFlyout` (live interactive Output + Input mixer!)
