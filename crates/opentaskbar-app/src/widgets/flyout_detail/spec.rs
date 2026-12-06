@@ -205,6 +205,15 @@ impl WidgetRuntime {
     }
 
     pub(crate) fn twitch_flyout(&self, settings: &DockSettings) -> FlyoutSpec {
+        self.twitch_flyout_with_logins(settings).0
+    }
+
+    /// Builds the Twitch flyout alongside the exact snapshot of live channel logins mapped to
+    /// action row IDs `100..`, avoiding TOCTOU mismatches if a poll completes while open.
+    pub(crate) fn twitch_flyout_with_logins(
+        &self,
+        settings: &DockSettings,
+    ) -> (FlyoutSpec, Vec<String>) {
         let channels = twitch_channels(settings);
         let configured = !channels.is_empty();
         let cache = self
@@ -221,6 +230,7 @@ impl WidgetRuntime {
         } else {
             loc::t("TwitchAllOffline")
         };
+        let mut row_logins: Vec<String> = Vec::new();
         let mut blocks = vec![FlyoutBlock::HeroHeader {
             glyph: 0xE93E,
             glyph_color: live_color,
@@ -242,6 +252,7 @@ impl WidgetRuntime {
             }));
         } else {
             for (index, channel) in cache.live_channels().enumerate() {
+                row_logins.push(channel.login.clone());
                 let subtitle = match (channel.game_name.is_empty(), channel.title.is_empty()) {
                     (false, false) => format!("{} · {}", channel.game_name, channel.title),
                     (false, true) => channel.game_name.clone(),
@@ -282,13 +293,16 @@ impl WidgetRuntime {
             (1, loc::t("AiUsageRefresh"), false),
             (2, loc::t("Settings"), false),
         ]));
-        FlyoutSpec {
-            atmosphere: Some(SurfaceAtmosphere::LiveStream { live_count }),
-            title: loc::t("WidgetTwitch"),
-            subtitle: None,
-            width_dips: 320.0,
-            blocks,
-        }
+        (
+            FlyoutSpec {
+                atmosphere: Some(SurfaceAtmosphere::LiveStream { live_count }),
+                title: loc::t("WidgetTwitch"),
+                subtitle: None,
+                width_dips: 320.0,
+                blocks,
+            },
+            row_logins,
+        )
     }
 
     /// Maps a clicked calendar grid cell (`day_id_base + cell`, `0..42`) to a date.

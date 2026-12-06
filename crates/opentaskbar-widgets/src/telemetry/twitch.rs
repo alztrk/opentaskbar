@@ -135,8 +135,7 @@ pub fn parse_twitch_gql(body: &str, requested: &[String]) -> Vec<TwitchChannelSt
         let login = user
             .get("login")
             .and_then(|value| value.as_str())
-            .map(str::to_owned)
-            .filter(|value| !value.is_empty())
+            .and_then(normalize_twitch_channel)
             .unwrap_or_else(|| requested_login.clone());
         let display_name = user
             .get("displayName")
@@ -321,7 +320,7 @@ pub(crate) fn refresh_twitch_with_spawner<S>(
                 if let Some(statuses) = parsed {
                     guard.channels = statuses;
                     guard.last_fetch = Some(now);
-                    guard.retry_at = Some(now + Duration::from_secs(TWITCH_POLL_SECS));
+                    guard.retry_at = None;
                 } else {
                     let backoff = retry_after.map_or(120, u64::from).clamp(30, 900);
                     guard.retry_at = Some(now + Duration::from_secs(backoff));
@@ -379,7 +378,7 @@ mod tests {
             twitch_channels_from_value(Some(&array)),
             vec!["elraenn", "shroud"]
         );
-        assert!(twitch_channels_from_value(None).is_empty());
+        assert_eq!(twitch_channels_from_value(None), Vec::<String>::new());
     }
 
     #[test]
@@ -490,6 +489,40 @@ mod tests {
             Ok(())
         });
         assert!(!spawned.load(std::sync::atomic::Ordering::SeqCst));
-        assert!(cache.lock().unwrap().channels.is_empty());
+        assert_eq!(
+            cache.lock().unwrap().channels,
+            Vec::<TwitchChannelStatus>::new()
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_response_login_and_falls_back_to_requested() {
+        let raw =
+            r#"[{"data":{"user":{"login":"../evil?x=1","displayName":"Bad","stream":null}}}]"#;
+        let parsed = parse_twitch_gql(raw, &["elraenn".to_owned()]);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].login, "elraenn");
+    }
+
+    #[test]
+    fn forced_refresh_runs_immediately_after_a_successful_fetch() {
+        let cache = Arc::new(Mutex::new(TwitchCache {
+            requested_key: "elraenn".to_owned(),
+            last_fetch: Some(Instant::now()),
+            retry_at: None,
+            ..Default::default()
+        }));
+        let spawned = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = Arc::clone(&spawned);
+        refresh_twitch_with_spawner(
+            &cache,
+            &["elraenn".to_owned()],
+            true,
+            move |_name, _work| {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            },
+        );
+        assert!(spawned.load(std::sync::atomic::Ordering::SeqCst));
     }
 }

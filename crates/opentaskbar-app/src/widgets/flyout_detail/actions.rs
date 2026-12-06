@@ -388,24 +388,14 @@ impl WidgetRuntime {
             }
             // Tokenless Twitch Live: live channel rows open the channel in the browser.
             "twitch" => {
-                let spec = self.twitch_flyout(settings);
+                let (spec, row_logins) = self.twitch_flyout_with_logins(settings);
                 match show_primary(spec) {
                     Some(1) => {
                         telemetry::refresh_twitch(&self.twitch, &twitch_channels(settings), true);
                     }
                     Some(2) => crate::dock::spawn_settings_for_widget("twitch"),
                     Some(id @ 100..=199) => {
-                        let logins: Vec<String> = self
-                            .twitch
-                            .lock()
-                            .map(|cache| {
-                                cache
-                                    .live_channels()
-                                    .map(|channel| channel.login.clone())
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        if let Some(login) = logins.get((id - 100) as usize) {
+                        if let Some(login) = row_logins.get((id - 100) as usize) {
                             pins::launch(format!("https://www.twitch.tv/{login}"));
                         }
                     }
