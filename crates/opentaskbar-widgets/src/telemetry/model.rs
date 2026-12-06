@@ -199,6 +199,48 @@ pub struct TopProcess {
     pub bytes: u64,
 }
 
+/// Display name of a process image: its file name without the `.exe` extension.
+pub fn process_name_from_path(path: &str) -> String {
+    path.rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(path)
+        .trim_end_matches(".exe")
+        .trim_end_matches(".EXE")
+        .to_owned()
+}
+
+/// Full image path of process `pid`, when this user may query it.
+pub fn process_image_path(pid: u32) -> Option<String> {
+    let mut path = [0u16; 260];
+    let mut len = path.len() as u32;
+    // SAFETY: the handle, if any, is closed before returning; `path` holds `len` units.
+    let queried = unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let queried = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &raw mut len) != 0;
+        CloseHandle(process);
+        queried
+    };
+    (queried && len > 0).then(|| String::from_utf16_lossy(&path[..len as usize]))
+}
+
+/// The application process `pid` belongs to for per-application network
+/// traffic. The kernel and processes this user cannot query count as System.
+pub fn identify_traffic_process(pid: u32) -> AppIdentity {
+    match process_image_path(pid).filter(|_| pid > 4) {
+        Some(path) => AppIdentity {
+            name: process_name_from_path(&path),
+            exe_path: Some(path),
+        },
+        None => AppIdentity {
+            name: loc::t("NetworkSystemTraffic"),
+            exe_path: None,
+        },
+    }
+}
+
 /// Top real processes ordered by Working Set memory (matches `SystemStats.SampleTopProcesses`).
 pub fn sample_top_processes(limit: usize) -> Vec<TopProcess> {
     let mut pids = vec![0u32; 1024];
@@ -234,13 +276,7 @@ pub fn sample_top_processes(limit: usize) -> Vec<TopProcess> {
             let _ = CloseHandle(h);
             if got_mem && got_name {
                 let full = String::from_utf16_lossy(&path_buf[..len as usize]);
-                let name = full
-                    .rsplit(['\\', '/'])
-                    .next()
-                    .unwrap_or(&full)
-                    .trim_end_matches(".exe")
-                    .trim_end_matches(".EXE")
-                    .to_owned();
+                let name = process_name_from_path(&full);
                 if !name.is_empty() {
                     entries.push((name, full, pmc.WorkingSetSize as u64));
                 }
@@ -389,10 +425,14 @@ pub fn calendar_leading_blanks(first_day_of_week: u32, weekday_of_first: u32) ->
 }
 
 pub fn local_minutes_of_day() -> u32 {
+    local_seconds_of_day() / 60
+}
+
+pub fn local_seconds_of_day() -> u32 {
     let mut time = SYSTEMTIME::default();
     // SAFETY: GetLocalTime initializes the writable SYSTEMTIME on the stack.
     unsafe { GetLocalTime(&mut time) };
-    u32::from(time.wHour) * 60 + u32::from(time.wMinute)
+    (u32::from(time.wHour) * 60 + u32::from(time.wMinute)) * 60 + u32::from(time.wSecond)
 }
 
 pub fn local_clock_info() -> LocalClockInfo {

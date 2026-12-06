@@ -77,6 +77,7 @@ use opentaskbar_platform::http::parse_retry_after as parse_retry_after_header;
 
 mod ai;
 mod ai_key_format;
+mod app_traffic;
 mod audio;
 mod bluetooth;
 mod detail;
@@ -92,6 +93,7 @@ mod weather;
 
 pub use self::ai::*;
 pub use self::ai_key_format::*;
+pub use self::app_traffic::*;
 pub use self::audio::*;
 pub use self::bluetooth::*;
 pub use self::detail::*;
@@ -124,3 +126,7 @@ mod sweep_parity_tests;
 #[cfg(test)]
 #[path = "../tests/unit/telemetry_media_snapshot_tests.rs"]
 mod media_snapshot_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/telemetry_app_traffic_tests.rs"]
+mod app_traffic_tests;

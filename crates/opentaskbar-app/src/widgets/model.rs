@@ -115,6 +115,8 @@ pub struct WidgetRuntime {
     /// Rolling 10-sample throughput history (bytes/sec) for the NetSpeed sparkline chip.
     pub(crate) net_down_history: VecDeque<u64>,
     pub(crate) net_up_history: VecDeque<u64>,
+    /// Local minute of day when the current Received / Sent totals started.
+    pub(crate) net_session_since: Option<u32>,
     pub(crate) audio_vol: u32,
     pub(crate) audio_muted: bool,
     /// Accumulated wheel delta for 120-delta = 5% volume steps.
@@ -197,7 +199,21 @@ pub struct WidgetRuntime {
     pub(crate) poll_snapshot: WidgetPollSnapshot,
     /// Multi-stream NetSpeed test controller.
     pub(crate) speedtest: SpeedTestController,
-    pub(crate) speedtest_started_at: Option<Instant>,
+    /// LibreSpeed servers for the NetSpeed flyout's server picker.
+    pub(crate) speedtest_servers: speedtest::SpeedTestServerList,
+    pub(crate) shutdown_timer: super::shutdown_timer::ShutdownTimer,
+    /// Calendar day reminders and the next one due.
+    pub(crate) reminders: super::reminders::ReminderService,
+    /// Reminder texts toasted but not yet shown across the dock; see `take_alerts`.
+    pub(crate) pending_alerts: Vec<String>,
+    /// Sticky Notes, read once the widget is enabled.
+    pub(crate) sticky_notes: super::sticky_notes::NoteService,
+    /// The stats flyout's system info section is unfolded.
+    pub(crate) system_info_open: bool,
+    /// Read the first time the section is unfolded; it does not change while running.
+    pub(crate) system_info: Option<super::system_info::SystemInfo>,
+    /// Per-application traffic from the optional elevated network monitor.
+    pub(crate) net_monitor: NetMonitorClient,
     /// Shared hover intent coordinator (WS-D calls the pub API from its mouse handlers).
     pub hover: WidgetHoverCoordinator,
     pub(crate) night_light_on: bool,
@@ -282,6 +298,7 @@ impl WidgetRuntime {
             prayer_width: 152.0,
             net_down_history: VecDeque::new(),
             net_up_history: VecDeque::new(),
+            net_session_since: None,
             audio_vol: 50,
             audio_muted: false,
             volume_wheel_remainder: 0,
@@ -328,7 +345,14 @@ impl WidgetRuntime {
             timeline_epoch: Instant::now(),
             poll_snapshot: WidgetPollSnapshot::default(),
             speedtest: SpeedTestController::new(),
-            speedtest_started_at: None,
+            speedtest_servers: speedtest::SpeedTestServerList::default(),
+            shutdown_timer: super::shutdown_timer::ShutdownTimer::default(),
+            reminders: super::reminders::ReminderService::default(),
+            pending_alerts: Vec::new(),
+            sticky_notes: super::sticky_notes::NoteService::default(),
+            system_info_open: false,
+            system_info: None,
+            net_monitor: NetMonitorClient::default(),
             hover: WidgetHoverCoordinator::new(),
             night_light_on: telemetry::read_night_light().unwrap_or(false),
             wifi_on: false,

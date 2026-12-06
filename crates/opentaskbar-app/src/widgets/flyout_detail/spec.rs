@@ -1,7 +1,11 @@
 // Legacy lint debt in this module; new code must satisfy the workspace lints.
 #![allow(clippy::map_unwrap_or)]
 use crate::dock::dynamic_island::{SkyTime, SurfaceAtmosphere};
+use crate::widgets::telemetry::TrafficWindow;
 use crate::widgets::*;
+
+/// Stats flyout click id of the system info toggle.
+pub(crate) const STATS_SYSTEM_INFO_ID: u32 = 4;
 
 impl WidgetRuntime {
     pub(crate) fn weather_spec(
@@ -257,13 +261,76 @@ impl WidgetRuntime {
         }
     }
 
+    /// The clock flyout with the reminder panel of the selected day.
+    pub(crate) fn calendar_spec(
+        &mut self,
+        shown_y: i32,
+        shown_m: u32,
+        selected: Option<(i32, u32, u32)>,
+        panel: &reminders::ReminderPanel,
+        settings: &DockSettings,
+        is_dark: bool,
+    ) -> FlyoutSpec {
+        let book = self.reminders.book();
+        let panel_blocks =
+            selected.map(|day| panel.blocks(day, book, settings.clock_24_hour, is_dark));
+        Self::build_calendar_spec(shown_y, shown_m, selected, book, panel_blocks)
+    }
+
     pub(crate) fn build_calendar_spec(
         shown_y: i32,
         shown_m: u32,
         selected: Option<(i32, u32, u32)>,
+        book: &reminders::ReminderBook,
+        panel: Option<Vec<FlyoutBlock>>,
     ) -> FlyoutSpec {
         let info = telemetry::local_clock_info();
         let today = (info.year, info.month, info.day);
+        let first_day = telemetry::first_day_of_week();
+        let marked_cells = (0..42).fold(0u64, |marked, cell| {
+            let date = Self::calendar_cell_date(shown_y, shown_m, cell, first_day);
+            if book.has_on(date) {
+                marked | 1 << cell
+            } else {
+                marked
+            }
+        });
+        let mut blocks = vec![
+            FlyoutBlock::Hero {
+                value: info.time_hm,
+                caption: Some(info.full_date.clone()),
+                centered: false,
+                large: false,
+                right_meta: Some(Self::compact_tz_badge(&info.tz_name, &info.tz_label)),
+            },
+            FlyoutBlock::Separator,
+            FlyoutBlock::CalendarGrid {
+                year: shown_y,
+                month: shown_m,
+                today,
+                selected,
+                prev_year_id: 1,
+                prev_month_id: 2,
+                title_id: 3,
+                next_month_id: 4,
+                next_year_id: 5,
+                day_id_base: 100,
+                marked_cells,
+            },
+            FlyoutBlock::Separator,
+        ];
+        if let Some(panel) = panel {
+            blocks.extend(panel);
+            blocks.push(FlyoutBlock::Separator);
+        }
+        blocks.push(FlyoutBlock::StatRow {
+            label: loc::t_fmt("TodayDate", &[&info.full_date]),
+            value: String::new(),
+        });
+        blocks.push(FlyoutBlock::ButtonBar(vec![
+            (10, loc::t("GoToToday"), false),
+            (11, loc::t("LauncherDateTime"), false),
+        ]));
         FlyoutSpec {
             atmosphere: Some(SurfaceAtmosphere::Clock(SkyTime::from_minutes(
                 info.hour * 60 + info.minute,
@@ -271,37 +338,7 @@ impl WidgetRuntime {
             title: String::new(),
             subtitle: None,
             width_dips: 316.0,
-            blocks: vec![
-                FlyoutBlock::Hero {
-                    value: info.time_hm,
-                    caption: Some(info.full_date.clone()),
-                    centered: false,
-                    large: false,
-                    right_meta: Some(Self::compact_tz_badge(&info.tz_name, &info.tz_label)),
-                },
-                FlyoutBlock::Separator,
-                FlyoutBlock::CalendarGrid {
-                    year: shown_y,
-                    month: shown_m,
-                    today,
-                    selected,
-                    prev_year_id: 1,
-                    prev_month_id: 2,
-                    title_id: 3,
-                    next_month_id: 4,
-                    next_year_id: 5,
-                    day_id_base: 100,
-                },
-                FlyoutBlock::Separator,
-                FlyoutBlock::StatRow {
-                    label: loc::t_fmt("TodayDate", &[&info.full_date]),
-                    value: String::new(),
-                },
-                FlyoutBlock::ButtonBar(vec![
-                    (10, loc::t("GoToToday"), false),
-                    (11, loc::t("LauncherDateTime"), false),
-                ]),
-            ],
+            blocks,
         }
     }
 
@@ -330,6 +367,7 @@ impl WidgetRuntime {
                 ratio: out_vol as f32 / 100.0,
                 muted: out_muted,
                 mute_id: 1,
+                device_id: Some(6),
                 slider_id: 2,
                 icon: None,
                 compact: false,
@@ -351,6 +389,7 @@ impl WidgetRuntime {
                 },
                 muted: in_muted || mic.is_none(),
                 mute_id: 3,
+                device_id: Some(7),
                 slider_id: 4,
                 icon: None,
                 compact: false,
@@ -400,6 +439,7 @@ impl WidgetRuntime {
                     ratio: session.volume as f32 / 100.0,
                     muted: session.muted,
                     mute_id: 100 + index as u32 * 2,
+                    device_id: None,
                     slider_id: 101 + index as u32 * 2,
                     icon,
                     compact: true,
@@ -556,21 +596,10 @@ impl WidgetRuntime {
             },
             FlyoutBlock::StatRow {
                 label: loc::t("StatsRamShort"),
+                // Used / usable, as Task Manager shows it; the unit follows `format_bytes`.
                 value: format!(
-                    "{} · {} · {}",
-                    format_percent(self.ram_pct),
-                    loc::t_fmt(
-                        "StatsMemoryUsed",
-                        &[&telemetry::format_bytes(
-                            (used_gib * 1_073_741_824.0) as u64
-                        )]
-                    ),
-                    loc::t_fmt(
-                        "StatsMemoryAvailable",
-                        &[&telemetry::format_bytes(
-                            ((total_gib - used_gib).max(0.0) * 1_073_741_824.0) as u64
-                        )]
-                    )
+                    "{} · {used_gib:.1} / {total_gib:.1} GB",
+                    format_percent(self.ram_pct)
                 ),
             },
             // C2 `Chart` blocks with named CPU / RAM series (WS-C contract).
@@ -678,6 +707,25 @@ impl WidgetRuntime {
                     value: telemetry::format_bytes(bytes),
                 });
             }
+        }
+        blocks.push(FlyoutBlock::Separator);
+        blocks.push(FlyoutBlock::GlyphActionRow {
+            id: STATS_SYSTEM_INFO_ID,
+            // Chevron up / down.
+            glyph: if self.system_info_open {
+                0xE70E
+            } else {
+                0xE70D
+            },
+            glyph_color: pal.text_secondary,
+            title: loc::t("SystemInfo"),
+            subtitle: None,
+            badge: None,
+        });
+        if self.system_info_open
+            && let Some(info) = &self.system_info
+        {
+            blocks.extend(info.blocks());
         }
         blocks.push(FlyoutBlock::Separator);
         blocks.push(FlyoutBlock::ButtonBar(vec![
@@ -940,6 +988,227 @@ impl WidgetRuntime {
     /// changed a setting may return `true`; opening a flyout on hover must never
     /// do so (on the dock UI thread that chain blocks the WH_MOUSE_LL hook owner).
     pub(crate) fn flyout_settings_changed(id: &str, live_change: bool) -> bool {
-        live_change && matches!(id, "quicksettings" | "bluetoothbattery" | "media")
+        live_change
+            && matches!(
+                id,
+                "quicksettings" | "bluetoothbattery" | "media" | "netspeed"
+            )
+    }
+}
+
+/// NetSpeed flyout click id of the Windows network settings button; the speed
+/// test owns 1, 2, 4 and 6.
+pub(crate) const NETWORK_SETTINGS_ID: u32 = 5;
+/// NetSpeed flyout click ids of the per-application section.
+pub(crate) const NET_APPS_NOW_ID: u32 = 20;
+pub(crate) const NET_APPS_LAST_HOUR_ID: u32 = 21;
+pub(crate) const NET_APPS_ENABLE_ID: u32 = 22;
+/// Applications listed in the NetSpeed flyout.
+const NET_APPS_LIMIT: usize = 5;
+
+impl WidgetRuntime {
+    /// The NetSpeed flyout: live throughput and session totals, the
+    /// per-application list when its setting is on, then the speed test.
+    pub(crate) fn netspeed_flyout(
+        &self,
+        settings: &DockSettings,
+        is_dark: bool,
+        panel: speedtest::SpeedTestPanel,
+        waiting: bool,
+    ) -> FlyoutSpec {
+        let net = &self.net;
+        let mut blocks = vec![FlyoutBlock::MetricTiles(vec![
+            (loc::t("NetworkDownload"), network_speed_text(net.rx_bps)),
+            (loc::t("NetworkUpload"), network_speed_text(net.tx_bps)),
+            (
+                loc::t("NetworkSessionReceived"),
+                network_total_text(net.session_rx, net.rx_bps.is_some()),
+            ),
+            (
+                loc::t("NetworkSessionSent"),
+                network_total_text(net.session_tx, net.tx_bps.is_some()),
+            ),
+        ])];
+        if let Some(since) = self.net_session_since {
+            blocks.push(FlyoutBlock::Note(loc::t_fmt(
+                "NetworkSessionSince",
+                &[&time_of_day_text(since, settings.clock_24_hour)],
+            )));
+        }
+        blocks.push(FlyoutBlock::Separator);
+        if setting_bool(settings, NET_SPEED_PER_APP_SETTING, false) {
+            blocks.append(&mut self.net_apps_blocks(is_dark));
+            blocks.push(FlyoutBlock::Separator);
+        }
+        let choice = speedtest::SpeedTestChoice::from_setting(
+            setting_value(settings, NET_SPEED_TEST_SERVER_SETTING).as_ref(),
+        );
+        blocks.append(&mut speedtest::speedtest_blocks(
+            self.speedtest.state(),
+            self.speedtest.result(),
+            &speedtest::SpeedTestView {
+                panel,
+                choice: &choice,
+                servers: &self.speedtest_servers,
+                waiting,
+                is_dark,
+            },
+        ));
+        blocks.push(FlyoutBlock::Separator);
+        blocks.push(FlyoutBlock::ButtonBar(vec![(
+            NETWORK_SETTINGS_ID,
+            loc::t("NetworkSettings"),
+            false,
+        )]));
+        FlyoutSpec {
+            atmosphere: None,
+            title: loc::t("NetworkUsageTitle"),
+            subtitle: (!net.adapter_name.is_empty())
+                .then(|| loc::t_fmt("NetworkAdapterLabel", &[&net.adapter_name])),
+            width_dips: 340.0,
+            blocks,
+        }
+    }
+
+    /// Per-application section of the NetSpeed flyout (shown while its widget
+    /// setting is on): the busiest apps while the network monitor runs,
+    /// otherwise what it is doing or a way to retry the setup.
+    pub(crate) fn net_apps_blocks(&self, is_dark: bool) -> Vec<FlyoutBlock> {
+        let pal = design::palette(is_dark);
+        let monitor = &self.net_monitor;
+        let status = monitor.status();
+        let rows = monitor.rows(NET_APPS_LIMIT);
+        let (status_label, status_color) = match status {
+            NetMonitorStatus::Running => (
+                loc::t_fmt("NetworkAppsActive", &[&rows.len().to_string()]),
+                pal.success,
+            ),
+            NetMonitorStatus::Idle
+            | NetMonitorStatus::Checking
+            | NetMonitorStatus::Starting
+            | NetMonitorStatus::Configuring(_) => {
+                (loc::t("NetworkAppsStarting"), pal.text_secondary)
+            }
+            NetMonitorStatus::NotInstalled => (loc::t("WidgetDetailOff"), pal.text_secondary),
+            NetMonitorStatus::NeedsUpdate => (loc::t("NetworkAppsNeedsUpdate"), pal.warning),
+            NetMonitorStatus::Failed => (loc::t("NetworkAppsFailed"), pal.danger),
+        };
+        let mut blocks = vec![FlyoutBlock::StatusHeader {
+            title: loc::t("NetworkAppsTitle"),
+            status_label,
+            status_color,
+            action_id: None,
+            action_label: None,
+        }];
+        match status {
+            NetMonitorStatus::Running => {
+                let window = monitor.window();
+                blocks.push(FlyoutBlock::ButtonBar(vec![
+                    (
+                        NET_APPS_NOW_ID,
+                        loc::t("NetworkAppsNow"),
+                        window == TrafficWindow::Now,
+                    ),
+                    (
+                        NET_APPS_LAST_HOUR_ID,
+                        loc::t("NetworkAppsLastHour"),
+                        window == TrafficWindow::LastHour,
+                    ),
+                ]));
+                // The list always takes NET_APPS_LIMIT rows, so apps coming and
+                // going every second do not move the speed test below it.
+                let blank_rows = NET_APPS_LIMIT - rows.len().max(1);
+                if rows.is_empty() {
+                    blocks.push(FlyoutBlock::GlyphStatRow {
+                        glyph: 0xE7FC,
+                        glyph_color: pal.text_secondary,
+                        icon: None,
+                        label: loc::t(match window {
+                            TrafficWindow::Now => "NetworkAppsIdleNow",
+                            TrafficWindow::LastHour => "NetworkAppsIdleHour",
+                        }),
+                        detail: None,
+                        value: String::new(),
+                    });
+                }
+                for row in rows {
+                    let (received, sent) = match window {
+                        TrafficWindow::Now => (
+                            telemetry::format_speed(row.received.round() as u64),
+                            telemetry::format_speed(row.sent.round() as u64),
+                        ),
+                        TrafficWindow::LastHour => (
+                            telemetry::format_bytes(row.received.round() as u64),
+                            telemetry::format_bytes(row.sent.round() as u64),
+                        ),
+                    };
+                    blocks.push(FlyoutBlock::GlyphStatRow {
+                        glyph: 0xE7FC,
+                        glyph_color: pal.accent,
+                        icon: row
+                            .exe_path
+                            .as_deref()
+                            .and_then(crate::platform::icon_cache::process_flyout_icon),
+                        label: row.name,
+                        detail: None,
+                        value: loc::t_fmt("NetworkAppTraffic", &[&received, &sent]),
+                    });
+                }
+                if blank_rows > 0 {
+                    blocks.push(FlyoutBlock::BlankRows(blank_rows));
+                }
+            }
+            NetMonitorStatus::NotInstalled | NetMonitorStatus::Failed => {
+                blocks.push(FlyoutBlock::GlyphActionRow {
+                    id: NET_APPS_ENABLE_ID,
+                    glyph: 0xE774,
+                    glyph_color: pal.accent,
+                    title: loc::t("NetworkAppsEnable"),
+                    subtitle: Some(loc::t("NetworkAppsAdminOnce")),
+                    badge: None,
+                });
+            }
+            NetMonitorStatus::NeedsUpdate => {
+                blocks.push(FlyoutBlock::GlyphActionRow {
+                    id: NET_APPS_ENABLE_ID,
+                    glyph: 0xE777,
+                    glyph_color: pal.warning,
+                    title: loc::t("NetworkAppsUpdate"),
+                    subtitle: Some(loc::t("NetworkAppsAdminOnce")),
+                    badge: None,
+                });
+            }
+            _ => {}
+        }
+        blocks
+    }
+}
+
+/// CPU temperature at which its bar turns amber, then red. Desktop processors
+/// run up to about 95 °C by design, so the warning starts well below that.
+const CPU_TEMPERATURE_WARNING_C: u32 = 80;
+const CPU_TEMPERATURE_CRITICAL_C: u32 = 90;
+
+fn cpu_temperature_tone(celsius: u32) -> BarTone {
+    if celsius >= CPU_TEMPERATURE_CRITICAL_C {
+        BarTone::Usage
+    } else if celsius >= CPU_TEMPERATURE_WARNING_C {
+        BarTone::Accent
+    } else {
+        BarTone::Level
+    }
+}
+
+#[cfg(test)]
+mod cpu_temperature_tests {
+    use super::*;
+
+    #[test]
+    fn the_cpu_temperature_bar_warns_at_80_and_alarms_at_90() {
+        assert_eq!(cpu_temperature_tone(45), BarTone::Level);
+        assert_eq!(cpu_temperature_tone(79), BarTone::Level);
+        assert_eq!(cpu_temperature_tone(80), BarTone::Accent);
+        assert_eq!(cpu_temperature_tone(89), BarTone::Accent);
+        assert_eq!(cpu_temperature_tone(90), BarTone::Usage);
     }
 }

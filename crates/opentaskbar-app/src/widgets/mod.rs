@@ -27,9 +27,14 @@ pub mod ai_flyout;
 pub mod catalog_ops;
 pub mod custom_widgets;
 pub mod focus_break;
+mod local_store;
 mod media_flyout;
 pub mod registry;
+pub mod reminders;
+pub mod shutdown_timer;
 pub mod speedtest;
+pub mod sticky_notes;
+mod system_info;
 pub mod widget_icons;
 pub mod widget_screenshot;
 
@@ -130,8 +135,10 @@ pub use registry::{
     weather_width_dips, widget_descriptor, widget_has_flyout, widget_has_inline_settings,
     widget_layout, widget_name,
 };
-#[allow(unused_imports)]
-pub use speedtest::{STREAM_COUNT, SpeedTestController, SpeedTestResult, SpeedTestState};
+pub use speedtest::{
+    NET_SPEED_TEST_SERVER_SETTING, SpeedTestChoice, SpeedTestController, SpeedTestServer,
+    SpeedTestState,
+};
 #[allow(unused_imports)]
 pub use telemetry::{
     WeatherKind, active_keyboard_code, active_keyboard_hkl, adjust_audio_volume, day_progress_for,
@@ -147,6 +154,7 @@ mod flyout_detail;
 mod format;
 mod island;
 mod model;
+mod net_monitor_client;
 mod runtime;
 
 pub use self::chips::*;
@@ -154,6 +162,7 @@ pub use self::flyout_detail::*;
 pub use self::format::*;
 pub use self::island::*;
 pub use self::model::*;
+pub use self::net_monitor_client::*;
 pub use self::runtime::*;
 pub use self::widget_screenshot::on_click_screenshot;
 

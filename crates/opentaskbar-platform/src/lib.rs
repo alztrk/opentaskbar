@@ -42,6 +42,7 @@ pub use opentaskbar_core::json as json_ext;
 pub mod jumplist;
 pub mod live_tray;
 pub mod logon_task;
+pub mod net_monitor;
 pub mod notification_listener;
 pub mod pins;
 pub mod privacy_dots;

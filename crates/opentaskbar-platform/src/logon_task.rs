@@ -31,6 +31,11 @@ const TASK_NAME: &str = "OpenTaskbar";
 /// Per-user task name: the Task Scheduler root folder is machine-wide, so a
 /// fixed name would let one account overwrite or delete another account's task.
 fn task_name() -> String {
+    user_task_name(TASK_NAME)
+}
+
+/// `base` suffixed with the current user name, for per-user tasks.
+pub(crate) fn user_task_name(base: &str) -> String {
     let user = std::env::var("USERNAME").unwrap_or_default();
     let user: String = user
         .chars()
@@ -44,9 +49,9 @@ fn task_name() -> String {
         .collect();
     let user = user.trim();
     if user.is_empty() {
-        TASK_NAME.to_owned()
+        base.to_owned()
     } else {
-        format!("{TASK_NAME}-{user}")
+        format!("{base}-{user}")
     }
 }
 const ROOT_FOLDER: &str = "\\";
@@ -57,7 +62,7 @@ const ERROR_FILE_NOT_FOUND: i32 = 0x8007_0002_u32 as i32;
 const EXPLORER_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const EXPLORER_WAIT_ATTEMPTS: u32 = 1_200; // 120 s
 
-fn escape_xml(text: &str) -> String {
+pub(crate) fn escape_xml(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
         match ch {
@@ -120,7 +125,7 @@ fn task_xml(executable: &str, working_directory: &str, user_id: &str) -> String 
     )
 }
 
-fn current_user_id() -> Option<String> {
+pub(crate) fn current_user_id() -> Option<String> {
     let user = std::env::var("USERNAME").ok().filter(|v| !v.is_empty())?;
     Some(match std::env::var("USERDOMAIN") {
         Ok(domain) if !domain.is_empty() => format!("{domain}\\{user}"),
@@ -186,7 +191,7 @@ unsafe fn vtable_slot(this: *mut core::ffi::c_void, slot: usize) -> usize {
     unsafe { *(*(this as *const *const usize)).add(slot) }
 }
 
-fn root_folder() -> windows::core::Result<ITaskFolder> {
+pub(crate) fn root_folder() -> windows::core::Result<ITaskFolder> {
     // SAFETY: called with a COM apartment held by the caller; the service and
     // folder interfaces are reference-counted and released on drop. `Connect`
     // is slot 10 of `ITaskService` and takes four by-value VARIANTs.
@@ -201,8 +206,12 @@ fn root_folder() -> windows::core::Result<ITaskFolder> {
 
 /// `ITaskFolder::RegisterTask` with the user and password left empty; the
 /// returned registered task is released immediately.
-fn register_task_xml(folder: &ITaskFolder, xml: &str) -> windows::core::Result<()> {
-    let name = BSTR::from(task_name());
+pub(crate) fn register_task_xml(
+    folder: &ITaskFolder,
+    name: &str,
+    xml: &str,
+) -> windows::core::Result<()> {
+    let name = BSTR::from(name);
     let xml = BSTR::from(xml);
     let mut registered: *mut core::ffi::c_void = std::ptr::null_mut();
     // SAFETY: `folder` is a live `ITaskFolder` whose slot 16 is
@@ -245,7 +254,7 @@ pub fn register(executable: &str) {
         log::warn("Logon task not registered: COM initialization failed.");
         return;
     };
-    let result = root_folder().and_then(|folder| register_task_xml(&folder, &xml));
+    let result = root_folder().and_then(|folder| register_task_xml(&folder, &task_name(), &xml));
     if let Err(error) = result {
         log::warn(format!("Logon task registration failed: {error}"));
     }
@@ -257,15 +266,54 @@ pub fn delete() {
         log::warn("Logon task not removed: COM initialization failed.");
         return;
     };
-    // SAFETY: COM apartment held above; the name is owned for the call.
-    let result =
-        root_folder().and_then(|folder| unsafe { folder.DeleteTask(&BSTR::from(task_name()), 0) });
-    match result {
-        Err(error) if error.code().0 != ERROR_FILE_NOT_FOUND => {
-            log::warn(format!("Logon task removal failed: {error}"));
-        }
-        _ => {}
+    if let Err(error) = delete_task(&task_name()) {
+        log::warn(format!("Logon task removal failed: {error}"));
     }
+}
+
+/// Deletes task `name` from the root folder; a missing task is not an error.
+/// The caller holds a COM apartment.
+pub(crate) fn delete_task(name: &str) -> windows::core::Result<()> {
+    // SAFETY: the caller holds a COM apartment; the name is owned for the call.
+    match root_folder().and_then(|folder| unsafe { folder.DeleteTask(&BSTR::from(name), 0) }) {
+        Err(error) if error.code().0 != ERROR_FILE_NOT_FOUND => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// `IRegisteredTask::Run` vtable slot (IUnknown 3 + IDispatch 4, then `Name`,
+/// `Path`, `State`, `get_Enabled`, `put_Enabled`).
+const REGISTERED_TASK_RUN_SLOT: usize = 12;
+
+type RunFn = unsafe extern "system" fn(
+    *mut core::ffi::c_void,
+    EmptyVariant,
+    *mut *mut core::ffi::c_void,
+) -> HRESULT;
+
+/// Starts task `name` on demand with no parameters. The caller holds a COM
+/// apartment.
+pub(crate) fn run_task(name: &str) -> windows::core::Result<()> {
+    let folder = root_folder()?;
+    // SAFETY: the folder is live; `GetTask` returns an owned interface.
+    let task = unsafe { folder.GetTask(&BSTR::from(name))? };
+    let mut running: *mut core::ffi::c_void = std::ptr::null_mut();
+    // SAFETY: `task` is a live `IRegisteredTask` whose slot 12 is `Run`, which
+    // takes one by-value VARIANT; a returned `IRunningTask` is adopted and released.
+    unsafe {
+        let run: RunFn = std::mem::transmute(vtable_slot(task.as_raw(), REGISTERED_TASK_RUN_SLOT));
+        let result = run(task.as_raw(), EMPTY, &raw mut running);
+        if !running.is_null() {
+            drop(windows::core::IUnknown::from_raw(running));
+        }
+        result.ok()
+    }
+}
+
+/// Whether task `name` exists in the root folder. The caller holds a COM apartment.
+pub(crate) fn task_exists(name: &str) -> bool {
+    // SAFETY: the folder is live; the returned task is released on drop.
+    root_folder().is_ok_and(|folder| unsafe { folder.GetTask(&BSTR::from(name)).is_ok() })
 }
 
 /// Polls `is_ready` up to `attempts` times, calling `pause` between attempts.
