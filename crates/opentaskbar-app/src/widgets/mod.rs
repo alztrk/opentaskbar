@@ -27,9 +27,13 @@ pub mod ai_flyout;
 pub mod catalog_ops;
 pub mod custom_widgets;
 pub mod focus_break;
+mod local_store;
 mod media_flyout;
 pub mod registry;
+pub mod reminders;
+pub mod shutdown_timer;
 pub mod speedtest;
+pub mod sticky_notes;
 pub mod widget_icons;
 pub mod widget_screenshot;
 
