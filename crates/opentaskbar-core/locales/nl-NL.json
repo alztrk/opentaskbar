@@ -838,7 +838,14 @@
     "DisplayOpenSettings": "Schermen beheren",
     "DisplaySingleMonitorHint": "Eén scherm aangesloten. Opties voor meerdere schermen worden actief zodra een tweede scherm is verbonden.",
     "DisplayDisconnectedNote": "Opgeslagen hoofdscherm ({0}) is losgekoppeld. Het primaire scherm wordt gebruikt tot het weer verbonden is.",
-    "AppGroupDefaultName": "Groep {0}"
+    "AppGroupDefaultName": "Groep {0}",
+    "ScreenshotInstantTitle": "Directe schermafbeelding",
+    "ScreenshotInstantSubtitle": "Scherm direct naar klembord en Afbeeldingen vastleggen",
+    "ScreenshotInstantBadge": "Direct",
+    "ScreenshotRecordTitle": "Schermopname",
+    "ScreenshotRecordSubtitle": "Windows-schermopname starten",
+    "ScreenshotSnipTitle": "Gebied knippen",
+    "ScreenshotSnipSubtitle": "Selecteer een gebied met Knipprogramma"
   },
   "widgets": {
     "AiUsageCompact": "Compact AI-gebruik",

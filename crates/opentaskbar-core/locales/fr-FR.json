@@ -838,7 +838,14 @@
     "DisplayOpenSettings": "Gérer les écrans",
     "DisplaySingleMonitorHint": "Un seul écran connecté. Les options multi-écrans s'activent dès qu'un autre écran est branché.",
     "DisplayDisconnectedNote": "L'écran principal enregistré ({0}) est déconnecté. Utilisation de l'écran principal jusqu'à sa reconnexion.",
-    "AppGroupDefaultName": "Groupe {0}"
+    "AppGroupDefaultName": "Groupe {0}",
+    "ScreenshotInstantTitle": "Capture instantanée",
+    "ScreenshotInstantSubtitle": "Capturer directement vers le presse-papiers et Images",
+    "ScreenshotInstantBadge": "Direct",
+    "ScreenshotRecordTitle": "Enregistrement écran",
+    "ScreenshotRecordSubtitle": "Démarrer l’enregistrement d’écran Windows",
+    "ScreenshotSnipTitle": "Capture de zone",
+    "ScreenshotSnipSubtitle": "Sélectionner une zone avec l’Outil Capture"
   },
   "widgets": {
     "AiUsageCompact": "Utilisation de l’IA compacte",

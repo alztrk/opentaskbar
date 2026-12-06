@@ -838,7 +838,14 @@
     "DisplayOpenSettings": "Bildschirme verwalten",
     "DisplaySingleMonitorHint": "Ein Bildschirm verbunden. Mehrmonitor-Optionen werden aktiv, sobald ein weiterer Bildschirm verbunden ist.",
     "DisplayDisconnectedNote": "Gespeicherter Hauptbildschirm ({0}) ist getrennt. Bis zur erneuten Verbindung wird der Primärbildschirm verwendet.",
-    "AppGroupDefaultName": "Gruppe {0}"
+    "AppGroupDefaultName": "Gruppe {0}",
+    "ScreenshotInstantTitle": "Sofort-Screenshot",
+    "ScreenshotInstantSubtitle": "Bildschirm direkt in Zwischenablage & Bilder erfassen",
+    "ScreenshotInstantBadge": "Sofort",
+    "ScreenshotRecordTitle": "Bildschirmaufnahme",
+    "ScreenshotRecordSubtitle": "Windows-Bildschirmaufnahme starten",
+    "ScreenshotSnipTitle": "Bereich ausschneiden",
+    "ScreenshotSnipSubtitle": "Bereich mit Snipping Tool auswählen"
   },
   "widgets": {
     "AiUsageCompact": "Kompakte KI-Nutzung",

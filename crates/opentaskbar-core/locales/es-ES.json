@@ -838,7 +838,14 @@
     "DisplayOpenSettings": "Administrar pantallas",
     "DisplaySingleMonitorHint": "Hay una pantalla conectada. Las opciones multipantalla se activan al conectar otro monitor.",
     "DisplayDisconnectedNote": "La pantalla principal guardada ({0}) está desconectada. Se usa la pantalla principal hasta que se reconecte.",
-    "AppGroupDefaultName": "Grupo {0}"
+    "AppGroupDefaultName": "Grupo {0}",
+    "ScreenshotInstantTitle": "Captura instantánea",
+    "ScreenshotInstantSubtitle": "Captura la pantalla al portapapeles e Imágenes",
+    "ScreenshotInstantBadge": "Directo",
+    "ScreenshotRecordTitle": "Grabar pantalla",
+    "ScreenshotRecordSubtitle": "Iniciar grabación de pantalla de Windows",
+    "ScreenshotSnipTitle": "Recorte de área",
+    "ScreenshotSnipSubtitle": "Seleccionar un área con Recortes"
   },
   "widgets": {
     "AiUsageCompact": "Uso de IA compacto",

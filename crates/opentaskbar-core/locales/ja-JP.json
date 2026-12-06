@@ -838,7 +838,14 @@
     "DisplayOpenSettings": "ディスプレイを管理",
     "DisplaySingleMonitorHint": "接続されているディスプレイは 1 台です。別のモニターを接続するとマルチディスプレイ設定が有効になります。",
     "DisplayDisconnectedNote": "保存済みのメインディスプレイ ({0}) が切断されています。再接続されるまでプライマリ画面を使用します。",
-    "AppGroupDefaultName": "グループ {0}"
+    "AppGroupDefaultName": "グループ {0}",
+    "ScreenshotInstantTitle": "即時スクリーンショット",
+    "ScreenshotInstantSubtitle": "画面を直接クリップボードとピクチャに保存",
+    "ScreenshotInstantBadge": "即時",
+    "ScreenshotRecordTitle": "画面録画",
+    "ScreenshotRecordSubtitle": "Windows の画面録画を開始",
+    "ScreenshotSnipTitle": "範囲切り取り",
+    "ScreenshotSnipSubtitle": "Snipping Tool で領域を選択"
   },
   "widgets": {
     "AiUsageCompact": "AI 使用状況をコンパクト表示",

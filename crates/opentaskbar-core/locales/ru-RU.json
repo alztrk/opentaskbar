@@ -838,7 +838,14 @@
     "DisplayOpenSettings": "Управление экранами",
     "DisplaySingleMonitorHint": "Подключён один экран. Параметры нескольких экранов станут доступны при подключении второго монитора.",
     "DisplayDisconnectedNote": "Сохранённый основной экран ({0}) отключён. Используется основной экран Windows до повторного подключения.",
-    "AppGroupDefaultName": "Группа {0}"
+    "AppGroupDefaultName": "Группа {0}",
+    "ScreenshotInstantTitle": "Мгновенный снимок",
+    "ScreenshotInstantSubtitle": "Сохранить экран в буфер обмена и Изображения",
+    "ScreenshotInstantBadge": "Сразу",
+    "ScreenshotRecordTitle": "Запись экрана",
+    "ScreenshotRecordSubtitle": "Запустить запись экрана Windows",
+    "ScreenshotSnipTitle": "Снимок области",
+    "ScreenshotSnipSubtitle": "Выбрать область в Ножницах"
   },
   "widgets": {
     "AiUsageCompact": "Компактное использование ИИ",

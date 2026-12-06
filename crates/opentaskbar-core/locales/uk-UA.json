@@ -838,7 +838,14 @@
     "DisplayOpenSettings": "Керувати екранами",
     "DisplaySingleMonitorHint": "Підключено один екран. Параметри кількох екранів стануть доступні після підключення іншого монітора.",
     "DisplayDisconnectedNote": "Збережений основний екран ({0}) відключено. До повторного підключення використовується основний екран.",
-    "AppGroupDefaultName": "Група {0}"
+    "AppGroupDefaultName": "Група {0}",
+    "ScreenshotInstantTitle": "Миттєвий знімок",
+    "ScreenshotInstantSubtitle": "Зберегти екран у буфер обміну та Зображення",
+    "ScreenshotInstantBadge": "Миттєво",
+    "ScreenshotRecordTitle": "Запис екрана",
+    "ScreenshotRecordSubtitle": "Запустити запис екрана Windows",
+    "ScreenshotSnipTitle": "Знімок області",
+    "ScreenshotSnipSubtitle": "Вибрати область у Ножицях"
   },
   "widgets": {
     "AiUsageCompact": "Компактне використання ШІ",

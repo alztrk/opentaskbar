@@ -835,6 +835,12 @@ impl WidgetRuntime {
                 let spec = Self::build_day_progress_spec();
                 let _ = show_primary(spec);
             }
+            "screenshot" => {
+                let spec = widget_screenshot::build_screenshot_flyout(is_dark);
+                if let Some(act) = show_primary(spec) {
+                    widget_screenshot::handle_screenshot_flyout_action(act);
+                }
+            }
             // `FocusWidget.BuildFocusFlyout` — Break phase + session number + pulse.
             "focus" => {
                 self.tick_timers(settings);

@@ -838,7 +838,14 @@
     "DisplayOpenSettings": "Manage displays",
     "DisplaySingleMonitorHint": "One display connected. Multi-display options unlock when another monitor is attached.",
     "DisplayDisconnectedNote": "Saved main display ({0}) is disconnected. Using the primary display until it reconnects.",
-    "AppGroupDefaultName": "Group {0}"
+    "AppGroupDefaultName": "Group {0}",
+    "ScreenshotInstantTitle": "Instant Screenshot",
+    "ScreenshotInstantSubtitle": "Capture screen directly to clipboard & Pictures",
+    "ScreenshotInstantBadge": "Instant",
+    "ScreenshotRecordTitle": "Screen Record",
+    "ScreenshotRecordSubtitle": "Start Windows screen recording",
+    "ScreenshotSnipTitle": "Area Snip",
+    "ScreenshotSnipSubtitle": "Select a region with Snipping Tool"
   },
   "widgets": {
     "AiUsageCompact": "Compact AI usage",

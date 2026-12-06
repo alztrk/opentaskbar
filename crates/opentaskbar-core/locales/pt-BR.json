@@ -838,7 +838,14 @@
     "DisplayOpenSettings": "Gerenciar telas",
     "DisplaySingleMonitorHint": "Uma tela conectada. As opções de várias telas são habilitadas ao conectar outro monitor.",
     "DisplayDisconnectedNote": "A tela principal salva ({0}) está desconectada. Usando a tela primária até reconectar.",
-    "AppGroupDefaultName": "Grupo {0}"
+    "AppGroupDefaultName": "Grupo {0}",
+    "ScreenshotInstantTitle": "Captura instantânea",
+    "ScreenshotInstantSubtitle": "Capturar tela direto para a área de transferência e Imagens",
+    "ScreenshotInstantBadge": "Direto",
+    "ScreenshotRecordTitle": "Gravar tela",
+    "ScreenshotRecordSubtitle": "Iniciar gravação de tela do Windows",
+    "ScreenshotSnipTitle": "Recorte de área",
+    "ScreenshotSnipSubtitle": "Selecionar uma região com a Ferramenta de Captura"
   },
   "widgets": {
     "AiUsageCompact": "Uso de IA compacto",
