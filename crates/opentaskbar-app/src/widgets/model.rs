@@ -198,6 +198,7 @@ pub struct WidgetRuntime {
     /// Multi-stream NetSpeed test controller.
     pub(crate) speedtest: SpeedTestController,
     pub(crate) speedtest_started_at: Option<Instant>,
+    pub(crate) shutdown_timer: super::shutdown_timer::ShutdownTimer,
     /// Shared hover intent coordinator (WS-D calls the pub API from its mouse handlers).
     pub hover: WidgetHoverCoordinator,
     pub(crate) night_light_on: bool,
@@ -329,6 +330,7 @@ impl WidgetRuntime {
             poll_snapshot: WidgetPollSnapshot::default(),
             speedtest: SpeedTestController::new(),
             speedtest_started_at: None,
+            shutdown_timer: super::shutdown_timer::ShutdownTimer::default(),
             hover: WidgetHoverCoordinator::new(),
             night_light_on: telemetry::read_night_light().unwrap_or(false),
             wifi_on: false,

@@ -703,6 +703,15 @@
     "HotkeyClipboardHistory": "打开剪贴板历史记录",
     "QuickActionLock": "锁定电脑",
     "QuickActionSleep": "睡眠",
+    "ScheduleShutdown": "计划关机",
+    "ShutdownAt": "将于 {0} 关机",
+    "ShutdownElsewhere": "已有计划的关机",
+    "ShutdownCancel": "取消关机",
+    "ShutdownTime": "关机时间",
+    "ShutdownIn": "{0}后关机",
+    "ShutdownStart": "计划",
+    "ShutdownFailed": "Windows 未接受该请求。",
+    "ShutdownTimeInvalid": "请输入时间，例如 23:30。",
     "QuickActionScreenshot": "截取屏幕",
     "QuickActionOcr": "提取文本（OCR）",
     "SystemMenu": "系统菜单",
@@ -838,7 +847,8 @@
     "DisplayOpenSettings": "管理显示器",
     "DisplaySingleMonitorHint": "当前仅连接一台显示器。连接另一台显示器后将启用多显示器选项。",
     "DisplayDisconnectedNote": "已保存的主显示器（{0}）已断开连接。重新连接前将使用主显示器。",
-    "AppGroupDefaultName": "分组 {0}"
+    "AppGroupDefaultName": "分组 {0}",
+    "QuickThemeResetHint": "再次点击所选主题即可恢复默认外观。"
   },
   "widgets": {
     "AiUsageCompact": "紧凑显示 AI 用量",

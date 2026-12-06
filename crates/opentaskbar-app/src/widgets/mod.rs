@@ -29,6 +29,7 @@ pub mod custom_widgets;
 pub mod focus_break;
 mod media_flyout;
 pub mod registry;
+pub mod shutdown_timer;
 pub mod speedtest;
 pub mod widget_icons;
 pub mod widget_screenshot;

@@ -703,6 +703,15 @@
     "HotkeyClipboardHistory": "Відкрити історію буфера обміну",
     "QuickActionLock": "Заблокувати ПК",
     "QuickActionSleep": "Сон",
+    "ScheduleShutdown": "Запланувати вимкнення",
+    "ShutdownAt": "Вимкнення о {0}",
+    "ShutdownElsewhere": "Вимкнення вже заплановано",
+    "ShutdownCancel": "Скасувати вимкнення",
+    "ShutdownTime": "Час вимкнення",
+    "ShutdownIn": "Вимкнення через {0}",
+    "ShutdownStart": "Запланувати",
+    "ShutdownFailed": "Windows не прийняла запит.",
+    "ShutdownTimeInvalid": "Введіть час, наприклад 23:30.",
     "QuickActionScreenshot": "Знімок екрана",
     "QuickActionOcr": "Видобути текст (OCR)",
     "SystemMenu": "Системне меню",
@@ -838,7 +847,8 @@
     "DisplayOpenSettings": "Керувати екранами",
     "DisplaySingleMonitorHint": "Підключено один екран. Параметри кількох екранів стануть доступні після підключення іншого монітора.",
     "DisplayDisconnectedNote": "Збережений основний екран ({0}) відключено. До повторного підключення використовується основний екран.",
-    "AppGroupDefaultName": "Група {0}"
+    "AppGroupDefaultName": "Група {0}",
+    "QuickThemeResetHint": "Натисніть вибрану тему ще раз, щоб повернути стандартний вигляд."
   },
   "widgets": {
     "AiUsageCompact": "Компактне використання ШІ",

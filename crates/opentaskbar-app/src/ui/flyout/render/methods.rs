@@ -250,6 +250,8 @@ pub fn show_flyout_impl<'a>(
         hover_t: HashMap::new(),
         hover_anim: false,
         hover_frame: Instant::now(),
+        hover_since: Instant::now(),
+        marquee_active: false,
         dragging_slider: None,
         editing: None,
         keyboard_index: None,
@@ -295,7 +297,12 @@ pub fn show_flyout_impl<'a>(
         }
         state.sync_dismiss_timer();
         if tick_enabled {
-            SetTimer(hwnd, TIMER_LIVE, state.live_tick_ms, None);
+            SetTimer(
+                hwnd,
+                TIMER_LIVE,
+                live_tick_delay_now(state.live_tick_ms),
+                None,
+            );
         }
     }
     if let Some(ref handle) = state.live_update {

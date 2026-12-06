@@ -703,6 +703,15 @@
     "HotkeyClipboardHistory": "Abrir historial del portapapeles",
     "QuickActionLock": "Bloquear PC",
     "QuickActionSleep": "Suspender",
+    "ScheduleShutdown": "Programar apagado",
+    "ShutdownAt": "Se apagará a las {0}",
+    "ShutdownElsewhere": "Ya hay un apagado programado",
+    "ShutdownCancel": "Cancelar apagado",
+    "ShutdownTime": "Hora de apagado",
+    "ShutdownIn": "Se apagará en {0}",
+    "ShutdownStart": "Programar",
+    "ShutdownFailed": "Windows no aceptó la solicitud.",
+    "ShutdownTimeInvalid": "Introduce una hora como 23:30.",
     "QuickActionScreenshot": "Capturar pantalla",
     "QuickActionOcr": "Extraer texto (OCR)",
     "SystemMenu": "Menú del sistema",
@@ -838,7 +847,8 @@
     "DisplayOpenSettings": "Administrar pantallas",
     "DisplaySingleMonitorHint": "Hay una pantalla conectada. Las opciones multipantalla se activan al conectar otro monitor.",
     "DisplayDisconnectedNote": "La pantalla principal guardada ({0}) está desconectada. Se usa la pantalla principal hasta que se reconecte.",
-    "AppGroupDefaultName": "Grupo {0}"
+    "AppGroupDefaultName": "Grupo {0}",
+    "QuickThemeResetHint": "Haz clic de nuevo en el tema seleccionado para volver al aspecto predeterminado."
   },
   "widgets": {
     "AiUsageCompact": "Uso de IA compacto",
