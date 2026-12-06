@@ -825,6 +825,65 @@ impl WidgetRuntime {
                 ),
                 icon_color: pal.text_primary,
             },
+            "social_youtube" => {
+                let configured = telemetry::social_is_configured(
+                    telemetry::SOCIAL_YOUTUBE_ID,
+                    &settings.youtube_channel_id,
+                );
+                let snap = self
+                    .social
+                    .lock()
+                    .ok()
+                    .map(|g| g.youtube.clone())
+                    .unwrap_or_default();
+                let (label, value_text) = if let Some(stats) = snap.data {
+                    let count = if stats.hidden_subscriber_count {
+                        "—".to_owned()
+                    } else {
+                        telemetry::format_compact_count(stats.subscriber_count)
+                    };
+                    (stats.title, count)
+                } else {
+                    (loc::t("WidgetSocialYouTube"), "—".to_owned())
+                };
+                WidgetChipSpec::Social {
+                    widget_id: telemetry::SOCIAL_YOUTUBE_ID,
+                    brand_color: ai_provider_color_for_theme(telemetry::SOCIAL_YOUTUBE_ID, is_dark),
+                    label,
+                    value_text,
+                    configured,
+                }
+            }
+            "social_instagram" => {
+                let configured = telemetry::social_is_configured(
+                    telemetry::SOCIAL_INSTAGRAM_ID,
+                    &settings.instagram_account_id,
+                );
+                let snap = self
+                    .social
+                    .lock()
+                    .ok()
+                    .map(|g| g.instagram.clone())
+                    .unwrap_or_default();
+                let (label, value_text) = if let Some(stats) = snap.data {
+                    (
+                        format!("@{}", stats.username),
+                        telemetry::format_compact_count(stats.followers_count),
+                    )
+                } else {
+                    (loc::t("WidgetSocialInstagram"), "—".to_owned())
+                };
+                WidgetChipSpec::Social {
+                    widget_id: telemetry::SOCIAL_INSTAGRAM_ID,
+                    brand_color: ai_provider_color_for_theme(
+                        telemetry::SOCIAL_INSTAGRAM_ID,
+                        is_dark,
+                    ),
+                    label,
+                    value_text,
+                    configured,
+                }
+            }
             "stacks" => WidgetChipSpec::Simple {
                 // AppIcon::Folder
                 icon: widget_icons::resolve_widget_icon(id, settings, WidgetIcon::Glyph(0xE8B7)),
@@ -1131,6 +1190,72 @@ impl WidgetRuntime {
                     loc::t("PrayerChooseCity").to_owned()
                 }
             }
+            "social_youtube" => {
+                let snap = self
+                    .social
+                    .lock()
+                    .ok()
+                    .map(|g| g.youtube.clone())
+                    .unwrap_or_default();
+                if let Some(stats) = snap.data {
+                    format!(
+                        "{} · {} {}",
+                        stats.title,
+                        telemetry::format_compact_count(stats.subscriber_count),
+                        loc::t("SocialSubscribers")
+                    )
+                } else if let Some(err) = snap.error {
+                    format!(
+                        "{} · {}",
+                        loc::t("WidgetSocialYouTube"),
+                        loc::t(err.status_key())
+                    )
+                } else if !telemetry::social_is_configured(
+                    telemetry::SOCIAL_YOUTUBE_ID,
+                    &settings.youtube_channel_id,
+                ) {
+                    format!(
+                        "{} · {}",
+                        loc::t("WidgetSocialYouTube"),
+                        loc::t("SocialStatusConfigure")
+                    )
+                } else {
+                    loc::t("WidgetSocialYouTube")
+                }
+            }
+            "social_instagram" => {
+                let snap = self
+                    .social
+                    .lock()
+                    .ok()
+                    .map(|g| g.instagram.clone())
+                    .unwrap_or_default();
+                if let Some(stats) = snap.data {
+                    format!(
+                        "@{} · {} {}",
+                        stats.username,
+                        telemetry::format_compact_count(stats.followers_count),
+                        loc::t("SocialFollowers")
+                    )
+                } else if let Some(err) = snap.error {
+                    format!(
+                        "{} · {}",
+                        loc::t("WidgetSocialInstagram"),
+                        loc::t(err.status_key())
+                    )
+                } else if !telemetry::social_is_configured(
+                    telemetry::SOCIAL_INSTAGRAM_ID,
+                    &settings.instagram_account_id,
+                ) {
+                    format!(
+                        "{} · {}",
+                        loc::t("WidgetSocialInstagram"),
+                        loc::t("SocialStatusConfigure")
+                    )
+                } else {
+                    loc::t("WidgetSocialInstagram")
+                }
+            }
             _ => widget_name(id),
         }
     }
@@ -1258,9 +1383,8 @@ impl WidgetRuntime {
                 DirectClickOutcome::Handled
             }
             "clock" | "audio" | "weather" | "dayprogress" | "stats" | "netspeed" | "storage"
-            | "keyboard" | "stacks" | "groups" | "clipboard" | "shelf" | "todo" | "prayer" => {
-                DirectClickOutcome::OpenFlyout
-            }
+            | "keyboard" | "stacks" | "groups" | "clipboard" | "shelf" | "todo" | "prayer"
+            | "social_youtube" | "social_instagram" => DirectClickOutcome::OpenFlyout,
             _ => DirectClickOutcome::Handled,
         }
     }
@@ -1326,6 +1450,14 @@ impl WidgetRuntime {
                 true
             }
             "prayer" => self.request_prayer_manual_refresh(settings),
+            "social_youtube" => {
+                telemetry::refresh_youtube(&self.social, &settings.youtube_channel_id, true);
+                true
+            }
+            "social_instagram" => {
+                telemetry::refresh_instagram(&self.social, &settings.instagram_account_id, true);
+                true
+            }
             _ => false,
         }
     }

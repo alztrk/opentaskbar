@@ -118,6 +118,26 @@ impl SettingsView {
         for meta in widgets::telemetry::AI_PROVIDERS {
             ai_secret_focus.insert(meta.id, cx.focus_handle());
         }
+        let mut social_id_buffers = HashMap::new();
+        let mut social_id_selections = HashMap::new();
+        let mut social_id_focus = HashMap::new();
+        let mut social_secret_focus = HashMap::new();
+        for (wid, initial) in [
+            (
+                widgets::telemetry::SOCIAL_YOUTUBE_ID,
+                settings.youtube_channel_id.clone(),
+            ),
+            (
+                widgets::telemetry::SOCIAL_INSTAGRAM_ID,
+                settings.instagram_account_id.clone(),
+            ),
+        ] {
+            let len = initial.encode_utf16().count();
+            social_id_buffers.insert(wid, initial);
+            social_id_selections.insert(wid, len..len);
+            social_id_focus.insert(wid, cx.focus_handle());
+            social_secret_focus.insert(wid, cx.focus_handle());
+        }
         let initial_theme_name = if !settings.theme_pack.trim().is_empty()
             && !theme_packs::is_built_in(&settings.theme_pack)
         {
@@ -155,6 +175,14 @@ impl SettingsView {
             ai_secret_focus,
             ai_test_status: HashMap::new(),
             ai_testing: HashSet::new(),
+            social_id_buffers,
+            social_id_selections,
+            social_id_focus,
+            social_secret_buffers: HashMap::new(),
+            social_secret_selections: HashMap::new(),
+            social_secret_focus,
+            social_test_status: HashMap::new(),
+            social_testing: HashSet::new(),
             ai_revealed_emails: HashSet::new(),
             ai_identity_cache: HashMap::new(),
             ai_identity_dirty: widgets::telemetry::AI_PROVIDERS
@@ -354,6 +382,16 @@ impl SettingsView {
                 return ActiveTextField::AiSecret(provider_id);
             }
         }
+        for (&widget_id, handle) in &self.social_id_focus {
+            if handle.is_focused(window) {
+                return ActiveTextField::SocialId(widget_id);
+            }
+        }
+        for (&widget_id, handle) in &self.social_secret_focus {
+            if handle.is_focused(window) {
+                return ActiveTextField::SocialSecret(widget_id);
+            }
+        }
         ActiveTextField::Search
     }
 
@@ -374,6 +412,34 @@ impl SettingsView {
                 let sel = self
                     .ai_secret_selections
                     .get(pid)
+                    .cloned()
+                    .unwrap_or(len..len);
+                (text, sel)
+            }
+            ActiveTextField::SocialId(wid) => {
+                let text = self
+                    .social_id_buffers
+                    .get(wid)
+                    .map(String::as_str)
+                    .unwrap_or("");
+                let len = text.encode_utf16().count();
+                let sel = self
+                    .social_id_selections
+                    .get(wid)
+                    .cloned()
+                    .unwrap_or(len..len);
+                (text, sel)
+            }
+            ActiveTextField::SocialSecret(wid) => {
+                let text = self
+                    .social_secret_buffers
+                    .get(wid)
+                    .map(String::as_str)
+                    .unwrap_or("");
+                let len = text.encode_utf16().count();
+                let sel = self
+                    .social_secret_selections
+                    .get(wid)
                     .cloned()
                     .unwrap_or(len..len);
                 (text, sel)
@@ -402,6 +468,18 @@ impl SettingsView {
                 let buf = self.ai_secret_buffers.entry(pid).or_default();
                 let len = buf.encode_utf16().count();
                 let sel = self.ai_secret_selections.entry(pid).or_insert(len..len);
+                (buf, sel)
+            }
+            ActiveTextField::SocialId(wid) => {
+                let buf = self.social_id_buffers.entry(wid).or_default();
+                let len = buf.encode_utf16().count();
+                let sel = self.social_id_selections.entry(wid).or_insert(len..len);
+                (buf, sel)
+            }
+            ActiveTextField::SocialSecret(wid) => {
+                let buf = self.social_secret_buffers.entry(wid).or_default();
+                let len = buf.encode_utf16().count();
+                let sel = self.social_secret_selections.entry(wid).or_insert(len..len);
                 (buf, sel)
             }
         };
@@ -450,6 +528,12 @@ impl SettingsView {
                     ActiveTextField::CustomThemeName => self.custom_theme_name_selection = 0..len,
                     ActiveTextField::AiSecret(pid) => {
                         self.ai_secret_selections.insert(pid, 0..len);
+                    }
+                    ActiveTextField::SocialId(wid) => {
+                        self.social_id_selections.insert(wid, 0..len);
+                    }
+                    ActiveTextField::SocialSecret(wid) => {
+                        self.social_secret_selections.insert(wid, 0..len);
                     }
                 }
                 cx.notify();

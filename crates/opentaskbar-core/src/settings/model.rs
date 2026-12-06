@@ -561,7 +561,7 @@ pub fn is_retired_ai_provider_widget(id: &str) -> bool {
 }
 
 /// All `DockWidgetService` IDs, including the hidden legacy aliases `Date` and `ShowDesktop`.
-pub const SUPPORTED_WIDGET_IDS: [&str; 26] = [
+pub const SUPPORTED_WIDGET_IDS: [&str; 28] = [
     "Clock",
     "Prayer",
     "Weather",
@@ -586,6 +586,8 @@ pub const SUPPORTED_WIDGET_IDS: [&str; 26] = [
     "KeyboardLayout",
     "Focus",
     "Screenshot",
+    "SocialYouTube",
+    "SocialInstagram",
     "Date",
     "ShowDesktop",
 ];
@@ -703,6 +705,12 @@ pub fn canonical_builtin_widget_id(id: &str) -> Option<&'static str> {
     }
     if eq_compact_ascii(id, "keyboard") {
         return Some("KeyboardLayout");
+    }
+    if eq_compact_ascii(id, "youtube") {
+        return Some("SocialYouTube");
+    }
+    if eq_compact_ascii(id, "instagram") {
+        return Some("SocialInstagram");
     }
     None
 }
@@ -938,6 +946,13 @@ pub struct DockSettings {
     /// Minutes before the event a reminder fires (`0` = at prayer time).
     #[serde(default)]
     pub prayer_reminder_lead_minutes: u8,
+    // ---- Social widgets (opt-in; credentials live strictly in the DPAPI secret store) ----
+    /// Non-secret YouTube channel ID (`UC...`) or `@handle`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub youtube_channel_id: String,
+    /// Non-secret Instagram Business/Creator Account ID for Meta Graph API.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub instagram_account_id: String,
     #[serde(deserialize_with = "deserialize_null_default")]
     pub stack_folders: Vec<String>,
     #[serde(deserialize_with = "deserialize_null_default")]
@@ -1180,6 +1195,8 @@ impl Default for DockSettings {
             prayer_method: None,
             prayer_reminder_enabled: false,
             prayer_reminder_lead_minutes: 0,
+            youtube_channel_id: String::new(),
+            instagram_account_id: String::new(),
             stack_folders: Vec::new(),
             app_groups: Vec::new(),
             profiles: Vec::new(),

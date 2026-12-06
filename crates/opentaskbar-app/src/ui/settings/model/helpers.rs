@@ -358,6 +358,8 @@ pub const WIDGET_GLYPHS: &[(&str, &str)] = &[
     ("keyboard", "\u{E765}"),
     ("focus", "\u{E7C8}"),
     ("screenshot", "\u{E8FE}"),
+    ("social_youtube", "\u{E714}"),
+    ("social_instagram", "\u{E722}"),
 ];
 pub const AI_USAGE_GLYPH: &str = "\u{E99A}";
 pub const FALLBACK_WIDGET_GLYPH: &str = "\u{F246}";
@@ -433,6 +435,10 @@ pub fn setting_description_key(id: &str) -> Option<&'static str> {
         "PrayerMethodLabel" => "WidgetPrayerDescription",
         "PrayerReminders" => "PrayerRemindersDesc",
         "PrayerReminderAtTime" => "PrayerRemindersDesc",
+        "SocialYoutubeChannelLabel" => "SettingDescSocialYoutubeChannel",
+        "SocialYoutubeApiKeyLabel" => "SettingDescSocialYoutubeApiKey",
+        "SocialInstagramAccountLabel" => "SettingDescSocialInstagramAccount",
+        "SocialInstagramTokenLabel" => "SettingDescSocialInstagramToken",
         "WeatherUnit" => "SettingDescWeatherUnit",
         "WeatherCompactMode" => "SettingDescWeatherCompactMode",
         "Cpu" => "SettingDescCpu",
@@ -739,6 +745,8 @@ pub enum ActiveTextField {
     Search,
     CustomThemeName,
     AiSecret(&'static str),
+    SocialId(&'static str),
+    SocialSecret(&'static str),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -839,6 +847,16 @@ pub struct SettingsView {
     pub ai_secret_focus: HashMap<&'static str, FocusHandle>,
     pub ai_test_status: HashMap<&'static str, (bool, String)>,
     pub ai_testing: HashSet<&'static str>,
+    /// Per-social-widget non-secret target IDs (`youtube_channel_id`, `instagram_account_id`)
+    /// and masked DPAPI credential buffers (never persisted to `settings.json`).
+    pub social_id_buffers: HashMap<&'static str, String>,
+    pub social_id_selections: HashMap<&'static str, Range<usize>>,
+    pub social_id_focus: HashMap<&'static str, FocusHandle>,
+    pub social_secret_buffers: HashMap<&'static str, String>,
+    pub social_secret_selections: HashMap<&'static str, Range<usize>>,
+    pub social_secret_focus: HashMap<&'static str, FocusHandle>,
+    pub social_test_status: HashMap<&'static str, (bool, String)>,
+    pub social_testing: HashSet<&'static str>,
     /// Providers whose locally stored account e-mail is currently revealed by the user.
     /// Display-only UI state; never persisted to settings.
     pub ai_revealed_emails: HashSet<&'static str>,

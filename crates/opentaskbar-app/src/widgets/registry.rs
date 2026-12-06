@@ -187,6 +187,8 @@ pub const WIDGET_ALIASES: &[(&str, &str)] = &[
     ("deepseek", "aiusage_deepseek"),
     ("openrouter", "aiusage_openrouter"),
     ("cursor", "aiusage_cursor"),
+    ("youtube", "social_youtube"),
+    ("instagram", "social_instagram"),
 ];
 
 /// Every built-in descriptor in one table: 23 catalog cards, two dock-only
@@ -461,6 +463,28 @@ pub const BUILTINS: &[WidgetDescriptor] = &[
         HardwareNeed::None,
         ShrinkPriority::Normal,
     ),
+    catalog_wd(
+        "social_youtube",
+        "YouTube",
+        "WidgetSocialYouTube",
+        "Productivity",
+        112.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "social_instagram",
+        "Instagram",
+        "WidgetSocialInstagram",
+        "Productivity",
+        112.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
     // Dock-only helpers (no Settings card, but a real dock chip).
     dock_wd(
         "stacks",
@@ -583,7 +607,14 @@ pub fn descriptor_has_settings(id: &str) -> bool {
 pub fn widget_has_inline_settings(id: &str) -> bool {
     matches!(
         canonical_widget_id(id),
-        "clock" | "prayer" | "weather" | "stats" | "bluetoothbattery" | "focus"
+        "clock"
+            | "prayer"
+            | "weather"
+            | "stats"
+            | "bluetoothbattery"
+            | "focus"
+            | "social_youtube"
+            | "social_instagram"
     )
 }
 

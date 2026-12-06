@@ -14,7 +14,7 @@ const LANGS: [&str; 14] = [
     "ru-RU", "tr-TR", "uk-UA", "zh-CN",
 ];
 const EXPECTED_REFERENCE_KEYS: usize = 1046;
-const EXPECTED_RUST_KEYS: usize = 2064;
+const EXPECTED_RUST_KEYS: usize = 2092;
 
 const REQUIRED: &[&str] = &[
     "HudNumLockOn",
@@ -143,6 +143,23 @@ const REQUIRED: &[&str] = &[
     "IslandGapLabel",
     "ThemePresetLiquidGlass2",
     "ThemePresetSimplyTransparent",
+    // Social widgets (YouTube & Instagram).
+    "WidgetSocialYouTube",
+    "WidgetSocialYouTubeDescription",
+    "WidgetSocialInstagram",
+    "WidgetSocialInstagramDescription",
+    "SocialSubscribers",
+    "SocialFollowers",
+    "SocialStatusConnected",
+    "SocialStatusConfigure",
+    "SocialStatusAuthError",
+    "SocialStatusNotFound",
+    "SocialStatusRateLimited",
+    "SocialStatusUnavailable",
+    "SettingDescSocialYoutubeChannel",
+    "SettingDescSocialYoutubeApiKey",
+    "SettingDescSocialInstagramAccount",
+    "SettingDescSocialInstagramToken",
 ];
 
 /// High-visibility labels that are already translated everywhere and must
@@ -243,19 +260,19 @@ const HIGH_VISIBILITY: &[&str] = &[
 /// Bounded legacy debt: en-US-identical values that are still acceptable in
 /// each translated catalog (units, placeholders, format examples, product names).
 const ENGLISH_IDENTICAL_BUDGET: [(&str, usize); 13] = [
-    ("de-DE", 175),
-    ("es-ES", 213),
-    ("fr-FR", 234),
-    ("it-IT", 225),
-    ("ja-JP", 199),
-    ("ko-KR", 198),
-    ("nl-NL", 248),
-    ("pl-PL", 211),
-    ("pt-BR", 222),
-    ("ru-RU", 67),
-    ("tr-TR", 53),
-    ("uk-UA", 188),
-    ("zh-CN", 193),
+    ("de-DE", 177),
+    ("es-ES", 215),
+    ("fr-FR", 236),
+    ("it-IT", 227),
+    ("ja-JP", 201),
+    ("ko-KR", 200),
+    ("nl-NL", 250),
+    ("pl-PL", 213),
+    ("pt-BR", 224),
+    ("ru-RU", 69),
+    ("tr-TR", 55),
+    ("uk-UA", 190),
+    ("zh-CN", 195),
 ];
 
 /// Nested catalog: category → key → value.

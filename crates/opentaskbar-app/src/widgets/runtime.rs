@@ -240,6 +240,8 @@ const REL_AUDIO: u64 = 1 << 6;
 const REL_KEYBOARD: u64 = 1 << 7;
 const REL_AI_USAGE: u64 = 1 << 8;
 const REL_PRAYER: u64 = 1 << 9;
+const REL_SOCIAL_YOUTUBE: u64 = 1 << 10;
+const REL_SOCIAL_INSTAGRAM: u64 = 1 << 11;
 
 impl WidgetRuntime {
     /// Monotonic seconds on the media timeline clock.
@@ -584,6 +586,8 @@ impl WidgetRuntime {
             (REL_AUDIO, "audio"),
             (REL_KEYBOARD, "keyboard"),
             (REL_PRAYER, "prayer"),
+            (REL_SOCIAL_YOUTUBE, "social_youtube"),
+            (REL_SOCIAL_INSTAGRAM, "social_instagram"),
         ] {
             if settings.is_widget_enabled(id) {
                 mask |= bit;
@@ -746,6 +750,24 @@ impl WidgetRuntime {
             }
             self.ai_detected_cache.clear();
             self.ai_detected_cache.shrink_to_fit();
+        }
+        if released & REL_SOCIAL_YOUTUBE != 0
+            && let Ok(mut guard) = self.social.lock()
+        {
+            let next_gen = guard.youtube.generation.wrapping_add(1);
+            guard.youtube = telemetry::SocialWidgetSnapshot {
+                generation: next_gen,
+                ..Default::default()
+            };
+        }
+        if released & REL_SOCIAL_INSTAGRAM != 0
+            && let Ok(mut guard) = self.social.lock()
+        {
+            let next_gen = guard.instagram.generation.wrapping_add(1);
+            guard.instagram = telemetry::SocialWidgetSnapshot {
+                generation: next_gen,
+                ..Default::default()
+            };
         }
     }
 
@@ -1220,6 +1242,12 @@ impl WidgetRuntime {
                     self.refresh_ai_full(ai.id);
                 }
             }
+        }
+        if settings.is_widget_enabled(telemetry::SOCIAL_YOUTUBE_ID) {
+            telemetry::refresh_youtube(&self.social, &settings.youtube_channel_id, false);
+        }
+        if settings.is_widget_enabled(telemetry::SOCIAL_INSTAGRAM_ID) {
+            telemetry::refresh_instagram(&self.social, &settings.instagram_account_id, false);
         }
     }
 

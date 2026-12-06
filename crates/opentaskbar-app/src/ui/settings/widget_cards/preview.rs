@@ -258,6 +258,18 @@ impl SettingsView {
                 sample = true;
                 "$12.50".clone_into(value_text);
             }
+            WidgetChipSpec::Social {
+                widget_id,
+                value_text,
+                ..
+            } if value_text == "-" || value_text == "—" => {
+                sample = true;
+                if *widget_id == widgets::telemetry::SOCIAL_YOUTUBE_ID {
+                    "12.4K".clone_into(value_text);
+                } else {
+                    "21.7K".clone_into(value_text);
+                }
+            }
             WidgetChipSpec::Custom { value, .. }
                 if value.is_empty() || value == "-" || value == "—" =>
             {
@@ -1302,6 +1314,23 @@ impl SettingsView {
                     ))
                     .child(vdiv())
                     .child(vcol(0.0).child(txt(9.0, sub, name.to_owned())).child(txt_w(
+                        11.0,
+                        gpui::FontWeight::SEMIBOLD,
+                        fg,
+                        value_text,
+                    ))),
+            ),
+            WidgetChipSpec::Social {
+                widget_id,
+                brand_color,
+                label,
+                value_text,
+                ..
+            } => chip(
+                hrow(7.0)
+                    .child(ai_brand_badge(widget_id, brand_color, is_dark))
+                    .child(vdiv())
+                    .child(vcol(0.0).child(txt(9.0, sub, label)).child(txt_w(
                         11.0,
                         gpui::FontWeight::SEMIBOLD,
                         fg,

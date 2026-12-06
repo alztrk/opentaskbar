@@ -482,6 +482,12 @@ impl DockSettings {
         if self.prayer_city.len() > 80 || self.prayer_country.len() > 2 {
             errors.push("PrayerLocationTooLong");
         }
+        if self.youtube_channel_id.len() > 128 {
+            errors.push("YouTubeChannelIdTooLong");
+        }
+        if self.instagram_account_id.len() > 128 {
+            errors.push("InstagramAccountIdTooLong");
+        }
         if !(15..=300).contains(&self.wireless_battery_poll_seconds) {
             errors.push("WirelessPollOutOfRange");
         }

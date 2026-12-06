@@ -1715,3 +1715,41 @@ fn widget_row_planner_preserves_two_column_slots_for_lone_and_expanded_cards() {
         ]
     );
 }
+
+#[test]
+fn social_widgets_expose_distinct_glyphs_search_entries_and_descriptions() {
+    assert_ne!(widget_glyph("social_youtube"), FALLBACK_WIDGET_GLYPH);
+    assert_ne!(widget_glyph("social_instagram"), FALLBACK_WIDGET_GLYPH);
+    assert_ne!(
+        widget_glyph("social_youtube"),
+        widget_glyph("social_instagram")
+    );
+    for key in [
+        "SocialYoutubeChannelLabel",
+        "SocialYoutubeApiKeyLabel",
+        "SocialInstagramAccountLabel",
+        "SocialInstagramTokenLabel",
+    ] {
+        assert!(
+            super::setting_description_key(key).is_some(),
+            "missing description key for {key}"
+        );
+    }
+    let entries = settings_search::catalog();
+    let yt_hits = settings_search::search(&entries, "youtube");
+    assert!(
+        yt_hits
+            .iter()
+            .any(|e| e.expand_widget == Some("social_youtube")
+                || e.row_id == "widget-social_youtube"),
+        "expected youtube search hit"
+    );
+    let ig_hits = settings_search::search(&entries, "instagram");
+    assert!(
+        ig_hits
+            .iter()
+            .any(|e| e.expand_widget == Some("social_instagram")
+                || e.row_id == "widget-social_instagram"),
+        "expected instagram search hit"
+    );
+}

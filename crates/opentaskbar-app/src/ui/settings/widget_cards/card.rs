@@ -227,6 +227,28 @@ impl SettingsView {
                     loc::t("AiUsageAccountSignInRequired")
                 })
             }
+            "social_youtube" => {
+                let channel = self.settings.youtube_channel_id.trim();
+                let has_key = widgets::telemetry::has_dpapi_secret(
+                    widgets::telemetry::SOCIAL_YOUTUBE_SECRET_KEY,
+                );
+                Some(if !channel.is_empty() && has_key {
+                    channel.to_owned()
+                } else {
+                    loc::t("SocialStatusConfigure")
+                })
+            }
+            "social_instagram" => {
+                let account = self.settings.instagram_account_id.trim();
+                let has_token = widgets::telemetry::has_dpapi_secret(
+                    widgets::telemetry::SOCIAL_INSTAGRAM_SECRET_KEY,
+                );
+                Some(if !account.is_empty() && has_token {
+                    loc::t("SocialStatusConnected")
+                } else {
+                    loc::t("SocialStatusConfigure")
+                })
+            }
             _ => None,
         }
     }

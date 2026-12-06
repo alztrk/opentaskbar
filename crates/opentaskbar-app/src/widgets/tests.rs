@@ -25,6 +25,8 @@ const EXPECTED_BUILTIN_CATALOG_WIDGETS: &[(&str, &str)] = &[
     ("keyboard", "Media & Controls"),
     ("focus", "Productivity"),
     ("screenshot", "Productivity"),
+    ("social_youtube", "Productivity"),
+    ("social_instagram", "Productivity"),
 ];
 
 #[test]
@@ -1526,4 +1528,83 @@ fn disconnected_wireless_devices_are_not_shown() {
     assert_eq!(rows.len(), 0);
     assert!(!none_found);
     assert!(connected_wireless_rows(Vec::new()).1);
+}
+
+#[test]
+fn social_widgets_build_chips_island_details_and_flyouts_from_cached_stats() {
+    let mut runtime = WidgetRuntime::default();
+    let mut settings = DockSettings {
+        youtube_channel_id: "@OpenTaskbar".to_owned(),
+        instagram_account_id: "17841400008460056".to_owned(),
+        ..DockSettings::default()
+    };
+    {
+        let mut cache = runtime.social.lock().unwrap();
+        cache.youtube.data = Some(telemetry::YouTubeStats {
+            title: "OpenTaskbar Channel".to_owned(),
+            subscriber_count: 12_400,
+            view_count: 1_200_000,
+            video_count: 88,
+            hidden_subscriber_count: false,
+        });
+        cache.instagram.data = Some(telemetry::InstagramStats {
+            username: "opentaskbar".to_owned(),
+            followers_count: 21_700,
+            follows_count: 142,
+            media_count: 64,
+        });
+    }
+
+    let yt_chip = runtime.chip_spec("social_youtube", &settings, true);
+    assert!(matches!(
+        yt_chip,
+        WidgetChipSpec::Social {
+            widget_id: "social_youtube",
+            ref label,
+            ref value_text,
+            ..
+        } if label == "OpenTaskbar Channel" && value_text == "12.4K"
+    ));
+
+    let ig_chip = runtime.chip_spec("social_instagram", &settings, false);
+    assert!(matches!(
+        ig_chip,
+        WidgetChipSpec::Social {
+            widget_id: "social_instagram",
+            ref label,
+            ref value_text,
+            ..
+        } if label == "@opentaskbar" && value_text == "21.7K"
+    ));
+
+    let yt_flyout = runtime.social_youtube_flyout(&settings);
+    assert_eq!(yt_flyout.title, "OpenTaskbar Channel");
+    assert!(yt_flyout.blocks.iter().any(|b| matches!(
+        b,
+        FlyoutBlock::Hero { value, .. } if value == "12.4K"
+    )));
+
+    let ig_flyout = runtime.social_instagram_flyout(&settings);
+    assert_eq!(ig_flyout.title, "@opentaskbar");
+    assert!(ig_flyout.blocks.iter().any(|b| matches!(
+        b,
+        FlyoutBlock::Hero { value, .. } if value == "21.7K"
+    )));
+
+    let yt_island = runtime.island_detail_spec("social_youtube", &settings);
+    assert_eq!(yt_island.subtitle, "OpenTaskbar Channel");
+    assert_eq!(yt_island.rows.len(), 3);
+
+    let ig_island = runtime.island_detail_spec("social_instagram", &settings);
+    assert_eq!(ig_island.subtitle, "@opentaskbar");
+    assert_eq!(ig_island.rows.len(), 3);
+
+    assert_eq!(
+        runtime.handle_direct_click("social_youtube", 20.0, 112.0, &mut settings),
+        DirectClickOutcome::OpenFlyout
+    );
+    assert_eq!(
+        runtime.handle_direct_click("social_instagram", 20.0, 112.0, &mut settings),
+        DirectClickOutcome::OpenFlyout
+    );
 }

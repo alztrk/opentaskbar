@@ -1346,12 +1346,58 @@ fn canonicalize_placements_preserves_recent_alias_updates() {
 
 #[test]
 fn retired_agent_monitor_id_is_not_a_supported_widget() {
-    assert_eq!(SUPPORTED_WIDGET_IDS.len(), 26);
-    assert_eq!(CATALOG_WIDGET_COUNT, 24);
+    assert_eq!(SUPPORTED_WIDGET_IDS.len(), 28);
+    assert_eq!(CATALOG_WIDGET_COUNT, 26);
 
     for retired in ["Clipboard", "FileShelf", "Todo", "AiAgents", "agents"] {
         assert!(!is_supported_widget_id(retired), "{retired}");
     }
+}
+
+#[test]
+fn social_widget_settings_default_empty_canonicalize_and_validate() {
+    let mut s = DockSettings::default();
+    assert_eq!(s.youtube_channel_id, "");
+    assert_eq!(s.instagram_account_id, "");
+    assert!(!s.is_widget_enabled("social_youtube"));
+    assert!(!s.is_widget_enabled("social_instagram"));
+    assert_eq!(
+        canonical_widget_setting_id("social_youtube"),
+        "SocialYouTube"
+    );
+    assert_eq!(
+        canonical_widget_setting_id("social_instagram"),
+        "SocialInstagram"
+    );
+    assert_eq!(canonical_widget_setting_id("youtube"), "SocialYouTube");
+    assert_eq!(canonical_widget_setting_id("instagram"), "SocialInstagram");
+    assert!(is_supported_widget_id("SocialYouTube"));
+    assert!(is_supported_widget_id("SocialInstagram"));
+
+    s.set_widget_enabled("social_youtube", true);
+    s.set_widget_enabled("social_instagram", true);
+    s.youtube_channel_id = "@OpenTaskbar".to_owned();
+    s.instagram_account_id = "17841400008460056".to_owned();
+    assert!(s.validate().is_empty(), "{:?}", s.validate());
+
+    let encoded = serde_json::to_value(&s).unwrap();
+    assert_eq!(encoded["YoutubeChannelId"], "@OpenTaskbar");
+    assert_eq!(encoded["InstagramAccountId"], "17841400008460056");
+    let decoded: DockSettings = serde_json::from_value(encoded).unwrap();
+    assert_eq!(decoded.youtube_channel_id, "@OpenTaskbar");
+    assert_eq!(decoded.instagram_account_id, "17841400008460056");
+
+    let mut oversized = DockSettings {
+        youtube_channel_id: "a".repeat(129),
+        instagram_account_id: "1".repeat(129),
+        ..Default::default()
+    };
+    let errs = oversized.validate();
+    assert!(errs.contains(&"YouTubeChannelIdTooLong"), "{errs:?}");
+    assert!(errs.contains(&"InstagramAccountIdTooLong"), "{errs:?}");
+    oversized.youtube_channel_id.clear();
+    oversized.instagram_account_id.clear();
+    assert_eq!(oversized.validate(), Vec::<&str>::new());
 }
 
 #[test]

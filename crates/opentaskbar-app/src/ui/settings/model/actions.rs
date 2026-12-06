@@ -280,7 +280,22 @@ impl SettingsView {
         self.auto_save(cx);
     }
 
-    pub(crate) fn sync_text_buffers_from_settings(&mut self) {}
+    pub(crate) fn sync_text_buffers_from_settings(&mut self) {
+        for (wid, value) in [
+            (
+                widgets::telemetry::SOCIAL_YOUTUBE_ID,
+                self.settings.youtube_channel_id.clone(),
+            ),
+            (
+                widgets::telemetry::SOCIAL_INSTAGRAM_ID,
+                self.settings.instagram_account_id.clone(),
+            ),
+        ] {
+            let len = value.encode_utf16().count();
+            self.social_id_buffers.insert(wid, value);
+            self.social_id_selections.insert(wid, len..len);
+        }
+    }
 
     // ---- Theme brush picker value helpers -----------------------------------
     // The visual picker edits HSV directly; these helpers keep the preview hex, the

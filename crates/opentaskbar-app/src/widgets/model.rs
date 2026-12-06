@@ -59,11 +59,13 @@ pub struct TooltipTextCache {
 
 pub fn tooltip_settings_key(settings: &DockSettings) -> String {
     format!(
-        "{}|{:?}|{}|{}",
+        "{}|{:?}|{}|{}|{}|{}",
         settings.weather_city,
         weather_unit(settings),
         setting_str(settings, "WeatherUnit").unwrap_or_default(),
-        setting_str(settings, "AudioOutputDevice").unwrap_or_default()
+        setting_str(settings, "AudioOutputDevice").unwrap_or_default(),
+        settings.youtube_channel_id,
+        settings.instagram_account_id,
     )
 }
 
@@ -172,6 +174,7 @@ pub struct WidgetRuntime {
     pub(crate) last_wb_poll: Option<Instant>,
     pub(crate) notified_low_bt: HashSet<String>,
     pub(crate) ai_usage: Arc<Mutex<telemetry::AiUsageCache>>,
+    pub(crate) social: Arc<Mutex<telemetry::SocialCache>>,
     /// Full `ai_fetch_full` payloads keyed by provider id. Never rendered as `default()`: the
     /// flyout reads the last successfully fetched spend / breakdown / reset / plan / limit data.
     pub(crate) ai_full: Arc<Mutex<HashMap<String, (Instant, telemetry::AiFullDetail)>>>,
@@ -316,6 +319,7 @@ impl WidgetRuntime {
             last_wb_poll: None,
             notified_low_bt: HashSet::new(),
             ai_usage: Arc::new(Mutex::new(telemetry::AiUsageCache::default())),
+            social: Arc::new(Mutex::new(telemetry::SocialCache::default())),
             ai_full: Arc::new(Mutex::new(HashMap::new())),
             ai_full_in_flight: Arc::new(Mutex::new(HashSet::new())),
             ai_full_retry_at: Arc::new(Mutex::new(HashMap::new())),

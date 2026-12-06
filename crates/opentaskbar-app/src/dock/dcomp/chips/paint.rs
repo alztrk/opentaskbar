@@ -2502,6 +2502,45 @@ impl DcompEngine {
                     draw_card(border_rgb)?;
                     draw_ai_body(width_dips)?;
                 }
+                WidgetChipSpec::Social {
+                    widget_id,
+                    brand_color,
+                    label,
+                    value_text,
+                    ..
+                } => {
+                    draw_card(border_rgb)?;
+                    draw_brand(widget_id, rect(10.0, cy - 8.0, 26.0, cy + 8.0), *brand_color)?;
+                    if width_dips >= 96.0 && height_dips >= 30.0 && !label.is_empty() {
+                        draw_vdiv(32.0, 18.0);
+                        let tx = 39.0;
+                        let mid = height_dips * 0.49;
+                        draw_text(
+                            label,
+                            &fmt_10_l,
+                            rect(tx, (mid - 13.0).max(2.0), width_dips - 8.0, mid),
+                            &s_brush,
+                        );
+                        draw_text(
+                            value_text,
+                            &fmt_12_b_l,
+                            rect(
+                                tx,
+                                mid - 0.5,
+                                width_dips - 8.0,
+                                (mid + 14.0).min(height_dips - 3.0),
+                            ),
+                            &p_brush,
+                        );
+                    } else {
+                        draw_text(
+                            value_text,
+                            &fmt_13_b_l,
+                            rect(31.0, 0.0, width_dips - 8.0, height_dips),
+                            &p_brush,
+                        );
+                    }
+                }
                 WidgetChipSpec::Simple {
                     icon,
                     icon_color,

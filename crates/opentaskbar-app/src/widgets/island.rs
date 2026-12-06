@@ -1428,6 +1428,131 @@ impl WidgetRuntime {
                     Vec::new(),
                 )
             }
+            "social_youtube" => {
+                let configured = telemetry::social_is_configured(
+                    telemetry::SOCIAL_YOUTUBE_ID,
+                    &settings.youtube_channel_id,
+                );
+                let snap = self
+                    .social
+                    .lock()
+                    .ok()
+                    .map(|g| g.youtube.clone())
+                    .unwrap_or_default();
+                if let Some(stats) = snap.data {
+                    let subs = if stats.hidden_subscriber_count {
+                        "—".to_owned()
+                    } else {
+                        telemetry::format_compact_count(stats.subscriber_count)
+                    };
+                    let subs_full = if stats.hidden_subscriber_count {
+                        "—".to_owned()
+                    } else {
+                        telemetry::format_grouped_count(stats.subscriber_count)
+                    };
+                    make_spec(
+                        format!("{subs} {}", loc::t("SocialSubscribers")),
+                        stats.title,
+                        vec![
+                            row(loc::t("SocialSubscribers"), subs_full, None),
+                            row(
+                                loc::t("SocialTotalViews"),
+                                telemetry::format_grouped_count(stats.view_count),
+                                None,
+                            ),
+                            row(
+                                loc::t("SocialVideos"),
+                                telemetry::format_grouped_count(stats.video_count),
+                                None,
+                            ),
+                        ],
+                        vec![
+                            act("refresh", loc::t("AiUsageRefresh"), true),
+                            act("settings", loc::t("Settings"), false),
+                        ],
+                    )
+                } else {
+                    let status_key = if !configured {
+                        "SocialStatusConfigure"
+                    } else if snap.loading {
+                        "AiUsageStatusLoading"
+                    } else {
+                        snap.error.map_or(
+                            "SocialStatusUnavailable",
+                            telemetry::SocialError::status_key,
+                        )
+                    };
+                    make_spec(
+                        loc::t(status_key),
+                        loc::t("WidgetSocialYouTube"),
+                        vec![row(loc::t("WidgetDetailStatus"), loc::t(status_key), None)],
+                        vec![
+                            act("refresh", loc::t("AiUsageRefresh"), configured),
+                            act("settings", loc::t("Settings"), !configured),
+                        ],
+                    )
+                }
+            }
+            "social_instagram" => {
+                let configured = telemetry::social_is_configured(
+                    telemetry::SOCIAL_INSTAGRAM_ID,
+                    &settings.instagram_account_id,
+                );
+                let snap = self
+                    .social
+                    .lock()
+                    .ok()
+                    .map(|g| g.instagram.clone())
+                    .unwrap_or_default();
+                if let Some(stats) = snap.data {
+                    let followers = telemetry::format_compact_count(stats.followers_count);
+                    make_spec(
+                        format!("{followers} {}", loc::t("SocialFollowers")),
+                        format!("@{}", stats.username),
+                        vec![
+                            row(
+                                loc::t("SocialFollowers"),
+                                telemetry::format_grouped_count(stats.followers_count),
+                                None,
+                            ),
+                            row(
+                                loc::t("SocialFollowing"),
+                                telemetry::format_grouped_count(stats.follows_count),
+                                None,
+                            ),
+                            row(
+                                loc::t("SocialPosts"),
+                                telemetry::format_grouped_count(stats.media_count),
+                                None,
+                            ),
+                        ],
+                        vec![
+                            act("refresh", loc::t("AiUsageRefresh"), true),
+                            act("settings", loc::t("Settings"), false),
+                        ],
+                    )
+                } else {
+                    let status_key = if !configured {
+                        "SocialStatusConfigure"
+                    } else if snap.loading {
+                        "AiUsageStatusLoading"
+                    } else {
+                        snap.error.map_or(
+                            "SocialStatusUnavailable",
+                            telemetry::SocialError::status_key,
+                        )
+                    };
+                    make_spec(
+                        loc::t(status_key),
+                        loc::t("WidgetSocialInstagram"),
+                        vec![row(loc::t("WidgetDetailStatus"), loc::t(status_key), None)],
+                        vec![
+                            act("refresh", loc::t("AiUsageRefresh"), configured),
+                            act("settings", loc::t("Settings"), !configured),
+                        ],
+                    )
+                }
+            }
             _ => make_spec(
                 title.clone(),
                 loc::t("WidgetDetails"),
@@ -1657,6 +1782,22 @@ impl WidgetRuntime {
             }
             ("keyboard", "next_layout") => {
                 self.cycle_keyboard_layout(true);
+                true
+            }
+            ("social_youtube", "refresh") => {
+                telemetry::refresh_youtube(&self.social, &settings.youtube_channel_id, true);
+                true
+            }
+            ("social_youtube", "settings") => {
+                crate::dock::spawn_settings_for_widget("social_youtube");
+                true
+            }
+            ("social_instagram", "refresh") => {
+                telemetry::refresh_instagram(&self.social, &settings.instagram_account_id, true);
+                true
+            }
+            ("social_instagram", "settings") => {
+                crate::dock::spawn_settings_for_widget("social_instagram");
                 true
             }
             _ => false,

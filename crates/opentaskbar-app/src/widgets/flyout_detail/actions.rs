@@ -227,6 +227,42 @@ impl WidgetRuntime {
                     *slot = None;
                 }
             }
+            "social_youtube" => {
+                let init = self.social_youtube_flyout(settings);
+                show_live!("social_youtube", init, |ev| match ev {
+                    LiveEvent::Click(1) => {
+                        telemetry::refresh_youtube(
+                            &self.social,
+                            &settings.youtube_channel_id,
+                            true,
+                        );
+                        LiveOutcome::Update(self.social_youtube_flyout(settings))
+                    }
+                    LiveEvent::Click(2) => {
+                        crate::dock::spawn_settings_for_widget("social_youtube");
+                        LiveOutcome::Close
+                    }
+                    _ => LiveOutcome::Update(self.social_youtube_flyout(settings)),
+                });
+            }
+            "social_instagram" => {
+                let init = self.social_instagram_flyout(settings);
+                show_live!("social_instagram", init, |ev| match ev {
+                    LiveEvent::Click(1) => {
+                        telemetry::refresh_instagram(
+                            &self.social,
+                            &settings.instagram_account_id,
+                            true,
+                        );
+                        LiveOutcome::Update(self.social_instagram_flyout(settings))
+                    }
+                    LiveEvent::Click(2) => {
+                        crate::dock::spawn_settings_for_widget("social_instagram");
+                        LiveOutcome::Close
+                    }
+                    _ => LiveOutcome::Update(self.social_instagram_flyout(settings)),
+                });
+            }
             // Exact `ClockWidget.BuildCalendar` (live interactive month/year nav & day selection)
             "clock" => {
                 let info = telemetry::local_clock_info();

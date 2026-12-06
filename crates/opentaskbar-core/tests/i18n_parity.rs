@@ -23,7 +23,7 @@ const LANGS: &[&str] = &[
     "ru-RU", "tr-TR", "uk-UA", "zh-CN",
 ];
 
-const EXPECTED_KEY_COUNT: usize = 2064;
+const EXPECTED_KEY_COUNT: usize = 2092;
 
 const C3_NEW_KEYS: &[&str] = &[
     // Window picker and magnification labels.
@@ -151,6 +151,35 @@ const C3_NEW_KEYS: &[&str] = &[
     "IslandGapLabel",
     "ThemePresetLiquidGlass2",
     "ThemePresetRosePine",
+    // Social widgets (YouTube & Instagram).
+    "WidgetSocialYouTube",
+    "WidgetSocialYouTubeDescription",
+    "WidgetSocialInstagram",
+    "WidgetSocialInstagramDescription",
+    "SocialSubscribers",
+    "SocialTotalViews",
+    "SocialVideos",
+    "SocialFollowers",
+    "SocialFollowing",
+    "SocialPosts",
+    "SocialStatusConnected",
+    "SocialStatusConfigure",
+    "SocialStatusAuthError",
+    "SocialStatusNotFound",
+    "SocialStatusRateLimited",
+    "SocialStatusUnavailable",
+    "SocialYoutubeChannelLabel",
+    "SocialYoutubeChannelPlaceholder",
+    "SocialYoutubeApiKeyLabel",
+    "SocialYoutubeApiKeyPlaceholder",
+    "SocialInstagramAccountLabel",
+    "SocialInstagramAccountPlaceholder",
+    "SocialInstagramTokenLabel",
+    "SocialInstagramTokenPlaceholder",
+    "SettingDescSocialYoutubeChannel",
+    "SettingDescSocialYoutubeApiKey",
+    "SettingDescSocialInstagramAccount",
+    "SettingDescSocialInstagramToken",
 ];
 
 #[test]
@@ -354,19 +383,19 @@ const TRANSLATED_EVERYWHERE: &[&str] = &[
 /// feature labels) are intentionally unchanged here. A mass overwrite with English text raises
 /// the count and fails the gate; adding a real translation only lowers it.
 const ENGLISH_IDENTICAL_BUDGET: &[(&str, usize)] = &[
-    ("de-DE", 175),
-    ("es-ES", 213),
-    ("fr-FR", 234),
-    ("it-IT", 225),
-    ("ja-JP", 199),
-    ("ko-KR", 198),
-    ("nl-NL", 248),
-    ("pl-PL", 211),
-    ("pt-BR", 222),
-    ("ru-RU", 67),
-    ("tr-TR", 53),
-    ("uk-UA", 188),
-    ("zh-CN", 193),
+    ("de-DE", 177),
+    ("es-ES", 215),
+    ("fr-FR", 236),
+    ("it-IT", 227),
+    ("ja-JP", 201),
+    ("ko-KR", 200),
+    ("nl-NL", 250),
+    ("pl-PL", 213),
+    ("pt-BR", 224),
+    ("ru-RU", 69),
+    ("tr-TR", 55),
+    ("uk-UA", 190),
+    ("zh-CN", 195),
 ];
 
 #[test]

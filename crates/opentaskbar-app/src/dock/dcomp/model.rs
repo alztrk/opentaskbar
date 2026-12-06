@@ -351,6 +351,15 @@ pub enum WidgetChipSpec {
         brand_color: Rgb,
         value_text: String,
     },
+    /// Social audience counter chip (`YouTube` subscribers, `Instagram` followers) with
+    /// 24x24 `brand_paths` vector icon and compact count (e.g. `12.4K`, `21.7K`).
+    Social {
+        widget_id: &'static str,
+        brand_color: Rgb,
+        label: String,
+        value_text: String,
+        configured: bool,
+    },
     /// Clean borderless icon + two-line helper (Stacks, Groups)
     Simple {
         icon: WidgetIcon,
@@ -695,6 +704,22 @@ impl WidgetChipSpec {
             Self::AiBalance {
                 name, value_text, ..
             } => vec![line(name, value_text.clone())],
+            Self::Social {
+                widget_id,
+                label,
+                value_text,
+                ..
+            } => {
+                let metric_key = if *widget_id == "social_youtube" {
+                    "SocialSubscribers"
+                } else {
+                    "SocialFollowers"
+                };
+                vec![
+                    line(metric_key, value_text.clone()),
+                    line("WidgetDetailInfo", label.clone()),
+                ]
+            }
             Self::Simple { top, bottom, .. } => vec![
                 line("WidgetDetailInfo", top.clone()),
                 line("WidgetDetailDetail", bottom.clone()),

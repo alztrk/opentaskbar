@@ -10,6 +10,8 @@ fn all_seven_reference_brand_logos_parse_cleanly() {
         "aiusage_deepseek",
         "aiusage_openrouter",
         "aiusage_cursor",
+        "social_youtube",
+        "social_instagram",
     ];
     for id in ids {
         let raw = brand_path_data(id).expect("missing brand path");

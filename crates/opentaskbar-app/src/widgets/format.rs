@@ -96,6 +96,8 @@ pub fn ai_provider_color_for_theme(id: &str, is_dark: bool) -> Rgb {
             "aiusage_deepseek" => (0x4d, 0x6b, 0xfe),
             "aiusage_openrouter" => (0xb7, 0x9b, 0xf8),
             "aiusage_cursor" => (0xf3, 0xf4, 0xf6),
+            "social_youtube" => (0xff, 0x3b, 0x3b),
+            "social_instagram" => (0xe1, 0x30, 0x6c),
             _ => (0xaa, 0xb2, 0xc0),
         }
     } else {
@@ -107,6 +109,8 @@ pub fn ai_provider_color_for_theme(id: &str, is_dark: bool) -> Rgb {
             "aiusage_deepseek" => (0x25, 0x63, 0xeb),
             "aiusage_openrouter" => (0x7c, 0x3a, 0xed),
             "aiusage_cursor" => (0x18, 0x18, 0x1b),
+            "social_youtube" => (0xdc, 0x26, 0x26),
+            "social_instagram" => (0xc1, 0x1d, 0x58),
             _ => (0x47, 0x55, 0x69),
         }
     }

@@ -132,6 +132,9 @@ impl SettingsView {
             | "aiusage_deepseek" | "aiusage_openrouter" | "aiusage_cursor" => {
                 self.render_ai_provider_drawer(wid, t, window, cx)
             }
+            "social_youtube" | "social_instagram" => {
+                self.render_social_widget_drawer(wid, t, window, cx)
+            }
             "prayer" => self.render_prayer_picker(t, cx),
             "clock" => vec![
                 self.target_row(
@@ -874,6 +877,438 @@ impl SettingsView {
             _ => Vec::new(),
         };
         rows.extend(self.render_widget_shared_drawer_rows(wid, t, cx));
+        rows
+    }
+
+    pub(crate) fn render_social_widget_drawer(
+        &self,
+        wid: &'static str,
+        t: &UiTheme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let is_youtube = wid == widgets::telemetry::SOCIAL_YOUTUBE_ID;
+        let secret_key = if is_youtube {
+            widgets::telemetry::SOCIAL_YOUTUBE_SECRET_KEY
+        } else {
+            widgets::telemetry::SOCIAL_INSTAGRAM_SECRET_KEY
+        };
+        let (id_placeholder_key, secret_placeholder_key) = if is_youtube {
+            (
+                "SocialYoutubeChannelPlaceholder",
+                "SocialYoutubeApiKeyPlaceholder",
+            )
+        } else {
+            (
+                "SocialInstagramAccountPlaceholder",
+                "SocialInstagramTokenPlaceholder",
+            )
+        };
+
+        let saved_target = if is_youtube {
+            self.settings.youtube_channel_id.trim()
+        } else {
+            self.settings.instagram_account_id.trim()
+        };
+        let has_secret = widgets::telemetry::has_dpapi_secret(secret_key);
+        let configured = !saved_target.is_empty() && has_secret;
+        let is_testing = self.social_testing.contains(wid);
+
+        let mut rows: Vec<AnyElement> = Vec::new();
+
+        let status_label = if configured {
+            loc::t("SocialStatusConnected")
+        } else {
+            loc::t("SocialStatusConfigure")
+        };
+        let status_controls = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_end()
+            .gap(px(6.0))
+            .child(badge(t, status_label, configured))
+            .child(button_with_state(
+                SharedString::from(format!("social-test-{wid}")),
+                t,
+                loc::t("AiUsageTestConnection"),
+                ButtonVariant::Secondary,
+                configured && !is_testing,
+                cx.listener(move |this, _, _, cx| {
+                    if this.social_testing.contains(wid) {
+                        return;
+                    }
+                    let target = if is_youtube {
+                        this.settings.youtube_channel_id.trim().to_owned()
+                    } else {
+                        this.settings.instagram_account_id.trim().to_owned()
+                    };
+                    this.social_testing.insert(wid);
+                    this.social_test_status.remove(wid);
+                    cx.notify();
+                    cx.spawn(async move |this, cx| {
+                        let result = cx
+                            .background_executor()
+                            .spawn(async move {
+                                widgets::telemetry::test_social_connection(wid, &target)
+                            })
+                            .await;
+                        let _ = this.update(cx, |view, cx| {
+                            view.social_testing.remove(wid);
+                            view.social_test_status.insert(wid, result);
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                }),
+            ));
+        rows.push(
+            setting_row(
+                t,
+                Some("\u{E774}"),
+                loc::t("WidgetDetailStatus"),
+                status_controls,
+            )
+            .into_any_element(),
+        );
+
+        if let Some((ok, msg)) = self.social_test_status.get(wid) {
+            rows.push(
+                div()
+                    .w_full()
+                    .px(px(14.0))
+                    .py(px(6.0))
+                    .child(
+                        div()
+                            .w_full()
+                            .px(px(10.0))
+                            .py(px(6.0))
+                            .rounded(px(7.0))
+                            .bg(rgba(if *ok {
+                                t.accent_soft
+                            } else {
+                                t.destructive_soft
+                            }))
+                            .text_size(px(fonts::scaled_size(11.5)))
+                            .text_color(rgba(if *ok { t.accent } else { t.destructive }))
+                            .child(msg.clone()),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        if let Some(id_focus) = self.social_id_focus.get(wid).cloned() {
+            let raw_id = self
+                .social_id_buffers
+                .get(wid)
+                .map(String::as_str)
+                .unwrap_or("");
+            let is_focused = id_focus.is_focused(window);
+            let dirty = raw_id.trim() != saved_target;
+
+            let id_display = if !raw_id.is_empty() {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .text_size(px(fonts::scaled_size(12.0)))
+                            .text_color(rgba(t.text_primary))
+                            .child(raw_id.to_owned()),
+                    )
+                    .when(is_focused, |line| {
+                        line.child(crate::ui::text_input::blinking_caret(
+                            SharedString::from(format!("social-id-caret-{wid}")),
+                            t.text_primary,
+                            is_focused,
+                        ))
+                    })
+            } else {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_size(px(fonts::scaled_size(11.5)))
+                    .text_color(rgba(t.text_secondary))
+                    .child(loc::t(id_placeholder_key))
+            };
+
+            let focus_for_click = id_focus.clone();
+            let focus_for_keys = id_focus.clone();
+            let id_inner = apply_focus_ring(
+                div()
+                    .id(SharedString::from(format!("social-id-input-{wid}")))
+                    .track_focus(&id_focus)
+                    .tab_index(0)
+                    .w(px(190.0))
+                    .min_w(px(140.0))
+                    .max_w(px(220.0))
+                    .h(px(28.0))
+                    .px(px(9.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(7.0))
+                    .bg(rgba(t.surface))
+                    .border_1()
+                    .border_color(rgba(if is_focused {
+                        t.focus_indicator
+                    } else {
+                        t.border
+                    }))
+                    .cursor_text(),
+                t,
+                FocusPolicy::Always,
+            )
+            .on_click(cx.listener(move |_, _, window, cx| {
+                focus_for_click.focus(window);
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if !focus_for_keys.is_focused(window) {
+                    return;
+                }
+                if this.handle_text_field_key_down(ActiveTextField::SocialId(wid), event, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .child(id_display);
+
+            let id_input = TextInput::new(id_inner, id_focus, cx.entity());
+            let id_controls = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_end()
+                .gap(px(6.0))
+                .child(id_input)
+                .child(button_with_state(
+                    SharedString::from(format!("social-id-save-{wid}")),
+                    t,
+                    loc::t("AiUsageApiKeySave"),
+                    ButtonVariant::Primary,
+                    dirty,
+                    cx.listener(move |this, _, _, cx| {
+                        let next: String = this
+                            .social_id_buffers
+                            .get(wid)
+                            .map(|s| s.trim().chars().take(128).collect())
+                            .unwrap_or_default();
+                        if is_youtube {
+                            this.settings.youtube_channel_id.clone_from(&next);
+                        } else {
+                            this.settings.instagram_account_id.clone_from(&next);
+                        }
+                        let len = next.encode_utf16().count();
+                        this.social_id_buffers.insert(wid, next);
+                        this.social_id_selections.insert(wid, len..len);
+                        this.social_test_status.remove(wid);
+                        this.auto_save(cx);
+                    }),
+                ));
+
+            rows.push(if is_youtube {
+                self.target_row(
+                    "SocialYoutubeChannelLabel",
+                    t,
+                    Some("\u{E77B}"),
+                    loc::t("SocialYoutubeChannelLabel"),
+                    id_controls,
+                )
+            } else {
+                self.target_row(
+                    "SocialInstagramAccountLabel",
+                    t,
+                    Some("\u{E77B}"),
+                    loc::t("SocialInstagramAccountLabel"),
+                    id_controls,
+                )
+            });
+        }
+
+        if let Some(secret_focus) = self.social_secret_focus.get(wid).cloned() {
+            let raw_secret = self
+                .social_secret_buffers
+                .get(wid)
+                .map(String::as_str)
+                .unwrap_or("");
+            let is_focused = secret_focus.is_focused(window);
+            let has_input = !raw_secret.trim().is_empty();
+
+            let secret_display = if !raw_secret.is_empty() {
+                let masked = "•".repeat(raw_secret.chars().count());
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .text_size(px(fonts::scaled_size(12.0)))
+                            .text_color(rgba(t.text_primary))
+                            .child(masked),
+                    )
+                    .when(is_focused, |line| {
+                        line.child(crate::ui::text_input::blinking_caret(
+                            SharedString::from(format!("social-secret-caret-{wid}")),
+                            t.text_primary,
+                            is_focused,
+                        ))
+                    })
+            } else {
+                let placeholder = if has_secret {
+                    loc::t("AiUsageApiKeySaved")
+                } else {
+                    loc::t(secret_placeholder_key)
+                };
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_size(px(fonts::scaled_size(11.5)))
+                    .text_color(rgba(t.text_secondary))
+                    .child(placeholder)
+            };
+
+            let focus_for_click = secret_focus.clone();
+            let focus_for_keys = secret_focus.clone();
+            let secret_inner = apply_focus_ring(
+                div()
+                    .id(SharedString::from(format!("social-secret-input-{wid}")))
+                    .track_focus(&secret_focus)
+                    .tab_index(0)
+                    .w(px(190.0))
+                    .min_w(px(140.0))
+                    .max_w(px(220.0))
+                    .h(px(28.0))
+                    .px(px(9.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(7.0))
+                    .bg(rgba(t.surface))
+                    .border_1()
+                    .border_color(rgba(if is_focused {
+                        t.focus_indicator
+                    } else {
+                        t.border
+                    }))
+                    .cursor_text(),
+                t,
+                FocusPolicy::Always,
+            )
+            .on_click(cx.listener(move |_, _, window, cx| {
+                focus_for_click.focus(window);
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if !focus_for_keys.is_focused(window) {
+                    return;
+                }
+                if this.handle_text_field_key_down(ActiveTextField::SocialSecret(wid), event, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .child(secret_display);
+
+            let secret_input = TextInput::new(secret_inner, secret_focus, cx.entity());
+            let secret_controls = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_end()
+                .gap(px(6.0))
+                .child(secret_input)
+                .child(button_with_state(
+                    SharedString::from(format!("social-secret-save-{wid}")),
+                    t,
+                    loc::t("AiUsageApiKeySave"),
+                    ButtonVariant::Primary,
+                    has_input && !is_testing,
+                    cx.listener(move |this, _, _, cx| {
+                        let trimmed = this
+                            .social_secret_buffers
+                            .get(wid)
+                            .map(|s| s.trim().to_owned())
+                            .unwrap_or_default();
+                        if trimmed.is_empty() {
+                            return;
+                        }
+                        if widgets::telemetry::save_dpapi_secret(secret_key, &trimmed) {
+                            this.social_secret_buffers.remove(wid);
+                            this.social_secret_selections.remove(wid);
+                            this.social_test_status.remove(wid);
+                            notify_docks_reload();
+                            let target = if is_youtube {
+                                this.settings.youtube_channel_id.trim().to_owned()
+                            } else {
+                                this.settings.instagram_account_id.trim().to_owned()
+                            };
+                            if !target.is_empty() {
+                                this.social_testing.insert(wid);
+                                cx.notify();
+                                cx.spawn(async move |this, cx| {
+                                    let result = cx
+                                        .background_executor()
+                                        .spawn(async move {
+                                            widgets::telemetry::test_social_connection(wid, &target)
+                                        })
+                                        .await;
+                                    let _ = this.update(cx, |view, cx| {
+                                        view.social_testing.remove(wid);
+                                        view.social_test_status.insert(wid, result);
+                                        notify_docks_reload();
+                                        cx.notify();
+                                    });
+                                })
+                                .detach();
+                            } else {
+                                cx.notify();
+                            }
+                        } else {
+                            this.social_test_status
+                                .insert(wid, (false, loc::t("ErrorAiUsageApiKey")));
+                            cx.notify();
+                        }
+                    }),
+                ))
+                .child(button_with_state(
+                    SharedString::from(format!("social-secret-clear-{wid}")),
+                    t,
+                    loc::t("AiUsageApiKeyClear"),
+                    ButtonVariant::DangerSubtle,
+                    has_secret || !raw_secret.is_empty(),
+                    cx.listener(move |this, _, _, cx| {
+                        widgets::telemetry::clear_dpapi_secret(secret_key);
+                        this.social_secret_buffers.remove(wid);
+                        this.social_secret_selections.remove(wid);
+                        this.social_test_status.remove(wid);
+                        notify_docks_reload();
+                        cx.notify();
+                    }),
+                ));
+
+            rows.push(if is_youtube {
+                self.target_row(
+                    "SocialYoutubeApiKeyLabel",
+                    t,
+                    Some("\u{E8D7}"),
+                    loc::t("SocialYoutubeApiKeyLabel"),
+                    secret_controls,
+                )
+            } else {
+                self.target_row(
+                    "SocialInstagramTokenLabel",
+                    t,
+                    Some("\u{E8D7}"),
+                    loc::t("SocialInstagramTokenLabel"),
+                    secret_controls,
+                )
+            });
+        }
+
         rows
     }
 }
