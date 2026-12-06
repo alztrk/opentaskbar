@@ -716,6 +716,9 @@ impl WidgetRuntime {
             has_full_flyout,
         };
 
+        if let Some(widget) = telemetry::DeveloperWidget::from_id(id) {
+            return super::developer::island(widget, settings);
+        }
         if custom_widgets::is_custom(id) {
             let chip = custom_widgets::chip(id);
             let details = custom_widgets::details(id);

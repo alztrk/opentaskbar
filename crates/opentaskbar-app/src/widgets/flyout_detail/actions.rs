@@ -130,6 +130,36 @@ impl WidgetRuntime {
             }
         };
 
+        if let Some(widget) = telemetry::DeveloperWidget::from_id(id) {
+            let mut state = crate::widgets::developer::DeveloperFlyoutState::default();
+            let init = crate::widgets::developer::flyout_with_state(widget, settings, state);
+            show_live!(id, init, |ev| match ev {
+                LiveEvent::Click(action_id) => {
+                    match crate::widgets::developer::handle_flyout_click(
+                        widget,
+                        settings,
+                        &mut state,
+                        action_id,
+                    ) {
+                        crate::widgets::developer::DeveloperClickOutcome::OpenUrl(url) => {
+                            pins::launch(url);
+                            LiveOutcome::Close
+                        }
+                        crate::widgets::developer::DeveloperClickOutcome::Refresh
+                        | crate::widgets::developer::DeveloperClickOutcome::None => {
+                            LiveOutcome::Update(crate::widgets::developer::flyout_with_state(
+                                widget, settings, state,
+                            ))
+                        }
+                    }
+                }
+                _ => LiveOutcome::Update(crate::widgets::developer::flyout_with_state(
+                    widget, settings, state,
+                )),
+            });
+            return false;
+        }
+
         if custom_widgets::is_custom(id) {
             let init = custom_widgets::flyout(id).unwrap_or_else(|| FlyoutSpec {
                 atmosphere: None,

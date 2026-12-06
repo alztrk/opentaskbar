@@ -561,7 +561,7 @@ pub fn is_retired_ai_provider_widget(id: &str) -> bool {
 }
 
 /// All `DockWidgetService` IDs, including the hidden legacy aliases `Date` and `ShowDesktop`.
-pub const SUPPORTED_WIDGET_IDS: [&str; 26] = [
+pub const SUPPORTED_WIDGET_IDS: [&str; 33] = [
     "Clock",
     "Prayer",
     "Weather",
@@ -586,6 +586,13 @@ pub const SUPPORTED_WIDGET_IDS: [&str; 26] = [
     "KeyboardLayout",
     "Focus",
     "Screenshot",
+    "DevResend",
+    "DevLinear",
+    "DevSupabase",
+    "DevGitHubNotifications",
+    "DevGitHubActivity",
+    "DevGitHubOverview",
+    "DevLeetCode",
     "Date",
     "ShowDesktop",
 ];
@@ -922,6 +929,10 @@ pub struct DockSettings {
     #[serde(alias = "Widgets", deserialize_with = "deserialize_null_default")]
     pub enabled_widgets: Vec<String>,
     pub weather_city: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub supabase_project_ref: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub leetcode_username: String,
     // ---- Prayer Times widget (opt-in; empty location until the user picks one) ----
     /// ISO 3166-1 alpha-2 country code of the prayer location.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -1175,6 +1186,8 @@ impl Default for DockSettings {
             show_system_stats_widget: false,
             enabled_widgets: Vec::new(),
             weather_city: String::new(),
+            supabase_project_ref: String::new(),
+            leetcode_username: String::new(),
             prayer_country: String::new(),
             prayer_city: String::new(),
             prayer_method: None,

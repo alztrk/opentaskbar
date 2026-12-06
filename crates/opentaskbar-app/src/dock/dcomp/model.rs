@@ -370,6 +370,28 @@ pub enum WidgetChipSpec {
         /// Detail rows supplied by the widget for the Dynamic Island panel.
         details: Vec<(String, String)>,
     },
+    /// GitHub PR & Issues: `[GitHub icon] [PR icon + count] | [Issue icon + count]`.
+    GitHubPrIssues {
+        prs: String,
+        issues: String,
+        available: bool,
+    },
+    /// GitHub Stars: `[Star icon] [1.2k / +14] [mini amber growth sparkline]`.
+    GitHubStars {
+        stars: String,
+        delta: Option<String>,
+        /// Normalized `0.0..=1.0` cumulative growth points for the mini sparkline.
+        sparkline: Vec<f32>,
+        available: bool,
+    },
+    /// Pure 3x10 activity heatmap grid (GitHub Activity greens / LeetCode warm ambers, no text).
+    Heatmap {
+        palette: design::HeatmapPalette,
+        /// 30 recent days (oldest to newest), intensity level `0..=4`.
+        cells: [u8; 30],
+        /// Fallback detail lines for Dynamic Island when expanded.
+        summary_lines: Vec<(String, String)>,
+    },
 }
 
 pub type AiQuotaRow = (String, Option<f32>, Rgb, String);
@@ -715,6 +737,18 @@ impl WidgetChipSpec {
                     details.clone()
                 }
             }
+            Self::GitHubPrIssues { prs, issues, .. } => vec![
+                line("DeveloperOpenPulls", prs.clone()),
+                line("DeveloperOpenIssues", issues.clone()),
+            ],
+            Self::GitHubStars { stars, delta, .. } => {
+                let mut out = vec![line("DeveloperStars", stars.clone())];
+                if let Some(delta) = delta {
+                    out.push(line("DeveloperMonth", delta.clone()));
+                }
+                out
+            }
+            Self::Heatmap { summary_lines, .. } => summary_lines.clone(),
         }
     }
 }

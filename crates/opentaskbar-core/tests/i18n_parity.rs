@@ -23,7 +23,7 @@ const LANGS: &[&str] = &[
     "ru-RU", "tr-TR", "uk-UA", "zh-CN",
 ];
 
-const EXPECTED_KEY_COUNT: usize = 2064;
+const EXPECTED_KEY_COUNT: usize = 2124;
 
 const C3_NEW_KEYS: &[&str] = &[
     // Window picker and magnification labels.
@@ -363,8 +363,8 @@ const ENGLISH_IDENTICAL_BUDGET: &[(&str, usize)] = &[
     ("nl-NL", 248),
     ("pl-PL", 211),
     ("pt-BR", 222),
-    ("ru-RU", 67),
-    ("tr-TR", 53),
+    ("ru-RU", 71),
+    ("tr-TR", 57),
     ("uk-UA", 188),
     ("zh-CN", 193),
 ];

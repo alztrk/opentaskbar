@@ -1,0 +1,1068 @@
+//! Read-only developer API clients. Provider payloads and credentials stay out of logs.
+use std::collections::BTreeMap;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::{parse_civil_date, winhttp_developer_json};
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum DeveloperWidget {
+    Resend,
+    Linear,
+    Supabase,
+    GitHubNotifications,
+    GitHubActivity,
+    GitHubOverview,
+    LeetCode,
+}
+
+impl DeveloperWidget {
+    pub const ALL: [Self; 7] = [
+        Self::Resend,
+        Self::Linear,
+        Self::Supabase,
+        Self::GitHubNotifications,
+        Self::GitHubActivity,
+        Self::GitHubOverview,
+        Self::LeetCode,
+    ];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Resend => "dev_resend",
+            Self::Linear => "dev_linear",
+            Self::Supabase => "dev_supabase",
+            Self::GitHubNotifications => "dev_github_notifications",
+            Self::GitHubActivity => "dev_github_activity",
+            Self::GitHubOverview => "dev_github_overview",
+            Self::LeetCode => "dev_leetcode",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|widget| widget.id() == id)
+    }
+
+    pub const fn secret_key(self) -> Option<&'static str> {
+        match self {
+            Self::Resend => Some("dev_resend_api_key"),
+            Self::Linear => Some("dev_linear_api_key"),
+            Self::Supabase => Some("dev_supabase_token"),
+            Self::GitHubNotifications | Self::GitHubActivity | Self::GitHubOverview => {
+                Some("dev_github_token")
+            }
+            Self::LeetCode => None,
+        }
+    }
+
+    pub const fn group(self) -> Self {
+        match self {
+            Self::GitHubActivity | Self::GitHubOverview => Self::GitHubNotifications,
+            _ => self,
+        }
+    }
+
+    pub fn valid_account(self, account: &str) -> bool {
+        match self {
+            Self::Supabase => {
+                account.len() == 20 && account.bytes().all(|b| b.is_ascii_lowercase())
+            }
+            Self::LeetCode => {
+                !account.is_empty()
+                    && account.len() <= 64
+                    && account
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            }
+            _ => true,
+        }
+    }
+}
+
+pub fn valid_developer_secret(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 512
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+pub const HEATMAP_DOCK_DAYS: usize = 30;
+pub const HEATMAP_FLYOUT_DAYS: usize = 112; // 7 rows x 16 cols
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeveloperData {
+    Resend {
+        sent: u64,
+        delivered: u64,
+        statuses: BTreeMap<String, u64>,
+    },
+    Linear {
+        name: String,
+        assigned: u64,
+        started: u64,
+        issues: Vec<LinearIssue>,
+    },
+    Supabase {
+        name: String,
+        status: String,
+        project_ref: String,
+        requests: Option<u64>,
+    },
+    GitHubNotifications {
+        login: String,
+        open_prs: u64,
+        open_issues: u64,
+        prs: Vec<GitHubItem>,
+        issues: Vec<GitHubItem>,
+    },
+    GitHubActivity {
+        login: String,
+        today: u64,
+        week: u64,
+        month: u64,
+        year: u64,
+        streak: u64,
+        /// 30 recent days (oldest to newest), intensity level 0..=4 for the 3x10 dock grid.
+        dock_cells: [u8; HEATMAP_DOCK_DAYS],
+        /// 112 recent days (oldest to newest, 7 rows x 16 cols), intensity level 0..=4.
+        flyout_cells: Vec<u8>,
+    },
+    GitHubOverview {
+        login: String,
+        stars: u64,
+        day_growth: u64,
+        week_growth: u64,
+        month_growth: u64,
+        year_growth: u64,
+        day_series: Vec<u64>,
+        week_series: Vec<u64>,
+        month_series: Vec<u64>,
+        year_series: Vec<u64>,
+        top_repos: Vec<StarredRepo>,
+    },
+    LeetCode {
+        username: String,
+        solved: u64,
+        easy: u64,
+        medium: u64,
+        hard: u64,
+        streak: u64,
+        active: u64,
+        ranking: Option<u64>,
+        /// 30 recent days (oldest to newest), intensity level 0..=4 for the 3x10 dock grid.
+        dock_cells: [u8; HEATMAP_DOCK_DAYS],
+        /// 112 recent days (oldest to newest, 7 rows x 16 cols), intensity level 0..=4.
+        flyout_cells: Vec<u8>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct LinearIssue {
+    pub identifier: String,
+    pub title: String,
+    pub state: IssueState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct IssueState {
+    pub name: String,
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GitHubItem {
+    pub number: u64,
+    pub title: String,
+    pub repo: String,
+    pub url: String,
+    pub updated_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StarredRepo {
+    pub name: String,
+    pub url: String,
+    pub stars: u64,
+    pub recent_growth: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeveloperError {
+    Unconfigured,
+    Unauthorized,
+    Forbidden,
+    NotFound,
+    RateLimited(Duration),
+    Unavailable,
+    InvalidResponse,
+}
+
+type Result<T> = std::result::Result<T, DeveloperError>;
+use DeveloperError as Error;
+
+const DETAILS_LIMIT: usize = 7;
+const TOP_REPOS_LIMIT: usize = 6;
+const MAX_PAGES: usize = 100;
+const SECONDS_PER_DAY: i64 = 86_400;
+const GITHUB: &str = "api.github.com";
+const LINEAR: &str = "api.linear.app";
+const SUPABASE: &str = "api.supabase.com";
+
+const LINEAR_QUERY: &str = r#"query($after: String) {
+  viewer { name assignedIssues(first: 50, after: $after,
+    filter: { state: { type: { nin: ["completed", "canceled"] } } }) {
+    nodes { identifier title state { name type } priority }
+    pageInfo { hasNextPage endCursor }
+  } }
+}"#;
+
+const GITHUB_PR_ISSUES_QUERY: &str = r"{
+  viewer {
+    login
+    pullRequests(states: OPEN, first: 8, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      totalCount
+      nodes {
+        number
+        title
+        url
+        updatedAt
+        repository { nameWithOwner }
+      }
+    }
+    issues(states: OPEN, first: 8, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      totalCount
+      nodes {
+        number
+        title
+        url
+        updatedAt
+        repository { nameWithOwner }
+      }
+    }
+  }
+}";
+
+const ACTIVITY_QUERY: &str = "{ viewer { login contributionsCollection { contributionCalendar {
+    totalContributions weeks { contributionDays { date contributionCount contributionLevel } }
+} } } }";
+
+const STARS_FIRST_QUERY: &str = r"{
+  viewer {
+    login
+    repositories(
+      ownerAffiliations: OWNER
+      first: 30
+      orderBy: { field: STARGAZERS, direction: DESC }
+    ) {
+      nodes {
+        nameWithOwner
+        url
+        stargazerCount
+        stargazers(last: 50) {
+          edges { starredAt }
+        }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}";
+
+const STARS_NEXT_QUERY: &str = r"query($after: String) {
+  viewer {
+    repositories(
+      ownerAffiliations: OWNER
+      first: 100
+      after: $after
+      orderBy: { field: STARGAZERS, direction: DESC }
+    ) {
+      nodes { stargazerCount }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}";
+
+const LEETCODE_QUERY: &str = "query userProfile($username: String!) {
+  matchedUser(username: $username) {
+    username
+    profile { ranking }
+    submitStatsGlobal { acSubmissionNum { difficulty count } }
+    userCalendar { streak totalActiveDays submissionCalendar }
+  }
+}";
+
+fn checked_reply(reply: Option<(u32, String, Option<u32>)>) -> Result<Value> {
+    let (status, body, retry_after) = reply.ok_or(Error::Unavailable)?;
+    match status {
+        200..=299 => serde_json::from_str(&body).map_err(|_| Error::InvalidResponse),
+        401 => Err(Error::Unauthorized),
+        403 if retry_after.is_none() => Err(Error::Forbidden),
+        404 => Err(Error::NotFound),
+        403 | 429 => Err(Error::RateLimited(Duration::from_secs(u64::from(
+            retry_after.unwrap_or(300),
+        )))),
+        _ => Err(Error::Unavailable),
+    }
+}
+
+fn graphql_data(value: Value) -> Result<Value> {
+    if let Some(errors) = value.get("errors").and_then(Value::as_array)
+        && !errors.is_empty()
+    {
+        let code = errors[0]["extensions"]["code"]
+            .as_str()
+            .or_else(|| errors[0]["type"].as_str());
+        return Err(match code {
+            Some("RATELIMITED" | "RATE_LIMITED" | "RATE_LIMIT_EXCEEDED") => {
+                Error::RateLimited(Duration::from_mins(5))
+            }
+            Some("FORBIDDEN") => Error::Forbidden,
+            Some("UNAUTHENTICATED") => Error::Unauthorized,
+            _ => Error::InvalidResponse,
+        });
+    }
+    value
+        .get("data")
+        .filter(|data| data.is_object())
+        .cloned()
+        .ok_or(Error::InvalidResponse)
+}
+
+struct Client<'a> {
+    active: &'a dyn Fn() -> bool,
+    authorization: &'a str,
+}
+
+impl Client<'_> {
+    fn request(&self, host: &str, path: &str, body: Option<&str>) -> Result<Value> {
+        if !(self.active)() {
+            return Err(Error::Unavailable);
+        }
+        let mut headers = vec![("User-Agent", "OpenTaskbar")];
+        if !self.authorization.is_empty() {
+            headers.push(("Authorization", self.authorization));
+        }
+        if host == GITHUB {
+            headers.push(("Accept", "application/vnd.github+json"));
+        }
+        if body.is_some() {
+            headers.push(("Content-Type", "application/json"));
+        }
+        checked_reply(winhttp_developer_json(host, path, &headers, body))
+    }
+
+    fn graphql(&self, host: &str, query: &str, variables: Value) -> Result<Value> {
+        let payload = json!({ "query": query, "variables": variables });
+        let value = self.request(host, "/graphql", Some(&payload.to_string()))?;
+        graphql_data(value)
+    }
+}
+
+fn parse<T: serde::de::DeserializeOwned>(value: &Value) -> Result<T> {
+    T::deserialize(value).map_err(|_| Error::InvalidResponse)
+}
+
+fn parse_day(date: &str) -> Option<i64> {
+    let (year, month, day) = parse_civil_date(date)?;
+    Some(opentaskbar_core::days_from_civil(
+        year,
+        month as i64,
+        day as i64,
+    ))
+}
+
+fn parse_utc_timestamp(timestamp: &str) -> Option<i64> {
+    let (date, time) = timestamp.split_once(['T', ' '])?;
+    let (hours, remainder) = time.split_once(':')?;
+    let (minutes, seconds) = remainder.split_once(':')?;
+    // UTC ("+00", "+00:00" or "Z"), optionally with fractional seconds.
+    let seconds = seconds
+        .strip_suffix('Z')
+        .or_else(|| seconds.strip_suffix("+00:00"))
+        .or_else(|| seconds.strip_suffix("+00"))?;
+    let hours: i64 = hours.parse().ok()?;
+    let minutes: i64 = minutes.parse().ok()?;
+    let seconds: i64 = seconds.split('.').next()?.parse().ok()?;
+    if !(0..24).contains(&hours) || !(0..60).contains(&minutes) || !(0..60).contains(&seconds) {
+        return None;
+    }
+    Some(parse_day(date)? * SECONDS_PER_DAY + hours * 3600 + minutes * 60 + seconds)
+}
+
+/// Maps daily activity counts into GitHub/LeetCode 5-step heatmap levels (`0..=4`).
+pub fn quantize_heatmap_levels(counts: &[u64]) -> Vec<u8> {
+    let max = counts.iter().copied().max().unwrap_or(0);
+    if max == 0 {
+        return vec![0; counts.len()];
+    }
+    let scale = max.max(4);
+    counts
+        .iter()
+        .map(|&count| {
+            if count == 0 {
+                0
+            } else {
+                let ratio = (count as f64 / scale as f64).clamp(0.0, 1.0);
+                if ratio <= 0.25 {
+                    1
+                } else if ratio <= 0.50 {
+                    2
+                } else if ratio <= 0.75 {
+                    3
+                } else {
+                    4
+                }
+            }
+        })
+        .collect()
+}
+
+fn parse_contribution_level(level: Option<&str>) -> Option<u8> {
+    match level? {
+        "NONE" => Some(0),
+        "FIRST_QUARTILE" => Some(1),
+        "SECOND_QUARTILE" => Some(2),
+        "THIRD_QUARTILE" => Some(3),
+        "FOURTH_QUARTILE" => Some(4),
+        _ => None,
+    }
+}
+
+fn slice_dock_cells(flyout_cells: &[u8]) -> [u8; HEATMAP_DOCK_DAYS] {
+    let mut dock = [0u8; HEATMAP_DOCK_DAYS];
+    let take = flyout_cells.len().min(HEATMAP_DOCK_DAYS);
+    let src_start = flyout_cells.len().saturating_sub(take);
+    let dst_start = HEATMAP_DOCK_DAYS - take;
+    dock[dst_start..].copy_from_slice(&flyout_cells[src_start..]);
+    dock
+}
+
+#[derive(Deserialize)]
+struct Email {
+    id: String,
+    created_at: String,
+    last_event: String,
+}
+
+#[derive(Deserialize)]
+struct EmailPage {
+    data: Vec<Email>,
+    has_more: bool,
+}
+
+#[derive(Default)]
+struct EmailMetrics {
+    sent: u64,
+    delivered: u64,
+    statuses: BTreeMap<String, u64>,
+}
+
+impl EmailMetrics {
+    fn add_page(&mut self, page: &EmailPage, now: i64) -> Result<bool> {
+        let cutoff = now - 7 * SECONDS_PER_DAY;
+        let mut reached_cutoff = false;
+        for email in &page.data {
+            let timestamp =
+                parse_utc_timestamp(&email.created_at).ok_or(Error::InvalidResponse)?;
+            if timestamp < cutoff {
+                reached_cutoff = true;
+            } else if timestamp <= now
+                && !matches!(
+                    email.last_event.as_str(),
+                    "scheduled" | "canceled" | "failed"
+                )
+            {
+                self.sent += 1;
+                self.delivered += u64::from(matches!(
+                    email.last_event.as_str(),
+                    "delivered" | "opened" | "clicked" | "complained"
+                ));
+                *self.statuses.entry(email.last_event.clone()).or_default() += 1;
+            }
+        }
+        Ok(reached_cutoff)
+    }
+}
+
+fn fetch_resend(client: &Client<'_>, now: i64) -> Result<DeveloperData> {
+    let mut metrics = EmailMetrics::default();
+    let mut path = "/emails?limit=100".to_owned();
+    for _ in 0..MAX_PAGES {
+        let page: EmailPage = parse(&client.request("api.resend.com", &path, None)?)?;
+        if metrics.add_page(&page, now)? || !page.has_more {
+            return Ok(DeveloperData::Resend {
+                sent: metrics.sent,
+                delivered: metrics.delivered,
+                statuses: metrics.statuses,
+            });
+        }
+        let id = &page.data.last().ok_or(Error::InvalidResponse)?.id;
+        if !valid_developer_secret(id) {
+            return Err(Error::InvalidResponse);
+        }
+        path = format!("/emails?limit=100&after={id}");
+        // Resend's default quota is two requests per second per team.
+        std::thread::sleep(Duration::from_millis(550));
+    }
+    Err(Error::Unavailable)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PageInfo {
+    has_next_page: bool,
+    end_cursor: Option<String>,
+}
+
+impl PageInfo {
+    fn next(self) -> Result<Option<String>> {
+        if self.has_next_page {
+            self.end_cursor
+                .filter(|cursor| !cursor.is_empty())
+                .map(Some)
+                .ok_or(Error::InvalidResponse)
+        } else {
+            Ok(None)
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Connection<T> {
+    nodes: Vec<T>,
+    page_info: PageInfo,
+}
+
+fn add_linear_page(
+    page: Connection<LinearIssue>,
+    assigned: &mut u64,
+    started: &mut u64,
+    issues: &mut Vec<LinearIssue>,
+) -> Result<Option<String>> {
+    *assigned += page.nodes.len() as u64;
+    *started += page
+        .nodes
+        .iter()
+        .filter(|issue| issue.state.kind == "started")
+        .count() as u64;
+    issues.extend(
+        page.nodes
+            .into_iter()
+            .take(DETAILS_LIMIT.saturating_sub(issues.len())),
+    );
+    page.page_info.next()
+}
+
+fn fetch_linear(client: &Client<'_>) -> Result<DeveloperData> {
+    let (mut assigned, mut started, mut issues) = (0, 0, Vec::new());
+    let mut after = None;
+    for _ in 0..MAX_PAGES {
+        let data = client.graphql(LINEAR, LINEAR_QUERY, json!({ "after": after }))?;
+        let viewer = &data["viewer"];
+        after = add_linear_page(
+            parse(&viewer["assignedIssues"])?,
+            &mut assigned,
+            &mut started,
+            &mut issues,
+        )?;
+        if after.is_none() {
+            return Ok(DeveloperData::Linear {
+                name: parse(&viewer["name"])?,
+                assigned,
+                started,
+                issues,
+            });
+        }
+    }
+    Err(Error::Unavailable)
+}
+
+fn supabase_requests(response: &Value) -> Result<u64> {
+    let rows = response["result"]
+        .as_array()
+        .ok_or(Error::InvalidResponse)?;
+    let mut total = 0u64;
+    for row in rows {
+        for field in [
+            "total_auth_requests",
+            "total_realtime_requests",
+            "total_rest_requests",
+            "total_storage_requests",
+        ] {
+            let count: u64 = parse(&row[field])?;
+            total = total.checked_add(count).ok_or(Error::InvalidResponse)?;
+        }
+    }
+    Ok(total)
+}
+
+fn supabase_project(
+    project: &Value,
+    project_ref: &str,
+    requests: Option<u64>,
+) -> Result<DeveloperData> {
+    Ok(DeveloperData::Supabase {
+        name: parse(&project["name"])?,
+        status: parse(&project["status"])?,
+        project_ref: project_ref.to_owned(),
+        requests,
+    })
+}
+
+fn optional_analytics(response: Result<Value>) -> Result<Option<u64>> {
+    match response {
+        Ok(value) => supabase_requests(&value).map(Some),
+        Err(Error::Forbidden | Error::NotFound) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn fetch_supabase(client: &Client<'_>, project_ref: &str) -> Result<DeveloperData> {
+    let path = format!("/v1/projects/{project_ref}");
+    let project = client.request(SUPABASE, &path, None)?;
+    let requests = optional_analytics(client.request(
+        SUPABASE,
+        &format!("{path}/analytics/endpoints/usage.api-counts?interval=1day"),
+        None,
+    ))?;
+    supabase_project(&project, project_ref, requests)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawGitHubRepoRef {
+    name_with_owner: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawGitHubNode {
+    number: u64,
+    title: String,
+    url: String,
+    #[serde(default)]
+    updated_at: String,
+    repository: RawGitHubRepoRef,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawGitHubItemConnection {
+    total_count: u64,
+    nodes: Vec<Option<RawGitHubNode>>,
+}
+
+fn parse_github_items(conn: &Value) -> Result<(u64, Vec<GitHubItem>)> {
+    let parsed: RawGitHubItemConnection = parse(conn)?;
+    let items = parsed
+        .nodes
+        .into_iter()
+        .flatten()
+        .take(8)
+        .map(|node| GitHubItem {
+            number: node.number,
+            title: node.title,
+            repo: node.repository.name_with_owner,
+            url: node.url,
+            updated_at: node.updated_at,
+        })
+        .collect();
+    Ok((parsed.total_count, items))
+}
+
+fn github_pr_issues(data: &Value) -> Result<DeveloperData> {
+    let viewer = &data["viewer"];
+    let login: String = parse(&viewer["login"])?;
+    let (open_prs, prs) = parse_github_items(&viewer["pullRequests"])?;
+    let (open_issues, issues) = parse_github_items(&viewer["issues"])?;
+    Ok(DeveloperData::GitHubNotifications {
+        login,
+        open_prs,
+        open_issues,
+        prs,
+        issues,
+    })
+}
+
+fn activity(data: &Value, current_day: i64) -> Result<DeveloperData> {
+    let viewer = &data["viewer"];
+    let calendar = viewer
+        .pointer("/contributionsCollection/contributionCalendar")
+        .ok_or(Error::InvalidResponse)?;
+    let weeks = calendar["weeks"]
+        .as_array()
+        .ok_or(Error::InvalidResponse)?;
+    let mut days: BTreeMap<i64, (u64, Option<u8>)> = BTreeMap::new();
+    for week in weeks {
+        for day in week["contributionDays"]
+            .as_array()
+            .ok_or(Error::InvalidResponse)?
+        {
+            let date: String = parse(&day["date"])?;
+            let number = parse_day(&date).ok_or(Error::InvalidResponse)?;
+            if number <= current_day {
+                let count: u64 = parse(&day["contributionCount"])?;
+                let level = parse_contribution_level(day["contributionLevel"].as_str());
+                days.insert(number, (count, level));
+            }
+        }
+    }
+    let today = days.get(&current_day).map_or(0, |(count, _)| *count);
+    let sum_last = |span: i64| -> u64 {
+        days.range((current_day - (span - 1))..=current_day)
+            .map(|(_, (count, _))| *count)
+            .sum()
+    };
+    let week = sum_last(7);
+    let month = sum_last(30);
+    let year = calendar
+        .get("totalContributions")
+        .and_then(Value::as_u64)
+        .unwrap_or_else(|| sum_last(365));
+    // A day with no contributions yet leaves yesterday's streak intact.
+    let streak_start = current_day - i64::from(today == 0);
+    let streak = (0..days.len())
+        .take_while(|offset| {
+            days.get(&(streak_start - *offset as i64))
+                .is_some_and(|(count, _)| *count > 0)
+        })
+        .count() as u64;
+
+    let window_start = current_day - (HEATMAP_FLYOUT_DAYS as i64 - 1);
+    let mut raw_counts = Vec::with_capacity(HEATMAP_FLYOUT_DAYS);
+    let mut explicit_levels = Vec::with_capacity(HEATMAP_FLYOUT_DAYS);
+    let mut any_explicit = false;
+    for offset in 0..HEATMAP_FLYOUT_DAYS as i64 {
+        let day_num = window_start + offset;
+        let (count, level) = days.get(&day_num).copied().unwrap_or((0, None));
+        raw_counts.push(count);
+        if level.is_some() {
+            any_explicit = true;
+        }
+        explicit_levels.push(level);
+    }
+    let quantized = quantize_heatmap_levels(&raw_counts);
+    let flyout_cells: Vec<u8> = if any_explicit {
+        explicit_levels
+            .into_iter()
+            .zip(quantized)
+            .map(|(explicit, fallback)| explicit.unwrap_or(fallback))
+            .collect()
+    } else {
+        quantized
+    };
+    let dock_cells = slice_dock_cells(&flyout_cells);
+
+    Ok(DeveloperData::GitHubActivity {
+        login: parse(&viewer["login"])?,
+        today,
+        week,
+        month,
+        year,
+        streak,
+        dock_cells,
+        flyout_cells,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StarEdge {
+    starred_at: String,
+}
+
+#[derive(Deserialize)]
+struct StargazerEdges {
+    edges: Vec<StarEdge>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StarredRepoNode {
+    name_with_owner: String,
+    url: String,
+    stargazer_count: u64,
+    #[serde(default)]
+    stargazers: Option<StargazerEdges>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CountOnlyRepo {
+    stargazer_count: u64,
+}
+
+fn cumulative_growth_series(
+    timestamps: &[i64],
+    now: i64,
+    window_secs: i64,
+    buckets: usize,
+) -> (u64, Vec<u64>) {
+    let start = now - window_secs;
+    let mut per_bucket = vec![0u64; buckets];
+    let mut total = 0u64;
+    for &ts in timestamps {
+        if ts > start && ts <= now {
+            total += 1;
+            let elapsed = (ts - start - 1).max(0);
+            let idx = ((elapsed * buckets as i64) / window_secs)
+                .clamp(0, buckets as i64 - 1) as usize;
+            per_bucket[idx] += 1;
+        }
+    }
+    let mut running = 0u64;
+    let series = per_bucket
+        .into_iter()
+        .map(|delta| {
+            running += delta;
+            running
+        })
+        .collect();
+    (total, series)
+}
+
+#[derive(Default)]
+struct StarsAccumulator {
+    login: String,
+    stars: u64,
+    timestamps: Vec<i64>,
+    repos: Vec<StarredRepo>,
+}
+
+impl StarsAccumulator {
+    fn add_first_page(&mut self, data: &Value, now: i64) -> Result<Option<String>> {
+        let viewer = &data["viewer"];
+        self.login = parse(&viewer["login"])?;
+        let page: Connection<Option<StarredRepoNode>> = parse(&viewer["repositories"])?;
+        let month_cutoff = now - 30 * SECONDS_PER_DAY;
+        for node in page.nodes.into_iter().flatten() {
+            self.stars += node.stargazer_count;
+            let mut recent_growth = 0u64;
+            if let Some(stargazers) = node.stargazers {
+                for edge in stargazers.edges {
+                    if let Some(ts) = parse_utc_timestamp(&edge.starred_at)
+                        && ts <= now
+                    {
+                        self.timestamps.push(ts);
+                        if ts > month_cutoff {
+                            recent_growth += 1;
+                        }
+                    }
+                }
+            }
+            self.repos.push(StarredRepo {
+                name: node.name_with_owner,
+                url: node.url,
+                stars: node.stargazer_count,
+                recent_growth,
+            });
+        }
+        page.page_info.next()
+    }
+
+    fn add_count_page(&mut self, data: &Value) -> Result<Option<String>> {
+        let page: Connection<Option<CountOnlyRepo>> = parse(&data["viewer"]["repositories"])?;
+        self.stars += page
+            .nodes
+            .into_iter()
+            .flatten()
+            .map(|repo| repo.stargazer_count)
+            .sum::<u64>();
+        page.page_info.next()
+    }
+
+    fn finish(mut self, now: i64) -> DeveloperData {
+        let (day_growth, day_series) =
+            cumulative_growth_series(&self.timestamps, now, SECONDS_PER_DAY, 12);
+        let (week_growth, week_series) =
+            cumulative_growth_series(&self.timestamps, now, 7 * SECONDS_PER_DAY, 7);
+        let (month_growth, month_series) =
+            cumulative_growth_series(&self.timestamps, now, 30 * SECONDS_PER_DAY, 15);
+        let (year_growth, year_series) =
+            cumulative_growth_series(&self.timestamps, now, 365 * SECONDS_PER_DAY, 12);
+        self.repos.sort_by(|a, b| {
+            b.recent_growth
+                .cmp(&a.recent_growth)
+                .then_with(|| b.stars.cmp(&a.stars))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        self.repos.truncate(TOP_REPOS_LIMIT);
+        DeveloperData::GitHubOverview {
+            login: self.login,
+            stars: self.stars,
+            day_growth,
+            week_growth,
+            month_growth,
+            year_growth,
+            day_series,
+            week_series,
+            month_series,
+            year_series,
+            top_repos: self.repos,
+        }
+    }
+}
+
+fn fetch_github_stars(client: &Client<'_>, now: i64) -> Result<DeveloperData> {
+    let mut acc = StarsAccumulator::default();
+    let first = client.graphql(GITHUB, STARS_FIRST_QUERY, json!({}))?;
+    let mut after = acc.add_first_page(&first, now)?;
+    for _ in 1..MAX_PAGES {
+        let Some(cursor) = after else {
+            return Ok(acc.finish(now));
+        };
+        let data = client.graphql(GITHUB, STARS_NEXT_QUERY, json!({ "after": cursor }))?;
+        after = acc.add_count_page(&data)?;
+    }
+    if after.is_none() {
+        Ok(acc.finish(now))
+    } else {
+        Err(Error::Unavailable)
+    }
+}
+
+fn parse_submission_calendar(value: &Value) -> BTreeMap<i64, u64> {
+    let mut by_day: BTreeMap<i64, u64> = BTreeMap::new();
+    let owned_map;
+    let map = match value {
+        Value::String(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return by_day;
+            }
+            let Ok(Value::Object(parsed)) = serde_json::from_str::<Value>(trimmed) else {
+                return by_day;
+            };
+            owned_map = parsed;
+            &owned_map
+        }
+        Value::Object(map) => map,
+        _ => return by_day,
+    };
+    for (ts_str, count_val) in map {
+        if let (Ok(ts), Some(count)) = (ts_str.parse::<i64>(), count_val.as_u64()) {
+            let day = ts.div_euclid(SECONDS_PER_DAY);
+            *by_day.entry(day).or_default() += count;
+        }
+    }
+    by_day
+}
+
+fn leetcode(data: &Value, current_day: i64) -> Result<DeveloperData> {
+    let profile = data.get("matchedUser").ok_or(Error::InvalidResponse)?;
+    if profile.is_null() {
+        return Err(Error::NotFound);
+    }
+    let counts = profile
+        .pointer("/submitStatsGlobal/acSubmissionNum")
+        .and_then(Value::as_array)
+        .ok_or(Error::InvalidResponse)?;
+    let get_count = |difficulty: &str| {
+        counts
+            .iter()
+            .find(|item| item["difficulty"].as_str() == Some(difficulty))
+            .map_or(Ok(0), |item| parse(&item["count"]))
+    };
+    let calendar = &profile["userCalendar"];
+    let ranking = profile
+        .pointer("/profile/ranking")
+        .and_then(Value::as_u64)
+        .filter(|&rank| rank > 0);
+    let submissions = parse_submission_calendar(&calendar["submissionCalendar"]);
+    let window_start = current_day - (HEATMAP_FLYOUT_DAYS as i64 - 1);
+    let daily_counts: Vec<u64> = (0..HEATMAP_FLYOUT_DAYS as i64)
+        .map(|offset| submissions.get(&(window_start + offset)).copied().unwrap_or(0))
+        .collect();
+    let flyout_cells = quantize_heatmap_levels(&daily_counts);
+    let dock_cells = slice_dock_cells(&flyout_cells);
+
+    Ok(DeveloperData::LeetCode {
+        username: parse(&profile["username"])?,
+        solved: get_count("All")?,
+        easy: get_count("Easy")?,
+        medium: get_count("Medium")?,
+        hard: get_count("Hard")?,
+        streak: parse(&calendar["streak"])?,
+        active: parse(&calendar["totalActiveDays"])?,
+        ranking,
+        dock_cells,
+        flyout_cells,
+    })
+}
+
+/// Fetches one provider group, respecting a provider-wide cooldown after any rate-limited
+/// response. The caller can cancel between HTTPS requests.
+pub fn fetch_developer_group(
+    widgets: &[DeveloperWidget],
+    account: &str,
+    active: &dyn Fn() -> bool,
+) -> Vec<(DeveloperWidget, Result<DeveloperData>)> {
+    use DeveloperWidget as Widget;
+    let Some(&first) = widgets.first() else {
+        return Vec::new();
+    };
+    let secret = first.secret_key().and_then(super::read_dpapi_secret);
+    if !first.valid_account(account)
+        || (first.secret_key().is_some() && !secret.as_deref().is_some_and(valid_developer_secret))
+    {
+        return widgets
+            .iter()
+            .map(|&widget| (widget, Err(Error::Unconfigured)))
+            .collect();
+    }
+    let token = secret.as_deref().unwrap_or_default();
+    let authorization = match first {
+        Widget::LeetCode => String::new(),
+        Widget::Linear => token.to_owned(),
+        _ => format!("Bearer {token}"),
+    };
+    let client = Client {
+        active,
+        authorization: &authorization,
+    };
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let current_day = now.div_euclid(SECONDS_PER_DAY);
+
+    let mut cooldown: Option<Duration> = None;
+    let mut results = Vec::with_capacity(widgets.len());
+    for &widget in widgets {
+        let result = if let Some(delay) = cooldown {
+            Err(Error::RateLimited(delay))
+        } else {
+            match widget {
+                Widget::Resend => fetch_resend(&client, now),
+                Widget::Linear => fetch_linear(&client),
+                Widget::Supabase => fetch_supabase(&client, account),
+                Widget::GitHubNotifications => client
+                    .graphql(GITHUB, GITHUB_PR_ISSUES_QUERY, json!({}))
+                    .and_then(|data| github_pr_issues(&data)),
+                Widget::GitHubActivity => client
+                    .graphql(GITHUB, ACTIVITY_QUERY, json!({}))
+                    .and_then(|data| activity(&data, current_day)),
+                Widget::GitHubOverview => fetch_github_stars(&client, now),
+                Widget::LeetCode => client
+                    .graphql(
+                        "leetcode.com",
+                        LEETCODE_QUERY,
+                        json!({ "username": account }),
+                    )
+                    .and_then(|data| leetcode(&data, current_day)),
+            }
+        };
+        if let Err(Error::RateLimited(delay)) = &result {
+            cooldown = Some(*delay);
+        }
+        results.push((widget, result));
+    }
+    results
+}
+
+#[cfg(test)]
+mod tests;

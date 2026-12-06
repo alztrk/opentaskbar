@@ -497,6 +497,18 @@ pub enum FlyoutBlock {
     },
     /// `WeatherWidget` / `NetSpeedWidget` 2-column metric tiles (`SurfaceSelected`, `r=8`).
     MetricTiles(Vec<(String, String)>),
+    /// 2-column stat cards with leading tinted Segoe Fluent Icon badge (`(glyph, tint, label, value)`).
+    IconMetricTiles(Vec<(u16, Rgb, String, String)>),
+    /// Contribution/submission heatmap grid (`rows` x `cols`, column-major oldest-left to newest-right).
+    HeatmapGrid {
+        label: String,
+        palette: crate::design::HeatmapPalette,
+        rows: u8,
+        cols: u8,
+        cells: Vec<u8>,
+        less_label: String,
+        more_label: String,
+    },
     /// `KeyboardLayoutWidget` selectable row: short-code badge pill + full display name.
     BadgeRow {
         id: u32,

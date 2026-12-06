@@ -143,6 +143,7 @@ pub use telemetry::{
 pub use widget_snapshot::{POLL_TTL, WidgetPollSnapshot};
 
 mod chips;
+pub(crate) mod developer;
 mod flyout_detail;
 mod format;
 mod island;

@@ -385,6 +385,48 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
     // Widgets — inline card settings
     const WIDGET_SETTINGS: &[(&str, &str, &str, &str, &str)] = &[
         (
+            "dev_resend",
+            "AiUsageApiKeyLabel",
+            "WidgetDevResend",
+            "dev_resend_api_key",
+            "resend api key token",
+        ),
+        (
+            "dev_linear",
+            "AiUsageApiKeyLabel",
+            "WidgetDevLinear",
+            "dev_linear_api_key",
+            "linear api key token",
+        ),
+        (
+            "dev_supabase",
+            "DeveloperAccessToken",
+            "WidgetDevSupabase",
+            "dev_supabase_token",
+            "supabase api key pat token",
+        ),
+        (
+            "dev_supabase",
+            "DeveloperProjectRef",
+            "WidgetDevSupabase",
+            "supabase_project_ref",
+            "supabase project ref id",
+        ),
+        (
+            "dev_github_notifications",
+            "DeveloperGitHubToken",
+            "WidgetDevGitHub",
+            "dev_github_token",
+            "github pr pull requests issues stars activity api key pat token",
+        ),
+        (
+            "dev_leetcode",
+            "DeveloperUsername",
+            "WidgetDevLeetCode",
+            "leetcode_username",
+            "leetcode user username account",
+        ),
+        (
             "clock",
             "ClockFormat24Hour",
             "WidgetClock",

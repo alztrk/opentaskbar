@@ -1000,6 +1000,177 @@ impl FlyoutState<'_> {
                         }
                         y += rows * tile_h + (rows - 1).max(0) * gap + s(6.0);
                     }
+                    FlyoutBlock::IconMetricTiles(tiles) => {
+                        let rows = tiles.len().div_ceil(2) as i32;
+                        let tile_h = s(50.0);
+                        let tile_hf = tile_h as f32;
+                        let gap = s(8.0);
+                        let tw = ((content_w - gap) / 2).max(s(80.0));
+                        let twf = tw as f32;
+                        let well = sf(28.0);
+                        for (i, (glyph, tint, lbl, val)) in tiles.iter().enumerate() {
+                            let is_full_last = tiles.len() % 2 == 1 && i + 1 == tiles.len();
+                            let col = if is_full_last { 0 } else { (i % 2) as i32 };
+                            let row = (i / 2) as i32;
+                            let l = (pad + col * (tw + gap)) as f32;
+                            let w = if is_full_last { content_wf } else { twf };
+                            let t = (y + row * (tile_h + gap)) as f32;
+                            d2d.fill_rrect_bordered(
+                                l,
+                                t,
+                                l + w,
+                                t + tile_hf,
+                                card_r,
+                                card_bg,
+                                subtle_border,
+                                1.0,
+                            );
+                            let icon_rgb = system_ink.unwrap_or(*tint);
+                            let well_l = l + sf(9.0);
+                            let well_t = t + (tile_hf - well) * 0.5;
+                            d2d.fill_rrect(
+                                well_l,
+                                well_t,
+                                well_l + well,
+                                well_t + well,
+                                sf(7.0),
+                                d2d_rgba(icon_rgb, if is_dark { 0.16 } else { 0.13 }),
+                            );
+                            let ch = char::from_u32(u32::from(*glyph)).unwrap_or('\u{E943}');
+                            d2d.draw_glyph(
+                                ch,
+                                d2d_rect(well_l, well_t, well_l + well, well_t + well),
+                                sf(13.0),
+                                d2d_rgba(icon_rgb, 1.0),
+                            );
+                            let text_l = well_l + well + sf(9.0);
+                            let text_r = (l + w - sf(8.0)).max(text_l + sf(20.0));
+                            d2d.draw_text(
+                                lbl,
+                                d2d_rect(text_l, t + sf(7.0), text_r, t + sf(22.0)),
+                                sf(10.5),
+                                DWRITE_FONT_WEIGHT_MEDIUM,
+                                TextAlign::Left,
+                                muted_fg,
+                                false,
+                            );
+                            d2d.draw_text(
+                                val,
+                                d2d_rect(text_l, t + sf(22.0), text_r, t + tile_hf - sf(6.0)),
+                                sf(13.5),
+                                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                                TextAlign::Left,
+                                text_fg,
+                                true,
+                            );
+                        }
+                        y += rows * tile_h + (rows - 1).max(0) * gap + s(6.0);
+                    }
+                    FlyoutBlock::HeatmapGrid {
+                        label,
+                        palette,
+                        rows,
+                        cols,
+                        cells,
+                        less_label,
+                        more_label,
+                    } => {
+                        let (cell_px, gap_px, card_h, total_h) =
+                            heatmap_grid_metrics_px(*rows, *cols, content_w, dpi);
+                        d2d.draw_text(
+                            label,
+                            d2d_rect(pad_f, yf, pad_f + content_wf, yf + sf(18.0)),
+                            sf(12.0),
+                            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                            TextAlign::Left,
+                            text_fg,
+                            false,
+                        );
+                        let card_top = yf + sf(22.0);
+                        let card_hf = card_h as f32;
+                        d2d.fill_rrect_bordered(
+                            pad_f,
+                            card_top,
+                            pad_f + content_wf,
+                            card_top + card_hf,
+                            card_r,
+                            card_bg,
+                            subtle_border,
+                            1.0,
+                        );
+                        let rows_i = usize::from((*rows).max(1));
+                        let cols_i = usize::from((*cols).max(1));
+                        let cell_f = cell_px as f32;
+                        let gap_f = gap_px as f32;
+                        let grid_w =
+                            cols_i as f32 * cell_f + (cols_i.saturating_sub(1)) as f32 * gap_f;
+                        let grid_h =
+                            rows_i as f32 * cell_f + (rows_i.saturating_sub(1)) as f32 * gap_f;
+                        let ox = pad_f + (content_wf - grid_w) * 0.5;
+                        let oy = card_top + sf(10.0);
+                        let cr = (cell_f * 0.24).clamp(sf(1.5), sf(3.5));
+                        for col in 0..cols_i {
+                            for row in 0..rows_i {
+                                let idx = col * rows_i + row;
+                                let level = cells.get(idx).copied().unwrap_or(0).min(4);
+                                let (rgb, alpha) = palette.level_rgba(level, is_dark);
+                                let x = ox + col as f32 * (cell_f + gap_f);
+                                let cy_cell = oy + row as f32 * (cell_f + gap_f);
+                                d2d.fill_rrect(
+                                    x,
+                                    cy_cell,
+                                    x + cell_f,
+                                    cy_cell + cell_f,
+                                    cr,
+                                    d2d_rgba(rgb, alpha),
+                                );
+                            }
+                        }
+                        // Right-aligned Less [0][1][2][3][4] More legend.
+                        let legend_y = oy + grid_h + sf(8.0);
+                        let legend_h = sf(14.0);
+                        let sw = sf(9.0);
+                        let sw_gap = sf(3.0);
+                        let swatches_w = 5.0 * sw + 4.0 * sw_gap;
+                        let more_w = sf(44.0);
+                        let less_w = sf(44.0);
+                        let right_edge = (ox + grid_w).min(pad_f + content_wf - sf(10.0));
+                        let more_l = right_edge - more_w;
+                        let sw_l = more_l - sf(4.0) - swatches_w;
+                        let less_l = sw_l - sf(4.0) - less_w;
+                        d2d.draw_text(
+                            less_label,
+                            d2d_rect(less_l, legend_y, sw_l - sf(4.0), legend_y + legend_h),
+                            sf(9.5),
+                            DWRITE_FONT_WEIGHT_NORMAL,
+                            TextAlign::Right,
+                            muted_fg,
+                            false,
+                        );
+                        let sw_top = legend_y + (legend_h - sw) * 0.5;
+                        for level in 0..=4u8 {
+                            let (rgb, alpha) = palette.level_rgba(level, is_dark);
+                            let sx = sw_l + f32::from(level) * (sw + sw_gap);
+                            d2d.fill_rrect(
+                                sx,
+                                sw_top,
+                                sx + sw,
+                                sw_top + sw,
+                                sf(2.0),
+                                d2d_rgba(rgb, alpha),
+                            );
+                        }
+                        d2d.draw_text(
+                            more_label,
+                            d2d_rect(more_l, legend_y, right_edge, legend_y + legend_h),
+                            sf(9.5),
+                            DWRITE_FONT_WEIGHT_NORMAL,
+                            TextAlign::Left,
+                            muted_fg,
+                            false,
+                        );
+                        y += total_h;
+                    }
                     FlyoutBlock::BadgeRow {
                         id,
                         code,

@@ -451,6 +451,27 @@ pub fn audio_slider_section_height_px(compact: bool, dpi: f32) -> i32 {
     }
 }
 
+/// Shared pixel geometry for `FlyoutBlock::HeatmapGrid` so layout, culling, and painting stay exact.
+#[must_use]
+pub fn heatmap_grid_metrics_px(
+    rows: u8,
+    cols: u8,
+    content_w: i32,
+    dpi: f32,
+) -> (i32, i32, i32, i32) {
+    let s = |v: f32| (v * dpi).round() as i32;
+    let pad_in = s(10.0);
+    let inner_w = (content_w - pad_in * 2).max(s(64.0));
+    let gap = s(3.0).max(2);
+    let rows_i = i32::from(rows.max(1));
+    let cols_i = i32::from(cols.max(1));
+    let cell = ((inner_w - gap * (cols_i - 1)) / cols_i).clamp(s(6.0), s(16.0));
+    let grid_h = rows_i * cell + (rows_i - 1).max(0) * gap;
+    let card_h = pad_in + grid_h + s(8.0) + s(14.0) + pad_in;
+    let total_h = s(22.0) + card_h + s(6.0);
+    (cell, gap, card_h, total_h)
+}
+
 #[must_use]
 pub fn block_height_px_for_width(block: &FlyoutBlock, dpi: f32, content_w: i32) -> i32 {
     let s = |v: f32| (v * dpi).round() as i32;
@@ -467,6 +488,13 @@ pub fn block_height_px_for_width(block: &FlyoutBlock, dpi: f32, content_w: i32) 
         FlyoutBlock::MetricTiles(tiles) => {
             let rows = tiles.len().div_ceil(2) as i32;
             rows * s(48.0) + (rows - 1).max(0) * s(8.0) + s(6.0)
+        }
+        FlyoutBlock::IconMetricTiles(tiles) => {
+            let rows = tiles.len().div_ceil(2) as i32;
+            rows * s(50.0) + (rows - 1).max(0) * s(8.0) + s(6.0)
+        }
+        FlyoutBlock::HeatmapGrid { rows, cols, .. } => {
+            heatmap_grid_metrics_px(*rows, *cols, content_w, dpi).3
         }
         FlyoutBlock::BadgeRow { .. } => s(38.0) + s(4.0),
         FlyoutBlock::StatusHeader { .. } => s(28.0) + s(6.0),
@@ -662,6 +690,15 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                 let tile_h = s(48.0);
                 let gap = s(8.0);
                 y += rows * tile_h + (rows - 1).max(0) * gap + s(6.0);
+            }
+            FlyoutBlock::IconMetricTiles(tiles) => {
+                let rows = tiles.len().div_ceil(2) as i32;
+                let tile_h = s(50.0);
+                let gap = s(8.0);
+                y += rows * tile_h + (rows - 1).max(0) * gap + s(6.0);
+            }
+            FlyoutBlock::HeatmapGrid { rows, cols, .. } => {
+                y += heatmap_grid_metrics_px(*rows, *cols, content_w, dpi).3;
             }
             FlyoutBlock::BadgeRow { id, .. } => {
                 let h = s(38.0);

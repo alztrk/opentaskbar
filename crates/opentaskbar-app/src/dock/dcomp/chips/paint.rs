@@ -2532,6 +2532,267 @@ impl DcompEngine {
                     primary_format: &fmt_11_b_l,
                     secondary_format: &fmt_11_l,
                 })?,
+                WidgetChipSpec::GitHubPrIssues {
+                    prs,
+                    issues,
+                    available,
+                } => {
+                    draw_card(border_rgb)?;
+                    let pad = 9.0_f32;
+                    let logo_sz = 14.0_f32;
+                    let _ = design::brand_paths::draw_brand_logo(
+                        &self.d2d_factory,
+                        dc,
+                        "dev_github_notifications",
+                        rect(pad, cy - logo_sz * 0.5, pad + logo_sz, cy + logo_sz * 0.5),
+                        pal.text_primary,
+                        if *available { 0.96 } else { 0.65 },
+                    );
+                    let pr_col = if *available {
+                        if is_dark { (0x3f, 0xb9, 0x50) } else { (0x1a, 0x7f, 0x37) }
+                    } else {
+                        pal.text_secondary
+                    };
+                    let issue_col = if *available {
+                        if is_dark { (0x58, 0xa6, 0xff) } else { (0x09, 0x69, 0xda) }
+                    } else {
+                        pal.text_secondary
+                    };
+                    let rx = pad + logo_sz + 7.0;
+                    let right = (width_dips - pad).max(rx + 40.0);
+                    let div_x = rx + (right - rx) * 0.5;
+                    let icon_sz = 11.5_f32;
+                    let text_brush = if *available { &p_brush } else { &s_brush };
+                    let _ = design::brand_paths::draw_path_data_logo(
+                        &self.d2d_factory,
+                        dc,
+                        design::brand_paths::GITHUB_PR_PATH,
+                        rect(rx, cy - icon_sz * 0.5, rx + icon_sz, cy + icon_sz * 0.5),
+                        pr_col,
+                        0.98,
+                    );
+                    draw_text(
+                        prs,
+                        &fmt_12_b_l,
+                        rect(rx + icon_sz + 3.5, 0.0, (div_x - 4.0).max(rx + icon_sz + 8.0), height_dips),
+                        text_brush,
+                    );
+                    draw_vdiv(div_x, (height_dips - 16.0).max(12.0));
+                    let ix = div_x + 5.5;
+                    let _ = design::brand_paths::draw_path_data_logo(
+                        &self.d2d_factory,
+                        dc,
+                        design::brand_paths::GITHUB_ISSUE_PATH,
+                        rect(ix, cy - icon_sz * 0.5, ix + icon_sz, cy + icon_sz * 0.5),
+                        issue_col,
+                        0.98,
+                    );
+                    draw_text(
+                        issues,
+                        &fmt_12_b_l,
+                        rect(ix + icon_sz + 3.5, 0.0, right.max(ix + icon_sz + 8.0), height_dips),
+                        text_brush,
+                    );
+                }
+                WidgetChipSpec::GitHubStars {
+                    stars,
+                    delta,
+                    sparkline,
+                    available,
+                } => {
+                    draw_card(border_rgb)?;
+                    let pad = 9.0_f32;
+                    let star_col = if is_dark {
+                        (0xfb, 0xbf, 0x24)
+                    } else {
+                        (0xd9, 0x77, 0x06)
+                    };
+                    let delta_col = if is_dark {
+                        (0x3f, 0xb9, 0x50)
+                    } else {
+                        (0x1a, 0x7f, 0x37)
+                    };
+                    let star_sz = 13.5_f32;
+                    let _ = design::brand_paths::draw_path_data_logo(
+                        &self.d2d_factory,
+                        dc,
+                        design::brand_paths::GITHUB_STAR_PATH,
+                        rect(pad, cy - star_sz * 0.5, pad + star_sz, cy + star_sz * 0.5),
+                        if *available { star_col } else { pal.text_secondary },
+                        0.98,
+                    );
+                    let show_spark = width_dips >= 112.0;
+                    let sw = if show_spark {
+                        (width_dips * 0.34).clamp(36.0, 52.0)
+                    } else {
+                        0.0
+                    };
+                    let sx = width_dips - pad - sw;
+                    let tx = pad + star_sz + 5.5;
+                    let text_right = if show_spark {
+                        (sx - 6.0).max(tx + 24.0)
+                    } else {
+                        (width_dips - pad).max(tx + 24.0)
+                    };
+                    let text_brush = if *available { &p_brush } else { &s_brush };
+                    if let Some(delta_text) = delta {
+                        let positive = delta_text.starts_with('+') && delta_text != "+0";
+                        let delta_brush = if positive {
+                            dc.CreateSolidColorBrush(
+                                &color_rgba(delta_col.0, delta_col.1, delta_col.2, 0.98),
+                                None,
+                            )?
+                        } else {
+                            s_brush.clone()
+                        };
+                        draw_text(
+                            stars,
+                            &fmt_12_b_l,
+                            rect(tx, (cy - 13.5).max(1.0), text_right, cy + 1.0),
+                            text_brush,
+                        );
+                        draw_text(
+                            delta_text,
+                            &fmt_10_b_l,
+                            rect(tx, cy - 0.5, text_right, (cy + 13.5).min(height_dips - 1.0)),
+                            &delta_brush,
+                        );
+                    } else {
+                        draw_text(
+                            stars,
+                            &fmt_12_b_l,
+                            rect(tx, 0.0, text_right, height_dips),
+                            text_brush,
+                        );
+                    }
+                    if show_spark {
+                        let sy = 6.0_f32;
+                        let sh = (height_dips - 12.0).max(14.0);
+                        let lane_rr = rrect(sx, sy, sx + sw, sy + sh, 4.0);
+                        let lane_bg = dc.CreateSolidColorBrush(
+                            &if is_dark {
+                                color_rgba(0xff, 0xff, 0xff, 0.045)
+                            } else {
+                                color_rgba(0x00, 0x00, 0x00, 0.04)
+                            },
+                            None,
+                        )?;
+                        dc.FillRoundedRectangle(&lane_rr, &lane_bg);
+                        if !sparkline.is_empty() {
+                            let pts: Vec<Vector2> = if sparkline.len() >= 2 {
+                                let n = sparkline.len();
+                                sparkline
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, &v)| Vector2 {
+                                        X: sx + 2.0 + (i as f32 / (n - 1) as f32) * (sw - 4.0),
+                                        Y: (sy + sh - 2.5) - v.clamp(0.0, 1.0) * (sh - 5.5),
+                                    })
+                                    .collect()
+                            } else {
+                                let y = (sy + sh - 2.5) - sparkline[0].clamp(0.0, 1.0) * (sh - 5.5);
+                                vec![
+                                    Vector2 { X: sx + 2.0, Y: y },
+                                    Vector2 { X: sx + sw - 2.0, Y: y },
+                                ]
+                            };
+                            let build_path = |closed: bool| -> Result<windows::Win32::Graphics::Direct2D::ID2D1PathGeometry> {
+                                let path = self.d2d_factory.CreatePathGeometry()?;
+                                let sink = path.Open()?;
+                                sink.BeginFigure(
+                                    pts[0],
+                                    if closed {
+                                        windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_BEGIN_FILLED
+                                    } else {
+                                        D2D1_FIGURE_BEGIN_HOLLOW
+                                    },
+                                );
+                                for pair in pts.windows(2) {
+                                    let (p0, p1) = (pair[0], pair[1]);
+                                    let mx = (p0.X + p1.X) * 0.5;
+                                    sink.AddBezier(&windows::Win32::Graphics::Direct2D::Common::D2D1_BEZIER_SEGMENT {
+                                        point1: Vector2 { X: mx, Y: p0.Y },
+                                        point2: Vector2 { X: mx, Y: p1.Y },
+                                        point3: p1,
+                                    });
+                                }
+                                if closed {
+                                    let tip = *pts.last().unwrap_or(&pts[0]);
+                                    sink.AddLine(Vector2 { X: tip.X, Y: sy + sh - 2.0 });
+                                    sink.AddLine(Vector2 { X: pts[0].X, Y: sy + sh - 2.0 });
+                                    sink.EndFigure(windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_END_CLOSED);
+                                } else {
+                                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                                }
+                                sink.Close()?;
+                                Ok(path.into())
+                            };
+                            let area = build_path(true)?;
+                            let area_b = linear_grad_brush(
+                                dc,
+                                (sx, sy),
+                                (sx, sy + sh),
+                                &[
+                                    (0.0, color_rgba(star_col.0, star_col.1, star_col.2, 0.34)),
+                                    (1.0, color_rgba(star_col.0, star_col.1, star_col.2, 0.03)),
+                                ],
+                            )?;
+                            dc.FillGeometry(&area, &area_b, None);
+                            let line = build_path(false)?;
+                            let line_b = dc.CreateSolidColorBrush(
+                                &color_rgba(star_col.0, star_col.1, star_col.2, 0.98),
+                                None,
+                            )?;
+                            dc.DrawGeometry(&line, &line_b, 1.45, Some(&stroke));
+                            if let Some(&tip) = pts.last() {
+                                dc.FillEllipse(
+                                    &D2D1_ELLIPSE {
+                                        point: tip,
+                                        radiusX: 1.6,
+                                        radiusY: 1.6,
+                                    },
+                                    &line_b,
+                                );
+                            }
+                        }
+                    }
+                }
+                WidgetChipSpec::Heatmap { palette, cells, .. } => {
+                    draw_card(border_rgb)?;
+                    const ROWS: usize = 3;
+                    const COLS: usize = 10;
+                    let gap = 2.2_f32;
+                    let avail_w = (width_dips - 14.0).max(20.0);
+                    let avail_h = (height_dips - 12.0).max(12.0);
+                    let cell = ((avail_w - gap * (COLS as f32 - 1.0)) / COLS as f32)
+                        .min((avail_h - gap * (ROWS as f32 - 1.0)) / ROWS as f32)
+                        .clamp(4.0, 9.0);
+                    let grid_w = cell * COLS as f32 + gap * (COLS as f32 - 1.0);
+                    let grid_h = cell * ROWS as f32 + gap * (ROWS as f32 - 1.0);
+                    let ox = (width_dips - grid_w) * 0.5;
+                    let oy = (height_dips - grid_h) * 0.5;
+                    let cr = (cell * 0.24).clamp(1.2, 2.2);
+                    let mut brushes = Vec::with_capacity(5);
+                    for level in 0..=4u8 {
+                        let (rgb, alpha) = palette.level_rgba(level, is_dark);
+                        brushes.push(dc.CreateSolidColorBrush(
+                            &color_rgba(rgb.0, rgb.1, rgb.2, alpha),
+                            None,
+                        )?);
+                    }
+                    for col in 0..COLS {
+                        for row in 0..ROWS {
+                            let idx = col * ROWS + row;
+                            let level = usize::from(cells[idx].min(4));
+                            let x = ox + col as f32 * (cell + gap);
+                            let y = oy + row as f32 * (cell + gap);
+                            dc.FillRoundedRectangle(
+                                &rrect(x, y, x + cell, y + cell, cr),
+                                &brushes[level],
+                            );
+                        }
+                    }
+                }
             }
             Ok(())
         })
