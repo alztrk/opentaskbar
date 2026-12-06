@@ -14,7 +14,7 @@ const LANGS: [&str; 14] = [
     "ru-RU", "tr-TR", "uk-UA", "zh-CN",
 ];
 const EXPECTED_REFERENCE_KEYS: usize = 1046;
-const EXPECTED_RUST_KEYS: usize = 2064;
+const EXPECTED_RUST_KEYS: usize = 2116;
 
 const REQUIRED: &[&str] = &[
     "HudNumLockOn",
@@ -252,8 +252,8 @@ const ENGLISH_IDENTICAL_BUDGET: [(&str, usize); 13] = [
     ("nl-NL", 248),
     ("pl-PL", 211),
     ("pt-BR", 222),
-    ("ru-RU", 67),
-    ("tr-TR", 53),
+    ("ru-RU", 68),
+    ("tr-TR", 54),
     ("uk-UA", 188),
     ("zh-CN", 193),
 ];

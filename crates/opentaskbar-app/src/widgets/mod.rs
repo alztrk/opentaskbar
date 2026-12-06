@@ -27,9 +27,14 @@ pub mod ai_flyout;
 pub mod catalog_ops;
 pub mod custom_widgets;
 pub mod focus_break;
+mod local_store;
 mod media_flyout;
 pub mod registry;
+pub mod reminders;
+pub mod shutdown_timer;
 pub mod speedtest;
+pub mod sticky_notes;
+mod system_info;
 pub mod widget_icons;
 pub mod widget_screenshot;
 
@@ -130,8 +135,10 @@ pub use registry::{
     weather_width_dips, widget_descriptor, widget_has_flyout, widget_has_inline_settings,
     widget_layout, widget_name,
 };
-#[allow(unused_imports)]
-pub use speedtest::{STREAM_COUNT, SpeedTestController, SpeedTestResult, SpeedTestState};
+pub use speedtest::{
+    NET_SPEED_TEST_SERVER_SETTING, SpeedTestChoice, SpeedTestController, SpeedTestServer,
+    SpeedTestState,
+};
 #[allow(unused_imports)]
 pub use telemetry::{
     WeatherKind, active_keyboard_code, active_keyboard_hkl, adjust_audio_volume, day_progress_for,

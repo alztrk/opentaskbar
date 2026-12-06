@@ -24,6 +24,7 @@ const EXPECTED_BUILTIN_CATALOG_WIDGETS: &[(&str, &str)] = &[
     ("quicksettings", "Media & Controls"),
     ("keyboard", "Media & Controls"),
     ("focus", "Productivity"),
+    ("stickynotes", "Productivity"),
     ("screenshot", "Productivity"),
 ];
 
@@ -709,6 +710,8 @@ fn direct_clicks_open_flyout_for_all_flyout_widgets() {
             "{id} should open its flyout on direct click"
         );
     }
+    // The flyout opener refuses widgets the registry marks flyout-free.
+    assert!(widget_has_flyout("netspeed"));
     assert!(!widget_has_flyout("bluetoothbattery"));
     assert_eq!(
         runtime.handle_direct_click_with_launcher(
@@ -1368,7 +1371,14 @@ fn clock_and_weather_atmospheres_reach_chips_and_flyout_specs() {
         Some(SurfaceAtmosphere::Clock(_))
     ));
     assert!(matches!(
-        WidgetRuntime::build_calendar_spec(2026, 12, None).atmosphere,
+        WidgetRuntime::build_calendar_spec(
+            2026,
+            12,
+            None,
+            &reminders::ReminderBook::default(),
+            None
+        )
+        .atmosphere,
         Some(SurfaceAtmosphere::Clock(_))
     ));
     assert_eq!(

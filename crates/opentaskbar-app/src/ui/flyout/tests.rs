@@ -42,6 +42,7 @@ fn keyboard_actions_respect_target_type_and_live_slider_values() {
                 ratio: 0.5,
                 muted: false,
                 mute_id: 5,
+                device_id: None,
                 slider_id: 3,
                 icon: None,
                 compact: false,
@@ -120,6 +121,7 @@ fn audio_slider_section_emits_draggable_slider_targets() {
         ratio: 0.5,
         muted: false,
         mute_id: slider_id - 1,
+        device_id: None,
         slider_id,
         icon: None,
         compact,
@@ -146,6 +148,37 @@ fn audio_slider_section_emits_draggable_slider_targets() {
             "compact={compact}: missing mute hit target"
         );
     }
+}
+
+#[test]
+fn only_sections_with_a_device_id_get_a_device_header_target() {
+    // Regression: Quick Settings (mute id 4) had no device header target, so its
+    // output device could not be changed; the target used to depend on mute ids.
+    let block = |mute_id: u32, device_id: Option<u32>| FlyoutBlock::AudioSliderSection {
+        label: "Volume".to_owned(),
+        device_name: "Speakers".to_owned(),
+        value_text: "50%".to_owned(),
+        ratio: 0.5,
+        muted: false,
+        mute_id,
+        device_id,
+        slider_id: 10,
+        icon: None,
+        compact: false,
+    };
+    let targets_of = |section: FlyoutBlock| {
+        let spec = FlyoutSpec {
+            atmosphere: None,
+            title: String::new(),
+            subtitle: None,
+            width_dips: 320.0,
+            blocks: vec![section],
+        };
+        layout_flyout(&spec, 320, 1.0).2
+    };
+    let ids = |section| targets_of(section).iter().map(|t| t.id).collect::<Vec<_>>();
+    assert_eq!(ids(block(4, Some(11))), [11, 4, 10]);
+    assert_eq!(ids(block(1, None)), [1, 10]);
 }
 
 #[test]
@@ -687,6 +720,7 @@ fn live_tick_keeps_the_navigated_calendar_month() {
             next_month_id: 4,
             next_year_id: 5,
             day_id_base: 100,
+            marked_cells: 0,
         };
     let current = FlyoutSpec {
         atmosphere: None,
@@ -977,6 +1011,22 @@ fn seek_drag_uses_start_and_end_events_for_the_media_timeline() {
 }
 
 #[test]
+fn marquee_rests_scrolls_to_the_end_and_starts_over() {
+    use super::marquee_offset_dips;
+    let at = |ms: u64| marquee_offset_dips(30.0, Duration::from_millis(ms));
+    let near = |ms: u64, dips: f32| (at(ms) - dips).abs() < 0.01;
+    // Rests at the start, then scrolls 30 DIPs a second.
+    assert!(near(0, 0.0) && near(700, 0.0));
+    assert!(near(1300, 15.0));
+    // Rests at the end, then starts over.
+    assert!(near(1900, 30.0) && near(2500, 30.0));
+    assert!(near(2700, 0.0));
+    // A label that fits never moves.
+    assert_eq!(marquee_offset_dips(0.0, Duration::from_secs(3)), 0.0);
+    assert_eq!(marquee_offset_dips(f32::NAN, Duration::from_secs(3)), 0.0);
+}
+
+#[test]
 fn wheel_stepping_clamps_and_ignores_no_op_moves() {
     use super::wheel_next_ratio;
 
@@ -996,4 +1046,79 @@ fn wheel_stepping_clamps_and_ignores_no_op_moves() {
         Some((10, 0.01))
     );
     assert_eq!(FlyoutOptions::default().wheel_slider, None);
+}
+
+#[test]
+fn check_rows_get_a_tick_target_and_a_draggable_row_target() {
+    let row = |n: u32| FlyoutBlock::CheckRow {
+        id: 200 + n,
+        check_id: 300 + n,
+        delete_id: 400 + n,
+        group: 1,
+        text: format!("item {n}"),
+        done: n == 0,
+        active: false,
+    };
+    let spec = FlyoutSpec {
+        atmosphere: None,
+        title: String::new(),
+        subtitle: None,
+        width_dips: 300.0,
+        blocks: vec![row(0), row(1), row(2)],
+    };
+    let (_, _, targets) = layout_flyout(&spec, 300, 1.0);
+    let ids: Vec<(u32, Option<u32>)> = targets.iter().map(|t| (t.id, t.drag_group)).collect();
+    assert_eq!(
+        ids,
+        [
+            (300, None),
+            (400, None),
+            (200, Some(1)),
+            (301, None),
+            (401, None),
+            (201, Some(1)),
+            (302, None),
+            (402, None),
+            (202, Some(1)),
+        ]
+    );
+    // Row, delete button and tick box sit side by side, left to right.
+    assert_eq!(targets[2].rect.right, targets[1].rect.left);
+    assert_eq!(targets[1].rect.right, targets[0].rect.left);
+    assert_eq!(super::layout::group_rows(&targets, 1).len(), 3);
+    assert_eq!(super::layout::group_rows(&targets, 2).len(), 0);
+}
+
+#[test]
+fn a_dragged_row_lands_past_the_rows_whose_middle_it_crosses() {
+    use super::{reorder_drop_index, reorder_line_y};
+    // Three 40 px rows, 4 px apart.
+    let rows = [(0, 40), (44, 84), (88, 128)];
+    // Dragging the first row down.
+    assert_eq!(reorder_drop_index(&rows, 0, 10), 0);
+    assert_eq!(reorder_drop_index(&rows, 0, 70), 1);
+    assert_eq!(reorder_drop_index(&rows, 0, 500), 2);
+    // Dragging the last row up.
+    assert_eq!(reorder_drop_index(&rows, 2, 100), 2);
+    assert_eq!(reorder_drop_index(&rows, 2, 50), 1);
+    assert_eq!(reorder_drop_index(&rows, 2, -20), 0);
+    // The line sits in the gap the row would drop into.
+    assert_eq!(reorder_line_y(&rows, 0, 0, 4), None);
+    assert_eq!(reorder_line_y(&rows, 0, 2, 4), Some(130));
+    assert_eq!(reorder_line_y(&rows, 2, 0, 4), Some(-2));
+    assert_eq!(reorder_line_y(&rows, 2, 1, 4), Some(42));
+    assert_eq!(reorder_line_y(&rows, 0, 3, 4), None);
+}
+
+#[test]
+fn a_long_check_row_grows_so_its_whole_text_shows() {
+    use super::layout::check_row_height_px;
+    let short = check_row_height_px("milk", 1.0, 268);
+    let long = check_row_height_px(
+        &"OpenTaskbar'ı geliştir ve sorunlarını çöz, sonra PR aç ".repeat(2),
+        1.0,
+        268,
+    );
+    assert_eq!(short, 38);
+    assert!(long > short);
 }
