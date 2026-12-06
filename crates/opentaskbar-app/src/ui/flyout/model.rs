@@ -331,6 +331,27 @@ fn spec_timer_is_running(spec: &FlyoutSpec) -> bool {
     })
 }
 
+/// Delay until the next live tick. The 1 s cadence lands just after each
+/// wall-clock second (`subsec_ms` into the current one), so clocks drawn on it
+/// never show a second twice or skip one; faster cadences run as they are.
+#[must_use]
+pub const fn live_tick_delay_ms(interval: u32, subsec_ms: u32) -> u32 {
+    if interval == LIVE_TICK_MS {
+        LIVE_TICK_MS - (subsec_ms % 1000) + 15
+    } else {
+        interval
+    }
+}
+
+/// [`live_tick_delay_ms`] for the current moment.
+#[must_use]
+pub fn live_tick_delay_now(interval: u32) -> u32 {
+    let subsec = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.subsec_millis());
+    live_tick_delay_ms(interval, subsec)
+}
+
 /// Live tick interval for a live flyout showing `spec`: a running centisecond
 /// display (active stopwatch) repaints at [`LIVE_FAST_TICK_MS`] so the
 /// hundredths stay live; every other live flyout keeps the 1 s cadence.
@@ -396,6 +417,12 @@ pub enum LiveEvent {
     SeekEnd {
         id: u32,
         ratio: Option<f32>,
+    },
+    /// A row of drag group `group` was dragged from index `from` to index `to`.
+    Reorder {
+        group: u32,
+        from: usize,
+        to: usize,
     },
     /// Text input committed with Enter (numeric inputs are clamped to their bounds).
     TextCommit {
@@ -479,6 +506,8 @@ pub enum FlyoutBlock {
         next_year_id: u32,
         /// Clickable day cell IDs are `day_id_base + cell_index` (`0..42`).
         day_id_base: u32,
+        /// Bit `cell_index` is set for a day cell that carries a reminder dot.
+        marked_cells: u64,
     },
     /// `AudioWidget` Output/Input/App mixer card.
     /// When `compact` is false, renders a channel header + unified device card with inline mute & slider.
@@ -491,6 +520,9 @@ pub enum FlyoutBlock {
         ratio: f32,
         muted: bool,
         mute_id: u32,
+        /// Click id of the device header, which opens a device picker; `None` when the
+        /// section has no device to change.
+        device_id: Option<u32>,
         slider_id: u32,
         icon: Option<FlyoutIcon>,
         compact: bool,
@@ -502,6 +534,18 @@ pub enum FlyoutBlock {
         id: u32,
         code: String,
         title: String,
+        active: bool,
+    },
+    /// Checklist item: its text (`id`), then a delete button (`delete_id`) and a
+    /// tick box (`check_id`) on the right. Rows sharing `group` can be dragged
+    /// into a new order, reported as `LiveEvent::Reorder`.
+    CheckRow {
+        id: u32,
+        check_id: u32,
+        delete_id: u32,
+        group: u32,
+        text: String,
+        done: bool,
         active: bool,
     },
     /// `AiUsageWidget.SectionHeader`: title + status dot + right dashboard button.
@@ -611,7 +655,14 @@ pub enum FlyoutBlock {
     },
 
     Separator,
+    /// Muted note; long text wraps onto more lines.
     Note(String),
+    /// A small muted label above a value that wraps instead of being cut, for
+    /// long values such as hardware names.
+    InfoRow {
+        label: String,
+        value: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -658,6 +709,13 @@ mod live_tick_tests {
             LIVE_FAST_TICK_MS
         );
         assert_eq!(live_tick_ms_for_spec(&stopwatch_spec(false)), LIVE_TICK_MS);
+        // The 1 s cadence lands 15 ms past the next second; fast ticks are untouched.
+        assert_eq!(live_tick_delay_ms(LIVE_TICK_MS, 0), 1015);
+        assert_eq!(live_tick_delay_ms(LIVE_TICK_MS, 990), 25);
+        assert_eq!(
+            live_tick_delay_ms(LIVE_FAST_TICK_MS, 500),
+            LIVE_FAST_TICK_MS
+        );
     }
 
     #[test]

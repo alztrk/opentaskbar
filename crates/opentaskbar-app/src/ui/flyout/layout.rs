@@ -1,6 +1,9 @@
 // Legacy Win32/DirectComposition/GPUI FFI glue; new unsafe blocks must carry SAFETY comments.
 #![allow(clippy::undocumented_unsafe_blocks)]
 use crate::ui::flyout::*;
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+};
 
 #[derive(Clone, Copy)]
 pub struct HitTarget {
@@ -12,6 +15,9 @@ pub struct HitTarget {
     pub(crate) is_seek: bool,
     /// C2 `TextInput`: click focuses an in-place editor.
     pub(crate) is_text: bool,
+    /// Rows sharing a group can be dragged into a new order (`LiveEvent::Reorder`);
+    /// their order in the target list is their order in the group.
+    pub(crate) drag_group: Option<u32>,
 }
 
 impl HitTarget {
@@ -27,6 +33,7 @@ impl HitTarget {
             is_slider: false,
             is_seek: false,
             is_text: false,
+            drag_group: None,
         }
     }
 
@@ -38,6 +45,7 @@ impl HitTarget {
             is_slider: true,
             is_seek,
             is_text: false,
+            drag_group: None,
         }
     }
 
@@ -49,6 +57,14 @@ impl HitTarget {
             is_slider: false,
             is_seek: false,
             is_text: true,
+            drag_group: None,
+        }
+    }
+
+    pub(crate) const fn reorderable(id: u32, group: u32, rect: RECT) -> Self {
+        Self {
+            drag_group: Some(group),
+            ..Self::click(id, rect)
         }
     }
 }
@@ -152,6 +168,60 @@ pub fn wheel_next_ratio(current: f32, step: f32, wheel_delta: i16) -> Option<f32
     let current = current.clamp(0.0, 1.0);
     let next = (current + step * f32::from(wheel_delta) / 120.0).clamp(0.0, 1.0);
     (next.is_finite() && (next - current).abs() > f32::EPSILON).then_some(next)
+}
+
+/// `(top, bottom)` of each row of a drag group, in content pixels.
+pub(crate) fn group_rows(targets: &[HitTarget], group: u32) -> Vec<(i32, i32)> {
+    targets
+        .iter()
+        .filter(|target| target.drag_group == Some(group))
+        .map(|target| (target.rect.top, target.rect.bottom))
+        .collect()
+}
+
+/// Where row `from` lands when dropped at content `y`: the number of other rows
+/// whose middle is above the pointer.
+pub fn reorder_drop_index(rows: &[(i32, i32)], from: usize, y: i32) -> usize {
+    rows.iter()
+        .enumerate()
+        .filter(|&(index, &(top, bottom))| index != from && (top + bottom) / 2 < y)
+        .count()
+}
+
+/// Content y of the line that shows where row `from` would land at index `to`;
+/// `None` when it would not move.
+pub fn reorder_line_y(rows: &[(i32, i32)], from: usize, to: usize, gap: i32) -> Option<i32> {
+    let &(top, bottom) = rows.get(to)?;
+    match to.cmp(&from) {
+        std::cmp::Ordering::Less => Some(top - gap / 2),
+        std::cmp::Ordering::Greater => Some(bottom + gap / 2),
+        std::cmp::Ordering::Equal => None,
+    }
+}
+
+/// How far a pressed row must move before it is dragged rather than clicked.
+pub(crate) const ROW_DRAG_THRESHOLD_DIPS: f32 = 4.0;
+
+/// Width of a `CheckRow`'s tick box hit area, at the row's right edge.
+pub(crate) const CHECK_BOX_HIT_DIPS: f32 = 38.0;
+/// Width of a `CheckRow`'s delete button hit area, just left of the tick box.
+pub(crate) const CHECK_DELETE_HIT_DIPS: f32 = 30.0;
+
+/// How long a scrolling label rests at each end before moving on.
+const MARQUEE_HOLD_SECS: f32 = 0.8;
+/// How fast a scrolling label moves, in DIPs per second.
+const MARQUEE_DIPS_PER_SEC: f32 = 30.0;
+
+/// How far a hovered label that is `overflow` DIPs too wide has scrolled left after
+/// `elapsed`: it rests at the start, scrolls to its end, rests there and starts over.
+pub fn marquee_offset_dips(overflow: f32, elapsed: Duration) -> f32 {
+    if !overflow.is_finite() || overflow <= 0.0 {
+        return 0.0;
+    }
+    let travel = overflow / MARQUEE_DIPS_PER_SEC;
+    let cycle = travel + 2.0 * MARQUEE_HOLD_SECS;
+    let at = elapsed.as_secs_f32() % cycle;
+    ((at - MARQUEE_HOLD_SECS) * MARQUEE_DIPS_PER_SEC).clamp(0.0, overflow)
 }
 
 #[inline]
@@ -469,6 +539,7 @@ pub fn block_height_px_for_width(block: &FlyoutBlock, dpi: f32, content_w: i32) 
             rows * s(48.0) + (rows - 1).max(0) * s(8.0) + s(6.0)
         }
         FlyoutBlock::BadgeRow { .. } => s(38.0) + s(4.0),
+        FlyoutBlock::CheckRow { text, .. } => check_row_height_px(text, dpi, content_w) + s(4.0),
         FlyoutBlock::StatusHeader { .. } => s(28.0) + s(6.0),
         FlyoutBlock::ToggleGrid(tiles) => {
             let (cols, _) = toggle_grid_layout(content_w, s(8.0), s(80.0));
@@ -513,8 +584,104 @@ pub fn block_height_px_for_width(block: &FlyoutBlock, dpi: f32, content_w: i32) 
             }
         }
         FlyoutBlock::Separator => s(14.0),
-        FlyoutBlock::Note(_) => s(24.0),
+        FlyoutBlock::Note(text) => note_height_px(text, dpi, content_w),
+        FlyoutBlock::InfoRow { value, .. } => info_row_height_px(value, dpi, content_w),
     }
+}
+
+/// Base text sizes (before the user's font size) of a `Note`, an `InfoRow`
+/// label and an `InfoRow` value, in DIPs.
+pub const NOTE_TEXT_DIPS: f32 = 11.5;
+pub const INFO_LABEL_TEXT_DIPS: f32 = 11.0;
+pub const INFO_VALUE_TEXT_DIPS: f32 = 12.5;
+pub const NOTE_TEXT_WEIGHT: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_NORMAL;
+pub const INFO_VALUE_TEXT_WEIGHT: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_SEMI_BOLD;
+/// Lines a wrapped block may take; longer text is trimmed on the last one.
+const MAX_WRAPPED_LINES: i32 = 6;
+
+/// Height in DIPs of one line of `size_dips` text at the user's font size,
+/// with DirectWrite's default spacing.
+#[must_use]
+pub fn text_line_dips(size_dips: f32) -> f32 {
+    (design::fonts::scaled_size(size_dips) * 1.35).ceil()
+}
+
+/// Lines `text` takes when wrapped to `width_px` at the user's font size,
+/// measured by DirectWrite as paint draws it. Without DirectWrite it falls
+/// back to an estimate that errs long, so text may get room but is not cut.
+#[must_use]
+pub fn wrapped_line_count(
+    text: &str,
+    size_dips: f32,
+    weight: DWRITE_FONT_WEIGHT,
+    width_px: i32,
+    dpi: f32,
+) -> i32 {
+    let measured = design::d2d::wrapped_line_count(text, size_dips * dpi, weight, width_px as f32);
+    let lines = measured.map_or_else(
+        || {
+            let width_dips = (width_px as f32 / dpi).max(1.0);
+            let text_dips = crate::ui::menu::estimate_text_width_dips(
+                text,
+                design::fonts::scaled_size(size_dips),
+            ) * 1.15;
+            (text_dips / width_dips).ceil() as i32
+        },
+        |lines| i32::try_from(lines).unwrap_or(MAX_WRAPPED_LINES),
+    );
+    lines.clamp(1, MAX_WRAPPED_LINES)
+}
+
+/// Height of a `Note`: its wrapped lines plus 8 DIPs (24 DIPs for one line
+/// at the default font size).
+#[must_use]
+pub fn note_height_px(text: &str, dpi: f32, content_w: i32) -> i32 {
+    let lines = wrapped_line_count(text, NOTE_TEXT_DIPS, NOTE_TEXT_WEIGHT, content_w, dpi);
+    ((8.0 + lines as f32 * text_line_dips(NOTE_TEXT_DIPS)) * dpi).round() as i32
+}
+
+/// Text size of a `CheckRow`.
+pub const CHECK_TEXT_DIPS: f32 = 12.5;
+/// Room left of a `CheckRow`'s text for its drag handle.
+pub(crate) const CHECK_HANDLE_DIPS: f32 = 30.0;
+
+/// Width of a `CheckRow`'s text column: the row minus the drag handle on the
+/// left and the delete button and tick box on the right.
+#[must_use]
+pub fn check_row_text_width_px(content_w: i32, dpi: f32) -> i32 {
+    let reserved = CHECK_HANDLE_DIPS + CHECK_DELETE_HIT_DIPS + CHECK_BOX_HIT_DIPS;
+    (content_w - (reserved * dpi).round() as i32).max(1)
+}
+
+/// Height of a `CheckRow`: 38 DIPs for one line, growing with each wrapped line
+/// so the whole item stays readable.
+#[must_use]
+pub fn check_row_height_px(text: &str, dpi: f32, content_w: i32) -> i32 {
+    let lines = wrapped_line_count(
+        text,
+        CHECK_TEXT_DIPS,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        check_row_text_width_px(content_w, dpi),
+        dpi,
+    );
+    let dips = (lines as f32 * text_line_dips(CHECK_TEXT_DIPS) + 18.0).max(38.0);
+    (dips * dpi).round() as i32
+}
+
+/// Height of an `InfoRow`: the label line, the wrapped value and a gap.
+#[must_use]
+pub fn info_row_height_px(value: &str, dpi: f32, content_w: i32) -> i32 {
+    let lines = wrapped_line_count(
+        value,
+        INFO_VALUE_TEXT_DIPS,
+        INFO_VALUE_TEXT_WEIGHT,
+        content_w,
+        dpi,
+    );
+    let dips = text_line_dips(INFO_LABEL_TEXT_DIPS)
+        + lines as f32 * text_line_dips(INFO_VALUE_TEXT_DIPS)
+        + 6.0;
+    (dips * dpi).round() as i32
 }
 
 /// Returns `true` when a block spanning `[block_top, block_bottom)` overlaps the
@@ -612,6 +779,7 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
             }
             FlyoutBlock::AudioSliderSection {
                 mute_id,
+                device_id,
                 slider_id,
                 compact,
                 ..
@@ -634,9 +802,9 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                     y += audio_slider_section_height_px(true, dpi);
                 } else {
                     let card_top = y + s(21.0);
-                    if matches!(*mute_id, 1 | 3) {
+                    if let Some(device_id) = *device_id {
                         targets.push(HitTarget::click(
-                            if *mute_id == 1 { 6 } else { 7 },
+                            device_id,
                             rect_i32(pad, card_top, pad + content_w, card_top + s(30.0)),
                         ));
                     }
@@ -668,6 +836,35 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                 targets.push(HitTarget::click(
                     *id,
                     rect_i32(pad, y, pad + content_w, y + h),
+                ));
+                y += h + s(4.0);
+            }
+            FlyoutBlock::CheckRow {
+                id,
+                check_id,
+                delete_id,
+                group,
+                text,
+                ..
+            } => {
+                let h = check_row_height_px(text, dpi, content_w);
+                // The tick box and delete button come first so they win the hit
+                // test over the row.
+                let right = pad + content_w;
+                let box_l = right - s(CHECK_BOX_HIT_DIPS);
+                let delete_l = box_l - s(CHECK_DELETE_HIT_DIPS);
+                targets.push(HitTarget::click(
+                    *check_id,
+                    rect_i32(box_l, y, right, y + h),
+                ));
+                targets.push(HitTarget::click(
+                    *delete_id,
+                    rect_i32(delete_l, y, box_l, y + h),
+                ));
+                targets.push(HitTarget::reorderable(
+                    *id,
+                    *group,
+                    rect_i32(pad, y, delete_l, y + h),
                 ));
                 y += h + s(4.0);
             }
@@ -807,7 +1004,10 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                 }
             }
             FlyoutBlock::Separator => y += s(14.0),
-            FlyoutBlock::Note(_) => y += s(24.0),
+            FlyoutBlock::Note(text) => y += note_height_px(text, dpi, content_w),
+            FlyoutBlock::InfoRow { value, .. } => {
+                y += info_row_height_px(value, dpi, content_w);
+            }
         }
     }
     // A trailing button bar sits on the outer padding, so drop its inter-block gap
@@ -816,6 +1016,65 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
         y -= s(6.0);
     }
     (content_top_px, (y - content_top_px).max(s(24.0)), targets)
+}
+
+/// Width of the trailing value in a label/value row of `row_w`. The value
+/// keeps all of `value_w` (its measured text width) unless that would leave
+/// the label less than the smaller of its own width `label_w` and
+/// `label_share` of the row; whatever text does not fit is then trimmed.
+pub fn row_value_width(row_w: f32, label_w: f32, value_w: f32, label_share: f32) -> f32 {
+    let label_floor = label_w.min(row_w * label_share);
+    value_w.min((row_w - label_floor).max(0.0))
+}
+
+#[cfg(test)]
+mod value_width_tests {
+    use super::*;
+
+    #[test]
+    fn notes_grow_a_line_at_a_time_and_stop_at_six() {
+        let width = 300;
+        let note_line = text_line_dips(NOTE_TEXT_DIPS);
+        assert_eq!(
+            note_height_px("Short", 1.0, width),
+            (8.0 + note_line) as i32
+        );
+        let long = "Graphics and temperature readings appear only when Windows reports them.";
+        let lines = wrapped_line_count(long, NOTE_TEXT_DIPS, NOTE_TEXT_WEIGHT, width, 1.0);
+        assert!(lines >= 2);
+        assert_eq!(
+            note_height_px(long, 1.0, width),
+            (8.0 + lines as f32 * note_line) as i32
+        );
+        assert_eq!(
+            wrapped_line_count(&"word ".repeat(400), 11.5, NOTE_TEXT_WEIGHT, width, 1.0),
+            6
+        );
+        // The same text takes the same lines at any scale.
+        assert_eq!(
+            lines,
+            wrapped_line_count(long, NOTE_TEXT_DIPS, NOTE_TEXT_WEIGHT, width * 2, 2.0)
+        );
+        // A value that fits on one line gets one line, with no room left over.
+        assert_eq!(
+            info_row_height_px("ASUS ROG STRIX X670E-A GAMING WIFI", 1.0, 400),
+            info_row_height_px("64 GB", 1.0, 400)
+        );
+        // Each line is at least as tall as DirectWrite's line for that size.
+        assert!(text_line_dips(INFO_VALUE_TEXT_DIPS) >= 12.5 * 1.3);
+    }
+
+    #[test]
+    fn values_keep_their_width_and_take_room_from_the_label() {
+        // Both fit: the value keeps its own width.
+        assert_eq!(row_value_width(300.0, 60.0, 150.0, 0.3), 150.0);
+        // A long value takes room from a long label, down to its share.
+        assert_eq!(row_value_width(300.0, 200.0, 250.0, 0.3), 210.0);
+        // A short label never gives up its own width.
+        assert_eq!(row_value_width(300.0, 30.0, 290.0, 0.3), 270.0);
+        // Nothing is left for a value wider than the whole row.
+        assert_eq!(row_value_width(10.0, 50.0, 40.0, 1.0), 0.0);
+    }
 }
 
 #[cfg(test)]
@@ -830,6 +1089,7 @@ mod height_parity_tests {
             ratio: 0.5,
             muted: false,
             mute_id: id_base,
+            device_id: None,
             slider_id: id_base + 1,
             icon: None,
             compact,
@@ -1001,6 +1261,11 @@ mod height_parity_tests {
             },
             FlyoutBlock::Separator,
             FlyoutBlock::Note("note".to_owned()),
+            FlyoutBlock::Note("a long note that wraps onto more than one line ".repeat(3)),
+            FlyoutBlock::InfoRow {
+                label: "Processor".to_owned(),
+                value: "AMD Ryzen 9 7950X3D 16-Core Processor with a long name".to_owned(),
+            },
             audio_block(30, true),
             audio_block(32, false),
         ];

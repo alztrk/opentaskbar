@@ -3,6 +3,9 @@
 use crate::dock::dynamic_island::{SkyTime, SurfaceAtmosphere};
 use crate::widgets::*;
 
+/// Stats flyout click id of the system info toggle.
+pub(crate) const STATS_SYSTEM_INFO_ID: u32 = 4;
+
 impl WidgetRuntime {
     pub(crate) fn weather_spec(
         snap: &telemetry::WeatherCache,
@@ -257,13 +260,76 @@ impl WidgetRuntime {
         }
     }
 
+    /// The clock flyout with the reminder panel of the selected day.
+    pub(crate) fn calendar_spec(
+        &mut self,
+        shown_y: i32,
+        shown_m: u32,
+        selected: Option<(i32, u32, u32)>,
+        panel: &reminders::ReminderPanel,
+        settings: &DockSettings,
+        is_dark: bool,
+    ) -> FlyoutSpec {
+        let book = self.reminders.book();
+        let panel_blocks =
+            selected.map(|day| panel.blocks(day, book, settings.clock_24_hour, is_dark));
+        Self::build_calendar_spec(shown_y, shown_m, selected, book, panel_blocks)
+    }
+
     pub(crate) fn build_calendar_spec(
         shown_y: i32,
         shown_m: u32,
         selected: Option<(i32, u32, u32)>,
+        book: &reminders::ReminderBook,
+        panel: Option<Vec<FlyoutBlock>>,
     ) -> FlyoutSpec {
         let info = telemetry::local_clock_info();
         let today = (info.year, info.month, info.day);
+        let first_day = telemetry::first_day_of_week();
+        let marked_cells = (0..42).fold(0u64, |marked, cell| {
+            let date = Self::calendar_cell_date(shown_y, shown_m, cell, first_day);
+            if book.has_on(date) {
+                marked | 1 << cell
+            } else {
+                marked
+            }
+        });
+        let mut blocks = vec![
+            FlyoutBlock::Hero {
+                value: info.time_hm,
+                caption: Some(info.full_date.clone()),
+                centered: false,
+                large: false,
+                right_meta: Some(Self::compact_tz_badge(&info.tz_name, &info.tz_label)),
+            },
+            FlyoutBlock::Separator,
+            FlyoutBlock::CalendarGrid {
+                year: shown_y,
+                month: shown_m,
+                today,
+                selected,
+                prev_year_id: 1,
+                prev_month_id: 2,
+                title_id: 3,
+                next_month_id: 4,
+                next_year_id: 5,
+                day_id_base: 100,
+                marked_cells,
+            },
+            FlyoutBlock::Separator,
+        ];
+        if let Some(panel) = panel {
+            blocks.extend(panel);
+            blocks.push(FlyoutBlock::Separator);
+        }
+        blocks.push(FlyoutBlock::StatRow {
+            label: loc::t_fmt("TodayDate", &[&info.full_date]),
+            value: String::new(),
+        });
+        blocks.push(FlyoutBlock::ButtonBar(vec![
+            (10, loc::t("GoToToday"), false),
+            (11, loc::t("LauncherDateTime"), false),
+        ]));
         FlyoutSpec {
             atmosphere: Some(SurfaceAtmosphere::Clock(SkyTime::from_minutes(
                 info.hour * 60 + info.minute,
@@ -271,37 +337,7 @@ impl WidgetRuntime {
             title: String::new(),
             subtitle: None,
             width_dips: 316.0,
-            blocks: vec![
-                FlyoutBlock::Hero {
-                    value: info.time_hm,
-                    caption: Some(info.full_date.clone()),
-                    centered: false,
-                    large: false,
-                    right_meta: Some(Self::compact_tz_badge(&info.tz_name, &info.tz_label)),
-                },
-                FlyoutBlock::Separator,
-                FlyoutBlock::CalendarGrid {
-                    year: shown_y,
-                    month: shown_m,
-                    today,
-                    selected,
-                    prev_year_id: 1,
-                    prev_month_id: 2,
-                    title_id: 3,
-                    next_month_id: 4,
-                    next_year_id: 5,
-                    day_id_base: 100,
-                },
-                FlyoutBlock::Separator,
-                FlyoutBlock::StatRow {
-                    label: loc::t_fmt("TodayDate", &[&info.full_date]),
-                    value: String::new(),
-                },
-                FlyoutBlock::ButtonBar(vec![
-                    (10, loc::t("GoToToday"), false),
-                    (11, loc::t("LauncherDateTime"), false),
-                ]),
-            ],
+            blocks,
         }
     }
 
@@ -330,6 +366,7 @@ impl WidgetRuntime {
                 ratio: out_vol as f32 / 100.0,
                 muted: out_muted,
                 mute_id: 1,
+                device_id: Some(6),
                 slider_id: 2,
                 icon: None,
                 compact: false,
@@ -351,6 +388,7 @@ impl WidgetRuntime {
                 },
                 muted: in_muted || mic.is_none(),
                 mute_id: 3,
+                device_id: Some(7),
                 slider_id: 4,
                 icon: None,
                 compact: false,
@@ -400,6 +438,7 @@ impl WidgetRuntime {
                     ratio: session.volume as f32 / 100.0,
                     muted: session.muted,
                     mute_id: 100 + index as u32 * 2,
+                    device_id: None,
                     slider_id: 101 + index as u32 * 2,
                     icon,
                     compact: true,
@@ -556,21 +595,10 @@ impl WidgetRuntime {
             },
             FlyoutBlock::StatRow {
                 label: loc::t("StatsRamShort"),
+                // Used / usable, as Task Manager shows it; the unit follows `format_bytes`.
                 value: format!(
-                    "{} · {} · {}",
-                    format_percent(self.ram_pct),
-                    loc::t_fmt(
-                        "StatsMemoryUsed",
-                        &[&telemetry::format_bytes(
-                            (used_gib * 1_073_741_824.0) as u64
-                        )]
-                    ),
-                    loc::t_fmt(
-                        "StatsMemoryAvailable",
-                        &[&telemetry::format_bytes(
-                            ((total_gib - used_gib).max(0.0) * 1_073_741_824.0) as u64
-                        )]
-                    )
+                    "{} · {used_gib:.1} / {total_gib:.1} GB",
+                    format_percent(self.ram_pct)
                 ),
             },
             // C2 `Chart` blocks with named CPU / RAM series (WS-C contract).
@@ -678,6 +706,25 @@ impl WidgetRuntime {
                     value: telemetry::format_bytes(bytes),
                 });
             }
+        }
+        blocks.push(FlyoutBlock::Separator);
+        blocks.push(FlyoutBlock::GlyphActionRow {
+            id: STATS_SYSTEM_INFO_ID,
+            // Chevron up / down.
+            glyph: if self.system_info_open {
+                0xE70E
+            } else {
+                0xE70D
+            },
+            glyph_color: pal.text_secondary,
+            title: loc::t("SystemInfo"),
+            subtitle: None,
+            badge: None,
+        });
+        if self.system_info_open
+            && let Some(info) = &self.system_info
+        {
+            blocks.extend(info.blocks());
         }
         blocks.push(FlyoutBlock::Separator);
         blocks.push(FlyoutBlock::ButtonBar(vec![
