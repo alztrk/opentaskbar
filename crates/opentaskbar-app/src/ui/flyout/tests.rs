@@ -42,6 +42,7 @@ fn keyboard_actions_respect_target_type_and_live_slider_values() {
                 ratio: 0.5,
                 muted: false,
                 mute_id: 5,
+                device_id: None,
                 slider_id: 3,
                 icon: None,
                 compact: false,
@@ -120,6 +121,7 @@ fn audio_slider_section_emits_draggable_slider_targets() {
         ratio: 0.5,
         muted: false,
         mute_id: slider_id - 1,
+        device_id: None,
         slider_id,
         icon: None,
         compact,
@@ -146,6 +148,37 @@ fn audio_slider_section_emits_draggable_slider_targets() {
             "compact={compact}: missing mute hit target"
         );
     }
+}
+
+#[test]
+fn only_sections_with_a_device_id_get_a_device_header_target() {
+    // Regression: Quick Settings (mute id 4) had no device header target, so its
+    // output device could not be changed; the target used to depend on mute ids.
+    let block = |mute_id: u32, device_id: Option<u32>| FlyoutBlock::AudioSliderSection {
+        label: "Volume".to_owned(),
+        device_name: "Speakers".to_owned(),
+        value_text: "50%".to_owned(),
+        ratio: 0.5,
+        muted: false,
+        mute_id,
+        device_id,
+        slider_id: 10,
+        icon: None,
+        compact: false,
+    };
+    let targets_of = |section: FlyoutBlock| {
+        let spec = FlyoutSpec {
+            atmosphere: None,
+            title: String::new(),
+            subtitle: None,
+            width_dips: 320.0,
+            blocks: vec![section],
+        };
+        layout_flyout(&spec, 320, 1.0).2
+    };
+    let ids = |section| targets_of(section).iter().map(|t| t.id).collect::<Vec<_>>();
+    assert_eq!(ids(block(4, Some(11))), [11, 4, 10]);
+    assert_eq!(ids(block(1, None)), [1, 10]);
 }
 
 #[test]
@@ -687,6 +720,7 @@ fn live_tick_keeps_the_navigated_calendar_month() {
             next_month_id: 4,
             next_year_id: 5,
             day_id_base: 100,
+            marked_cells: 0,
         };
     let current = FlyoutSpec {
         atmosphere: None,
@@ -974,6 +1008,22 @@ fn seek_drag_uses_start_and_end_events_for_the_media_timeline() {
         }
         _ => panic!("unexpected events"),
     }
+}
+
+#[test]
+fn marquee_rests_scrolls_to_the_end_and_starts_over() {
+    use super::marquee_offset_dips;
+    let at = |ms: u64| marquee_offset_dips(30.0, Duration::from_millis(ms));
+    let near = |ms: u64, dips: f32| (at(ms) - dips).abs() < 0.01;
+    // Rests at the start, then scrolls 30 DIPs a second.
+    assert!(near(0, 0.0) && near(700, 0.0));
+    assert!(near(1300, 15.0));
+    // Rests at the end, then starts over.
+    assert!(near(1900, 30.0) && near(2500, 30.0));
+    assert!(near(2700, 0.0));
+    // A label that fits never moves.
+    assert_eq!(marquee_offset_dips(0.0, Duration::from_secs(3)), 0.0);
+    assert_eq!(marquee_offset_dips(f32::NAN, Duration::from_secs(3)), 0.0);
 }
 
 #[test]

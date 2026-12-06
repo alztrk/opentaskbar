@@ -11,6 +11,7 @@
     clippy::semicolon_if_nothing_returned
 )]
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::SystemTime;
 
 use crate::widgets::*;
 
@@ -851,8 +852,28 @@ impl WidgetRuntime {
             && self.media_timeline.duration() > 0.0
     }
 
+    /// Toasts the reminders that came due and queues them for the dock's alert banner.
+    pub(crate) fn show_due_reminders(&mut self, settings: &DockSettings) {
+        for due in self
+            .reminders
+            .poll(SystemTime::now(), reminders::LocalMoment::now)
+        {
+            let text = due.toast_text(settings.clock_24_hour);
+            if !toast::show_info_toast(&text) {
+                opentaskbar_core::log::warn("A reminder toast could not be shown");
+            }
+            self.pending_alerts.push(text);
+        }
+    }
+
+    /// Reminder texts the dock has not shown across itself yet.
+    pub(crate) fn take_alerts(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending_alerts)
+    }
+
     pub fn tick(&mut self, settings: &DockSettings) {
         self.tick_timers(settings);
+        self.show_due_reminders(settings);
         let now = self.last_tick;
         self.sync_lazy_subsystems(settings);
 

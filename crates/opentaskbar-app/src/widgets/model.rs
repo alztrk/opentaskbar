@@ -198,6 +198,11 @@ pub struct WidgetRuntime {
     /// Multi-stream NetSpeed test controller.
     pub(crate) speedtest: SpeedTestController,
     pub(crate) speedtest_started_at: Option<Instant>,
+    pub(crate) shutdown_timer: super::shutdown_timer::ShutdownTimer,
+    /// Calendar day reminders and the next one due.
+    pub(crate) reminders: super::reminders::ReminderService,
+    /// Reminder texts toasted but not yet shown across the dock; see `take_alerts`.
+    pub(crate) pending_alerts: Vec<String>,
     /// Shared hover intent coordinator (WS-D calls the pub API from its mouse handlers).
     pub hover: WidgetHoverCoordinator,
     pub(crate) night_light_on: bool,
@@ -329,6 +334,9 @@ impl WidgetRuntime {
             poll_snapshot: WidgetPollSnapshot::default(),
             speedtest: SpeedTestController::new(),
             speedtest_started_at: None,
+            shutdown_timer: super::shutdown_timer::ShutdownTimer::default(),
+            reminders: super::reminders::ReminderService::default(),
+            pending_alerts: Vec::new(),
             hover: WidgetHoverCoordinator::new(),
             night_light_on: telemetry::read_night_light().unwrap_or(false),
             wifi_on: false,
