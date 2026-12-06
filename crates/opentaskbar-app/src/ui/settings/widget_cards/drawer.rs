@@ -132,6 +132,9 @@ impl SettingsView {
             | "aiusage_deepseek" | "aiusage_openrouter" | "aiusage_cursor" => {
                 self.render_ai_provider_drawer(wid, t, window, cx)
             }
+            "dev_plausible" | "dev_datafast" | "dev_dub" => {
+                self.render_analytics_provider_drawer(wid, t, window, cx)
+            }
             "prayer" => self.render_prayer_picker(t, cx),
             "clock" => vec![
                 self.target_row(

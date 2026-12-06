@@ -227,6 +227,24 @@ impl SettingsView {
                     loc::t("AiUsageAccountSignInRequired")
                 })
             }
+            id if widgets::telemetry::analytics_provider_meta(id).is_some() => {
+                let has_key = widgets::telemetry::analytics_has_api_key(id);
+                if id == "dev_plausible" {
+                    let site = widgets::telemetry::plausible_site_id(&self.settings);
+                    Some(match (has_key, site.is_empty()) {
+                        (true, false) => format!("{site} · {}", loc::t("AnalyticsStatusConnected")),
+                        (true, true) => loc::t("AnalyticsSiteMissing"),
+                        (false, false) => format!("{site} · {}", loc::t("AnalyticsApiKeyMissing")),
+                        (false, true) => loc::t("AnalyticsApiKeyMissing"),
+                    })
+                } else {
+                    Some(if has_key {
+                        loc::t("AnalyticsStatusConnected")
+                    } else {
+                        loc::t("AnalyticsApiKeyMissing")
+                    })
+                }
+            }
             _ => None,
         }
     }

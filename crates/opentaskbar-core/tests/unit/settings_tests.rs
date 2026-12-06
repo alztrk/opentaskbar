@@ -1346,12 +1346,56 @@ fn canonicalize_placements_preserves_recent_alias_updates() {
 
 #[test]
 fn retired_agent_monitor_id_is_not_a_supported_widget() {
-    assert_eq!(SUPPORTED_WIDGET_IDS.len(), 26);
-    assert_eq!(CATALOG_WIDGET_COUNT, 24);
+    assert_eq!(SUPPORTED_WIDGET_IDS.len(), 29);
+    assert_eq!(CATALOG_WIDGET_COUNT, 27);
 
     for retired in ["Clipboard", "FileShelf", "Todo", "AiAgents", "agents"] {
         assert!(!is_supported_widget_id(retired), "{retired}");
     }
+    for analytics in ["DevPlausible", "DevDataFast", "DevDub"] {
+        assert!(is_supported_widget_id(analytics), "{analytics}");
+    }
+}
+
+#[test]
+fn analytics_widget_ids_and_plausible_site_id_round_trip_and_normalize() {
+    assert_eq!(canonical_widget_setting_id("dev_plausible"), "DevPlausible");
+    assert_eq!(canonical_widget_setting_id("plausible"), "DevPlausible");
+    assert_eq!(canonical_widget_setting_id("dev_datafast"), "DevDataFast");
+    assert_eq!(canonical_widget_setting_id("datafast"), "DevDataFast");
+    assert_eq!(canonical_widget_setting_id("dev_dub"), "DevDub");
+    assert_eq!(canonical_widget_setting_id("dub"), "DevDub");
+
+    assert_eq!(
+        DockSettings::normalize_plausible_site_id("  HTTPS://Example.COM/blog?ref=1  "),
+        "example.com"
+    );
+    assert_eq!(
+        DockSettings::normalize_plausible_site_id("http://sub.site.io."),
+        "sub.site.io"
+    );
+    assert_eq!(
+        DockSettings::normalize_plausible_site_id("bad domain name"),
+        ""
+    );
+
+    let mut settings = DockSettings::default();
+    // Default analytics widgets are opt-in (disabled) and site_id is omitted when empty.
+    assert!(!settings.is_widget_enabled("dev_plausible"));
+    assert!(!settings.is_widget_enabled("dev_datafast"));
+    assert!(!settings.is_widget_enabled("dev_dub"));
+    let default_json = serde_json::to_string(&settings).unwrap();
+    assert!(!default_json.contains("PlausibleSiteId"));
+
+    // Snake_case alias deserializes cleanly.
+    let loaded: DockSettings =
+        serde_json::from_str(r#"{"plausible_site_id": "docs.opentaskbar.dev"}"#).unwrap();
+    assert_eq!(loaded.plausible_site_id, "docs.opentaskbar.dev");
+    assert_eq!(loaded.validate(), [] as [&str; 0]);
+
+    // Invalid hand-edited values are flagged by validation.
+    settings.plausible_site_id = "bad\nvalue".to_owned();
+    assert!(settings.validate().contains(&"PlausibleSiteIdInvalid"));
 }
 
 #[test]

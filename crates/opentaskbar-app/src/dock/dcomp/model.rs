@@ -351,6 +351,16 @@ pub enum WidgetChipSpec {
         brand_color: Rgb,
         value_text: String,
     },
+    /// Analytics widget chip (Plausible, DataFast, Dub):
+    /// `[Brand Logo] | [Provider · Period / Count + Trend %]` (e.g. `8.2K +16%`)
+    Analytics {
+        provider_id: &'static str,
+        brand_color: Rgb,
+        label: String,
+        value_text: String,
+        trend_text: Option<String>,
+        trend_positive: Option<bool>,
+    },
     /// Clean borderless icon + two-line helper (Stacks, Groups)
     Simple {
         icon: WidgetIcon,
@@ -695,6 +705,18 @@ impl WidgetChipSpec {
             Self::AiBalance {
                 name, value_text, ..
             } => vec![line(name, value_text.clone())],
+            Self::Analytics {
+                label,
+                value_text,
+                trend_text,
+                ..
+            } => {
+                let mut out = vec![line("WidgetDetailInfo", format!("{label} · {value_text}"))];
+                if let Some(trend) = trend_text {
+                    out.push(line("AnalyticsTrend", trend.clone()));
+                }
+                out
+            }
             Self::Simple { top, bottom, .. } => vec![
                 line("WidgetDetailInfo", top.clone()),
                 line("WidgetDetailDetail", bottom.clone()),

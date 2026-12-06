@@ -23,7 +23,7 @@ const LANGS: &[&str] = &[
     "ru-RU", "tr-TR", "uk-UA", "zh-CN",
 ];
 
-const EXPECTED_KEY_COUNT: usize = 2064;
+const EXPECTED_KEY_COUNT: usize = 2094;
 
 const C3_NEW_KEYS: &[&str] = &[
     // Window picker and magnification labels.
@@ -151,6 +151,37 @@ const C3_NEW_KEYS: &[&str] = &[
     "IslandGapLabel",
     "ThemePresetLiquidGlass2",
     "ThemePresetRosePine",
+    // Developer analytics widgets (Plausible, DataFast, Dub).
+    "WidgetCategoryDeveloper",
+    "WidgetDevPlausible",
+    "WidgetDevPlausibleDescription",
+    "WidgetDevDataFast",
+    "WidgetDevDataFastDescription",
+    "WidgetDevDub",
+    "WidgetDevDubDescription",
+    "AnalyticsVisitors",
+    "AnalyticsPageviews",
+    "AnalyticsClicks",
+    "AnalyticsTrend",
+    "AnalyticsDailyBreakdown",
+    "AnalyticsDailyAverage",
+    "AnalyticsPeakDay",
+    "AnalyticsPeriod7d",
+    "AnalyticsPeriod14d",
+    "AnalyticsSiteDomainLabel",
+    "AnalyticsSiteDomainHint",
+    "AnalyticsSiteDomainDesc",
+    "AnalyticsApiKeyLabel",
+    "AnalyticsApiKeySaved",
+    "AnalyticsApiKeyMissing",
+    "AnalyticsSiteMissing",
+    "AnalyticsConfigureHint",
+    "AnalyticsStatusConnected",
+    "AnalyticsStatusUnauthorized",
+    "AnalyticsStatusRateLimited",
+    "AnalyticsStatusUnavailable",
+    "AnalyticsTestConnection",
+    "AnalyticsErrorSaveKey",
 ];
 
 #[test]

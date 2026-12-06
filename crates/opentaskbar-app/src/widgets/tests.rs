@@ -25,6 +25,9 @@ const EXPECTED_BUILTIN_CATALOG_WIDGETS: &[(&str, &str)] = &[
     ("keyboard", "Media & Controls"),
     ("focus", "Productivity"),
     ("screenshot", "Productivity"),
+    ("dev_plausible", "Developer"),
+    ("dev_datafast", "Developer"),
+    ("dev_dub", "Developer"),
 ];
 
 #[test]
@@ -1526,4 +1529,119 @@ fn disconnected_wireless_devices_are_not_shown() {
     assert_eq!(rows.len(), 0);
     assert!(!none_found);
     assert!(connected_wireless_rows(Vec::new()).1);
+}
+
+#[test]
+fn analytics_widgets_render_chips_island_details_and_flyouts_from_cached_data() {
+    let mut runtime = WidgetRuntime::default();
+    let mut settings = DockSettings {
+        plausible_site_id: "example.com".to_owned(),
+        ..Default::default()
+    };
+
+    // Seed deterministic snapshots into the runtime cache (zero network traffic).
+    {
+        let mut cache = runtime.analytics.lock().unwrap();
+        cache.providers.insert(
+            "dev_plausible",
+            telemetry::AnalyticsSnapshot {
+                primary_count: Some(8240),
+                secondary_count: Some(19420),
+                trend_pct: Some(16.0),
+                secondary_trend_pct: Some(12.0),
+                ..Default::default()
+            },
+        );
+        cache.providers.insert(
+            "dev_datafast",
+            telemetry::AnalyticsSnapshot {
+                primary_count: Some(4012),
+                trend_pct: Some(32.0),
+                daily: vec![
+                    telemetry::AnalyticsDailyPoint {
+                        date: "12-05".to_owned(),
+                        count: 290,
+                    },
+                    telemetry::AnalyticsDailyPoint {
+                        date: "12-06".to_owned(),
+                        count: 410,
+                    },
+                ],
+                ..Default::default()
+            },
+        );
+        cache.providers.insert(
+            "dev_dub",
+            telemetry::AnalyticsSnapshot {
+                primary_count: Some(3910),
+                trend_pct: Some(9.0),
+                daily: vec![
+                    telemetry::AnalyticsDailyPoint {
+                        date: "12-05".to_owned(),
+                        count: 540,
+                    },
+                    telemetry::AnalyticsDailyPoint {
+                        date: "12-06".to_owned(),
+                        count: 610,
+                    },
+                ],
+                ..Default::default()
+            },
+        );
+    }
+
+    for (id, expected_val, expected_trend) in [
+        ("dev_plausible", "8.2K", "+16%"),
+        ("dev_datafast", "4.0K", "+32%"),
+        ("dev_dub", "3.9K", "+9%"),
+    ] {
+        assert!(widget_has_flyout(id), "{id} must expose a flyout");
+        assert_eq!(
+            runtime.handle_direct_click(id, 20.0, 148.0, &mut settings),
+            DirectClickOutcome::OpenFlyout
+        );
+
+        let WidgetChipSpec::Analytics {
+            provider_id,
+            value_text,
+            trend_text,
+            trend_positive,
+            ..
+        } = runtime.chip_spec(id, &settings, true)
+        else {
+            panic!("expected Analytics chip spec for {id}");
+        };
+        assert_eq!(provider_id, id);
+        assert_eq!(value_text, expected_val);
+        assert_eq!(trend_text.as_deref(), Some(expected_trend));
+        assert_eq!(trend_positive, Some(true));
+
+        let island = runtime.island_detail_spec(id, &settings);
+        assert!(island.headline.contains(expected_val));
+        assert!(island.headline.contains(expected_trend));
+        assert!(island.has_full_flyout);
+        assert_ne!(island.rows, Vec::new());
+
+        let flyout = runtime.build_analytics_spec(id, &settings, true);
+        assert!(flyout.blocks.iter().any(|b| matches!(
+            b,
+            FlyoutBlock::Hero { right_meta: Some(meta), .. } if meta == expected_trend
+        )));
+    }
+
+    // DataFast and Dub flyouts include daily breakdown chart when daily points are cached.
+    let df_flyout = runtime.build_analytics_spec("dev_datafast", &settings, true);
+    assert!(
+        df_flyout
+            .blocks
+            .iter()
+            .any(|b| matches!(b, FlyoutBlock::Chart { .. }))
+    );
+    let dub_flyout = runtime.build_analytics_spec("dev_dub", &settings, true);
+    assert!(
+        dub_flyout
+            .blocks
+            .iter()
+            .any(|b| matches!(b, FlyoutBlock::Chart { .. }))
+    );
 }

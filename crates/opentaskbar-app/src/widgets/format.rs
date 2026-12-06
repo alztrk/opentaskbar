@@ -96,6 +96,9 @@ pub fn ai_provider_color_for_theme(id: &str, is_dark: bool) -> Rgb {
             "aiusage_deepseek" => (0x4d, 0x6b, 0xfe),
             "aiusage_openrouter" => (0xb7, 0x9b, 0xf8),
             "aiusage_cursor" => (0xf3, 0xf4, 0xf6),
+            "dev_plausible" => (0x81, 0x8c, 0xf8),
+            "dev_datafast" => (0xfb, 0x92, 0x3c),
+            "dev_dub" => (0xe4, 0xe4, 0xe7),
             _ => (0xaa, 0xb2, 0xc0),
         }
     } else {
@@ -107,6 +110,9 @@ pub fn ai_provider_color_for_theme(id: &str, is_dark: bool) -> Rgb {
             "aiusage_deepseek" => (0x25, 0x63, 0xeb),
             "aiusage_openrouter" => (0x7c, 0x3a, 0xed),
             "aiusage_cursor" => (0x18, 0x18, 0x1b),
+            "dev_plausible" => (0x4f, 0x46, 0xe5),
+            "dev_datafast" => (0xea, 0x58, 0x0c),
+            "dev_dub" => (0x18, 0x18, 0x1b),
             _ => (0x47, 0x55, 0x69),
         }
     }

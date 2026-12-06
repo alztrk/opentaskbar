@@ -561,7 +561,7 @@ pub fn is_retired_ai_provider_widget(id: &str) -> bool {
 }
 
 /// All `DockWidgetService` IDs, including the hidden legacy aliases `Date` and `ShowDesktop`.
-pub const SUPPORTED_WIDGET_IDS: [&str; 26] = [
+pub const SUPPORTED_WIDGET_IDS: [&str; 29] = [
     "Clock",
     "Prayer",
     "Weather",
@@ -586,6 +586,9 @@ pub const SUPPORTED_WIDGET_IDS: [&str; 26] = [
     "KeyboardLayout",
     "Focus",
     "Screenshot",
+    "DevPlausible",
+    "DevDataFast",
+    "DevDub",
     "Date",
     "ShowDesktop",
 ];
@@ -703,6 +706,15 @@ pub fn canonical_builtin_widget_id(id: &str) -> Option<&'static str> {
     }
     if eq_compact_ascii(id, "keyboard") {
         return Some("KeyboardLayout");
+    }
+    if eq_compact_ascii(id, "plausible") {
+        return Some("DevPlausible");
+    }
+    if eq_compact_ascii(id, "datafast") {
+        return Some("DevDataFast");
+    }
+    if eq_compact_ascii(id, "dub") {
+        return Some("DevDub");
     }
     None
 }
@@ -938,6 +950,14 @@ pub struct DockSettings {
     /// Minutes before the event a reminder fires (`0` = at prayer time).
     #[serde(default)]
     pub prayer_reminder_lead_minutes: u8,
+    // ---- Analytics widgets (opt-in; API keys live exclusively in DPAPI) ----
+    /// Plausible Analytics site domain (`site_id`, e.g. `example.com`).
+    #[serde(
+        default,
+        alias = "plausible_site_id",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub plausible_site_id: String,
     #[serde(deserialize_with = "deserialize_null_default")]
     pub stack_folders: Vec<String>,
     #[serde(deserialize_with = "deserialize_null_default")]
@@ -1180,6 +1200,7 @@ impl Default for DockSettings {
             prayer_method: None,
             prayer_reminder_enabled: false,
             prayer_reminder_lead_minutes: 0,
+            plausible_site_id: String::new(),
             stack_folders: Vec::new(),
             app_groups: Vec::new(),
             profiles: Vec::new(),

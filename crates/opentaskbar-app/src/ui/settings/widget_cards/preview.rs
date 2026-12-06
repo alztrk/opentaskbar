@@ -258,6 +258,24 @@ impl SettingsView {
                 sample = true;
                 "$12.50".clone_into(value_text);
             }
+            WidgetChipSpec::Analytics {
+                provider_id,
+                value_text,
+                trend_text,
+                trend_positive,
+                ..
+            } if value_text == "-" || value_text == "—" || value_text == "…" => {
+                sample = true;
+                let (val, trend) = match *provider_id {
+                    "dev_plausible" => ("8.2K", "+16%"),
+                    "dev_datafast" => ("4.0K", "+32%"),
+                    "dev_dub" => ("3.9K", "+9%"),
+                    _ => ("1.2K", "+12%"),
+                };
+                val.clone_into(value_text);
+                *trend_text = Some(trend.to_owned());
+                *trend_positive = Some(true);
+            }
             WidgetChipSpec::Custom { value, .. }
                 if value.is_empty() || value == "-" || value == "—" =>
             {
@@ -1308,6 +1326,49 @@ impl SettingsView {
                         value_text,
                     ))),
             ),
+            WidgetChipSpec::Analytics {
+                provider_id,
+                brand_color,
+                label,
+                value_text,
+                trend_text,
+                trend_positive,
+            } => {
+                let trend_col = match trend_positive {
+                    Some(true) => crate::design::gpui_rgba(pal.success, 0xff),
+                    Some(false) => crate::design::gpui_rgba(pal.danger, 0xff),
+                    None => sub,
+                };
+                chip(
+                    hrow(7.0)
+                        .child(ai_brand_badge(provider_id, brand_color, is_dark))
+                        .child(vdiv())
+                        .child(
+                            vcol(0.0)
+                                .min_w_0()
+                                .overflow_hidden()
+                                .child(txt(9.0, sub, label).whitespace_nowrap())
+                                .child(
+                                    hrow(4.0)
+                                        .child(
+                                            txt_w(11.0, gpui::FontWeight::SEMIBOLD, fg, value_text)
+                                                .whitespace_nowrap(),
+                                        )
+                                        .when_some(trend_text, |row, trend| {
+                                            row.child(
+                                                txt_w(
+                                                    9.5,
+                                                    gpui::FontWeight::SEMIBOLD,
+                                                    trend_col,
+                                                    trend,
+                                                )
+                                                .whitespace_nowrap(),
+                                            )
+                                        }),
+                                ),
+                        ),
+                )
+            }
             WidgetChipSpec::Simple {
                 icon_color,
                 top,

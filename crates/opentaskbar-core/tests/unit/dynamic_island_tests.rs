@@ -136,6 +136,9 @@ fn canonical_widget_matching_covers_aliases_and_all_ai_usage_providers() {
         ("aiusage_deepseek", "AiUsageDeepSeek"),
         ("aiusage_openrouter", "AiUsageOpenRouter"),
         ("aiusage_cursor", "AiUsageCursor"),
+        ("dev_plausible", "DevPlausible"),
+        ("dev_datafast", "DevDataFast"),
+        ("dev_dub", "DevDub"),
     ];
 
     let mut placements = HashMap::new();

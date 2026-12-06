@@ -171,6 +171,39 @@ impl WidgetRuntime {
                 Some(3) => self.refresh_ai_full(ai.id),
                 _ => {}
             }
+            return false;
+        }
+
+        if let Some(analytics) = telemetry::analytics_provider_meta(id) {
+            let handle = flyout::LiveUpdateHandle::new();
+            if let Ok(mut slot) = self.analytics_live_update.lock() {
+                *slot = Some(handle.clone());
+            }
+            flyout::set_next_live_update_handle(Some(handle));
+            let init = self.build_analytics_spec(analytics.id, settings, is_dark);
+            show_live!(analytics.id, init, |ev| match ev {
+                LiveEvent::Click(1) => {
+                    self.refresh_analytics_provider(analytics.id, settings, true);
+                    LiveOutcome::Update(self.build_analytics_spec(analytics.id, settings, is_dark))
+                }
+                LiveEvent::Click(2) => {
+                    let url = telemetry::analytics_dashboard_url(analytics.id, settings);
+                    if !url.is_empty() {
+                        pins::launch(url);
+                    }
+                    LiveOutcome::Close
+                }
+                LiveEvent::Click(3) => {
+                    crate::dock::spawn_settings_for_widget(analytics.id);
+                    LiveOutcome::Close
+                }
+                _ =>
+                    LiveOutcome::Update(self.build_analytics_spec(analytics.id, settings, is_dark)),
+            });
+            if let Ok(mut slot) = self.analytics_live_update.lock() {
+                *slot = None;
+            }
+            return false;
         }
 
         match id {

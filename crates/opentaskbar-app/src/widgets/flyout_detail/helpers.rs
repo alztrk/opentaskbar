@@ -10,6 +10,9 @@ impl WidgetRuntime {
         if let Some(spec) = custom_widgets::flyout(id) {
             return spec;
         }
+        if let Some(analytics) = telemetry::analytics_provider_meta(id) {
+            return self.build_analytics_spec(analytics.id, settings, is_dark);
+        }
         match id {
             "prayer" => self.prayer_flyout(settings),
             "clock" => {

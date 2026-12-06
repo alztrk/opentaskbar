@@ -82,6 +82,18 @@ const FEATURE_KEYS: &[&str] = &[
     "WidgetDensityCompact",
     "WidgetDensityFull",
     "AiUsageRingLabel",
+    // Developer analytics widgets (Plausible, DataFast, Dub).
+    "WidgetCategoryDeveloper",
+    "WidgetDevPlausible",
+    "WidgetDevDataFast",
+    "WidgetDevDub",
+    "AnalyticsVisitors",
+    "AnalyticsPageviews",
+    "AnalyticsClicks",
+    "AnalyticsTrend",
+    "AnalyticsDailyBreakdown",
+    "AnalyticsApiKeyLabel",
+    "AnalyticsSiteDomainLabel",
 ];
 
 #[test]
@@ -135,7 +147,7 @@ fn prayer_reminder_templates_keep_their_placeholders_replaceable() {
 #[test]
 fn locale_key_counts_stay_at_the_contract_value() {
     for tag in LANGS {
-        assert_eq!(i18n::key_count(tag), 2064, "{tag} key count drifted");
+        assert_eq!(i18n::key_count(tag), 2094, "{tag} key count drifted");
     }
 }
 

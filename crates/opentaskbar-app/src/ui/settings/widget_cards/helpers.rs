@@ -64,7 +64,7 @@ pub fn progress_ring(
 }
 
 /// `Brand.xaml` provider ids, in the order the lazy logo cache is indexed by.
-const BRAND_LOGO_IDS: [&str; 7] = [
+const BRAND_LOGO_IDS: [&str; 10] = [
     "aiusage_claude",
     "aiusage_codex",
     "aiusage_opencode",
@@ -72,6 +72,9 @@ const BRAND_LOGO_IDS: [&str; 7] = [
     "aiusage_deepseek",
     "aiusage_openrouter",
     "aiusage_cursor",
+    "dev_plausible",
+    "dev_datafast",
+    "dev_dub",
 ];
 
 /// One parsed provider silhouette in its own (screen-independent) path units.
@@ -84,8 +87,8 @@ struct BrandLogo {
     height: f32,
 }
 
-static BRAND_LOGO_CACHE: [std::sync::OnceLock<Option<std::sync::Arc<BrandLogo>>>; 7] =
-    [const { std::sync::OnceLock::new() }; 7];
+static BRAND_LOGO_CACHE: [std::sync::OnceLock<Option<std::sync::Arc<BrandLogo>>>; 10] =
+    [const { std::sync::OnceLock::new() }; 10];
 
 /// Parses `Design/Icons/Brand.xaml` geometry once per provider. `None` when the released
 /// catalog has no vector for the id, so the badge falls back to its monogram.
@@ -264,6 +267,9 @@ pub fn ai_brand_badge_sized(
         "aiusage_copilot" => "Co",
         "aiusage_deepseek" => "DS",
         "aiusage_openrouter" => "OR",
+        "dev_plausible" => "PL",
+        "dev_datafast" => "DF",
+        "dev_dub" => "DB",
         _ => "AI",
     };
     let tint = if !is_dark && brand_color == (0xf3, 0xf4, 0xf6) {

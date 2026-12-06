@@ -137,6 +137,46 @@ impl DockSettings {
         (!country.is_empty() && !city.is_empty()).then_some((country, city))
     }
 
+    /// Normalizes a Plausible site domain (`site_id`, e.g. `https://Example.COM/` -> `example.com`).
+    pub fn normalize_plausible_site_id(raw: &str) -> String {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return String::new();
+        }
+        let without_scheme = trimmed
+            .strip_prefix("https://")
+            .or_else(|| trimmed.strip_prefix("http://"))
+            .or_else(|| {
+                let lower = trimmed.to_ascii_lowercase();
+                if lower.starts_with("https://") {
+                    Some(&trimmed[8..])
+                } else if lower.starts_with("http://") {
+                    Some(&trimmed[7..])
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(trimmed);
+        let host = without_scheme
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_end_matches('.');
+        if host.is_empty()
+            || host.chars().any(|c| c.is_control() || c.is_whitespace())
+            || host.len() > 128
+        {
+            return String::new();
+        }
+        host.to_ascii_lowercase()
+    }
+
+    /// Normalizes analytics widget non-secret settings on import/load.
+    pub fn normalize_analytics_fields(&mut self) {
+        self.plausible_site_id = Self::normalize_plausible_site_id(&self.plausible_site_id);
+    }
+
     pub(crate) fn extra_f64(&self, key: &str, default: f64) -> f64 {
         self.extra
             .get(key)
@@ -481,6 +521,14 @@ impl DockSettings {
         }
         if self.prayer_city.len() > 80 || self.prayer_country.len() > 2 {
             errors.push("PrayerLocationTooLong");
+        }
+        if self.plausible_site_id.len() > 128
+            || self
+                .plausible_site_id
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace())
+        {
+            errors.push("PlausibleSiteIdInvalid");
         }
         if !(15..=300).contains(&self.wireless_battery_poll_seconds) {
             errors.push("WirelessPollOutOfRange");

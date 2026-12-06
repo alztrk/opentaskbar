@@ -364,6 +364,7 @@ impl Render for SettingsView {
                             "AI Quotas" => "\u{E99A}",
                             "Media & Controls" => "\u{E995}",
                             "Productivity" => "\u{E7C8}",
+                            "Developer" => "\u{E943}",
                             _ => "\u{F246}",
                         };
                         let branch = div()

@@ -358,6 +358,9 @@ pub const WIDGET_GLYPHS: &[(&str, &str)] = &[
     ("keyboard", "\u{E765}"),
     ("focus", "\u{E7C8}"),
     ("screenshot", "\u{E8FE}"),
+    ("dev_plausible", "\u{E9D2}"),
+    ("dev_datafast", "\u{E945}"),
+    ("dev_dub", "\u{E71B}"),
 ];
 pub const AI_USAGE_GLYPH: &str = "\u{E99A}";
 pub const FALLBACK_WIDGET_GLYPH: &str = "\u{F246}";
@@ -739,6 +742,8 @@ pub enum ActiveTextField {
     Search,
     CustomThemeName,
     AiSecret(&'static str),
+    AnalyticsSecret(&'static str),
+    PlausibleSiteId,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -839,6 +844,17 @@ pub struct SettingsView {
     pub ai_secret_focus: HashMap<&'static str, FocusHandle>,
     pub ai_test_status: HashMap<&'static str, (bool, String)>,
     pub ai_testing: HashSet<&'static str>,
+    /// Per-provider Developer analytics API key input buffers & focus handles (masked in UI,
+    /// written exclusively to Windows DPAPI and cleared immediately on save).
+    pub analytics_secret_buffers: HashMap<&'static str, String>,
+    pub analytics_secret_selections: HashMap<&'static str, Range<usize>>,
+    pub analytics_secret_focus: HashMap<&'static str, FocusHandle>,
+    pub analytics_test_status: HashMap<&'static str, (bool, String)>,
+    pub analytics_testing: HashSet<&'static str>,
+    /// Non-secret Plausible site domain (`plausible_site_id`) text input state.
+    pub plausible_site_id_buf: String,
+    pub plausible_site_id_selection: Range<usize>,
+    pub plausible_site_id_focus: FocusHandle,
     /// Providers whose locally stored account e-mail is currently revealed by the user.
     /// Display-only UI state; never persisted to settings.
     pub ai_revealed_emails: HashSet<&'static str>,

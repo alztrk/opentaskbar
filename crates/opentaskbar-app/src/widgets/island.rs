@@ -661,6 +661,136 @@ impl WidgetRuntime {
         }
     }
 
+    pub(crate) fn build_analytics_island_detail(
+        &self,
+        analytics: &telemetry::AnalyticsProviderMeta,
+        settings: &DockSettings,
+    ) -> IslandDetailSpec {
+        let snap = self
+            .analytics
+            .lock()
+            .ok()
+            .map(|cache| cache.snapshot(analytics.id))
+            .unwrap_or_default();
+        let configured = telemetry::analytics_is_configured(analytics.id, settings);
+        let period = loc::t(analytics.period_key);
+        let metric = loc::t(analytics.primary_metric_key);
+
+        let headline = if let Some(count) = snap.primary_count {
+            let compact = telemetry::format_compact_count(count);
+            match snap.trend_pct.and_then(telemetry::format_trend_pct) {
+                Some(trend) => format!("{compact} · {trend}"),
+                None => compact,
+            }
+        } else if !configured {
+            "—".to_owned()
+        } else if snap.loading {
+            "…".to_owned()
+        } else {
+            "—".to_owned()
+        };
+
+        let subtitle = if analytics.requires_site_id {
+            let site = telemetry::plausible_site_id(settings);
+            if site.is_empty() {
+                loc::t("AnalyticsSiteMissing")
+            } else {
+                format!("{site} · {period}")
+            }
+        } else {
+            format!("{} · {period}", analytics.name)
+        };
+
+        let mut rows = Vec::new();
+        if let Some(count) = snap.primary_count {
+            rows.push(Self::island_detail_row(
+                format!("{metric} ({period})"),
+                telemetry::format_exact_count(count),
+                None,
+            ));
+            if let Some(secondary) = snap.secondary_count {
+                let pv_val = match snap
+                    .secondary_trend_pct
+                    .and_then(telemetry::format_trend_pct)
+                {
+                    Some(trend) => {
+                        format!("{} ({trend})", telemetry::format_exact_count(secondary))
+                    }
+                    None => telemetry::format_exact_count(secondary),
+                };
+                rows.push(Self::island_detail_row(
+                    loc::t("AnalyticsPageviews"),
+                    pv_val,
+                    None,
+                ));
+            }
+            if let Some(trend) = snap.trend_pct.and_then(telemetry::format_trend_pct) {
+                rows.push(Self::island_detail_row(
+                    loc::t("AnalyticsTrend"),
+                    trend,
+                    None,
+                ));
+            }
+            if !snap.daily.is_empty() {
+                let max_day = snap.daily.iter().map(|p| p.count).max().unwrap_or(1).max(1);
+                for point in snap
+                    .daily
+                    .iter()
+                    .rev()
+                    .take(4usize.saturating_sub(rows.len()))
+                {
+                    rows.push(Self::island_detail_row(
+                        point.date.clone(),
+                        telemetry::format_exact_count(point.count),
+                        Some((point.count as f32 / max_day as f32).clamp(0.0, 1.0)),
+                    ));
+                }
+            }
+        } else {
+            let status = if !telemetry::analytics_has_api_key(analytics.id) {
+                loc::t("AnalyticsApiKeyMissing")
+            } else if analytics.requires_site_id
+                && telemetry::plausible_site_id(settings).is_empty()
+            {
+                loc::t("AnalyticsSiteMissing")
+            } else if snap.loading {
+                loc::t("AiUsageStatusLoading")
+            } else if let Some(err) = snap.error {
+                loc::t(err.status_key())
+            } else {
+                loc::t("AnalyticsStatusUnavailable")
+            };
+            rows.push(Self::island_detail_row(
+                loc::t("WidgetDetailStatus"),
+                status,
+                None,
+            ));
+        }
+        rows.truncate(4);
+
+        let actions = if configured {
+            vec![
+                Self::island_detail_action("refresh", loc::t("AiUsageRefresh"), true),
+                Self::island_detail_action("open_dashboard", loc::t("AiUsageOpenDashboard"), false),
+            ]
+        } else {
+            vec![
+                Self::island_detail_action("open_settings", loc::t("Settings"), true),
+                Self::island_detail_action("open_dashboard", loc::t("AiUsageOpenDashboard"), false),
+            ]
+        };
+
+        IslandDetailSpec {
+            widget_id: analytics.id.to_owned(),
+            title: widget_name(analytics.id),
+            headline,
+            subtitle,
+            rows,
+            actions,
+            has_full_flyout: widget_has_flyout(analytics.id),
+        }
+    }
+
     /// Universal Dynamic Island expanded detail spec for every built-in and custom widget.
     pub fn island_detail_spec(
         &mut self,
@@ -755,6 +885,9 @@ impl WidgetRuntime {
 
         if let Some(ai) = telemetry::ai_provider_meta(id) {
             return self.build_ai_island_detail(ai, settings);
+        }
+        if let Some(analytics) = telemetry::analytics_provider_meta(id) {
+            return self.build_analytics_island_detail(analytics, settings);
         }
         if id == "prayer" {
             let configured = settings.prayer_location().is_some();
@@ -1468,6 +1601,30 @@ impl WidgetRuntime {
                 }
                 "open_dashboard" => {
                     pins::launch(ai.dashboard_url.to_owned());
+                    true
+                }
+                _ => false,
+            };
+        }
+        if let Some(analytics) = telemetry::analytics_provider_meta(id) {
+            return match action_id {
+                "refresh" => {
+                    if telemetry::analytics_is_configured(analytics.id, settings) {
+                        self.refresh_analytics_provider(analytics.id, settings, true);
+                    } else {
+                        crate::dock::spawn_settings_for_widget(analytics.id);
+                    }
+                    true
+                }
+                "open_dashboard" => {
+                    let url = telemetry::analytics_dashboard_url(analytics.id, settings);
+                    if !url.is_empty() {
+                        pins::launch(url);
+                    }
+                    true
+                }
+                "open_settings" => {
+                    crate::dock::spawn_settings_for_widget(analytics.id);
                     true
                 }
                 _ => false,

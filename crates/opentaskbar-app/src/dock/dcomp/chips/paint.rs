@@ -2502,6 +2502,74 @@ impl DcompEngine {
                     draw_card(border_rgb)?;
                     draw_ai_body(width_dips)?;
                 }
+                WidgetChipSpec::Analytics {
+                    provider_id,
+                    brand_color,
+                    label,
+                    value_text,
+                    trend_text,
+                    trend_positive,
+                } => {
+                    draw_card(border_rgb)?;
+                    draw_brand(
+                        provider_id,
+                        rect(10.0, cy - 8.0, 26.0, cy + 8.0),
+                        *brand_color,
+                    )?;
+                    draw_vdiv(32.0, 18.0);
+                    let tx = 39.0;
+                    let right = width_dips - 8.0;
+                    let mid = height_dips * 0.49;
+                    draw_text(
+                        label,
+                        &fmt_10_b_l,
+                        rect(tx, (mid - 13.0).max(2.0), right, mid),
+                        &s_brush,
+                    );
+                    let val_top = mid - 0.5;
+                    let val_bot = (mid + 14.0).min(height_dips - 4.0);
+                    if let Some(trend) = trend_text.as_deref().filter(|s| !s.is_empty()) {
+                        let val_w = measure_text_w(value_text, &fmt_12_b_l);
+                        let trend_x = tx + val_w + 5.0;
+                        if trend_x + 18.0 < right {
+                            draw_text(
+                                value_text,
+                                &fmt_12_b_l,
+                                rect(tx, val_top, trend_x - 2.0, val_bot),
+                                &p_brush,
+                            );
+                            let trend_rgb = match trend_positive {
+                                Some(true) => pal.success,
+                                Some(false) => pal.danger,
+                                None => pal.text_secondary,
+                            };
+                            let trend_brush = dc.CreateSolidColorBrush(
+                                &color_rgba(trend_rgb.0, trend_rgb.1, trend_rgb.2, 0.96),
+                                None,
+                            )?;
+                            draw_text(
+                                trend,
+                                &fmt_10_b_l,
+                                rect(trend_x, val_top + 1.5, right, val_bot),
+                                &trend_brush,
+                            );
+                        } else {
+                            draw_text(
+                                value_text,
+                                &fmt_12_b_l,
+                                rect(tx, val_top, right, val_bot),
+                                &p_brush,
+                            );
+                        }
+                    } else {
+                        draw_text(
+                            value_text,
+                            &fmt_12_b_l,
+                            rect(tx, val_top, right, val_bot),
+                            &p_brush,
+                        );
+                    }
+                }
                 WidgetChipSpec::Simple {
                     icon,
                     icon_color,

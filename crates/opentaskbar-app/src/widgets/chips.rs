@@ -237,6 +237,33 @@ impl WidgetRuntime {
             };
         }
         let id = canonical_widget_id(id);
+        if let Some(analytics) = telemetry::analytics_provider_meta(id) {
+            let snap = self
+                .analytics
+                .lock()
+                .ok()
+                .map(|cache| cache.snapshot(analytics.id))
+                .unwrap_or_default();
+            let value_text = match snap.primary_count {
+                Some(count) => telemetry::format_compact_count(count),
+                None if snap.loading => "…".to_owned(),
+                None => "—".to_owned(),
+            };
+            let trend_text = snap
+                .primary_count
+                .and_then(|_| snap.trend_pct.and_then(telemetry::format_trend_pct));
+            let trend_positive = snap
+                .primary_count
+                .and_then(|_| telemetry::trend_is_positive(snap.trend_pct));
+            return WidgetChipSpec::Analytics {
+                provider_id: analytics.id,
+                brand_color: ai_provider_color_for_theme(analytics.id, is_dark),
+                label: format!("{} · {}", analytics.short, analytics.period_short),
+                value_text,
+                trend_text,
+                trend_positive,
+            };
+        }
         if let Some(ai) = telemetry::ai_provider_meta(id) {
             let snap = self
                 .ai_usage
@@ -897,6 +924,36 @@ impl WidgetRuntime {
         sub: Option<u8>,
         settings: &DockSettings,
     ) -> String {
+        if let Some(analytics) = telemetry::analytics_provider_meta(id) {
+            let snap = self
+                .analytics
+                .lock()
+                .ok()
+                .map(|cache| cache.snapshot(analytics.id))
+                .unwrap_or_default();
+            if let Some(count) = snap.primary_count {
+                let count_text = telemetry::format_compact_count(count);
+                let metric = loc::t(analytics.primary_metric_key);
+                if let Some(trend) = snap.trend_pct.and_then(telemetry::format_trend_pct) {
+                    return format!("{} · {count_text} {metric} ({trend})", analytics.name);
+                }
+                return format!("{} · {count_text} {metric}", analytics.name);
+            }
+            let status = if !telemetry::analytics_has_api_key(analytics.id) {
+                loc::t("AnalyticsApiKeyMissing")
+            } else if analytics.requires_site_id
+                && telemetry::plausible_site_id(settings).is_empty()
+            {
+                loc::t("AnalyticsSiteMissing")
+            } else if snap.loading {
+                loc::t("AiUsageStatusLoading")
+            } else if let Some(err) = snap.error {
+                loc::t(err.status_key())
+            } else {
+                loc::t("AnalyticsStatusUnavailable")
+            };
+            return format!("{} · {status}", analytics.name);
+        }
         if let Some(ai) = telemetry::ai_provider_meta(id) {
             let status = if telemetry::ai_provider_detected(ai.id) {
                 loc::t("AiUsageAccountConnected")
@@ -1164,7 +1221,9 @@ impl WidgetRuntime {
             launch(&telemetry::claude_app_target());
             return DirectClickOutcome::Handled;
         }
-        if telemetry::ai_provider_meta(id).is_some() {
+        if telemetry::ai_provider_meta(id).is_some()
+            || telemetry::analytics_provider_meta(id).is_some()
+        {
             return DirectClickOutcome::OpenFlyout;
         }
         match id {
@@ -1273,6 +1332,9 @@ impl WidgetRuntime {
             telemetry::refresh_ai_provider(&self.ai_usage, ai.id, true);
             self.refresh_ai_full(ai.id);
             return true;
+        }
+        if let Some(analytics) = telemetry::analytics_provider_meta(id) {
+            return self.refresh_analytics_provider(analytics.id, settings, true);
         }
         match id {
             "audio" => {

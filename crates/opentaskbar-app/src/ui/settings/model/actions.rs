@@ -280,7 +280,11 @@ impl SettingsView {
         self.auto_save(cx);
     }
 
-    pub(crate) fn sync_text_buffers_from_settings(&mut self) {}
+    pub(crate) fn sync_text_buffers_from_settings(&mut self) {
+        self.plausible_site_id_buf = self.settings.plausible_site_id.clone();
+        let len = self.plausible_site_id_buf.encode_utf16().count();
+        self.plausible_site_id_selection = len..len;
+    }
 
     // ---- Theme brush picker value helpers -----------------------------------
     // The visual picker edits HSV directly; these helpers keep the preview hex, the

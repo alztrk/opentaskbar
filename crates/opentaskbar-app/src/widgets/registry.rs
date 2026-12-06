@@ -187,6 +187,9 @@ pub const WIDGET_ALIASES: &[(&str, &str)] = &[
     ("deepseek", "aiusage_deepseek"),
     ("openrouter", "aiusage_openrouter"),
     ("cursor", "aiusage_cursor"),
+    ("plausible", "dev_plausible"),
+    ("datafast", "dev_datafast"),
+    ("dub", "dev_dub"),
 ];
 
 /// Every built-in descriptor in one table: 23 catalog cards, two dock-only
@@ -461,6 +464,40 @@ pub const BUILTINS: &[WidgetDescriptor] = &[
         HardwareNeed::None,
         ShrinkPriority::Normal,
     ),
+    // Developer
+    catalog_wd(
+        "dev_plausible",
+        "Plausible",
+        "WidgetDevPlausible",
+        "Developer",
+        148.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "dev_datafast",
+        "DataFast",
+        "WidgetDevDataFast",
+        "Developer",
+        148.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "dev_dub",
+        "Dub",
+        "WidgetDevDub",
+        "Developer",
+        148.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
     // Dock-only helpers (no Settings card, but a real dock chip).
     dock_wd(
         "stacks",
@@ -595,6 +632,7 @@ pub fn category_i18n_key(category: &str) -> &str {
         "AI Quotas" => "WidgetCategoryAi",
         "Media & Controls" => "WidgetCategoryMedia",
         "Productivity" => "WidgetCategoryProductivity",
+        "Developer" => "WidgetCategoryDeveloper",
         other => other,
     }
 }

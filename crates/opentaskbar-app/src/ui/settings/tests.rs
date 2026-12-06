@@ -545,6 +545,7 @@ fn dock_hide_toggle_target_rows_match_search_row_ids() {
         include_str!("theme_editor.rs"),
         include_str!("widget_cards.rs"),
         include_str!("widget_cards/ai_drawer.rs"),
+        include_str!("widget_cards/analytics_drawer.rs"),
         include_str!("widget_cards/card.rs"),
         include_str!("widget_cards/drawer.rs"),
         include_str!("widget_cards/helpers.rs"),
@@ -846,6 +847,18 @@ fn widget_has_card_drawer_covers_all_catalog_entries_and_ai_providers() {
             provider.id
         );
     }
+    assert_eq!(crate::widgets::telemetry::ANALYTICS_PROVIDERS.len(), 3);
+    for provider in crate::widgets::telemetry::ANALYTICS_PROVIDERS {
+        assert!(
+            super::widget_has_card_drawer(provider.id),
+            "missing card drawer for analytics provider {}",
+            provider.id
+        );
+    }
+    assert_ne!(
+        super::category_label("Developer"),
+        "WidgetCategoryDeveloper"
+    );
     for widget in crate::widgets::catalog_widgets() {
         assert!(
             super::widget_has_card_drawer(widget.id),
