@@ -996,4 +996,82 @@ fn wheel_stepping_clamps_and_ignores_no_op_moves() {
         Some((10, 0.01))
     );
     assert_eq!(FlyoutOptions::default().wheel_slider, None);
+    assert_eq!(
+        FlyoutOptions::default()
+            .with_wheel_any_slider(0.05)
+            .wheel_any_slider_step,
+        Some(0.05)
+    );
+    assert_eq!(FlyoutOptions::default().wheel_any_slider_step, None);
+}
+
+#[test]
+fn brightness_slider_layout_keyboard_and_wheel_dispatch() {
+    use super::{
+        KeyboardTargetAction, block_height_px_for_width, brightness_slider_height_px,
+        keyboard_target_action, layout_flyout, wheel_slider_dispatch,
+    };
+
+    let dpi = 1.25_f32;
+    let supported_block = FlyoutBlock::BrightnessSlider {
+        slider_id: 100,
+        name: "Built-in Display".to_owned(),
+        badge: Some("Primary".to_owned()),
+        value_text: "60%".to_owned(),
+        ratio: 0.6,
+        is_internal: true,
+        supported: true,
+        unavailable_hint: None,
+    };
+    let unsupported_block = FlyoutBlock::BrightnessSlider {
+        slider_id: 101,
+        name: "External HDMI".to_owned(),
+        badge: None,
+        value_text: "—".to_owned(),
+        ratio: 0.0,
+        is_internal: false,
+        supported: false,
+        unavailable_hint: Some("DDC/CI unavailable".to_owned()),
+    };
+
+    // Height parity between block_height_px_for_width and brightness_slider_height_px
+    assert_eq!(
+        block_height_px_for_width(&supported_block, dpi, 320),
+        brightness_slider_height_px(true, dpi)
+    );
+    assert_eq!(
+        block_height_px_for_width(&unsupported_block, dpi, 320),
+        brightness_slider_height_px(false, dpi)
+    );
+    assert!(brightness_slider_height_px(true, dpi) > brightness_slider_height_px(false, dpi));
+
+    let spec = FlyoutSpec {
+        atmosphere: None,
+        title: "Display brightness".to_owned(),
+        subtitle: None,
+        width_dips: 320.0,
+        blocks: vec![supported_block, unsupported_block],
+    };
+    let (_, _, targets) = layout_flyout(&spec, (320.0 * dpi).round() as i32, dpi);
+    // Only the supported card registers a slider HitTarget; unsupported is non-interactive
+    assert_eq!(targets.len(), 1);
+    assert!(targets[0].is_slider);
+    assert_eq!(targets[0].id, 100);
+
+    // Keyboard Right arrow steps supported BrightnessSlider ratio by +0.05
+    match keyboard_target_action(targets[0], super::VK_RIGHT, &spec, true) {
+        Some(KeyboardTargetAction::Adjust {
+            id: 100,
+            ratio,
+            seek: false,
+        }) => assert!((ratio - 0.65).abs() < 1e-6, "expected ~0.65, got {ratio}"),
+        other => panic!("unexpected keyboard action: {other:?}"),
+    }
+
+    // wheel_any_slider_step dispatches any hovered slider id
+    assert_eq!(
+        wheel_slider_dispatch(Some(targets[0]), None, Some(0.05)),
+        Some((100, 0.05))
+    );
+    assert_eq!(wheel_slider_dispatch(None, None, Some(0.05)), None);
 }

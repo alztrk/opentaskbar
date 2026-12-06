@@ -317,6 +317,17 @@ pub enum WidgetChipSpec {
     },
     /// `AudioWidget.xaml`: `[Speaker 16px] [12.5px SemiBold 67%]` (scroll adjusts, click opens mixer)
     Audio { volume: u32, muted: bool },
+    /// Monitorian-style brightness chip: `[Sun 15px] [12px SemiBold 75%]` or icon-only sun pill.
+    Brightness {
+        /// Primary/representative brightness `0..=100`, or `None` when no controllable monitor exists.
+        percent: Option<u8>,
+        /// Number of detected monitors (used by details/tooltip).
+        monitor_count: u8,
+        /// True when Link/Unison mode is active.
+        linked: bool,
+        /// Mirrors `BrightnessShowPercent` setting (`false` => centered sun icon only).
+        show_percent: bool,
+    },
     /// `QuickSettingsWidget.xaml`: 3 compact `27x27` toggle pills (`Wi-Fi`, `Bluetooth`, `Night Light/Focus`)
     QuickSettings { pills: [(String, bool); 3] },
     /// `KeyboardLayoutWidget.cs`: `[Keyboard 13px] [12px SemiBold TR/EN]`
@@ -648,6 +659,31 @@ impl WidgetChipSpec {
                     },
                 ),
             ],
+            Self::Brightness {
+                percent,
+                monitor_count,
+                linked,
+                ..
+            } => {
+                let mut out = vec![line(
+                    "QuickBrightness",
+                    percent.map_or_else(
+                        || "—".to_owned(),
+                        |p| crate::widgets::format_percent(u32::from(p)),
+                    ),
+                )];
+                if *monitor_count > 1 {
+                    let count_str =
+                        loc::t_fmt("BrightnessDisplayCount", &[&monitor_count.to_string()]);
+                    let value = if *linked {
+                        format!("{count_str} · {}", loc::t("BrightnessLinked"))
+                    } else {
+                        count_str
+                    };
+                    out.push(line("WidgetDetailStatus", value));
+                }
+                out
+            }
             Self::QuickSettings { pills } => {
                 const KEYS: [&str; 3] = ["WiFi", "Bluetooth", "NightLight"];
                 pills

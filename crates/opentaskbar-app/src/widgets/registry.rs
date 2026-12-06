@@ -187,9 +187,11 @@ pub const WIDGET_ALIASES: &[(&str, &str)] = &[
     ("deepseek", "aiusage_deepseek"),
     ("openrouter", "aiusage_openrouter"),
     ("cursor", "aiusage_cursor"),
+    ("screenbrightness", "brightness"),
+    ("monitorbrightness", "brightness"),
 ];
 
-/// Every built-in descriptor in one table: 23 catalog cards, two dock-only
+/// Every built-in descriptor in one table: 25 catalog cards, two dock-only
 /// helpers and one shell action.
 pub const BUILTINS: &[WidgetDescriptor] = &[
     // Time & Weather
@@ -414,6 +416,17 @@ pub const BUILTINS: &[WidgetDescriptor] = &[
         true,
         false,
         HardwareNeed::Audio,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "brightness",
+        "Brightness",
+        "WidgetBrightness",
+        "Media & Controls",
+        84.0,
+        true,
+        true,
+        HardwareNeed::None,
         ShrinkPriority::Normal,
     ),
     catalog_wd(
@@ -694,6 +707,12 @@ pub fn netspeed_width_dips(compact: bool) -> f32 {
     if compact { 96.0 } else { 156.0 }
 }
 
+/// Dynamic Brightness chip width (`84` with percentage readout, `48` icon-only sun pill).
+#[must_use]
+pub fn brightness_width_dips(show_percent: bool) -> f32 {
+    if show_percent { 84.0 } else { 48.0 }
+}
+
 /// Dynamic Prayer chip width (`152` full two-line layout, `90` compact single time line).
 pub fn prayer_width_dips(compact: bool) -> f32 {
     prayer_width_dips_for(compact, false)
@@ -946,10 +965,25 @@ impl WidgetOption {
         let q = query.trim().to_ascii_lowercase();
         let localized_name = super::widget_name(self.descriptor.id);
         let localized_category = self.localized_category();
-        let extra_match = self.descriptor.id == "prayer"
+        let extra_match = (self.descriptor.id == "prayer"
             && ["namaz", "adhan", "ezan", "fajr", "imsak"]
                 .iter()
-                .any(|kw| kw.contains(&q));
+                .any(|kw| kw.contains(&q)))
+            || (self.descriptor.id == "brightness"
+                && [
+                    "monitorian",
+                    "ddc",
+                    "ddc/ci",
+                    "wmi",
+                    "backlight",
+                    "dimmer",
+                    "sun",
+                    "unison",
+                    "screen",
+                    "display",
+                ]
+                .iter()
+                .any(|kw| kw.contains(&q)));
         q.is_empty()
             || extra_match
             || self.descriptor.name.to_ascii_lowercase().contains(&q)

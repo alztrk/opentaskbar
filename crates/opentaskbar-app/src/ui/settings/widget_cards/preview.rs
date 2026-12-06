@@ -47,6 +47,10 @@ fn preview_width_for_spec(
             resolve_widget_density(settings, "storage") == WidgetDensityMode::Compact,
         ),
         WidgetChipSpec::Bluetooth { devices } => widgets::bluetooth_width_dips(devices.len()),
+        WidgetChipSpec::Brightness { show_percent, .. } => {
+            let w = widgets::brightness_width_dips(*show_percent) * density;
+            return if *show_percent { w } else { w.max(48.0) };
+        }
         WidgetChipSpec::Media { time_left, .. } => {
             return default_width
                 + if time_left.is_some() {
@@ -281,6 +285,15 @@ impl SettingsView {
                 *countdown = Some(loc::t_fmt("PrayerRemaining", &["42"]));
                 "Ankara".clone_into(city);
                 *status = None;
+            }
+            WidgetChipSpec::Brightness {
+                percent,
+                monitor_count,
+                ..
+            } if percent.is_none() => {
+                sample = true;
+                *percent = Some(75);
+                *monitor_count = 2;
             }
             _ => {}
         }
@@ -1188,6 +1201,43 @@ impl SettingsView {
                     col,
                     loc::t_fmt("OpacityPercent", &[&display_pct.to_string()]),
                 )))
+            }
+            WidgetChipSpec::Brightness {
+                percent,
+                monitor_count,
+                linked,
+                show_percent,
+            } => {
+                let supported = percent.is_some();
+                let icon_col = if !supported {
+                    sub
+                } else if linked && monitor_count > 1 {
+                    crate::design::gpui_rgba(pal.widget_accent, 0xff)
+                } else {
+                    fg
+                };
+                if show_percent {
+                    let text = percent.map_or_else(
+                        || "—".to_owned(),
+                        |p| loc::t_fmt("OpacityPercent", &[&p.to_string()]),
+                    );
+                    let col = if supported { fg } else { sub };
+                    chip(
+                        hrow(6.0)
+                            .child(icon_glyph("\u{E706}", 13.0, icon_col))
+                            .child(txt_w(12.0, gpui::FontWeight::SEMIBOLD, col, text)),
+                    )
+                } else {
+                    chip(
+                        div()
+                            .w_full()
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon_glyph("\u{E706}", 14.0, icon_col)),
+                    )
+                }
             }
             WidgetChipSpec::QuickSettings { pills } => chip(hrow(4.0).children(
                 pills.into_iter().enumerate().map(|(i, (glyph, active))| {

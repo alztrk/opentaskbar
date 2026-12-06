@@ -240,6 +240,7 @@ const REL_AUDIO: u64 = 1 << 6;
 const REL_KEYBOARD: u64 = 1 << 7;
 const REL_AI_USAGE: u64 = 1 << 8;
 const REL_PRAYER: u64 = 1 << 9;
+const REL_BRIGHTNESS: u64 = 1 << 10;
 
 impl WidgetRuntime {
     /// Monotonic seconds on the media timeline clock.
@@ -584,6 +585,7 @@ impl WidgetRuntime {
             (REL_AUDIO, "audio"),
             (REL_KEYBOARD, "keyboard"),
             (REL_PRAYER, "prayer"),
+            (REL_BRIGHTNESS, "brightness"),
         ] {
             if settings.is_widget_enabled(id) {
                 mask |= bit;
@@ -727,6 +729,15 @@ impl WidgetRuntime {
             self.pending_prayer_reminder = None;
             self.prayer_retry_at = None;
             self.prayer_width = prayer_width_dips(false);
+        }
+        if released & REL_BRIGHTNESS != 0 {
+            self.brightness.shutdown();
+            if let Ok(mut slot) = self.brightness_live_update.lock() {
+                *slot = None;
+            }
+            self.brightness_wheel_remainder = 0;
+            self.last_brightness_poll = None;
+            self.brightness_width = brightness_width_dips(true);
         }
         if released & REL_AI_USAGE != 0 {
             if let Ok(mut cache) = self.ai_usage.lock() {
@@ -884,6 +895,7 @@ impl WidgetRuntime {
                 == WidgetDensityMode::Compact;
         let prayer_hours = setting_bool(settings, telemetry::PRAYER_COUNTDOWN_HOURS_SETTING, false);
         self.prayer_width = prayer_width_dips_for(prayer_compact, prayer_hours);
+        self.brightness_width = brightness_width_dips(settings.brightness_show_percent());
         let netspeed_is_compact = netspeed_compact(settings);
         self.netspeed_width = netspeed_width_dips(netspeed_is_compact);
         let storage_primary_only = setting_bool(settings, "StorageCompactMode", false);
@@ -981,6 +993,15 @@ impl WidgetRuntime {
             || settings.is_widget_enabled("quicksettings")
         {
             (self.audio_vol, self.audio_muted) = get_audio_state();
+        }
+        if settings.is_widget_enabled("brightness")
+            && self
+                .last_brightness_poll
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(30))
+        {
+            self.last_brightness_poll = Some(now);
+            self.brightness
+                .refresh_async(false, Some(self.brightness_live_notify_cb()));
         }
         if need_media {
             telemetry::refresh_media_session(&self.media_session, false);
@@ -1284,6 +1305,7 @@ impl WidgetRuntime {
             "stats" => stats_width_dips(self.stats_col_count),
             "storage" => self.storage_width,
             "bluetoothbattery" => self.bt_width,
+            "brightness" => self.brightness_width,
             _ => widget_descriptor(canonical).map_or(96.0, |d| d.width_dips),
         }
     }
@@ -1307,6 +1329,7 @@ impl WidgetRuntime {
                 prayer_width_dips_for(compact, hours)
             }
             "netspeed" => netspeed_width_dips(netspeed_compact(settings)),
+            "brightness" => brightness_width_dips(settings.brightness_show_percent()),
             "stats" => stats_width_dips(self.stats_col_count),
             "storage" => {
                 let primary_only = setting_bool(settings, "StorageCompactMode", false);
@@ -1347,9 +1370,12 @@ impl WidgetRuntime {
         settings: &DockSettings,
         density: f32,
     ) -> f32 {
+        let canonical = canonical_widget_id(id);
         let width = self.widget_width_dips_with_settings(id, settings) * density;
-        if canonical_widget_id(id) == "stopwatch" {
+        if canonical == "stopwatch" {
             width.max(STOPWATCH_MIN_WIDTH_DIPS)
+        } else if canonical == "brightness" && !settings.brightness_show_percent() {
+            width.max(48.0)
         } else {
             width
         }
@@ -1468,6 +1494,89 @@ impl WidgetRuntime {
         (self.audio_vol, self.audio_muted) = get_audio_state();
         self.tooltip_text = None;
         self.audio_vol
+    }
+
+    /// Callback invoked on the brightness worker thread when an async scan finishes so any
+    /// open Brightness flyout immediately redraws via `LiveEvent::Update`.
+    pub(crate) fn brightness_live_notify_cb(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let live_update = Arc::clone(&self.brightness_live_update);
+        Arc::new(move || {
+            notify_wireless_flyout(&live_update);
+        })
+    }
+
+    /// Non-blocking snapshot of cached multi-monitor brightness state.
+    #[must_use]
+    pub fn brightness_snapshot(&self) -> brightness::BrightnessSnapshot {
+        self.brightness.snapshot()
+    }
+
+    /// Representative brightness percentage for dock/island readouts: primary supported display,
+    /// falling back to the first supported display.
+    #[must_use]
+    pub fn brightness_primary_percent(snap: &brightness::BrightnessSnapshot) -> Option<u8> {
+        snap.monitors
+            .iter()
+            .find(|m| m.is_supported() && m.is_primary)
+            .or_else(|| snap.monitors.iter().find(|m| m.is_supported()))
+            .map(|m| m.level)
+    }
+
+    /// Forces a fresh DDC/CI + WMI display scan off the UI thread.
+    pub fn refresh_brightness_forced(&mut self) {
+        self.last_brightness_poll = Some(Instant::now());
+        self.tooltip_text = None;
+        self.brightness
+            .refresh_async(true, Some(self.brightness_live_notify_cb()));
+    }
+
+    /// Debounced display-topology re-probe invoked on `WM_DISPLAYCHANGE`.
+    pub fn on_display_change(&mut self, settings: &DockSettings) {
+        if settings.is_widget_enabled("brightness") || self.brightness.snapshot().initialized {
+            self.tooltip_text = None;
+            self.brightness
+                .schedule_display_change_refresh(Some(self.brightness_live_notify_cb()));
+        }
+    }
+
+    /// Mouse-wheel brightness handler: `120` delta = `±brightness_wheel_step`% with fractional
+    /// remainder carried across precision-scroll events. Returns the updated representative
+    /// percentage when a step was applied (for instant Dynamic Island HUD feedback).
+    pub fn adjust_brightness_wheel(
+        &mut self,
+        delta: i32,
+        preferred_device: Option<&str>,
+        settings: &DockSettings,
+    ) -> Option<u8> {
+        if delta == 0 {
+            return None;
+        }
+        if self.brightness_wheel_remainder != 0
+            && self.brightness_wheel_remainder.signum() != delta.signum()
+        {
+            self.brightness_wheel_remainder = 0;
+        }
+        let total = self.brightness_wheel_remainder.saturating_add(delta);
+        let detents = total / 120;
+        self.brightness_wheel_remainder = total % 120;
+        if detents == 0 {
+            return None;
+        }
+        if !self.brightness.snapshot().initialized {
+            self.brightness
+                .refresh_async(false, Some(self.brightness_live_notify_cb()));
+        }
+        let step = i32::try_from(settings.brightness_wheel_step()).unwrap_or(5);
+        let delta_pct = detents.saturating_mul(step).clamp(-100, 100) as i16;
+        let updated = self.brightness.step_brightness(
+            preferred_device,
+            delta_pct,
+            settings.brightness_unison(),
+        );
+        if updated.is_some() {
+            self.tooltip_text = None;
+        }
+        updated
     }
 
     /// Reset moment (Unix ms) of `provider_id`'s cached 5-hour window, if known.

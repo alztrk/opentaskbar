@@ -6,7 +6,7 @@
 //! - `AI Quotas`         (7): `aiusage_claude`, `aiusage_codex`,
 //!   `aiusage_opencode`, `aiusage_copilot`, `aiusage_deepseek`,
 //!   `aiusage_openrouter`, `aiusage_cursor`
-//! - `Media & Controls`  (4): `media`, `audio`, `quicksettings`, `keyboard`
+//! - `Media & Controls`  (5): `media`, `audio`, `brightness`, `quicksettings`, `keyboard`
 //! - `Productivity`      (2): `focus`, `screenshot`
 //!
 //! Folder Stacks and App Groups are dock-only helpers; Show Desktop is a shell action.
@@ -86,7 +86,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use crate::design::{self, Rgb};
 use crate::dock::dcomp::{SystemStatColumn, WidgetChipSpec, WidgetIcon};
 use crate::dock::layout::resolve_motion_policy;
-use crate::platform::{icon_cache, pins, toast, wireless_battery};
+use crate::platform::{brightness, icon_cache, pins, toast, wireless_battery};
 use crate::ui::flyout::{
     self, BarTone, FlyoutBlock, FlyoutIcon, FlyoutSpec, LiveEvent, LiveOutcome,
 };
@@ -122,13 +122,13 @@ pub use opentaskbar_widgets::{MediaTimelineRowLayout, media_timeline_row_layout}
 pub use registry::{
     BLUETOOTH_MAX_TILES, STATS_MIN_COLUMN_DIPS, StatsColumnLayout, StatsRowLayout, WIDGET_ALIASES,
     WIDGET_CATEGORIES, WidgetDensity, WidgetDescriptor, WidgetLayout, WidgetOption, active_widgets,
-    bluetooth_tile_at, bluetooth_tile_span, bluetooth_width_dips, canonical_widget_id,
-    catalog_widgets, category_i18n_key, clock_width_dips, descriptor_for, descriptor_has_settings,
-    hardware_available, netspeed_compact, netspeed_width_dips, prayer_width_dips,
-    prayer_width_dips_for, stats_column_layout, stats_row_layout, stats_width_dips,
-    storage_width_dips, storage_width_dips_for, weather_compact, weather_show_range,
-    weather_width_dips, widget_descriptor, widget_has_flyout, widget_has_inline_settings,
-    widget_layout, widget_name,
+    bluetooth_tile_at, bluetooth_tile_span, bluetooth_width_dips, brightness_width_dips,
+    canonical_widget_id, catalog_widgets, category_i18n_key, clock_width_dips, descriptor_for,
+    descriptor_has_settings, hardware_available, netspeed_compact, netspeed_width_dips,
+    prayer_width_dips, prayer_width_dips_for, stats_column_layout, stats_row_layout,
+    stats_width_dips, storage_width_dips, storage_width_dips_for, weather_compact,
+    weather_show_range, weather_width_dips, widget_descriptor, widget_has_flyout,
+    widget_has_inline_settings, widget_layout, widget_name,
 };
 #[allow(unused_imports)]
 pub use speedtest::{STREAM_COUNT, SpeedTestController, SpeedTestResult, SpeedTestState};

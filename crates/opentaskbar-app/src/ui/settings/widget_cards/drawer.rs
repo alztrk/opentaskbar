@@ -803,6 +803,82 @@ impl SettingsView {
                 )
                 .into_any_element(),
             ],
+            "brightness" => vec![
+                self.target_row_desc(
+                    "BrightnessUnison",
+                    t,
+                    Some("\u{E71B}"),
+                    loc::t("BrightnessUnison"),
+                    loc::t("BrightnessUnisonDescription"),
+                    ios_switch(
+                        "sw-brightness-unison",
+                        t,
+                        self.settings.brightness_unison(),
+                        cx.listener(|this, _, _, cx| {
+                            let next = !this.settings.brightness_unison();
+                            this.settings.set_brightness_unison(next);
+                            this.auto_save(cx);
+                        }),
+                    ),
+                ),
+                self.target_row_desc(
+                    "BrightnessShowPercent",
+                    t,
+                    Some("\u{E706}"),
+                    loc::t("BrightnessShowPercent"),
+                    loc::t("BrightnessShowPercentDescription"),
+                    ios_switch(
+                        "sw-brightness-show-percent",
+                        t,
+                        self.settings.brightness_show_percent(),
+                        cx.listener(|this, _, _, cx| {
+                            let next = !this.settings.brightness_show_percent();
+                            this.settings.set_brightness_show_percent(next);
+                            this.auto_save(cx);
+                        }),
+                    ),
+                ),
+                self.target_row_desc(
+                    "BrightnessWheelEnabled",
+                    t,
+                    Some("\u{E962}"),
+                    loc::t("BrightnessWheel"),
+                    loc::t("BrightnessWheelDescription"),
+                    ios_switch(
+                        "sw-brightness-wheel-enabled",
+                        t,
+                        self.settings.brightness_wheel_enabled(),
+                        cx.listener(|this, _, _, cx| {
+                            let next = !this.settings.brightness_wheel_enabled();
+                            this.settings.set_brightness_wheel_enabled(next);
+                            this.auto_save(cx);
+                        }),
+                    ),
+                ),
+                self.target_row(
+                    "BrightnessWheelStep",
+                    t,
+                    Some("\u{E706}"),
+                    loc::t("BrightnessWheelStep"),
+                    self.number_stepper_with_suffix(
+                        "brightness-wheel-step",
+                        t,
+                        self.settings.brightness_wheel_step() as i32,
+                        "%",
+                        DockSettings::BRIGHTNESS_WHEEL_STEP_MIN as i32,
+                        DockSettings::BRIGHTNESS_WHEEL_STEP_MAX as i32,
+                        1,
+                        |s| s.brightness_wheel_step() as i32,
+                        |s, value| {
+                            s.set_brightness_wheel_step(
+                                u32::try_from(value)
+                                    .unwrap_or(DockSettings::BRIGHTNESS_WHEEL_STEP_DEFAULT),
+                            );
+                        },
+                        cx,
+                    ),
+                ),
+            ],
             "focus" => vec![
                 self.target_row(
                     "FocusMinutes",

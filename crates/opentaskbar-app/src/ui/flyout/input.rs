@@ -102,6 +102,23 @@ impl Drop for FlyoutDispatchGuard {
     }
 }
 
+/// Resolves whether a mouse-wheel event over `hit` should dispatch `LiveEvent::Wheel`
+/// for a slider instead of scrolling the flyout.
+#[must_use]
+pub fn wheel_slider_dispatch(
+    hit: Option<HitTarget>,
+    wheel_slider: Option<(u32, f32)>,
+    wheel_any_slider_step: Option<f32>,
+) -> Option<(u32, f32)> {
+    let target = hit.filter(|t| t.is_slider)?;
+    if let Some((slider_id, step)) = wheel_slider
+        && target.id == slider_id
+    {
+        return Some((slider_id, step));
+    }
+    wheel_any_slider_step.map(|step| (target.id, step))
+}
+
 impl FlyoutState<'_> {
     /// Resting thumb radius used for hit-testing (see `thumb_geometry`).
     fn slider_hit_radius_px(&self) -> f32 {
@@ -665,7 +682,7 @@ pub unsafe extern "system" fn flyout_wnd_proc(
         }
         WM_MOUSEWHEEL => {
             let delta = ((wparam >> 16) & 0xffff) as i16;
-            if let Some((slider_id, step)) = state.wheel_slider
+            if (state.wheel_slider.is_some() || state.wheel_any_slider_step.is_some())
                 && state.on_live.is_some()
             {
                 // Wheel coordinates are in screen space.
@@ -676,10 +693,11 @@ pub unsafe extern "system" fn flyout_wnd_proc(
                 unsafe {
                     windows_sys::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut pt);
                 }
-                if state
-                    .hit_at(pt.x, pt.y)
-                    .is_some_and(|target| target.is_slider && target.id == slider_id)
-                {
+                if let Some((slider_id, step)) = wheel_slider_dispatch(
+                    state.hit_at(pt.x, pt.y),
+                    state.wheel_slider,
+                    state.wheel_any_slider_step,
+                ) {
                     state.dispatch_live(LiveEvent::Wheel {
                         id: slider_id,
                         step,

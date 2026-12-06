@@ -155,6 +155,9 @@ pub struct FlyoutOptions {
     /// Opt-in mouse-wheel stepping for one `AudioSliderSection`: `(slider_id, ratio per detent)`.
     /// Wheel detents over that slider emit `LiveEvent::Slider` instead of scrolling the popup.
     pub wheel_slider: Option<(u32, f32)>,
+    /// Opt-in mouse-wheel stepping for any slider in the flyout (`ratio per detent`),
+    /// emitting `LiveEvent::Wheel` for the hovered slider instead of scrolling the popup.
+    pub wheel_any_slider_step: Option<f32>,
 }
 
 /// Window class of every dock flyout.
@@ -171,6 +174,7 @@ impl Default for FlyoutOptions {
             edge: FlyoutEdge::Bottom,
             shadow_rings: 4,
             wheel_slider: None,
+            wheel_any_slider_step: None,
         }
     }
 }
@@ -210,6 +214,14 @@ impl FlyoutOptions {
     #[must_use]
     pub const fn with_wheel_slider(mut self, id: u32, step: f32) -> Self {
         self.wheel_slider = Some((id, step));
+        self
+    }
+
+    /// Fluent builder: wheel detents over any slider in the flyout step its ratio by `step`
+    /// (see [`FlyoutOptions::wheel_any_slider_step`]).
+    #[must_use]
+    pub const fn with_wheel_any_slider(mut self, step: f32) -> Self {
+        self.wheel_any_slider_step = Some(step);
         self
     }
 
@@ -494,6 +506,19 @@ pub enum FlyoutBlock {
         slider_id: u32,
         icon: Option<FlyoutIcon>,
         compact: bool,
+    },
+    /// Monitorian-style multi-monitor brightness card: monitor friendly name, optional Primary
+    /// badge, internal/external glyph well, percentage readout, and interactive slider (or muted
+    /// `"DDC/CI unavailable"` hint when unsupported).
+    BrightnessSlider {
+        slider_id: u32,
+        name: String,
+        badge: Option<String>,
+        value_text: String,
+        ratio: f32,
+        is_internal: bool,
+        supported: bool,
+        unavailable_hint: Option<String>,
     },
     /// `WeatherWidget` / `NetSpeedWidget` 2-column metric tiles (`SurfaceSelected`, `r=8`).
     MetricTiles(Vec<(String, String)>),

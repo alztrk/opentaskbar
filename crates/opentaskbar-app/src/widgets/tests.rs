@@ -21,6 +21,7 @@ const EXPECTED_BUILTIN_CATALOG_WIDGETS: &[(&str, &str)] = &[
     ("aiusage_cursor", "AI Quotas"),
     ("media", "Media & Controls"),
     ("audio", "Media & Controls"),
+    ("brightness", "Media & Controls"),
     ("quicksettings", "Media & Controls"),
     ("keyboard", "Media & Controls"),
     ("focus", "Productivity"),
@@ -1526,4 +1527,165 @@ fn disconnected_wireless_devices_are_not_shown() {
     assert_eq!(rows.len(), 0);
     assert!(!none_found);
     assert!(connected_wireless_rows(Vec::new()).1);
+}
+
+#[test]
+fn brightness_chip_widths_tooltips_flyout_and_wheel_work_deterministically() {
+    use crate::platform::brightness::{
+        BrightnessController, BrightnessSource, MockBrightnessBackend, MonitorBrightness,
+    };
+
+    let monitors = vec![
+        MonitorBrightness {
+            id: r"\\.\display1".to_owned(),
+            name: "Built-in Display".to_owned(),
+            device_name: r"\\.\DISPLAY1".to_owned(),
+            is_primary: true,
+            is_internal: true,
+            level: 60,
+            min_raw: 0,
+            max_raw: 100,
+            source: BrightnessSource::InternalWmi,
+        },
+        MonitorBrightness {
+            id: r"\\.\display2".to_owned(),
+            name: "Dell U2723QE".to_owned(),
+            device_name: r"\\.\DISPLAY2".to_owned(),
+            is_primary: false,
+            is_internal: false,
+            level: 80,
+            min_raw: 0,
+            max_raw: 100,
+            source: BrightnessSource::ExternalDdcCi,
+        },
+        MonitorBrightness {
+            id: r"\\.\display3".to_owned(),
+            name: "HDMI Capture".to_owned(),
+            device_name: r"\\.\DISPLAY3".to_owned(),
+            is_primary: false,
+            is_internal: false,
+            level: 0,
+            min_raw: 0,
+            max_raw: 0,
+            source: BrightnessSource::Unsupported,
+        },
+    ];
+    let backend = Arc::new(MockBrightnessBackend::new(monitors));
+    let mut settings = DockSettings::default();
+    let mut runtime = WidgetRuntime::with_settings(&settings);
+    runtime.brightness = Arc::new(BrightnessController::with_backend(backend, Duration::ZERO));
+
+    // Aliases and metadata
+    assert_eq!(canonical_widget_id("screenbrightness"), "brightness");
+    assert_eq!(canonical_widget_id("monitorbrightness"), "brightness");
+    assert!(widget_has_flyout("brightness"));
+    assert!(descriptor_has_settings("brightness"));
+    assert!(
+        WidgetOption::for_id("brightness")
+            .unwrap()
+            .matches_search("monitorian")
+    );
+
+    // Width modes: 84 DIP with %, 48 DIP icon-only (clamped min 48 DIP in Compact density)
+    assert_eq!(
+        runtime.widget_width_dips_with_settings("brightness", &settings),
+        84.0
+    );
+    assert_eq!(
+        runtime.widget_width_dips_for_density("brightness", &settings, 0.82),
+        84.0 * 0.82
+    );
+    settings.set_brightness_show_percent(false);
+    assert_eq!(
+        runtime.widget_width_dips_with_settings("brightness", &settings),
+        48.0
+    );
+    assert_eq!(
+        runtime.widget_width_dips_for_density("brightness", &settings, 0.82),
+        48.0
+    );
+    settings.set_brightness_show_percent(true);
+
+    // Direct click opens flyout
+    assert_eq!(
+        runtime.handle_direct_click("brightness", 20.0, 84.0, &mut settings),
+        DirectClickOutcome::OpenFlyout
+    );
+
+    // Populate snapshot synchronously via mock refresh
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done_cb = Arc::clone(&done);
+    runtime.brightness.refresh_async(
+        true,
+        Some(Arc::new(move || done_cb.store(true, Ordering::Release))),
+    );
+    let start = Instant::now();
+    while !done.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(
+        done.load(Ordering::Acquire),
+        "mock brightness scan finished"
+    );
+
+    // Chip spec reflects primary level, monitor count, linked and show_percent
+    let WidgetChipSpec::Brightness {
+        percent,
+        monitor_count,
+        linked,
+        show_percent,
+    } = runtime.chip_spec("brightness", &settings, true)
+    else {
+        panic!("expected Brightness chip spec");
+    };
+    assert_eq!(percent, Some(60));
+    assert_eq!(monitor_count, 3);
+    assert!(!linked);
+    assert!(show_percent);
+
+    // Hover tooltip reflects display count and linked suffix
+    let tip_unlinked = runtime.build_hover_tooltip("brightness", None, &settings);
+    assert!(tip_unlinked.contains("60%"));
+    assert!(!tip_unlinked.contains(&loc::t("BrightnessLinked")));
+    settings.set_brightness_unison(true);
+    let tip_linked = runtime.build_hover_tooltip("brightness", None, &settings);
+    assert!(tip_linked.contains(&loc::t("BrightnessLinked")));
+
+    // Wheel step on Monitor 2 in unison moves both supported monitors together (+5%)
+    let pct = runtime.adjust_brightness_wheel(120, Some(r"\\.\DISPLAY2"), &settings);
+    assert_eq!(pct, Some(85));
+    let snap = runtime.brightness_snapshot();
+    assert_eq!(snap.monitors[0].level, 65);
+    assert_eq!(snap.monitors[1].level, 85);
+    assert_eq!(snap.monitors[2].level, 0);
+
+    // Unlinked wheel step on Monitor 2 moves only Monitor 2 (-5%)
+    settings.set_brightness_unison(false);
+    let pct = runtime.adjust_brightness_wheel(-120, Some(r"\\.\DISPLAY2"), &settings);
+    assert_eq!(pct, Some(80));
+    let snap = runtime.brightness_snapshot();
+    assert_eq!(snap.monitors[0].level, 65);
+    assert_eq!(snap.monitors[1].level, 80);
+
+    // Flyout spec has 320 DIP width, Link all + Refresh header, 3 monitor cards, and Settings footer
+    let (flyout_spec, ids) = runtime.build_brightness_spec(&settings, true);
+    assert_eq!(flyout_spec.width_dips, 320.0);
+    assert_eq!(ids.len(), 3);
+    let sliders: Vec<_> = flyout_spec
+        .blocks
+        .iter()
+        .filter(|b| matches!(b, FlyoutBlock::BrightnessSlider { .. }))
+        .collect();
+    assert_eq!(sliders.len(), 3);
+    assert!(WidgetRuntime::flyout_settings_changed("brightness", true));
+    assert!(!WidgetRuntime::flyout_settings_changed("brightness", false));
+
+    // Island detail spec includes all 3 monitors and 3 quick actions
+    let island = runtime.island_detail_spec("brightness", &settings);
+    assert_eq!(island.headline, "65%");
+    assert_eq!(island.rows.len(), 3);
+    assert_eq!(island.actions.len(), 3);
+    assert_eq!(island.actions[2].id, "toggle_link");
+    assert!(runtime.handle_island_detail_action("brightness", "bright_up", &settings));
+    assert_eq!(runtime.brightness_snapshot().monitors[0].level, 70);
 }

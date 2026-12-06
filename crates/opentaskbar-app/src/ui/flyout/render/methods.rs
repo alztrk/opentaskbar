@@ -231,6 +231,7 @@ pub fn show_flyout_impl<'a>(
         hook: None,
         shadow_rings: options.shadow_rings.min(8),
         wheel_slider: options.wheel_slider,
+        wheel_any_slider_step: options.wheel_any_slider_step,
         on_secondary,
         on_live,
         live_update,

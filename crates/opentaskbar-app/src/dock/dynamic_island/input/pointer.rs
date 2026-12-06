@@ -273,6 +273,20 @@ impl DynamicIslandWindow {
                 }
                 self.render_all();
             }
+            "brightness" if self.settings.brightness_wheel_enabled() => {
+                let updated = self.runtime.get().adjust_brightness_wheel(
+                    i32::from(delta),
+                    Some(self.monitor.device_name.as_str()),
+                    &self.settings,
+                );
+                if self.settings.hud_brightness_enabled()
+                    && let Some(pct) = updated
+                {
+                    let event = make_brightness_hud_event(pct, &self.settings);
+                    self.push_overlay(IslandOverlay::Hud(event));
+                }
+                self.render_all();
+            }
             "keyboard" => {
                 let foreground =
                     unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }
@@ -662,6 +676,14 @@ impl DynamicIslandWindow {
             return;
         };
         if let Some(action) = spec.actions.get(index).filter(|_| index < 3) {
+            if registry::canonical_widget_id(&page_id) == "brightness" && action.id == "toggle_link"
+            {
+                let next = !self.settings.brightness_unison();
+                self.settings.set_brightness_unison(next);
+                self.detail_key.clear();
+                self.save_and_broadcast();
+                return;
+            }
             let handled = self.runtime.get().handle_island_detail_action(
                 &page_id,
                 &action.id,
@@ -696,10 +718,12 @@ impl DynamicIslandWindow {
         };
         let reset_label = loc::t("Reset");
         let sound_label = loc::t_fmt("RadioSettings", &[&loc::t("LauncherSound")]);
+        let display_label = loc::t("DisplayOpenSettings");
         let focus_label = loc::t("FocusMode");
         let secondary_label = match registry::canonical_widget_id(&wid) {
             "stopwatch" | "countdown" | "focus" => Some(reset_label.as_str()),
             "audio" => Some(sound_label.as_str()),
+            "brightness" => Some(display_label.as_str()),
             "quicksettings" => Some(focus_label.as_str()),
             _ => None,
         };

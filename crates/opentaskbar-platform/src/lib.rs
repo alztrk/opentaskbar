@@ -30,6 +30,7 @@ macro_rules! resource {
 pub(crate) use resource;
 
 pub mod app_identity;
+pub mod brightness;
 pub mod com;
 pub mod core_audio;
 pub mod country_city;

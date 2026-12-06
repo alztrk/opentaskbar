@@ -59,11 +59,12 @@ pub struct TooltipTextCache {
 
 pub fn tooltip_settings_key(settings: &DockSettings) -> String {
     format!(
-        "{}|{:?}|{}|{}",
+        "{}|{:?}|{}|{}|{}",
         settings.weather_city,
         weather_unit(settings),
         setting_str(settings, "WeatherUnit").unwrap_or_default(),
-        setting_str(settings, "AudioOutputDevice").unwrap_or_default()
+        setting_str(settings, "AudioOutputDevice").unwrap_or_default(),
+        settings.brightness_unison()
     )
 }
 
@@ -112,6 +113,14 @@ pub struct WidgetRuntime {
     pub(crate) storage_width: f32,
     pub(crate) bt_width: f32,
     pub(crate) prayer_width: f32,
+    pub(crate) brightness_width: f32,
+    /// Lazy async multi-monitor brightness controller (zero background threads until used).
+    pub(crate) brightness: Arc<brightness::BrightnessController>,
+    /// Active wakeup handle while the `brightness` flyout is open.
+    pub(crate) brightness_live_update: Arc<Mutex<Option<flyout::LiveUpdateHandle>>>,
+    /// Accumulated mouse-wheel delta for brightness stepping (`120` = one configured step).
+    pub(crate) brightness_wheel_remainder: i32,
+    pub(crate) last_brightness_poll: Option<Instant>,
     /// Rolling 10-sample throughput history (bytes/sec) for the NetSpeed sparkline chip.
     pub(crate) net_down_history: VecDeque<u64>,
     pub(crate) net_up_history: VecDeque<u64>,
@@ -280,6 +289,11 @@ impl WidgetRuntime {
             storage_width: 124.0,
             bt_width: 78.0,
             prayer_width: 152.0,
+            brightness_width: brightness_width_dips(settings.brightness_show_percent()),
+            brightness: Arc::new(brightness::BrightnessController::new()),
+            brightness_live_update: Arc::new(Mutex::new(None)),
+            brightness_wheel_remainder: 0,
+            last_brightness_poll: None,
             net_down_history: VecDeque::new(),
             net_up_history: VecDeque::new(),
             audio_vol: 50,

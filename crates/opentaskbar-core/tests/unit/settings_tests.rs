@@ -1346,12 +1346,77 @@ fn canonicalize_placements_preserves_recent_alias_updates() {
 
 #[test]
 fn retired_agent_monitor_id_is_not_a_supported_widget() {
-    assert_eq!(SUPPORTED_WIDGET_IDS.len(), 26);
-    assert_eq!(CATALOG_WIDGET_COUNT, 24);
+    assert_eq!(SUPPORTED_WIDGET_IDS.len(), 27);
+    assert_eq!(CATALOG_WIDGET_COUNT, 25);
 
     for retired in ["Clipboard", "FileShelf", "Todo", "AiAgents", "agents"] {
         assert!(!is_supported_widget_id(retired), "{retired}");
     }
+}
+
+#[test]
+fn brightness_widget_id_canonicalizes_to_the_catalog_spelling() {
+    assert!(is_supported_widget_id("Brightness"));
+    assert!(is_supported_widget_id("brightness"));
+    assert_eq!(
+        canonical_builtin_widget_id("brightness"),
+        Some("Brightness")
+    );
+    assert_eq!(
+        canonical_builtin_widget_id("BRIGHTNESS"),
+        Some("Brightness")
+    );
+    // The catalog order keeps the brightness card right after Audio.
+    let audio = SUPPORTED_WIDGET_IDS
+        .iter()
+        .position(|id| *id == "Audio")
+        .expect("Audio is a supported widget");
+    assert_eq!(SUPPORTED_WIDGET_IDS[audio + 1], "Brightness");
+}
+
+#[test]
+fn brightness_settings_defaults_clamping_and_round_trip() {
+    let mut settings = DockSettings::default();
+
+    // Factory defaults: unison off, percentage shown, wheel on, 5% steps.
+    assert!(!settings.brightness_unison());
+    assert!(settings.brightness_show_percent());
+    assert!(settings.brightness_wheel_enabled());
+    assert_eq!(settings.brightness_wheel_step(), 5);
+    assert_eq!(DockSettings::BRIGHTNESS_WHEEL_STEP_DEFAULT, 5);
+    assert_eq!(DockSettings::BRIGHTNESS_WHEEL_STEP_MIN, 1);
+    assert_eq!(DockSettings::BRIGHTNESS_WHEEL_STEP_MAX, 10);
+
+    // A legacy settings file without the keys keeps the defaults.
+    let legacy: DockSettings = serde_json::from_str("{}").expect("empty legacy JSON parses");
+    assert!(!legacy.brightness_unison());
+    assert!(legacy.brightness_show_percent());
+    assert!(legacy.brightness_wheel_enabled());
+    assert_eq!(legacy.brightness_wheel_step(), 5);
+
+    settings.set_brightness_unison(true);
+    settings.set_brightness_show_percent(false);
+    settings.set_brightness_wheel_enabled(false);
+    settings.set_brightness_wheel_step(3);
+
+    // Out-of-range wheel steps clamp to 1..=10.
+    settings.set_brightness_wheel_step(0);
+    assert_eq!(settings.brightness_wheel_step(), 1);
+    settings.set_brightness_wheel_step(99);
+    assert_eq!(settings.brightness_wheel_step(), 10);
+
+    // The typed accessors persist through the `extra` map under the exact
+    // canonical key names used by the reference build.
+    let json = serde_json::to_string(&settings).expect("serialize settings");
+    assert!(json.contains("\"BrightnessUnison\":true"));
+    assert!(json.contains("\"BrightnessShowPercent\":false"));
+    assert!(json.contains("\"BrightnessWheelEnabled\":false"));
+    assert!(json.contains("\"BrightnessWheelStep\":10"));
+    let reloaded: DockSettings = serde_json::from_str(&json).expect("deserialize settings");
+    assert!(reloaded.brightness_unison());
+    assert!(!reloaded.brightness_show_percent());
+    assert!(!reloaded.brightness_wheel_enabled());
+    assert_eq!(reloaded.brightness_wheel_step(), 10);
 }
 
 #[test]

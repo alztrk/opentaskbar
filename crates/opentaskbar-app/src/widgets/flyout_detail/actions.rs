@@ -106,6 +106,10 @@ impl WidgetRuntime {
                 QUICK_SETTINGS_WHEEL_STEP as f32 / 100.0,
             );
         }
+        if id == "brightness" {
+            options =
+                options.with_wheel_any_slider(settings.brightness_wheel_step() as f32 / 100.0);
+        }
         let show_primary = |spec: FlyoutSpec| {
             flyout::show_primary_with_options(
                 owner_hwnd, is_dark, anchor_x, anchor_y, spec, border, options,
@@ -275,6 +279,94 @@ impl WidgetRuntime {
                     // Live tick: keep the clock/time header current.
                     _ => LiveOutcome::Update(self.live_spec("clock", settings, is_dark)),
                 });
+            }
+            // Multi-monitor Brightness flyout (Monitorian-style per-monitor sliders + Unison toggle)
+            "brightness" => {
+                let mut settings_changed = false;
+                let live_handle = flyout::LiveUpdateHandle::new();
+                if let Ok(mut slot) = self.brightness_live_update.lock() {
+                    *slot = Some(live_handle.clone());
+                }
+                flyout::set_next_live_update_handle(Some(live_handle));
+                let snap = self.brightness.snapshot();
+                if !snap.initialized
+                    || self
+                        .last_brightness_poll
+                        .is_none_or(|t| t.elapsed() >= Duration::from_secs(30))
+                {
+                    self.last_brightness_poll = Some(Instant::now());
+                    self.brightness
+                        .refresh_async(false, Some(self.brightness_live_notify_cb()));
+                }
+                let (init, mut monitor_ids) = self.build_brightness_spec(settings, is_dark);
+                show_live!("brightness", init, |ev| match ev {
+                    LiveEvent::Click(1) => {
+                        let next = !settings.brightness_unison();
+                        settings.set_brightness_unison(next);
+                        self.tooltip_text = None;
+                        settings_changed = true;
+                        let (spec, ids) = self.build_brightness_spec(settings, is_dark);
+                        monitor_ids = ids;
+                        LiveOutcome::Update(spec)
+                    }
+                    LiveEvent::Click(2) => {
+                        self.refresh_brightness_forced();
+                        let (spec, ids) = self.build_brightness_spec(settings, is_dark);
+                        monitor_ids = ids;
+                        LiveOutcome::Update(spec)
+                    }
+                    LiveEvent::Click(3) => {
+                        pins::launch("ms-settings:display".to_owned());
+                        LiveOutcome::Close
+                    }
+                    LiveEvent::Slider { id, ratio } if (100..=115).contains(&id) => {
+                        let idx = (id - 100) as usize;
+                        if let Some(mon_id) = monitor_ids.get(idx).cloned() {
+                            let level = (ratio.clamp(0.0, 1.0) * 100.0).round() as u8;
+                            let _ = self.brightness.set_monitor_brightness(
+                                &mon_id,
+                                level,
+                                settings.brightness_unison(),
+                            );
+                            self.tooltip_text = None;
+                        }
+                        let (spec, ids) = self.build_brightness_spec(settings, is_dark);
+                        monitor_ids = ids;
+                        LiveOutcome::Update(spec)
+                    }
+                    LiveEvent::Wheel { id, step, delta } if (100..=115).contains(&id) => {
+                        let idx = (id - 100) as usize;
+                        if let Some(mon_id) = monitor_ids.get(idx).cloned() {
+                            let raw = step * 100.0 * f32::from(delta) / 120.0;
+                            let delta_pct = if raw.abs() < 1.0 && delta != 0 {
+                                delta.signum()
+                            } else {
+                                raw.round().clamp(-100.0, 100.0) as i16
+                            };
+                            if delta_pct != 0 {
+                                let _ = self.brightness.step_brightness(
+                                    Some(&mon_id),
+                                    delta_pct,
+                                    settings.brightness_unison(),
+                                );
+                                self.tooltip_text = None;
+                            }
+                        }
+                        let (spec, ids) = self.build_brightness_spec(settings, is_dark);
+                        monitor_ids = ids;
+                        LiveOutcome::Update(spec)
+                    }
+                    LiveEvent::Update => {
+                        let (spec, ids) = self.build_brightness_spec(settings, is_dark);
+                        monitor_ids = ids;
+                        LiveOutcome::Update(spec)
+                    }
+                    _ => LiveOutcome::Close,
+                });
+                if let Ok(mut slot) = self.brightness_live_update.lock() {
+                    *slot = None;
+                }
+                return Self::flyout_settings_changed("brightness", settings_changed);
             }
             // Exact `AudioWidget.PopulateFlyout` (live interactive Output + Input mixer!)
             "audio" => {

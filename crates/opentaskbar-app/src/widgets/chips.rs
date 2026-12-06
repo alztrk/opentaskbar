@@ -797,6 +797,17 @@ impl WidgetRuntime {
                 volume: self.audio_vol,
                 muted: self.audio_muted,
             },
+            "brightness" => {
+                let snap = self.brightness.snapshot();
+                let percent = Self::brightness_primary_percent(&snap);
+                let monitor_count = u8::try_from(snap.monitors.len()).unwrap_or(u8::MAX);
+                WidgetChipSpec::Brightness {
+                    percent,
+                    monitor_count,
+                    linked: settings.brightness_unison(),
+                    show_percent: settings.brightness_show_percent(),
+                }
+            }
             "quicksettings" => {
                 // reference QuickSettingsWidget.xaml: Wi-Fi, Bluetooth, Night Light — real radio states.
                 let (wifi, bt) = if self.radio_loading {
@@ -950,6 +961,31 @@ impl WidgetRuntime {
                     loc::t_fmt("AudioDeviceMuted", &[&dev])
                 } else {
                     loc::t_fmt("AudioDeviceVolume", &[&dev, &self.audio_vol.to_string()])
+                }
+            }
+            "brightness" => {
+                let snap = self.brightness.snapshot();
+                let supported: Vec<&brightness::MonitorBrightness> =
+                    snap.monitors.iter().filter(|m| m.is_supported()).collect();
+                match supported.as_slice() {
+                    [] => loc::t("BrightnessDdcUnavailable"),
+                    [only] => format!("{} · {}", only.name, format_percent(u32::from(only.level))),
+                    _ => {
+                        let primary_pct = Self::brightness_primary_percent(&snap).unwrap_or(0);
+                        let base = format!(
+                            "{} · {}",
+                            loc::t_fmt(
+                                "BrightnessDisplayCount",
+                                &[&snap.monitors.len().to_string()]
+                            ),
+                            format_percent(u32::from(primary_pct))
+                        );
+                        if settings.brightness_unison() {
+                            format!("{base} · {}", loc::t("BrightnessLinked"))
+                        } else {
+                            base
+                        }
+                    }
                 }
             }
             "weather" => {
@@ -1257,10 +1293,9 @@ impl WidgetRuntime {
                 launch("ms-settings:bluetooth");
                 DirectClickOutcome::Handled
             }
-            "clock" | "audio" | "weather" | "dayprogress" | "stats" | "netspeed" | "storage"
-            | "keyboard" | "stacks" | "groups" | "clipboard" | "shelf" | "todo" | "prayer" => {
-                DirectClickOutcome::OpenFlyout
-            }
+            "clock" | "audio" | "brightness" | "weather" | "dayprogress" | "stats" | "netspeed"
+            | "storage" | "keyboard" | "stacks" | "groups" | "clipboard" | "shelf" | "todo"
+            | "prayer" => DirectClickOutcome::OpenFlyout,
             _ => DirectClickOutcome::Handled,
         }
     }
@@ -1279,6 +1314,10 @@ impl WidgetRuntime {
                 toggle_audio_mute();
                 (self.audio_vol, self.audio_muted) = get_audio_state();
                 self.tooltip_text = None;
+                true
+            }
+            "brightness" => {
+                self.refresh_brightness_forced();
                 true
             }
             "media" => {
@@ -1359,6 +1398,10 @@ impl WidgetRuntime {
             }
             "audio" => {
                 pins::launch("ms-settings:sound".to_owned());
+                Some(DirectClickOutcome::Handled)
+            }
+            "brightness" => {
+                pins::launch("ms-settings:display".to_owned());
                 Some(DirectClickOutcome::Handled)
             }
             "quicksettings" => {

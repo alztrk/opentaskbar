@@ -23,7 +23,7 @@ const LANGS: &[&str] = &[
     "ru-RU", "tr-TR", "uk-UA", "zh-CN",
 ];
 
-const EXPECTED_KEY_COUNT: usize = 2064;
+const EXPECTED_KEY_COUNT: usize = 2080;
 
 const C3_NEW_KEYS: &[&str] = &[
     // Window picker and magnification labels.
@@ -151,6 +151,15 @@ const C3_NEW_KEYS: &[&str] = &[
     "IslandGapLabel",
     "ThemePresetLiquidGlass2",
     "ThemePresetRosePine",
+    // Brightness widget (Monitorian-style multi-monitor brightness).
+    "WidgetBrightness",
+    "WidgetBrightnessDescription",
+    "BrightnessLinkAll",
+    "BrightnessDdcUnavailable",
+    "BrightnessShowPercent",
+    "BrightnessUnison",
+    "BrightnessWheel",
+    "BrightnessWheelStep",
 ];
 
 #[test]
@@ -347,6 +356,15 @@ const TRANSLATED_EVERYWHERE: &[&str] = &[
     "AppGroupDefaultName",
     "HudNumLockOn",
     "HudNumLockOff",
+    // Brightness widget (Monitorian-style multi-monitor brightness).
+    "WidgetBrightness",
+    "WidgetBrightnessDescription",
+    "BrightnessLinkAll",
+    "BrightnessDdcUnavailable",
+    "BrightnessShowPercent",
+    "BrightnessUnison",
+    "BrightnessWheel",
+    "BrightnessWheelStep",
 ];
 
 /// Baseline number of values that are byte-identical to en-US in each catalog. This is a

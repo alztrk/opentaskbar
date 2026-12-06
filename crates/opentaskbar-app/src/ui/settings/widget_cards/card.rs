@@ -217,6 +217,10 @@ impl SettingsView {
             } else {
                 format!("≤ {}%", self.settings.wireless_battery_low_threshold)
             }),
+            "brightness" => self
+                .settings
+                .brightness_unison()
+                .then(|| loc::t("BrightnessLinked")),
             id if id.starts_with("aiusage_") => {
                 let probe = widgets::telemetry::ai_auth_probe(id);
                 Some(if probe.env_override {

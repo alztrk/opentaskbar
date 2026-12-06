@@ -947,6 +947,170 @@ impl FlyoutState<'_> {
                             y += audio_slider_section_height_px(false, dpi);
                         }
                     }
+                    FlyoutBlock::BrightnessSlider {
+                        slider_id,
+                        name,
+                        badge,
+                        value_text,
+                        ratio,
+                        is_internal,
+                        supported,
+                        unavailable_hint,
+                    } => {
+                        let card_h = if *supported { s(64.0) } else { s(54.0) };
+                        let card_hf = card_h as f32;
+                        d2d.fill_rrect_bordered(
+                            pad_f,
+                            yf,
+                            pad_f + content_wf,
+                            yf + card_hf,
+                            card_r,
+                            card_bg,
+                            subtle_border,
+                            1.0,
+                        );
+                        let icon_sz = sf(20.0);
+                        let icon_l = pad_f + sf(10.0);
+                        let icon_t = yf + sf(7.0);
+                        let icon_bg = if *supported {
+                            d2d_rgba(pal.accent, if is_dark { 0.18 } else { 0.13 })
+                        } else {
+                            d2d_rgba(pal.text_secondary, if is_dark { 0.14 } else { 0.12 })
+                        };
+                        d2d.fill_rrect(
+                            icon_l,
+                            icon_t,
+                            icon_l + icon_sz,
+                            icon_t + icon_sz,
+                            sf(6.0),
+                            icon_bg,
+                        );
+                        let mon_glyph = if *is_internal { '\u{E7F8}' } else { '\u{E7F4}' };
+                        d2d.draw_glyph(
+                            mon_glyph,
+                            d2d_rect(icon_l, icon_t, icon_l + icon_sz, icon_t + icon_sz),
+                            sf(11.0),
+                            if *supported { accent } else { muted_fg },
+                        );
+
+                        let val_l = pad_f + content_wf - sf(52.0);
+                        let val_r = pad_f + content_wf - sf(10.0);
+                        d2d.draw_text(
+                            value_text,
+                            d2d_rect(val_l, yf + sf(7.0), val_r, yf + sf(27.0)),
+                            sf(12.0),
+                            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                            TextAlign::Right,
+                            if *supported { text_fg } else { muted_fg },
+                            true,
+                        );
+
+                        let title_l = pad_f + sf(38.0);
+                        let mut title_r = val_l - sf(6.0);
+                        if let Some(badge_text) = badge.as_deref().filter(|b| !b.is_empty()) {
+                            let badge_w =
+                                action_row_badge_width(badge_text, content_wf, dpi).min(sf(68.0));
+                            let badge_r = val_l - sf(6.0);
+                            let badge_l = (badge_r - badge_w).max(title_l + sf(40.0));
+                            if badge_r - badge_l >= sf(28.0) {
+                                let badge_t = yf + sf(8.0);
+                                let badge_b = badge_t + sf(18.0);
+                                d2d.fill_rrect_bordered(
+                                    badge_l,
+                                    badge_t,
+                                    badge_r,
+                                    badge_b,
+                                    sf(5.0),
+                                    card_bg,
+                                    subtle_border,
+                                    1.0,
+                                );
+                                d2d.draw_text(
+                                    badge_text,
+                                    d2d_rect(badge_l, badge_t, badge_r, badge_b),
+                                    sf(10.0),
+                                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                                    TextAlign::Center,
+                                    muted_fg,
+                                    false,
+                                );
+                                title_r = badge_l - sf(6.0);
+                            }
+                        }
+
+                        d2d.draw_text(
+                            name,
+                            d2d_rect(title_l, yf + sf(7.0), title_r.max(title_l), yf + sf(27.0)),
+                            sf(12.0),
+                            DWRITE_FONT_WEIGHT_MEDIUM,
+                            TextAlign::Left,
+                            if *supported { text_fg } else { muted_fg },
+                            false,
+                        );
+
+                        if *supported {
+                            let row_top_f = yf + sf(32.0);
+                            let row_h_f = sf(26.0);
+                            d2d.draw_glyph(
+                                '\u{E706}',
+                                d2d_rect(
+                                    pad_f + sf(10.0),
+                                    row_top_f,
+                                    pad_f + sf(30.0),
+                                    row_top_f + row_h_f,
+                                ),
+                                sf(12.5),
+                                muted_fg,
+                            );
+                            let slider_l = pad_f + sf(36.0);
+                            let slider_w = (pad_f + content_wf - sf(10.0) - slider_l).max(sf(40.0));
+                            let hot_slider = hovered_id == Some(*slider_id)
+                                || dragging_slider.is_some_and(|(sid, _, _)| sid == *slider_id);
+                            let slider_hot_t = hover_t(*slider_id, hot_slider);
+                            draw_slider_track(
+                                d2d,
+                                slider_l,
+                                slider_w,
+                                row_top_f + sf(13.0),
+                                *ratio,
+                                slider_hot_t,
+                                dpi,
+                                track_col,
+                                accent,
+                                accent,
+                                thumb_core,
+                                thumb_halo,
+                            );
+                        } else if let Some(hint) = unavailable_hint.as_deref() {
+                            d2d.draw_glyph(
+                                '\u{E706}',
+                                d2d_rect(
+                                    pad_f + sf(10.0),
+                                    yf + sf(30.0),
+                                    pad_f + sf(30.0),
+                                    yf + sf(48.0),
+                                ),
+                                sf(11.0),
+                                muted_fg,
+                            );
+                            d2d.draw_text(
+                                hint,
+                                d2d_rect(
+                                    title_l,
+                                    yf + sf(30.0),
+                                    pad_f + content_wf - sf(10.0),
+                                    yf + sf(48.0),
+                                ),
+                                sf(11.0),
+                                DWRITE_FONT_WEIGHT_NORMAL,
+                                TextAlign::Left,
+                                muted_fg,
+                                false,
+                            );
+                        }
+
+                        y += brightness_slider_height_px(*supported, dpi);
+                    }
                     FlyoutBlock::MetricTiles(tiles) => {
                         let rows = tiles.len().div_ceil(2) as i32;
                         let tile_h = s(48.0);

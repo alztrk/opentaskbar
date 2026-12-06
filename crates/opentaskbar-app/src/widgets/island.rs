@@ -1314,6 +1314,74 @@ impl WidgetRuntime {
                     ],
                 )
             }
+            "brightness" => {
+                let snap = self.brightness.snapshot();
+                let unison = settings.brightness_unison();
+                let primary_pct = Self::brightness_primary_percent(&snap);
+                let supported_count = snap.monitors.iter().filter(|m| m.is_supported()).count();
+                let headline =
+                    primary_pct.map_or_else(|| "—".to_owned(), |p| format_percent(u32::from(p)));
+                let subtitle = if !snap.initialized && snap.loading {
+                    loc::t("BrightnessDetecting")
+                } else if snap.monitors.is_empty() {
+                    loc::t("BrightnessNoMonitors")
+                } else if snap.monitors.len() == 1 {
+                    snap.monitors[0].name.clone()
+                } else {
+                    let count_str = loc::t_fmt(
+                        "BrightnessDisplayCount",
+                        &[&snap.monitors.len().to_string()],
+                    );
+                    if unison {
+                        format!("{count_str} · {}", loc::t("BrightnessLinked"))
+                    } else {
+                        count_str
+                    }
+                };
+                let mut rows: Vec<IslandDetailRow> = snap
+                    .monitors
+                    .iter()
+                    .take(4)
+                    .map(|mon| {
+                        let val = if mon.is_supported() {
+                            format_percent(u32::from(mon.level))
+                        } else {
+                            loc::t("BrightnessDdcUnavailable")
+                        };
+                        row(
+                            mon.name.clone(),
+                            val,
+                            mon.is_supported().then_some(f32::from(mon.level) / 100.0),
+                        )
+                    })
+                    .collect();
+                if rows.is_empty() {
+                    rows.push(row(
+                        loc::t("WidgetBrightness"),
+                        if !snap.initialized && snap.loading {
+                            loc::t("BrightnessDetecting")
+                        } else {
+                            loc::t("BrightnessNoMonitors")
+                        },
+                        None,
+                    ));
+                }
+                let third_action = if supported_count >= 2 {
+                    act("toggle_link", loc::t("BrightnessLinkAll"), unison)
+                } else {
+                    act("refresh", loc::t("AiUsageRefresh"), false)
+                };
+                make_spec(
+                    headline,
+                    subtitle,
+                    rows,
+                    vec![
+                        act("bright_down", "-5%", false),
+                        act("bright_up", "+5%", false),
+                        third_action,
+                    ],
+                )
+            }
             "quicksettings" => make_spec(
                 title.clone(),
                 format!(
@@ -1637,6 +1705,31 @@ impl WidgetRuntime {
                 pins::launch("ms-settings:sound".to_owned());
                 true
             }
+            ("brightness", "bright_down") => {
+                if self
+                    .brightness
+                    .step_brightness(None, -5, settings.brightness_unison())
+                    .is_some()
+                {
+                    self.tooltip_text = None;
+                }
+                true
+            }
+            ("brightness", "bright_up") => {
+                if self
+                    .brightness
+                    .step_brightness(None, 5, settings.brightness_unison())
+                    .is_some()
+                {
+                    self.tooltip_text = None;
+                }
+                true
+            }
+            ("brightness", "refresh") => {
+                self.refresh_brightness_forced();
+                true
+            }
+            ("brightness", "toggle_link") => true,
             ("quicksettings", "wifi") => {
                 self.toggle_radio("wifi");
                 true

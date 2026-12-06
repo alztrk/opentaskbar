@@ -539,6 +539,34 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
             "quick settings power lock sleep actions",
         ),
         (
+            "brightness",
+            "BrightnessUnison",
+            "WidgetBrightness",
+            "BrightnessUnison",
+            "brightness monitorian ddc ci screen backlight display dimmer sun unison link",
+        ),
+        (
+            "brightness",
+            "BrightnessShowPercent",
+            "WidgetBrightness",
+            "BrightnessShowPercent",
+            "brightness percentage sun icon dock chip display",
+        ),
+        (
+            "brightness",
+            "BrightnessWheel",
+            "WidgetBrightness",
+            "BrightnessWheelEnabled",
+            "brightness mouse wheel scroll step display",
+        ),
+        (
+            "brightness",
+            "BrightnessWheelStep",
+            "WidgetBrightness",
+            "BrightnessWheelStep",
+            "brightness wheel step percent increment display",
+        ),
+        (
             "countdown",
             "CountdownDefaultMinutes",
             "WidgetCountdown",
@@ -848,11 +876,16 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
     }
 
     for widget in widgets::catalog_widgets() {
+        let keywords = if widget.id == "brightness" {
+            "brightness monitorian ddc ci screen backlight display dimmer sun unison link"
+        } else {
+            widget.id
+        };
         entries.push(SettingsSearchEntry {
             page: SettingsPage::Widgets,
             title: widgets::widget_name(widget.id),
             section: super::settings::category_label(widget.category),
-            keywords: widget.id,
+            keywords,
             widget_filter: Some(widget.category),
             expand_widget: None,
             row_id: format!("widget-{}", widget.id),

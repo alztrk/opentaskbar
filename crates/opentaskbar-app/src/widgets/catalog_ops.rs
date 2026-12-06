@@ -142,7 +142,11 @@ pub fn setting_value(settings: &DockSettings, key: &str) -> Option<serde_json::V
             | "quicksettingswheelvolume"
             | "quicksettingskeyboardlayout"
             | "mediaplayerflyout"
-            | "mediahidewhenidle" => return None,
+            | "mediahidewhenidle"
+            | "brightnessunison"
+            | "brightnessshowpercent"
+            | "brightnesswheelenabled"
+            | "brightnesswheelstep" => return None,
             // Hot typed fields accessed by widget chip/flyout/layout renderers.
             "weatherunit" => {
                 let name = match settings.weather_unit {

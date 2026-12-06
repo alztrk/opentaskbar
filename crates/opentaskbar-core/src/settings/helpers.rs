@@ -1086,6 +1086,62 @@ impl DockSettings {
         self.set_extra_string_list("WirelessDisabledVendors", v);
     }
 
+    // ---- Brightness Widget (Monitorian-style multi-monitor brightness) ----
+
+    pub const BRIGHTNESS_UNISON_SETTING: &str = "BrightnessUnison";
+    pub const BRIGHTNESS_SHOW_PERCENT_SETTING: &str = "BrightnessShowPercent";
+    pub const BRIGHTNESS_WHEEL_ENABLED_SETTING: &str = "BrightnessWheelEnabled";
+    pub const BRIGHTNESS_WHEEL_STEP_SETTING: &str = "BrightnessWheelStep";
+    pub const BRIGHTNESS_WHEEL_STEP_MIN: u32 = 1;
+    pub const BRIGHTNESS_WHEEL_STEP_MAX: u32 = 10;
+    pub const BRIGHTNESS_WHEEL_STEP_DEFAULT: u32 = 5;
+
+    /// True when every supported monitor moves together (slider drags and wheel steps).
+    pub fn brightness_unison(&self) -> bool {
+        self.extra_bool(Self::BRIGHTNESS_UNISON_SETTING, false)
+    }
+
+    pub fn set_brightness_unison(&mut self, unison: bool) {
+        self.set_extra_bool(Self::BRIGHTNESS_UNISON_SETTING, unison);
+    }
+
+    /// Mirrors `BrightnessShowPercent`: the dock chip shows `75%` next to the sun icon,
+    /// or a centered icon-only pill when disabled.
+    pub fn brightness_show_percent(&self) -> bool {
+        self.extra_bool(Self::BRIGHTNESS_SHOW_PERCENT_SETTING, true)
+    }
+
+    pub fn set_brightness_show_percent(&mut self, show_percent: bool) {
+        self.set_extra_bool(Self::BRIGHTNESS_SHOW_PERCENT_SETTING, show_percent);
+    }
+
+    pub fn brightness_wheel_enabled(&self) -> bool {
+        self.extra_bool(Self::BRIGHTNESS_WHEEL_ENABLED_SETTING, true)
+    }
+
+    pub fn set_brightness_wheel_enabled(&mut self, enabled: bool) {
+        self.set_extra_bool(Self::BRIGHTNESS_WHEEL_ENABLED_SETTING, enabled);
+    }
+
+    /// Wheel step in percent, clamped to `1..=10` with a default of `5`.
+    pub fn brightness_wheel_step(&self) -> u32 {
+        self.extra_u32_clamped(
+            Self::BRIGHTNESS_WHEEL_STEP_SETTING,
+            Self::BRIGHTNESS_WHEEL_STEP_DEFAULT,
+            Self::BRIGHTNESS_WHEEL_STEP_MIN,
+            Self::BRIGHTNESS_WHEEL_STEP_MAX,
+        )
+    }
+
+    pub fn set_brightness_wheel_step(&mut self, step: u32) {
+        self.set_extra_u32_clamped(
+            Self::BRIGHTNESS_WHEEL_STEP_SETTING,
+            step,
+            Self::BRIGHTNESS_WHEEL_STEP_MIN,
+            Self::BRIGHTNESS_WHEEL_STEP_MAX,
+        );
+    }
+
     pub fn is_widget_enabled(&self, id: &str) -> bool {
         let id = canonical_widget_setting_id(id);
         // `WidgetCoordinator.Apply` deactivates every widget while Focus Mode is on. Clock and

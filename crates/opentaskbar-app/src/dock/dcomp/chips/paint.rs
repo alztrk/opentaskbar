@@ -2175,6 +2175,50 @@ impl DcompEngine {
                     );
                     // The audio chip shows the speaker glyph and percentage only; no meter bar.
                 }
+                WidgetChipSpec::Brightness {
+                    percent,
+                    monitor_count,
+                    linked,
+                    show_percent,
+                } => {
+                    draw_card(border_rgb)?;
+                    let supported = percent.is_some();
+                    let icon_col = if !supported {
+                        pal.text_secondary
+                    } else if *linked && *monitor_count > 1 {
+                        pal.widget_accent
+                    } else {
+                        pal.text_primary
+                    };
+                    if *show_percent {
+                        let pad_l = if width_dips < 74.0 { 7.0 } else { 10.0 };
+                        draw_glyph(
+                            "\u{E706}",
+                            rect(pad_l, cy - 9.0, pad_l + 16.0, cy + 7.0),
+                            15.0,
+                            icon_col,
+                            0.96,
+                        )?;
+                        let txt = percent.map_or_else(
+                            || "—".to_owned(),
+                            |p| crate::widgets::format_percent(u32::from(p)),
+                        );
+                        draw_text(
+                            &txt,
+                            if width_dips < 74.0 { &fmt_11_b_l } else { &fmt_12_b_l },
+                            rect(pad_l + 20.0, 0.0, width_dips - 6.0, height_dips - 3.0),
+                            if supported { &p_brush } else { &s_brush },
+                        );
+                    } else {
+                        draw_glyph(
+                            "\u{E706}",
+                            rect(0.0, cy - 8.5, width_dips, cy + 8.5),
+                            16.0,
+                            icon_col,
+                            0.96,
+                        )?;
+                    }
+                }
                 WidgetChipSpec::QuickSettings { pills } => {
                     draw_card(border_rgb)?;
                     // 3 circular glass toggle pills + 4th compact Control Center chevron pill.

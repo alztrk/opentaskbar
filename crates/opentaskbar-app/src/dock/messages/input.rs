@@ -1516,6 +1516,27 @@ impl DockState {
         self.update_visuals();
     }
 
+    /// Applies one brightness wheel step and repaints `%`, sun glyph and tooltip on the same
+    /// frame (unthrottled). Also pushes an instant Dynamic Island Brightness HUD when enabled.
+    pub(crate) fn apply_brightness_wheel(&mut self, delta: i16) {
+        let updated = self.widget_runtime.adjust_brightness_wheel(
+            i32::from(delta),
+            Some(self.monitor.device_name.as_str()),
+            &self.settings,
+        );
+        if self.settings.dynamic_island_enable
+            && self.settings.hud_brightness_enabled()
+            && let Some(pct) = updated
+            && let Some(island) = self.dynamic_island.as_mut()
+        {
+            let event = dynamic_island::make_brightness_hud_event(pct, &self.settings);
+            island.push_hud_event(event);
+        }
+        let _ = self.refresh_widgets();
+        self.tooltip_cache = None;
+        self.update_visuals();
+    }
+
     pub(crate) fn handle_mouse_wheel(&mut self, mx: f32, my: f32, delta: i16, horizontal: bool) {
         if delta == 0 {
             return;
@@ -1527,6 +1548,10 @@ impl DockState {
                 // on scroll. The user can turn the Audio wheel off.
                 Some("audio") if widgets::audio_wheel_volume_enabled(&self.settings) => {
                     self.apply_volume_wheel(delta);
+                    return;
+                }
+                Some("brightness") if self.settings.brightness_wheel_enabled() => {
+                    self.apply_brightness_wheel(delta);
                     return;
                 }
                 Some("keyboard") => {

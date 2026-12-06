@@ -136,11 +136,17 @@ pub fn keyboard_target_action(
     Some(KeyboardTargetAction::Activate(target.id))
 }
 
-/// Current ratio of the `AudioSliderSection` whose slider id is `id`.
+/// Current ratio of the `AudioSliderSection` or supported `BrightnessSlider` whose slider id is `id`.
 fn audio_slider_ratio(spec: &FlyoutSpec, id: u32) -> Option<f32> {
     spec.blocks.iter().find_map(|block| match block {
         FlyoutBlock::AudioSliderSection {
             slider_id, ratio, ..
+        } if *slider_id == id => Some(*ratio),
+        FlyoutBlock::BrightnessSlider {
+            slider_id,
+            ratio,
+            supported: true,
+            ..
         } if *slider_id == id => Some(*ratio),
         _ => None,
     })
@@ -451,6 +457,20 @@ pub fn audio_slider_section_height_px(compact: bool, dpi: f32) -> i32 {
     }
 }
 
+/// Vertical advance (physical px) of a `BrightnessSlider` card, shared by
+/// `layout_flyout`, `paint` and `block_height_px_for_width` so scrolled/culled
+/// cards stay pixel-exact with their `HitTarget` rects: a 64 DIP interactive card
+/// with a 6 DIP gap when supported, or a 54 DIP muted card with a 6 DIP gap when unsupported.
+#[must_use]
+pub fn brightness_slider_height_px(supported: bool, dpi: f32) -> i32 {
+    let s = |v: f32| (v * dpi).round() as i32;
+    if supported {
+        s(64.0) + s(6.0)
+    } else {
+        s(54.0) + s(6.0)
+    }
+}
+
 #[must_use]
 pub fn block_height_px_for_width(block: &FlyoutBlock, dpi: f32, content_w: i32) -> i32 {
     let s = |v: f32| (v * dpi).round() as i32;
@@ -463,6 +483,9 @@ pub fn block_height_px_for_width(block: &FlyoutBlock, dpi: f32, content_w: i32) 
         FlyoutBlock::CalendarGrid { .. } => s(30.0) + s(8.0) + s(20.0) + 6 * s(32.0) + s(6.0),
         FlyoutBlock::AudioSliderSection { compact, .. } => {
             audio_slider_section_height_px(*compact, dpi)
+        }
+        FlyoutBlock::BrightnessSlider { supported, .. } => {
+            brightness_slider_height_px(*supported, dpi)
         }
         FlyoutBlock::MetricTiles(tiles) => {
             let rows = tiles.len().div_ceil(2) as i32;
@@ -656,6 +679,23 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                     ));
                     y += audio_slider_section_height_px(false, dpi);
                 }
+            }
+            FlyoutBlock::BrightnessSlider {
+                slider_id,
+                supported,
+                ..
+            } => {
+                if *supported {
+                    let row_top = y + s(32.0);
+                    let slider_l = pad + s(36.0);
+                    let slider_r = pad + content_w - s(10.0);
+                    targets.push(HitTarget::slider(
+                        *slider_id,
+                        rect_i32(slider_l, row_top, slider_r, row_top + s(26.0)),
+                        false,
+                    ));
+                }
+                y += brightness_slider_height_px(*supported, dpi);
             }
             FlyoutBlock::MetricTiles(tiles) => {
                 let rows = tiles.len().div_ceil(2) as i32;

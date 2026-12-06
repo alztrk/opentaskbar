@@ -935,11 +935,92 @@ impl WidgetRuntime {
         }
     }
 
+    /// Multi-monitor Brightness flyout (`320` DIP): Link-all + Refresh header, per-monitor
+    /// `BrightnessSlider` cards (up to 16), and Display Settings footer. Returns both the
+    /// rendered spec and the corresponding monitor ID order for race-free slider dispatch.
+    pub fn build_brightness_spec(
+        &self,
+        settings: &DockSettings,
+        _is_dark: bool,
+    ) -> (FlyoutSpec, Vec<String>) {
+        let snap = self.brightness.snapshot();
+        let unison = settings.brightness_unison();
+        let supported_count = snap.monitors.iter().filter(|m| m.is_supported()).count();
+        let mut blocks = Vec::new();
+        let mut monitor_ids = Vec::new();
+
+        if supported_count >= 2 {
+            blocks.push(FlyoutBlock::ButtonBar(vec![
+                (1, loc::t("BrightnessLinkAll"), unison),
+                (2, loc::t("AiUsageRefresh"), false),
+            ]));
+        } else {
+            blocks.push(FlyoutBlock::ButtonBar(vec![(
+                2,
+                loc::t("AiUsageRefresh"),
+                false,
+            )]));
+        }
+
+        if !snap.initialized && snap.loading {
+            blocks.push(FlyoutBlock::Note(loc::t("BrightnessDetecting")));
+        } else if snap.monitors.is_empty() {
+            blocks.push(FlyoutBlock::Note(loc::t("BrightnessNoMonitors")));
+        } else {
+            let show_primary_badge = snap.monitors.len() > 1;
+            for (idx, mon) in snap.monitors.iter().take(16).enumerate() {
+                monitor_ids.push(mon.id.clone());
+                let supported = mon.is_supported();
+                blocks.push(FlyoutBlock::BrightnessSlider {
+                    slider_id: 100 + idx as u32,
+                    name: mon.name.clone(),
+                    badge: (mon.is_primary && show_primary_badge)
+                        .then(|| loc::t("BrightnessPrimaryBadge")),
+                    value_text: if supported {
+                        format_percent(u32::from(mon.level))
+                    } else {
+                        "—".to_owned()
+                    },
+                    ratio: if supported {
+                        f32::from(mon.level) / 100.0
+                    } else {
+                        0.0
+                    },
+                    is_internal: mon.is_internal,
+                    supported,
+                    unavailable_hint: (!supported).then(|| loc::t("BrightnessDdcUnavailable")),
+                });
+            }
+        }
+
+        blocks.push(FlyoutBlock::Separator);
+        blocks.push(FlyoutBlock::ButtonBar(vec![(
+            3,
+            loc::t("DisplayOpenSettings"),
+            false,
+        )]));
+
+        (
+            FlyoutSpec {
+                atmosphere: None,
+                title: loc::t("WidgetBrightness"),
+                subtitle: None,
+                width_dips: 320.0,
+                blocks,
+            },
+            monitor_ids,
+        )
+    }
+
     /// WS-1: `open_widget_flyout`'s return value means "persist settings and reload
     /// them live". Only a real `LiveEvent::Click` / `TextCommit` that actually
     /// changed a setting may return `true`; opening a flyout on hover must never
     /// do so (on the dock UI thread that chain blocks the WH_MOUSE_LL hook owner).
     pub(crate) fn flyout_settings_changed(id: &str, live_change: bool) -> bool {
-        live_change && matches!(id, "quicksettings" | "bluetoothbattery" | "media")
+        live_change
+            && matches!(
+                id,
+                "quicksettings" | "bluetoothbattery" | "media" | "brightness"
+            )
     }
 }
