@@ -34,6 +34,7 @@ const EXPECTED_BUILTIN_CATALOG_WIDGETS: &[(&str, &str)] = &[
     ("keyboard", "Media & Controls"),
     ("focus", "Productivity"),
     ("screenshot", "Productivity"),
+    ("twitch", "Productivity"),
 ];
 
 #[test]
@@ -1570,4 +1571,51 @@ fn disconnected_wireless_devices_are_not_shown() {
     assert_eq!(rows.len(), 0);
     assert!(!none_found);
     assert!(connected_wireless_rows(Vec::new()).1);
+}
+
+#[test]
+fn twitch_flyout_builds_live_rows_and_atmosphere() {
+    use crate::dock::dynamic_island::SurfaceAtmosphere;
+    use crate::ui::flyout::FlyoutBlock;
+    let mut settings = opentaskbar_core::settings::DockSettings::default();
+    settings.extra.insert(
+        TWITCH_CHANNELS_SETTING.to_owned(),
+        serde_json::json!(["alpha", "beta"]),
+    );
+    let runtime = WidgetRuntime::with_settings(&settings);
+    {
+        let mut cache = runtime.twitch.lock().unwrap();
+        cache.channels = vec![
+            telemetry::TwitchChannelStatus {
+                login: "alpha".to_owned(),
+                display_name: "Alpha".to_owned(),
+                is_live: true,
+                title: "Ranked".to_owned(),
+                game_name: "Valorant".to_owned(),
+                viewers: 12_400,
+            },
+            telemetry::TwitchChannelStatus {
+                login: "beta".to_owned(),
+                display_name: "Beta".to_owned(),
+                is_live: false,
+                ..Default::default()
+            },
+        ];
+    }
+    let spec = runtime.twitch_flyout(&settings);
+    assert_eq!(
+        spec.atmosphere,
+        Some(SurfaceAtmosphere::LiveStream { live_count: 1 })
+    );
+    let rows: Vec<(String, Option<String>)> = spec
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            FlyoutBlock::GlyphActionRow { title, badge, .. } => {
+                Some((title.clone(), badge.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows, vec![("Alpha".to_owned(), Some("12.4K".to_owned()))]);
 }

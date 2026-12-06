@@ -280,7 +280,8 @@
     "SettingDescGitHubRepository": "Open de officiële OpenTaskbar GitHub-repository in je browser.",
     "SettingDescDataFolder": "Open de map waarin OpenTaskbar instellingen en thema's opslaat.",
     "SettingDescWindowsTaskbar": "Herstel de standaard Windows-taakbalk als deze verborgen is.",
-    "SettingsPageDisplaysDescription": "Beheer de indeling van Dock en Dynamic Island op je verbonden schermen."
+    "SettingsPageDisplaysDescription": "Beheer de indeling van Dock en Dynamic Island op je verbonden schermen.",
+    "SettingDescTwitchChannels": "Door komma's gescheiden Twitch-kanaalnamen om op livestreams te letten. Geen account of login nodig."
   },
   "other": {
     "ReplaceWindowsTaskbar": "De Windows-taakbalk vervangen",
@@ -838,7 +839,15 @@
     "DisplayOpenSettings": "Schermen beheren",
     "DisplaySingleMonitorHint": "Eén scherm aangesloten. Opties voor meerdere schermen worden actief zodra een tweede scherm is verbonden.",
     "DisplayDisconnectedNote": "Opgeslagen hoofdscherm ({0}) is losgekoppeld. Het primaire scherm wordt gebruikt tot het weer verbonden is.",
-    "AppGroupDefaultName": "Groep {0}"
+    "AppGroupDefaultName": "Groep {0}",
+    "TwitchChannelsLabel": "Kanalen",
+    "TwitchChannelsPlaceholder": "elraenn, shroud, lirik",
+    "TwitchLiveNow": "{0} nu live",
+    "TwitchAllOffline": "Alle kanalen offline",
+    "TwitchUnconfigured": "Voeg kanalen toe in Instellingen",
+    "TwitchOfflineSection": "Offline",
+    "TwitchSave": "Opslaan",
+    "TwitchClear": "Wissen"
   },
   "widgets": {
     "AiUsageCompact": "Compact AI-gebruik",
@@ -1311,7 +1320,8 @@
     "PrayerStatusCached": "Offline · opgeslagen tijden",
     "PrayerA11yNext": "Volgend gebed {0} om {1}",
     "PrayerA11yCurrent": "Huidige periode {0} · {1}",
-    "PrayerDismiss": "Sluiten"
+    "PrayerDismiss": "Sluiten",
+    "WidgetTwitch": "Twitch"
   },
   "common": {
     "SearchButtonColor": "Kleur van het zoekpictogram",

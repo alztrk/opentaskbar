@@ -561,6 +561,17 @@ pub const BUILTINS: &[WidgetDescriptor] = &[
         HardwareNeed::None,
         ShrinkPriority::Normal,
     ),
+    catalog_wd(
+        "twitch",
+        "Twitch",
+        "WidgetTwitch",
+        "Productivity",
+        112.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
     // Dock-only helpers (no Settings card, but a real dock chip).
     dock_wd(
         "stacks",

@@ -2275,7 +2275,10 @@ unsafe fn paint_atmosphere_header(
         target.FillRectangle(&bounds, &wash);
         target.PopLayer();
         std::mem::ManuallyDrop::drop(&mut params.opacityBrush);
-        if matches!(scene, SurfaceAtmosphere::Prayer(_)) {
+        if matches!(
+            scene,
+            SurfaceAtmosphere::Prayer(_) | SurfaceAtmosphere::LiveStream { .. }
+        ) {
             draw_header_motif(
                 d2d,
                 (width - 48.0 * dpi, 48.0 * dpi),

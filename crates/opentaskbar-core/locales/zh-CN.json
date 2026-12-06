@@ -280,7 +280,8 @@
     "SettingDescGitHubRepository": "在浏览器中打开 OpenTaskbar 官方 GitHub 仓库。",
     "SettingDescDataFolder": "打开 OpenTaskbar 存储设置和主题的文件夹。",
     "SettingDescWindowsTaskbar": "如果原生 Windows 任务栏已隐藏，则恢复显示。",
-    "SettingsPageDisplaysDescription": "在已连接的显示器上统一管理 Dock 和灵动岛的布局。"
+    "SettingsPageDisplaysDescription": "在已连接的显示器上统一管理 Dock 和灵动岛的布局。",
+    "SettingDescTwitchChannels": "用逗号分隔的 Twitch 频道名称，用于关注直播。无需账号或登录。"
   },
   "other": {
     "ReplaceWindowsTaskbar": "替换 Windows 任务栏",
@@ -838,7 +839,15 @@
     "DisplayOpenSettings": "管理显示器",
     "DisplaySingleMonitorHint": "当前仅连接一台显示器。连接另一台显示器后将启用多显示器选项。",
     "DisplayDisconnectedNote": "已保存的主显示器（{0}）已断开连接。重新连接前将使用主显示器。",
-    "AppGroupDefaultName": "分组 {0}"
+    "AppGroupDefaultName": "分组 {0}",
+    "TwitchChannelsLabel": "频道",
+    "TwitchChannelsPlaceholder": "elraenn, shroud, lirik",
+    "TwitchLiveNow": "{0} 个正在直播",
+    "TwitchAllOffline": "所有频道均已离线",
+    "TwitchUnconfigured": "请在设置中添加频道",
+    "TwitchOfflineSection": "离线",
+    "TwitchSave": "保存",
+    "TwitchClear": "清除"
   },
   "widgets": {
     "AiUsageCompact": "紧凑显示 AI 用量",
@@ -1311,7 +1320,8 @@
     "PrayerStatusCached": "离线 · 已保存的时间",
     "PrayerA11yNext": "下次礼拜 {0} {1}",
     "PrayerA11yCurrent": "当前时段 {0} · {1}",
-    "PrayerDismiss": "关闭"
+    "PrayerDismiss": "关闭",
+    "WidgetTwitch": "Twitch"
   },
   "common": {
     "SearchButtonColor": "搜索图标颜色",

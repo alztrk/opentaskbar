@@ -15,6 +15,7 @@ impl WidgetRuntime {
         }
         match id {
             "prayer" => self.prayer_flyout(settings),
+            "twitch" => self.twitch_flyout(settings),
             "clock" => {
                 self.tick_timers(settings);
                 let info = telemetry::local_clock_info();

@@ -132,6 +132,7 @@ impl DcompEngine {
             WidgetChipSpec::Prayer { .. }
                 | WidgetChipSpec::Clock { .. }
                 | WidgetChipSpec::Weather { .. }
+                | WidgetChipSpec::Twitch { .. }
         );
         let system_colors = has_sky_chrome
             .then(crate::platform::win32::forced_window_colors)
@@ -2476,6 +2477,37 @@ impl DcompEngine {
                         }
                     }
                 }
+                WidgetChipSpec::Twitch {
+                    live_count,
+                    configured,
+                } => {
+                    let ink = surface_ink.unwrap_or(SurfaceAtmosphere::ink(dark_sky));
+                    let ink_brush =
+                        dc.CreateSolidColorBrush(&color_rgba(ink.0, ink.1, ink.2, 1.0), None)?;
+                    let sky_pal = atmosphere.map(|(_, palette)| palette);
+                    let live = *configured && *live_count > 0;
+                    let icon_col = if live {
+                        sky_pal.map_or((0xc0, 0x84, 0xfc), |palette| palette.accent)
+                    } else {
+                        pal.text_secondary
+                    };
+                    let count_text = if !*configured {
+                        "—".to_owned()
+                    } else if live {
+                        format!("● {live_count}")
+                    } else {
+                        "0".to_owned()
+                    };
+                    let count_w = measure_text_w(&count_text, &fmt_15_b_l);
+                    let width_dips = reserve_motif(27.0 + count_w)?;
+                    draw_brand("twitch", rect(9.0, cy - 7.5, 24.0, cy + 7.5), icon_col)?;
+                    draw_text(
+                        &count_text,
+                        &fmt_15_b_l,
+                        rect(30.0, 0.0, width_dips - 6.0, height_dips),
+                        &ink_brush,
+                    );
+                }
                 WidgetChipSpec::Keyboard { code } => {
                     draw_card(border_rgb)?;
                     draw_text(code, &fmt_11_b_c, rect(0.0, 0.0, width_dips, height_dips), &p_brush);
@@ -2710,9 +2742,112 @@ pub(crate) unsafe fn draw_atmosphere_motif(
             );
             Ok(())
         };
+        // Twitch broadcast-reactive motif: an on-air dot with radiating signal-wave
+        // arcs while live, or a dim standby antenna dot while every channel is offline.
+        if let SurfaceAtmosphere::LiveStream { live_count } = scene {
+            if live_count > 0 {
+                let glow = dc.CreateGradientStopCollection(
+                    &[
+                        D2D1_GRADIENT_STOP {
+                            position: 0.0,
+                            color: color_rgba(0xf4, 0x3f, 0x5e, body_a * 0.62),
+                        },
+                        D2D1_GRADIENT_STOP {
+                            position: 1.0,
+                            color: color_rgba(0xf4, 0x3f, 0x5e, 0.0),
+                        },
+                    ],
+                    windows::Win32::Graphics::Direct2D::D2D1_GAMMA_2_2,
+                    D2D1_EXTEND_MODE_CLAMP,
+                )?;
+                let glow_brush = dc.CreateRadialGradientBrush(
+                    &D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                        center: Vector2 { X: cx - 2.0, Y: cy },
+                        gradientOriginOffset: Vector2 { X: 0.0, Y: 0.0 },
+                        radiusX: 6.5,
+                        radiusY: 6.5,
+                    },
+                    None,
+                    &glow,
+                )?;
+                dc.FillEllipse(
+                    &D2D1_ELLIPSE {
+                        point: Vector2 { X: cx - 2.0, Y: cy },
+                        radiusX: 6.5,
+                        radiusY: 6.5,
+                    },
+                    &glow_brush,
+                );
+                let dot =
+                    dc.CreateSolidColorBrush(&color_rgba(0xf4, 0x3f, 0x5e, body_a.max(0.9)), None)?;
+                dc.FillEllipse(
+                    &D2D1_ELLIPSE {
+                        point: Vector2 { X: cx - 2.0, Y: cy },
+                        radiusX: 2.2,
+                        radiusY: 2.2,
+                    },
+                    &dot,
+                );
+                // Right-facing concentric arcs read as a broadcast signal.
+                dc.PushAxisAlignedClip(
+                    &rect(cx - 2.0, cy - 9.0, cx + 10.0, cy + 9.0),
+                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                );
+                let arc = dc.CreateSolidColorBrush(
+                    &color_rgba(pal.accent.0, pal.accent.1, pal.accent.2, body_a * 0.9),
+                    None,
+                )?;
+                for r in [4.0_f32, 6.5, 9.0] {
+                    dc.DrawEllipse(
+                        &D2D1_ELLIPSE {
+                            point: Vector2 { X: cx - 2.0, Y: cy },
+                            radiusX: r,
+                            radiusY: r,
+                        },
+                        &arc,
+                        1.0,
+                        None,
+                    );
+                }
+                dc.PopAxisAlignedClip();
+            } else {
+                let muted = dc.CreateSolidColorBrush(
+                    &color_rgba(pal.accent.0, pal.accent.1, pal.accent.2, body_a * 0.62),
+                    None,
+                )?;
+                dc.DrawLine(
+                    Vector2 { X: cx, Y: cy + 1.5 },
+                    Vector2 { X: cx, Y: cy - 5.0 },
+                    &muted,
+                    1.0,
+                    None,
+                );
+                dc.FillEllipse(
+                    &D2D1_ELLIPSE {
+                        point: Vector2 { X: cx, Y: cy + 2.0 },
+                        radiusX: 1.5,
+                        radiusY: 1.5,
+                    },
+                    &muted,
+                );
+                dc.DrawEllipse(
+                    &D2D1_ELLIPSE {
+                        point: Vector2 { X: cx, Y: cy - 6.0 },
+                        radiusX: 1.6,
+                        radiusY: 1.6,
+                    },
+                    &muted,
+                    0.9,
+                    None,
+                );
+            }
+            return Ok(());
+        }
         // Clock and clear weather reuse the six established celestial silhouettes.
         let period = match scene {
             SurfaceAtmosphere::Prayer(period) => period,
+            // Handled by the dedicated broadcast-reactive block above.
+            SurfaceAtmosphere::LiveStream { .. } => PrayerPeriod::Dhuhr,
             SurfaceAtmosphere::Clock(time) => match time.minutes() {
                 300..390 => PrayerPeriod::Fajr,
                 390..495 => PrayerPeriod::Sunrise,

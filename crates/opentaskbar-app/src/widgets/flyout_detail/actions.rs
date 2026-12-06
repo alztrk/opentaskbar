@@ -386,6 +386,32 @@ impl WidgetRuntime {
                 });
                 (self.audio_vol, self.audio_muted) = get_audio_state();
             }
+            // Tokenless Twitch Live: live channel rows open the channel in the browser.
+            "twitch" => {
+                let spec = self.twitch_flyout(settings);
+                match show_primary(spec) {
+                    Some(1) => {
+                        telemetry::refresh_twitch(&self.twitch, &twitch_channels(settings), true);
+                    }
+                    Some(2) => crate::dock::spawn_settings_for_widget("twitch"),
+                    Some(id @ 100..=199) => {
+                        let logins: Vec<String> = self
+                            .twitch
+                            .lock()
+                            .map(|cache| {
+                                cache
+                                    .live_channels()
+                                    .map(|channel| channel.login.clone())
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        if let Some(login) = logins.get((id - 100) as usize) {
+                            pins::launch(format!("https://www.twitch.tv/{login}"));
+                        }
+                    }
+                    _ => {}
+                }
+            }
             // Exact `WeatherWidget.BuildFlyoutContent`
             "weather" => {
                 let snap = self.weather.lock().map(|g| g.clone()).unwrap_or_default();

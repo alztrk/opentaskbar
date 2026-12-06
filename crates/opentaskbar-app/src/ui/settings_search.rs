@@ -636,6 +636,13 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
             "",
             "ai usage ring quota highest session weekly",
         ),
+        (
+            "twitch",
+            "TwitchChannelsLabel",
+            "WidgetTwitch",
+            "TwitchChannels",
+            "twitch live stream channel channels viewers following",
+        ),
     ];
     add(
         SettingsPage::Widgets,

@@ -280,7 +280,8 @@
     "SettingDescGitHubRepository": "公式OpenTaskbar GitHubリポジトリをブラウザで開きます。",
     "SettingDescDataFolder": "設定とテーマを保存するデータフォルダを開きます。",
     "SettingDescWindowsTaskbar": "非表示になっているWindowsタスクバーを復元します。",
-    "SettingsPageDisplaysDescription": "接続されたモニター全体で Dock と Dynamic Island の配置を管理します。"
+    "SettingsPageDisplaysDescription": "接続されたモニター全体で Dock と Dynamic Island の配置を管理します。",
+    "SettingDescTwitchChannels": "ライブ配信を監視するTwitchチャンネル名をカンマ区切りで入力します。アカウントやログインは不要です。"
   },
   "other": {
     "ReplaceWindowsTaskbar": "Windows タスクバーを置き換える",
@@ -838,7 +839,15 @@
     "DisplayOpenSettings": "ディスプレイを管理",
     "DisplaySingleMonitorHint": "接続されているディスプレイは 1 台です。別のモニターを接続するとマルチディスプレイ設定が有効になります。",
     "DisplayDisconnectedNote": "保存済みのメインディスプレイ ({0}) が切断されています。再接続されるまでプライマリ画面を使用します。",
-    "AppGroupDefaultName": "グループ {0}"
+    "AppGroupDefaultName": "グループ {0}",
+    "TwitchChannelsLabel": "チャンネル",
+    "TwitchChannelsPlaceholder": "elraenn, shroud, lirik",
+    "TwitchLiveNow": "{0} 件ライブ中",
+    "TwitchAllOffline": "すべてのチャンネルがオフライン",
+    "TwitchUnconfigured": "設定でチャンネルを追加してください",
+    "TwitchOfflineSection": "オフライン",
+    "TwitchSave": "保存",
+    "TwitchClear": "クリア"
   },
   "widgets": {
     "AiUsageCompact": "AI 使用状況をコンパクト表示",
@@ -1311,7 +1320,8 @@
     "PrayerStatusCached": "オフライン · 保存された時刻",
     "PrayerA11yNext": "次の礼拝 {0} {1}",
     "PrayerA11yCurrent": "現在の期間 {0} · {1}",
-    "PrayerDismiss": "閉じる"
+    "PrayerDismiss": "閉じる",
+    "WidgetTwitch": "Twitch"
   },
   "common": {
     "SearchButtonColor": "検索アイコンの色",

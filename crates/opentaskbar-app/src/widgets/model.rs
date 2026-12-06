@@ -137,6 +137,8 @@ pub struct WidgetRuntime {
     pub(crate) focus_preset_mins: u64,
     pub(crate) focus_remaining_secs: u64,
     pub(crate) focus_completed: u32,
+    /// Tokenless Twitch live state. Empty until the widget is enabled and configured.
+    pub(crate) twitch: Arc<Mutex<telemetry::TwitchCache>>,
     pub(crate) weather: Arc<Mutex<telemetry::WeatherCache>>,
     pub(crate) weather_last_city: String,
     pub(crate) weather_fail_count: u32,
@@ -299,6 +301,7 @@ impl WidgetRuntime {
             focus_preset_mins: 25,
             focus_remaining_secs: 25 * 60,
             focus_completed: 0,
+            twitch: Arc::new(Mutex::new(telemetry::TwitchCache::default())),
             weather: Arc::new(Mutex::new(telemetry::WeatherCache::default())),
             weather_last_city: String::new(),
             weather_fail_count: 0,

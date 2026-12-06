@@ -1315,6 +1315,23 @@ impl SettingsView {
                         value_text,
                     ))),
             ),
+            WidgetChipSpec::Twitch {
+                live_count,
+                configured,
+            } => {
+                let count = if !configured {
+                    "—".to_owned()
+                } else if live_count > 0 {
+                    format!("● {live_count}")
+                } else {
+                    "0".to_owned()
+                };
+                chip(
+                    hrow(7.0)
+                        .child(icon_glyph("\u{E93E}", 15.0, sub))
+                        .child(txt_w(15.0, gpui::FontWeight::BOLD, fg, count)),
+                )
+            }
             WidgetChipSpec::Simple {
                 icon_color,
                 top,

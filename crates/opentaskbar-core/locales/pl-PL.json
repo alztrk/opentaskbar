@@ -280,7 +280,8 @@
     "SettingDescGitHubRepository": "Otwórz oficjalne repozytorium OpenTaskbar na GitHubie.",
     "SettingDescDataFolder": "Otwórz folder z ustawieniami i motywami OpenTaskbar.",
     "SettingDescWindowsTaskbar": "Przywróć systemowy pasek zadań Windows, jeśli jest ukryty.",
-    "SettingsPageDisplaysDescription": "Zarządzaj rozmieszczeniem Docka i Dynamic Island na podłączonych monitorach."
+    "SettingsPageDisplaysDescription": "Zarządzaj rozmieszczeniem Docka i Dynamic Island na podłączonych monitorach.",
+    "SettingDescTwitchChannels": "Nazwy kanałów Twitch oddzielone przecinkami do śledzenia transmisji na żywo. Konto ani logowanie nie jest wymagane."
   },
   "other": {
     "ReplaceWindowsTaskbar": "Zastąp pasek zadań systemu Windows",
@@ -838,7 +839,15 @@
     "DisplayOpenSettings": "Zarządzaj ekranami",
     "DisplaySingleMonitorHint": "Podłączono jeden ekran. Opcje wielu ekranów odblokują się po podłączeniu kolejnego monitora.",
     "DisplayDisconnectedNote": "Zapisany główny ekran ({0}) jest odłączony. Do czasu ponownego podłączenia używany jest ekran podstawowy.",
-    "AppGroupDefaultName": "Grupa {0}"
+    "AppGroupDefaultName": "Grupa {0}",
+    "TwitchChannelsLabel": "Kanały",
+    "TwitchChannelsPlaceholder": "elraenn, shroud, lirik",
+    "TwitchLiveNow": "{0} teraz na żywo",
+    "TwitchAllOffline": "Wszystkie kanały offline",
+    "TwitchUnconfigured": "Dodaj kanały w Ustawieniach",
+    "TwitchOfflineSection": "Offline",
+    "TwitchSave": "Zapisz",
+    "TwitchClear": "Wyczyść"
   },
   "widgets": {
     "AiUsageCompact": "Kompaktowe użycie AI",
@@ -1311,7 +1320,8 @@
     "PrayerStatusCached": "Offline · zapisane czasy",
     "PrayerA11yNext": "Następna modlitwa {0} o {1}",
     "PrayerA11yCurrent": "Bieżący okres {0} · {1}",
-    "PrayerDismiss": "Odrzuć"
+    "PrayerDismiss": "Odrzuć",
+    "WidgetTwitch": "Twitch"
   },
   "common": {
     "SearchButtonColor": "Kolor ikony wyszukiwania",

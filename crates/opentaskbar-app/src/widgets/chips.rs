@@ -803,6 +803,14 @@ impl WidgetRuntime {
             "keyboard" => WidgetChipSpec::Keyboard {
                 code: self.current_keyboard_code(),
             },
+            "twitch" => {
+                let configured = !twitch_channels(settings).is_empty();
+                let live_count = self.twitch.lock().map_or(0, |cache| cache.live_count());
+                WidgetChipSpec::Twitch {
+                    live_count,
+                    configured,
+                }
+            }
             "screenshot" => WidgetChipSpec::Icon {
                 icon: widget_icons::resolve_widget_icon(
                     id,

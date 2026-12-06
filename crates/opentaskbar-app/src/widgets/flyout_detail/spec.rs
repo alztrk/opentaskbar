@@ -204,6 +204,93 @@ impl WidgetRuntime {
         }
     }
 
+    pub(crate) fn twitch_flyout(&self, settings: &DockSettings) -> FlyoutSpec {
+        let channels = twitch_channels(settings);
+        let configured = !channels.is_empty();
+        let cache = self
+            .twitch
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default();
+        let live_count = cache.live_count();
+        let live_color = (0xf4u8, 0x3f, 0x5e);
+        let status = if !configured {
+            loc::t("TwitchUnconfigured")
+        } else if live_count > 0 {
+            loc::t_fmt("TwitchLiveNow", &[&live_count.to_string()])
+        } else {
+            loc::t("TwitchAllOffline")
+        };
+        let mut blocks = vec![FlyoutBlock::HeroHeader {
+            glyph: 0xE93E,
+            glyph_color: live_color,
+            title: loc::t("WidgetTwitch"),
+            subtitle: Some(status),
+            right_value: Some(if configured {
+                live_count.to_string()
+            } else {
+                "—".to_owned()
+            }),
+        }];
+        if !configured {
+            blocks.push(FlyoutBlock::Note(loc::t("TwitchUnconfigured")));
+        } else if cache.channels.is_empty() {
+            blocks.push(FlyoutBlock::Note(if cache.error {
+                loc::t("SystemDataUnavailable")
+            } else {
+                loc::t("AiUsageStatusLoading")
+            }));
+        } else {
+            for (index, channel) in cache.live_channels().enumerate() {
+                let subtitle = match (channel.game_name.is_empty(), channel.title.is_empty()) {
+                    (false, false) => format!("{} · {}", channel.game_name, channel.title),
+                    (false, true) => channel.game_name.clone(),
+                    (true, false) => channel.title.clone(),
+                    (true, true) => String::new(),
+                };
+                blocks.push(FlyoutBlock::GlyphActionRow {
+                    id: 100 + index as u32,
+                    glyph: 0xEA3A,
+                    glyph_color: live_color,
+                    title: channel.display_name.clone(),
+                    subtitle: (!subtitle.is_empty()).then_some(subtitle),
+                    badge: Some(telemetry::format_twitch_viewers(channel.viewers)),
+                });
+            }
+            let offline: Vec<&telemetry::TwitchChannelStatus> =
+                cache.offline_channels().take(4).collect();
+            if !offline.is_empty() {
+                blocks.push(FlyoutBlock::Separator);
+                blocks.push(FlyoutBlock::StatRow {
+                    label: loc::t("TwitchOfflineSection"),
+                    value: cache.offline_channels().count().to_string(),
+                });
+                for channel in offline {
+                    blocks.push(FlyoutBlock::GlyphStatRow {
+                        glyph: 0xE7C8,
+                        glyph_color: (0x8b, 0x8b, 0x93),
+                        icon: None,
+                        label: channel.display_name.clone(),
+                        detail: None,
+                        value: String::new(),
+                    });
+                }
+            }
+        }
+        blocks.push(FlyoutBlock::Separator);
+        blocks.push(FlyoutBlock::ButtonBar(vec![
+            (1, loc::t("AiUsageRefresh"), false),
+            (2, loc::t("Settings"), false),
+        ]));
+        FlyoutSpec {
+            atmosphere: Some(SurfaceAtmosphere::LiveStream { live_count }),
+            title: loc::t("WidgetTwitch"),
+            subtitle: None,
+            width_dips: 320.0,
+            blocks,
+        }
+    }
+
     /// Maps a clicked calendar grid cell (`day_id_base + cell`, `0..42`) to a date.
     /// The leading blanks come from the culture's first day of week, matching the
     /// flyout grid; a hard-coded Monday offset silently shifted every click in

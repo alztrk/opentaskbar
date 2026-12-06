@@ -280,7 +280,8 @@
     "SettingDescGitHubRepository": "Resmi OpenTaskbar GitHub deposunu tarayıcınızda açın.",
     "SettingDescDataFolder": "OpenTaskbar'ın ayar ve temaları sakladığı klasörü açın.",
     "SettingDescWindowsTaskbar": "Gizliyse yerel Windows görev çubuğunu yeniden görünür yapın.",
-    "SettingsPageDisplaysDescription": "Dock ve Dinamik Ada yerleşimini bağlı ekranlarınızda yönetin."
+    "SettingsPageDisplaysDescription": "Dock ve Dinamik Ada yerleşimini bağlı ekranlarınızda yönetin.",
+    "SettingDescTwitchChannels": "Canlı yayınları izlemek için virgülle ayrılmış Twitch kanal adları. Hesap veya giriş gerekmez."
   },
   "other": {
     "ReplaceWindowsTaskbar": "Windows görev çubuğunu değiştir",
@@ -838,7 +839,15 @@
     "DisplayOpenSettings": "Ekranları yönet",
     "DisplaySingleMonitorHint": "Tek ekran bağlı. İkinci bir ekran bağlandığında çoklu ekran seçenekleri etkinleşir.",
     "DisplayDisconnectedNote": "Kayıtlı ana ekran ({0}) bağlı değil. Yeniden bağlanana kadar birincil ekran kullanılıyor.",
-    "AppGroupDefaultName": "Grup {0}"
+    "AppGroupDefaultName": "Grup {0}",
+    "TwitchChannelsLabel": "Kanallar",
+    "TwitchChannelsPlaceholder": "kanal_bir, kanal_iki",
+    "TwitchLiveNow": "{0} kanal canlı",
+    "TwitchAllOffline": "Tüm kanallar çevrimdışı",
+    "TwitchUnconfigured": "Kanalları Ayarlar'dan ekleyin",
+    "TwitchOfflineSection": "Çevrimdışı",
+    "TwitchSave": "Kaydet",
+    "TwitchClear": "Temizle"
   },
   "widgets": {
     "AiUsageCompact": "Kompakt yapay zekâ kullanımı",
@@ -1311,7 +1320,8 @@
     "PrayerStatusCached": "Çevrimdışı · kayıtlı vakitler",
     "PrayerA11yNext": "Sıradaki namaz {0} {1}",
     "PrayerA11yCurrent": "Şu anki vakit {0} · {1}",
-    "PrayerDismiss": "Kapat"
+    "PrayerDismiss": "Kapat",
+    "WidgetTwitch": "Twitch"
   },
   "common": {
     "SearchButtonColor": "Arama simgesi rengi",

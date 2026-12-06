@@ -89,6 +89,7 @@ mod night_light;
 mod prayer;
 mod seek;
 mod smtc;
+mod twitch;
 mod weather;
 
 pub use self::ai::*;
@@ -105,6 +106,7 @@ pub use self::night_light::*;
 pub use self::prayer::*;
 pub use self::seek::*;
 pub use self::smtc::*;
+pub use self::twitch::*;
 pub use self::weather::*;
 
 #[cfg(test)]

@@ -352,6 +352,8 @@ pub enum WidgetChipSpec {
         brand_color: Rgb,
         value_text: String,
     },
+    /// Twitch Live: brand mark (violet while live, muted offline) + live channel count.
+    Twitch { live_count: u16, configured: bool },
     /// Clean borderless icon + two-line helper (Stacks, Groups)
     Simple {
         icon: WidgetIcon,
@@ -402,6 +404,12 @@ impl WidgetChipSpec {
                 period,
                 ..
             } => period.map(SurfaceAtmosphere::Prayer),
+            Self::Twitch {
+                configured: true,
+                live_count,
+            } => Some(SurfaceAtmosphere::LiveStream {
+                live_count: *live_count,
+            }),
             _ => None,
         }
     }
@@ -418,7 +426,7 @@ impl WidgetChipSpec {
         self.write_cache_key(out);
         if matches!(
             self,
-            Self::Clock { .. } | Self::Weather { .. } | Self::Prayer { .. }
+            Self::Clock { .. } | Self::Weather { .. } | Self::Prayer { .. } | Self::Twitch { .. }
         ) && let Some(colors) = crate::platform::win32::forced_window_colors()
         {
             let _ = write!(out, "|hc={colors:?}");
@@ -692,6 +700,19 @@ impl WidgetChipSpec {
             Self::AiBalance {
                 name, value_text, ..
             } => vec![line(name, value_text.clone())],
+            Self::Twitch {
+                live_count,
+                configured,
+            } => {
+                let status = if !*configured {
+                    loc::t("TwitchUnconfigured")
+                } else if *live_count > 0 {
+                    loc::t_fmt("TwitchLiveNow", &[&live_count.to_string()])
+                } else {
+                    loc::t("TwitchAllOffline")
+                };
+                vec![(loc::t("WidgetTwitch"), status)]
+            }
             Self::Simple { top, bottom, .. } => vec![
                 line("WidgetDetailInfo", top.clone()),
                 line("WidgetDetailDetail", bottom.clone()),
