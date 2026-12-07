@@ -83,6 +83,7 @@ impl DockState {
                 && (self.settings.auto_hide != next.auto_hide))
         {
             self.replace_settings(next);
+            self.widget_runtime.sync_clipboard_capture(&self.settings);
             if !REBUILD_DOCKS.swap(true, Ordering::SeqCst) {
                 unsafe {
                     PostQuitMessage(0);
@@ -110,6 +111,7 @@ impl DockState {
         // rebuild; the cached values feed every subsequent hot-path frame.
         self.effective = EffectiveMetrics::for_monitor(&next, self.mon_w_dips(), self.dpi);
         self.replace_settings(next);
+        self.widget_runtime.sync_clipboard_capture(&self.settings);
         // Settings reload is a full rebuild: styles/visibility may have changed
         // outside the per-frame sync, so force a fresh native-state read.
         self.invalidate_native_visibility();

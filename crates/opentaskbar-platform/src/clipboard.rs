@@ -225,7 +225,14 @@ pub fn read_text() -> ReadOutcome {
     let Some(_open) = OpenGuard::open(std::ptr::null_mut()) else {
         return ReadOutcome::Busy;
     };
-    if let Some(reason) = skip_reason(false, read_can_include()) {
+    // Re-check password-manager exclusion markers after acquiring the clipboard lock to
+    // close the TOCTOU window between the pre-open check and `OpenClipboard`.
+    // SAFETY: `IsClipboardFormatAvailable` takes plain format IDs and is valid while open.
+    let excluded_locked = unsafe {
+        IsClipboardFormatAvailable(exclude_format()) != 0
+            || IsClipboardFormatAvailable(viewer_ignore_format()) != 0
+    };
+    if let Some(reason) = skip_reason(excluded_locked, read_can_include()) {
         return ReadOutcome::Skipped(reason);
     }
     // SAFETY: the clipboard is open for the lifetime of `_open`.
@@ -347,9 +354,12 @@ pub fn windows_history_enabled() -> Option<bool> {
 }
 
 thread_local! {
-    /// Update callback of the sink window created on this thread. The window procedure only
+    /// Update callback of the sink windows created on this thread. The window procedure only
     /// ever runs on its creating thread, so no synchronization is needed.
     static ON_UPDATE: Cell<Option<fn()>> = const { Cell::new(None) };
+    /// Number of live `ClipboardListener` instances on this thread so dropping one monitor's
+    /// sink window never clears the callback for remaining active sinks.
+    static ACTIVE_LISTENERS: Cell<usize> = const { Cell::new(0) };
 }
 
 unsafe extern "system" fn sink_wnd_proc(
@@ -412,10 +422,13 @@ impl ClipboardListener {
             }
             ON_UPDATE.set(Some(on_update));
             if AddClipboardFormatListener(hwnd) == 0 {
-                ON_UPDATE.set(None);
+                if ACTIVE_LISTENERS.get() == 0 {
+                    ON_UPDATE.set(None);
+                }
                 DestroyWindow(hwnd);
                 return None;
             }
+            ACTIVE_LISTENERS.set(ACTIVE_LISTENERS.get().saturating_add(1));
             Some(Self { hwnd })
         }
     }
@@ -429,7 +442,11 @@ impl ClipboardListener {
 
 impl Drop for ClipboardListener {
     fn drop(&mut self) {
-        ON_UPDATE.set(None);
+        let remaining = ACTIVE_LISTENERS.get().saturating_sub(1);
+        ACTIVE_LISTENERS.set(remaining);
+        if remaining == 0 {
+            ON_UPDATE.set(None);
+        }
         // SAFETY: `hwnd` was created and registered by `start` on this thread.
         unsafe {
             RemoveClipboardFormatListener(self.hwnd);

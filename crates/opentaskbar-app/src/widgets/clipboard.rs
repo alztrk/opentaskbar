@@ -492,13 +492,18 @@ fn on_clipboard_update() {
     }
 }
 
-/// Whether capture is wanted: the widget is enabled and the user granted consent.
+/// Whether capture is wanted: the clipboard widget is configured as enabled (unaffected by
+/// temporary Focus Mode hiding) and the user explicitly granted consent.
 #[must_use]
 pub fn capture_wanted(settings: &DockSettings) -> bool {
-    settings.is_widget_enabled("clipboard") && settings.clipboard_history_consent()
+    settings.clipboard_history_consent()
+        && settings
+            .enabled_widgets
+            .iter()
+            .any(|id| crate::widgets::canonical_widget_id(id) == "clipboard")
 }
 
-/// Owns the single clipboard listener and enforces the consent gate on every transition.
+/// Owns the clipboard listener and enforces the consent gate on every transition.
 /// Lives on the dock UI thread inside `WidgetRuntime`; the settings preview runtime never
 /// calls [`Self::sync`], so it never listens.
 #[derive(Default)]
@@ -512,9 +517,18 @@ impl ClipboardCapture {
     pub fn sync(&mut self, settings: &DockSettings, now: Instant) {
         match (capture_wanted(settings), self.listener.is_some()) {
             (true, false) => self.start(now),
+            (true, true) => {
+                if !capture_enabled() {
+                    set_capture_enabled(true);
+                }
+            }
             (false, true) => self.stop(),
-            (false, false) => self.retry_at = None,
-            (true, true) => {}
+            (false, false) => {
+                self.retry_at = None;
+                if capture_enabled() {
+                    set_capture_enabled(false);
+                }
+            }
         }
     }
 
@@ -532,11 +546,11 @@ impl ClipboardCapture {
         }
     }
 
-    /// Unregisters the listener first, then wipes the history so nothing lingers.
+    /// Unregisters the listener and wipes RAM history on explicit consent revocation or disable.
     pub fn stop(&mut self) {
-        if self.listener.take().is_some() {
-            set_capture_enabled(false);
-        }
+        self.listener = None;
+        self.retry_at = None;
+        set_capture_enabled(false);
     }
 
     #[must_use]
@@ -553,7 +567,9 @@ impl ClipboardCapture {
 
 impl Drop for ClipboardCapture {
     fn drop(&mut self) {
-        self.stop();
+        // Only release this dock's Win32 sink window on teardown/rebuild so changing scale,
+        // display topology, or auto-hide never wipes the user's RAM history or pinned clips.
+        self.listener = None;
     }
 }
 

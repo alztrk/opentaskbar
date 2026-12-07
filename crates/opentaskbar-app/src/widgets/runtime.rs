@@ -851,6 +851,13 @@ impl WidgetRuntime {
             && self.media_timeline.duration() > 0.0
     }
 
+    /// Immediately reconciles the clipboard listener and RAM wipe gate against `settings`
+    /// without waiting for the 2 s widget timer (which is paused while modal flyouts are open
+    /// or the workstation is locked).
+    pub fn sync_clipboard_capture(&mut self, settings: &DockSettings) {
+        self.clipboard.sync(settings, Instant::now());
+    }
+
     pub fn tick(&mut self, settings: &DockSettings) {
         self.tick_timers(settings);
         let now = self.last_tick;

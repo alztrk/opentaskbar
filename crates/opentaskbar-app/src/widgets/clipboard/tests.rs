@@ -291,16 +291,38 @@ fn capture_lifecycle_enforces_consent_and_wipes_ram_on_revoke() {
         assert!(capture.is_listening());
         assert!(capture.owner().is_some());
 
-        // Store a clip in RAM, then revoke consent -> listener stops and RAM wipes.
+        // Store a clip in RAM and verify Focus Mode + dock rebuild (Drop) preserve history.
         with_history(|history| {
             history.push("ephemeral secret");
         });
         assert_eq!(with_history(|history| history.len()), 1);
 
-        settings.set_clipboard_history_consent(false);
+        settings.focus_mode = true;
         capture.sync(&settings, now);
-        assert!(!capture.is_listening());
-        assert!(capture.owner().is_none());
+        assert!(
+            capture.is_listening(),
+            "temporary Focus Mode hiding must not wipe or stop consented clipboard history"
+        );
+        assert_eq!(with_history(|history| history.len()), 1);
+        settings.focus_mode = false;
+
+        // Dropping a dock's ClipboardCapture during a topology/scale rebuild must not wipe RAM.
+        drop(capture);
+        assert_eq!(
+            with_history(|history| history.len()),
+            1,
+            "dock rebuild Drop must preserve in-memory clipboard history"
+        );
+
+        // New dock instance re-attaches cleanly, then revoking consent wipes RAM immediately.
+        let mut rebuilt = ClipboardCapture::default();
+        rebuilt.sync(&settings, now);
+        assert!(rebuilt.is_listening());
+
+        settings.set_clipboard_history_consent(false);
+        rebuilt.sync(&settings, now);
+        assert!(!rebuilt.is_listening());
+        assert!(rebuilt.owner().is_none());
         assert!(
             with_history(|history| history.is_empty()),
             "revoking consent must wipe RAM history immediately"
