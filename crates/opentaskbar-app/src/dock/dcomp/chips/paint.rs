@@ -6632,7 +6632,7 @@ mod vertical_icon_tests {
         };
         let (_, _, primary, secondary, _) = vertical_widget_summary("currency", &currency, false);
         assert_eq!(primary, "42.5");
-        assert!(secondary.is_empty());
+        assert_eq!(secondary, "");
 
         let crypto = WidgetChipSpec::Crypto {
             icon: WidgetIcon::Glyph(0),
@@ -6647,7 +6647,7 @@ mod vertical_icon_tests {
         };
         let (_, _, primary, secondary, _) = vertical_widget_summary("crypto", &crypto, false);
         assert_eq!(primary, "92.5k");
-        assert!(secondary.is_empty());
+        assert_eq!(secondary, "");
         assert_eq!(vertical_primary_font_size("crypto"), 9.0);
 
         let stock = WidgetChipSpec::StockMarket {
