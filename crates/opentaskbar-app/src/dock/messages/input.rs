@@ -388,7 +388,8 @@ impl DockState {
                             Some(3)
                         }
                     }
-                    // Three toggles plus the Control Center chevron (`3`).
+                    // Wi-Fi and Bluetooth (each with a picker chevron), Night light and the
+                    // Control Center chevron (`5`).
                     "quicksettings" => Some(layout::quick_settings_zone(rel_x, w)),
                     "screenshot" => Some(crate::widgets::widget_screenshot::screenshot_chip_zone(
                         rel_x, w,

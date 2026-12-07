@@ -865,6 +865,27 @@ fn direct_clicks_open_flyout_for_all_flyout_widgets() {
 }
 
 #[test]
+fn quick_settings_tooltips_follow_the_six_chip_zones() {
+    // Regression: the tooltip used the old four-zone order, so the Wi-Fi chevron
+    // named Bluetooth, the Bluetooth toggle named Night light and Night light
+    // fell through to the widget name.
+    let runtime = WidgetRuntime {
+        wifi_on: false,
+        bluetooth_on: true,
+        night_light_on: false,
+        ..WidgetRuntime::default()
+    };
+    let settings = DockSettings::default();
+    let tip = |zone: u8| runtime.build_hover_tooltip("quicksettings", Some(zone), &settings);
+    assert!(tip(0).starts_with(&loc::t_fmt("RadioWifiStatus", &[""])));
+    assert_eq!(tip(1), loc::t("QuickAvailableNetworks"));
+    assert!(tip(2).starts_with(&loc::t_fmt("RadioBluetoothStatus", &[""])));
+    assert_eq!(tip(3), loc::t("BluetoothDevices"));
+    assert!(tip(4).starts_with(&loc::t_fmt("NightLightStatus", &[""])));
+    assert_eq!(tip(5), loc::t("QuickSettingsPanel"));
+}
+
+#[test]
 fn media_flyout_open_paths_are_all_gated_off() {
     // Pure regression: both public open paths bail out at `widget_has_flyout`, so
     // no Media flyout can be created regardless of id casing or edge anchor.
