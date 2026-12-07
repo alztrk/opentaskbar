@@ -208,8 +208,9 @@ impl WidgetRuntime {
         self.twitch_flyout_with_logins(settings).0
     }
 
-    /// Builds the Twitch flyout alongside the exact snapshot of live channel logins mapped to
-    /// action row IDs `100..`, avoiding TOCTOU mismatches if a poll completes while open.
+    /// Builds the Twitch flyout alongside the exact snapshot of clickable channel logins
+    /// (live rows followed by offline rows) mapped to unified action row IDs `100..`,
+    /// avoiding TOCTOU mismatches if a poll completes while the flyout is open.
     pub(crate) fn twitch_flyout_with_logins(
         &self,
         settings: &DockSettings,
@@ -230,17 +231,26 @@ impl WidgetRuntime {
         } else {
             loc::t("TwitchAllOffline")
         };
+        let hero_right_value = if !configured {
+            "—".to_owned()
+        } else if let Some(channel) = twitch_single_channel(&channels, &cache) {
+            if channel.is_live {
+                telemetry::format_twitch_count(channel.viewers)
+            } else if let Some(followers) = channel.followers {
+                telemetry::format_twitch_count(followers)
+            } else {
+                "0".to_owned()
+            }
+        } else {
+            live_count.to_string()
+        };
         let mut row_logins: Vec<String> = Vec::new();
         let mut blocks = vec![FlyoutBlock::HeroHeader {
             glyph: 0xE93E,
             glyph_color: live_color,
             title: loc::t("WidgetTwitch"),
             subtitle: Some(status),
-            right_value: Some(if configured {
-                live_count.to_string()
-            } else {
-                "—".to_owned()
-            }),
+            right_value: Some(hero_right_value),
         }];
         if !configured {
             blocks.push(FlyoutBlock::Note(loc::t("TwitchUnconfigured")));
@@ -251,39 +261,46 @@ impl WidgetRuntime {
                 loc::t("AiUsageStatusLoading")
             }));
         } else {
-            for (index, channel) in cache.live_channels().enumerate() {
+            for channel in cache.live_channels() {
+                let id = 100 + row_logins.len() as u32;
                 row_logins.push(channel.login.clone());
-                let subtitle = match (channel.game_name.is_empty(), channel.title.is_empty()) {
-                    (false, false) => format!("{} · {}", channel.game_name, channel.title),
-                    (false, true) => channel.game_name.clone(),
-                    (true, false) => channel.title.clone(),
-                    (true, true) => String::new(),
-                };
+                let mut parts: Vec<String> = Vec::with_capacity(3);
+                if !channel.game_name.is_empty() {
+                    parts.push(channel.game_name.clone());
+                }
+                if let Some(followers) = channel.followers {
+                    parts.push(format_twitch_followers(followers));
+                }
+                if !channel.title.is_empty() {
+                    parts.push(channel.title.clone());
+                }
+                let subtitle = parts.join(" · ");
                 blocks.push(FlyoutBlock::GlyphActionRow {
-                    id: 100 + index as u32,
+                    id,
                     glyph: 0xEA3A,
                     glyph_color: live_color,
                     title: channel.display_name.clone(),
                     subtitle: (!subtitle.is_empty()).then_some(subtitle),
-                    badge: Some(telemetry::format_twitch_viewers(channel.viewers)),
+                    badge: Some(telemetry::format_twitch_count(channel.viewers)),
                 });
             }
-            let offline: Vec<&telemetry::TwitchChannelStatus> =
-                cache.offline_channels().take(4).collect();
+            let offline: Vec<&telemetry::TwitchChannelStatus> = cache.offline_channels().collect();
             if !offline.is_empty() {
                 blocks.push(FlyoutBlock::Separator);
                 blocks.push(FlyoutBlock::StatRow {
                     label: loc::t("TwitchOfflineSection"),
-                    value: cache.offline_channels().count().to_string(),
+                    value: offline.len().to_string(),
                 });
                 for channel in offline {
-                    blocks.push(FlyoutBlock::GlyphStatRow {
+                    let id = 100 + row_logins.len() as u32;
+                    row_logins.push(channel.login.clone());
+                    blocks.push(FlyoutBlock::GlyphActionRow {
+                        id,
                         glyph: 0xE7C8,
                         glyph_color: (0x8b, 0x8b, 0x93),
-                        icon: None,
-                        label: channel.display_name.clone(),
-                        detail: None,
-                        value: String::new(),
+                        title: channel.display_name.clone(),
+                        subtitle: None,
+                        badge: channel.followers.map(telemetry::format_twitch_count),
                     });
                 }
             }

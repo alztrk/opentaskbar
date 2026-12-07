@@ -847,7 +847,8 @@
     "TwitchUnconfigured": "Добавьте каналы в настройках",
     "TwitchOfflineSection": "Офлайн",
     "TwitchSave": "Сохранить",
-    "TwitchClear": "Очистить"
+    "TwitchClear": "Очистить",
+    "TwitchFollowers": "{0} подписчиков"
   },
   "widgets": {
     "AiUsageCompact": "Компактное использование ИИ",

@@ -352,8 +352,13 @@ pub enum WidgetChipSpec {
         brand_color: Rgb,
         value_text: String,
     },
-    /// Twitch Live: brand mark (violet while live, muted offline) + live channel count.
-    Twitch { live_count: u16, configured: bool },
+    /// Twitch Live: brand mark (violet while live, muted offline) + primary readout
+    /// (single-channel viewers/followers or multi-channel live count).
+    Twitch {
+        live_count: u16,
+        configured: bool,
+        label: String,
+    },
     /// Clean borderless icon + two-line helper (Stacks, Groups)
     Simple {
         icon: WidgetIcon,
@@ -407,6 +412,7 @@ impl WidgetChipSpec {
             Self::Twitch {
                 configured: true,
                 live_count,
+                ..
             } => Some(SurfaceAtmosphere::LiveStream {
                 live_count: *live_count,
             }),
@@ -703,6 +709,7 @@ impl WidgetChipSpec {
             Self::Twitch {
                 live_count,
                 configured,
+                label,
             } => {
                 let status = if !*configured {
                     loc::t("TwitchUnconfigured")
@@ -711,7 +718,11 @@ impl WidgetChipSpec {
                 } else {
                     loc::t("TwitchAllOffline")
                 };
-                vec![(loc::t("WidgetTwitch"), status)]
+                if *configured && !label.is_empty() && label != "0" && label != "—" {
+                    vec![(loc::t("WidgetTwitch"), format!("{status} · {label}"))]
+                } else {
+                    vec![(loc::t("WidgetTwitch"), status)]
+                }
             }
             Self::Simple { top, bottom, .. } => vec![
                 line("WidgetDetailInfo", top.clone()),

@@ -847,7 +847,8 @@
     "TwitchUnconfigured": "Voeg kanalen toe in Instellingen",
     "TwitchOfflineSection": "Offline",
     "TwitchSave": "Opslaan",
-    "TwitchClear": "Wissen"
+    "TwitchClear": "Wissen",
+    "TwitchFollowers": "{0} volgers"
   },
   "widgets": {
     "AiUsageCompact": "Compact AI-gebruik",

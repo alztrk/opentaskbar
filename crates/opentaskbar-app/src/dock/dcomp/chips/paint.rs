@@ -2480,6 +2480,7 @@ impl DcompEngine {
                 WidgetChipSpec::Twitch {
                     live_count,
                     configured,
+                    label,
                 } => {
                     let ink = surface_ink.unwrap_or(SurfaceAtmosphere::ink(dark_sky));
                     let ink_brush =
@@ -2491,19 +2492,20 @@ impl DcompEngine {
                     } else {
                         pal.text_secondary
                     };
-                    let count_text = if !*configured {
-                        "—".to_owned()
-                    } else if live {
-                        format!("● {live_count}")
+                    let avail_w = (width_dips - 36.0).max(24.0);
+                    let label_fmt = if measure_text_w(label, &fmt_15_b_l) <= avail_w {
+                        &fmt_15_b_l
+                    } else if measure_text_w(label, &fmt_13_b_l) <= avail_w {
+                        &fmt_13_b_l
                     } else {
-                        "0".to_owned()
+                        &fmt_11_b_l
                     };
-                    let count_w = measure_text_w(&count_text, &fmt_15_b_l);
-                    let width_dips = reserve_motif(27.0 + count_w)?;
+                    let count_w = measure_text_w(label, label_fmt);
+                    let width_dips = reserve_motif(30.0 + count_w)?;
                     draw_brand("twitch", rect(9.0, cy - 7.5, 24.0, cy + 7.5), icon_col)?;
                     draw_text(
-                        &count_text,
-                        &fmt_15_b_l,
+                        label,
+                        label_fmt,
                         rect(30.0, 0.0, width_dips - 6.0, height_dips),
                         &ink_brush,
                     );

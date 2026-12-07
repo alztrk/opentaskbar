@@ -847,7 +847,8 @@
     "TwitchUnconfigured": "Kanalları Ayarlar'dan ekleyin",
     "TwitchOfflineSection": "Çevrimdışı",
     "TwitchSave": "Kaydet",
-    "TwitchClear": "Temizle"
+    "TwitchClear": "Temizle",
+    "TwitchFollowers": "{0} takipçi"
   },
   "widgets": {
     "AiUsageCompact": "Kompakt yapay zekâ kullanımı",

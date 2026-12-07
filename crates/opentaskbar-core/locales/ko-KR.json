@@ -847,7 +847,8 @@
     "TwitchUnconfigured": "설정에서 채널을 추가하세요",
     "TwitchOfflineSection": "오프라인",
     "TwitchSave": "저장",
-    "TwitchClear": "지우기"
+    "TwitchClear": "지우기",
+    "TwitchFollowers": "팔로워 {0}"
   },
   "widgets": {
     "AiUsageCompact": "AI 사용량 간단히 보기",

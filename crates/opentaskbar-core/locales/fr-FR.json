@@ -847,7 +847,8 @@
     "TwitchUnconfigured": "Ajoutez des chaînes dans les paramètres",
     "TwitchOfflineSection": "Hors ligne",
     "TwitchSave": "Enregistrer",
-    "TwitchClear": "Effacer"
+    "TwitchClear": "Effacer",
+    "TwitchFollowers": "{0} abonnés"
   },
   "widgets": {
     "AiUsageCompact": "Utilisation de l’IA compacte",

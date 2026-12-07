@@ -847,7 +847,8 @@
     "TwitchUnconfigured": "请在设置中添加频道",
     "TwitchOfflineSection": "离线",
     "TwitchSave": "保存",
-    "TwitchClear": "清除"
+    "TwitchClear": "清除",
+    "TwitchFollowers": "{0} 位关注者"
   },
   "widgets": {
     "AiUsageCompact": "紧凑显示 AI 用量",

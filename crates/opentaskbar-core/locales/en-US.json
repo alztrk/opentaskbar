@@ -847,7 +847,8 @@
     "TwitchUnconfigured": "Add channels in Settings",
     "TwitchOfflineSection": "Offline",
     "TwitchSave": "Save",
-    "TwitchClear": "Clear"
+    "TwitchClear": "Clear",
+    "TwitchFollowers": "{0} followers"
   },
   "widgets": {
     "AiUsageCompact": "Compact AI usage",

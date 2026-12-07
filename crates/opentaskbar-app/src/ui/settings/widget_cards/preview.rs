@@ -1318,18 +1318,17 @@ impl SettingsView {
             WidgetChipSpec::Twitch {
                 live_count,
                 configured,
+                label,
             } => {
-                let count = if !configured {
-                    "—".to_owned()
-                } else if live_count > 0 {
-                    format!("● {live_count}")
+                let icon_col = if configured && live_count > 0 {
+                    crate::design::gpui_rgba((0xc0, 0x84, 0xfc), 0xff)
                 } else {
-                    "0".to_owned()
+                    sub
                 };
                 chip(
                     hrow(7.0)
-                        .child(icon_glyph("\u{E93E}", 15.0, sub))
-                        .child(txt_w(15.0, gpui::FontWeight::BOLD, fg, count)),
+                        .child(icon_glyph("\u{E93E}", 15.0, icon_col))
+                        .child(txt_w(15.0, gpui::FontWeight::BOLD, fg, label)),
                 )
             }
             WidgetChipSpec::Simple {

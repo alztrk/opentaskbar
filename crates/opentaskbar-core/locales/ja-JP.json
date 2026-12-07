@@ -847,7 +847,8 @@
     "TwitchUnconfigured": "設定でチャンネルを追加してください",
     "TwitchOfflineSection": "オフライン",
     "TwitchSave": "保存",
-    "TwitchClear": "クリア"
+    "TwitchClear": "クリア",
+    "TwitchFollowers": "{0} フォロワー"
   },
   "widgets": {
     "AiUsageCompact": "AI 使用状況をコンパクト表示",

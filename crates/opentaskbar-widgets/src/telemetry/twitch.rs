@@ -3,8 +3,8 @@
 // Uses Twitch's public web GraphQL endpoint with the publicly shipped web
 // `Client-Id`, so no OAuth login, user token or account linking is ever needed.
 // The widget makes zero network requests until it is enabled *and* the user has
-// configured at least one channel login; polling is a single batched query every
-// three minutes with `Retry-After` aware backoff.
+// configured at least one channel login; polling is a single-operation `users(logins:)`
+// query every three minutes with `Retry-After` aware backoff.
 use crate::telemetry::*;
 
 /// Public web GraphQL client id used by twitch.tv itself (no user token required).
@@ -14,8 +14,9 @@ pub const TWITCH_GQL_PATH: &str = "/gql";
 pub const TWITCH_POLL_SECS: u64 = 180;
 pub const TWITCH_MAX_CHANNELS: usize = 12;
 
-/// One lightweight batched operation per configured login.
-const TWITCH_GQL_QUERY: &str = "query($login:String!){user(login:$login){login displayName stream{id title viewersCount game{name}}}}";
+/// Single-operation GraphQL query fetching live stream state and follower counts for all
+/// configured channel logins in one request.
+const TWITCH_GQL_QUERY: &str = "query($logins:[String!]!){users(logins:$logins){login displayName followers{totalCount} stream{id title viewersCount game{name}}}}";
 
 /// Parsed live state for one configured Twitch channel.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -26,19 +27,34 @@ pub struct TwitchChannelStatus {
     pub title: String,
     pub game_name: String,
     pub viewers: u64,
+    pub followers: Option<u64>,
 }
 
-/// Normalizes a user-entered channel login to the Twitch rules `[a-z0-9_]{1,25}`.
+/// Validates a bare lowercase Twitch channel login against `[a-z0-9_]{1,25}`.
+fn is_valid_twitch_login(login: &str) -> bool {
+    !login.is_empty()
+        && login.len() <= 25
+        && login
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Normalizes a user-entered channel login (or `twitch.tv/<login>` URL / `@nick` / `#nick`)
+/// to the Twitch rules `[a-z0-9_]{1,25}`.
 pub fn normalize_twitch_channel(raw: &str) -> Option<String> {
-    let trimmed = raw.trim().trim_start_matches('#');
-    if trimmed.is_empty() || trimmed.len() > 25 {
-        return None;
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    lower
-        .bytes()
-        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-        .then_some(lower)
+    let lower = raw.trim().to_ascii_lowercase();
+    let stripped = lower
+        .strip_prefix("https://www.twitch.tv/")
+        .or_else(|| lower.strip_prefix("http://www.twitch.tv/"))
+        .or_else(|| lower.strip_prefix("https://twitch.tv/"))
+        .or_else(|| lower.strip_prefix("http://twitch.tv/"))
+        .or_else(|| lower.strip_prefix("www.twitch.tv/"))
+        .or_else(|| lower.strip_prefix("twitch.tv/"))
+        .unwrap_or(lower.as_str());
+    let candidate = stripped
+        .trim_end_matches('/')
+        .trim_start_matches(['@', '#']);
+    is_valid_twitch_login(candidate).then(|| candidate.to_owned())
 }
 
 /// Normalizes, de-duplicates and caps a channel list at [`TWITCH_MAX_CHANNELS`].
@@ -80,69 +96,86 @@ pub fn twitch_channels_from_value(value: Option<&serde_json::Value>) -> Vec<Stri
     }
 }
 
-/// Builds the batched GraphQL request body for the configured logins.
+/// Builds the single-operation GraphQL request body for the configured logins.
 pub fn build_twitch_gql_body(channels: &[String]) -> String {
-    let operations: Vec<serde_json::Value> = channels
-        .iter()
-        .map(|login| {
-            serde_json::json!({
-                "query": TWITCH_GQL_QUERY,
-                "variables": { "login": login },
-            })
-        })
-        .collect();
-    serde_json::Value::Array(operations).to_string()
+    serde_json::json!({
+        "query": TWITCH_GQL_QUERY,
+        "variables": { "logins": channels },
+    })
+    .to_string()
 }
 
-/// Sorts channels live-first, then by descending viewer count, then by login.
+/// Sorts channels live-first, then by descending viewer count, descending follower count,
+/// and ascending login.
 pub fn sort_twitch_live_first(channels: &mut [TwitchChannelStatus]) {
     channels.sort_by(|a, b| {
         b.is_live
             .cmp(&a.is_live)
             .then_with(|| b.viewers.cmp(&a.viewers))
+            .then_with(|| b.followers.cmp(&a.followers))
             .then_with(|| a.login.cmp(&b.login))
     });
 }
 
-/// Parses a batched GraphQL response into channel statuses. `requested` supplies the
-/// login for response entries whose `user.login` is null (renamed/unknown channel), so
-/// a missing channel still appears as offline instead of silently disappearing.
+fn validated_response_login(user: &serde_json::Value) -> Option<String> {
+    let raw = user.get("login")?.as_str()?.trim().to_ascii_lowercase();
+    is_valid_twitch_login(&raw).then_some(raw)
+}
+
+/// Parses a `users(logins:)` GraphQL response into channel statuses. `requested` supplies
+/// the login for null/unknown channel entries so missing channels still appear offline with
+/// `followers: None` instead of silently disappearing. Returns an empty `Vec` when the
+/// response lacks a `data.users` array (e.g. cold-edge `{"data":{}}`).
 pub fn parse_twitch_gql(body: &str, requested: &[String]) -> Vec<TwitchChannelStatus> {
+    if requested.is_empty() {
+        return Vec::new();
+    }
     let root: serde_json::Value = match serde_json::from_str(body) {
         Ok(value) => value,
         Err(_) => return Vec::new(),
     };
-    let entries: &[serde_json::Value] = match &root {
-        serde_json::Value::Array(items) => items,
-        serde_json::Value::Object(_) => std::slice::from_ref(&root),
-        _ => return Vec::new(),
+    let Some(users) = root
+        .get("data")
+        .and_then(|data| data.get("users"))
+        .and_then(serde_json::Value::as_array)
+    else {
+        return Vec::new();
     };
     let mut out: Vec<TwitchChannelStatus> = Vec::with_capacity(requested.len());
     for (index, requested_login) in requested.iter().enumerate() {
-        let user = entries
-            .get(index)
-            .and_then(|entry| entry.get("data"))
-            .and_then(|data| data.get("user"))
-            .filter(|user| !user.is_null());
+        let user = users
+            .iter()
+            .find(|entry| {
+                !entry.is_null()
+                    && validated_response_login(entry)
+                        .as_deref()
+                        .is_some_and(|login| login == requested_login.as_str())
+            })
+            .or_else(|| {
+                users
+                    .get(index)
+                    .filter(|entry| !entry.is_null() && validated_response_login(entry).is_none())
+            });
         let Some(user) = user else {
             out.push(TwitchChannelStatus {
                 login: requested_login.clone(),
                 display_name: requested_login.clone(),
+                followers: None,
                 ..Default::default()
             });
             continue;
         };
-        let login = user
-            .get("login")
-            .and_then(|value| value.as_str())
-            .and_then(normalize_twitch_channel)
-            .unwrap_or_else(|| requested_login.clone());
+        let login = validated_response_login(user).unwrap_or_else(|| requested_login.clone());
         let display_name = user
             .get("displayName")
             .and_then(|value| value.as_str())
             .map(str::to_owned)
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| login.clone());
+        let followers = user
+            .get("followers")
+            .and_then(|followers| followers.get("totalCount"))
+            .and_then(serde_json::Value::as_u64);
         let stream = user.get("stream").filter(|stream| !stream.is_null());
         let (is_live, title, game_name, viewers) = match stream {
             Some(stream) => (
@@ -172,21 +205,69 @@ pub fn parse_twitch_gql(body: &str, requested: &[String]) -> Vec<TwitchChannelSt
             title,
             game_name,
             viewers,
+            followers,
         });
     }
     sort_twitch_live_first(&mut out);
     out
 }
 
+/// Compact viewer / follower count (`12.4K`, `4.8M`, `987`).
+pub fn format_twitch_count(count: u64) -> String {
+    if count >= 1_000_000 {
+        format!("{:.1}M", count as f64 / 1_000_000.0)
+    } else if count >= 1_000 {
+        format!("{:.1}K", count as f64 / 1_000.0)
+    } else {
+        count.to_string()
+    }
+}
+
 /// Compact viewer count (`12.4K`, `1.2M`, `987`).
 pub fn format_twitch_viewers(viewers: u64) -> String {
-    if viewers >= 1_000_000 {
-        format!("{:.1}M", viewers as f64 / 1_000_000.0)
-    } else if viewers >= 1_000 {
-        format!("{:.1}K", viewers as f64 / 1_000.0)
-    } else {
-        viewers.to_string()
+    format_twitch_count(viewers)
+}
+
+/// Returns `true` when an HTTP 200 GraphQL response contains a `"data"` object without a
+/// `"users"` array (e.g. cold-edge `{"data":{}}`), which warrants a single automatic retry.
+pub(crate) fn is_empty_twitch_gql_users_payload(body: &str) -> bool {
+    let Ok(root) = serde_json::from_str::<serde_json::Value>(body) else {
+        return false;
+    };
+    let Some(data) = root.get("data").and_then(serde_json::Value::as_object) else {
+        return false;
+    };
+    !data.get("users").is_some_and(serde_json::Value::is_array)
+}
+
+/// Runs the Twitch GraphQL POST through `post`, retrying automatically at most once when
+/// HTTP 200 returns an empty `{"data":{}}` object with no `users` array.
+pub(crate) fn fetch_twitch_statuses_with<F>(
+    requested: &[String],
+    mut post: F,
+) -> (Option<Vec<TwitchChannelStatus>>, Option<u32>)
+where
+    F: FnMut() -> Option<(u32, String, Option<u32>)>,
+{
+    let mut retry_after = None;
+    for attempt in 0..2 {
+        let Some((status, text, retry)) = post() else {
+            return (None, retry_after);
+        };
+        retry_after = retry;
+        if status != 200 {
+            return (None, retry_after);
+        }
+        let statuses = parse_twitch_gql(&text, requested);
+        if !statuses.is_empty() {
+            return (Some(statuses), retry_after);
+        }
+        if attempt == 0 && is_empty_twitch_gql_users_payload(&text) {
+            continue;
+        }
+        return (None, retry_after);
     }
+    (None, retry_after)
 }
 
 /// Cached Twitch live state. Its contents stay empty until the widget is enabled and
@@ -287,27 +368,17 @@ pub(crate) fn refresh_twitch_with_spawner<S>(
                 ("Content-Type", "application/json"),
                 ("Accept", "application/json"),
             ];
-            let reply = winhttp_json(
-                "POST",
-                TWITCH_GQL_HOST,
-                TWITCH_GQL_PATH,
-                &headers,
-                Some(&body),
-            );
+            let (parsed, retry_after) = fetch_twitch_statuses_with(&requested, || {
+                winhttp_json(
+                    "POST",
+                    TWITCH_GQL_HOST,
+                    TWITCH_GQL_PATH,
+                    &headers,
+                    Some(&body),
+                )
+            });
             let now = Instant::now();
-            let mut parsed = None;
-            let mut retry_after = None;
-            let mut failed = true;
-            if let Some((status, text, retry)) = reply {
-                retry_after = retry;
-                if status == 200 {
-                    let statuses = parse_twitch_gql(&text, &requested);
-                    if !statuses.is_empty() {
-                        parsed = Some(statuses);
-                        failed = false;
-                    }
-                }
-            }
+            let failed = parsed.is_none();
             if let Ok(mut guard) = worker_cache.lock() {
                 // A different configured list started while this fetch was in flight:
                 // never publish results that belong to the previous selection.
@@ -339,9 +410,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normalizes_valid_logins_and_rejects_invalid() {
+    fn normalizes_valid_logins_urls_and_prefixes_and_rejects_invalid() {
         assert_eq!(
             normalize_twitch_channel("  Elraenn "),
+            Some("elraenn".to_owned())
+        );
+        assert_eq!(
+            normalize_twitch_channel("@elraenn"),
             Some("elraenn".to_owned())
         );
         assert_eq!(
@@ -352,14 +427,51 @@ mod tests {
             normalize_twitch_channel("lirik_123"),
             Some("lirik_123".to_owned())
         );
+        assert_eq!(
+            normalize_twitch_channel("twitch.tv/elraenn"),
+            Some("elraenn".to_owned())
+        );
+        assert_eq!(
+            normalize_twitch_channel("twitch.tv/elraenn/"),
+            Some("elraenn".to_owned())
+        );
+        assert_eq!(
+            normalize_twitch_channel("www.twitch.tv/Elraenn/"),
+            Some("elraenn".to_owned())
+        );
+        assert_eq!(
+            normalize_twitch_channel("https://twitch.tv/elraenn"),
+            Some("elraenn".to_owned())
+        );
+        assert_eq!(
+            normalize_twitch_channel("https://www.twitch.tv/Elraenn/"),
+            Some("elraenn".to_owned())
+        );
+        assert_eq!(
+            normalize_twitch_channel("http://twitch.tv/@Elraenn/"),
+            Some("elraenn".to_owned())
+        );
+        assert_eq!(normalize_twitch_channel("https://evil.com/elraenn"), None);
+        assert_eq!(
+            normalize_twitch_channel("https://twitch.tv/elraenn/videos"),
+            None
+        );
         assert_eq!(normalize_twitch_channel("bad name"), None);
         assert_eq!(normalize_twitch_channel("toolonglogin_toolonglogins"), None);
+        assert_eq!(normalize_twitch_channel("@"), None);
+        assert_eq!(normalize_twitch_channel("https://twitch.tv/"), None);
         assert_eq!(normalize_twitch_channel(""), None);
     }
 
     #[test]
     fn normalizes_dedupes_and_caps_channel_lists() {
-        let input = vec!["Elraenn", "shroud", "ELRAENN", "bad name", "lirik"];
+        let input = vec![
+            "Elraenn",
+            "@shroud",
+            "https://www.twitch.tv/elraenn/",
+            "bad name",
+            "#lirik",
+        ];
         let out = normalize_twitch_channels(&input);
         assert_eq!(out, vec!["elraenn", "shroud", "lirik"]);
         let many: Vec<String> = (0..20).map(|i| format!("channel{i}")).collect();
@@ -368,7 +480,7 @@ mod tests {
 
     #[test]
     fn parses_comma_string_and_array_settings() {
-        let string = serde_json::json!("elraenn, shroud ,lirik");
+        let string = serde_json::json!("@elraenn, twitch.tv/shroud ,#lirik");
         assert_eq!(
             twitch_channels_from_value(Some(&string)),
             vec!["elraenn", "shroud", "lirik"]
@@ -382,22 +494,20 @@ mod tests {
     }
 
     #[test]
-    fn parses_live_and_offline_channels_and_sorts_live_first() {
-        let body = serde_json::json!([
-            {
-                "data": {
-                    "user": {
+    fn parses_users_logins_response_with_followers_and_sorts_live_first() {
+        let body = serde_json::json!({
+            "data": {
+                "users": [
+                    {
                         "login": "offlinech",
                         "displayName": "OfflineCh",
+                        "followers": { "totalCount": 4_812_345 },
                         "stream": null
-                    }
-                }
-            },
-            {
-                "data": {
-                    "user": {
+                    },
+                    {
                         "login": "livech",
                         "displayName": "LiveCh",
+                        "followers": { "totalCount": 1_250_000 },
                         "stream": {
                             "id": "1",
                             "title": "Ranked grind",
@@ -405,9 +515,9 @@ mod tests {
                             "game": { "name": "Valorant" }
                         }
                     }
-                }
+                ]
             }
-        ])
+        })
         .to_string();
         let requested = vec!["offlinech".to_owned(), "livech".to_owned()];
         let parsed = parse_twitch_gql(&body, &requested);
@@ -416,39 +526,144 @@ mod tests {
         assert!(parsed[0].is_live);
         assert_eq!(parsed[0].game_name, "Valorant");
         assert_eq!(parsed[0].viewers, 12450);
+        assert_eq!(parsed[0].followers, Some(1_250_000));
         assert_eq!(parsed[1].login, "offlinech");
         assert!(!parsed[1].is_live);
+        assert_eq!(parsed[1].followers, Some(4_812_345));
     }
 
     #[test]
-    fn missing_user_still_reports_offline_channel() {
-        let body = serde_json::json!([{ "data": { "user": null } }]).to_string();
-        let requested = vec!["ghost".to_owned()];
+    fn null_user_entry_still_reports_offline_channel_with_none_followers() {
+        let body = serde_json::json!({
+            "data": {
+                "users": [
+                    null,
+                    {
+                        "login": "elraenn",
+                        "displayName": "Elraenn",
+                        "followers": { "totalCount": 4_800_000 },
+                        "stream": null
+                    }
+                ]
+            }
+        })
+        .to_string();
+        let requested = vec!["ghost".to_owned(), "elraenn".to_owned()];
         let parsed = parse_twitch_gql(&body, &requested);
-        assert_eq!(parsed.len(), 1);
-        assert_eq!(parsed[0].login, "ghost");
+        assert_eq!(parsed.len(), 2);
+        // Known followers sort ahead of unknown (`None`) among offline channels.
+        assert_eq!(parsed[0].login, "elraenn");
         assert!(!parsed[0].is_live);
+        assert_eq!(parsed[0].followers, Some(4_800_000));
+        assert_eq!(parsed[1].login, "ghost");
+        assert!(!parsed[1].is_live);
+        assert_eq!(parsed[1].followers, None);
     }
 
     #[test]
-    fn sorts_by_descending_viewers_among_live_channels() {
+    fn empty_data_object_returns_empty_result() {
+        let parsed = parse_twitch_gql(r#"{"data":{}}"#, &["elraenn".to_owned()]);
+        assert_eq!(parsed, Vec::<TwitchChannelStatus>::new());
+        assert!(is_empty_twitch_gql_users_payload(r#"{"data":{}}"#));
+        assert!(!is_empty_twitch_gql_users_payload(
+            r#"{"data":{"users":[]}}"#
+        ));
+        assert!(!is_empty_twitch_gql_users_payload(
+            r#"{"errors":[{"message":"bad"}]}"#
+        ));
+    }
+
+    #[test]
+    fn retries_once_when_http_200_returns_empty_data_object() {
+        let requested = vec!["elraenn".to_owned()];
+        let valid_reply = serde_json::json!({
+            "data": {
+                "users": [{
+                    "login": "elraenn",
+                    "displayName": "Elraenn",
+                    "followers": { "totalCount": 4_800_000 },
+                    "stream": null
+                }]
+            }
+        })
+        .to_string();
+
+        // First call returns cold-edge `{"data":{}}`, second call succeeds.
+        let mut calls = 0usize;
+        let (statuses, retry_after) = fetch_twitch_statuses_with(&requested, || {
+            calls += 1;
+            if calls == 1 {
+                Some((200, r#"{"data":{}}"#.to_owned(), None))
+            } else {
+                Some((200, valid_reply.clone(), None))
+            }
+        });
+        assert_eq!(calls, 2);
+        assert_eq!(retry_after, None);
+        let statuses = statuses.expect("second attempt should succeed");
+        assert_eq!(statuses.len(), 1);
+        assert_eq!(statuses[0].login, "elraenn");
+        assert_eq!(statuses[0].followers, Some(4_800_000));
+
+        // Never retries more than once when both responses are empty `{"data":{}}`.
+        let mut empty_calls = 0usize;
+        let (statuses, _) = fetch_twitch_statuses_with(&requested, || {
+            empty_calls += 1;
+            Some((200, r#"{"data":{}}"#.to_owned(), None))
+        });
+        assert_eq!(empty_calls, 2);
+        assert!(statuses.is_none());
+
+        // Does not retry on HTTP 429 and preserves Retry-After.
+        let mut rate_limit_calls = 0usize;
+        let (statuses, retry_after) = fetch_twitch_statuses_with(&requested, || {
+            rate_limit_calls += 1;
+            Some((429, String::new(), Some(60)))
+        });
+        assert_eq!(rate_limit_calls, 1);
+        assert!(statuses.is_none());
+        assert_eq!(retry_after, Some(60));
+    }
+
+    #[test]
+    fn sorts_live_first_then_viewers_then_followers_then_login() {
         let mut channels = vec![
             TwitchChannelStatus {
                 login: "a".into(),
                 is_live: true,
                 viewers: 10,
+                followers: Some(1_000),
                 ..Default::default()
             },
             TwitchChannelStatus {
                 login: "b".into(),
                 is_live: true,
                 viewers: 500,
+                followers: Some(100),
                 ..Default::default()
             },
             TwitchChannelStatus {
                 login: "c".into(),
                 is_live: false,
-                viewers: 0,
+                followers: Some(50_000),
+                ..Default::default()
+            },
+            TwitchChannelStatus {
+                login: "d".into(),
+                is_live: false,
+                followers: Some(500_000),
+                ..Default::default()
+            },
+            TwitchChannelStatus {
+                login: "e".into(),
+                is_live: false,
+                followers: None,
+                ..Default::default()
+            },
+            TwitchChannelStatus {
+                login: "f".into(),
+                is_live: false,
+                followers: Some(50_000),
                 ..Default::default()
             },
         ];
@@ -458,25 +673,28 @@ mod tests {
                 .iter()
                 .map(|c| c.login.as_str())
                 .collect::<Vec<_>>(),
-            vec!["b", "a", "c"]
+            vec!["b", "a", "d", "c", "f", "e"]
         );
     }
 
     #[test]
-    fn formats_viewer_counts_compactly() {
+    fn formats_viewer_and_follower_counts_compactly() {
         assert_eq!(format_twitch_viewers(987), "987");
         assert_eq!(format_twitch_viewers(12_400), "12.4K");
         assert_eq!(format_twitch_viewers(1_200_000), "1.2M");
+        assert_eq!(format_twitch_count(4_800_000), "4.8M");
     }
 
     #[test]
-    fn builds_one_batched_operation_per_login() {
+    fn builds_single_operation_users_logins_body() {
         let body = build_twitch_gql_body(&["elraenn".to_owned(), "shroud".to_owned()]);
         let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
-        let ops = parsed.as_array().unwrap();
-        assert_eq!(ops.len(), 2);
-        assert_eq!(ops[0]["variables"]["login"], "elraenn");
-        assert_eq!(ops[1]["variables"]["login"], "shroud");
+        assert!(parsed.is_object());
+        assert_eq!(parsed["query"], TWITCH_GQL_QUERY);
+        assert_eq!(
+            parsed["variables"]["logins"],
+            serde_json::json!(["elraenn", "shroud"])
+        );
     }
 
     #[test]
@@ -497,11 +715,11 @@ mod tests {
 
     #[test]
     fn rejects_invalid_response_login_and_falls_back_to_requested() {
-        let raw =
-            r#"[{"data":{"user":{"login":"../evil?x=1","displayName":"Bad","stream":null}}}]"#;
+        let raw = r#"{"data":{"users":[{"login":"../evil?x=1","displayName":"Bad","followers":{"totalCount":42},"stream":null}]}}"#;
         let parsed = parse_twitch_gql(raw, &["elraenn".to_owned()]);
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].login, "elraenn");
+        assert_eq!(parsed[0].followers, Some(42));
     }
 
     #[test]
