@@ -390,6 +390,9 @@ impl DockState {
                     }
                     // Three toggles plus the Control Center chevron (`3`).
                     "quicksettings" => Some(layout::quick_settings_zone(rel_x, w)),
+                    "screenshot" => Some(crate::widgets::widget_screenshot::screenshot_chip_zone(
+                        rel_x, w,
+                    )),
                     "focus" | "stopwatch" | "countdown" => {
                         Some(if rel_x >= w - 36.0 { 1 } else { 0 })
                     }
