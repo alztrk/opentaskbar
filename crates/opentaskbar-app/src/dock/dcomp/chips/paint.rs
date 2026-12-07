@@ -2791,14 +2791,16 @@ pub(crate) unsafe fn draw_atmosphere_motif(
                     &dot,
                 );
                 // Right-facing concentric arcs read as a broadcast signal.
-                dc.PushAxisAlignedClip(
-                    &rect(cx - 2.0, cy - 9.0, cx + 10.0, cy + 9.0),
-                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                );
+                // Create the brush before pushing the clip so an error never leaves the
+                // D2D clip stack unbalanced.
                 let arc = dc.CreateSolidColorBrush(
                     &color_rgba(pal.accent.0, pal.accent.1, pal.accent.2, body_a * 0.9),
                     None,
                 )?;
+                dc.PushAxisAlignedClip(
+                    &rect(cx - 2.0, cy - 9.0, cx + 10.0, cy + 9.0),
+                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                );
                 for r in [4.0_f32, 6.5, 9.0] {
                     dc.DrawEllipse(
                         &D2D1_ELLIPSE {

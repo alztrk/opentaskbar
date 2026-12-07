@@ -214,7 +214,7 @@ pub fn parse_twitch_gql(body: &str, requested: &[String]) -> Vec<TwitchChannelSt
 
 /// Compact viewer / follower count (`12.4K`, `4.8M`, `987`).
 pub fn format_twitch_count(count: u64) -> String {
-    if count >= 1_000_000 {
+    if count >= 999_950 {
         format!("{:.1}M", count as f64 / 1_000_000.0)
     } else if count >= 1_000 {
         format!("{:.1}K", count as f64 / 1_000.0)
@@ -283,6 +283,8 @@ pub struct TwitchCache {
     pub error: bool,
     /// Earliest automatic retry after a rate limit or failure.
     pub retry_at: Option<Instant>,
+    /// Monotonic fetch generation so a stale worker never clears a newer worker's `loading` flag.
+    pub generation: u64,
 }
 
 impl TwitchCache {
@@ -327,18 +329,25 @@ pub(crate) fn refresh_twitch_with_spawner<S>(
     let channels = normalize_twitch_channels(channels);
     if channels.is_empty() {
         if let Ok(mut guard) = cache.lock() {
-            *guard = TwitchCache::default();
+            let next_gen = guard.generation.wrapping_add(1);
+            *guard = TwitchCache {
+                generation: next_gen,
+                ..TwitchCache::default()
+            };
         }
         return;
     }
     let key = twitch_cache_key(&channels);
-    let should = if let Ok(mut guard) = cache.lock() {
+    let generation = if let Ok(mut guard) = cache.lock() {
         let changed = guard.requested_key != key;
         if changed {
+            guard.generation = guard.generation.wrapping_add(1);
             guard.requested_key.clone_from(&key);
             guard.channels.clear();
             guard.last_fetch = None;
             guard.retry_at = None;
+            guard.error = false;
+            guard.loading = false;
         }
         let now = Instant::now();
         let stale = guard
@@ -346,17 +355,18 @@ pub(crate) fn refresh_twitch_with_spawner<S>(
             .is_none_or(|at| at.elapsed().as_secs() >= TWITCH_POLL_SECS);
         let cooling = guard.retry_at.is_some_and(|at| now < at);
         if !guard.loading && !cooling && (force || stale || changed) {
+            guard.generation = guard.generation.wrapping_add(1);
             guard.loading = true;
-            true
+            Some(guard.generation)
         } else {
-            false
+            None
         }
     } else {
-        false
+        None
     };
-    if !should {
+    let Some(generation) = generation else {
         return;
-    }
+    };
     let worker_cache = Arc::clone(cache);
     let body = build_twitch_gql_body(&channels);
     let requested = channels.clone();
@@ -380,10 +390,9 @@ pub(crate) fn refresh_twitch_with_spawner<S>(
             let now = Instant::now();
             let failed = parsed.is_none();
             if let Ok(mut guard) = worker_cache.lock() {
-                // A different configured list started while this fetch was in flight:
-                // never publish results that belong to the previous selection.
-                if guard.requested_key != key {
-                    guard.loading = false;
+                // A different configured list or newer fetch started while this fetch was in flight:
+                // never publish stale results or clear the newer worker's `loading` flag.
+                if guard.generation != generation || guard.requested_key != key {
                     return;
                 }
                 guard.loading = false;
@@ -400,7 +409,10 @@ pub(crate) fn refresh_twitch_with_spawner<S>(
         }),
     )
     .is_ok();
-    if !spawned && let Ok(mut guard) = cache.lock() {
+    if !spawned
+        && let Ok(mut guard) = cache.lock()
+        && guard.generation == generation
+    {
         guard.loading = false;
     }
 }
@@ -681,8 +693,37 @@ mod tests {
     fn formats_viewer_and_follower_counts_compactly() {
         assert_eq!(format_twitch_viewers(987), "987");
         assert_eq!(format_twitch_viewers(12_400), "12.4K");
+        assert_eq!(format_twitch_viewers(999_999), "1.0M");
         assert_eq!(format_twitch_viewers(1_200_000), "1.2M");
         assert_eq!(format_twitch_count(4_800_000), "4.8M");
+    }
+
+    #[test]
+    fn changing_channel_list_clears_stale_error_and_preserves_new_loading_flag() {
+        let cache = Arc::new(Mutex::new(TwitchCache {
+            requested_key: "oldchan".to_owned(),
+            error: true,
+            loading: true,
+            generation: 1,
+            ..Default::default()
+        }));
+        let spawned = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = Arc::clone(&spawned);
+        refresh_twitch_with_spawner(
+            &cache,
+            &["elraenn".to_owned()],
+            false,
+            move |_name, _work| {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            },
+        );
+        assert!(spawned.load(std::sync::atomic::Ordering::SeqCst));
+        let snap = cache.lock().unwrap().clone();
+        assert_eq!(snap.requested_key, "elraenn");
+        assert!(!snap.error);
+        assert!(snap.loading);
+        assert!(snap.generation > 1);
     }
 
     #[test]

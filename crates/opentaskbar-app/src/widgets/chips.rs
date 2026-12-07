@@ -199,14 +199,14 @@ pub fn format_twitch_followers(followers: u64) -> String {
 }
 
 /// Primary compact label shown on the Twitch dock chip and Dynamic Island headline:
-/// - Unconfigured: `—`
-/// - 1 channel configured: `● <viewers>` when live, `<followers>` when offline & known, else `0`
+/// - Unconfigured or before the first poll completes: `—`
+/// - 1 channel configured: `● <viewers>` when live, `<followers>` when offline & known, else `—`
 /// - Multiple channels: `● <live_count>` when any live, else `0`
 pub fn twitch_primary_label(
     configured_channels: &[String],
     cache: &telemetry::TwitchCache,
 ) -> String {
-    if configured_channels.is_empty() {
+    if configured_channels.is_empty() || cache.channels.is_empty() {
         return "—".to_owned();
     }
     if configured_channels.len() == 1 {
@@ -216,8 +216,8 @@ pub fn twitch_primary_label(
             }
             Some(channel) => channel
                 .followers
-                .map_or_else(|| "0".to_owned(), telemetry::format_twitch_count),
-            None => "0".to_owned(),
+                .map_or_else(|| "—".to_owned(), telemetry::format_twitch_count),
+            None => "—".to_owned(),
         };
     }
     let live_count = cache.live_count();

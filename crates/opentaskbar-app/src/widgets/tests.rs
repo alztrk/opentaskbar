@@ -1667,11 +1667,14 @@ fn twitch_chip_and_flyout_hero_adapt_for_single_and_multi_channel_states() {
     // Unconfigured: `—`
     assert_eq!(twitch_chip(&runtime, &settings), (0, false, "—".to_owned()));
 
-    // Single configured channel, offline with known followers: `<followers>`
+    // Single configured channel, before first poll completes: `—` (never fabricates 0 followers)
     settings.extra.insert(
         TWITCH_CHANNELS_SETTING.to_owned(),
         serde_json::json!(["elraenn"]),
     );
+    assert_eq!(twitch_chip(&runtime, &settings), (0, true, "—".to_owned()));
+
+    // Single configured channel, offline with known followers: `<followers>`
     {
         let mut cache = runtime.twitch.lock().unwrap();
         cache.channels = vec![telemetry::TwitchChannelStatus {
@@ -1699,9 +1702,9 @@ fn twitch_chip_and_flyout_hero_adapt_for_single_and_multi_channel_states() {
     assert!(offline_tooltip.contains("Elraenn"));
     assert!(offline_tooltip.contains("4.8M"));
 
-    // Single configured channel, offline with unknown followers: `0`
+    // Single configured channel, offline with unknown followers: `—`
     runtime.twitch.lock().unwrap().channels[0].followers = None;
-    assert_eq!(twitch_chip(&runtime, &settings), (0, true, "0".to_owned()));
+    assert_eq!(twitch_chip(&runtime, &settings), (0, true, "—".to_owned()));
 
     // Single configured channel, live: `● <viewers>` on chip, `<viewers>` on hero
     {
