@@ -3,9 +3,35 @@
 use opentaskbar_core::i18n as loc;
 use opentaskbar_core::settings::DockSettings;
 
+use crate::dock::dynamic_island::SurfaceAtmosphere;
 use crate::ui::flyout::{BarTone, FlyoutBlock, FlyoutSpec};
 
+use super::media_ambient::AmbientPalette;
 use super::media_ext::{AudioAppSession, MediaDetails, format_time, progress_ratio, seek_ratio};
+
+/// Player wash for the current cover: its most vivid dominant color, from the palette the
+/// chip's adaptive backdrop already extracts. `None` for a monochrome cover, with nothing
+/// playing, or when the media color intensity is turned off.
+#[must_use]
+pub fn media_cover_atmosphere(
+    palette: Option<&AmbientPalette>,
+    details: &MediaDetails,
+    settings: &DockSettings,
+) -> Option<SurfaceAtmosphere> {
+    if settings.media_color_intensity() == 0 || details.title.is_empty() {
+        return None;
+    }
+    palette
+        .filter(|palette| !palette.is_monochrome)
+        .and_then(|palette| {
+            palette.colors.into_iter().max_by_key(|&(r, g, b)| {
+                let hi = r.max(g).max(b);
+                let lo = r.min(g).min(b);
+                hi - lo
+            })
+        })
+        .map(|rgb| SurfaceAtmosphere::MediaCover { rgb })
+}
 
 /// Full media flyout: cover + tint header, C2 `SeekSlider`, transport controls, vertical volume
 /// section and interactive per-app sessions.
@@ -93,18 +119,12 @@ pub fn build_media_flyout(
             value: format_time(details.duration_secs),
         });
     }
-    blocks.push(FlyoutBlock::ButtonBar(vec![
-        (1, loc::t("MediaPrevious"), false),
-        (
-            2,
-            if details.playing {
-                loc::t("FocusPause")
-            } else {
-                loc::t("MediaPlay")
-            },
-            true,
-        ),
-        (3, loc::t("MediaNext"), false),
+    // Icon transport row as music players draw it: previous, a filled play / pause
+    // disc, next.
+    blocks.push(FlyoutBlock::TransportBar(vec![
+        (1, 0xE892, false),
+        (2, if details.playing { 0xE769 } else { 0xE768 }, true),
+        (3, 0xE893, false),
     ]));
 
     // Vertical volume popover (`MediaWidget.VolumeFlyout`), stacked as an AudioSliderSection.
@@ -165,5 +185,49 @@ pub fn build_media_flyout(
         subtitle: None,
         width_dips: 312.0,
         blocks,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn palette(colors: [(u8, u8, u8); 3], is_monochrome: bool) -> AmbientPalette {
+        AmbientPalette {
+            colors,
+            accent: colors[0],
+            is_monochrome,
+        }
+    }
+
+    #[test]
+    fn cover_wash_takes_the_most_vivid_cover_color_and_respects_the_intensity() {
+        let details = MediaDetails {
+            title: "Song".to_owned(),
+            ..MediaDetails::default()
+        };
+        let mut settings = DockSettings::default();
+        settings.set_media_color_intensity(60);
+        let vivid = palette([(40, 40, 44), (96, 40, 200), (120, 110, 100)], false);
+        assert_eq!(
+            media_cover_atmosphere(Some(&vivid), &details, &settings),
+            Some(SurfaceAtmosphere::MediaCover { rgb: (96, 40, 200) })
+        );
+        // Monochrome covers, no palette, nothing playing or intensity 0 keep the plain flyout.
+        let mono = palette([(30, 30, 30), (90, 90, 90), (200, 200, 200)], true);
+        assert_eq!(
+            media_cover_atmosphere(Some(&mono), &details, &settings),
+            None
+        );
+        assert_eq!(media_cover_atmosphere(None, &details, &settings), None);
+        assert_eq!(
+            media_cover_atmosphere(Some(&vivid), &MediaDetails::default(), &settings),
+            None
+        );
+        settings.set_media_color_intensity(0);
+        assert_eq!(
+            media_cover_atmosphere(Some(&vivid), &details, &settings),
+            None
+        );
     }
 }
