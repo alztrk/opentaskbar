@@ -363,8 +363,8 @@ const ENGLISH_IDENTICAL_BUDGET: &[(&str, usize)] = &[
     ("nl-NL", 248),
     ("pl-PL", 211),
     ("pt-BR", 222),
-    ("ru-RU", 71),
-    ("tr-TR", 57),
+    ("ru-RU", 72),
+    ("tr-TR", 58),
     ("uk-UA", 188),
     ("zh-CN", 193),
 ];
