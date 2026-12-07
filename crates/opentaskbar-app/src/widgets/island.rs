@@ -990,6 +990,61 @@ impl WidgetRuntime {
                     ],
                 )
             }
+            "clipboard" => {
+                let snap = clipboard::ClipboardSnapshot::capture(settings, true);
+                let locked = snap.mood == clipboard::ClipboardMood::Locked;
+                let mut rows = vec![
+                    row(
+                        loc::t("WidgetClipboardStorage"),
+                        loc::t("WidgetClipboardRamOnly"),
+                        None,
+                    ),
+                    row(
+                        loc::t("WidgetClipboardWinV"),
+                        loc::t(if snap.windows_history == Some(true) {
+                            "WidgetClipboardOn"
+                        } else {
+                            "WidgetClipboardOff"
+                        }),
+                        None,
+                    ),
+                ];
+                if !locked {
+                    rows.insert(
+                        1,
+                        row(
+                            loc::t("WidgetClipboardItems"),
+                            clipboard::clip_count_text(snap.rows.len()),
+                            None,
+                        ),
+                    );
+                }
+                let mut actions = vec![act(
+                    "win_settings",
+                    loc::t("WidgetClipboardWinSettings"),
+                    locked,
+                )];
+                if !snap.rows.is_empty() {
+                    actions.insert(
+                        0,
+                        act(
+                            "clear",
+                            loc::t(if snap.pinned > 0 {
+                                "WidgetClipboardClearUnpinned"
+                            } else {
+                                "WidgetClipboardClearAll"
+                            }),
+                            true,
+                        ),
+                    );
+                }
+                make_spec(
+                    clipboard::chip_label(snap.mood, snap.rows.len()),
+                    clipboard::status_subtitle(&snap),
+                    rows,
+                    actions,
+                )
+            }
             "focus" => {
                 self.focus.with_mut(|s| s.sync_from_settings(settings));
                 self.sync_focus_mirrors();
@@ -1546,6 +1601,20 @@ impl WidgetRuntime {
             ("countdown", "reset") => {
                 self.countdown_running = false;
                 self.countdown_remaining_secs = self.countdown_total_secs;
+                true
+            }
+            ("clipboard", "win_settings") => {
+                pins::launch(clipboard::WINDOWS_CLIPBOARD_SETTINGS_URI.to_owned());
+                true
+            }
+            ("clipboard", "clear") => {
+                telemetry::with_history(|history| {
+                    if history.pinned_count() > 0 {
+                        history.clear_unpinned();
+                    } else {
+                        history.clear_all();
+                    }
+                });
                 true
             }
             ("focus", "toggle") => {

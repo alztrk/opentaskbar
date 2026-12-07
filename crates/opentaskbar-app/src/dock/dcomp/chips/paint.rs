@@ -131,6 +131,7 @@ impl DcompEngine {
             spec,
             WidgetChipSpec::Prayer { .. }
                 | WidgetChipSpec::Clock { .. }
+                | WidgetChipSpec::Clipboard { .. }
                 | WidgetChipSpec::Weather { .. }
         );
         let system_colors = has_sky_chrome
@@ -666,6 +667,44 @@ impl DcompEngine {
                 }
             };
             match spec {
+                WidgetChipSpec::Clipboard { mood, label, .. } => {
+                    let glyph_col = crate::widgets::clipboard::mood_accent(*mood, dark_sky);
+                    let glyph = crate::widgets::clipboard::chip_glyph(*mood);
+                    let fmt = if matches!(mood, crate::widgets::ClipboardMood::Active { .. }) {
+                        &fmt_13_b_l
+                    } else {
+                        &fmt_11_b_l
+                    };
+                    if width_dips < 52.0 {
+                        // Icon-only density: the glyph alone, optically centered.
+                        draw_glyph(
+                            glyph,
+                            rect(0.0, cy - 9.0, width_dips, cy + 9.0),
+                            15.0,
+                            glyph_col,
+                            0.98,
+                        )?;
+                    } else {
+                        let text_r = reserve_motif(30.0 + measure_text_w(label, fmt))?;
+                        draw_glyph(
+                            glyph,
+                            rect(8.0, cy - 8.5, 25.0, cy + 8.5),
+                            14.5,
+                            glyph_col,
+                            0.98,
+                        )?;
+                        draw_text(
+                            label,
+                            fmt,
+                            rect(29.0, 0.0, (text_r - 4.0).max(30.0), height_dips),
+                            if matches!(mood, crate::widgets::ClipboardMood::Active { .. }) {
+                                &p_brush
+                            } else {
+                                &s_brush
+                            },
+                        );
+                    }
+                }
                 WidgetChipSpec::Clock {
                     time,
                     date,
@@ -2712,6 +2751,11 @@ pub(crate) unsafe fn draw_atmosphere_motif(
         };
         // Clock and clear weather reuse the six established celestial silhouettes.
         let period = match scene {
+            SurfaceAtmosphere::Clipboard(mood) => {
+                return super::clipboard::draw_clipboard_motif(
+                    factory, dc, cx, cy, mood, pal, is_dark, halo_alpha,
+                );
+            }
             SurfaceAtmosphere::Prayer(period) => period,
             SurfaceAtmosphere::Clock(time) => match time.minutes() {
                 300..390 => PrayerPeriod::Fajr,

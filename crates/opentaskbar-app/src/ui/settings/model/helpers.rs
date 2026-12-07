@@ -357,6 +357,7 @@ pub const WIDGET_GLYPHS: &[(&str, &str)] = &[
     ("quicksettings", "\u{E9E9}"),
     ("keyboard", "\u{E765}"),
     ("focus", "\u{E7C8}"),
+    ("clipboard", "\u{E77F}"),
     ("screenshot", "\u{E8FE}"),
 ];
 pub const AI_USAGE_GLYPH: &str = "\u{E99A}";
@@ -454,6 +455,7 @@ pub fn setting_description_key(id: &str) -> Option<&'static str> {
         "FocusMinutes" => "SettingDescFocusMinutes",
         "FocusBreakMinutes" => "SettingDescFocusBreakMinutes",
         "FocusSessions" => "SettingDescFocusSessions",
+        "ClipboardHistoryConsent" => "WidgetClipboardConsentDesc",
         "CountdownDefaultMinutes" => "SettingDescCountdownDefaultMinutes",
         "WidgetDensityCompact" => "SettingDescWidgetDensityCompact",
         "DynamicIslandIdleMode" => "SettingDescDynamicIslandIdleMode",

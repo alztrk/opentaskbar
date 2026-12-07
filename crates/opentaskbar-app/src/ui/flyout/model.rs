@@ -572,6 +572,31 @@ pub enum FlyoutBlock {
         stop_id: Option<u32>,
         close_id: Option<u32>,
     },
+    /// Clipboard History row: a leading kind glyph (or a live color swatch), a one-line
+    /// preview, a caption, an optional status badge and a trailing pin pill. Clicking the
+    /// row emits `id` (copy); the pin pill and a right-click emit `pin_id` (pin / unpin).
+    /// Both targets animate their hover state.
+    ClipRow {
+        id: u32,
+        pin_id: u32,
+        glyph: u16,
+        /// Fill of a color swatch drawn in place of `glyph` for `#RRGGBB` clips.
+        swatch: Option<Rgb>,
+        title: String,
+        subtitle: Option<String>,
+        badge: Option<String>,
+        pinned: bool,
+        /// The clip was just copied from this row: the badge is drawn highlighted.
+        copied: bool,
+    },
+    /// Word-wrapped explanatory text with an optional leading glyph (consent and privacy
+    /// notes). Its height follows [`crate::ui::flyout::bullet_line_count`], so long
+    /// localized sentences wrap instead of clipping.
+    Bullet {
+        glyph: Option<u16>,
+        glyph_color: Rgb,
+        text: String,
+    },
     /// Horizontal button row: `(id, label, primary_selected_style)`.
     ButtonBar(Vec<(u32, String, bool)>),
 

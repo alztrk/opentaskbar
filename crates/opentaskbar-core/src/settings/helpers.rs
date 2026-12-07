@@ -757,6 +757,17 @@ impl DockSettings {
         self.set_extra_bool("ClipboardIgnoreSensitive", enabled);
     }
 
+    /// Explicit opt-in for the RAM-only Clipboard History widget. Off until the user grants
+    /// it; no clipboard content is read or listened for while it is `false`, and the older
+    /// `ClipboardHistoryEnabled` flag never implies it.
+    pub fn clipboard_history_consent(&self) -> bool {
+        self.extra_bool("ClipboardHistoryConsent", false)
+    }
+
+    pub fn set_clipboard_history_consent(&mut self, granted: bool) {
+        self.set_extra_bool("ClipboardHistoryConsent", granted);
+    }
+
     // ---- N5 Smart OCR & Screenshot ----
 
     pub fn smart_ocr_enabled(&self) -> bool {

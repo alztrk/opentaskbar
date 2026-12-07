@@ -551,6 +551,17 @@ pub const BUILTINS: &[WidgetDescriptor] = &[
         ShrinkPriority::Normal,
     ),
     catalog_wd(
+        "clipboard",
+        "Clipboard History",
+        "WidgetClipboard",
+        "Productivity",
+        92.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
         "screenshot",
         "Screenshot",
         "WidgetScreenshot",
@@ -684,7 +695,7 @@ pub fn widget_has_inline_settings(id: &str) -> bool {
     super::telemetry::DeveloperWidget::from_id(canonical_widget_id(id)).is_some()
         || matches!(
             canonical_widget_id(id),
-            "clock" | "prayer" | "weather" | "stats" | "bluetoothbattery" | "focus"
+            "clock" | "prayer" | "weather" | "stats" | "bluetoothbattery" | "focus" | "clipboard"
         )
 }
 

@@ -883,6 +883,75 @@ impl WidgetRuntime {
                 let spec = Self::build_day_progress_spec();
                 let _ = show_primary(spec);
             }
+            // Clipboard History: opt-in, RAM-only. New clips wake the open flyout through its
+            // live handle (`WM_CLIPBOARDUPDATE` -> `LiveUpdateHandle::notify`); no tick timer runs.
+            "clipboard" => {
+                let handle = flyout::LiveUpdateHandle::new();
+                clipboard::set_live_handle(Some(handle.clone()));
+                flyout::set_next_live_update_handle(Some(handle));
+                self.clipboard.sync(settings, Instant::now());
+                let mut settings_changed = false;
+                let mut ui = clipboard::FlyoutUi::default();
+                let init = clipboard::build_clipboard_flyout(
+                    &clipboard::ClipboardSnapshot::capture(settings, true),
+                    ui,
+                    is_dark,
+                );
+                show_live!("clipboard", init, |ev| {
+                    ui.pin_limit_hit = false;
+                    if let LiveEvent::Click(action) = ev {
+                        match action {
+                            clipboard::ACTION_ALLOW => {
+                                settings.set_clipboard_history_consent(true);
+                                settings_changed = true;
+                            }
+                            clipboard::ACTION_PAUSE => {
+                                // Revoking consent removes the listener and wipes the history.
+                                settings.set_clipboard_history_consent(false);
+                                settings_changed = true;
+                                ui.copied = None;
+                            }
+                            clipboard::ACTION_WIN_SETTINGS => {
+                                pins::launch(clipboard::WINDOWS_CLIPBOARD_SETTINGS_URI.to_owned());
+                                return LiveOutcome::Close;
+                            }
+                            clipboard::ACTION_CLEAR => {
+                                telemetry::with_history(|history| {
+                                    if history.pinned_count() > 0 {
+                                        history.clear_unpinned();
+                                    } else {
+                                        history.clear_all();
+                                    }
+                                });
+                                ui.copied = None;
+                            }
+                            other => match clipboard::decode_row_action(other) {
+                                Some(clipboard::RowAction::Copy(id)) => {
+                                    if clipboard::copy_entry(self.clipboard.owner(), id)
+                                        == clipboard::CopyOutcome::Copied
+                                    {
+                                        let seq = telemetry::with_history(|h| h.added_seq());
+                                        ui.copied = Some((id, seq));
+                                    }
+                                }
+                                Some(clipboard::RowAction::TogglePin(id)) => {
+                                    ui.pin_limit_hit =
+                                        !telemetry::with_history(|h| h.toggle_pin(id));
+                                }
+                                None => {}
+                            },
+                        }
+                        self.clipboard.sync(settings, Instant::now());
+                    }
+                    LiveOutcome::Update(clipboard::build_clipboard_flyout(
+                        &clipboard::ClipboardSnapshot::capture(settings, true),
+                        ui,
+                        is_dark,
+                    ))
+                });
+                clipboard::set_live_handle(None);
+                return Self::flyout_settings_changed("clipboard", settings_changed);
+            }
             // `FocusWidget.BuildFocusFlyout` — Break phase + session number + pulse.
             "focus" => {
                 self.tick_timers(settings);

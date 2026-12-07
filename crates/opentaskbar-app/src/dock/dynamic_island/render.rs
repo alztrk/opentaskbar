@@ -811,6 +811,14 @@ impl DynamicIslandWindow {
                 .is_some_and(|id| registry::canonical_widget_id(id) == "weather")
     }
 
+    /// True while the active page is the Clipboard History widget in Full presentation.
+    pub(crate) fn is_clipboard_page_active(&self) -> bool {
+        self.current_presentation() == Presentation::Full
+            && self
+                .current_widget_id()
+                .is_some_and(|id| registry::canonical_widget_id(id) == "clipboard")
+    }
+
     /// True while the active page is the Prayer widget in Full presentation.
     pub(crate) fn is_prayer_page_active(&self) -> bool {
         self.current_presentation() == Presentation::Full
@@ -866,6 +874,9 @@ impl DynamicIslandWindow {
             && let Some(period) = self.runtime.get().prayer_period(&self.settings)
         {
             Some(AtmosphereScene::Prayer { period })
+        } else if self.is_clipboard_page_active() {
+            let mood = widgets::clipboard::current_mood(&self.settings);
+            Some(AtmosphereScene::Clipboard { mood })
         } else {
             None
         }
@@ -908,6 +919,16 @@ impl DynamicIslandWindow {
             (
                 Some(crate::dock::dynamic_island::prayer_ambient_palette(
                     period,
+                    dark_family,
+                )),
+                false,
+            )
+        } else if let Some(AtmosphereScene::Clipboard { mood }) = scene {
+            let dark_family = self.is_dark
+                || self.settings.dynamic_island_background == SurfaceBackground::TrueBlack;
+            (
+                Some(crate::dock::dynamic_island::clipboard_ambient_palette(
+                    mood,
                     dark_family,
                 )),
                 false,

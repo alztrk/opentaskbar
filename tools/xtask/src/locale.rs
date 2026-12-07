@@ -14,7 +14,7 @@ const LANGS: [&str; 14] = [
     "ru-RU", "tr-TR", "uk-UA", "zh-CN",
 ];
 const EXPECTED_REFERENCE_KEYS: usize = 1046;
-const EXPECTED_RUST_KEYS: usize = 2118;
+const EXPECTED_RUST_KEYS: usize = 2156;
 
 const REQUIRED: &[&str] = &[
     "HudNumLockOn",
@@ -186,6 +186,45 @@ const REQUIRED: &[&str] = &[
     "IslandGapLabel",
     "ThemePresetLiquidGlass2",
     "ThemePresetSimplyTransparent",
+    // Clipboard History widget.
+    "WidgetClipboardChipLocked",
+    "WidgetClipboardChipEmpty",
+    "WidgetClipboardStatusLocked",
+    "WidgetClipboardStatusActive",
+    "WidgetClipboardWinVStatus",
+    "WidgetClipboardOn",
+    "WidgetClipboardOff",
+    "WidgetClipboardConsentTitle",
+    "WidgetClipboardConsentIntro",
+    "WidgetClipboardPointRam",
+    "WidgetClipboardPointLimit",
+    "WidgetClipboardPointPasswords",
+    "WidgetClipboardPointCompat",
+    "WidgetClipboardAllow",
+    "WidgetClipboardWinSettings",
+    "WidgetClipboardEmptyHint",
+    "WidgetClipboardCopied",
+    "WidgetClipboardPinned",
+    "WidgetClipboardPin",
+    "WidgetClipboardUnpin",
+    "WidgetClipboardTruncated",
+    "WidgetClipboardKindText",
+    "WidgetClipboardKindLink",
+    "WidgetClipboardKindCode",
+    "WidgetClipboardKindColor",
+    "WidgetClipboardClearUnpinned",
+    "WidgetClipboardClearAll",
+    "WidgetClipboardWinVSettings",
+    "WidgetClipboardPause",
+    "WidgetClipboardPinLimit",
+    "WidgetClipboardRowHint",
+    "WidgetClipboardItems",
+    "WidgetClipboardWinV",
+    "WidgetClipboardStorage",
+    "WidgetClipboardRamOnly",
+    "WidgetClipboardConsentDesc",
+    "WidgetClipboardPrivacyNote",
+    "WidgetClipboardSummaryOn",
 ];
 
 /// High-visibility labels that are already translated everywhere and must
@@ -281,6 +320,10 @@ const HIGH_VISIBILITY: &[&str] = &[
     "AppGroupDefaultName",
     "HudNumLockOn",
     "HudNumLockOff",
+    "WidgetClipboardAllow",
+    "WidgetClipboardCopied",
+    "WidgetClipboardPause",
+    "WidgetClipboardClearAll",
 ];
 
 /// Bounded legacy debt: en-US-identical values that are still acceptable in

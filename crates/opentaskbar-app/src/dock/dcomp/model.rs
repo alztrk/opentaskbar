@@ -231,6 +231,14 @@ pub enum WidgetChipSpec {
         date: String,
         weekday: String,
     },
+    /// Clipboard History chip: a mood-colored glyph plus the clip count (active), `No clips`
+    /// (listening, empty) or `Locked` (permission pending). Carries counts only, never clip
+    /// text, and changes only when a count or the mood changes.
+    Clipboard {
+        mood: crate::widgets::ClipboardMood,
+        label: String,
+        count: usize,
+    },
     /// `WeatherWidget.cs`: `[Icon 20px] [18px Bold Temp] [Place / Condition] | [Today / High/Low]` or unavailable text
     Weather {
         sky_time: crate::dock::dynamic_island::SkyTime,
@@ -391,6 +399,7 @@ impl WidgetChipSpec {
         use crate::dock::dynamic_island::SurfaceAtmosphere;
         match self {
             Self::Clock { sky_time, .. } => Some(SurfaceAtmosphere::Clock(*sky_time)),
+            Self::Clipboard { mood, .. } => Some(SurfaceAtmosphere::Clipboard(*mood)),
             Self::Weather {
                 available: true,
                 kind,
@@ -418,7 +427,10 @@ impl WidgetChipSpec {
         self.write_cache_key(out);
         if matches!(
             self,
-            Self::Clock { .. } | Self::Weather { .. } | Self::Prayer { .. }
+            Self::Clock { .. }
+                | Self::Clipboard { .. }
+                | Self::Weather { .. }
+                | Self::Prayer { .. }
         ) && let Some(colors) = crate::platform::win32::forced_window_colors()
         {
             let _ = write!(out, "|hc={colors:?}");
@@ -509,6 +521,17 @@ impl WidgetChipSpec {
                 line("WidgetDetailTime", time.clone()),
                 line("WidgetDate", date.clone()),
                 line("WidgetDetailDay", weekday.clone()),
+            ],
+            Self::Clipboard { mood, count, .. } => vec![
+                line("WidgetClipboardStorage", loc::t("WidgetClipboardRamOnly")),
+                line(
+                    "WidgetClipboardItems",
+                    if matches!(mood, crate::widgets::ClipboardMood::Locked) {
+                        loc::t("WidgetClipboardStatusLocked")
+                    } else {
+                        count.to_string()
+                    },
+                ),
             ],
             Self::Weather {
                 available,

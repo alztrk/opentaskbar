@@ -129,10 +129,10 @@ impl FlyoutState<'_> {
             .as_secs_f32()
             * 1000.0;
         self.hover_frame = now;
-        // Prune ids that are no longer slider targets (spec changed, row scrolled away).
+        // Prune ids that are no longer eased targets (spec changed, row scrolled away).
         let mut slider_ids: Vec<u32> = Vec::new();
         for target in &self.targets {
-            if target.is_slider && !slider_ids.contains(&target.id) {
+            if (target.is_slider || target.is_animated()) && !slider_ids.contains(&target.id) {
                 slider_ids.push(target.id);
             }
         }
@@ -628,6 +628,7 @@ pub unsafe extern "system" fn flyout_wnd_proc(
                 return 0;
             }
             let hit = state.hit_at(x, y).map(|target| target.id);
+            let was_hovered = state.hovered_id;
             let was_slider_hover = state
                 .hovered_id
                 .is_some_and(|id| state.targets.iter().any(|t| t.id == id && t.is_slider));
@@ -645,7 +646,15 @@ pub unsafe extern "system" fn flyout_wnd_proc(
                     InvalidateRect(hwnd, std::ptr::null(), 0);
                 }
             }
-            if was_slider_hover || is_slider_hover {
+            let eased = |id: Option<u32>| {
+                id.is_some_and(|id| {
+                    state
+                        .targets
+                        .iter()
+                        .any(|t| t.id == id && (t.is_slider || t.is_animated()))
+                })
+            };
+            if was_slider_hover || is_slider_hover || eased(was_hovered) || eased(hit) {
                 state.sync_hover_animation();
             }
             0
@@ -910,7 +919,15 @@ pub unsafe extern "system" fn flyout_wnd_proc(
             if !state.closing {
                 let x = (lparam as u32 & 0xffff) as i16 as i32;
                 let y = ((lparam as u32 >> 16) & 0xffff) as i16 as i32;
-                if let Some(id) = state.hit_at(x, y).map(|target| target.menu_id) {
+                let animated_menu = state
+                    .hit_at(x, y)
+                    .filter(|target| target.is_animated())
+                    .map(|target| target.menu_id);
+                if let Some(menu_id) = animated_menu.filter(|_| state.on_live.is_some()) {
+                    // Eased rows route a right-click to their secondary action (the
+                    // Clipboard History pin toggle) through the live callback.
+                    state.dispatch_live(LiveEvent::Click(menu_id));
+                } else if let Some(id) = state.hit_at(x, y).map(|target| target.menu_id) {
                     if let Some(cb) = state.on_secondary.as_deref_mut() {
                         state.suppress_blur = true;
                         unsafe {

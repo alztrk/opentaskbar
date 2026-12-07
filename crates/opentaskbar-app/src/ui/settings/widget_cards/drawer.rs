@@ -2,7 +2,7 @@
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
 // Legacy lint debt in this module; new code must satisfy the workspace lints.
 #![allow(clippy::map_unwrap_or, clippy::redundant_closure_for_method_calls)]
-use crate::ui::components::setting_row;
+use crate::ui::components::{setting_row, setting_row_desc};
 use crate::ui::settings::*;
 
 impl SettingsView {
@@ -855,6 +855,50 @@ impl SettingsView {
                     ),
                 ),
             ],
+            "clipboard" => {
+                let consent = self.settings.clipboard_history_consent();
+                vec![
+                    self.target_row_desc(
+                        "ClipboardHistoryConsent",
+                        t,
+                        Some(if consent {
+                            widgets::clipboard::CLIPBOARD_GLYPH_STR
+                        } else {
+                            widgets::clipboard::LOCK_GLYPH_STR
+                        }),
+                        loc::t("WidgetClipboardAllow"),
+                        loc::t("WidgetClipboardConsentDesc"),
+                        ios_switch(
+                            "sw-clipboard-consent",
+                            t,
+                            consent,
+                            cx.listener(|this, _, _, cx| {
+                                let next = !this.settings.clipboard_history_consent();
+                                this.settings.set_clipboard_history_consent(next);
+                                this.auto_save(cx);
+                            }),
+                        ),
+                    ),
+                    setting_row_desc(
+                        t,
+                        Some(widgets::clipboard::CLIPBOARD_GLYPH_STR),
+                        loc::t("WidgetClipboardWinV"),
+                        loc::t("WidgetClipboardPrivacyNote"),
+                        button(
+                            "clipboard-win-settings",
+                            t,
+                            loc::t("WidgetClipboardWinSettings"),
+                            ButtonVariant::Secondary,
+                            move |_, _, _| {
+                                pins::launch(
+                                    widgets::clipboard::WINDOWS_CLIPBOARD_SETTINGS_URI.to_owned(),
+                                );
+                            },
+                        ),
+                    )
+                    .into_any_element(),
+                ]
+            }
             "countdown" => vec![self.target_row(
                 "CountdownDefaultMinutes",
                 t,

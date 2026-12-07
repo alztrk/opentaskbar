@@ -117,10 +117,12 @@ mod dc_renderer {
         DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
         DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
         DWRITE_FONT_WEIGHT_NORMAL, DWRITE_MEASURING_MODE_NATURAL,
-        DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
-        DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_RANGE,
-        DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
-        DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTypography,
+        DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+        DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+        DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_RANGE, DWRITE_TRIMMING,
+        DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+        DWRITE_WORD_WRAPPING_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
+        IDWriteTypography,
     };
     use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
     use windows::Win32::Graphics::Gdi::HDC as WinHdc;
@@ -494,6 +496,48 @@ mod dc_renderer {
                             },
                         );
                     }
+                    self.target.DrawTextLayout(
+                        Vector2 {
+                            X: rect.left,
+                            Y: rect.top,
+                        },
+                        &layout,
+                        &brush,
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    );
+                }
+            }
+        }
+
+        /// Left-aligned text that wraps inside `rect` and is clipped to it. The caller sizes
+        /// `rect` for the expected line count (see `bullet_line_count`).
+        pub fn draw_text_wrapped(
+            &mut self,
+            text: &str,
+            rect: D2D_RECT_F,
+            size_px: f32,
+            weight: DWRITE_FONT_WEIGHT,
+            color: D2D1_COLOR_F,
+        ) {
+            if text.is_empty() || rect.right <= rect.left || rect.bottom <= rect.top {
+                return;
+            }
+            let Some(fmt) = self.text_format(false, size_px, weight, TextAlign::Left) else {
+                return;
+            };
+            let Some(brush) = self.brush(color) else {
+                return;
+            };
+            let wtxt: Vec<u16> = text.encode_utf16().collect();
+            unsafe {
+                if let Ok(layout) = self.dwrite.CreateTextLayout(
+                    &wtxt,
+                    &fmt,
+                    (rect.right - rect.left).max(1.0),
+                    (rect.bottom - rect.top).max(1.0),
+                ) {
+                    let _ = layout.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+                    let _ = layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
                     self.target.DrawTextLayout(
                         Vector2 {
                             X: rect.left,

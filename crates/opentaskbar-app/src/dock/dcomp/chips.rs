@@ -1,5 +1,6 @@
 use crate::dock::dcomp::*;
 
+mod clipboard;
 mod geometry;
 mod helpers;
 mod paint;

@@ -62,6 +62,7 @@ OpenTaskbar runs as a full-trust desktop application (`runFullTrust`) to replace
 
 - **Camera and microphone privacy dots:** OpenTaskbar reads Windows' local `CapabilityAccessManager\ConsentStore\webcam` and `CapabilityAccessManager\ConsentStore\microphone` registry entries to show when apps are using those devices. It reads these entries without changing them or capturing audio or video. The registry information stays on the device and is never transmitted.
 - **Notification mirroring:** when enabled in a packaged build and allowed by Windows, `UserNotificationListener` reads notification metadata and text from Windows to display the notifications locally. Portable builds can show local shell alerts instead. Notification data stays on the device and is never transmitted.
+- **Clipboard History widget (opt-in, RAM-only):** off by default and requires explicit user consent (`ClipboardHistoryConsent`) before registering a passive Windows `WM_CLIPBOARDUPDATE` listener. Nothing is read or listened for before consent is granted. Clips are kept strictly in process memory (up to 20 text entries, capped at 4 KB each), are never written to disk, logs or backups, and are wiped immediately when you pause, disable the widget or exit the app. Content marked by password managers (`ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`, or `CanIncludeInHistory = 0`) is skipped without reading.
 
 ## Contact
 

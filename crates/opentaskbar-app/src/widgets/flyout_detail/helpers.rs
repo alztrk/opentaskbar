@@ -30,6 +30,11 @@ impl WidgetRuntime {
                 // Keep the cached top-process list: live ticks used to reset it every second.
                 self.build_stats_spec(settings, is_dark)
             }
+            "clipboard" => clipboard::build_clipboard_flyout(
+                &clipboard::ClipboardSnapshot::capture(settings, true),
+                clipboard::FlyoutUi::default(),
+                is_dark,
+            ),
             "focus" => {
                 self.tick_timers(settings);
                 focus_break::build_focus_flyout(&self.focus.snapshot(), is_dark)

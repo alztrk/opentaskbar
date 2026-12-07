@@ -33,7 +33,11 @@ impl FlyoutState<'_> {
         let pill_r = sf(8.0);
         let clock_or_weather = matches!(
             self.spec.atmosphere,
-            Some(SurfaceAtmosphere::Clock(_) | SurfaceAtmosphere::Weather(..))
+            Some(
+                SurfaceAtmosphere::Clock(_)
+                    | SurfaceAtmosphere::Weather(..)
+                    | SurfaceAtmosphere::Clipboard(_)
+            )
         );
         let true_black = clock_or_weather
             && design::theme::ThemeManager::get_surface(design::theme::SurfaceKind::Widget)
@@ -289,7 +293,9 @@ impl FlyoutState<'_> {
             // Reserve a pocket beside (and scrolling with) the first hero's right-hand value.
             let hero_motif = |d2d: &DcD2d, right: f32, center_y: f32| {
                 if let Some((
-                    scene @ (SurfaceAtmosphere::Clock(_) | SurfaceAtmosphere::Weather(..)),
+                    scene @ (SurfaceAtmosphere::Clock(_)
+                    | SurfaceAtmosphere::Weather(..)
+                    | SurfaceAtmosphere::Clipboard(_)),
                     sky,
                 )) = atmosphere
                     && content_wf >= sf(250.0)
@@ -1757,6 +1763,217 @@ impl FlyoutState<'_> {
                         }
                         y = app.bottom + s(3.0);
                     }
+                    FlyoutBlock::ClipRow {
+                        id,
+                        pin_id,
+                        glyph,
+                        swatch,
+                        title,
+                        subtitle,
+                        badge,
+                        pinned,
+                        copied,
+                    } => {
+                        let [copy, pin] = clip_row_targets(pad, pad + content_w, y, dpi);
+                        let hf = (copy.bottom - copy.top) as f32;
+                        let copy_hot = hovered_id == Some(*id) || focused_id == Some(*id);
+                        let pin_hot = hovered_id == Some(*pin_id) || focused_id == Some(*pin_id);
+                        // Eased hover: the row and its pin pill fade in and out together.
+                        let copy_t = hover_t(*id, copy_hot);
+                        let pin_t = hover_t(*pin_id, pin_hot);
+                        let row_t = copy_t.max(pin_t);
+                        let fade = |c: D2D1_COLOR_F, t: f32| D2D1_COLOR_F { a: c.a * t, ..c };
+                        let gold: Rgb = if is_dark {
+                            (0xfb, 0xbf, 0x24)
+                        } else {
+                            (0x92, 0x40, 0x0e)
+                        };
+                        d2d.fill_rrect_bordered(
+                            pad_f,
+                            yf,
+                            pad_f + content_wf,
+                            yf + hf,
+                            card_r,
+                            card_bg,
+                            subtle_border,
+                            1.0,
+                        );
+                        if row_t > 0.0 {
+                            d2d.fill_rrect_bordered(
+                                pad_f,
+                                yf,
+                                pad_f + content_wf,
+                                yf + hf,
+                                card_r,
+                                fade(hover_bg, row_t),
+                                fade(border_col, row_t),
+                                1.0,
+                            );
+                        }
+                        if *pinned {
+                            d2d.fill_rrect(
+                                pad_f + sf(1.0),
+                                yf + sf(9.0),
+                                pad_f + sf(4.0),
+                                yf + hf - sf(9.0),
+                                sf(1.5),
+                                d2d_rgba(gold, 1.0),
+                            );
+                        }
+                        let well = sf(26.0);
+                        let wl = pad_f + sf(10.0);
+                        let wt = yf + (hf - well) * 0.5;
+                        if let Some(rgb) = swatch {
+                            // A live color dot: the clip's own color, ringed for contrast.
+                            d2d.fill_rrect_bordered(
+                                wl,
+                                wt,
+                                wl + well,
+                                wt + well,
+                                well * 0.5,
+                                d2d_rgba(*rgb, 1.0),
+                                border_col,
+                                1.5,
+                            );
+                        } else {
+                            d2d.fill_rrect(
+                                wl,
+                                wt,
+                                wl + well,
+                                wt + well,
+                                sf(7.0),
+                                d2d_rgba(pal.widget_accent, if is_dark { 0.18 } else { 0.14 }),
+                            );
+                            d2d.draw_glyph(
+                                char::from_u32(u32::from(*glyph)).unwrap_or('\u{E8C8}'),
+                                d2d_rect(wl, wt, wl + well, wt + well),
+                                sf(13.0),
+                                accent,
+                            );
+                        }
+                        let text_l = wl + well + sf(10.0);
+                        let badge_w = if badge.is_some() { sf(64.0) } else { 0.0 };
+                        let text_r = (copy.right as f32 - sf(6.0) - badge_w).max(text_l + sf(40.0));
+                        if let Some(sub) = subtitle {
+                            d2d.draw_text(
+                                title,
+                                d2d_rect(text_l, yf + sf(3.0), text_r, yf + sf(21.0)),
+                                sf(12.5),
+                                DWRITE_FONT_WEIGHT_MEDIUM,
+                                TextAlign::Left,
+                                text_fg,
+                                false,
+                            );
+                            d2d.draw_text(
+                                sub,
+                                d2d_rect(text_l, yf + sf(21.0), text_r, yf + hf - sf(3.0)),
+                                sf(10.5),
+                                DWRITE_FONT_WEIGHT_NORMAL,
+                                TextAlign::Left,
+                                muted_fg,
+                                false,
+                            );
+                        } else {
+                            d2d.draw_text(
+                                title,
+                                d2d_rect(text_l, yf, text_r, yf + hf),
+                                sf(12.5),
+                                DWRITE_FONT_WEIGHT_MEDIUM,
+                                TextAlign::Left,
+                                text_fg,
+                                false,
+                            );
+                        }
+                        if let Some(label) = badge {
+                            let (fill, ink) = if *copied {
+                                (sel_fill, sel_fg)
+                            } else {
+                                (
+                                    d2d_rgba(gold, if is_dark { 0.18 } else { 0.14 }),
+                                    d2d_rgba(gold, 1.0),
+                                )
+                            };
+                            let right = copy.right as f32 - sf(4.0);
+                            d2d.fill_rrect(
+                                right - badge_w + sf(4.0),
+                                yf + sf(11.0),
+                                right,
+                                yf + hf - sf(11.0),
+                                sf(9.0),
+                                fill,
+                            );
+                            d2d.draw_text(
+                                label,
+                                d2d_rect(right - badge_w + sf(4.0), yf, right, yf + hf),
+                                sf(10.5),
+                                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                                TextAlign::Center,
+                                ink,
+                                true,
+                            );
+                        }
+                        let inset = sf(5.0);
+                        if pin_t > 0.0 {
+                            d2d.fill_rrect(
+                                pin.left as f32,
+                                yf + inset,
+                                pin.right as f32,
+                                yf + hf - inset,
+                                sf(7.0),
+                                fade(sel_fill, pin_t),
+                            );
+                        }
+                        d2d.draw_glyph(
+                            if *pinned { '\u{E840}' } else { '\u{E718}' },
+                            d2d_rect(pin.left as f32, yf, pin.right as f32, yf + hf),
+                            sf(12.0),
+                            if *pinned {
+                                d2d_rgba(gold, 1.0)
+                            } else if pin_hot || copy_hot {
+                                text_fg
+                            } else {
+                                muted_fg
+                            },
+                        );
+                        y += s(CLIP_ROW_H_DIPS) + s(CLIP_ROW_GAP_DIPS);
+                    }
+                    FlyoutBlock::Bullet {
+                        glyph,
+                        glyph_color,
+                        text,
+                    } => {
+                        let h = bullet_height_px(text, glyph.is_some(), content_w, dpi);
+                        let pad_y = sf(BULLET_PAD_DIPS);
+                        let mut text_l = pad_f;
+                        if let Some(glyph) = glyph {
+                            let icon_rgb = system_ink.unwrap_or(*glyph_color);
+                            d2d.draw_glyph(
+                                char::from_u32(u32::from(*glyph)).unwrap_or('\u{E73E}'),
+                                d2d_rect(
+                                    pad_f,
+                                    yf + pad_y,
+                                    pad_f + sf(16.0),
+                                    yf + pad_y + sf(BULLET_LINE_DIPS),
+                                ),
+                                sf(11.0),
+                                d2d_rgba(icon_rgb, 1.0),
+                            );
+                            text_l += sf(BULLET_GUTTER_DIPS);
+                        }
+                        d2d.draw_text_wrapped(
+                            text,
+                            d2d_rect(
+                                text_l,
+                                yf + pad_y,
+                                pad_f + content_wf,
+                                yf + h as f32 - pad_y,
+                            ),
+                            sf(BULLET_FONT_DIPS),
+                            DWRITE_FONT_WEIGHT_NORMAL,
+                            muted_fg,
+                        );
+                        y += h;
+                    }
                     FlyoutBlock::ButtonBar(buttons) => {
                         let h = s(34.0);
                         let hf = h as f32;
@@ -2275,6 +2492,40 @@ unsafe fn paint_atmosphere_header(
         target.FillRectangle(&bounds, &wash);
         target.PopLayer();
         std::mem::ManuallyDrop::drop(&mut params.opacityBrush);
+        if let SurfaceAtmosphere::Clipboard(mood) = scene {
+            // A soft glow rising behind the hero's clipboard pocket; the crisp motif itself
+            // is drawn by `hero_motif` so it can never collide with the header text.
+            let bloom_alpha = mood.bloom_alpha(dark);
+            let stops = target.CreateGradientStopCollection(
+                &[
+                    D2D1_GRADIENT_STOP {
+                        position: 0.0,
+                        color: d2d_rgba(sky.accent, bloom_alpha),
+                    },
+                    D2D1_GRADIENT_STOP {
+                        position: 1.0,
+                        color: d2d_rgba(sky.accent, 0.0),
+                    },
+                ],
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            )?;
+            let radius = 76.0 * dpi;
+            let bloom = target.CreateRadialGradientBrush(
+                &D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                    center: Vector2 {
+                        X: width - 40.0 * dpi,
+                        Y: 34.0 * dpi,
+                    },
+                    gradientOriginOffset: Vector2 { X: 0.0, Y: 0.0 },
+                    radiusX: radius,
+                    radiusY: radius * 0.8,
+                },
+                None,
+                &stops,
+            )?;
+            target.FillRectangle(&bounds, &bloom);
+        }
         if matches!(scene, SurfaceAtmosphere::Prayer(_)) {
             draw_header_motif(
                 d2d,

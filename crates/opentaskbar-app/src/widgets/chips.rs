@@ -803,6 +803,14 @@ impl WidgetRuntime {
             "keyboard" => WidgetChipSpec::Keyboard {
                 code: self.current_keyboard_code(),
             },
+            "clipboard" => {
+                let (mood, count) = clipboard::chip_state(settings);
+                WidgetChipSpec::Clipboard {
+                    mood,
+                    label: clipboard::chip_label(mood, count),
+                    count,
+                }
+            }
             "screenshot" => WidgetChipSpec::Icon {
                 icon: widget_icons::resolve_widget_icon(
                     id,
@@ -1040,6 +1048,24 @@ impl WidgetRuntime {
                         loc::t("WidgetFocus"),
                         format_mm_secs(self.focus_remaining_secs)
                     )
+                }
+            }
+            "clipboard" => {
+                let (mood, count) = clipboard::chip_state(settings);
+                match mood {
+                    clipboard::ClipboardMood::Locked => format!(
+                        "{} · {}",
+                        loc::t("WidgetClipboard"),
+                        loc::t("WidgetClipboardStatusLocked")
+                    ),
+                    _ => format!(
+                        "{} · {}",
+                        loc::t("WidgetClipboard"),
+                        loc::t_fmt(
+                            "WidgetClipboardStatusActive",
+                            &[&clipboard::clip_count_text(count)]
+                        )
+                    ),
                 }
             }
             "keyboard" => loc::t_fmt("KeyboardLayoutTooltip", &[&self.current_keyboard_code()]),

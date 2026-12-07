@@ -1346,12 +1346,49 @@ fn canonicalize_placements_preserves_recent_alias_updates() {
 
 #[test]
 fn retired_agent_monitor_id_is_not_a_supported_widget() {
-    assert_eq!(SUPPORTED_WIDGET_IDS.len(), 35);
-    assert_eq!(CATALOG_WIDGET_COUNT, 33);
+    assert_eq!(SUPPORTED_WIDGET_IDS.len(), 36);
+    assert_eq!(CATALOG_WIDGET_COUNT, 34);
 
-    for retired in ["Clipboard", "FileShelf", "Todo", "AiAgents", "agents"] {
+    for retired in ["FileShelf", "Todo", "AiAgents", "agents"] {
         assert!(!is_supported_widget_id(retired), "{retired}");
     }
+}
+
+#[test]
+fn clipboard_widget_is_supported_and_consent_defaults_off_and_round_trips() {
+    assert!(is_supported_widget_id("Clipboard"));
+    assert!(is_supported_widget_id("clipboard"));
+    assert_eq!(canonical_widget_setting_id("clipboard"), "Clipboard");
+    assert_eq!(
+        canonical_builtin_widget_id(" CLIPBOARD "),
+        Some("Clipboard")
+    );
+    assert!(!is_retired_widget("Clipboard"));
+
+    let defaults = DockSettings::default();
+    assert!(!defaults.clipboard_history_consent(), "opt-in by default");
+
+    // The legacy history flag never implies the new, explicit consent.
+    let mut legacy = DockSettings::default();
+    legacy.set_clipboard_history_enabled(true);
+    assert!(!legacy.clipboard_history_consent());
+
+    let dir = temp_dir("cfg-clipboard-consent");
+    let path = dir.join("settings.json");
+    let mut s = DockSettings::default();
+    s.set_clipboard_history_consent(true);
+    save_to(&path, &s).unwrap();
+    let raw = std::fs::read_to_string(&path).unwrap();
+    assert!(raw.contains("\"ClipboardHistoryConsent\": true"), "{raw}");
+    assert!(load_from(&path).clipboard_history_consent());
+
+    // Revoking persists as `false`, and clip text is never part of the settings file.
+    s.set_clipboard_history_consent(false);
+    save_to(&path, &s).unwrap();
+    let raw = std::fs::read_to_string(&path).unwrap();
+    assert!(raw.contains("\"ClipboardHistoryConsent\": false"), "{raw}");
+    assert!(!load_from(&path).clipboard_history_consent());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

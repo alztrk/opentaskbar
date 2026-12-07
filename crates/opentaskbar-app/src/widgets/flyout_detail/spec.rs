@@ -940,6 +940,10 @@ impl WidgetRuntime {
     /// changed a setting may return `true`; opening a flyout on hover must never
     /// do so (on the dock UI thread that chain blocks the WH_MOUSE_LL hook owner).
     pub(crate) fn flyout_settings_changed(id: &str, live_change: bool) -> bool {
-        live_change && matches!(id, "quicksettings" | "bluetoothbattery" | "media")
+        live_change
+            && matches!(
+                id,
+                "quicksettings" | "bluetoothbattery" | "media" | "clipboard"
+            )
     }
 }

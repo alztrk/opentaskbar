@@ -2,6 +2,13 @@
 #![allow(clippy::undocumented_unsafe_blocks)]
 use crate::ui::flyout::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HoverStyle {
+    Instant,
+    /// Row whose hover highlight eases in and out (Clipboard History rows).
+    Eased,
+}
+
 #[derive(Clone, Copy)]
 pub struct HitTarget {
     pub(crate) id: u32,
@@ -12,6 +19,7 @@ pub struct HitTarget {
     pub(crate) is_seek: bool,
     /// C2 `TextInput`: click focuses an in-place editor.
     pub(crate) is_text: bool,
+    pub(crate) hover_style: HoverStyle,
 }
 
 impl HitTarget {
@@ -27,7 +35,19 @@ impl HitTarget {
             is_slider: false,
             is_seek: false,
             is_text: false,
+            hover_style: HoverStyle::Instant,
         }
+    }
+
+    /// Click target of an eased-hover row; `menu_id` is what a right-click emits.
+    pub(crate) const fn animated(id: u32, menu_id: u32, rect: RECT) -> Self {
+        let mut target = Self::with_menu(id, menu_id, rect);
+        target.hover_style = HoverStyle::Eased;
+        target
+    }
+
+    pub(crate) const fn is_animated(self) -> bool {
+        matches!(self.hover_style, HoverStyle::Eased)
     }
 
     pub(crate) const fn slider(id: u32, rect: RECT, is_seek: bool) -> Self {
@@ -38,6 +58,7 @@ impl HitTarget {
             is_slider: true,
             is_seek,
             is_text: false,
+            hover_style: HoverStyle::Instant,
         }
     }
 
@@ -49,6 +70,7 @@ impl HitTarget {
             is_slider: false,
             is_seek: false,
             is_text: true,
+            hover_style: HoverStyle::Instant,
         }
     }
 }
@@ -346,6 +368,65 @@ pub fn hover_progress(hot: bool, current: f32, elapsed_ms: f32, duration_ms: u32
     }
 }
 
+/// Clipboard row geometry in DIPs: row height, gap below it and the pin pill width.
+pub const CLIP_ROW_H_DIPS: f32 = 40.0;
+pub const CLIP_ROW_GAP_DIPS: f32 = 4.0;
+const CLIP_PIN_W_DIPS: f32 = 30.0;
+
+/// Clipboard row: `[copy | pin]`. The pin pill is a 30 DIP square at the trailing edge; a
+/// 4 DIP gap separates it from the copy area and belongs to no target.
+pub fn clip_row_targets(left: i32, right: i32, top: i32, dpi: f32) -> [RECT; 2] {
+    let pin_w = (CLIP_PIN_W_DIPS * dpi).round() as i32;
+    let gap = (4.0 * dpi).round() as i32;
+    let bottom = top + (CLIP_ROW_H_DIPS * dpi).round() as i32;
+    let pin_left = right - pin_w - (6.0 * dpi).round() as i32;
+    [(left, pin_left - gap), (pin_left, pin_left + pin_w)].map(|(left, right)| RECT {
+        left,
+        top,
+        right,
+        bottom,
+    })
+}
+
+/// DIP geometry of a [`FlyoutBlock::Bullet`]: type size, line pitch, glyph gutter and the
+/// vertical padding around the text.
+pub const BULLET_FONT_DIPS: f32 = 12.0;
+pub const BULLET_LINE_DIPS: f32 = 17.0;
+pub const BULLET_GUTTER_DIPS: f32 = 22.0;
+pub const BULLET_PAD_DIPS: f32 = 5.0;
+const BULLET_MAX_LINES: usize = 6;
+
+/// Whether `ch` renders roughly one em wide (CJK, Hangul, full-width forms).
+fn is_em_wide(ch: char) -> bool {
+    matches!(
+        u32::from(ch),
+        0x1100..=0x11FF | 0x2E80..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF | 0xFE30..=0xFE6F
+            | 0xFF00..=0xFF60 | 0xFFE0..=0xFFE6
+    )
+}
+
+/// Estimated wrapped line count of `text` in `avail_px` at `font_px`. DirectWrite does the real
+/// wrapping; this only reserves vertical room, with a margin for words that spill to the next
+/// line. Em-wide scripts count a full em per character, everything else 0.6 em.
+#[must_use]
+pub fn bullet_line_count(text: &str, avail_px: i32, font_px: f32) -> usize {
+    let width_px: f32 = text
+        .chars()
+        .map(|ch| if is_em_wide(ch) { 1.0 } else { 0.6 } * font_px)
+        .sum();
+    let lines = (width_px * 1.12 / avail_px.max(1) as f32).ceil();
+    (lines as usize).clamp(1, BULLET_MAX_LINES)
+}
+
+/// Height of a [`FlyoutBlock::Bullet`] in physical pixels.
+#[must_use]
+pub fn bullet_height_px(text: &str, has_glyph: bool, content_w: i32, dpi: f32) -> i32 {
+    let s = |v: f32| (v * dpi).round() as i32;
+    let gutter = if has_glyph { s(BULLET_GUTTER_DIPS) } else { 0 };
+    let lines = bullet_line_count(text, content_w - gutter, BULLET_FONT_DIPS * dpi);
+    lines as i32 * s(BULLET_LINE_DIPS) + 2 * s(BULLET_PAD_DIPS)
+}
+
 /// Background-app row: `[app | pin | stop | close]`.
 ///
 /// Three 30 DIP square action pills are separated by 5 DIP gaps; a gap belongs
@@ -498,6 +579,10 @@ pub fn block_height_px_for_width(block: &FlyoutBlock, dpi: f32, content_w: i32) 
             (if subtitle.is_some() { s(42.0) } else { s(34.0) }) + s(4.0)
         }
         FlyoutBlock::AppRow { .. } => s(42.0) + s(3.0),
+        FlyoutBlock::ClipRow { .. } => s(CLIP_ROW_H_DIPS) + s(CLIP_ROW_GAP_DIPS),
+        FlyoutBlock::Bullet { glyph, text, .. } => {
+            bullet_height_px(text, glyph.is_some(), content_w, dpi)
+        }
         FlyoutBlock::ButtonBar(_) => s(34.0) + s(6.0),
         FlyoutBlock::SeekSlider { .. } => s(44.0),
         FlyoutBlock::TextInput { .. } => s(56.0),
@@ -757,6 +842,15 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                 }
                 y += s(42.0) + s(3.0);
             }
+            FlyoutBlock::ClipRow { id, pin_id, .. } => {
+                let [copy, pin] = clip_row_targets(pad, pad + content_w, y, dpi);
+                targets.push(HitTarget::animated(*id, *pin_id, copy));
+                targets.push(HitTarget::animated(*pin_id, *pin_id, pin));
+                y += s(CLIP_ROW_H_DIPS) + s(CLIP_ROW_GAP_DIPS);
+            }
+            FlyoutBlock::Bullet { glyph, text, .. } => {
+                y += bullet_height_px(text, glyph.is_some(), content_w, dpi);
+            }
             FlyoutBlock::ButtonBar(buttons) => {
                 let h = s(34.0);
                 let count = buttons.len().max(1) as i32;
@@ -960,6 +1054,24 @@ mod height_parity_tests {
                 pinned: false,
                 stop_id: Some(12),
                 close_id: Some(13),
+            },
+            FlyoutBlock::ClipRow {
+                id: 20,
+                pin_id: 21,
+                glyph: 0xE8C8,
+                swatch: None,
+                title: "clip".to_owned(),
+                subtitle: Some("Text".to_owned()),
+                badge: None,
+                pinned: false,
+                copied: false,
+            },
+            FlyoutBlock::Bullet {
+                glyph: Some(0xE73E),
+                glyph_color: (1, 2, 3),
+                text:
+                    "A long localized sentence that has to wrap over several lines inside the card"
+                        .to_owned(),
             },
             // A non-trailing ButtonBar keeps its inter-block gap.
             FlyoutBlock::ButtonBar(vec![(14, "ok".to_owned(), true)]),

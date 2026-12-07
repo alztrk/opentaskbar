@@ -295,7 +295,9 @@ impl SettingsView {
         let dark_sky = is_dark || widget_surface.background == SurfaceBackground::TrueBlack;
         let system_colors = matches!(
             spec,
-            WidgetChipSpec::Clock { .. } | WidgetChipSpec::Weather { .. }
+            WidgetChipSpec::Clock { .. }
+                | WidgetChipSpec::Clipboard { .. }
+                | WidgetChipSpec::Weather { .. }
         )
         .then(crate::platform::win32::forced_window_colors)
         .flatten();
@@ -304,7 +306,9 @@ impl SettingsView {
             .filter(|_| {
                 matches!(
                     spec,
-                    WidgetChipSpec::Clock { .. } | WidgetChipSpec::Weather { .. }
+                    WidgetChipSpec::Clock { .. }
+                        | WidgetChipSpec::Clipboard { .. }
+                        | WidgetChipSpec::Weather { .. }
                 ) && !sample
                     && widget_surface.background != SurfaceBackground::None
                     && system_colors.is_none()
@@ -440,6 +444,29 @@ impl SettingsView {
                                 .child(txt_w(10.0, gpui::FontWeight::SEMIBOLD, fg, date))
                                 .when(show_weekday, |col| col.child(txt(9.0, sub, weekday))),
                         ),
+                )
+            }
+            WidgetChipSpec::Clipboard { mood, label, .. } => {
+                let glyph_col = system_colors.map_or_else(
+                    || {
+                        crate::design::gpui_rgba(
+                            widgets::clipboard::mood_accent(mood, dark_sky),
+                            0xff,
+                        )
+                    },
+                    |(ink, _)| crate::design::gpui_rgba(ink, 0xff),
+                );
+                let glyph = widgets::clipboard::chip_glyph(mood);
+                let is_active = matches!(mood, widgets::ClipboardMood::Active { .. });
+                chip(
+                    hrow(6.0)
+                        .child(icon_glyph(glyph, 13.5, glyph_col))
+                        .child(txt_w(
+                            if is_active { 12.5 } else { 11.0 },
+                            gpui::FontWeight::SEMIBOLD,
+                            if is_active { fg } else { sub },
+                            label,
+                        )),
                 )
             }
             WidgetChipSpec::Weather {

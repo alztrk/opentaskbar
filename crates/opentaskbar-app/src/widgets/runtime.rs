@@ -854,6 +854,9 @@ impl WidgetRuntime {
     pub fn tick(&mut self, settings: &DockSettings) {
         self.tick_timers(settings);
         let now = self.last_tick;
+        // Cheap when unchanged: starts the clipboard listener only while the widget is enabled
+        // and consent is granted, and tears it down (wiping the history) the moment either lapses.
+        self.clipboard.sync(settings, now);
         self.sync_lazy_subsystems(settings);
         super::developer::poll(settings, false);
 

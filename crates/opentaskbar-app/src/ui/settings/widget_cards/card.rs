@@ -217,6 +217,11 @@ impl SettingsView {
             } else {
                 format!("≤ {}%", self.settings.wireless_battery_low_threshold)
             }),
+            "clipboard" => Some(if self.settings.clipboard_history_consent() {
+                loc::t("WidgetClipboardSummaryOn")
+            } else {
+                loc::t("WidgetClipboardStatusLocked")
+            }),
             id if id.starts_with("aiusage_") => {
                 let probe = widgets::telemetry::ai_auth_probe(id);
                 Some(if probe.env_override {

@@ -23,7 +23,7 @@ const LANGS: &[&str] = &[
     "ru-RU", "tr-TR", "uk-UA", "zh-CN",
 ];
 
-const EXPECTED_KEY_COUNT: usize = 2118;
+const EXPECTED_KEY_COUNT: usize = 2156;
 
 const C3_NEW_KEYS: &[&str] = &[
     // Window picker and magnification labels.
@@ -112,6 +112,45 @@ const C3_NEW_KEYS: &[&str] = &[
     "PrayerA11yNext",
     "PrayerA11yCurrent",
     "PrayerDismiss",
+    // Clipboard History widget.
+    "WidgetClipboardChipLocked",
+    "WidgetClipboardChipEmpty",
+    "WidgetClipboardStatusLocked",
+    "WidgetClipboardStatusActive",
+    "WidgetClipboardWinVStatus",
+    "WidgetClipboardOn",
+    "WidgetClipboardOff",
+    "WidgetClipboardConsentTitle",
+    "WidgetClipboardConsentIntro",
+    "WidgetClipboardPointRam",
+    "WidgetClipboardPointLimit",
+    "WidgetClipboardPointPasswords",
+    "WidgetClipboardPointCompat",
+    "WidgetClipboardAllow",
+    "WidgetClipboardWinSettings",
+    "WidgetClipboardEmptyHint",
+    "WidgetClipboardCopied",
+    "WidgetClipboardPinned",
+    "WidgetClipboardPin",
+    "WidgetClipboardUnpin",
+    "WidgetClipboardTruncated",
+    "WidgetClipboardKindText",
+    "WidgetClipboardKindLink",
+    "WidgetClipboardKindCode",
+    "WidgetClipboardKindColor",
+    "WidgetClipboardClearUnpinned",
+    "WidgetClipboardClearAll",
+    "WidgetClipboardWinVSettings",
+    "WidgetClipboardPause",
+    "WidgetClipboardPinLimit",
+    "WidgetClipboardRowHint",
+    "WidgetClipboardItems",
+    "WidgetClipboardWinV",
+    "WidgetClipboardStorage",
+    "WidgetClipboardRamOnly",
+    "WidgetClipboardConsentDesc",
+    "WidgetClipboardPrivacyNote",
+    "WidgetClipboardSummaryOn",
     "OpenLocation",
     "GpuEngine",
     // Searchable country/city pickers and opt-in geolocation.
@@ -347,6 +386,10 @@ const TRANSLATED_EVERYWHERE: &[&str] = &[
     "AppGroupDefaultName",
     "HudNumLockOn",
     "HudNumLockOff",
+    "WidgetClipboardAllow",
+    "WidgetClipboardCopied",
+    "WidgetClipboardPause",
+    "WidgetClipboardClearAll",
 ];
 
 /// Baseline number of values that are byte-identical to en-US in each catalog. This is a

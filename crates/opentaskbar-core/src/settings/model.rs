@@ -568,7 +568,7 @@ pub fn is_retired_ai_provider_widget(id: &str) -> bool {
 }
 
 /// All `DockWidgetService` IDs, including the hidden legacy aliases `Date` and `ShowDesktop`.
-pub const SUPPORTED_WIDGET_IDS: [&str; 35] = [
+pub const SUPPORTED_WIDGET_IDS: [&str; 36] = [
     "Clock",
     "Prayer",
     "Weather",
@@ -594,6 +594,7 @@ pub const SUPPORTED_WIDGET_IDS: [&str; 35] = [
     "QuickSettings",
     "KeyboardLayout",
     "Focus",
+    "Clipboard",
     "Screenshot",
     "DevResend",
     "DevLinear",
@@ -618,12 +619,11 @@ pub const MAX_ISLAND_PLACEMENTS: usize = 64;
 pub const MAX_ISLAND_ORDER_IDS: usize = 64;
 pub const MAX_ISLAND_MONITOR_ORDERS: usize = 32;
 
-pub const RETIRED_WIDGET_IDS: [&str; 10] = [
+pub const RETIRED_WIDGET_IDS: [&str; 9] = [
     "Memory",
     "Search",
     "Desktops",
     "Tray",
-    "Clipboard",
     "FileShelf",
     "Shelf",
     "Todo",
