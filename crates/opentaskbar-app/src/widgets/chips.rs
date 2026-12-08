@@ -176,6 +176,58 @@ pub(crate) fn build_storage_chip_drives(
     (drives, ratios)
 }
 
+/// Returns the single configured channel's cached status when exactly one channel is configured.
+pub fn twitch_single_channel<'a>(
+    configured_channels: &[String],
+    cache: &'a telemetry::TwitchCache,
+) -> Option<&'a telemetry::TwitchChannelStatus> {
+    if configured_channels.len() != 1 {
+        return None;
+    }
+    cache
+        .channels
+        .iter()
+        .find(|channel| channel.login == configured_channels[0])
+}
+
+/// Formats a localized compact follower readout (e.g. `4.8M followers`).
+pub fn format_twitch_followers(followers: u64) -> String {
+    loc::t_fmt(
+        "TwitchFollowers",
+        &[&telemetry::format_twitch_count(followers)],
+    )
+}
+
+/// Primary compact label shown on the Twitch dock chip and Dynamic Island headline:
+/// - Unconfigured or before the first poll completes: `—`
+/// - 1 channel configured: `● <viewers>` when live, `<followers>` when offline & known, else `—`
+/// - Multiple channels: `● <live_count>` when any live, else `0`
+pub fn twitch_primary_label(
+    configured_channels: &[String],
+    cache: &telemetry::TwitchCache,
+) -> String {
+    if configured_channels.is_empty() || cache.channels.is_empty() {
+        return "—".to_owned();
+    }
+    if configured_channels.len() == 1 {
+        return match twitch_single_channel(configured_channels, cache) {
+            Some(channel) if channel.is_live => {
+                format!("● {}", telemetry::format_twitch_count(channel.viewers))
+            }
+            Some(channel) => channel
+                .followers
+                .map_or_else(|| "—".to_owned(), telemetry::format_twitch_count),
+            None => "—".to_owned(),
+        };
+    }
+    let live_count = cache.live_count();
+    if live_count > 0 {
+        format!("● {live_count}")
+    } else {
+        "0".to_owned()
+    }
+}
+
 impl WidgetRuntime {
     /// Builds the exact reference 1-to-1 `WidgetChipSpec` rendered onto the dock pill.
     pub fn chip_spec(&self, id: &str, settings: &DockSettings, is_dark: bool) -> WidgetChipSpec {
