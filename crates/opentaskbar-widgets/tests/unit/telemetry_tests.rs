@@ -619,11 +619,11 @@ fn place_search_keeps_only_the_selected_citys_places_when_any_match() {
 
 #[test]
 fn city_district_parsers_read_subareas_and_lookup_payloads() {
-    let xml = r#"<osm><relation id="223_474" visible="true">
+    let xml = r#"<osm><relation id="223474" visible="true">
         <member type="way" ref="11" role="outer"/>
-        <member type="relation" ref="963_209" role="subarea"/>
-        <member type="relation" ref="7_786_498" role="subarea"/>
-        <member type="relation" ref="963_209" role="subarea"/>
+        <member type="relation" ref="963209" role="subarea"/>
+        <member type="relation" ref="7786498" role="subarea"/>
+        <member type="relation" ref="963209" role="subarea"/>
         <member type="node" ref="1882099475" role="label"/>
     </relation></osm>"#;
     assert_eq!(parse_subarea_relation_refs(xml), vec![963_209, 7_786_498]);
