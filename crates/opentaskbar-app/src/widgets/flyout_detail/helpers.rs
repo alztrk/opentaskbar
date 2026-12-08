@@ -25,6 +25,7 @@ impl WidgetRuntime {
         match id {
             "worldclock" => self.build_worldclock_spec(settings, is_dark),
             "prayer" => self.prayer_flyout(settings),
+            "twitch" => self.twitch_flyout(settings),
             "social_youtube" => self.social_youtube_flyout(settings),
             "markets" => {
                 let snap = self.markets_snapshot();

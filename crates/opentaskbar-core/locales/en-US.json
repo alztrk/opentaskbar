@@ -297,7 +297,8 @@
     "UriProtocolWriteError": "Could not update opentaskbar:// protocol registration. Check user registry permissions.",
     "UriProtocolStoreManaged": "URI protocol registration is managed by the Microsoft Store package.",
     "SettingDescMarketsPrimarySymbol": "Pinned ticker shown on the Markets dock chip. Middle-click the chip to cycle through all five symbols.",
-    "SettingDescKickChannels": "Comma-separated Kick channel names to watch for live streams and followers. No account or login required."
+    "SettingDescKickChannels": "Comma-separated Kick channel names to watch for live streams and followers. No account or login required.",
+    "SettingDescTwitchChannels": "Comma-separated Twitch channel names to watch for live streams. No account or login required."
   },
   "other": {
     "GettingStarted": "Getting started",
@@ -1063,7 +1064,16 @@
     "KickOfflineSection": "Offline",
     "KickFollowers": "{0} followers",
     "KickSave": "Save",
-    "KickClear": "Clear"
+    "KickClear": "Clear",
+    "TwitchChannelsLabel": "Channels",
+    "TwitchChannelsPlaceholder": "elraenn, shroud, lirik",
+    "TwitchLiveNow": "{0} Live Now",
+    "TwitchAllOffline": "All channels offline",
+    "TwitchUnconfigured": "Add channels in Settings",
+    "TwitchOfflineSection": "Offline",
+    "TwitchSave": "Save",
+    "TwitchClear": "Clear",
+    "TwitchFollowers": "{0} followers"
   },
   "widgets": {
     "AiUsageCompact": "Compact AI usage",
@@ -1971,7 +1981,8 @@
     "PrivacyGuardBadgeMicCam": "MIC + CAM",
     "PrivacyGuardMicSettings": "Mic Privacy",
     "PrivacyGuardCamSettings": "Camera Privacy",
-    "WidgetKick": "Kick"
+    "WidgetKick": "Kick",
+    "WidgetTwitch": "Twitch"
   },
   "common": {
     "SearchButtonColor": "Search icon color",
@@ -2381,7 +2392,9 @@
     "StatsCpuRamSummary": "CPU {0} · RAM {1}",
     "StatsCpuShort": "CPU",
     "StatsRamShort": "RAM",
-    "StatsGpuShort": "GPU"
+    "StatsGpuShort": "GPU",
+    "NetworkDirectionDown": "Down {0}",
+    "NetworkDirectionUp": "Up {0}"
   },
   "dock": {
     "TrayPinsInFlyoutOnly": "Pinned background apps only in the menu",

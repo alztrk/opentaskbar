@@ -191,7 +191,7 @@ pub fn scan_wifi() -> WifiScan {
                 let dedupe_key = if hidden {
                     match network.Bssid() {
                         Ok(bssid) if !bssid.to_string().trim().is_empty() => {
-                            format!("bssid:{}", bssid.to_string())
+                            format!("bssid:{bssid}")
                         }
                         _ => continue,
                     }
@@ -370,7 +370,7 @@ pub fn bluetooth_peers() -> Vec<BluetoothPeer> {
 
     // GUID_DEVCLASS_BLUETOOTH (devguid.h).
     let guid_devclass_bluetooth: windows_sys::core::GUID =
-        windows_sys::core::GUID::from_u128(0xe0cb_f06c_cd8b_4647_bb8a_263b43f0f974);
+        windows_sys::core::GUID::from_u128(0xe0cb_f06c_cd8b_4647_bb8a_263b_43f0_f974);
     // SPDRP_FRIENDLY_NAME.
     const SPDRP_FRIENDLY_NAME: u32 = 12;
 
@@ -395,7 +395,7 @@ pub fn bluetooth_peers() -> Vec<BluetoothPeer> {
         let mut data: SP_DEVINFO_DATA = unsafe { std::mem::zeroed() };
         data.cbSize = size_of::<SP_DEVINFO_DATA>() as u32;
         // SAFETY: `set` is live; `data` is a correctly sized out buffer.
-        if unsafe { SetupDiEnumDeviceInfo(set, index, &mut data) } == 0 {
+        if unsafe { SetupDiEnumDeviceInfo(set, index, &raw mut data) } == 0 {
             break;
         }
         index += 1;
@@ -409,7 +409,7 @@ pub fn bluetooth_peers() -> Vec<BluetoothPeer> {
                 &raw const data,
                 instance_buf.as_mut_ptr(),
                 instance_buf.len() as u32,
-                &mut required,
+                &raw mut required,
             )
         } == 0
         {
@@ -434,7 +434,7 @@ pub fn bluetooth_peers() -> Vec<BluetoothPeer> {
                 std::ptr::null_mut(),
                 name_buf.as_mut_ptr().cast(),
                 (name_buf.len() * size_of::<u16>()) as u32,
-                &mut name_len,
+                &raw mut name_len,
             )
         } == 0
         {

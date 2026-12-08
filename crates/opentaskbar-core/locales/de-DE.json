@@ -297,7 +297,8 @@
     "UriProtocolWriteError": "Die Registrierung des Protokolls opentaskbar:// konnte nicht aktualisiert werden. Prüfen Sie die Benutzerberechtigungen der Registrierung.",
     "UriProtocolStoreManaged": "Die URI-Protokollregistrierung wird vom Microsoft-Store-Paket verwaltet.",
     "SettingDescMarketsPrimarySymbol": "Angeheftetes Symbol auf dem Märkte-Chip. Mit Mittelklick durch alle fünf Symbole wechseln.",
-    "SettingDescKickChannels": "Kommagetrennte Kick-Kanalnamen für Live-Streams und Follower. Kein Konto oder Login erforderlich."
+    "SettingDescKickChannels": "Kommagetrennte Kick-Kanalnamen für Live-Streams und Follower. Kein Konto oder Login erforderlich.",
+    "SettingDescTwitchChannels": "Kommagetrennte Twitch-Kanalnamen für Live-Streams. Kein Konto oder Login erforderlich."
   },
   "other": {
     "GettingStarted": "Erste Schritte",
@@ -1063,7 +1064,16 @@
     "KickOfflineSection": "Offline",
     "KickFollowers": "{0} Follower",
     "KickSave": "Speichern",
-    "KickClear": "Löschen"
+    "KickClear": "Löschen",
+    "TwitchChannelsLabel": "Kanäle",
+    "TwitchChannelsPlaceholder": "elraenn, shroud, lirik",
+    "TwitchLiveNow": "{0} jetzt live",
+    "TwitchAllOffline": "Alle Kanäle offline",
+    "TwitchUnconfigured": "Kanäle in den Einstellungen hinzufügen",
+    "TwitchOfflineSection": "Offline",
+    "TwitchSave": "Speichern",
+    "TwitchClear": "Löschen",
+    "TwitchFollowers": "{0} Follower"
   },
   "widgets": {
     "AiUsageCompact": "Kompakte KI-Nutzung",
@@ -1971,7 +1981,8 @@
     "PrivacyGuardBadgeMicCam": "MIK + KAM",
     "PrivacyGuardMicSettings": "Mikrofon-Datenschutz",
     "PrivacyGuardCamSettings": "Kamera-Datenschutz",
-    "WidgetKick": "Kick"
+    "WidgetKick": "Kick",
+    "WidgetTwitch": "Twitch"
   },
   "common": {
     "SearchButtonColor": "Farbe des Suchsymbols",
@@ -2381,7 +2392,9 @@
     "StatsCpuRamSummary": "CPU {0} · RAM {1}",
     "StatsCpuShort": "CPU",
     "StatsRamShort": "RAM",
-    "StatsGpuShort": "GPU"
+    "StatsGpuShort": "GPU",
+    "NetworkDirectionDown": "Ab {0}",
+    "NetworkDirectionUp": "Auf {0}"
   },
   "dock": {
     "TrayPinsInFlyoutOnly": "Angeheftete Hintergrund-Apps nur im Menü",
