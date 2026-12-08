@@ -34,6 +34,23 @@ fn redraw_ends_flash_phase(flashes: &mut Vec<(usize, Instant)>, hwnd: usize, now
     now.saturating_duration_since(at) <= ATTENTION_FLASH_PHASE_MAX
 }
 
+/// Foreground transitions are one of the points where Explorer can move a
+/// topmost dock behind another topmost window. Reassert the dock's normal band
+/// after ordinary app activation, while preserving launcher yield, hidden and
+/// fullscreen policies.
+fn should_reassert_dock_topmost(
+    launcher_active: bool,
+    restore_pending: bool,
+    suspended: bool,
+    target_hidden: bool,
+    fullscreen_on_own_monitor: bool,
+) -> bool {
+    (!launcher_active || restore_pending)
+        && !suspended
+        && !target_hidden
+        && !fullscreen_on_own_monitor
+}
+
 /// True while the one-shot Escape click latch (swallowing the release after a
 /// cancelled dock drag) is armed.
 pub(crate) fn escape_click_latch_pending() -> bool {
@@ -144,6 +161,8 @@ impl DockState {
                 let launcher_active =
                     crate::platform::launcher_compat::is_launcher_hwnd(target_hwnd as HWND)
                         || crate::platform::launcher_compat::is_launcher_foreground();
+                let restore_topmost =
+                    crate::platform::launcher_compat::take_pending_topmost_restore(launcher_active);
                 if crate::platform::launcher_compat::should_dismiss_popups_now(
                     self.settings.command_palette_compat_enabled,
                     launcher_active,
@@ -155,12 +174,13 @@ impl DockState {
                     self.disarm_hover_intent();
                     self.hover_flyout_pending = None;
                     window_picker::request_close_all();
-                } else if crate::platform::launcher_compat::take_pending_topmost_restore(
+                } else if should_reassert_dock_topmost(
                     launcher_active,
-                ) && !self.is_suspended()
-                    && !self.target_hidden
-                    && !self.fullscreen_on_own_monitor
-                {
+                    restore_topmost,
+                    self.is_suspended(),
+                    self.target_hidden,
+                    self.fullscreen_on_own_monitor,
+                ) {
                     self.raise_dock_topmost();
                 }
                 crate::dock::run::post_fullscreen_recheck();
