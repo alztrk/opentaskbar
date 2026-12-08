@@ -55,7 +55,7 @@ windows = { workspace = true, features = [
   "Win32_UI_Shell_Common",
   "Win32_UI_Shell_PropertiesSystem",
 ] }
-windows-future = "0.3"
+windows-future = "0.101"
 windows-sys = { workspace = true, features = [
   "Win32_Devices_Bluetooth",
   "Win32_Devices_DeviceAndDriverInstallation",
