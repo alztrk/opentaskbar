@@ -574,7 +574,7 @@ impl Overlay {
             context.UpdateSubresource(&self.constants, 0, None, constants.as_ptr().cast(), 0, 0);
             context.OMSetRenderTargets(Some(&[Some(self.target_view.clone())]), None);
             context.ClearRenderTargetView(&self.target_view, &[0.0; 4]);
-            context.RSSetScissorRects(Some(&[D3D11_RECT {
+            context.RSSetScissorRects(Some(&[RECT {
                 left: sc_left,
                 top: sc_top,
                 right: sc_right,
