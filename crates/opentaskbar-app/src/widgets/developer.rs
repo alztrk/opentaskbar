@@ -131,7 +131,7 @@ pub(crate) fn poll(settings: &DockSettings, reloaded: bool) {
             .into_iter()
             .filter(|widget| widget.group() == group && settings.is_widget_enabled(widget.id()));
         let identity = account(group, settings);
-        let repository = github_repository(settings).to_owned();
+        let repository = github_repository(settings);
         if enabled.clone().next().is_none() && !feeds.contains_key(&group) {
             continue;
         }
