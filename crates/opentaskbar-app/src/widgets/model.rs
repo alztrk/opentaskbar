@@ -107,13 +107,12 @@ pub struct TooltipTextCache {
 
 pub fn tooltip_settings_key(settings: &DockSettings) -> String {
     format!(
-        "{}|{:?}|{}|{}|{}",
-        "{}|{:?}|{}|{}|{}|{}|{}",
+        "{}|{:?}|{}|{}|{}|{}|{}|{}",
         settings.weather_city,
         weather_unit(settings),
         setting_str(settings, "WeatherUnit").unwrap_or_default(),
         setting_str(settings, "AudioOutputDevice").unwrap_or_default(),
-        twitch_channels(settings).join(",")
+        twitch_channels(settings).join(","),
         settings.brightness_unison(),
         settings.youtube_channel_id,
         settings.markets_primary_symbol
