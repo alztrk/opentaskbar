@@ -3248,6 +3248,17 @@ impl DcompEngine {
                     let up_w = 30.0_f32;
                     let total = split_w * 2.0 + gap * 3.0 + night_w + up_w;
                     let start_x = ((width_dips - total) * 0.5).max(4.0 + pad);
+                    // Ink of an active split control: the accent pushed towards white
+                    // (dark) or black (light), so the icon stands out of its
+                    // accent-tinted pill instead of sinking into it.
+                    let accent_rgba =
+                        crate::design::tokens::Rgba::from_rgb(pal.accent.0, pal.accent.1, pal.accent.2);
+                    let active_ink = if is_dark {
+                        accent_rgba.lighten(0.55)
+                    } else {
+                        accent_rgba.darken(0.30)
+                    };
+                    let active_ink = (active_ink.r, active_ink.g, active_ink.b);
                     let sz = 32.0_f32.min(height_dips - 10.0);
                     let side = sz * 0.5;
                     let container = D2D1_ROUNDED_RECT {
@@ -3292,7 +3303,7 @@ impl DcompEngine {
                                 pal.accent.0,
                                 pal.accent.1,
                                 pal.accent.2,
-                                if is_dark { 0.16 } else { 0.12 },
+                                if is_dark { 0.24 } else { 0.14 },
                             );
                             dc.FillRoundedRectangle(
                                 &split_rect,
@@ -3354,7 +3365,7 @@ impl DcompEngine {
 
                         let center = x0 + icon_w * 0.5;
                         let icon_color = if active {
-                            accent
+                            color_rgba(active_ink.0, active_ink.1, active_ink.2, 1.0)
                         } else if is_dark {
                             color_rgba(
                                 pal.text_primary.0,
@@ -3429,7 +3440,7 @@ impl DcompEngine {
                         let chev_color = if chev_hover {
                             pal.text_primary
                         } else if active {
-                            pal.accent
+                            active_ink
                         } else {
                             pal.text_secondary
                         };
