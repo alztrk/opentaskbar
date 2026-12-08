@@ -64,7 +64,7 @@ pub fn progress_ring(
 }
 
 /// Brand vector widget ids, in the order the lazy logo cache is indexed by.
-const BRAND_LOGO_IDS: [&str; 30] = [] = [
+const BRAND_LOGO_IDS: [&str; 30] = [
     "aiusage_claude",
     "aiusage_codex",
     "aiusage_opencode",

@@ -803,6 +803,8 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
             "WidgetTwitch",
             "TwitchChannels",
             "twitch live stream channel channels viewers following",
+        ),
+        (
             "kick",
             "KickChannelsLabel",
             "WidgetKick",
