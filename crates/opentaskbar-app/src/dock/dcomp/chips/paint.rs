@@ -381,6 +381,7 @@ fn vertical_widget_summary(
             loc::t("WidgetKick"),
             None,
         ),
+        WidgetChipSpec::Twitch { label, .. } => (label.clone(), loc::t("WidgetTwitch"), None),
     };
     (icon, color, primary, secondary, ratio)
 }
