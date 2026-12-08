@@ -77,22 +77,8 @@ fn redraw_long_after_the_last_flash_keeps_the_highlight() {
 
 #[test]
 fn foreground_activation_reasserts_topmost_without_breaking_visibility_policies() {
-    assert!(should_reassert_dock_topmost(
-        false, false, false, false, false
-    ));
-    assert!(should_reassert_dock_topmost(
-        false, true, false, false, false
-    ));
-    assert!(!should_reassert_dock_topmost(
-        true, false, false, false, false
-    ));
-    assert!(!should_reassert_dock_topmost(
-        false, false, true, false, false
-    ));
-    assert!(!should_reassert_dock_topmost(
-        false, false, false, true, false
-    ));
-    assert!(!should_reassert_dock_topmost(
-        false, false, false, false, true
-    ));
+    assert!(should_reassert_dock_topmost(false, false, true));
+    assert!(should_reassert_dock_topmost(false, true, true));
+    assert!(!should_reassert_dock_topmost(true, false, true));
+    assert!(!should_reassert_dock_topmost(false, false, false));
 }

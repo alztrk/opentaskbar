@@ -41,14 +41,9 @@ fn redraw_ends_flash_phase(flashes: &mut Vec<(usize, Instant)>, hwnd: usize, now
 fn should_reassert_dock_topmost(
     launcher_active: bool,
     restore_pending: bool,
-    suspended: bool,
-    target_hidden: bool,
-    fullscreen_on_own_monitor: bool,
+    dock_can_reassert: bool,
 ) -> bool {
-    (!launcher_active || restore_pending)
-        && !suspended
-        && !target_hidden
-        && !fullscreen_on_own_monitor
+    (!launcher_active || restore_pending) && dock_can_reassert
 }
 
 /// True while the one-shot Escape click latch (swallowing the release after a
@@ -177,9 +172,7 @@ impl DockState {
                 } else if should_reassert_dock_topmost(
                     launcher_active,
                     restore_topmost,
-                    self.is_suspended(),
-                    self.target_hidden,
-                    self.fullscreen_on_own_monitor,
+                    !self.is_suspended() && !self.target_hidden && !self.fullscreen_on_own_monitor,
                 ) {
                     self.raise_dock_topmost();
                 }

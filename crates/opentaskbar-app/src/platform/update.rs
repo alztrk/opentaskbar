@@ -733,7 +733,10 @@ pub fn is_stray_empty_release_artifact(file_name: &str, len: u64, current_exe_na
     }
     let lower = file_name.to_ascii_lowercase();
     let current_lower = current_exe_name.to_ascii_lowercase();
-    (lower.starts_with("opentaskbar-") && lower.ends_with(".exe"))
+    (lower.starts_with("opentaskbar-")
+        && file_name
+            .rsplit_once('.')
+            .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("exe")))
         || lower.starts_with(&format!("{current_lower}.new."))
         || lower.starts_with(&format!("{current_lower}.bak."))
         || lower == format!("{current_lower}.update-lock")
