@@ -1155,109 +1155,6 @@ impl WidgetRuntime {
                     label,
                 }
             }
-            "twitch" => {
-                let configured_channels = twitch_channels(settings);
-                if configured_channels.is_empty() {
-                    return format!(
-                        "{} · {}",
-                        loc::t("WidgetTwitch"),
-                        loc::t("TwitchUnconfigured")
-                    );
-                }
-                let cache = self
-                    .twitch
-                    .lock()
-                    .map(|guard| guard.clone())
-                    .unwrap_or_default();
-                if cache.channels.is_empty() {
-                    return format!(
-                        "{} · {}",
-                        loc::t("WidgetTwitch"),
-                        loc::t(if cache.error {
-                            "SystemDataUnavailable"
-                        } else {
-                            "AiUsageStatusLoading"
-                        })
-                    );
-                }
-                if let Some(channel) = twitch_single_channel(&configured_channels, &cache) {
-                    let mut parts = vec![channel.display_name.clone()];
-                    if channel.is_live {
-                        if !channel.game_name.is_empty() {
-                            parts.push(channel.game_name.clone());
-                        }
-                        parts.push(format!(
-                            "● {}",
-                            telemetry::format_twitch_count(channel.viewers)
-                        ));
-                    } else {
-                        parts.push(loc::t("TwitchOfflineSection"));
-                    }
-                    if let Some(followers) = channel.followers {
-                        parts.push(format_twitch_followers(followers));
-                    }
-                    return parts.join(" · ");
-                }
-                let live_count = cache.live_count();
-                if live_count > 0 {
-                    let live_summary: Vec<String> = cache
-                        .live_channels()
-                        .take(3)
-                        .map(|channel| {
-                            let viewers = telemetry::format_twitch_count(channel.viewers);
-                            if let Some(followers) = channel.followers {
-                                format!(
-                                    "{} (● {viewers} · {})",
-                                    channel.display_name,
-                                    format_twitch_followers(followers)
-                                )
-                            } else {
-                                format!("{} (● {viewers})", channel.display_name)
-                            }
-                        })
-                        .collect();
-                    format!(
-                        "{} · {}",
-                        loc::t_fmt("TwitchLiveNow", &[&live_count.to_string()]),
-                        live_summary.join(", ")
-                    )
-                } else {
-                    let offline_summary: Vec<String> = cache
-                        .offline_channels()
-                        .take(3)
-                        .filter_map(|channel| {
-                            channel.followers.map(|followers| {
-                                format!(
-                                    "{} ({})",
-                                    channel.display_name,
-                                    format_twitch_followers(followers)
-                                )
-                            })
-                        })
-                        .collect();
-                    if offline_summary.is_empty() {
-                        format!(
-                            "{} · {}",
-                            loc::t("WidgetTwitch"),
-                            loc::t("TwitchAllOffline")
-                        )
-                    } else {
-                        format!(
-                            "{} · {}",
-                            loc::t("TwitchAllOffline"),
-                            offline_summary.join(", ")
-                        )
-                    }
-                }
-            }
-            "twitch" => {
-                let channels = twitch_channels(settings);
-                if channels.is_empty() {
-                    return false;
-                }
-                telemetry::refresh_twitch(&self.twitch, &channels, true);
-                true
-            }
             "kick" => {
                 let channels = kick_channels(settings);
                 let configured = !channels.is_empty();
@@ -1944,6 +1841,101 @@ impl WidgetRuntime {
                     format!("{} · {}", widget_name("markets"), loc::t("MarketsLoading"))
                 }
             }
+            "twitch" => {
+                let configured_channels = twitch_channels(settings);
+                if configured_channels.is_empty() {
+                    return format!(
+                        "{} · {}",
+                        loc::t("WidgetTwitch"),
+                        loc::t("TwitchUnconfigured")
+                    );
+                }
+                let cache = self
+                    .twitch
+                    .lock()
+                    .map(|guard| guard.clone())
+                    .unwrap_or_default();
+                if cache.channels.is_empty() {
+                    return format!(
+                        "{} · {}",
+                        loc::t("WidgetTwitch"),
+                        loc::t(if cache.error {
+                            "SystemDataUnavailable"
+                        } else {
+                            "AiUsageStatusLoading"
+                        })
+                    );
+                }
+                if let Some(channel) = twitch_single_channel(&configured_channels, &cache) {
+                    let mut parts = vec![channel.display_name.clone()];
+                    if channel.is_live {
+                        if !channel.game_name.is_empty() {
+                            parts.push(channel.game_name.clone());
+                        }
+                        parts.push(format!(
+                            "● {}",
+                            telemetry::format_twitch_count(channel.viewers)
+                        ));
+                    } else {
+                        parts.push(loc::t("TwitchOfflineSection"));
+                    }
+                    if let Some(followers) = channel.followers {
+                        parts.push(format_twitch_followers(followers));
+                    }
+                    return parts.join(" · ");
+                }
+                let live_count = cache.live_count();
+                if live_count > 0 {
+                    let live_summary: Vec<String> = cache
+                        .live_channels()
+                        .take(3)
+                        .map(|channel| {
+                            let viewers = telemetry::format_twitch_count(channel.viewers);
+                            if let Some(followers) = channel.followers {
+                                format!(
+                                    "{} (● {viewers} · {})",
+                                    channel.display_name,
+                                    format_twitch_followers(followers)
+                                )
+                            } else {
+                                format!("{} (● {viewers})", channel.display_name)
+                            }
+                        })
+                        .collect();
+                    format!(
+                        "{} · {}",
+                        loc::t_fmt("TwitchLiveNow", &[&live_count.to_string()]),
+                        live_summary.join(", ")
+                    )
+                } else {
+                    let offline_summary: Vec<String> = cache
+                        .offline_channels()
+                        .take(3)
+                        .filter_map(|channel| {
+                            channel.followers.map(|followers| {
+                                format!(
+                                    "{} ({})",
+                                    channel.display_name,
+                                    format_twitch_followers(followers)
+                                )
+                            })
+                        })
+                        .collect();
+                    if offline_summary.is_empty() {
+                        format!(
+                            "{} · {}",
+                            loc::t("WidgetTwitch"),
+                            loc::t("TwitchAllOffline")
+                        )
+                    } else {
+                        format!(
+                            "{} · {}",
+                            loc::t("TwitchAllOffline"),
+                            offline_summary.join(", ")
+                        )
+                    }
+                }
+            }
             "kick" => {
                 let configured_channels = kick_channels(settings);
                 if configured_channels.is_empty() {
@@ -2416,6 +2408,14 @@ impl WidgetRuntime {
             }
             "calendar" => {
                 super::calendar::force_refresh(settings);
+                true
+            }
+            "twitch" => {
+                let channels = twitch_channels(settings);
+                if channels.is_empty() {
+                    return false;
+                }
+                telemetry::refresh_twitch(&self.twitch, &channels, true);
                 true
             }
             "kick" => {
