@@ -297,7 +297,8 @@
     "UriProtocolWriteError": "Не вдалося оновити реєстрацію протоколу opentaskbar://. Перевірте права доступу до реєстру користувача.",
     "UriProtocolStoreManaged": "Реєстрацією URI-протоколу керує пакет Microsoft Store.",
     "SettingDescMarketsPrimarySymbol": "Закріплений тикер на чипі «Ринки». Натисніть середньою кнопкою миші, щоб перемикати всі п’ять тикерів.",
-    "SettingDescKickChannels": "Назви каналів Kick через кому для відстеження прямих трансляцій та підписників. Обліковий запис чи вхід не потрібні."
+    "SettingDescKickChannels": "Назви каналів Kick через кому для відстеження прямих трансляцій та підписників. Обліковий запис чи вхід не потрібні.",
+    "SettingDescTwitchChannels": "Назви каналів Twitch через кому для відстеження прямих трансляцій. Обліковий запис чи вхід не потрібні."
   },
   "other": {
     "GettingStarted": "Початок роботи",
@@ -1063,7 +1064,16 @@
     "KickOfflineSection": "Офлайн",
     "KickFollowers": "{0} підписників",
     "KickSave": "Зберегти",
-    "KickClear": "Очистити"
+    "KickClear": "Очистити",
+    "TwitchChannelsLabel": "Канали",
+    "TwitchChannelsPlaceholder": "elraenn, shroud, lirik",
+    "TwitchLiveNow": "{0} зараз у ефірі",
+    "TwitchAllOffline": "Усі канали офлайн",
+    "TwitchUnconfigured": "Додайте канали в налаштуваннях",
+    "TwitchOfflineSection": "Офлайн",
+    "TwitchSave": "Зберегти",
+    "TwitchClear": "Очистити",
+    "TwitchFollowers": "{0} підписників"
   },
   "widgets": {
     "AiUsageCompact": "Компактне використання ШІ",
@@ -1971,7 +1981,8 @@
     "PrivacyGuardBadgeMicCam": "МІК + КАМ",
     "PrivacyGuardMicSettings": "Приватність мікрофона",
     "PrivacyGuardCamSettings": "Приватність камери",
-    "WidgetKick": "Kick"
+    "WidgetKick": "Kick",
+    "WidgetTwitch": "Twitch"
   },
   "common": {
     "SearchButtonColor": "Колір значка пошуку",
@@ -2381,7 +2392,9 @@
     "StatsCpuRamSummary": "CPU {0} · RAM {1}",
     "StatsCpuShort": "CPU",
     "StatsRamShort": "RAM",
-    "StatsGpuShort": "GPU"
+    "StatsGpuShort": "GPU",
+    "NetworkDirectionDown": "Завантаження {0}",
+    "NetworkDirectionUp": "Вивантаження {0}"
   },
   "dock": {
     "TrayPinsInFlyoutOnly": "Закріплені фонові програми лише в меню",

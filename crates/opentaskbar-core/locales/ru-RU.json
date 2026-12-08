@@ -297,7 +297,8 @@
     "UriProtocolWriteError": "Не удалось обновить регистрацию протокола opentaskbar://. Проверьте права доступа к реестру пользователя.",
     "UriProtocolStoreManaged": "Регистрацией URI-протокола управляет пакет Microsoft Store.",
     "SettingDescMarketsPrimarySymbol": "Закреплённый тикер на чипе «Рынки». Нажмите средней кнопкой мыши, чтобы переключить все пять тикеров.",
-    "SettingDescKickChannels": "Имена каналов Kick через запятую для отслеживания прямых трансляций и подписчиков. Аккаунт или вход не требуются."
+    "SettingDescKickChannels": "Имена каналов Kick через запятую для отслеживания прямых трансляций и подписчиков. Аккаунт или вход не требуются.",
+    "SettingDescTwitchChannels": "Имена каналов Twitch через запятую для отслеживания прямых трансляций. Аккаунт или вход не требуются."
   },
   "other": {
     "GettingStarted": "Начало работы",
@@ -1063,7 +1064,16 @@
     "KickOfflineSection": "Офлайн",
     "KickFollowers": "{0} подписчиков",
     "KickSave": "Сохранить",
-    "KickClear": "Очистить"
+    "KickClear": "Очистить",
+    "TwitchChannelsLabel": "Каналы",
+    "TwitchChannelsPlaceholder": "канал_один, канал_два",
+    "TwitchLiveNow": "{0} сейчас в эфире",
+    "TwitchAllOffline": "Все каналы офлайн",
+    "TwitchUnconfigured": "Добавьте каналы в настройках",
+    "TwitchOfflineSection": "Офлайн",
+    "TwitchSave": "Сохранить",
+    "TwitchClear": "Очистить",
+    "TwitchFollowers": "{0} подписчиков"
   },
   "widgets": {
     "AiUsageCompact": "Компактное использование ИИ",
@@ -1971,7 +1981,8 @@
     "PrivacyGuardBadgeMicCam": "МИК + КАМ",
     "PrivacyGuardMicSettings": "Приватность микрофона",
     "PrivacyGuardCamSettings": "Приватность камеры",
-    "WidgetKick": "Kick"
+    "WidgetKick": "Kick",
+    "WidgetTwitch": "Twitch"
   },
   "common": {
     "SearchButtonColor": "Цвет значка поиска",
@@ -2381,7 +2392,9 @@
     "StatsCpuRamSummary": "CPU {0} · RAM {1}",
     "StatsCpuShort": "CPU",
     "StatsRamShort": "RAM",
-    "StatsGpuShort": "GPU"
+    "StatsGpuShort": "GPU",
+    "NetworkDirectionDown": "Входящий {0}",
+    "NetworkDirectionUp": "Исходящий {0}"
   },
   "dock": {
     "TrayPinsInFlyoutOnly": "Закреплённые фоновые приложения только в меню",

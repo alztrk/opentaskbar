@@ -297,7 +297,8 @@
     "UriProtocolWriteError": "opentaskbar:// protokol kaydı güncellenemedi. Kullanıcı kayıt defteri izinlerini kontrol edin.",
     "UriProtocolStoreManaged": "URI protokol kaydı Microsoft Store paketi tarafından yönetilir.",
     "SettingDescMarketsPrimarySymbol": "Piyasalar araç çubuğunda sabitlenen sembol. Tüm beş sembol arasında geçmek için orta tıklayın.",
-    "SettingDescKickChannels": "Canlı yayınları ve takipçileri izlemek için virgülle ayrılmış Kick kanal adları. Hesap veya giriş gerekmez."
+    "SettingDescKickChannels": "Canlı yayınları ve takipçileri izlemek için virgülle ayrılmış Kick kanal adları. Hesap veya giriş gerekmez.",
+    "SettingDescTwitchChannels": "Canlı yayınları izlemek için virgülle ayrılmış Twitch kanal adları. Hesap veya giriş gerekmez."
   },
   "other": {
     "GettingStarted": "Başlarken",
@@ -1063,7 +1064,16 @@
     "KickOfflineSection": "Çevrimdışı",
     "KickFollowers": "{0} takipçi",
     "KickSave": "Kaydet",
-    "KickClear": "Temizle"
+    "KickClear": "Temizle",
+    "TwitchChannelsLabel": "Kanallar",
+    "TwitchChannelsPlaceholder": "kanal_bir, kanal_iki",
+    "TwitchLiveNow": "{0} kanal canlı",
+    "TwitchAllOffline": "Tüm kanallar çevrimdışı",
+    "TwitchUnconfigured": "Kanalları Ayarlar'dan ekleyin",
+    "TwitchOfflineSection": "Çevrimdışı",
+    "TwitchSave": "Kaydet",
+    "TwitchClear": "Temizle",
+    "TwitchFollowers": "{0} takipçi"
   },
   "widgets": {
     "AiUsageCompact": "Kompakt yapay zekâ kullanımı",
@@ -1971,7 +1981,8 @@
     "PrivacyGuardBadgeMicCam": "MİK + KAM",
     "PrivacyGuardMicSettings": "Mikrofon Gizliliği",
     "PrivacyGuardCamSettings": "Kamera Gizliliği",
-    "WidgetKick": "Kick"
+    "WidgetKick": "Kick",
+    "WidgetTwitch": "Twitch"
   },
   "common": {
     "SearchButtonColor": "Arama simgesi rengi",
@@ -2381,7 +2392,9 @@
     "StatsCpuRamSummary": "CPU {0} · RAM {1}",
     "StatsCpuShort": "CPU",
     "StatsRamShort": "RAM",
-    "StatsGpuShort": "GPU"
+    "StatsGpuShort": "GPU",
+    "NetworkDirectionDown": "İndirme {0}",
+    "NetworkDirectionUp": "Yükleme {0}"
   },
   "dock": {
     "TrayPinsInFlyoutOnly": "Sabitlenmiş arka plan uygulamalarını yalnızca menüde göster",
