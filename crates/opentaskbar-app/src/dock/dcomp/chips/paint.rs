@@ -2602,7 +2602,7 @@ impl DcompEngine {
                             let bar_col = if *low { pal.warning } else if *charging { em } else { pal.accent };
                             draw_glyph(
                                 kind.fluent_glyph(),
-                                rect(tx + 3.0, cy - 9.0, tx + 18.0, cy + 6.0),
+                                rect(tx + 2.0, cy - 9.0, tx + 17.0, cy + 6.0),
                                 13.5,
                                 if *low { pal.warning } else { pal.text_secondary },
                                 0.94,
@@ -2610,10 +2610,20 @@ impl DcompEngine {
                             let val_col = if *low { pal.warning } else if *charging { em } else { pal.text_primary };
                             let vb = dc.CreateSolidColorBrush(&color_rgba(val_col.0, val_col.1, val_col.2, 0.98), None)?;
                             let pct_str = crate::widgets::format_percent(*pct);
-                            let pct_r = if *charging && tile_w >= 58.0 { tx + tile_w - 13.0 } else { tx + tile_w - 3.0 };
-                            draw_text(&pct_str, &fmt_11_b_l, rect(tx + 20.0, 0.0, pct_r, bar_y), &vb);
-                            if *charging && tile_w >= 58.0 {
-                                draw_glyph("\u{E945}", rect(tx + tile_w - 13.0, cy - 7.5, tx + tile_w - 2.0, cy + 4.5), 9.5, em, 0.96)?;
+                            let show_bolt = *charging && tile_w >= 62.0;
+                            let pct_l = tx + 18.0;
+                            let pct_r = if show_bolt { tx + tile_w - 13.0 } else { tx + tile_w - 2.0 };
+                            let avail_w = (pct_r - pct_l).max(1.0);
+                            let pct_fmt = if measure_text_w(&pct_str, &fmt_11_b_l) <= avail_w {
+                                &fmt_11_b_l
+                            } else if measure_text_w(&pct_str, &fmt_10_b_l) <= avail_w {
+                                &fmt_10_b_l
+                            } else {
+                                &fmt_9_l
+                            };
+                            draw_text(&pct_str, pct_fmt, rect(pct_l, 0.0, pct_r, bar_y), &vb);
+                            if show_bolt {
+                                draw_glyph("\u{E945}", rect(tx + tile_w - 12.0, cy - 7.5, tx + tile_w - 1.0, cy + 4.5), 9.5, em, 0.96)?;
                             }
                             draw_bar(
                                 dc,
