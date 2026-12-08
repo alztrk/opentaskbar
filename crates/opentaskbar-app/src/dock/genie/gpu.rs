@@ -27,6 +27,19 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 const FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
 const SHADER: &str = include_str!("../genie.hlsl");
 
+fn smoothstep_cpu(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn target_axis(target: (i32, i32), edge: DockEdge) -> i32 {
+    match edge {
+        DockEdge::Bottom => target.1,
+        DockEdge::Left => target.0,
+        DockEdge::Right => target.0,
+    }
+}
+
 fn missing<T>(value: Option<T>) -> Result<T> {
     value.ok_or_else(|| Error::from_hresult(windows::Win32::Foundation::E_POINTER))
 }
@@ -518,12 +531,55 @@ impl Overlay {
             edge,
         ];
         let context = gpu.context()?;
+        // Rasterize only the region that can survive discard: the band
+        // between the window's far edge and the mouth, across the pinched
+        // span. A wide window's overlay surface is mostly discarded pixels;
+        // without the scissor every frame shades the whole surface, which
+        // is the lag reported on wide windows. The mouth (target point)
+        // always stays inside, and progress 0/1 keeps the full band, so
+        // first/final frames are unchanged.
+        let (sc_left, sc_top, sc_right, sc_bottom) = {
+            let p = progress.clamp(0.0, 0.999);
+            let reach = smoothstep_cpu(0.0, 0.43, p);
+            let (far, near) = match edge {
+                // (far axial, near axial): the edge the window travels away
+                // from is `near`; the opposite side is `far`.
+                DockEdge::Bottom => (rect.top, rect.bottom),
+                DockEdge::Left => (rect.right, rect.left),
+                DockEdge::Right => (rect.left, rect.right),
+            };
+            let mouth = (near as f32).lerp(target_axis(target, edge) as f32, reach);
+            // Axial span still ahead of the mouth plus a margin for the
+            // neck curve; the shader discards beyond it.
+            let axial_lo = mouth.min(far as f32) - 24.0;
+            let axial_hi = mouth.max(far as f32) + 24.0;
+            match edge {
+                DockEdge::Bottom => (
+                    x(rect.left).floor().max(0.0) as i32,
+                    y(axial_lo.floor() as i32).max(0),
+                    x(rect.right).ceil() as i32,
+                    y(axial_hi.ceil() as i32),
+                ),
+                DockEdge::Left | DockEdge::Right => (
+                    x(axial_lo.floor() as i32).max(0),
+                    y(rect.top).floor().max(0.0) as i32,
+                    x(axial_hi.ceil() as i32),
+                    y(rect.bottom).ceil() as i32,
+                ),
+            }
+        };
         // SAFETY: all bound resources share the same D3D11 device, the constant array exactly
         // matches the HLSL buffer, and all descriptor and slice lifetimes cover the calls.
         unsafe {
             context.UpdateSubresource(&self.constants, 0, None, constants.as_ptr().cast(), 0, 0);
             context.OMSetRenderTargets(Some(&[Some(self.target_view.clone())]), None);
             context.ClearRenderTargetView(&self.target_view, &[0.0; 4]);
+            context.RSSetScissorRects(Some(&[D3D11_RECT {
+                left: sc_left,
+                top: sc_top,
+                right: sc_right,
+                bottom: sc_bottom,
+            }]));
             context.RSSetViewports(Some(&[D3D11_VIEWPORT {
                 Width: x(self.bounds.right),
                 Height: y(self.bounds.bottom),
