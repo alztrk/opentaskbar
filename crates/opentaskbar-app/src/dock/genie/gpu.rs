@@ -9,6 +9,7 @@ use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, Fxc::D3DCompile, ID3DBlob,
 };
 use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dxgi::Common::D3D11_RECT;
 use windows::Win32::Graphics::DirectComposition::{
     DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
 };
@@ -548,7 +549,7 @@ impl Overlay {
                 DockEdge::Left => (rect.right, rect.left),
                 DockEdge::Right => (rect.left, rect.right),
             };
-            let mouth = (near as f32).lerp(target_axis(target, edge) as f32, reach);
+            let mouth = (near as f32) + (target_axis(target, edge) as f32 - near as f32) * reach;
             // Axial span still ahead of the mouth plus a margin for the
             // neck curve; the shader discards beyond it.
             let axial_lo = mouth.min(far as f32) - 24.0;
@@ -558,12 +559,12 @@ impl Overlay {
                     x(rect.left).floor().max(0.0) as i32,
                     y(axial_lo.floor() as i32).max(0),
                     x(rect.right).ceil() as i32,
-                    y(axial_hi.ceil() as i32),
+                    (axial_hi.ceil() as i32 - self.bounds.top).max(0),
                 ),
                 DockEdge::Left | DockEdge::Right => (
-                    x(axial_lo.floor() as i32).max(0),
+                    (axial_lo.floor() as i32 - self.bounds.left).max(0),
                     y(rect.top).floor().max(0.0) as i32,
-                    x(axial_hi.ceil() as i32),
+                    (axial_hi.ceil() as i32 - self.bounds.left).max(0),
                     y(rect.bottom).ceil() as i32,
                 ),
             }

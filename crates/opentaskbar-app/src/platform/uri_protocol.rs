@@ -102,9 +102,8 @@ pub fn is_uri_argument(args: &[String]) -> bool {
 #[must_use]
 pub fn uri_enabled_from_settings() -> bool {
     let path = opentaskbar_core::paths::settings_path();
-    opentaskbar_core::settings::try_load_from(&path).map_or(true, |settings| {
-        settings.uri_protocol_enabled()
-    })
+    opentaskbar_core::settings::try_load_from(&path)
+        .map_or(true, |settings| settings.uri_protocol_enabled())
 }
 
 #[cfg(not(feature = "store"))]
