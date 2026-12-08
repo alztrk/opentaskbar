@@ -364,39 +364,6 @@ fn vertical_widget_summary(
             secondary_label,
             ..
         } => (primary_label.clone(), secondary_label.clone(), None),
-        WidgetChipSpec::Twitch {
-            live_count,
-            configured,
-            label,
-        } => {
-            let ink = surface_ink.unwrap_or(SurfaceAtmosphere::ink(dark_sky));
-            let ink_brush =
-                dc.CreateSolidColorBrush(&color_rgba(ink.0, ink.1, ink.2, 1.0), None)?;
-            let sky_pal = atmosphere.map(|(_, palette)| palette);
-            let live = *configured && *live_count > 0;
-            let icon_col = if live {
-                sky_pal.map_or((0xc0, 0x84, 0xfc), |palette| palette.accent)
-            } else {
-                pal.text_secondary
-            };
-            let avail_w = (width_dips - 36.0).max(24.0);
-            let label_fmt = if measure_text_w(label, &fmt_15_b_l) <= avail_w {
-                &fmt_15_b_l
-            } else if measure_text_w(label, &fmt_13_b_l) <= avail_w {
-                &fmt_13_b_l
-            } else {
-                &fmt_11_b_l
-            };
-            let count_w = measure_text_w(label, label_fmt);
-            let width_dips = reserve_motif(30.0 + count_w)?;
-            draw_brand("twitch", rect(9.0, cy - 7.5, 24.0, cy + 7.5), icon_col)?;
-            draw_text(
-                label,
-                label_fmt,
-                rect(30.0, 0.0, width_dips - 6.0, height_dips),
-                &ink_brush,
-            );
-        }
         WidgetChipSpec::Kick {
             live_count,
             configured,
@@ -3908,6 +3875,39 @@ impl DcompEngine {
                         }
                     }
                 }
+        WidgetChipSpec::Twitch {
+            live_count,
+            configured,
+            label,
+        } => {
+            let ink = surface_ink.unwrap_or(SurfaceAtmosphere::ink(dark_sky));
+            let ink_brush =
+                dc.CreateSolidColorBrush(&color_rgba(ink.0, ink.1, ink.2, 1.0), None)?;
+            let sky_pal = atmosphere.map(|(_, palette)| palette);
+            let live = *configured && *live_count > 0;
+            let icon_col = if live {
+                sky_pal.map_or((0xc0, 0x84, 0xfc), |palette| palette.accent)
+            } else {
+                pal.text_secondary
+            };
+            let avail_w = (width_dips - 36.0).max(24.0);
+            let label_fmt = if measure_text_w(label, &fmt_15_b_l) <= avail_w {
+                &fmt_15_b_l
+            } else if measure_text_w(label, &fmt_13_b_l) <= avail_w {
+                &fmt_13_b_l
+            } else {
+                &fmt_11_b_l
+            };
+            let count_w = measure_text_w(label, label_fmt);
+            let width_dips = reserve_motif(30.0 + count_w)?;
+            draw_brand("twitch", rect(9.0, cy - 7.5, 24.0, cy + 7.5), icon_col)?;
+            draw_text(
+                label,
+                label_fmt,
+                rect(30.0, 0.0, width_dips - 6.0, height_dips),
+                &ink_brush,
+            );
+        }
                 WidgetChipSpec::Kick {
                     live_count,
                     configured,
