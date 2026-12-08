@@ -9,7 +9,6 @@ use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, Fxc::D3DCompile, ID3DBlob,
 };
 use windows::Win32::Graphics::Direct3D11::*;
-use windows::Win32::Graphics::Dxgi::Common::D3D11_RECT;
 use windows::Win32::Graphics::DirectComposition::{
     DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
 };
@@ -516,7 +515,7 @@ impl Overlay {
     ) -> Result<bool> {
         let x = |value: i32| (value - self.bounds.left) as f32;
         let y = |value: i32| (value - self.bounds.top) as f32;
-        let edge = match edge {
+        let edge_f = match edge {
             DockEdge::Bottom => 0.0,
             DockEdge::Left => 1.0,
             DockEdge::Right => 2.0,
@@ -529,7 +528,7 @@ impl Overlay {
             x(target.0),
             y(target.1),
             progress.clamp(0.0, 0.999),
-            edge,
+            edge_f,
         ];
         let context = gpu.context()?;
         // Rasterize only the region that can survive discard: the band
@@ -557,7 +556,7 @@ impl Overlay {
             match edge {
                 DockEdge::Bottom => (
                     x(rect.left).floor().max(0.0) as i32,
-                    y(axial_lo.floor() as i32).max(0),
+                    (axial_lo.floor() as i32 - self.bounds.top).max(0),
                     x(rect.right).ceil() as i32,
                     (axial_hi.ceil() as i32 - self.bounds.top).max(0),
                 ),
