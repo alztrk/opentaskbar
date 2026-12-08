@@ -3450,6 +3450,7 @@ impl WidgetRuntime {
                         state.wifi_password_target = None;
                         state.wifi_password_value.clear();
                         state.wifi_hidden_ssid_value.clear();
+                        drop(state);
                         LiveOutcome::Update(self.build_quick_network_spec(is_dark, focus))
                     }
                     // Enter / click-away only stores the typed text; the inline
