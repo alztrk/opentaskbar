@@ -734,7 +734,7 @@ pub fn is_stray_empty_release_artifact(file_name: &str, len: u64, current_exe_na
     let lower = file_name.to_ascii_lowercase();
     let current_lower = current_exe_name.to_ascii_lowercase();
     (lower.starts_with("opentaskbar-")
-        && std::path::Path::new(file_name)
+        < &&std::path::Path::new(&lower)
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("exe")))
         || lower.starts_with(&format!("{current_lower}.new."))

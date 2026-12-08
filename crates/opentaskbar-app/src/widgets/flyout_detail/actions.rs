@@ -3444,13 +3444,14 @@ impl WidgetRuntime {
                         LiveOutcome::Update(self.build_quick_network_spec(is_dark, focus))
                     }
                     LiveEvent::Click(304) => {
-                        let mut state = quick_network_snapshot()
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        state.wifi_password_target = None;
-                        state.wifi_password_value.clear();
-                        state.wifi_hidden_ssid_value.clear();
-                        drop(state);
+                        {
+                            let mut state = quick_network_snapshot()
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            state.wifi_password_target = None;
+                            state.wifi_password_value.clear();
+                            state.wifi_hidden_ssid_value.clear();
+                        }
                         LiveOutcome::Update(self.build_quick_network_spec(is_dark, focus))
                     }
                     // Enter / click-away only stores the typed text; the inline
