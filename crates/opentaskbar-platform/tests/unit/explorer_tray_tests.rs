@@ -79,6 +79,33 @@ fn unique_best_match_wins_and_ties_are_rejected() {
 }
 
 #[test]
+fn preferred_button_picks_xaml_even_when_classic_toolbar_duplicates_the_label() {
+    let keys = MatchKeys::new(&target(
+        Some("Steam"),
+        "Steam",
+        r"C:\Program Files (x86)\Steam\steam.exe",
+    ));
+    let xaml_hidden = TrayButton {
+        label: "Steam".to_owned(),
+        rect: rect(0, 0, 0, 0),
+        offscreen: true,
+        kind: TrayHostKind::Xaml,
+    };
+    let classic_dup = TrayButton {
+        label: "Steam".to_owned(),
+        rect: rect(1700, 1040, 1732, 1080),
+        offscreen: false,
+        kind: TrayHostKind::Classic,
+    };
+    assert_eq!(
+        select_preferred_button([&xaml_hidden, &classic_dup], &keys),
+        Some(0)
+    );
+    // Falls back to Classic when no XAML button matches.
+    assert_eq!(select_preferred_button([&classic_dup], &keys), Some(0));
+}
+
+#[test]
 fn host_kinds_accept_only_their_own_tray_buttons() {
     assert!(TrayHostKind::Xaml.accepts_button("SystemTray.NormalButton"));
     // Taskbar app buttons share the XAML host but are never tray icons.
@@ -138,8 +165,21 @@ fn client_lparam_packs_x_low_and_y_high() {
 fn forwarded_outcomes_suppress_the_caller_fallback() {
     assert!(ExplorerTrayForward::MenuRequested.is_forwarded());
     assert!(ExplorerTrayForward::ClickPosted.is_forwarded());
+    assert!(ExplorerTrayForward::DispatchPending.is_forwarded());
     assert!(!ExplorerTrayForward::NotFound.is_forwarded());
     assert!(!ExplorerTrayForward::Unavailable.is_forwarded());
+}
+
+#[test]
+fn timeout_gate_prevents_late_dispatch_from_competing_with_fallback() {
+    let gate = AtomicU8::new(FORWARD_PENDING);
+    assert!(!cancel_forward_or_detect_dispatch(&gate));
+    assert!(!begin_forward_dispatch(&gate));
+
+    let gate = AtomicU8::new(FORWARD_PENDING);
+    assert!(begin_forward_dispatch(&gate));
+    assert!(cancel_forward_or_detect_dispatch(&gate));
+    assert!(ExplorerTrayForward::DispatchPending.is_forwarded());
 }
 
 #[test]

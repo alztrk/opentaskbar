@@ -20,28 +20,75 @@ impl DockState {
         target_fps_for_hz(settings, hz)
     }
 
-    pub(crate) fn widget_anim_interval_ms(&self) -> u32 {
-        let needs_high_fps = effective_animations_enabled(
+    /// Whether any widget currently wants `TIMER_WIDGET_ANIM`: the battery
+    /// charging wave (motion allowed) or an active media progress bar.
+    pub(crate) fn widget_anim_wanted(&self) -> bool {
+        (effective_animations_enabled(self.settings.animations_enabled, self.settings.focus_mode)
+            && self.widget_runtime.needs_animation_tick(&self.settings))
+            || self
+                .widget_runtime
+                .has_active_media_progress(&self.settings)
+    }
+
+    /// Delay until the next `TIMER_WIDGET_ANIM` tick. The battery charging wave only
+    /// changes on its 67 ms phase steps, so its tick is aligned just past the next
+    /// step instead of running at monitor Hz.
+    pub(crate) fn widget_anim_delay_ms(&self) -> u32 {
+        let battery_wave = effective_animations_enabled(
             self.settings.animations_enabled,
             self.settings.focus_mode,
         ) && self.widget_runtime.needs_animation_tick(&self.settings);
-        if !needs_high_fps
-            && self
-                .widget_runtime
-                .has_active_media_progress(&self.settings)
-        {
-            // Media progress bar & clock tick at 4 Hz (250 ms) while playing; `write_cache_key`
-            // only repaints when the displayed second or 0.5% progress quantum actually changes,
-            // and `KillTimer` parks this timer at 0 Hz the moment playback pauses.
-            return 250;
+        if battery_wave {
+            return widgets::battery_wave_next_tick_ms(self.widget_runtime.battery_wave_elapsed());
         }
-        let hz = win32::monitor_refresh_hz(&self.monitor.device_name);
-        let fps = self
-            .settings
-            .animation_fps
-            .map(|f| f.clamp(15, hz))
-            .unwrap_or(hz);
-        (1000 / apply_fps_cap(fps, &self.settings).max(15)).max(4)
+        // Media progress bar & clock tick at 4 Hz (250 ms) while playing; `write_cache_key`
+        // only repaints when the displayed second or 0.5% progress quantum actually changes,
+        // and `KillTimer` parks this timer at 0 Hz the moment playback pauses.
+        MEDIA_PROGRESS_TICK_MS
+    }
+
+    /// Whether widget animation may run: never while suspended, while the dock has
+    /// finished hiding, or while a fullscreen app covers its monitor.
+    pub(crate) fn widget_anim_gate_open(&self) -> bool {
+        widget_anim_gate_open(
+            self.is_suspended(),
+            self.target_hidden,
+            self.hide_progress,
+            self.fullscreen_on_own_monitor,
+        )
+    }
+
+    /// Arms `TIMER_WIDGET_ANIM` for the next widget animation step, or kills it when
+    /// no widget animates or nothing of the dock is on screen. Re-armed on every
+    /// tick so the battery wave stays phase-aligned.
+    pub(crate) fn sync_widget_anim_timer(&mut self) {
+        let hwnd = self.hwnd as HWND;
+        let gate_open = self.widget_anim_gate_open();
+        self.widget_anim_parked = !gate_open;
+        if gate_open && self.widget_anim_wanted() {
+            let delay = self.widget_anim_delay_ms();
+            // SAFETY: re-arming (replacing) a timer of this window.
+            unsafe { SetTimer(hwnd, TIMER_WIDGET_ANIM, delay, None) };
+        } else {
+            // SAFETY: killing a timer of this window; a missing timer is a no-op.
+            let _ = unsafe { KillTimer(hwnd, TIMER_WIDGET_ANIM) };
+        }
+    }
+
+    /// Called once the dock is back on screen (revealed, or a fullscreen app left
+    /// its monitor): the first visible frame gets fresh widget content and the
+    /// animation timer resumes, instead of waiting for the 2 s widget tick.
+    pub(crate) fn resume_widgets_if_unparked(&mut self) {
+        if !self.widget_anim_parked
+            || !self.widget_anim_gate_open()
+            || self.any_drag_active()
+            || dynamic_island::is_modal_flyout_active()
+        {
+            return;
+        }
+        self.widget_anim_parked = false;
+        let _ = self.refresh_widgets();
+        self.sync_widget_anim_timer();
     }
 
     pub(crate) fn spawn_vsync_thread(&self) {
@@ -574,6 +621,27 @@ impl DockState {
         self.set_animating(true);
     }
 
+    /// Schedules the next visual frame without painting synchronously.
+    /// Wheel handlers use this so a burst of notches coalesces into one
+    /// VSync frame instead of paying a full `update_visuals` per notch.
+    /// With animations off, `ensure_animation` snaps and paints inline.
+    pub(crate) fn wake_visuals(&mut self) {
+        if self.is_suspended() {
+            self.set_animating(false);
+            self.last_frame = None;
+            self.last_animation_request = None;
+            return;
+        }
+        if !self.animations_effective() {
+            self.ensure_animation();
+            return;
+        }
+        if self.last_frame.is_none() {
+            self.last_frame = Some(Instant::now());
+        }
+        self.set_animating(true);
+    }
+
     pub(crate) fn rebuild_visual_tree(&mut self) {
         self.dcomp.remove_all_children(&self.dcomp.root);
         self.dcomp.add_child(&self.dcomp.root, &self.pill.left);
@@ -722,9 +790,13 @@ impl DockState {
         }
         self.pill_scroll_container.add_child(&self.tray_bg);
         self.pill_scroll_container.add_child(&self.tray_node);
+        self.pill_scroll_container
+            .add_child(&self.keyboard_focus_pill_node);
         // With the app icons, so magnification can rise above the pill.
         self.scroll_container.add_child(&self.bin_bg);
         self.scroll_container.add_child(&self.bin_node);
+        self.scroll_container
+            .add_child(&self.keyboard_focus_scroll_node);
 
         self.dcomp
             .add_child(&self.dcomp.root, &self.scroll_prev_node);
@@ -842,11 +914,17 @@ impl DockState {
 
     /// Chip width when fully expanded.
     pub(crate) fn widget_open_width_for(&self, id: &str) -> f32 {
+        if layout::is_vertical(effective_edge(&self.settings)) {
+            return 60.0;
+        }
         self.widget_full_width_for(id) * self.widget_shrink.get(id).copied().unwrap_or(1.0)
     }
 
     /// Collapsed layout width for `id`, or `0.0` when it does not collapse.
     pub(crate) fn widget_compact_dips_for(&self, id: &str) -> f32 {
+        if layout::is_vertical(effective_edge(&self.settings)) {
+            return 0.0;
+        }
         if id == "media" {
             return if media_compact_enabled(&self.settings) {
                 MEDIA_COMPACT_WIDTH_DIPS
@@ -873,7 +951,8 @@ impl DockState {
     }
 
     pub(crate) fn has_pending_chip_motion(&self) -> bool {
-        self.content_order_drag.is_none()
+        !layout::is_vertical(effective_edge(&self.settings))
+            && self.content_order_drag.is_none()
             && self.widget_visuals.iter().any(|wv| {
                 wv.compact_dips > 0.0
                     && ((wv.expand - self.chip_expand_target(wv.id)).abs()
@@ -886,6 +965,21 @@ impl DockState {
     /// moved. `None` snaps them to rest (animations disabled).
     pub(crate) fn step_chip_expansion(&mut self, dt: Option<f32>) -> bool {
         if self.content_order_drag.is_some() {
+            return false;
+        }
+        if layout::is_vertical(effective_edge(&self.settings)) {
+            let mut changed = Vec::new();
+            for (index, widget) in self.widget_visuals.iter_mut().enumerate() {
+                if widget.expand != 0.0 || widget.width_dips != 60.0 {
+                    widget.expand = 0.0;
+                    widget.expand_velocity = 0.0;
+                    widget.width_dips = 60.0;
+                    changed.push(index);
+                }
+            }
+            for index in changed {
+                self.paint_dock_widget_chip(index);
+            }
             return false;
         }
         let mut moving = false;
@@ -924,6 +1018,7 @@ impl DockState {
     /// its last surface. Returns `true` when it was redrawn.
     pub(crate) fn paint_dock_widget_chip(&mut self, index: usize) -> bool {
         let widget_h = self.size_profile().cell;
+        let vertical = layout::is_vertical(effective_edge(&self.settings));
         let fit = self.widget_fit_scale();
         let chrome = dcomp::ChipChrome::for_dock(&self.settings);
         let Some(wv) = self.widget_visuals.get(index) else {
@@ -941,6 +1036,48 @@ impl DockState {
         let spec = self
             .widget_runtime
             .chip_spec(id, &self.settings, self.is_dark);
+        if vertical {
+            let width = widget_h;
+            let height = 60.0;
+            let border_rgb = self
+                .settings
+                .widget_border_color
+                .as_deref()
+                .and_then(design::parse_hex_rgb);
+            let border_width = self.settings.widget_border_thickness.clamp(0.0, 8.0) as f32;
+            let mut key = String::with_capacity(256);
+            spec.write_dock_surface_key(
+                &mut key,
+                (width, height),
+                self.is_dark,
+                (border_rgb, border_width),
+                interaction,
+                chrome,
+            );
+            let _ = write!(key, "|vertical={width:.1}:{height:.1}");
+            if key == self.widget_visuals[index].last_key {
+                return false;
+            }
+            let Ok(surface) = self.dcomp.create_vertical_widget_chip_surface(
+                id,
+                &spec,
+                &self.settings,
+                width,
+                height,
+                self.dpi,
+                self.is_dark,
+                interaction,
+                border_rgb,
+                border_width,
+                chrome,
+            ) else {
+                return false;
+            };
+            self.widget_visuals[index].node.set_content(Some(&surface));
+            self.widget_visuals[index].has_collapsible_surfaces = false;
+            self.widget_visuals[index].last_key = key;
+            return true;
+        }
         // A fully open chip is drawn exactly like one that cannot collapse.
         let summary = (compact > 0.0)
             .then(|| compact_chip_summary(&spec))
@@ -1075,6 +1212,9 @@ impl DockState {
 
     /// Visible pill thickness for this monitor.
     pub(crate) fn effective_pill_height(&self) -> f32 {
+        if layout::is_vertical(effective_edge(&self.settings)) {
+            return self.size_profile().shelf;
+        }
         self.effective
             .height_dips
             .unwrap_or_else(|| pill_height_dips(&self.settings))
@@ -1082,6 +1222,9 @@ impl DockState {
 
     /// See [`design::widget_fit_scale`].
     pub(crate) fn widget_fit_scale(&self) -> f32 {
+        if layout::is_vertical(effective_edge(&self.settings)) {
+            return 1.0;
+        }
         design::widget_fit_scale(self.effective_pill_height())
     }
 
@@ -1089,7 +1232,8 @@ impl DockState {
     /// not fit the available pill width compact lowest-priority first (`ShrinkPriority`
     /// bias), before the dock falls back to scroll chevrons. Returns `true` on change.
     pub(crate) fn update_widget_shrink(&mut self) -> bool {
-        let next = if self.widget_visuals.is_empty()
+        let next = if layout::is_vertical(effective_edge(&self.settings))
+            || self.widget_visuals.is_empty()
             || layout::themed_full_width_active(&self.settings)
             || layout::split_island_capsule(&self.settings)
         {
@@ -1121,8 +1265,9 @@ impl DockState {
                 .width_dips
                 .map_or(mon_w - 16.0, |w| w.min(mon_w - 16.0))
                 .max(200.0);
+            let shrinkable = widget_shrink_candidates(&self.settings, &full);
             widget_shrink_factors(
-                &full,
+                &shrinkable,
                 natural - available,
                 self.settings.shrink_priority_bias(),
             )
@@ -1257,11 +1402,15 @@ impl DockState {
             let _ = unsafe { KillTimer(hwnd, TIMER_CLOCK_SECOND) };
             return;
         }
-        let into_second = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| since.subsec_millis());
-        // A few ms past the boundary so the repaint never reads the old second.
-        let delay = 1000 - into_second + 15;
+        // Measured on the clock the chip reads (`GetLocalTime`, which only moves
+        // with the ~15.6 ms system tick). The precise clock used before could be
+        // a few ms into the next second while `GetLocalTime` still showed the old
+        // one: the repaint drew the old second again and the timer then waited a
+        // whole second, so one second was shown twice and the next one skipped.
+        let mut now = windows_sys::Win32::Foundation::SYSTEMTIME::default();
+        // SAFETY: GetLocalTime fills the SYSTEMTIME on the stack.
+        unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&raw mut now) };
+        let delay = clock_second_delay_ms(u32::from(now.wMilliseconds));
         // SAFETY: re-arming (replacing) a timer of this window.
         unsafe { SetTimer(hwnd, TIMER_CLOCK_SECOND, delay, None) };
     }
@@ -1340,6 +1489,15 @@ impl DockState {
         self.ai_reset_alerts.len() != before
     }
 
+    /// True for a dock that renders no widget at all (see `dock_renders_no_widgets`).
+    pub(crate) fn renders_no_widgets(&self) -> bool {
+        dock_renders_no_widgets(
+            self.light_strip,
+            self.is_secondary,
+            self.settings.secondary_widgets,
+        )
+    }
+
     pub(crate) fn refresh_widgets(&mut self) -> bool {
         if dynamic_island::is_modal_flyout_active() {
             return false;
@@ -1349,7 +1507,10 @@ impl DockState {
         // overflow + scroll chevrons) until some unrelated resize happens.
         let ordering = self.content_order_drag.is_some();
         let structure_changed = !ordering && self.sync_widget_visuals();
-        self.widget_runtime.tick(&self.settings);
+        // A dock without widgets leaves telemetry polling to the main dock.
+        if !self.renders_no_widgets() {
+            self.widget_runtime.tick(&self.settings);
+        }
         // The islands share this runtime: they only re-render what changed.
         if let Some(island) = &mut self.dynamic_island {
             island.tick();
@@ -1540,6 +1701,32 @@ pub(super) fn media_wave_opacity(expand: f32) -> f32 {
     (1.0 - expand * 2.0).clamp(0.0, 1.0)
 }
 
+/// Cadence of `TIMER_WIDGET_ANIM` while only a media progress bar animates.
+pub(super) const MEDIA_PROGRESS_TICK_MS: u32 = 250;
+
+/// Widget animation only runs while some of the dock is on screen: not while the
+/// session is locked or the display is off, not once a hide has (nearly) finished,
+/// and not while a fullscreen app covers this dock's monitor.
+pub(super) fn widget_anim_gate_open(
+    suspended: bool,
+    target_hidden: bool,
+    hide_progress: f32,
+    fullscreen_on_own_monitor: bool,
+) -> bool {
+    !(suspended || fullscreen_on_own_monitor || (target_hidden && hide_progress >= 0.98))
+}
+
+/// A light strip, or a secondary dock with secondary widgets turned off, renders
+/// no widget at all: it must not poll widget telemetry nor fire AI quota alerts
+/// (the main dock already does both).
+pub(super) fn dock_renders_no_widgets(
+    light_strip: bool,
+    is_secondary: bool,
+    secondary_widgets: bool,
+) -> bool {
+    light_strip || (is_secondary && !secondary_widgets)
+}
+
 impl DockState {
     /// Dock background after OLED care triggers (see `effective_dock_background`).
     pub(crate) fn effective_background(&self) -> SurfaceBackground {
@@ -1607,10 +1794,7 @@ impl DockState {
         let dpi = self.dpi;
         let is_dark = self.is_dark;
         let base = self.size_profile().cell;
-        let pill_h = self
-            .effective
-            .height_dips
-            .unwrap_or_else(|| pill_height_dips(&self.settings));
+        let pill_h = self.effective_pill_height();
 
         // The DComp dock used to ignore `ThemeManager` entirely: editor/pack changes
         // to DockMaterial, DockBorderMaterial, WidgetCard(Hover/Pressed), DockHighlight
@@ -1743,11 +1927,11 @@ impl DockState {
             design::theme::background_for_opacity(dock_background, self.settings.dock_opacity);
         let bg_alpha = match dock_background {
             SurfaceBackground::None => 0.0_f32,
-            SurfaceBackground::Solid => 0.98_f32,
+            SurfaceBackground::Solid => 1.0_f32,
             SurfaceBackground::Glass if glass_host_active => 0.0_f32,
             SurfaceBackground::Glass => match effective_background {
                 SurfaceBackground::None => 0.0_f32,
-                SurfaceBackground::Solid => 0.98_f32,
+                SurfaceBackground::Solid => 1.0_f32,
                 _ => (self.settings.dock_opacity.clamp(0.1, 1.0) * 0.88) as f32,
             },
             SurfaceBackground::TrueBlack => 1.0_f32,
@@ -1776,7 +1960,9 @@ impl DockState {
                 (user_bd.0, user_bd.1, user_bd.2, bd_alpha),
                 dpi,
                 self.settings.dock_border_thickness.clamp(0.0, 8.0) as f32,
-                true_black || self.settings.glass_rim_style == GlassRimStyle::None,
+                true_black
+                    || effective_background == SurfaceBackground::Solid
+                    || self.settings.glass_rim_style == GlassRimStyle::None,
             )
         };
         if let Ok(pill) = create_pill() {
@@ -2031,4 +2217,110 @@ impl DockState {
         }
         self.reload_settings_live();
     }
+
+    pub(crate) fn sync_keyboard_focus_visual(&mut self, cells: &[layout::ContentCell], dpi: f32) {
+        let Some(token) = self.keyboard_focus.as_deref() else {
+            self.keyboard_focus_scroll_node.hide();
+            self.keyboard_focus_pill_node.hide();
+            return;
+        };
+        let Some(cell) = cells.iter().find(|cell| {
+            cell.token == token
+                && match cell.item {
+                    layout::ContentItem::App(index) => {
+                        self.slots.get(index).is_some_and(|slot| !slot.is_exiting())
+                    }
+                    layout::ContentItem::Stack(index) => index < self.stack_visuals.len(),
+                    layout::ContentItem::Widget(index) => index < self.widget_visuals.len(),
+                    layout::ContentItem::Start | layout::ContentItem::Tray => false,
+                }
+        }) else {
+            self.keyboard_focus = None;
+            self.keyboard_hovered_app = None;
+            self.keyboard_focus_scroll_node.hide();
+            self.keyboard_focus_pill_node.hide();
+            return;
+        };
+        let slide_x = self.content_item_slide_x(cell.item);
+        let (left, top, right, bottom) = cell.rect;
+        let (left, right) = (left + slide_x, right + slide_x);
+        let color = design::active_palette(self.is_dark).selected_stroke;
+        let margin_px = (layout::KEYBOARD_FOCUS_MARGIN_DIPS * dpi).ceil().max(2.0) as u32;
+        let stroke_px = (layout::KEYBOARD_FOCUS_STROKE_DIPS * dpi).round().max(1.0) as u32;
+        let width_px = (((right - left).max(0.0) * dpi).ceil() as u32)
+            .saturating_add(margin_px.saturating_mul(2))
+            .max(1);
+        let height_px = (((bottom - top).max(0.0) * dpi).ceil() as u32)
+            .saturating_add(margin_px.saturating_mul(2))
+            .max(1);
+        let radius_px = ((bottom - top).max(0.0) * dpi * 0.3)
+            .min(12.0 * dpi)
+            .round() as u32;
+        let surface_matches = self.keyboard_focus_surface.as_ref().is_some_and(|surface| {
+            surface.width_px == width_px
+                && surface.height_px == height_px
+                && surface.margin_px == margin_px
+                && surface.stroke_px == stroke_px
+                && surface.radius_px == radius_px
+                && surface.color == color
+        });
+        if !surface_matches {
+            let Ok(surface) = self.dcomp.create_keyboard_focus_surface(
+                width_px,
+                height_px,
+                margin_px as f32,
+                stroke_px as f32,
+                radius_px as f32,
+                color,
+            ) else {
+                self.keyboard_focus_scroll_node.hide();
+                self.keyboard_focus_pill_node.hide();
+                return;
+            };
+            self.keyboard_focus_surface = Some(KeyboardFocusSurface {
+                width_px,
+                height_px,
+                margin_px,
+                stroke_px,
+                radius_px,
+                color,
+                surface,
+            });
+        }
+        let Some(surface) = self.keyboard_focus_surface.as_ref() else {
+            self.keyboard_focus_scroll_node.hide();
+            self.keyboard_focus_pill_node.hide();
+            return;
+        };
+        let x_px = (left * dpi).round() - margin_px as f32;
+        let y_px = (top * dpi).round() - margin_px as f32;
+        match cell.item {
+            layout::ContentItem::App(_) | layout::ContentItem::Stack(_) => {
+                self.keyboard_focus_pill_node.hide();
+                self.keyboard_focus_scroll_node
+                    .set_content(Some(&surface.surface));
+                self.keyboard_focus_scroll_node
+                    .set_transform(1.0, 1.0, x_px, y_px);
+            }
+            layout::ContentItem::Widget(_) => {
+                self.keyboard_focus_scroll_node.hide();
+                self.keyboard_focus_pill_node
+                    .set_content(Some(&surface.surface));
+                self.keyboard_focus_pill_node
+                    .set_transform(1.0, 1.0, x_px, y_px);
+            }
+            layout::ContentItem::Start | layout::ContentItem::Tray => {
+                self.keyboard_focus_scroll_node.hide();
+                self.keyboard_focus_pill_node.hide();
+            }
+        }
+    }
+}
+
+/// Delay from `ms_into_second` (on the `GetLocalTime` clock) to a moment safely
+/// inside the next second. A wake-up that still lands in the old second just
+/// re-arms for a few milliseconds, so no second is ever skipped.
+#[must_use]
+pub(crate) const fn clock_second_delay_ms(ms_into_second: u32) -> u32 {
+    1000 - (ms_into_second % 1000) + 30
 }

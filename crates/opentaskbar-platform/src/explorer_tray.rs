@@ -29,16 +29,18 @@
 //!      coordinates, which the Win32 toolbar hit-tests like a real click.
 //!
 //! A hidden taskbar, a closed overflow flyout, an off-screen or empty button
-//! rectangle, a missing match, or a UIA timeout all return a non-forwarded
-//! outcome immediately so the caller's framework callbacks and Dock fallback
-//! menu still run. All UIA work happens on a short-lived MTA worker bounded by
+//! rectangle, or a missing match returns a non-forwarded outcome so the
+//! caller's framework callbacks and Dock fallback menu can run. If UIA times
+//! out before dispatch starts, the worker is cancelled before fallback; if
+//! dispatch already started, the caller suppresses its fallback to avoid a
+//! second menu. All UIA work happens on a short-lived MTA worker bounded by
 //! [`FORWARD_TIMEOUT`], so a hung Explorer can never freeze the dock.
 #![cfg(windows)]
 
 use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -63,9 +65,9 @@ use crate::live_tray::process_image_path;
 use crate::win32_helpers::{pt_in_rect, wide};
 
 /// Upper bound the caller waits for the UIA worker before falling back.
-pub const FORWARD_TIMEOUT: Duration = Duration::from_millis(1_500);
+pub const FORWARD_TIMEOUT: Duration = Duration::from_millis(2_500);
 /// UIA connection/transaction timeout, kept below [`FORWARD_TIMEOUT`].
-const UIA_TIMEOUT_MS: u32 = 800;
+const UIA_TIMEOUT_MS: u32 = 1_500;
 /// Labels shorter than this are too generic to identify a tray icon.
 const MIN_KEY_CHARS: usize = 3;
 /// `MK_RBUTTON` key-state flag for the synthesized `WM_RBUTTONDOWN`.
@@ -100,6 +102,9 @@ pub enum ExplorerTrayForward {
     MenuRequested,
     /// A classic tray toolbar received a targeted right-click on the matched button.
     ClickPosted,
+    /// The matched target began handling the request before the wait expired.
+    /// The caller must keep the flyout and must not open a competing fallback.
+    DispatchPending,
     /// No unique, on-screen Explorer tray button matched the target.
     NotFound,
     /// Explorer's tray or UI Automation was unavailable, or the request timed out.
@@ -110,7 +115,38 @@ impl ExplorerTrayForward {
     /// Whether Explorer took over the right-click (callers must not open a second menu).
     #[must_use]
     pub fn is_forwarded(self) -> bool {
-        matches!(self, Self::MenuRequested | Self::ClickPosted)
+        matches!(
+            self,
+            Self::MenuRequested | Self::ClickPosted | Self::DispatchPending
+        )
+    }
+}
+
+const FORWARD_PENDING: u8 = 0;
+const FORWARD_CANCELLED: u8 = 1;
+const FORWARD_DISPATCHING: u8 = 2;
+
+fn begin_forward_dispatch(state: &AtomicU8) -> bool {
+    state
+        .compare_exchange(
+            FORWARD_PENDING,
+            FORWARD_DISPATCHING,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .is_ok()
+}
+
+fn cancel_forward_or_detect_dispatch(state: &AtomicU8) -> bool {
+    match state.compare_exchange(
+        FORWARD_PENDING,
+        FORWARD_CANCELLED,
+        Ordering::AcqRel,
+        Ordering::Acquire,
+    ) {
+        Ok(_) => false,
+        Err(FORWARD_DISPATCHING) => true,
+        Err(_) => false,
     }
 }
 
@@ -322,9 +358,9 @@ fn is_explorer_process(pid: u32) -> bool {
         .is_some_and(|name| name.eq_ignore_ascii_case("explorer.exe"))
 }
 
-/// First visible window of `class` under `parent` (top-level when null) that
-/// belongs to `pid`.
-fn find_owned_window(parent: HWND, class: &str, pid: u32) -> Option<HWND> {
+/// First window of `class` under `parent` (top-level when null) that
+/// belongs to `pid`, optionally requiring visibility.
+fn find_owned_window(parent: HWND, class: &str, pid: u32, require_visible: bool) -> Option<HWND> {
     let class = wide(class);
     let mut candidate: HWND = std::ptr::null_mut();
     loop {
@@ -333,7 +369,7 @@ fn find_owned_window(parent: HWND, class: &str, pid: u32) -> Option<HWND> {
         if candidate.is_null() {
             return None;
         }
-        if window_pid(candidate) == pid && is_visible(candidate) {
+        if window_pid(candidate) == pid && (!require_visible || is_visible(candidate)) {
             return Some(candidate);
         }
     }
@@ -343,7 +379,7 @@ fn collect_toolbars(parent: HWND, out: &mut Vec<usize>) {
     unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> windows_sys::core::BOOL {
         // SAFETY: `lparam` points at the caller's Vec for this synchronous enumeration.
         let out = unsafe { &mut *(lparam as *mut Vec<usize>) };
-        if class_name(hwnd) == TOOLBAR_CLASS && is_visible(hwnd) {
+        if class_name(hwnd) == TOOLBAR_CLASS {
             out.push(hwnd as usize);
         }
         1
@@ -385,24 +421,25 @@ fn discover_explorer_tray() -> Option<ExplorerTray> {
         pid,
         ..ExplorerTray::default()
     };
-    if is_visible(taskbar_hwnd) {
+    // Include Explorer's primary taskbar even when taskbar replacement hides it
+    // via `SW_HIDE`: UIA still exposes the tray buttons and invokes their native
+    // context menus.
+    tray.hosts.push(TrayHost {
+        hwnd: taskbar_hwnd as usize,
+        kind: TrayHostKind::Xaml,
+    });
+    if let Some(notify) = find_owned_window(taskbar_hwnd, TRAY_NOTIFY_CLASS, pid, false) {
         tray.hosts.push(TrayHost {
-            hwnd: taskbar_hwnd as usize,
-            kind: TrayHostKind::Xaml,
+            hwnd: notify as usize,
+            kind: TrayHostKind::Classic,
         });
-        if let Some(notify) = find_owned_window(taskbar_hwnd, TRAY_NOTIFY_CLASS, pid) {
-            tray.hosts.push(TrayHost {
-                hwnd: notify as usize,
-                kind: TrayHostKind::Classic,
-            });
-            collect_toolbars(notify, &mut tray.toolbars);
-        }
+        collect_toolbars(notify, &mut tray.toolbars);
     }
-    for (class, kind) in [
-        (XAML_OVERFLOW_CLASS, TrayHostKind::Xaml),
-        (CLASSIC_OVERFLOW_CLASS, TrayHostKind::Classic),
+    for (class, kind, require_visible) in [
+        (XAML_OVERFLOW_CLASS, TrayHostKind::Xaml, false),
+        (CLASSIC_OVERFLOW_CLASS, TrayHostKind::Classic, true),
     ] {
-        if let Some(hwnd) = find_owned_window(std::ptr::null_mut(), class, pid) {
+        if let Some(hwnd) = find_owned_window(std::ptr::null_mut(), class, pid, require_visible) {
             tray.hosts.push(TrayHost {
                 hwnd: hwnd as usize,
                 kind,
@@ -540,11 +577,41 @@ fn post_toolbar_right_click(toolbars: &[usize], center: POINT) -> ExplorerTrayFo
     ExplorerTrayForward::Unavailable
 }
 
+/// Picks a unique best-ranked button, preferring Windows 11 XAML buttons over
+/// legacy Classic toolbar buttons so a duplicate hidden `ToolbarWindow32` entry
+/// cannot tie with and suppress the live XAML button.
+fn select_preferred_button<'a>(
+    buttons: impl IntoIterator<Item = &'a TrayButton>,
+    keys: &MatchKeys,
+) -> Option<usize> {
+    let items: Vec<&TrayButton> = buttons.into_iter().collect();
+    let xaml_ranks: Vec<_> = items
+        .iter()
+        .map(|button| {
+            (button.kind == TrayHostKind::Xaml)
+                .then(|| keys.rank(&button.label))
+                .flatten()
+        })
+        .collect();
+    if let Some(index) = select_unique_match(&xaml_ranks) {
+        return Some(index);
+    }
+    let classic_ranks: Vec<_> = items
+        .iter()
+        .map(|button| {
+            (button.kind == TrayHostKind::Classic)
+                .then(|| keys.rank(&button.label))
+                .flatten()
+        })
+        .collect();
+    select_unique_match(&classic_ranks)
+}
+
 fn find_and_forward(
     tray: &ExplorerTray,
     keys: &MatchKeys,
     target_pid: u32,
-    cancelled: &AtomicBool,
+    dispatch_state: &AtomicU8,
 ) -> ExplorerTrayForward {
     let Some(_apartment) = ComApartment::mta() else {
         return ExplorerTrayForward::Unavailable;
@@ -566,27 +633,38 @@ fn find_and_forward(
     let Some(buttons) = collect_buttons(&automation, &tray.hosts) else {
         return ExplorerTrayForward::Unavailable;
     };
-    let ranks: Vec<_> = buttons
-        .iter()
-        .map(|(_, button)| keys.rank(&button.label))
-        .collect();
-    let Some((element, button)) = select_unique_match(&ranks).and_then(|index| buttons.get(index))
+    let Some((element, button)) =
+        select_preferred_button(buttons.iter().map(|(_, button)| button), keys)
+            .and_then(|index| buttons.get(index))
     else {
         return ExplorerTrayForward::NotFound;
     };
-    let Some(center) = button
-        .visible_center()
-        .filter(|point| is_on_a_monitor(*point))
-    else {
-        return ExplorerTrayForward::NotFound;
+    // XAML buttons invoke `IUIAutomationElement3::ShowContextMenu` directly and
+    // do not need an on-screen click point (important when `Shell_TrayWnd` is
+    // hidden via `SW_HIDE` and UIA marks its buttons as offscreen). Only
+    // Classic `ToolbarWindow32` hosts require screen-to-client coordinates.
+    let classic_center = match button.kind {
+        TrayHostKind::Xaml => None,
+        TrayHostKind::Classic => {
+            let Some(center) = button
+                .visible_center()
+                .filter(|point| is_on_a_monitor(*point))
+            else {
+                return ExplorerTrayForward::NotFound;
+            };
+            Some(center)
+        }
     };
-    if cancelled.load(Ordering::Acquire) {
+    if dispatch_state.load(Ordering::Acquire) != FORWARD_PENDING {
         return ExplorerTrayForward::Unavailable;
     }
     // Explorer forwards the click to the app, which then opens its popup menu;
     // both need the foreground right the user's click gave this process.
     // SAFETY: grants foreground permission to the verified Explorer process
     // and the target app only.
+    if !begin_forward_dispatch(dispatch_state) {
+        return ExplorerTrayForward::Unavailable;
+    }
     unsafe {
         AllowSetForegroundWindow(tray.pid);
         if target_pid != 0 {
@@ -595,7 +673,12 @@ fn find_and_forward(
     }
     match button.kind {
         TrayHostKind::Xaml => request_context_menu(element),
-        TrayHostKind::Classic => post_toolbar_right_click(&tray.toolbars, center),
+        TrayHostKind::Classic => {
+            let Some(center) = classic_center else {
+                return ExplorerTrayForward::NotFound;
+            };
+            post_toolbar_right_click(&tray.toolbars, center)
+        }
     }
 }
 
@@ -613,25 +696,27 @@ pub fn forward_explorer_tray_context_menu(target: &ExplorerTrayTarget<'_>) -> Ex
     let Some(tray) = discover_explorer_tray() else {
         return ExplorerTrayForward::Unavailable;
     };
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let worker_cancelled = Arc::clone(&cancelled);
+    let dispatch_state = Arc::new(AtomicU8::new(FORWARD_PENDING));
+    let worker_dispatch_state = Arc::clone(&dispatch_state);
     let target_pid = target.pid;
     let (sender, receiver) = mpsc::sync_channel(1);
     let spawned = std::thread::Builder::new()
         .name("opentaskbar-explorer-tray".to_owned())
         .spawn(move || {
-            let outcome = find_and_forward(&tray, &keys, target_pid, &worker_cancelled);
+            let outcome = find_and_forward(&tray, &keys, target_pid, &worker_dispatch_state);
             // The caller may have stopped waiting; a closed channel is expected then.
             let _: Result<(), _> = sender.send(outcome);
         });
     if spawned.is_err() {
         return ExplorerTrayForward::Unavailable;
     }
-    receiver.recv_timeout(FORWARD_TIMEOUT).unwrap_or_else(|_| {
-        // Stop a late worker from opening a menu after the caller's fallback.
-        cancelled.store(true, Ordering::Release);
-        ExplorerTrayForward::Unavailable
-    })
+    match receiver.recv_timeout(FORWARD_TIMEOUT) {
+        Ok(outcome) => outcome,
+        Err(_) if cancel_forward_or_detect_dispatch(&dispatch_state) => {
+            ExplorerTrayForward::DispatchPending
+        }
+        Err(_) => ExplorerTrayForward::Unavailable,
+    }
 }
 
 #[cfg(test)]

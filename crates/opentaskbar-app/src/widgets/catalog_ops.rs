@@ -129,7 +129,6 @@ pub fn setting_value(settings: &DockSettings, key: &str) -> Option<serde_json::V
             | "todoicalurl"
             | "todoicalpollminutes"
             | "privacyindicatorsenabled"
-            | "quickpoweractionsenabled"
             | "wirelessmultibrandenabled"
             | "wirelessdisabledvendors"
             | "islandtogglehotkey"
@@ -139,10 +138,12 @@ pub fn setting_value(settings: &DockSettings, key: &str) -> Option<serde_json::V
             | "dockcontentedgepad"
             | "audiowheelvolume"
             | "volumewheelstep"
-            | "quicksettingswheelvolume"
-            | "quicksettingskeyboardlayout"
             | "mediaplayerflyout"
-            | "mediahidewhenidle" => return None,
+            | "mediahidewhenidle"
+            | "brightnessunison"
+            | "brightnessshowpercent"
+            | "brightnesswheelenabled"
+            | "brightnesswheelstep" => return None,
             // Hot typed fields accessed by widget chip/flyout/layout renderers.
             "weatherunit" => {
                 let name = match settings.weather_unit {
@@ -237,24 +238,6 @@ pub fn volume_wheel_step(settings: &DockSettings) -> u32 {
     u32::try_from(step).unwrap_or(VOLUME_WHEEL_STEP_DEFAULT)
 }
 
-pub const QUICK_SETTINGS_WHEEL_VOLUME_SETTING: &str = "QuickSettingsWheelVolume";
-/// Fine-grained step for the Quick Settings wheel, in volume percent per detent.
-pub const QUICK_SETTINGS_WHEEL_STEP: u32 = 1;
-
-/// Whether wheeling over the Quick Settings volume readout changes the volume (off by default).
-pub fn quick_settings_wheel_volume_enabled(settings: &DockSettings) -> bool {
-    setting_bool(settings, QUICK_SETTINGS_WHEEL_VOLUME_SETTING, false)
-}
-
-/// Settings key of the keyboard-layout section in the Quick Settings flyout.
-pub const QUICK_SETTINGS_KEYBOARD_LAYOUT_SETTING: &str = "QuickSettingsKeyboardLayout";
-
-/// Whether Quick Settings lists the installed keyboard layouts (on by default; the section
-/// only appears when two or more layouts are installed).
-pub fn quick_settings_keyboard_layout_enabled(settings: &DockSettings) -> bool {
-    setting_bool(settings, QUICK_SETTINGS_KEYBOARD_LAYOUT_SETTING, true)
-}
-
 /// Settings key of the opt-in player flyout opened by clicking the Media widget body.
 pub const MEDIA_PLAYER_FLYOUT_SETTING: &str = "MediaPlayerFlyout";
 
@@ -280,6 +263,41 @@ pub fn twitch_channels(settings: &DockSettings) -> Vec<String> {
     super::telemetry::twitch_channels_from_value(
         setting_value(settings, TWITCH_CHANNELS_SETTING).as_ref(),
     )
+}
+
+/// Settings key of the comma-separated / JSON-array Kick channel slugs.
+pub const KICK_CHANNELS_SETTING: &str = "KickChannels";
+
+/// Normalized Kick channel slugs configured by the user (`[a-z0-9_-]{1,32}`, max 12).
+pub fn kick_channels(settings: &DockSettings) -> Vec<String> {
+    super::telemetry::kick_channels_from_value(
+        setting_value(settings, KICK_CHANNELS_SETTING).as_ref(),
+    )
+}
+
+/// Compact chip readout shared by the Direct2D dock chip and Settings card preview.
+pub fn kick_chip_label(
+    configured: bool,
+    live_count: u16,
+    channel_count: u16,
+    primary_viewers: u64,
+    primary_followers: Option<u64>,
+) -> String {
+    if !configured {
+        "—".to_owned()
+    } else if channel_count == 1 {
+        if live_count > 0 {
+            format!("● {}", super::telemetry::format_kick_count(primary_viewers))
+        } else if let Some(followers) = primary_followers {
+            super::telemetry::format_kick_count(followers)
+        } else {
+            "0".to_owned()
+        }
+    } else if live_count > 0 {
+        format!("● {live_count}")
+    } else {
+        "0".to_owned()
+    }
 }
 
 pub fn setting_f64(settings: &DockSettings, key: &str, default: f64) -> f64 {

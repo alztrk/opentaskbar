@@ -3,6 +3,18 @@
 #![allow(unused_imports)]
 use crate::ui::flyout::*;
 
+/// A pressed row of a drag group. It becomes a drag once the pointer moves far
+/// enough; released before that, it is a plain click on `id`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RowDrag {
+    pub(crate) group: u32,
+    pub(crate) id: u32,
+    pub(crate) from: usize,
+    pub(crate) press_y: i32,
+    /// Where the row would land; `None` until the pointer has moved.
+    pub(crate) to: Option<usize>,
+}
+
 pub struct FlyoutState<'a> {
     pub(crate) hwnd: HWND,
     pub(crate) tag: String,
@@ -33,6 +45,7 @@ pub struct FlyoutState<'a> {
     pub(crate) hook: Option<HHOOK>,
     pub(crate) shadow_rings: u8,
     pub(crate) wheel_slider: Option<(u32, f32)>,
+    pub(crate) wheel_any_slider_step: Option<f32>,
     pub(crate) on_secondary: Option<&'a mut dyn FnMut(u32) -> bool>,
     pub(crate) on_live: Option<&'a mut dyn FnMut(LiveEvent) -> LiveOutcome>,
     /// Optional handle woken by a background worker to trigger `LiveEvent::Update`.
@@ -63,6 +76,8 @@ pub struct FlyoutState<'a> {
     /// (stopped once every value settles; no continuous timer while idle).
     pub(crate) hover_anim: bool,
     pub(crate) hover_frame: Instant,
+    /// A pressed row of a drag group, until the button is released.
+    pub(crate) row_drag: Option<RowDrag>,
     /// `(id, track rect, is_seek)` — the third field selects `Seek` vs `Slider` events.
     pub(crate) dragging_slider: Option<(u32, RECT, bool)>,
     /// In-place C2 `TextInput` editor: `(id, buffer)`.

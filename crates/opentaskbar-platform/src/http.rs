@@ -21,11 +21,12 @@ use std::time::Duration;
 use windows_sys::Win32::Networking::WinHttp::{
     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
     WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_ADDREQ_FLAG_REPLACE, WINHTTP_FLAG_SECURE,
-    WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_NEVER,
-    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_RETRY_AFTER, WINHTTP_QUERY_STATUS_CODE,
-    WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
-    WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
-    WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
+    WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP,
+    WINHTTP_OPTION_REDIRECT_POLICY_NEVER, WINHTTP_QUERY_ETAG, WINHTTP_QUERY_FLAG_NUMBER,
+    WINHTTP_QUERY_RETRY_AFTER, WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders,
+    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
+    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+    WinHttpSetOption, WinHttpSetTimeouts, WinHttpWriteData,
 };
 
 use super::win32_helpers::wide;
@@ -135,80 +136,35 @@ pub fn request_with_meta<F: FnMut(&[u8]) -> bool>(
     path: &str,
     method: &str,
     read_retry_after: bool,
-    mut sink: F,
+    sink: F,
 ) -> Option<(u32, Option<u32>)> {
-    let agent = wide(&cfg.agent);
-    let host_w = wide(host);
-    let path_w = wide(path);
-    let verb_w = wide(method);
-    let proxy = if cfg.proxy == Proxy::Automatic {
-        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
-    } else {
-        WINHTTP_ACCESS_TYPE_DEFAULT_PROXY
-    };
-    let [resolve, connect_timeout, send, receive] = cfg.timeouts;
+    request_with_headers(cfg, host, path, method, read_retry_after, false, sink)
+        .map(|(status, retry_after, _)| (status, retry_after))
+}
+
+/// Synchronous WinHTTP request returning `(status, retry_after, etag)` with early-stop streaming.
+pub fn request_with_etag<F: FnMut(&[u8]) -> bool>(
+    cfg: &HttpCfg,
+    host: &str,
+    path: &str,
+    method: &str,
+    sink: F,
+) -> Option<(u32, Option<u32>, Option<String>)> {
+    request_with_headers(cfg, host, path, method, true, true, sink)
+}
+
+fn request_with_headers<F: FnMut(&[u8]) -> bool>(
+    cfg: &HttpCfg,
+    host: &str,
+    path: &str,
+    method: &str,
+    read_retry_after: bool,
+    read_etag: bool,
+    mut sink: F,
+) -> Option<(u32, Option<u32>, Option<String>)> {
+    let handles = open_request(cfg, host, path, method)?;
+    let request = handles.request;
     unsafe {
-        let session = WinHttpOpen(agent.as_ptr(), proxy, std::ptr::null(), std::ptr::null(), 0);
-        if session.is_null() {
-            return None;
-        }
-        WinHttpSetTimeouts(
-            session,
-            resolve as i32,
-            connect_timeout as i32,
-            send as i32,
-            receive as i32,
-        );
-        let connect = WinHttpConnect(session, host_w.as_ptr(), cfg.port, 0);
-        if connect.is_null() {
-            WinHttpCloseHandle(session);
-            return None;
-        }
-        let flags = if cfg.secure { WINHTTP_FLAG_SECURE } else { 0 };
-        let request = WinHttpOpenRequest(
-            connect,
-            verb_w.as_ptr(),
-            path_w.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            std::ptr::null(),
-            flags,
-        );
-        if request.is_null() {
-            WinHttpCloseHandle(connect);
-            WinHttpCloseHandle(session);
-            return None;
-        }
-        if !cfg.follow_redirects {
-            let policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
-            // SAFETY: the open request and DWORD policy buffer stay live for this call.
-            if WinHttpSetOption(
-                request,
-                WINHTTP_OPTION_REDIRECT_POLICY,
-                std::ptr::from_ref(&policy).cast(),
-                size_of::<u32>() as u32,
-            ) == 0
-            {
-                WinHttpCloseHandle(request);
-                WinHttpCloseHandle(connect);
-                WinHttpCloseHandle(session);
-                return None;
-            }
-        }
-        if !cfg.headers.is_empty() {
-            let header_text = cfg
-                .headers
-                .iter()
-                .map(|(key, value)| format!("{key}: {value}\r\n"))
-                .collect::<String>();
-            let header_wide: Vec<u16> = header_text.encode_utf16().collect();
-            WinHttpAddRequestHeaders(
-                request,
-                header_wide.as_ptr(),
-                header_wide.len() as u32,
-                WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE,
-            );
-        }
         let body_ptr = if cfg.body.is_empty() {
             std::ptr::null()
         } else {
@@ -225,7 +181,7 @@ pub fn request_with_meta<F: FnMut(&[u8]) -> bool>(
             0,
         ) != 0
             && WinHttpReceiveResponse(request, std::ptr::null_mut()) != 0;
-        let result = if sent {
+        if sent {
             let mut status = 0u32;
             let mut status_size = size_of::<u32>() as u32;
             WinHttpQueryHeaders(
@@ -252,7 +208,7 @@ pub fn request_with_meta<F: FnMut(&[u8]) -> bool>(
                     Some(retry)
                 } else {
                     let mut text = [0u16; 32];
-                    let mut text_sz = text.len() as u32;
+                    let mut text_sz = std::mem::size_of_val(&text) as u32;
                     (WinHttpQueryHeaders(
                         request,
                         WINHTTP_QUERY_RETRY_AFTER,
@@ -262,11 +218,30 @@ pub fn request_with_meta<F: FnMut(&[u8]) -> bool>(
                         std::ptr::null_mut(),
                     ) != 0)
                         .then(|| {
-                            let len = (text_sz as usize).min(text.len());
+                            let len = ((text_sz as usize) / size_of::<u16>()).min(text.len());
                             String::from_utf16_lossy(&text[..len])
                         })
                         .and_then(|value| parse_retry_after(&value))
                 }
+            } else {
+                None
+            };
+            let etag = if read_etag {
+                let mut text = [0u16; 128];
+                let mut text_sz = (text.len() * size_of::<u16>()) as u32;
+                (WinHttpQueryHeaders(
+                    request,
+                    WINHTTP_QUERY_ETAG,
+                    std::ptr::null(),
+                    text.as_mut_ptr().cast(),
+                    &mut text_sz,
+                    std::ptr::null_mut(),
+                ) != 0)
+                    .then(|| {
+                        let len = ((text_sz as usize) / size_of::<u16>()).min(text.len());
+                        String::from_utf16_lossy(&text[..len]).trim().to_owned()
+                    })
+                    .filter(|value| !value.is_empty() && !value.contains(['\r', '\n']))
             } else {
                 None
             };
@@ -300,14 +275,178 @@ pub fn request_with_meta<F: FnMut(&[u8]) -> bool>(
                     break 'read;
                 }
             }
-            Some((status, retry_after))
+            Some((status, retry_after, etag))
         } else {
             None
-        };
-        WinHttpCloseHandle(request);
-        WinHttpCloseHandle(connect);
-        WinHttpCloseHandle(session);
-        result
+        }
+    }
+}
+
+/// Session, connection and request handles of one request, closed on drop.
+struct RequestHandles {
+    session: *mut core::ffi::c_void,
+    connect: *mut core::ffi::c_void,
+    request: *mut core::ffi::c_void,
+}
+
+impl Drop for RequestHandles {
+    fn drop(&mut self) {
+        // SAFETY: each non-null handle was opened by `open_request` and is closed once.
+        unsafe {
+            for handle in [self.request, self.connect, self.session] {
+                if !handle.is_null() {
+                    WinHttpCloseHandle(handle);
+                }
+            }
+        }
+    }
+}
+
+/// Opens a session, connection and request for `method` on `host`/`path`
+/// with `cfg`'s proxy, timeouts and headers.
+fn open_request(cfg: &HttpCfg, host: &str, path: &str, method: &str) -> Option<RequestHandles> {
+    let agent = wide(&cfg.agent);
+    let host_w = wide(host);
+    let path_w = wide(path);
+    let verb_w = wide(method);
+    let proxy = if cfg.proxy == Proxy::Automatic {
+        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
+    } else {
+        WINHTTP_ACCESS_TYPE_DEFAULT_PROXY
+    };
+    let [resolve, connect_timeout, send, receive] = cfg.timeouts;
+    let mut handles = RequestHandles {
+        session: std::ptr::null_mut(),
+        connect: std::ptr::null_mut(),
+        request: std::ptr::null_mut(),
+    };
+    // SAFETY: every pointer passed is a NUL-terminated UTF-16 buffer that
+    // outlives the call; handles are owned by `handles` and closed on drop.
+    unsafe {
+        handles.session = WinHttpOpen(agent.as_ptr(), proxy, std::ptr::null(), std::ptr::null(), 0);
+        if handles.session.is_null() {
+            return None;
+        }
+        WinHttpSetTimeouts(
+            handles.session,
+            resolve as i32,
+            connect_timeout as i32,
+            send as i32,
+            receive as i32,
+        );
+        handles.connect = WinHttpConnect(handles.session, host_w.as_ptr(), cfg.port, 0);
+        if handles.connect.is_null() {
+            return None;
+        }
+        let flags = if cfg.secure { WINHTTP_FLAG_SECURE } else { 0 };
+        handles.request = WinHttpOpenRequest(
+            handles.connect,
+            verb_w.as_ptr(),
+            path_w.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            flags,
+        );
+        if handles.request.is_null() {
+            return None;
+        }
+        if !cfg.follow_redirects || cfg.secure {
+            let policy = if !cfg.follow_redirects {
+                WINHTTP_OPTION_REDIRECT_POLICY_NEVER
+            } else {
+                WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP
+            };
+            // SAFETY: the open request and DWORD policy buffer stay live for this call.
+            if WinHttpSetOption(
+                handles.request,
+                WINHTTP_OPTION_REDIRECT_POLICY,
+                std::ptr::from_ref(&policy).cast(),
+                size_of::<u32>() as u32,
+            ) == 0
+            {
+                return None;
+            }
+        }
+        if !cfg.headers.is_empty() {
+            let header_text = cfg
+                .headers
+                .iter()
+                .map(|(key, value)| {
+                    format!(
+                        "{key}: {value}
+"
+                    )
+                })
+                .collect::<String>();
+            let header_wide: Vec<u16> = header_text.encode_utf16().collect();
+            WinHttpAddRequestHeaders(
+                handles.request,
+                header_wide.as_ptr(),
+                header_wide.len() as u32,
+                WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE,
+            );
+        }
+    }
+    Some(handles)
+}
+
+/// Sends a request whose `total_len`-byte body is `chunk` repeated, writing
+/// while `keep_going()` holds. Returns the body bytes handed to WinHTTP and,
+/// when the whole body went out, the response status. `cfg.body` is ignored.
+pub fn send_streaming(
+    cfg: &HttpCfg,
+    host: &str,
+    path: &str,
+    method: &str,
+    total_len: u32,
+    chunk: &[u8],
+    mut keep_going: impl FnMut() -> bool,
+) -> (u64, Option<u32>) {
+    let Some(handles) = open_request(cfg, host, path, method) else {
+        return (0, None);
+    };
+    let request = handles.request;
+    let mut written = 0u64;
+    // SAFETY: `request` stays open until `handles` drops at the end of this
+    // function; `chunk` outlives every write that reads it.
+    unsafe {
+        if WinHttpSendRequest(
+            request,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            0,
+            total_len,
+            0,
+        ) == 0
+        {
+            return (0, None);
+        }
+        while written < u64::from(total_len) && !chunk.is_empty() && keep_going() {
+            let len = (u64::from(total_len) - written).min(chunk.len() as u64) as u32;
+            let mut sent = 0u32;
+            if WinHttpWriteData(request, chunk.as_ptr().cast(), len, &mut sent) == 0 || sent == 0 {
+                return (written, None);
+            }
+            written += u64::from(sent);
+        }
+        if written < u64::from(total_len)
+            || WinHttpReceiveResponse(request, std::ptr::null_mut()) == 0
+        {
+            return (written, None);
+        }
+        let mut status = 0u32;
+        let mut status_size = size_of::<u32>() as u32;
+        let queried = WinHttpQueryHeaders(
+            request,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            std::ptr::null(),
+            (&mut status as *mut u32).cast(),
+            &mut status_size,
+            std::ptr::null_mut(),
+        ) != 0;
+        (written, queried.then_some(status))
     }
 }
 

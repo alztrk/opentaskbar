@@ -7,15 +7,35 @@ impl WidgetRuntime {
     /// update path (WS-7 `LiveEvent::Update`) so Clock / Stats / Focus / Countdown / Stopwatch /
     /// NetSpeed show live data instead of a frozen snapshot.
     pub fn live_spec(&mut self, id: &str, settings: &DockSettings, is_dark: bool) -> FlyoutSpec {
+        if id.eq_ignore_ascii_case("calendar") {
+            return crate::widgets::calendar::flyout(settings, is_dark);
+        }
         if let Some(widget) = telemetry::DeveloperWidget::from_id(id) {
             return crate::widgets::developer::flyout(widget, settings);
+        }
+        if let Some(widget) = telemetry::FinanceWidget::from_id(id) {
+            return crate::widgets::finance::flyout(widget, settings, is_dark);
         }
         if let Some(spec) = custom_widgets::flyout(id) {
             return spec;
         }
+        if let Some(analytics) = telemetry::analytics_provider_meta(id) {
+            return self.build_analytics_spec(analytics.id, settings, is_dark);
+        }
         match id {
+            "worldclock" => self.build_worldclock_spec(settings, is_dark),
             "prayer" => self.prayer_flyout(settings),
             "twitch" => self.twitch_flyout(settings),
+            "social_youtube" => self.social_youtube_flyout(settings),
+            "markets" => {
+                let snap = self.markets_snapshot();
+                Self::markets_spec(&snap, self.active_market_symbol(settings), is_dark)
+            }
+            "privacy" => {
+                self.refresh_privacy_now();
+                self.privacy_flyout(is_dark)
+            }
+            "kick" => self.kick_flyout(settings, is_dark),
             "clock" => {
                 self.tick_timers(settings);
                 let info = telemetry::local_clock_info();
@@ -23,17 +43,22 @@ impl WidgetRuntime {
                     info.year,
                     info.month,
                     Some((info.year, info.month, info.day)),
+                    self.reminders.book(),
+                    None,
                 )
             }
             "stats" => {
-                (self.cpu_pct, self.ram_pct) = self.stats.sample();
-                self.stats_uptime = telemetry::system_uptime_string();
+                self.sample_stats(settings, Instant::now());
                 // Keep the cached top-process list: live ticks used to reset it every second.
                 self.build_stats_spec(settings, is_dark)
             }
             "focus" => {
                 self.tick_timers(settings);
                 focus_break::build_focus_flyout(&self.focus.snapshot(), is_dark)
+            }
+            "awake" => {
+                self.tick_timers(settings);
+                awake::build_awake_flyout(&self.awake.snapshot(settings, Instant::now()), is_dark)
             }
             "stopwatch" => {
                 self.tick_timers(settings);
@@ -43,23 +68,48 @@ impl WidgetRuntime {
                 self.tick_timers(settings);
                 self.build_countdown_spec()
             }
-            "netspeed" => {
-                self.poll_speedtest(Instant::now());
-                let mut spec = speedtest::build_speedtest_flyout(
-                    self.speedtest.state(),
-                    self.speedtest.result(),
-                );
-                spec.blocks.insert(
-                    0,
-                    FlyoutBlock::MetricTiles(vec![
-                        (
-                            loc::t("NetworkDownload"),
-                            network_speed_text(self.net.rx_bps),
-                        ),
-                        (loc::t("NetworkUpload"), network_speed_text(self.net.tx_bps)),
-                    ]),
-                );
-                spec
+            "netspeed" => self.netspeed_flyout(settings, is_dark),
+            "filedrop" => self.local_widget_store.lock().map_or_else(
+                |_| FlyoutSpec {
+                    atmosphere: None,
+                    title: loc::t("WidgetFileDrop"),
+                    subtitle: None,
+                    width_dips: 320.0,
+                    blocks: vec![FlyoutBlock::Note(loc::t("LocalWidgetDataError"))],
+                },
+                |store| {
+                    local_widgets::file_drop_spec(
+                        &store,
+                        &local_widgets::FileDropView::default(),
+                        is_dark,
+                    )
+                },
+            ),
+            "clipboardhistory" => self.local_widget_store.lock().map_or_else(
+                |_| FlyoutSpec {
+                    atmosphere: None,
+                    title: loc::t("WidgetClipboard"),
+                    subtitle: None,
+                    width_dips: 440.0,
+                    blocks: vec![FlyoutBlock::Note(loc::t("LocalWidgetDataError"))],
+                },
+                |store| {
+                    local_widgets::clipboard_history_spec(
+                        &store,
+                        &local_widgets::ClipboardHistoryView::default(),
+                        settings.clipboard_history_enabled(),
+                        is_dark,
+                    )
+                },
+            ),
+            "uptime" => self.uptime_flyout(is_dark),
+            "colorpicker" => {
+                let colors = self
+                    .colorpicker
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                colorpicker::build_colorpicker_flyout(&colors, is_dark)
             }
             _ => FlyoutSpec {
                 atmosphere: None,
@@ -156,6 +206,7 @@ impl WidgetRuntime {
 
     /// Builds flyout detail from the cache, falling back to a severity-only snapshot while the
     /// first full fetch is still in flight.
+    #[cfg(test)]
     pub(crate) fn ai_flyout_detail(
         &self,
         id: &str,

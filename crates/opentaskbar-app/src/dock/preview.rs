@@ -41,57 +41,69 @@ use windows_sys::Win32::Graphics::Dwm::{
     DwmUpdateThumbnailProperties,
 };
 use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
-use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetWindowLongPtrW,
-    GetWindowThreadProcessId, HWND_TOPMOST, IDC_ARROW, IDC_HAND, LoadCursorW, PostMessageW,
-    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetCursor, SetWindowPos,
-    ShowWindow, WM_CLOSE, WM_ERASEBKGND, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
-    WM_SETCURSOR, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetForegroundWindow,
+    GetWindowLongPtrW, GetWindowThreadProcessId, HWND_TOP, HWND_TOPMOST, IDC_ARROW, IDC_HAND,
+    IsWindow, LoadCursorW, PostMessageW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_SHOWWINDOW, SetCursor, SetWindowPos, ShowWindow, WM_CLOSE, WM_ERASEBKGND,
+    WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::platform::win32;
 
-type DwmActivateFn = unsafe extern "system" fn(HWND, u32, i32, u32) -> i32;
-type DwmDeactivateFn = unsafe extern "system" fn() -> i32;
-
-// Resolve optional DWM live-preview exports dynamically so linking succeeds against standard
-// Windows SDK `dwmapi.lib`, which does not export these symbols by name.
-fn dwm_live_preview_fns() -> (Option<DwmActivateFn>, Option<DwmDeactivateFn>) {
-    static FNS: OnceLock<(Option<DwmActivateFn>, Option<DwmDeactivateFn>)> = OnceLock::new();
-    *FNS.get_or_init(|| unsafe {
-        let dll: Vec<u16> = "dwmapi.dll\0".encode_utf16().collect();
-        let hmod = GetModuleHandleW(dll.as_ptr());
-        if hmod.is_null() {
-            return (None, None);
-        }
-        let act = GetProcAddress(hmod, c"DwmActivateLivePreview".as_ptr().cast())
-            .map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, DwmActivateFn>(f));
-        let deact = GetProcAddress(hmod, c"DwmDeactivateLivePreview".as_ptr().cast()).map(|f| {
-            std::mem::transmute::<unsafe extern "system" fn() -> isize, DwmDeactivateFn>(f)
-        });
-        (act, deact)
-    })
+// Aero Peek without DWM cloaking: current Windows denies `DWMWA_CLOAK` for
+// windows owned by other processes and no longer exports the undocumented
+// `DwmActivateLivePreview`. Icon hover only raises the target with
+// `SWP_NOACTIVATE` (which cannot cross the foreground window's z-order band);
+// card hover activates the window so single-window apps peek too, and leaving
+// the preview restores the previous foreground window. One peek is active at
+// a time (single hovered popup), so the target/previous pair is thread-local.
+thread_local! {
+    static PEEK_FRONT: std::cell::RefCell<(usize, usize)> =
+        const { std::cell::RefCell::new((0, 0)) };
 }
 
-/// Activates Aero Peek on the first thumbnail's source window when the export is present.
-pub fn activate_live_preview(item: &PreviewItem) -> bool {
-    let Some(f) = dwm_live_preview_fns().0 else {
-        return false;
-    };
-    item.is_current() && unsafe { f(item.hwnd as HWND, 0, 0, 0) == 0 }
-}
-
-pub fn deactivate_live_preview() {
-    if let Some(f) = dwm_live_preview_fns().1 {
-        unsafe {
-            let _ = f();
-        }
+fn raise_window_noactivate(hwnd: HWND) {
+    if hwnd.is_null() || unsafe { IsWindow(hwnd) } == 0 {
+        return;
     }
+    // SAFETY: HWND_TOP without move/size changes only z-order; NOACTIVATE
+    // preserves the current foreground window while making `hwnd` visible
+    // above the other ordinary windows.
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOP,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+}
+
+/// Ends any active Aero Peek (used by the window picker activation path).
+pub fn deactivate_live_preview() {
+    let (target, previous) = PEEK_FRONT.with(|cell| std::mem::take(&mut *cell.borrow_mut()));
+    if previous == 0 || previous == target {
+        return;
+    }
+    let foreground = unsafe { GetForegroundWindow() } as usize;
+    if foreground == target {
+        // Card hover activated the peeked window; hand the foreground back
+        // to the window that was active before the peek began.
+        tracker::activate_window(previous);
+    } else if foreground == previous {
+        // Only raised without activation (icon hover): restore z-order.
+        raise_window_noactivate(previous as HWND);
+    }
+    // Otherwise the user picked another window meanwhile; leave it alone.
 }
 
 /// Honours the user's `HKCU\Software\Microsoft\Windows\DWM\EnableAeroPeek`
@@ -223,6 +235,7 @@ pub struct PreviewPopup {
     overflow_count: usize,
     hovered_card: Option<usize>,
     hovered_close: Option<usize>,
+    live_preview_enabled: bool,
     on_pointer_leave: Box<dyn FnMut()>,
 }
 
@@ -341,10 +354,17 @@ impl PreviewPopup {
             overflow_count: 0,
             hovered_card: None,
             hovered_close: None,
+            live_preview_enabled: false,
             on_pointer_leave: Box::new(on_pointer_leave),
         }));
         set_window_long_ptr(hwnd, GWLP_USERDATA, Rc::as_ptr(&popup) as isize);
         Some(popup)
+    }
+
+    /// Whether hovering a card activates that window's live preview (Aero Peek).
+    /// Resolved once per preview show by the dock (registry read), never per move.
+    pub fn set_live_preview_enabled(&mut self, enabled: bool) {
+        self.live_preview_enabled = enabled;
     }
 
     pub fn set_glass_config(&mut self, config: SpatialGlassConfig) {
@@ -417,7 +437,67 @@ impl PreviewPopup {
         }
     }
 
+    /// Aero Peek by raising the real target window without activating it.
+    ///
+    /// Cross-process cloaking returns `ACCESS_DENIED` on current Windows, so
+    /// instead move the target to the top of its z-order band while leaving
+    /// the foreground window untouched, then put this topmost popup back on
+    /// top. `deactivate_peek` raises the window that was foreground when the
+    /// peek began, restoring the user's previous stacking foreground.
+    pub fn activate_peek(&mut self, item: &PreviewItem) -> bool {
+        if !item.is_current() {
+            return false;
+        }
+        let target = item.hwnd;
+        let target_hwnd = target as HWND;
+        if target == 0 || unsafe { IsWindow(target_hwnd) } == 0 {
+            return false;
+        }
+
+        let already_active = PEEK_FRONT.with(|cell| cell.borrow().0) != 0
+            && PEEK_FRONT.with(|cell| cell.borrow().0) == target;
+        if !already_active {
+            // Switching peek targets (card-to-card hover): keep the original
+            // pre-peek foreground instead of restoring it in between. The
+            // card-hover path activates the new target right after this call.
+            let (old_target, old_previous) =
+                PEEK_FRONT.with(|cell| std::mem::take(&mut *cell.borrow_mut()));
+            let foreground = unsafe { GetForegroundWindow() } as usize;
+            let previous = if old_target != 0 && foreground == old_target && old_previous != 0 {
+                old_previous
+            } else {
+                foreground
+            };
+            PEEK_FRONT.with(|cell| {
+                *cell.borrow_mut() = (target, previous);
+            });
+        }
+
+        raise_window_noactivate(target_hwnd);
+        // The peeked window may itself be in the topmost band; ensure the
+        // thumbnail popup remains above it so the card under the pointer can
+        // still be clicked/closed.
+        // SAFETY: move/size are suppressed and activation is disabled.
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+        true
+    }
+
+    pub fn deactivate_peek(&mut self) {
+        deactivate_live_preview();
+    }
+
     pub fn hide(&mut self) {
+        self.deactivate_peek();
         if !self.visible && self.cards.is_empty() {
             return;
         }
@@ -448,6 +528,7 @@ impl PreviewPopup {
             return;
         }
 
+        self.deactivate_peek();
         self.clear_thumbnails();
         self.is_dark = is_dark;
         let pal = design::active_palette(is_dark);
@@ -766,6 +847,19 @@ impl PreviewPopup {
         if next_card != self.hovered_card || next_close != self.hovered_close {
             self.hovered_card = next_card;
             self.hovered_close = next_close;
+            // Bring the newly hovered card's window to the front as a live
+            // preview, matching the native taskbar thumbnail behavior. The
+            // no-activate raise alone cannot cross the foreground window's
+            // z-order band (single-window apps stayed hidden), so card hover
+            // activates the window; leaving the preview restores focus.
+            if self.live_preview_enabled
+                && let Some(idx) = next_card
+            {
+                let item = self.cards[idx].item.clone();
+                if self.activate_peek(&item) {
+                    tracker::activate_window(item.hwnd);
+                }
+            }
             unsafe {
                 InvalidateRect(self.hwnd, std::ptr::null(), 0);
             }
@@ -845,6 +939,7 @@ impl PreviewPopup {
 
 impl Drop for PreviewPopup {
     fn drop(&mut self) {
+        self.deactivate_peek();
         set_window_long_ptr(self.hwnd, GWLP_USERDATA, 0);
         self.clear_thumbnails();
         self.dcomp_fg = None;

@@ -7,12 +7,13 @@ use super::{
     FLYOUT_CLASS_STYLE, FlyoutBlock, FlyoutEdge, FlyoutOptions, FlyoutSpec, Instant, LiveEvent,
     LiveOutcome, MENU_CLASS_CACHE_TTL, MENU_CLASS_PROBE, MenuClassProbe, POINT, RECT,
     REOPEN_SUPPRESSION_WINDOW, WM_APP_MENU_CANDIDATE, WmCloseAction, anim_interval_for_fps,
-    app_row_targets, blend_rgb, calendar_leading_blanks, calendar_weekday_order, draw_gdi_text,
-    flyout_available_height, flyout_origin, format_clock, is_native_menu_class, layout_flyout,
-    live_tick_allowed, live_tick_tag, pack_point, post_menu_candidate,
-    preserve_calendar_navigation, pt_in_rect, record_closed, resolve_live_outcome,
-    should_suppress_reopen, stays_open_for_external_menu, suppression_window_hit, unpack_point,
-    weekday_short_label, wm_close_action,
+    app_row_targets, blend_rgb, block_height_px_for_width, calendar_leading_blanks,
+    calendar_weekday_order, draw_gdi_text, flyout_available_height, flyout_origin, format_clock,
+    is_native_menu_class, layout_flyout, live_tick_allowed, live_tick_tag, pack_point,
+    post_menu_candidate, preserve_calendar_navigation, pt_in_rect, record_closed,
+    resolve_live_outcome, should_suppress_reopen, stays_open_for_external_menu,
+    suppression_window_hit, text_area_height_px, unpack_point, weekday_short_label,
+    wm_close_action,
 };
 use windows_sys::Win32::Graphics::Gdi::{CreateCompatibleDC, DeleteDC};
 use windows_sys::Win32::UI::WindowsAndMessaging::{WM_CLOSE, WM_KEYDOWN, WM_PAINT};
@@ -209,9 +210,17 @@ fn c2_blocks_have_the_agreed_field_signatures() {
             label: "Minutes".to_owned(),
             value: "5".to_owned(),
             numeric: true,
+            password: false,
             min: 1.0,
             max: 1440.0,
         },
+        FlyoutBlock::TextArea {
+            id: 14,
+            label: "Note body".to_owned(),
+            value: "First line\nSecond line".to_owned(),
+            max_chars: 10_000,
+        },
+        FlyoutBlock::Paragraph("A wrapped note preview.".to_owned()),
         FlyoutBlock::Chart {
             label: "Network".to_owned(),
             series: vec![("Down".to_owned(), vec![0.2, 0.7, 0.4])],
@@ -226,6 +235,7 @@ fn c2_blocks_have_the_agreed_field_signatures() {
         },
         FlyoutBlock::IconBar {
             buttons: vec![(13, "Reset".to_owned(), 0xE72C, false)],
+            columns: 4,
         },
     ];
     let spec = FlyoutSpec {
@@ -244,6 +254,7 @@ fn c2_blocks_have_the_agreed_field_signatures() {
             .any(|t| t.id == 11 && t.is_slider && t.is_seek)
     );
     assert!(targets.iter().any(|t| t.id == 12 && t.is_text));
+    assert!(targets.iter().any(|t| t.id == 14 && t.is_text));
     assert!(
         targets
             .iter()
@@ -263,6 +274,17 @@ fn c2_blocks_have_the_agreed_field_signatures() {
         _ => panic!("wrong event"),
     }
     assert_eq!(format_clock(125), "2:05");
+}
+
+#[test]
+fn multiline_blocks_reserve_wrapped_content_and_editor_targets() {
+    let short = FlyoutBlock::Paragraph("Short".to_owned());
+    let long =
+        FlyoutBlock::Paragraph("A longer note preview that wraps across several lines.".repeat(8));
+    assert!(
+        block_height_px_for_width(&long, 1.0, 250) > block_height_px_for_width(&short, 1.0, 250)
+    );
+    assert!(text_area_height_px("line one\nline two", 1.0, 250) >= 102);
 }
 
 #[test]
@@ -573,6 +595,7 @@ fn redesigned_flyout_blocks_layout_without_truncation() {
                 buttons: (100..108)
                     .map(|id| (id, format!("Btn {id}"), 0xE713, false))
                     .collect(),
+                columns: 4,
             },
         ],
     };
@@ -687,6 +710,7 @@ fn live_tick_keeps_the_navigated_calendar_month() {
             next_month_id: 4,
             next_year_id: 5,
             day_id_base: 100,
+            marked_cells: 0,
         };
     let current = FlyoutSpec {
         atmosphere: None,
@@ -996,4 +1020,204 @@ fn wheel_stepping_clamps_and_ignores_no_op_moves() {
         Some((10, 0.01))
     );
     assert_eq!(FlyoutOptions::default().wheel_slider, None);
+    assert_eq!(
+        FlyoutOptions::default()
+            .with_wheel_any_slider(0.05)
+            .wheel_any_slider_step,
+        Some(0.05)
+    );
+    assert_eq!(FlyoutOptions::default().wheel_any_slider_step, None);
+}
+
+#[test]
+fn brightness_slider_layout_keyboard_and_wheel_dispatch() {
+    use super::{
+        KeyboardTargetAction, block_height_px_for_width, brightness_slider_height_px,
+        keyboard_target_action, layout_flyout, wheel_slider_dispatch,
+    };
+
+    let dpi = 1.25_f32;
+    let supported_block = FlyoutBlock::BrightnessSlider {
+        slider_id: 100,
+        name: "Built-in Display".to_owned(),
+        badge: Some("Primary".to_owned()),
+        value_text: "60%".to_owned(),
+        ratio: 0.6,
+        is_internal: true,
+        supported: true,
+        unavailable_hint: None,
+    };
+    let unsupported_block = FlyoutBlock::BrightnessSlider {
+        slider_id: 101,
+        name: "External HDMI".to_owned(),
+        badge: None,
+        value_text: "—".to_owned(),
+        ratio: 0.0,
+        is_internal: false,
+        supported: false,
+        unavailable_hint: Some("DDC/CI unavailable".to_owned()),
+    };
+
+    // Height parity between block_height_px_for_width and brightness_slider_height_px
+    assert_eq!(
+        block_height_px_for_width(&supported_block, dpi, 320),
+        brightness_slider_height_px(true, dpi)
+    );
+    assert_eq!(
+        block_height_px_for_width(&unsupported_block, dpi, 320),
+        brightness_slider_height_px(false, dpi)
+    );
+    assert!(brightness_slider_height_px(true, dpi) > brightness_slider_height_px(false, dpi));
+
+    let spec = FlyoutSpec {
+        atmosphere: None,
+        title: "Display brightness".to_owned(),
+        subtitle: None,
+        width_dips: 320.0,
+        blocks: vec![supported_block, unsupported_block],
+    };
+    let (_, _, targets) = layout_flyout(&spec, (320.0 * dpi).round() as i32, dpi);
+    // Only the supported card registers a slider HitTarget; unsupported is non-interactive
+    assert_eq!(targets.len(), 1);
+    assert!(targets[0].is_slider);
+    assert_eq!(targets[0].id, 100);
+
+    // Keyboard Right arrow steps supported BrightnessSlider ratio by +0.05
+    match keyboard_target_action(targets[0], super::VK_RIGHT, &spec, true) {
+        Some(KeyboardTargetAction::Adjust {
+            id: 100,
+            ratio,
+            seek: false,
+        }) => assert!((ratio - 0.65).abs() < 1e-6, "expected ~0.65, got {ratio}"),
+        other => panic!("unexpected keyboard action: {other:?}"),
+    }
+
+    // wheel_any_slider_step dispatches any hovered slider id
+    assert_eq!(
+        wheel_slider_dispatch(Some(targets[0]), None, Some(0.05)),
+        Some((100, 0.05))
+    );
+    assert_eq!(wheel_slider_dispatch(None, None, Some(0.05)), None);
+}
+
+#[test]
+fn flyout_width_keeps_requested_440_and_small_widths_within_work_area() {
+    use super::resolve_flyout_width_px;
+    // A 440 DIP request is honored when the work area is wide enough, at any DPI.
+    assert_eq!(resolve_flyout_width_px(440.0, 4000, 1.0), 440);
+    assert_eq!(resolve_flyout_width_px(440.0, 4000, 1.5), 660);
+    // Small flyouts are never enlarged.
+    assert_eq!(resolve_flyout_width_px(280.0, 4000, 1.0), 280);
+    // The monitor work area is the only reason to shrink below the request.
+    assert_eq!(resolve_flyout_width_px(440.0, 400, 1.0), 400);
+    // Invalid input degrades to the minimum instead of a zero or NaN width.
+    assert_eq!(resolve_flyout_width_px(f32::NAN, 4000, 1.0), 240);
+}
+
+#[test]
+fn app_row_targets_reserve_only_present_actions_and_stay_disjoint() {
+    use super::app_row_targets_for;
+    let full = app_row_targets_for(10, 410, 0, 1.0, true, true);
+    let pin_only = app_row_targets_for(10, 410, 0, 1.0, false, false);
+    // Without stop/close the main target grows by 70 DIP and the pin sits at the edge.
+    assert_eq!(pin_only[1].right, 410);
+    assert_eq!(pin_only[0].right - full[0].right, 70);
+    assert_eq!(pin_only[2].right - pin_only[2].left, 0);
+    for rects in [full, pin_only] {
+        assert!(rects[0].right <= rects[1].left);
+    }
+}
+
+#[test]
+fn shared_bar_widths_never_overflow_content_width() {
+    use super::{button_bar_item_width, icon_bar_item_width};
+    for content_w in [60, 120, 300] {
+        let bw = button_bar_item_width(content_w, 5, 6);
+        assert!(bw * 5 + 6 * 4 <= content_w);
+        let iw = icon_bar_item_width(content_w, 4, 6);
+        assert!(iw >= 1);
+        assert!(iw * 4 + 6 * 3 <= content_w);
+    }
+    assert_eq!(button_bar_item_width(306, 3, 6), 98);
+}
+
+#[test]
+fn single_series_chart_reclaims_the_legend_band() {
+    use super::chart_height_px;
+    assert!(chart_height_px(1, 1.0) < chart_height_px(2, 1.0));
+}
+
+#[test]
+fn check_rows_get_a_tick_target_and_a_draggable_row_target() {
+    let row = |n: u32| FlyoutBlock::CheckRow {
+        id: 200 + n,
+        check_id: 300 + n,
+        delete_id: 400 + n,
+        group: 1,
+        text: format!("item {n}"),
+        done: n == 0,
+        active: false,
+    };
+    let spec = FlyoutSpec {
+        atmosphere: None,
+        title: String::new(),
+        subtitle: None,
+        width_dips: 300.0,
+        blocks: vec![row(0), row(1), row(2)],
+    };
+    let (_, _, targets) = layout_flyout(&spec, 300, 1.0);
+    let ids: Vec<(u32, Option<u32>)> = targets.iter().map(|t| (t.id, t.drag_group)).collect();
+    assert_eq!(
+        ids,
+        [
+            (300, None),
+            (400, None),
+            (200, Some(1)),
+            (301, None),
+            (401, None),
+            (201, Some(1)),
+            (302, None),
+            (402, None),
+            (202, Some(1)),
+        ]
+    );
+    // Row, delete button and tick box sit side by side, left to right.
+    assert_eq!(targets[2].rect.right, targets[1].rect.left);
+    assert_eq!(targets[1].rect.right, targets[0].rect.left);
+    assert_eq!(super::layout::group_rows(&targets, 1).len(), 3);
+    assert_eq!(super::layout::group_rows(&targets, 2).len(), 0);
+}
+
+#[test]
+fn a_dragged_row_lands_past_the_rows_whose_middle_it_crosses() {
+    use super::{reorder_drop_index, reorder_line_y};
+    // Three 40 px rows, 4 px apart.
+    let rows = [(0, 40), (44, 84), (88, 128)];
+    // Dragging the first row down.
+    assert_eq!(reorder_drop_index(&rows, 0, 10), 0);
+    assert_eq!(reorder_drop_index(&rows, 0, 70), 1);
+    assert_eq!(reorder_drop_index(&rows, 0, 500), 2);
+    // Dragging the last row up.
+    assert_eq!(reorder_drop_index(&rows, 2, 100), 2);
+    assert_eq!(reorder_drop_index(&rows, 2, 50), 1);
+    assert_eq!(reorder_drop_index(&rows, 2, -20), 0);
+    // The line sits in the gap the row would drop into.
+    assert_eq!(reorder_line_y(&rows, 0, 0, 4), None);
+    assert_eq!(reorder_line_y(&rows, 0, 2, 4), Some(130));
+    assert_eq!(reorder_line_y(&rows, 2, 0, 4), Some(-2));
+    assert_eq!(reorder_line_y(&rows, 2, 1, 4), Some(42));
+    assert_eq!(reorder_line_y(&rows, 0, 3, 4), None);
+}
+
+#[test]
+fn a_long_check_row_grows_so_its_whole_text_shows() {
+    use super::layout::check_row_height_px;
+    let short = check_row_height_px("milk", 1.0, 268);
+    let long = check_row_height_px(
+        &"OpenTaskbar'ı geliştir ve sorunlarını çöz, sonra PR aç ".repeat(2),
+        1.0,
+        268,
+    );
+    assert_eq!(short, 38);
+    assert!(long > short);
 }

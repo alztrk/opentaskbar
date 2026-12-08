@@ -270,3 +270,71 @@ fn store_build_never_registers_a_shell_tray_wnd_class() {
     };
     assert_eq!(registered, 0, "store build must not register Shell_TrayWnd");
 }
+
+#[cfg(not(feature = "store"))]
+#[test]
+fn reassert_trigger_accepts_foreground_and_reorder_from_explorer() {
+    assert!(is_reassert_trigger(
+        spy::EVENT_SYSTEM_FOREGROUND,
+        0,
+        0x55,
+        0x10
+    ));
+    assert!(is_reassert_trigger(spy::EVENT_OBJECT_REORDER, -4, 0, 0x10));
+}
+
+#[cfg(not(feature = "store"))]
+#[test]
+fn reassert_trigger_accepts_show_only_for_the_explorer_tray_window() {
+    assert!(is_reassert_trigger(
+        spy::EVENT_OBJECT_SHOW,
+        spy::OBJID_WINDOW,
+        0x10,
+        0x10
+    ));
+    // File Explorer menus / tooltips in the same process.
+    assert!(!is_reassert_trigger(
+        spy::EVENT_OBJECT_SHOW,
+        spy::OBJID_WINDOW,
+        0x77,
+        0x10
+    ));
+    // Caret / child objects of the tray itself.
+    assert!(!is_reassert_trigger(spy::EVENT_OBJECT_SHOW, -8, 0x10, 0x10));
+    // Unknown tray handle must never match a null event hwnd.
+    assert!(!is_reassert_trigger(
+        spy::EVENT_OBJECT_SHOW,
+        spy::OBJID_WINDOW,
+        0,
+        0
+    ));
+    // Hide / destroy do not raise anything above the spy.
+    assert!(!is_reassert_trigger(0x8003, spy::OBJID_WINDOW, 0x10, 0x10));
+}
+
+#[cfg(not(feature = "store"))]
+#[test]
+fn spy_needs_raise_only_when_another_tray_window_is_on_top() {
+    // Explorer re-raised its taskbar above the spy (the observed bug).
+    assert!(spy_needs_raise(0x10, 0x20));
+    // Spy still owns the slot `Shell_NotifyIconW` delivers to.
+    assert!(!spy_needs_raise(0x20, 0x20));
+    // No tray window found or spy not created yet.
+    assert!(!spy_needs_raise(0, 0x20));
+    assert!(!spy_needs_raise(0x10, 0));
+}
+
+#[cfg(not(feature = "store"))]
+#[test]
+fn reassert_budget_caps_a_burst_and_recovers_after_the_window() {
+    use std::time::{Duration, Instant};
+
+    let mut budget = ReassertBudget::default();
+    let t0 = Instant::now();
+    for i in 0..spy::REASSERT_BURST_MAX {
+        assert!(budget.allow(t0 + Duration::from_millis(u64::from(i))));
+    }
+    assert!(!budget.allow(t0 + Duration::from_millis(500)));
+    assert!(budget.allow(t0 + spy::REASSERT_BURST_WINDOW));
+    assert!(budget.allow(t0 + spy::REASSERT_BURST_WINDOW + Duration::from_millis(1)));
+}

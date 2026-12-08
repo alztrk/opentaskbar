@@ -2,6 +2,12 @@
 #![allow(clippy::struct_excessive_bools)]
 use crate::widgets::*;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetworkPickerFocus {
+    Wifi,
+    Bluetooth,
+}
+
 /// Result of a direct left-click on a dock widget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DirectClickOutcome {
@@ -9,6 +15,7 @@ pub enum DirectClickOutcome {
     Failed,
     SettingsChanged,
     OpenFlyout,
+    OpenNetworkFlyout(NetworkPickerFocus),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -25,6 +32,46 @@ pub struct IslandDetailAction {
     pub primary: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IslandStatsMetricKind {
+    Cpu,
+    Memory,
+    Gpu,
+    GpuTemperature,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct IslandStatsMetric {
+    pub kind: IslandStatsMetricKind,
+    pub label: String,
+    pub value: String,
+    pub ratio: Option<f32>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct IslandStatsProcessMemory {
+    pub name: String,
+    pub value: String,
+    pub ratio: Option<f32>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum IslandStatsProcesses {
+    Ready(Vec<IslandStatsProcessMemory>),
+    Loading,
+    Empty,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct IslandStatsDetail {
+    pub metrics: Vec<IslandStatsMetric>,
+    pub processes_title: String,
+    pub process_memory_label: String,
+    pub processes: IslandStatsProcesses,
+    pub process_status_message: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct IslandDetailSpec {
     pub widget_id: String,
@@ -34,6 +81,7 @@ pub struct IslandDetailSpec {
     pub rows: Vec<IslandDetailRow>,
     pub actions: Vec<IslandDetailAction>,
     pub has_full_flyout: bool,
+    pub stats: Option<IslandStatsDetail>,
 }
 
 pub struct AudioDetailCache {
@@ -60,11 +108,15 @@ pub struct TooltipTextCache {
 pub fn tooltip_settings_key(settings: &DockSettings) -> String {
     format!(
         "{}|{:?}|{}|{}|{}",
+        "{}|{:?}|{}|{}|{}|{}|{}",
         settings.weather_city,
         weather_unit(settings),
         setting_str(settings, "WeatherUnit").unwrap_or_default(),
         setting_str(settings, "AudioOutputDevice").unwrap_or_default(),
         twitch_channels(settings).join(",")
+        settings.brightness_unison(),
+        settings.youtube_channel_id,
+        settings.markets_primary_symbol
     )
 }
 
@@ -113,9 +165,24 @@ pub struct WidgetRuntime {
     pub(crate) storage_width: f32,
     pub(crate) bt_width: f32,
     pub(crate) prayer_width: f32,
+    pub(crate) brightness_width: f32,
+    /// Lazy async multi-monitor brightness controller (zero background threads until used).
+    pub(crate) brightness: Arc<brightness::BrightnessController>,
+    /// Active wakeup handle while the `brightness` flyout is open.
+    pub(crate) brightness_live_update: Arc<Mutex<Option<flyout::LiveUpdateHandle>>>,
+    /// Accumulated mouse-wheel delta for brightness stepping (`120` = one configured step).
+    pub(crate) brightness_wheel_remainder: i32,
+    pub(crate) last_brightness_poll: Option<Instant>,
+    pub(crate) privacy_width: f32,
+    /// Cached hardware microphone + ConsentStore active mic/cam app snapshot (polled every ~2.5 s
+    /// strictly while the Privacy Guard widget is enabled).
+    pub(crate) privacy: telemetry::PrivacySnapshot,
+    pub(crate) privacy_last_poll: Option<Instant>,
     /// Rolling 10-sample throughput history (bytes/sec) for the NetSpeed sparkline chip.
     pub(crate) net_down_history: VecDeque<u64>,
     pub(crate) net_up_history: VecDeque<u64>,
+    /// Local minute of day when the current Received / Sent totals started.
+    pub(crate) net_session_since: Option<u32>,
     pub(crate) audio_vol: u32,
     pub(crate) audio_muted: bool,
     /// Accumulated wheel delta for 120-delta = 5% volume steps.
@@ -133,6 +200,8 @@ pub struct WidgetRuntime {
     pub(crate) countdown_remaining_secs: u64,
     /// Shared focus/break session (chip, flyout and island see the same state).
     pub(crate) focus: SharedFocusSession,
+    /// Keep Awake session and its thread-affine OS power request (dock UI thread only).
+    pub(crate) awake: awake::AwakeController,
     /// Legacy mirror kept in sync for callers that read these directly.
     pub(crate) focus_running: bool,
     pub(crate) focus_preset_mins: u64,
@@ -140,14 +209,33 @@ pub struct WidgetRuntime {
     pub(crate) focus_completed: u32,
     /// Tokenless Twitch live state. Empty until the widget is enabled and configured.
     pub(crate) twitch: Arc<Mutex<telemetry::TwitchCache>>,
+    /// Zero-login Kick live & follower state. Empty until enabled and configured.
+    pub(crate) kick: Arc<Mutex<telemetry::KickCache>>,
+    /// Live-update handle of the open Kick flyout (`None` once dismissed).
+    pub(crate) kick_live_update: Arc<Mutex<Option<flyout::LiveUpdateHandle>>>,
     pub(crate) weather: Arc<Mutex<telemetry::WeatherCache>>,
     pub(crate) weather_last_city: String,
     pub(crate) weather_fail_count: u32,
     pub(crate) weather_retry_at: Option<Instant>,
+    pub(crate) currency: Arc<Mutex<telemetry::CurrencyCache>>,
+    pub(crate) crypto: Arc<Mutex<telemetry::CryptoCache>>,
+    pub(crate) stock_market: Arc<Mutex<telemetry::StockMarketCache>>,
+    pub(crate) git_status: Arc<Mutex<telemetry::GitStatusCache>>,
+    pub(crate) github_activity: Arc<Mutex<telemetry::GitHubActivityCache>>,
+    pub(crate) github_activity_alert_repository: Option<String>,
+    pub(crate) github_activity_alert_account: Option<String>,
+    pub(crate) github_activity_alert_credential_revision: Option<u32>,
+    pub(crate) github_activity_alert_review_count: Option<u32>,
+    pub(crate) email_activity: Arc<Mutex<telemetry::EmailActivityCache>>,
     /// Enabled Prayer widget state. The struct itself is tiny; its contents stay
     /// `None`/default until the widget is enabled and configured, so no thread,
     /// timer, cache read or allocation happens before that.
     pub(crate) prayer: std::sync::LazyLock<Arc<Mutex<telemetry::PrayerRuntime>>>,
+    /// Site Uptime Monitor sweep cache; stays empty (zero network traffic) until
+    /// the widget is enabled with at least one configured endpoint URL.
+    pub(crate) uptime: std::sync::LazyLock<Arc<Mutex<telemetry::UptimeCache>>>,
+    /// Eyedropper Color Picker picks (newest first), lazily loaded from disk.
+    pub(crate) colorpicker: std::sync::LazyLock<colorpicker::SharedPickedColors>,
     /// Live-update handle of the open Prayer flyout (`is_closed()` once dismissed).
     pub(crate) prayer_live_update:
         std::sync::LazyLock<Arc<Mutex<Option<flyout::LiveUpdateHandle>>>>,
@@ -158,6 +246,15 @@ pub struct WidgetRuntime {
     /// Earliest automatic prayer transaction retry (back-off while offline); manual
     /// refreshes ignore it.
     pub(crate) prayer_retry_at: Option<Instant>,
+    /// Lazy Markets cache (zero allocation and zero network requests until enabled).
+    pub(crate) markets: std::sync::LazyLock<Arc<Mutex<telemetry::MarketsCache>>>,
+    /// Live-update handle of the open Markets flyout (`is_closed()` once dismissed).
+    pub(crate) markets_live_update:
+        std::sync::LazyLock<Arc<Mutex<Option<flyout::LiveUpdateHandle>>>>,
+    /// Session-local symbol override cycled by middle-click or flyout switcher.
+    pub(crate) markets_selected_symbol: Option<telemetry::MarketSymbol>,
+    /// Last persisted `markets_primary_symbol`; a Settings change resets the session override.
+    pub(crate) markets_last_pinned: String,
     pub(crate) bt_battery: Arc<Mutex<telemetry::BluetoothBatteryCache>>,
     /// Revision-gated cache of the rendered `(name, percent)` Bluetooth HUD rows, so the
     /// 400 ms visibility tick clones the existing Vec instead of re-locking, re-labelling
@@ -175,12 +272,17 @@ pub struct WidgetRuntime {
     pub(crate) last_wb_poll: Option<Instant>,
     pub(crate) notified_low_bt: HashSet<String>,
     pub(crate) ai_usage: Arc<Mutex<telemetry::AiUsageCache>>,
+    pub(crate) social: Arc<Mutex<telemetry::SocialCache>>,
     /// Full `ai_fetch_full` payloads keyed by provider id. Never rendered as `default()`: the
     /// flyout reads the last successfully fetched spend / breakdown / reset / plan / limit data.
     pub(crate) ai_full: Arc<Mutex<HashMap<String, (Instant, telemetry::AiFullDetail)>>>,
     pub(crate) ai_full_in_flight: Arc<Mutex<HashSet<String>>>,
     /// Earliest automatic retry after a failed full-detail fetch, keyed by provider id.
     pub(crate) ai_full_retry_at: Arc<Mutex<HashMap<String, Instant>>>,
+    /// Shared cache for opt-in Developer analytics widgets (Plausible, DataFast, Dub).
+    pub(crate) analytics: Arc<Mutex<telemetry::AnalyticsCache>>,
+    /// Live-update handle of an open analytics flyout so background refreshes repaint immediately.
+    pub(crate) analytics_live_update: Arc<Mutex<Option<flyout::LiveUpdateHandle>>>,
     pub(crate) media_session: Arc<Mutex<telemetry::MediaSessionSnapshot>>,
     /// Revision-gated ambient color palette extracted from `media_session.cover_pixels`.
     pub(crate) media_palette: Mutex<media_ambient::AmbientPaletteCache>,
@@ -194,13 +296,30 @@ pub struct WidgetRuntime {
     pub(crate) media_last_present: Option<Instant>,
     /// Coalesced media seek queue: at most one WinRT seek in flight, latest target wins.
     pub(crate) media_seek: telemetry::SeekCoalescer,
+    /// Last non-empty media session identity observed in `sync_media_timeline`; used to detect
+    /// real track/session transitions without clearing pending seeks on transient empty samples.
+    pub(crate) last_media_session_identity: String,
     /// Monotonic epoch backing every `MediaTimeline` timestamp.
     pub(crate) timeline_epoch: Instant,
     /// 1 s TTL cache for disk / keyboard reads made by chip renderers on every VSync.
     pub(crate) poll_snapshot: WidgetPollSnapshot,
+    /// User-owned note and task records. Loading and writes happen outside render callbacks.
+    pub(crate) local_widget_store: Mutex<super::local_widgets::LocalWidgetStore>,
     /// Multi-stream NetSpeed test controller.
     pub(crate) speedtest: SpeedTestController,
-    pub(crate) speedtest_started_at: Option<Instant>,
+    /// LibreSpeed servers for the NetSpeed flyout's server picker.
+    pub(crate) speedtest_servers: speedtest::SpeedTestServerList,
+    /// Calendar day reminders and the next one due.
+    pub(crate) reminders: super::reminders::ReminderService,
+    /// Hardware summary loaded once in the background when the System Stats
+    /// flyout opens (CPU and primary GPU model names for the 2x2 cards).
+    pub(crate) system_info: Arc<Mutex<Option<super::system_info::SystemInfo>>>,
+    pub(crate) system_info_loading: Arc<AtomicBool>,
+    pub(crate) shutdown_timer: super::shutdown_timer::ShutdownTimer,
+    /// Sticky Notes, read once the widget is enabled.
+    pub(crate) sticky_notes: super::sticky_notes::NoteService,
+    /// Per-application traffic from the optional elevated network monitor.
+    pub(crate) net_monitor: NetMonitorClient,
     /// Shared hover intent coordinator (WS-D calls the pub API from its mouse handlers).
     pub hover: WidgetHoverCoordinator,
     pub(crate) night_light_on: bool,
@@ -239,6 +358,8 @@ pub struct WidgetRuntime {
     pub(crate) keyboard_layouts_cache: Option<KeyboardLayoutsCache>,
     /// Lazy N6 Synced Lyrics cache (`None` unless `media_lyrics_enabled` is true).
     pub(crate) lyrics: Option<Box<lyrics::LyricsCache>>,
+    /// Active pinned city ID for the offline World Clock chip/flyout.
+    pub(crate) worldclock_active_id: Option<String>,
     /// Enable-bitmask of the release-managed widgets seen by the last release pass (`None`
     /// before the first pass). A settings reload that turns a widget off changes this mask and
     /// releases that widget's retained buffers.
@@ -283,8 +404,17 @@ impl WidgetRuntime {
             storage_width: 124.0,
             bt_width: 78.0,
             prayer_width: 152.0,
+            brightness_width: brightness_width_dips(settings.brightness_show_percent()),
+            brightness: Arc::new(brightness::BrightnessController::new()),
+            brightness_live_update: Arc::new(Mutex::new(None)),
+            brightness_wheel_remainder: 0,
+            last_brightness_poll: None,
+            privacy_width: 132.0,
+            privacy: telemetry::PrivacySnapshot::default(),
+            privacy_last_poll: None,
             net_down_history: VecDeque::new(),
             net_up_history: VecDeque::new(),
+            net_session_since: None,
             audio_vol: 50,
             audio_muted: false,
             volume_wheel_remainder: 0,
@@ -298,20 +428,41 @@ impl WidgetRuntime {
             countdown_total_secs: countdown_default_secs,
             countdown_remaining_secs: countdown_default_secs,
             focus: SharedFocusSession::default(),
+            awake: awake::AwakeController::default(),
             focus_running: false,
             focus_preset_mins: 25,
             focus_remaining_secs: 25 * 60,
             focus_completed: 0,
             twitch: Arc::new(Mutex::new(telemetry::TwitchCache::default())),
+            kick: Arc::new(Mutex::new(telemetry::KickCache::default())),
+            kick_live_update: Arc::new(Mutex::new(None)),
             weather: Arc::new(Mutex::new(telemetry::WeatherCache::default())),
             weather_last_city: String::new(),
             weather_fail_count: 0,
             weather_retry_at: None,
+            currency: Arc::new(Mutex::new(telemetry::CurrencyCache::default())),
+            crypto: Arc::new(Mutex::new(telemetry::CryptoCache::default())),
+            stock_market: Arc::new(Mutex::new(telemetry::StockMarketCache::default())),
+            git_status: Arc::new(Mutex::new(telemetry::GitStatusCache::default())),
+            github_activity: Arc::new(Mutex::new(telemetry::GitHubActivityCache::default())),
+            github_activity_alert_repository: None,
+            github_activity_alert_account: None,
+            github_activity_alert_credential_revision: None,
+            github_activity_alert_review_count: None,
+            email_activity: Arc::new(Mutex::new(telemetry::EmailActivityCache::default())),
             prayer: std::sync::LazyLock::new(Default::default),
             prayer_live_update: std::sync::LazyLock::new(Default::default),
+            uptime: std::sync::LazyLock::new(|| {
+                Arc::new(Mutex::new(telemetry::UptimeCache::default()))
+            }),
+            colorpicker: std::sync::LazyLock::new(colorpicker::picked_colors_shared),
             prayer_last_key: None,
             pending_prayer_reminder: None,
             prayer_retry_at: None,
+            markets: std::sync::LazyLock::new(Default::default),
+            markets_live_update: std::sync::LazyLock::new(Default::default),
+            markets_selected_symbol: None,
+            markets_last_pinned: settings.markets_primary_symbol.clone(),
             bt_battery: Arc::new(Mutex::new(telemetry::BluetoothBatteryCache::default())),
             bt_summary_pairs: Mutex::new(None),
             wb_generation: Arc::new(AtomicU64::new(0)),
@@ -320,19 +471,30 @@ impl WidgetRuntime {
             last_wb_poll: None,
             notified_low_bt: HashSet::new(),
             ai_usage: Arc::new(Mutex::new(telemetry::AiUsageCache::default())),
+            social: Arc::new(Mutex::new(telemetry::SocialCache::default())),
             ai_full: Arc::new(Mutex::new(HashMap::new())),
             ai_full_in_flight: Arc::new(Mutex::new(HashSet::new())),
             ai_full_retry_at: Arc::new(Mutex::new(HashMap::new())),
+            analytics: Arc::new(Mutex::new(telemetry::AnalyticsCache::default())),
+            analytics_live_update: Arc::new(Mutex::new(None)),
             media_session: Arc::new(Mutex::new(telemetry::MediaSessionSnapshot::default())),
             media_palette: Mutex::new(media_ambient::AmbientPaletteCache::default()),
             media_timeline: MediaTimeline::default(),
             media_drag: None,
             media_last_present: None,
             media_seek: telemetry::SeekCoalescer::default(),
+            last_media_session_identity: String::new(),
             timeline_epoch: Instant::now(),
             poll_snapshot: WidgetPollSnapshot::default(),
+            local_widget_store: Mutex::new(super::local_widgets::LocalWidgetStore::default()),
             speedtest: SpeedTestController::new(),
-            speedtest_started_at: None,
+            speedtest_servers: speedtest::SpeedTestServerList::default(),
+            reminders: super::reminders::ReminderService::default(),
+            system_info: Arc::new(Mutex::new(None)),
+            system_info_loading: Arc::new(AtomicBool::new(false)),
+            shutdown_timer: super::shutdown_timer::ShutdownTimer::default(),
+            sticky_notes: super::sticky_notes::NoteService::default(),
+            net_monitor: NetMonitorClient::default(),
             hover: WidgetHoverCoordinator::new(),
             night_light_on: telemetry::read_night_light().unwrap_or(false),
             wifi_on: false,
@@ -356,6 +518,7 @@ impl WidgetRuntime {
             audio_detail_cache: None,
             keyboard_layouts_cache: None,
             lyrics: None,
+            worldclock_active_id: None,
             release_mask: None,
             release_fingerprint: None,
         }

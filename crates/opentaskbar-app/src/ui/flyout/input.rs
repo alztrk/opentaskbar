@@ -29,6 +29,13 @@ fn screen_capture_window(hwnd: HWND) -> bool {
     if target.is_null() {
         return false;
     }
+    if crate::platform::launcher_compat::should_dismiss_popups_on_foreground(
+        crate::platform::launcher_compat::is_enabled(),
+        crate::platform::launcher_compat::is_launcher_hwnd(target)
+            || crate::platform::launcher_compat::is_launcher_foreground(),
+    ) {
+        return false;
+    }
     CAPTURE_WINDOW.with(|cache| {
         let (cached, result) = cache.get();
         if cached == target as usize {
@@ -102,6 +109,23 @@ impl Drop for FlyoutDispatchGuard {
     }
 }
 
+/// Resolves whether a mouse-wheel event over `hit` should dispatch `LiveEvent::Wheel`
+/// for a slider instead of scrolling the flyout.
+#[must_use]
+pub fn wheel_slider_dispatch(
+    hit: Option<HitTarget>,
+    wheel_slider: Option<(u32, f32)>,
+    wheel_any_slider_step: Option<f32>,
+) -> Option<(u32, f32)> {
+    let target = hit.filter(|t| t.is_slider)?;
+    if let Some((slider_id, step)) = wheel_slider
+        && target.id == slider_id
+    {
+        return Some((slider_id, step));
+    }
+    wheel_any_slider_step.map(|step| (target.id, step))
+}
+
 impl FlyoutState<'_> {
     /// Resting thumb radius used for hit-testing (see `thumb_geometry`).
     fn slider_hit_radius_px(&self) -> f32 {
@@ -154,6 +178,90 @@ impl FlyoutState<'_> {
         settling
     }
 
+    /// Starts tracking a press on row `id` of drag group `group` at client `y`.
+    pub(crate) fn begin_row_drag(&mut self, group: u32, id: u32, y: i32) {
+        let Some(from) = self
+            .targets
+            .iter()
+            .filter(|target| target.drag_group == Some(group))
+            .position(|target| target.id == id)
+        else {
+            return;
+        };
+        unsafe {
+            SetCapture(self.hwnd);
+        }
+        self.row_drag = Some(RowDrag {
+            group,
+            id,
+            from,
+            press_y: y,
+            to: None,
+        });
+    }
+
+    /// Moves the keyboard-focused row of a drag group one place up or down and
+    /// keeps the focus on it.
+    pub(crate) fn move_focused_row(&mut self, up: bool) {
+        let Some(target) = self
+            .keyboard_index
+            .and_then(|index| self.targets.get(index))
+        else {
+            return;
+        };
+        let (Some(group), id) = (target.drag_group, target.id) else {
+            return;
+        };
+        // Target indices of the group's rows, in order.
+        let rows = |targets: &[HitTarget]| -> Vec<usize> {
+            (0..targets.len())
+                .filter(|&index| targets[index].drag_group == Some(group))
+                .collect()
+        };
+        let before = rows(&self.targets);
+        let Some(from) = before
+            .iter()
+            .position(|&index| self.targets[index].id == id)
+        else {
+            return;
+        };
+        let to = if up {
+            from.checked_sub(1)
+        } else {
+            Some(from + 1)
+        };
+        let Some(to) = to.filter(|&to| to < before.len()) else {
+            return;
+        };
+        self.dispatch_live(LiveEvent::Reorder { group, from, to });
+        if let Some(&index) = rows(&self.targets).get(to) {
+            self.keyboard_index = Some(index);
+            unsafe {
+                InvalidateRect(self.hwnd, std::ptr::null(), 0);
+            }
+        }
+    }
+
+    /// Follows the pointer at client `y` once it has moved far enough to be a drag.
+    pub(crate) fn move_row_drag(&mut self, y: i32) {
+        let threshold = (ROW_DRAG_THRESHOLD_DIPS * self.dpi).round() as i32;
+        let rows_y = y + self.scroll_y;
+        let Some(drag) = self.row_drag.as_mut() else {
+            return;
+        };
+        if drag.to.is_none() && (y - drag.press_y).abs() < threshold {
+            return;
+        }
+        let rows = group_rows(&self.targets, drag.group);
+        let to = Some(reorder_drop_index(&rows, drag.from, rows_y));
+        if drag.to != to {
+            drag.to = to;
+            unsafe {
+                InvalidateRect(self.hwnd, std::ptr::null(), 0);
+            }
+        }
+    }
+
     /// Keeps the animation timer running while hover intensities settle. The timer interval
     /// reuses the flyout animation cadence and is stopped once everything is at rest, so an
     /// idle flyout does not render continuously.
@@ -170,14 +278,26 @@ impl FlyoutState<'_> {
     pub(crate) fn apply_live_spec(&mut self, next: FlyoutSpec) {
         if let Some((editing, _)) = &self.editing {
             for block in &next.blocks {
-                if let FlyoutBlock::TextInput { id, value, .. } = block
-                    && *id == *editing
-                    && let Some(previous) = self.spec.blocks.iter_mut().find_map(|b| match b {
-                        FlyoutBlock::TextInput { id: old, value, .. } if old == editing => {
-                            Some(value)
-                        }
-                        _ => None,
-                    })
+                let next_value = match block {
+                    FlyoutBlock::TextInput { id, value, .. }
+                    | FlyoutBlock::TextArea { id, value, .. }
+                        if *id == *editing =>
+                    {
+                        Some(value)
+                    }
+                    _ => None,
+                };
+                if let Some(value) = next_value
+                    && let Some(previous) =
+                        self.spec.blocks.iter_mut().find_map(|block| match block {
+                            FlyoutBlock::TextInput { id, value, .. }
+                            | FlyoutBlock::TextArea { id, value, .. }
+                                if id == editing =>
+                            {
+                                Some(value)
+                            }
+                            _ => None,
+                        })
                     && previous != value
                 {
                     previous.clone_from(value);
@@ -192,13 +312,12 @@ impl FlyoutState<'_> {
             .keyboard_index
             .and_then(|index| self.targets.get(index))
             .copied();
-        let mut client = RECT::default();
-        unsafe { GetClientRect(self.hwnd, &mut client) };
-        let width_px = client.right.max(self.width_px).max(1);
-        let (ct, ch, targets) = layout_flyout(&next, width_px, self.dpi);
         let s = |v: f32| (v * self.dpi).round() as i32;
         let pad = s(FLYOUT_PAD_DIPS);
         let margin = s(10.0);
+        let work_w = (self.screen.right - self.screen.left - 2 * margin).max(1);
+        let width_px = resolve_flyout_width_px(next.width_dips, work_w, self.dpi);
+        let (ct, ch, targets) = layout_flyout(&next, width_px, self.dpi);
         let available_h = flyout_available_height(
             self.edge,
             self.use_anchor_position,
@@ -214,7 +333,8 @@ impl FlyoutState<'_> {
         self.viewport_h_px = (new_height_px - ct - pad).max(1);
         self.targets = targets;
         self.keyboard_index = focused.and_then(|old| matching_target_index(&self.targets, old));
-        if new_height_px != self.height_px {
+        if width_px != self.width_px || new_height_px != self.height_px {
+            self.width_px = width_px;
             self.height_px = new_height_px;
             if self.use_anchor_position {
                 let (nx, ny) = flyout_origin(
@@ -229,6 +349,9 @@ impl FlyoutState<'_> {
                 self.x_px = nx;
                 self.target_y_px = ny;
             } else {
+                let left = self.screen.left + margin;
+                let max_x = (self.screen.right - width_px - margin).max(left);
+                self.x_px = self.x_px.clamp(left, max_x);
                 let top = self.screen.top + margin;
                 let max_y = (self.screen.bottom - new_height_px - margin).max(top);
                 self.target_y_px = self.target_y_px.clamp(top, max_y);
@@ -274,7 +397,7 @@ impl FlyoutState<'_> {
             if interval != self.live_tick_ms {
                 self.live_tick_ms = interval;
                 unsafe {
-                    SetTimer(self.hwnd, TIMER_LIVE, interval, None);
+                    SetTimer(self.hwnd, TIMER_LIVE, live_tick_delay_now(interval), None);
                 }
             }
         }
@@ -312,6 +435,7 @@ impl FlyoutState<'_> {
     pub(crate) fn begin_editing(&mut self, id: u32) {
         let initial = self.spec.blocks.iter().find_map(|block| match block {
             FlyoutBlock::TextInput { id: bid, value, .. } if *bid == id => Some(value.clone()),
+            FlyoutBlock::TextArea { id: bid, value, .. } if *bid == id => Some(value.clone()),
             _ => None,
         });
         if let Some(value) = initial {
@@ -338,13 +462,69 @@ impl FlyoutState<'_> {
                 FlyoutBlock::TextInput { id: bid, numeric: true, .. } if *bid == id
             )
         });
+        let max_chars = self
+            .spec
+            .blocks
+            .iter()
+            .find_map(|block| match block {
+                FlyoutBlock::TextArea {
+                    id: bid, max_chars, ..
+                } if *bid == id => Some(*max_chars),
+                _ => None,
+            })
+            .unwrap_or(MAX_TEXT_CHARS);
         let changed = self
             .editing
             .as_mut()
-            .is_some_and(|(_, buf)| push_char(buf, ch, numeric, MAX_TEXT_CHARS));
+            .is_some_and(|(_, buf)| push_char(buf, ch, numeric, max_chars));
         if changed {
             unsafe { InvalidateRect(self.hwnd, std::ptr::null(), 0) };
+            self.notify_text_area_change();
         }
+    }
+
+    pub(crate) fn editing_newline(&mut self) {
+        let Some(id) = self.editing.as_ref().map(|(id, _)| *id) else {
+            return;
+        };
+        let max_chars = self.spec.blocks.iter().find_map(|block| match block {
+            FlyoutBlock::TextArea {
+                id: bid, max_chars, ..
+            } if *bid == id => Some(*max_chars),
+            _ => None,
+        });
+        if let Some(max_chars) = max_chars
+            && let Some((_, buffer)) = self.editing.as_mut()
+            && buffer.chars().count() < max_chars
+        {
+            buffer.push('\n');
+            unsafe { InvalidateRect(self.hwnd, std::ptr::null(), 0) };
+            self.notify_text_area_change();
+        }
+    }
+
+    fn notify_text_area_change(&mut self) {
+        let Some((id, text)) = self.editing.as_ref() else {
+            return;
+        };
+        if !self.spec.blocks.iter().any(
+            |block| matches!(block, FlyoutBlock::TextArea { id: area_id, .. } if area_id == id),
+        ) {
+            return;
+        }
+        let id = *id;
+        let text = text.clone();
+        self.dispatch_live(LiveEvent::TextChange { id, text });
+    }
+
+    fn editing_is_multiline(&self) -> bool {
+        let Some(id) = self.editing.as_ref().map(|(id, _)| *id) else {
+            return false;
+        };
+        self.spec
+            .blocks
+            .iter()
+            .any(|block| matches!(block, FlyoutBlock::TextArea { id: bid, .. } if *bid == id))
     }
 
     /// Backspace in the active C2 `TextInput` editor.
@@ -353,6 +533,7 @@ impl FlyoutState<'_> {
             && buf.pop().is_some()
         {
             unsafe { InvalidateRect(self.hwnd, std::ptr::null(), 0) };
+            self.notify_text_area_change();
         }
     }
 
@@ -363,6 +544,7 @@ impl FlyoutState<'_> {
         {
             buf.clear();
             unsafe { InvalidateRect(self.hwnd, std::ptr::null(), 0) };
+            self.notify_text_area_change();
         }
     }
 
@@ -588,6 +770,19 @@ pub unsafe extern "system" fn flyout_wnd_proc(
             state.paint();
             0
         }
+        WM_DROPFILES => {
+            let paths = win32::extract_dropped_files_bounded(
+                wparam,
+                opentaskbar_core::local_widget_data::MAX_FILE_DROP_ITEMS,
+            );
+            if let Some(id) = state.spec.blocks.iter().find_map(|block| match block {
+                FlyoutBlock::DropZone { id, .. } => Some(*id),
+                _ => None,
+            }) {
+                state.dispatch_live(LiveEvent::DropFiles { id, paths });
+            }
+            0
+        }
         WM_SETCURSOR => {
             let cid = if state.hovered_id.is_some() || state.dragging_slider.is_some() {
                 IDC_HAND
@@ -616,6 +811,10 @@ pub unsafe extern "system" fn flyout_wnd_proc(
             let y = ((lparam as u32 >> 16) & 0xffff) as i16 as i32;
             if let Some(ref mut glass) = state.spatial_glass {
                 glass.set_pointer(x as f32, y as f32);
+            }
+            if state.row_drag.is_some() {
+                state.move_row_drag(y);
+                return 0;
             }
             if let Some((sid, rect, seek)) = state.dragging_slider {
                 let ratio = state.slider_ratio(x, rect);
@@ -665,7 +864,7 @@ pub unsafe extern "system" fn flyout_wnd_proc(
         }
         WM_MOUSEWHEEL => {
             let delta = ((wparam >> 16) & 0xffff) as i16;
-            if let Some((slider_id, step)) = state.wheel_slider
+            if (state.wheel_slider.is_some() || state.wheel_any_slider_step.is_some())
                 && state.on_live.is_some()
             {
                 // Wheel coordinates are in screen space.
@@ -676,10 +875,11 @@ pub unsafe extern "system" fn flyout_wnd_proc(
                 unsafe {
                     windows_sys::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut pt);
                 }
-                if state
-                    .hit_at(pt.x, pt.y)
-                    .is_some_and(|target| target.is_slider && target.id == slider_id)
-                {
+                if let Some((slider_id, step)) = wheel_slider_dispatch(
+                    state.hit_at(pt.x, pt.y),
+                    state.wheel_slider,
+                    state.wheel_any_slider_step,
+                ) {
                     state.dispatch_live(LiveEvent::Wheel {
                         id: slider_id,
                         step,
@@ -719,6 +919,12 @@ pub unsafe extern "system" fn flyout_wnd_proc(
             0
         }
         WM_TIMER if wparam == TIMER_LIVE => {
+            // Re-arm first so the next 1 s tick lands on the next second boundary.
+            if state.live_tick_ms == LIVE_TICK_MS {
+                unsafe {
+                    SetTimer(hwnd, TIMER_LIVE, live_tick_delay_now(LIVE_TICK_MS), None);
+                }
+            }
             state.dispatch_live_tick();
             0
         }
@@ -732,12 +938,16 @@ pub unsafe extern "system" fn flyout_wnd_proc(
             0
         }
         WM_TIMER if wparam == TIMER_DISMISS => {
+            if !state.closing && screen_capture_window(unsafe { GetForegroundWindow() }) {
+                state.commit_editing();
+                state.begin_close();
+                return 0;
+            }
             if !state.closing
                 && !state.suppress_blur
                 && !state.stays_open
                 && state.dragging_slider.is_none()
                 && !external_context_menu_active()
-                && !screen_capture_window(unsafe { GetForegroundWindow() })
             {
                 let mut pt = POINT::default();
                 let mut rc = RECT::default();
@@ -848,6 +1058,13 @@ pub unsafe extern "system" fn flyout_wnd_proc(
                             }
                         };
                         state.dispatch_live(event);
+                    } else if let Some(group) = target.drag_group
+                        && state.on_live.is_some()
+                    {
+                        if state.editing.is_some() {
+                            state.commit_editing();
+                        }
+                        state.begin_row_drag(group, target.id, y);
                     } else if state.editing.is_some() {
                         state.commit_editing();
                     }
@@ -858,6 +1075,12 @@ pub unsafe extern "system" fn flyout_wnd_proc(
             0
         }
         windows_sys::Win32::UI::WindowsAndMessaging::WM_CAPTURECHANGED => {
+            // Capture lost mid-drag: the rows keep their order.
+            if state.row_drag.take().is_some() {
+                unsafe {
+                    InvalidateRect(hwnd, std::ptr::null(), 0);
+                }
+            }
             if let Some((id, _, is_seek)) = state.dragging_slider.take() {
                 state.sync_dismiss_timer();
                 state.sync_hover_animation();
@@ -870,6 +1093,25 @@ pub unsafe extern "system" fn flyout_wnd_proc(
             0
         }
         WM_LBUTTONUP => {
+            if let Some(drag) = state.row_drag.take() {
+                unsafe {
+                    let _ = ReleaseCapture();
+                    InvalidateRect(hwnd, std::ptr::null(), 0);
+                }
+                let event = match drag.to {
+                    None => Some(LiveEvent::Click(drag.id)),
+                    Some(to) if to != drag.from => Some(LiveEvent::Reorder {
+                        group: drag.group,
+                        from: drag.from,
+                        to,
+                    }),
+                    Some(_) => None,
+                };
+                if let Some(event) = event {
+                    state.dispatch_live(event);
+                }
+                return 0;
+            }
             if let Some((id, rect, is_seek)) = state.dragging_slider.take() {
                 let x = (lparam as u32 & 0xffff) as i16 as i32;
                 let ratio = state.slider_ratio(x, rect);
@@ -952,6 +1194,12 @@ pub unsafe extern "system" fn flyout_wnd_proc(
         }
         WM_KEYDOWN if state.editing.is_some() && !state.closing => {
             match wparam as u16 {
+                VK_RETURN
+                    if state.editing_is_multiline()
+                        && unsafe { GetKeyState(VK_CONTROL as i32) } >= 0 =>
+                {
+                    state.editing_newline();
+                }
                 VK_RETURN => state.commit_editing(),
                 VK_ESCAPE => state.cancel_editing(),
                 VK_BACK => state.editing_backspace(),
@@ -977,6 +1225,10 @@ pub unsafe extern "system" fn flyout_wnd_proc(
         WM_KEYDOWN if state.keyboard_navigation && !state.closing => {
             match wparam as u16 {
                 VK_TAB => state.focus_next_target(unsafe { GetKeyState(VK_SHIFT as i32) } < 0),
+                // Ctrl+Up/Down moves a focused draggable row, as dragging it would.
+                key @ (VK_UP | VK_DOWN) if unsafe { GetKeyState(VK_CONTROL as i32) } < 0 => {
+                    state.move_focused_row(key == VK_UP);
+                }
                 key @ (VK_RETURN | VK_SPACE | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) => {
                     if (key == VK_RETURN || key == VK_SPACE) && (lparam & (1 << 30)) != 0 {
                         return 0;
@@ -1018,11 +1270,19 @@ pub unsafe extern "system" fn flyout_wnd_proc(
         }
         WM_KILLFOCUS => {
             state.commit_editing();
-            if !state.suppress_blur
-                && !state.stays_open
-                && !external_context_menu_active()
-                && !screen_capture_window(wparam as HWND)
-            {
+            if crate::platform::launcher_compat::should_dismiss_popups_now(
+                crate::platform::launcher_compat::is_enabled(),
+                crate::platform::launcher_compat::is_launcher_hwnd(wparam as HWND)
+                    || crate::platform::launcher_compat::is_launcher_foreground(),
+            ) {
+                state.begin_close();
+                return 0;
+            }
+            if screen_capture_window(wparam as HWND) {
+                state.begin_close();
+                return 0;
+            }
+            if !state.suppress_blur && !state.stays_open && !external_context_menu_active() {
                 // Defer: a Win+Shift+S / Snipping Tool overlay claims the
                 // foreground a beat later. Closing immediately would drop the
                 // flyout from the screenshot, so re-check for the overlay from
@@ -1034,11 +1294,19 @@ pub unsafe extern "system" fn flyout_wnd_proc(
         }
         WM_ACTIVATE if (wparam & 0xffff) == 0 => {
             state.commit_editing();
-            if !state.suppress_blur
-                && !state.stays_open
-                && !external_context_menu_active()
-                && !screen_capture_window(lparam as HWND)
-            {
+            if crate::platform::launcher_compat::should_dismiss_popups_now(
+                crate::platform::launcher_compat::is_enabled(),
+                crate::platform::launcher_compat::is_launcher_hwnd(lparam as HWND)
+                    || crate::platform::launcher_compat::is_launcher_foreground(),
+            ) {
+                state.begin_close();
+                return 0;
+            }
+            if screen_capture_window(lparam as HWND) {
+                state.begin_close();
+                return 0;
+            }
+            if !state.suppress_blur && !state.stays_open && !external_context_menu_active() {
                 // SAFETY: arming a short one-shot timer on our own flyout window.
                 unsafe { SetTimer(hwnd, TIMER_BLUR_CLOSE, BLUR_CLOSE_DELAY_MS, None) };
             }
@@ -1059,10 +1327,10 @@ pub unsafe extern "system" fn flyout_wnd_proc(
             // SAFETY: cancelling our own one-shot timer.
             unsafe { KillTimer(hwnd, TIMER_BLUR_CLOSE) };
             if !state.closing
-                && !state.suppress_blur
-                && !state.stays_open
-                && !external_context_menu_active()
-                && !screen_capture_window(unsafe { GetForegroundWindow() })
+                && (screen_capture_window(unsafe { GetForegroundWindow() })
+                    || (!state.suppress_blur
+                        && !state.stays_open
+                        && !external_context_menu_active()))
             {
                 state.begin_close();
             }

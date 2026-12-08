@@ -11,6 +11,7 @@
     clippy::semicolon_if_nothing_returned
 )]
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::SystemTime;
 
 use crate::widgets::*;
 
@@ -240,7 +241,20 @@ const REL_AUDIO: u64 = 1 << 6;
 const REL_KEYBOARD: u64 = 1 << 7;
 const REL_AI_USAGE: u64 = 1 << 8;
 const REL_PRAYER: u64 = 1 << 9;
-const REL_TWITCH: u64 = 1 << 10;
+const REL_TWITCH: u64 = 1 << 23;
+const REL_CURRENCY: u64 = 1 << 10;
+const REL_CRYPTO: u64 = 1 << 11;
+const REL_STOCK_MARKET: u64 = 1 << 12;
+const REL_GIT_STATUS: u64 = 1 << 13;
+const REL_GITHUB_ACTIVITY: u64 = 1 << 14;
+const REL_EMAIL: u64 = 1 << 15;
+const REL_ANALYTICS: u64 = 1 << 16;
+const REL_BRIGHTNESS: u64 = 1 << 17;
+const REL_SOCIAL_YOUTUBE: u64 = 1 << 18;
+const REL_MARKETS: u64 = 1 << 19;
+const REL_UPTIME: u64 = 1 << 20;
+const REL_PRIVACY: u64 = 1 << 21;
+const REL_KICK: u64 = 1 << 22;
 
 impl WidgetRuntime {
     /// Monotonic seconds on the media timeline clock.
@@ -271,6 +285,13 @@ impl WidgetRuntime {
             playing = guard.playing;
             if !guard.title.is_empty() {
                 self.media_last_present = Some(Instant::now());
+                let identity = guard.session_identity();
+                if !self.last_media_session_identity.is_empty()
+                    && self.last_media_session_identity != identity
+                {
+                    self.media_seek.reset();
+                }
+                self.last_media_session_identity = identity;
             }
             let now = self.now_secs();
             let sample = media_ext::timeline_from_snapshot(&guard, self.timeline_epoch);
@@ -494,6 +515,9 @@ impl WidgetRuntime {
         let elapsed = now.duration_since(self.last_tick).as_secs_f64();
         self.last_tick = now;
         self.advance_timers(settings, elapsed);
+        if self.awake.tick(settings, now) {
+            self.tooltip_text = None;
+        }
     }
 
     /// Dispatches a media transport command (`VK_MEDIA_PLAY_PAUSE`, `VK_MEDIA_PREV_TRACK`,
@@ -552,6 +576,10 @@ impl WidgetRuntime {
         if !settings.is_widget_enabled("media") {
             self.cancel_media_drag();
         }
+        // The chip renders every frame without disk I/O, so read the notes here once.
+        if settings.is_widget_enabled(sticky_notes::WIDGET_ID) {
+            self.sticky_notes.load();
+        }
     }
 
     /// Allocation-free fingerprint of the raw widget toggles. `is_widget_enabled` canonicalises
@@ -586,6 +614,18 @@ impl WidgetRuntime {
             (REL_KEYBOARD, "keyboard"),
             (REL_PRAYER, "prayer"),
             (REL_TWITCH, "twitch"),
+            (REL_CURRENCY, "currency"),
+            (REL_CRYPTO, "crypto"),
+            (REL_STOCK_MARKET, "stockmarket"),
+            (REL_GIT_STATUS, "gitstatus"),
+            (REL_GITHUB_ACTIVITY, "githubactivity"),
+            (REL_EMAIL, "email"),
+            (REL_BRIGHTNESS, "brightness"),
+            (REL_SOCIAL_YOUTUBE, "social_youtube"),
+            (REL_MARKETS, "markets"),
+            (REL_UPTIME, "uptime"),
+            (REL_PRIVACY, "privacy"),
+            (REL_KICK, "kick"),
         ] {
             if settings.is_widget_enabled(id) {
                 mask |= bit;
@@ -598,6 +638,12 @@ impl WidgetRuntime {
             .any(|ai| settings.is_widget_enabled(ai.id))
         {
             mask |= REL_AI_USAGE;
+        }
+        if telemetry::ANALYTICS_PROVIDERS
+            .iter()
+            .any(|provider| settings.is_widget_enabled(provider.id))
+        {
+            mask |= REL_ANALYTICS;
         }
         mask
     }
@@ -616,6 +662,11 @@ impl WidgetRuntime {
             // the previous mask and re-evaluate once Focus Mode ends.
             self.release_mask = None;
             return;
+        }
+        // Removing or disabling Keep Awake must never leave an invisible session holding
+        // the PC awake.
+        if self.awake.is_active() && !settings.is_widget_enabled("awake") {
+            self.awake.deactivate();
         }
         let mask = Self::release_mask_for(settings);
         let Some(previous) = self.release_mask.replace(mask) else {
@@ -639,6 +690,52 @@ impl WidgetRuntime {
             self.weather_fail_count = 0;
             self.weather_retry_at = None;
             self.weather_width = weather_width_dips(false);
+        }
+        if released & REL_CURRENCY != 0 {
+            let mut cache = self
+                .currency
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            telemetry::clear_currency_cache(&mut cache);
+        }
+        if released & REL_CRYPTO != 0 {
+            let mut cache = self
+                .crypto
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            telemetry::clear_crypto_cache(&mut cache);
+        }
+        if released & REL_STOCK_MARKET != 0 {
+            let mut cache = self
+                .stock_market
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            telemetry::clear_stock_market_cache(&mut cache);
+        }
+        if released & REL_GIT_STATUS != 0 {
+            let mut cache = self
+                .git_status
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            telemetry::clear_git_status_cache(&mut cache);
+        }
+        if released & REL_GITHUB_ACTIVITY != 0 {
+            let mut cache = self
+                .github_activity
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            telemetry::clear_github_activity_cache(&mut cache);
+            self.github_activity_alert_repository = None;
+            self.github_activity_alert_account = None;
+            self.github_activity_alert_credential_revision = None;
+            self.github_activity_alert_review_count = None;
+        }
+        if released & REL_EMAIL != 0 {
+            let mut cache = self
+                .email_activity
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            telemetry::clear_email_activity_cache(&mut cache);
         }
         if released & REL_BLUETOOTH_BATTERY != 0 {
             *self
@@ -689,7 +786,7 @@ impl WidgetRuntime {
             // Disabling NetSpeed must stop a running six-stream test instead of downloading a
             // measurement window for a chip nobody can see.
             self.speedtest.cancel();
-            self.speedtest_started_at = None;
+            self.net_monitor.release();
         }
         if released & REL_STORAGE != 0 {
             set_chip_storage_ratios(HashMap::new());
@@ -737,6 +834,53 @@ impl WidgetRuntime {
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) =
                 telemetry::TwitchCache::default();
         }
+        if released & REL_BRIGHTNESS != 0 {
+            self.brightness.shutdown();
+            if let Ok(mut slot) = self.brightness_live_update.lock() {
+                *slot = None;
+            }
+            self.brightness_wheel_remainder = 0;
+            self.last_brightness_poll = None;
+            self.brightness_width = brightness_width_dips(true);
+        }
+        if released & REL_MARKETS != 0 {
+            {
+                let mut guard = self
+                    .markets
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                guard.release();
+            }
+            if let Ok(mut slot) = self.markets_live_update.lock() {
+                *slot = None;
+            }
+            self.markets = std::sync::LazyLock::new(Default::default);
+            self.markets_live_update = std::sync::LazyLock::new(Default::default);
+            self.markets_selected_symbol = None;
+        }
+        if released & REL_UPTIME != 0 {
+            // A disabled Site Uptime chip must not keep sweep results or histories,
+            // and any in-flight worker must discard its result via the generation bump.
+            self.uptime
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .reset();
+        }
+        if released & REL_PRIVACY != 0 {
+            self.privacy = telemetry::PrivacySnapshot::default();
+            self.privacy_last_poll = None;
+            self.privacy_width = privacy_width_dips(false);
+        }
+        if released & REL_KICK != 0 {
+            if let Ok(mut slot) = self.kick_live_update.lock() {
+                *slot = None;
+            }
+            *self
+                .kick
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                telemetry::KickCache::default();
+        }
         if released & REL_AI_USAGE != 0 {
             if let Ok(mut cache) = self.ai_usage.lock() {
                 cache.providers = HashMap::new();
@@ -755,6 +899,23 @@ impl WidgetRuntime {
             }
             self.ai_detected_cache.clear();
             self.ai_detected_cache.shrink_to_fit();
+        }
+        if released & REL_ANALYTICS != 0 {
+            if let Ok(mut cache) = self.analytics.lock() {
+                cache.release();
+            }
+            if let Ok(mut slot) = self.analytics_live_update.lock() {
+                *slot = None;
+            }
+        }
+        if released & REL_SOCIAL_YOUTUBE != 0
+            && let Ok(mut guard) = self.social.lock()
+        {
+            let next_gen = guard.youtube.generation.wrapping_add(1);
+            guard.youtube = telemetry::SocialWidgetSnapshot {
+                generation: next_gen,
+                ..Default::default()
+            };
         }
     }
 
@@ -783,19 +944,20 @@ impl WidgetRuntime {
         if snap.title.trim().is_empty() {
             return None;
         }
-        let pos_ms = if self.media_timeline.duration() > 0.0 {
-            (self.media_timeline.position_at(self.now_secs()) * 1000.0)
-                .round()
-                .max(0.0) as u64
+        let pos_secs = if self.media_timeline.duration() > 0.0 {
+            self.media_timeline.position_at(self.now_secs())
         } else {
-            snap.position_secs.saturating_mul(1000)
+            snap.effective_position_secs_f64()
         };
-        let duration_secs = (snap.duration_secs > 0).then_some(snap.duration_secs);
+        let dur_f64 = snap.effective_duration_secs_f64();
+        let duration_secs = (dur_f64 > 0.0).then_some(dur_f64.round() as u64);
         let cache = self
             .lyrics
             .get_or_insert_with(|| Box::new(lyrics::LyricsCache::new()));
         let synced = cache.poll_for_track(true, &snap.title, &snap.artist, duration_secs)?;
-        synced.line_at(pos_ms).map(|(_, line)| line.text.clone())
+        synced
+            .line_at_secs(pos_secs)
+            .map(|(_, line)| line.text.clone())
     }
 
     /// Cached `(device_name, percent)` pairs for Dynamic Island Bluetooth HUDs. Retained
@@ -860,11 +1022,108 @@ impl WidgetRuntime {
             && self.media_timeline.duration() > 0.0
     }
 
+    /// Starts a one-shot background read of [`system_info::SystemInfo`] so
+    /// DXGI adapter enumeration never blocks the UI thread or wakes a dGPU synchronously.
+    pub(crate) fn ensure_system_info_async(&self) {
+        if self.system_info.lock().is_ok_and(|guard| guard.is_some()) {
+            return;
+        }
+        if self
+            .system_info_loading
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let slot = Arc::clone(&self.system_info);
+        let loading = Arc::clone(&self.system_info_loading);
+        let live_update = Arc::clone(&self.stats_live_update);
+        let _ = std::thread::Builder::new()
+            .name("otb-sysinfo".to_owned())
+            .spawn(move || {
+                let info = super::system_info::SystemInfo::read();
+                if let Ok(mut guard) = slot.lock() {
+                    *guard = Some(info);
+                }
+                loading.store(false, Ordering::Release);
+                if let Ok(guard) = live_update.lock()
+                    && let Some(handle) = guard.as_ref()
+                {
+                    handle.notify();
+                }
+            });
+    }
+
+    /// Samples every System Stats reading and its chart history. Runs on the
+    /// widget poll and on each live tick of the open stats flyout, which keeps
+    /// the poll from running.
+    pub(crate) fn sample_stats(&mut self, settings: &DockSettings, now: Instant) {
+        let show_cpu = settings.stats_meters & 1 != 0;
+        let show_ram = settings.stats_meters & 2 != 0;
+        let show_gpu = settings.stats_meters & 16 != 0;
+        let show_gpu_temp = settings.stats_meters & 32 != 0;
+        (self.cpu_pct, self.ram_pct) = self.stats.sample();
+        self.stats_uptime = telemetry::system_uptime_string();
+        self.sample_top_processes_async(now);
+        if (show_gpu || show_gpu_temp)
+            && let Some((pct, temp)) = telemetry::sample_gpu_temp()
+        {
+            self.gpu_pct = pct;
+            self.gpu_temp_c = temp;
+            self.gpu_engine_name = telemetry::sample_gpu_engine_name().unwrap_or_default();
+            self.stats.gpu_history.push(pct as f32 / 100.0);
+            self.gpu_samples = self.gpu_samples.saturating_add(1);
+            self.gpu_misses = 0;
+        } else if show_gpu || show_gpu_temp {
+            self.gpu_misses = self.gpu_misses.saturating_add(1);
+            if self.gpu_misses >= 5 {
+                self.gpu_samples = 0;
+                self.gpu_temp_c = None;
+                self.gpu_pct = 0;
+                self.stats.gpu_history.push(0.0);
+            }
+        }
+        self.update_gpu_thermal(self.gpu_temp_c);
+        let gpu_ready = gpu_metrics_visible(self.gpu_samples, self.gpu_misses);
+        let cols = u8::from(show_cpu)
+            + u8::from(show_ram)
+            + u8::from(show_gpu && gpu_ready)
+            + u8::from(show_gpu_temp && self.gpu_temp_c.is_some());
+        self.stats_col_count = cols.max(1);
+    }
+
+    /// Delivers due calendar reminders as native Windows toast notifications.
+    pub(crate) fn show_due_reminders(&mut self, settings: &DockSettings) {
+        for due in self
+            .reminders
+            .poll_background(SystemTime::now(), reminders::LocalMoment::now)
+        {
+            let text = due.toast_text(settings.clock_24_hour);
+            if !toast::show_info_toast(&text) {
+                opentaskbar_core::log::warn("A reminder toast could not be shown");
+            }
+        }
+    }
+
     pub fn tick(&mut self, settings: &DockSettings) {
         self.tick_timers(settings);
+        self.show_due_reminders(settings);
         let now = self.last_tick;
         self.sync_lazy_subsystems(settings);
         super::developer::poll(settings, false);
+        super::finance::poll(settings, false);
+        super::calendar::poll(settings, false);
+
+        if settings.is_widget_enabled("quicknotes")
+            || settings.is_widget_enabled("todo")
+            || settings.is_widget_enabled("filedrop")
+        {
+            if let Ok(mut store) = self.local_widget_store.lock() {
+                store.ensure_loaded();
+            }
+        } else if let Ok(mut store) = self.local_widget_store.lock() {
+            store.unload();
+        }
 
         let need_media = settings.is_widget_enabled("media");
         let need_drives = settings.is_widget_enabled("storage");
@@ -877,6 +1136,8 @@ impl WidgetRuntime {
         if !need_media {
             telemetry::clear_media_session(&self.media_session);
             self.media_timeline = MediaTimeline::default();
+            self.media_seek.reset();
+            self.last_media_session_identity.clear();
             self.cancel_media_drag();
         }
         if !need_media || !settings.media_waveform_enabled() {
@@ -894,6 +1155,8 @@ impl WidgetRuntime {
                 == WidgetDensityMode::Compact;
         let prayer_hours = setting_bool(settings, telemetry::PRAYER_COUNTDOWN_HOURS_SETTING, false);
         self.prayer_width = prayer_width_dips_for(prayer_compact, prayer_hours);
+        self.brightness_width = brightness_width_dips(settings.brightness_show_percent());
+        self.privacy_width = privacy_width_dips(privacy_compact(settings));
         let netspeed_is_compact = netspeed_compact(settings);
         self.netspeed_width = netspeed_width_dips(netspeed_is_compact);
         let storage_primary_only = setting_bool(settings, "StorageCompactMode", false);
@@ -953,44 +1216,30 @@ impl WidgetRuntime {
         }
 
         if settings.is_widget_enabled("stats") {
-            let show_cpu = settings.stats_meters & 1 != 0;
-            let show_ram = settings.stats_meters & 2 != 0;
-            let show_gpu = settings.stats_meters & 16 != 0;
-            let show_gpu_temp = settings.stats_meters & 32 != 0;
-            (self.cpu_pct, self.ram_pct) = self.stats.sample();
-            self.stats_uptime = telemetry::system_uptime_string();
-            self.sample_top_processes_async(now);
-            if (show_gpu || show_gpu_temp)
-                && let Some((pct, temp)) = telemetry::sample_gpu_temp()
-            {
-                self.gpu_pct = pct;
-                self.gpu_temp_c = temp;
-                self.gpu_engine_name = telemetry::sample_gpu_engine_name().unwrap_or_default();
-                self.stats.gpu_history.push(pct as f32 / 100.0);
-                self.gpu_samples = self.gpu_samples.saturating_add(1);
-                self.gpu_misses = 0;
-            } else if show_gpu || show_gpu_temp {
-                self.gpu_misses = self.gpu_misses.saturating_add(1);
-                if self.gpu_misses >= 5 {
-                    self.gpu_samples = 0;
-                    self.gpu_temp_c = None;
-                    self.gpu_pct = 0;
-                    self.stats.gpu_history.push(0.0);
-                }
-            }
-            self.update_gpu_thermal(self.gpu_temp_c);
-            let gpu_ready = gpu_metrics_visible(self.gpu_samples, self.gpu_misses);
-            let cols = u8::from(show_cpu)
-                + u8::from(show_ram)
-                + u8::from(show_gpu && gpu_ready)
-                + u8::from(show_gpu_temp && self.gpu_temp_c.is_some());
-            self.stats_col_count = cols.max(1);
+            self.sample_stats(settings, now);
         }
         if settings.is_widget_enabled("audio")
             || settings.is_widget_enabled("media")
             || settings.is_widget_enabled("quicksettings")
         {
             (self.audio_vol, self.audio_muted) = get_audio_state();
+        }
+        if settings.is_widget_enabled("brightness")
+            && self
+                .last_brightness_poll
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(30))
+        {
+            self.last_brightness_poll = Some(now);
+            self.brightness
+                .refresh_async(false, Some(self.brightness_live_notify_cb()));
+        }
+        if settings.is_widget_enabled("privacy")
+            && self
+                .privacy_last_poll
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_millis(2500))
+        {
+            self.privacy = telemetry::poll_privacy_snapshot();
+            self.privacy_last_poll = Some(now);
         }
         if need_media {
             telemetry::refresh_media_session(&self.media_session, false);
@@ -1003,20 +1252,18 @@ impl WidgetRuntime {
             }
         }
         if settings.is_widget_enabled("netspeed") {
-            if let Some((rx, tx)) = self.net.sample() {
-                if self.net_down_history.len() >= 10 {
-                    self.net_down_history.pop_front();
-                }
-                self.net_down_history.push_back(rx);
-                if self.net_up_history.len() >= 10 {
-                    self.net_up_history.pop_front();
-                }
-                self.net_up_history.push_back(tx);
-            } else {
-                self.net_down_history.clear();
-                self.net_up_history.clear();
-            }
-            self.poll_speedtest(now);
+            self.sample_net_speed();
+            self.speedtest.poll();
+            self.net_monitor.sync(
+                now,
+                setting_bool(settings, NET_SPEED_PER_APP_SETTING, false),
+            );
+        }
+        if settings.is_widget_enabled("uptime") {
+            // Zero traffic until enabled AND configured; the engine throttles
+            // itself to one sweep per minute and coalesces concurrent sweeps.
+            let urls = telemetry::sanitize_uptime_urls(&settings.uptime_urls);
+            telemetry::poll_uptime(&self.uptime, &urls, false);
         }
         if settings.is_widget_enabled("weather") {
             if !self
@@ -1042,6 +1289,88 @@ impl WidgetRuntime {
             // `refresh_twitch` is a no-op while unconfigured, cooling down, or inside the
             // three-minute interval, so an idle enabled widget performs no network at all.
             telemetry::refresh_twitch(&self.twitch, &twitch_channels(settings), false);
+        }
+        if settings.is_widget_enabled("currency") {
+            telemetry::refresh_currency(
+                &self.currency,
+                &settings.currency_base(),
+                &settings.currency_quote(),
+                settings.currency_refresh_minutes(),
+                false,
+            );
+        }
+        if settings.is_widget_enabled("crypto") {
+            telemetry::refresh_crypto(
+                &self.crypto,
+                &settings.crypto_watchlist(),
+                &settings.crypto_quote(),
+                settings.crypto_refresh_minutes(),
+                settings.crypto_period_hours(),
+                false,
+            );
+        }
+        if settings.is_widget_enabled("stockmarket") {
+            let symbol = settings.stock_market_symbol();
+            let default_period = settings.stock_market_period();
+            let period = self.stock_market.lock().map_or(default_period, |cache| {
+                if cache.symbol == symbol {
+                    cache.period
+                } else {
+                    default_period
+                }
+            });
+            telemetry::refresh_stock_market(
+                &self.stock_market,
+                &symbol,
+                settings.stock_market_credential_revision(),
+                settings.stock_market_refresh_minutes(),
+                period,
+                false,
+            );
+        }
+        if settings.is_widget_enabled("gitstatus") {
+            telemetry::refresh_git_status(
+                &self.git_status,
+                &settings.git_status_repo_path(),
+                settings.git_status_refresh_seconds(),
+                false,
+            );
+        }
+        if settings.is_widget_enabled("githubactivity") {
+            telemetry::refresh_github_activity(
+                &self.github_activity,
+                &settings.github_activity_repository(),
+                settings.github_activity_credential_revision(),
+                settings.github_activity_refresh_minutes(),
+                false,
+            );
+            self.poll_github_activity_review_alerts(settings);
+        }
+        if settings.is_widget_enabled("email") {
+            telemetry::refresh_email_activity(
+                &self.email_activity,
+                &settings.email_client_id(),
+                settings.email_credential_revision(),
+                settings.email_refresh_minutes(),
+                false,
+            );
+        }
+        if settings.is_widget_enabled("kick") {
+            // `refresh_kick_with_notify` is a no-op while unconfigured, cooling down, or
+            // inside the three-minute interval, so an idle enabled widget performs no network.
+            let live_slot = Arc::clone(&self.kick_live_update);
+            telemetry::refresh_kick_with_notify(
+                &self.kick,
+                &kick_channels(settings),
+                false,
+                Some(move || {
+                    if let Ok(slot) = live_slot.lock()
+                        && let Some(handle) = slot.as_ref()
+                    {
+                        handle.notify();
+                    }
+                }),
+            );
         }
         if let Some(key) = self.prayer_key(settings)
             && let Some(now_sec) = telemetry::now_unix_sec()
@@ -1146,6 +1475,16 @@ impl WidgetRuntime {
             self.prayer_last_key = None;
             self.pending_prayer_reminder = None;
         }
+        if settings.is_widget_enabled("markets") {
+            if !self
+                .markets_last_pinned
+                .eq_ignore_ascii_case(&settings.markets_primary_symbol)
+            {
+                self.markets_last_pinned = settings.markets_primary_symbol.clone();
+                self.markets_selected_symbol = None;
+            }
+            telemetry::request_markets_refresh(&self.markets, false, &self.markets_live_update);
+        }
         if settings.is_widget_enabled("bluetoothbattery") {
             // Wireless HID/GATT probes can take up to PROVIDER_TIMEOUT (1.2 s), so keep polling
             // strictly off the UI thread. This tick is the single refresh clock: the worker
@@ -1199,7 +1538,7 @@ impl WidgetRuntime {
         if settings.is_widget_enabled("quicksettings")
             && self
                 .last_night_light_check
-                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(10))
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(2))
         {
             self.last_night_light_check = Some(now);
             self.night_light_on = telemetry::read_night_light().unwrap_or(self.night_light_on);
@@ -1236,6 +1575,43 @@ impl WidgetRuntime {
                 }
             }
         }
+        for provider in telemetry::ANALYTICS_PROVIDERS {
+            if settings.is_widget_enabled(provider.id) {
+                self.refresh_analytics_provider(provider.id, settings, false);
+            }
+        }
+        if settings.is_widget_enabled(telemetry::SOCIAL_YOUTUBE_ID) {
+            telemetry::refresh_youtube(&self.social, &settings.youtube_channel_id, false);
+        }
+    }
+
+    /// Triggers an opt-in background refresh for one Developer analytics widget and wakes
+    /// any open live flyout on completion. Sends zero network traffic while unconfigured.
+    pub(crate) fn refresh_analytics_provider(
+        &self,
+        provider_id: &str,
+        settings: &DockSettings,
+        force: bool,
+    ) -> bool {
+        let live_update = Arc::clone(&self.analytics_live_update);
+        telemetry::refresh_analytics_provider_with(
+            &self.analytics,
+            provider_id,
+            settings,
+            force,
+            move || {
+                if let Ok(slot) = live_update.lock()
+                    && let Some(handle) = slot.as_ref()
+                {
+                    handle.notify();
+                }
+            },
+        )
+    }
+
+    /// Time since the battery charging wave started, which drives its phase.
+    pub(crate) fn battery_wave_elapsed(&self) -> Duration {
+        self.battery_anim_start.elapsed()
     }
 
     /// Returns `true` when any dock widget needs a 15 FPS animation tick (e.g. reference Battery charging wave).
@@ -1295,10 +1671,12 @@ impl WidgetRuntime {
             "clock" => self.clock_width,
             "weather" => self.weather_width,
             "prayer" => self.prayer_width,
+            "privacy" => self.privacy_width,
             "netspeed" => self.netspeed_width,
             "stats" => stats_width_dips(self.stats_col_count),
             "storage" => self.storage_width,
             "bluetoothbattery" => self.bt_width,
+            "brightness" => self.brightness_width,
             _ => widget_descriptor(canonical).map_or(96.0, |d| d.width_dips),
         }
     }
@@ -1321,7 +1699,15 @@ impl WidgetRuntime {
                     setting_bool(settings, telemetry::PRAYER_COUNTDOWN_HOURS_SETTING, false);
                 prayer_width_dips_for(compact, hours)
             }
+            "calendar" => {
+                let compact =
+                    opentaskbar_core::settings::resolve_widget_density(settings, "calendar")
+                        == WidgetDensityMode::Compact;
+                calendar_width_dips(compact)
+            }
+            "privacy" => privacy_width_dips(privacy_compact(settings)),
             "netspeed" => netspeed_width_dips(netspeed_compact(settings)),
+            "brightness" => brightness_width_dips(settings.brightness_show_percent()),
             "stats" => stats_width_dips(self.stats_col_count),
             "storage" => {
                 let primary_only = setting_bool(settings, "StorageCompactMode", false);
@@ -1356,15 +1742,33 @@ impl WidgetRuntime {
     }
 
     /// Width before monitor-dependent overflow compaction.
+    ///
+    /// Widgets with a dedicated semantic compact base width (`weather`, `prayer`,
+    /// `netspeed`, `storage`) already return their compact layout width from
+    /// [`Self::widget_width_dips_with_settings`] when `WidgetDensityMode::Compact`
+    /// is active; applying the `0.82` density multiplier a second time would
+    /// double-compact them below their designed compact layout widths.
     pub fn widget_width_dips_for_density(
         &self,
         id: &str,
         settings: &DockSettings,
         density: f32,
     ) -> f32 {
-        let width = self.widget_width_dips_with_settings(id, settings) * density;
-        if canonical_widget_id(id) == "stopwatch" {
+        let canonical = canonical_widget_id(id);
+        let has_semantic_compact_width =
+            matches!(canonical, "weather" | "prayer" | "netspeed" | "storage")
+                && opentaskbar_core::settings::resolve_widget_density(settings, canonical)
+                    == WidgetDensityMode::Compact;
+        let effective_density = if has_semantic_compact_width && density < 1.0 {
+            1.0
+        } else {
+            density
+        };
+        let width = self.widget_width_dips_with_settings(id, settings) * effective_density;
+        if canonical == "stopwatch" {
             width.max(STOPWATCH_MIN_WIDTH_DIPS)
+        } else if canonical == "brightness" && !settings.brightness_show_percent() {
+            width.max(48.0)
         } else {
             width
         }
@@ -1468,6 +1872,60 @@ impl WidgetRuntime {
         settings.prayer_location().is_some()
     }
 
+    /// Active ticker displayed on the Markets dock chip (session override from middle-click
+    /// or flyout switcher, falling back to the persisted Settings primary symbol).
+    #[must_use]
+    pub fn active_market_symbol(&self, settings: &DockSettings) -> telemetry::MarketSymbol {
+        self.markets_selected_symbol
+            .unwrap_or_else(|| telemetry::MarketSymbol::parse(&settings.markets_primary_symbol))
+    }
+
+    /// Snapshot of the shared in-memory Markets cache without allocating before first use.
+    #[must_use]
+    pub fn markets_snapshot(&self) -> telemetry::MarketsCache {
+        self.markets
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default()
+    }
+
+    /// Triggers a manual refresh of Binance + ER-API quotes, respecting the 15 s cooldown.
+    pub fn request_markets_manual_refresh(&self) -> bool {
+        telemetry::request_markets_refresh(&self.markets, true, &self.markets_live_update)
+    }
+
+    /// Current cached Privacy Guard mood for Dynamic Island atmospheric scenes.
+    pub fn privacy_mood(&self) -> telemetry::PrivacyMood {
+        self.privacy.mood
+    }
+
+    /// Immediately refreshes hardware microphone state and ConsentStore active apps.
+    pub fn refresh_privacy_now(&mut self) {
+        self.privacy = telemetry::poll_privacy_snapshot();
+        self.privacy_last_poll = Some(Instant::now());
+    }
+
+    /// Instant 1-click capture microphone mute/unmute toggle for the flyout button and
+    /// Dock / Dynamic Island middle-click. Gracefully no-ops when no capture device exists.
+    pub fn toggle_privacy_mic_mute(&mut self) -> bool {
+        if let Some((vol, muted)) = telemetry::toggle_privacy_mic_mute() {
+            self.privacy.mic_present = true;
+            self.privacy.mic_volume = vol;
+            self.privacy.mic_muted = muted;
+            self.privacy.recompute();
+            self.tooltip_text = None;
+            true
+        } else {
+            self.privacy.mic_present = false;
+            self.privacy.mic_muted = false;
+            self.privacy.mic_volume = 0;
+            self.privacy.mic_device_name = None;
+            self.privacy.recompute();
+            self.tooltip_text = None;
+            false
+        }
+    }
+
     /// `AudioWidget` wheel handler: 120 delta = ±`step_pct`% with fractional remainder carried
     /// across events. Refreshes live audio state first, preserves mute when scrolling down,
     /// auto-unmutes when scrolling up, and invalidates the cached tooltip immediately.
@@ -1483,6 +1941,89 @@ impl WidgetRuntime {
         (self.audio_vol, self.audio_muted) = get_audio_state();
         self.tooltip_text = None;
         self.audio_vol
+    }
+
+    /// Callback invoked on the brightness worker thread when an async scan finishes so any
+    /// open Brightness flyout immediately redraws via `LiveEvent::Update`.
+    pub(crate) fn brightness_live_notify_cb(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let live_update = Arc::clone(&self.brightness_live_update);
+        Arc::new(move || {
+            notify_wireless_flyout(&live_update);
+        })
+    }
+
+    /// Non-blocking snapshot of cached multi-monitor brightness state.
+    #[must_use]
+    pub fn brightness_snapshot(&self) -> brightness::BrightnessSnapshot {
+        self.brightness.snapshot()
+    }
+
+    /// Representative brightness percentage for dock/island readouts: primary supported display,
+    /// falling back to the first supported display.
+    #[must_use]
+    pub fn brightness_primary_percent(snap: &brightness::BrightnessSnapshot) -> Option<u8> {
+        snap.monitors
+            .iter()
+            .find(|m| m.is_supported() && m.is_primary)
+            .or_else(|| snap.monitors.iter().find(|m| m.is_supported()))
+            .map(|m| m.level)
+    }
+
+    /// Forces a fresh DDC/CI + WMI display scan off the UI thread.
+    pub fn refresh_brightness_forced(&mut self) {
+        self.last_brightness_poll = Some(Instant::now());
+        self.tooltip_text = None;
+        self.brightness
+            .refresh_async(true, Some(self.brightness_live_notify_cb()));
+    }
+
+    /// Debounced display-topology re-probe invoked on `WM_DISPLAYCHANGE`.
+    pub fn on_display_change(&mut self, settings: &DockSettings) {
+        if settings.is_widget_enabled("brightness") || self.brightness.snapshot().initialized {
+            self.tooltip_text = None;
+            self.brightness
+                .schedule_display_change_refresh(Some(self.brightness_live_notify_cb()));
+        }
+    }
+
+    /// Mouse-wheel brightness handler: `120` delta = `±brightness_wheel_step`% with fractional
+    /// remainder carried across precision-scroll events. Returns the updated representative
+    /// percentage when a step was applied (for instant Dynamic Island HUD feedback).
+    pub fn adjust_brightness_wheel(
+        &mut self,
+        delta: i32,
+        preferred_device: Option<&str>,
+        settings: &DockSettings,
+    ) -> Option<u8> {
+        if delta == 0 {
+            return None;
+        }
+        if self.brightness_wheel_remainder != 0
+            && self.brightness_wheel_remainder.signum() != delta.signum()
+        {
+            self.brightness_wheel_remainder = 0;
+        }
+        let total = self.brightness_wheel_remainder.saturating_add(delta);
+        let detents = total / 120;
+        self.brightness_wheel_remainder = total % 120;
+        if detents == 0 {
+            return None;
+        }
+        if !self.brightness.snapshot().initialized {
+            self.brightness
+                .refresh_async(false, Some(self.brightness_live_notify_cb()));
+        }
+        let step = i32::try_from(settings.brightness_wheel_step()).unwrap_or(5);
+        let delta_pct = detents.saturating_mul(step).clamp(-100, 100) as i16;
+        let updated = self.brightness.step_brightness(
+            preferred_device,
+            delta_pct,
+            settings.brightness_unison(),
+        );
+        if updated.is_some() {
+            self.tooltip_text = None;
+        }
+        updated
     }
 
     /// Reset moment (Unix ms) of `provider_id`'s cached 5-hour window, if known.
@@ -1577,6 +2118,46 @@ impl WidgetRuntime {
         self.focus.clone()
     }
 
+    /// Samples the adapter throughput into the NetSpeed sparkline history. Runs
+    /// from the widget tick, and from the open NetSpeed flyout while that tick
+    /// is paused behind it.
+    pub(crate) fn sample_net_speed(&mut self) {
+        let sample = self.net.sample();
+        self.net_session_since = match (self.net.session_rx, self.net_session_since) {
+            (None, _) => None,
+            (Some(_), None) => Some(telemetry::local_minutes_of_day()),
+            (Some(_), since) => since,
+        };
+        let Some((rx, tx)) = sample else {
+            self.net_down_history.clear();
+            self.net_up_history.clear();
+            return;
+        };
+        if self.net_down_history.len() >= 10 {
+            self.net_down_history.pop_front();
+        }
+        self.net_down_history.push_back(rx);
+        if self.net_up_history.len() >= 10 {
+            self.net_up_history.pop_front();
+        }
+        self.net_up_history.push_back(tx);
+    }
+
+    /// Starts a speed test outside the flyout (a chip action). An automatic choice
+    /// whose servers are not ranked yet asks for the list for next time and tests
+    /// against Cloudflare now, since nothing here waits for the ranking.
+    #[cfg(test)]
+    pub(crate) fn start_speedtest(&mut self, settings: &DockSettings) {
+        let choice = speedtest::SpeedTestChoice::from_setting(
+            setting_value(settings, speedtest::NET_SPEED_TEST_SERVER_SETTING).as_ref(),
+        );
+        let server = choice.resolve(&self.speedtest_servers).unwrap_or_else(|| {
+            self.speedtest_servers.request();
+            speedtest::SpeedTestServer::cloudflare()
+        });
+        self.speedtest.start(server);
+    }
+
     /// Exposes the NetSpeed speed-test controller to the live flyout.
     pub fn speedtest(&mut self) -> &mut SpeedTestController {
         &mut self.speedtest
@@ -1634,6 +2215,7 @@ impl WidgetRuntime {
                 loop {
                     let tag = generation.fetch_add(1, Ordering::AcqRel) + 1;
                     run_wireless_refresh(&cur_settings, cur_force || first_pass, &bt_cache, tag);
+                    crate::dock::notify_widget_data_ready();
                     first_pass = false;
                     let next = {
                         let mut q = queue
@@ -1744,12 +2326,40 @@ impl WidgetRuntime {
         self.sample_top_processes_async(Instant::now());
     }
 
-    /// Polls the speed test from the tick, the live flyout and the flyout buttons alike so
-    /// `speedtest_started_at` is always cleared when the controller reports completion.
-    pub(crate) fn poll_speedtest(&mut self, now: Instant) {
-        if self.speedtest.poll(now, self.speedtest_started_at) {
-            self.speedtest_started_at = None;
+    /// Resolves the active pinned city for the offline World Clock chip/flyout.
+    pub(crate) fn worldclock_active_city(&self, settings: &DockSettings) -> telemetry::WorldCity {
+        let tracked = telemetry::tracked_world_cities(settings);
+        if let Some(active_id) = self.worldclock_active_id.as_deref()
+            && let Some(city) = tracked
+                .iter()
+                .find(|c| c.id.eq_ignore_ascii_case(active_id))
+                .copied()
+        {
+            return city;
         }
+        tracked[0]
+    }
+
+    /// Promotes `city_id` to the active pinned World Clock city.
+    pub(crate) fn set_worldclock_active_city(&mut self, city_id: &str) {
+        if let Some(city) = telemetry::find_world_city(city_id) {
+            self.worldclock_active_id = Some(city.id.to_owned());
+            self.tooltip_text = None;
+        }
+    }
+
+    /// Advances the pinned World Clock city to the next city in the tracked watchlist.
+    pub(crate) fn cycle_worldclock_city(
+        &mut self,
+        settings: &DockSettings,
+    ) -> telemetry::WorldCity {
+        let tracked = telemetry::tracked_world_cities(settings);
+        let current = self.worldclock_active_city(settings);
+        let idx = tracked.iter().position(|c| c.id == current.id).unwrap_or(0);
+        let next = tracked[(idx + 1) % tracked.len()];
+        self.worldclock_active_id = Some(next.id.to_owned());
+        self.tooltip_text = None;
+        next
     }
 }
 

@@ -173,6 +173,8 @@ const fn shell_wd(
 /// `(alias, canonical_id)` pairs accepted by `DockWidgetService.ResolveId`.
 pub const WIDGET_ALIASES: &[(&str, &str)] = &[
     ("date", "clock"),
+    ("world_clock", "worldclock"),
+    ("quicknotes", "quicknotes"),
     ("show_desktop", "showdesktop"),
     ("sysstats", "stats"),
     ("systemstats", "stats"),
@@ -189,6 +191,27 @@ pub const WIDGET_ALIASES: &[(&str, &str)] = &[
     ("kimi", "aiusage_kimi"),
     ("openrouter", "aiusage_openrouter"),
     ("cursor", "aiusage_cursor"),
+    ("plausible", "dev_plausible"),
+    ("datafast", "dev_datafast"),
+    ("dub", "dev_dub"),
+    ("screenbrightness", "brightness"),
+    ("monitorbrightness", "brightness"),
+    ("youtube", "social_youtube"),
+    ("total_revenue", "fin_total_revenue"),
+    ("stripe", "fin_stripe"),
+    ("polar", "fin_polar"),
+    ("lemonsqueezy", "fin_lemon_squeezy"),
+    ("lemon_squeezy", "fin_lemon_squeezy"),
+    ("paddle", "fin_paddle"),
+    ("gumroad", "fin_gumroad"),
+    ("dodo", "fin_dodo"),
+    ("dodopayments", "fin_dodo"),
+    ("shopify", "fin_shopify"),
+    ("market", "markets"),
+    ("fx", "markets"),
+    ("mic", "privacy"),
+    ("micguard", "privacy"),
+    ("privacyguard", "privacy"),
 ];
 
 /// Every built-in descriptor in one table.
@@ -200,6 +223,17 @@ pub const BUILTINS: &[WidgetDescriptor] = &[
         "WidgetClock",
         "Time & Weather",
         148.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Early,
+    ),
+    catalog_wd(
+        "worldclock",
+        "World Clock",
+        "WidgetWorldClock",
+        "Time & Weather",
+        128.0,
         true,
         true,
         HardwareNeed::None,
@@ -278,7 +312,7 @@ pub const BUILTINS: &[WidgetDescriptor] = &[
         "WidgetNetSpeed",
         "System & Hardware",
         156.0,
-        false,
+        true,
         true,
         HardwareNeed::Network,
         ShrinkPriority::Early,
@@ -314,6 +348,17 @@ pub const BUILTINS: &[WidgetDescriptor] = &[
         false,
         false,
         HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "uptime",
+        "Site Uptime",
+        "WidgetUptime",
+        "System & Hardware",
+        104.0,
+        true,
+        true,
+        HardwareNeed::Network,
         ShrinkPriority::Normal,
     ),
     // AI Quotas
@@ -451,10 +496,10 @@ pub const BUILTINS: &[WidgetDescriptor] = &[
     ),
     catalog_wd(
         "dev_github_notifications",
-        "GitHub",
+        "GitHub PR & Issues",
         "WidgetDevGitHub",
         "Developer",
-        136.0,
+        132.0,
         true,
         true,
         HardwareNeed::None,
@@ -462,10 +507,10 @@ pub const BUILTINS: &[WidgetDescriptor] = &[
     ),
     catalog_wd(
         "dev_github_activity",
-        "GitHub Activity",
+        "GitHub Contributions",
         "WidgetDevGitHubActivity",
         "Developer",
-        136.0,
+        116.0,
         true,
         true,
         HardwareNeed::None,
@@ -473,10 +518,10 @@ pub const BUILTINS: &[WidgetDescriptor] = &[
     ),
     catalog_wd(
         "dev_github_overview",
-        "GitHub Overview",
+        "GitHub Stars",
         "WidgetDevGitHubOverview",
         "Developer",
-        136.0,
+        148.0,
         true,
         true,
         HardwareNeed::None,
@@ -484,14 +529,103 @@ pub const BUILTINS: &[WidgetDescriptor] = &[
     ),
     catalog_wd(
         "dev_leetcode",
-        "LeetCode Stats",
+        "LeetCode",
         "WidgetDevLeetCode",
         "Developer",
-        136.0,
+        116.0,
         true,
         true,
         HardwareNeed::None,
         ShrinkPriority::Early,
+    ),
+    // Finance
+    catalog_wd(
+        "fin_total_revenue",
+        "Total Revenue",
+        "WidgetFinTotalRevenue",
+        "Finance",
+        142.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "fin_stripe",
+        "Stripe",
+        "WidgetFinStripe",
+        "Finance",
+        124.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "fin_polar",
+        "Polar",
+        "WidgetFinPolar",
+        "Finance",
+        124.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "fin_lemon_squeezy",
+        "Lemon Squeezy",
+        "WidgetFinLemonSqueezy",
+        "Finance",
+        132.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "fin_paddle",
+        "Paddle",
+        "WidgetFinPaddle",
+        "Finance",
+        124.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "fin_gumroad",
+        "Gumroad",
+        "WidgetFinGumroad",
+        "Finance",
+        124.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "fin_dodo",
+        "Dodo Payments",
+        "WidgetFinDodo",
+        "Finance",
+        124.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "fin_shopify",
+        "Shopify",
+        "WidgetFinShopify",
+        "Finance",
+        124.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
     ),
     // Media & Controls
     catalog_wd(
@@ -517,11 +651,33 @@ pub const BUILTINS: &[WidgetDescriptor] = &[
         ShrinkPriority::Normal,
     ),
     catalog_wd(
+        "brightness",
+        "Brightness",
+        "WidgetBrightness",
+        "Media & Controls",
+        84.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "privacy",
+        "Privacy Guard",
+        "WidgetPrivacy",
+        "Media & Controls",
+        132.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
         "quicksettings",
         "Quick Settings",
         "WidgetQuickSettings",
         "Media & Controls",
-        138.0,
+        216.0,
         true,
         true,
         HardwareNeed::None,
@@ -551,11 +707,11 @@ pub const BUILTINS: &[WidgetDescriptor] = &[
         ShrinkPriority::Normal,
     ),
     catalog_wd(
-        "screenshot",
-        "Screenshot",
-        "WidgetScreenshot",
+        "awake",
+        "Keep Awake",
+        "WidgetAwake",
         "Productivity",
-        84.0,
+        96.0,
         true,
         true,
         HardwareNeed::None,
@@ -565,12 +721,216 @@ pub const BUILTINS: &[WidgetDescriptor] = &[
         "twitch",
         "Twitch",
         "WidgetTwitch",
+        "stickynotes",
+        "Sticky Notes",
+        "WidgetStickyNotes",
+        "Productivity",
+        140.0,
+        true,
+        false,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "colorpicker",
+        "Color Picker",
+        "WidgetColorPicker",
+        "Productivity",
+        112.0,
+        true,
+        false,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    super::widget_screenshot::SCREENSHOT_WIDGET_DESC,
+    catalog_wd(
+        "quicknotes",
+        "Quick Notes",
+        "WidgetQuickNotes",
+        "Productivity",
+        168.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "todo",
+        "Todo",
+        "WidgetTodo",
+        "Productivity",
+        132.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "filedrop",
+        "File Drop",
+        "WidgetFileDrop",
+        "Productivity",
+        118.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "clipboardhistory",
+        "Clipboard History",
+        "WidgetClipboard",
+        "Productivity",
+        128.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    // Finance
+    catalog_wd(
+        "currency",
+        "Currency",
+        "WidgetCurrency",
+        "Finance",
+        150.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "crypto",
+        "Crypto",
+        "WidgetCrypto",
+        "Finance",
+        158.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "stockmarket",
+        "Stock Market",
+        "WidgetStockMarket",
+        "Finance",
+        164.0,
+        true,
+        true,
+        HardwareNeed::Network,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "gitstatus",
+        "Git Status",
+        "WidgetGitStatus",
+        "Developer",
+        152.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "githubactivity",
+        "GitHub Repository",
+        "WidgetGitHubActivity",
+        "Developer",
+        176.0,
+        true,
+        true,
+        HardwareNeed::Network,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "email",
+        "Email",
+        "WidgetEmail",
+        "Productivity",
+        130.0,
+        true,
+        true,
+        HardwareNeed::Network,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "dev_plausible",
+        "Plausible",
+        "WidgetDevPlausible",
+        "Developer",
+        148.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "dev_datafast",
+        "DataFast",
+        "WidgetDevDataFast",
+        "Developer",
+        148.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "dev_dub",
+        "Dub",
+        "WidgetDevDub",
+        "Developer",
+        148.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "social_youtube",
+        "YouTube",
+        "WidgetSocialYouTube",
         "Productivity",
         112.0,
         true,
         true,
         HardwareNeed::None,
         ShrinkPriority::Normal,
+    ),
+    catalog_wd(
+        "kick",
+        "Kick",
+        "WidgetKick",
+        "Productivity",
+        112.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Normal,
+    ),
+    // Finance
+    catalog_wd(
+        "markets",
+        "Markets",
+        "WidgetMarkets",
+        "Finance",
+        148.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Early,
+    ),
+    catalog_wd(
+        "calendar",
+        "Calendar",
+        "WidgetCalendar",
+        "Productivity",
+        156.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Early,
     ),
     // Dock-only helpers (no Settings card, but a real dock chip).
     dock_wd(
@@ -695,7 +1055,21 @@ pub fn widget_has_inline_settings(id: &str) -> bool {
     super::telemetry::DeveloperWidget::from_id(canonical_widget_id(id)).is_some()
         || matches!(
             canonical_widget_id(id),
-            "clock" | "prayer" | "weather" | "stats" | "bluetoothbattery" | "focus"
+            "clock"
+                | "worldclock"
+                | "prayer"
+                | "weather"
+                | "stats"
+                | "bluetoothbattery"
+                | "focus"
+                | "awake"
+                | "currency"
+                | "crypto"
+                | "social_youtube"
+                | "markets"
+                | "uptime"
+                | "calendar"
+                | "privacy"
         )
 }
 
@@ -708,6 +1082,7 @@ pub fn category_i18n_key(category: &str) -> &str {
         "Developer" => "WidgetCategoryDeveloper",
         "Media & Controls" => "WidgetCategoryMedia",
         "Productivity" => "WidgetCategoryProductivity",
+        "Finance" => "WidgetCategoryFinance",
         other => other,
     }
 }
@@ -720,8 +1095,8 @@ pub fn widget_name(id: &str) -> String {
     descriptor_for(id).map_or_else(|| id.to_owned(), |w| loc::t(w.name_key))
 }
 
-/// Single source of truth for widgets that open a popup flyout. Used by the
-/// dock hover coordinator and direct-click dispatch.
+/// Single source of truth for widgets that open a popup flyout via direct
+/// click or Dynamic Island full-flyout dispatch.
 pub fn widget_has_flyout(id: &str) -> bool {
     // The Media chip is intentionally flyout-free: clicks on its body are handled
     // directly (transport controls / play-pause), never open a popup. The descriptor
@@ -732,6 +1107,19 @@ pub fn widget_has_flyout(id: &str) -> bool {
     // Custom widgets always expose a flyout (see `custom_widgets::descriptor_for`), even
     // before the first folder scan has produced a descriptor.
     super::custom_widgets::is_custom(id) || descriptor_for(id).is_some_and(|w| w.has_flyout)
+}
+
+/// True when hovering the dock chip may automatically open a popup flyout.
+///
+/// AI quota widgets open their detail flyout on direct click (respecting
+/// Claude's app-launch preference) and from Dynamic Island, but must not
+/// auto-pop on hover because hover expands compact AI chips inline.
+pub fn widget_has_hover_flyout(id: &str) -> bool {
+    if !widget_has_flyout(id) {
+        return false;
+    }
+    let canonical = canonical_widget_id(id);
+    super::telemetry::ai_provider_meta(canonical).is_none()
 }
 
 /// Widgets currently rendered on the dock. Reads the effective enabled state
@@ -766,6 +1154,7 @@ pub fn clock_width_dips(settings: &DockSettings) -> f32 {
         ClockDateStyle::ShortDateOnly => 60.0,
         ClockDateStyle::DayAndShortDate => 78.0,
         ClockDateStyle::NumericDate => 78.0,
+        ClockDateStyle::MonthDayWeekday => 78.0,
     };
     match settings.clock_date_layout {
         ClockDateLayout::Below => (32.0 + time_w.max(date_w) + 12.0).clamp(92.0, 128.0),
@@ -807,6 +1196,12 @@ pub fn netspeed_width_dips(compact: bool) -> f32 {
     if compact { 96.0 } else { 156.0 }
 }
 
+/// Dynamic Brightness chip width (`84` with percentage readout, `48` icon-only sun pill).
+#[must_use]
+pub fn brightness_width_dips(show_percent: bool) -> f32 {
+    if show_percent { 84.0 } else { 48.0 }
+}
+
 /// Dynamic Prayer chip width (`152` full two-line layout, `90` compact single time line).
 pub fn prayer_width_dips(compact: bool) -> f32 {
     prayer_width_dips_for(compact, false)
@@ -821,6 +1216,25 @@ pub fn prayer_width_dips_for(compact: bool, hours: bool) -> f32 {
     } else {
         152.0
     }
+}
+
+/// Dynamic Calendar chip width (`156` full two-line layout, `104` compact single line).
+pub fn calendar_width_dips(compact: bool) -> f32 {
+    if compact { 104.0 } else { 156.0 }
+}
+
+/// Whether the Privacy Guard chip uses its compact single-line width.
+#[must_use]
+pub fn privacy_compact(settings: &DockSettings) -> bool {
+    setting_bool(settings, "PrivacyCompactMode", false)
+        || opentaskbar_core::settings::resolve_widget_density(settings, "privacy")
+            == opentaskbar_core::settings::WidgetDensityMode::Compact
+}
+
+/// Dynamic Privacy Guard chip width (`132` full two-line studio layout with trailing motif,
+/// `84` compact single-line badge).
+pub fn privacy_width_dips(compact: bool) -> f32 {
+    if compact { 84.0 } else { 132.0 }
 }
 
 /// Dynamic Storage chip width from fixed drives only + compact mode (`primary_only`).
@@ -1059,10 +1473,51 @@ impl WidgetOption {
         let q = query.trim().to_ascii_lowercase();
         let localized_name = super::widget_name(self.descriptor.id);
         let localized_category = self.localized_category();
-        let extra_match = self.descriptor.id == "prayer"
-            && ["namaz", "adhan", "ezan", "fajr", "imsak"]
-                .iter()
-                .any(|kw| kw.contains(&q));
+        let keywords: &[&str] = match self.descriptor.id {
+            "prayer" => &["namaz", "adhan", "ezan", "fajr", "imsak"],
+            "awake" => &[
+                "caffeine",
+                "coffee",
+                "sleep",
+                "uyku",
+                "insomnia",
+                "amphetamine",
+            ],
+            "brightness" => &[
+                "monitorian",
+                "ddc",
+                "ddc/ci",
+                "wmi",
+                "backlight",
+                "dimmer",
+                "sun",
+                "unison",
+                "screen",
+                "display",
+            ],
+            "worldclock" => &["timezone", "utc", "cities", "globe", "saat", "dunya"],
+            "markets" => &[
+                "crypto", "btc", "bitcoin", "eth", "ethereum", "fx", "forex", "usd", "eur", "try",
+                "gold", "xau", "dolar", "euro", "altin", "altın", "doviz", "döviz", "kripto",
+                "piyasa", "borsa",
+            ],
+            "calendar" => &[
+                "ics", "ical", "meeting", "zoom", "meet", "teams", "schedule", "takvim",
+            ],
+            "privacy" => &[
+                "mic",
+                "mute",
+                "microphone",
+                "camera",
+                "webcam",
+                "guard",
+                "on air",
+                "mikrofon",
+                "gizlilik",
+            ],
+            _ => &[],
+        };
+        let extra_match = !q.is_empty() && keywords.iter().any(|kw| kw.contains(&q));
         q.is_empty()
             || extra_match
             || self.descriptor.name.to_ascii_lowercase().contains(&q)

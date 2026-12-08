@@ -5,6 +5,8 @@
     clippy::cloned_instead_of_copied,
     clippy::redundant_closure_for_method_calls
 )]
+use crate::design::tokens::TypeRole;
+use crate::ui::components::SidebarNavState;
 use crate::ui::settings::*;
 
 /// Font-independent vector caption glyphs so Windows 10 / LTSC installs without
@@ -13,47 +15,7 @@ fn caption_minimize_icon(color: u32) -> impl IntoElement {
     div().w(px(10.0)).h(px(1.0)).bg(rgba(color))
 }
 
-fn caption_maximize_icon(color: u32) -> impl IntoElement {
-    div()
-        .w(px(9.0))
-        .h(px(9.0))
-        .border_1()
-        .border_color(rgba(color))
-}
-
-/// Restore glyph: two overlapping squares, matching the native maximize/restore pair.
-fn caption_restore_icon(color: u32) -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| (),
-        move |bounds, (), window, _| {
-            let left = f32::from(bounds.origin.x);
-            let top = f32::from(bounds.origin.y);
-            let width = f32::from(bounds.size.width);
-            let height = f32::from(bounds.size.height);
-            let mut back = gpui::PathBuilder::stroke(px(1.0));
-            back.move_to(gpui::point(px(left + width * 0.3), px(top)));
-            back.line_to(gpui::point(px(left + width), px(top)));
-            back.line_to(gpui::point(px(left + width), px(top + height * 0.7)));
-            back.line_to(gpui::point(px(left + width * 0.7), px(top + height * 0.7)));
-            if let Ok(path) = back.build() {
-                window.paint_path(path, rgba(color));
-            }
-            let mut front = gpui::PathBuilder::stroke(px(1.0));
-            front.move_to(gpui::point(px(left), px(top + height * 0.3)));
-            front.line_to(gpui::point(px(left + width * 0.7), px(top + height * 0.3)));
-            front.line_to(gpui::point(px(left + width * 0.7), px(top + height)));
-            front.line_to(gpui::point(px(left), px(top + height)));
-            front.line_to(gpui::point(px(left), px(top + height * 0.3)));
-            if let Ok(path) = front.build() {
-                window.paint_path(path, rgba(color));
-            }
-        },
-    )
-    .w(px(9.0))
-    .h(px(9.0))
-}
-
-fn caption_close_icon(color: u32) -> impl IntoElement {
+pub(crate) fn caption_close_icon(color: u32) -> impl IntoElement {
     gpui::canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
@@ -144,6 +106,9 @@ impl EntityInputHandler for SettingsView {
         let end = range.end.clamp(start, len);
         if start != range.start || end != range.end {
             *adjusted_range = Some(start..end);
+        }
+        if field == ActiveTextField::StockMarketSecret {
+            return Some("•".repeat(end.saturating_sub(start)));
         }
         let from = Self::byte_index_for_utf16(buf, start);
         let to = Self::byte_index_for_utf16(buf, end);
@@ -240,9 +205,13 @@ impl Render for SettingsView {
         self.sync_ai_identity_cache_for_page();
         let t = UiTheme::for_settings_background(is_dark, self.settings.settings_background)
             .with_focus_visible(current_focus_modality(window, cx) == InputModality::Keyboard);
+        if self.getting_started.is_some() {
+            return self.render_getting_started(window, cx);
+        }
         // Outer chrome: 8 DIP rounded surface on Windows 11 (matching DWMWCP_ROUND and the
         // SpatialGlassHost clip), square on Windows 10. Exactly one crisp border: the glass
         // host's optical rim when it is active, otherwise a GPUI border on the root.
+        // A border thickness of 0 draws none at all (DWM's frame edge remains).
         let corner_radius = if maximized {
             0.0
         } else {
@@ -258,8 +227,10 @@ impl Render for SettingsView {
             );
             cfg.enabled && cfg.edge_glow > 0.0
         };
-        let root_border_width = if settings_root_draws_border(glass_rim_active) {
-            Some(self.settings.settings_border_thickness.clamp(1.0, 8.0) as f32)
+        let root_border_width = if settings_root_draws_border(glass_rim_active)
+            && self.settings.settings_border_thickness > 0.0
+        {
+            Some(self.settings.settings_border_thickness.clamp(0.1, 8.0) as f32)
         } else {
             None
         };
@@ -271,21 +242,36 @@ impl Render for SettingsView {
             .and_then(parse_hex_color)
             .unwrap_or(t.border);
         let width = window.viewport_size().width;
-        let narrow = width < px(SIDEBAR_BREAKPOINT);
-        let inset = px(if narrow { 20.0 } else { 32.0 });
-        let content_width = width - inset * 2.0 - px(if narrow { 0.0 } else { SIDEBAR_WIDTH });
+        let layout_mode = settings_layout_mode(f32::from(width));
+        let icon_rail = layout_mode != SettingsLayoutMode::FullSidebar;
+        let inset = px(match layout_mode {
+            SettingsLayoutMode::FullSidebar => 32.0,
+            SettingsLayoutMode::IconRail => 24.0,
+            SettingsLayoutMode::CompactIconRail => 14.0,
+        });
+        let content_width = width
+            - inset * 2.0
+            - px(if icon_rail {
+                SIDEBAR_ICON_RAIL_WIDTH
+            } else {
+                SIDEBAR_WIDTH
+            });
         let make_nav = |p: SettingsPage, cx: &mut Context<Self>| -> AnyElement {
             sidebar_nav_item(
                 SharedString::from(format!("nav-{}", p.title())),
                 &t,
                 p.glyph(),
                 p.title(),
-                None,
-                self.page == p,
+                SidebarNavState {
+                    count_badge: None,
+                    active: self.page == p,
+                    icon_only: icon_rail,
+                },
                 cx.listener(move |this, _, window, cx| {
                     this.open_dropdown = None;
                     this.cancel_hotkey_recording(Self::window_hwnd(window) as isize, cx);
                     if this.page != p {
+                        this.finish_stepper_edit(cx);
                         this.page = p;
                         if p == SettingsPage::Displays {
                             this.refresh_display_monitors(cx);
@@ -297,7 +283,6 @@ impl Render for SettingsView {
                     }
                 }),
             )
-            .when(narrow, |item| item.w(px(156.0)))
             .into_any_element()
         };
         let top_nav: Vec<AnyElement> = SettingsPage::TOP
@@ -306,29 +291,30 @@ impl Render for SettingsView {
                 if p != SettingsPage::Widgets {
                     return make_nav(p, cx);
                 }
-                let mut tree = div()
-                    .flex()
-                    .flex_col()
-                    .w_full()
-                    .min_w_0()
-                    .when(narrow, |item| item.w(px(240.0)));
+                let mut tree = div().flex().flex_col().w_full().min_w_0();
                 tree = tree.child(
                     sidebar_nav_item(
                         "nav-widgets-tree",
                         &t,
                         p.glyph(),
                         p.title(),
-                        None,
-                        self.page == p,
+                        SidebarNavState {
+                            count_badge: None,
+                            active: self.page == p,
+                            icon_only: icon_rail,
+                        },
                         cx.listener(move |this, _, window, cx| {
                             this.cancel_hotkey_recording(Self::window_hwnd(window) as isize, cx);
                             this.open_dropdown = None;
                             this.clear_search();
                             if this.page == SettingsPage::Widgets {
-                                this.widget_tree_open = !this.widget_tree_open;
+                                if !icon_rail {
+                                    this.widget_tree_open = !this.widget_tree_open;
+                                }
                             } else {
+                                this.finish_stepper_edit(cx);
                                 this.page = SettingsPage::Widgets;
-                                this.widget_tree_open = true;
+                                this.widget_tree_open = !icon_rail;
                                 this.highlight_row = None;
                                 this.scroll_anchor = None;
                                 this.scroll_handle.set_offset(gpui::point(px(0.0), px(0.0)));
@@ -336,8 +322,8 @@ impl Render for SettingsView {
                             cx.notify();
                         }),
                     )
-                    .child(div().flex_shrink_0().ml(px(4.0)).child(
-                        icon_glyph(
+                    .when(!icon_rail, |item| {
+                        item.child(div().flex_shrink_0().ml(px(4.0)).child(icon_glyph(
                             if self.widget_tree_open {
                                 "\u{E70D}"
                             } else {
@@ -345,10 +331,10 @@ impl Render for SettingsView {
                             },
                             12.0,
                             t.text_secondary,
-                        ),
-                    )),
+                        )))
+                    }),
                 );
-                if self.widget_tree_open {
+                if self.widget_tree_open && !icon_rail {
                     let categories: Vec<&'static str> = ["All", "Active"]
                         .into_iter()
                         .chain(widgets::WIDGET_CATEGORIES.iter().copied())
@@ -363,6 +349,7 @@ impl Render for SettingsView {
                             "System & Hardware" => "\u{E9D9}",
                             "AI Quotas" => "\u{E99A}",
                             "Developer" => "\u{E943}",
+                            "Finance" => "\u{E8C7}",
                             "Media & Controls" => "\u{E995}",
                             "Productivity" => "\u{E7C8}",
                             _ => "\u{F246}",
@@ -396,7 +383,7 @@ impl Render for SettingsView {
                                 .flex()
                                 .items_center()
                                 .pl(px(12.0))
-                                .h(px(32.0))
+                                .min_h(px(32.0))
                                 .child(branch)
                                 .child(
                                     div().flex_1().min_w_0().child(
@@ -407,8 +394,11 @@ impl Render for SettingsView {
                                             &t,
                                             glyph,
                                             category_label(category),
-                                            None,
-                                            selected,
+                                            SidebarNavState {
+                                                count_badge: None,
+                                                active: selected,
+                                                icon_only: icon_rail,
+                                            },
                                             cx.listener(move |this, _, window, cx| {
                                                 this.cancel_hotkey_recording(
                                                     Self::window_hwnd(window) as isize,
@@ -416,6 +406,7 @@ impl Render for SettingsView {
                                                 );
                                                 this.clear_search();
                                                 this.open_dropdown = None;
+                                                this.finish_stepper_edit(cx);
                                                 this.page = SettingsPage::Widgets;
                                                 this.widget_category = category;
                                                 this.highlight_row = None;
@@ -550,42 +541,117 @@ impl Render for SettingsView {
                 )
         });
 
+        let sidebar_scrollbar_geometry =
+            ScrollbarGeometry::from_handle(&self.sidebar_scroll_handle);
+        let sidebar_cur_off: f32 = (-self.sidebar_scroll_handle.offset().y).into();
+        let sidebar_scrollbar_el = sidebar_scrollbar_geometry.map(|geometry| {
+            let active_alpha = ((t.scrollbar_thumb & 0xff) + 0x40).min(0xff);
+            let active_fill = rgba(t.scrollbar_thumb & 0xffff_ff00 | active_alpha);
+            let active = self.sidebar_scrollbar_drag.is_some();
+
+            div()
+                .id("settings-sidebar-scrollbar")
+                .group("settings-sidebar-scrollbar")
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right_0()
+                .w(px(10.0))
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                        if let Some(geometry) =
+                            ScrollbarGeometry::from_handle(&this.sidebar_scroll_handle)
+                        {
+                            let mouse_y = f32::from(ev.position.y);
+                            let viewport_y = f32::from(
+                                ev.position.y - this.sidebar_scroll_handle.bounds().origin.y,
+                            );
+                            let offset = geometry.click_offset(viewport_y);
+                            this.set_sidebar_scrollbar_offset(offset);
+                            this.sidebar_scrollbar_drag = Some((mouse_y, offset));
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                    }),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(geometry.thumb_top(sidebar_cur_off)))
+                        .w_full()
+                        .h(px(geometry.thumb_h))
+                        .flex()
+                        .justify_center()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                                let offset = f32::from(-this.sidebar_scroll_handle.offset().y);
+                                this.sidebar_scrollbar_drag =
+                                    Some((f32::from(ev.position.y), offset));
+                                cx.stop_propagation();
+                                cx.notify();
+                            }),
+                        )
+                        .child(
+                            div()
+                                .h_full()
+                                .w(px(4.0))
+                                .rounded(px(3.0))
+                                .bg(rgba(t.scrollbar_thumb))
+                                .group_hover("settings-sidebar-scrollbar", move |style| {
+                                    style.bg(active_fill)
+                                })
+                                .when(active, |thumb| thumb.w(px(6.0)).bg(active_fill)),
+                        ),
+                )
+        });
+
         let sidebar = div()
             .flex_shrink_0()
             .flex()
             .flex_col()
             .justify_between()
             .gap(px(12.0))
-            .p(px(14.0))
+            .w(px(if icon_rail {
+                SIDEBAR_ICON_RAIL_WIDTH
+            } else {
+                SIDEBAR_WIDTH
+            }))
+            .h_full()
+            .p(px(if icon_rail { 8.0 } else { 14.0 }))
             .bg(rgba(t.sidebar_bg))
             .border_color(rgba(t.border))
-            .when(narrow, |panel| panel.w_full().border_b_1())
-            .when(!narrow, |panel| {
-                panel
-                    .w(px(SIDEBAR_WIDTH))
-                    .h_full()
-                    .min_h_0()
-                    .border_r_1()
-                    .rounded_bl(px(corner_radius))
-            })
+            .min_h_0()
+            .border_r_1()
+            .rounded_bl(px(corner_radius))
             .child(
                 div()
-                    .id("settings-sidebar-scroll")
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
                     .w_full()
-                    .flex()
-                    .gap(px(4.0))
-                    .when(narrow, |nav| nav.flex_wrap())
-                    .when(!narrow, |nav| {
-                        nav.flex_1()
-                            .min_h_0()
+                    .child(
+                        div()
+                            .id("settings-sidebar-scroll")
+                            .size_full()
+                            .pr(px(if sidebar_scrollbar_el.is_some() {
+                                10.0
+                            } else {
+                                0.0
+                            }))
+                            .flex()
+                            .gap(px(4.0))
                             .flex_col()
                             .overflow_y_scroll()
                             .track_scroll(&self.sidebar_scroll_handle)
                             .on_scroll_wheel(cx.listener(|_, _, _, cx| {
                                 cx.notify();
                             }))
-                    })
-                    .children(top_nav),
+                            .children(top_nav),
+                    )
+                    .children(sidebar_scrollbar_el),
             )
             .child(
                 div()
@@ -596,8 +662,7 @@ impl Render for SettingsView {
                     .border_color(rgba(t.separator))
                     .flex()
                     .gap(px(4.0))
-                    .when(narrow, |nav| nav.flex_wrap())
-                    .when(!narrow, |nav| nav.flex_col())
+                    .flex_col()
                     .children(bottom_nav),
             );
 
@@ -682,7 +747,7 @@ impl Render for SettingsView {
                     .w_full()
                     .flex_shrink_0()
                     .px(inset)
-                    .py(px(if narrow { 12.0 } else { 18.0 }))
+                    .py(px(if icon_rail { 12.0 } else { 18.0 }))
                     .border_b_1()
                     .border_color(rgba(t.border))
                     .flex()
@@ -693,7 +758,8 @@ impl Render for SettingsView {
                     })
                     .child(
                         div()
-                            .text_size(px(fonts::scaled_size(22.0)))
+                            .text_size(px(fonts::scaled_role_size(TypeRole::PageTitle)))
+                            .line_height(px(fonts::scaled_role_line_height(TypeRole::PageTitle)))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(header_title),
                     )
@@ -926,31 +992,6 @@ impl Render for SettingsView {
                     )
                     .child(
                         div()
-                            .id("cap-max")
-                            .w(px(46.0))
-                            .h_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(rgba(hover_cap)))
-                            .on_click(cx.listener(|_, _, window, cx| {
-                                if window.is_maximized() {
-                                    window_chrome::restore_window(Self::window_hwnd(window));
-                                } else {
-                                    window.zoom_window();
-                                }
-                                cx.notify();
-                            }))
-                            .when(maximized, |button| {
-                                button.child(caption_restore_icon(t.text_primary))
-                            })
-                            .when(!maximized, |button| {
-                                button.child(caption_maximize_icon(t.text_primary))
-                            }),
-                    )
-                    .child(
-                        div()
                             .id("cap-close")
                             .w(px(46.0))
                             .h_full()
@@ -974,25 +1015,91 @@ impl Render for SettingsView {
 
         let panel_overlay = self.render_widget_panel_overlay(&t, cx);
         let brush_overlay = self.render_brush_picker_overlay(&t, cx);
+        let email_consent_overlay = self.render_email_consent_overlay(&t, window, cx);
+        if (panel_overlay.is_some() || brush_overlay.is_some())
+            && self.overlay_return_focus.is_none()
+            && let Some(focused) = window.focused(cx)
+            && !self.widget_panel_focus.contains_focused(window, cx)
+            && !self.brush_picker_focus.contains_focused(window, cx)
+        {
+            self.overlay_return_focus = Some(focused);
+        }
         div()
             .id("settings")
             .track_focus(&self.focus)
             .tab_group()
-            .on_action(cx.listener(|_, _: &TabNext, window, cx| {
+            .on_action(cx.listener(|this, _: &TabNext, window, cx| {
                 let _ =
                     set_window_focus_modality(window_id_u64(window), InputModality::Keyboard, cx);
-                window.focus_next();
+                if this.email_consent_open {
+                    if this.email_consent_cancel_focus.is_focused(window) {
+                        this.email_consent_continue_focus.focus(window);
+                    } else if this.email_consent_continue_focus.is_focused(window) {
+                        this.email_consent_body_focus.focus(window);
+                    } else {
+                        this.email_consent_cancel_focus.focus(window);
+                    }
+                } else if this.brush_picker_open {
+                    window.focus_next();
+                    if !this.brush_picker_focus.contains_focused(window, cx) {
+                        this.brush_picker_focus.focus(window);
+                    }
+                } else if this.widget_panel.is_some() {
+                    window.focus_next();
+                    if !this.widget_panel_focus.contains_focused(window, cx) {
+                        this.widget_panel_focus.focus(window);
+                    }
+                } else {
+                    window.focus_next();
+                }
                 cx.notify();
             }))
-            .on_action(cx.listener(|_, _: &TabPrevious, window, cx| {
+            .on_action(cx.listener(|this, _: &TabPrevious, window, cx| {
                 let _ =
                     set_window_focus_modality(window_id_u64(window), InputModality::Keyboard, cx);
-                window.focus_prev();
+                if this.email_consent_open {
+                    if this.email_consent_cancel_focus.is_focused(window) {
+                        this.email_consent_body_focus.focus(window);
+                    } else if this.email_consent_body_focus.is_focused(window) {
+                        this.email_consent_continue_focus.focus(window);
+                    } else {
+                        this.email_consent_cancel_focus.focus(window);
+                    }
+                } else if this.brush_picker_open {
+                    window.focus_prev();
+                    if !this.brush_picker_focus.contains_focused(window, cx) {
+                        this.brush_picker_focus.focus(window);
+                    }
+                } else if this.widget_panel.is_some() {
+                    window.focus_prev();
+                    if !this.widget_panel_focus.contains_focused(window, cx) {
+                        this.widget_panel_focus.focus(window);
+                    }
+                } else {
+                    window.focus_prev();
+                }
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &CloseWidgetPanel, window, cx| {
-                this.open_dropdown = None;
-                this.brush_picker_open = false;
+                // Escape dismisses only the top-most layer: dropdown, then brush picker,
+                // then the e-mail consent dialog, and only then the widget panel itself.
+                if this.open_dropdown.take().is_some() {
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
+                if this.brush_picker_open {
+                    this.close_brush_picker(window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if this.email_consent_open {
+                    this.email_consent_open = false;
+                    this.email_connect_focus.focus(window);
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
                 this.close_widget_panel(window);
                 cx.notify();
             }))
@@ -1007,6 +1114,19 @@ impl Render for SettingsView {
                     {
                         let delta_y = f32::from(ev.position.y) - start_y;
                         this.set_scrollbar_offset(geometry.drag_offset(start_offset, delta_y));
+                    }
+                    cx.notify();
+                }
+                if let Some((start_y, start_offset)) = this.sidebar_scrollbar_drag {
+                    if !ev.dragging() {
+                        this.sidebar_scrollbar_drag = None;
+                    } else if let Some(geometry) =
+                        ScrollbarGeometry::from_handle(&this.sidebar_scroll_handle)
+                    {
+                        let delta_y = f32::from(ev.position.y) - start_y;
+                        this.set_sidebar_scrollbar_offset(
+                            geometry.drag_offset(start_offset, delta_y),
+                        );
                     }
                     cx.notify();
                 }
@@ -1055,7 +1175,6 @@ impl Render for SettingsView {
                     .min_h_0()
                     .w_full()
                     .flex()
-                    .when(narrow, |root| root.flex_col())
                     .overflow_hidden()
                     .child(sidebar)
                     .child(main),
@@ -1066,13 +1185,22 @@ impl Render for SettingsView {
             .when(brush_overlay.is_some(), |root| {
                 root.child(brush_overlay.unwrap())
             })
+            .when(email_consent_overlay.is_some(), |root| {
+                root.child(email_consent_overlay.unwrap())
+            })
             .child(FocusModalityObserver)
+            .into_any_element()
     }
 }
 
 impl SettingsView {
     fn set_scrollbar_offset(&self, offset: f32) {
         self.scroll_handle
+            .set_offset(gpui::point(px(0.0), px(-offset)));
+    }
+
+    fn set_sidebar_scrollbar_offset(&self, offset: f32) {
+        self.sidebar_scroll_handle
             .set_offset(gpui::point(px(0.0), px(-offset)));
     }
 
@@ -1083,7 +1211,9 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.end_stepper_repeat(cx);
-        if self.scrollbar_drag.take().is_some() {
+        let ended_main = self.scrollbar_drag.take().is_some();
+        let ended_sidebar = self.sidebar_scrollbar_drag.take().is_some();
+        if ended_main || ended_sidebar {
             cx.notify();
         }
     }

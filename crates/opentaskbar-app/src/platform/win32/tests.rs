@@ -1,15 +1,111 @@
 use super::{
-    ContextAction, MENU_CONTROL_CENTER, MENU_EXIT, MENU_FOCUS_MODE, MENU_NOTIFICATION_CENTER,
-    MENU_RESTORE, MENU_SEARCH, MENU_SETTINGS, MENU_SHOW_DESKTOP, MENU_STACK_ADD_CUSTOM,
-    MENU_TASKMGR, MENU_WIDGET_REMOVE, MENU_WIDGET_SETTINGS, MenuEntry, MenuIcon, MonitorInfo,
-    STACK_MENU_ADD, STACK_MENU_MANAGE, STACK_MENU_OPEN, STACK_MENU_REMOVE, WS_CAPTION,
-    WS_THICKFRAME, WidgetContextAction, build_dock_menu_entries, dock_menu_entries,
-    folder_stack_menu_entries, fullscreen_scan_verdict, fullscreen_suppresses_dock,
-    is_borderless_fullscreen_candidate, map_context_action, map_widget_context_action,
-    monitor_from_raw, order_monitors, widget_menu_entries,
+    ContextAction, FULLSCREEN_SCAN_CACHE_TTL, FullscreenScanCache, FullscreenTops,
+    MENU_CONTROL_CENTER, MENU_EXIT, MENU_FOCUS_MODE, MENU_NOTIFICATION_CENTER, MENU_RESTORE,
+    MENU_SEARCH, MENU_SETTINGS, MENU_SHOW_DESKTOP, MENU_STACK_ADD_CUSTOM, MENU_TASKMGR,
+    MENU_WIDGET_REMOVE, MENU_WIDGET_SETTINGS, MenuEntry, MenuIcon, MonitorInfo, STACK_MENU_ADD,
+    STACK_MENU_MANAGE, STACK_MENU_OPEN, STACK_MENU_REMOVE, WS_CAPTION, WS_THICKFRAME,
+    WidgetContextAction, build_dock_menu_entries, folder_stack_menu_entries,
+    fullscreen_pid_on_monitor, fullscreen_scan_verdict, fullscreen_suppresses_dock,
+    invalidate_stale_jump_lists, is_borderless_fullscreen_candidate, is_capture_app_overlay,
+    jump_list_key, map_context_action, map_widget_context_action, monitor_from_raw, order_monitors,
+    record_fullscreen_step, widget_menu_entries,
 };
 use opentaskbar_core::i18n as loc;
 use opentaskbar_core::settings::DockSettings;
+
+#[test]
+fn jump_list_cache_keys_use_one_captured_taskbar_generation() {
+    let first_generation = jump_list_key(42, r"C:\Apps\Browser.lnk", 7);
+    let same_generation = jump_list_key(42, r"C:\Apps\Browser.lnk", 7);
+    let after_explorer_restart = jump_list_key(42, r"C:\Apps\Browser.lnk", 8);
+
+    assert_eq!(first_generation, same_generation);
+    assert_ne!(first_generation, after_explorer_restart);
+}
+
+#[test]
+fn jump_list_cache_discards_entries_from_an_old_taskbar_generation() {
+    use super::{CachedJumpList, JumpListCacheEntry};
+    use crate::platform::jumplist::{ApplicationJumpList, JumpListStatus};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    let list = ApplicationJumpList {
+        session_id: i64::MAX,
+        status: JumpListStatus::Empty,
+        groups: Vec::new(),
+    };
+    let mut cache = HashMap::from([(
+        "old-generation".to_owned(),
+        JumpListCacheEntry {
+            list: Arc::new(CachedJumpList { list }),
+            expires_at: Instant::now() + std::time::Duration::from_secs(30),
+            last_used: Instant::now(),
+            taskbar_generation: 7,
+        },
+    )]);
+
+    invalidate_stale_jump_lists(&mut cache, 8);
+
+    assert!(cache.is_empty());
+}
+
+#[test]
+fn wait_for_pending_jump_list_wakes_immediately_when_guard_drops() {
+    use super::{JumpListPendingGuard, jump_list_pending, wait_for_pending_jump_list};
+    use std::time::{Duration, Instant};
+
+    let key = "test-pending-wake-immediate".to_owned();
+    jump_list_pending()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(key.clone());
+
+    let guard_key = key.clone();
+    let releaser = std::thread::spawn(move || {
+        let _guard = JumpListPendingGuard(guard_key);
+        std::thread::sleep(Duration::from_millis(25));
+    });
+
+    let started = Instant::now();
+    wait_for_pending_jump_list(&key, Duration::from_secs(2));
+    let elapsed = started.elapsed();
+    let _ = releaser.join();
+
+    assert!(
+        elapsed < Duration::from_millis(500),
+        "wait_for_pending_jump_list should wake on guard drop, took {elapsed:?}"
+    );
+    assert!(
+        !jump_list_pending()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&key)
+    );
+}
+
+#[test]
+fn wait_for_pending_jump_list_respects_budget_when_worker_is_slow() {
+    use super::{JumpListPendingGuard, jump_list_pending, wait_for_pending_jump_list};
+    use std::time::{Duration, Instant};
+
+    let key = "test-pending-budget-cap".to_owned();
+    jump_list_pending()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(key.clone());
+    let _guard = JumpListPendingGuard(key.clone());
+
+    let started = Instant::now();
+    wait_for_pending_jump_list(&key, Duration::from_millis(30));
+    let elapsed = started.elapsed();
+
+    assert!(
+        elapsed < Duration::from_millis(300),
+        "wait_for_pending_jump_list should return promptly when budget expires, took {elapsed:?}"
+    );
+}
 
 #[test]
 fn enumerate_monitors_seam_handles_negative_origins_and_dpi() {
@@ -164,7 +260,7 @@ fn dock_menu_places_extra_entries_in_quick_access_and_keeps_exit_last() {
         .expect("restore taskbar entry");
     assert_eq!(restore_label, loc::t("RestoreWindowsTaskbar"));
 
-    let base = dock_menu_entries(&settings);
+    let base = build_dock_menu_entries(&settings, Vec::new());
     assert!(matches!(
         base.last(),
         Some(MenuEntry::Item {
@@ -181,7 +277,7 @@ fn dock_menu_places_extra_entries_in_quick_access_and_keeps_exit_last() {
 
 #[test]
 fn dock_menu_assigns_distinct_icons_to_notifications_taskmgr_focus_and_profiles() {
-    let entries = dock_menu_entries(&DockSettings::default());
+    let entries = build_dock_menu_entries(&DockSettings::default(), Vec::new());
     let icon_for_id = |target: u32| -> MenuIcon {
         entries
             .iter()
@@ -267,7 +363,7 @@ fn folder_stack_context_menu_and_dock_submenu_expose_add_and_destructive_remove(
         map_context_action(MENU_STACK_ADD_CUSTOM),
         ContextAction::AddCustomFolderStack
     );
-    let entries = dock_menu_entries(&DockSettings::default());
+    let entries = build_dock_menu_entries(&DockSettings::default(), Vec::new());
     let stack_submenu = entries
         .iter()
         .find_map(|e| match e {
@@ -406,12 +502,15 @@ fn fullscreen_hides_the_dock_only_while_it_owns_the_foreground() {
     const GAME: u32 = 4242;
     const OTHER: u32 = 9001;
     // Game in front: suppress the dock.
-    assert!(fullscreen_suppresses_dock(GAME, GAME));
+    assert!(fullscreen_suppresses_dock(GAME, GAME, false));
     // Alt-tabbed to another app (or to the desktop/start menu): keep it visible.
-    assert!(!fullscreen_suppresses_dock(GAME, OTHER));
+    assert!(!fullscreen_suppresses_dock(GAME, OTHER, false));
+    // A screen-capture overlay over the fullscreen app keeps the dock hidden.
+    assert!(fullscreen_suppresses_dock(GAME, OTHER, true));
     // No fullscreen window was found, or the foreground is unknown.
-    assert!(!fullscreen_suppresses_dock(0, OTHER));
-    assert!(!fullscreen_suppresses_dock(GAME, 0));
+    assert!(!fullscreen_suppresses_dock(0, OTHER, false));
+    assert!(!fullscreen_suppresses_dock(0, OTHER, true));
+    assert!(!fullscreen_suppresses_dock(GAME, 0, false));
 }
 
 #[test]
@@ -452,6 +551,36 @@ fn widget_context_menu_exposes_open_settings_above_remove() {
         map_widget_context_action(MENU_WIDGET_SETTINGS),
         WidgetContextAction::OpenSettings
     );
+
+    // Dock-only items (Profiles/Focus/Quick settings/Task Manager/Show
+    // desktop/Restore...) must not leak into the widget menu; only the
+    // dock-wide Quit action stays.
+    let ids: Vec<u32> = entries
+        .iter()
+        .filter_map(|e| match e {
+            MenuEntry::Item { id, .. } => Some(*id),
+            _ => None,
+        })
+        .collect();
+    for dock_only in [
+        MENU_FOCUS_MODE,
+        MENU_SEARCH,
+        MENU_CONTROL_CENTER,
+        MENU_NOTIFICATION_CENTER,
+        MENU_TASKMGR,
+        MENU_SHOW_DESKTOP,
+        MENU_SETTINGS,
+    ] {
+        assert!(
+            !ids.contains(&dock_only),
+            "widget menu must not contain dock-only item {dock_only}"
+        );
+    }
+    assert!(
+        !ids.contains(&MENU_RESTORE),
+        "widget menu must not contain dock-only Restore"
+    );
+    assert!(ids.contains(&MENU_EXIT), "widget menu keeps Quit");
 }
 
 #[test]
@@ -549,4 +678,117 @@ fn app_context_menu_sections_keep_fixed_bottom_order_and_omit_empty_top() {
         matches!(&top[3], MenuEntry::Submenu { label, items, .. } if label == "Tools" && items.len() == 1)
     );
     assert_eq!(commands.get(&APP_NATIVE_MENU_ID_BASE), Some(&42));
+}
+
+#[test]
+fn single_pass_fullscreen_walk_matches_per_monitor_walks() {
+    // Interleaved z-order across two monitors, top first:
+    // (monitor, is borderless fullscreen, is always-on-top, pid).
+    let z_order: &[(usize, bool, bool, u32)] = &[
+        (1, false, true, 10),  // overlay above the game on monitor 1: keep walking
+        (2, false, false, 20), // browser on top of monitor 2
+        (1, true, false, 30),  // the game on monitor 1
+        (2, true, false, 40),  // fullscreen app behind the browser on monitor 2
+        (1, false, false, 50),
+    ];
+    let mut tops = FullscreenTops::new();
+    for &(monitor, fullscreen, topmost, pid) in z_order {
+        record_fullscreen_step(&mut tops, monitor, fullscreen, topmost, pid);
+    }
+    // Same verdicts as a dedicated walk per monitor.
+    for monitor in [1, 2] {
+        let per_monitor = z_order
+            .iter()
+            .filter(|window| window.0 == monitor)
+            .find_map(|&(_, fullscreen, topmost, pid)| {
+                fullscreen_scan_verdict(fullscreen, topmost).map(|found| found.then_some(pid))
+            })
+            .flatten()
+            .unwrap_or(0);
+        assert_eq!(fullscreen_pid_on_monitor(&tops, monitor), per_monitor);
+    }
+    assert_eq!(fullscreen_pid_on_monitor(&tops, 1), 30);
+    assert_eq!(fullscreen_pid_on_monitor(&tops, 2), 0);
+    // A monitor with no eligible window is never fullscreen.
+    assert_eq!(fullscreen_pid_on_monitor(&tops, 3), 0);
+}
+
+#[test]
+fn fullscreen_scan_cache_is_shared_for_its_ttl_and_forced_rescans_bypass_it() {
+    let mut cache = FullscreenScanCache::default();
+    let mut scans = 0;
+    let start = std::time::Instant::now();
+    let mut scan_at = |cache: &mut FullscreenScanCache, at, force, pid| {
+        cache
+            .tops_with(at, force, || {
+                scans += 1;
+                vec![(1, pid)]
+            })
+            .to_vec()
+    };
+    assert_eq!(scan_at(&mut cache, start, false, 7), vec![(1, 7)]);
+    // Every other dock (and the island) inside the TTL reuses the same walk.
+    let inside = start + FULLSCREEN_SCAN_CACHE_TTL / 2;
+    assert_eq!(scan_at(&mut cache, inside, false, 8), vec![(1, 7)]);
+    // An explicit recheck refreshes immediately.
+    assert_eq!(scan_at(&mut cache, inside, true, 9), vec![(1, 9)]);
+    // An expired walk is refreshed.
+    let expired = inside + FULLSCREEN_SCAN_CACHE_TTL;
+    assert_eq!(scan_at(&mut cache, expired, false, 0), vec![(1, 0)]);
+    let _ = scan_at;
+    assert_eq!(scans, 3);
+}
+
+#[test]
+fn snipping_tool_capture_surface_counts_as_an_overlay_but_its_editor_does_not() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::WS_EX_TOPMOST;
+    let mon = MonitorInfo {
+        handle: 1,
+        device_name: "DISPLAY1".to_owned(),
+        left: 0,
+        top: 0,
+        right: 3840,
+        bottom: 2160,
+        dpi_scale: 2.0,
+        is_primary: true,
+    };
+    let snip = r"C:\Program Files\WindowsApps\Microsoft.ScreenSketch\SnippingTool.exe";
+    // Win+Shift+S surface: topmost and covering the monitor (it keeps a caption style).
+    assert!(is_capture_app_overlay(
+        snip,
+        WS_EX_TOPMOST,
+        false,
+        (0, 0, 3840, 2160),
+        &mon
+    ));
+    // The editor left after a capture: a normal window, not topmost or monitor-sized.
+    assert!(!is_capture_app_overlay(
+        snip,
+        0,
+        false,
+        (200, 100, 1800, 1200),
+        &mon
+    ));
+    assert!(!is_capture_app_overlay(
+        snip,
+        WS_EX_TOPMOST,
+        false,
+        (200, 100, 1800, 1200),
+        &mon
+    ));
+    assert!(!is_capture_app_overlay(
+        snip,
+        WS_EX_TOPMOST,
+        true,
+        (0, 0, 3840, 2160),
+        &mon
+    ));
+    // Other topmost fullscreen apps are not capture overlays.
+    assert!(!is_capture_app_overlay(
+        r"C:\Games\game.exe",
+        WS_EX_TOPMOST,
+        false,
+        (0, 0, 3840, 2160),
+        &mon
+    ));
 }

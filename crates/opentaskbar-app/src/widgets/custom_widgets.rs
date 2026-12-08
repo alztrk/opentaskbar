@@ -1504,7 +1504,10 @@ fn block_from_value(value: &Value) -> Option<FlyoutBlock> {
                     ))
                 })
                 .collect();
-            Some(FlyoutBlock::IconBar { buttons })
+            Some(FlyoutBlock::IconBar {
+                buttons,
+                columns: 4,
+            })
         }
         "seek" => Some(FlyoutBlock::SeekSlider {
             id: u32_field(value, "id"),
@@ -1527,6 +1530,7 @@ fn block_from_value(value: &Value) -> Option<FlyoutBlock> {
                 label: text("label"),
                 value: text("value"),
                 numeric: bool_field(value, "numeric"),
+                password: false,
                 min,
                 max,
             })

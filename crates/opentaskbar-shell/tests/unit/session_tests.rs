@@ -210,12 +210,21 @@ fn reconcile_with_autohide_never_registers_an_appbar() {
 }
 
 #[test]
-fn explorer_releases_its_strip_whenever_the_dock_owns_the_primary_bottom_edge() {
-    // Shorter than the native taskbar: Explorer must still give up its strip.
-    assert!(releases_native_strip(40));
-    // Main dock on another monitor: the primary taskbar state is untouched,
-    // regardless of the dock's auto-hide preference.
-    assert!(!releases_native_strip(0));
+fn explorer_releases_its_strip_only_when_autohiding_or_shorter_than_native() {
+    // Auto-hide dock always releases Explorer's native strip so maximized windows fill the monitor.
+    assert!(releases_native_strip(true, 57, 48));
+    assert!(releases_native_strip(true, 40, 48));
+    // Visible dock shorter than Explorer's 48 px taskbar must release the native strip.
+    assert!(releases_native_strip(false, 40, 48));
+    // Visible dock equal to or taller than Explorer's native taskbar keeps ABS_AUTOHIDE off
+    // (avoiding the Windows 11 2 px auto-hide gap where background apps bleed under Terminal).
+    assert!(!releases_native_strip(false, 48, 48));
+    assert!(!releases_native_strip(false, 57, 48));
+    // Native taskbar not on bottom edge (0 px): no need to toggle ABS_AUTOHIDE.
+    assert!(!releases_native_strip(false, 57, 0));
+    // Main dock on another monitor: primary taskbar state stays untouched.
+    assert!(!releases_native_strip(false, 0, 48));
+    assert!(!releases_native_strip(true, 0, 48));
 }
 
 #[test]
@@ -304,4 +313,37 @@ fn a_failed_reconcile_retries_instead_of_giving_the_taskbar_back() {
     let body = &body[..body.find("\n}\n").expect("end of reconcile_once")];
     assert_eq!(body.matches("abort_replacement").count(), 1);
     assert_eq!(body.matches("retry_reconcile_later").count(), 2);
+}
+
+#[test]
+fn shell_hook_ranges_skip_object_destroy() {
+    const EVENT_OBJECT_DESTROY: u32 = 0x8001;
+    for (event_min, event_max) in SHELL_HOOK_EVENT_RANGES {
+        assert!(event_min <= event_max);
+        assert!(
+            !(event_min..=event_max).contains(&EVENT_OBJECT_DESTROY),
+            "destroy events must never wake the shell hook thread"
+        );
+    }
+    let covers = |event: u32| {
+        SHELL_HOOK_EVENT_RANGES
+            .iter()
+            .any(|&(min, max)| (min..=max).contains(&event))
+    };
+    assert!(covers(EVENT_OBJECT_CREATE));
+    assert!(covers(EVENT_OBJECT_SHOW));
+}
+
+#[test]
+fn tray_class_match_is_case_insensitive_and_exact() {
+    let utf16 = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+    assert!(is_shell_tray_class(&utf16("Shell_TrayWnd")));
+    assert!(is_shell_tray_class(&utf16("shell_traywnd")));
+    assert!(is_shell_tray_class(&utf16("SHELL_SECONDARYTRAYWND")));
+    assert!(!is_shell_tray_class(&utf16("Shell_TrayWnd2")));
+    assert!(!is_shell_tray_class(&utf16("Shell_Tray")));
+    assert!(!is_shell_tray_class(&utf16("")));
+    assert!(!is_shell_tray_class(&utf16("Progman")));
+    assert!(utf16_eq_ignore_ascii_case(&utf16("abc"), "ABC"));
+    assert!(!utf16_eq_ignore_ascii_case(&utf16("ab["), "AB{"));
 }

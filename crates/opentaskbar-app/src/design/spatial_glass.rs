@@ -23,7 +23,8 @@
 #![allow(clippy::struct_excessive_bools)]
 
 use opentaskbar_core::settings::{
-    DockSettings, GlassRimStyle, SurfaceBackground, clear_crystal_tint_alpha,
+    DEFAULT_GLASS_READABILITY, DockSettings, GlassRimStyle, SurfaceBackground,
+    clear_crystal_tint_alpha,
 };
 
 fn glass_radius_px(radius: f32, width: f32, height: f32) -> f32 {
@@ -55,6 +56,65 @@ fn glass_body_weights(config: SpatialGlassConfig, transparency_enabled: bool) ->
         rich
     };
     (1.0 - tint, tint)
+}
+
+/// Arithmetic-composite weights `(c1, c2, c3, c4)` that reshape the blurred backdrop,
+/// fed to both inputs, as `c1*x*x + (c2 + c3)*x + c4` per channel so it cannot wash out the
+/// glass text. Dark glass uses `x - k*x*x`: slope 1 at black, so dark and mid wallpaper tones
+/// barely move while white drops to `1 - k`. Light glass mirrors it as `x + k*(1-x)^2`,
+/// lifting dark backdrops while white stays white. `None` when the limit is off.
+///
+/// Built from effects Windows.UI.Composition accepts (it rejects table transfer), and kept
+/// quadratic because a power curve also darkens every mid tone.
+fn readability_curve(readability: f32, is_dark: bool) -> Option<(f32, f32, f32, f32)> {
+    let strength = if readability.is_finite() {
+        readability.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    if strength <= 0.0 {
+        return None;
+    }
+    // k <= 0.5 keeps the curve monotonic up to white.
+    let k = 0.5 * strength;
+    Some(if is_dark {
+        (-k, 1.0, 0.0, 0.0)
+    } else {
+        let linear = (1.0 - 2.0 * k) / 2.0;
+        (k, linear, linear, k)
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn readability_dims_bright_backdrops_and_keeps_dark_and_mid_tones() {
+    let apply = |(c1, c2, c3, c4): (f32, f32, f32, f32), x: f32| c1 * x * x + (c2 + c3) * x + c4;
+    assert!(readability_curve(0.0, true).is_none());
+    assert!(readability_curve(f32::NAN, false).is_none());
+    for strength in [0.25, 0.5, 1.0] {
+        let dark = readability_curve(strength, true).expect("dark curve");
+        let light = readability_curve(strength, false).expect("light curve");
+        // Dark glass: black stays black, white is held at the ceiling.
+        assert!(apply(dark, 0.0).abs() < 1e-6);
+        assert!((apply(dark, 1.0) - (1.0 - 0.5 * strength)).abs() < 1e-6);
+        // Light glass: white stays white, black is lifted; its alpha weights sum to one.
+        assert!((apply(light, 1.0) - 1.0).abs() < 1e-6);
+        assert!((apply(light, 0.0) - 0.5 * strength).abs() < 1e-6);
+        assert!((light.0 + light.1 + light.2 + light.3 - 1.0).abs() < 1e-6);
+        // Monotonic, so the backdrop keeps its shapes.
+        for step in 0..16 {
+            let (x0, x1) = (step as f32 / 16.0, (step + 1) as f32 / 16.0);
+            assert!(apply(dark, x1) > apply(dark, x0));
+            assert!(apply(light, x1) > apply(light, x0));
+        }
+    }
+    // At the default, a dark wallpaper tone barely moves and a mid tone stays close.
+    let default = readability_curve(0.5, true).expect("default curve");
+    assert!((apply(default, 0.15) - 0.15).abs() < 0.01);
+    assert!(apply(default, 0.5) > 0.43);
+    // A stronger limit dims white further.
+    let white = |s| apply(readability_curve(s, true).expect("curve"), 1.0);
+    assert!(white(1.0) < white(0.5) && white(0.5) < white(0.25));
 }
 
 #[cfg(test)]
@@ -142,6 +202,8 @@ pub struct SpatialGlassConfig {
     pub rim_rgb: Option<crate::design::Rgb>,
     pub rim_style: GlassRimStyle,
     pub noise: f32,
+    /// Strength of the backdrop brightness limit (`0.0` = off); see `readability_curve`.
+    pub readability: f32,
 }
 
 impl SpatialGlassConfig {
@@ -160,6 +222,7 @@ impl SpatialGlassConfig {
             rim_rgb: None,
             rim_style: GlassRimStyle::Sheen,
             noise: 0.0,
+            readability: DEFAULT_GLASS_READABILITY as f32,
         }
     }
 
@@ -178,6 +241,7 @@ impl SpatialGlassConfig {
             rim_rgb: None,
             rim_style: GlassRimStyle::Sheen,
             noise: 0.0,
+            readability: 0.0,
         }
     }
 
@@ -228,6 +292,11 @@ impl SpatialGlassConfig {
                 settings.glass_noise.clamp(0.0, 1.0) as f32
             } else {
                 0.0
+            },
+            readability: if settings.glass_readability.is_finite() {
+                settings.glass_readability.clamp(0.0, 1.0) as f32
+            } else {
+                DEFAULT_GLASS_READABILITY as f32
             },
         }
     }
@@ -311,7 +380,9 @@ mod imp {
     use windows::core::{GUID, HSTRING, Interface, PCWSTR, Result as WinResult, implement};
     use windows_numerics::{Vector2, Vector3};
 
-    use super::{GlassRect, GlassRimStyle, SpatialGlassConfig, glass_body_weights};
+    use super::{
+        GlassRect, GlassRimStyle, SpatialGlassConfig, glass_body_weights, readability_curve,
+    };
 
     // One DispatcherQueueController per UI thread (Windows rejects creating a second one on
     // the same thread, so multi-monitor docks + Dynamic Islands reuse the thread-local instance).
@@ -598,6 +669,66 @@ mod imp {
         fn GetProperty(&self, index: u32) -> WinResult<IPropertyValue> {
             match index {
                 0 => PropertyValue::CreateSingle(self.saturation)?.cast(),
+                _ => Err(windows::Win32::Foundation::E_INVALIDARG.into()),
+            }
+        }
+        fn GetSource(&self, index: u32) -> WinResult<IGraphicsEffectSource> {
+            if index == 0 {
+                Ok(self.source.clone())
+            } else {
+                Err(windows::Win32::Foundation::E_INVALIDARG.into())
+            }
+        }
+        fn GetSourceCount(&self) -> WinResult<u32> {
+            Ok(1)
+        }
+    }
+
+    /// Color matrix that keeps the color channels as they are and makes the result opaque.
+    /// Straight alpha mode skips the un-premultiply step, so the reshaped backdrop's color
+    /// survives while the alpha the arithmetic composite lowered goes back to one.
+    #[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
+    struct OpaqueAlphaEffect {
+        source: IGraphicsEffectSource,
+    }
+
+    impl IGraphicsEffectSource_Impl for OpaqueAlphaEffect_Impl {}
+
+    impl IGraphicsEffect_Impl for OpaqueAlphaEffect_Impl {
+        fn Name(&self) -> WinResult<HSTRING> {
+            Ok(HSTRING::from("ReadabilityOpaque"))
+        }
+        fn SetName(&self, _name: &HSTRING) -> WinResult<()> {
+            Ok(())
+        }
+    }
+
+    impl IGraphicsEffectD2D1Interop_Impl for OpaqueAlphaEffect_Impl {
+        fn GetEffectId(&self) -> WinResult<GUID> {
+            Ok(CLSID_D2D1ColorMatrix)
+        }
+        fn GetNamedPropertyMapping(
+            &self,
+            _name: &PCWSTR,
+            _index: *mut u32,
+            _mapping: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING,
+        ) -> WinResult<()> {
+            Err(windows::Win32::Foundation::E_INVALIDARG.into())
+        }
+        fn GetPropertyCount(&self) -> WinResult<u32> {
+            Ok(3)
+        }
+        fn GetProperty(&self, index: u32) -> WinResult<IPropertyValue> {
+            // Rows: input red, green, blue, alpha, offset; columns: output red, green, blue,
+            // alpha. Alpha mode 2 = D2D1_COLORMATRIX_ALPHA_MODE_STRAIGHT.
+            match index {
+                0 => PropertyValue::CreateSingleArray(&[
+                    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                    0.0, 0.0, 0.0, 1.0,
+                ])?
+                .cast(),
+                1 => PropertyValue::CreateUInt32(2)?.cast(),
+                2 => PropertyValue::CreateBoolean(true)?.cast(),
                 _ => Err(windows::Win32::Foundation::E_INVALIDARG.into()),
             }
         }
@@ -1082,7 +1213,15 @@ mod imp {
             {
                 segment.detach_from(&self.root, &self.point_light);
             }
-            if !self.config.enabled || (self.brush_dirty && self.rebuild_glass_brush().is_err()) {
+            if !self.config.enabled {
+                return;
+            }
+            if self.brush_dirty
+                && let Err(error) = self.rebuild_glass_brush()
+            {
+                // Retried on the next config change rather than every frame.
+                self.brush_dirty = false;
+                opentaskbar_core::log::warn(format!("glass brush rebuild failed: {error}"));
                 return;
             }
             self.primary
@@ -1119,23 +1258,52 @@ mod imp {
                 })
             };
 
-            let backdrop_param: IGraphicsEffectSource =
-                CompositionEffectSourceParameter::Create(&HSTRING::from("Backdrop"))?.cast()?;
             let tint_param: IGraphicsEffectSource =
                 CompositionEffectSourceParameter::Create(&HSTRING::from("Tint"))?.cast()?;
 
-            let blur: IGraphicsEffectSource = IGraphicsEffect::from(GaussianBlurEffect {
-                name: RefCell::new(HSTRING::from("Blur")),
-                blur_sigma: p.blur_sigma,
-                source: backdrop_param,
-            })
-            .cast()?;
-            let sat: IGraphicsEffectSource = IGraphicsEffect::from(SaturationEffect {
-                name: RefCell::new(HSTRING::from("Sat")),
-                saturation: p.saturation,
-                source: blur,
-            })
-            .cast()?;
+            // Blurred, saturated backdrop. Composition only accepts tree-shaped effect graphs,
+            // so an effect that needs it on two inputs gets its own branch from the same
+            // "Backdrop" parameter.
+            let blurred_backdrop = |suffix: &str| -> WinResult<IGraphicsEffectSource> {
+                let backdrop_param: IGraphicsEffectSource =
+                    CompositionEffectSourceParameter::Create(&HSTRING::from("Backdrop"))?.cast()?;
+                let blur: IGraphicsEffectSource = IGraphicsEffect::from(GaussianBlurEffect {
+                    name: RefCell::new(HSTRING::from(format!("Blur{suffix}"))),
+                    blur_sigma: p.blur_sigma,
+                    source: backdrop_param,
+                })
+                .cast()?;
+                IGraphicsEffect::from(SaturationEffect {
+                    name: RefCell::new(HSTRING::from(format!("Sat{suffix}"))),
+                    saturation: p.saturation,
+                    source: blur,
+                })
+                .cast()
+            };
+            let sat = blurred_backdrop("")?;
+            // Keeps a bright backdrop from washing out the text drawn on the glass.
+            let shaped: IGraphicsEffectSource = match readability_curve(p.readability, p.is_dark) {
+                Some((c1, c2, c3, c4)) => {
+                    let curve: IGraphicsEffectSource =
+                        IGraphicsEffect::from(ArithmeticCompositeEffect {
+                            name: RefCell::new(HSTRING::from("Readability")),
+                            c1,
+                            c2,
+                            c3,
+                            c4,
+                            source1: sat,
+                            source2: blurred_backdrop("Square")?,
+                        })
+                        .cast()?;
+                    if p.is_dark {
+                        // The dark curve also scales alpha by `1 - k`; restore it.
+                        IGraphicsEffect::from(OpaqueAlphaEffect { source: curve }).cast()?
+                    } else {
+                        curve
+                    }
+                }
+                None => sat,
+            };
 
             // Complementary weights keep the glass opaque to unblurred backdrop pixels.
             let (c2, c3) = glass_body_weights(
@@ -1148,7 +1316,7 @@ mod imp {
                 c2,
                 c3,
                 c4: 0.0,
-                source1: sat,
+                source1: shaped,
                 source2: tint_param,
             });
 
@@ -2517,6 +2685,13 @@ mod diff_tests {
             config,
             SpatialGlassConfig {
                 noise: 0.12,
+                ..config
+            }
+        );
+        assert_ne!(
+            config,
+            SpatialGlassConfig {
+                readability: 0.9,
                 ..config
             }
         );

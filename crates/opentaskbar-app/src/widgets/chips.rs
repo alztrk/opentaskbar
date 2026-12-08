@@ -232,10 +232,17 @@ impl WidgetRuntime {
     /// Builds the exact reference 1-to-1 `WidgetChipSpec` rendered onto the dock pill.
     pub fn chip_spec(&self, id: &str, settings: &DockSettings, is_dark: bool) -> WidgetChipSpec {
         let pal = design::active_palette(is_dark);
+        if id.eq_ignore_ascii_case("calendar") {
+            return super::calendar::chip(settings);
+        }
         if let Some(widget) = telemetry::DeveloperWidget::from_id(id) {
             return super::developer::chip(widget, settings, is_dark);
         }
+        if let Some(widget) = telemetry::FinanceWidget::from_id(id) {
+            return super::finance::chip(widget, settings, is_dark);
+        }
         if custom_widgets::is_custom(id) {
+            let pal = design::active_palette(is_dark);
             let details = custom_widgets::details(id);
             let fallback_icon =
                 custom_widgets::icon_for(&custom_widgets::CustomChip::default(), id, settings);
@@ -277,7 +284,36 @@ impl WidgetRuntime {
             };
         }
         let id = canonical_widget_id(id);
+        if let Some(analytics) = telemetry::analytics_provider_meta(id) {
+            let snap = self
+                .analytics
+                .lock()
+                .ok()
+                .map(|cache| cache.snapshot(analytics.id))
+                .unwrap_or_default();
+            let value_text = match snap.primary_count {
+                Some(count) => telemetry::format_compact_count(count),
+                None if snap.loading => "…".to_owned(),
+                None => "—".to_owned(),
+            };
+            let trend_text = snap
+                .primary_count
+                .and_then(|_| snap.trend_pct.and_then(telemetry::format_trend_pct));
+            let trend_positive = snap
+                .primary_count
+                .and_then(|_| telemetry::trend_is_positive(snap.trend_pct));
+            return WidgetChipSpec::Analytics {
+                provider_id: analytics.id,
+                brand_color: ai_provider_color_for_theme(analytics.id, is_dark),
+                label: format!("{} · {}", analytics.short, analytics.period_short),
+                value_text,
+                trend_text,
+                trend_positive,
+                active: telemetry::analytics_snapshot_is_active(&snap),
+            };
+        }
         if let Some(ai) = telemetry::ai_provider_meta(id) {
+            let pal = design::active_palette(is_dark);
             let snap = self
                 .ai_usage
                 .lock()
@@ -446,6 +482,18 @@ impl WidgetRuntime {
         }
 
         match id {
+            "worldclock" => {
+                let city = self.worldclock_active_city(settings);
+                let now = telemetry::live_city_time(city);
+                WidgetChipSpec::WorldClock {
+                    code: now.city.code.to_owned(),
+                    city: now.city.name.to_owned(),
+                    time: now.formatted_time(settings.clock_24_hour),
+                    utc_offset: now.utc_offset_label(),
+                    is_night: now.is_night,
+                    hour_bucket: now.hour,
+                }
+            }
             "clock" => {
                 let info = telemetry::local_clock_info();
                 let (time, date) = telemetry::format_clock(&info, settings);
@@ -497,6 +545,92 @@ impl WidgetRuntime {
                     place,
                     condition,
                     today_range: (!formatted_range.is_empty()).then_some(formatted_range),
+                }
+            }
+            "currency" => {
+                let display = currency_display_from_shared(&self.currency, settings);
+                WidgetChipSpec::Currency {
+                    pair: display.pair,
+                    rate: display.rate,
+                    change: display.change,
+                    change_positive: display.change_positive,
+                    stale: display.stale,
+                    status: loc::t(display.status_key),
+                }
+            }
+            "crypto" => {
+                let display = crypto_display_from_shared(&self.crypto, settings);
+                let icon = crate::design::brand_paths::crypto_brand_path(&display.symbol)
+                    .or_else(|| crate::design::icons::lucide("IconZap"))
+                    .map_or(WidgetIcon::Glyph(0xE945), |path| {
+                        WidgetIcon::PathData(path.to_owned())
+                    });
+                WidgetChipSpec::Crypto {
+                    icon,
+                    symbol: display.symbol,
+                    pair: display.pair,
+                    price: display.price,
+                    change: display.change,
+                    period: display.period_label,
+                    change_positive: display.change_positive,
+                    stale: display.stale,
+                    status: loc::t(display.status_key),
+                }
+            }
+            "stockmarket" => {
+                let display = stock_market_display_from_shared(&self.stock_market, settings);
+                let icon = crate::design::brand_paths::stock_brand_path(&display.symbol)
+                    .map_or(WidgetIcon::Glyph(0xE9D9), |path| {
+                        WidgetIcon::PathData(path.to_owned())
+                    });
+                WidgetChipSpec::StockMarket {
+                    icon,
+                    symbol: display.symbol,
+                    price: display.price,
+                    change: display.change,
+                    change_positive: display.change_positive,
+                    freshness: display.freshness,
+                    stale: display.stale,
+                    status: loc::t(display.status_key),
+                }
+            }
+            "gitstatus" => {
+                let display = git_status_display_from_shared(&self.git_status);
+                let (top, bottom) = git_status_chip_text(&display, settings);
+                WidgetChipSpec::Simple {
+                    icon: crate::design::icons::lucide("IconTerminal")
+                        .map_or(WidgetIcon::Glyph(0xE756), |path| {
+                            WidgetIcon::PathData(path.to_owned())
+                        }),
+                    icon_color: pal.widget_accent,
+                    top,
+                    bottom,
+                }
+            }
+            "githubactivity" => {
+                let display = github_activity_display_from_shared(&self.github_activity);
+                let (top, bottom) = github_activity_chip_text(&display);
+                WidgetChipSpec::Simple {
+                    icon: crate::design::icons::lucide("IconGitHub")
+                        .map_or(WidgetIcon::Glyph(0xE77B), |path| {
+                            WidgetIcon::PathData(path.to_owned())
+                        }),
+                    icon_color: pal.widget_accent,
+                    top,
+                    bottom,
+                }
+            }
+            "email" => {
+                let display = email_activity_display_from_shared(&self.email_activity);
+                let (top, bottom) = email_chip_text(&display);
+                WidgetChipSpec::Simple {
+                    icon: crate::design::icons::lucide("IconBell")
+                        .map_or(WidgetIcon::Glyph(0xE7F4), |path| {
+                            WidgetIcon::PathData(path.to_owned())
+                        }),
+                    icon_color: pal.widget_accent,
+                    top,
+                    bottom,
                 }
             }
             "dayprogress" => {
@@ -561,6 +695,34 @@ impl WidgetRuntime {
                     status,
                 }
             }
+            "markets" => {
+                let symbol = self.active_market_symbol(settings);
+                let snap = self.markets_snapshot();
+                if let Some(quote) = snap.quote(symbol) {
+                    WidgetChipSpec::Markets {
+                        available: true,
+                        trend: quote.trend(),
+                        symbol: symbol.display_ticker().to_owned(),
+                        price: quote.compact_price(),
+                        delta: quote.signed_delta(),
+                        status: None,
+                    }
+                } else {
+                    let status = match snap.status {
+                        telemetry::MarketsStatus::RateLimited => loc::t("MarketsRateLimited"),
+                        telemetry::MarketsStatus::Error => loc::t("MarketsUnavailable"),
+                        _ => loc::t("MarketsLoading"),
+                    };
+                    WidgetChipSpec::Markets {
+                        available: false,
+                        trend: telemetry::MarketTrend::Flat,
+                        symbol: symbol.display_ticker().to_owned(),
+                        price: String::new(),
+                        delta: String::new(),
+                        status: Some(status),
+                    }
+                }
+            }
             "stopwatch" => WidgetChipSpec::Timed {
                 is_focus: false,
                 running: self.stopwatch_running,
@@ -598,6 +760,7 @@ impl WidgetRuntime {
                 }
             }
             "stats" => {
+                let pal = design::active_palette(is_dark);
                 let show_cpu = settings.stats_meters & 1 != 0;
                 let show_ram = settings.stats_meters & 2 != 0;
                 let show_gpu = settings.stats_meters & 16 != 0;
@@ -837,6 +1000,66 @@ impl WidgetRuntime {
                 volume: self.audio_vol,
                 muted: self.audio_muted,
             },
+            "brightness" => {
+                let snap = self.brightness.snapshot();
+                let percent = Self::brightness_primary_percent(&snap);
+                let monitor_count = u8::try_from(snap.monitors.len()).unwrap_or(u8::MAX);
+                WidgetChipSpec::Brightness {
+                    percent,
+                    monitor_count,
+                    linked: settings.brightness_unison(),
+                    show_percent: settings.brightness_show_percent(),
+                }
+            }
+            "privacy" => {
+                let snap = &self.privacy;
+                let (primary_label, secondary_label) = match snap.mood {
+                    telemetry::PrivacyMood::Muted => (
+                        loc::t("PrivacyGuardStatusMuted"),
+                        loc::t("PrivacyGuardChipSafe"),
+                    ),
+                    telemetry::PrivacyMood::LiveActive => {
+                        let count = snap.active_count().max(1);
+                        let primary = if snap.cam_active_count > 0 && snap.mic_active_count == 0 {
+                            loc::t("PrivacyGuardChipCamLive")
+                        } else {
+                            loc::t("PrivacyGuardChipOnAir")
+                        };
+                        let secondary = if count == 1 {
+                            snap.active_apps.first().map_or_else(
+                                || loc::t_fmt("PrivacyGuardAppsCount", &[&count.to_string()]),
+                                |app| app.name.clone(),
+                            )
+                        } else {
+                            loc::t_fmt("PrivacyGuardAppsCount", &[&count.to_string()])
+                        };
+                        (primary, secondary)
+                    }
+                    telemetry::PrivacyMood::ReadyStandby => {
+                        if !snap.mic_present {
+                            (
+                                loc::t("PrivacyGuardNoMic"),
+                                loc::t("PrivacyGuardChipCamOff"),
+                            )
+                        } else {
+                            (
+                                loc::t("PrivacyGuardChipReady"),
+                                loc::t("PrivacyGuardStatusIdle"),
+                            )
+                        }
+                    }
+                };
+                WidgetChipSpec::Privacy {
+                    mood: snap.mood,
+                    mic_present: snap.mic_present,
+                    mic_muted: snap.mic_muted,
+                    mic_volume: snap.mic_volume,
+                    mic_active_count: snap.mic_active_count,
+                    cam_active_count: snap.cam_active_count,
+                    primary_label,
+                    secondary_label,
+                }
+            }
             "quicksettings" => {
                 // reference QuickSettingsWidget.xaml: Wi-Fi, Bluetooth, Night Light — real radio states.
                 let (wifi, bt) = if self.radio_loading {
@@ -852,9 +1075,720 @@ impl WidgetRuntime {
                     ],
                 }
             }
+            "quicknotes" | "todo" | "filedrop" => {
+                let summary = self.local_widget_store.lock().map_or_else(
+                    |_| ("!".to_owned(), loc::t("LocalWidgetDataError"), true),
+                    |store| {
+                        local_widgets::local_widget_chip_text(
+                            &store,
+                            id,
+                            setting_bool(settings, "QuickNotesShowTitle", true),
+                        )
+                    },
+                );
+                WidgetChipSpec::Simple {
+                    icon: WidgetIcon::Glyph(match id {
+                        "quicknotes" => 0xE70B,
+                        "todo" => 0xE8FB,
+                        _ => 0xE8B7,
+                    }),
+                    icon_color: if summary.2 {
+                        pal.danger
+                    } else {
+                        pal.widget_accent
+                    },
+                    top: summary.0,
+                    bottom: summary.1,
+                }
+            }
+            "clipboardhistory" => {
+                let summary = self.local_widget_store.lock().map_or_else(
+                    |_| ("!".to_owned(), loc::t("LocalWidgetDataError"), true),
+                    |store| {
+                        local_widgets::clipboard_history_chip_text(
+                            &store,
+                            settings.clipboard_history_enabled(),
+                        )
+                    },
+                );
+                WidgetChipSpec::Simple {
+                    icon: WidgetIcon::Glyph(0xE8C8),
+                    icon_color: if summary.2 {
+                        pal.danger
+                    } else {
+                        pal.widget_accent
+                    },
+                    top: summary.0,
+                    bottom: summary.1,
+                }
+            }
             "keyboard" => WidgetChipSpec::Keyboard {
                 code: self.current_keyboard_code(),
             },
+            "twitch" => {
+                let configured_channels = twitch_channels(settings);
+                let configured = !configured_channels.is_empty();
+                let (live_count, label) = if !configured {
+                    (0, "—".to_owned())
+                } else {
+                    let cache = self
+                        .twitch
+                        .lock()
+                        .map(|guard| guard.clone())
+                        .unwrap_or_default();
+                    let live_count = cache.live_count();
+                    let label = twitch_primary_label(&configured_channels, &cache);
+                    (live_count, label)
+                };
+                WidgetChipSpec::Twitch {
+                    live_count,
+                    configured,
+                    label,
+                }
+            }
+            "awake" => {
+                let snapshot = self.awake.snapshot(settings, Instant::now());
+                WidgetChipSpec::Awake {
+                    mood: snapshot.mood,
+                    label: loc::t("AwakeChipLabel"),
+                    remaining: awake::remaining_label(&snapshot),
+                    keep_display: snapshot.keep_display,
+                }
+            }
+            "kick" => {
+                let channels = kick_channels(settings);
+                let configured = !channels.is_empty();
+                let channel_count = u16::try_from(channels.len()).unwrap_or(u16::MAX);
+                let (live_count, primary_viewers, primary_followers) =
+                    self.kick.lock().map_or((0, 0, None), |cache| {
+                        let primary = cache.primary_channel();
+                        (
+                            cache.live_count(),
+                            primary.map_or(0, |ch| ch.viewers),
+                            primary.and_then(|ch| ch.followers),
+                        )
+                    });
+                WidgetChipSpec::Kick {
+                    live_count,
+                    configured,
+                    channel_count,
+                    primary_viewers,
+                    primary_followers,
+                }
+            }
+            "screenshot" => WidgetChipSpec::Screenshot,
+            "social_youtube" => {
+                let configured = telemetry::social_is_configured(
+                    telemetry::SOCIAL_YOUTUBE_ID,
+                    &settings.youtube_channel_id,
+                );
+                let snap = self
+                    .social
+                    .lock()
+                    .ok()
+                    .map(|g| g.youtube.clone())
+                    .unwrap_or_default();
+                let (label, value_text) = if let Some(stats) = snap.data {
+                    let count = if stats.hidden_subscriber_count {
+                        "—".to_owned()
+                    } else {
+                        telemetry::format_social_compact_count(stats.subscriber_count)
+                    };
+                    (stats.title, count)
+                } else {
+                    (loc::t("WidgetSocialYouTube"), "—".to_owned())
+                };
+                WidgetChipSpec::Social {
+                    widget_id: telemetry::SOCIAL_YOUTUBE_ID,
+                    brand_color: ai_provider_color_for_theme(telemetry::SOCIAL_YOUTUBE_ID, is_dark),
+                    label,
+                    value_text,
+                    configured,
+                }
+            }
+            "uptime" => {
+                // Status icon + healthy ratio + average latency (`3/3 · 42 ms`).
+                let snapshot = self
+                    .uptime
+                    .lock()
+                    .map(|g| g.snapshot.clone())
+                    .unwrap_or_default();
+                let mood = snapshot.mood();
+                let glyph = match mood {
+                    telemetry::UptimeMood::AllUp => uptime::UPTIME_GLYPH_ALL_UP,
+                    telemetry::UptimeMood::Degraded => uptime::UPTIME_GLYPH_DEGRADED,
+                    telemetry::UptimeMood::Down => uptime::UPTIME_GLYPH_DOWN,
+                    telemetry::UptimeMood::Idle => uptime::UPTIME_GLYPH_IDLE,
+                };
+                WidgetChipSpec::Simple {
+                    icon: widget_icons::resolve_widget_icon(id, settings, WidgetIcon::Glyph(glyph)),
+                    icon_color: mood.status_color(is_dark),
+                    top: uptime::uptime_chip_ratio(&snapshot),
+                    bottom: uptime::uptime_chip_latency(&snapshot),
+                }
+            }
+            "colorpicker" => {
+                // Eyedropper glyph tinted to the last picked color + `#HEX` value.
+                let colors = self
+                    .colorpicker
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                let (top, bottom) = colorpicker::colorpicker_chip_lines(&colors);
+                let icon_color = colorpicker::active_color(&colors).map_or(pal.accent, |rgb| {
+                    colorpicker::swatch_chip_color(rgb, is_dark)
+                });
+                WidgetChipSpec::Simple {
+                    icon: widget_icons::resolve_widget_icon(
+                        id,
+                        settings,
+                        WidgetIcon::Glyph(colorpicker::EYEDROPPER_GLYPH),
+                    ),
+                    icon_color,
+                    top,
+                    bottom,
+                }
+            }
+            "stacks" => WidgetChipSpec::Simple {
+                // AppIcon::Folder
+                icon: widget_icons::resolve_widget_icon(id, settings, WidgetIcon::Glyph(0xE8B7)),
+                icon_color: pal.accent,
+                top: loc::t("StacksShort"),
+                bottom: loc::t_fmt("FolderCount", &[&settings.stack_folders.len().to_string()]),
+            },
+            sticky_notes::WIDGET_ID => {
+                let book = self.sticky_notes.loaded();
+                WidgetChipSpec::Simple {
+                    icon: widget_icons::resolve_widget_icon(
+                        id,
+                        settings,
+                        WidgetIcon::Glyph(sticky_notes::NOTE_GLYPH),
+                    ),
+                    icon_color: pal.warning,
+                    top: sticky_notes::chip_text(book),
+                    bottom: sticky_notes::count_text(book.map_or(0, |b| b.notes().len())),
+                }
+            }
+            "groups" => WidgetChipSpec::Simple {
+                // AppIcon::LayoutGrid
+                icon: widget_icons::resolve_widget_icon(id, settings, WidgetIcon::Glyph(0xF0E2)),
+                icon_color: pal.accent,
+                top: loc::t("GroupsShort"),
+                bottom: loc::t_fmt("GroupCount", &[&settings.app_groups.len().to_string()]),
+            },
+            _ => WidgetChipSpec::Keyboard {
+                code: id.chars().take(3).collect::<String>().to_uppercase(),
+            },
+        }
+    }
+    /// Concise reference-style tooltip above each hovered widget.
+    /// Per-frame accessor. The expensive path (COM device name, disk queries, file checks)
+    /// runs at most twice per second for the same sub-button instead of on every VSync.
+    pub fn hover_tooltip(
+        &mut self,
+        id: &'static str,
+        sub: Option<u8>,
+        settings: &DockSettings,
+    ) -> &str {
+        let now = Instant::now();
+        let settings_key = tooltip_settings_key(settings);
+        let cached = self.tooltip_text.as_ref().is_some_and(|c| {
+            c.id == id
+                && c.sub == sub
+                && c.settings_key == settings_key
+                && now.duration_since(c.checked) < Duration::from_millis(500)
+        });
+        if !cached {
+            let text = self.build_hover_tooltip(id, sub, settings);
+            self.tooltip_text = Some(TooltipTextCache {
+                id,
+                sub,
+                settings_key,
+                text,
+                checked: now,
+            });
+        }
+        &self.tooltip_text.as_ref().unwrap().text
+    }
+
+    /// Names of the devices the BluetoothBattery chip shows, in tile order.
+    pub(crate) fn shown_bluetooth_device_names(&self, settings: &DockSettings) -> Vec<String> {
+        let ignored = setting_string_list(settings, "IgnoredWirelessDevices");
+        self.bt_battery
+            .lock()
+            .map(|g| {
+                g.devices
+                    .iter()
+                    .filter(|d| !bt_is_ignored(&ignored, d))
+                    .take(BLUETOOTH_MAX_TILES)
+                    .map(|d| d.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn build_hover_tooltip(
+        &self,
+        id: &str,
+        sub: Option<u8>,
+        settings: &DockSettings,
+    ) -> String {
+        if id.eq_ignore_ascii_case("calendar") {
+            return super::calendar::tooltip(settings);
+        }
+        if let Some(widget) = telemetry::DeveloperWidget::from_id(id) {
+            return super::developer::tooltip(widget, settings);
+        }
+        if let Some(analytics) = telemetry::analytics_provider_meta(id) {
+            let snap = self
+                .analytics
+                .lock()
+                .ok()
+                .map(|cache| cache.snapshot(analytics.id))
+                .unwrap_or_default();
+            if let Some(count) = snap.primary_count {
+                let count_text = telemetry::format_compact_count(count);
+                let metric = loc::t(analytics.primary_metric_key);
+                if let Some(trend) = snap.trend_pct.and_then(telemetry::format_trend_pct) {
+                    return format!("{} · {count_text} {metric} ({trend})", analytics.name);
+                }
+                return format!("{} · {count_text} {metric}", analytics.name);
+            }
+            let status = if !telemetry::analytics_has_api_key(analytics.id) {
+                loc::t("AnalyticsApiKeyMissing")
+            } else if analytics.requires_site_id
+                && telemetry::plausible_site_id(settings).is_empty()
+            {
+                loc::t("AnalyticsSiteMissing")
+            } else if snap.loading {
+                loc::t("AiUsageStatusLoading")
+            } else if let Some(err) = snap.error {
+                loc::t(err.status_key())
+            } else {
+                loc::t("AnalyticsStatusUnavailable")
+            };
+            return format!("{} · {status}", analytics.name);
+        }
+        if let Some(widget) = telemetry::FinanceWidget::from_id(id) {
+            return super::finance::tooltip(widget, settings);
+        }
+        if let Some(ai) = telemetry::ai_provider_meta(id) {
+            let status = if telemetry::ai_provider_detected(ai.id) {
+                loc::t("AiUsageAccountConnected")
+            } else {
+                loc::t("AiUsageStatusSignIn")
+            };
+            return format!("{} · {status}", ai.name);
+        }
+        match id {
+            "clock" => telemetry::local_clock_info().full_date,
+            "worldclock" => {
+                let city = self.worldclock_active_city(settings);
+                let now = telemetry::live_city_time(city);
+                format!(
+                    "{} · {} ({}) · {}",
+                    now.city.name,
+                    now.formatted_time(settings.clock_24_hour),
+                    now.utc_offset_label(),
+                    now.relative_day.localized()
+                )
+            }
+            "media" => {
+                let has_media = !self.media_snapshot().title.is_empty();
+                if !has_media {
+                    match sub {
+                        Some(2 | 3) => loc::t("MediaPlay").to_owned(),
+                        _ => loc::t("DynamicIslandShortMedia").to_owned(),
+                    }
+                } else {
+                    match sub {
+                        Some(0) => loc::t("MediaPrevious").to_owned(),
+                        Some(1) => loc::t("MediaPlayPause").to_owned(),
+                        Some(2) => loc::t("MediaNext").to_owned(),
+                        _ => loc::t("DynamicIslandShortMedia").to_owned(),
+                    }
+                }
+            }
+            // Zones follow `quick_settings_zone`: each radio toggle is followed by its
+            // picker chevron, then Night light and the full-flyout chevron.
+            "quicksettings" => match sub {
+                Some(0) => loc::t_fmt(
+                    "RadioWifiStatus",
+                    &[&radio_label(self.wifi_on, self.radio_loading)],
+                ),
+                Some(1) => loc::t("QuickAvailableNetworks"),
+                Some(2) => loc::t_fmt(
+                    "RadioBluetoothStatus",
+                    &[&radio_label(self.bluetooth_on, self.radio_loading)],
+                ),
+                Some(3) => loc::t("BluetoothDevices"),
+                Some(4) => loc::t_fmt(
+                    "NightLightStatus",
+                    &[&if self.night_light_on {
+                        loc::t("QuickOn")
+                    } else {
+                        loc::t("QuickOff")
+                    }],
+                ),
+                Some(5) => loc::t("QuickSettingsPanel"),
+                _ => loc::t("WidgetQuickSettings").to_owned(),
+            },
+            "screenshot" => match sub {
+                Some(0) => loc::t("ScreenshotInstantTitle"),
+                Some(1) => loc::t("ScreenshotRecordTitle"),
+                Some(2) => loc::t("ScreenshotSnipTitle"),
+                _ => loc::t("WidgetScreenshot"),
+            },
+            "quicknotes" | "todo" | "filedrop" => self.local_widget_store.lock().map_or_else(
+                |_| loc::t("LocalWidgetDataError"),
+                |store| {
+                    let (value, label, _) = local_widgets::local_widget_chip_text(
+                        &store,
+                        id,
+                        setting_bool(settings, "QuickNotesShowTitle", true),
+                    );
+                    format!("{label} · {value}")
+                },
+            ),
+            "clipboardhistory" => self.local_widget_store.lock().map_or_else(
+                |_| loc::t("LocalWidgetDataError"),
+                |store| {
+                    let (count, summary, _) = local_widgets::clipboard_history_chip_text(
+                        &store,
+                        settings.clipboard_history_enabled(),
+                    );
+                    format!("{summary} · {count}")
+                },
+            ),
+            "audio" => {
+                let dev = telemetry::default_audio_device_name(false)
+                    .unwrap_or_else(|| loc::t("AudioOutput").to_owned());
+                if self.audio_muted {
+                    loc::t_fmt("AudioDeviceMuted", &[&dev])
+                } else {
+                    loc::t_fmt("AudioDeviceVolume", &[&dev, &self.audio_vol.to_string()])
+                }
+            }
+            "brightness" => {
+                let snap = self.brightness.snapshot();
+                let supported: Vec<&brightness::MonitorBrightness> =
+                    snap.monitors.iter().filter(|m| m.is_supported()).collect();
+                match supported.as_slice() {
+                    [] => loc::t("BrightnessDdcUnavailable"),
+                    [only] => format!("{} · {}", only.name, format_percent(u32::from(only.level))),
+                    _ => {
+                        let primary_pct = Self::brightness_primary_percent(&snap).unwrap_or(0);
+                        let base = format!(
+                            "{} · {}",
+                            loc::t_fmt(
+                                "BrightnessDisplayCount",
+                                &[&snap.monitors.len().to_string()]
+                            ),
+                            format_percent(u32::from(primary_pct))
+                        );
+                        if settings.brightness_unison() {
+                            format!("{base} · {}", loc::t("BrightnessLinked"))
+                        } else {
+                            base
+                        }
+                    }
+                }
+            }
+            "privacy" => {
+                let snap = &self.privacy;
+                let state = match snap.mood {
+                    telemetry::PrivacyMood::Muted => loc::t("PrivacyGuardHeroMuted"),
+                    telemetry::PrivacyMood::LiveActive => loc::t("PrivacyGuardHeroOnAir"),
+                    telemetry::PrivacyMood::ReadyStandby if !snap.mic_present => {
+                        loc::t("PrivacyGuardNoMic")
+                    }
+                    telemetry::PrivacyMood::ReadyStandby => loc::t("PrivacyGuardHeroStandby"),
+                };
+                if snap.active_apps.is_empty() {
+                    format!("{} · {state}", loc::t("WidgetPrivacy"))
+                } else {
+                    let names = snap
+                        .active_apps
+                        .iter()
+                        .take(3)
+                        .map(|app| app.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("{} · {state} · {names}", loc::t("WidgetPrivacy"))
+                }
+            }
+            "weather" => {
+                let snap = self
+                    .weather
+                    .lock()
+                    .ok()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                if !snap.temp_c.is_empty() {
+                    let (temp, _, _) = weather_display(&snap, settings);
+                    format!("{} · {} · {}", snap.city, temp, snap.condition)
+                } else {
+                    loc::t_fmt("WeatherTooltip", &[&settings.weather_city])
+                }
+            }
+            "currency" => {
+                let display = currency_display_from_shared(&self.currency, settings);
+                let freshness = if display.stale {
+                    format!(" · {}", loc::t(display.status_key))
+                } else {
+                    String::new()
+                };
+                match (display.rate, display.change) {
+                    (Some(rate), Some(change)) => {
+                        format!("{} · {rate} · {change}{freshness}", display.pair)
+                    }
+                    (Some(rate), None) => format!("{} · {rate}{freshness}", display.pair),
+                    (None, _) => format!("{} · {}", display.pair, loc::t(display.status_key)),
+                }
+            }
+            "crypto" => {
+                let display = crypto_display_from_shared(&self.crypto, settings);
+                let freshness = if display.stale {
+                    format!(" · {}", loc::t(display.status_key))
+                } else {
+                    String::new()
+                };
+                match (display.price, display.change) {
+                    (Some(price), Some(change)) => format!(
+                        "{} · {price} · {change} · {}{freshness}",
+                        display.pair, display.period_label
+                    ),
+                    (Some(price), None) => format!("{} · {price}{freshness}", display.pair),
+                    (None, _) => format!("{} · {}", display.pair, loc::t(display.status_key)),
+                }
+            }
+            "stockmarket" => {
+                let display = stock_market_display_from_shared(&self.stock_market, settings);
+                match (display.price, display.freshness) {
+                    (Some(price), Some(freshness)) => {
+                        format!("{} · {price} · {freshness}", display.symbol)
+                    }
+                    (Some(price), None) => format!("{} · {price}", display.symbol),
+                    (None, _) => format!("{} · {}", display.symbol, loc::t(display.status_key)),
+                }
+            }
+            "gitstatus" => {
+                let display = git_status_display_from_shared(&self.git_status);
+                let (top, bottom) = git_status_chip_text(&display, settings);
+                format!("{top} · {bottom}")
+            }
+            "githubactivity" => {
+                let display = github_activity_display_from_shared(&self.github_activity);
+                let (top, bottom) = github_activity_chip_text(&display);
+                format!("{top} · {bottom}")
+            }
+            "email" => {
+                let display = email_activity_display_from_shared(&self.email_activity);
+                let (top, bottom) = email_chip_text(&display);
+                format!("{top} · {bottom}")
+            }
+            "stats" => {
+                let history = self.stats.cpu_history.as_vec();
+                let avg = if history.is_empty() {
+                    0.0
+                } else {
+                    history.iter().sum::<f32>() / history.len() as f32
+                };
+                let gpu = if gpu_metrics_visible(self.gpu_samples, self.gpu_misses) {
+                    match self.gpu_temp_c {
+                        Some(t) => loc::t_fmt(
+                            "StatsGpuTooltipWithTemp",
+                            &[&self.gpu_pct.to_string(), &t.to_string()],
+                        ),
+                        None => loc::t_fmt("StatsGpuTooltip", &[&self.gpu_pct.to_string()]),
+                    }
+                } else {
+                    String::new()
+                };
+                loc::t_fmt(
+                    "StatsTooltip",
+                    &[
+                        &self.cpu_pct.to_string(),
+                        &format!("{avg:.0}"),
+                        &self.ram_pct.to_string(),
+                        &gpu,
+                        &loc::t("StatsUptime"),
+                        &self.stats_uptime,
+                    ],
+                )
+            }
+            "dayprogress" => {
+                let (day, _, _, left) = day_progress_metrics();
+                loc::t_fmt(
+                    "WidgetDayProgressTooltip",
+                    &[&format!("{:.0}", day * 100.0), &left.to_string()],
+                )
+            }
+            "stopwatch" => {
+                if sub == Some(1) {
+                    if self.stopwatch_running {
+                        loc::t("TimedWidgetPause")
+                    } else {
+                        loc::t("TimedWidgetStart")
+                    }
+                    .to_owned()
+                } else {
+                    format!(
+                        "{} · {}",
+                        loc::t("WidgetStopwatch"),
+                        format_mm_secs(self.stopwatch_secs)
+                    )
+                }
+            }
+            "countdown" => {
+                if sub == Some(1) {
+                    if self.countdown_running {
+                        loc::t("TimedWidgetPause")
+                    } else {
+                        loc::t("TimedWidgetStart")
+                    }
+                    .to_owned()
+                } else {
+                    format!(
+                        "{} · {}",
+                        loc::t("WidgetCountdown"),
+                        format_mm_secs(self.countdown_remaining_secs)
+                    )
+                }
+            }
+            "focus" => {
+                if sub == Some(1) {
+                    if self.focus_running {
+                        loc::t("TimedWidgetPause")
+                    } else {
+                        loc::t("TimedWidgetStart")
+                    }
+                    .to_owned()
+                } else {
+                    format!(
+                        "{} · {}",
+                        loc::t("WidgetFocus"),
+                        format_mm_secs(self.focus_remaining_secs)
+                    )
+                }
+            }
+            "awake" => {
+                let snapshot = self.awake.snapshot(settings, Instant::now());
+                format!(
+                    "{} · {}",
+                    loc::t("WidgetAwake"),
+                    awake::status_badge(&snapshot)
+                )
+            }
+            "keyboard" => loc::t_fmt("KeyboardLayoutTooltip", &[&self.current_keyboard_code()]),
+            "storage" => self
+                .poll_snapshot
+                .fixed_drives()
+                .iter()
+                .take(3)
+                .map(|d| format!("{}: {}", d.letter, d.format_capacity_pair()))
+                .collect::<Vec<_>>()
+                .join("  |  "),
+            "netspeed" => format!(
+                "↓ {} · ↑ {}",
+                network_speed_text(self.net.rx_bps),
+                network_speed_text(self.net.tx_bps)
+            ),
+            "uptime" => {
+                let snapshot = self
+                    .uptime
+                    .lock()
+                    .map(|g| g.snapshot.clone())
+                    .unwrap_or_default();
+                format!(
+                    "{} · {}",
+                    uptime::uptime_chip_ratio(&snapshot),
+                    uptime::uptime_chip_latency(&snapshot)
+                )
+            }
+            "colorpicker" => {
+                let colors = self
+                    .colorpicker
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                colorpicker::active_color(&colors).map_or_else(
+                    || loc::t("WidgetColorPicker").to_owned(),
+                    |rgb| {
+                        format!(
+                            "{} · {}",
+                            color_math::format_color_hex(rgb),
+                            color_math::format_color_rgb(rgb)
+                        )
+                    },
+                )
+            }
+            "battery" => {
+                let b = sample_battery();
+                if !b.has_battery {
+                    loc::t("BatteryUnavailable").to_owned()
+                } else if b.charging {
+                    loc::t_fmt("BatteryChargingPercent", &[&b.percent.to_string()])
+                } else if b.on_ac {
+                    loc::t_fmt("BatteryPluggedIn", &[&b.percent.to_string()])
+                } else if let Some(secs) = b.life_secs.filter(|&s| s >= 60) {
+                    let h = secs / 3600;
+                    let m = (secs % 3600) / 60;
+                    if h > 0 {
+                        loc::t_fmt(
+                            "BatteryRemainingHours",
+                            &[&b.percent.to_string(), &h.to_string(), &m.to_string()],
+                        )
+                    } else {
+                        loc::t_fmt(
+                            "BatteryRemainingMinutes",
+                            &[&b.percent.to_string(), &m.to_string()],
+                        )
+                    }
+                } else {
+                    loc::t_fmt("BatteryPercent", &[&b.percent.to_string()])
+                }
+            }
+            // Each tile names its own device; the chip edge falls back to the widget name.
+            "bluetoothbattery" => sub
+                .and_then(|tile| {
+                    self.shown_bluetooth_device_names(settings)
+                        .get(usize::from(tile))
+                        .cloned()
+                })
+                .unwrap_or_else(|| loc::t("BluetoothBattery").to_owned()),
+            "prayer" => {
+                if let Some(moment) = self.prayer_moment(settings)
+                    && let Some(cache) = self.prayer_cache(settings)
+                {
+                    let offset = cache.days[moment.next_day_index].event(moment.next).1;
+                    let time = telemetry::format_prayer_time(
+                        moment.next_utc_min,
+                        offset,
+                        settings.clock_24_hour,
+                    );
+                    let remaining =
+                        telemetry::prayer_remaining_text(settings, moment.remaining_min);
+                    let city = if cache.city.is_empty() {
+                        settings.prayer_city.as_str()
+                    } else {
+                        cache.city.as_str()
+                    };
+                    format!(
+                        "{} · {} · {remaining} · {city}",
+                        moment.next.localized(),
+                        time
+                    )
+                } else if settings.prayer_location().is_some() {
+                    if self.prayer_fetching() {
+                        loc::t("PrayerStatusFetching").to_owned()
+                    } else {
+                        loc::t("PrayerUnavailable").to_owned()
+                    }
+                } else {
+                    loc::t("PrayerChooseCity").to_owned()
+                }
+            }
             "twitch" => {
                 let configured_channels = twitch_channels(settings);
                 let configured = !configured_channels.is_empty();
@@ -1290,6 +2224,768 @@ impl WidgetRuntime {
                     }
                 }
             }
+            "social_youtube" => {
+                let configured = telemetry::social_is_configured(
+                    telemetry::SOCIAL_YOUTUBE_ID,
+                    &settings.youtube_channel_id,
+                );
+                let snap = self
+                    .social
+                    .lock()
+                    .ok()
+                    .map(|g| g.youtube.clone())
+                    .unwrap_or_default();
+                let (label, value_text) = if let Some(stats) = snap.data {
+                    let count = if stats.hidden_subscriber_count {
+                        "—".to_owned()
+                    } else {
+                        telemetry::format_social_compact_count(stats.subscriber_count)
+                    };
+                    (stats.title, count)
+                } else {
+                    (loc::t("WidgetSocialYouTube"), "—".to_owned())
+                };
+                WidgetChipSpec::Social {
+                    widget_id: telemetry::SOCIAL_YOUTUBE_ID,
+                    brand_color: ai_provider_color_for_theme(telemetry::SOCIAL_YOUTUBE_ID, is_dark),
+                    label,
+                    value_text,
+                    configured,
+                }
+            }
+            "uptime" => {
+                // Status icon + healthy ratio + average latency (`3/3 · 42 ms`).
+                let snapshot = self
+                    .uptime
+                    .lock()
+                    .map(|g| g.snapshot.clone())
+                    .unwrap_or_default();
+                let mood = snapshot.mood();
+                let glyph = match mood {
+                    telemetry::UptimeMood::AllUp => uptime::UPTIME_GLYPH_ALL_UP,
+                    telemetry::UptimeMood::Degraded => uptime::UPTIME_GLYPH_DEGRADED,
+                    telemetry::UptimeMood::Down => uptime::UPTIME_GLYPH_DOWN,
+                    telemetry::UptimeMood::Idle => uptime::UPTIME_GLYPH_IDLE,
+                };
+                WidgetChipSpec::Simple {
+                    icon: widget_icons::resolve_widget_icon(id, settings, WidgetIcon::Glyph(glyph)),
+                    icon_color: mood.status_color(is_dark),
+                    top: uptime::uptime_chip_ratio(&snapshot),
+                    bottom: uptime::uptime_chip_latency(&snapshot),
+                }
+            }
+            "colorpicker" => {
+                // Eyedropper glyph tinted to the last picked color + `#HEX` value.
+                let colors = self
+                    .colorpicker
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                let (top, bottom) = colorpicker::colorpicker_chip_lines(&colors);
+                let icon_color = colorpicker::active_color(&colors).map_or(pal.accent, |rgb| {
+                    colorpicker::swatch_chip_color(rgb, is_dark)
+                });
+                WidgetChipSpec::Simple {
+                    icon: widget_icons::resolve_widget_icon(
+                        id,
+                        settings,
+                        WidgetIcon::Glyph(colorpicker::EYEDROPPER_GLYPH),
+                    ),
+                    icon_color,
+                    top,
+                    bottom,
+                }
+            }
+            "stacks" => WidgetChipSpec::Simple {
+                // AppIcon::Folder
+                icon: widget_icons::resolve_widget_icon(id, settings, WidgetIcon::Glyph(0xE8B7)),
+                icon_color: pal.accent,
+                top: loc::t("StacksShort"),
+                bottom: loc::t_fmt("FolderCount", &[&settings.stack_folders.len().to_string()]),
+            },
+            sticky_notes::WIDGET_ID => {
+                let book = self.sticky_notes.loaded();
+                WidgetChipSpec::Simple {
+                    icon: widget_icons::resolve_widget_icon(
+                        id,
+                        settings,
+                        WidgetIcon::Glyph(sticky_notes::NOTE_GLYPH),
+                    ),
+                    icon_color: pal.warning,
+                    top: sticky_notes::chip_text(book),
+                    bottom: sticky_notes::count_text(book.map_or(0, |b| b.notes().len())),
+                }
+            }
+            "groups" => WidgetChipSpec::Simple {
+                // AppIcon::LayoutGrid
+                icon: widget_icons::resolve_widget_icon(id, settings, WidgetIcon::Glyph(0xF0E2)),
+                icon_color: pal.accent,
+                top: loc::t("GroupsShort"),
+                bottom: loc::t_fmt("GroupCount", &[&settings.app_groups.len().to_string()]),
+            },
+            _ => WidgetChipSpec::Keyboard {
+                code: id.chars().take(3).collect::<String>().to_uppercase(),
+            },
+        }
+    }
+    /// Concise reference-style tooltip above each hovered widget.
+    /// Per-frame accessor. The expensive path (COM device name, disk queries, file checks)
+    /// runs at most twice per second for the same sub-button instead of on every VSync.
+    pub fn hover_tooltip(
+        &mut self,
+        id: &'static str,
+        sub: Option<u8>,
+        settings: &DockSettings,
+    ) -> &str {
+        let now = Instant::now();
+        let settings_key = tooltip_settings_key(settings);
+        let cached = self.tooltip_text.as_ref().is_some_and(|c| {
+            c.id == id
+                && c.sub == sub
+                && c.settings_key == settings_key
+                && now.duration_since(c.checked) < Duration::from_millis(500)
+        });
+        if !cached {
+            let text = self.build_hover_tooltip(id, sub, settings);
+            self.tooltip_text = Some(TooltipTextCache {
+                id,
+                sub,
+                settings_key,
+                text,
+                checked: now,
+            });
+        }
+        &self.tooltip_text.as_ref().unwrap().text
+    }
+
+    /// Names of the devices the BluetoothBattery chip shows, in tile order.
+    pub(crate) fn shown_bluetooth_device_names(&self, settings: &DockSettings) -> Vec<String> {
+        let ignored = setting_string_list(settings, "IgnoredWirelessDevices");
+        self.bt_battery
+            .lock()
+            .map(|g| {
+                g.devices
+                    .iter()
+                    .filter(|d| !bt_is_ignored(&ignored, d))
+                    .take(BLUETOOTH_MAX_TILES)
+                    .map(|d| d.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn build_hover_tooltip(
+        &self,
+        id: &str,
+        sub: Option<u8>,
+        settings: &DockSettings,
+    ) -> String {
+        if id.eq_ignore_ascii_case("calendar") {
+            return super::calendar::tooltip(settings);
+        }
+        if let Some(widget) = telemetry::DeveloperWidget::from_id(id) {
+            return super::developer::tooltip(widget, settings);
+        }
+        if let Some(analytics) = telemetry::analytics_provider_meta(id) {
+            let snap = self
+                .analytics
+                .lock()
+                .ok()
+                .map(|cache| cache.snapshot(analytics.id))
+                .unwrap_or_default();
+            if let Some(count) = snap.primary_count {
+                let count_text = telemetry::format_compact_count(count);
+                let metric = loc::t(analytics.primary_metric_key);
+                if let Some(trend) = snap.trend_pct.and_then(telemetry::format_trend_pct) {
+                    return format!("{} · {count_text} {metric} ({trend})", analytics.name);
+                }
+                return format!("{} · {count_text} {metric}", analytics.name);
+            }
+            let status = if !telemetry::analytics_has_api_key(analytics.id) {
+                loc::t("AnalyticsApiKeyMissing")
+            } else if analytics.requires_site_id
+                && telemetry::plausible_site_id(settings).is_empty()
+            {
+                loc::t("AnalyticsSiteMissing")
+            } else if snap.loading {
+                loc::t("AiUsageStatusLoading")
+            } else if let Some(err) = snap.error {
+                loc::t(err.status_key())
+            } else {
+                loc::t("AnalyticsStatusUnavailable")
+            };
+            return format!("{} · {status}", analytics.name);
+        }
+        if let Some(widget) = telemetry::FinanceWidget::from_id(id) {
+            return super::finance::tooltip(widget, settings);
+        }
+        if let Some(ai) = telemetry::ai_provider_meta(id) {
+            let status = if telemetry::ai_provider_detected(ai.id) {
+                loc::t("AiUsageAccountConnected")
+            } else {
+                loc::t("AiUsageStatusSignIn")
+            };
+            return format!("{} · {status}", ai.name);
+        }
+        match id {
+            "clock" => telemetry::local_clock_info().full_date,
+            "worldclock" => {
+                let city = self.worldclock_active_city(settings);
+                let now = telemetry::live_city_time(city);
+                format!(
+                    "{} · {} ({}) · {}",
+                    now.city.name,
+                    now.formatted_time(settings.clock_24_hour),
+                    now.utc_offset_label(),
+                    now.relative_day.localized()
+                )
+            }
+            "media" => {
+                let has_media = !self.media_snapshot().title.is_empty();
+                if !has_media {
+                    match sub {
+                        Some(2 | 3) => loc::t("MediaPlay").to_owned(),
+                        _ => loc::t("DynamicIslandShortMedia").to_owned(),
+                    }
+                } else {
+                    match sub {
+                        Some(0) => loc::t("MediaPrevious").to_owned(),
+                        Some(1) => loc::t("MediaPlayPause").to_owned(),
+                        Some(2) => loc::t("MediaNext").to_owned(),
+                        _ => loc::t("DynamicIslandShortMedia").to_owned(),
+                    }
+                }
+            }
+            // Zones follow `quick_settings_zone`: each radio toggle is followed by its
+            // picker chevron, then Night light and the full-flyout chevron.
+            "quicksettings" => match sub {
+                Some(0) => loc::t_fmt(
+                    "RadioWifiStatus",
+                    &[&radio_label(self.wifi_on, self.radio_loading)],
+                ),
+                Some(1) => loc::t("QuickAvailableNetworks"),
+                Some(2) => loc::t_fmt(
+                    "RadioBluetoothStatus",
+                    &[&radio_label(self.bluetooth_on, self.radio_loading)],
+                ),
+                Some(3) => loc::t("BluetoothDevices"),
+                Some(4) => loc::t_fmt(
+                    "NightLightStatus",
+                    &[&if self.night_light_on {
+                        loc::t("QuickOn")
+                    } else {
+                        loc::t("QuickOff")
+                    }],
+                ),
+                Some(5) => loc::t("QuickSettingsPanel"),
+                _ => loc::t("WidgetQuickSettings").to_owned(),
+            },
+            "screenshot" => match sub {
+                Some(0) => loc::t("ScreenshotInstantTitle"),
+                Some(1) => loc::t("ScreenshotRecordTitle"),
+                Some(2) => loc::t("ScreenshotSnipTitle"),
+                _ => loc::t("WidgetScreenshot"),
+            },
+            "quicknotes" | "todo" | "filedrop" => self.local_widget_store.lock().map_or_else(
+                |_| loc::t("LocalWidgetDataError"),
+                |store| {
+                    let (value, label, _) = local_widgets::local_widget_chip_text(
+                        &store,
+                        id,
+                        setting_bool(settings, "QuickNotesShowTitle", true),
+                    );
+                    format!("{label} · {value}")
+                },
+            ),
+            "clipboardhistory" => self.local_widget_store.lock().map_or_else(
+                |_| loc::t("LocalWidgetDataError"),
+                |store| {
+                    let (count, summary, _) = local_widgets::clipboard_history_chip_text(
+                        &store,
+                        settings.clipboard_history_enabled(),
+                    );
+                    format!("{summary} · {count}")
+                },
+            ),
+            "audio" => {
+                let dev = telemetry::default_audio_device_name(false)
+                    .unwrap_or_else(|| loc::t("AudioOutput").to_owned());
+                if self.audio_muted {
+                    loc::t_fmt("AudioDeviceMuted", &[&dev])
+                } else {
+                    loc::t_fmt("AudioDeviceVolume", &[&dev, &self.audio_vol.to_string()])
+                }
+            }
+            "brightness" => {
+                let snap = self.brightness.snapshot();
+                let supported: Vec<&brightness::MonitorBrightness> =
+                    snap.monitors.iter().filter(|m| m.is_supported()).collect();
+                match supported.as_slice() {
+                    [] => loc::t("BrightnessDdcUnavailable"),
+                    [only] => format!("{} · {}", only.name, format_percent(u32::from(only.level))),
+                    _ => {
+                        let primary_pct = Self::brightness_primary_percent(&snap).unwrap_or(0);
+                        let base = format!(
+                            "{} · {}",
+                            loc::t_fmt(
+                                "BrightnessDisplayCount",
+                                &[&snap.monitors.len().to_string()]
+                            ),
+                            format_percent(u32::from(primary_pct))
+                        );
+                        if settings.brightness_unison() {
+                            format!("{base} · {}", loc::t("BrightnessLinked"))
+                        } else {
+                            base
+                        }
+                    }
+                }
+            }
+            "privacy" => {
+                let snap = &self.privacy;
+                let state = match snap.mood {
+                    telemetry::PrivacyMood::Muted => loc::t("PrivacyGuardHeroMuted"),
+                    telemetry::PrivacyMood::LiveActive => loc::t("PrivacyGuardHeroOnAir"),
+                    telemetry::PrivacyMood::ReadyStandby if !snap.mic_present => {
+                        loc::t("PrivacyGuardNoMic")
+                    }
+                    telemetry::PrivacyMood::ReadyStandby => loc::t("PrivacyGuardHeroStandby"),
+                };
+                if snap.active_apps.is_empty() {
+                    format!("{} · {state}", loc::t("WidgetPrivacy"))
+                } else {
+                    let names = snap
+                        .active_apps
+                        .iter()
+                        .take(3)
+                        .map(|app| app.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("{} · {state} · {names}", loc::t("WidgetPrivacy"))
+                }
+            }
+            "weather" => {
+                let snap = self
+                    .weather
+                    .lock()
+                    .ok()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                if !snap.temp_c.is_empty() {
+                    let (temp, _, _) = weather_display(&snap, settings);
+                    format!("{} · {} · {}", snap.city, temp, snap.condition)
+                } else {
+                    loc::t_fmt("WeatherTooltip", &[&settings.weather_city])
+                }
+            }
+            "currency" => {
+                let display = currency_display_from_shared(&self.currency, settings);
+                let freshness = if display.stale {
+                    format!(" · {}", loc::t(display.status_key))
+                } else {
+                    String::new()
+                };
+                match (display.rate, display.change) {
+                    (Some(rate), Some(change)) => {
+                        format!("{} · {rate} · {change}{freshness}", display.pair)
+                    }
+                    (Some(rate), None) => format!("{} · {rate}{freshness}", display.pair),
+                    (None, _) => format!("{} · {}", display.pair, loc::t(display.status_key)),
+                }
+            }
+            "crypto" => {
+                let display = crypto_display_from_shared(&self.crypto, settings);
+                let freshness = if display.stale {
+                    format!(" · {}", loc::t(display.status_key))
+                } else {
+                    String::new()
+                };
+                match (display.price, display.change) {
+                    (Some(price), Some(change)) => format!(
+                        "{} · {price} · {change} · {}{freshness}",
+                        display.pair, display.period_label
+                    ),
+                    (Some(price), None) => format!("{} · {price}{freshness}", display.pair),
+                    (None, _) => format!("{} · {}", display.pair, loc::t(display.status_key)),
+                }
+            }
+            "stockmarket" => {
+                let display = stock_market_display_from_shared(&self.stock_market, settings);
+                match (display.price, display.freshness) {
+                    (Some(price), Some(freshness)) => {
+                        format!("{} · {price} · {freshness}", display.symbol)
+                    }
+                    (Some(price), None) => format!("{} · {price}", display.symbol),
+                    (None, _) => format!("{} · {}", display.symbol, loc::t(display.status_key)),
+                }
+            }
+            "gitstatus" => {
+                let display = git_status_display_from_shared(&self.git_status);
+                let (top, bottom) = git_status_chip_text(&display, settings);
+                format!("{top} · {bottom}")
+            }
+            "githubactivity" => {
+                let display = github_activity_display_from_shared(&self.github_activity);
+                let (top, bottom) = github_activity_chip_text(&display);
+                format!("{top} · {bottom}")
+            }
+            "email" => {
+                let display = email_activity_display_from_shared(&self.email_activity);
+                let (top, bottom) = email_chip_text(&display);
+                format!("{top} · {bottom}")
+            }
+            "stats" => {
+                let history = self.stats.cpu_history.as_vec();
+                let avg = if history.is_empty() {
+                    0.0
+                } else {
+                    history.iter().sum::<f32>() / history.len() as f32
+                };
+                let gpu = if gpu_metrics_visible(self.gpu_samples, self.gpu_misses) {
+                    match self.gpu_temp_c {
+                        Some(t) => loc::t_fmt(
+                            "StatsGpuTooltipWithTemp",
+                            &[&self.gpu_pct.to_string(), &t.to_string()],
+                        ),
+                        None => loc::t_fmt("StatsGpuTooltip", &[&self.gpu_pct.to_string()]),
+                    }
+                } else {
+                    String::new()
+                };
+                loc::t_fmt(
+                    "StatsTooltip",
+                    &[
+                        &self.cpu_pct.to_string(),
+                        &format!("{avg:.0}"),
+                        &self.ram_pct.to_string(),
+                        &gpu,
+                        &loc::t("StatsUptime"),
+                        &self.stats_uptime,
+                    ],
+                )
+            }
+            "dayprogress" => {
+                let (day, _, _, left) = day_progress_metrics();
+                loc::t_fmt(
+                    "WidgetDayProgressTooltip",
+                    &[&format!("{:.0}", day * 100.0), &left.to_string()],
+                )
+            }
+            "stopwatch" => {
+                if sub == Some(1) {
+                    if self.stopwatch_running {
+                        loc::t("TimedWidgetPause")
+                    } else {
+                        loc::t("TimedWidgetStart")
+                    }
+                    .to_owned()
+                } else {
+                    format!(
+                        "{} · {}",
+                        loc::t("WidgetStopwatch"),
+                        format_mm_secs(self.stopwatch_secs)
+                    )
+                }
+            }
+            "countdown" => {
+                if sub == Some(1) {
+                    if self.countdown_running {
+                        loc::t("TimedWidgetPause")
+                    } else {
+                        loc::t("TimedWidgetStart")
+                    }
+                    .to_owned()
+                } else {
+                    format!(
+                        "{} · {}",
+                        loc::t("WidgetCountdown"),
+                        format_mm_secs(self.countdown_remaining_secs)
+                    )
+                }
+            }
+            "focus" => {
+                if sub == Some(1) {
+                    if self.focus_running {
+                        loc::t("TimedWidgetPause")
+                    } else {
+                        loc::t("TimedWidgetStart")
+                    }
+                    .to_owned()
+                } else {
+                    format!(
+                        "{} · {}",
+                        loc::t("WidgetFocus"),
+                        format_mm_secs(self.focus_remaining_secs)
+                    )
+                }
+            }
+            "awake" => {
+                let snapshot = self.awake.snapshot(settings, Instant::now());
+                format!(
+                    "{} · {}",
+                    loc::t("WidgetAwake"),
+                    awake::status_badge(&snapshot)
+                )
+            }
+            "keyboard" => loc::t_fmt("KeyboardLayoutTooltip", &[&self.current_keyboard_code()]),
+            "storage" => self
+                .poll_snapshot
+                .fixed_drives()
+                .iter()
+                .take(3)
+                .map(|d| format!("{}: {}", d.letter, d.format_capacity_pair()))
+                .collect::<Vec<_>>()
+                .join("  |  "),
+            "netspeed" => format!(
+                "↓ {} · ↑ {}",
+                network_speed_text(self.net.rx_bps),
+                network_speed_text(self.net.tx_bps)
+            ),
+            "uptime" => {
+                let snapshot = self
+                    .uptime
+                    .lock()
+                    .map(|g| g.snapshot.clone())
+                    .unwrap_or_default();
+                format!(
+                    "{} · {}",
+                    uptime::uptime_chip_ratio(&snapshot),
+                    uptime::uptime_chip_latency(&snapshot)
+                )
+            }
+            "colorpicker" => {
+                let colors = self
+                    .colorpicker
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                colorpicker::active_color(&colors).map_or_else(
+                    || loc::t("WidgetColorPicker").to_owned(),
+                    |rgb| {
+                        format!(
+                            "{} · {}",
+                            color_math::format_color_hex(rgb),
+                            color_math::format_color_rgb(rgb)
+                        )
+                    },
+                )
+            }
+            "battery" => {
+                let b = sample_battery();
+                if !b.has_battery {
+                    loc::t("BatteryUnavailable").to_owned()
+                } else if b.charging {
+                    loc::t_fmt("BatteryChargingPercent", &[&b.percent.to_string()])
+                } else if b.on_ac {
+                    loc::t_fmt("BatteryPluggedIn", &[&b.percent.to_string()])
+                } else if let Some(secs) = b.life_secs.filter(|&s| s >= 60) {
+                    let h = secs / 3600;
+                    let m = (secs % 3600) / 60;
+                    if h > 0 {
+                        loc::t_fmt(
+                            "BatteryRemainingHours",
+                            &[&b.percent.to_string(), &h.to_string(), &m.to_string()],
+                        )
+                    } else {
+                        loc::t_fmt(
+                            "BatteryRemainingMinutes",
+                            &[&b.percent.to_string(), &m.to_string()],
+                        )
+                    }
+                } else {
+                    loc::t_fmt("BatteryPercent", &[&b.percent.to_string()])
+                }
+            }
+            // Each tile names its own device; the chip edge falls back to the widget name.
+            "bluetoothbattery" => sub
+                .and_then(|tile| {
+                    self.shown_bluetooth_device_names(settings)
+                        .get(usize::from(tile))
+                        .cloned()
+                })
+                .unwrap_or_else(|| loc::t("BluetoothBattery").to_owned()),
+            "prayer" => {
+                if let Some(moment) = self.prayer_moment(settings)
+                    && let Some(cache) = self.prayer_cache(settings)
+                {
+                    let offset = cache.days[moment.next_day_index].event(moment.next).1;
+                    let time = telemetry::format_prayer_time(
+                        moment.next_utc_min,
+                        offset,
+                        settings.clock_24_hour,
+                    );
+                    let remaining =
+                        telemetry::prayer_remaining_text(settings, moment.remaining_min);
+                    let city = if cache.city.is_empty() {
+                        settings.prayer_city.as_str()
+                    } else {
+                        cache.city.as_str()
+                    };
+                    format!(
+                        "{} · {} · {remaining} · {city}",
+                        moment.next.localized(),
+                        time
+                    )
+                } else if settings.prayer_location().is_some() {
+                    if self.prayer_fetching() {
+                        loc::t("PrayerStatusFetching").to_owned()
+                    } else {
+                        loc::t("PrayerUnavailable").to_owned()
+                    }
+                } else {
+                    loc::t("PrayerChooseCity").to_owned()
+                }
+            }
+            "social_youtube" => {
+                let snap = self
+                    .social
+                    .lock()
+                    .ok()
+                    .map(|g| g.youtube.clone())
+                    .unwrap_or_default();
+                if let Some(stats) = snap.data {
+                    let count = if stats.hidden_subscriber_count {
+                        "—".to_owned()
+                    } else {
+                        telemetry::format_social_compact_count(stats.subscriber_count)
+                    };
+                    format!(
+                        "{} · {} {}",
+                        stats.title,
+                        count,
+                        loc::t("SocialSubscribers")
+                    )
+                } else if let Some(err) = snap.error {
+                    format!(
+                        "{} · {}",
+                        loc::t("WidgetSocialYouTube"),
+                        loc::t(err.status_key())
+                    )
+                } else if !telemetry::social_is_configured(
+                    telemetry::SOCIAL_YOUTUBE_ID,
+                    &settings.youtube_channel_id,
+                ) {
+                    format!(
+                        "{} · {}",
+                        loc::t("WidgetSocialYouTube"),
+                        loc::t("SocialStatusConfigure")
+                    )
+                } else {
+                    loc::t("WidgetSocialYouTube")
+                }
+            }
+            "markets" => {
+                let symbol = self.active_market_symbol(settings);
+                let snap = self.markets_snapshot();
+                if let Some(quote) = snap.quote(symbol) {
+                    format!(
+                        "{} · {} ({})",
+                        symbol.display_ticker(),
+                        quote.full_price(),
+                        quote.signed_delta()
+                    )
+                } else {
+                    format!("{} · {}", widget_name("markets"), loc::t("MarketsLoading"))
+                }
+            }
+            "kick" => {
+                let configured_channels = kick_channels(settings);
+                if configured_channels.is_empty() {
+                    return format!("{} · {}", loc::t("WidgetKick"), loc::t("KickUnconfigured"));
+                }
+                let cache = self
+                    .kick
+                    .lock()
+                    .map(|guard| guard.clone())
+                    .unwrap_or_default();
+                if cache.channels.is_empty() {
+                    return format!(
+                        "{} · {}",
+                        loc::t("WidgetKick"),
+                        loc::t(if cache.error {
+                            "SystemDataUnavailable"
+                        } else {
+                            "AiUsageStatusLoading"
+                        })
+                    );
+                }
+                if configured_channels.len() == 1
+                    && let Some(channel) = cache.primary_channel()
+                {
+                    let mut parts = vec![channel.display_name.clone()];
+                    if channel.is_live {
+                        if !channel.category_name.is_empty() {
+                            parts.push(channel.category_name.clone());
+                        }
+                        parts.push(format!(
+                            "● {}",
+                            telemetry::format_kick_count(channel.viewers)
+                        ));
+                    } else {
+                        parts.push(loc::t("KickOfflineSection"));
+                    }
+                    if let Some(followers) = channel.followers {
+                        parts.push(loc::t_fmt(
+                            "KickFollowers",
+                            &[&telemetry::format_kick_count(followers)],
+                        ));
+                    }
+                    return parts.join(" · ");
+                }
+                let live_count = cache.live_count();
+                if live_count > 0 {
+                    let live_summary: Vec<String> = cache
+                        .live_channels()
+                        .take(3)
+                        .map(|channel| {
+                            let viewers = telemetry::format_kick_count(channel.viewers);
+                            if let Some(followers) = channel.followers {
+                                format!(
+                                    "{} (● {viewers} · {})",
+                                    channel.display_name,
+                                    loc::t_fmt(
+                                        "KickFollowers",
+                                        &[&telemetry::format_kick_count(followers)],
+                                    )
+                                )
+                            } else {
+                                format!("{} (● {viewers})", channel.display_name)
+                            }
+                        })
+                        .collect();
+                    format!(
+                        "{} · {}",
+                        loc::t_fmt("KickLiveNow", &[&live_count.to_string()]),
+                        live_summary.join(", ")
+                    )
+                } else {
+                    let offline_summary: Vec<String> = cache
+                        .offline_channels()
+                        .take(3)
+                        .filter_map(|channel| {
+                            channel.followers.map(|followers| {
+                                format!(
+                                    "{} ({})",
+                                    channel.display_name,
+                                    loc::t_fmt(
+                                        "KickFollowers",
+                                        &[&telemetry::format_kick_count(followers)],
+                                    )
+                                )
+                            })
+                        })
+                        .collect();
+                    if offline_summary.is_empty() {
+                        format!("{} · {}", loc::t("WidgetKick"), loc::t("KickAllOffline"))
+                    } else {
+                        format!(
+                            "{} · {}",
+                            loc::t("KickAllOffline"),
+                            offline_summary.join(", ")
+                        )
+                    }
+                }
+            }
             _ => widget_name(id),
         }
     }
@@ -1323,7 +3019,11 @@ impl WidgetRuntime {
             launch(&telemetry::claude_app_target());
             return DirectClickOutcome::Handled;
         }
-        if telemetry::ai_provider_meta(id).is_some() {
+        if telemetry::ai_provider_meta(id).is_some()
+            || telemetry::analytics_provider_meta(id).is_some()
+            || telemetry::DeveloperWidget::from_id(id).is_some()
+            || telemetry::FinanceWidget::from_id(id).is_some()
+        {
             return DirectClickOutcome::OpenFlyout;
         }
         match id {
@@ -1354,25 +3054,30 @@ impl WidgetRuntime {
                 }
             }
             "quicksettings" => {
-                // 4 interactive zones: Wi-Fi, Bluetooth, Night Light, and Control Center chevron.
-                let fourth = (width_dips / 4.0).max(1.0);
-                if rel_x_dips < fourth {
-                    self.toggle_radio("wifi");
-                    DirectClickOutcome::Handled
-                } else if rel_x_dips < fourth * 2.0 {
-                    self.toggle_radio("bluetooth");
-                    DirectClickOutcome::Handled
-                } else if rel_x_dips < fourth * 3.0 {
-                    if telemetry::toggle_night_light() {
-                        self.night_light_on =
-                            telemetry::read_night_light().unwrap_or(!self.night_light_on);
-                        self.last_night_light_check = Some(Instant::now());
-                    } else {
-                        launch("ms-settings:nightlight");
+                // Six independent zones: Wi-Fi toggle/picker, Bluetooth toggle/picker,
+                // Night light, and the full-flyout chevron.
+                match crate::dock::layout::quick_settings_zone(rel_x_dips, width_dips) {
+                    0 => {
+                        self.toggle_radio("wifi");
+                        DirectClickOutcome::Handled
                     }
-                    DirectClickOutcome::Handled
-                } else {
-                    DirectClickOutcome::OpenFlyout
+                    1 => DirectClickOutcome::OpenNetworkFlyout(NetworkPickerFocus::Wifi),
+                    2 => {
+                        self.toggle_radio("bluetooth");
+                        DirectClickOutcome::Handled
+                    }
+                    3 => DirectClickOutcome::OpenNetworkFlyout(NetworkPickerFocus::Bluetooth),
+                    4 => {
+                        if telemetry::toggle_night_light() {
+                            self.night_light_on =
+                                telemetry::read_night_light().unwrap_or(!self.night_light_on);
+                            self.last_night_light_check = Some(Instant::now());
+                        } else {
+                            launch("ms-settings:nightlight");
+                        }
+                        DirectClickOutcome::Handled
+                    }
+                    _ => DirectClickOutcome::OpenFlyout,
                 }
             }
             "stopwatch" => {
@@ -1406,7 +3111,6 @@ impl WidgetRuntime {
                     DirectClickOutcome::OpenFlyout
                 }
             }
-            "screenshot" => on_click_screenshot(),
             "battery" => {
                 // Exact reference BatteryWidget.OpenPowerSettingsAction (no flyout).
                 launch("ms-settings:batterysaver");
@@ -1416,9 +3120,54 @@ impl WidgetRuntime {
                 launch("ms-settings:bluetooth");
                 DirectClickOutcome::Handled
             }
-            "clock" | "audio" | "weather" | "dayprogress" | "stats" | "netspeed" | "storage"
-            | "keyboard" | "stacks" | "groups" | "clipboard" | "shelf" | "todo" | "prayer"
-            | "twitch" => DirectClickOutcome::OpenFlyout,
+            "screenshot" => {
+                let action_id =
+                    match widget_screenshot::screenshot_chip_zone(rel_x_dips, width_dips) {
+                        0 => widget_screenshot::SCREENSHOT_ACTION_INSTANT,
+                        1 => widget_screenshot::SCREENSHOT_ACTION_RECORD,
+                        _ => widget_screenshot::SCREENSHOT_ACTION_SNIP,
+                    };
+                if widget_screenshot::handle_screenshot_flyout_action(action_id) {
+                    DirectClickOutcome::Handled
+                } else {
+                    DirectClickOutcome::Failed
+                }
+            }
+            "clock"
+            | "worldclock"
+            | "audio"
+            | "brightness"
+            | "privacy"
+            | "weather"
+            | "currency"
+            | "crypto"
+            | "stockmarket"
+            | "markets"
+            | "dayprogress"
+            | "stats"
+            | "netspeed"
+            | "storage"
+            | "keyboard"
+            | "stacks"
+            | "groups"
+            | "clipboard"
+            | "clipboardhistory"
+            | "shelf"
+            | "todo"
+            | "quicknotes"
+            | "filedrop"
+            | "prayer"
+            | "awake"
+            | "gitstatus"
+            | "githubactivity"
+            | "email"
+            | "social_youtube"
+            | "uptime"
+            | "colorpicker"
+            | "calendar"
+            | "kick"
+            | "twitch"
+            | sticky_notes::WIDGET_ID => DirectClickOutcome::OpenFlyout,
             _ => DirectClickOutcome::Handled,
         }
     }
@@ -1432,11 +3181,30 @@ impl WidgetRuntime {
             self.refresh_ai_full(ai.id);
             return true;
         }
+        if let Some(analytics) = telemetry::analytics_provider_meta(id) {
+            return self.refresh_analytics_provider(analytics.id, settings, true);
+        }
+        if let Some(widget) = telemetry::DeveloperWidget::from_id(id) {
+            super::developer::request_refresh(widget);
+            return true;
+        }
+        if telemetry::FinanceWidget::from_id(id).is_some() {
+            super::finance::poll(settings, true);
+            return true;
+        }
         match id {
             "audio" => {
                 toggle_audio_mute();
                 (self.audio_vol, self.audio_muted) = get_audio_state();
                 self.tooltip_text = None;
+                true
+            }
+            "brightness" => {
+                self.refresh_brightness_forced();
+                true
+            }
+            "privacy" => {
+                self.toggle_privacy_mic_mute();
                 true
             }
             "media" => {
@@ -1465,6 +3233,10 @@ impl WidgetRuntime {
                 self.sync_focus_mirrors();
                 true
             }
+            "screenshot" => {
+                widget_screenshot::spawn_instant_screenshot_capture();
+                true
+            }
             "stats" => {
                 pins::launch("taskmgr.exe".to_owned());
                 true
@@ -1483,6 +3255,76 @@ impl WidgetRuntime {
                     Some(Instant::now() + std::time::Duration::from_secs(30 * 60));
                 true
             }
+            "currency" => {
+                telemetry::refresh_currency(
+                    &self.currency,
+                    &settings.currency_base(),
+                    &settings.currency_quote(),
+                    settings.currency_refresh_minutes(),
+                    true,
+                );
+                true
+            }
+            "crypto" => {
+                telemetry::refresh_crypto(
+                    &self.crypto,
+                    &settings.crypto_watchlist(),
+                    &settings.crypto_quote(),
+                    settings.crypto_refresh_minutes(),
+                    settings.crypto_period_hours(),
+                    true,
+                );
+                true
+            }
+            "stockmarket" => {
+                let symbol = settings.stock_market_symbol();
+                let default_period = settings.stock_market_period();
+                let period = self.stock_market.lock().map_or(default_period, |cache| {
+                    if cache.symbol == symbol {
+                        cache.period
+                    } else {
+                        default_period
+                    }
+                });
+                telemetry::refresh_stock_market(
+                    &self.stock_market,
+                    &symbol,
+                    settings.stock_market_credential_revision(),
+                    settings.stock_market_refresh_minutes(),
+                    period,
+                    true,
+                );
+                true
+            }
+            "gitstatus" => {
+                telemetry::refresh_git_status(
+                    &self.git_status,
+                    &settings.git_status_repo_path(),
+                    settings.git_status_refresh_seconds(),
+                    true,
+                );
+                true
+            }
+            "githubactivity" => {
+                telemetry::refresh_github_activity(
+                    &self.github_activity,
+                    &settings.github_activity_repository(),
+                    settings.github_activity_credential_revision(),
+                    settings.github_activity_refresh_minutes(),
+                    true,
+                );
+                true
+            }
+            "email" => {
+                telemetry::refresh_email_activity(
+                    &self.email_activity,
+                    &settings.email_client_id(),
+                    settings.email_credential_revision(),
+                    settings.email_refresh_minutes(),
+                    true,
+                );
+                true
+            }
             "prayer" => self.request_prayer_manual_refresh(settings),
             "twitch" => {
                 let channels = twitch_channels(settings);
@@ -1490,6 +3332,50 @@ impl WidgetRuntime {
                     return false;
                 }
                 telemetry::refresh_twitch(&self.twitch, &channels, true);
+                true
+            }
+            "worldclock" => {
+                let _ = self.cycle_worldclock_city(settings);
+                true
+            }
+            "social_youtube" => {
+                telemetry::refresh_youtube(&self.social, &settings.youtube_channel_id, true);
+                true
+            }
+            "awake" => {
+                self.awake.toggle(settings, Instant::now());
+                self.tooltip_text = None;
+                true
+            }
+            "markets" => {
+                let next = self.active_market_symbol(settings).next();
+                self.markets_selected_symbol = Some(next);
+                self.tooltip_text = None;
+                true
+            }
+            "uptime" => {
+                // Forced sweep: bypasses the one-minute cadence gate.
+                let urls = telemetry::sanitize_uptime_urls(&settings.uptime_urls);
+                telemetry::poll_uptime(&self.uptime, &urls, true);
+                true
+            }
+            "colorpicker" => {
+                // Launch the interactive crosshair + magnifying loupe picker.
+                let shared = std::sync::Arc::clone(&*self.colorpicker);
+                let _: bool = colorpicker::start_interactive_pick(shared);
+                self.tooltip_text = None;
+                true
+            }
+            "calendar" => {
+                super::calendar::force_refresh(settings);
+                true
+            }
+            "kick" => {
+                let channels = kick_channels(settings);
+                if channels.is_empty() {
+                    return false;
+                }
+                telemetry::refresh_kick(&self.kick, &channels, true);
                 true
             }
             _ => false,
@@ -1525,6 +3411,10 @@ impl WidgetRuntime {
             }
             "audio" => {
                 pins::launch("ms-settings:sound".to_owned());
+                Some(DirectClickOutcome::Handled)
+            }
+            "brightness" => {
+                pins::launch("ms-settings:display".to_owned());
                 Some(DirectClickOutcome::Handled)
             }
             "quicksettings" => {

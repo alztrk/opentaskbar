@@ -12,6 +12,9 @@ pub struct HitTarget {
     pub(crate) is_seek: bool,
     /// C2 `TextInput`: click focuses an in-place editor.
     pub(crate) is_text: bool,
+    /// Rows sharing a group can be dragged into a new order (`LiveEvent::Reorder`);
+    /// their order in the target list is their order in the group.
+    pub(crate) drag_group: Option<u32>,
 }
 
 impl HitTarget {
@@ -27,6 +30,7 @@ impl HitTarget {
             is_slider: false,
             is_seek: false,
             is_text: false,
+            drag_group: None,
         }
     }
 
@@ -38,6 +42,7 @@ impl HitTarget {
             is_slider: true,
             is_seek,
             is_text: false,
+            drag_group: None,
         }
     }
 
@@ -49,6 +54,14 @@ impl HitTarget {
             is_slider: false,
             is_seek: false,
             is_text: true,
+            drag_group: None,
+        }
+    }
+
+    pub(crate) const fn reorderable(id: u32, group: u32, rect: RECT) -> Self {
+        Self {
+            drag_group: Some(group),
+            ..Self::click(id, rect)
         }
     }
 }
@@ -136,11 +149,17 @@ pub fn keyboard_target_action(
     Some(KeyboardTargetAction::Activate(target.id))
 }
 
-/// Current ratio of the `AudioSliderSection` whose slider id is `id`.
+/// Current ratio of the `AudioSliderSection` or supported `BrightnessSlider` whose slider id is `id`.
 fn audio_slider_ratio(spec: &FlyoutSpec, id: u32) -> Option<f32> {
     spec.blocks.iter().find_map(|block| match block {
         FlyoutBlock::AudioSliderSection {
             slider_id, ratio, ..
+        } if *slider_id == id => Some(*ratio),
+        FlyoutBlock::BrightnessSlider {
+            slider_id,
+            ratio,
+            supported: true,
+            ..
         } if *slider_id == id => Some(*ratio),
         _ => None,
     })
@@ -154,6 +173,42 @@ pub fn wheel_next_ratio(current: f32, step: f32, wheel_delta: i16) -> Option<f32
     (next.is_finite() && (next - current).abs() > f32::EPSILON).then_some(next)
 }
 
+/// `(top, bottom)` of each row of a drag group, in content pixels.
+pub(crate) fn group_rows(targets: &[HitTarget], group: u32) -> Vec<(i32, i32)> {
+    targets
+        .iter()
+        .filter(|target| target.drag_group == Some(group))
+        .map(|target| (target.rect.top, target.rect.bottom))
+        .collect()
+}
+
+/// Where row `from` lands when dropped at content `y`: the number of other rows
+/// whose middle is above the pointer.
+pub fn reorder_drop_index(rows: &[(i32, i32)], from: usize, y: i32) -> usize {
+    rows.iter()
+        .enumerate()
+        .filter(|&(index, &(top, bottom))| index != from && (top + bottom) / 2 < y)
+        .count()
+}
+
+/// Content y of the line that shows where row `from` would land at index `to`;
+/// `None` when it would not move.
+pub fn reorder_line_y(rows: &[(i32, i32)], from: usize, to: usize, gap: i32) -> Option<i32> {
+    let &(top, bottom) = rows.get(to)?;
+    match to.cmp(&from) {
+        std::cmp::Ordering::Less => Some(top - gap / 2),
+        std::cmp::Ordering::Greater => Some(bottom + gap / 2),
+        std::cmp::Ordering::Equal => None,
+    }
+}
+
+/// How far a pressed row must move before it is dragged rather than clicked.
+pub(crate) const ROW_DRAG_THRESHOLD_DIPS: f32 = 4.0;
+
+/// Width of a `CheckRow`'s tick box hit area, at the row's right edge.
+pub(crate) const CHECK_BOX_HIT_DIPS: f32 = 38.0;
+/// Width of a `CheckRow`'s delete button hit area, just left of the tick box.
+pub(crate) const CHECK_DELETE_HIT_DIPS: f32 = 30.0;
 #[inline]
 pub const fn rect_i32(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
     RECT {
@@ -347,30 +402,146 @@ pub fn hover_progress(hot: bool, current: f32, elapsed_ms: f32, duration_ms: u32
 }
 
 /// Background-app row: `[app | pin | stop | close]`.
-///
-/// Three 30 DIP square action pills are separated by 5 DIP gaps; a gap belongs
-/// to no target. `stop` force-terminates the owning process (`PROCESS_TERMINATE`)
-/// while `close` sends `WM_CLOSE` for a graceful shutdown — both stay visible so
-/// the user can pick the explicit stop action restored in the tray flyout.
-pub fn app_row_targets(left: i32, right: i32, top: i32, dpi: f32) -> [RECT; 4] {
+/// Computes `[app_main, pin, stop, close]` hit/paint rects for `FlyoutBlock::AppRow`,
+/// reserving only the action pills that are actually present (`has_stop`, `has_close`)
+/// so rows without stop/close actions (e.g. Clipboard History) give the full remaining
+/// width to the row title instead of wasting 70 DIP on empty trailing slots.
+pub fn app_row_targets_for(
+    left: i32,
+    right: i32,
+    top: i32,
+    dpi: f32,
+    has_stop: bool,
+    has_close: bool,
+) -> [RECT; 4] {
     let action_w = (30.0 * dpi).round() as i32;
     let gap = (5.0 * dpi).round() as i32;
     let bottom = top + (42.0 * dpi).round() as i32;
-    let pin_left = right - action_w * 3 - gap * 2;
-    let stop_left = right - action_w * 2 - gap;
-    let close_left = right - action_w;
-    [
-        (left, pin_left),
-        (pin_left, stop_left - gap),
-        (stop_left, close_left - gap),
-        (close_left, right),
-    ]
-    .map(|(left, right)| RECT {
-        left,
+    let mut cursor = right;
+    let close = if has_close {
+        let l = (cursor - action_w).max(left);
+        let rc = (l, cursor);
+        cursor = (l - gap).max(left);
+        rc
+    } else {
+        (right, right)
+    };
+    let stop = if has_stop {
+        let l = (cursor - action_w).max(left);
+        let rc = (l, cursor);
+        cursor = (l - gap).max(left);
+        rc
+    } else {
+        (cursor, cursor)
+    };
+    let pin_l = (cursor - action_w).max(left);
+    let pin = (pin_l, cursor);
+    let main = (left, pin_l.max(left));
+    [main, pin, stop, close].map(|(l, r)| RECT {
+        left: l,
         top,
-        right,
+        right: r,
         bottom,
     })
+}
+
+/// Legacy 3-action wrapper kept for existing callers/tests.
+pub fn app_row_targets(left: i32, right: i32, top: i32, dpi: f32) -> [RECT; 4] {
+    app_row_targets_for(left, right, top, dpi, true, true)
+}
+
+/// Shared geometry for `AudioSliderSection`: whether the header opens a device
+/// picker (`Output` = 1, `Input` = 3) and the exact `(slider_l, slider_r)` bounds
+/// used by both hit-testing and painting.
+#[must_use]
+pub const fn audio_slider_has_picker(mute_id: u32) -> bool {
+    matches!(mute_id, 1 | 3)
+}
+
+#[must_use]
+pub fn audio_slider_track_bounds(pad: i32, content_w: i32, mute_sz: i32, dpi: f32) -> (i32, i32) {
+    let s = |v: f32| (v * dpi).round() as i32;
+    let mute_l = pad + s(8.0);
+    let slider_l = mute_l + mute_sz + s(8.0);
+    let slider_r = (pad + content_w - s(10.0)).max(slider_l + s(16.0));
+    (slider_l, slider_r)
+}
+
+/// Shared item width for `ButtonBar` so paint and hit-test never overflow `content_w`.
+#[must_use]
+pub fn button_bar_item_width(content_w: i32, count: usize, gap: i32) -> i32 {
+    let count = count.max(1) as i32;
+    ((content_w - gap * (count - 1)) / count).max(1)
+}
+
+/// Height of a `TransportBar` row (DIPs), including its bottom gap.
+pub const TRANSPORT_BAR_HEIGHT_DIPS: f32 = 60.0;
+const TRANSPORT_PRIMARY_DIPS: f32 = 48.0;
+const TRANSPORT_SECONDARY_DIPS: f32 = 38.0;
+const TRANSPORT_GAP_DIPS: f32 = 22.0;
+
+/// Square button boxes `(left, top, size)` of a `TransportBar` starting at `top`,
+/// centered in `content_w`; shared by paint and hit-test.
+#[must_use]
+pub fn transport_bar_boxes(
+    primaries: &[bool],
+    pad: i32,
+    content_w: i32,
+    top: i32,
+    dpi: f32,
+) -> Vec<(i32, i32, i32)> {
+    let s = |v: f32| (v * dpi).round() as i32;
+    let sizes: Vec<i32> = primaries
+        .iter()
+        .map(|primary| {
+            s(if *primary {
+                TRANSPORT_PRIMARY_DIPS
+            } else {
+                TRANSPORT_SECONDARY_DIPS
+            })
+        })
+        .collect();
+    let gap = s(TRANSPORT_GAP_DIPS);
+    let total: i32 = sizes.iter().sum::<i32>() + gap * (sizes.len() as i32 - 1).max(0);
+    let mut left = pad + ((content_w - total) / 2).max(0);
+    let row_h = s(TRANSPORT_PRIMARY_DIPS);
+    sizes
+        .into_iter()
+        .map(|size| {
+            let item = (left, top + (row_h - size) / 2, size);
+            left += size + gap;
+            item
+        })
+        .collect()
+}
+
+/// Shared column width for `IconBar` so paint and hit-test never overflow `content_w`.
+#[must_use]
+pub fn icon_bar_item_width(content_w: i32, cols: u8, gap: i32) -> i32 {
+    let cols = i32::from(cols.clamp(1, 4));
+    ((content_w - gap * (cols - 1)) / cols).max(1)
+}
+
+/// Vertical advance (physical px) for `FlyoutBlock::Chart`. Single-series charts
+/// suppress the bottom legend, so they reclaim the 16 DIP legend band instead of
+/// leaving an empty gap above the next chart title.
+#[must_use]
+pub fn chart_height_px(series_count: usize, dpi: f32) -> i32 {
+    let s = |v: f32| (v * dpi).round() as i32;
+    if series_count > 1 { s(80.0) } else { s(66.0) }
+}
+
+/// Vertical advance (physical px) for `FlyoutBlock::Note`, growing cleanly when
+/// localized text wraps onto multiple lines.
+#[must_use]
+pub fn note_height_px(text: &str, dpi: f32, content_w: i32) -> i32 {
+    let s = |v: f32| (v * dpi).round() as i32;
+    let rows = wrapped_text_rows_for(text, dpi, content_w, 11.5, 0.0).max(1);
+    if rows == 1 {
+        s(24.0)
+    } else {
+        rows * s(16.0) + s(8.0)
+    }
 }
 
 pub fn is_single_pua_glyph(s: &str) -> Option<char> {
@@ -451,6 +622,49 @@ pub fn audio_slider_section_height_px(compact: bool, dpi: f32) -> i32 {
     }
 }
 
+/// Vertical advance (physical px) of a `BrightnessSlider` card, shared by
+/// `layout_flyout`, `paint` and `block_height_px_for_width` so scrolled/culled
+/// cards stay pixel-exact with their `HitTarget` rects: a 64 DIP interactive card
+/// with a 6 DIP gap when supported, or a 54 DIP muted card with a 6 DIP gap when unsupported.
+#[must_use]
+pub fn brightness_slider_height_px(supported: bool, dpi: f32) -> i32 {
+    let s = |v: f32| (v * dpi).round() as i32;
+    if supported {
+        s(64.0) + s(6.0)
+    } else {
+        s(54.0) + s(6.0)
+    }
+}
+
+/// Shared pixel geometry for `FlyoutBlock::HeatmapGrid` so layout, culling, and painting stay exact.
+#[must_use]
+pub fn heatmap_grid_metrics_px(
+    rows: u8,
+    cols: u8,
+    content_w: i32,
+    dpi: f32,
+) -> (i32, i32, i32, i32) {
+    let s = |v: f32| (v * dpi).round() as i32;
+    let pad_in = s(10.0);
+    let inner_w = (content_w - pad_in * 2).max(s(64.0));
+    let gap = s(3.0).max(2);
+    let rows_i = i32::from(rows.max(1));
+    let cols_i = i32::from(cols.max(1));
+    let cell = ((inner_w - gap * (cols_i - 1)) / cols_i).clamp(s(6.0), s(16.0));
+    let grid_h = rows_i * cell + (rows_i - 1).max(0) * gap;
+    let card_h = pad_in + grid_h + s(8.0) + s(14.0) + pad_in;
+    let total_h = s(22.0) + card_h + s(6.0);
+    (cell, gap, card_h, total_h)
+}
+
+pub(crate) fn metric_tile_columns(tile_count: usize, dpi: f32, content_w: i32) -> usize {
+    let s = |v: f32| (v * dpi).round() as i32;
+    if tile_count == 3 && content_w >= s(310.0) {
+        3
+    } else {
+        toggle_grid_layout(content_w, s(8.0), s(80.0)).0
+    }
+}
 #[must_use]
 pub fn block_height_px_for_width(block: &FlyoutBlock, dpi: f32, content_w: i32) -> i32 {
     let s = |v: f32| (v * dpi).round() as i32;
@@ -464,11 +678,28 @@ pub fn block_height_px_for_width(block: &FlyoutBlock, dpi: f32, content_w: i32) 
         FlyoutBlock::AudioSliderSection { compact, .. } => {
             audio_slider_section_height_px(*compact, dpi)
         }
+        FlyoutBlock::BrightnessSlider { supported, .. } => {
+            brightness_slider_height_px(*supported, dpi)
+        }
         FlyoutBlock::MetricTiles(tiles) => {
-            let rows = tiles.len().div_ceil(2) as i32;
+            let cols = metric_tile_columns(tiles.len(), dpi, content_w);
+            let rows = tiles.len().div_ceil(cols) as i32;
             rows * s(48.0) + (rows - 1).max(0) * s(8.0) + s(6.0)
         }
+        FlyoutBlock::MetricColumns(_) => s(72.0),
+        FlyoutBlock::IconMetricTiles(tiles) => {
+            let rows = tiles.len().div_ceil(2) as i32;
+            rows * s(50.0) + (rows - 1).max(0) * s(8.0) + s(6.0)
+        }
+        FlyoutBlock::SparkCardGrid(cards) => {
+            let rows = cards.len().div_ceil(2) as i32;
+            rows * s(98.0) + (rows - 1).max(0) * s(8.0) + s(6.0)
+        }
+        FlyoutBlock::HeatmapGrid { rows, cols, .. } => {
+            heatmap_grid_metrics_px(*rows, *cols, content_w, dpi).3
+        }
         FlyoutBlock::BadgeRow { .. } => s(38.0) + s(4.0),
+        FlyoutBlock::CheckRow { text, .. } => check_row_height_px(text, dpi, content_w) + s(4.0),
         FlyoutBlock::StatusHeader { .. } => s(28.0) + s(6.0),
         FlyoutBlock::ToggleGrid(tiles) => {
             let (cols, _) = toggle_grid_layout(content_w, s(8.0), s(80.0));
@@ -484,6 +715,8 @@ pub fn block_height_px_for_width(block: &FlyoutBlock, dpi: f32, content_w: i32) 
         FlyoutBlock::GlyphActionRow { subtitle, .. } => {
             (if subtitle.is_some() { s(44.0) } else { s(38.0) }) + s(5.0)
         }
+        FlyoutBlock::WifiNetworkRow { .. } => s(44.0),
+        FlyoutBlock::BluetoothPeerRow { .. } => s(44.0),
         FlyoutBlock::StatRow { .. } => s(24.0),
         FlyoutBlock::ProgressBar {
             label, value_text, ..
@@ -499,22 +732,114 @@ pub fn block_height_px_for_width(block: &FlyoutBlock, dpi: f32, content_w: i32) 
         }
         FlyoutBlock::AppRow { .. } => s(42.0) + s(3.0),
         FlyoutBlock::ButtonBar(_) => s(34.0) + s(6.0),
+        FlyoutBlock::TransportBar(_) => s(TRANSPORT_BAR_HEIGHT_DIPS),
         FlyoutBlock::SeekSlider { .. } => s(44.0),
         FlyoutBlock::TextInput { .. } => s(56.0),
-        FlyoutBlock::Chart { .. } => s(80.0),
+        FlyoutBlock::TextArea { value, .. } => text_area_height_px(value, dpi, content_w),
+        FlyoutBlock::DropZone { .. } => s(78.0),
+        FlyoutBlock::FileReferenceRow { .. } => s(33.0),
+        FlyoutBlock::Chart { series, .. } => chart_height_px(series.len(), dpi),
+        FlyoutBlock::HistoryChart { .. } | FlyoutBlock::CandlestickChart { .. } => s(80.0),
         FlyoutBlock::Image { size_dips, .. } => s(image_size_dips(*size_dips)) + s(8.0),
-        FlyoutBlock::IconBar { buttons } => {
+        FlyoutBlock::IconBar { buttons, columns } => {
             if buttons.is_empty() {
                 0
             } else {
-                let cols = buttons.len().min(4) as i32;
+                let cols = i32::from((*columns).clamp(1, 4));
                 let rows = buttons.len().div_ceil(cols as usize) as i32;
-                rows * s(48.0) + (rows - 1).max(0) * s(6.0) + s(6.0)
+                rows * s(56.0) + (rows - 1).max(0) * s(6.0) + s(6.0)
             }
         }
         FlyoutBlock::Separator => s(14.0),
-        FlyoutBlock::Note(_) => s(24.0),
+        FlyoutBlock::Spacer(height) => s(*height),
+        FlyoutBlock::Note(text) => note_height_px(text, dpi, content_w),
+        FlyoutBlock::Paragraph(text) => paragraph_height_px(text, dpi, content_w),
+        FlyoutBlock::BlankRows(rows) => s(30.0) * *rows as i32,
     }
+}
+
+pub(crate) fn text_area_height_px(text: &str, dpi: f32, content_w: i32) -> i32 {
+    let s = |value: f32| (value * dpi).round() as i32;
+    // Account for TextArea's 18 DIP horizontal inner padding and 12 DIP body font.
+    let rows = wrapped_text_rows_for(text, dpi, content_w, 12.0, 18.0).max(4);
+    s(18.0) + s(8.0) + rows * s(16.0) + s(12.0)
+}
+
+pub(crate) fn paragraph_height_px(text: &str, dpi: f32, content_w: i32) -> i32 {
+    let s = |value: f32| (value * dpi).round() as i32;
+    let rows = wrapped_text_rows_for(text, dpi, content_w, 11.5, 0.0).max(1);
+    rows * s(17.0) + s(4.0)
+}
+
+fn wrapped_text_rows_for(
+    text: &str,
+    dpi: f32,
+    content_w: i32,
+    font_dips: f32,
+    horizontal_pad_dips: f32,
+) -> i32 {
+    let width_dips = ((content_w as f32 / dpi.max(0.5)) - horizontal_pad_dips).max(40.0);
+    let units_per_row = (width_dips / (font_dips * 0.56)).max(6.0);
+    text.split('\n')
+        .map(|line| {
+            let units: f32 = line
+                .chars()
+                .map(|character| {
+                    if is_wide_character(character) {
+                        2.0
+                    } else {
+                        1.0
+                    }
+                })
+                .sum();
+            (units / units_per_row).ceil().max(1.0) as i32
+        })
+        .sum::<i32>()
+        .max(1)
+}
+
+fn is_wide_character(character: char) -> bool {
+    matches!(
+        character as u32,
+        0x1100..=0x11FF
+            | 0x2E80..=0xA4CF
+            | 0xAC00..=0xD7AF
+            | 0xF900..=0xFAFF
+            | 0xFE30..=0xFE6F
+            | 0xFF00..=0xFF60
+            | 0xFFE0..=0xFFE6
+    )
+}
+
+/// Text size of a `CheckRow`.
+pub const CHECK_TEXT_DIPS: f32 = 12.5;
+/// Line height of a `CheckRow`.
+pub const CHECK_LINE_DIPS: f32 = CHECK_TEXT_DIPS * 1.38;
+/// Room left of a `CheckRow`'s text for its drag handle.
+pub(crate) const CHECK_HANDLE_DIPS: f32 = 30.0;
+
+/// Width of a `CheckRow`'s text column: the row minus the drag handle on the
+/// left and the delete button and tick box on the right.
+#[must_use]
+pub fn check_row_text_width_px(content_w: i32, dpi: f32) -> i32 {
+    let reserved = CHECK_HANDLE_DIPS + CHECK_DELETE_HIT_DIPS + CHECK_BOX_HIT_DIPS;
+    (content_w - (reserved * dpi).round() as i32).max(1)
+}
+
+/// Wrapped line count for a `CheckRow`'s text column.
+#[must_use]
+pub fn check_row_wrapped_lines(text: &str, dpi: f32, content_w: i32) -> i32 {
+    let text_w = check_row_text_width_px(content_w, dpi);
+    wrapped_text_rows_for(text, dpi, text_w, CHECK_TEXT_DIPS, 0.0).max(1)
+}
+
+/// Height of a `CheckRow`: 38 DIPs for one line, growing with each wrapped line
+/// so the whole item stays readable.
+#[must_use]
+pub fn check_row_height_px(text: &str, dpi: f32, content_w: i32) -> i32 {
+    let lines = check_row_wrapped_lines(text, dpi, content_w);
+    let dips = (lines as f32 * CHECK_LINE_DIPS + 18.0).max(38.0);
+    (dips * dpi).round() as i32
 }
 
 /// Returns `true` when a block spanning `[block_top, block_bottom)` overlaps the
@@ -624,8 +949,8 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                         *mute_id,
                         rect_i32(mute_l, row_top, mute_l + mute_sz, row_top + mute_sz),
                     ));
-                    let slider_l = mute_l + mute_sz + s(8.0);
-                    let slider_r = pad + content_w - s(10.0);
+                    let (slider_l, slider_r) =
+                        audio_slider_track_bounds(pad, content_w, mute_sz, dpi);
                     targets.push(HitTarget::slider(
                         *slider_id,
                         rect_i32(slider_l, row_top, slider_r, row_top + mute_sz),
@@ -634,7 +959,7 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                     y += audio_slider_section_height_px(true, dpi);
                 } else {
                     let card_top = y + s(21.0);
-                    if matches!(*mute_id, 1 | 3) {
+                    if audio_slider_has_picker(*mute_id) {
                         targets.push(HitTarget::click(
                             if *mute_id == 1 { 6 } else { 7 },
                             rect_i32(pad, card_top, pad + content_w, card_top + s(30.0)),
@@ -647,8 +972,8 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                         *mute_id,
                         rect_i32(mute_l, row_top, mute_l + mute_sz, row_top + mute_sz),
                     ));
-                    let slider_l = mute_l + mute_sz + s(8.0);
-                    let slider_r = pad + content_w - s(10.0);
+                    let (slider_l, slider_r) =
+                        audio_slider_track_bounds(pad, content_w, mute_sz, dpi);
                     targets.push(HitTarget::slider(
                         *slider_id,
                         rect_i32(slider_l, row_top, slider_r, row_top + mute_sz),
@@ -657,17 +982,76 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                     y += audio_slider_section_height_px(false, dpi);
                 }
             }
-            FlyoutBlock::MetricTiles(tiles) => {
+            FlyoutBlock::BrightnessSlider {
+                slider_id,
+                supported,
+                ..
+            } => {
+                if *supported {
+                    let row_top = y + s(32.0);
+                    let slider_l = pad + s(36.0);
+                    let slider_r = pad + content_w - s(10.0);
+                    targets.push(HitTarget::slider(
+                        *slider_id,
+                        rect_i32(slider_l, row_top, slider_r, row_top + s(26.0)),
+                        false,
+                    ));
+                }
+                y += brightness_slider_height_px(*supported, dpi);
+            }
+            FlyoutBlock::MetricTiles(_) => {
+                y += block_height_px_for_width(block, dpi, content_w);
+            }
+            FlyoutBlock::MetricColumns(_) => y += s(72.0),
+            FlyoutBlock::IconMetricTiles(tiles) => {
                 let rows = tiles.len().div_ceil(2) as i32;
-                let tile_h = s(48.0);
+                let tile_h = s(50.0);
                 let gap = s(8.0);
                 y += rows * tile_h + (rows - 1).max(0) * gap + s(6.0);
+            }
+            FlyoutBlock::SparkCardGrid(cards) => {
+                let rows = cards.len().div_ceil(2) as i32;
+                let card_h = s(98.0);
+                let gap = s(8.0);
+                y += rows * card_h + (rows - 1).max(0) * gap + s(6.0);
+            }
+            FlyoutBlock::HeatmapGrid { rows, cols, .. } => {
+                y += heatmap_grid_metrics_px(*rows, *cols, content_w, dpi).3;
             }
             FlyoutBlock::BadgeRow { id, .. } => {
                 let h = s(38.0);
                 targets.push(HitTarget::click(
                     *id,
                     rect_i32(pad, y, pad + content_w, y + h),
+                ));
+                y += h + s(4.0);
+            }
+            FlyoutBlock::CheckRow {
+                id,
+                check_id,
+                delete_id,
+                group,
+                text,
+                ..
+            } => {
+                let h = check_row_height_px(text, dpi, content_w);
+                // The tick box and delete button come first so they win the hit
+                // test over the row.
+                let right = pad + content_w;
+                let box_l = right - s(CHECK_BOX_HIT_DIPS);
+                let delete_l = box_l - s(CHECK_DELETE_HIT_DIPS);
+                targets.push(HitTarget::click(
+                    *check_id,
+                    rect_i32(box_l, y, right, y + h),
+                ));
+                targets.push(HitTarget::click(
+                    *delete_id,
+                    rect_i32(delete_l, y, box_l, y + h),
+                ));
+                targets.push(HitTarget::reorderable(
+                    *id,
+                    *group,
+                    rect_i32(pad, y, delete_l, y + h),
                 ));
                 y += h + s(4.0);
             }
@@ -721,6 +1105,22 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                 ));
                 y += h + s(5.0);
             }
+            FlyoutBlock::WifiNetworkRow { id, .. } => {
+                let h = s(44.0);
+                targets.push(HitTarget::click(
+                    *id,
+                    rect_i32(pad, y, pad + content_w, y + h),
+                ));
+                y += h;
+            }
+            FlyoutBlock::BluetoothPeerRow { id, .. } => {
+                let h = s(44.0);
+                targets.push(HitTarget::click(
+                    *id,
+                    rect_i32(pad, y, pad + content_w, y + h),
+                ));
+                y += h;
+            }
             FlyoutBlock::StatRow { .. } => y += s(24.0),
             FlyoutBlock::ProgressBar {
                 label, value_text, ..
@@ -746,7 +1146,14 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                 close_id,
                 ..
             } => {
-                let rects = app_row_targets(pad, pad + content_w, y, dpi);
+                let rects = app_row_targets_for(
+                    pad,
+                    pad + content_w,
+                    y,
+                    dpi,
+                    stop_id.is_some(),
+                    close_id.is_some(),
+                );
                 for (id, rect) in [Some(*menu_id), Some(*pin_id), *stop_id, *close_id]
                     .into_iter()
                     .zip(rects)
@@ -759,14 +1166,26 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
             }
             FlyoutBlock::ButtonBar(buttons) => {
                 let h = s(34.0);
-                let count = buttons.len().max(1) as i32;
                 let gap = s(6.0);
-                let bw = ((content_w - gap * (count - 1)) / count).max(s(40.0));
+                let bw = button_bar_item_width(content_w, buttons.len(), gap);
                 for (i, (id, _, _)) in buttons.iter().enumerate() {
                     let left = pad + (i as i32) * (bw + gap);
                     targets.push(HitTarget::click(*id, rect_i32(left, y, left + bw, y + h)));
                 }
                 y += h + s(6.0);
+            }
+            FlyoutBlock::TransportBar(buttons) => {
+                let primaries: Vec<bool> = buttons.iter().map(|b| b.2).collect();
+                for ((id, _, _), (left, top, size)) in buttons
+                    .iter()
+                    .zip(transport_bar_boxes(&primaries, pad, content_w, y, dpi))
+                {
+                    targets.push(HitTarget::click(
+                        *id,
+                        rect_i32(left, top, left + size, top + size),
+                    ));
+                }
+                y += s(TRANSPORT_BAR_HEIGHT_DIPS);
             }
             // ---- C2 blocks ----
             FlyoutBlock::SeekSlider { id, .. } => {
@@ -786,14 +1205,39 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                 ));
                 y += s(56.0);
             }
-            FlyoutBlock::Chart { .. } => y += s(80.0),
+            FlyoutBlock::TextArea { id, value, .. } => {
+                let height = text_area_height_px(value, dpi, content_w);
+                targets.push(HitTarget::text(
+                    *id,
+                    rect_i32(pad, y + s(26.0), pad + content_w, y + height),
+                ));
+                y += height;
+            }
+            FlyoutBlock::DropZone { .. } => y += s(78.0),
+            FlyoutBlock::FileReferenceRow { id, remove_id, .. } => {
+                let h = s(33.0);
+                let remove_w = s(30.0);
+                targets.push(HitTarget::click(
+                    *id,
+                    rect_i32(pad, y, pad + content_w - remove_w, y + h),
+                ));
+                targets.push(HitTarget::click(
+                    *remove_id,
+                    rect_i32(pad + content_w - remove_w, y, pad + content_w, y + h),
+                ));
+                y += h;
+            }
+            FlyoutBlock::Chart { series, .. } => y += chart_height_px(series.len(), dpi),
+            FlyoutBlock::HistoryChart { .. } | FlyoutBlock::CandlestickChart { .. } => {
+                y += s(80.0);
+            }
             FlyoutBlock::Image { size_dips, .. } => y += s(image_size_dips(*size_dips)) + s(8.0),
-            FlyoutBlock::IconBar { buttons } => {
+            FlyoutBlock::IconBar { buttons, columns } => {
                 if !buttons.is_empty() {
-                    let cols = buttons.len().min(4) as i32;
+                    let cols = i32::from((*columns).clamp(1, 4));
                     let gap = s(6.0);
-                    let bw = ((content_w - gap * (cols - 1)) / cols).max(s(44.0));
-                    let bh = s(48.0);
+                    let bw = icon_bar_item_width(content_w, *columns, gap);
+                    let bh = s(56.0);
                     for (i, (id, _, _, _)) in buttons.iter().enumerate() {
                         let left = pad + (i as i32 % cols) * (bw + gap);
                         let top = y + (i as i32 / cols) * (bh + gap);
@@ -807,7 +1251,10 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                 }
             }
             FlyoutBlock::Separator => y += s(14.0),
-            FlyoutBlock::Note(_) => y += s(24.0),
+            FlyoutBlock::Spacer(height) => y += s(*height),
+            FlyoutBlock::Note(text) => y += note_height_px(text, dpi, content_w),
+            FlyoutBlock::Paragraph(text) => y += paragraph_height_px(text, dpi, content_w),
+            FlyoutBlock::BlankRows(rows) => y += s(30.0) * *rows as i32,
         }
     }
     // A trailing button bar sits on the outer padding, so drop its inter-block gap
@@ -975,6 +1422,7 @@ mod height_parity_tests {
                 label: "input".to_owned(),
                 value: "42".to_owned(),
                 numeric: true,
+                password: false,
                 min: 0.0,
                 max: 10.0,
             },
@@ -983,6 +1431,24 @@ mod height_parity_tests {
                 series: vec![("series".to_owned(), vec![1.0, 2.0])],
                 accent: (7, 7, 7),
             },
+            FlyoutBlock::SparkCardGrid(vec![
+                SparkCard {
+                    title: "CPU".to_owned(),
+                    value: "12%".to_owned(),
+                    subtitle: Some("Ryzen 7".to_owned()),
+                    badge: None,
+                    series: vec![0.1, 0.2, 0.15],
+                    accent: (7, 7, 7),
+                },
+                SparkCard {
+                    title: "GPU".to_owned(),
+                    value: "8%".to_owned(),
+                    subtitle: Some("RTX 3060".to_owned()),
+                    badge: Some("52°C".to_owned()),
+                    series: vec![0.05, 0.08],
+                    accent: (7, 7, 7),
+                },
+            ]),
             FlyoutBlock::Image {
                 glyph: 0xE9AA,
                 path: None,
@@ -998,6 +1464,7 @@ mod height_parity_tests {
                     (20, "b4".to_owned(), 0xE720, false),
                     (21, "b5".to_owned(), 0xE721, false),
                 ],
+                columns: 4,
             },
             FlyoutBlock::Separator,
             FlyoutBlock::Note("note".to_owned()),

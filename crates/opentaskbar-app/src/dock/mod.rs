@@ -13,8 +13,7 @@
 //! along X, so a full 90-degree visual rotation of the pill contents remains a follow-up.
 //!
 //! Integration notes:
-//! - `window_picker::show(...)` is opened from app-click, group-member and
-//!   secondary-mirror activation paths.
+//! - Multi-window app clicks activate/cycle windows directly (no picker screen).
 //! - `settings::{effective_width, effective_height, effective_top_gap,
 //!   effective_bottom_gap, widget_density_for}` are resolved once per settings
 //!   load into `EffectiveMetrics` so the mouse hot path never re-reads disk.
@@ -63,8 +62,8 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, RegisterHotKey, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT,
-    TrackMouseEvent, UnregisterHotKey, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_LEFT, VK_LWIN,
-    VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB,
+    TrackMouseEvent, UnregisterHotKey, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LBUTTON, VK_LEFT,
+    VK_LWIN, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::Shell::DragAcceptFiles;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -134,6 +133,7 @@ use opentaskbar_core::wide;
 // Imported names above are shared with the submodules via `use crate::dock::*`.
 
 mod autohide;
+pub(crate) mod clipboard_history;
 mod effects;
 mod flyouts;
 mod genie;
@@ -299,8 +299,8 @@ static RELOAD_MSG: AtomicU32 = AtomicU32::new(0);
 static HOTKEY_CAPTURE_MSG: AtomicU32 = AtomicU32::new(0);
 /// Registered Win32 `"SHELLHOOK"` message for `HSHELL_FLASH` / `HSHELL_WINDOWACTIVATED`.
 static SHELLHOOK_MSG: AtomicU32 = AtomicU32::new(0);
-/// Set when monitor topology settings change live so `dock::run()` tears down
-/// and recreates dock windows on the new display set without restarting.
+/// Set when monitor topology settings or native display/DPI notifications require
+/// `dock::run()` to recreate dock windows without restarting.
 static REBUILD_DOCKS: AtomicBool = AtomicBool::new(false);
 thread_local! {
     /// HWND currently owning the global hotkeys (only the primary dock registers).
