@@ -575,9 +575,9 @@ mod native_flyout_default_tests {
     use opentaskbar_core::settings::DockSettings;
 
     #[test]
-    fn packaged_builds_default_native_flyout_reposition_off() {
+    fn native_flyout_reposition_defaults_on_in_every_channel() {
         let settings = DockSettings::default();
-        assert!(!native_flyout_reposition_enabled_for(&settings, true));
+        assert!(native_flyout_reposition_enabled_for(&settings, true));
         assert!(native_flyout_reposition_enabled_for(&settings, false));
     }
 
