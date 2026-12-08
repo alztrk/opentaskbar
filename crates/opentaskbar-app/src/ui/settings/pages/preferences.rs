@@ -581,8 +581,9 @@ impl SettingsView {
                         ),
                     ),
                 ];
-                #[cfg(not(feature = "store"))]
-                if crate::platform::uri_protocol::is_supported() {
+                if crate::platform::uri_protocol::is_supported()
+                    || opentaskbar_platform::app_identity::is_packaged()
+                {
                     rows.push(self.target_row_desc(
                         "UriProtocolRegistration",
                         t,
@@ -595,7 +596,18 @@ impl SettingsView {
                             self.uri_protocol_registered,
                             cx.listener(|this, _, _, cx| {
                                 let next = !this.uri_protocol_registered;
-                                let result = if next {
+                                // One user-visible enablement switch in every
+                                // channel. The shared `UriProtocolEnabled`
+                                // preference gates honouring opentaskbar://
+                                // activations everywhere (including packaged
+                                // installs, whose manifest registration cannot
+                                // be withdrawn at runtime). Unpackaged builds
+                                // additionally register/unregister the HKCU
+                                // handler, exactly as before.
+                                this.settings.set_uri_protocol_enabled(next);
+                                let result = if opentaskbar_platform::app_identity::is_packaged() {
+                                    Ok(())
+                                } else if next {
                                     crate::platform::uri_protocol::register()
                                 } else {
                                     crate::platform::uri_protocol::unregister()

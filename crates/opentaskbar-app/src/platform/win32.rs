@@ -161,6 +161,7 @@ const MENU_SHUTDOWN_PC: u32 = 1017;
 const MENU_SLEEP_PC: u32 = 1018;
 const MENU_NOTIFICATION_CENTER: u32 = 1019;
 const MENU_CONTROL_CENTER: u32 = 1020;
+const MENU_SCHEDULE_SHUTDOWN_PC: u32 = 1021;
 
 const MENU_PROFILE_APPLY_BASE: u32 = 6000;
 const MENU_PROFILE_APPLY_MAX: u32 = 6199;
@@ -1000,6 +1001,7 @@ pub enum ContextAction {
     SignOut,
     RestartComputer,
     ShutDownComputer,
+    ScheduleShutdown,
     SleepComputer,
     ShowDesktop,
     RestoreTaskbar,
@@ -1837,6 +1839,154 @@ pub fn is_screen_capture_overlay_active_foreground() -> bool {
     is_screen_capture_overlay_active(&monitor)
 }
 
+thread_local! {
+    /// `(probe time, monitor handle, result)` of the last z-order capture scan.
+    static CAPTURE_SCAN_CACHE: std::cell::RefCell<Option<(std::time::Instant, usize, bool)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// True while a screen-capture overlay covers `monitor`, whether or not it
+/// currently owns the foreground. The foreground-only probe misses the drag
+/// phase when the overlay never becomes the foreground window (or focus
+/// returns to the app behind it), which let the topmost dock keep claiming
+/// hit tests during `Win+Shift+S` selection drags. Falls back to a cached
+/// (250 ms) z-order scan for a topmost monitor-covering overlay.
+#[must_use]
+pub fn capture_overlay_present(monitor: &MonitorInfo) -> bool {
+    if is_screen_capture_overlay_active(monitor) {
+        return true;
+    }
+    if monitor.handle == 0 {
+        return false;
+    }
+    let now = std::time::Instant::now();
+    let cached = CAPTURE_SCAN_CACHE.with(|cache| {
+        cache.borrow().as_ref().and_then(|(at, handle, found)| {
+            (*handle == monitor.handle && at.elapsed() < std::time::Duration::from_millis(250))
+                .then_some(*found)
+        })
+    });
+    if let Some(found) = cached {
+        return found;
+    }
+    struct Scan {
+        own_pid: u32,
+        monitor: (i32, i32, i32, i32),
+        monitor_handle: usize,
+        found: bool,
+    }
+    unsafe extern "system" fn scan_cb(hwnd: HWND, lparam: LPARAM) -> i32 {
+        // SAFETY: `lparam` points at the caller's live `Scan` for the whole walk.
+        let scan = unsafe { &mut *(lparam as *mut Scan) };
+        if scan.found {
+            return 0;
+        }
+        // SAFETY: read-only queries on enumerated windows.
+        unsafe {
+            if IsWindowVisible(hwnd) == 0 {
+                return 1;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid == 0 || pid == scan.own_pid {
+                return 1;
+            }
+            let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            if (ex_style & WS_EX_TOPMOST) == 0 {
+                return 1;
+            }
+            let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if hmon as usize != scan.monitor_handle {
+                return 1;
+            }
+            let mut cls = [0u16; 64];
+            let len = GetClassNameW(hwnd, cls.as_mut_ptr(), cls.len() as i32);
+            let class_name = if len > 0 {
+                String::from_utf16_lossy(&cls[..len as usize])
+            } else {
+                String::new()
+            };
+            if matches!(
+                class_name.as_str(),
+                "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+            ) {
+                return 1;
+            }
+            let mut rc: RECT = std::mem::zeroed();
+            let hr = DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+                (&mut rc as *mut RECT).cast(),
+                size_of::<RECT>() as u32,
+            );
+            if hr != 0 && GetWindowRect(hwnd, &mut rc) == 0 {
+                return 1;
+            }
+            let rect = (rc.left, rc.top, rc.right, rc.bottom);
+            if !rect_covers_monitor(rect, &scan_monitor(scan)) {
+                return 1;
+            }
+            let mut cloaked_val: u32 = 0;
+            let cloaked = DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED as u32,
+                (&mut cloaked_val as *mut u32).cast(),
+                size_of::<u32>() as u32,
+            ) == 0
+                && cloaked_val != 0;
+            if cloaked {
+                return 1;
+            }
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+            let monitor_info = scan_monitor(scan);
+            // The Win11 snip surface is a topmost CoreWindow covering the
+            // monitor (often with a caption style, so the borderless-overlay
+            // predicate misses it); a topmost monitor-covering CoreWindow
+            // that is not our own fullscreen-hidden dock is a capture
+            // surface here. Ordinary fullscreen apps already hide the dock
+            // through fullscreen suppression, so accepting it is harmless.
+            let is_core_window_surface = class_name == "Windows.UI.Core.CoreWindow";
+            let is_overlay = is_core_window_surface
+                || is_topmost_fullscreen_overlay(style, ex_style, cloaked, rect, &monitor_info)
+                || process_image_path(pid).is_some_and(|path| {
+                    is_screen_capture_exe(&path)
+                        || is_capture_app_overlay(&path, ex_style, cloaked, rect, &monitor_info)
+                });
+            if is_overlay {
+                scan.found = true;
+                return 0;
+            }
+            1
+        }
+    }
+    fn scan_monitor(scan: &Scan) -> MonitorInfo {
+        MonitorInfo {
+            handle: scan.monitor_handle,
+            device_name: String::new(),
+            left: scan.monitor.0,
+            top: scan.monitor.1,
+            right: scan.monitor.2,
+            bottom: scan.monitor.3,
+            dpi_scale: 1.0,
+            is_primary: false,
+        }
+    }
+    let mut scan = Scan {
+        own_pid: unsafe { GetCurrentProcessId() },
+        monitor: (monitor.left, monitor.top, monitor.right, monitor.bottom),
+        monitor_handle: monitor.handle,
+        found: false,
+    };
+    unsafe {
+        EnumWindows(Some(scan_cb), (&mut scan as *mut Scan) as LPARAM);
+    }
+    let found = scan.found;
+    CAPTURE_SCAN_CACHE.with(|cache| {
+        *cache.borrow_mut() = Some((now, monitor.handle, found));
+    });
+    found
+}
+
 /// Reads Windows' `AppsUseLightTheme` registry value (returns `true` for Dark mode, fixing Issue #88).
 pub fn read_system_is_dark() -> bool {
     let subkey = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
@@ -2057,6 +2207,7 @@ fn map_context_action(id: u32) -> ContextAction {
         MENU_SIGN_OUT => ContextAction::SignOut,
         MENU_RESTART_PC => ContextAction::RestartComputer,
         MENU_SHUTDOWN_PC => ContextAction::ShutDownComputer,
+        MENU_SCHEDULE_SHUTDOWN_PC => ContextAction::ScheduleShutdown,
         MENU_SLEEP_PC => ContextAction::SleepComputer,
         MENU_SHOW_DESKTOP => ContextAction::ShowDesktop,
         MENU_RESTORE => ContextAction::RestoreTaskbar,
@@ -2214,13 +2365,16 @@ fn build_dock_menu_entries(settings: &DockSettings, extra: Vec<MenuEntry>) -> Ve
 }
 
 /// Power-user / system menu opened only on right-clicking the Windows Start logo.
+/// `scheduled_shutdown` is the pending scheduled-shutdown label (e.g.
+/// `ShutdownAt 23:30`), shown in place of the plain schedule entry.
 pub fn show_start_context_menu(
     hwnd: usize,
     is_dark: bool,
     settings: &DockSettings,
+    scheduled_shutdown: Option<String>,
     anchor: Option<crate::ui::menu::MenuAnchor>,
 ) -> ContextAction {
-    let entries = vec![
+    let mut entries = vec![
         MenuEntry::with_shortcut(
             MENU_TASKMGR,
             MenuIcon::Activity,
@@ -2299,12 +2453,19 @@ pub fn show_start_context_menu(
             MenuIcon::Refresh,
             loc::t("RestartComputer"),
         ),
-        MenuEntry::destructive(
-            MENU_SHUTDOWN_PC,
-            MenuIcon::Power,
-            loc::t("ShutDownComputer"),
-        ),
     ];
+    if settings.quick_power_actions_enabled() {
+        entries.push(MenuEntry::item(
+            MENU_SCHEDULE_SHUTDOWN_PC,
+            MenuIcon::Power,
+            scheduled_shutdown.unwrap_or_else(|| loc::t("ScheduleShutdown")),
+        ));
+    }
+    entries.push(MenuEntry::destructive(
+        MENU_SHUTDOWN_PC,
+        MenuIcon::Power,
+        loc::t("ShutDownComputer"),
+    ));
     map_context_action(
         menu::show_popup_menu_with_anchor(
             hwnd,

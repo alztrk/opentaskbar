@@ -6,15 +6,12 @@
 #![allow(clippy::let_underscore_untyped)]
 // Legacy lint debt in this module; new code must satisfy the workspace lints.
 #![allow(clippy::manual_midpoint)]
-use std::ffi::c_void;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Mutex;
 use std::task::{Context as TaskContext, Poll, Waker};
 
-use windows_sys::Win32::Foundation::{
-    FARPROC, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
-};
+use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
@@ -22,7 +19,7 @@ use windows_sys::Win32::Graphics::Dwm::{
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
 };
-use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::Controls::MARGINS;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
@@ -55,26 +52,6 @@ pub const WM_APP_REFRAME: u32 = WM_APP + 0x0A11;
 /// Application icon resource id embedded in `OpenTaskBar.exe` (`1 ICON "OpenTaskBar.ico"`).
 pub const APP_ICON_RESOURCE_ID: usize = 1;
 pub const ERROR_ALREADY_EXISTS: u32 = 183;
-pub const WCA_ACCENT_POLICY: i32 = 19;
-pub const ACCENT_DISABLED: u32 = 0;
-
-#[repr(C)]
-pub struct AccentPolicy {
-    state: u32,
-    flags: u32,
-    gradient_color: u32,
-    animation_id: u32,
-}
-
-#[repr(C)]
-pub struct WindowCompositionAttributeData {
-    attribute: i32,
-    data: *mut c_void,
-    size: u32,
-}
-
-pub type SetWindowCompositionAttributeFn =
-    unsafe extern "system" fn(HWND, *mut WindowCompositionAttributeData) -> i32;
 
 // `windows-sys` gates `CreateMutexW` behind `Win32_Security` (not enabled), so bind it
 // directly; a null `SECURITY_ATTRIBUTES` pointer is all we ever pass.
@@ -185,40 +162,6 @@ pub fn ensure_roundable_style(hwnd: HWND) {
         | WS_MINIMIZEBOX;
     if updated != style {
         set_window_long_ptr(hwnd, GWL_STYLE, updated as isize);
-    }
-}
-
-/// Clears GPUI's `ACCENT_ENABLE_TRANSPARENTGRADIENT` (`gradient_color = 0x00000000`),
-/// which on Windows 11 paints opaque black behind transparent `WS_EX_NOREDIRECTIONBITMAP`
-/// swapchain pixels outside rounded corners when `HostBackdropBrush` is inactive.
-pub fn disable_accent_policy(hwnd: HWND) {
-    let module_name = wide("user32.dll");
-    // SAFETY: `user32.dll` is loaded in this process and `SetWindowCompositionAttribute`
-    // is an ASCII null-terminated export name.
-    let module = unsafe { GetModuleHandleW(module_name.as_ptr()) };
-    if module.is_null() {
-        return;
-    }
-    let address: FARPROC =
-        unsafe { GetProcAddress(module, c"SetWindowCompositionAttribute".as_ptr().cast()) };
-    let Some(address) = address else {
-        return;
-    };
-    // SAFETY: matches the undocumented `SetWindowCompositionAttribute` Win32 ABI.
-    let function: SetWindowCompositionAttributeFn = unsafe { std::mem::transmute(address) };
-    let mut policy = AccentPolicy {
-        state: ACCENT_DISABLED,
-        flags: 0,
-        gradient_color: 0,
-        animation_id: 0,
-    };
-    let mut data = WindowCompositionAttributeData {
-        attribute: WCA_ACCENT_POLICY,
-        data: (&mut policy as *mut AccentPolicy).cast(),
-        size: size_of::<AccentPolicy>() as u32,
-    };
-    unsafe {
-        let _ = function(hwnd, &mut data);
     }
 }
 
@@ -391,7 +334,11 @@ pub fn apply_window_chrome(hwnd: usize) {
         return;
     }
     let hwnd = hwnd as HWND;
-    disable_accent_policy(hwnd);
+    // No accent-policy call here: the Settings window is created with
+    // `WindowBackgroundAppearance::Opaque`, so GPUI itself applies
+    // ACCENT_DISABLED (see `ui/settings.rs`). The previous explicit
+    // `SetWindowCompositionAttribute` override duplicated that documented
+    // GPUI path with an undocumented user32 export.
     ensure_roundable_style(hwnd);
     install_nc_subclass(hwnd);
     // Windows 10: square corners, no DWM border attribute; GPUI uses radius 0.

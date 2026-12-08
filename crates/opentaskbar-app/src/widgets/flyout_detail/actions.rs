@@ -3553,7 +3553,11 @@ impl WidgetRuntime {
                                 });
                             }
                         }
-                        if qs_settings.quick_power_actions_enabled() {
+                        if qs_settings.quick_power_actions_enabled()
+                            && runtime
+                                .shutdown_timer
+                                .show_in_quick_settings(Instant::now())
+                        {
                             blocks.push(FlyoutBlock::Separator);
                             blocks.extend(runtime.shutdown_timer.blocks(
                                 telemetry::local_seconds_of_day(),

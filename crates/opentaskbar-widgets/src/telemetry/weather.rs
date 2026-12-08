@@ -124,7 +124,7 @@ pub fn urlencode_query(s: &str) -> String {
 }
 
 /// One result of the Weather settings place search.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct PlaceSuggestion {
     pub name: String,
     /// Larger areas the place belongs to, e.g. `Kadıköy, İstanbul`; may be empty.
@@ -505,7 +505,9 @@ pub fn search_places(
     city: &str,
     lang: &str,
 ) -> Vec<PlaceSuggestion> {
-    if query.trim().chars().count() < 2 {
+    if query.trim().chars().count() < 3 {
+        // Open-Meteo prefix search needs at least three characters; shorter
+        // queries only filter the already-fetched district list locally.
         return Vec::new();
     }
     let path = build_place_search_path(query, country_code, lang);
@@ -728,6 +730,82 @@ pub fn fetch_city_districts(city: &str, country_code: Option<&str>) -> Vec<Place
     });
     places.sort_by_cached_key(|place| opentaskbar_core::text::fold_search_text(&place.name));
     places.truncate(200);
+    places
+}
+
+/// Upper bound of cities kept in the on-disk district cache.
+const DISTRICT_CACHE_MAX_CITIES: usize = 32;
+
+/// `country-code|city` key shared by the in-memory and on-disk district caches.
+#[must_use]
+pub fn districts_cache_key(city: &str, country_code: Option<&str>) -> String {
+    format!(
+        "{}|{}",
+        country_code.unwrap_or_default().to_ascii_lowercase(),
+        city.trim().to_lowercase()
+    )
+}
+
+fn districts_cache_path() -> Option<std::path::PathBuf> {
+    Some(opentaskbar_core::settings::app_data_dir().join("weather-districts.json"))
+}
+
+fn load_districts_cache() -> std::collections::HashMap<String, Vec<PlaceSuggestion>> {
+    let Some(path) = districts_cache_path() else {
+        return std::collections::HashMap::new();
+    };
+    let Some(raw) = std::fs::read_to_string(path).ok() else {
+        return std::collections::HashMap::new();
+    };
+    let mut cache: std::collections::HashMap<String, Vec<PlaceSuggestion>> =
+        serde_json::from_str(&raw).unwrap_or_default();
+    for places in cache.values_mut() {
+        places.retain(|place| {
+            !place.name.trim().is_empty()
+                && place.latitude.is_finite()
+                && place.longitude.is_finite()
+                && (-90.0..=90.0).contains(&place.latitude)
+                && (-180.0..=180.0).contains(&place.longitude)
+        });
+    }
+    cache.retain(|_, places| !places.is_empty());
+    cache
+}
+
+fn store_districts_cache(cache: &std::collections::HashMap<String, Vec<PlaceSuggestion>>) {
+    let Some(path) = districts_cache_path() else {
+        return;
+    };
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    if std::fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    let Ok(raw) = serde_json::to_string(cache) else {
+        return;
+    };
+    let _ = std::fs::write(path, raw);
+}
+
+/// [`fetch_city_districts`] with an on-disk cache: the first visit to a city
+/// fetches its districts over the network, later visits (including after an
+/// app restart) read them locally. Blocking; call off the UI thread.
+#[must_use]
+pub fn fetch_city_districts_cached(city: &str, country_code: Option<&str>) -> Vec<PlaceSuggestion> {
+    let key = districts_cache_key(city, country_code);
+    let mut cache = load_districts_cache();
+    if let Some(hit) = cache.get(&key) {
+        return hit.clone();
+    }
+    let places = fetch_city_districts(city, country_code);
+    if !places.is_empty() {
+        if cache.len() >= DISTRICT_CACHE_MAX_CITIES {
+            cache.clear();
+        }
+        cache.insert(key, places.clone());
+        store_districts_cache(&cache);
+    }
     places
 }
 

@@ -60,6 +60,9 @@
         <desktop:Extension Category="windows.startupTask" Executable="OpenTaskBar.exe" EntryPoint="Windows.FullTrustApplication">
           <desktop:StartupTask TaskId="OpenTaskbarStartup" Enabled="false" DisplayName="OpenTaskbar" />
         </desktop:Extension>
+        <uap:Extension Category="windows.protocol">
+          <uap:Protocol Name="opentaskbar" />
+        </uap:Extension>
       </Extensions>
     </Application>
   </Applications>

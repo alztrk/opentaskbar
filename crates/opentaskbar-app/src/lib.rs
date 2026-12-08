@@ -239,9 +239,11 @@ pub(crate) fn on_shell_flyout_opened(
 
 /// Single switch for native Start-flyout repositioning. PascalCase is the
 /// legacy settings key; the snake_case key is canonical. When neither key is
-/// set, portable builds default to on while packaged (MSIX / Store) builds
-/// default to off, so a Store install never moves the Windows shell flyout
-/// hosts without an explicit opt-in.
+/// set, the feature defaults to on in **both** channels (portable and
+/// packaged): feature parity is a product requirement, and an explicitly
+/// stored user preference (`false`) is always honoured. The dock only
+/// repositions flyouts while it replaces the taskbar, which itself is a
+/// user-visible Settings toggle (`ReplaceWindowsTaskbar`).
 #[cfg(windows)]
 pub(crate) fn native_flyout_reposition_enabled(
     settings: &opentaskbar_core::settings::DockSettings,
@@ -252,18 +254,20 @@ pub(crate) fn native_flyout_reposition_enabled(
     )
 }
 
-/// Pure form of [`native_flyout_reposition_enabled`] for an explicit package state.
+/// Pure form of [`native_flyout_reposition_enabled`]: stored preference wins,
+/// otherwise the shared default (`true`) applies regardless of channel.
+/// The `packaged` argument is retained for call-site symmetry and ignored.
 #[cfg(windows)]
 pub(crate) fn native_flyout_reposition_enabled_for(
     settings: &opentaskbar_core::settings::DockSettings,
-    packaged: bool,
+    _packaged: bool,
 ) -> bool {
     settings
         .extra
         .get("native_flyout_reposition")
         .or_else(|| settings.extra.get("NativeFlyoutReposition"))
         .and_then(serde_json::Value::as_bool)
-        .unwrap_or(!packaged)
+        .unwrap_or(true)
 }
 
 /// Applies the same value to both shell writers so a disabled setting cannot
@@ -342,6 +346,19 @@ pub fn run() {
                 return;
             }
             opentaskbar_core::external_command::CliAction::Command(Ok(cmd)) => {
+                // `opentaskbar://` deep links honour the shared enablement
+                // setting in every channel, identically to the portable
+                // build. `--command` CLI invocations (typed by the user in
+                // a terminal or script) are intentional local actions and
+                // are not gated by it.
+                if crate::platform::uri_protocol::is_uri_argument(&args)
+                    && !crate::platform::uri_protocol::uri_enabled_from_settings()
+                {
+                    opentaskbar_core::log::info(
+                        "Ignoring opentaskbar:// deep link: URI protocol is disabled in Settings.",
+                    );
+                    return;
+                }
                 if platform::command_bridge::send_command_to_running_dock(&cmd) {
                     return;
                 }

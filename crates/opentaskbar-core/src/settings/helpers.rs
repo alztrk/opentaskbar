@@ -1056,6 +1056,25 @@ impl DockSettings {
         );
     }
 
+    // ---- URI / deep-link enablement ----
+    //
+    // One cross-channel preference ("UriProtocolEnabled", default on) that
+    // gates *honouring* `opentaskbar://` invocations. It exists in both
+    // channels identically: in unpackaged builds it complements the HKCU
+    // registration toggle, and in packaged builds — where the manifest
+    // registration cannot be withdrawn at runtime — it is the supported
+    // way for the user to disable deep-link activation. Registration and
+    // enablement are separate concepts; this flag controls enablement.
+
+    /// Whether `opentaskbar://` deep links are honoured. Default: enabled.
+    pub fn uri_protocol_enabled(&self) -> bool {
+        self.extra_bool("UriProtocolEnabled", true)
+    }
+
+    pub fn set_uri_protocol_enabled(&mut self, enabled: bool) {
+        self.set_extra_bool("UriProtocolEnabled", enabled);
+    }
+
     // ---- N3 Clipboard History ----
 
     pub fn clipboard_history_enabled(&self) -> bool {

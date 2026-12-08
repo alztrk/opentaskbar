@@ -128,7 +128,7 @@ impl SettingsView {
         self.weather_place_search_generation = self.weather_place_search_generation.wrapping_add(1);
         let generation = self.weather_place_search_generation;
         let query = self.place_picker.query.trim().to_owned();
-        if query.chars().count() < 2 {
+        if query.chars().count() < 3 {
             // Back to an empty query: show the fetched district list again
             // instead of dropping to just "Whole city".
             self.weather_place_results = self.cached_weather_districts();
@@ -240,7 +240,10 @@ impl SettingsView {
             let districts = cx
                 .background_executor()
                 .spawn(async move {
-                    crate::widgets::telemetry::fetch_city_districts(&city, country_code.as_deref())
+                    crate::widgets::telemetry::fetch_city_districts_cached(
+                        &city,
+                        country_code.as_deref(),
+                    )
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
@@ -249,7 +252,7 @@ impl SettingsView {
                 }
                 view.weather_district_fetch_key = None;
                 view.weather_district_cache = Some((key, districts.clone()));
-                if view.place_picker.query.trim().chars().count() < 2 {
+                if view.place_picker.query.trim().chars().count() < 3 {
                     view.weather_place_results = districts;
                 }
                 cx.notify();

@@ -1172,10 +1172,11 @@ impl DcompEngine {
                     } else {
                         // Glass and frosted shell chrome can be translucent even when the
                         // widget requests a solid surface. Keep its ink readable on wallpaper.
+                        // A fully opaque Solid widget surface (any chrome) draws its own
+                        // card fill via draw_chip_card, so no glass tint goes over it.
                         match card_style.surface.background {
                             SurfaceBackground::Solid
-                                if chrome == ChipChrome::Card
-                                    && card_style.surface.opacity >= 1.0 =>
+                                if card_style.surface.opacity >= 1.0 =>
                             {
                                 None
                             }
@@ -3271,28 +3272,10 @@ impl DcompEngine {
                     let active_ink = (active_ink.r, active_ink.g, active_ink.b);
                     let sz = 32.0_f32.min(height_dips - 10.0);
                     let side = sz * 0.5;
-                    let container = D2D1_ROUNDED_RECT {
-                        rect: rect(
-                            start_x - pad,
-                            cy - side - pad,
-                            start_x + total + pad,
-                            cy + side + pad,
-                        ),
-                        radiusX: 12.0,
-                        radiusY: 12.0,
-                    };
-                    dc.FillRoundedRectangle(&container, &surf_sel_b);
-                    let container_edge = if is_dark {
-                        color_rgba(0xff, 0xff, 0xff, 0.08)
-                    } else {
-                        color_rgba(0x00, 0x00, 0x00, 0.06)
-                    };
-                    dc.DrawRoundedRectangle(
-                        &container,
-                        &dc.CreateSolidColorBrush(&container_edge, None)?,
-                        1.0,
-                        None,
-                    );
+                    // No inner container surface: the QS chip paints its pills
+                    // directly on the card, like every other widget chip.
+                    // (A tinted container + edge used to sit as a second,
+                    // slightly greyer background over the card.)
 
                     for i in 0..2usize {
                         let x0 = start_x + i as f32 * (split_w + gap);

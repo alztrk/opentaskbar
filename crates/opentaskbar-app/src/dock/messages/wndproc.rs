@@ -8,7 +8,7 @@ use crate::dock::*;
 use windows_sys::Win32::System::Shutdown::{EWX_LOGOFF, ExitWindowsEx};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GA_ROOT, GetAncestor, MA_ACTIVATE, MA_NOACTIVATE, WM_CAPTURECHANGED, WM_COPYDATA,
-    WM_MOUSEACTIVATE,
+    WM_ENDSESSION, WM_MOUSEACTIVATE, WM_QUERYENDSESSION,
 };
 
 /// Returns `true` when clicking the dock should activate it on `WM_MOUSEACTIVATE`
@@ -186,6 +186,27 @@ unsafe extern "system" fn dock_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // Session-end handshake. On QUERY we only consent: restoring here would
+    // be wrong if the user cancels the shutdown (the query is per-window;
+    // a later veto elsewhere leaves us running untouched). On ENDSESSION
+    // the session is really ending (wparam != 0), so run the same restore
+    // sequence as WM_CLOSE before the watchdog heartbeat stops.
+    // `end_replacement` is idempotent (atomic DONE flag + journal restore),
+    // so multiple dock windows and a concurrent WM_CLOSE cannot double-run
+    // it. MSIX deployment does not guarantee these messages (it terminates
+    // package processes for servicing), which is why the watchdog/journal
+    // remain the fallback — this handler only improves the graceful path.
+    if msg == WM_QUERYENDSESSION {
+        return 1;
+    }
+    if msg == WM_ENDSESSION && wparam != 0 {
+        crate::ui::flyout::dismiss_active_flyout();
+        crate::ui::menu::dismiss_active_menu();
+        REBUILD_DOCKS.store(false, Ordering::SeqCst);
+        opentaskbar_shell::taskbar::end_replacement();
+        unsafe { PostQuitMessage(0) };
+        return 0;
+    }
     // A flyout pumps messages while the dock handler that opened it owns the state.
     // Handle shutdown before the reentrancy guard without accessing that state.
     if msg == WM_CLOSE {
@@ -332,7 +353,15 @@ unsafe extern "system" fn dock_wnd_proc(
             let mx = pt.x as f32 / state.dpi;
             let my = pt.y as f32 / state.dpi;
             let right_capture = RBUTTON_CAPTURE_OWNER.with(|owner| owner.get() == hwnd as usize);
-            let over_dock = state.hit_test_dips(mx, my);
+            // While a screen-capture overlay owns the foreground, the dock
+            // must not claim the hit test: returning HTTRANSPARENT here keeps
+            // the selection drag (and hover/magnification) out of the dock
+            // even before the WS_EX_TRANSPARENT style transition lands.
+            // A button gesture already captured by the dock keeps its hit.
+            let capture_active = !right_capture
+                && CAPTURED_BUTTONS.with(|buttons| buttons.get() == 0)
+                && crate::platform::win32::capture_overlay_present(&state.monitor);
+            let over_dock = !capture_active && state.hit_test_dips(mx, my);
             if !over_dock && state.pointer_over_content {
                 // An HTTRANSPARENT point gets no WM_MOUSEMOVE or reliable leave, so this
                 // is the only notice that the pointer left the dock for the headroom.
@@ -1591,10 +1620,15 @@ impl DockState {
             // `handle_rbutton_up` wraps this in `with_explicit_menu_origin`
             // with the click point and the *clicked button cell* anchor from
             // `menu_anchor_for_click`, so the menu opens on the Start button.
+            let scheduled_shutdown = self
+                .widget_runtime
+                .shutdown_timer
+                .pending_label(Instant::now(), self.settings.clock_24_hour);
             let act = win32::show_start_context_menu(
                 self.hwnd,
                 self.is_dark,
                 &self.settings,
+                scheduled_shutdown,
                 self.dock_menu_anchor(),
             );
             self.reassert_taskbar_hidden_after_modal();
@@ -1896,6 +1930,11 @@ impl DockState {
             }
             ContextAction::ShutDownComputer => {
                 pins::launch_with_args("shutdown.exe".to_owned(), "/s /t 0".to_owned());
+            }
+            ContextAction::ScheduleShutdown => {
+                self.widget_runtime.shutdown_timer.open_section();
+                self.request_flyout_anchor(FlyoutKind::ControlCenter);
+                opentaskbar_shell::taskbar::open_control_center();
             }
             ContextAction::SleepComputer => {
                 if let Err(error) = std::thread::Builder::new()
