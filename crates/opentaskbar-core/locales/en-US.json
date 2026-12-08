@@ -167,7 +167,6 @@
     "SettingDescWeatherUnit": "Choose Celsius or Fahrenheit for weather temperatures.",
     "SettingDescWeatherCountry": "Select the country used to filter weather cities.",
     "SettingDescWeatherCity": "Select the city shown in the weather widget.",
-    "SettingDescWeatherPlace": "Type a district or neighbourhood for a more precise forecast in a large city.",
     "SettingDescWeatherDetectLocation": "Uses Windows location services. If needed, your coordinates are sent to api.bigdatacloud.net to find your city.",
     "SettingDescWeatherRefreshCities": "Reload the city list for the selected country.",
     "SettingDescAiUsageCursorAccount": "Connect or disconnect your Cursor account for usage tracking.",
@@ -298,7 +297,9 @@
     "UriProtocolWriteError": "Could not update opentaskbar:// protocol registration. Check user registry permissions.",
     "UriProtocolStoreManaged": "URI protocol registration is managed by the Microsoft Store package.",
     "SettingDescMarketsPrimarySymbol": "Pinned ticker shown on the Markets dock chip. Middle-click the chip to cycle through all five symbols.",
-    "SettingDescKickChannels": "Comma-separated Kick channel names to watch for live streams and followers. No account or login required."
+    "SettingDescKickChannels": "Comma-separated Kick channel names to watch for live streams and followers. No account or login required.",
+    "SettingDescTwitchChannels": "Comma-separated Twitch channel names to watch for live streams. No account or login required.",
+    "SettingDescWeatherPlace": "Type a district or neighbourhood for a more precise forecast in a large city."
   },
   "other": {
     "GettingStarted": "Getting started",
@@ -1064,7 +1065,16 @@
     "KickOfflineSection": "Offline",
     "KickFollowers": "{0} followers",
     "KickSave": "Save",
-    "KickClear": "Clear"
+    "KickClear": "Clear",
+    "TwitchChannelsLabel": "Channels",
+    "TwitchChannelsPlaceholder": "elraenn, shroud, lirik",
+    "TwitchLiveNow": "{0} Live Now",
+    "TwitchAllOffline": "All channels offline",
+    "TwitchUnconfigured": "Add channels in Settings",
+    "TwitchOfflineSection": "Offline",
+    "TwitchSave": "Save",
+    "TwitchClear": "Clear",
+    "TwitchFollowers": "{0} followers"
   },
   "widgets": {
     "AiUsageCompact": "Compact AI usage",
@@ -1972,7 +1982,8 @@
     "PrivacyGuardBadgeMicCam": "MIC + CAM",
     "PrivacyGuardMicSettings": "Mic Privacy",
     "PrivacyGuardCamSettings": "Camera Privacy",
-    "WidgetKick": "Kick"
+    "WidgetKick": "Kick",
+    "WidgetTwitch": "Twitch"
   },
   "common": {
     "SearchButtonColor": "Search icon color",
@@ -2293,8 +2304,6 @@
     "WirelessBatteryAlertLabel": "Low battery alert",
     "WeatherCountry": "Country",
     "WeatherCityProvince": "City / Province",
-    "WeatherPlace": "District / neighbourhood",
-    "WeatherPlaceWholeCity": "Whole city",
     "WeatherLocation": "Weather location",
     "WeatherFetchFromApi": "Fetch weather from API",
     "WeatherRefreshCities": "Refresh cities",
@@ -2384,7 +2393,11 @@
     "StatsCpuRamSummary": "CPU {0} · RAM {1}",
     "StatsCpuShort": "CPU",
     "StatsRamShort": "RAM",
-    "StatsGpuShort": "GPU"
+    "StatsGpuShort": "GPU",
+    "NetworkDirectionDown": "Down {0}",
+    "NetworkDirectionUp": "Up {0}",
+    "WeatherPlace": "District / neighbourhood",
+    "WeatherPlaceWholeCity": "Whole city"
   },
   "dock": {
     "TrayPinsInFlyoutOnly": "Pinned background apps only in the menu",

@@ -167,7 +167,6 @@
     "SettingDescWeatherUnit": "天気の温度単位を摂氏または華氏から選択します。",
     "SettingDescWeatherCountry": "天気の都市を絞り込む国を選択します。",
     "SettingDescWeatherCity": "天気ウィジェットに表示する都市を選択します。",
-    "SettingDescWeatherPlace": "大都市でより正確な天気予報を得るには、地区や地域名を入力してください。",
     "SettingDescWeatherDetectLocation": "Windows の位置情報サービスを使用します。必要に応じて、都市を特定するために座標を api.bigdatacloud.net に送信します。",
     "SettingDescWeatherRefreshCities": "選択した国の都市一覧を再読み込みします。",
     "SettingDescAiUsageCursorAccount": "使用量追跡のためCursorアカウントを接続または解除します。",
@@ -298,7 +297,9 @@
     "UriProtocolWriteError": "opentaskbar:// プロトコルの登録を更新できませんでした。ユーザーレジストリのアクセス権を確認してください。",
     "UriProtocolStoreManaged": "URI プロトコルの登録は Microsoft Store パッケージによって管理されています。",
     "SettingDescMarketsPrimarySymbol": "マーケットチップに固定する銘柄。中クリックで5銘柄を順番に切り替えられます。",
-    "SettingDescKickChannels": "ライブ配信とフォロワー数を監視するKickチャンネル名をカンマ区切りで入力します。アカウントやログインは不要です。"
+    "SettingDescKickChannels": "ライブ配信とフォロワー数を監視するKickチャンネル名をカンマ区切りで入力します。アカウントやログインは不要です。",
+    "SettingDescTwitchChannels": "ライブ配信を監視するTwitchチャンネル名をカンマ区切りで入力します。アカウントやログインは不要です。",
+    "SettingDescWeatherPlace": "大都市でより正確な天気予報を得るには、地区や地域名を入力してください。"
   },
   "other": {
     "GettingStarted": "はじめに",
@@ -1064,7 +1065,16 @@
     "KickOfflineSection": "オフライン",
     "KickFollowers": "フォロワー {0}",
     "KickSave": "保存",
-    "KickClear": "クリア"
+    "KickClear": "クリア",
+    "TwitchChannelsLabel": "チャンネル",
+    "TwitchChannelsPlaceholder": "elraenn, shroud, lirik",
+    "TwitchLiveNow": "{0} 件ライブ中",
+    "TwitchAllOffline": "すべてのチャンネルがオフライン",
+    "TwitchUnconfigured": "設定でチャンネルを追加してください",
+    "TwitchOfflineSection": "オフライン",
+    "TwitchSave": "保存",
+    "TwitchClear": "クリア",
+    "TwitchFollowers": "{0} フォロワー"
   },
   "widgets": {
     "AiUsageCompact": "AI 使用状況をコンパクト表示",
@@ -1972,7 +1982,8 @@
     "PrivacyGuardBadgeMicCam": "マイク + カメラ",
     "PrivacyGuardMicSettings": "マイクのプライバシー",
     "PrivacyGuardCamSettings": "カメラのプライバシー",
-    "WidgetKick": "Kick"
+    "WidgetKick": "Kick",
+    "WidgetTwitch": "Twitch"
   },
   "common": {
     "SearchButtonColor": "検索アイコンの色",
@@ -2293,8 +2304,6 @@
     "WirelessBatteryAlertLabel": "バッテリー低下アラート",
     "WeatherCountry": "国",
     "WeatherCityProvince": "都市 / 州",
-    "WeatherPlace": "地区 / 地域",
-    "WeatherPlaceWholeCity": "都市全体",
     "WeatherLocation": "天気の表示場所",
     "WeatherFetchFromApi": "API から天気を取得",
     "WeatherRefreshCities": "都市を更新",
@@ -2384,7 +2393,11 @@
     "StatsCpuRamSummary": "CPU {0} · RAM {1}",
     "StatsCpuShort": "CPU",
     "StatsRamShort": "RAM",
-    "StatsGpuShort": "GPU"
+    "StatsGpuShort": "GPU",
+    "NetworkDirectionDown": "下り {0}",
+    "NetworkDirectionUp": "上り {0}",
+    "WeatherPlace": "地区 / 地域",
+    "WeatherPlaceWholeCity": "都市全体"
   },
   "dock": {
     "TrayPinsInFlyoutOnly": "ピン留めしたバックグラウンド アプリをメニューにのみ表示",

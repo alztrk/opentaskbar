@@ -613,6 +613,7 @@ fn run_jump_list_worker_at(
     let input = if let Ok(input) = serde_json::to_vec(&serde_json::json!({
         "window_hwnd": request.window_hwnd,
         "shortcut_path": request.shortcut_path,
+        "language": loc::language(),
     })) {
         input
     } else {
@@ -907,8 +908,15 @@ fn widget_menu_entries(
         loc::t("RemoveWidget"),
     ));
     if !in_island {
+        // Widget menus keep only the dock-wide Quit action; the dock
+        // workspace items (Profiles, Focus mode, Quick settings, Restore,
+        // ...) belong to the dock's own context menu.
         entries.push(MenuEntry::Separator);
-        entries.extend(dock_menu_entries(settings));
+        entries.push(MenuEntry::destructive(
+            MENU_EXIT,
+            MenuIcon::Power,
+            loc::t("Exit"),
+        ));
     }
     entries
 }
@@ -2203,10 +2211,6 @@ fn build_dock_menu_entries(settings: &DockSettings, extra: Vec<MenuEntry>) -> Ve
     ]);
 
     entries
-}
-
-fn dock_menu_entries(settings: &DockSettings) -> Vec<MenuEntry> {
-    build_dock_menu_entries(settings, Vec::new())
 }
 
 /// Power-user / system menu opened only on right-clicking the Windows Start logo.
