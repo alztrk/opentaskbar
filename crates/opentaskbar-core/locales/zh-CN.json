@@ -1077,6 +1077,9 @@
     "TwitchFollowers": "{0} 位关注者"
   },
   "widgets": {
+    "CalendarAddNote": "添加备注",
+    "CalendarDayNote": "每日备注",
+    "CalendarNotePlaceholder": "输入这一天的备注...",
     "AiUsageCompact": "紧凑显示 AI 用量",
     "WidgetMediaCompact": "紧凑媒体",
     "WidgetDeviceHeadset": "耳机",

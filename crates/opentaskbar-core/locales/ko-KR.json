@@ -1077,6 +1077,9 @@
     "TwitchFollowers": "팔로워 {0}"
   },
   "widgets": {
+    "CalendarAddNote": "메모 추가",
+    "CalendarDayNote": "일일 메모",
+    "CalendarNotePlaceholder": "이 날의 메모를 입력하세요...",
     "AiUsageCompact": "AI 사용량 간단히 보기",
     "WidgetMediaCompact": "간단한 미디어",
     "WidgetDeviceHeadset": "헤드셋",

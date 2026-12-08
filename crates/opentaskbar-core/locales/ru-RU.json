@@ -1077,6 +1077,9 @@
     "TwitchFollowers": "{0} подписчиков"
   },
   "widgets": {
+    "CalendarAddNote": "Добавить заметку",
+    "CalendarDayNote": "Заметка дня",
+    "CalendarNotePlaceholder": "Напишите заметку на этот день...",
     "AiUsageCompact": "Компактное использование ИИ",
     "WidgetMediaCompact": "Компактный медиаплеер",
     "WidgetDeviceHeadset": "Гарнитура",

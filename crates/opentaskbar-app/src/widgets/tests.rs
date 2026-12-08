@@ -1566,6 +1566,7 @@ fn clock_and_weather_atmospheres_reach_chips_and_flyout_specs() {
             2026,
             12,
             None,
+            flyout::CalendarView::Days,
             &reminders::ReminderBook::default(),
             None,
         )

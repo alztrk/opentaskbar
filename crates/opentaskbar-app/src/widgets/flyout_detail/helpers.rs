@@ -43,6 +43,7 @@ impl WidgetRuntime {
                     info.year,
                     info.month,
                     Some((info.year, info.month, info.day)),
+                    flyout::CalendarView::Days,
                     self.reminders.book(),
                     None,
                 )

@@ -538,6 +538,18 @@ pub struct SparkCard {
     pub accent: Rgb,
 }
 
+/// Zoom level of [`FlyoutBlock::CalendarGrid`] (standard date-picker drill-up).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CalendarView {
+    /// Standard 7×6 day grid for one month.
+    #[default]
+    Days,
+    /// 4×3 month picker for one year.
+    Months,
+    /// 4×3 year picker for one decade (`decade_start - 1 ..= decade_start + 10`).
+    Years,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum FlyoutBlock {
     /// Prominent hero metric (Clock 28px, Focus 44px, Weather 24px) with optional right metadata.
@@ -562,15 +574,18 @@ pub enum FlyoutBlock {
         month: u32,
         today: (i32, u32, u32),
         selected: Option<(i32, u32, u32)>,
+        view: CalendarView,
         prev_year_id: u32,
         prev_month_id: u32,
         title_id: u32,
         next_month_id: u32,
         next_year_id: u32,
-        /// Clickable day cell IDs are `day_id_base + cell_index` (`0..42`).
+        /// Clickable cell IDs are `day_id_base + cell_index` (`0..42` in `Days`, `0..12` in `Months`/`Years`).
         day_id_base: u32,
-        /// Bit `cell_index` is set for a day cell that carries a reminder dot.
+        /// Bit `cell_index` is set for a day cell that carries a timed reminder dot (amber).
         marked_cells: u64,
+        /// Bit `cell_index` is set for a day cell that carries a day-note dot (accent blue).
+        note_cells: u64,
     },
     /// `AudioWidget` Output/Input/App mixer card.
     /// When `compact` is false, renders a channel header + unified device card with inline mute & slider.

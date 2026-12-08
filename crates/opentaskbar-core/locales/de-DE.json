@@ -1077,6 +1077,9 @@
     "TwitchFollowers": "{0} Follower"
   },
   "widgets": {
+    "CalendarAddNote": "Notiz hinzufügen",
+    "CalendarDayNote": "Tagesnotiz",
+    "CalendarNotePlaceholder": "Notiz für diesen Tag schreiben...",
     "AiUsageCompact": "Kompakte KI-Nutzung",
     "WidgetMediaCompact": "Kompakte Medienanzeige",
     "WidgetDeviceHeadset": "Kopfhörer",

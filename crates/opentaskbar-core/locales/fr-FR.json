@@ -1077,6 +1077,9 @@
     "TwitchFollowers": "{0} abonnés"
   },
   "widgets": {
+    "CalendarAddNote": "Ajouter une note",
+    "CalendarDayNote": "Note du jour",
+    "CalendarNotePlaceholder": "Écrivez une note pour ce jour...",
     "AiUsageCompact": "Utilisation de l’IA compacte",
     "WidgetMediaCompact": "Média compact",
     "WidgetDeviceHeadset": "Casque",

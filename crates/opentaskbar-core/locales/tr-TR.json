@@ -1077,6 +1077,9 @@
     "TwitchFollowers": "{0} takipçi"
   },
   "widgets": {
+    "CalendarAddNote": "Not ekle",
+    "CalendarDayNote": "Günlük not",
+    "CalendarNotePlaceholder": "Bu gün için not yazın...",
     "AiUsageCompact": "Kompakt yapay zekâ kullanımı",
     "WidgetMediaCompact": "Kompakt medya",
     "WidgetDeviceHeadset": "Kulaklık",

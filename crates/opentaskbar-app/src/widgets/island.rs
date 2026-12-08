@@ -993,28 +993,34 @@ impl WidgetRuntime {
                 } else {
                     date
                 };
-                make_spec(
-                    time,
-                    info.full_date,
-                    vec![
-                        row(loc::t("Today"), date_val, None),
-                        row(
-                            loc::t("WidgetDetailDay"),
-                            format!("{} · {}", info.tz_name, info.tz_label),
-                            None,
+                let mut rows = vec![
+                    row(loc::t("Today"), date_val, None),
+                    row(
+                        loc::t("WidgetDetailDay"),
+                        format!("{} · {}", info.tz_name, info.tz_label),
+                        None,
+                    ),
+                    row(
+                        loc::t("DayProgressDay"),
+                        format!(
+                            "{} · {}",
+                            day_progress_percent_text(day),
+                            loc::t_fmt("DayProgressRemaining", &[&left.to_string()])
                         ),
-                        row(
-                            loc::t("DayProgressDay"),
-                            format!(
-                                "{} · {}",
-                                day_progress_percent_text(day),
-                                loc::t_fmt("DayProgressRemaining", &[&left.to_string()])
-                            ),
-                            Some(day),
-                        ),
-                    ],
-                    vec![act("open_settings", loc::t("LauncherDateTime"), false)],
-                )
+                        Some(day),
+                    ),
+                ];
+                let today = (info.year, info.month, info.day);
+                for entry in self.reminders.book().on_day(today).take(3) {
+                    let label = match entry.kind {
+                        reminders::EntryKind::Note => loc::t("CalendarDayNote"),
+                        reminders::EntryKind::Reminder => {
+                            format::time_of_day_text(entry.at.minute, settings.clock_24_hour)
+                        }
+                    };
+                    rows.push(row(label, entry.text.clone(), None));
+                }
+                make_spec(time, info.full_date, rows, Vec::new())
             }
             "worldclock" => {
                 let times = telemetry::live_tracked_city_times(settings);

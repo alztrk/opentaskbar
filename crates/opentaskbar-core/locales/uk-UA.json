@@ -1077,6 +1077,9 @@
     "TwitchFollowers": "{0} підписників"
   },
   "widgets": {
+    "CalendarAddNote": "Додати нотатку",
+    "CalendarDayNote": "Нотатка дня",
+    "CalendarNotePlaceholder": "Напишіть нотатку на цей день...",
     "AiUsageCompact": "Компактне використання ШІ",
     "WidgetMediaCompact": "Компактний медіаплеєр",
     "WidgetDeviceHeadset": "Гарнітура",

@@ -113,13 +113,14 @@ pub fn calendar_leading_blanks(first_day_of_week: u32, weekday_of_first: u32) ->
 /// A tick rebuilds a calendar flyout from "now"; keep the month/year/selection
 /// the user navigated to (only click-driven updates may change them).
 pub fn preserve_calendar_navigation(current: &FlyoutSpec, next: &mut FlyoutSpec) {
-    let Some((year, month, selected)) = current.blocks.iter().find_map(|block| match block {
+    let Some((year, month, selected, view)) = current.blocks.iter().find_map(|block| match block {
         FlyoutBlock::CalendarGrid {
             year,
             month,
             selected,
+            view,
             ..
-        } => Some((*year, *month, *selected)),
+        } => Some((*year, *month, *selected, *view)),
         _ => None,
     }) else {
         return;
@@ -129,12 +130,14 @@ pub fn preserve_calendar_navigation(current: &FlyoutSpec, next: &mut FlyoutSpec)
             year: next_year,
             month: next_month,
             selected: next_selected,
+            view: next_view,
             ..
         } = block
         {
             *next_year = year;
             *next_month = month;
             *next_selected = selected;
+            *next_view = view;
             return;
         }
     }
