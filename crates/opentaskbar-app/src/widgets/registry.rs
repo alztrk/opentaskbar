@@ -1275,13 +1275,14 @@ pub fn storage_width_dips_for(
     }
 }
 
-/// Dynamic BluetoothBattery chip width excluding ignored devices (`68` DIP tiles).
+/// Dynamic BluetoothBattery chip width excluding ignored devices (`74` DIP tiles
+/// so three-digit `%100` / `100%` labels and a charging bolt fit without ellipsis).
 pub fn bluetooth_width_dips(visible_device_count: usize) -> f32 {
     let n = visible_device_count.min(3);
     if n == 0 {
         72.0
     } else {
-        (n as f32 * 68.0 + 14.0).max(82.0)
+        (n as f32 * 74.0 + 14.0).max(88.0)
     }
 }
 

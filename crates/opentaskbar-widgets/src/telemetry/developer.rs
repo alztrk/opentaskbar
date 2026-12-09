@@ -237,15 +237,15 @@ const LINEAR_QUERY: &str = r#"query($after: String) {
   } }
 }"#;
 
-const ACTIVITY_TOTAL_QUERY: &str = r#"query($from: DateTime!, $to: DateTime!) {
+const ACTIVITY_TOTAL_QUERY: &str = r"query($from: DateTime!, $to: DateTime!) {
   viewer {
     contributionsCollection(from: $from, to: $to) {
       contributionCalendar { totalContributions }
     }
   }
-}"#;
+}";
 
-const GITHUB_PR_ISSUES_QUERY: &str = r#"query($owner: String!, $name: String!) {
+const GITHUB_PR_ISSUES_QUERY: &str = r"query($owner: String!, $name: String!) {
   viewer { login }
   repository(owner: $owner, name: $name) {
     pullRequests(states: OPEN, first: 8, orderBy: { field: UPDATED_AT, direction: DESC }) {
@@ -269,9 +269,9 @@ const GITHUB_PR_ISSUES_QUERY: &str = r#"query($owner: String!, $name: String!) {
       }
     }
   }
-}"#;
+}";
 
-const ACTIVITY_QUERY: &str = r#"query($from: DateTime!, $to: DateTime!) {
+const ACTIVITY_QUERY: &str = r"query($from: DateTime!, $to: DateTime!) {
   viewer {
     login
     contributionsCollection(from: $from, to: $to) {
@@ -281,7 +281,7 @@ const ACTIVITY_QUERY: &str = r#"query($from: DateTime!, $to: DateTime!) {
       }
     }
   }
-}"#;
+}";
 
 /// Contribution window fetched per refresh: the 112-day heatmap plus a
 /// streak buffer. `totalContributions` still covers the requested range
@@ -298,7 +298,7 @@ fn repository_parts(repository: &str) -> Option<(String, String)> {
     Some((owner.to_owned(), repo.to_owned()))
 }
 
-const STARS_REPO_QUERY: &str = r#"query($owner: String!, $name: String!) {
+const STARS_REPO_QUERY: &str = r"query($owner: String!, $name: String!) {
   viewer { login }
   repository(owner: $owner, name: $name) {
     nameWithOwner
@@ -308,7 +308,7 @@ const STARS_REPO_QUERY: &str = r#"query($owner: String!, $name: String!) {
       edges { starredAt }
     }
   }
-}"#;
+}";
 
 const LEETCODE_QUERY: &str = "query userProfile($username: String!) {
   matchedUser(username: $username) {

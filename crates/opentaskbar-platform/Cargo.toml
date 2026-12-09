@@ -32,6 +32,8 @@ windows = { workspace = true, features = [
   "Devices_Geolocation",
   "Devices_WiFi",
   "Foundation",
+  "Management",
+  "Management_Deployment",
   "Media_Control",
   "Networking_Connectivity",
   "Security_Credentials",
@@ -55,6 +57,7 @@ windows = { workspace = true, features = [
   "Win32_UI_Shell_Common",
   "Win32_UI_Shell_PropertiesSystem",
 ] }
+windows-collections = "0.3"
 windows-future = "0.3"
 windows-sys = { workspace = true, features = [
   "Win32_Devices_Bluetooth",

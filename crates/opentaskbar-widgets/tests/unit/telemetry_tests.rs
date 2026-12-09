@@ -626,7 +626,7 @@ fn city_district_parsers_read_subareas_and_lookup_payloads() {
         <member type="relation" ref="963209" role="subarea"/>
         <member type="node" ref="1882099475" role="label"/>
     </relation></osm>"#;
-    assert_eq!(parse_subarea_relation_refs(xml), vec![963209, 7786498]);
+    assert_eq!(parse_subarea_relation_refs(xml), vec![963_209, 7_786_498]);
     assert_eq!(parse_subarea_relation_refs("not xml"), Vec::<i64>::new());
 
     let search_body = r#"[
@@ -636,7 +636,7 @@ fn city_district_parsers_read_subareas_and_lookup_payloads() {
     ]"#;
     assert_eq!(
         parse_city_relation_id(search_body, "Istanbul"),
-        Some(223474)
+        Some(223_474)
     );
     assert_eq!(parse_city_relation_id(search_body, "İzmir"), Some(1));
     assert_eq!(parse_city_relation_id("not json", "İstanbul"), None);

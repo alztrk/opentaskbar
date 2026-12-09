@@ -19,8 +19,7 @@ pub const CHIP_H_DIPS: f32 = 38.0;
 pub const PAGED_CHIP_H_DIPS: f32 = 34.0;
 /// Narrowest compact island: a single small chip plus symmetric padding.
 pub const MIN_COMPACT_WIDTH_DIPS: f32 = 150.0;
-/// Fixed capsule width shared by compact (minimized) and expanded states so only
-/// the height morphs between views.
+/// Full-size details width and upper bound for the compact header.
 pub const FIXED_WIDTH_DIPS: f32 = 440.0;
 /// Tighter expanded height for the unified Media card (header chip is hidden).
 pub const MEDIA_EXPANDED_HEIGHT_DIPS: f32 = 208.0;

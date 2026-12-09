@@ -668,6 +668,7 @@ fn live_timer_is_separate_from_animation_and_dismiss() {
         outcome.is_some_and(|spec| matches!(spec.blocks.first(), Some(FlyoutBlock::Hero { .. })))
     );
     assert!(resolve_live_outcome(&base, LiveOutcome::Close, true).is_none());
+    assert!(resolve_live_outcome(&base, LiveOutcome::CloseImmediately, false).is_none());
 }
 
 #[test]
@@ -692,7 +693,9 @@ fn live_update_event_rebuilds_the_widget_spec() {
     };
     match respond(LiveEvent::Update) {
         LiveOutcome::Update(rebuilt) => assert_eq!(rebuilt.title, "clock"),
-        LiveOutcome::Close => panic!("live tick must request a spec update"),
+        LiveOutcome::Close | LiveOutcome::CloseImmediately => {
+            panic!("live tick must request a spec update")
+        }
     }
 }
 

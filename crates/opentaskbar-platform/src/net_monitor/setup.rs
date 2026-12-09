@@ -267,13 +267,63 @@ fn read_owner_entries(owner_file: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Whether a Store/sparse package registration is *actually present* for
+/// this user, via the real package-manager API (`PackageManager::
+/// FindPackagesByUserSecurityId` filtered by our family-name prefix).
+/// Unlike a filesystem probe this cannot mistake a leftover folder for a
+/// live registration. Any failure is treated as "present" (keep files) so
+/// cleanup never removes a copy another install still needs.
+fn package_registration_present() -> bool {
+    use windows::Management::Deployment::PackageManager;
+    let Some(user_sid) = current_user_id() else {
+        return true;
+    };
+    let Ok(manager) = PackageManager::new() else {
+        return true;
+    };
+    let Ok(packages) = manager.FindPackagesByUserSecurityId(&user_sid.into()) else {
+        return true;
+    };
+    let Ok(iterable) = windows::core::Interface::cast::<
+        windows_collections::IIterable<windows::ApplicationModel::Package>,
+    >(&packages) else {
+        return true;
+    };
+    let Ok(iterator) = iterable.First() else {
+        return true;
+    };
+    loop {
+        let Ok(has_current) = iterator.HasCurrent() else {
+            return true;
+        };
+        if !has_current {
+            break;
+        }
+        let Ok(package) = iterator.Current() else {
+            return true;
+        };
+        let Ok(id) = package.Id() else {
+            return true;
+        };
+        let Ok(family) = id.FamilyName() else {
+            return true;
+        };
+        if family.to_string().starts_with(PACKAGE_FAMILY_PREFIX) {
+            return true;
+        }
+        if iterator.MoveNext().is_err() {
+            return true;
+        }
+    }
+    false
+}
+
 /// Whether any install of the dock still owns the helper: a running dock
 /// (single-instance mutex), any recorded installing executable still on
-/// disk, or a registered Store package for this user. The package signal
-/// requires the registration to be *active* (`AppxManifest.xml` present in
-/// the family folder), not merely a leftover directory after uninstall.
-/// The helper runs in the installing user's session, so these signals are
-/// per-user; a second user's install signals through its own task (see
+/// disk, or a registered Store/sparse package for this user (real package
+/// registration query, not a filesystem guess). The helper runs in the
+/// installing user's session, so these signals are per-user; a second
+/// user's install signals through its own task (see
 /// [`other_user_task_exists`]).
 pub(crate) fn owner_present() -> bool {
     let dock = wide(opentaskbar_core::single_instance::MUTEX_NAME);
@@ -289,17 +339,7 @@ pub(crate) fn owner_present() -> bool {
             return true;
         }
     }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        let packages = PathBuf::from(local).join("Packages");
-        if let Ok(entries) = std::fs::read_dir(&packages) {
-            return entries.flatten().any(|entry| {
-                let name = entry.file_name();
-                name.to_string_lossy().starts_with(PACKAGE_FAMILY_PREFIX)
-                    && entry.path().join("AppxManifest.xml").is_file()
-            });
-        }
-    }
-    false
+    package_registration_present()
 }
 
 /// Whether a *different* user's helper task exists. The Program Files copy

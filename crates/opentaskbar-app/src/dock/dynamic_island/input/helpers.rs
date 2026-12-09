@@ -306,7 +306,7 @@ impl DynamicIslandWindow {
             self.update_fast_tick();
             return;
         }
-        if self.relayout() {
+        if !self.is_dragging && self.slide_anim.is_none() && self.relayout() {
             self.position_window();
         }
         if self.idle_mode == DynamicIslandIdleMode::Minimal

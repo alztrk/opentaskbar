@@ -484,6 +484,8 @@ pub struct DynamicIslandWindow {
     /// One visual per widget (`page_ids`), positioned by its page group.
     pub(crate) page_nodes: Vec<VisualNode>,
     pub(crate) page_ids: Vec<String>,
+    /// Widths computed together with the page groups, shared by drawing and hit testing.
+    pub(crate) chip_widths: Vec<f32>,
     /// Pages: `Paged` = one widget each, `Strip` = packed widget indices.
     pub(crate) groups: Vec<Vec<usize>>,
     pub(crate) current_page: usize,

@@ -281,12 +281,69 @@ fn relative_slash(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
-/// Feature Parity Gate: no new channel divergence may appear. Existing
-/// lifecycle gates and the tracked PENDING_APPROVAL blockers are reported in
-/// the summary, never treated as approved.
+/// Baseline counts of channel-condition sites per allowlisted file, taken
+/// when the parity gate was introduced. A *new* site inside an allowlisted
+/// file moves the count and fails the gate (new divergences must be
+/// reviewed, not absorbed silently); removing a site also moves it (update
+/// the baseline deliberately in the same change).
+const PARITY_BASELINE_LIFECYCLE: &[(&str, usize)] = &[
+    ("crates/opentaskbar-app/build.rs", 3),
+    ("crates/opentaskbar-app/src/platform/uri_protocol.rs", 4),
+    ("crates/opentaskbar-app/src/platform/update.rs", 23),
+    (
+        "crates/opentaskbar-app/src/ui/settings/pages/preferences.rs",
+        1,
+    ),
+    ("crates/opentaskbar-app/src/uninstall_cleanup.rs", 1),
+    ("crates/opentaskbar-shell/build.rs", 3),
+    ("crates/opentaskbar-shell/src/watchdog.rs", 10),
+];
+const PARITY_BASELINE_PENDING: &[(&str, usize)] = &[
+    ("crates/opentaskbar-app/src/dock/run.rs", 2),
+    ("crates/opentaskbar-platform/src/live_tray.rs", 4),
+    ("crates/opentaskbar-platform/src/live_tray/spy.rs", 0),
+    ("crates/opentaskbar-platform/src/taskbar_overlay.rs", 3),
+    ("crates/opentaskbar-platform/src/core_audio.rs", 0),
+];
+const PARITY_BASELINE_RUNTIME: &[(&str, usize)] = &[
+    ("crates/opentaskbar-app/src/lib.rs", 1),
+    ("crates/opentaskbar-app/src/platform/update.rs", 2),
+    ("crates/opentaskbar-app/src/platform/uri_protocol.rs", 4),
+    ("crates/opentaskbar-app/src/ui/settings/model/actions.rs", 1),
+    (
+        "crates/opentaskbar-app/src/ui/settings/pages/preferences.rs",
+        3,
+    ),
+    ("crates/opentaskbar-app/src/ui/settings_search.rs", 1),
+    ("crates/opentaskbar-platform/src/app_identity.rs", 6),
+    (
+        "crates/opentaskbar-platform/src/notification_listener.rs",
+        1,
+    ),
+    ("crates/opentaskbar-platform/src/startup_registration.rs", 0),
+    ("crates/opentaskbar-platform/src/net_monitor/setup.rs", 0),
+];
+
+fn baseline_count(baseline: &[(&str, usize)], relative: &str) -> usize {
+    baseline
+        .iter()
+        .find(|(path, _)| *path == relative)
+        .map_or(usize::MAX, |(_, count)| *count)
+}
+
+/// Feature Parity Gate: no new channel divergence may appear — including
+/// new sites inside already-allowlisted files (baseline counts above).
+/// Existing lifecycle gates and tracked PENDING_APPROVAL blockers are
+/// reported in the summary, never treated as approved.
 fn check_feature_parity(root: &Path, errors: &mut Vec<String>) -> (usize, usize) {
     let mut lifecycle = 0usize;
     let mut pending = 0usize;
+    let mut per_file_lifecycle: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
+    let mut per_file_pending: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
+    let mut per_file_runtime: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
     for file in production_rust_files(root) {
         let Ok(text) = std::fs::read_to_string(&file) else {
             continue;
@@ -306,8 +363,10 @@ fn check_feature_parity(root: &Path, errors: &mut Vec<String>) -> (usize, usize)
             {
                 if PARITY_LIFECYCLE_GATED_FILES.contains(&relative.as_str()) {
                     lifecycle += 1;
+                    *per_file_lifecycle.entry(relative.clone()).or_default() += 1;
                 } else if PARITY_PENDING_APPROVAL_FILES.contains(&relative.as_str()) {
                     pending += 1;
+                    *per_file_pending.entry(relative.clone()).or_default() += 1;
                 } else {
                     errors.push(format!(
                         "{relative}:{}: feature parity gate: new `store` cfg divergence; \
@@ -316,14 +375,46 @@ fn check_feature_parity(root: &Path, errors: &mut Vec<String>) -> (usize, usize)
                     ));
                 }
             }
-            if trimmed.contains("is_packaged()")
-                && !PARITY_RUNTIME_DETECTION_FILES.contains(&relative.as_str())
-                && !relative.ends_with("app_identity.rs")
-            {
+            if trimmed.contains("is_packaged()") {
+                if PARITY_RUNTIME_DETECTION_FILES.contains(&relative.as_str())
+                    || relative.ends_with("app_identity.rs")
+                {
+                    *per_file_runtime.entry(relative.clone()).or_default() += 1;
+                } else {
+                    errors.push(format!(
+                        "{relative}:{}: feature parity gate: new runtime package-detection \
+                         branch outside the lifecycle allowlist",
+                        index + 1
+                    ));
+                }
+            }
+        }
+        // Baseline drift inside allowlisted files also fails: new sites must
+        // be reviewed and the baseline updated deliberately in the same change.
+        for (map, baseline, kind) in [
+            (
+                &per_file_lifecycle,
+                PARITY_BASELINE_LIFECYCLE,
+                "lifecycle cfg",
+            ),
+            (
+                &per_file_pending,
+                PARITY_BASELINE_PENDING,
+                "pending-approval cfg",
+            ),
+            (
+                &per_file_runtime,
+                PARITY_BASELINE_RUNTIME,
+                "runtime is_packaged",
+            ),
+        ] {
+            let actual = map.get(&relative).copied().unwrap_or(0);
+            let expected = baseline_count(baseline, &relative);
+            if expected != usize::MAX && actual != expected {
                 errors.push(format!(
-                    "{relative}:{}: feature parity gate: new runtime package-detection \
-                     branch outside the lifecycle allowlist",
-                    index + 1
+                    "{relative}: feature parity gate: {kind} site count {actual} != \
+                     baseline {expected}; a new channel divergence inside an allowlisted \
+                     file must be reviewed and the baseline updated deliberately"
                 ));
             }
         }

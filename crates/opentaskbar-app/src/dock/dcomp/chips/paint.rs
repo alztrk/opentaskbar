@@ -386,7 +386,113 @@ fn vertical_widget_summary(
     (icon, color, primary, secondary, ratio)
 }
 
+const ISLAND_CLOCK_TIME_LEFT: f32 = 26.0;
+const ISLAND_CLOCK_DATE_GAP: f32 = 10.0;
+const ISLAND_CLOCK_RIGHT_PAD: f32 = 6.0;
+
+fn island_clock_date_label(date: &str, weekday: &str) -> String {
+    if date.is_empty()
+        || weekday.is_empty()
+        || crate::widgets::clock_weekday_is_redundant(date, weekday)
+    {
+        date.to_owned()
+    } else {
+        format!("{weekday}, {date}")
+    }
+}
+
+fn stable_clock_time(time: &str) -> String {
+    time.chars()
+        .map(|c| if c.is_ascii_digit() { '0' } else { c })
+        .collect()
+}
+
+fn island_clock_row_width(time_w: f32, date_w: f32) -> f32 {
+    let date_column = if date_w > 0.0 {
+        ISLAND_CLOCK_DATE_GAP + date_w
+    } else {
+        0.0
+    };
+    ISLAND_CLOCK_TIME_LEFT + time_w + date_column + ISLAND_CLOCK_RIGHT_PAD + 2.0
+}
+
 impl DcompEngine {
+    /// The same tabular DirectWrite metrics are used for chip sizing and drawing.
+    fn measure_chip_text(&self, text: &str, fmt: &IDWriteTextFormat, height: f32) -> f32 {
+        if text.is_empty() {
+            return 0.0;
+        }
+        let wtxt: Vec<u16> = text.encode_utf16().collect();
+        // SAFETY: the factory and typography are live COM objects owned by this engine.
+        unsafe {
+            if let Ok(layout) =
+                self.dwrite_factory
+                    .CreateTextLayout(&wtxt, fmt, 400.0, height.max(16.0))
+            {
+                let _ = layout.SetTypography(
+                    &self.tnum_typo,
+                    windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_RANGE {
+                        startPosition: 0,
+                        length: wtxt.len() as u32,
+                    },
+                );
+                let mut metrics = DWRITE_TEXT_METRICS::default();
+                if layout.GetMetrics(&mut metrics).is_ok() {
+                    return metrics.widthIncludingTrailingWhitespace.ceil();
+                }
+            }
+        }
+        text.chars().count() as f32 * 7.5
+    }
+
+    pub(crate) fn compact_island_chip_width(
+        &self,
+        spec: &WidgetChipSpec,
+        clock_below: bool,
+    ) -> Option<f32> {
+        let measure = |text: &str, size: f32, bold: bool| {
+            let fmt = self
+                .cached_text_format(design::fonts::scaled_size(size), bold, 1)
+                .ok()?;
+            Some(self.measure_chip_text(text, &fmt, 38.0))
+        };
+        match spec {
+            WidgetChipSpec::Clock {
+                time,
+                date,
+                weekday,
+                ..
+            } => {
+                let steady_time = stable_clock_time(time);
+                if clock_below && !date.is_empty() {
+                    let label = if crate::widgets::clock_weekday_is_redundant(date, weekday) {
+                        date.clone()
+                    } else {
+                        format!("{date} · {weekday}")
+                    };
+                    let fmt = self
+                        .cached_text_format(
+                            design::fonts::scaled_role_size(design::tokens::TypeRole::ChipNumeric),
+                            true,
+                            1,
+                        )
+                        .ok()?;
+                    let time_w = self.measure_chip_text(&steady_time, &fmt, 38.0);
+                    return Some((37.0 + time_w.max(measure(&label, 10.0, false)?)).max(106.0));
+                }
+                let date_label = island_clock_date_label(date, weekday);
+                let time_w = measure(&steady_time, 15.0, true)?;
+                let date_w = measure(&date_label, 11.5, false)?;
+                Some(island_clock_row_width(time_w, date_w))
+            }
+            WidgetChipSpec::DayProgress { percent, unit, .. } => {
+                let percent_w = measure(percent, 12.0, true)?.max(measure("100%", 12.0, true)?);
+                Some(44.0 + percent_w.max(measure(unit, 10.0, false)?))
+            }
+            _ => None,
+        }
+    }
+
     /// Renders the narrow portrait card used by the left and right dock strips.
     #[allow(clippy::too_many_arguments)]
     pub fn create_vertical_widget_chip_surface(
@@ -788,30 +894,8 @@ impl DcompEngine {
             let draw_brand = |id: &str, r: D2D_RECT_F, col: Rgb| {
                 design::brand_paths::draw_brand_logo(&self.d2d_factory, dc, id, r, col, 0.98)
             };
-            let measure_text_w = |text: &str, fmt: &IDWriteTextFormat| -> f32 {
-                if text.is_empty() {
-                    return 0.0;
-                }
-                let wtxt: Vec<u16> = text.encode_utf16().collect();
-                if let Ok(layout) = self
-                    .dwrite_factory
-                    .CreateTextLayout(&wtxt, fmt, 400.0, height_dips.max(16.0))
-                {
-                    let _ = layout.SetTypography(
-                        &tnum_typo,
-                        windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_RANGE {
-                            startPosition: 0,
-                            length: wtxt.len() as u32,
-                        },
-                    );
-                    let mut m = DWRITE_TEXT_METRICS::default();
-                    if layout.GetMetrics(&mut m).is_ok() {
-                        return m.widthIncludingTrailingWhitespace.ceil();
-                    }
-                }
-                // Fallback only when DirectWrite cannot build a layout: count scalar
-                // values, not UTF-8 bytes, so non-ASCII text is not overestimated.
-                text.chars().count() as f32 * 7.5
+            let measure_text_w = |text: &str, fmt: &IDWriteTextFormat| {
+                self.measure_chip_text(text, fmt, height_dips)
             };
             let draw_text =
                 |text: &str,
@@ -1309,62 +1393,59 @@ impl DcompEngine {
                     weekday,
                     ..
                 } => {
-                    let is_island_bare = chrome == ChipChrome::Bare && width_dips >= 180.0;
-
                     let show_wd = !crate::widgets::clock_weekday_is_redundant(date, weekday);
                     // Layout is measured on the time with every digit as '0', so a
                     // ticking seconds clock keeps one width: otherwise narrow digits
                     // ("11") made room for the sky motif and wide ones took it away,
                     // and the motif blinked in and out from one second to the next.
-                    let steady_time: String = time
-                        .chars()
-                        .map(|c| if c.is_ascii_digit() { '0' } else { c })
-                        .collect();
+                    let steady_time = stable_clock_time(time);
                     let clock_glyph = icons::named_glyph("Clock").unwrap_or("\u{E823}");
-                    if is_island_bare {
-                        // Minimized Dynamic Island single-row layout: bold time on the left,
-                        // right-aligned date on the opposite end so the 440 DIP capsule stays
-                        // balanced and leaves clear vertical room above the page dots.
+                    let bare_row = if chrome == ChipChrome::Bare
+                        && (date.is_empty() || !crate::widgets::chip_clock_below())
+                    {
+                        let date_label = island_clock_date_label(date, weekday);
+                        let fmt_date = self.cached_text_format(
+                            design::fonts::scaled_size(11.5), false, 1,
+                        )?;
+                        let time_w = measure_text_w(&steady_time, &fmt_15_b_l);
+                        let date_w = measure_text_w(&date_label, &fmt_date);
+                        let row_w = island_clock_row_width(time_w, date_w);
+                        (date.is_empty() || row_w <= width_dips)
+                            .then_some((date_label, fmt_date, time_w, row_w))
+                    } else {
+                        None
+                    };
+                    if let Some((date_label, fmt_date, time_w, row_w)) = bare_row {
+                        // Center the measured single row, keeping the date adjacent to the time.
+                        let start = ((width_dips - row_w) * 0.5).max(0.0);
                         draw_glyph(
                             clock_glyph,
-                            rect(6.0, cy - 7.5, 21.0, cy + 7.5),
+                            rect(start + 6.0, cy - 7.5, start + 21.0, cy + 7.5),
                             13.5,
                             pal.text_secondary,
                             0.78,
                         )?;
-                        let time_r = if date.is_empty() {
-                            width_dips - 6.0
-                        } else {
-                            (width_dips * 0.52).max(96.0)
-                        };
+                        let time_l = start + ISLAND_CLOCK_TIME_LEFT;
+                        let time_r = (time_l + time_w + 2.0).min(width_dips - ISLAND_CLOCK_RIGHT_PAD);
                         draw_text(
                             time,
                             &fmt_15_b_l,
-                            rect(26.0, 0.0, time_r, height_dips),
+                            rect(time_l, 0.0, time_r, height_dips),
                             &p_brush,
                         );
-                        if !date.is_empty() {
-                            let fmt_date_r = self.cached_text_format(
-                                design::fonts::scaled_size(11.5),
-                                false,
-                                2,
-                            )?;
-                            let date_label = if show_wd && !weekday.is_empty() {
-                                format!("{weekday}, {date}")
-                            } else {
-                                date.clone()
-                            };
+                        let date_left = time_l + time_w + ISLAND_CLOCK_DATE_GAP;
+                        if !date_label.is_empty() && date_left < width_dips - ISLAND_CLOCK_RIGHT_PAD {
                             draw_text(
                                 &date_label,
-                                &fmt_date_r,
-                                rect((width_dips * 0.45).max(80.0), 0.0, width_dips - 6.0, height_dips),
+                                &fmt_date,
+                                rect(date_left, 0.0, width_dips - ISLAND_CLOCK_RIGHT_PAD, height_dips),
                                 &s_brush,
                             );
                         }
                     } else {
                     let clock_icon_col = surface_ink.unwrap_or(pal.text_secondary);
                     let below = crate::widgets::chip_clock_below()
-                        || (!date.is_empty() && width_dips < 126.0);
+                        || (!date.is_empty() && (width_dips < 126.0 || chrome == ChipChrome::Bare));
                     if date.is_empty() {
                         // Hidden date style: centered clock icon + crisp tabular time.
                         let time_w = measure_text_w(&steady_time, &fmt_15_b_l);
@@ -2603,7 +2684,7 @@ impl DcompEngine {
                             let bar_col = if *low { pal.warning } else if *charging { em } else { pal.accent };
                             draw_glyph(
                                 kind.fluent_glyph(),
-                                rect(tx + 3.0, cy - 9.0, tx + 18.0, cy + 6.0),
+                                rect(tx + 2.0, cy - 9.0, tx + 17.0, cy + 6.0),
                                 13.5,
                                 if *low { pal.warning } else { pal.text_secondary },
                                 0.94,
@@ -2611,10 +2692,20 @@ impl DcompEngine {
                             let val_col = if *low { pal.warning } else if *charging { em } else { pal.text_primary };
                             let vb = dc.CreateSolidColorBrush(&color_rgba(val_col.0, val_col.1, val_col.2, 0.98), None)?;
                             let pct_str = crate::widgets::format_percent(*pct);
-                            let pct_r = if *charging && tile_w >= 58.0 { tx + tile_w - 13.0 } else { tx + tile_w - 3.0 };
-                            draw_text(&pct_str, &fmt_11_b_l, rect(tx + 20.0, 0.0, pct_r, bar_y), &vb);
-                            if *charging && tile_w >= 58.0 {
-                                draw_glyph("\u{E945}", rect(tx + tile_w - 13.0, cy - 7.5, tx + tile_w - 2.0, cy + 4.5), 9.5, em, 0.96)?;
+                            let show_bolt = *charging && tile_w >= 62.0;
+                            let pct_l = tx + 18.0;
+                            let pct_r = if show_bolt { tx + tile_w - 13.0 } else { tx + tile_w - 2.0 };
+                            let avail_w = (pct_r - pct_l).max(1.0);
+                            let pct_fmt = if measure_text_w(&pct_str, &fmt_11_b_l) <= avail_w {
+                                &fmt_11_b_l
+                            } else if measure_text_w(&pct_str, &fmt_10_b_l) <= avail_w {
+                                &fmt_10_b_l
+                            } else {
+                                &fmt_9_l
+                            };
+                            draw_text(&pct_str, pct_fmt, rect(pct_l, 0.0, pct_r, bar_y), &vb);
+                            if show_bolt {
+                                draw_glyph("\u{E945}", rect(tx + tile_w - 12.0, cy - 7.5, tx + tile_w - 1.0, cy + 4.5), 9.5, em, 0.96)?;
                             }
                             draw_bar(
                                 dc,

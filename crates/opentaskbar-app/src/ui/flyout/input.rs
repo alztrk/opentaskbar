@@ -415,9 +415,10 @@ impl FlyoutState<'_> {
         };
         // A tick rebuilds `live_spec("clock")` with the current month; resolving
         // the outcome preserves the month the user navigated to.
+        let animate_close = !matches!(outcome, LiveOutcome::CloseImmediately);
         match resolve_live_outcome(&self.spec, outcome, is_tick) {
             Some(spec) => self.apply_live_spec(spec),
-            None => self.begin_close(),
+            None => self.begin_close_with_animation(animate_close),
         }
         true
     }
@@ -575,6 +576,10 @@ impl FlyoutState<'_> {
     }
 
     pub(crate) fn begin_close(&mut self) {
+        self.begin_close_with_animation(true);
+    }
+
+    fn begin_close_with_animation(&mut self, animate: bool) {
         if self.closing {
             return;
         }
@@ -598,7 +603,8 @@ impl FlyoutState<'_> {
             record_closed(&self.tag);
             self.recorded_close = true;
         }
-        if self.close_from <= 0.0
+        if !animate
+            || self.close_from <= 0.0
             || self.slide_px == 0
             || !FLYOUT_ANIMATIONS_ENABLED.load(Ordering::Relaxed)
         {
