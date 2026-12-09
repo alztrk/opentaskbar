@@ -1140,8 +1140,7 @@ impl WidgetRuntime {
     /// The clock flyout with the reminder panel of the selected day.
     pub(crate) fn calendar_spec(
         &mut self,
-        shown_y: i32,
-        shown_m: u32,
+        shown: (i32, u32),
         selected: Option<(i32, u32, u32)>,
         view: flyout::CalendarView,
         panel: &reminders::ReminderPanel,
@@ -1152,7 +1151,7 @@ impl WidgetRuntime {
         let panel_blocks = (view == flyout::CalendarView::Days)
             .then(|| selected.map(|day| panel.blocks(day, book, settings.clock_24_hour, is_dark)))
             .flatten();
-        Self::build_calendar_spec(shown_y, shown_m, selected, view, book, panel_blocks)
+        Self::build_calendar_spec(shown.0, shown.1, selected, view, book, panel_blocks)
     }
 
     pub(crate) fn build_calendar_spec(

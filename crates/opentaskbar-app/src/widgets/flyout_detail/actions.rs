@@ -1854,8 +1854,14 @@ impl WidgetRuntime {
                 let mut selected: Option<(i32, u32, u32)> = Some((info.year, info.month, info.day));
                 let mut view = flyout::CalendarView::Days;
                 let mut panel = reminders::ReminderPanel::default();
-                let init =
-                    self.calendar_spec(shown_y, shown_m, selected, view, &panel, settings, is_dark);
+                let init = self.calendar_spec(
+                    (shown_y, shown_m),
+                    selected,
+                    view,
+                    &panel,
+                    settings,
+                    is_dark,
+                );
                 show_live!("clock", init, |ev| {
                     match ev {
                         LiveEvent::Click(btn @ (1..=5 | 100..=141)) => match btn {
@@ -1967,11 +1973,14 @@ impl WidgetRuntime {
                             refresh_chip(&self.chip_spec("clock", settings, is_dark));
                         }
                     }
-                    LiveOutcome::Update(
-                        self.calendar_spec(
-                            shown_y, shown_m, selected, view, &panel, settings, is_dark,
-                        ),
-                    )
+                    LiveOutcome::Update(self.calendar_spec(
+                        (shown_y, shown_m),
+                        selected,
+                        view,
+                        &panel,
+                        settings,
+                        is_dark,
+                    ))
                 });
             }
             // Multi-monitor Brightness flyout (Monitorian-style per-monitor sliders + Unison toggle)
