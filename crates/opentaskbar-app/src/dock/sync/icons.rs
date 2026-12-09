@@ -56,14 +56,29 @@ impl DockState {
                 requested.push((sec_src.clone(), sec_candidates, slot.secondary_rep_hwnd));
             }
         }
-        for path in self
+        for pin in self
             .settings
             .user_pinned_background_apps
             .iter()
             .take(self.tray_pin_visuals.len())
         {
-            if !path.is_empty() {
-                requested.push((path.clone(), vec![path.clone()], None));
+            if !pin.is_empty() {
+                let resolved =
+                    tray_host::resolve_pin_path(pin).unwrap_or_else(|| pin.trim().to_owned());
+                let mut candidates = Vec::new();
+                if !resolved.is_empty() && !resolved.starts_with("guid:") {
+                    candidates.push(resolved);
+                }
+                if !pin.starts_with("guid:")
+                    && !candidates
+                        .iter()
+                        .any(|existing| existing.eq_ignore_ascii_case(pin))
+                {
+                    candidates.push(pin.clone());
+                }
+                if !candidates.is_empty() {
+                    requested.push((pin.clone(), candidates, None));
+                }
             }
         }
         for sv in &self.stack_visuals {
@@ -204,6 +219,9 @@ impl DockState {
                     }
                     .or_else(|| {
                         req.candidates.iter().find_map(|c| {
+                            if c.starts_with("guid:") {
+                                return None;
+                            }
                             let path = Path::new(c);
                             // Prefer a real icon from an executable target over the
                             // generic shell "unknown file" (globe) icon.

@@ -1070,7 +1070,7 @@ impl DockState {
                 let edge = self.dock_flyout_edge();
                 self.hide_tooltip_for_flyout();
                 self.hover_flyout_open = true;
-                let result = {
+                let pin_changes = {
                     let _modal_guard = dynamic_island::ModalFlyoutGuard::enter();
                     tray::open_background_apps_flyout(
                         self.hwnd,
@@ -1083,7 +1083,7 @@ impl DockState {
                     )
                 };
                 self.hover_flyout_open = false;
-                if let Some((path, pinned)) = result {
+                for (path, pinned) in pin_changes {
                     self.set_background_pin(&path, pinned);
                 }
                 self.reconcile_pointer_after_interaction();

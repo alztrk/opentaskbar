@@ -2787,6 +2787,8 @@ fn build_tray_flyout_spec(
 }
 
 /// Opens our shared `DockFlyout` for Background Apps with icons, scroll overflow, and right-click menu.
+/// Returns all pin/unpin mutations performed during the session; pin toggles update
+/// the flyout live without closing it so multiple items can be adjusted in one go.
 pub(super) fn open_background_apps_flyout(
     owner_hwnd: usize,
     is_dark: bool,
@@ -2795,22 +2797,26 @@ pub(super) fn open_background_apps_flyout(
     anchor_bottom_y_px: i32,
     edge: flyout::FlyoutEdge,
     pinned_paths: &[String],
-) -> Option<(String, bool)> {
-    let pinned_paths = pinned_paths.to_vec();
+) -> Vec<(String, bool)> {
+    let pinned_paths = Arc::new(Mutex::new(pinned_paths.to_vec()));
     let pins_in_flyout_only = tray_pins_in_flyout_only(settings);
-    let cached = cached_tray_snapshot(&pinned_paths, pins_in_flyout_only);
+    let initial_pins = pinned_paths
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let cached = cached_tray_snapshot(&initial_pins, pins_in_flyout_only);
     let live_rows = Arc::new(Mutex::new(
         cached
             .as_ref()
             .map_or_else(Vec::new, |snap| snap.rows.clone()),
     ));
     let initial_state = cached.map_or(TrayDiscoveryState::Loading, TrayDiscoveryState::Ready);
-    let initial_spec = build_tray_flyout_spec(None, &initial_state, &pinned_paths);
+    let initial_spec = build_tray_flyout_spec(None, &initial_state, &initial_pins);
     let state = Arc::new(Mutex::new(initial_state));
     let update = flyout::LiveUpdateHandle::new();
     flyout::set_next_live_update_handle(Some(update.clone()));
     if !request_tray_snapshot(TraySnapshotRequest {
-        pinned_paths: pinned_paths.clone(),
+        pinned_paths: initial_pins,
         pins_in_flyout_only,
         state: state.clone(),
         update: update.clone(),
@@ -2824,20 +2830,42 @@ pub(super) fn open_background_apps_flyout(
         drop(guard);
         update.notify();
     }
-    let pinned_spec_for = |rows: &[TrayFlyoutRow], index: usize, path: &str| -> Option<String> {
-        let key = rows.get(index).and_then(|row| row.key.as_deref());
-        pinned_paths
-            .iter()
-            .find(|pin| {
-                tray_host::pin_key_matches_path(pin, path)
-                    || key.is_some_and(|key| tray_host::pin_keys_equal(pin, key))
-            })
-            .cloned()
+    let pinned_spec_for =
+        |pins: &[String], rows: &[TrayFlyoutRow], index: usize, path: &str| -> Option<String> {
+            let key = rows.get(index).and_then(|row| row.key.as_deref());
+            pins.iter()
+                .find(|pin| {
+                    tray_host::pin_key_matches_path(pin, path)
+                        || key.is_some_and(|key| tray_host::pin_keys_equal(pin, key))
+                })
+                .cloned()
+        };
+    let toggle_pin_in_place = |pins: &mut Vec<String>,
+                               changes: &mut Vec<(String, bool)>,
+                               rows: &[TrayFlyoutRow],
+                               index: usize,
+                               app: Option<&BackgroundApp>,
+                               path: &str| {
+        let existing = pinned_spec_for(pins, rows, index, path);
+        let was_pinned = existing.is_some();
+        let pin_spec = existing.unwrap_or_else(|| canonical_row_pin_spec(app, path));
+        if was_pinned {
+            pins.retain(|p| {
+                !tray_host::pin_keys_equal(p, &pin_spec)
+                    && !tray_host::pin_key_matches_path(p, path)
+            });
+        } else if !pins.iter().any(|p| {
+            tray_host::pin_keys_equal(p, &pin_spec) || tray_host::pin_key_matches_path(p, path)
+        }) {
+            pins.push(pin_spec.clone());
+        }
+        changes.push((pin_spec, !was_pinned));
     };
 
-    // A Pin/Unpin chosen from the native right-click menu is reported back to
-    // the dock exactly like the row's pin button (same `(spec, add)` shape).
-    let mut right_click_pin: Option<(String, bool)> = None;
+    let pin_changes: Arc<Mutex<Vec<(String, bool)>>> = Arc::new(Mutex::new(Vec::new()));
+    let rc_pins = pinned_paths.clone();
+    let rc_changes = pin_changes.clone();
+    let rc_update = update.clone();
     let mut handle_right_click = |id: u32| -> bool {
         let Some((index, _)) = decode_app_row_id(id) else {
             return false;
@@ -2863,7 +2891,12 @@ pub(super) fn open_background_apps_flyout(
             .map_or(row.path.as_str(), |app| app.exe_path.as_str());
         let live_app = row.app.as_ref();
         let live_hwnd = live_app.map_or(0, |app| app.hwnd);
-        let pinned = pinned_spec_for(&rows, index, exe_path).is_some();
+        let pinned = {
+            let pins = rc_pins
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            pinned_spec_for(&pins, &rows, index, exe_path).is_some()
+        };
 
         // 1) Real Windows notification-icon right-click protocol (exact owner
         // HWND, uID, uCallbackMessage, and version). Works natively for Steam,
@@ -2950,11 +2983,16 @@ pub(super) fn open_background_apps_flyout(
                 );
             }
             if outcome.toggle_pin {
-                let existing = pinned_spec_for(&rows, index, exe_path);
-                let was_pinned = existing.is_some();
-                let pin_spec =
-                    existing.unwrap_or_else(|| canonical_row_pin_spec(live_app, exe_path));
-                right_click_pin = Some((pin_spec, !was_pinned));
+                let mut pins = rc_pins
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut changes = rc_changes
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                toggle_pin_in_place(&mut pins, &mut changes, &rows, index, live_app, exe_path);
+                drop(changes);
+                drop(pins);
+                rc_update.notify();
             }
             return false;
         }
@@ -2982,12 +3020,17 @@ pub(super) fn open_background_apps_flyout(
                 }
             }
             Some(2) => {
-                let existing = pinned_spec_for(&rows, index, exe_path);
-                let was_pinned = existing.is_some();
-                let pin_spec =
-                    existing.unwrap_or_else(|| canonical_row_pin_spec(live_app, exe_path));
-                right_click_pin = Some((pin_spec, !was_pinned));
-                return true;
+                let mut pins = rc_pins
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut changes = rc_changes
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                toggle_pin_in_place(&mut pins, &mut changes, &rows, index, live_app, exe_path);
+                drop(changes);
+                drop(pins);
+                rc_update.notify();
+                return false;
             }
             Some(3) if live_hwnd != 0 && !close_window_if_matching(live_hwnd, pid, exe_path) => {
                 show_action_error(owner_hwnd, &loc::t("ErrorAppGracefulClose"));
@@ -3012,10 +3055,48 @@ pub(super) fn open_background_apps_flyout(
     let live_state = state.clone();
     let live_rows_for_update = live_rows.clone();
     let live_pinned_paths = pinned_paths.clone();
+    let live_pin_changes = pin_changes.clone();
     let mut primary_action: Option<u32> = None;
     let mut primary_generation = None;
     let mut handle_live_update = |ev| match ev {
         flyout::LiveEvent::Click(id) => {
+            if let Some((index, APP_ROW_PIN_OFFSET)) = decode_app_row_id(id) {
+                // Toggle pin in-place without closing the flyout so the user can
+                // pin/unpin multiple tray apps in one go, and keep the row in the
+                // list so an unpinned item can be pinned again immediately.
+                let rows = live_rows_for_update
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone();
+                if let Some(row) = rows.get(index) {
+                    let mut pins = live_pinned_paths
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let mut changes = live_pin_changes
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    toggle_pin_in_place(
+                        &mut pins,
+                        &mut changes,
+                        &rows,
+                        index,
+                        row.app.as_ref(),
+                        &row.path,
+                    );
+                    drop(changes);
+                    let state = live_state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let spec = if let TrayDiscoveryState::Ready(snapshot) = &*state {
+                        build_tray_flyout_spec(Some(snapshot), &state, &pins)
+                    } else {
+                        build_tray_flyout_spec(None, &state, &pins)
+                    };
+                    drop(state);
+                    drop(pins);
+                    return flyout::LiveOutcome::Update(spec);
+                }
+            }
             primary_action = Some(id);
             if let Some((index, APP_ROW_OPEN_OFFSET)) = decode_app_row_id(id) {
                 // Invalidate any earlier worker before looking up the row or
@@ -3051,22 +3132,17 @@ pub(super) fn open_background_apps_flyout(
             let state = live_state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let pins = live_pinned_paths
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let TrayDiscoveryState::Ready(snapshot) = &*state {
                 live_rows_for_update
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .clone_from(&snapshot.rows);
-                flyout::LiveOutcome::Update(build_tray_flyout_spec(
-                    Some(snapshot),
-                    &state,
-                    &live_pinned_paths,
-                ))
+                flyout::LiveOutcome::Update(build_tray_flyout_spec(Some(snapshot), &state, &pins))
             } else {
-                flyout::LiveOutcome::Update(build_tray_flyout_spec(
-                    None,
-                    &state,
-                    &live_pinned_paths,
-                ))
+                flyout::LiveOutcome::Update(build_tray_flyout_spec(None, &state, &pins))
             }
         }
         _ => flyout::LiveOutcome::Close,
@@ -3083,11 +3159,6 @@ pub(super) fn open_background_apps_flyout(
         FlyoutOptions::tray().with_edge(edge),
         &mut handle_live_update,
     );
-    // A Pin/Unpin from the row's native right-click menu takes precedence over
-    // the primary (left-click) action, matching the row pin button's outcome.
-    if let Some(pin) = right_click_pin {
-        return Some(pin);
-    }
     let primary = primary_action.or(match action {
         Some(FlyoutAction::Primary(id)) => Some(id),
         _ => None,
@@ -3096,45 +3167,51 @@ pub(super) fn open_background_apps_flyout(
         Some(1) => pins::launch("taskmgr.exe".to_owned()),
         Some(2) => opentaskbar_shell::taskbar::open_tray_overflow(),
         Some(id) if id >= APP_ROW_ID_BASE => {
-            let (index, action) = decode_app_row_id(id)?;
-            let rows = live_rows
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
-            if let Some(row) = rows.get(index) {
-                let path = row.path.as_str();
-                let app = row.app.as_ref();
-                match action {
-                    APP_ROW_OPEN_OFFSET => {
-                        let generation =
-                            primary_generation.unwrap_or_else(next_activation_generation);
-                        if let Some(app) = app {
-                            activate_or_relaunch(owner_hwnd, app, generation);
-                        } else {
-                            open_pinned_app_for_generation(owner_hwnd, path, generation);
+            if let Some((index, action)) = decode_app_row_id(id) {
+                let rows = live_rows
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone();
+                if let Some(row) = rows.get(index) {
+                    let path = row.path.as_str();
+                    let app = row.app.as_ref();
+                    match action {
+                        APP_ROW_OPEN_OFFSET => {
+                            let generation =
+                                primary_generation.unwrap_or_else(next_activation_generation);
+                            if let Some(app) = app {
+                                activate_or_relaunch(owner_hwnd, app, generation);
+                            } else {
+                                open_pinned_app_for_generation(owner_hwnd, path, generation);
+                            }
                         }
-                    }
-                    APP_ROW_PIN_OFFSET => {
-                        let existing = pinned_spec_for(&rows, index, path);
-                        let was_pinned = existing.is_some();
-                        let pin_spec =
-                            existing.unwrap_or_else(|| canonical_row_pin_spec(app, path));
-                        return Some((pin_spec, !was_pinned));
-                    }
-                    APP_ROW_STOP_OFFSET => {
-                        // Force-terminate: the restored "stop" pill on each row
-                        // with a live process. Reuse the same error path as close.
-                        if let Some(app) = app {
-                            stop_background_app(owner_hwnd, app);
+                        APP_ROW_PIN_OFFSET => {
+                            let mut pins = pinned_paths
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            let mut changes = pin_changes
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            toggle_pin_in_place(&mut pins, &mut changes, &rows, index, app, path);
                         }
+                        APP_ROW_STOP_OFFSET => {
+                            // Force-terminate: the restored "stop" pill on each row
+                            // with a live process. Reuse the same error path as close.
+                            if let Some(app) = app {
+                                stop_background_app(owner_hwnd, app);
+                            }
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 }
             }
         }
         _ => {}
     }
-    None
+    pin_changes
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
 }
 
 #[cfg(test)]
