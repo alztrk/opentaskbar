@@ -421,6 +421,7 @@ unsafe extern "system" fn dock_wnd_proc(
                     clear_escape_click_latch();
                     return 0;
                 }
+                state.clear_keyboard_navigation(true);
                 state.handle_lbutton_down(mx, my);
                 if crate::platform::start_menu_state::is_open() {
                     crate::platform::start_menu_state::on_dock_activated();
@@ -500,6 +501,7 @@ unsafe extern "system" fn dock_wnd_proc(
             }
             let mx = loword_i16(lparam) / state.dpi;
             let my = hiword_i16(lparam) / state.dpi;
+            state.clear_keyboard_navigation(true);
             state.handle_lbutton_down(mx, my);
             // The dock can take focus while WS_EX_NOACTIVATE suppresses the
             // foreground hook; tell WS-B so Start's cached state is refreshed
@@ -526,6 +528,7 @@ unsafe extern "system" fn dock_wnd_proc(
         WM_MBUTTONDOWN => {
             let mx = loword_i16(lparam) / state.dpi;
             let my = hiword_i16(lparam) / state.dpi;
+            state.clear_keyboard_navigation(true);
             state.handle_mbutton_down(mx, my);
             0
         }
@@ -561,6 +564,7 @@ unsafe extern "system" fn dock_wnd_proc(
         WM_RBUTTONDOWN => {
             let mx = loword_i16(lparam) / state.dpi;
             let my = hiword_i16(lparam) / state.dpi;
+            state.clear_keyboard_navigation(true);
             state.disarm_hover_intent();
             state.hover_flyout_pending = None;
             // Hit-test from the press coordinates: a stale hover target after a
@@ -2109,6 +2113,28 @@ impl DockState {
             .find(|cell| cell.token == token)
     }
 
+    /// Ends the active keyboard-navigation session, clearing the focus token and hiding
+    /// the keyboard focus ring. When `preserve_pointer_hover` is `false`, any hover state
+    /// owned by keyboard navigation is also cleared; when `true`, pointer-owned hover stays
+    /// intact so normal mouse interaction continues seamlessly.
+    pub(crate) fn clear_keyboard_navigation(&mut self, preserve_pointer_hover: bool) -> bool {
+        if self.keyboard_focus.is_none() && self.keyboard_hovered_app.is_none() {
+            return false;
+        }
+        self.keyboard_focus = None;
+        if let Some(index) = self.keyboard_hovered_app.take()
+            && !preserve_pointer_hover
+            && self.hovered_idx == Some(index)
+        {
+            self.hovered_idx = None;
+            self.hover_mouse_x = None;
+            self.sync_preview_hover();
+        }
+        self.keyboard_focus_scroll_node.hide();
+        self.keyboard_focus_pill_node.hide();
+        true
+    }
+
     fn set_keyboard_focus_cell(&mut self, cell: Option<layout::ContentCell>, reveal: bool) {
         if let Some(index) = self.keyboard_hovered_app.take()
             && self.hovered_idx == Some(index)
@@ -2153,6 +2179,7 @@ impl DockState {
         let Some(cell) = self.current_keyboard_focus_cell() else {
             return;
         };
+        self.clear_keyboard_navigation(false);
         match cell.item {
             layout::ContentItem::App(index) => self.activate_keyboard_app(index),
             layout::ContentItem::Stack(index) => self.open_stack_flyout(index),
@@ -2397,8 +2424,7 @@ impl DockState {
                     == InputDisposition::PassThrough
                 {
                     self.hide_preview_now();
-                    self.keyboard_focus = None;
-                    self.keyboard_hovered_app = None;
+                    self.clear_keyboard_navigation(false);
                     closed_transient = true;
                 }
                 if closed_transient && self.flyout_focus_return != 0 {
