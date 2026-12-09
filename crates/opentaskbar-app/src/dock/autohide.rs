@@ -968,6 +968,9 @@ impl DockState {
             return false;
         }
         self.target_hidden = hidden;
+        if hidden {
+            self.clear_keyboard_navigation(false);
+        }
         // Native visibility is reconciled by `evaluate_auto_hide_inner`, which
         // every caller invokes immediately after this setter. Keeping the sync
         // here as well would issue duplicate Win32 calls on the same transition.
