@@ -1270,6 +1270,7 @@ impl DockState {
                 &shrinkable,
                 natural - available,
                 self.settings.shrink_priority_bias(),
+                fit,
             )
         };
         if next == self.widget_shrink {

@@ -605,38 +605,66 @@ pub fn move_widget_in_order(
 /// Bluetooth toggle, Bluetooth picker, Night light, and the full-flyout chevron.
 pub const QUICK_SETTINGS_ZONES: u8 = 6;
 
-pub fn quick_settings_zone(rel_x: f32, width: f32) -> u8 {
-    let w = if width.is_finite() && width > 1.0 {
+/// Keep overflow compaction at or above the 216 DIP chip's compact density width.
+pub(crate) const QUICK_SETTINGS_MIN_WIDTH_DIPS: f32 = 177.12;
+
+/// Horizontal spans of the six painted controls, excluding gaps between buttons.
+pub(crate) struct QuickSettingsLayout {
+    pub scale: f32,
+    pub zones: [(f32, f32); QUICK_SETTINGS_ZONES as usize],
+}
+
+pub(crate) fn quick_settings_layout(width: f32) -> QuickSettingsLayout {
+    let width = if width.is_finite() && width > 1.0 {
         width
     } else {
         1.0
     };
+    let gap = 10.0;
+    let pad = 8.0;
+    let icon = 32.0;
+    let chevron = 18.0;
+    let circle = 30.0;
+    let content = (icon + chevron) * 2.0 + gap * 3.0 + circle * 2.0;
+    let scale = (width / (content + pad * 2.0)).min(1.0);
+    let start = (width - content * scale) * 0.5;
+    let mut x = start;
+    let zones = [
+        (icon, 0.0),
+        (chevron, gap),
+        (icon, 0.0),
+        (chevron, gap),
+        (circle, gap),
+        (circle, 0.0),
+    ]
+    .map(|(size, trailing_gap)| {
+        let left = x;
+        let right = left + size * scale;
+        x = right + trailing_gap * scale;
+        (left, right)
+    });
+    QuickSettingsLayout { scale, zones }
+}
+
+pub fn quick_settings_zone(rel_x: f32, width: f32) -> u8 {
     let x = if rel_x.is_finite() {
         rel_x.max(0.0)
     } else {
         0.0
     };
-    let gap = 10.0_f32;
-    let pad = 4.0_f32;
-    let icon_w = 32.0_f32;
-    let chev_w = 18.0_f32;
-    let split_w = icon_w + chev_w;
-    let night_w = 30.0_f32;
-    let up_w = 30.0_f32;
-    let total = split_w * 2.0 + gap * 3.0 + night_w + up_w;
-    let start = ((w - total) * 0.5).max(4.0 + pad);
-    if x < start + icon_w {
-        0
-    } else if x < start + split_w {
-        1
-    } else if x < start + split_w + gap + icon_w {
-        2
-    } else if x < start + split_w + gap + split_w {
-        3
-    } else if x < start + split_w * 2.0 + gap * 2.0 + night_w {
-        4
+    quick_settings_layout(width)
+        .zones
+        .iter()
+        .position(|&(_, right)| x < right)
+        .map_or(QUICK_SETTINGS_ZONES - 1, |i| i as u8)
+}
+
+/// The portrait Quick Settings summary retains its single Wi-Fi toggle action.
+pub(crate) fn widget_direct_click_x(id: &str, rel_x: f32, vertical: bool) -> f32 {
+    if id == "quicksettings" && vertical {
+        0.0
     } else {
-        5
+        rel_x
     }
 }
 

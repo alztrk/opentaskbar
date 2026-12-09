@@ -1161,6 +1161,11 @@ impl DockState {
                     self.hide_tooltip_for_flyout();
                     self.flyout_focus_return = 0;
                 }
+                let rel_x = layout::widget_direct_click_x(
+                    wid,
+                    rel_x,
+                    layout::is_vertical(effective_edge(&self.settings)),
+                );
                 let outcome =
                     self.widget_runtime
                         .handle_direct_click(wid, rel_x, width, &mut self.settings);

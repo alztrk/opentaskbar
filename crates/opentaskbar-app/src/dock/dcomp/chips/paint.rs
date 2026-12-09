@@ -3331,15 +3331,9 @@ impl DcompEngine {
                     draw_card(border_rgb)?;
                     // One segmented surface groups both split radio controls with the
                     // Night light and flyout buttons, matching the Quick Toggles card.
-                    let gap = 10.0_f32;
-                    let pad = 4.0_f32;
-                    let icon_w = 32.0_f32;
-                    let chev_w = 18.0_f32;
-                    let split_w = icon_w + chev_w;
-                    let night_w = 30.0_f32;
-                    let up_w = 30.0_f32;
-                    let total = split_w * 2.0 + gap * 3.0 + night_w + up_w;
-                    let start_x = ((width_dips - total) * 0.5).max(4.0 + pad);
+                    let layout = crate::dock::layout::quick_settings_layout(width_dips);
+                    let scale = layout.scale;
+                    let zones = layout.zones;
                     // Ink of an active split control: the accent pushed towards white
                     // (dark) or black (light), so the icon stands out of its
                     // accent-tinted pill instead of sinking into it.
@@ -3351,7 +3345,7 @@ impl DcompEngine {
                         accent_rgba.darken(0.30)
                     };
                     let active_ink = (active_ink.r, active_ink.g, active_ink.b);
-                    let sz = 32.0_f32.min(height_dips - 10.0);
+                    let sz = (32.0 * scale).min((height_dips - 10.0).max(0.0));
                     let side = sz * 0.5;
                     // No inner container surface: the QS chip paints its pills
                     // directly on the card, like every other widget chip.
@@ -3359,8 +3353,8 @@ impl DcompEngine {
                     // slightly greyer background over the card.)
 
                     for i in 0..2usize {
-                        let x0 = start_x + i as f32 * (split_w + gap);
-                        let x1 = x0 + split_w;
+                        let (x0, split_x) = zones[i * 2];
+                        let (_, x1) = zones[i * 2 + 1];
                         let active = pills.get(i).is_some_and(|(_, active)| *active);
                         let icon_hover = active_sub == Some(if i == 0 { 0 } else { 2 });
                         let chev_hover = active_sub == Some(if i == 0 { 1 } else { 3 });
@@ -3369,8 +3363,8 @@ impl DcompEngine {
 
                         let split_rect = D2D1_ROUNDED_RECT {
                             rect: rect(x0, cy - side, x1, cy + side),
-                            radiusX: 10.0,
-                            radiusY: 10.0,
+                            radiusX: 10.0 * scale,
+                            radiusY: 10.0 * scale,
                         };
                         if active {
                             let fill = color_rgba(
@@ -3386,14 +3380,14 @@ impl DcompEngine {
                             dc.DrawRoundedRectangle(
                                 &split_rect,
                                 &dc.CreateSolidColorBrush(&accent, None)?,
-                                1.2,
+                                1.2 * scale,
                                 None,
                             );
                         } else if icon_hover || chev_hover {
                             let (hx0, hx1) = if icon_hover {
-                                (x0, x0 + icon_w)
+                                (x0, split_x)
                             } else {
-                                (x0 + icon_w, x1)
+                                (split_x, x1)
                             };
                             let hb = dc.CreateSolidColorBrush(
                                 &if is_dark {
@@ -3406,13 +3400,13 @@ impl DcompEngine {
                             dc.FillRoundedRectangle(
                                 &D2D1_ROUNDED_RECT {
                                     rect: rect(
-                                        hx0 + 1.0,
-                                        cy - side + 1.0,
-                                        hx1 - 1.0,
-                                        cy + side - 1.0,
+                                        hx0 + scale,
+                                        cy - side + scale,
+                                        hx1 - scale,
+                                        cy + side - scale,
                                     ),
-                                    radiusX: 9.0,
-                                    radiusY: 9.0,
+                                    radiusX: 9.0 * scale,
+                                    radiusY: 9.0 * scale,
                                 },
                                 &hb,
                             );
@@ -3425,19 +3419,19 @@ impl DcompEngine {
                         let sep_b = dc.CreateSolidColorBrush(&sep, None)?;
                         dc.DrawLine(
                             Vector2 {
-                                X: x0 + icon_w,
-                                Y: cy - side + 6.0,
+                                X: split_x,
+                                Y: cy - side + 6.0 * scale,
                             },
                             Vector2 {
-                                X: x0 + icon_w,
-                                Y: cy + side - 6.0,
+                                X: split_x,
+                                Y: cy + side - 6.0 * scale,
                             },
                             &sep_b,
-                            1.0,
+                            scale,
                             None,
                         );
 
-                        let center = x0 + icon_w * 0.5;
+                        let center = (x0 + split_x) * 0.5;
                         let icon_color = if active {
                             color_rgba(active_ink.0, active_ink.1, active_ink.2, 1.0)
                         } else if is_dark {
@@ -3452,12 +3446,13 @@ impl DcompEngine {
                         };
                         let ib = dc.CreateSolidColorBrush(&icon_color, None)?;
                         if i == 0 {
-                            let oy = cy + 4.8;
+                            let oy = cy + 4.8 * scale;
                             let (a0, a1) = (
                                 -std::f32::consts::FRAC_PI_4 * 3.0,
                                 -std::f32::consts::FRAC_PI_4,
                             );
                             for rad in [3.5_f32, 6.5_f32, 9.5_f32] {
+                                let rad = rad * scale;
                                 let path = self.d2d_factory.CreatePathGeometry()?;
                                 let sink = path.Open()?;
                                 sink.BeginFigure(
@@ -3482,21 +3477,21 @@ impl DcompEngine {
                                 });
                                 sink.EndFigure(D2D1_FIGURE_END_OPEN);
                                 sink.Close()?;
-                                dc.DrawGeometry(&path, &ib, 1.55, Some(&stroke));
+                                dc.DrawGeometry(&path, &ib, 1.55 * scale, Some(&stroke));
                             }
                             dc.FillEllipse(
                                 &D2D1_ELLIPSE {
                                     point: Vector2 { X: center, Y: oy },
-                                    radiusX: 1.05,
-                                    radiusY: 1.05,
+                                    radiusX: 1.05 * scale,
+                                    radiusY: 1.05 * scale,
                                 },
                                 &ib,
                             );
                         } else {
                             let pt = |x: f32, y: f32| {
                                 Vector2 {
-                                    X: center + (x - 12.0) * 0.58,
-                                    Y: cy + (y - 12.0) * 0.58,
+                                    X: center + (x - 12.0) * 0.58 * scale,
+                                    Y: cy + (y - 12.0) * 0.58 * scale,
                                 }
                             };
                             let path = self.d2d_factory.CreatePathGeometry()?;
@@ -3509,7 +3504,7 @@ impl DcompEngine {
                             }
                             sink.EndFigure(D2D1_FIGURE_END_OPEN);
                             sink.Close()?;
-                            dc.DrawGeometry(&path, &ib, 1.55, Some(&stroke));
+                            dc.DrawGeometry(&path, &ib, 1.55 * scale, Some(&stroke));
                         }
                         let chev_color = if chev_hover {
                             pal.text_primary
@@ -3520,18 +3515,18 @@ impl DcompEngine {
                         };
                         draw_glyph(
                             "\u{E76C}",
-                            rect(x0 + icon_w, cy - side, x1, cy + side),
-                            9.5,
+                            rect(split_x, cy - side, x1, cy + side),
+                            9.5 * scale,
                             chev_color,
                             0.92,
                         )?;
                     }
 
-                    let night_center =
-                        start_x + split_w * 2.0 + gap * 2.0 + night_w * 0.5;
+                    let (night_left, night_right) = zones[4];
+                    let night_center = (night_left + night_right) * 0.5;
                     let hov = active_sub == Some(4);
                     let active = pills.get(2).is_some_and(|(_, active)| *active);
-                    let r = night_w * 0.5;
+                    let r = (night_right - night_left) * 0.5;
                     let ell = D2D1_ELLIPSE {
                         point: Vector2 {
                             X: night_center,
@@ -3581,7 +3576,7 @@ impl DcompEngine {
                         color_rgba(0x18, 0x18, 0x1b, if hov { 0.78 } else { 0.36 })
                     };
                     let ib = dc.CreateSolidColorBrush(&moon_color, None)?;
-                    let sc = 0.60_f32;
+                    let sc = 0.60 * scale;
                     let pt = |x: f32, y: f32| {
                         Vector2 {
                             X: night_center + (x - 12.0) * sc,
@@ -3627,22 +3622,20 @@ impl DcompEngine {
                     if active {
                         dc.FillGeometry(&path, &ib, None);
                     } else {
-                        dc.DrawGeometry(&path, &ib, 1.55, Some(&stroke));
+                        dc.DrawGeometry(&path, &ib, 1.55 * scale, Some(&stroke));
                     }
 
-                    let up_center = start_x
-                        + split_w * 2.0
-                        + gap * 3.0
-                        + night_w
-                        + up_w * 0.5;
+                    let (up_left, up_right) = zones[5];
+                    let up_center = (up_left + up_right) * 0.5;
+                    let up_radius = (up_right - up_left) * 0.5;
                     let up_hover = active_sub == Some(5);
                     let up_ell = D2D1_ELLIPSE {
                         point: Vector2 {
                             X: up_center,
                             Y: cy,
                         },
-                        radiusX: up_w * 0.5,
-                        radiusY: up_w * 0.5,
+                        radiusX: up_radius,
+                        radiusY: up_radius,
                     };
                     let up_base = if is_dark {
                         color_rgba(0xff, 0xff, 0xff, 0.05)
@@ -3664,12 +3657,12 @@ impl DcompEngine {
                     draw_glyph(
                         "\u{E70E}",
                         rect(
-                            up_center - up_w * 0.5,
+                            up_left,
                             cy - side,
-                            up_center + up_w * 0.5,
+                            up_right,
                             cy + side,
                         ),
-                        9.5,
+                        9.5 * scale,
                         if up_hover {
                             pal.text_primary
                         } else {

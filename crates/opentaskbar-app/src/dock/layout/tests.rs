@@ -2232,7 +2232,7 @@ fn widget_order_is_canonical_and_case_insensitive() {
 }
 
 #[test]
-fn quick_settings_has_four_equal_zones_with_the_chevron_last() {
+fn quick_settings_has_six_zones_with_the_chevron_last() {
     assert_eq!(quick_settings_zone(0.0, 216.0), 0);
     assert_eq!(quick_settings_zone(20.0, 216.0), 0);
     assert_eq!(quick_settings_zone(54.0, 216.0), 1);
@@ -2242,6 +2242,51 @@ fn quick_settings_has_four_equal_zones_with_the_chevron_last() {
     assert_eq!(quick_settings_zone(185.0, 216.0), 5);
     assert_eq!(quick_settings_zone(500.0, 216.0), 5);
     assert_eq!(quick_settings_zone(-5.0, 216.0), 0);
+}
+
+#[test]
+fn quick_settings_controls_fit_and_remain_clickable_when_narrowed() {
+    // Normal, compact, automatic overflow compaction and a narrow island chip.
+    for width in [216.0, 177.12, 181.44, 148.78, 80.0] {
+        let layout = quick_settings_layout(width);
+        let zones = layout.zones;
+        assert!(zones[0].0 > 0.0);
+        assert!(zones[5].1 < width);
+        for (index, (left, right)) in zones.into_iter().enumerate() {
+            assert!(right > left);
+            assert_eq!(
+                quick_settings_zone((left + right) * 0.5, width),
+                index as u8
+            );
+            if index > 0 {
+                assert!(left >= zones[index - 1].1);
+            }
+        }
+    }
+
+    let full = quick_settings_layout(216.0);
+    assert_eq!(full.scale, 1.0);
+    assert_eq!(
+        full.zones,
+        [
+            (13.0, 45.0),
+            (45.0, 63.0),
+            (73.0, 105.0),
+            (105.0, 123.0),
+            (133.0, 163.0),
+            (173.0, 203.0)
+        ]
+    );
+}
+
+#[test]
+fn portrait_quick_settings_keeps_its_single_wifi_action() {
+    for x in [1.0, 19.0, 37.0] {
+        let rel_x = widget_direct_click_x("quicksettings", x, true);
+        assert_eq!(quick_settings_zone(rel_x, 38.0), 0);
+        assert_eq!(widget_direct_click_x("quicksettings", x, false), x);
+        assert_eq!(widget_direct_click_x("weather", x, true), x);
+    }
 }
 
 #[test]
