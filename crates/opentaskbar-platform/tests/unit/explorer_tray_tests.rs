@@ -51,7 +51,12 @@ fn short_localized_tray_tooltip_matches_its_exact_label() {
     assert_eq!(keys.rank(" 微信"), Some(MatchRank::Tooltip));
     assert_eq!(keys.rank("微"), None);
     assert_eq!(keys.rank("微信支付"), None);
-    assert_eq!(MatchKeys::new(&target(None, "微信", "")).rank("微信"), None);
+    // A two-character CJK name is already app-specific (火绒, 迅雷, 微信),
+    // so it matches as a name key too; ties are still rejected below.
+    assert_eq!(
+        MatchKeys::new(&target(None, "微信", "")).rank("微信"),
+        Some(MatchRank::Name)
+    );
     assert_eq!(
         select_unique_match(&[keys.rank("微信"), keys.rank("微信")]),
         None
