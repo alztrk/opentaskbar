@@ -665,9 +665,11 @@ impl DockState {
             // or pill-width delta. `on_opened` resolves it through the clicked dock.
             let anchor = self.shell_button_screen_anchor(ShellButton::Start);
             start_menu_state::note_press_with_owner(now, self.hwnd, anchor);
-            let was_open = start_menu_state::is_open()
-                || start_menu_state::was_open_at_press(now)
-                || opentaskbar_shell::flyout_reposition::find_start_window().is_some();
+            // Avoid synchronous full-system `EnumProcesses` (`find_start_window`)
+            // on `WM_LBUTTONDOWN`, which freezes the dock UI thread on Windows 10
+            // and causes capture loss. `start_menu_state` tracks Start via hooks
+            // and a lightweight live check.
+            let was_open = start_menu_state::is_open() || start_menu_state::was_open_at_press(now);
             self.pressed_shell_start_was_open = was_open;
             if !was_open {
                 let foreground = unsafe { GetForegroundWindow() } as usize;

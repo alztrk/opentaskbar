@@ -1163,15 +1163,15 @@ fn monitor_while_open(
                             locked_panel = observed_panel;
                             automation = None;
                         }
-                        let moved = {
+                        let can_move = {
                             let _queue = reposition_queue(FlyoutKind::Start);
-                            if cancelled(FlyoutKind::Start, token, writer_token)
-                                || !is_valid_hwnd(hwnd)
-                            {
-                                return;
-                            }
-                            apply_position(hwnd, x, y)
+                            !cancelled(FlyoutKind::Start, token, writer_token)
+                                && is_valid_hwnd(hwnd)
                         };
+                        if !can_move {
+                            return;
+                        }
+                        let moved = apply_position(hwnd, x, y);
                         if moved && canvas {
                             canvas_moved = true;
                             remember_moved_canvas(hwnd, pid, original);
@@ -1223,15 +1223,15 @@ fn monitor_while_open(
                             PlacementStep::RollbackAndRetry | PlacementStep::RollbackAndStop
                         );
                         if rolls_back {
-                            let rolled_back = {
+                            let can_rollback = {
                                 let _queue = reposition_queue(FlyoutKind::Start);
-                                if cancelled(FlyoutKind::Start, token, writer_token)
-                                    || !is_valid_hwnd(hwnd)
-                                {
-                                    return;
-                                }
-                                apply_position(hwnd, original.0, original.1)
+                                !cancelled(FlyoutKind::Start, token, writer_token)
+                                    && is_valid_hwnd(hwnd)
                             };
+                            if !can_rollback {
+                                return;
+                            }
+                            let rolled_back = apply_position(hwnd, original.0, original.1);
                             if !rolled_back {
                                 log::info("StartAnchor rollback SetWindowPos failed.");
                             }
@@ -1274,15 +1274,15 @@ fn monitor_while_open(
                     let target =
                         regrouped.target_host_origin(StartPlacement { work, ..placement }, dpi);
                     if panel_target_within_work_bounds(work, target, regrouped) {
-                        let moved = {
+                        let can_move = {
                             let _queue = reposition_queue(FlyoutKind::Start);
-                            if cancelled(FlyoutKind::Start, token, writer_token)
-                                || !is_valid_hwnd(hwnd)
-                            {
-                                return;
-                            }
-                            apply_position(hwnd, target.0, target.1)
+                            !cancelled(FlyoutKind::Start, token, writer_token)
+                                && is_valid_hwnd(hwnd)
                         };
+                        if !can_move {
+                            return;
+                        }
+                        let moved = apply_position(hwnd, target.0, target.1);
                         if moved {
                             locked_panel = Some(regrouped);
                             canvas_moved = true;

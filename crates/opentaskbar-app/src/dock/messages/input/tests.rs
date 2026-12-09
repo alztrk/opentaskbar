@@ -90,3 +90,61 @@ fn click_handlers_hit_test_the_click_point_in_both_down_and_up() {
         "left press must not rely on the WM_MOUSEMOVE hover snapshot"
     );
 }
+
+#[test]
+fn shell_press_spring_settles_below_one_without_spinning() {
+    let mut scale = 1.0_f32;
+    let mut vel = 0.0_f32;
+    let mut settled = false;
+    for _ in 0..120 {
+        let (next, next_vel, is_settled) =
+            crate::dock::layout::step_spring_with(scale, 0.92, vel, 0.016, 1.10, 420.0, 40.0);
+        scale = next;
+        vel = next_vel;
+        if is_settled {
+            settled = true;
+            break;
+        }
+    }
+    assert!(settled, "press spring must settle at target 0.92");
+    assert!((scale - 0.92).abs() < 0.005);
+}
+
+#[test]
+fn start_press_avoids_sync_process_scan_and_capture_loss_clears_pressed_shell() {
+    let input = include_str!("../input.rs");
+    let press = input
+        .split("pub(crate) fn press_shell_button")
+        .nth(1)
+        .expect("press_shell_button")
+        .split("pub(crate) fn handle_lbutton_down")
+        .next()
+        .unwrap_or_default();
+    assert!(
+        !press.contains("find_start_window("),
+        "WM_LBUTTONDOWN must not synchronously scan all processes via find_start_window"
+    );
+
+    let wndproc = include_str!("../wndproc.rs");
+    let capture = wndproc
+        .split("WM_CAPTURECHANGED =>")
+        .nth(1)
+        .expect("WM_CAPTURECHANGED")
+        .split("WM_RBUTTONUP =>")
+        .next()
+        .unwrap_or_default();
+    assert!(
+        capture.contains("state.pressed_shell.take()"),
+        "WM_CAPTURECHANGED must clear pressed_shell so shell press animations cannot spin forever"
+    );
+
+    let visual = include_str!("../../visual.rs");
+    let vsync = visual
+        .split("let hr = unsafe { DwmFlush() };")
+        .nth(1)
+        .expect("DwmFlush check in dock-vsync");
+    assert!(
+        vsync.contains("Duration::from_millis(16)"),
+        "dock-vsync must sleep when DwmFlush fails or returns immediately"
+    );
+}

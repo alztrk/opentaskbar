@@ -592,7 +592,21 @@ unsafe extern "system" fn dock_wnd_proc(
                 if state.scroll_pan.take().is_some() {
                     changed = true;
                 }
+                if state.pressed_shell.take().is_some()
+                    || state.pressed_idx.take().is_some()
+                    || state.pressed_stack.take().is_some()
+                    || state.pressed_widget.take().is_some()
+                    || state.pressed_scroll.take().is_some()
+                    || state.pressed_tray_pin.take().is_some()
+                    || std::mem::take(&mut state.pressed_tray)
+                    || std::mem::take(&mut state.pressed_bin)
+                {
+                    state.pressed_shell_start_was_open = false;
+                    state.pressed_shell_search_was_open = false;
+                    changed = true;
+                }
                 if changed {
+                    state.ensure_animation();
                     state.evaluate_auto_hide();
                     state.update_visuals();
                 }

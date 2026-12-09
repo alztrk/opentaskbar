@@ -123,8 +123,13 @@ impl DockState {
                     }
                     let fps = target_fps.load(Ordering::Relaxed);
                     if fps == 0 {
-                        unsafe {
-                            let _ = DwmFlush();
+                        let flush_start = Instant::now();
+                        let hr = unsafe { DwmFlush() };
+                        // If DwmFlush fails (e.g. DWM composition unavailable, RDP/VM,
+                        // secure desktop) or returns immediately without waiting for VBlank,
+                        // sleep one frame interval so this thread never spins at 100% of a core.
+                        if hr != 0 || flush_start.elapsed() < Duration::from_millis(2) {
+                            std::thread::sleep(Duration::from_millis(16));
                         }
                     } else {
                         std::thread::sleep(Duration::from_nanos(
@@ -465,14 +470,12 @@ impl DockState {
 
         for kind in ShellButton::ALL {
             let i = kind.index();
-            let scale_target = if !fisheye_on
-                || (kind == ShellButton::Start
-                    && layout::start_strip_group(&self.settings) != layout::StartStripGroup::Head)
-            {
-                1.0
+            let scale_target = if self.pressed_shell == Some(kind) {
+                0.92
+            } else if self.hovered_shell == Some(kind) {
+                1.07
             } else {
-                let center = self.shell_center_x_with(kind, &rest_sm, true);
-                self.target_scale_with(center, &budget)
+                1.0
             };
             if (self.shell_scales[i] - scale_target).abs() >= 0.004
                 || self.shell_velocities[i].abs() >= 0.02
