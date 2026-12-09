@@ -42,7 +42,20 @@ fn match_keys_normalize_and_drop_generic_or_duplicate_labels() {
     assert_eq!(keys.names, vec!["steam".to_owned()]);
 
     let generic = MatchKeys::new(&target(Some("ok"), "Go", r"C:\x\ab.exe"));
-    assert!(generic.is_empty(), "labels under three chars never match");
+    assert!(generic.is_empty(), "short generic Latin labels never match");
+}
+
+#[test]
+fn short_localized_tray_tooltip_matches_its_exact_label() {
+    let keys = MatchKeys::new(&target(Some("微信"), "Weixin", r"C:\Apps\Weixin.exe"));
+    assert_eq!(keys.rank(" 微信"), Some(MatchRank::Tooltip));
+    assert_eq!(keys.rank("微"), None);
+    assert_eq!(keys.rank("微信支付"), None);
+    assert_eq!(MatchKeys::new(&target(None, "微信", "")).rank("微信"), None);
+    assert_eq!(
+        select_unique_match(&[keys.rank("微信"), keys.rank("微信")]),
+        None
+    );
 }
 
 #[test]

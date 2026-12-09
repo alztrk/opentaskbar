@@ -48,16 +48,17 @@ use windows::Win32::Foundation::HWND as WinHwnd;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationElement, IUIAutomationElement3,
-    TreeScope_Descendants, UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId,
-    UIA_ClassNamePropertyId, UIA_ControlTypePropertyId, UIA_IsOffscreenPropertyId,
-    UIA_NamePropertyId,
+    IUIAutomationInvokePattern, TreeScope_Descendants, UIA_BoundingRectanglePropertyId,
+    UIA_ButtonControlTypeId, UIA_ClassNamePropertyId, UIA_ControlTypePropertyId,
+    UIA_InvokePatternId, UIA_IsOffscreenPropertyId, UIA_NamePropertyId,
 };
 use windows::core::Interface;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, MONITOR_DEFAULTTONULL, MonitorFromPoint};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, EnumChildWindows, FindWindowExW, GetClassNameW, GetClientRect,
-    GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_RBUTTONDOWN, WM_RBUTTONUP,
 };
 
 use crate::com::ComApartment;
@@ -68,10 +69,11 @@ use crate::win32_helpers::{pt_in_rect, wide};
 pub const FORWARD_TIMEOUT: Duration = Duration::from_millis(2_500);
 /// UIA connection/transaction timeout, kept below [`FORWARD_TIMEOUT`].
 const UIA_TIMEOUT_MS: u32 = 1_500;
-/// Labels shorter than this are too generic to identify a tray icon.
+/// Minimum name length; exact non-Latin tooltips can be shorter.
 const MIN_KEY_CHARS: usize = 3;
 /// `MK_RBUTTON` key-state flag for the synthesized `WM_RBUTTONDOWN`.
 const MK_RBUTTON: usize = 0x0002;
+const MK_LBUTTON: usize = 0x0001;
 
 const TASKBAR_CLASS: &str = "Shell_TrayWnd";
 const TRAY_NOTIFY_CLASS: &str = "TrayNotifyWnd";
@@ -100,7 +102,7 @@ pub struct ExplorerTrayTarget<'a> {
 pub enum ExplorerTrayForward {
     /// Explorer received a UIA `ShowContextMenu` request for the matched XAML button.
     MenuRequested,
-    /// A classic tray toolbar received a targeted right-click on the matched button.
+    /// A matched tray button received a targeted activation or mouse click.
     ClickPosted,
     /// The matched target began handling the request before the wait expired.
     /// The caller must keep the flyout and must not open a competing fallback.
@@ -194,7 +196,7 @@ impl MatchKeys {
         let tooltip = target
             .tooltip
             .map(normalize_label)
-            .filter(|key| is_specific(key));
+            .filter(|key| is_specific(key) || is_short_localized_tooltip(key));
         let stem = Path::new(target.exe_path)
             .file_stem()
             .and_then(OsStr::to_str)
@@ -234,6 +236,10 @@ impl MatchKeys {
 
 fn is_specific(key: &str) -> bool {
     key.chars().count() >= MIN_KEY_CHARS
+}
+
+fn is_short_localized_tooltip(key: &str) -> bool {
+    key.chars().count() == 2 && key.chars().all(|ch| !ch.is_ascii() && ch.is_alphanumeric())
 }
 
 /// Case-folded label with all whitespace runs (including newlines) collapsed.
@@ -553,7 +559,12 @@ fn client_rect_on_screen(hwnd: HWND) -> Option<RECT> {
     })
 }
 
-fn post_toolbar_right_click(toolbars: &[usize], center: POINT) -> ExplorerTrayForward {
+fn post_toolbar_click(toolbars: &[usize], center: POINT, primary: bool) -> ExplorerTrayForward {
+    let (down, up, key) = if primary {
+        (WM_LBUTTONDOWN, WM_LBUTTONUP, MK_LBUTTON)
+    } else {
+        (WM_RBUTTONDOWN, WM_RBUTTONUP, MK_RBUTTON)
+    };
     for &toolbar in toolbars {
         let toolbar = toolbar as HWND;
         let Some(local) =
@@ -565,8 +576,8 @@ fn post_toolbar_right_click(toolbars: &[usize], center: POINT) -> ExplorerTrayFo
         // SAFETY: plain same-integrity message posts to Explorer's verified
         // tray toolbar; no pointers cross the process boundary.
         let posted = unsafe {
-            PostMessageW(toolbar, WM_RBUTTONDOWN, MK_RBUTTON, lparam) != 0
-                && PostMessageW(toolbar, WM_RBUTTONUP, 0, lparam) != 0
+            PostMessageW(toolbar, down, key, lparam) != 0
+                && PostMessageW(toolbar, up, 0, lparam) != 0
         };
         return if posted {
             ExplorerTrayForward::ClickPosted
@@ -612,6 +623,8 @@ fn find_and_forward(
     keys: &MatchKeys,
     target_pid: u32,
     dispatch_state: &AtomicU8,
+    primary: bool,
+    is_current: &impl Fn() -> bool,
 ) -> ExplorerTrayForward {
     let Some(_apartment) = ComApartment::mta() else {
         return ExplorerTrayForward::Unavailable;
@@ -655,7 +668,7 @@ fn find_and_forward(
             Some(center)
         }
     };
-    if dispatch_state.load(Ordering::Acquire) != FORWARD_PENDING {
+    if !is_current() || dispatch_state.load(Ordering::Acquire) != FORWARD_PENDING {
         return ExplorerTrayForward::Unavailable;
     }
     // Explorer forwards the click to the app, which then opens its popup menu;
@@ -672,12 +685,26 @@ fn find_and_forward(
         }
     }
     match button.kind {
+        TrayHostKind::Xaml if primary => {
+            // SAFETY: The matched button and pattern are owned by this COM apartment.
+            let invoked = unsafe {
+                element
+                    .GetCurrentPattern(UIA_InvokePatternId)
+                    .and_then(|pattern| pattern.cast::<IUIAutomationInvokePattern>())
+                    .and_then(|pattern| pattern.Invoke())
+            };
+            if invoked.is_ok() {
+                ExplorerTrayForward::ClickPosted
+            } else {
+                ExplorerTrayForward::Unavailable
+            }
+        }
         TrayHostKind::Xaml => request_context_menu(element),
         TrayHostKind::Classic => {
             let Some(center) = classic_center else {
                 return ExplorerTrayForward::NotFound;
             };
-            post_toolbar_right_click(&tray.toolbars, center)
+            post_toolbar_click(&tray.toolbars, center, primary)
         }
     }
 }
@@ -689,6 +716,22 @@ fn find_and_forward(
 /// Blocks for at most [`FORWARD_TIMEOUT`]. Anything but a forwarded outcome
 /// means the caller should continue with its own fallbacks.
 pub fn forward_explorer_tray_context_menu(target: &ExplorerTrayTarget<'_>) -> ExplorerTrayForward {
+    forward_explorer_tray(target, false, || true)
+}
+
+/// Invokes the uniquely matched native Explorer notification icon.
+pub fn forward_explorer_tray_primary_activation(
+    target: &ExplorerTrayTarget<'_>,
+    is_current: impl Fn() -> bool + Send + 'static,
+) -> ExplorerTrayForward {
+    forward_explorer_tray(target, true, is_current)
+}
+
+fn forward_explorer_tray(
+    target: &ExplorerTrayTarget<'_>,
+    primary: bool,
+    is_current: impl Fn() -> bool + Send + 'static,
+) -> ExplorerTrayForward {
     let keys = MatchKeys::new(target);
     if keys.is_empty() {
         return ExplorerTrayForward::NotFound;
@@ -703,7 +746,14 @@ pub fn forward_explorer_tray_context_menu(target: &ExplorerTrayTarget<'_>) -> Ex
     let spawned = std::thread::Builder::new()
         .name("opentaskbar-explorer-tray".to_owned())
         .spawn(move || {
-            let outcome = find_and_forward(&tray, &keys, target_pid, &worker_dispatch_state);
+            let outcome = find_and_forward(
+                &tray,
+                &keys,
+                target_pid,
+                &worker_dispatch_state,
+                primary,
+                &is_current,
+            );
             // The caller may have stopped waiting; a closed channel is expected then.
             let _: Result<(), _> = sender.send(outcome);
         });
