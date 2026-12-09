@@ -186,6 +186,12 @@ impl DockState {
                 // external focus changes instead of waiting for `TIMER_POLL`.
                 self.note_external_foreground();
                 let mut changed = self.sync_slots(true);
+                if target_hwnd != 0
+                    && target_hwnd != self.hwnd
+                    && self.clear_keyboard_navigation(false)
+                {
+                    changed = true;
+                }
                 // A queued activation can be stale by the time it is handled.
                 // SAFETY: GetForegroundWindow only reads the live foreground HWND.
                 if target_hwnd != unsafe { GetForegroundWindow() } as usize {

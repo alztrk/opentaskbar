@@ -54,8 +54,11 @@ impl DockState {
     pub(crate) fn handle_mouse_move(&mut self, mx: f32, my: f32) {
         let axis = layout::axis_for_edge(effective_edge(&self.settings));
         let main = axis.main_coordinate(mx, my);
-        self.keyboard_hovered_app = None;
+        let cleared_keyboard_nav = self.clear_keyboard_navigation(true);
         self.pointer_over_content = self.hit_test_dips(mx, my);
+        if cleared_keyboard_nav {
+            self.update_visuals();
+        }
         self.sync_input_region();
         if !self.tracking_mouse {
             let mut tme = TRACKMOUSEEVENT {

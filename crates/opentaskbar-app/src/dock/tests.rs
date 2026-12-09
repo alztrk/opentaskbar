@@ -1199,6 +1199,35 @@ fn dock_hotkey_starts_keyboard_navigation_not_focus_mode_toggle() {
 }
 
 #[test]
+fn keyboard_navigation_exits_on_pointer_foreground_activation_and_hide() {
+    let wndproc = include_str!("messages/wndproc.rs");
+    let input = include_str!("messages/input.rs");
+    let hooks = include_str!("messages/hooks.rs");
+    let autohide = include_str!("autohide.rs");
+
+    assert!(
+        wndproc.contains("pub(crate) fn clear_keyboard_navigation"),
+        "shared keyboard-navigation exit path must exist"
+    );
+    assert!(
+        input.contains("self.clear_keyboard_navigation(true)"),
+        "pointer movement over the dock must clear keyboard navigation while preserving pointer hover"
+    );
+    assert!(
+        wndproc.contains("state.clear_keyboard_navigation(true)"),
+        "pointer button presses must clear keyboard navigation"
+    );
+    assert!(
+        hooks.contains("self.clear_keyboard_navigation(false)"),
+        "external foreground changes must clear keyboard navigation"
+    );
+    assert!(
+        autohide.contains("self.clear_keyboard_navigation(false)"),
+        "hiding the dock must clear keyboard navigation"
+    );
+}
+
+#[test]
 fn gesture_timers_and_input_guards_are_wired_to_their_policies() {
     let src = concat!(
         include_str!("metrics.rs"),
