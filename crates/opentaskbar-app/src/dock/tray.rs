@@ -1497,7 +1497,9 @@ fn activate_or_relaunch(app: &BackgroundApp) {
         let window = tracker::find_app_window(app.pid);
         // SAFETY: read-only visibility query on a window of the matched process.
         let has_visible_window = window.is_some_and(|w| unsafe { IsWindowVisible(w as HWND) } != 0);
-        if !has_visible_window && activate_qt_tray_icon(app.pid) {
+        if !has_visible_window
+            && (forward_explorer_tray_click(app) || activate_qt_tray_icon(app.pid))
+        {
             return;
         }
         if let Some(window) = window {
@@ -1747,6 +1749,20 @@ fn matching_live_tray_icon<'a>(
 /// Callers move the app's popup menu next to the Dock click afterwards.
 fn forward_explorer_tray_menu(app: &BackgroundApp) -> bool {
     explorer_tray::forward_explorer_tray_context_menu(&ExplorerTrayTarget {
+        tooltip: app.tooltip.as_deref(),
+        name: &app.name,
+        exe_path: &app.exe_path,
+        pid: app.pid,
+    })
+    .is_forwarded()
+}
+
+/// Forwards a left-click to the app's button in Explorer's real notification
+/// area through UI Automation (`Invoke` on XAML, `WM_LBUTTON*` on Classic) so
+/// tray-first apps (EarTrumpet, PowerToys, KeePassXC, etc.) run their native
+/// tray activation handler instead of falling back to `ShowWindow` / relaunch.
+fn forward_explorer_tray_click(app: &BackgroundApp) -> bool {
+    explorer_tray::forward_explorer_tray_click(&ExplorerTrayTarget {
         tooltip: app.tooltip.as_deref(),
         name: &app.name,
         exe_path: &app.exe_path,

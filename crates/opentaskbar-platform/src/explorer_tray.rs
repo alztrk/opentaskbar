@@ -48,16 +48,17 @@ use windows::Win32::Foundation::HWND as WinHwnd;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationElement, IUIAutomationElement3,
-    TreeScope_Descendants, UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId,
-    UIA_ClassNamePropertyId, UIA_ControlTypePropertyId, UIA_IsOffscreenPropertyId,
-    UIA_NamePropertyId,
+    IUIAutomationInvokePattern, TreeScope_Descendants, UIA_BoundingRectanglePropertyId,
+    UIA_ButtonControlTypeId, UIA_ClassNamePropertyId, UIA_ControlTypePropertyId,
+    UIA_InvokePatternId, UIA_IsOffscreenPropertyId, UIA_NamePropertyId,
 };
 use windows::core::Interface;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, MONITOR_DEFAULTTONULL, MonitorFromPoint};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, EnumChildWindows, FindWindowExW, GetClassNameW, GetClientRect,
-    GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_RBUTTONDOWN, WM_RBUTTONUP,
 };
 
 use crate::com::ComApartment;
@@ -68,8 +69,11 @@ use crate::win32_helpers::{pt_in_rect, wide};
 pub const FORWARD_TIMEOUT: Duration = Duration::from_millis(2_500);
 /// UIA connection/transaction timeout, kept below [`FORWARD_TIMEOUT`].
 const UIA_TIMEOUT_MS: u32 = 1_500;
-/// Labels shorter than this are too generic to identify a tray icon.
+/// Labels shorter than this are too generic to identify a tray icon (except CJK
+/// ideograph names where 2 characters are already app-specific, e.g. "火绒", "迅雷").
 const MIN_KEY_CHARS: usize = 3;
+/// `MK_LBUTTON` key-state flag for the synthesized `WM_LBUTTONDOWN`.
+const MK_LBUTTON: usize = 0x0001;
 /// `MK_RBUTTON` key-state flag for the synthesized `WM_RBUTTONDOWN`.
 const MK_RBUTTON: usize = 0x0002;
 
@@ -170,9 +174,19 @@ impl TrayHostKind {
     }
 }
 
+/// Which user interaction to forward to Explorer's matched notification button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExplorerTrayAction {
+    ContextMenu,
+    Invoke,
+}
+
 /// Strength of a label match; higher variants win.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum MatchRank {
+    /// A name key appears as a standalone word (or CJK substring) inside the
+    /// button label (`"Microsoft PowerToys"` for `powertoys`, `"火绒安全"` for `火绒`).
+    Contains,
     /// The button's first line starts with a name key at a word boundary
     /// (`"Steam - Online"` for `steam`).
     Prefix,
@@ -225,15 +239,34 @@ impl MatchKeys {
         if self.names.iter().any(|key| *key == head || *key == full) {
             return Some(MatchRank::Name);
         }
+        if self.names.iter().any(|key| starts_with_word(&head, key)) {
+            return Some(MatchRank::Prefix);
+        }
         self.names
             .iter()
-            .any(|key| starts_with_word(&head, key))
-            .then_some(MatchRank::Prefix)
+            .any(|key| contains_word(&full, key))
+            .then_some(MatchRank::Contains)
     }
 }
 
+fn is_cjk(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x3040..=0x30FF // Hiragana / Katakana
+            | 0x3400..=0x4DBF // CJK Unified Ideographs Extension A
+            | 0x4E00..=0x9FFF // CJK Unified Ideographs
+            | 0xAC00..=0xD7AF // Hangul Syllables
+            | 0xF900..=0xFAFF // CJK Compatibility Ideographs
+    )
+}
+
+fn has_cjk(key: &str) -> bool {
+    key.chars().any(is_cjk)
+}
+
 fn is_specific(key: &str) -> bool {
-    key.chars().count() >= MIN_KEY_CHARS
+    let len = key.chars().count();
+    len >= MIN_KEY_CHARS || (len >= 2 && has_cjk(key))
 }
 
 /// Case-folded label with all whitespace runs (including newlines) collapsed.
@@ -252,9 +285,40 @@ fn first_line(text: &str) -> &str {
 }
 
 fn starts_with_word(text: &str, prefix: &str) -> bool {
-    text.strip_prefix(prefix)
-        .and_then(|rest| rest.chars().next())
-        .is_some_and(|next| !next.is_alphanumeric())
+    let Some(rest) = text.strip_prefix(prefix) else {
+        return false;
+    };
+    let Some(next) = rest.chars().next() else {
+        return false;
+    };
+    !next.is_alphanumeric() || is_cjk(next) || prefix.chars().last().is_some_and(is_cjk)
+}
+
+fn contains_word(text: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    if has_cjk(needle) {
+        return text.contains(needle);
+    }
+    let mut start = 0;
+    while let Some(offset) = text[start..].find(needle) {
+        let idx = start + offset;
+        let end = idx + needle.len();
+        let left_ok = text[..idx]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric() || is_cjk(c));
+        let right_ok = text[end..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_alphanumeric() || is_cjk(c));
+        if left_ok && right_ok {
+            return true;
+        }
+        start = idx + needle.chars().next().map_or(1, char::len_utf8);
+    }
+    false
 }
 
 /// Index of the single best-ranked candidate; `None` when nothing matched or
@@ -538,6 +602,21 @@ fn request_context_menu(element: &IUIAutomationElement) -> ExplorerTrayForward {
     }
 }
 
+fn request_invoke(element: &IUIAutomationElement) -> ExplorerTrayForward {
+    // SAFETY: UIA pattern lookup and Invoke on a live element owned by this apartment.
+    let Ok(pattern) =
+        (unsafe { element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) })
+    else {
+        return ExplorerTrayForward::Unavailable;
+    };
+    // SAFETY: `pattern` is a live `IUIAutomationInvokePattern` COM interface.
+    if unsafe { pattern.Invoke() }.is_ok() {
+        ExplorerTrayForward::ClickPosted
+    } else {
+        ExplorerTrayForward::Unavailable
+    }
+}
+
 fn client_rect_on_screen(hwnd: HWND) -> Option<RECT> {
     let mut client = RECT::default();
     let mut origin = POINT { x: 0, y: 0 };
@@ -553,7 +632,15 @@ fn client_rect_on_screen(hwnd: HWND) -> Option<RECT> {
     })
 }
 
-fn post_toolbar_right_click(toolbars: &[usize], center: POINT) -> ExplorerTrayForward {
+fn post_toolbar_click(
+    toolbars: &[usize],
+    center: POINT,
+    action: ExplorerTrayAction,
+) -> ExplorerTrayForward {
+    let (down_msg, down_wparam, up_msg) = match action {
+        ExplorerTrayAction::ContextMenu => (WM_RBUTTONDOWN, MK_RBUTTON, WM_RBUTTONUP),
+        ExplorerTrayAction::Invoke => (WM_LBUTTONDOWN, MK_LBUTTON, WM_LBUTTONUP),
+    };
     for &toolbar in toolbars {
         let toolbar = toolbar as HWND;
         let Some(local) =
@@ -565,8 +652,8 @@ fn post_toolbar_right_click(toolbars: &[usize], center: POINT) -> ExplorerTrayFo
         // SAFETY: plain same-integrity message posts to Explorer's verified
         // tray toolbar; no pointers cross the process boundary.
         let posted = unsafe {
-            PostMessageW(toolbar, WM_RBUTTONDOWN, MK_RBUTTON, lparam) != 0
-                && PostMessageW(toolbar, WM_RBUTTONUP, 0, lparam) != 0
+            PostMessageW(toolbar, down_msg, down_wparam, lparam) != 0
+                && PostMessageW(toolbar, up_msg, 0, lparam) != 0
         };
         return if posted {
             ExplorerTrayForward::ClickPosted
@@ -611,6 +698,7 @@ fn find_and_forward(
     tray: &ExplorerTray,
     keys: &MatchKeys,
     target_pid: u32,
+    action: ExplorerTrayAction,
     dispatch_state: &AtomicU8,
 ) -> ExplorerTrayForward {
     let Some(_apartment) = ComApartment::mta() else {
@@ -672,23 +760,23 @@ fn find_and_forward(
         }
     }
     match button.kind {
-        TrayHostKind::Xaml => request_context_menu(element),
+        TrayHostKind::Xaml => match action {
+            ExplorerTrayAction::ContextMenu => request_context_menu(element),
+            ExplorerTrayAction::Invoke => request_invoke(element),
+        },
         TrayHostKind::Classic => {
             let Some(center) = classic_center else {
                 return ExplorerTrayForward::NotFound;
             };
-            post_toolbar_right_click(&tray.toolbars, center)
+            post_toolbar_click(&tray.toolbars, center, action)
         }
     }
 }
 
-/// Forwards a user-initiated right-click on a Dock tray row to the matching
-/// button in Explorer's real notification area, so the app opens its own tray
-/// menu exactly as for a click on the Windows taskbar.
-///
-/// Blocks for at most [`FORWARD_TIMEOUT`]. Anything but a forwarded outcome
-/// means the caller should continue with its own fallbacks.
-pub fn forward_explorer_tray_context_menu(target: &ExplorerTrayTarget<'_>) -> ExplorerTrayForward {
+fn forward_explorer_tray_action(
+    target: &ExplorerTrayTarget<'_>,
+    action: ExplorerTrayAction,
+) -> ExplorerTrayForward {
     let keys = MatchKeys::new(target);
     if keys.is_empty() {
         return ExplorerTrayForward::NotFound;
@@ -703,7 +791,8 @@ pub fn forward_explorer_tray_context_menu(target: &ExplorerTrayTarget<'_>) -> Ex
     let spawned = std::thread::Builder::new()
         .name("opentaskbar-explorer-tray".to_owned())
         .spawn(move || {
-            let outcome = find_and_forward(&tray, &keys, target_pid, &worker_dispatch_state);
+            let outcome =
+                find_and_forward(&tray, &keys, target_pid, action, &worker_dispatch_state);
             // The caller may have stopped waiting; a closed channel is expected then.
             let _: Result<(), _> = sender.send(outcome);
         });
@@ -717,6 +806,25 @@ pub fn forward_explorer_tray_context_menu(target: &ExplorerTrayTarget<'_>) -> Ex
         }
         Err(_) => ExplorerTrayForward::Unavailable,
     }
+}
+
+/// Forwards a user-initiated right-click on a Dock tray row to the matching
+/// button in Explorer's real notification area, so the app opens its own tray
+/// menu exactly as for a click on the Windows taskbar.
+///
+/// Blocks for at most [`FORWARD_TIMEOUT`]. Anything but a forwarded outcome
+/// means the caller should continue with its own fallbacks.
+pub fn forward_explorer_tray_context_menu(target: &ExplorerTrayTarget<'_>) -> ExplorerTrayForward {
+    forward_explorer_tray_action(target, ExplorerTrayAction::ContextMenu)
+}
+
+/// Forwards a user-initiated left-click on a Dock tray row to the matching
+/// button in Explorer's real notification area (UIA `Invoke` on Windows 11 XAML
+/// buttons, targeted `WM_LBUTTON*` on classic toolbars), so tray-first apps
+/// (such as EarTrumpet, PowerToys, KeePassXC, etc.) run their exact native
+/// tray activation behavior.
+pub fn forward_explorer_tray_click(target: &ExplorerTrayTarget<'_>) -> ExplorerTrayForward {
+    forward_explorer_tray_action(target, ExplorerTrayAction::Invoke)
 }
 
 #[cfg(test)]
