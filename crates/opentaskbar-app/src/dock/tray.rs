@@ -1756,27 +1756,12 @@ fn activate_background_app(owner: usize, mut app: BackgroundApp, generation: usi
                 hidden_window = Some((window, pid));
             }
         }
-        // The process is verified running with the matching image path.
-        // Never fall through to a second launch for a tray-only app whose
-        // native activation we could not complete (#425/#428): a duplicate
-        // sign-in window is worse than leaving the session in the tray.
-        // Minimized windows above already returned via the brought check;
-        // a hidden frame we failed to raise stays hidden.
-        if app.hwnd != 0 && identity_window.is_none() {
-            opentaskbar_core::log::warn(format!(
-                "Tray activation unresolved for {} (pid {}); not relaunching",
-                app.exe_path, app.pid
-            ));
-            return;
-        }
-        if window.is_none() && identity_window.is_none() {
-            opentaskbar_core::log::warn(format!(
-                "Tray app {} (pid {}) has no restorable window; not relaunching",
-                app.exe_path, app.pid
-            ));
-            return;
-        }
     }
+    // The process is verified running with the matching image path: never
+    // fall through to a second launch for a tray-only app whose native
+    // activation we could not complete (#425/#428). The tray-icon fallbacks
+    // below still run, and the final path reports an error instead of
+    // relaunching.
     if !activation_is_current(generation) {
         return;
     }
