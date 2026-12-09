@@ -16,6 +16,35 @@ pub enum IslandClickAction {
     TogglePin,
 }
 
+/// How clicking a widget chip in the Dynamic Island header transitions the
+/// inline expanded detail card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IslandChipExpandAction {
+    /// Expand the island inline on the clicked slot.
+    ExpandSlot(usize),
+    /// Switch the already-expanded detail card to a different slot on the same page.
+    SwitchSlot(usize),
+    /// Collapse the island (clicked the chip that is already expanded).
+    Collapse,
+}
+
+/// Decides how clicking a widget chip in the Dynamic Island header transitions the
+/// inline expanded state: compact -> expand that slot, expanded on another slot ->
+/// switch inline to that slot, expanded on the same slot -> collapse.
+pub fn island_chip_expand_action(
+    expanded: bool,
+    current_slot: usize,
+    clicked_slot: usize,
+) -> IslandChipExpandAction {
+    if !expanded {
+        IslandChipExpandAction::ExpandSlot(clicked_slot)
+    } else if current_slot == clicked_slot {
+        IslandChipExpandAction::Collapse
+    } else {
+        IslandChipExpandAction::SwitchSlot(clicked_slot)
+    }
+}
+
 /// True when the widget opens a real flyout (`WidgetRuntime::open_widget_flyout_on_edge`).
 /// Delegates to the registry, so every flyout-capable catalog widget, legacy alias
 /// (`SystemStats`, `KeyboardLayout`, `AiUsageClaude`, ...) and `custom:*` widget opens

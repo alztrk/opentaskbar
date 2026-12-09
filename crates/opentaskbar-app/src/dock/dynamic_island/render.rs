@@ -1470,6 +1470,14 @@ impl DynamicIslandWindow {
                         WidgetInteraction::Pressed(self.hovered_widget_sub)
                     } else if self.hovered_chip == Some(idx) {
                         WidgetInteraction::Hovered(self.hovered_widget_sub)
+                    } else if self.island.expanded
+                        && self
+                            .groups
+                            .get(self.current_page)
+                            .is_some_and(|g| g.len() > 1)
+                        && self.current_widget_index() == Some(idx)
+                    {
+                        WidgetInteraction::Hovered(None)
                     } else {
                         WidgetInteraction::Idle
                     };

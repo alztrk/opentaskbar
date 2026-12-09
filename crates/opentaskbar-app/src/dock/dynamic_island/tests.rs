@@ -229,8 +229,8 @@ fn session_switch_resets_transient_island_ui() {
     assert!(island.details.is_none());
 }
 
-/// No island click may dead-end: Prev/Next page, Expand toggles the reference
-/// in-place details panel (the chip's own click opens the real flyout).
+/// No island click may dead-end: Prev/Next page, Expand toggles the in-place
+/// details panel, and clicking a widget chip expands the island inline.
 #[test]
 fn island_click_dispatch_table() {
     assert_eq!(
@@ -247,6 +247,45 @@ fn island_click_dispatch_table() {
     );
     assert!(has_real_widget_flyout("Clock")); // case-insensitive
     assert!(!has_real_widget_flyout("unknown"));
+}
+
+#[test]
+fn island_chip_click_expands_switches_and_collapses_inline() {
+    assert_eq!(
+        island_chip_expand_action(false, 0, 0),
+        IslandChipExpandAction::ExpandSlot(0)
+    );
+    assert_eq!(
+        island_chip_expand_action(false, 0, 2),
+        IslandChipExpandAction::ExpandSlot(2)
+    );
+    assert_eq!(
+        island_chip_expand_action(true, 1, 2),
+        IslandChipExpandAction::SwitchSlot(2)
+    );
+    assert_eq!(
+        island_chip_expand_action(true, 2, 2),
+        IslandChipExpandAction::Collapse
+    );
+}
+
+#[test]
+fn island_chip_click_routes_to_inline_expand_not_flyout() {
+    let pointer = include_str!("input/pointer.rs");
+    let (_, after_lbutton_up) = pointer
+        .split_once("pub(crate) fn handle_lbutton_up")
+        .expect("handle_lbutton_up present");
+    let (lbutton_up_body, _) = after_lbutton_up
+        .split_once("pub(crate) fn expand_or_toggle_chip")
+        .expect("expand_or_toggle_chip present");
+    assert!(
+        lbutton_up_body.contains("self.expand_or_toggle_chip(idx)"),
+        "clicking a widget chip in Dynamic Island must expand inline"
+    );
+    assert!(
+        !lbutton_up_body.contains("self.open_flyout_for("),
+        "clicking a widget chip in Dynamic Island must not pop a separate flyout"
+    );
 }
 
 #[test]

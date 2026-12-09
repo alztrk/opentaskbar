@@ -487,8 +487,10 @@ impl DynamicIslandWindow {
             self.hovered_chip = next_chip;
             self.hovered_widget_sub = next_sub;
             self.hovered_media_bar = next_media_bar;
-            // Strip: the expanded card follows the hovered widget.
-            if let Some(idx) = next_chip
+            // Strip: while compact, focus follows the hovered chip so the expand button or
+            // hover-expand targets it; once expanded, focus stays locked until clicked.
+            if !self.island.expanded
+                && let Some(idx) = next_chip
                 && let Some(slot) = self
                     .groups
                     .get(self.current_page)
@@ -743,27 +745,67 @@ impl DynamicIslandWindow {
                 self.save_and_broadcast();
             }
             widgets::DirectClickOutcome::Handled => {
-                // AI chips and a few others return Handled even when a full widget
-                // flyout exists; a click on the chip body still opens it (the island
-                // never dead-ends), while inline controls stay inline.
+                // Inline sub-controls (Media transport, Timer play/pause, QuickSettings
+                // direct toggles) and explicit app-launch overrides stay inline; clicking
+                // a widget chip body expands the Dynamic Island inline instead of popping
+                // a separate flyout window.
                 self.render_all();
                 self.update_fast_tick();
-                if !on_control && has_real_widget_flyout(&wid) {
-                    self.open_flyout_for(&wid);
+                if !on_control
+                    && has_real_widget_flyout(&wid)
+                    && !widgets::telemetry::chip_click_opens_claude(&wid, &self.settings)
+                {
+                    self.expand_or_toggle_chip(idx);
                 }
             }
             widgets::DirectClickOutcome::Failed => {
                 self.render_all();
                 self.update_fast_tick();
             }
-            widgets::DirectClickOutcome::OpenFlyout => {
-                self.open_flyout_for(&wid);
+            widgets::DirectClickOutcome::OpenFlyout
+            | widgets::DirectClickOutcome::OpenNetworkFlyout(_) => {
+                self.expand_or_toggle_chip(idx);
             }
-            widgets::DirectClickOutcome::OpenNetworkFlyout(focus) => {
-                self.open_flyout_for(match focus {
-                    widgets::NetworkPickerFocus::Wifi => "quicknetworkwifi",
-                    widgets::NetworkPickerFocus::Bluetooth => "quicknetworkbt",
-                });
+        }
+    }
+
+    /// Expands the Dynamic Island inline on the clicked chip, switches the active
+    /// inline detail card when clicking another chip in Strip mode, or collapses
+    /// when clicking the chip that is already expanded.
+    pub(crate) fn expand_or_toggle_chip(&mut self, idx: usize) {
+        let Some(group) = self.groups.get(self.current_page) else {
+            return;
+        };
+        let Some(clicked_slot) = group.iter().position(|&i| i == idx) else {
+            return;
+        };
+        let current_slot = self.focus_slot.min(group.len().saturating_sub(1));
+        match island_chip_expand_action(self.island.expanded, current_slot, clicked_slot) {
+            IslandChipExpandAction::ExpandSlot(slot) => {
+                self.focus_slot = slot;
+                self.set_expanded(true);
+            }
+            IslandChipExpandAction::Collapse => {
+                self.set_expanded(false);
+            }
+            IslandChipExpandAction::SwitchSlot(slot) => {
+                self.focus_slot = slot;
+                self.expanded_focus_id = self.page_ids.get(idx).cloned();
+                self.detail_scroll_offset = 0.0;
+                self.hovered_action = None;
+                self.pressed_action = None;
+                self.media_scrub_ratio = None;
+                self.hovered_media_bar = false;
+                self.detail_key.clear();
+                self.chrome_key.clear();
+                self.apply_glass_config();
+                self.relayout();
+                self.position_window();
+                if !self.unified_detail_expanded() {
+                    self.viewport_node.set_opacity(1.0);
+                }
+                self.render_all();
+                self.update_fast_tick();
             }
         }
     }
