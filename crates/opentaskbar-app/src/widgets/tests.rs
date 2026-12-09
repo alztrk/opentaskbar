@@ -852,18 +852,22 @@ fn direct_clicks_open_flyout_for_all_flyout_widgets() {
     // and Night light zones reach real OS radio/registry state, and unit tests
     // must never mutate the machine they run on. Their hit-testing is covered by
     // `quick_settings_zone` in the layout tests.
-    assert_eq!(
-        runtime.handle_direct_click("quicksettings", 54.0, 216.0, &mut settings),
-        DirectClickOutcome::OpenNetworkFlyout(crate::widgets::NetworkPickerFocus::Wifi)
-    );
-    assert_eq!(
-        runtime.handle_direct_click("quicksettings", 112.0, 216.0, &mut settings),
-        DirectClickOutcome::OpenNetworkFlyout(crate::widgets::NetworkPickerFocus::Bluetooth)
-    );
-    assert_eq!(
-        runtime.handle_direct_click("quicksettings", 185.0, 216.0, &mut settings),
-        DirectClickOutcome::OpenFlyout
-    );
+    for (width, wifi, bluetooth, flyout) in
+        [(216.0, 54.0, 112.0, 185.0), (177.12, 42.0, 94.0, 157.0)]
+    {
+        assert_eq!(
+            runtime.handle_direct_click("quicksettings", wifi, width, &mut settings),
+            DirectClickOutcome::OpenNetworkFlyout(crate::widgets::NetworkPickerFocus::Wifi)
+        );
+        assert_eq!(
+            runtime.handle_direct_click("quicksettings", bluetooth, width, &mut settings),
+            DirectClickOutcome::OpenNetworkFlyout(crate::widgets::NetworkPickerFocus::Bluetooth)
+        );
+        assert_eq!(
+            runtime.handle_direct_click("quicksettings", flyout, width, &mut settings),
+            DirectClickOutcome::OpenFlyout
+        );
+    }
 }
 
 #[test]

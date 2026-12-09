@@ -372,6 +372,7 @@ pub fn widget_shrink_factors(
     widths: &[(&'static str, f32)],
     overflow_dips: f32,
     bias: i32,
+    widget_fit_scale: f32,
 ) -> HashMap<&'static str, f32> {
     let mut out = HashMap::new();
     if !overflow_dips.is_finite() || overflow_dips <= 0.5 || widths.is_empty() {
@@ -401,10 +402,12 @@ pub fn widget_shrink_factors(
         if !width.is_finite() || width <= 0.0 {
             continue;
         }
-        let widget_scale = if id == "stopwatch" {
-            scale.max(crate::widgets::STOPWATCH_MIN_WIDTH_DIPS / width)
-        } else {
-            scale
+        let widget_scale = match id {
+            "stopwatch" => scale.max(crate::widgets::STOPWATCH_MIN_WIDTH_DIPS / width),
+            "quicksettings" => {
+                scale.max(layout::QUICK_SETTINGS_MIN_WIDTH_DIPS * widget_fit_scale / width)
+            }
+            _ => scale,
         };
         if widget_scale < 1.0 {
             saved += width * (1.0 - widget_scale);
@@ -437,7 +440,7 @@ fn compact_stopwatch_has_room_for_minutes_and_seconds() {
     };
 
     let full_width = 132.0;
-    let scales = widget_shrink_factors(&[("stopwatch", full_width)], 100.0, 10);
+    let scales = widget_shrink_factors(&[("stopwatch", full_width)], 100.0, 10, 1.0);
     let compact_width = full_width * scales["stopwatch"];
     assert!((compact_width - STOPWATCH_MIN_WIDTH_DIPS).abs() < 0.01);
     let available = compact_width
@@ -447,6 +450,21 @@ fn compact_stopwatch_has_room_for_minutes_and_seconds() {
         - STOPWATCH_TEXT_GAP_DIPS;
     // Allow 9 DIP per character, above the 11 DIP semibold UI font's tabular advances.
     assert!(available >= 5.0 * 9.0);
+}
+
+#[cfg(test)]
+#[test]
+fn quick_settings_overflow_respects_compact_width_at_each_dock_scale() {
+    for fit in [0.4, 0.5, 1.0] {
+        let full_width = 216.0 * fit;
+        let compact_width = 216.0 * 0.82 * fit;
+        let scales = widget_shrink_factors(&[("quicksettings", full_width)], 100.0, 10, fit);
+        assert!((full_width * scales["quicksettings"] - compact_width).abs() < 0.001);
+
+        // Explicit compact density already uses the minimum, so it cannot save more space.
+        let scales = widget_shrink_factors(&[("quicksettings", compact_width)], 100.0, 10, fit);
+        assert!(scales.is_empty());
+    }
 }
 
 #[cfg(test)]
