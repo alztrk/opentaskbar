@@ -250,6 +250,10 @@ unsafe extern "system" fn dock_wnd_proc(
         }
         return 1;
     }
+    if msg == WM_APP_TRAY_ACTIVATE {
+        tray::finish_window_activation(hwnd as usize, wparam);
+        return 0;
+    }
     let Some(_guard) = DockWndProcGuard::try_enter(hwnd as usize) else {
         // If an external Command Palette / launcher activates while a modal flyout or
         // context menu is pumping messages on this dock, dismiss our popup immediately

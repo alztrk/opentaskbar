@@ -229,8 +229,8 @@ fn session_switch_resets_transient_island_ui() {
     assert!(island.details.is_none());
 }
 
-/// No island click may dead-end: Prev/Next page, Expand toggles the reference
-/// in-place details panel (the chip's own click opens the real flyout).
+/// No island click may dead-end: Prev/Next page, Expand toggles the in-place
+/// details panel, and clicking a widget chip expands the island inline.
 #[test]
 fn island_click_dispatch_table() {
     assert_eq!(
@@ -247,6 +247,45 @@ fn island_click_dispatch_table() {
     );
     assert!(has_real_widget_flyout("Clock")); // case-insensitive
     assert!(!has_real_widget_flyout("unknown"));
+}
+
+#[test]
+fn island_chip_click_expands_switches_and_collapses_inline() {
+    assert_eq!(
+        island_chip_expand_action(false, 0, 0),
+        IslandChipExpandAction::ExpandSlot(0)
+    );
+    assert_eq!(
+        island_chip_expand_action(false, 0, 2),
+        IslandChipExpandAction::ExpandSlot(2)
+    );
+    assert_eq!(
+        island_chip_expand_action(true, 1, 2),
+        IslandChipExpandAction::SwitchSlot(2)
+    );
+    assert_eq!(
+        island_chip_expand_action(true, 2, 2),
+        IslandChipExpandAction::Collapse
+    );
+}
+
+#[test]
+fn island_chip_click_routes_to_inline_expand_not_flyout() {
+    let pointer = include_str!("input/pointer.rs");
+    let (_, after_lbutton_up) = pointer
+        .split_once("pub(crate) fn handle_lbutton_up")
+        .expect("handle_lbutton_up present");
+    let (lbutton_up_body, _) = after_lbutton_up
+        .split_once("pub(crate) fn expand_or_toggle_chip")
+        .expect("expand_or_toggle_chip present");
+    assert!(
+        lbutton_up_body.contains("self.expand_or_toggle_chip(idx)"),
+        "clicking a widget chip in Dynamic Island must expand inline"
+    );
+    assert!(
+        !lbutton_up_body.contains("self.open_flyout_for("),
+        "clicking a widget chip in Dynamic Island must not pop a separate flyout"
+    );
 }
 
 #[test]
@@ -681,6 +720,34 @@ fn strip_width_cap_follows_monitor_and_absolute_limit() {
     assert_eq!(strip_max_width_dips(3840.0), STRIP_MAX_WIDTH_DIPS);
     assert!((strip_max_width_dips(1000.0) - 720.0).abs() < 0.01);
     assert!(strip_max_width_dips(f32::NAN).is_finite());
+}
+
+#[test]
+fn compact_capsule_fits_the_largest_page_and_hover_controls() {
+    let widths = [140.0, 96.0, 150.0];
+    let groups = vec![vec![0, 1], vec![2]];
+    let width = compact_capsule_width(&widths, &groups, 10.0, true, FIXED_WIDTH_DIPS);
+    assert_eq!(width, 322.0);
+    for page in 0..groups.len() {
+        let header = island_header_layout_for_height(
+            width,
+            COMPACT_HEIGHT_DIPS,
+            COMPACT_HEIGHT_DIPS,
+            groups.len(),
+            page,
+            true,
+            true,
+        );
+        assert!(header.content_width() >= group_content_width(&widths, &groups[page], 10.0));
+    }
+    assert_eq!(
+        compact_capsule_width(&widths, &groups, 10.0, true, 200.0),
+        200.0
+    );
+    assert_eq!(
+        compact_capsule_width(&[60.0], &[vec![0]], 10.0, false, FIXED_WIDTH_DIPS),
+        MIN_COMPACT_WIDTH_DIPS
+    );
 }
 
 #[test]

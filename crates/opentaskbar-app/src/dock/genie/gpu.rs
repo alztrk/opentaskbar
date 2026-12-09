@@ -40,6 +40,55 @@ fn target_axis(target: (i32, i32), edge: DockEdge) -> i32 {
     }
 }
 
+/// Scissor rectangle (overlay-local pixels) for one genie frame. Mirrors the
+/// shader's surviving band: axially between the mouth and the far end of
+/// the span, across the full window width — the pinch narrows only inside
+/// that band, so the across range stays the whole window. Clamped to the
+/// overlay bounds.
+fn genie_scissor(
+    rect: RECT,
+    target: (i32, i32),
+    edge: DockEdge,
+    progress: f32,
+    bounds: RECT,
+    width: i32,
+    height: i32,
+) -> RECT {
+    let local = |value: i32, origin: i32| (value - origin).clamp(0, i32::MAX);
+    let p = progress.clamp(0.0, 0.999);
+    let reach = smoothstep_cpu(0.0, 0.43, p);
+    let draw_in = smoothstep_cpu(0.23, 1.0, p);
+    let (far, near) = match edge {
+        DockEdge::Bottom => (rect.top, rect.bottom),
+        DockEdge::Left => (rect.right, rect.left),
+        DockEdge::Right => (rect.left, rect.right),
+    };
+    let mouth = (near as f32) + (target_axis(target, edge) as f32 - near as f32) * reach;
+    let direction = if edge == DockEdge::Left { -1.0 } else { 1.0 };
+    let full_span = (direction * (mouth - far as f32)).max(1.0);
+    let span = (full_span * (1.0 - draw_in)).max(0.5);
+    // Surviving axial interval in screen coords: from the mouth back along
+    // the span toward the far edge, plus a small margin for the neck curve
+    // and for the final fade frame at progress ~1.
+    let end = mouth - direction * span;
+    let lo = (mouth.min(end) - 8.0).floor();
+    let hi = (mouth.max(end) + 8.0).ceil();
+    match edge {
+        DockEdge::Bottom => RECT {
+            left: local(rect.left, bounds.left),
+            top: local(lo as i32, bounds.top),
+            right: local(rect.right, bounds.left).min(width),
+            bottom: local(hi as i32, bounds.top).min(height),
+        },
+        DockEdge::Left | DockEdge::Right => RECT {
+            left: local(lo as i32, bounds.left),
+            top: local(rect.top, bounds.top),
+            right: local(hi as i32, bounds.left).min(width),
+            bottom: local(rect.bottom, bounds.top).min(height),
+        },
+    }
+}
+
 fn missing<T>(value: Option<T>) -> Result<T> {
     value.ok_or_else(|| Error::from_hresult(windows::Win32::Foundation::E_POINTER))
 }
@@ -417,10 +466,11 @@ impl Overlay {
                         Quality: 0,
                     },
                     BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                    BufferCount: 2,
+                    BufferCount: 3,
                     Scaling: DXGI_SCALING_STRETCH,
                     SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
                     AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
+                    Flags: DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING.0 as u32,
                     ..Default::default()
                 },
                 None,
@@ -531,55 +581,30 @@ impl Overlay {
             edge_f,
         ];
         let context = gpu.context()?;
-        // Rasterize only the region that can survive discard: the band
-        // between the window's far edge and the mouth, across the pinched
-        // span. A wide window's overlay surface is mostly discarded pixels;
-        // without the scissor every frame shades the whole surface, which
-        // is the lag reported on wide windows. The mouth (target point)
-        // always stays inside, and progress 0/1 keeps the full band, so
-        // first/final frames are unchanged.
-        let (sc_left, sc_top, sc_right, sc_bottom) = {
-            let p = progress.clamp(0.0, 0.999);
-            let reach = smoothstep_cpu(0.0, 0.43, p);
-            let (far, near) = match edge {
-                // (far axial, near axial): the edge the window travels away
-                // from is `near`; the opposite side is `far`.
-                DockEdge::Bottom => (rect.top, rect.bottom),
-                DockEdge::Left => (rect.right, rect.left),
-                DockEdge::Right => (rect.left, rect.right),
-            };
-            let mouth = (near as f32) + (target_axis(target, edge) as f32 - near as f32) * reach;
-            // Axial span still ahead of the mouth plus a margin for the
-            // neck curve; the shader discards beyond it.
-            let axial_lo = mouth.min(far as f32) - 24.0;
-            let axial_hi = mouth.max(far as f32) + 24.0;
-            match edge {
-                DockEdge::Bottom => (
-                    x(rect.left).floor().max(0.0) as i32,
-                    (axial_lo.floor() as i32 - self.bounds.top).max(0),
-                    x(rect.right).ceil() as i32,
-                    (axial_hi.ceil() as i32 - self.bounds.top).max(0),
-                ),
-                DockEdge::Left | DockEdge::Right => (
-                    (axial_lo.floor() as i32 - self.bounds.left).max(0),
-                    y(rect.top).floor().max(0.0) as i32,
-                    (axial_hi.ceil() as i32 - self.bounds.left).max(0),
-                    y(rect.bottom).ceil() as i32,
-                ),
-            }
-        };
+        // Rasterize only the band that can survive discard (see
+        // `genie_scissor`). Outside it the shader discards everything, so
+        // shading it every frame is the wide-window lag.
+        let scissor = genie_scissor(
+            rect,
+            target,
+            edge,
+            progress,
+            self.bounds,
+            x(self.bounds.right) as i32,
+            y(self.bounds.bottom) as i32,
+        );
         // SAFETY: all bound resources share the same D3D11 device, the constant array exactly
         // matches the HLSL buffer, and all descriptor and slice lifetimes cover the calls.
         unsafe {
             context.UpdateSubresource(&self.constants, 0, None, constants.as_ptr().cast(), 0, 0);
             context.OMSetRenderTargets(Some(&[Some(self.target_view.clone())]), None);
+            // Clear only the scissored band: a full-surface clear ignores the
+            // scissor rect and was the remaining full-frame cost. The band
+            // starts cleared every frame because the swap chain cycles
+            // buffers, so no stale pixels survive outside it (discarded
+            // pixels read transparent black there anyway).
+            context.RSSetScissorRects(Some(&[scissor]));
             context.ClearRenderTargetView(&self.target_view, &[0.0; 4]);
-            context.RSSetScissorRects(Some(&[RECT {
-                left: sc_left,
-                top: sc_top,
-                right: sc_right,
-                bottom: sc_bottom,
-            }]));
             context.RSSetViewports(Some(&[D3D11_VIEWPORT {
                 Width: x(self.bounds.right),
                 Height: y(self.bounds.bottom),
@@ -607,7 +632,11 @@ impl Overlay {
             if first {
                 self.swap_chain.Present(0, DXGI_PRESENT(0))
             } else {
-                self.swap_chain.Present(0, DXGI_PRESENT_DO_NOT_WAIT)
+                // ALLOW_TEARING + 3 buffers: a wide window's frame can
+                // present without waiting on the previous flip, instead of
+                // dropping to WAS_STILL_DRAWING and stuttering.
+                self.swap_chain
+                    .Present(0, DXGI_PRESENT_ALLOW_TEARING | DXGI_PRESENT_DO_NOT_WAIT)
             }
         };
         if status == DXGI_ERROR_WAS_STILL_DRAWING {

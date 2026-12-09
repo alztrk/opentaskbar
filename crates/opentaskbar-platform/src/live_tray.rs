@@ -19,7 +19,7 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, GetWindowThreadProcessId, IsWindow, PostMessageW, WM_CONTEXTMENU,
-    WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_USER,
 };
 
 use crate::tray_host;
@@ -428,6 +428,38 @@ pub fn pack_v4_lparam(event: u32, uid: u32) -> isize {
     ((high << 16) | low) as isize
 }
 
+/// Builds the primary mouse activation callback sequence for a tray icon.
+#[must_use]
+pub fn primary_activation_messages(
+    uid: u32,
+    version: u32,
+    point: POINT,
+    double_click: bool,
+) -> Vec<(usize, isize)> {
+    let down = if double_click {
+        WM_LBUTTONDBLCLK
+    } else {
+        WM_LBUTTONDOWN
+    };
+    if version >= NOTIFYICON_VERSION_4 {
+        let wp = pack_point_wparam(point);
+        if !double_click {
+            // Send one selection notification; a client may handle both
+            // NIN_SELECT and WM_LBUTTONUP as activation.
+            return vec![(wp, pack_v4_lparam(WM_USER, uid))]; // NIN_SELECT
+        }
+        vec![
+            (wp, pack_v4_lparam(down, uid)),
+            (wp, pack_v4_lparam(WM_LBUTTONUP, uid)),
+        ]
+    } else {
+        vec![
+            (uid as usize, down as isize),
+            (uid as usize, WM_LBUTTONUP as isize),
+        ]
+    }
+}
+
 /// Builds the exact `(wParam, lParam)` sequence Explorer delivers for a
 /// right-click on a notification icon according to its protocol version.
 ///
@@ -511,6 +543,25 @@ fn is_live_icon_valid(icon: &LiveTrayIcon) -> bool {
 /// Delivers a native Windows notification-icon right-click to `icon`'s owner
 /// `HWND` using its exact `uID`, `uCallbackMessage`, and protocol `version`.
 pub fn post_tray_context_menu(icon: &LiveTrayIcon, click_point: POINT) -> TrayContextMenuResult {
+    post_tray_messages(
+        icon,
+        context_menu_messages(icon.uid, icon.version, click_point),
+    )
+}
+
+/// Delivers a primary activation to a verified notification icon owner.
+pub fn post_tray_primary_activation(
+    icon: &LiveTrayIcon,
+    point: POINT,
+    double_click: bool,
+) -> TrayContextMenuResult {
+    post_tray_messages(
+        icon,
+        primary_activation_messages(icon.uid, icon.version, point, double_click),
+    )
+}
+
+fn post_tray_messages(icon: &LiveTrayIcon, messages: Vec<(usize, isize)>) -> TrayContextMenuResult {
     if icon.callback_message == 0 || !is_live_icon_valid(icon) {
         return TrayContextMenuResult::Unavailable;
     }
@@ -529,7 +580,6 @@ pub fn post_tray_context_menu(icon: &LiveTrayIcon, click_point: POINT) -> TrayCo
         AllowSetForegroundWindow(pid);
     }
 
-    let messages = context_menu_messages(icon.uid, icon.version, click_point);
     let mut any_posted = false;
     for (wparam, lparam) in messages {
         // SAFETY: posting the app's own registered callback message to its

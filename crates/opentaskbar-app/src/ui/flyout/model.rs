@@ -485,6 +485,7 @@ pub enum LiveEvent {
 pub enum LiveOutcome {
     Update(FlyoutSpec),
     Close,
+    CloseImmediately,
 }
 
 /// Pure half of `dispatch_live`: resolves an outcome to the next spec. `None`
@@ -503,7 +504,7 @@ pub fn resolve_live_outcome(
             }
             Some(spec)
         }
-        LiveOutcome::Close => None,
+        LiveOutcome::Close | LiveOutcome::CloseImmediately => None,
     }
 }
 
