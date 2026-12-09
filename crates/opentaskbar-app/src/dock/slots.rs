@@ -574,19 +574,65 @@ fn is_chrome_exe(exe: &str) -> bool {
         .is_some_and(|name| name.eq_ignore_ascii_case("chrome.exe"))
 }
 
+/// Chromium-based browsers that share one executable across the main browser,
+/// separate profiles, and installed Progressive Web Apps (PWAs) differentiated
+/// by per-window `AppUserModelID`.
+fn is_chromium_browser_exe(exe: &str) -> bool {
+    Path::new(exe.trim())
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            name.eq_ignore_ascii_case("chrome.exe")
+                || name.eq_ignore_ascii_case("vivaldi.exe")
+                || name.eq_ignore_ascii_case("msedge.exe")
+                || name.eq_ignore_ascii_case("brave.exe")
+                || name.eq_ignore_ascii_case("opera.exe")
+                || name.eq_ignore_ascii_case("chromium.exe")
+                || name.eq_ignore_ascii_case("arc.exe")
+                || name.eq_ignore_ascii_case("thorium.exe")
+        })
+}
+
+/// Returns `true` when `aumid` identifies a Chromium-installed PWA
+/// (e.g. `Vivaldi._crx_<id>`, `Chrome._crx_<id>`, `MSEdge._crx_<id>`).
+fn is_chromium_pwa_aumid(aumid: &str) -> bool {
+    let lower = aumid.trim().to_ascii_lowercase();
+    lower.contains("._crx_") || lower.starts_with("crx_")
+}
+
+/// Whether a browser executable pin (`own_aumid`) is allowed to absorb a window
+/// group carrying `group_aumid` solely via executable path matching.
+fn browser_pin_matches_aumid(exe: &str, own_aumid: Option<&str>, group_aumid: &str) -> bool {
+    if let Some(own) = own_aumid {
+        return own.eq_ignore_ascii_case(group_aumid);
+    }
+    if is_chromium_pwa_aumid(group_aumid) {
+        return false;
+    }
+    if is_chrome_exe(exe) {
+        return group_aumid.eq_ignore_ascii_case("chrome");
+    }
+    true
+}
+
 /// Groups running windows AUMID-first whenever an AppUserModelID is present,
 /// falling back to the normalized executable path for classic Win32 windows.
 /// Never collapses distinct hosted UWP apps onto `ApplicationFrameHost.exe`,
 /// and never collapses windows with empty `exe_path` + empty `aumid` into `"exe:"`.
 /// `AggregateByExecutablePath` forces executable grouping for non-frame-host windows
-/// that have a known executable path, except Chrome profiles and web apps,
-/// which explicitly use different AUMIDs to represent distinct applications.
+/// that have a known executable path, except Chromium browser profiles and web apps
+/// (Chrome, Vivaldi, Edge, Brave, Opera, etc.), which explicitly use different
+/// AUMIDs to represent distinct applications.
 pub fn running_group_key(win: &RunningWindow, aggregate_by_exe: bool) -> String {
     let exe = normalized_exe_path(&win.exe_path);
     let frame_host = is_frame_host_exe(&win.exe_path);
     let aumid = win.aumid.trim();
     if !aumid.is_empty()
-        && (!aggregate_by_exe || frame_host || exe.is_empty() || is_chrome_exe(&exe))
+        && (!aggregate_by_exe
+            || frame_host
+            || exe.is_empty()
+            || is_chromium_browser_exe(&exe)
+            || is_chromium_pwa_aumid(aumid))
     {
         format!("aumid:{}", aumid.to_ascii_lowercase())
     } else if frame_host || exe.is_empty() {
@@ -633,10 +679,11 @@ pub fn pin_real_exe_lower(pin: &PinnedApp) -> Option<String> {
 pub fn slot_icon_key(slot: &DockSlot) -> Option<Cow<'_, str>> {
     if let Some(id) = slot.aumid.as_deref()
         && let Some(hwnd) = slot.rep_hwnd.filter(|&hwnd| hwnd != 0)
-        && slot
-            .icon_candidates
-            .iter()
-            .any(|source| is_chrome_exe(source))
+        && (is_chromium_pwa_aumid(id)
+            || slot
+                .icon_candidates
+                .iter()
+                .any(|source| is_chromium_browser_exe(source)))
     {
         return Some(Cow::Owned(format!(
             "hwnd:{hwnd}:{}",
@@ -946,14 +993,18 @@ pub fn build_slots_for(
             if aumid_claimed_elsewhere {
                 continue;
             }
-            // A Chrome pin for one profile (or the ordinary browser) must not
-            // absorb another profile or web app solely through chrome.exe.
-            // Legacy executable-only browser pins may still match Chrome's
-            // default identity and windows without an explicit AUMID.
-            if is_chrome_exe(exe)
+            // A Chromium browser pin (Chrome, Vivaldi, Edge, Brave, Opera, ...) must not
+            // absorb a distinct profile or installed PWA solely through its shared exe.
+            // Legacy executable-only browser pins may still match the browser's own
+            // non-PWA windows, while PWAs keep their own dock slot and icon.
+            let is_browser_or_pwa = is_chromium_browser_exe(exe)
+                || group_aumids[idx]
+                    .as_deref()
+                    .is_some_and(is_chromium_pwa_aumid);
+            if is_browser_or_pwa
                 && group_aumids[idx]
                     .as_deref()
-                    .is_some_and(|id| own_aumid.unwrap_or("chrome") != id)
+                    .is_some_and(|id| !browser_pin_matches_aumid(exe, own_aumid, id))
             {
                 continue;
             }
@@ -964,9 +1015,14 @@ pub fn build_slots_for(
 
     // Priority 2b: If a pin matched in Priority 1 and is the sole pin for its non-host exe,
     // also coalesce any remaining unclaimed no-AUMID groups for that same non-host exe
-    // (e.g. Chrome windows without AUMID alongside Chrome windows with AUMID).
+    // (e.g. Chrome windows without AUMID alongside Chrome windows with AUMID),
+    // except when the pin itself is a Chromium PWA (never absorb the parent browser).
     for pin_idx in 0..pins.len() {
-        if pin_matches[pin_idx].is_empty() {
+        if pin_matches[pin_idx].is_empty()
+            || pin_aumids[pin_idx]
+                .as_deref()
+                .is_some_and(is_chromium_pwa_aumid)
+        {
             continue;
         }
         let Some(exe) = pin_exes[pin_idx].as_deref() else {
