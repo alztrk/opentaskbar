@@ -2060,3 +2060,16 @@ fn kick_ambient_palette_reflects_live_state_and_theme_contrast() {
         }
     }
 }
+
+#[test]
+fn island_chips_render_idle_without_hover_or_press_background() {
+    let render = include_str!("render.rs");
+    assert!(
+        !render.contains("WidgetInteraction::Pressed("),
+        "Dynamic Island widget chips must not paint a pressed background overlay"
+    );
+    assert!(
+        !render.contains("WidgetInteraction::Hovered("),
+        "Dynamic Island widget chips must not paint a hover background overlay"
+    );
+}

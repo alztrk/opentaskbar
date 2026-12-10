@@ -1527,14 +1527,11 @@ impl DynamicIslandWindow {
                         .runtime
                         .get()
                         .chip_spec(id, &self.settings, self.is_dark);
-                    // No hover effect on island chips (maintainer call):
-                    // only the pressed state renders differently. Hover is
-                    // still tracked for cursor feedback in pointer handling.
-                    let interaction = if self.pressed_chip == Some(idx) {
-                        WidgetInteraction::Pressed(self.hovered_widget_sub)
-                    } else {
-                        WidgetInteraction::Idle
-                    };
+                    // No hover or press background effect on island chips
+                    // (maintainer call): hover and press stay tracked in
+                    // pointer handling for cursor feedback and click/swipe
+                    // dispatch, but the chip surface always renders idle.
+                    let interaction = WidgetInteraction::Idle;
                     spec.write_cache_key(&mut key);
                     let (w, h) = (r - l, b - t);
                     let _ = write!(key, "|{w:.1}|{h:.1}|{dpi}|{}|{interaction:?}", self.is_dark);
