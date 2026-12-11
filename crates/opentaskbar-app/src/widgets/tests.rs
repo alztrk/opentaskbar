@@ -2025,7 +2025,7 @@ fn markets_descriptor_middle_click_cycle_and_reactive_flyout_spec() {
 
     let opt = WidgetOption::for_id("markets").expect("markets catalog descriptor");
     assert_eq!(opt.descriptor.category, "Finance");
-    assert_eq!(opt.descriptor.width_dips, 148.0);
+    assert_eq!(opt.descriptor.width_dips, 176.0);
     assert!(opt.has_settings);
     assert!(widget_has_flyout("markets"));
     assert!(widget_has_inline_settings("markets"));
@@ -2705,14 +2705,14 @@ fn brightness_chip_widths_tooltips_flyout_and_wheel_work_deterministically() {
             .matches_search("monitorian")
     );
 
-    // Width modes: 84 DIP with %, 48 DIP icon-only (clamped min 48 DIP in Compact density)
+    // Width modes: 136 DIP with warm bar + %, 48 DIP icon-only (clamped min 48 DIP in Compact density)
     assert_eq!(
         runtime.widget_width_dips_with_settings("brightness", &settings),
-        84.0
+        136.0
     );
     assert_eq!(
         runtime.widget_width_dips_for_density("brightness", &settings, 0.82),
-        84.0 * 0.82
+        136.0 * 0.82
     );
     settings.set_brightness_show_percent(false);
     assert_eq!(

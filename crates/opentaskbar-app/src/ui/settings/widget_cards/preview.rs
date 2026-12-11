@@ -154,6 +154,56 @@ impl SettingsView {
         // provider authentication state, and preserve real values when available.
         let mut sample = false;
         match &mut spec {
+            WidgetChipSpec::IslandDevPill {
+                icon,
+                primary,
+                secondary,
+                secondary_positive,
+                progress,
+                heatmap_strip,
+                ..
+            } => {
+                let needs_sample = matches!(primary.as_str(), "—" | "…")
+                    || secondary.as_deref().is_some_and(|s| matches!(s, "—" | "…"));
+                if needs_sample {
+                    sample = true;
+                    match id {
+                        "dev_github_notifications" | "githubactivity" => {
+                            "7".clone_into(primary);
+                        }
+                        "dev_github_activity" => {
+                            "14d".clone_into(primary);
+                            *heatmap_strip = Some([1, 2, 1, 3, 2, 4, 3, 2, 1, 3, 4, 2, 3, 4]);
+                        }
+                        "dev_github_overview" => {
+                            *primary = crate::widgets::developer::sample_stars_value();
+                            *secondary = Some("+34".to_owned());
+                            *secondary_positive = true;
+                        }
+                        "dev_linear" => {
+                            *progress = Some(0.72);
+                            *secondary = Some(widgets::format_percent(72));
+                        }
+                        "dev_supabase" => {
+                            *secondary = Some("99.9%".to_owned());
+                            *secondary_positive = true;
+                        }
+                        "dev_resend" => {
+                            *secondary = Some("99.3%".to_owned());
+                        }
+                        "dev_leetcode" => {
+                            *secondary = Some("126".to_owned());
+                        }
+                        "gitstatus" => {
+                            "main".clone_into(primary);
+                            *secondary = Some(loc::t_fmt("GitStatusChangedFiles", &["3"]));
+                        }
+                        _ => {
+                            let _ = icon;
+                        }
+                    }
+                }
+            }
             WidgetChipSpec::Custom { value, .. }
                 if crate::widgets::telemetry::DeveloperWidget::from_id(id).is_some()
                     && matches!(value.as_str(), "—" | "…") =>
@@ -615,11 +665,13 @@ impl SettingsView {
             && git_status_preview_needs_fixture(&crate::widgets::git_status_display_from_shared(
                 &self.widget_runtime.git_status,
             ))
-            && let WidgetChipSpec::Simple { top, bottom, .. } = &mut spec
+            && let WidgetChipSpec::IslandDevPill {
+                primary, secondary, ..
+            } = &mut spec
         {
             sample = true;
-            "master".clone_into(top);
-            *bottom = format!("↑2 · {}", loc::t_fmt("GitStatusChangedFiles", &["3"]));
+            "main".clone_into(primary);
+            *secondary = Some(loc::t_fmt("GitStatusChangedFiles", &["3"]));
         }
         if id == "githubactivity"
             && github_activity_preview_needs_fixture(
@@ -627,11 +679,10 @@ impl SettingsView {
                     &self.widget_runtime.github_activity,
                 ),
             )
-            && let WidgetChipSpec::Simple { top, bottom, .. } = &mut spec
+            && let WidgetChipSpec::IslandDevPill { primary, .. } = &mut spec
         {
             sample = true;
-            "opentaskbar".clone_into(top);
-            *bottom = loc::t("GitHubActivityWorkflowPassed");
+            "7".clone_into(primary);
         }
         // Keep real compact/full widths and dock height fit scaling even for sample
         // previews so Settings matches the actual dock chip geometry.
@@ -660,17 +711,10 @@ impl SettingsView {
                     || (matches!(
                         spec,
                         WidgetChipSpec::Clock { .. }
-                            | WidgetChipSpec::WorldClock { .. }
-                            | WidgetChipSpec::Awake { .. }
                             | WidgetChipSpec::Weather { .. }
                             | WidgetChipSpec::Prayer { .. }
-                            | WidgetChipSpec::Markets { .. }
                             | WidgetChipSpec::Calendar { .. }
-                    ) && (!sample
-                        || matches!(
-                            spec,
-                            WidgetChipSpec::Markets { .. } | WidgetChipSpec::Calendar { .. }
-                        )));
+                    ) && (!sample || matches!(spec, WidgetChipSpec::Calendar { .. })));
                 eligible
                     && (is_privacy || widget_surface.background != SurfaceBackground::None)
                     && system_colors.is_none()
@@ -809,39 +853,58 @@ impl SettingsView {
                 .child(icon_node)
         };
         match spec {
-            WidgetChipSpec::WorldClock {
-                code,
-                time,
-                is_night,
-                ..
-            } => {
-                let glyph = if is_night { "\u{E708}" } else { "\u{E706}" };
-                let glyph_col = if is_night {
-                    crate::design::gpui_rgba(
-                        if dark_sky {
-                            (0xa5, 0xb4, 0xfc)
-                        } else {
-                            (0x43, 0x38, 0xca)
-                        },
-                        0xff,
-                    )
-                } else {
-                    crate::design::gpui_rgba(
-                        if dark_sky {
-                            (0xfb, 0xbf, 0x24)
-                        } else {
-                            (0xb4, 0x53, 0x09)
-                        },
-                        0xff,
-                    )
+            WidgetChipSpec::WorldClock { time, .. } => {
+                let core = time.split_whitespace().next().unwrap_or(&time).trim();
+                let (h, m) = core.split_once(':').unwrap_or(("14", "12"));
+                let hh: String = format!(
+                    "{:0>2}",
+                    h.chars().filter(char::is_ascii_digit).collect::<String>()
+                );
+                let mm: String = format!(
+                    "{:0>2}",
+                    m.chars().filter(char::is_ascii_digit).collect::<String>()
+                );
+                let tile_bg = if is_dark { 0xffffff1c } else { 0x0f141e18 };
+                let hinge_bg = if is_dark { 0x0f1013e0 } else { 0xeceef1e0 };
+                let flip_digit = |d: char| {
+                    div()
+                        .relative()
+                        .w(px(14.0))
+                        .h(px(22.0))
+                        .rounded(px(4.0))
+                        .bg(rgba(tile_bg))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(txt_w(13.0, gpui::FontWeight::SEMIBOLD, fg, d.to_string()))
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .top(px(11.0))
+                                .h(px(1.0))
+                                .bg(rgba(hinge_bg)),
+                        )
                 };
-                chip(
-                    hrow(7.0).child(icon_glyph(glyph, 13.0, glyph_col)).child(
-                        vcol(0.0)
-                            .child(txt_w(9.5, gpui::FontWeight::BOLD, sub, code))
-                            .child(txt_w(13.0, gpui::FontWeight::BOLD, fg, time)),
-                    ),
-                )
+                let mut row = hrow(2.0).w_full().justify_center();
+                for (i, d) in hh.chars().chain(mm.chars()).take(4).enumerate() {
+                    if i == 2 {
+                        row = row.child(
+                            div()
+                                .w(px(6.0))
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .justify_center()
+                                .gap(px(4.0))
+                                .child(div().size(px(2.2)).rounded_full().bg(rgba(sub)))
+                                .child(div().size(px(2.2)).rounded_full().bg(rgba(sub))),
+                        );
+                    }
+                    row = row.child(flip_digit(d));
+                }
+                chip_with_pad(row, 6.0)
             }
             WidgetChipSpec::Awake {
                 mood,
@@ -849,27 +912,49 @@ impl SettingsView {
                 remaining,
                 ..
             } => {
-                let glyph_col = crate::design::gpui_rgba(
-                    crate::widgets::awake::mood_accent(mood, dark_sky),
-                    0xff,
-                );
-                let (text, size, col) = match remaining {
-                    Some(remaining) => (remaining, 13.0, fg),
-                    None => (label, 11.0, sub),
+                let active = mood.is_active();
+                let icon_col = if active {
+                    crate::design::gpui_rgba(pal.warning, 0xff)
+                } else {
+                    sub
                 };
+                let text = remaining.unwrap_or(label);
+                let switch_bg = if active {
+                    crate::design::gpui_rgba(pal.success, 0xff)
+                } else {
+                    track_bg
+                };
+                let switch = div()
+                    .w(px(24.0))
+                    .h(px(14.0))
+                    .rounded(px(7.0))
+                    .bg(rgba(switch_bg))
+                    .flex()
+                    .items_center()
+                    .px(px(2.0))
+                    .when(active, gpui::Styled::justify_end)
+                    .flex_shrink_0()
+                    .child(div().size(px(10.0)).rounded_full().bg(rgba(0xffffffff)));
                 chip(
                     hrow(7.0)
+                        .w_full()
+                        .min_w_0()
                         .child(icon_glyph(
                             crate::widgets::awake::AWAKE_GLYPH_STR,
-                            13.5,
-                            glyph_col,
+                            14.0,
+                            icon_col,
                         ))
                         .child(
-                            txt_w(size, gpui::FontWeight::BOLD, col, text)
-                                .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap(),
-                        ),
+                            txt_w(
+                                12.0,
+                                gpui::FontWeight::SEMIBOLD,
+                                if active { fg } else { sub },
+                                text,
+                            )
+                            .flex_1()
+                            .min_w_0(),
+                        )
+                        .child(switch),
                 )
             }
             WidgetChipSpec::Clock {
@@ -1018,147 +1103,151 @@ impl SettingsView {
                 status,
                 stale,
             } => {
-                let mut content = vcol(0.0).flex_1().min_w_0();
-                if let Some(rate) = rate {
-                    if chip_width < 104.0 {
-                        content = content.child(txt_w(13.0, gpui::FontWeight::BOLD, fg, rate));
-                    } else {
-                        let lower_detail = if stale { Some(status) } else { change };
-                        content = content
-                            .child(txt_w(10.0, gpui::FontWeight::SEMIBOLD, sub, pair))
-                            .child(
-                                hrow(5.0)
-                                    .min_w_0()
-                                    .child(txt_w(13.0, gpui::FontWeight::BOLD, fg, rate))
-                                    .when_some(lower_detail, |row, detail| {
-                                        let color = if stale {
-                                            crate::design::gpui_rgba(pal.warning, 0xff)
-                                        } else if change_positive {
-                                            crate::design::gpui_rgba(pal.success, 0xff)
-                                        } else {
-                                            crate::design::gpui_rgba(pal.danger, 0xff)
-                                        };
-                                        row.child(txt(9.0, color, detail))
-                                    }),
-                            );
-                    }
-                } else {
-                    content = content
-                        .child(txt_w(10.0, gpui::FontWeight::SEMIBOLD, sub, pair))
-                        .child(txt(10.0, sub, status));
-                }
-                chip(content)
-            }
-            WidgetChipSpec::Crypto {
-                symbol,
-                pair,
-                price,
-                change,
-                change_positive,
-                period,
-                status,
-                ..
-            } => {
-                let title = price
-                    .as_ref()
-                    .map_or_else(|| pair.clone(), |price| format!("{symbol} {price}"));
-                let color = if change_positive {
+                let badge_col =
+                    crate::design::brand_paths::currency_brand_color(&pair).unwrap_or(pal.accent);
+                let sym_char = match pair.split('/').next().unwrap_or(&pair) {
+                    "USD" | "CAD" | "AUD" => "$",
+                    "EUR" => "€",
+                    "GBP" => "£",
+                    "TRY" => "₺",
+                    "JPY" | "CNY" => "¥",
+                    _ => "$",
+                };
+                let badge = div()
+                    .size(px(16.0))
+                    .rounded_full()
+                    .bg(c_rgba(badge_col, 0xff))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .child(txt_w(
+                        9.5,
+                        gpui::FontWeight::BOLD,
+                        0xffffffff,
+                        sym_char.to_owned(),
+                    ));
+                let delta_str = if stale { Some(status.clone()) } else { change };
+                let delta_col = if stale {
+                    crate::design::gpui_rgba(pal.warning, 0xff)
+                } else if change_positive {
                     crate::design::gpui_rgba(pal.success, 0xff)
                 } else {
                     crate::design::gpui_rgba(pal.danger, 0xff)
                 };
-                let badge_col = match symbol.as_str() {
-                    "BTC" => (0xf7, 0x93, 0x1a),
-                    "ETH" => (0x62, 0x7e, 0xea),
-                    "SOL" => (0x99, 0x45, 0xff),
-                    _ => pal.accent,
-                };
+                chip(
+                    hrow(6.0)
+                        .w_full()
+                        .min_w_0()
+                        .child(badge)
+                        .child(txt_w(11.5, gpui::FontWeight::SEMIBOLD, fg, pair).flex_shrink_0())
+                        .child(txt(11.5, fg, rate.unwrap_or(status)).flex_1().min_w_0())
+                        .when_some(delta_str.filter(|d| !d.is_empty()), |row, d| {
+                            row.child(
+                                txt_w(10.5, gpui::FontWeight::SEMIBOLD, delta_col, d)
+                                    .flex_shrink_0(),
+                            )
+                        }),
+                )
+            }
+            WidgetChipSpec::Crypto {
+                symbol,
+                price,
+                change,
+                change_positive,
+                stale,
+                status,
+                ..
+            } => {
+                let badge_col =
+                    crate::design::brand_paths::crypto_brand_color(&symbol).unwrap_or(pal.accent);
                 let monogram = match symbol.as_str() {
                     "BTC" => "₿".to_owned(),
                     "ETH" => "Ξ".to_owned(),
                     _ => symbol.chars().next().unwrap_or('C').to_string(),
                 };
-                let badge = icon_well(
-                    txt_w(
-                        11.0,
-                        gpui::FontWeight::BOLD,
-                        crate::design::gpui_rgba(badge_col, 0xff),
-                        monogram,
-                    )
-                    .into_any_element(),
-                    badge_col,
-                );
-                let content = hrow(7.0).w_full().min_w_0().child(badge).child(
-                    vcol(0.0)
-                        .flex_1()
+                let badge = div()
+                    .size(px(16.0))
+                    .rounded_full()
+                    .bg(c_rgba(badge_col, 0xff))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .child(txt_w(9.5, gpui::FontWeight::BOLD, 0xffffffff, monogram));
+                let delta_col = if stale {
+                    crate::design::gpui_rgba(pal.warning, 0xff)
+                } else if change_positive {
+                    crate::design::gpui_rgba(pal.success, 0xff)
+                } else {
+                    crate::design::gpui_rgba(pal.danger, 0xff)
+                };
+                chip(
+                    hrow(6.0)
+                        .w_full()
                         .min_w_0()
-                        .child(txt_w(12.5, gpui::FontWeight::BOLD, fg, title))
-                        .child(txt(
-                            9.0,
-                            color,
-                            change.as_ref().map_or_else(
-                                || status.clone(),
-                                |change| format!("{change} · {period}"),
-                            ),
-                        )),
-                );
-                chip(content)
+                        .child(badge)
+                        .child(txt_w(11.5, gpui::FontWeight::SEMIBOLD, fg, symbol).flex_shrink_0())
+                        .child(txt(11.5, fg, price.unwrap_or(status)).flex_1().min_w_0())
+                        .when_some(change.filter(|d| !d.is_empty()), |row, d| {
+                            row.child(
+                                txt_w(10.5, gpui::FontWeight::SEMIBOLD, delta_col, d)
+                                    .flex_shrink_0(),
+                            )
+                        }),
+                )
             }
             WidgetChipSpec::StockMarket {
                 symbol,
                 price,
                 change,
                 change_positive,
-                freshness,
                 stale,
                 status,
                 ..
             } => {
-                let title = price
-                    .as_ref()
-                    .map_or_else(|| symbol.clone(), |price| format!("{symbol} {price}"));
-                let (secondary, secondary_color) = if let Some(change) = change.filter(|_| !stale) {
-                    let color = if change_positive {
-                        crate::design::gpui_rgba(pal.success, 0xff)
-                    } else {
-                        crate::design::gpui_rgba(pal.danger, 0xff)
-                    };
-                    (change, color)
-                } else {
-                    let color = if stale {
-                        crate::design::gpui_rgba(pal.warning, 0xff)
-                    } else {
-                        sub
-                    };
-                    (freshness.unwrap_or_else(|| status.clone()), color)
-                };
-                let badge_col = if stale {
-                    pal.warning
-                } else if change_positive {
-                    pal.success
-                } else {
-                    pal.widget_blue
-                };
-                let monogram = symbol.chars().next().unwrap_or('S').to_string();
-                let badge = icon_well(
-                    txt_w(
-                        11.0,
+                let badge_col =
+                    crate::design::brand_paths::stock_brand_color(&symbol).unwrap_or(pal.accent);
+                let monogram: String = symbol.chars().take(1).collect();
+                let badge = div()
+                    .size(px(16.0))
+                    .rounded(px(4.0))
+                    .bg(c_rgba(badge_col, 0xff))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .child(txt_w(
+                        9.0,
                         gpui::FontWeight::BOLD,
-                        crate::design::gpui_rgba(badge_col, 0xff),
+                        if symbol == "AAPL" {
+                            0x15171cff
+                        } else {
+                            0xffffffff
+                        },
                         monogram,
-                    )
-                    .into_any_element(),
-                    badge_col,
-                );
-                // Keep 2 lines (matching native D2D chip) so text never clips vertically.
-                let content = hrow(7.0).w_full().min_w_0().child(badge).child(
-                    vcol(0.0)
-                        .flex_1()
+                    ));
+                let delta_col = if stale {
+                    crate::design::gpui_rgba(pal.warning, 0xff)
+                } else if change_positive {
+                    crate::design::gpui_rgba(pal.success, 0xff)
+                } else {
+                    crate::design::gpui_rgba(pal.danger, 0xff)
+                };
+                chip(
+                    hrow(6.0)
+                        .w_full()
                         .min_w_0()
-                        .child(txt_w(12.5, gpui::FontWeight::BOLD, fg, title))
-                        .child(txt(9.0, secondary_color, secondary)),
-                );
-                chip(content)
+                        .child(badge)
+                        .child(txt_w(11.5, gpui::FontWeight::SEMIBOLD, fg, symbol).flex_shrink_0())
+                        .child(txt(11.5, fg, price.unwrap_or(status)).flex_1().min_w_0())
+                        .when_some(change.filter(|d| !d.is_empty()), |row, d| {
+                            row.child(
+                                txt_w(10.5, gpui::FontWeight::SEMIBOLD, delta_col, d)
+                                    .flex_shrink_0(),
+                            )
+                        }),
+                )
             }
             WidgetChipSpec::Prayer {
                 available,
@@ -1208,65 +1297,52 @@ impl SettingsView {
                 status,
             } => {
                 use widgets::telemetry::MarketTrend;
+                let badge_col = crate::design::brand_paths::crypto_brand_color(&symbol)
+                    .or_else(|| crate::design::brand_paths::currency_brand_color(&symbol))
+                    .unwrap_or(pal.accent);
+                let monogram = match symbol.as_str() {
+                    "BTC" => "₿".to_owned(),
+                    "ETH" => "Ξ".to_owned(),
+                    "USD/TRY" => "$".to_owned(),
+                    "EUR/TRY" => "€".to_owned(),
+                    _ => symbol.chars().next().unwrap_or('M').to_string(),
+                };
+                let badge = div()
+                    .size(px(16.0))
+                    .rounded_full()
+                    .bg(c_rgba(badge_col, 0xff))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .child(txt_w(9.5, gpui::FontWeight::BOLD, 0xffffffff, monogram));
                 if !available {
-                    chip(txt(11.0, sub, status.unwrap_or(symbol)))
+                    chip(
+                        hrow(6.0)
+                            .child(badge)
+                            .child(txt(11.0, sub, status.unwrap_or(symbol))),
+                    )
                 } else {
-                    let glyph = match trend {
-                        MarketTrend::Bullish => "\u{E74A}",
-                        MarketTrend::Bearish => "\u{E74B}",
-                        MarketTrend::Flat => "\u{E9D2}",
-                    };
-                    let tint = match trend {
-                        MarketTrend::Bullish => {
-                            if dark_sky {
-                                (0x34, 0xd3, 0x99)
-                            } else {
-                                (0x04, 0x78, 0x57)
-                            }
-                        }
-                        MarketTrend::Bearish => {
-                            if dark_sky {
-                                (0xfb, 0x71, 0x85)
-                            } else {
-                                (0xbe, 0x12, 0x3c)
-                            }
-                        }
-                        MarketTrend::Flat => {
-                            if dark_sky {
-                                (0xea, 0xb3, 0x08)
-                            } else {
-                                (0xa1, 0x62, 0x07)
-                            }
-                        }
-                    };
-                    let quote_line = if delta.is_empty() {
-                        price
-                    } else {
-                        format!("{price} {delta}")
+                    let delta_col = match trend {
+                        MarketTrend::Bullish => crate::design::gpui_rgba(pal.success, 0xff),
+                        MarketTrend::Bearish => crate::design::gpui_rgba(pal.danger, 0xff),
+                        MarketTrend::Flat => sub,
                     };
                     chip(
-                        hrow(7.0)
-                            .child(icon_glyph(
-                                glyph,
-                                12.0,
-                                crate::design::gpui_rgba(tint, 0xff),
-                            ))
+                        hrow(6.0)
+                            .w_full()
+                            .min_w_0()
+                            .child(badge)
                             .child(
-                                vcol(0.0)
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .child(
-                                        txt_w(11.0, gpui::FontWeight::SEMIBOLD, fg, symbol)
-                                            .whitespace_nowrap()
-                                            .overflow_hidden(),
-                                    )
-                                    .child(
-                                        txt(9.5, sub, quote_line)
-                                            .whitespace_nowrap()
-                                            .overflow_hidden(),
-                                    ),
-                            ),
+                                txt_w(11.5, gpui::FontWeight::SEMIBOLD, fg, symbol).flex_shrink_0(),
+                            )
+                            .child(txt(11.5, fg, price).flex_1().min_w_0())
+                            .when(!delta.is_empty(), |row| {
+                                row.child(
+                                    txt_w(10.5, gpui::FontWeight::SEMIBOLD, delta_col, delta)
+                                        .flex_shrink_0(),
+                                )
+                            }),
                     )
                 }
             }
@@ -1319,73 +1395,51 @@ impl SettingsView {
             }
             WidgetChipSpec::DayProgress {
                 ratio,
-                percent: _,
+                percent,
                 unit,
             } => {
-                let pct = format!("{:.0}", (ratio * 100.0).clamp(0.0, 100.0));
-                let pct_text = loc::t_fmt("OpacityPercent", &[&pct]);
+                let short_label = unit.split(" · ").next().unwrap_or(&unit).trim().to_owned();
+                let lit = (ratio.clamp(0.0, 1.0) * 10.0).round() as usize;
+                let mut segs = hrow(2.0).flex_shrink_0();
+                for i in 0..10 {
+                    segs = segs.child(div().w(px(4.0)).h(px(11.0)).rounded(px(1.5)).bg(rgba(
+                        if i < lit {
+                            crate::design::gpui_rgba(pal.accent, 0xff)
+                        } else {
+                            track_bg
+                        },
+                    )));
+                }
                 chip(
-                    hrow(8.0)
-                        .child(progress_ring(
-                            20.0,
-                            2.5,
-                            ratio,
-                            crate::design::gpui_rgba(pal.widget_blue, 0x38),
-                            crate::design::gpui_rgba(pal.widget_blue, 0xff),
-                        ))
-                        .child(
-                            vcol(0.0)
-                                .child(txt_w(12.0, gpui::FontWeight::SEMIBOLD, fg, pct_text))
-                                .child(txt(9.0, sub, unit)),
-                        ),
+                    hrow(5.0)
+                        .w_full()
+                        .justify_center()
+                        .child(txt(10.5, sub, short_label).flex_shrink_0())
+                        .child(txt_w(12.0, gpui::FontWeight::SEMIBOLD, fg, percent).flex_shrink_0())
+                        .child(segs),
                 )
             }
             WidgetChipSpec::Timed {
                 is_focus,
-                running,
+                running: _,
                 text,
             } => {
-                let active_col = crate::design::gpui_rgba(pal.selected_fg, 0xff);
+                let (glyph, glyph_col) = if is_focus {
+                    (
+                        "\u{E7C8}",
+                        crate::design::gpui_rgba((0xd4, 0x54, 0x3b), 0xff),
+                    )
+                } else if id == "countdown" {
+                    ("\u{EA8F}", sub)
+                } else {
+                    ("\u{E916}", sub)
+                };
                 chip(
                     hrow(7.0)
-                        .child(if is_focus {
-                            let ring_col = if running {
-                                active_col
-                            } else {
-                                crate::design::gpui_rgba(pal.widget_accent, 0xcc)
-                            };
-                            progress_ring(18.0, 2.4, 0.72, track_bg, ring_col).into_any_element()
-                        } else {
-                            icon_glyph(
-                                if id == "countdown" {
-                                    "\u{EA8F}"
-                                } else {
-                                    "\u{E916}"
-                                },
-                                13.0,
-                                if running { active_col } else { sub },
-                            )
-                            .into_any_element()
-                        })
-                        .child(txt_w(12.0, gpui::FontWeight::SEMIBOLD, fg, text))
-                        .child(
-                            div()
-                                .size(px(22.0))
-                                .rounded(px(6.0))
-                                .bg(rgba(if running {
-                                    crate::design::gpui_rgba(pal.selected_fill, 0xff)
-                                } else {
-                                    track_bg
-                                }))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon_glyph(
-                                    if running { "\u{E769}" } else { "\u{E768}" },
-                                    10.0,
-                                    if running { active_col } else { fg },
-                                )),
-                        ),
+                        .w_full()
+                        .justify_center()
+                        .child(icon_glyph(glyph, 14.0, glyph_col))
+                        .child(txt_w(12.5, gpui::FontWeight::SEMIBOLD, fg, text)),
                 )
             }
             WidgetChipSpec::SystemStats { columns } => {
@@ -1986,23 +2040,33 @@ impl SettingsView {
                 show_percent,
             } => {
                 let supported = percent.is_some();
+                let warm_sun = if is_dark {
+                    (0xe3, 0xa3, 0x36)
+                } else {
+                    (0xc2, 0x84, 0x1a)
+                };
                 let icon_col = if !supported {
                     sub
                 } else if linked && monitor_count > 1 {
                     crate::design::gpui_rgba(pal.widget_accent, 0xff)
                 } else {
-                    fg
+                    crate::design::gpui_rgba(warm_sun, 0xff)
                 };
                 if show_percent {
                     let text = percent.map_or_else(
                         || "—".to_owned(),
                         |p| loc::t_fmt("OpacityPercent", &[&p.to_string()]),
                     );
-                    let col = if supported { fg } else { sub };
+                    let ratio = percent.map_or(0.0, |p| f32::from(p) / 100.0);
                     chip(
-                        hrow(6.0)
-                            .child(icon_glyph("\u{E706}", 13.0, icon_col))
-                            .child(txt_w(12.0, gpui::FontWeight::SEMIBOLD, col, text)),
+                        hrow(7.0)
+                            .w_full()
+                            .min_w_0()
+                            .child(icon_glyph("\u{E706}", 14.0, icon_col))
+                            .when(chip_width >= 96.0, |row| {
+                                row.child(meter(ratio, warm_sun, 52.0, 5.0))
+                            })
+                            .child(txt(11.0, sub, text).flex_shrink_0()),
                     )
                 } else {
                     chip(
@@ -2212,20 +2276,55 @@ impl SettingsView {
                         el.child(txt(10.0, sub, types_summary))
                     }),
             ),
-            WidgetChipSpec::IslandProductivity(island_chip) => chip(
-                div()
-                    .w_full()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(txt_w(
-                        12.0,
-                        gpui::FontWeight::BOLD,
-                        fg,
-                        island_chip.summary().0,
-                    )),
-            ),
+            WidgetChipSpec::IslandProductivity(island_chip) => {
+                use crate::widgets::island_productivity::ProductivityChip;
+                match island_chip {
+                    ProductivityChip::Notes { latest, count } => chip(
+                        hrow(7.0)
+                            .w_full()
+                            .min_w_0()
+                            .child(icon_glyph(
+                                "\u{E70B}",
+                                13.5,
+                                crate::design::gpui_rgba(pal.warning, 0xff),
+                            ))
+                            .child(txt(11.5, fg, latest).flex_1().min_w_0())
+                            .child(
+                                div()
+                                    .px(px(6.0))
+                                    .h(px(18.0))
+                                    .rounded(px(9.0))
+                                    .bg(rgba(track_bg))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .flex_shrink_0()
+                                    .child(txt_w(
+                                        10.0,
+                                        gpui::FontWeight::SEMIBOLD,
+                                        sub,
+                                        count.to_string(),
+                                    )),
+                            ),
+                    ),
+                    ProductivityChip::Clipboard { latest } => chip(
+                        hrow(7.0)
+                            .w_full()
+                            .min_w_0()
+                            .child(icon_glyph("\u{E8C8}", 13.5, sub))
+                            .child(txt(11.0, fg, latest).flex_1().min_w_0()),
+                    ),
+                    other => chip(
+                        div()
+                            .w_full()
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(txt_w(12.0, gpui::FontWeight::BOLD, fg, other.summary().0)),
+                    ),
+                }
+            }
             WidgetChipSpec::AiDual {
                 provider_id,
                 brand_color,
@@ -2369,46 +2468,31 @@ impl SettingsView {
                 brand_color,
                 label,
                 value_text,
-                trend_text,
                 trend_positive,
                 ..
             } => {
-                let trend_col = match trend_positive {
-                    Some(true) => crate::design::gpui_rgba(pal.success, 0xff),
-                    Some(false) => crate::design::gpui_rgba(pal.danger, 0xff),
-                    None => sub,
+                let short_name = label
+                    .split(" · ")
+                    .next()
+                    .unwrap_or(&label)
+                    .trim()
+                    .to_owned();
+                let val_col = if trend_positive == Some(true) {
+                    crate::design::gpui_rgba(pal.success, 0xff)
+                } else {
+                    sub
                 };
                 chip(
                     hrow(7.0)
                         .w_full()
                         .min_w_0()
                         .child(ai_brand_badge(provider_id, brand_color, is_dark))
-                        .child(vdiv())
                         .child(
-                            vcol(0.0)
+                            txt_w(11.5, gpui::FontWeight::SEMIBOLD, fg, short_name)
                                 .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .child(txt(9.0, sub, label).whitespace_nowrap())
-                                .child(
-                                    hrow(4.0)
-                                        .child(
-                                            txt_w(11.0, gpui::FontWeight::SEMIBOLD, fg, value_text)
-                                                .whitespace_nowrap(),
-                                        )
-                                        .when_some(trend_text, |row, trend| {
-                                            row.child(
-                                                txt_w(
-                                                    9.5,
-                                                    gpui::FontWeight::SEMIBOLD,
-                                                    trend_col,
-                                                    trend,
-                                                )
-                                                .whitespace_nowrap(),
-                                            )
-                                        }),
-                                ),
-                        ),
+                                .min_w_0(),
+                        )
+                        .child(txt(11.0, val_col, value_text).flex_shrink_0()),
                 )
             }
             WidgetChipSpec::Social {
@@ -2915,13 +2999,105 @@ impl SettingsView {
                 chip(div().flex().items_center().justify_center().child(grid))
             }
             WidgetChipSpec::IslandDevPill {
-                primary, secondary, ..
+                icon,
+                primary,
+                secondary,
+                secondary_positive,
+                progress,
+                heatmap_strip,
+                ..
             } => {
-                let mut row = hrow(6.0).child(txt_w(12.0, gpui::FontWeight::SEMIBOLD, fg, primary));
-                if let Some(sec) = secondary.filter(|s| !s.is_empty()) {
-                    row = row.child(txt_w(11.0, gpui::FontWeight::NORMAL, sub, sec));
+                use crate::widgets::IslandDevIcon as Icon;
+                let (glyph, glyph_col) = match icon {
+                    Icon::Star => (
+                        "\u{E735}",
+                        crate::design::gpui_rgba((0xe3, 0xa3, 0x36), 0xff),
+                    ),
+                    Icon::GitBranch => (
+                        "\u{E8AD}",
+                        crate::design::gpui_rgba((0xf0, 0x50, 0x32), 0xff),
+                    ),
+                    Icon::Linear => (
+                        "\u{E9D5}",
+                        crate::design::gpui_rgba((0x5e, 0x6a, 0xd2), 0xff),
+                    ),
+                    Icon::Supabase => (
+                        "\u{E945}",
+                        crate::design::gpui_rgba((0x3e, 0xcf, 0x8e), 0xff),
+                    ),
+                    Icon::LeetCode => (
+                        "\u{E943}",
+                        crate::design::gpui_rgba((0xff, 0xa1, 0x16), 0xff),
+                    ),
+                    Icon::Plausible => (
+                        "\u{E9D2}",
+                        crate::design::gpui_rgba((0x58, 0x50, 0xec), 0xff),
+                    ),
+                    Icon::DataFast => (
+                        "\u{E9D9}",
+                        crate::design::gpui_rgba((0x3b, 0x82, 0xf6), 0xff),
+                    ),
+                    Icon::Resend | Icon::Dub => ("\u{E71B}", fg),
+                    Icon::GitHub | Icon::PullRequest | Icon::Issue => ("\u{E943}", sub),
+                };
+                if let Some(strip) = heatmap_strip {
+                    let palette = crate::design::HeatmapPalette::GitHubGreen;
+                    let mut squares = hrow(2.0).flex_shrink_0();
+                    for raw in strip {
+                        let (rgb, alpha) = palette.level_rgba(raw.min(4), is_dark);
+                        squares = squares.child(
+                            div()
+                                .size(px(6.0))
+                                .rounded(px(1.5))
+                                .bg(c_rgba(rgb, (alpha * 255.0).round() as u8)),
+                        );
+                    }
+                    chip(
+                        hrow(6.0)
+                            .w_full()
+                            .child(icon_glyph(glyph, 13.0, glyph_col))
+                            .child(squares)
+                            .child(
+                                txt_w(11.0, gpui::FontWeight::SEMIBOLD, fg, primary)
+                                    .flex_shrink_0(),
+                            ),
+                    )
+                } else {
+                    let sec_col = if secondary_positive {
+                        crate::design::gpui_rgba(pal.success, 0xff)
+                    } else {
+                        sub
+                    };
+                    chip(
+                        hrow(6.0)
+                            .w_full()
+                            .min_w_0()
+                            .child(icon_glyph(glyph, 13.0, glyph_col))
+                            .child(
+                                txt_w(11.5, gpui::FontWeight::SEMIBOLD, fg, primary)
+                                    .flex_1()
+                                    .min_w_0(),
+                            )
+                            .when_some(progress, |row, r| {
+                                row.child(meter(r, pal.text_secondary, 36.0, 2.0))
+                            })
+                            .when_some(secondary.filter(|s| !s.is_empty()), |row, sec| {
+                                row.child(
+                                    txt_w(
+                                        11.0,
+                                        if secondary_positive {
+                                            gpui::FontWeight::SEMIBOLD
+                                        } else {
+                                            gpui::FontWeight::NORMAL
+                                        },
+                                        sec_col,
+                                        sec,
+                                    )
+                                    .flex_shrink_0(),
+                                )
+                            }),
+                    )
                 }
-                chip(row)
             }
         }
     }
