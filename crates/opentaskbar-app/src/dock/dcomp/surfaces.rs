@@ -373,6 +373,17 @@ impl DcompEngine {
         }
     }
 
+    /// Detaches the visual tree from its HWND target and commits, so DWM drops the
+    /// server-side surface and target references before a short-lived popup window
+    /// (and this engine) is torn down.
+    pub fn detach_target(&self) {
+        unsafe {
+            let _ = self.root.RemoveAllVisuals();
+            let _ = self._target.SetRoot(None);
+            let _ = self.dcomp_device.Commit();
+        }
+    }
+
     pub fn set_root_offset_y(&self, offset_y_px: f32) {
         unsafe {
             let v = offset_y_px;

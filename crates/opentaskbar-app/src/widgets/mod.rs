@@ -7,7 +7,7 @@
 //!   `aiusage_opencode`, `aiusage_copilot`, `aiusage_deepseek`,
 //!   `aiusage_ollama`, `aiusage_kimi`, `aiusage_openrouter`, `aiusage_cursor`
 //! - `Media & Controls`  (5): `media`, `audio`, `brightness`, `quicksettings`, `keyboard`
-//! - `Productivity`      (9): `focus`, `awake`, `screenshot`, `quicknotes`, `todo`, `filedrop`, `clipboardhistory`, `email`, `colorpicker`
+//! - `Productivity`      (8): `focus`, `awake`, `screenshot`, `quicknotes`, `todo`, `filedrop`, `clipboardhistory`, `email`
 //! - `Finance`           (3): `currency`, `crypto`, `stockmarket`
 //! - `Developer`         (5): `gitstatus`, `githubactivity`, `dev_plausible`, `dev_datafast`, `dev_dub`
 //!
