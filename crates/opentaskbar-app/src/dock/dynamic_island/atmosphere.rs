@@ -37,6 +37,26 @@ use crate::widgets::{
     CaffeineMood, WeatherKind, ai_provider_color_for_theme, telemetry::FinanceWidget,
 };
 
+/// Live pages and dock chips share Media's speed, intensity and idle policy.
+/// Offline pages have no mesh, even if animation while paused is enabled.
+pub(crate) fn live_ambient_mode(
+    live: Option<crate::widgets::LiveAmbient>,
+    settings: &opentaskbar_core::settings::DockSettings,
+    visible: bool,
+    os_animations: bool,
+) -> crate::widgets::media_ambient::AmbientRenderMode {
+    use crate::widgets::media_ambient::{AmbientModeInput, resolve_ambient_mode};
+    resolve_ambient_mode(
+        settings,
+        AmbientModeInput {
+            has_palette: live.is_some(),
+            playing: live.is_some_and(|source| source.playing),
+            os_animations,
+            visible,
+        },
+    )
+}
+
 /// Active atmospheric scene behind the Dynamic Island Weather, Clock, Prayer or Privacy page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AtmosphereScene {

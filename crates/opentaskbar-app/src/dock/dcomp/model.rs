@@ -200,6 +200,17 @@ impl ChipCardStyle {
     }
 }
 
+pub(crate) fn live_chip_radius(chrome: ChipChrome, vertical: bool, height: f32) -> f32 {
+    if vertical {
+        return ChipCardStyle::resolve_vertical(chrome).radius(height);
+    }
+    match chrome {
+        ChipChrome::Bare | ChipChrome::FrostedPill => height * 0.5,
+        ChipChrome::Glass => GLASS_CHIP_RADIUS_DIPS.min(height * 0.5),
+        ChipChrome::Card => preview_chip_radius(height),
+    }
+}
+
 pub fn preview_chip_radius(height: f32) -> f32 {
     ChipCardStyle::resolve(ChipChrome::Card).radius(height)
 }
@@ -515,7 +526,7 @@ pub enum WidgetChipSpec {
         live_count: u16,
         configured: bool,
         label: String,
-        /// Live primary channel shown by the island pill (avatar, name, viewers).
+        /// Live primary channel shown by the dock and island pills (avatar, name, viewers).
         live: Option<crate::widgets::LiveChannelPill>,
     },
     /// Analytics widget chip (Plausible, DataFast, Dub):
@@ -538,8 +549,10 @@ pub enum WidgetChipSpec {
         label: String,
         value_text: String,
         configured: bool,
-        /// Matched YouTube playback shown by the island pill (progress + elapsed).
+        /// Matched YouTube playback shown by the dock and island pills (progress + elapsed).
         playback: Option<crate::widgets::VideoPlaybackPill>,
+        /// A matched video can have artwork even without a seekable timeline.
+        ambient: Option<crate::widgets::LiveAmbient>,
     },
     /// Minimal social follower counter pill (Pack 8: Twitch, Kick, YouTube, Instagram, X).
     /// Supports both single-metric (`@handle · 48.2K`) and dual-metric (`@handle · 312 Following | 18.9K Followers`).
@@ -561,7 +574,7 @@ pub enum WidgetChipSpec {
         channel_count: u16,
         primary_viewers: u64,
         primary_followers: Option<u64>,
-        /// Live primary channel shown by the island pill (avatar, name, viewers).
+        /// Live primary channel shown by the dock and island pills (avatar, name, viewers).
         live: Option<crate::widgets::LiveChannelPill>,
     },
     /// Clean borderless icon + two-line helper (Stacks, Groups)
@@ -688,6 +701,23 @@ impl WidgetChipSpec {
         }
     }
 
+    /// Both the dock and island consume the same selected channel or matched video.
+    pub(crate) fn live_ambient(&self) -> Option<crate::widgets::LiveAmbient> {
+        match self {
+            Self::Twitch {
+                live: Some(pill), ..
+            }
+            | Self::Kick {
+                live: Some(pill), ..
+            } => Some(crate::widgets::LiveAmbient {
+                palette: pill.ambient,
+                playing: true,
+            }),
+            Self::Social { ambient, .. } => *ambient,
+            _ => None,
+        }
+    }
+
     pub(crate) fn write_dock_surface_key(
         &self,
         out: &mut String,
@@ -711,6 +741,7 @@ impl WidgetChipSpec {
                 | Self::Privacy { .. }
                 | Self::Kick { .. }
                 | Self::Twitch { .. }
+                | Self::Social { .. }
         ) && let Some(colors) = crate::platform::win32::forced_window_colors()
         {
             let _ = write!(out, "|hc={colors:?}");
