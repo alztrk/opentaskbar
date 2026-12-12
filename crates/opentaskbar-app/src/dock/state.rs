@@ -16,6 +16,7 @@ pub struct WidgetVisual {
     pub(crate) width_dips: f32,
     pub(crate) bg: VisualNode,
     pub(crate) media_ambient: Option<Box<MediaAmbientVisuals>>,
+    pub(crate) live_ambient: Option<Box<DockLiveAmbient>>,
     pub(crate) node: VisualNode,
     pub(crate) last_key: String,
     pub(crate) glass_hover: Option<GlassChipHover>,
@@ -32,7 +33,27 @@ impl WidgetVisual {
     }
 }
 
-/// Compositor-driven 3-layer mesh gradient visuals owned exclusively by the Media widget.
+/// A live chip follows its foreground during scrolling, dragging and layout changes.
+/// Keep the mesh in local coordinates, independent of the Media session's dock layer.
+pub(crate) struct DockLiveAmbient {
+    pub(crate) anchor: VisualNode,
+    pub(crate) mesh: MediaAmbientVisuals,
+}
+
+impl DockLiveAmbient {
+    pub(crate) fn new(dcomp: &DcompEngine, foreground: &VisualNode) -> Option<Box<Self>> {
+        let anchor = dcomp.create_node().ok()?;
+        // SAFETY: both visuals and the shared transform belong to the same UI-thread device.
+        unsafe {
+            anchor.visual.SetTransform(&foreground.transform).ok()?;
+        }
+        let mesh = MediaAmbientVisuals::new(dcomp)?;
+        anchor.add_child(&mesh.clip_node);
+        Some(Box::new(Self { anchor, mesh }))
+    }
+}
+
+/// Compositor-driven 3-layer mesh gradient visuals shared by Media and live cards.
 /// Clipped strictly to the chip's rounded card bounds; supports 600 ms palette crossfades
 /// without accumulating COM visuals or redrawing per frame.
 pub(crate) struct MediaAmbientVisuals {

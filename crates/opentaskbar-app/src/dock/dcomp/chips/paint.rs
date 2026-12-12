@@ -444,6 +444,20 @@ fn vertical_widget_summary(
         }
         WidgetChipSpec::WorldClock { code, time, .. } => (time.clone(), code.clone(), None),
         WidgetChipSpec::Social {
+            label,
+            playback,
+            ambient: Some(_),
+            ..
+        } => (
+            label.clone(),
+            playback
+                .as_ref()
+                .map_or_else(String::new, |p| p.elapsed.clone()),
+            playback
+                .as_ref()
+                .map(|p| f32::from(p.ratio_permille) / 1000.0),
+        ),
+        WidgetChipSpec::Social {
             label, value_text, ..
         } => (value_text.clone(), label.clone(), None),
         WidgetChipSpec::SocialFollowers {
@@ -501,6 +515,12 @@ fn vertical_widget_summary(
             secondary_label,
             ..
         } => (primary_label.clone(), secondary_label.clone(), None),
+        WidgetChipSpec::Twitch {
+            live: Some(pill), ..
+        }
+        | WidgetChipSpec::Kick {
+            live: Some(pill), ..
+        } => (pill.channel.clone(), pill.viewers.clone(), None),
         WidgetChipSpec::Kick {
             live_count,
             configured,
@@ -738,6 +758,7 @@ impl DcompEngine {
         let secondary_format =
             self.cached_text_format(design::fonts::scaled_size(9.0), false, 0)?;
         let palette = design::palette(is_dark);
+        let live = crate::widgets::LivePlatform::from_widget_id(id);
         let text_primary = color_rgba(
             palette.text_primary.0,
             palette.text_primary.1,
@@ -750,6 +771,14 @@ impl DcompEngine {
             palette.text_secondary.2,
             1.0,
         );
+        let (text_primary, text_secondary) = if live.is_some() && spec.live_ambient().is_some() {
+            let (r, g, b) = crate::platform::win32::forced_window_colors()
+                .map_or_else(|| SurfaceAtmosphere::ink(is_dark), |(ink, _)| ink);
+            let ink = color_rgba(r, g, b, 1.0);
+            (ink, ink)
+        } else {
+            (text_primary, text_secondary)
+        };
         let icon_center_x = if has_figma_vertical_icon {
             width_dips * 0.5 + VERTICAL_WIDGET_ICON_CENTER_X_OFFSET_DIPS
         } else {
@@ -763,28 +792,57 @@ impl DcompEngine {
 
         self.draw_surface(w_px, h_px, |dc, _, _| unsafe {
             let _prev = set_dpi_transform(dc, dpi);
-            draw_chip_card(
-                &card_style,
-                dc,
-                width_dips,
-                height_dips,
-                is_dark,
-                None,
-                interaction,
-                border_rgb,
-                border_width_dips,
-            )?;
+            if spec.live_ambient().is_some() {
+                draw_live_backdrop(
+                    dc,
+                    (width_dips, height_dips),
+                    card_style.radius(height_dips),
+                    is_dark,
+                    interaction,
+                    (border_rgb, border_width_dips),
+                )?;
+            } else {
+                draw_chip_card(
+                    &card_style,
+                    dc,
+                    width_dips,
+                    height_dips,
+                    is_dark,
+                    None,
+                    interaction,
+                    border_rgb,
+                    border_width_dips,
+                )?;
+            }
             let icon_size = 15.0_f32.min(width_dips * 0.5);
-            draw_chip_icon(
-                self,
-                &self.d2d_factory,
-                dc,
-                &icon,
-                icon_center_x,
-                icon_center_y,
-                icon_size,
-                color,
-            )?;
+            if let Some(platform) = live {
+                let brand = crate::platform::win32::forced_window_colors().map_or_else(
+                    || {
+                        crate::widgets::live_wash(platform, spec.live_ambient().is_some(), is_dark)
+                            .accent
+                    },
+                    |(ink, _)| ink,
+                );
+                design::brand_paths::draw_brand_logo(
+                    &self.d2d_factory,
+                    dc,
+                    platform.brand_id(),
+                    rect(icon_center_x - 8.0, 6.0, icon_center_x + 8.0, 22.0),
+                    brand,
+                    1.0,
+                )?;
+            } else {
+                draw_chip_icon(
+                    self,
+                    &self.d2d_factory,
+                    dc,
+                    &icon,
+                    icon_center_x,
+                    icon_center_y,
+                    icon_size,
+                    color,
+                )?;
+            }
             let primary_brush = dc.CreateSolidColorBrush(&text_primary, None)?;
             let secondary_brush = dc.CreateSolidColorBrush(&text_secondary, None)?;
             let draw_line = |text: &str,
@@ -939,7 +997,8 @@ impl DcompEngine {
         };
         let w_px = (width_dips * dpi).ceil().max(1.0) as u32;
         let h_px = (height_dips * dpi).ceil().max(1.0) as u32;
-        let sky = spec.atmosphere();
+        let live_active = spec.live_ambient().is_some();
+        let sky = if live_active { None } else { spec.atmosphere() };
         let has_sky_chrome = matches!(
             spec,
             WidgetChipSpec::Prayer { .. }
@@ -954,7 +1013,7 @@ impl DcompEngine {
                 | WidgetChipSpec::Kick { .. }
                 | WidgetChipSpec::Twitch { .. }
         );
-        let system_colors = has_sky_chrome
+        let system_colors = (has_sky_chrome || live_active)
             .then(crate::platform::win32::forced_window_colors)
             .flatten();
         let forced_colors = system_colors.is_some();
@@ -1380,7 +1439,11 @@ impl DcompEngine {
                 }
                 Ok(())
             };
-            if has_sky_chrome && chrome != ChipChrome::Bare {
+            if live_active {
+                let radius = live_chip_radius(chrome, false, height_dips);
+                draw_live_backdrop(dc, (width_dips, height_dips), radius, dark_sky,
+                    interaction, (border_rgb, border_width_dips))?;
+            } else if has_sky_chrome && chrome != ChipChrome::Bare {
                 draw_card(border_rgb)?;
                 let radius = match chrome {
                     ChipChrome::FrostedPill => height_dips.min(width_dips) * 0.5,
@@ -4159,70 +4222,47 @@ impl DcompEngine {
                         }
                     }
                 }
-        WidgetChipSpec::Twitch {
-            live: Some(pill), ..
-        } if chrome == ChipChrome::Bare => {
-            // Bare chips narrower than 180 DIPs already drew their hover pill above.
-            if width_dips >= 180.0 {
-                draw_card(None)?;
-            }
-            self.paint_live_channel_pill(
-                dc,
-                crate::widgets::LivePlatform::Twitch,
-                pill,
-                width_dips,
-                height_dips,
-                is_dark,
-            )?;
-        }
-        WidgetChipSpec::Twitch {
-            live_count,
-            configured,
-            label,
-            ..
-        } => {
-            let ink = surface_ink.unwrap_or(SurfaceAtmosphere::ink(dark_sky));
-            let ink_brush =
-                dc.CreateSolidColorBrush(&color_rgba(ink.0, ink.1, ink.2, 1.0), None)?;
-            let sky_pal = atmosphere.map(|(_, palette)| palette);
-            let live = *configured && *live_count > 0;
-            let icon_col = if live {
-                sky_pal.map_or((0xc0, 0x84, 0xfc), |palette| palette.accent)
-            } else {
-                pal.text_secondary
-            };
-            let avail_w = (width_dips - 36.0).max(24.0);
-            let label_fmt = if measure_text_w(label, &fmt_15_b_l) <= avail_w {
-                &fmt_15_b_l
-            } else if measure_text_w(label, &fmt_13_b_l) <= avail_w {
-                &fmt_13_b_l
-            } else {
-                &fmt_11_b_l
-            };
-            let count_w = measure_text_w(label, label_fmt);
-            let width_dips = reserve_motif(30.0 + count_w)?;
-            draw_brand("twitch", rect(9.0, cy - 7.5, 24.0, cy + 7.5), icon_col)?;
-            draw_text(
-                label,
-                label_fmt,
-                rect(30.0, 0.0, width_dips - 6.0, height_dips),
-                &ink_brush,
-            );
-        }
-                WidgetChipSpec::Kick {
-                    live: Some(pill), ..
-                } if chrome == ChipChrome::Bare => {
-                    if width_dips >= 180.0 {
-                        draw_card(None)?;
-                    }
-                    self.paint_live_channel_pill(
-                        dc,
-                        crate::widgets::LivePlatform::Kick,
-                        pill,
-                        width_dips,
-                        height_dips,
-                        is_dark,
-                    )?;
+                WidgetChipSpec::Twitch { live: Some(pill), .. } => {
+                    self.paint_live_channel_pill(dc, crate::widgets::LivePlatform::Twitch, pill,
+                        width_dips, height_dips, dark_sky)?;
+                }
+                WidgetChipSpec::Twitch {
+                    live_count,
+                    configured,
+                    label,
+                    ..
+                } => {
+                    let ink = surface_ink.unwrap_or(SurfaceAtmosphere::ink(dark_sky));
+                    let ink_brush =
+                        dc.CreateSolidColorBrush(&color_rgba(ink.0, ink.1, ink.2, 1.0), None)?;
+                    let sky_pal = atmosphere.map(|(_, palette)| palette);
+                    let live = *configured && *live_count > 0;
+                    let icon_col = if live {
+                        sky_pal.map_or((0xc0, 0x84, 0xfc), |palette| palette.accent)
+                    } else {
+                        pal.text_secondary
+                    };
+                    let avail_w = (width_dips - 36.0).max(24.0);
+                    let label_fmt = if measure_text_w(label, &fmt_15_b_l) <= avail_w {
+                        &fmt_15_b_l
+                    } else if measure_text_w(label, &fmt_13_b_l) <= avail_w {
+                        &fmt_13_b_l
+                    } else {
+                        &fmt_11_b_l
+                    };
+                    let count_w = measure_text_w(label, label_fmt);
+                    let width_dips = reserve_motif(30.0 + count_w)?;
+                    draw_brand("twitch", rect(9.0, cy - 7.5, 24.0, cy + 7.5), icon_col)?;
+                    draw_text(
+                        label,
+                        label_fmt,
+                        rect(30.0, 0.0, width_dips - 6.0, height_dips),
+                        &ink_brush,
+                    );
+                }
+                WidgetChipSpec::Kick { live: Some(pill), .. } => {
+                    self.paint_live_channel_pill(dc, crate::widgets::LivePlatform::Kick, pill,
+                        width_dips, height_dips, dark_sky)?;
                 }
                 WidgetChipSpec::Kick {
                     live_count,
@@ -4638,18 +4678,18 @@ impl DcompEngine {
                 WidgetChipSpec::Social {
                     label,
                     brand_color,
-                    playback: Some(playback),
+                    playback,
+                    ambient: Some(_),
                     ..
-                } if chrome == ChipChrome::Bare => {
-                    draw_card(border_rgb)?;
+                } => {
                     self.paint_video_playback_pill(
                         dc,
                         label,
-                        playback,
+                        playback.as_ref(),
                         *brand_color,
                         width_dips,
                         height_dips,
-                        is_dark,
+                        dark_sky,
                     )?;
                 }
                 WidgetChipSpec::Social {
@@ -5297,6 +5337,32 @@ impl DcompEngine {
             Ok(())
         })
     }
+}
+
+fn draw_live_backdrop(
+    dc: &ID2D1DeviceContext,
+    (width, height): (f32, f32),
+    radius: f32,
+    dark: bool,
+    interaction: WidgetInteraction,
+    (border, thickness): (Option<Rgb>, f32),
+) -> Result<()> {
+    let bounds = rrect(0.0, 0.0, width, height, radius);
+    let ((r, g, b), alpha) = crate::platform::win32::forced_window_colors()
+        .map_or_else(|| crate::widgets::live_scrim(dark), |(_, bg)| (bg, 1.0));
+    // SAFETY: the brushes and target belong to this surface's active draw call.
+    unsafe {
+        draw_chip_overlay(dc, width, height, dark, interaction)?;
+        let veil = dc.CreateSolidColorBrush(&color_rgba(r, g, b, alpha), None)?;
+        dc.FillRoundedRectangle(&bounds, &veil);
+        if let Some((r, g, b)) = border
+            && thickness > 0.0
+        {
+            let rim = dc.CreateSolidColorBrush(&color_rgba(r, g, b, 0.85), None)?;
+            dc.DrawRoundedRectangle(&bounds, &rim, thickness, None);
+        }
+    }
+    Ok(())
 }
 
 fn draw_atmospheric_chip_backdrop(
