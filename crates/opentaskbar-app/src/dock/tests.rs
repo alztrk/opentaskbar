@@ -401,6 +401,7 @@ fn every_shell_flyout_open_path_posts_the_anchor_request() {
         include_str!("dcomp/text.rs"),
         include_str!("dynamic_island/atmosphere.rs"),
         include_str!("dynamic_island/builtin_atmosphere.rs"),
+        include_str!("dynamic_island/detail_model.rs"),
         include_str!("dynamic_island/geometry.rs"),
         include_str!("dynamic_island/input.rs"),
         include_str!("dynamic_island/model.rs"),

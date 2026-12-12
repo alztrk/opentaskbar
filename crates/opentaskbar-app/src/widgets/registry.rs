@@ -618,17 +618,6 @@ pub const BUILTINS: &[WidgetDescriptor] = &[
         HardwareNeed::None,
         ShrinkPriority::Normal,
     ),
-    catalog_wd(
-        "colorpicker",
-        "Color Picker",
-        "WidgetColorPicker",
-        "Productivity",
-        112.0,
-        true,
-        false,
-        HardwareNeed::None,
-        ShrinkPriority::Normal,
-    ),
     super::widget_screenshot::SCREENSHOT_WIDGET_DESC,
     catalog_wd(
         "quicknotes",

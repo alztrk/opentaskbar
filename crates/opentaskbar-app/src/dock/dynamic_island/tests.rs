@@ -443,6 +443,7 @@ fn island_flyouts_and_menus_open_below_the_island() {
         include_str!("input/pointer.rs"),
         include_str!("tooltip.rs"),
         include_str!("model.rs"),
+        include_str!("detail_model.rs"),
         include_str!("render.rs"),
         include_str!("strip.rs"),
         include_str!("../dynamic_island.rs"),

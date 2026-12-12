@@ -658,7 +658,7 @@ pub fn is_retired_ai_provider_widget(id: &str) -> bool {
 }
 
 /// All `DockWidgetService` IDs, including the hidden legacy aliases `Date` and `ShowDesktop`.
-pub const SUPPORTED_WIDGET_IDS: [&str; 62] = [
+pub const SUPPORTED_WIDGET_IDS: [&str; 61] = [
     "Clock",
     "WorldClock",
     "Prayer",
@@ -703,7 +703,6 @@ pub const SUPPORTED_WIDGET_IDS: [&str; 62] = [
     "Email",
     "Calendar",
     "Kick",
-    "ColorPicker",
     "DevResend",
     "DevLinear",
     "DevSupabase",
@@ -735,7 +734,7 @@ pub const MAX_ISLAND_PLACEMENTS: usize = 128;
 pub const MAX_ISLAND_ORDER_IDS: usize = 128;
 pub const MAX_ISLAND_MONITOR_ORDERS: usize = 32;
 
-pub const RETIRED_WIDGET_IDS: [&str; 19] = [
+pub const RETIRED_WIDGET_IDS: [&str; 20] = [
     "Memory",
     "Search",
     "Desktops",
@@ -755,6 +754,7 @@ pub const RETIRED_WIDGET_IDS: [&str; 19] = [
     "FinShopify",
     "Uptime",
     "Privacy",
+    "ColorPicker",
 ];
 pub const MAX_PINNED_TRAY_ICONS: usize = 64;
 pub const MAX_PINNED_TRAY_KEY_LEN: usize = 512;
