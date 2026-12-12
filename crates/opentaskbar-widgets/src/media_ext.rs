@@ -984,6 +984,25 @@ pub fn island_progress_ratio(position_secs: f64, duration_secs: f64) -> Option<f
     Some(progress_ratio(position_secs.max(0.0), duration_secs))
 }
 
+/// Ratio → thumb centre x (DIP, relative to the bar). The thumb travels `radius..width - radius`,
+/// the exact inverse of [`island_slider_ratio_at`], so a click lands where the thumb is drawn.
+pub fn island_slider_thumb_x(ratio: f32, width: f32, radius: f32) -> f32 {
+    let width = if width.is_finite() {
+        width.max(0.0)
+    } else {
+        0.0
+    };
+    if width <= radius * 2.0 {
+        return width * 0.5;
+    }
+    let ratio = if ratio.is_finite() {
+        ratio.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    radius + ratio * (width - radius * 2.0)
+}
+
 /// Pointer x (DIP, relative to the bar) → ratio using the thumb inset, matching the painter.
 pub fn island_slider_ratio_at(x: f32, width: f32, radius: f32) -> f32 {
     let width = if width.is_finite() {

@@ -138,7 +138,7 @@ impl DcompEngine {
     }
 
     /// Width of `text` in `fmt`, capped at `max`.
-    fn live_text_width(&self, text: &str, fmt: &IDWriteTextFormat, max: f32) -> f32 {
+    pub(crate) fn live_text_width(&self, text: &str, fmt: &IDWriteTextFormat, max: f32) -> f32 {
         if text.is_empty() {
             return 0.0;
         }
@@ -166,6 +166,28 @@ impl DcompEngine {
         measured
             .unwrap_or_else(|| text.chars().count() as f32 * 7.0)
             .min(max)
+    }
+
+    /// Bold text format in the largest of `sizes` whose line fits `max_w`, else the smallest.
+    pub(crate) fn fitted_text_format(
+        &self,
+        text: &str,
+        sizes: &[f32],
+        align: u8,
+        max_w: f32,
+    ) -> Result<IDWriteTextFormat> {
+        let mut smallest = None;
+        for &size in sizes {
+            let fmt = self.cached_text_format(design::fonts::scaled_size(size), true, align)?;
+            if self.live_text_width(text, &fmt, f32::MAX) <= max_w {
+                return Ok(fmt);
+            }
+            smallest = Some(fmt);
+        }
+        match smallest {
+            Some(fmt) => Ok(fmt),
+            None => self.cached_text_format(design::fonts::scaled_size(11.0), true, align),
+        }
     }
 
     /// Circular avatar: a monogram on the accent fill with a subtle 1 DIP rim.

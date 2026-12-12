@@ -285,6 +285,9 @@ pub struct WidgetRuntime {
     /// While a widget flyout runs, the widget whose flyout samples its own
     /// readings on each live tick; the background tick leaves that sampling out.
     pub(crate) flyout_samples_widget: Option<&'static str>,
+    /// Finance widget whose Dock card is open; see [`WidgetRuntime::set_dock_card`].
+    pub(crate) dock_card_widget: Option<&'static str>,
+    pub(crate) dock_card_day_change_pending: bool,
     /// Local minute of day when the current Received / Sent totals started.
     pub(crate) net_session_since: Option<u32>,
     pub(crate) audio_vol: u32,
@@ -570,6 +573,8 @@ impl WidgetRuntime {
             net_down_history: VecDeque::new(),
             net_up_history: VecDeque::new(),
             flyout_samples_widget: None,
+            dock_card_widget: None,
+            dock_card_day_change_pending: false,
             net_session_since: None,
             audio_vol: 50,
             audio_muted: false,

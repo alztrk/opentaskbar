@@ -3,8 +3,16 @@
 // Legacy lint debt in this module; new code must satisfy the workspace lints.
 #![allow(clippy::checked_conversions)]
 use crate::dock::dynamic_island::*;
+use crate::platform::win32_helpers::decode_wm_char;
 use crate::touch::win32::DecodedTouch;
 use crate::touch::{TouchEvent, TouchGesture};
+
+thread_local! {
+    /// First half of a surrogate pair typed into the day-note field; one note field has the
+    /// keyboard at a time, so the island windows of the UI thread share it.
+    static PENDING_NOTE_SURROGATE: std::cell::Cell<Option<u16>> =
+        const { std::cell::Cell::new(None) };
+}
 
 /// Timeline ratio from a physical-pixel x offset on a bar of `width_px`, using a
 /// DIP thumb `radius_dip` scaled to pointer pixels so 0 px and the bar end map to
@@ -561,7 +569,7 @@ impl DynamicIslandWindow {
         let next_chip = chip_hit.map(|(idx, _)| idx);
         let next_sub = chip_hit.and_then(|(idx, rect)| {
             let id = self.page_ids.get(idx)?;
-            chip_sub_zone(id, mx - rect.0, (rect.2 - rect.0).max(1.0))
+            chip_sub_zone(id, mx - rect.0, (rect.2 - rect.0).max(1.0), rect.3 - rect.1)
         });
         if next_btn != self.hovered_btn
             || next_action != self.hovered_action
@@ -942,13 +950,26 @@ impl DynamicIslandWindow {
             self.render_all();
             return;
         }
-        let on_control = chip_sub_zone(&wid, rel_x, width).is_some_and(|zone| {
-            // Timers: only the trailing play/pause zone is a control.
-            !matches!(
-                registry::canonical_widget_id(&wid),
-                "focus" | "stopwatch" | "countdown"
-            ) || zone == 1
-        });
+        // Media transport: the Island draws its buttons elsewhere than the Dock chip, so the
+        // Dock's offsets in `handle_direct_click` must not pick the command here.
+        let is_media = registry::canonical_widget_id(&wid) == "media";
+        if is_media {
+            let has_media = !self.runtime.get().media_snapshot().title.is_empty();
+            if let Some(command) = island_media_chip_command(rel_x, width, b - t, has_media) {
+                self.runtime.get().dispatch_media_command(command);
+                self.render_all();
+                self.update_fast_tick();
+                return;
+            }
+        }
+        let on_control = !is_media
+            && chip_sub_zone(&wid, rel_x, width, b - t).is_some_and(|zone| {
+                // Timers: only the trailing play/pause zone is a control.
+                !matches!(
+                    registry::canonical_widget_id(&wid),
+                    "focus" | "stopwatch" | "countdown"
+                ) || zone == 1
+            });
         // Clicking the already-expanded slot collapses first, before any
         // direct-click side effect (transport toggles stay reachable via
         // their sub-zones, which set `on_control` above).
@@ -1049,12 +1070,17 @@ impl DynamicIslandWindow {
         else {
             return;
         };
-        if let Some(detail) = &spec.productivity {
-            if let Some(&target) = detail.targets().get(index) {
+        let index = if let Some(detail) = &spec.productivity {
+            let targets = detail.targets();
+            if let Some(&target) = targets.get(index) {
                 self.dispatch_productivity_target(&page_id, &spec.title, target);
+                return;
             }
-            return;
-        }
+            // Buttons after the list's own targets are the spec's actions.
+            index - targets.len()
+        } else {
+            index
+        };
         // Generic cards show at most three actions before the full-flyout button;
         // System & Controls and Pack 7 cards lay out every action.
         let is_pack7 = matches!(
@@ -1408,7 +1434,12 @@ impl DynamicIslandWindow {
         if !self.clock_note_input_focused || self.clock_selected_day.is_none() {
             return;
         }
-        let Some(ch) = char::from_u32(code_unit) else {
+        let Some(ch) = PENDING_NOTE_SURROGATE.with(|pending| {
+            let mut high = pending.get();
+            let decoded = decode_wm_char(&mut high, code_unit);
+            pending.set(high);
+            decoded
+        }) else {
             return;
         };
         if ch.is_control() || self.clock_note_draft.chars().count() >= 120 {
