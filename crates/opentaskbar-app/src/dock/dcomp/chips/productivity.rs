@@ -264,6 +264,47 @@ impl Painter<'_> {
     }
 }
 
+struct FlipLayout {
+    left: f32,
+    tile_w: f32,
+    tile_h: f32,
+    gap: f32,
+    colon_w: f32,
+}
+
+fn flip_layout(width: f32, height: f32) -> FlipLayout {
+    let tile_h = if height <= 34.0 {
+        ((height - 8.0).clamp(16.0, 22.0) * 0.5).floor() * 2.0
+    } else if height <= 42.0 {
+        22.0
+    } else {
+        24.0
+    };
+    let natural_w = (tile_h * 0.625).round();
+    let scale = ((width - 4.0) / (4.0 * natural_w + 14.0)).clamp(0.0, 1.0);
+    let tile_w = (natural_w * scale).floor();
+    let gap = (2.0 * scale).floor();
+    let colon_w = (6.0 * scale).floor();
+    let total = 4.0 * tile_w + 4.0 * gap + colon_w;
+    FlipLayout {
+        left: ((width - total) * 0.5).round(),
+        tile_w,
+        tile_h,
+        gap,
+        colon_w,
+    }
+}
+
+#[test]
+fn flip_clock_keeps_all_four_digits_inside_a_shrunken_chip() {
+    for (width, height) in [(66.0, 40.0), (54.0, 48.0), (96.0, 40.0)] {
+        let layout = flip_layout(width, height);
+        let right = layout.left + 4.0 * (layout.tile_w + layout.gap) + layout.colon_w;
+        assert!(layout.tile_w >= 9.0);
+        assert!(layout.left >= 2.0 && right <= width);
+    }
+}
+
 impl DcompEngine {
     /// Draws a compact productivity capsule inside `width × height` DIPs.
     ///
@@ -290,26 +331,13 @@ impl DcompEngine {
         unsafe {
             match chip {
                 ProductivityChip::FlipClock { hours, minutes, .. } => {
-                    // Integer-snapped split cards (14x22 at 40px dock, 15x24 at 48px island)
-                    // with symmetric 2px gaps and a pixel-aligned 1px center hinge.
-                    let tile_h = if height <= 34.0 {
-                        (((height - 8.0).clamp(16.0, 22.0)) * 0.5).floor() * 2.0
-                    } else if compact {
-                        22.0
-                    } else {
-                        24.0
-                    };
-                    let tile_w = if tile_h >= 24.0 {
-                        15.0
-                    } else if tile_h >= 22.0 {
-                        14.0
-                    } else {
-                        (tile_h * 0.625).round()
-                    };
-                    let gap = 2.0_f32;
-                    let colon_w = 6.0_f32;
-                    let total = 4.0 * tile_w + 4.0 * gap + colon_w;
-                    let mut x = ((width - total) * 0.5).round().max(2.0);
+                    let FlipLayout {
+                        left: mut x,
+                        tile_w,
+                        tile_h,
+                        gap,
+                        colon_w,
+                    } = flip_layout(width, height);
                     let top = ((height - tile_h) * 0.5).round();
                     let mid = top + (tile_h * 0.5).floor();
                     let font_sz = if tile_h >= 24.0 {
@@ -319,7 +347,7 @@ impl DcompEngine {
                     } else {
                         (tile_h * 0.62).clamp(10.0, 13.5)
                     };
-                    let fmt = p.format(font_sz, true, 0)?;
+                    let fmt = p.format(font_sz.min(tile_w + 1.0), true, 0)?;
                     let face_top = p.ink.wash(if is_dark { 0.11 } else { 0.10 });
                     let face_bot_shade = color_rgba(0, 0, 0, if is_dark { 0.16 } else { 0.05 });
                     let hinge_col = if is_dark {
@@ -417,7 +445,8 @@ impl DcompEngine {
                 }
                 ProductivityChip::Awake { countdown, active } => {
                     let icon = if *active { p.ink.warm } else { p.ink.secondary };
-                    if width < 56.0 {
+                    let Some(switch) = crate::widgets::awake::chip_switch_bounds(width, height)
+                    else {
                         p.glyph(
                             AWAKE_GLYPH,
                             (0.0, cy - 9.0, width, cy + 9.0),
@@ -426,7 +455,7 @@ impl DcompEngine {
                             if *active { 0.98 } else { 0.86 },
                         )?;
                         return Ok(());
-                    }
+                    };
                     let icon_l = pad;
                     let text_l = icon_l + 22.0;
                     p.glyph(
@@ -436,19 +465,19 @@ impl DcompEngine {
                         icon,
                         0.96,
                     )?;
-                    let (sw_w, sw_h) = if compact { (24.0, 14.0) } else { (26.0, 16.0) };
-                    let sw_r = width - pad;
-                    let switch = (sw_r - sw_w, cy - sw_h * 0.5, sw_r, cy + sw_h * 0.5);
                     p.switch(switch, *active, p.ink.ok)?;
                     let ink = if *active {
                         primary(0.98)?
                     } else {
                         p.solid(p.ink.secondary, 0.95)?
                     };
+                    if switch.0 - text_l < 19.0 {
+                        return Ok(());
+                    }
                     p.text(
                         countdown,
                         &p.format(12.5, true, 1)?,
-                        (text_l, 0.0, (switch.0 - 7.0).max(text_l + 12.0), height),
+                        (text_l, 0.0, switch.0 - 7.0, height),
                         &ink,
                     )?;
                 }

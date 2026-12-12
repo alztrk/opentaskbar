@@ -129,7 +129,7 @@ fn flyout_gate_covers_every_flyout_widget() {
         assert_eq!(widget_has_flyout(&w.id.to_uppercase()), expected);
     }
     assert!(!widget_has_flyout("media"));
-    assert!(!widget_has_flyout("screenshot"));
+    assert!(widget_has_flyout("screenshot"));
     assert!(widget_has_flyout("keyboard"));
     for ai in telemetry::AI_PROVIDERS {
         assert!(
@@ -144,7 +144,7 @@ fn flyout_gate_covers_every_flyout_widget() {
         );
     }
     assert!(widget_has_flyout("CUSTOM:demo"));
-    for disabled in ["battery", "unknown"] {
+    for disabled in ["worldclock", "unknown"] {
         assert!(
             !widget_has_flyout(disabled),
             "{disabled} should not have a flyout"
@@ -873,19 +873,19 @@ fn direct_clicks_open_flyout_for_all_flyout_widgets() {
             "{id} should open its flyout on direct click"
         );
     }
-    // The flyout opener refuses widgets the registry marks flyout-free.
-    assert!(widget_has_flyout("netspeed"));
-    assert!(!widget_has_flyout("bluetoothbattery"));
-    assert_eq!(
-        runtime.handle_direct_click_with_launcher(
-            "bluetoothbattery",
-            20.0,
-            244.0,
-            &mut settings,
-            |uri| assert_eq!(uri, "ms-settings:bluetooth"),
-        ),
-        DirectClickOutcome::Handled
-    );
+    for id in ["battery", "storage", "bluetoothbattery"] {
+        assert!(widget_has_flyout(id));
+        assert_eq!(
+            runtime.handle_direct_click_with_launcher(
+                id,
+                20.0,
+                140.0,
+                &mut settings,
+                |uri| panic!("unexpected launch {uri}")
+            ),
+            DirectClickOutcome::OpenFlyout
+        );
+    }
     // Media is flyout-free: a body click is handled in place.
     assert!(!widget_has_flyout("media"));
     assert_eq!(
@@ -1348,25 +1348,29 @@ fn per_widget_density_drives_weather_and_storage_compact_widths() {
 }
 
 #[test]
-fn screenshot_widget_groups_capture_record_and_snip_in_one_chip() {
+fn screenshot_chip_tooltips_match_dispatched_capture_modes() {
+    use widget_screenshot::*;
     let mut runtime = WidgetRuntime::default();
     let settings = DockSettings::default();
     let spec = runtime.chip_spec("screenshot", &settings, true);
     assert!(matches!(spec, WidgetChipSpec::Screenshot { .. }));
     let lines = spec.details_lines();
     assert_eq!(lines.len(), 1);
-    assert_eq!(
-        runtime.hover_tooltip("screenshot", Some(0), &settings),
-        loc::t("ScreenshotInstantTitle")
-    );
-    assert_eq!(
-        runtime.hover_tooltip("screenshot", Some(1), &settings),
-        loc::t("ScreenshotRecordTitle")
-    );
-    assert_eq!(
-        runtime.hover_tooltip("screenshot", Some(2), &settings),
-        loc::t("ScreenshotSnipTitle")
-    );
+    for (x, label, action) in [
+        (12.0, "ScreenshotModeRegion", SCREENSHOT_ACTION_SNIP),
+        (52.0, "ScreenshotModeWindow", SCREENSHOT_ACTION_WINDOW),
+        (92.0, "ScreenshotModeFullscreen", SCREENSHOT_ACTION_INSTANT),
+    ] {
+        let zone = screenshot_chip_zone(x, 104.0);
+        assert_eq!(
+            runtime.hover_tooltip("screenshot", Some(zone), &settings),
+            loc::t(label)
+        );
+        assert!(capture_chip_zone(x, 104.0, |command| {
+            assert_eq!(command, action);
+            true
+        }));
+    }
     assert_eq!(
         runtime.hover_tooltip("screenshot", None, &settings),
         loc::t("WidgetScreenshot")
@@ -2024,7 +2028,7 @@ fn markets_descriptor_middle_click_cycle_and_reactive_flyout_spec() {
 
     let opt = WidgetOption::for_id("markets").expect("markets catalog descriptor");
     assert_eq!(opt.descriptor.category, "Finance");
-    assert_eq!(opt.descriptor.width_dips, 176.0);
+    assert_eq!(opt.descriptor.width_dips, 216.0);
     assert!(opt.has_settings);
     assert!(widget_has_flyout("markets"));
     assert!(widget_has_inline_settings("markets"));
@@ -2559,6 +2563,35 @@ fn analytics_widgets_render_chips_island_details_and_flyouts_from_cached_data() 
 }
 
 #[test]
+fn island_flip_clock_uses_the_page_city_for_digits_and_tooltip() {
+    let runtime = WidgetRuntime::default();
+    let settings = DockSettings {
+        worldclock_cities: vec![
+            "istanbul".to_owned(),
+            "london".to_owned(),
+            "tokyo".to_owned(),
+        ],
+        clock_24_hour: true,
+        ..Default::default()
+    };
+    let city_hour =
+        |id: &str, city: &str| {
+            let WidgetChipSpec::IslandProductivity(
+                island_productivity::ProductivityChip::FlipClock { hours, tooltip, .. },
+            ) = runtime.island_chip_spec(id, &settings, true)
+            else {
+                panic!("missing flip clock for {id}")
+            };
+            assert!(tooltip.starts_with(city), "{tooltip}");
+            hours
+        };
+    assert_ne!(
+        city_hour("worldclock@london", "London"),
+        city_hour("worldclock@tokyo", "Tokyo")
+    );
+}
+
+#[test]
 fn worldclock_chip_middle_click_cycle_and_flyout_atmosphere_shift() {
     use crate::dock::dynamic_island::SurfaceAtmosphere;
 
@@ -2889,6 +2922,53 @@ fn battery_wave_timer_wakes_once_per_phase_step() {
         assert_eq!(phase(elapsed), phase(next - 3));
         elapsed = next;
     }
+}
+
+#[test]
+fn minimized_timers_open_the_card_even_at_the_right_edge() {
+    let mut runtime = WidgetRuntime::default();
+    let mut settings = DockSettings::default();
+    for id in ["focus", "stopwatch", "countdown"] {
+        for x in [2.0, 52.0, 103.0] {
+            assert_eq!(
+                runtime.handle_direct_click(id, x, 104.0, &mut settings),
+                DirectClickOutcome::OpenFlyout
+            );
+        }
+    }
+    assert!(!runtime.stopwatch_running && !runtime.countdown_running && !runtime.focus_running);
+}
+
+#[test]
+fn awake_only_toggles_inside_the_visible_switch() {
+    std::thread::spawn(|| {
+        let mut runtime = WidgetRuntime::default();
+        let settings = DockSettings::default();
+        for (x, y, w, h) in [
+            (10.0, 20.0, 96.0, 40.0),
+            (70.0, 2.0, 96.0, 40.0),
+            (94.0, 20.0, 96.0, 40.0),
+            (32.0, 20.0, 48.0, 40.0),
+        ] {
+            assert_eq!(
+                runtime.handle_awake_click(x, y, w, h, &settings),
+                DirectClickOutcome::OpenFlyout
+            );
+        }
+        assert!(!runtime.awake.is_active());
+        assert_eq!(
+            runtime.handle_awake_click(70.0, 20.0, 96.0, 40.0, &settings),
+            DirectClickOutcome::Handled
+        );
+        assert!(runtime.awake.is_active());
+        assert_eq!(
+            runtime.handle_awake_click(60.0, 24.0, 96.0, 48.0, &settings),
+            DirectClickOutcome::Handled
+        );
+        assert!(!runtime.awake.is_active());
+    })
+    .join()
+    .expect("awake switch test thread");
 }
 
 #[test]

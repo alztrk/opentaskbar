@@ -2338,19 +2338,18 @@ impl DockState {
         if stopped_blink && widgets::telemetry::chip_click_opens_claude(id, &self.settings) {
             return;
         }
-        if id == "screenshot" {
-            crate::ui::flyout::dismiss_active_flyout();
-            self.hide_tooltip_for_flyout();
-            self.flyout_focus_return = 0;
-        }
-        let rel_x = layout::widget_direct_click_x(
-            id,
-            width * 0.5,
-            layout::is_vertical(effective_edge(&self.settings)),
-        );
-        let outcome = self
-            .widget_runtime
-            .handle_direct_click(id, rel_x, width, &mut self.settings);
+        let outcome = if matches!(id, "screenshot" | "awake") {
+            // Keyboard activation selects the whole chip, never an inline control.
+            widgets::DirectClickOutcome::OpenFlyout
+        } else {
+            let rel_x = layout::widget_direct_click_x(
+                id,
+                width * 0.5,
+                layout::is_vertical(effective_edge(&self.settings)),
+            );
+            self.widget_runtime
+                .handle_direct_click(id, rel_x, width, &mut self.settings)
+        };
         match outcome {
             widgets::DirectClickOutcome::SettingsChanged => {
                 if let Err(error) = self.save_settings_change(&settings::settings_path()) {

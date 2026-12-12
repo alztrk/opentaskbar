@@ -641,6 +641,10 @@ pub enum WidgetChipSpec {
 
 pub type AiQuotaRow = (String, Option<f32>, Rgb, String);
 
+pub(crate) fn email_count_label(count: Option<u32>) -> String {
+    count.map_or_else(|| "—".to_owned(), |n| n.to_string())
+}
+
 impl WidgetChipSpec {
     pub fn atmosphere(&self) -> Option<crate::dock::dynamic_island::SurfaceAtmosphere> {
         use crate::dock::dynamic_island::{AnalyticsAtmosphereKind, SurfaceAtmosphere};
@@ -1156,20 +1160,21 @@ impl WidgetChipSpec {
                 } else {
                     vec![line(
                         "WidgetEmail",
-                        format!(
-                            "{address} · {}",
-                            unread_count.map_or_else(|| "0".to_owned(), |c| c.to_string())
-                        ),
+                        format!("{address} · {}", email_count_label(*unread_count)),
                     )]
                 }
             }
             Self::Todo {
                 active_task,
                 remaining_label,
-                ..
+                has_remaining,
             } => vec![line(
                 "WidgetTodo",
-                format!("{active_task} · {remaining_label}"),
+                if *has_remaining {
+                    format!("{active_task} · {remaining_label}")
+                } else {
+                    active_task.clone()
+                },
             )],
             Self::FileDrop {
                 count_label,

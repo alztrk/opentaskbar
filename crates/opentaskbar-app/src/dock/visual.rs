@@ -1055,68 +1055,7 @@ impl DockState {
                 mesh.hide_and_pause();
             }
         }
-        if vertical {
-            let width = widget_h;
-            let height = 60.0;
-            let border_rgb = self
-                .settings
-                .widget_border_color
-                .as_deref()
-                .and_then(design::parse_hex_rgb);
-            let border_width = self.settings.widget_border_thickness.clamp(0.0, 8.0) as f32;
-            let mut key = String::with_capacity(256);
-            spec.write_dock_surface_key(
-                &mut key,
-                (width, height),
-                self.is_dark,
-                (border_rgb, border_width),
-                interaction,
-                chrome,
-            );
-            let _ = write!(key, "|vertical={width:.1}:{height:.1}");
-            if key == self.widget_visuals[index].last_key {
-                return mesh_changed;
-            }
-            let Ok(surface) = self.dcomp.create_vertical_widget_chip_surface(
-                id,
-                &spec,
-                &self.settings,
-                width,
-                height,
-                self.dpi,
-                self.is_dark,
-                interaction,
-                border_rgb,
-                border_width,
-                chrome,
-            ) else {
-                return false;
-            };
-            self.widget_visuals[index].node.set_content(Some(&surface));
-            if widgets::LivePlatform::from_widget_id(id).is_none() {
-                let Ok(surface) = self.dcomp.create_widget_chip_surface(
-                    &spec,
-                    width / fit,
-                    widget_h / fit,
-                    self.dpi * fit,
-                    self.is_dark,
-                    interaction,
-                    border_rgb,
-                    border_width,
-                    chrome,
-                ) else {
-                    return false;
-                };
-                self.widget_visuals[index].node.set_content(Some(&surface));
-            }
-            self.widget_visuals[index].last_key = key;
-            return true;
-        }
-        // Horizontal chips paint through the same `ChipPaint::repaint` the
-        // flyout/immediate paths use, which creates the surface and stores
-        // its key. (The collapsible-chip cleanup dropped this surface
-        // creation, leaving every horizontal dock chip with an empty node.)
-        let paint = self.chip_paint();
+        let paint = self.chip_paint(&self.settings);
         let mut key = String::with_capacity(256);
         paint.repaint(
             &self.dcomp,

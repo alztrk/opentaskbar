@@ -447,18 +447,22 @@ fn vertical_widget_summary(
             if *signed_out {
                 (sign_in_label.clone(), String::new(), None)
             } else {
-                (
-                    address.clone(),
-                    unread_count.map_or_else(|| "0".to_owned(), |c| c.to_string()),
-                    None,
-                )
+                (address.clone(), email_count_label(*unread_count), None)
             }
         }
         WidgetChipSpec::Todo {
             active_task,
             remaining_label,
-            ..
-        } => (active_task.clone(), remaining_label.clone(), None),
+            has_remaining,
+        } => (
+            active_task.clone(),
+            if !*has_remaining {
+                String::new()
+            } else {
+                remaining_label.clone()
+            },
+            None,
+        ),
         WidgetChipSpec::FileDrop {
             count_label,
             types_summary,
@@ -608,6 +612,13 @@ fn stable_clock_time(time: &str) -> String {
 }
 
 const DOCK_CLOCK_RIGHT_PAD: f32 = 8.0;
+
+fn todo_badge_bounds(width: f32, has_remaining: bool, label_width: f32) -> Option<(f32, f32)> {
+    let right = width - 10.0;
+    let left = right - (label_width + 14.0).max(42.0);
+    // Leave at least 40 DIPs for the title after the checkbox and before the gap.
+    (has_remaining && left >= 30.0 + 40.0 + 8.0).then_some((left, right))
+}
 
 fn dock_clock_beside_columns(first_width: f32) -> (f32, f32, f32) {
     let first_right = 28.0 + first_width + 2.0;
@@ -1721,13 +1732,13 @@ impl DcompEngine {
                 let sym_w = measure_text_w(symbol, &fmt_12_b_l);
                 if let Some(price_str) = price {
                     let delta_str = delta.filter(|d| !d.is_empty());
-                    let delta_w = delta_str.map_or(0.0, |d| measure_text_w(d, &fmt_11_b_l));
-                    let price_w = measure_text_w(price_str, &fmt_12_l);
+                    let delta_w = delta_str.map_or(0.0, |d| measure_text_w(d, &fmt_11_b_r) + 2.0);
+                    let price_w = measure_text_w(price_str, &fmt_12_l) + 2.0;
                     let gap = 6.0_f32;
                     let avail = right - x;
-                    let show_delta = delta_str.is_some()
-                        && (sym_w + gap + price_w + gap + delta_w <= avail + 2.0);
-                    let show_symbol = sym_w + gap + price_w <= avail + 4.0 || !show_delta && avail >= 56.0;
+                    let pair_w = sym_w + 1.0 + gap + price_w;
+                    let show_symbol = pair_w <= avail;
+                    let show_delta = delta_str.is_some() && pair_w + gap + delta_w <= avail;
                     if show_symbol {
                         let sym_r = (x + sym_w + 1.0).min(right);
                         draw_text(symbol, &fmt_12_b_l, rect(x, 0.0, sym_r, height_dips), &p_brush);
@@ -1741,7 +1752,7 @@ impl DcompEngine {
                     if price_r > x + 4.0 {
                         draw_text(
                             price_str,
-                            if show_symbol { &fmt_12_l } else { &fmt_12_b_l },
+                            if price_w <= price_r - x { &fmt_12_l } else { &fmt_10_l },
                             rect(x, 0.0, price_r, height_dips),
                             &p_brush,
                         );
@@ -1761,7 +1772,7 @@ impl DcompEngine {
                         draw_text(
                             d,
                             &fmt_11_b_r,
-                            rect((right - delta_w - 2.0).max(x), 0.0, right, height_dips),
+                            rect(right - delta_w, 0.0, right, height_dips),
                             &d_brush,
                         );
                     }
@@ -4437,9 +4448,9 @@ impl DcompEngine {
                             crate::widgets::telemetry::EmailProvider::Generic,
                             warn_rgb,
                         )?;
-                        let link_w = (settings_label.chars().count() as f32 * 6.5 + 8.0)
-                            .clamp(48.0, 82.0);
-                        let link_l = (width_dips - 10.0 - link_w).max(34.0);
+                        let link_w = measure_text_w(settings_label, &fmt_11_b_r) + 2.0;
+                        let link_l = width_dips - 10.0 - link_w;
+                        let show_link = 32.0 + measure_text_w(sign_in_label, &fmt_11_l) + 8.0 <= link_l;
                         let accent_b = dc.CreateSolidColorBrush(
                             &color_rgba(
                                 pal.widget_accent.0,
@@ -4452,15 +4463,17 @@ impl DcompEngine {
                         draw_text(
                             sign_in_label,
                             &fmt_11_l,
-                            rect(32.0, 0.0, (link_l - 6.0).max(34.0), height_dips),
+                            rect(32.0, 0.0, if show_link { link_l - 6.0 } else { width_dips - 8.0 }, height_dips),
                             &s_brush,
                         );
-                        draw_text(
-                            settings_label,
-                            &fmt_11_b_r,
-                            rect(link_l, 0.0, width_dips - 10.0, height_dips),
-                            &accent_b,
-                        );
+                        if show_link {
+                            draw_text(
+                                settings_label,
+                                &fmt_11_b_r,
+                                rect(link_l, 0.0, width_dips - 10.0, height_dips),
+                                &accent_b,
+                            );
+                        }
                     } else {
                         draw_email_provider_mark(
                             dc,
@@ -4470,14 +4483,12 @@ impl DcompEngine {
                             *provider,
                             pal.text_secondary,
                         )?;
-                        let count = unread_count.unwrap_or(0);
-                        let badge_txt = count.to_string();
-                        let badge_w =
-                            (badge_txt.len() as f32 * 6.8 + 12.0).clamp(20.0, 38.0);
+                        let badge_txt = email_count_label(*unread_count);
+                        let badge_w = (measure_text_w(&badge_txt, &fmt_10_b_c) + 12.0).max(20.0);
                         let badge_h = 18.0_f32;
                         let badge_r = width_dips - 10.0;
                         let badge_l = (badge_r - badge_w).max(34.0);
-                        let (bg_rgba, txt_brush) = if count > 0 {
+                        let (bg_rgba, txt_brush) = if unread_count.is_some_and(|n| n > 0) {
                             (
                                 color_rgba(
                                     pal.widget_accent.0,
@@ -4554,37 +4565,41 @@ impl DcompEngine {
                         13.5,
                         pal.text_secondary,
                     )?;
-                    let chip_w = (remaining_label.chars().count() as f32 * 6.0 + 14.0)
-                        .clamp(42.0, 74.0);
-                    let chip_h = 20.0_f32;
-                    let chip_r = width_dips - 10.0;
-                    let chip_l = (chip_r - chip_w).max(34.0);
-                    let chip_bg = if is_dark {
-                        color_rgba(0xff, 0xff, 0xff, if *has_remaining { 0.10 } else { 0.06 })
-                    } else {
-                        color_rgba(0x00, 0x00, 0x00, if *has_remaining { 0.08 } else { 0.05 })
-                    };
-                    let chip_b = dc.CreateSolidColorBrush(&chip_bg, None)?;
-                    dc.FillRoundedRectangle(
-                        &D2D1_ROUNDED_RECT {
-                            rect: rect(chip_l, cy - chip_h * 0.5, chip_r, cy + chip_h * 0.5),
-                            radiusX: chip_h * 0.5,
-                            radiusY: chip_h * 0.5,
-                        },
-                        &chip_b,
+                    let badge = todo_badge_bounds(
+                        width_dips,
+                        *has_remaining,
+                        measure_text_w(remaining_label, &fmt_10_b_c),
                     );
-                    draw_text(
-                        remaining_label,
-                        &fmt_10_b_c,
-                        rect(chip_l, cy - chip_h * 0.5, chip_r, cy + chip_h * 0.5),
-                        &s_brush,
-                    );
+                    let title_right = badge.map_or(width_dips - 10.0, |(left, _)| left - 8.0);
                     draw_text(
                         active_task,
                         &fmt_11_l,
-                        rect(30.0, 0.0, (chip_l - 8.0).max(32.0), height_dips),
+                        rect(30.0, 0.0, title_right, height_dips),
                         &p_brush,
                     );
+                    if let Some((chip_l, chip_r)) = badge {
+                        let chip_h = 20.0_f32;
+                        let chip_bg = if is_dark {
+                            color_rgba(0xff, 0xff, 0xff, 0.10)
+                        } else {
+                            color_rgba(0x00, 0x00, 0x00, 0.08)
+                        };
+                        let chip_b = dc.CreateSolidColorBrush(&chip_bg, None)?;
+                        dc.FillRoundedRectangle(
+                            &D2D1_ROUNDED_RECT {
+                                rect: rect(chip_l, cy - chip_h * 0.5, chip_r, cy + chip_h * 0.5),
+                                radiusX: chip_h * 0.5,
+                                radiusY: chip_h * 0.5,
+                            },
+                            &chip_b,
+                        );
+                        draw_text(
+                            remaining_label,
+                            &fmt_10_b_c,
+                            rect(chip_l, cy - chip_h * 0.5, chip_r, cy + chip_h * 0.5),
+                            &s_brush,
+                        );
+                    }
                 }
                 WidgetChipSpec::FileDrop {
                     count_label,
@@ -7433,6 +7448,22 @@ unsafe fn draw_privacy_leading_icon(
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn todo_badge_never_duplicates_or_overlaps_the_title() {
+    assert_eq!(todo_badge_bounds(184.0, false, 69.0), None);
+    assert_eq!(todo_badge_bounds(92.0, true, 56.0), None);
+    let (left, right) = todo_badge_bounds(184.0, true, 56.0).unwrap();
+    assert!(left - 8.0 >= 30.0 + 40.0 && right <= 184.0);
+}
+
+#[test]
+fn email_badge_distinguishes_unknown_from_zero() {
+    assert_eq!(email_count_label(None), "—");
+    assert_eq!(email_count_label(Some(0)), "0");
+    assert_eq!(email_count_label(Some(14)), "14");
 }
 
 #[cfg(test)]

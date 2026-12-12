@@ -300,16 +300,16 @@ impl WidgetRuntime {
         }
     }
 
-    /// Builds the exact reference 1-to-1 `WidgetChipSpec` rendered onto the dock pill.
-    /// Dynamic Island compact (minimized) pill spec: uses clean monochrome vector
-    /// marks and pure tabular data for Developer & Analytics widgets, and delegates
-    /// all other widgets to [`Self::chip_spec`].
+    /// Resolve instance-specific productivity pages before falling back to generic Dock chips.
     pub fn island_chip_spec(
         &self,
         id: &str,
         settings: &DockSettings,
         is_dark: bool,
     ) -> WidgetChipSpec {
+        if let Some(chip) = self.productivity_chip(id, settings) {
+            return WidgetChipSpec::IslandProductivity(chip);
+        }
         if let Some(widget) = telemetry::DeveloperWidget::from_id(id) {
             return super::developer::island_chip(widget, settings);
         }
@@ -1192,16 +1192,35 @@ impl WidgetRuntime {
                 }
             }
             "quicknotes" => {
-                if let Some(chip) = self.productivity_chip(id, settings) {
-                    WidgetChipSpec::IslandProductivity(chip)
+                let show_title = setting_bool(settings, "QuickNotesShowTitle", true);
+                let store = self.local_widget_store.lock().ok();
+                let notes = store
+                    .as_ref()
+                    .and_then(|s| s.data())
+                    .map(|data| data.notes())
+                    .unwrap_or_default();
+                let latest = if show_title {
+                    notes
+                        .iter()
+                        .max_by_key(|note| (note.pinned, note.updated_at_unix_ms, note.id))
+                        .and_then(|note| {
+                            let title = note.title.trim();
+                            if title.is_empty() {
+                                note.body.trim().lines().next()
+                            } else {
+                                Some(title)
+                            }
+                        })
+                        .map(|title| title.chars().take(48).collect())
                 } else {
-                    WidgetChipSpec::IslandProductivity(
-                        island_productivity::ProductivityChip::Notes {
-                            latest: loc::t("WidgetQuickNotes"),
-                            count: 0,
-                        },
-                    )
-                }
+                    None
+                };
+                let count = notes.len();
+                drop(store);
+                WidgetChipSpec::IslandProductivity(island_productivity::ProductivityChip::Notes {
+                    latest: latest.unwrap_or_else(|| loc::t("WidgetQuickNotes")),
+                    count,
+                })
             }
             "todo" => {
                 let (active_task, remaining_count) = self.local_widget_store.lock().map_or_else(
@@ -1215,9 +1234,7 @@ impl WidgetRuntime {
                             tasks.iter().filter(|task| !task.completed).collect();
                         let title = remaining
                             .first()
-                            .map(|task| task.title.clone())
-                            .or_else(|| tasks.first().map(|task| task.title.clone()))
-                            .unwrap_or_else(|| loc::t("TodoAllClear"));
+                            .map_or_else(|| loc::t("TodoAllClear"), |task| task.title.clone());
                         (title, remaining.len())
                     },
                 );
@@ -1358,11 +1375,15 @@ impl WidgetRuntime {
                     live,
                 }
             }
-            "screenshot" => WidgetChipSpec::Screenshot {
-                region_label: loc::t("ScreenshotModeRegion"),
-                window_label: loc::t("ScreenshotModeWindow"),
-                fullscreen_label: loc::t("ScreenshotModeFullscreen"),
-            },
+            "screenshot" => {
+                let [region_label, window_label, fullscreen_label] =
+                    widget_screenshot::CHIP_MODES.map(|(key, _)| loc::t(key));
+                WidgetChipSpec::Screenshot {
+                    region_label,
+                    window_label,
+                    fullscreen_label,
+                }
+            }
             "social_youtube" => {
                 let configured = telemetry::social_is_configured(
                     telemetry::SOCIAL_YOUTUBE_ID,
@@ -1661,12 +1682,9 @@ impl WidgetRuntime {
                 Some(5) => loc::t("QuickSettingsPanel"),
                 _ => loc::t("WidgetQuickSettings").to_owned(),
             },
-            "screenshot" => match sub {
-                Some(0) => loc::t("ScreenshotInstantTitle"),
-                Some(1) => loc::t("ScreenshotRecordTitle"),
-                Some(2) => loc::t("ScreenshotSnipTitle"),
-                _ => loc::t("WidgetScreenshot"),
-            },
+            "screenshot" => sub
+                .and_then(|zone| widget_screenshot::CHIP_MODES.get(usize::from(zone)))
+                .map_or_else(|| loc::t("WidgetScreenshot"), |(label, _)| loc::t(label)),
             "quicknotes" | "todo" | "filedrop" => self.local_widget_store.lock().map_or_else(
                 |_| loc::t("LocalWidgetDataError"),
                 |store| {
@@ -1852,53 +1870,13 @@ impl WidgetRuntime {
                     &[&format!("{:.0}", day * 100.0), &left.to_string()],
                 )
             }
-            "stopwatch" => {
-                if sub == Some(1) {
-                    if self.stopwatch_running {
-                        loc::t("TimedWidgetPause")
-                    } else {
-                        loc::t("TimedWidgetStart")
-                    }
-                    .to_owned()
-                } else {
-                    format!(
-                        "{} · {}",
-                        loc::t("WidgetStopwatch"),
-                        format_mm_secs(self.stopwatch_secs)
-                    )
-                }
-            }
-            "countdown" => {
-                if sub == Some(1) {
-                    if self.countdown_running {
-                        loc::t("TimedWidgetPause")
-                    } else {
-                        loc::t("TimedWidgetStart")
-                    }
-                    .to_owned()
-                } else {
-                    format!(
-                        "{} · {}",
-                        loc::t("WidgetCountdown"),
-                        format_mm_secs(self.countdown_remaining_secs)
-                    )
-                }
-            }
-            "focus" => {
-                if sub == Some(1) {
-                    if self.focus_running {
-                        loc::t("TimedWidgetPause")
-                    } else {
-                        loc::t("TimedWidgetStart")
-                    }
-                    .to_owned()
-                } else {
-                    format!(
-                        "{} · {}",
-                        loc::t("WidgetFocus"),
-                        format_mm_secs(self.focus_remaining_secs)
-                    )
-                }
+            "stopwatch" | "countdown" | "focus" => {
+                let (label, seconds) = match id {
+                    "stopwatch" => ("WidgetStopwatch", self.stopwatch_secs),
+                    "countdown" => ("WidgetCountdown", self.countdown_remaining_secs),
+                    _ => ("WidgetFocus", self.focus_remaining_secs),
+                };
+                format!("{} · {}", loc::t(label), format_mm_secs(seconds))
             }
             "awake" => {
                 let snapshot = self.awake.snapshot(settings, Instant::now());
@@ -2332,8 +2310,25 @@ impl WidgetRuntime {
         }
     }
 
-    /// Left-click dispatch: inline transport/toggle sub-buttons execute directly; clicking
-    /// any flyout-enabled widget body opens its flyout so every flyout is reachable in Click mode.
+    pub(crate) fn handle_awake_click(
+        &mut self,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        settings: &DockSettings,
+    ) -> DirectClickOutcome {
+        if awake::chip_switch_bounds(width, height)
+            .is_some_and(|(l, t, r, b)| (l..r).contains(&x) && (t..b).contains(&y))
+        {
+            self.awake.toggle(settings, Instant::now());
+            DirectClickOutcome::Handled
+        } else {
+            DirectClickOutcome::OpenFlyout
+        }
+    }
+
+    /// Inline controls execute directly. A flyout-enabled chip body opens its card.
     pub fn handle_direct_click(
         &mut self,
         id: &str,
@@ -2422,60 +2417,25 @@ impl WidgetRuntime {
                     _ => DirectClickOutcome::OpenFlyout,
                 }
             }
-            "stopwatch" => {
-                if rel_x_dips >= width_dips - 36.0 {
-                    self.tick_timers(settings);
-                    self.stopwatch_running = !self.stopwatch_running;
-                    DirectClickOutcome::Handled
-                } else {
-                    DirectClickOutcome::OpenFlyout
-                }
-            }
-            "countdown" => {
-                if rel_x_dips >= width_dips - 36.0 {
-                    self.tick_timers(settings);
-                    if self.countdown_remaining_secs == 0 {
-                        self.countdown_remaining_secs = self.countdown_total_secs;
-                    }
-                    self.countdown_running = !self.countdown_running;
-                    DirectClickOutcome::Handled
-                } else {
-                    DirectClickOutcome::OpenFlyout
-                }
-            }
-            "focus" => {
-                if rel_x_dips >= width_dips - 36.0 {
-                    self.tick_timers(settings);
-                    self.focus.with_mut(|s| s.toggle());
-                    self.sync_focus_mirrors();
-                    DirectClickOutcome::Handled
-                } else {
-                    DirectClickOutcome::OpenFlyout
-                }
-            }
-            "battery" => {
-                // Exact reference BatteryWidget.OpenPowerSettingsAction (no flyout).
-                launch("ms-settings:batterysaver");
-                DirectClickOutcome::Handled
-            }
-            "bluetoothbattery" => {
-                launch("ms-settings:bluetooth");
-                DirectClickOutcome::Handled
-            }
             "screenshot" => {
-                let action_id =
-                    match widget_screenshot::screenshot_chip_zone(rel_x_dips, width_dips) {
-                        0 => widget_screenshot::SCREENSHOT_ACTION_SNIP,
-                        1 => widget_screenshot::SCREENSHOT_ACTION_WINDOW,
-                        _ => widget_screenshot::SCREENSHOT_ACTION_INSTANT,
-                    };
-                if widget_screenshot::handle_screenshot_flyout_action(action_id) {
+                if widget_screenshot::capture_chip_zone(
+                    rel_x_dips,
+                    width_dips,
+                    widget_screenshot::handle_screenshot_flyout_action,
+                ) {
                     DirectClickOutcome::Handled
                 } else {
                     DirectClickOutcome::Failed
                 }
             }
-            "clock"
+            // The compact Island dispatch supplies only an x coordinate. Dock clicks use the full rectangle.
+            "awake" => self.handle_awake_click(rel_x_dips, 20.0, width_dips, 40.0, settings),
+            "battery"
+            | "bluetoothbattery"
+            | "stopwatch"
+            | "countdown"
+            | "focus"
+            | "clock"
             | "worldclock"
             | "audio"
             | "brightness"
@@ -2499,7 +2459,6 @@ impl WidgetRuntime {
             | "quicknotes"
             | "filedrop"
             | "prayer"
-            | "awake"
             | "gitstatus"
             | "githubactivity"
             | "email"
@@ -2868,12 +2827,11 @@ mod chip_behavior_tests {
     }
 
     #[test]
-    fn media_and_bluetooth_are_flyout_free_while_dayprogress_opens_flyout() {
+    fn media_is_flyout_free_while_bluetooth_and_dayprogress_open_flyouts() {
         let mut runtime = WidgetRuntime::default();
         let mut settings = DockSettings::default();
-        // Media and Bluetooth are deliberately flyout-free.
         assert!(!widget_has_flyout("media"));
-        assert!(!widget_has_flyout("bluetoothbattery"));
+        assert!(widget_has_flyout("bluetoothbattery"));
         assert!(widget_has_flyout("dayprogress"));
 
         // Media body clicks are handled in place (no flyout); transport controls execute directly.
@@ -2898,9 +2856,9 @@ mod chip_behavior_tests {
                 &mut settings,
                 |uri| launched.borrow_mut().push(uri.to_owned()),
             ),
-            DirectClickOutcome::Handled
+            DirectClickOutcome::OpenFlyout
         );
-        assert_eq!(*launched.borrow(), vec!["ms-settings:bluetooth".to_owned()]);
+        assert!(launched.borrow().is_empty());
         // The Claude chip opens its usage flyout unless "open Claude" is on.
         launched.borrow_mut().clear();
         let mut click_claude = |settings: &mut DockSettings| {
