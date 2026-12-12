@@ -2518,7 +2518,6 @@ impl WidgetRuntime {
             "clock"
             | "worldclock"
             | "audio"
-            | "battery"
             | "brightness"
             | "privacy"
             | "weather"
