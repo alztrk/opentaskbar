@@ -282,8 +282,6 @@ const REL_ANALYTICS: u64 = 1 << 16;
 const REL_BRIGHTNESS: u64 = 1 << 17;
 const REL_SOCIAL_YOUTUBE: u64 = 1 << 18;
 const REL_MARKETS: u64 = 1 << 19;
-const REL_UPTIME: u64 = 1 << 20;
-const REL_PRIVACY: u64 = 1 << 21;
 const REL_KICK: u64 = 1 << 22;
 const REL_FINANCE: u64 = 1 << 24;
 const REL_SOCIAL_TWITCH: u64 = 1 << 28;
@@ -662,8 +660,6 @@ impl WidgetRuntime {
             (REL_SOCIAL_INSTAGRAM, "social_instagram"),
             (REL_SOCIAL_X, "social_x"),
             (REL_MARKETS, "markets"),
-            (REL_UPTIME, "uptime"),
-            (REL_PRIVACY, "privacy"),
             (REL_KICK, "kick"),
         ] {
             if settings.is_widget_enabled(id) {
@@ -906,22 +902,6 @@ impl WidgetRuntime {
             self.markets = std::sync::LazyLock::new(Default::default);
             self.markets_live_update = std::sync::LazyLock::new(Default::default);
             self.markets_selected_symbol = None;
-        }
-        if released & REL_UPTIME != 0 {
-            // A disabled Site Uptime chip must not keep sweep results or histories,
-            // and any in-flight worker must discard its result via the generation bump.
-            self.uptime
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .reset();
-        }
-        if released & REL_PRIVACY != 0 {
-            self.privacy = telemetry::PrivacySnapshot::default();
-            self.privacy_last_poll = None;
-            // Drop the receiver so a late worker result is discarded
-            // instead of resurrecting a disabled widget's snapshot.
-            self.privacy_rx = None;
-            self.privacy_width = privacy_width_dips(false);
         }
         if released & REL_KICK != 0 {
             if let Ok(mut slot) = self.kick_live_update.lock() {
@@ -1270,7 +1250,6 @@ impl WidgetRuntime {
         let prayer_hours = setting_bool(settings, telemetry::PRAYER_COUNTDOWN_HOURS_SETTING, false);
         self.prayer_width = prayer_width_dips_for(prayer_compact, prayer_hours);
         self.brightness_width = brightness_width_dips(settings.brightness_show_percent());
-        self.privacy_width = privacy_width_dips(privacy_compact(settings));
         let netspeed_is_compact = netspeed_compact(settings);
         self.netspeed_width = netspeed_width_dips(netspeed_is_compact);
         let storage_primary_only = setting_bool(settings, "StorageCompactMode", false);
@@ -1388,12 +1367,6 @@ impl WidgetRuntime {
                 now,
                 setting_bool(settings, NET_SPEED_PER_APP_SETTING, false),
             );
-        }
-        if settings.is_widget_enabled("uptime") {
-            // Zero traffic until enabled AND configured; the engine throttles
-            // itself to one sweep per minute and coalesces concurrent sweeps.
-            let urls = telemetry::sanitize_uptime_urls(&settings.uptime_urls);
-            telemetry::poll_uptime(&self.uptime, &urls, false);
         }
         if settings.is_widget_enabled("weather") {
             // A new district counts as a new location too, so it is fetched at
@@ -1838,7 +1811,6 @@ impl WidgetRuntime {
             "clock" => self.clock_width,
             "weather" => self.weather_width,
             "prayer" => self.prayer_width,
-            "privacy" => self.privacy_width,
             "netspeed" => self.netspeed_width,
             "stats" => stats_width_dips(self.stats_col_count),
             "storage" => self.storage_width,
@@ -1872,7 +1844,6 @@ impl WidgetRuntime {
                         == WidgetDensityMode::Compact;
                 calendar_width_dips(compact)
             }
-            "privacy" => privacy_width_dips(privacy_compact(settings)),
             "netspeed" => netspeed_width_dips(netspeed_compact(settings)),
             "brightness" => brightness_width_dips(settings.brightness_show_percent()),
             "stats" => stats_width_dips(self.stats_col_count),
@@ -2140,27 +2111,6 @@ impl WidgetRuntime {
         if spawned.is_err() {
             self.privacy_rx = None;
             self.privacy_in_flight.store(false, Ordering::Release);
-        }
-    }
-
-    /// Instant 1-click capture microphone mute/unmute toggle for the flyout button and
-    /// Dock / Dynamic Island middle-click. Gracefully no-ops when no capture device exists.
-    pub fn toggle_privacy_mic_mute(&mut self) -> bool {
-        if let Some((vol, muted)) = telemetry::toggle_privacy_mic_mute() {
-            self.privacy.mic_present = true;
-            self.privacy.mic_volume = vol;
-            self.privacy.mic_muted = muted;
-            self.privacy.recompute();
-            self.tooltip_text = None;
-            true
-        } else {
-            self.privacy.mic_present = false;
-            self.privacy.mic_muted = false;
-            self.privacy.mic_volume = 0;
-            self.privacy.mic_device_name = None;
-            self.privacy.recompute();
-            self.tooltip_text = None;
-            false
         }
     }
 

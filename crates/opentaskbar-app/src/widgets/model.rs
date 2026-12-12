@@ -269,7 +269,6 @@ pub struct WidgetRuntime {
     /// Accumulated mouse-wheel delta for brightness stepping (`120` = one configured step).
     pub(crate) brightness_wheel_remainder: i32,
     pub(crate) last_brightness_poll: Option<Instant>,
-    pub(crate) privacy_width: f32,
     /// Cached hardware microphone + ConsentStore active mic/cam app snapshot (polled every ~2.5 s
     /// strictly while the Privacy Guard widget is enabled).
     pub(crate) privacy: telemetry::PrivacySnapshot,
@@ -340,11 +339,6 @@ pub struct WidgetRuntime {
     /// `None`/default until the widget is enabled and configured, so no thread,
     /// timer, cache read or allocation happens before that.
     pub(crate) prayer: std::sync::LazyLock<Arc<Mutex<telemetry::PrayerRuntime>>>,
-    /// Site Uptime Monitor sweep cache; stays empty (zero network traffic) until
-    /// the widget is enabled with at least one configured endpoint URL.
-    pub(crate) uptime: std::sync::LazyLock<Arc<Mutex<telemetry::UptimeCache>>>,
-    /// Eyedropper Color Picker picks (newest first), lazily loaded from disk.
-    pub(crate) colorpicker: std::sync::LazyLock<colorpicker::SharedPickedColors>,
     /// Live-update handle of the open Prayer flyout (`is_closed()` once dismissed).
     pub(crate) prayer_live_update:
         std::sync::LazyLock<Arc<Mutex<Option<flyout::LiveUpdateHandle>>>>,
@@ -565,7 +559,6 @@ impl WidgetRuntime {
             brightness_live_update: Arc::new(Mutex::new(None)),
             brightness_wheel_remainder: 0,
             last_brightness_poll: None,
-            privacy_width: 132.0,
             privacy: telemetry::PrivacySnapshot::default(),
             privacy_last_poll: None,
             privacy_rx: None,
@@ -615,10 +608,6 @@ impl WidgetRuntime {
             email_activity: Arc::new(Mutex::new(telemetry::EmailActivityCache::default())),
             prayer: std::sync::LazyLock::new(Default::default),
             prayer_live_update: std::sync::LazyLock::new(Default::default),
-            uptime: std::sync::LazyLock::new(|| {
-                Arc::new(Mutex::new(telemetry::UptimeCache::default()))
-            }),
-            colorpicker: std::sync::LazyLock::new(colorpicker::picked_colors_shared),
             prayer_last_key: None,
             pending_prayer_reminder: None,
             prayer_retry_at: None,

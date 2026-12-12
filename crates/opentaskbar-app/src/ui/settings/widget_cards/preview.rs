@@ -73,9 +73,6 @@ fn preview_width_for_spec(
                 resolve_widget_density(settings, "calendar") == WidgetDensityMode::Compact;
             widgets::calendar_width_dips(compact)
         }
-        WidgetChipSpec::Privacy { .. } => {
-            widgets::privacy_width_dips(widgets::privacy_compact(settings))
-        }
         WidgetChipSpec::SystemStats { columns } => {
             widgets::stats_width_dips(columns.len().clamp(1, 4) as u8)
         }
@@ -250,29 +247,6 @@ impl SettingsView {
             WidgetChipSpec::Heatmap { cells, .. } if cells.iter().all(|&c| c == 0) => {
                 sample = true;
                 *cells = crate::widgets::developer::sample_heatmap_cells(id);
-            }
-            WidgetChipSpec::Custom {
-                label,
-                value,
-                ratio,
-                color,
-                ..
-            } if crate::widgets::telemetry::FinanceWidget::from_id(id).is_some()
-                && matches!(value.as_str(), "—" | "…") =>
-            {
-                sample = true;
-                *value = crate::widgets::finance::sample_value(id);
-                *color = crate::widgets::ai_provider_color_for_theme(id, is_dark);
-                if id.eq_ignore_ascii_case("fin_total_revenue") {
-                    *ratio = Some(0.82);
-                    *label = format!(
-                        "{} · {}",
-                        crate::widgets::format_percent(82),
-                        loc::t_fmt("FinancePaceShort", &[&crate::widgets::format_percent(94)])
-                    );
-                } else if let Some(fw) = crate::widgets::telemetry::FinanceWidget::from_id(id) {
-                    fw.short_name().clone_into(label);
-                }
             }
             WidgetChipSpec::Weather {
                 available,
@@ -690,23 +664,6 @@ impl SettingsView {
                 "14:30 · Google Meet".clone_into(secondary);
                 *has_meeting_link = true;
             }
-            WidgetChipSpec::Privacy {
-                mood,
-                mic_present,
-                mic_muted,
-                mic_volume,
-                primary_label,
-                secondary_label,
-                ..
-            } if !*mic_present => {
-                sample = true;
-                *mood = crate::widgets::telemetry::PrivacyMood::Muted;
-                *mic_present = true;
-                *mic_muted = true;
-                *mic_volume = 78;
-                *primary_label = loc::t("PrivacyGuardStatusMuted");
-                *secondary_label = loc::t("PrivacyGuardChipSafe");
-            }
             _ => {}
         }
         if id == "gitstatus"
@@ -747,7 +704,6 @@ impl SettingsView {
                 | WidgetChipSpec::Prayer { .. }
                 | WidgetChipSpec::Markets { .. }
                 | WidgetChipSpec::Calendar { .. }
-                | WidgetChipSpec::Privacy { .. }
                 | WidgetChipSpec::Twitch { .. }
                 | WidgetChipSpec::Kick { .. }
                 | WidgetChipSpec::Social { .. }
@@ -757,17 +713,15 @@ impl SettingsView {
         let scene = spec.atmosphere();
         let sky = scene
             .filter(|_| {
-                let is_privacy = matches!(spec, WidgetChipSpec::Privacy { .. });
-                let eligible = is_privacy
-                    || (matches!(
-                        spec,
-                        WidgetChipSpec::Clock { .. }
-                            | WidgetChipSpec::Weather { .. }
-                            | WidgetChipSpec::Prayer { .. }
-                            | WidgetChipSpec::Calendar { .. }
-                    ) && (!sample || matches!(spec, WidgetChipSpec::Calendar { .. })));
+                let eligible = matches!(
+                    spec,
+                    WidgetChipSpec::Clock { .. }
+                        | WidgetChipSpec::Weather { .. }
+                        | WidgetChipSpec::Prayer { .. }
+                        | WidgetChipSpec::Calendar { .. }
+                ) && (!sample || matches!(spec, WidgetChipSpec::Calendar { .. }));
                 eligible
-                    && (is_privacy || widget_surface.background != SurfaceBackground::None)
+                    && widget_surface.background != SurfaceBackground::None
                     && system_colors.is_none()
             })
             .map(|scene| scene.palette(dark_sky));
@@ -1460,53 +1414,6 @@ impl SettingsView {
                             }),
                     )
                 }
-            }
-            WidgetChipSpec::Privacy {
-                mood,
-                primary_label,
-                secondary_label,
-                ..
-            } => {
-                let mood_pal =
-                    crate::dock::dynamic_island::SurfaceAtmosphere::Privacy(mood).palette(dark_sky);
-                let accent_rgba = crate::design::gpui_rgba(
-                    system_colors.map_or(mood_pal.accent, |(ink_rgb, _)| ink_rgb),
-                    0xff,
-                );
-                let glyph = match mood {
-                    crate::widgets::telemetry::PrivacyMood::Muted => "\u{EC54}",
-                    crate::widgets::telemetry::PrivacyMood::LiveActive
-                    | crate::widgets::telemetry::PrivacyMood::ReadyStandby => "\u{E720}",
-                };
-                let compact = chip_width < 106.0 || secondary_label.is_empty();
-                let mut row = hrow(7.0)
-                    .min_w_0()
-                    .child(icon_glyph(glyph, 13.0, accent_rgba));
-                if compact {
-                    row = row.child(
-                        txt_w(11.0, gpui::FontWeight::SEMIBOLD, fg, primary_label)
-                            .whitespace_nowrap()
-                            .overflow_hidden(),
-                    );
-                } else {
-                    row = row.child(
-                        vcol(0.0)
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .child(
-                                txt_w(11.0, gpui::FontWeight::SEMIBOLD, fg, primary_label)
-                                    .whitespace_nowrap()
-                                    .overflow_hidden(),
-                            )
-                            .child(
-                                txt(9.0, sub, secondary_label)
-                                    .whitespace_nowrap()
-                                    .overflow_hidden(),
-                            ),
-                    );
-                }
-                chip(row)
             }
             WidgetChipSpec::DayProgress {
                 ratio,
@@ -3249,6 +3156,17 @@ impl SettingsView {
                     )
                 }
             }
+            // The Privacy Guard widget is retired; its spec can only arrive from
+            // shared fixtures, so a plain two-line chip is enough to render it.
+            WidgetChipSpec::Privacy {
+                primary_label,
+                secondary_label,
+                ..
+            } => chip(
+                vcol(0.0)
+                    .child(txt_w(11.0, gpui::FontWeight::SEMIBOLD, fg, primary_label))
+                    .child(txt(9.0, sub, secondary_label)),
+            ),
         }
     }
 }

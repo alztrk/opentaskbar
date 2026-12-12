@@ -1003,9 +1003,7 @@ pub fn widget_has_inline_settings(id: &str) -> bool {
                 | "social_instagram"
                 | "social_x"
                 | "markets"
-                | "uptime"
                 | "calendar"
-                | "privacy"
         )
 }
 
@@ -1235,20 +1233,6 @@ pub fn prayer_width_dips_for(compact: bool, hours: bool) -> f32 {
 /// Dynamic Calendar chip width (`156` full two-line layout, `104` compact single line).
 pub fn calendar_width_dips(compact: bool) -> f32 {
     if compact { 104.0 } else { 156.0 }
-}
-
-/// Whether the Privacy Guard chip uses its compact single-line width.
-#[must_use]
-pub fn privacy_compact(settings: &DockSettings) -> bool {
-    setting_bool(settings, "PrivacyCompactMode", false)
-        || opentaskbar_core::settings::resolve_widget_density(settings, "privacy")
-            == opentaskbar_core::settings::WidgetDensityMode::Compact
-}
-
-/// Dynamic Privacy Guard chip width (`132` full two-line studio layout with trailing motif,
-/// `84` compact single-line badge).
-pub fn privacy_width_dips(compact: bool) -> f32 {
-    if compact { 84.0 } else { 132.0 }
 }
 
 /// Dynamic Storage chip width from fixed drives only + compact mode (`primary_only`).
@@ -1523,17 +1507,6 @@ impl WidgetOption {
             ],
             "calendar" => &[
                 "ics", "ical", "meeting", "zoom", "meet", "teams", "schedule", "takvim",
-            ],
-            "privacy" => &[
-                "mic",
-                "mute",
-                "microphone",
-                "camera",
-                "webcam",
-                "guard",
-                "on air",
-                "mikrofon",
-                "gizlilik",
             ],
             _ => &[],
         };

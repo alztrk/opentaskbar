@@ -857,14 +857,6 @@ fn direct_clicks_open_flyout_for_all_flyout_widgets() {
         "dev_supabase",
         "dev_resend",
         "dev_leetcode",
-        "fin_total_revenue",
-        "fin_stripe",
-        "fin_polar",
-        "fin_lemon_squeezy",
-        "fin_paddle",
-        "fin_gumroad",
-        "fin_dodo",
-        "fin_shopify",
         "calendar",
     ] {
         assert_eq!(
@@ -3234,20 +3226,16 @@ fn analytics_flyouts_attach_brand_headers_and_structured_blocks() {
 }
 
 #[test]
-fn privacy_chip_flyout_and_island_reflect_all_three_studio_moods_and_no_mic() {
+fn privacy_flyout_reflects_all_three_studio_moods_and_no_mic() {
     use crate::dock::dynamic_island::SurfaceAtmosphere;
+    use crate::ui::flyout::FlyoutBlock;
 
     let mut runtime = WidgetRuntime::default();
-    let mut settings = DockSettings::default();
-    settings.set_widget_enabled("privacy", true);
-    assert!(!widget_has_flyout("privacy"));
-    assert_eq!(
-        runtime.handle_direct_click("privacy", 24.0, 132.0, &mut settings),
-        DirectClickOutcome::OpenFlyout
-    );
+    // The Privacy Guard widget is retired from the catalog (no chip, island, or
+    // click path), but the studio flyout spec stays as shared surface machinery.
 
     // 1. Muted (Emerald Acoustic Lock)
-    runtime.privacy = telemetry::PrivacySnapshot {
+    let muted_snap = telemetry::PrivacySnapshot {
         mic_present: true,
         mic_muted: true,
         mic_volume: 85,
@@ -3257,11 +3245,7 @@ fn privacy_chip_flyout_and_island_reflect_all_three_studio_moods_and_no_mic() {
         cam_active_count: 0,
         mood: telemetry::PrivacyMood::Muted,
     };
-    let muted_chip = runtime.chip_spec("privacy", &settings, true);
-    assert_eq!(
-        muted_chip.atmosphere(),
-        Some(SurfaceAtmosphere::Privacy(telemetry::PrivacyMood::Muted))
-    );
+    runtime.privacy = muted_snap;
     let muted_flyout = runtime.privacy_flyout(true);
     assert_eq!(
         muted_flyout.atmosphere,
@@ -3277,7 +3261,7 @@ fn privacy_chip_flyout_and_island_reflect_all_three_studio_moods_and_no_mic() {
     )));
 
     // 2. LiveActive (ON-AIR Crimson) with deduplicated MIC + CAM app
-    runtime.privacy = telemetry::PrivacySnapshot {
+    let live_snap = telemetry::PrivacySnapshot {
         mic_present: true,
         mic_muted: false,
         mic_volume: 92,
@@ -3293,22 +3277,19 @@ fn privacy_chip_flyout_and_island_reflect_all_three_studio_moods_and_no_mic() {
         cam_active_count: 1,
         mood: telemetry::PrivacyMood::LiveActive,
     };
-    let live_chip = runtime.chip_spec("privacy", &settings, true);
+    runtime.privacy = live_snap;
+    let live_flyout = runtime.privacy_flyout(true);
     assert_eq!(
-        live_chip.atmosphere(),
+        live_flyout.atmosphere,
         Some(SurfaceAtmosphere::Privacy(
             telemetry::PrivacyMood::LiveActive
         ))
     );
-    let live_flyout = runtime.privacy_flyout(true);
     assert!(live_flyout.blocks.iter().any(|b| matches!(
         b,
         FlyoutBlock::GlyphStatRow { label, value, .. }
             if label == "Discord" && value == &loc::t("PrivacyGuardBadgeMicCam")
     )));
-    let island = runtime.island_detail_spec("privacy", &settings);
-    assert_eq!(island.widget_id, "privacy");
-    assert!(island.actions.iter().any(|a| a.id == "toggle_mic"));
 
     // 3. NoMic graceful state (no crash, no mute button, Privacy Settings CTA remains)
     runtime.privacy = telemetry::PrivacySnapshot::default();
@@ -3323,15 +3304,6 @@ fn privacy_chip_flyout_and_island_reflect_all_three_studio_moods_and_no_mic() {
         b,
         FlyoutBlock::ButtonBar(btns) if btns.iter().any(|b| b.id == 1)
     )));
-
-    // 4. Disabling the widget releases cached privacy state cleanly
-    runtime.privacy.mic_present = true;
-    runtime.privacy.mic_muted = true;
-    runtime.release_disabled_widget_state(&settings);
-    settings.set_widget_enabled("privacy", false);
-    runtime.release_disabled_widget_state(&settings);
-    assert!(!runtime.privacy.mic_present);
-    assert_eq!(runtime.privacy.active_apps.len(), 0);
 }
 
 #[test]

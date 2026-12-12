@@ -391,7 +391,6 @@ pub const WIDGET_GLYPHS: &[(&str, &str)] = &[
     ("media", "\u{E8D6}"),
     ("audio", "\u{E995}"),
     ("brightness", "\u{E706}"),
-    ("privacy", "\u{E720}"),
     ("quicksettings", "\u{E9E9}"),
     ("keyboard", "\u{E765}"),
     ("focus", "\u{E7C8}"),
@@ -418,14 +417,11 @@ pub const WIDGET_GLYPHS: &[(&str, &str)] = &[
     ("social_x", "\u{E8BD}"),
     ("stickynotes", "\u{E70F}"),
     ("markets", "\u{EB05}"),
-    ("uptime", "\u{E95E}"),
-    ("colorpicker", "\u{EF3C}"),
     ("calendar", "\u{E787}"),
     ("kick", "\u{E93E}"),
 ];
 pub const AI_USAGE_GLYPH: &str = "\u{E99A}";
 pub const DEVELOPER_WIDGET_GLYPH: &str = "\u{E943}";
-pub const FINANCE_WIDGET_GLYPH: &str = "\u{E8C7}";
 pub const FALLBACK_WIDGET_GLYPH: &str = "\u{F246}";
 
 /// Maps every Settings row ID to its localized description key so no setting row
@@ -495,7 +491,6 @@ pub fn setting_description_key(id: &str) -> Option<&'static str> {
         "PrayerCountryLabel" => "SettingDescWeatherCountry",
         "PrayerCityLabel" => "SettingDescWeatherCity",
         "PrayerMethodLabel" => "WidgetPrayerDescription",
-        "PrivacyGuardCompactMode" => "PrivacyGuardCompactModeDescription",
         "PrayerReminders" => "PrayerRemindersDesc",
         "PrayerReminderAtTime" => "PrayerRemindersDesc",
         "SocialYoutubeChannelLabel" => "SettingDescSocialYoutubeChannel",
@@ -569,9 +564,6 @@ pub fn widget_glyph(id: &str) -> &'static str {
     }
     if widgets::telemetry::DeveloperWidget::from_id(id).is_some() {
         return DEVELOPER_WIDGET_GLYPH;
-    }
-    if widgets::telemetry::FinanceWidget::from_id(id).is_some() {
-        return FINANCE_WIDGET_GLYPH;
     }
     WIDGET_GLYPHS
         .iter()
