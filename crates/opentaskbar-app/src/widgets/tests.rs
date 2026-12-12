@@ -58,7 +58,6 @@ const EXPECTED_BUILTIN_CATALOG_WIDGETS: &[(&str, &str)] = &[
     ("social_instagram", "Productivity"),
     ("social_x", "Productivity"),
     ("markets", "Finance"),
-    ("colorpicker", "Productivity"),
     ("calendar", "Productivity"),
     ("kick", "Productivity"),
 ];
@@ -2576,7 +2575,9 @@ fn worldclock_chip_middle_click_cycle_and_flyout_atmosphere_shift() {
     // Registry metadata, category, flyout, inline settings, and search aliases.
     let wc_opt = WidgetOption::for_id("worldclock").expect("worldclock descriptor");
     assert_eq!(wc_opt.descriptor.category, "Time & Weather");
-    assert!(widget_has_flyout("worldclock"));
+    // World Clock has no dock flyout (maintainer call); middle-click and the
+    // inline settings keep working.
+    assert!(!widget_has_flyout("worldclock"));
     assert!(widget_has_inline_settings("worldclock"));
     assert!(wc_opt.matches_search("timezone"));
     assert_eq!(canonical_widget_id("WorldClock"), "worldclock");
