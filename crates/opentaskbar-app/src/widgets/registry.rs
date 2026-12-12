@@ -1137,7 +1137,74 @@ pub fn weather_width_dips_for(settings: &DockSettings) -> f32 {
 /// Weather chips only have room for the Hi/Lo range at the full 196 DIP layout.
 #[must_use]
 pub fn weather_show_range(width_dips: f32) -> bool {
-    width_dips >= 184.0
+    width_dips >= WEATHER_FULL_LAYOUT_MIN_DIPS
+}
+
+const WEATHER_FULL_LAYOUT_MIN_DIPS: f32 = 184.0;
+
+/// Keep the compact layout while giving the localized weather labels room to grow.
+pub(crate) fn weather_width_for_content(
+    spec: &crate::dock::dcomp::WidgetChipSpec,
+    base_width: f32,
+    measure: impl Fn(&str, f32, bool) -> f32,
+) -> f32 {
+    use crate::design::fonts::{scaled_role_size, scaled_size};
+    use crate::design::tokens::TypeRole;
+    use crate::dock::dcomp::WidgetChipSpec;
+
+    let WidgetChipSpec::Weather {
+        available,
+        icon_only,
+        temp,
+        place,
+        condition,
+        today_range,
+        ..
+    } = spec
+    else {
+        return base_width;
+    };
+    if !available {
+        return base_width
+            .max(36.0 + measure(condition, scaled_role_size(TypeRole::ChipSecondary), false));
+    }
+
+    let full = !icon_only && weather_show_range(base_width);
+    let temp_width = measure(temp, scaled_size(if full { 18.0 } else { 15.0 }), true).max(32.0);
+    // Left inset, icon well (at most 26 DIP), and icon-to-temperature gap.
+    let temp_right = 8.0 + 26.0 + 6.0 + temp_width;
+    if *icon_only {
+        return base_width.max(temp_right + 8.0);
+    }
+    let label_width = measure(place, scaled_size(11.0), true)
+        .max(measure(condition, scaled_size(10.0), false))
+        .max(18.0);
+    let right_inset = if full {
+        today_range.as_deref().map_or(8.0, |range| {
+            weather_range_column_width(range, |text, bold| measure(text, scaled_size(10.0), bold))
+        })
+    } else {
+        8.0
+    };
+    let content_width = temp_right + 5.0 + label_width + right_inset + 2.0;
+    if full {
+        base_width.max(content_width)
+    } else {
+        // Width-based overflow compaction also uses this threshold to hide the range.
+        base_width.max(content_width.min(WEATHER_FULL_LAYOUT_MIN_DIPS - 1.0))
+    }
+}
+
+/// The divider and insets leave 16 DIP outside the range text itself.
+pub(crate) fn weather_range_column_width(range: &str, measure: impl Fn(&str, bool) -> f32) -> f32 {
+    let text_width = match range.split_once('/') {
+        Some((hi, lo)) if !hi.trim().is_empty() && !lo.trim().is_empty() => {
+            measure(&format!("↑{}", hi.trim()), true)
+                .max(measure(&format!("↓{}", lo.trim()), false))
+        }
+        _ => measure(range, true),
+    };
+    (text_width + 18.0).max(58.0)
 }
 
 /// Whether the Net Speed chip is in its compact, graph-free mode. The per-widget

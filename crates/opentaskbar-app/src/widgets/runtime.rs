@@ -1235,7 +1235,13 @@ impl WidgetRuntime {
             store.unload();
         }
 
-        let need_media = settings.is_widget_enabled("media");
+        let media_enabled = settings.is_widget_enabled("media");
+        let need_media = media_enabled
+            || (settings.is_widget_enabled(telemetry::SOCIAL_YOUTUBE_ID)
+                && telemetry::social_is_configured(
+                    telemetry::SOCIAL_YOUTUBE_ID,
+                    &settings.youtube_channel_id,
+                ));
         let need_drives = settings.is_widget_enabled("storage");
         let need_keyboard = settings.is_widget_enabled("keyboard");
         self.poll_snapshot
@@ -1250,7 +1256,7 @@ impl WidgetRuntime {
             self.last_media_session_identity.clear();
             self.cancel_media_drag();
         }
-        if !need_media || !settings.media_waveform_enabled() {
+        if !media_enabled || !settings.media_waveform_enabled() {
             media_ext::release_audio_meter_cache();
         }
 
@@ -1369,7 +1375,7 @@ impl WidgetRuntime {
             if !playing {
                 media_ext::release_audio_meter_cache();
             }
-            if settings.media_lyrics_enabled() {
+            if media_enabled && settings.media_lyrics_enabled() {
                 let _ = self.current_lyric_line(settings);
             }
         }

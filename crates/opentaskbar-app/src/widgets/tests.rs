@@ -3378,6 +3378,55 @@ fn kick_chip_and_single_channel_hero_show_viewers_or_followers() {
 }
 
 #[test]
+fn youtube_chip_tracks_artwork_revision_even_without_timeline() {
+    let runtime = WidgetRuntime::default();
+    let channel_id = "@OpenTaskbar";
+    runtime.social.lock().unwrap().youtube.data = Some(telemetry::YouTubeStats {
+        title: "Channel".to_owned(),
+        subscriber_count: 0,
+        view_count: 0,
+        video_count: 1,
+        hidden_subscriber_count: false,
+    });
+    // Inject the configuration result so this fixture never depends on a local API key.
+    let source = || {
+        let chip = runtime.youtube_chip(true, channel_id, true);
+        let snap = runtime.social.lock().unwrap().youtube.clone();
+        let card = youtube_live_detail(true, channel_id, &snap, &runtime.media_snapshot());
+        assert_eq!(chip.live_ambient().is_some(), card.active);
+        chip.live_ambient()
+    };
+    assert!(source().is_none());
+    {
+        let mut media = runtime.media_session.lock().unwrap();
+        media.title = "Video".to_owned();
+        media.artist = "Channel".to_owned();
+        media.playing = true;
+    }
+    assert_eq!(
+        source().unwrap().palette,
+        live_brand_palette(LivePlatform::YouTube)
+    );
+    assert!(
+        runtime
+            .youtube_chip(false, channel_id, true)
+            .live_ambient()
+            .is_none()
+    );
+    let art = media_ambient::sample_preview_artwork();
+    let expected = media_ambient::extract_ambient_palette(art.0, art.1, &art.2).unwrap();
+    {
+        let mut media = runtime.media_session.lock().unwrap();
+        media.cover_pixels = Some(art);
+        media.artwork_revision += 1;
+    }
+    assert_eq!(source().unwrap().palette, expected);
+    assert_eq!(runtime.media_ambient_palette(), Some(expected));
+    runtime.media_session.lock().unwrap().artist = "Different channel".to_owned();
+    assert!(source().is_none());
+}
+
+#[test]
 fn live_widgets_feed_island_pills_and_expanded_cards() {
     let runtime = WidgetRuntime::default();
     let mut settings = DockSettings::default();
@@ -3417,6 +3466,23 @@ fn live_widgets_feed_island_pills_and_expanded_cards() {
         viewers: 384,
         ..Default::default()
     }];
+    for platform in [LivePlatform::Twitch, LivePlatform::Kick] {
+        let id = platform.brand_id();
+        let dock = runtime.chip_spec(id, &settings, true).live_ambient();
+        let island = runtime
+            .island_chip_spec(id, &settings, false)
+            .live_ambient();
+        let card = runtime.island_live_detail(id, &settings).unwrap();
+        assert_eq!(dock, island);
+        assert_eq!(dock.unwrap().palette, live_brand_palette(card.platform));
+        assert!(dock.unwrap().playing && card.active);
+        assert!(
+            runtime
+                .chip_spec(id, &DockSettings::default(), true)
+                .live_ambient()
+                .is_none()
+        );
+    }
     let twitch = pill_of("twitch").expect("twitch pill");
     assert_eq!(
         (

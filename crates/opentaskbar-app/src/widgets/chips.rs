@@ -350,6 +350,55 @@ impl WidgetRuntime {
         }
     }
 
+    pub(super) fn youtube_chip(
+        &self,
+        configured: bool,
+        channel_id: &str,
+        is_dark: bool,
+    ) -> WidgetChipSpec {
+        let snap = self
+            .social
+            .lock()
+            .ok()
+            .map(|g| g.youtube.clone())
+            .unwrap_or_default();
+        let (playback, ambient) = if configured && snap.data.is_some() {
+            let media = self.media_snapshot();
+            let detail = youtube_live_detail(configured, channel_id, &snap, &media);
+            let ambient = detail.active.then(|| LiveAmbient {
+                playing: media.playing,
+                palette: self
+                    .media_palette
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner())
+                    .resolve(detail.thumbnail_revision, detail.thumbnail.as_deref())
+                    .unwrap_or_else(|| live_brand_palette(detail.platform)),
+            });
+            (video_playback_pill(&detail), ambient)
+        } else {
+            (None, None)
+        };
+        let (label, value_text) = if let Some(stats) = snap.data {
+            let count = if stats.hidden_subscriber_count {
+                "—".to_owned()
+            } else {
+                telemetry::format_social_compact_count(stats.subscriber_count)
+            };
+            (stats.title, count)
+        } else {
+            (loc::t("WidgetSocialYouTube"), "—".to_owned())
+        };
+        WidgetChipSpec::Social {
+            widget_id: telemetry::SOCIAL_YOUTUBE_ID,
+            brand_color: ai_provider_color_for_theme(telemetry::SOCIAL_YOUTUBE_ID, is_dark),
+            label,
+            value_text,
+            configured,
+            playback,
+            ambient,
+        }
+    }
+
     pub fn chip_spec(&self, id: &str, settings: &DockSettings, is_dark: bool) -> WidgetChipSpec {
         let pal = design::active_palette(is_dark);
         if id.eq_ignore_ascii_case("calendar") {
@@ -1319,41 +1368,7 @@ impl WidgetRuntime {
                     telemetry::SOCIAL_YOUTUBE_ID,
                     &settings.youtube_channel_id,
                 );
-                let snap = self
-                    .social
-                    .lock()
-                    .ok()
-                    .map(|g| g.youtube.clone())
-                    .unwrap_or_default();
-                let playback = if configured && snap.data.is_some() {
-                    let detail = youtube_live_detail(
-                        configured,
-                        &settings.youtube_channel_id,
-                        &snap,
-                        &self.media_snapshot(),
-                    );
-                    video_playback_pill(&detail)
-                } else {
-                    None
-                };
-                let (label, value_text) = if let Some(stats) = snap.data {
-                    let count = if stats.hidden_subscriber_count {
-                        "—".to_owned()
-                    } else {
-                        telemetry::format_social_compact_count(stats.subscriber_count)
-                    };
-                    (stats.title, count)
-                } else {
-                    (loc::t("WidgetSocialYouTube"), "—".to_owned())
-                };
-                WidgetChipSpec::Social {
-                    widget_id: telemetry::SOCIAL_YOUTUBE_ID,
-                    brand_color: ai_provider_color_for_theme(telemetry::SOCIAL_YOUTUBE_ID, is_dark),
-                    label,
-                    value_text,
-                    configured,
-                    playback,
-                }
+                self.youtube_chip(configured, &settings.youtube_channel_id, is_dark)
             }
             "social_twitch" | "social_kick" | "social_instagram" | "social_x" => {
                 let platform = telemetry::SocialFollowerPlatform::from_widget_id(id)

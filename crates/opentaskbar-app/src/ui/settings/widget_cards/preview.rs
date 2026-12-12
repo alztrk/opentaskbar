@@ -22,6 +22,17 @@ fn preview_width_for_spec(
 ) -> f32 {
     use opentaskbar_core::settings::{WidgetDensityMode, resolve_widget_density};
 
+    if let Some(width) = spec.live_pill_width_with(|text, size, max| {
+        Some(
+            crate::ui::menu::estimate_text_width_dips(
+                text,
+                crate::design::fonts::scaled_size(size),
+            )
+            .min(max),
+        )
+    }) {
+        return (width * density).max(160.0);
+    }
     let base = match spec {
         WidgetChipSpec::Clock {
             layout,
@@ -106,7 +117,10 @@ fn preview_width_for_spec(
     } else {
         density
     };
-    base * effective_density
+    let width = base * effective_density;
+    widgets::registry::weather_width_for_content(spec, width, |text, size, _| {
+        crate::ui::menu::estimate_text_width_dips(text, size).ceil()
+    })
 }
 
 fn git_status_preview_needs_fixture(display: &crate::widgets::GitStatusDisplay) -> bool {
@@ -488,10 +502,44 @@ impl SettingsView {
                 *trend_text = Some(trend.to_owned());
                 *trend_positive = Some(true);
             }
-            WidgetChipSpec::Social { value_text, .. } if value_text == "-" || value_text == "—" =>
-            {
-                sample = true;
-                "12.4K".clone_into(value_text);
+            WidgetChipSpec::Twitch {
+                configured: false,
+                live,
+                ..
+            }
+            | WidgetChipSpec::Kick {
+                configured: false,
+                live,
+                ..
+            } => {
+                let (platform, channel, viewers) = if id == "kick" {
+                    (widgets::LivePlatform::Kick, "eceatolye", 384)
+                } else {
+                    (widgets::LivePlatform::Twitch, "denizplays", 2418)
+                };
+                *live = Some(widgets::LiveChannelPill {
+                    channel: channel.to_owned(),
+                    monogram: widgets::channel_monogram(channel),
+                    viewers: widgets::live_viewer_text(viewers),
+                    ambient: widgets::live_brand_palette(platform),
+                });
+            }
+            WidgetChipSpec::Social {
+                configured: false,
+                playback,
+                ambient,
+                label,
+                ..
+            } => {
+                "Kent Arşivi".clone_into(label);
+                *playback = Some(widgets::VideoPlaybackPill {
+                    elapsed: "04:18".to_owned(),
+                    ratio_permille: 380,
+                });
+                *ambient = Some(widgets::LiveAmbient {
+                    palette: widgets::live_brand_palette(widgets::LivePlatform::YouTube),
+                    playing: true,
+                });
             }
             WidgetChipSpec::SocialFollowers {
                 platform,
@@ -700,6 +748,9 @@ impl SettingsView {
                 | WidgetChipSpec::Markets { .. }
                 | WidgetChipSpec::Calendar { .. }
                 | WidgetChipSpec::Privacy { .. }
+                | WidgetChipSpec::Twitch { .. }
+                | WidgetChipSpec::Kick { .. }
+                | WidgetChipSpec::Social { .. }
         )
         .then(crate::platform::win32::forced_window_colors)
         .flatten();
@@ -720,6 +771,41 @@ impl SettingsView {
                     && system_colors.is_none()
             })
             .map(|scene| scene.palette(dark_sky));
+        let live_source = spec.live_ambient();
+        let ambient_layers = |mut card: gpui::Div,
+                              palette: widgets::media_ambient::AmbientPalette,
+                              ambient_mode: widgets::media_ambient::AmbientRenderMode,
+                              scrim_bg: u32| {
+            let opacity = ambient_mode.opacity();
+            let positions = match ambient_mode {
+                widgets::media_ambient::AmbientRenderMode::Animated { cycle_secs, .. } => {
+                    widgets::media_ambient::ambient_blob_positions(
+                        self.widget_runtime.now_secs() as f32,
+                        cycle_secs,
+                    )
+                }
+                _ => widgets::media_ambient::ambient_blob_positions(0.0, 0.0),
+            };
+            let blob_w = (chip_width * 0.68).max(chip_height * 1.4);
+            let blob_h = (chip_height * 1.85).max(blob_w * 0.55);
+            let blob_alpha = ((opacity * 0.78) * 255.0).round().clamp(0.0, 255.0) as u8;
+            for (i, &(nx, ny)) in positions.iter().enumerate() {
+                let bx = chip_width * nx - blob_w * 0.5;
+                let by = chip_height * ny - blob_h * 0.5;
+                card = card.child(
+                    div()
+                        .absolute()
+                        .left(px(bx))
+                        .top(px(by))
+                        .w(px(blob_w))
+                        .h(px(blob_h))
+                        .rounded(px(blob_h * 0.5))
+                        .bg(c_rgba(palette.colors[i], blob_alpha)),
+                );
+            }
+            card = card.child(div().absolute().inset_0().bg(rgba(scrim_bg)));
+            card
+        };
         let chip_with_pad = |inner: gpui::Div, pad_x: f32| -> AnyElement {
             let content = div()
                 .w(px(chip_width))
@@ -735,6 +821,24 @@ impl SettingsView {
                 .when_some(system_colors, |card, (ink, base)| {
                     card.bg(c_rgba(base, 255)).border_color(c_rgba(ink, 255))
                 })
+                .when_some(
+                    live_source.filter(|_| system_colors.is_none()),
+                    |card, source| {
+                        let mode = crate::dock::dynamic_island::live_ambient_mode(
+                            Some(source),
+                            &self.settings,
+                            true,
+                            crate::platform::win32::client_area_animations_enabled(),
+                        );
+                        let (veil, alpha) = widgets::live_scrim(dark_sky);
+                        ambient_layers(
+                            card.relative(),
+                            source.palette,
+                            mode,
+                            crate::design::gpui_rgba(veil, (alpha * 255.0).round() as u8),
+                        )
+                    },
+                )
                 .when_some(sky, |card, sky| {
                     let border = self
                         .settings
@@ -833,10 +937,21 @@ impl SettingsView {
         let vcol = |gap: f32| div().flex().flex_col().gap(px(gap));
         let ink = system_colors
             .map(|(ink, _)| ink)
-            .or_else(|| sky.map(|_| crate::dock::dynamic_island::SurfaceAtmosphere::ink(dark_sky)))
+            .or_else(|| {
+                sky.or(live_source.map(|s| s.palette))
+                    .map(|_| crate::dock::dynamic_island::SurfaceAtmosphere::ink(dark_sky))
+            })
             .map(|rgb| crate::design::gpui_rgba(rgb, 255));
         let fg = ink.unwrap_or(t.dock_preview_fg);
         let sub = ink.unwrap_or(t.dock_preview_sub);
+        let live_logo = |platform: widgets::LivePlatform, color| {
+            let brand = system_colors.map_or(color, |(ink, _)| ink);
+            div().size(px(16.0)).flex_shrink_0().when_some(
+                crate::design::brand_paths::brand_path_data(platform.brand_id())
+                    .and_then(|path| path_data_canvas(path, brand, 16.0)),
+                gpui::ParentElement::child,
+            )
+        };
         let icon_well = |icon_node: AnyElement, accent_rgb: (u8, u8, u8)| -> gpui::Div {
             let fill = crate::design::gpui_rgba(accent_rgb, if is_dark { 0x29 } else { 0x20 });
             let stroke = crate::design::gpui_rgba(accent_rgb, if is_dark { 0x52 } else { 0x40 });
@@ -1863,34 +1978,7 @@ impl SettingsView {
                 if let Some(palette) = preview_palette
                     && ambient_mode.is_active()
                 {
-                    let opacity = ambient_mode.opacity();
-                    let positions = match ambient_mode {
-                        widgets::media_ambient::AmbientRenderMode::Animated {
-                            cycle_secs, ..
-                        } => widgets::media_ambient::ambient_blob_positions(
-                            self.widget_runtime.now_secs() as f32,
-                            cycle_secs,
-                        ),
-                        _ => widgets::media_ambient::ambient_blob_positions(0.0, 0.0),
-                    };
-                    let blob_w = (media_w * 0.68).max(chip_height * 1.4);
-                    let blob_h = (chip_height * 1.85).max(blob_w * 0.55);
-                    let blob_alpha = ((opacity * 0.78) * 255.0).round().clamp(0.0, 255.0) as u8;
-                    for (i, &(nx, ny)) in positions.iter().enumerate() {
-                        let bx = media_w * nx - blob_w * 0.5;
-                        let by = chip_height * ny - blob_h * 0.5;
-                        card = card.child(
-                            div()
-                                .absolute()
-                                .left(px(bx))
-                                .top(px(by))
-                                .w(px(blob_w))
-                                .h(px(blob_h))
-                                .rounded(px(blob_h * 0.5))
-                                .bg(c_rgba(palette.colors[i], blob_alpha)),
-                        );
-                    }
-                    card = card.child(div().absolute().inset_0().bg(rgba(scrim_bg)));
+                    card = ambient_layers(card, palette, ambient_mode, scrim_bg);
                 }
 
                 // Foreground matches the live dock Media chip: album art, title/artist, transport
@@ -2496,6 +2584,39 @@ impl SettingsView {
                 )
             }
             WidgetChipSpec::Social {
+                label,
+                brand_color,
+                playback,
+                ambient: Some(_),
+                ..
+            } => {
+                let ratio = playback
+                    .as_ref()
+                    .map_or(0.0, |p| f32::from(p.ratio_permille) / 1000.0);
+                let bar_color = system_colors.map_or_else(
+                    || widgets::live_wash(widgets::LivePlatform::YouTube, true, dark_sky).muted,
+                    |(ink, _)| ink,
+                );
+                chip(
+                    hrow(8.0)
+                        .w_full()
+                        .min_w_0()
+                        .child(live_logo(widgets::LivePlatform::YouTube, brand_color))
+                        .child(txt_w(13.0, gpui::FontWeight::SEMIBOLD, fg, label).flex_1())
+                        .child(mini_bar(
+                            ratio,
+                            bar_color,
+                            (chip_width - 140.0).clamp(16.0, 56.0),
+                        ))
+                        .when_some(playback, |row, p| {
+                            row.child(
+                                txt_w(11.5, gpui::FontWeight::SEMIBOLD, fg, p.elapsed)
+                                    .flex_shrink_0(),
+                            )
+                        }),
+                )
+            }
+            WidgetChipSpec::Social {
                 widget_id,
                 brand_color,
                 label,
@@ -2590,6 +2711,51 @@ impl SettingsView {
                 )
             }
             WidgetChipSpec::Kick {
+                live: Some(pill), ..
+            }
+            | WidgetChipSpec::Twitch {
+                live: Some(pill), ..
+            } => {
+                let platform = if id == "kick" {
+                    widgets::LivePlatform::Kick
+                } else {
+                    widgets::LivePlatform::Twitch
+                };
+                let wash = widgets::live_wash(platform, true, dark_sky);
+                let (accent, base) = system_colors.unwrap_or((wash.accent, wash.base));
+                let avatar = div()
+                    .size(px(22.0))
+                    .rounded_full()
+                    .flex_shrink_0()
+                    .bg(c_rgba(accent, 255))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(txt_w(
+                        11.0,
+                        gpui::FontWeight::BOLD,
+                        crate::design::gpui_rgba(base, 255),
+                        pill.monogram,
+                    ));
+                let badge = hrow(4.0)
+                    .flex_shrink_0()
+                    .px(px(7.0))
+                    .h(px(20.0))
+                    .rounded_full()
+                    .bg(c_rgba(wash.ink, 23))
+                    .child(icon_glyph("\u{E890}", 11.0, fg))
+                    .child(txt_w(11.5, gpui::FontWeight::SEMIBOLD, fg, pill.viewers));
+                chip(
+                    hrow(8.0)
+                        .w_full()
+                        .min_w_0()
+                        .child(live_logo(platform, accent))
+                        .when(chip_width >= 160.0, |row| row.child(avatar))
+                        .child(txt_w(13.0, gpui::FontWeight::SEMIBOLD, fg, pill.channel).flex_1())
+                        .child(badge),
+                )
+            }
+            WidgetChipSpec::Kick {
                 live_count,
                 configured,
                 channel_count,
@@ -2604,8 +2770,7 @@ impl SettingsView {
                     primary_viewers,
                     primary_followers,
                 );
-                let live = configured && live_count > 0;
-                let icon_rgb = if live {
+                let icon_rgb = if configured && live_count > 0 {
                     widgets::ai_provider_color_for_theme("kick", dark_sky)
                 } else {
                     (
@@ -2614,32 +2779,17 @@ impl SettingsView {
                         ((sub >> 8) & 0xff) as u8,
                     )
                 };
-                let logo: AnyElement =
-                    path_data_canvas(crate::design::brand_paths::KICK_PATH, icon_rgb, 15.0)
-                        .map_or_else(
-                            || icon_glyph("\u{E93E}", 15.0, sub).into_any_element(),
-                            IntoElement::into_any_element,
-                        );
                 chip(
                     hrow(7.0)
-                        .child(logo)
+                        .child(live_logo(widgets::LivePlatform::Kick, icon_rgb))
                         .child(txt_w(15.0, gpui::FontWeight::BOLD, fg, count)),
                 )
             }
-            WidgetChipSpec::Twitch {
-                live_count,
-                configured,
-                label,
-                ..
-            } => {
-                let icon_col = if configured && live_count > 0 {
-                    crate::design::gpui_rgba((0xc0, 0x84, 0xfc), 0xff)
-                } else {
-                    sub
-                };
+            WidgetChipSpec::Twitch { label, .. } => {
+                let muted = ((sub >> 24) as u8, (sub >> 16) as u8, (sub >> 8) as u8);
                 chip(
                     hrow(7.0)
-                        .child(icon_glyph("\u{E93E}", 15.0, icon_col))
+                        .child(live_logo(widgets::LivePlatform::Twitch, muted))
                         .child(txt_w(15.0, gpui::FontWeight::BOLD, fg, label)),
                 )
             }
@@ -3188,7 +3338,7 @@ mod tests {
         let spec = runtime.chip_spec("weather", &settings, true);
         let density = opentaskbar_core::settings::widget_density_for(&settings, "weather");
         let width = preview_width_for_spec(&spec, 196.0, &settings, density);
-        assert_eq!(width, widgets::weather_width_dips(true));
+        assert!(width >= widgets::weather_width_dips(true));
         assert!(!widgets::weather_show_range(width));
         assert!(matches!(
             spec,
@@ -3203,7 +3353,7 @@ mod tests {
             .insert("WeatherCompactMode".into(), serde_json::Value::Bool(true));
         let spec = runtime.chip_spec("weather", &settings, true);
         let icon_only_width = preview_width_for_spec(&spec, 196.0, &settings, density);
-        assert_eq!(icon_only_width, 90.0);
+        assert!(icon_only_width >= 90.0);
         assert!(matches!(
             spec,
             WidgetChipSpec::Weather {
@@ -3211,6 +3361,31 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn compact_weather_preview_grows_for_long_localized_condition() {
+        use opentaskbar_core::settings::{DockSettings, WidgetDensityMode};
+
+        let settings = DockSettings {
+            global_widget_density: WidgetDensityMode::Compact,
+            ..Default::default()
+        };
+        let spec = WidgetChipSpec::Weather {
+            sky_time: crate::dock::dynamic_island::SkyTime::default(),
+            available: true,
+            icon_only: false,
+            icon_color: (0, 0, 0),
+            kind: widgets::WeatherKind::Cloudy,
+            temp: "6°C".into(),
+            place: "苏州".into(),
+            condition: "局部地区多云".into(),
+            today_range: None,
+        };
+        let density = opentaskbar_core::settings::widget_density_for(&settings, "weather");
+        let width = preview_width_for_spec(&spec, 196.0, &settings, density);
+        assert!(width > widgets::weather_width_dips(true));
+        assert!(!widgets::weather_show_range(width));
     }
 
     #[test]

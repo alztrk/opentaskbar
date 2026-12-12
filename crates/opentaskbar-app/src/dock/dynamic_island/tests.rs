@@ -2234,6 +2234,71 @@ fn privacy_atmosphere_is_static_and_meets_wcag_aa_in_both_themes() {
 }
 
 #[test]
+fn live_mesh_follows_media_motion_visibility_and_pause_settings() {
+    use crate::widgets::media_ambient::{AmbientRenderMode, ambient_blob_positions};
+    use crate::widgets::{LiveAmbient, LivePlatform, live_brand_palette};
+    let mut settings = DockSettings::default();
+    let mut source = LiveAmbient {
+        palette: live_brand_palette(LivePlatform::YouTube),
+        playing: true,
+    };
+    let animated = live_ambient_mode(Some(source), &settings, true, true);
+    let AmbientRenderMode::Animated { cycle_secs, .. } = animated else {
+        panic!("active live widget should animate");
+    };
+    assert_ne!(
+        ambient_blob_positions(0.0, cycle_secs),
+        ambient_blob_positions(cycle_secs / 4.0, cycle_secs)
+    );
+    assert!(!live_ambient_mode(Some(source), &settings, false, true).is_active());
+    assert!(!live_ambient_mode(Some(source), &settings, true, false).is_animated());
+    source.playing = false;
+    assert!(matches!(
+        live_ambient_mode(Some(source), &settings, true, true),
+        AmbientRenderMode::Static { .. }
+    ));
+    settings.set_media_pause_animation_when_idle(false);
+    assert_eq!(
+        live_ambient_mode(Some(source), &settings, true, true),
+        animated
+    );
+    assert!(!live_ambient_mode(None, &settings, true, true).is_active());
+    settings.set_media_adaptive_background_enabled(false);
+    assert!(!live_ambient_mode(Some(source), &settings, true, true).is_active());
+}
+
+#[test]
+fn live_pill_and_card_text_pass_aa_over_artwork_and_brand_stops() {
+    use crate::widgets::media_ambient::{composite_over, wcag_contrast_ratio};
+    use crate::widgets::{LivePlatform, live_brand_palette, live_scrim, live_wash};
+    for (platform, brand) in [
+        (LivePlatform::Twitch, (0x91, 0x46, 0xff)),
+        (LivePlatform::Kick, (0x53, 0xfc, 0x18)),
+        (LivePlatform::YouTube, (0xff, 0, 0x33)),
+    ] {
+        let colors = live_brand_palette(platform).colors;
+        assert_eq!(colors[0], brand);
+        assert_ne!(colors[0], colors[1]);
+        for dark in [false, true] {
+            let wash = live_wash(platform, true, dark);
+            let (veil, alpha) = live_scrim(dark);
+            for stop in colors.into_iter().chain([(0, 0, 0), (255, 255, 255)]) {
+                let surface = composite_over(veil, alpha, stop);
+                let badge = composite_over(wash.ink, 0.09, surface);
+                for ink in [wash.ink, wash.muted] {
+                    for bg in [surface, badge] {
+                        assert!(
+                            wcag_contrast_ratio(ink, bg) >= 4.5,
+                            "{platform:?} {ink:?} on {bg:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn kick_ambient_palette_reflects_live_state_and_theme_contrast() {
     use crate::widgets::media_ambient::wcag_contrast_ratio;
 

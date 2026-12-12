@@ -1143,7 +1143,7 @@ impl DynamicIslandWindow {
     }
 
     /// Synchronizes the GPU-driven organic ambient mesh gradient behind Media
-    /// (cover art), Weather (condition palette), and Clock (24-hour sky palette),
+    /// (cover art), live pages (artwork or brand), Weather and Clock,
     /// plus the atmospheric particle/celestial Direct2D layer for Weather & Clock.
     pub(crate) fn sync_media_ambient(&mut self) {
         use crate::widgets::media_ambient::{
@@ -1151,7 +1151,16 @@ impl DynamicIslandWindow {
         };
         let scene = self.current_atmosphere_scene();
         let is_media = self.is_visible && self.is_media_page_active();
-        if !is_media && scene.is_none() {
+        let live = self
+            .current_widget_id()
+            .filter(|id| {
+                self.is_visible
+                    && self.current_presentation() != Presentation::Overlay
+                    && widgets::LivePlatform::from_widget_id(id).is_some()
+                    && !win32::forced_colors_enabled()
+            })
+            .and_then(|id| self.island_chip_spec(id).live_ambient());
+        if !is_media && scene.is_none() && live.is_none() {
             if let Some(ambient) = self.media_ambient.as_deref_mut() {
                 ambient.hide_and_pause();
             }
@@ -1159,7 +1168,9 @@ impl DynamicIslandWindow {
             return;
         }
 
-        let (palette, animate_mesh) = if is_media {
+        let (palette, animate_mesh) = if let Some(source) = live {
+            (Some(source.palette), source.playing)
+        } else if is_media {
             let pal = self.runtime.get().media_ambient_palette();
             let playing = self.runtime.get().is_media_playing();
             (pal, playing)
@@ -1218,7 +1229,9 @@ impl DynamicIslandWindow {
         };
 
         let os_animations = crate::platform::win32::client_area_animations_enabled();
-        let base_mode = if is_media {
+        let base_mode = if live.is_some() {
+            live_ambient_mode(live, &self.settings, true, os_animations)
+        } else if is_media {
             resolve_ambient_mode(
                 &self.settings,
                 AmbientModeInput {
@@ -1265,18 +1278,23 @@ impl DynamicIslandWindow {
             SurfaceBackground::TrueBlack => 0.48,
             SurfaceBackground::None => 0.45,
         };
-        let mode = match base_mode {
-            AmbientRenderMode::Animated {
-                opacity,
-                cycle_secs,
-            } => AmbientRenderMode::Animated {
-                opacity: (opacity * surface_scale).clamp(0.14, 0.64),
-                cycle_secs,
-            },
-            AmbientRenderMode::Static { opacity } => AmbientRenderMode::Static {
-                opacity: (opacity * surface_scale).clamp(0.14, 0.64),
-            },
-            AmbientRenderMode::Disabled => AmbientRenderMode::Disabled,
+        // Live foregrounds already apply a contrast veil on both the pill and card.
+        let mode = if live.is_some() {
+            base_mode
+        } else {
+            match base_mode {
+                AmbientRenderMode::Animated {
+                    opacity,
+                    cycle_secs,
+                } => AmbientRenderMode::Animated {
+                    opacity: (opacity * surface_scale).clamp(0.14, 0.64),
+                    cycle_secs,
+                },
+                AmbientRenderMode::Static { opacity } => AmbientRenderMode::Static {
+                    opacity: (opacity * surface_scale).clamp(0.14, 0.64),
+                },
+                AmbientRenderMode::Disabled => AmbientRenderMode::Disabled,
+            }
         };
         let dpi = self.dpi();
         let w_px = (self.capsule_width() * dpi).ceil().max(1.0);
