@@ -27,32 +27,36 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::Shell::DragAcceptFiles;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetCursorPos,
-    GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST, IDC_ARROW,
-    IDC_HAND, IDC_IBEAM, IsWindow, KillTimer, LoadCursorW, MSG, PostQuitMessage, RegisterClassExW,
-    SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SetCursor, SetForegroundWindow,
-    SetTimer, SetWindowPos, ShowWindow, TranslateMessage, WM_ACTIVATE, WM_CAPTURECHANGED, WM_CHAR,
-    WM_CLOSE, WM_DROPFILES, WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
-    WM_SETCURSOR, WM_TIMER, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GA_ROOT, GWLP_USERDATA,
+    GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW,
+    GetWindowRect, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_IBEAM, IsWindow, KillTimer, LoadCursorW,
+    MSG, PostQuitMessage, RegisterClassExW, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    SetCursor, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TranslateMessage,
+    WM_ACTIVATE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DROPFILES, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WindowFromPoint,
 };
 
 use crate::design;
+use crate::dock::MediaAmbientVisuals;
 use crate::dock::dcomp::{
     ChipChrome, DcompEngine, IslandChromeRender, SystemCardState, VisualNode, WidgetInteraction,
 };
 use crate::dock::dynamic_island::{
-    COMPACT_HEIGHT_DIPS, ClockDetailInputs, ClockDrawerTarget, DetailInputs, DetailModel, DipRect,
-    FIXED_WIDTH_DIPS, FLOATING_EXPANDED_RADIUS_DIPS, IslandDetailLayout,
-    MEDIA_EXPANDED_HEADER_DIPS, ModalFlyoutGuard, NOTCH_STATS_WHEEL_STEP_DIPS, build_detail_model,
-    detail_draws_own_header, expanded_detail_height, hit_clock_calendar_day, is_pack7_widget,
-    island_detail_scroll_offset, island_fill_rgb, island_header_layout_for_height,
-    island_key_cycle_index, island_slider_ratio, island_system_detail_layout, island_theme_tint,
-    point_in_rect, rect_contains, sanitize_width, slider_percent,
+    ATMOSPHERE_INTERVAL_MS, AtmosphereScene, COMPACT_HEIGHT_DIPS, CardBackdrop, ClockDetailInputs,
+    ClockDrawerTarget, DetailInputs, DetailModel, DipRect, FIXED_WIDTH_DIPS,
+    FLOATING_EXPANDED_RADIUS_DIPS, IslandAtmosphereState, IslandDetailLayout,
+    MEDIA_EXPANDED_HEADER_DIPS, ModalFlyoutGuard, NOTCH_STATS_WHEEL_STEP_DIPS,
+    build_dock_detail_model, card_backdrop, detail_draws_own_header, expanded_detail_height,
+    hit_clock_calendar_day, is_dev_analytics_widget, is_pack7_widget, island_detail_scroll_offset,
+    island_fill_rgb, island_header_layout_for_height, island_key_cycle_index, island_slider_ratio,
+    island_system_detail_layout, island_theme_tint, point_in_rect, rect_contains, sanitize_width,
+    slider_percent,
 };
+use crate::dock::layout::effective_animations_enabled;
 use crate::platform::win32;
-use crate::platform::win32_helpers::{set_dwm_u32, set_window_long_ptr};
+use crate::platform::win32_helpers::{decode_wm_char, set_dwm_u32, set_window_long_ptr};
 use crate::ui::flyout::{
     ACTIVE_FLYOUT_HWND, BACKGROUND_TICK_MS, DISMISS_POLL_MS, DWMWA_COLOR_NONE,
     FLYOUT_ANIMATIONS_ENABLED, FlyoutEdge, HOVER_LEAVE_GRACE, NEXT_HOVER_ANCHOR, OPEN_ANIM_MS,
@@ -64,14 +68,17 @@ use crate::widgets::island_system::{SystemCard, SystemSlider};
 use crate::widgets::{self, ChipSpecSource, IslandDetailSpec, WidgetRuntime, registry};
 use opentaskbar_core::dynamic_island::geometry as island_geo;
 use opentaskbar_core::i18n as loc;
-use opentaskbar_core::settings::DockSettings;
+use opentaskbar_core::settings::{DockSettings, SurfaceBackground};
 use opentaskbar_core::wide;
+use windows::Win32::Graphics::DirectComposition::IDCompositionRectangleClip;
 
 /// Window class of the maximized island card popup.
 pub const ISLAND_CARD_CLASS_NAME: &str = "OpenTaskBarIslandCard";
 /// Sub-second repaint of cards whose content moves between data ticks.
 const TIMER_RENDER: usize = 7;
 const RENDER_FAST_MS: u32 = 200;
+/// Frame timer of the animated Clock / Weather sky; off while motion is reduced.
+const TIMER_SKY: usize = 8;
 /// Focus-loss close delay, as for the dock flyout.
 const BLUR_CLOSE_DELAY_MS: u32 = 180;
 /// `DWMWCP_DONOTROUND`: the capsule draws its own 24 DIP corners.
@@ -151,6 +158,71 @@ struct SystemBody {
     layout: IslandDetailLayout,
 }
 
+/// Composition nodes of the card, back to front.
+struct CardVisuals {
+    chrome: VisualNode,
+    ambient: Option<Box<MediaAmbientVisuals>>,
+    sky: VisualNode,
+    sky_clip: IDCompositionRectangleClip,
+    header: VisualNode,
+    details: VisualNode,
+}
+
+/// What the dismissal poll does with an Explorer press while the File Drop card is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FileDragStep {
+    /// No file gesture: the normal dismissal rules apply.
+    Idle,
+    /// A file may be on its way to the card: keep it open.
+    Hold,
+    /// The press ended as a plain click outside the card.
+    Dismiss,
+}
+
+/// Follows one left press that started on an Explorer window.
+#[derive(Clone, Copy, Debug, Default)]
+struct FileDragGuard {
+    press: Option<(i32, i32)>,
+    dragged: bool,
+}
+
+impl FileDragGuard {
+    fn step(
+        &mut self,
+        left_down: bool,
+        pressed_on_explorer: bool,
+        cursor: (i32, i32),
+        threshold_px: i32,
+    ) -> FileDragStep {
+        let Some(origin) = self.press else {
+            if !pressed_on_explorer {
+                return FileDragStep::Idle;
+            }
+            *self = Self {
+                press: Some(cursor),
+                dragged: false,
+            };
+            return FileDragStep::Hold;
+        };
+        self.dragged |= (cursor.0 - origin.0).abs() > threshold_px
+            || (cursor.1 - origin.1).abs() > threshold_px;
+        if left_down {
+            return FileDragStep::Hold;
+        }
+        let dragged = self.dragged;
+        *self = Self::default();
+        if dragged {
+            FileDragStep::Idle
+        } else {
+            FileDragStep::Dismiss
+        }
+    }
+
+    fn is_active(&self) -> bool {
+        self.press.is_some()
+    }
+}
+
 #[allow(clippy::struct_excessive_bools)] // independent interaction flags of one window
 struct IslandCardState<'a> {
     hwnd: HWND,
@@ -162,9 +234,11 @@ struct IslandCardState<'a> {
     settings: &'a mut DockSettings,
     refresh_chips: &'a mut dyn FnMut(&ChipSpecSource<'_>),
     dcomp: Option<DcompEngine>,
-    chrome_node: VisualNode,
-    header_node: VisualNode,
-    details_node: VisualNode,
+    visuals: CardVisuals,
+    sky: IslandAtmosphereState,
+    sky_timer: bool,
+    /// Scene, pixel size and theme of the drawn sky frame.
+    sky_key: Option<(AtmosphereScene, i32, i32, bool)>,
     spatial_glass: Option<design::spatial_glass::SpatialGlassHost>,
     screen: RECT,
     anchor: (i32, i32),
@@ -189,6 +263,8 @@ struct IslandCardState<'a> {
     clock_selected_day: Option<(i32, u32, u32)>,
     clock_hovered_day: Option<u32>,
     clock_note_draft: String,
+    /// First half of a surrogate pair waiting for its second `WM_CHAR`.
+    pending_surrogate: Option<u16>,
     clock_note_input_focused: bool,
     clock_hovered_drawer_target: Option<ClockDrawerTarget>,
     tracking: bool,
@@ -196,6 +272,7 @@ struct IslandCardState<'a> {
     prev_buttons_mask: u8,
     hover_anchor: Option<RECT>,
     hover_left_since: Option<Instant>,
+    file_drag: FileDragGuard,
     settings_changed: bool,
     exit: IslandCardExit,
     done: bool,
@@ -275,8 +352,7 @@ pub fn show_island_card_popup(request: IslandCardRequest<'_>) -> IslandCardResul
         // SAFETY: `hwnd` is the live popup created above.
         unsafe { DragAcceptFiles(hwnd, 1) };
     }
-    let Some((dcomp, chrome_node, header_node, details_node)) = build_visual_tree(hwnd as usize)
-    else {
+    let Some((dcomp, visuals)) = build_visual_tree(hwnd as usize) else {
         unsafe { DestroyWindow(hwnd) };
         return closed;
     };
@@ -308,9 +384,10 @@ pub fn show_island_card_popup(request: IslandCardRequest<'_>) -> IslandCardResul
         settings,
         refresh_chips,
         dcomp: Some(dcomp),
-        chrome_node,
-        header_node,
-        details_node,
+        visuals,
+        sky: IslandAtmosphereState::default(),
+        sky_timer: false,
+        sky_key: None,
         spatial_glass,
         screen,
         anchor: (anchor_x_px, anchor_y_px),
@@ -335,6 +412,7 @@ pub fn show_island_card_popup(request: IslandCardRequest<'_>) -> IslandCardResul
         clock_selected_day: None,
         clock_hovered_day: None,
         clock_note_draft: String::new(),
+        pending_surrogate: None,
         clock_note_input_focused: false,
         clock_hovered_drawer_target: None,
         tracking: false,
@@ -342,10 +420,13 @@ pub fn show_island_card_popup(request: IslandCardRequest<'_>) -> IslandCardResul
         prev_buttons_mask: mouse_buttons_mask(),
         hover_anchor,
         hover_left_since: None,
+        file_drag: FileDragGuard::default(),
         settings_changed: false,
         exit: IslandCardExit::Closed,
         done: false,
     });
+    let canonical = state.tag.clone();
+    state.runtime.set_dock_card(Some(&canonical));
     state.render();
     let animate = FLYOUT_ANIMATIONS_ENABLED.load(std::sync::atomic::Ordering::Relaxed);
     if let Some(dcomp) = state.dcomp.as_ref() {
@@ -395,6 +476,7 @@ pub fn show_island_card_popup(request: IslandCardRequest<'_>) -> IslandCardResul
             TIMER_LIVE,
             TIMER_DISMISS,
             TIMER_RENDER,
+            TIMER_SKY,
             TIMER_BLUR_CLOSE,
             TIMER_BACKGROUND_TICK,
         ] {
@@ -402,6 +484,7 @@ pub fn show_island_card_popup(request: IslandCardRequest<'_>) -> IslandCardResul
         }
         set_window_long_ptr(hwnd, GWLP_USERDATA, 0);
     }
+    state.runtime.set_dock_card(None);
     // Detach the visual tree from DWM before the COM objects and the HWND go.
     if let Some(dcomp) = state.dcomp.take() {
         dcomp.detach_target();
@@ -433,8 +516,8 @@ pub fn show_island_card_popup(request: IslandCardRequest<'_>) -> IslandCardResul
     }
 }
 
-/// Root → capsule chrome → compact header chip → card body.
-fn build_visual_tree(hwnd: usize) -> Option<(DcompEngine, VisualNode, VisualNode, VisualNode)> {
+/// Root → capsule chrome → ambient mesh → sky → compact header chip → card body.
+fn build_visual_tree(hwnd: usize) -> Option<(DcompEngine, CardVisuals)> {
     let dcomp = match DcompEngine::new(hwnd) {
         Ok(engine) => engine,
         Err(err) => {
@@ -445,12 +528,67 @@ fn build_visual_tree(hwnd: usize) -> Option<(DcompEngine, VisualNode, VisualNode
     let chrome = dcomp.create_node().ok()?;
     let header = dcomp.create_node().ok()?;
     let details = dcomp.create_node().ok()?;
+    let ambient = MediaAmbientVisuals::new(&dcomp).map(Box::new);
+    let sky = dcomp.create_node().ok()?;
+    let sky_clip = dcomp.create_rect_clip().ok()?;
+    sky.set_clip(&sky_clip);
     dcomp.add_child(&dcomp.root, &chrome);
+    if let Some(ambient) = &ambient {
+        dcomp.add_child(&dcomp.root, &ambient.clip_node);
+    }
+    dcomp.add_child(&dcomp.root, &sky);
     dcomp.add_child(&dcomp.root, &header);
     dcomp.add_child(&dcomp.root, &details);
+    sky.hide();
     header.hide();
     details.hide();
-    Some((dcomp, chrome, header, details))
+    Some((
+        dcomp,
+        CardVisuals {
+            chrome,
+            ambient,
+            sky,
+            sky_clip,
+            header,
+            details,
+        },
+    ))
+}
+
+/// Timer cards: their clock must advance before every repaint, not once per data tick.
+fn is_timer_card(widget_id: &str) -> bool {
+    matches!(
+        registry::canonical_widget_id(widget_id),
+        "stopwatch" | "countdown" | "focus"
+    )
+}
+
+/// Card height on a work area `available` DIPs tall. Only cards whose layout follows its
+/// height are shortened; the fixed layouts are low enough for every supported monitor.
+fn fitted_card_height(widget_id: &str, natural: f32, available: f32) -> f32 {
+    let canonical = registry::canonical_widget_id(widget_id);
+    if matches!(canonical, "media" | "clock" | "prayer" | "weather")
+        || is_dev_analytics_widget(canonical)
+    {
+        return natural;
+    }
+    natural.min(available.max(COMPACT_HEIGHT_DIPS))
+}
+
+/// `true` when the top-level window under `pt` is a File Explorer folder or the desktop.
+fn explorer_window_at(pt: POINT) -> bool {
+    let mut class = [0u16; 64];
+    // SAFETY: plain window queries; a stale handle only makes them return 0, and `class`
+    // is a live buffer of the passed length.
+    let len = unsafe {
+        let root = GetAncestor(WindowFromPoint(pt), GA_ROOT);
+        GetClassNameW(root, class.as_mut_ptr(), class.len() as i32)
+    };
+    let name = String::from_utf16_lossy(&class[..usize::try_from(len).unwrap_or(0)]);
+    matches!(
+        name.as_str(),
+        "CabinetWClass" | "ExploreWClass" | "Progman" | "WorkerW"
+    )
 }
 
 /// Cards whose content moves between data ticks (media timeline, running timers).
@@ -516,12 +654,13 @@ impl IslandCardState<'_> {
             (MEDIA_EXPANDED_HEADER_DIPS + card.expanded_height())
                 .min(self.available_height_dips().max(COMPACT_HEIGHT_DIPS))
         } else {
-            expanded_detail_height(
+            let natural = expanded_detail_height(
                 Some(&id),
                 self.width_dips,
                 Self::bottom_inset(),
                 self.clock_selected_day.is_some(),
-            )
+            );
+            fitted_card_height(&id, natural, self.available_height_dips())
         };
         self.height_dips = height;
         if let Some((spec, card)) = system {
@@ -559,16 +698,119 @@ impl IslandCardState<'_> {
                     hovered_drawer_target: self.clock_hovered_drawer_target,
                 },
             };
-            let model = build_detail_model(self.runtime, &id, &inputs);
+            let model = build_dock_detail_model(self.runtime, &id, &inputs);
             self.scroll_offset = model.clamp_scroll(self.scroll_offset);
             self.model = Some(model);
         }
         self.position_window();
         self.render_chrome();
+        self.sync_backdrop();
         self.render_header();
         self.render_body();
         if let Some(dcomp) = self.dcomp.as_mut() {
             dcomp.commit_if_dirty();
+        }
+    }
+
+    /// Ambient mesh and sky between the capsule and the card, as behind the Island's page.
+    fn sync_backdrop(&mut self) {
+        let os_animations = win32::client_area_animations_enabled();
+        let CardBackdrop {
+            palette,
+            mode,
+            scene,
+        } = card_backdrop(
+            self.runtime,
+            &self.widget_id,
+            self.settings,
+            self.is_dark,
+            os_animations,
+        );
+        let (w, h) = self.size_px();
+        let radius_px = FLOATING_EXPANDED_RADIUS_DIPS * self.dpi;
+        if let (Some(dcomp), Some(ambient)) =
+            (self.dcomp.as_ref(), self.visuals.ambient.as_deref_mut())
+        {
+            ambient.sync_and_position(
+                dcomp, palette, mode, 0.0, 0.0, w as f32, h as f32, radius_px,
+            );
+        }
+        match scene {
+            Some(scene) => self.render_sky(scene, false),
+            None if self.sky_key.take().is_some() => {
+                self.visuals.sky.set_content(None);
+                self.visuals.sky.hide();
+                self.sky.release_surface();
+            }
+            None => {}
+        }
+        let animate = scene.is_some_and(|scene| scene.is_animated())
+            && os_animations
+            && effective_animations_enabled(
+                self.settings.animations_enabled,
+                self.settings.focus_mode,
+            );
+        if animate != self.sky_timer {
+            self.sky_timer = animate;
+            self.sky.reset_clock();
+            // SAFETY: `hwnd` is this card's live window on the owning UI thread.
+            unsafe {
+                if animate {
+                    SetTimer(self.hwnd, TIMER_SKY, ATMOSPHERE_INTERVAL_MS, None);
+                } else {
+                    KillTimer(self.hwnd, TIMER_SKY);
+                }
+            }
+        }
+    }
+
+    /// Draws the sky when its inputs changed, or always for a new animation frame.
+    fn render_sky(&mut self, scene: AtmosphereScene, next_frame: bool) {
+        let (w, h) = self.size_px();
+        let dark_family =
+            self.is_dark || self.settings.dynamic_island_background == SurfaceBackground::TrueBlack;
+        let key = (scene, w, h, dark_family);
+        if !next_frame && self.sky_key == Some(key) {
+            return;
+        }
+        let Some(dcomp) = self.dcomp.as_ref() else {
+            return;
+        };
+        let radius_px = FLOATING_EXPANDED_RADIUS_DIPS * self.dpi;
+        DcompEngine::update_rounded_clip_rect(
+            &self.visuals.sky_clip,
+            0.0,
+            0.0,
+            w as f32,
+            h as f32,
+            radius_px,
+            radius_px,
+        );
+        if let Ok(surface) = self.sky.render_surface(
+            dcomp,
+            scene,
+            self.width_dips,
+            self.height_dips,
+            self.dpi,
+            dark_family,
+        ) && self.visuals.sky.try_set_content(Some(&surface)).is_ok()
+        {
+            self.visuals.sky.set_opacity(1.0);
+            self.visuals.sky.set_transform(1.0, 1.0, 0.0, 0.0);
+            self.sky_key = Some(key);
+        }
+    }
+
+    /// One `TIMER_SKY` frame.
+    fn step_sky(&mut self) {
+        let Some((scene, ..)) = self.sky_key.filter(|_| !self.done) else {
+            return;
+        };
+        self.sky.step(scene, self.width_dips, self.height_dips);
+        self.render_sky(scene, true);
+        if let Some(dcomp) = self.dcomp.as_mut() {
+            // The surface is redrawn in place, which no node setter reports as a change.
+            dcomp.commit();
         }
     }
 
@@ -680,7 +922,7 @@ impl IslandCardState<'_> {
             bare: true,
         };
         if let Ok(surface) = dcomp.create_island_chrome_surface(&render)
-            && self.chrome_node.try_set_content(Some(&surface)).is_ok()
+            && self.visuals.chrome.try_set_content(Some(&surface)).is_ok()
         {
             self.chrome_key = key;
         }
@@ -710,8 +952,8 @@ impl IslandCardState<'_> {
     fn render_header(&mut self) {
         if self.own_header() {
             if !self.header_key.is_empty() {
-                self.header_node.set_content(None);
-                self.header_node.hide();
+                self.visuals.header.set_content(None);
+                self.visuals.header.hide();
                 self.header_key.clear();
             }
             return;
@@ -746,10 +988,10 @@ impl IslandCardState<'_> {
             border_rgb,
             border_width,
             ChipChrome::Bare,
-        ) && self.header_node.try_set_content(Some(&surface)).is_ok()
+        ) && self.visuals.header.try_set_content(Some(&surface)).is_ok()
         {
-            self.header_node.set_opacity(1.0);
-            self.header_node.set_transform(
+            self.visuals.header.set_opacity(1.0);
+            self.visuals.header.set_transform(
                 1.0,
                 1.0,
                 (rect.0 * self.dpi).round(),
@@ -826,9 +1068,9 @@ impl IslandCardState<'_> {
             return;
         };
         match surface {
-            Ok(surface) if self.details_node.try_set_content(Some(&surface)).is_ok() => {
-                self.details_node.set_opacity(1.0);
-                self.details_node.set_transform(
+            Ok(surface) if self.visuals.details.try_set_content(Some(&surface)).is_ok() => {
+                self.visuals.details.set_opacity(1.0);
+                self.visuals.details.set_transform(
                     1.0,
                     1.0,
                     (panel.0 * dpi).round(),
@@ -837,8 +1079,8 @@ impl IslandCardState<'_> {
                 self.detail_key = key;
             }
             _ => {
-                self.details_node.set_content(None);
-                self.details_node.hide();
+                self.visuals.details.set_content(None);
+                self.visuals.details.hide();
                 self.detail_key.clear();
             }
         }
@@ -1258,7 +1500,7 @@ impl IslandCardState<'_> {
         if !self.clock_note_input_focused || self.clock_selected_day.is_none() {
             return;
         }
-        let Some(ch) = char::from_u32(code_unit) else {
+        let Some(ch) = decode_wm_char(&mut self.pending_surrogate, code_unit) else {
             return;
         };
         if ch.is_control() || self.clock_note_draft.chars().count() >= 120 {
@@ -1276,6 +1518,7 @@ impl IslandCardState<'_> {
             return;
         }
         self.clock_selected_day = Some(day);
+        self.pending_surrogate = None;
         self.clock_note_draft.clear();
         self.clock_note_input_focused = true;
         self.refresh();
@@ -1354,12 +1597,17 @@ impl IslandCardState<'_> {
         } else {
             return;
         };
-        if let Some(detail) = &spec.productivity {
-            if let Some(&target) = detail.targets().get(index) {
+        let index = if let Some(detail) = &spec.productivity {
+            let targets = detail.targets();
+            if let Some(&target) = targets.get(index) {
                 self.dispatch_productivity_target(&page_id, &spec.title, target);
+                return;
             }
-            return;
-        }
+            // Buttons after the list's own targets are the spec's actions.
+            index - targets.len()
+        } else {
+            index
+        };
         let canonical = registry::canonical_widget_id(&page_id);
         let action_cap = if is_system || is_pack7_widget(&page_id) {
             spec.actions.len()
@@ -1497,6 +1745,26 @@ impl IslandCardState<'_> {
             return;
         }
         let inside = pt.x >= rc.left && pt.x <= rc.right && pt.y >= rc.top && pt.y <= rc.bottom;
+        if self.canonical() == "filedrop" {
+            let pressed_on_explorer = newly_pressed & 1 != 0 && !inside && explorer_window_at(pt);
+            let threshold = (4.0 * self.dpi).round() as i32;
+            match self.file_drag.step(
+                buttons & 1 != 0,
+                pressed_on_explorer,
+                (pt.x, pt.y),
+                threshold,
+            ) {
+                FileDragStep::Hold => {
+                    self.hover_left_since = None;
+                    return;
+                }
+                FileDragStep::Dismiss => {
+                    self.close();
+                    return;
+                }
+                FileDragStep::Idle => {}
+            }
+        }
         if newly_pressed != 0 && !inside && !external_menu_at(pt) {
             self.close();
             return;
@@ -1546,7 +1814,8 @@ struct CardDispatchGuard;
 
 impl CardDispatchGuard {
     fn try_enter() -> Option<Self> {
-        IN_CARD_DISPATCH.with(|active| (!active.replace(true)).then_some(Self))
+        // `then_some` would build and drop a guard on refusal, clearing the outer flag.
+        IN_CARD_DISPATCH.with(|active| (!active.replace(true)).then(|| Self))
     }
 }
 
@@ -1659,7 +1928,14 @@ unsafe extern "system" fn island_card_wnd_proc(
             0
         }
         WM_TIMER if wparam == TIMER_RENDER => {
+            if is_timer_card(&state.widget_id) {
+                state.runtime.tick_timers(state.settings);
+            }
             state.render();
+            0
+        }
+        WM_TIMER if wparam == TIMER_SKY => {
+            state.step_sky();
             0
         }
         WM_TIMER if wparam == TIMER_DISMISS => {
@@ -1668,7 +1944,11 @@ unsafe extern "system" fn island_card_wnd_proc(
         }
         WM_TIMER if wparam == TIMER_BLUR_CLOSE => {
             unsafe { KillTimer(hwnd, TIMER_BLUR_CLOSE) };
-            if !state.suppress_blur && unsafe { GetForegroundWindow() } != hwnd {
+            // A file pressed in Explorer takes the focus; the dismissal poll follows it.
+            if !state.suppress_blur
+                && !state.file_drag.is_active()
+                && unsafe { GetForegroundWindow() } != hwnd
+            {
                 state.close();
             }
             0
@@ -1784,5 +2064,66 @@ mod tests {
         assert!(needs_fast_render("media"));
         assert!(needs_fast_render("Stopwatch"));
         assert!(!needs_fast_render("weather"));
+    }
+
+    #[test]
+    fn nested_dispatch_is_refused_until_the_outer_guard_is_dropped() {
+        let outer = CardDispatchGuard::try_enter().expect("first entry");
+        assert!(CardDispatchGuard::try_enter().is_none());
+        // The refused attempt must not release the flag for the next one.
+        assert!(CardDispatchGuard::try_enter().is_none());
+        drop(outer);
+        assert!(CardDispatchGuard::try_enter().is_some());
+    }
+
+    #[test]
+    fn explorer_press_holds_the_file_drop_card_until_drop_or_click() {
+        use FileDragStep::{Dismiss, Hold, Idle};
+        let mut guard = FileDragGuard::default();
+        assert_eq!(guard.step(true, false, (0, 0), 4), Idle);
+        assert!(!guard.is_active());
+
+        // Press, drag to the card, drop: the card stays and normal dismissal returns.
+        assert_eq!(guard.step(true, true, (10, 10), 4), Hold);
+        assert!(guard.is_active());
+        assert_eq!(guard.step(true, false, (80, 10), 4), Hold);
+        assert_eq!(guard.step(false, false, (10, 10), 4), Idle);
+        assert!(!guard.is_active());
+
+        // A plain click in Explorer still closes the card.
+        assert_eq!(guard.step(true, true, (10, 10), 4), Hold);
+        assert_eq!(guard.step(false, false, (12, 11), 4), Dismiss);
+        assert!(!guard.is_active());
+    }
+
+    #[test]
+    fn live_card_keeps_its_link_inside_a_small_work_area() {
+        use crate::dock::dynamic_island::{island_live_detail_layout, island_live_expanded_height};
+        let inset = IslandCardState::bottom_inset();
+        let natural = island_live_expanded_height(FIXED_WIDTH_DIPS, inset);
+        assert!((fitted_card_height("twitch", natural, 900.0) - natural).abs() < 1e-3);
+        // 720p at 200 % with the taskbar and gaps removed.
+        let height = fitted_card_height("twitch", natural, 290.0);
+        assert!(height <= 290.0);
+        let layout = island_live_detail_layout(
+            FIXED_WIDTH_DIPS,
+            MEDIA_EXPANDED_HEADER_DIPS,
+            height,
+            inset,
+            true,
+            1,
+        );
+        let link = layout.buttons[0];
+        assert!(link.3 <= layout.panel.3 && layout.panel.3 <= height);
+        let live = layout.live.as_ref().expect("live layout");
+        assert!(live.thumbnail.3 > live.thumbnail.1 && live.thumbnail.3 < live.channel.1);
+        // Fixed layouts are not squeezed.
+        assert!((fitted_card_height("weather", 222.0, 100.0) - 222.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn only_timer_cards_advance_before_a_repaint() {
+        assert!(is_timer_card("Stopwatch") && is_timer_card("countdown") && is_timer_card("focus"));
+        assert!(!is_timer_card("media"));
     }
 }

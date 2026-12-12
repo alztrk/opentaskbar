@@ -3596,3 +3596,80 @@ fn live_widgets_feed_island_pills_and_expanded_cards() {
             .is_none()
     );
 }
+
+#[test]
+fn timer_toggle_books_running_time_and_ignores_paused_time() {
+    let mut runtime = WidgetRuntime::default();
+    let settings = DockSettings::default();
+    let ago = |secs| {
+        std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_secs(secs))
+            .expect("uptime exceeds the test interval")
+    };
+
+    // Three paused seconds since the last tick must not count after Start.
+    runtime.last_tick = ago(3);
+    assert!(runtime.handle_island_detail_action("stopwatch", "toggle", &settings));
+    runtime.tick_timers(&settings);
+    assert!(runtime.stopwatch_running);
+    assert_eq!(runtime.stopwatch_secs, 0);
+
+    // Two running seconds since the last tick must count on Pause.
+    runtime.last_tick = ago(2);
+    assert!(runtime.handle_island_detail_action("stopwatch", "toggle", &settings));
+    assert!(!runtime.stopwatch_running);
+    assert_eq!(runtime.stopwatch_secs, 2);
+}
+
+#[test]
+fn unconfigured_and_paused_cards_offer_a_setup_action() {
+    let mut runtime = WidgetRuntime::default();
+    let mut settings = DockSettings::default();
+    settings.set_git_status_repo_path(String::new());
+    settings.set_clipboard_history_enabled(false);
+    let first_action = |runtime: &mut WidgetRuntime, settings: &DockSettings, id: &str| {
+        runtime
+            .island_detail_spec(id, settings)
+            .actions
+            .first()
+            .map(|action| action.id.clone())
+    };
+    for (id, expected) in [
+        ("gitstatus", "open_settings"),
+        ("clipboardhistory", "open_flyout"),
+        ("quicknotes", "open_flyout"),
+        ("clock", "open_flyout"),
+    ] {
+        assert_eq!(
+            first_action(&mut runtime, &settings, id).as_deref(),
+            Some(expected),
+            "{id}"
+        );
+    }
+    settings.set_clipboard_history_enabled(true);
+    assert_eq!(
+        first_action(&mut runtime, &settings, "clipboardhistory").as_deref(),
+        Some("open_settings")
+    );
+    if !super::calendar::is_configured(&settings) {
+        let spec = runtime.island_detail_spec("calendar", &settings);
+        assert_eq!(spec.actions[0].id, "open_settings");
+        assert_ne!(spec.headline, spec.title);
+    }
+}
+
+#[test]
+fn git_cards_state_their_status_once() {
+    let mut runtime = WidgetRuntime::default();
+    let settings = DockSettings::default();
+    for id in ["gitstatus", "githubactivity"] {
+        let spec = runtime.island_detail_spec(id, &settings);
+        // The card draws the developer body: its title and the status cell.
+        let dev = spec.dev.expect("developer body");
+        let IslandDevBody::StatGrid { cells, .. } = dev.body else {
+            panic!("{id}: expected a status grid");
+        };
+        assert_eq!(dev.title, spec.title, "{id}");
+        assert!(cells.iter().all(|cell| cell.value != dev.title), "{id}");
+    }
+}

@@ -2663,3 +2663,240 @@ mod productivity {
         ));
     }
 }
+
+#[test]
+fn signed_out_email_layout_survives_narrow_cards() {
+    use crate::dock::dcomp::{IslandEmailDetail, IslandPack7Detail};
+    let detail = IslandPack7Detail::Email(IslandEmailDetail {
+        provider: crate::widgets::telemetry::EmailProvider::Outlook,
+        provider_name: "Outlook".to_owned(),
+        address: String::new(),
+        unread_count: None,
+        signed_out: true,
+        setup_title: "Not connected".to_owned(),
+        setup_message: "Connect an account".to_owned(),
+        setup_button: "Set up the account connection".to_owned(),
+        rows: Vec::new(),
+        folder_label: String::new(),
+        open_inbox_label: String::new(),
+        refresh_label: String::new(),
+    });
+    for width in [
+        200.0, 217.9, 218.0, 190.0, 160.0, 120.0, 40.0, 0.0, 300.0, 430.0,
+    ] {
+        let layout = island_pack7_detail_layout(
+            width,
+            MEDIA_EXPANDED_HEADER_DIPS,
+            EXPANDED_HEIGHT_DIPS,
+            DETAILS_BOTTOM_WITH_DOTS_DIPS,
+            &detail,
+        );
+        let button = layout.buttons[0];
+        assert!(
+            button.2 > button.0 && button.3 > button.1,
+            "{width}: {button:?}"
+        );
+        assert!(
+            button.0 >= layout.panel.0 && button.2 <= layout.panel.2,
+            "{width}: {button:?} leaves {:?}",
+            layout.panel
+        );
+    }
+}
+
+#[test]
+fn converter_result_stays_inside_the_card_at_every_width() {
+    for width in [180.0, 200.0, 240.0, 284.0, 420.0, 760.0] {
+        // Dock card: amount and unit only. Island card: plus the full-flyout button.
+        for buttons in [2, 3] {
+            let mut layout = island_quote_layout(width, 300.0, 16.0, 2, buttons, 0.0);
+            if buttons == 2 {
+                layout_converter_row(&mut layout);
+            }
+            let (viewport, _) = layout.quote_viewport.expect("quote viewport");
+            let result = converter_result_rect(&layout).expect("room for the result");
+            assert!(result.2 - result.0 >= 24.0, "{width}/{buttons}: {result:?}");
+            assert!(result.0 >= layout.buttons[1].2 && result.2 <= viewport.2);
+            assert!(layout.buttons[0].2 < layout.buttons[1].0);
+        }
+    }
+    // Two half-width buttons leave no room: no rect rather than a negative one.
+    let plain = island_quote_layout(240.0, 300.0, 16.0, 2, 2, 0.0);
+    assert_eq!(converter_result_rect(&plain), None);
+}
+
+#[test]
+fn island_media_clicks_hit_the_button_that_is_drawn() {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
+    };
+    let commands = [
+        VK_MEDIA_PREV_TRACK,
+        VK_MEDIA_PLAY_PAUSE,
+        VK_MEDIA_NEXT_TRACK,
+    ];
+    for (width, height) in [(200.0, 30.0), (240.0, 38.0), (360.0, 44.0)] {
+        let spans = island_media_button_spans(width, height);
+        for (zone, (span, command)) in spans.into_iter().zip(commands).enumerate() {
+            assert!(span.0 < span.1 && span.1 <= width);
+            for x in [span.0 + 0.5, (span.0 + span.1) * 0.5, span.1 - 0.5] {
+                assert_eq!(
+                    chip_sub_zone("media", x, width, height),
+                    Some(zone as u8),
+                    "x={x} of {width}"
+                );
+                assert_eq!(
+                    island_media_chip_command(x, width, height, true),
+                    Some(command)
+                );
+            }
+        }
+        // Artwork and title expand the page instead of sending a media key.
+        assert_eq!(
+            island_media_chip_command(spans[0].0 - 1.0, width, height, true),
+            None
+        );
+        assert_eq!(island_media_chip_command(10.0, width, height, false), None);
+    }
+}
+
+fn detail_inputs(settings: &DockSettings, day: Option<(i32, u32, u32)>) -> DetailInputs<'_> {
+    DetailInputs {
+        settings,
+        is_dark: true,
+        width_dips: FIXED_WIDTH_DIPS,
+        height_dips: 320.0,
+        header_height_dips: MEDIA_EXPANDED_HEADER_DIPS,
+        bottom_inset: 16.0,
+        scroll_offset: 0.0,
+        notch_stats: false,
+        allow_open_full: false,
+        copied_clip: None,
+        media_scrub_ratio: None,
+        hovered_media_bar: false,
+        clock: ClockDetailInputs {
+            selected_day: day,
+            note_draft: "",
+            note_input_focused: false,
+            hovered_day: None,
+            hovered_drawer_target: None,
+        },
+    }
+}
+
+#[test]
+fn weather_cache_key_follows_the_forecast() {
+    let settings = DockSettings::default();
+    let mut runtime = WidgetRuntime::default();
+    {
+        let mut cache = runtime.weather.lock().expect("weather cache");
+        cache.temp_c = "20".to_owned();
+        cache.temp_c_val = Some(20.0);
+        cache.forecast_days = ["Mon", "Tue", "Wed"]
+            .map(|day| (day.to_owned(), "Clear".to_owned(), "25/15".to_owned()))
+            .to_vec();
+        cache.forecast_hi_lo_c = vec![(Some(25.0), Some(15.0)); 3];
+    }
+    let mut model = build_detail_model(&mut runtime, "weather", &detail_inputs(&settings, None));
+    let key = |model: &DetailModel| model.cache_key("weather", 1.0, true, false, None, None, None);
+    let mut seen = vec![key(&model)];
+    assert_eq!(seen[0], key(&model));
+    type Change = fn(&mut crate::dock::dcomp::IslandWeatherForecastRow);
+    let changes: [Change; 6] = [
+        |row| row.day.push('!'),
+        |row| row.kind = crate::widgets::WeatherKind::Snow,
+        |row| row.low_text.push('1'),
+        |row| row.high_text.push('1'),
+        |row| row.bar_start += 0.1,
+        |row| row.bar_end += 0.1,
+    ];
+    for change in changes {
+        let weather = model.weather.as_mut().expect("weather detail");
+        change(weather.forecast.last_mut().expect("forecast row"));
+        let next = key(&model);
+        assert!(!seen.contains(&next), "stale key {next}");
+        seen.push(next);
+    }
+}
+
+#[test]
+fn day_drawer_shows_the_newest_notes_and_says_when_more_exist() {
+    let path = std::env::temp_dir().join(format!(
+        "opentaskbar-day-drawer-{}.json",
+        std::process::id()
+    ));
+    let settings = DockSettings::default();
+    let mut runtime = WidgetRuntime::default();
+    runtime.reminders = widgets::reminders::ReminderService::with_path(path.clone());
+    let day = (2026, 12, 12);
+    for index in 1..=3 {
+        runtime
+            .reminders
+            .add_note(day, &format!("note {index}"))
+            .expect("save notes")
+            .expect("valid note");
+    }
+    let drawer = |runtime: &mut WidgetRuntime| {
+        let model = build_detail_model(runtime, "clock", &detail_inputs(&settings, Some(day)));
+        let clock = model.clock.expect("clock detail");
+        let texts: Vec<_> = clock
+            .selected_day_notes
+            .iter()
+            .map(|note| note.text.clone())
+            .collect();
+        (clock.selected_day_heading, texts)
+    };
+    let (heading, texts) = drawer(&mut runtime);
+    assert_eq!(texts, ["note 3", "note 2", "note 1"]);
+    assert!(!heading.contains("3/"));
+
+    runtime
+        .reminders
+        .add_note(day, "note 4")
+        .expect("save notes")
+        .expect("valid note");
+    let (heading, texts) = drawer(&mut runtime);
+    assert_eq!(texts, ["note 4", "note 3", "note 2"]);
+    assert!(heading.ends_with("3/4"), "{heading}");
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn dock_markets_card_uses_the_markets_cache_while_the_island_lists_stocks() {
+    let settings = DockSettings::default();
+    let mut runtime = WidgetRuntime::default();
+    let inputs = detail_inputs(&settings, None);
+    let dock = build_dock_detail_model(&mut runtime, "markets", &inputs);
+    let island = build_detail_model(&mut runtime, "markets", &inputs);
+    let tickers = |model: &DetailModel| -> Vec<String> {
+        let rows = model.quotes.as_ref().expect("quote list");
+        rows.iter().map(|row| row.ticker.clone()).collect()
+    };
+    assert!(tickers(&dock).iter().any(|ticker| ticker == "BTC"));
+    assert!(tickers(&island).iter().all(|ticker| ticker != "BTC"));
+}
+
+#[test]
+fn dock_card_backdrop_matches_the_page_and_respects_reduced_motion() {
+    use crate::widgets::media_ambient::AmbientRenderMode;
+    if win32::forced_colors_enabled() {
+        return;
+    }
+    let mut settings = DockSettings {
+        animations_enabled: true,
+        focus_mode: false,
+        ..DockSettings::default()
+    };
+    let mut runtime = WidgetRuntime::default();
+    let moving = card_backdrop(&mut runtime, "clock", &settings, true, true);
+    assert!(moving.palette.is_some());
+    assert!(matches!(moving.scene, Some(AtmosphereScene::Clock { .. })));
+    assert!(matches!(moving.mode, AmbientRenderMode::Animated { .. }));
+    for (animations, os_animations) in [(true, false), (false, true)] {
+        settings.animations_enabled = animations;
+        let still = card_backdrop(&mut runtime, "clock", &settings, true, os_animations);
+        assert!(matches!(still.mode, AmbientRenderMode::Static { .. }));
+    }
+    let plain = card_backdrop(&mut runtime, "gitstatus", &settings, true, true);
+    assert!(plain.palette.is_none() && plain.scene.is_none());
+}

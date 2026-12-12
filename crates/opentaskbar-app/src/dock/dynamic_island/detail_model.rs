@@ -194,6 +194,9 @@ fn prayer_detail(runtime: &mut WidgetRuntime, inputs: &DetailInputs<'_>) -> Isla
     detail
 }
 
+/// Notes the day drawer lists side by side.
+const MAX_DAY_NOTES: usize = 3;
+
 fn clock_detail(
     runtime: &mut WidgetRuntime,
     inputs: &DetailInputs<'_>,
@@ -220,6 +223,7 @@ fn clock_detail(
     let days_in_mo = widgets::telemetry::days_in_month(info.year, info.month);
     let mut noted_days_mask = 0u32;
     let mut selected_day_notes = Vec::new();
+    let mut day_entry_count = 0;
     note_ids.clear();
     {
         let book = runtime.reminders.book();
@@ -229,7 +233,11 @@ fn clock_detail(
             }
         }
         if let Some(sel) = clock.selected_day {
-            for entry in book.on_day(sel).take(3) {
+            // Newest first: an added note always shows up, and the gear opens the full list.
+            let mut entries: Vec<_> = book.on_day(sel).collect();
+            entries.sort_by_key(|entry| std::cmp::Reverse(entry.id));
+            day_entry_count = entries.len();
+            for entry in entries.into_iter().take(MAX_DAY_NOTES) {
                 note_ids.push(entry.id);
                 selected_day_notes.push(IslandClockNoteEntry {
                     id: entry.id,
@@ -241,11 +249,15 @@ fn clock_detail(
     }
     let selected_day_heading = if let Some((sy, sm, sd)) = clock.selected_day {
         let wd = widgets::telemetry::weekday_of(sy, sm, sd);
-        format!(
+        let mut heading = format!(
             "{sd} {} · {}",
             widgets::telemetry::month_name(sm),
             widgets::telemetry::weekday_name(wd),
-        )
+        );
+        if day_entry_count > MAX_DAY_NOTES {
+            let _ = write!(heading, " · {MAX_DAY_NOTES}/{day_entry_count}");
+        }
+        heading
     } else {
         String::new()
     };
@@ -402,18 +414,70 @@ fn weather_detail(runtime: &mut WidgetRuntime, settings: &DockSettings) -> Islan
     }
 }
 
+/// Drops status rows that only repeat the headline or subtitle. Without rows the text column
+/// takes the full card width, so the one message left is not cut off.
+fn drop_repeated_status_rows(spec: &mut IslandDetailSpec) {
+    let labels = [loc::t("WidgetDetailStatus"), loc::t("WidgetDetailState")];
+    let (headline, subtitle) = (&spec.headline, &spec.subtitle);
+    spec.rows.retain(|row| {
+        row.progress.is_some()
+            || !labels.contains(&row.label)
+            || (row.value != *headline && row.value != *subtitle)
+    });
+}
+
+/// Adds the spec's own actions below an empty productivity list (paused Clipboard History),
+/// after the buttons that belong to `ProductivityDetail::targets`.
+fn push_empty_list_actions(layout: &mut IslandDetailLayout, count: usize) {
+    const GAP: f32 = 8.0;
+    let (left, _, right, empty_bottom) = layout.headline;
+    let count = count.min(2);
+    let width = ((right - left - GAP * count.saturating_sub(1) as f32) / count.max(1) as f32)
+        .clamp(1.0, 180.0);
+    for index in 0..count {
+        let x = left + index as f32 * (width + GAP);
+        let top = empty_bottom + GAP;
+        layout.buttons.push((x, top, x + width, top + 30.0));
+    }
+}
+
 /// Collects the expanded detail card of `id` and picks its layout.
 pub(crate) fn build_detail_model(
     runtime: &mut WidgetRuntime,
     id: &str,
     inputs: &DetailInputs<'_>,
 ) -> DetailModel {
+    let quotes = runtime.island_quotes(registry::canonical_widget_id(id), inputs.settings);
+    build_model(runtime, id, inputs, quotes)
+}
+
+/// [`build_detail_model`] for the Dock's card popup. Markets is its own Dock widget with its
+/// own quotes, while the Island shows the stock list on that page.
+pub(crate) fn build_dock_detail_model(
+    runtime: &mut WidgetRuntime,
+    id: &str,
+    inputs: &DetailInputs<'_>,
+) -> DetailModel {
+    if registry::canonical_widget_id(id) == "markets" {
+        let quotes = runtime.dock_market_quotes(inputs.settings);
+        return build_model(runtime, id, inputs, Some(quotes));
+    }
+    build_detail_model(runtime, id, inputs)
+}
+
+fn build_model(
+    runtime: &mut WidgetRuntime,
+    id: &str,
+    inputs: &DetailInputs<'_>,
+    quotes: Option<(IslandDetailSpec, Vec<widgets::island_quotes::QuoteRow>)>,
+) -> DetailModel {
     let settings = inputs.settings;
-    let (mut spec, quotes) =
-        match runtime.island_quotes(registry::canonical_widget_id(id), settings) {
-            Some((spec, rows)) => (spec, Some(rows)),
-            None => (runtime.island_detail_spec(id, settings), None),
-        };
+    runtime.ensure_local_store_for(registry::canonical_widget_id(id));
+    let (mut spec, quotes) = match quotes {
+        Some((spec, rows)) => (spec, Some(rows)),
+        None => (runtime.island_detail_spec(id, settings), None),
+    };
+    drop_repeated_status_rows(&mut spec);
     spec.productivity = runtime.productivity_detail(id, settings, inputs.copied_clip);
     let open_full = inputs.allow_open_full && spec.has_full_flyout && has_real_widget_flyout(id);
     let bottom_inset = inputs.bottom_inset;
@@ -439,7 +503,7 @@ pub(crate) fn build_detail_model(
     } else {
         None
     };
-    let layout = if let Some(rows) = &quotes {
+    let mut layout = if let Some(rows) = &quotes {
         island_quote_layout(
             width,
             height,
@@ -532,6 +596,17 @@ pub(crate) fn build_detail_model(
             spec.actions.len().min(3) + usize::from(open_full),
         )
     };
+    if quotes.is_some()
+        && matches!(spec.actions.as_slice(), [amount, unit] if amount.id == "amount" && unit.id == "unit")
+    {
+        layout_converter_row(&mut layout);
+    }
+    if canonical_id == "clipboardhistory"
+        && !settings.clipboard_history_enabled()
+        && layout.buttons.is_empty()
+    {
+        push_empty_list_actions(&mut layout, spec.actions.len());
+    }
     DetailModel {
         spec,
         quotes,
@@ -624,15 +699,26 @@ impl DetailModel {
         if let Some(ref weather) = self.weather {
             let _ = write!(
                 key,
-                "|weather={}|{:?}|{}|{}|{}|{}|{}",
+                "|weather={}|{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
                 weather.available,
                 weather.kind,
                 weather.temp_text,
                 weather.city_text,
                 weather.condition_text,
                 weather.today_range_text,
+                weather.feels_like_pill,
+                weather.humidity_pill,
+                weather.wind_pill,
+                weather.forecast_title,
                 weather.forecast.len(),
             );
+            for day in &weather.forecast {
+                let _ = write!(
+                    key,
+                    "|{}|{:?}|{}|{}|{:.3}|{:.3}",
+                    day.day, day.kind, day.low_text, day.high_text, day.bar_start, day.bar_end,
+                );
+            }
         }
         if let Some(ref pack7) = self.pack7 {
             let _ = write!(key, "|pack7={pack7:?}");

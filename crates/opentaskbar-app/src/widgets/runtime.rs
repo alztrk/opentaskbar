@@ -1227,6 +1227,7 @@ impl WidgetRuntime {
         if settings.is_widget_enabled("quicknotes")
             || settings.is_widget_enabled("todo")
             || settings.is_widget_enabled("filedrop")
+            || settings.is_widget_enabled("clipboardhistory")
         {
             if let Ok(mut store) = self.local_widget_store.lock() {
                 store.ensure_loaded();
@@ -1437,14 +1438,16 @@ impl WidgetRuntime {
             );
         }
         if settings.is_widget_enabled("crypto") {
+            let force = self.take_day_change_request();
             telemetry::refresh_crypto(
                 &self.crypto,
                 &settings.crypto_watchlist(),
                 &settings.crypto_quote(),
                 settings.crypto_refresh_minutes(),
                 settings.crypto_period_hours(),
-                false,
-                crate::widgets::island_quotes::island_quote_enabled(settings, "crypto"),
+                force,
+                self.dock_card_widget == Some("crypto")
+                    || crate::widgets::island_quotes::island_quote_enabled(settings, "crypto"),
             );
         }
         if settings.is_widget_enabled("stockmarket")
@@ -1466,7 +1469,8 @@ impl WidgetRuntime {
                 settings.stock_market_refresh_minutes(),
                 period,
                 false,
-                crate::widgets::stock_market::island_stock_list_enabled(settings),
+                self.dock_card_widget == Some("stockmarket")
+                    || crate::widgets::stock_market::island_stock_list_enabled(settings),
             );
         }
         if settings.is_widget_enabled("gitstatus") {
@@ -2033,6 +2037,52 @@ impl WidgetRuntime {
     /// `true` when the user configured a prayer country/city (regardless of cache state).
     pub fn prayer_configured(&self, settings: &DockSettings) -> bool {
         settings.prayer_location().is_some()
+    }
+
+    /// Names the finance card the Dock has open (`None` when it closes), so `tick` fetches
+    /// the full list and 24 h change it shows even while the Dynamic Island is off.
+    pub(crate) fn set_dock_card(&mut self, canonical_id: Option<&str>) {
+        self.dock_card_widget = match canonical_id {
+            Some("crypto") => Some("crypto"),
+            Some("stockmarket") => Some("stockmarket"),
+            _ => None,
+        };
+        self.dock_card_day_change_pending = self.dock_card_widget == Some("crypto");
+    }
+
+    /// `true` once per opened Crypto card when the cached snapshot was fetched without the
+    /// 24 h change. One attempt only: a provider that has no value must not be polled per tick.
+    fn take_day_change_request(&mut self) -> bool {
+        if !self.dock_card_day_change_pending {
+            return false;
+        }
+        let missing = {
+            let Ok(cache) = self.crypto.lock() else {
+                return false;
+            };
+            if cache.loading {
+                return false;
+            }
+            cache.snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot.assets.iter().any(|asset| {
+                    asset.status == telemetry::CryptoAssetStatus::Available
+                        && asset.day_change_percent.is_none()
+                })
+            })
+        };
+        self.dock_card_day_change_pending = false;
+        missing
+    }
+
+    /// Loads the local store (notes, tasks, dropped files, clips) before a card that reads it.
+    pub(crate) fn ensure_local_store_for(&self, canonical_id: &str) {
+        if matches!(
+            canonical_id,
+            "quicknotes" | "todo" | "filedrop" | "clipboardhistory"
+        ) && let Ok(mut store) = self.local_widget_store.lock()
+        {
+            store.ensure_loaded();
+        }
     }
 
     /// Active ticker displayed on the Markets dock chip (session override from middle-click

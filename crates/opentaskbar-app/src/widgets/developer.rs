@@ -1719,7 +1719,15 @@ pub(super) fn island(widget: Widget, settings: &DockSettings) -> super::IslandDe
         productivity: None,
         dev: Some(dev),
         rows,
-        actions: Vec::new(),
+        actions: if error == Some(Error::Unconfigured) {
+            vec![super::WidgetRuntime::island_detail_action(
+                "open_settings",
+                loc::t("Settings"),
+                true,
+            )]
+        } else {
+            Vec::new()
+        },
         has_full_flyout: true,
     }
 }
