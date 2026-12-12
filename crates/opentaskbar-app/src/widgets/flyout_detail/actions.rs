@@ -1899,25 +1899,6 @@ impl WidgetRuntime {
                     *slot = None;
                 }
             }
-            "privacy" => {
-                self.refresh_privacy_now();
-                let init = self.privacy_flyout(is_dark);
-                show_live!("privacy", init, |ev| match ev {
-                    LiveEvent::Click(1) => {
-                        self.toggle_privacy_mic_mute();
-                        LiveOutcome::Update(self.privacy_flyout(is_dark))
-                    }
-                    LiveEvent::Click(2) => {
-                        pins::launch("ms-settings:privacy-microphone".to_owned());
-                        LiveOutcome::Close
-                    }
-                    LiveEvent::Click(3) => {
-                        pins::launch("ms-settings:privacy-webcam".to_owned());
-                        LiveOutcome::Close
-                    }
-                    _ => LiveOutcome::Update(self.live_spec("privacy", settings, is_dark)),
-                });
-            }
             // Interactive Calendar flyout with Days/Months/Years drill-up + day notes & reminders
             "clock" => {
                 let info = telemetry::local_clock_info();
@@ -2940,83 +2921,6 @@ impl WidgetRuntime {
                 if show_primary!(spec) == Some(1) {
                     pins::launch("explorer.exe".to_owned());
                 }
-            }
-            // Site Uptime Monitor: live mood flyout with an immediate background probe.
-            "uptime" => {
-                let init = self.uptime_flyout(is_dark);
-                show_live!("uptime", init, |ev| match ev {
-                    // `Check now`: immediate forced sweep (coalesced if one runs).
-                    LiveEvent::Click(1) => {
-                        let urls = telemetry::sanitize_uptime_urls(&settings.uptime_urls);
-                        telemetry::poll_uptime(&self.uptime, &urls, true);
-                        LiveOutcome::Update(self.uptime_flyout(is_dark))
-                    }
-                    LiveEvent::Click(2) => {
-                        crate::dock::spawn_settings_for_widget("uptime");
-                        LiveOutcome::Close
-                    }
-                    // WM_TIMER tick: rebuild from the shared cache so the sweep
-                    // results, `Checking…` label and sparkline stay live.
-                    _ => LiveOutcome::Update(self.uptime_flyout(is_dark)),
-                });
-            }
-            // Eyedropper Color Picker: exact-color atmosphere + copy actions + recents.
-            "colorpicker" => {
-                let build = |runtime: &Self| {
-                    let colors = runtime
-                        .colorpicker
-                        .lock()
-                        .map(|g| g.clone())
-                        .unwrap_or_default();
-                    colorpicker::build_colorpicker_flyout(&colors, is_dark)
-                };
-                let init = build(self);
-                show_live!("colorpicker", init, |ev| match ev {
-                    // `Pick color`: dismiss the flyout and launch the full-screen
-                    // interactive crosshair + magnifying loupe eyedropper overlay.
-                    LiveEvent::Click(1) => {
-                        let shared = std::sync::Arc::clone(&*self.colorpicker);
-                        let _: bool = colorpicker::start_interactive_pick(shared);
-                        LiveOutcome::Close
-                    }
-                    LiveEvent::Click(2) => {
-                        let colors = self
-                            .colorpicker
-                            .lock()
-                            .map(|g| g.clone())
-                            .unwrap_or_default();
-                        if let Some(rgb) = colorpicker::active_color(&colors) {
-                            colorpicker::copy_text_to_clipboard(&color_math::format_color_hex(rgb));
-                        }
-                        LiveOutcome::Update(build(self))
-                    }
-                    LiveEvent::Click(3) => {
-                        let colors = self
-                            .colorpicker
-                            .lock()
-                            .map(|g| g.clone())
-                            .unwrap_or_default();
-                        if let Some(rgb) = colorpicker::active_color(&colors) {
-                            colorpicker::copy_text_to_clipboard(&color_math::format_color_rgb(rgb));
-                        }
-                        LiveOutcome::Update(build(self))
-                    }
-                    // Recent swatch rows: copy the swatch's HEX and make it active.
-                    LiveEvent::Click(id @ 100..=199) => {
-                        let index = (id - 100 + 1) as usize;
-                        let colors = self
-                            .colorpicker
-                            .lock()
-                            .map(|g| g.clone())
-                            .unwrap_or_default();
-                        if let Some(rgb) = colors.get(index).copied() {
-                            colorpicker::copy_text_to_clipboard(&color_math::format_color_hex(rgb));
-                            colorpicker::record_picked_color(&self.colorpicker, rgb);
-                        }
-                        LiveOutcome::Update(build(self))
-                    }
-                    _ => LiveOutcome::Update(build(self)),
-                });
             }
             // Exact `KeyboardLayoutWidget.BuildFlyoutContent` (`BadgeRow` with code pill + full name)
             "keyboard" => {

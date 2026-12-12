@@ -23,22 +23,6 @@ pub(crate) fn poll(settings: &DockSettings, force: bool) {
     telemetry::poll_finance_widgets(settings, force);
 }
 
-/// Sample preview value shown on the Settings catalog card before live credentials are added.
-#[must_use]
-pub(crate) fn sample_value(id: &str) -> String {
-    match FinanceWidget::from_id(id) {
-        Some(FinanceWidget::TotalRevenue) => "$12.4K".to_owned(),
-        Some(FinanceWidget::Stripe) => "$4.8K".to_owned(),
-        Some(FinanceWidget::Polar) => "$2.1K".to_owned(),
-        Some(FinanceWidget::LemonSqueezy) => "$1.6K".to_owned(),
-        Some(FinanceWidget::Paddle) => "$1.9K".to_owned(),
-        Some(FinanceWidget::Gumroad) => "$840".to_owned(),
-        Some(FinanceWidget::Dodo) => "$620".to_owned(),
-        Some(FinanceWidget::Shopify) => "$3.4K".to_owned(),
-        None => "$1.2K".to_owned(),
-    }
-}
-
 fn currency_symbol(currency: &str) -> &'static str {
     match currency.trim().to_ascii_uppercase().as_str() {
         "EUR" => "€",
@@ -251,7 +235,7 @@ pub(crate) fn chip(
         let summary = telemetry::finance_total_revenue_summary(settings);
         return total_revenue_chip(&summary, is_dark);
     }
-    let configured = widget.is_configured(settings);
+    let configured = widget.is_configured();
     let snap = telemetry::finance_provider_snapshot(widget);
     provider_chip(widget, configured, &snap, is_dark)
 }
@@ -278,7 +262,7 @@ pub(crate) fn tooltip(widget: FinanceWidget, settings: &DockSettings) -> String 
             )
         );
     }
-    if !widget.is_configured(settings) {
+    if !widget.is_configured() {
         return format!("{title} · {}", loc::t("FinanceConfigure"));
     }
     let snap = telemetry::finance_provider_snapshot(widget);
@@ -399,7 +383,7 @@ pub(crate) fn island(widget: FinanceWidget, settings: &DockSettings) -> IslandDe
         };
     }
 
-    let configured = widget.is_configured(settings);
+    let configured = widget.is_configured();
     let snap = telemetry::finance_provider_snapshot(widget);
     let headline = if !configured {
         "—".to_owned()
@@ -786,7 +770,7 @@ pub(crate) fn flyout(widget: FinanceWidget, settings: &DockSettings, is_dark: bo
         let summary = telemetry::finance_total_revenue_summary(settings);
         return build_total_revenue_flyout(&summary, is_dark);
     }
-    let configured = widget.is_configured(settings);
+    let configured = widget.is_configured();
     let snap = telemetry::finance_provider_snapshot(widget);
     build_provider_flyout(widget, configured, &snap, is_dark)
 }

@@ -2301,75 +2301,6 @@ impl WidgetRuntime {
                     ],
                 )
             }
-            "privacy" => {
-                let snap = &self.privacy;
-                let headline = match snap.mood {
-                    telemetry::PrivacyMood::Muted => loc::t("PrivacyGuardHeroMuted"),
-                    telemetry::PrivacyMood::LiveActive => loc::t("PrivacyGuardHeroOnAir"),
-                    telemetry::PrivacyMood::ReadyStandby if !snap.mic_present => {
-                        loc::t("PrivacyGuardNoMic")
-                    }
-                    telemetry::PrivacyMood::ReadyStandby => loc::t("PrivacyGuardHeroStandby"),
-                };
-                let subtitle = snap
-                    .mic_device_name
-                    .clone()
-                    .unwrap_or_else(|| loc::t("NoMicDevice"));
-                let mic_val = if !snap.mic_present {
-                    loc::t("PrivacyGuardNoMic")
-                } else if snap.mic_muted {
-                    loc::t("PrivacyGuardStatusMuted")
-                } else if snap.mic_active_count > 0 {
-                    loc::t_fmt(
-                        "PrivacyGuardActiveCount",
-                        &[&snap.mic_active_count.to_string()],
-                    )
-                } else {
-                    loc::t("PrivacyGuardStatusIdle")
-                };
-                let cam_val = if snap.cam_active_count > 0 {
-                    loc::t_fmt(
-                        "PrivacyGuardActiveCount",
-                        &[&snap.cam_active_count.to_string()],
-                    )
-                } else {
-                    loc::t("PrivacyGuardStatusOff")
-                };
-                let mut rows = vec![
-                    row(
-                        loc::t("PrivacyGuardMicrophone"),
-                        mic_val,
-                        snap.mic_present.then(|| snap.mic_volume as f32 / 100.0),
-                    ),
-                    row(loc::t("PrivacyGuardCamera"), cam_val, None),
-                ];
-                for app in snap.active_apps.iter().take(2) {
-                    let tag = match (app.uses_mic, app.uses_cam) {
-                        (true, true) => loc::t("PrivacyGuardBadgeMicCam"),
-                        (false, true) => loc::t("PrivacyGuardBadgeCam"),
-                        _ => loc::t("PrivacyGuardBadgeMic"),
-                    };
-                    rows.push(row(app.name.clone(), tag, None));
-                }
-                let mut actions = Vec::new();
-                if snap.mic_present {
-                    actions.push(act(
-                        "toggle_mic",
-                        loc::t(if snap.mic_muted {
-                            "PrivacyGuardUnmuteMic"
-                        } else {
-                            "PrivacyGuardMuteMic"
-                        }),
-                        true,
-                    ));
-                }
-                actions.push(act(
-                    "mic_settings",
-                    loc::t("PrivacyGuardMicSettings"),
-                    false,
-                ));
-                make_spec(headline, subtitle, rows, actions)
-            }
             "quicksettings" => make_spec(
                 title.clone(),
                 format!(
@@ -2789,73 +2720,6 @@ impl WidgetRuntime {
                     )
                 }
             }
-            "uptime" => {
-                let snapshot = self
-                    .uptime
-                    .lock()
-                    .map(|g| g.snapshot.clone())
-                    .unwrap_or_default();
-                let mood = snapshot.mood();
-                let headline = if snapshot.endpoints.is_empty() {
-                    loc::t("UptimeIdleHint")
-                } else {
-                    format!("{}/{}", snapshot.healthy_count(), snapshot.endpoints.len())
-                };
-                let mut rows: Vec<IslandDetailRow> = snapshot
-                    .endpoints
-                    .iter()
-                    .take(4)
-                    .map(|endpoint| {
-                        row(
-                            endpoint.host.clone(),
-                            uptime::uptime_endpoint_latency(endpoint),
-                            None,
-                        )
-                    })
-                    .collect();
-                if rows.is_empty() {
-                    rows.push(row(loc::t("WidgetUptime"), loc::t("UptimeIdleHint"), None));
-                }
-                make_spec(
-                    headline,
-                    uptime::uptime_hero_title(mood, &snapshot),
-                    rows,
-                    vec![act("check_now", loc::t("UptimeCheckNow"), true)],
-                )
-            }
-            "colorpicker" => {
-                let colors = self
-                    .colorpicker
-                    .lock()
-                    .map(|g| g.clone())
-                    .unwrap_or_default();
-                let active = colorpicker::active_color(&colors);
-                let mut rows: Vec<IslandDetailRow> = colors
-                    .iter()
-                    .take(4)
-                    .map(|rgb| {
-                        row(
-                            color_math::format_color_hex(*rgb),
-                            color_math::format_color_rgb(*rgb),
-                            None,
-                        )
-                    })
-                    .collect();
-                if rows.is_empty() {
-                    rows.push(row(
-                        loc::t("WidgetColorPicker"),
-                        loc::t("EyedropperNoColors"),
-                        None,
-                    ));
-                }
-                make_spec(
-                    active
-                        .map_or_else(|| loc::t("WidgetColorPicker"), color_math::format_color_hex),
-                    loc::t("EyedropperRecent"),
-                    rows,
-                    vec![act("pick_color", loc::t("EyedropperPick"), true)],
-                )
-            }
             _ => make_spec(
                 title.clone(),
                 loc::t("WidgetDetails"),
@@ -2947,16 +2811,6 @@ impl WidgetRuntime {
             };
         }
         match (id, action_id) {
-            ("uptime", "check_now") => {
-                let urls = telemetry::sanitize_uptime_urls(&settings.uptime_urls);
-                telemetry::poll_uptime(&self.uptime, &urls, true);
-                true
-            }
-            ("colorpicker", "pick_color") => {
-                let shared = std::sync::Arc::clone(&*self.colorpicker);
-                let _: bool = colorpicker::start_interactive_pick(shared);
-                true
-            }
             ("calendar", "join") => super::calendar::launch_primary_meeting(settings),
             ("calendar", "refresh") => {
                 if super::calendar::is_configured(settings) {
@@ -3300,18 +3154,6 @@ impl WidgetRuntime {
                 true
             }
             ("brightness", "toggle_link") => true,
-            ("privacy", "toggle_mic") => {
-                self.toggle_privacy_mic_mute();
-                true
-            }
-            ("privacy", "mic_settings") => {
-                pins::launch("ms-settings:privacy-microphone".to_owned());
-                true
-            }
-            ("privacy", "cam_settings") => {
-                pins::launch("ms-settings:privacy-webcam".to_owned());
-                true
-            }
             ("quicksettings", "wifi") => {
                 self.toggle_radio("wifi");
                 true

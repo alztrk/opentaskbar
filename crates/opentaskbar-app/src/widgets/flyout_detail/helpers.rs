@@ -147,15 +147,6 @@ impl WidgetRuntime {
                     )
                 },
             ),
-            "uptime" => self.uptime_flyout(is_dark),
-            "colorpicker" => {
-                let colors = self
-                    .colorpicker
-                    .lock()
-                    .map(|g| g.clone())
-                    .unwrap_or_default();
-                colorpicker::build_colorpicker_flyout(&colors, is_dark)
-            }
             _ => FlyoutSpec {
                 atmosphere: None,
                 title: String::new(),

@@ -1182,14 +1182,6 @@ pub struct DockSettings {
     pub markets_primary_symbol: String,
     #[serde(deserialize_with = "deserialize_null_default")]
     pub stack_folders: Vec<String>,
-    /// Site Uptime Monitor endpoints (`http://`/`https://` URLs, at most 8).
-    /// Zero network traffic happens until the widget is enabled and this is non-empty.
-    #[serde(
-        default,
-        deserialize_with = "deserialize_null_default",
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    pub uptime_urls: Vec<String>,
     #[serde(deserialize_with = "deserialize_null_default")]
     pub app_groups: Vec<DockAppGroup>,
     #[serde(deserialize_with = "deserialize_null_default")]
@@ -1338,14 +1330,6 @@ pub struct DockSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_shell_preset: Option<String>,
 
-    // ---- Finance / Revenue widgets (opt-in; API keys live only in Windows DPAPI) ----
-    /// Monthly revenue goal in USD used by `fin_total_revenue` (`1.0..=100_000_000.0`, default `15000.0`).
-    #[serde(default = "default_finance_monthly_goal_usd")]
-    pub finance_monthly_goal_usd: f64,
-    /// Non-secret Shopify store hostname (`<shop>.myshopify.com`, HTTPS-only).
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub shopify_store_domain: String,
-
     /// Unknown keys from other OpenTaskbar builds preserved on round-trip save.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -1449,7 +1433,6 @@ impl Default for DockSettings {
             social_x_handle: String::new(),
             markets_primary_symbol: default_markets_primary_symbol(),
             stack_folders: Vec::new(),
-            uptime_urls: Vec::new(),
             app_groups: Vec::new(),
             profiles: Vec::new(),
             active_profile: None,
@@ -1529,9 +1512,6 @@ impl Default for DockSettings {
             glass_noise: 0.0,
             glass_readability: default_glass_readability(),
             active_shell_preset: None,
-
-            finance_monthly_goal_usd: default_finance_monthly_goal_usd(),
-            shopify_store_domain: String::new(),
 
             extra: Map::new(),
         }

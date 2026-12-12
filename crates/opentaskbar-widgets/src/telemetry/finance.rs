@@ -163,7 +163,7 @@ impl FinanceWidget {
 
     /// Official provider dashboard URL (for the flyout & island "Open Dashboard" action).
     #[must_use]
-    pub fn dashboard_url(self, settings: &DockSettings) -> Option<String> {
+    pub fn dashboard_url(self, _settings: &DockSettings) -> Option<String> {
         match self {
             Self::TotalRevenue => None,
             Self::Stripe => Some("https://dashboard.stripe.com/".to_owned()),
@@ -173,26 +173,21 @@ impl FinanceWidget {
             Self::Gumroad => Some("https://app.gumroad.com/dashboard".to_owned()),
             Self::Dodo => Some("https://app.dodopayments.com/".to_owned()),
             Self::Shopify => {
-                let domain = normalize_shopify_store_domain(&settings.shopify_store_domain);
-                if is_valid_shopify_store_domain(&domain) {
-                    Some(format!("https://{domain}/admin/orders"))
-                } else {
-                    Some("https://admin.shopify.com/".to_owned())
-                }
+                // The Shopify widget is retired; its typed settings field is gone,
+                // so the generic admin URL is the only reachable dashboard link.
+                Some("https://admin.shopify.com/".to_owned())
             }
         }
     }
 
     /// Whether this widget has valid local credentials/configuration to make a request.
     #[must_use]
-    pub fn is_configured(self, settings: &DockSettings) -> bool {
+    pub fn is_configured(self) -> bool {
         match self {
-            Self::TotalRevenue => Self::PROVIDERS.iter().any(|p| p.is_configured(settings)),
-            Self::Shopify => {
-                let domain = normalize_shopify_store_domain(&settings.shopify_store_domain);
-                is_valid_shopify_store_domain(&domain)
-                    && self.secret_key().is_some_and(has_dpapi_secret)
-            }
+            Self::TotalRevenue => Self::PROVIDERS.iter().any(|p| p.is_configured()),
+            // The Shopify widget is retired; without its typed domain setting a
+            // store-specific configuration is no longer reachable.
+            Self::Shopify => false,
             _ => self.secret_key().is_some_and(has_dpapi_secret),
         }
     }
@@ -1232,9 +1227,11 @@ fn notify_finance_update(provider: FinanceWidget) {
     }
 }
 
-fn provider_fingerprint(provider: FinanceWidget, settings: &DockSettings) -> String {
+fn provider_fingerprint(provider: FinanceWidget, _settings: &DockSettings) -> String {
     match provider {
-        FinanceWidget::Shopify => normalize_shopify_store_domain(&settings.shopify_store_domain),
+        // The Shopify widget is retired; its typed domain setting is gone, so the
+        // fingerprint is constant and never splits the cache per store.
+        FinanceWidget::Shopify => String::new(),
         _ => String::new(),
     }
 }
@@ -1279,14 +1276,14 @@ pub fn finance_provider_snapshot(provider: FinanceWidget) -> FinanceProviderSnap
 
 /// Computes the live `TotalRevenueSummary` from the in-memory cache without triggering network I/O.
 #[must_use]
-pub fn finance_total_revenue_summary(settings: &DockSettings) -> TotalRevenueSummary {
+pub fn finance_total_revenue_summary(_settings: &DockSettings) -> TotalRevenueSummary {
     let providers: Vec<(FinanceWidget, bool, FinanceProviderSnapshot)> = FinanceWidget::PROVIDERS
         .into_iter()
-        .map(|p| (p, p.is_configured(settings), finance_provider_snapshot(p)))
+        .map(|p| (p, p.is_configured(), finance_provider_snapshot(p)))
         .collect();
     aggregate_total_revenue(
         &providers,
-        settings.finance_monthly_goal_usd,
+        DEFAULT_FINANCE_MONTHLY_GOAL_USD,
         current_unix_secs(),
     )
 }
@@ -1299,8 +1296,7 @@ pub fn active_finance_providers(settings: &DockSettings) -> Vec<FinanceWidget> {
     FinanceWidget::PROVIDERS
         .into_iter()
         .filter(|&provider| {
-            (total_enabled || settings.is_widget_enabled(provider.id()))
-                && provider.is_configured(settings)
+            (total_enabled || settings.is_widget_enabled(provider.id())) && provider.is_configured()
         })
         .collect()
 }
@@ -1317,11 +1313,11 @@ pub fn poll_finance_widgets(settings: &DockSettings, force: bool) {
 pub fn poll_finance_widget(widget: FinanceWidget, settings: &DockSettings, force: bool) {
     if widget == FinanceWidget::TotalRevenue {
         for provider in FinanceWidget::PROVIDERS {
-            if provider.is_configured(settings) {
+            if provider.is_configured() {
                 poll_single_finance_provider(provider, settings, force);
             }
         }
-    } else if widget.is_configured(settings) {
+    } else if widget.is_configured() {
         poll_single_finance_provider(widget, settings, force);
     }
 }
@@ -1367,7 +1363,10 @@ fn poll_single_finance_provider(provider: FinanceWidget, settings: &DockSettings
     };
 
     notify_finance_update(provider);
-    let shopify_domain = settings.shopify_store_domain.clone();
+    // The Shopify widget is retired; its typed domain setting is gone, so the
+    // fetch worker always sees an empty store domain (and the Shopify provider
+    // is never configured, so the request path is not reachable).
+    let shopify_domain = String::new();
     let spawned = std::thread::Builder::new()
         .name(format!("otb-{}", provider.id()))
         .spawn(move || {

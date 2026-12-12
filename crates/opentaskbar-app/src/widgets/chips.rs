@@ -1127,57 +1127,7 @@ impl WidgetRuntime {
                     show_percent: settings.brightness_show_percent(),
                 }
             }
-            "privacy" => {
-                let snap = &self.privacy;
-                let (primary_label, secondary_label) = match snap.mood {
-                    telemetry::PrivacyMood::Muted => (
-                        loc::t("PrivacyGuardStatusMuted"),
-                        loc::t("PrivacyGuardChipSafe"),
-                    ),
-                    telemetry::PrivacyMood::LiveActive => {
-                        let count = snap.active_count().max(1);
-                        let primary = if snap.cam_active_count > 0 && snap.mic_active_count == 0 {
-                            loc::t("PrivacyGuardChipCamLive")
-                        } else {
-                            loc::t("PrivacyGuardChipOnAir")
-                        };
-                        let secondary = if count == 1 {
-                            snap.active_apps.first().map_or_else(
-                                || loc::t_fmt("PrivacyGuardAppsCount", &[&count.to_string()]),
-                                |app| app.name.clone(),
-                            )
-                        } else {
-                            loc::t_fmt("PrivacyGuardAppsCount", &[&count.to_string()])
-                        };
-                        (primary, secondary)
-                    }
-                    telemetry::PrivacyMood::ReadyStandby => {
-                        if !snap.mic_present {
-                            (
-                                loc::t("PrivacyGuardNoMic"),
-                                loc::t("PrivacyGuardChipCamOff"),
-                            )
-                        } else {
-                            (
-                                loc::t("PrivacyGuardChipReady"),
-                                loc::t("PrivacyGuardStatusIdle"),
-                            )
-                        }
-                    }
-                };
-                WidgetChipSpec::Privacy {
-                    mood: snap.mood,
-                    mic_present: snap.mic_present,
-                    mic_muted: snap.mic_muted,
-                    mic_volume: snap.mic_volume,
-                    mic_active_count: snap.mic_active_count,
-                    cam_active_count: snap.cam_active_count,
-                    primary_label,
-                    secondary_label,
-                }
-            }
             "quicksettings" => {
-                // reference QuickSettingsWidget.xaml: Wi-Fi, Bluetooth, Night Light — real radio states.
                 let (wifi, bt) = if self.radio_loading {
                     (false, false)
                 } else {
@@ -1454,49 +1404,6 @@ impl WidgetRuntime {
                     configured,
                 }
             }
-            "uptime" => {
-                // Status icon + healthy ratio + average latency (`3/3 · 42 ms`).
-                let snapshot = self
-                    .uptime
-                    .lock()
-                    .map(|g| g.snapshot.clone())
-                    .unwrap_or_default();
-                let mood = snapshot.mood();
-                let glyph = match mood {
-                    telemetry::UptimeMood::AllUp => uptime::UPTIME_GLYPH_ALL_UP,
-                    telemetry::UptimeMood::Degraded => uptime::UPTIME_GLYPH_DEGRADED,
-                    telemetry::UptimeMood::Down => uptime::UPTIME_GLYPH_DOWN,
-                    telemetry::UptimeMood::Idle => uptime::UPTIME_GLYPH_IDLE,
-                };
-                WidgetChipSpec::Simple {
-                    icon: widget_icons::resolve_widget_icon(id, settings, WidgetIcon::Glyph(glyph)),
-                    icon_color: mood.status_color(is_dark),
-                    top: uptime::uptime_chip_ratio(&snapshot),
-                    bottom: uptime::uptime_chip_latency(&snapshot),
-                }
-            }
-            "colorpicker" => {
-                // Eyedropper glyph tinted to the last picked color + `#HEX` value.
-                let colors = self
-                    .colorpicker
-                    .lock()
-                    .map(|g| g.clone())
-                    .unwrap_or_default();
-                let (top, bottom) = colorpicker::colorpicker_chip_lines(&colors);
-                let icon_color = colorpicker::active_color(&colors).map_or(pal.accent, |rgb| {
-                    colorpicker::swatch_chip_color(rgb, is_dark)
-                });
-                WidgetChipSpec::Simple {
-                    icon: widget_icons::resolve_widget_icon(
-                        id,
-                        settings,
-                        WidgetIcon::Glyph(colorpicker::EYEDROPPER_GLYPH),
-                    ),
-                    icon_color,
-                    top,
-                    bottom,
-                }
-            }
             "stacks" => WidgetChipSpec::Simple {
                 // AppIcon::Folder
                 icon: widget_icons::resolve_widget_icon(id, settings, WidgetIcon::Glyph(0xE8B7)),
@@ -1740,29 +1647,6 @@ impl WidgetRuntime {
                     }
                 }
             }
-            "privacy" => {
-                let snap = &self.privacy;
-                let state = match snap.mood {
-                    telemetry::PrivacyMood::Muted => loc::t("PrivacyGuardHeroMuted"),
-                    telemetry::PrivacyMood::LiveActive => loc::t("PrivacyGuardHeroOnAir"),
-                    telemetry::PrivacyMood::ReadyStandby if !snap.mic_present => {
-                        loc::t("PrivacyGuardNoMic")
-                    }
-                    telemetry::PrivacyMood::ReadyStandby => loc::t("PrivacyGuardHeroStandby"),
-                };
-                if snap.active_apps.is_empty() {
-                    format!("{} · {state}", loc::t("WidgetPrivacy"))
-                } else {
-                    let names = snap
-                        .active_apps
-                        .iter()
-                        .take(3)
-                        .map(|app| app.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    format!("{} · {state} · {names}", loc::t("WidgetPrivacy"))
-                }
-            }
             "weather" => {
                 let snap = self
                     .weather
@@ -1900,35 +1784,6 @@ impl WidgetRuntime {
                 network_speed_text(self.net.rx_bps),
                 network_speed_text(self.net.tx_bps)
             ),
-            "uptime" => {
-                let snapshot = self
-                    .uptime
-                    .lock()
-                    .map(|g| g.snapshot.clone())
-                    .unwrap_or_default();
-                format!(
-                    "{} · {}",
-                    uptime::uptime_chip_ratio(&snapshot),
-                    uptime::uptime_chip_latency(&snapshot)
-                )
-            }
-            "colorpicker" => {
-                let colors = self
-                    .colorpicker
-                    .lock()
-                    .map(|g| g.clone())
-                    .unwrap_or_default();
-                colorpicker::active_color(&colors).map_or_else(
-                    || loc::t("WidgetColorPicker").to_owned(),
-                    |rgb| {
-                        format!(
-                            "{} · {}",
-                            color_math::format_color_hex(rgb),
-                            color_math::format_color_rgb(rgb)
-                        )
-                    },
-                )
-            }
             "battery" => {
                 let b = sample_battery();
                 if !b.has_battery {
@@ -2359,7 +2214,6 @@ impl WidgetRuntime {
         if telemetry::ai_provider_meta(id).is_some()
             || telemetry::analytics_provider_meta(id).is_some()
             || telemetry::DeveloperWidget::from_id(id).is_some()
-            || telemetry::FinanceWidget::from_id(id).is_some()
         {
             return DirectClickOutcome::OpenFlyout;
         }
@@ -2439,7 +2293,6 @@ impl WidgetRuntime {
             | "worldclock"
             | "audio"
             | "brightness"
-            | "privacy"
             | "weather"
             | "currency"
             | "crypto"
@@ -2467,8 +2320,6 @@ impl WidgetRuntime {
             | "social_kick"
             | "social_instagram"
             | "social_x"
-            | "uptime"
-            | "colorpicker"
             | "calendar"
             | "kick"
             | "twitch"
@@ -2506,10 +2357,6 @@ impl WidgetRuntime {
             }
             "brightness" => {
                 self.refresh_brightness_forced();
-                true
-            }
-            "privacy" => {
-                self.toggle_privacy_mic_mute();
                 true
             }
             "media" => {
@@ -2675,19 +2522,6 @@ impl WidgetRuntime {
             "markets" => {
                 let next = self.active_market_symbol(settings).next();
                 self.markets_selected_symbol = Some(next);
-                self.tooltip_text = None;
-                true
-            }
-            "uptime" => {
-                // Forced sweep: bypasses the one-minute cadence gate.
-                let urls = telemetry::sanitize_uptime_urls(&settings.uptime_urls);
-                telemetry::poll_uptime(&self.uptime, &urls, true);
-                true
-            }
-            "colorpicker" => {
-                // Launch the interactive crosshair + magnifying loupe picker.
-                let shared = std::sync::Arc::clone(&*self.colorpicker);
-                let _: bool = colorpicker::start_interactive_pick(shared);
                 self.tooltip_text = None;
                 true
             }
