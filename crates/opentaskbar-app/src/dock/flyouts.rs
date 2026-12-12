@@ -2193,7 +2193,8 @@ impl DockState {
         let (ax, ay) = self.flyout_anchor_px(rc);
         let edge = self.dock_flyout_edge();
         self.hover_flyout_open = true;
-        let paint = self.chip_paint();
+        let clock_settings = self.settings.clone();
+        let paint = self.chip_paint(&clock_settings);
         let engine = &self.dcomp;
         let visuals = std::cell::RefCell::new(&mut self.widget_visuals);
         let keys = std::cell::RefCell::new(HashMap::<&'static str, String>::new());
@@ -2223,7 +2224,6 @@ impl DockState {
                 engine.commit();
             }
         };
-        let clock_settings = self.settings.clone();
         let mut background_tick = || {
             if repaint("clock", &crate::widgets::clock_chip_spec(&clock_settings)) {
                 engine.commit();
@@ -2282,7 +2282,8 @@ impl DockState {
             .iter()
             .map(|wv| wv.id)
             .find(|chip_id| *chip_id == id);
-        let paint = self.chip_paint();
+        let clock_settings = self.settings.clone();
+        let paint = self.chip_paint(&clock_settings);
         let engine = &self.dcomp;
         let visuals = std::cell::RefCell::new(&mut self.widget_visuals);
         let keys = std::cell::RefCell::new(HashMap::<&'static str, String>::new());
@@ -2321,7 +2322,6 @@ impl DockState {
         };
         // Fallback for a flyout that cannot reach the runtime: the dock clock
         // needs nothing but the settings and the local time.
-        let clock_settings = self.settings.clone();
         let mut background_tick = || {
             if repaint("clock", &crate::widgets::clock_chip_spec(&clock_settings)) {
                 engine.commit();
@@ -2909,7 +2909,7 @@ impl DockState {
                 self.widget_runtime.advance_timers(&self.settings, elapsed);
             }
         }
-        let paint = self.chip_paint();
+        let paint = self.chip_paint(&self.settings);
         let mut key_scratch = String::with_capacity(256);
         let mut changed = false;
         for wv in &mut self.widget_visuals {
@@ -2935,8 +2935,9 @@ impl DockState {
     }
 
     /// The dock-wide inputs of a chip repaint, read before a flyout borrows the runtime.
-    pub(crate) fn chip_paint(&self) -> ChipPaint {
+    pub(crate) fn chip_paint<'a>(&self, settings: &'a DockSettings) -> ChipPaint<'a> {
         ChipPaint {
+            vertical_settings: layout::is_vertical(effective_edge(settings)).then_some(settings),
             widget_h: self.size_profile().cell,
             fit: self.widget_fit_scale(),
             dpi: self.dpi,
@@ -2953,7 +2954,8 @@ impl DockState {
 }
 
 /// What repainting one dock chip needs besides its spec and interaction state.
-pub(crate) struct ChipPaint {
+pub(crate) struct ChipPaint<'a> {
+    vertical_settings: Option<&'a DockSettings>,
     widget_h: f32,
     fit: f32,
     dpi: f32,
@@ -2963,7 +2965,33 @@ pub(crate) struct ChipPaint {
     chrome: dcomp::ChipChrome,
 }
 
-impl ChipPaint {
+#[test]
+fn vertical_chip_repaints_use_the_cell_width_and_widget_extent() {
+    let settings = DockSettings::default();
+    let mut paint = ChipPaint {
+        vertical_settings: Some(&settings),
+        widget_h: 40.0,
+        fit: 0.8,
+        dpi: 1.5,
+        is_dark: false,
+        border_rgb: None,
+        border_width: 0.0,
+        chrome: dcomp::ChipChrome::for_dock(&settings),
+    };
+    assert_eq!(paint.surface_size(60.0), (40.0, 60.0));
+    paint.vertical_settings = None;
+    assert_eq!(paint.surface_size(60.0), (60.0, 40.0));
+}
+
+impl ChipPaint<'_> {
+    fn surface_size(&self, extent: f32) -> (f32, f32) {
+        if self.vertical_settings.is_some() {
+            (self.widget_h, extent)
+        } else {
+            (extent, self.widget_h)
+        }
+    }
+
     /// Repaints `wv` from `spec` when its surface key changed; true when it did.
     pub(crate) fn repaint(
         &self,
@@ -2973,28 +3001,49 @@ impl ChipPaint {
         interaction: WidgetInteraction,
         key: &mut String,
     ) -> bool {
+        let (width, height) = self.surface_size(wv.width_dips);
         spec.write_dock_surface_key(
             key,
-            (wv.width_dips, self.widget_h),
+            (width, height),
             self.is_dark,
             (self.border_rgb, self.border_width),
             interaction,
             self.chrome,
         );
+        if self.vertical_settings.is_some() {
+            key.push_str("|vertical");
+        }
         if *key == wv.last_key {
             return false;
         }
-        let Ok(surface) = engine.create_widget_chip_surface(
-            spec,
-            wv.width_dips / self.fit,
-            self.widget_h / self.fit,
-            self.dpi * self.fit,
-            self.is_dark,
-            interaction,
-            self.border_rgb,
-            self.border_width,
-            self.chrome,
-        ) else {
+        let surface = if let Some(settings) = self.vertical_settings {
+            engine.create_vertical_widget_chip_surface(
+                wv.id,
+                spec,
+                settings,
+                width,
+                height,
+                self.dpi,
+                self.is_dark,
+                interaction,
+                self.border_rgb,
+                self.border_width,
+                self.chrome,
+            )
+        } else {
+            engine.create_widget_chip_surface(
+                spec,
+                width / self.fit,
+                height / self.fit,
+                self.dpi * self.fit,
+                self.is_dark,
+                interaction,
+                self.border_rgb,
+                self.border_width,
+                self.chrome,
+            )
+        };
+        let Ok(surface) = surface else {
             return false;
         };
         wv.node.set_content(Some(&surface));

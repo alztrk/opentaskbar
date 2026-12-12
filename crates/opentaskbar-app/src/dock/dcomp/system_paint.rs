@@ -879,22 +879,7 @@ fn measure_text(engine: &DcompEngine, text: &str, size: f32, bold: bool) -> f32 
     let Ok(fmt) = engine.cached_text_format(design::fonts::scaled_size(size), bold, 1) else {
         return 0.0;
     };
-    let wide: Vec<u16> = text.encode_utf16().collect();
-    // SAFETY: DirectWrite layout creation and metrics only read the owned UTF-16 buffer.
-    unsafe {
-        let Ok(layout) = engine
-            .dwrite_factory
-            .CreateTextLayout(&wide, &fmt, 600.0, 40.0)
-        else {
-            return 0.0;
-        };
-        let mut metrics = DWRITE_TEXT_METRICS::default();
-        if layout.GetMetrics(&raw mut metrics).is_ok() {
-            metrics.widthIncludingTrailingWhitespace.ceil()
-        } else {
-            0.0
-        }
-    }
+    engine.measure_chip_text(text, &fmt, 40.0)
 }
 
 /// Minimum widths of the flexible element of each pill (name, bar, unit).
@@ -1194,16 +1179,23 @@ unsafe fn paint_pill(
                 focus,
             } => {
                 let color = if *focus { (0xd4, 0x54, 0x3b) } else { muted };
-                let text_w = ink.measure(text, 13.0, true);
-                let content_w = 18.0 + 7.0 + text_w;
-                let start_x = if width <= 160.0 && content_w < width - 16.0 {
-                    ((width - content_w) * 0.5).round().max(8.0)
-                } else {
-                    x
-                };
-                ink.glyph(g, full(start_x, start_x + 18.0), 15.0, color, 0.96)?;
-                let mut tx = start_x + 25.0;
-                put(&mut tx, text, 13.0, true, fg, 0.0)?;
+                let text_w = ink.measure(text, 13.0, true) + 2.0;
+                let icon_space = if width >= text_w + 33.0 { 25.0 } else { 0.0 };
+                let start = ((width - text_w - icon_space) * 0.5)
+                    .clamp(0.0, PILL_PAD)
+                    .round();
+                if icon_space > 0.0 {
+                    ink.glyph(g, full(start, start + 18.0), 15.0, color, 0.96)?;
+                }
+                ink.text(
+                    text,
+                    13.0,
+                    true,
+                    1,
+                    full(start + icon_space, width - start),
+                    fg,
+                    0.98,
+                )?;
             }
             SystemPill::Day {
                 label,

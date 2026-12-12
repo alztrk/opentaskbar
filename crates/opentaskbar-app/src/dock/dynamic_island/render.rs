@@ -1043,11 +1043,9 @@ impl DynamicIslandWindow {
     /// Compact capsule content of an island page.
     pub(crate) fn island_chip_spec(&self, id: &str) -> WidgetChipSpec {
         let mut runtime = self.runtime;
-        let rt = runtime.get();
-        rt.productivity_chip(id, &self.settings).map_or_else(
-            || rt.island_chip_spec(id, &self.settings, self.is_dark),
-            WidgetChipSpec::IslandProductivity,
-        )
+        runtime
+            .get()
+            .island_chip_spec(id, &self.settings, self.is_dark)
     }
 
     /// Rebuilds the expanded System & Controls card; resizes the window when its
@@ -1663,12 +1661,6 @@ impl DynamicIslandWindow {
                 }
                 if redraw || self.page_keys[idx].is_empty() {
                     let id = &self.page_ids[idx];
-                    let spec = self.island_chip_spec(id);
-                    // No hover or press background effect on island chips
-                    // (maintainer call): hover and press stay tracked in
-                    // pointer handling for cursor feedback and click/swipe
-                    // dispatch, but the chip surface always renders idle.
-                    spec.write_cache_key(&mut key);
                     let (w, h) = (r - l, b - t);
                     if let Some(pill) = self.runtime.get().island_system_pill(id, &self.settings) {
                         key.clear();
@@ -1689,10 +1681,7 @@ impl DynamicIslandWindow {
                             dirty = true;
                         }
                     } else {
-                        let spec = self
-                            .runtime
-                            .get()
-                            .chip_spec(id, &self.settings, self.is_dark);
+                        let spec = self.island_chip_spec(id);
                         // No hover or press background effect on island chips
                         // (maintainer call): hover and press stay tracked in
                         // pointer handling for cursor feedback and click/swipe

@@ -504,6 +504,11 @@ fn island_flyout_dispatch_matches_the_registry_for_all_builtins() {
         "weather",
         "audio",
         "keyboard",
+        "screenshot",
+        "battery",
+        "storage",
+        "bluetoothbattery",
+        "btbattery",
         // Legacy PascalCase spellings resolve to the same widget.
         "SystemStats",
         "QuickSettings",
@@ -514,11 +519,9 @@ fn island_flyout_dispatch_matches_the_registry_for_all_builtins() {
         assert!(has_real_widget_flyout(id), "{id} must open its flyout");
     }
     for id in [
-        "screenshot",
+        "worldclock",
         "media",
         "Media",
-        "bluetoothbattery",
-        "btbattery",
         "aiusage_claude",
         "AiUsageClaude",
     ] {
