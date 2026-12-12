@@ -251,6 +251,55 @@ impl WidgetRuntime {
         }
     }
 
+    fn gitstatus_dev_pill(&self) -> WidgetChipSpec {
+        let display = git_status_display_from_shared(&self.git_status);
+        let primary = display
+            .branch
+            .clone()
+            .or_else(|| display.repository_name.clone())
+            .unwrap_or_else(|| loc::t("WidgetGitStatus"));
+        let secondary = display.changed_files.map(|changed| {
+            if changed == 0 {
+                loc::t("GitStatusClean")
+            } else {
+                loc::t_fmt("GitStatusChangedFiles", &[&changed.to_string()])
+            }
+        });
+        WidgetChipSpec::IslandDevPill {
+            icon: IslandDevIcon::GitBranch,
+            primary,
+            secondary,
+            secondary_positive: false,
+            primary_mono: true,
+            progress: None,
+            heatmap_strip: None,
+        }
+    }
+
+    fn githubactivity_dev_pill(&self) -> WidgetChipSpec {
+        let display = github_activity_display_from_shared(&self.github_activity);
+        let primary = display
+            .open_pull_requests
+            .map(|count| format::compact_count(u64::from(count)))
+            .or_else(|| {
+                display
+                    .repository
+                    .as_deref()
+                    .and_then(|repo| repo.rsplit('/').next())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| "—".to_owned());
+        WidgetChipSpec::IslandDevPill {
+            icon: IslandDevIcon::PullRequest,
+            primary,
+            secondary: None,
+            secondary_positive: false,
+            primary_mono: false,
+            progress: None,
+            heatmap_strip: None,
+        }
+    }
+
     /// Builds the exact reference 1-to-1 `WidgetChipSpec` rendered onto the dock pill.
     /// Dynamic Island compact (minimized) pill spec: uses clean monochrome vector
     /// marks and pure tabular data for Developer & Analytics widgets, and delegates
@@ -293,53 +342,8 @@ impl WidgetRuntime {
             };
         }
         match canonical {
-            "gitstatus" => {
-                let display = git_status_display_from_shared(&self.git_status);
-                let primary = display
-                    .branch
-                    .clone()
-                    .or_else(|| display.repository_name.clone())
-                    .unwrap_or_else(|| loc::t("WidgetGitStatus"));
-                let secondary = display.changed_files.map(|changed| {
-                    if changed == 0 {
-                        loc::t("GitStatusClean")
-                    } else {
-                        loc::t_fmt("GitStatusChangedFiles", &[&changed.to_string()])
-                    }
-                });
-                WidgetChipSpec::IslandDevPill {
-                    icon: IslandDevIcon::GitBranch,
-                    primary,
-                    secondary,
-                    secondary_positive: false,
-                    primary_mono: true,
-                    progress: None,
-                    heatmap_strip: None,
-                }
-            }
-            "githubactivity" => {
-                let display = github_activity_display_from_shared(&self.github_activity);
-                let primary = display
-                    .open_pull_requests
-                    .map(|count| format::compact_count(u64::from(count)))
-                    .or_else(|| {
-                        display
-                            .repository
-                            .as_deref()
-                            .and_then(|repo| repo.rsplit('/').next())
-                            .map(str::to_owned)
-                    })
-                    .unwrap_or_else(|| "—".to_owned());
-                WidgetChipSpec::IslandDevPill {
-                    icon: IslandDevIcon::PullRequest,
-                    primary,
-                    secondary: None,
-                    secondary_positive: false,
-                    primary_mono: false,
-                    progress: None,
-                    heatmap_strip: None,
-                }
-            }
+            "gitstatus" => self.gitstatus_dev_pill(),
+            "githubactivity" => self.githubactivity_dev_pill(),
             "crypto" => self.crypto_chip(settings, true),
             "markets" => self.chip_spec("stockmarket", settings, is_dark),
             _ => self.chip_spec(id, settings, is_dark),
@@ -734,32 +738,8 @@ impl WidgetRuntime {
                     status: loc::t(display.status_key),
                 }
             }
-            "gitstatus" => {
-                let display = git_status_display_from_shared(&self.git_status);
-                let (top, bottom) = git_status_chip_text(&display, settings);
-                WidgetChipSpec::Simple {
-                    icon: crate::design::icons::lucide("IconTerminal")
-                        .map_or(WidgetIcon::Glyph(0xE756), |path| {
-                            WidgetIcon::PathData(path.to_owned())
-                        }),
-                    icon_color: pal.widget_accent,
-                    top,
-                    bottom,
-                }
-            }
-            "githubactivity" => {
-                let display = github_activity_display_from_shared(&self.github_activity);
-                let (top, bottom) = github_activity_chip_text(&display);
-                WidgetChipSpec::Simple {
-                    icon: crate::design::icons::lucide("IconGitHub")
-                        .map_or(WidgetIcon::Glyph(0xE77B), |path| {
-                            WidgetIcon::PathData(path.to_owned())
-                        }),
-                    icon_color: pal.widget_accent,
-                    top,
-                    bottom,
-                }
-            }
+            "gitstatus" => self.gitstatus_dev_pill(),
+            "githubactivity" => self.githubactivity_dev_pill(),
             "email" => {
                 let display = email_activity_display_from_shared(&self.email_activity);
                 let account = email::email_account_for_page(&display, raw_id);
@@ -1212,25 +1192,15 @@ impl WidgetRuntime {
                 }
             }
             "quicknotes" => {
-                let summary = self.local_widget_store.lock().map_or_else(
-                    |_| ("!".to_owned(), loc::t("LocalWidgetDataError"), true),
-                    |store| {
-                        local_widgets::local_widget_chip_text(
-                            &store,
-                            id,
-                            setting_bool(settings, "QuickNotesShowTitle", true),
-                        )
-                    },
-                );
-                WidgetChipSpec::Simple {
-                    icon: WidgetIcon::Glyph(0xE70B),
-                    icon_color: if summary.2 {
-                        pal.danger
-                    } else {
-                        pal.widget_accent
-                    },
-                    top: summary.0,
-                    bottom: summary.1,
+                if let Some(chip) = self.productivity_chip(id, settings) {
+                    WidgetChipSpec::IslandProductivity(chip)
+                } else {
+                    WidgetChipSpec::IslandProductivity(
+                        island_productivity::ProductivityChip::Notes {
+                            latest: loc::t("WidgetQuickNotes"),
+                            count: 0,
+                        },
+                    )
                 }
             }
             "todo" => {
@@ -1302,24 +1272,14 @@ impl WidgetRuntime {
                 }
             }
             "clipboardhistory" => {
-                let summary = self.local_widget_store.lock().map_or_else(
-                    |_| ("!".to_owned(), loc::t("LocalWidgetDataError"), true),
-                    |store| {
-                        local_widgets::clipboard_history_chip_text(
-                            &store,
-                            settings.clipboard_history_enabled(),
-                        )
-                    },
-                );
-                WidgetChipSpec::Simple {
-                    icon: WidgetIcon::Glyph(0xE8C8),
-                    icon_color: if summary.2 {
-                        pal.danger
-                    } else {
-                        pal.widget_accent
-                    },
-                    top: summary.0,
-                    bottom: summary.1,
+                if let Some(chip) = self.productivity_chip(id, settings) {
+                    WidgetChipSpec::IslandProductivity(chip)
+                } else {
+                    WidgetChipSpec::IslandProductivity(
+                        island_productivity::ProductivityChip::Clipboard {
+                            latest: loc::t("DetailClipboardNoHistory"),
+                        },
+                    )
                 }
             }
             "keyboard" => {
