@@ -674,6 +674,13 @@ impl DcompEngine {
         Some(dock_clock_beside_min_width(time_w, date_w.max(weekday_w)))
     }
 
+    pub(crate) fn dock_weather_width(&self, spec: &WidgetChipSpec, base_width: f32) -> f32 {
+        crate::widgets::registry::weather_width_for_content(spec, base_width, |text, size, bold| {
+            self.cached_text_format(size, bold, 1)
+                .map_or(0.0, |fmt| self.measure_chip_text(text, &fmt, 38.0))
+        })
+    }
+
     pub(crate) fn compact_island_chip_width(&self, spec: &WidgetChipSpec) -> Option<f32> {
         let measure = |text: &str, size: f32, bold: bool| {
             let fmt = self
@@ -1883,7 +1890,7 @@ impl DcompEngine {
                         } else {
                             &fmt_15_b_l
                         };
-                        let temp_w = measure_text_w(temp, temp_fmt).clamp(32.0, 50.0);
+                        let temp_w = measure_text_w(temp, temp_fmt).max(32.0);
                         let well_sz = 26.0_f32.min(height_dips - 8.0).max(20.0);
                         let well_l = if *icon_only {
                             ((width_dips - well_sz - 6.0 - temp_w) * 0.5).max(8.0)
@@ -1920,17 +1927,19 @@ impl DcompEngine {
                         );
                         let px = temp_l + temp_w + 5.0;
                         let show_range = today_range.is_some() && full_layout;
+                        let range_w = today_range.as_deref().filter(|_| show_range).map_or(0.0, |range| {
+                            crate::widgets::registry::weather_range_column_width(range, |text, bold| {
+                                measure_text_w(text, if bold { &fmt_10_b_l } else { &fmt_10_l })
+                            })
+                        });
+                        let right_inset = if show_range { range_w } else { 8.0 };
                         let width_dips = if full_layout {
                             let label_w = measure_text_w(place, &fmt_11_b_l).max(measure_text_w(condition, &fmt_10_l));
-                            reserve_motif(px + label_w + if show_range { 58.0 } else { 0.0 })?
+                            reserve_motif(px + label_w + right_inset)?
                         } else {
                             width_dips
                         };
-                        let pr = if show_range {
-                            width_dips - 58.0
-                        } else {
-                            width_dips - 8.0
-                        };
+                        let pr = width_dips - right_inset;
                         let mid = height_dips * 0.50;
                         if !*icon_only && pr > px + 18.0 {
                             draw_text(
@@ -1947,11 +1956,9 @@ impl DcompEngine {
                             );
                         }
                         if show_range && let Some(range) = today_range {
-                            let sep_x = width_dips - 54.0;
+                            let sep_x = pr + 4.0;
                             draw_vdiv(sep_x, 18.0);
-                            let mut parts = range.split('/');
-                            let hi = parts.next().map(str::trim).unwrap_or("");
-                            let lo = parts.next().map(str::trim).unwrap_or("");
+                            let (hi, lo) = range.split_once('/').map_or(("", ""), |(hi, lo)| (hi.trim(), lo.trim()));
                             if !hi.is_empty() && !lo.is_empty() {
                                 draw_text(
                                     &format!("↑{hi}"),
@@ -7591,6 +7598,44 @@ fn dock_clock_beside_width_accommodates_localized_date_and_time() {
             assert!(width - DOCK_CLOCK_RIGHT_PAD - second_left >= second);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn dock_weather_width_accommodates_localized_labels_and_temperature_range() {
+    use crate::widgets::registry::weather_width_for_content;
+    use crate::widgets::{WeatherKind, weather_show_range};
+
+    let spec = WidgetChipSpec::Weather {
+        sky_time: crate::dock::dynamic_island::SkyTime::default(),
+        available: true,
+        icon_only: false,
+        icon_color: (0, 0, 0),
+        kind: WeatherKind::Cloudy,
+        temp: "6°C".into(),
+        place: "苏州".into(),
+        condition: "局部多云".into(),
+        today_range: Some("12°C / -3°C".into()),
+    };
+    let measure = |text: &str, _size: f32, _bold: bool| match text {
+        "6°C" => 32.0,
+        "苏州" => 22.0,
+        "局部多云" => 40.0,
+        _ => 55.0,
+    };
+    let compact = weather_width_for_content(&spec, 120.0, measure);
+    assert!(compact > 120.0);
+    assert!(compact - 8.0 - (8.0 + 26.0 + 6.0 + 32.0 + 5.0) >= 40.0);
+    assert!(!weather_show_range(compact));
+
+    let full = weather_width_for_content(&spec, 196.0, measure);
+    assert!(weather_show_range(full));
+    assert!(full - (55.0 + 18.0) - (8.0 + 26.0 + 6.0 + 32.0 + 5.0) >= 40.0);
+    assert!(!weather_show_range(weather_width_for_content(
+        &spec,
+        120.0,
+        |_, _, _| 200.0
+    )));
 }
 
 #[cfg(test)]

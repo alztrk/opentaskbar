@@ -1143,6 +1143,11 @@ impl DockState {
             })
         } else if id == "clock" {
             width.max(self.clock_min_width_dips().unwrap_or(0.0))
+        } else if id == "weather" {
+            let spec = self
+                .widget_runtime
+                .chip_spec(id, &self.settings, self.is_dark);
+            self.dcomp.dock_weather_width(&spec, width)
         } else {
             width
         };

@@ -117,7 +117,10 @@ fn preview_width_for_spec(
     } else {
         density
     };
-    base * effective_density
+    let width = base * effective_density;
+    widgets::registry::weather_width_for_content(spec, width, |text, size, _| {
+        crate::ui::menu::estimate_text_width_dips(text, size).ceil()
+    })
 }
 
 fn git_status_preview_needs_fixture(display: &crate::widgets::GitStatusDisplay) -> bool {
@@ -3159,7 +3162,7 @@ mod tests {
         let spec = runtime.chip_spec("weather", &settings, true);
         let density = opentaskbar_core::settings::widget_density_for(&settings, "weather");
         let width = preview_width_for_spec(&spec, 196.0, &settings, density);
-        assert_eq!(width, widgets::weather_width_dips(true));
+        assert!(width >= widgets::weather_width_dips(true));
         assert!(!widgets::weather_show_range(width));
         assert!(matches!(
             spec,
@@ -3174,7 +3177,7 @@ mod tests {
             .insert("WeatherCompactMode".into(), serde_json::Value::Bool(true));
         let spec = runtime.chip_spec("weather", &settings, true);
         let icon_only_width = preview_width_for_spec(&spec, 196.0, &settings, density);
-        assert_eq!(icon_only_width, 90.0);
+        assert!(icon_only_width >= 90.0);
         assert!(matches!(
             spec,
             WidgetChipSpec::Weather {
@@ -3182,6 +3185,31 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn compact_weather_preview_grows_for_long_localized_condition() {
+        use opentaskbar_core::settings::{DockSettings, WidgetDensityMode};
+
+        let settings = DockSettings {
+            global_widget_density: WidgetDensityMode::Compact,
+            ..Default::default()
+        };
+        let spec = WidgetChipSpec::Weather {
+            sky_time: crate::dock::dynamic_island::SkyTime::default(),
+            available: true,
+            icon_only: false,
+            icon_color: (0, 0, 0),
+            kind: widgets::WeatherKind::Cloudy,
+            temp: "6°C".into(),
+            place: "苏州".into(),
+            condition: "局部地区多云".into(),
+            today_range: None,
+        };
+        let density = opentaskbar_core::settings::widget_density_for(&settings, "weather");
+        let width = preview_width_for_spec(&spec, 196.0, &settings, density);
+        assert!(width > widgets::weather_width_dips(true));
+        assert!(!widgets::weather_show_range(width));
     }
 
     #[test]
