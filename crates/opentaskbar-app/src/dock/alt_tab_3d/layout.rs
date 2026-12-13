@@ -747,7 +747,7 @@ impl Pose {
             AltTabStyle::Cascade => {
                 if distance >= 0.0 {
                     p.x = cx;
-                    p.y = cy + h * 0.08 - h * 0.17 * distance;
+                    p.y = cy + h * 0.02 - h * 0.17 * distance;
                     p.pitch = (14.0 + 14.0 * distance.min(1.5)).to_radians();
                     p.depth = 0.16 * distance;
                     p.scale = (0.98 - 0.075 * distance).max(0.45);
@@ -755,7 +755,7 @@ impl Pose {
                 } else {
                     let t = (-distance).clamp(0.0, 1.0);
                     p.x = cx;
-                    p.y = cy + h * (0.08 + 0.42 * t);
+                    p.y = cy + h * (0.02 + 0.42 * t);
                     p.pitch = 14_f32.to_radians() * (1.0 - t);
                     p.depth = -0.05 * t;
                     p.scale = 0.98 + 0.06 * t;

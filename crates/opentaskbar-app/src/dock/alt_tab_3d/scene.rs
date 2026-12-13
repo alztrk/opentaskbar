@@ -36,9 +36,10 @@ fn child(
 ) -> Result<VisualNode> {
     let node = engine.create_node()?;
     node.try_set_content(content)?;
-    // SAFETY: both visuals belong to the same device. New children go on top.
+    // SAFETY: both visuals belong to the same device. With no reference visual,
+    // `insertAbove = false` places the new child above all of its siblings.
     unsafe {
-        parent.AddVisual(&node.visual, true, None)?;
+        parent.AddVisual(&node.visual, false, None)?;
     }
     Ok(node)
 }
@@ -631,6 +632,7 @@ pub(super) struct Scene {
     reflection_fade: Option<IDCompositionSurface>,
     icons: Vec<IDCompositionSurface>,
     titles: Vec<String>,
+    title_pill: VisualNode,
     title: VisualNode,
     title_icon: VisualNode,
     highlight: Option<VisualNode>,
@@ -740,9 +742,6 @@ impl Scene {
             icons.push(icon(&engine, window)?);
             titles.push(window.title.clone());
         }
-
-        let title = child(&engine, &engine.root, None)?;
-        let title_icon = child(&engine, &engine.root, None)?;
 
         let mut reflective_bar = None;
         let mut list_state = None;
@@ -978,6 +977,11 @@ impl Scene {
             });
         }
 
+        // Created last so the caption stays above every style's panel.
+        let title_pill = child(&engine, &engine.root, None)?;
+        let title = child(&engine, &engine.root, None)?;
+        let title_icon = child(&engine, &engine.root, None)?;
+
         Ok(Self {
             engine,
             group,
@@ -986,6 +990,7 @@ impl Scene {
             reflection_fade,
             icons,
             titles,
+            title_pill,
             title,
             title_icon,
             highlight,
@@ -1106,6 +1111,19 @@ impl Scene {
         let left = l.center.0 - width * 0.5 + icon_offset;
         self.title
             .set_transform(1.0, 1.0, left.round(), (caption_y - height * 0.5).round());
+        // Cards can reach under the caption in the deck styles, so give the
+        // white text its own backing there.
+        if l.shows_bottom_strip() {
+            let pill_w = width + 54.0 * l.dpi;
+            let pill = panel(&self.engine, pill_w, height, height * 0.5, 0.86, 0.24)?;
+            self.title_pill.try_set_content(Some(&pill))?;
+            self.title_pill.set_transform(
+                1.0,
+                1.0,
+                (left - 46.0 * l.dpi).round(),
+                (caption_y - height * 0.5).round(),
+            );
+        }
         if show_icon {
             self.title_icon.try_set_content(Some(&self.icons[i]))?;
             place_icon(
@@ -1337,7 +1355,9 @@ impl Scene {
             // SAFETY: each card belongs to this visual tree, ordered back to front.
             unsafe {
                 if reorder {
-                    self.group.visual.AddVisual(&card.root.visual, true, None)?;
+                    self.group
+                        .visual
+                        .AddVisual(&card.root.visual, false, None)?;
                 }
                 card.transform.SetMatrix(&raw const matrix)?;
             }
@@ -1557,14 +1577,10 @@ impl Scene {
             let visual_slot = local as f32 - offset;
             let angle_deg = visual_slot * (360.0 / slices.max(1) as f32);
             let half = st.wheel_size * 0.5;
-            st.wedge.set_rotated_transform(
-                1.0,
-                1.0,
-                (cx - half).round(),
-                (cy - half).round(),
-                angle_deg,
-                (half, half),
-            );
+            let tx = (cx - half).round();
+            let ty = (cy - half).round();
+            st.wedge
+                .set_rotated_transform(1.0, 1.0, tx, ty, angle_deg, (tx + half, ty + half));
         }
         Ok(())
     }
@@ -1668,6 +1684,24 @@ mod tests {
             return Err(windows::core::Error::from_thread());
         }
         Ok(Fixture(hwnd))
+    }
+
+    #[test]
+    fn radial_wedge_rotates_about_its_own_center() {
+        use crate::dock::dcomp::rotated_matrix;
+
+        let half = 335.0_f32;
+        let (tx, ty) = (625.0_f32, 205.0_f32);
+        for angle_deg in [0.0_f32, 45.0, 90.0, 180.0, 270.0] {
+            let [m11, m12, m21, m22, m31, m32] =
+                rotated_matrix(1.0, 1.0, tx, ty, angle_deg, (tx + half, ty + half));
+            let x = half * m11 + half * m21 + m31;
+            let y = half * m12 + half * m22 + m32;
+            assert!(
+                (x - (tx + half)).abs() < 0.01 && (y - (ty + half)).abs() < 0.01,
+                "{angle_deg} degrees moved the wedge center to ({x}, {y})"
+            );
+        }
     }
 
     #[test]
