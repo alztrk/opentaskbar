@@ -8,7 +8,7 @@ use crate::platform::icon_cache::{self, RawIcon};
 use opentaskbar_core::settings::AltTabStyle;
 use opentaskbar_shell::tracker::RunningWindow;
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_SIZE_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_GRADIENT_STOP,
+    D2D_SIZE_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
 };
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::DirectComposition::{
@@ -28,6 +28,7 @@ use super::capture::{self, Capture};
 use super::layout::{Layout, Pose};
 
 const REFLECTION_SCALE_Y: f32 = 0.56;
+const CARD_FILL: (u8, u8, u8) = (29, 35, 48);
 
 fn child(
     engine: &DcompEngine,
@@ -78,144 +79,23 @@ fn app_display_name(window: &RunningWindow) -> String {
         .map_or_else(|| window.title.clone(), str::to_owned)
 }
 
-fn backdrop(engine: &DcompEngine, w: f32, h: f32, style: AltTabStyle) -> Result<()> {
-    let (top_color, bottom_color) = if style == AltTabStyle::ReflectiveDeck {
-        (color_rgba(14, 18, 28, 0.72), color_rgba(3, 4, 8, 0.94))
-    } else {
-        (color_rgba(28, 35, 52, 0.52), color_rgba(5, 7, 14, 0.86))
-    };
-    // A low-resolution gradient scales smoothly and avoids a full monitor-sized allocation.
-    let surface = engine.draw_surface(256, 256, |dc, _, _| {
-        let stops = [
-            D2D1_GRADIENT_STOP {
-                position: 0.0,
-                color: top_color,
-            },
-            D2D1_GRADIENT_STOP {
-                position: 1.0,
-                color: bottom_color,
-            },
-        ];
-        // SAFETY: all brushes are local to this active D2D drawing context.
-        unsafe {
-            let stops = dc.CreateGradientStopCollection(
-                &stops,
-                D2D1_COLOR_SPACE_SRGB,
-                D2D1_COLOR_SPACE_SRGB,
-                D2D1_BUFFER_PRECISION_8BPC_UNORM,
-                D2D1_EXTEND_MODE_CLAMP,
-                D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
-            )?;
-            let props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
-                center: Vector2 { X: 128.0, Y: 115.0 },
-                gradientOriginOffset: Vector2::default(),
-                radiusX: 165.0,
-                radiusY: 165.0,
-            };
-            let brush = dc.CreateRadialGradientBrush(&raw const props, None, &stops)?;
-            dc.FillRectangle(std::ptr::from_ref(&rect(0.0, 0.0, 256.0, 256.0)), &brush);
-        }
-        Ok(())
-    })?;
-    child(engine, &engine.root, Some(&surface))?.set_transform(w / 256.0, h / 256.0, 0.0, 0.0);
-    Ok(())
-}
-
-fn draw_reflective_floor(engine: &DcompEngine, l: Layout) -> Result<()> {
-    let floor_top = (l.center.1 + l.height * 0.48).round();
-    let floor_h = (l.screen_h - floor_top).max(40.0);
-    let surface = engine.draw_surface(256, 256, |dc, _, _| {
-        let stops = [
-            D2D1_GRADIENT_STOP {
-                position: 0.0,
-                color: color_rgba(44, 52, 72, 0.44),
-            },
-            D2D1_GRADIENT_STOP {
-                position: 0.12,
-                color: color_rgba(14, 17, 26, 0.72),
-            },
-            D2D1_GRADIENT_STOP {
-                position: 0.65,
-                color: color_rgba(5, 7, 12, 0.92),
-            },
-            D2D1_GRADIENT_STOP {
-                position: 1.0,
-                color: color_rgba(2, 3, 6, 0.96),
-            },
-        ];
-        // SAFETY: brushes live strictly inside this active D2D drawing callback.
-        unsafe {
-            let stops = dc.CreateGradientStopCollection(
-                &stops,
-                D2D1_COLOR_SPACE_SRGB,
-                D2D1_COLOR_SPACE_SRGB,
-                D2D1_BUFFER_PRECISION_8BPC_UNORM,
-                D2D1_EXTEND_MODE_CLAMP,
-                D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
-            )?;
-            let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                startPoint: Vector2 { X: 0.0, Y: 0.0 },
-                endPoint: Vector2 { X: 0.0, Y: 256.0 },
-            };
-            let brush = dc.CreateLinearGradientBrush(&raw const props, None, &stops)?;
-            dc.FillRectangle(std::ptr::from_ref(&rect(0.0, 0.0, 256.0, 256.0)), &brush);
-            let horizon = dc.CreateSolidColorBrush(
-                std::ptr::from_ref(&color_rgba(255, 255, 255, 0.22)),
-                None,
-            )?;
-            dc.FillRectangle(std::ptr::from_ref(&rect(0.0, 0.0, 256.0, 2.0)), &horizon);
-        }
-        Ok(())
-    })?;
-    child(engine, &engine.root, Some(&surface))?.set_transform(
-        l.screen_w / 256.0,
-        floor_h / 256.0,
-        0.0,
-        floor_top,
-    );
-    Ok(())
-}
-
-fn draw_reflection_fade_mask(
+/// The mirrored card plate under a reflective card. It fades to fully
+/// transparent so the desktop behind the switcher stays untouched.
+fn draw_reflection_base(
     engine: &DcompEngine,
     width: f32,
     height: f32,
+    radius: f32,
 ) -> Result<IDCompositionSurface> {
     engine.draw_surface(
         width.ceil().max(2.0) as u32,
         height.ceil().max(2.0) as u32,
         |dc, w, h| {
-            let stops = [
-                D2D1_GRADIENT_STOP {
-                    position: 0.0,
-                    color: color_rgba(6, 8, 14, 0.18),
-                },
-                D2D1_GRADIENT_STOP {
-                    position: 0.45,
-                    color: color_rgba(6, 8, 14, 0.68),
-                },
-                D2D1_GRADIENT_STOP {
-                    position: 1.0,
-                    color: color_rgba(4, 6, 10, 0.98),
-                },
-            ];
-            // SAFETY: brushes are scoped to this draw call.
+            let shape = rrect(1.0, 1.0, (w - 1.0).max(2.0), (h - 1.0).max(2.0), radius);
+            // SAFETY: the brush is scoped to this draw call.
             unsafe {
-                let stops = dc.CreateGradientStopCollection(
-                    &stops,
-                    D2D1_COLOR_SPACE_SRGB,
-                    D2D1_COLOR_SPACE_SRGB,
-                    D2D1_BUFFER_PRECISION_8BPC_UNORM,
-                    D2D1_EXTEND_MODE_CLAMP,
-                    D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
-                )?;
-                // Note: drawn in flipped card-local Y space (top of reflection is local Y = h, bottom is Y = 0).
-                let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                    startPoint: Vector2 { X: 0.0, Y: h },
-                    endPoint: Vector2 { X: 0.0, Y: 0.0 },
-                };
-                let brush = dc.CreateLinearGradientBrush(&raw const props, None, &stops)?;
-                dc.FillRectangle(std::ptr::from_ref(&rect(0.0, 0.0, w, h)), &brush);
+                let brush = capture::reflection_fade(dc, h, CARD_FILL)?;
+                dc.FillRoundedRectangle(&raw const shape, &brush);
             }
             Ok(())
         },
@@ -235,7 +115,7 @@ fn panel(
         width,
         height,
         radius,
-        (29, 35, 48),
+        CARD_FILL,
         alpha,
         (255, 255, 255),
         outline,
@@ -532,6 +412,7 @@ struct ReflectionNode {
     root: VisualNode,
     icon: VisualNode,
     image: VisualNode,
+    surface: Option<IDCompositionSurface>,
 }
 
 struct Card {
@@ -542,33 +423,43 @@ struct Card {
     surface: Option<IDCompositionSurface>,
     border: VisualNode,
     reflection: Option<ReflectionNode>,
-    _card_title: Option<VisualNode>,
     sampled: bool,
+}
+
+/// A card-sized composition surface for a window preview.
+fn preview_surface(engine: &DcompEngine, l: Layout) -> Result<IDCompositionSurface> {
+    // SAFETY: dimensions are positive physical pixels bounded by the monitor.
+    unsafe {
+        engine.dcomp_device.CreateSurface(
+            l.width.max(2.0) as u32,
+            l.height.max(2.0) as u32,
+            DXGI_FORMAT_B8G8R8A8_UNORM,
+            DXGI_ALPHA_MODE_PREMULTIPLIED,
+        )
+    }
 }
 
 impl Card {
     fn preview(&mut self, engine: &DcompEngine, capture: &Capture, l: Layout) -> Result<bool> {
         if self.surface.is_none() {
-            // SAFETY: dimensions are positive physical pixels bounded by the monitor.
-            self.surface = Some(unsafe {
-                engine.dcomp_device.CreateSurface(
-                    l.width.max(2.0) as u32,
-                    l.height.max(2.0) as u32,
-                    DXGI_FORMAT_B8G8R8A8_UNORM,
-                    DXGI_ALPHA_MODE_PREMULTIPLIED,
-                )?
-            });
+            self.surface = Some(preview_surface(engine, l)?);
+        }
+        if let Some(refl) = &mut self.reflection
+            && refl.surface.is_none()
+        {
+            refl.surface = Some(preview_surface(engine, l)?);
         }
         let Some(surface) = self.surface.as_ref() else {
             return Ok(false);
         };
-        let Some(valid) = capture.update(engine, surface, l)? else {
+        let mirror = self.reflection.as_ref().and_then(|r| r.surface.as_ref());
+        let Some(valid) = capture.update(engine, surface, mirror, l)? else {
             return Ok(false);
         };
         self.image.try_set_content(valid.then_some(surface))?;
         self.icon.set_opacity(if valid { 0.0 } else { 1.0 });
         if let Some(refl) = &self.reflection {
-            refl.image.try_set_content(valid.then_some(surface))?;
+            refl.image.try_set_content(mirror.filter(|_| valid))?;
             refl.icon.set_opacity(if valid { 0.0 } else { 1.0 });
         }
         self.sampled = true;
@@ -578,30 +469,15 @@ impl Card {
     fn fallback(&mut self) -> Result<()> {
         self.image.try_set_content(None)?;
         self.icon.set_opacity(1.0);
-        if let Some(refl) = &self.reflection {
+        if let Some(refl) = &mut self.reflection {
             refl.image.try_set_content(None)?;
             refl.icon.set_opacity(1.0);
+            refl.surface = None;
         }
         self.surface = None;
         self.sampled = true;
         Ok(())
     }
-}
-
-struct ListRowVisual {
-    icon: VisualNode,
-    label: VisualNode,
-}
-
-struct ListState {
-    rows: Vec<ListRowVisual>,
-    scroll_start: usize,
-    scrollbar: Option<VisualNode>,
-}
-
-struct IconGridState {
-    page_start: usize,
-    icons: Vec<VisualNode>,
 }
 
 struct RadialState {
@@ -629,16 +505,13 @@ pub(super) struct Scene {
     group: VisualNode,
     base: Option<IDCompositionSurface>,
     outline: Option<IDCompositionSurface>,
-    reflection_fade: Option<IDCompositionSurface>,
+    reflection_base: Option<IDCompositionSurface>,
     icons: Vec<IDCompositionSurface>,
-    titles: Vec<String>,
     title_pill: VisualNode,
     title: VisualNode,
     title_icon: VisualNode,
     highlight: Option<VisualNode>,
     reflective_bar: Option<ReflectiveBar>,
-    list_state: Option<ListState>,
-    icon_grid_state: Option<IconGridState>,
     radial_state: Option<RadialState>,
     cards: HashMap<usize, Card>,
     pub stack: Vec<(usize, Pose)>,
@@ -666,55 +539,18 @@ impl Scene {
     ) -> Result<Self> {
         let engine = DcompEngine::new(hwnd)?;
         let dpi = crate::platform::win32::dpi_scale(hwnd);
-        let style = style.resolved();
         let l = Layout::new(style, width, height, dpi, windows.len());
         let accent = design::active_palette(true).accent;
 
-        backdrop(&engine, width, height, style)?;
-
-        if style == AltTabStyle::ReflectiveDeck {
-            draw_reflective_floor(&engine, l)?;
-        }
-
-        // Optional grid container panel behind CompactGrid.
-        if style == AltTabStyle::CompactGrid && !windows.is_empty() {
-            let (_, visible_len) = l.grid_window(windows.len(), 0);
-            let (gx, gy, gw, gh) = l.grid_container_rect(visible_len);
-            let glass = panel(&engine, gw, gh, 18.0 * l.dpi, 0.78, 0.24)?;
-            child(&engine, &engine.root, Some(&glass))?.set_transform(1.0, 1.0, gx, gy);
-        }
-
-        // Sliding selection highlight behind CompactGrid cards.
-        let mut highlight: Option<VisualNode> = None;
-        if style == AltTabStyle::CompactGrid {
-            let pad = (6.0 * l.dpi).round();
-            let active = panel_colored(
-                &engine,
-                l.width + pad * 2.0,
-                l.height + pad * 2.0,
-                16.0 * l.dpi,
-                accent,
-                0.34,
-                accent,
-                0.92,
-            )?;
-            highlight = Some(child(&engine, &engine.root, Some(&active))?);
-        }
-
         let group = child(&engine, &engine.root, None)?;
 
-        let (base, outline, reflection_fade) = if style.uses_live_capture() {
-            let card_radius = if style == AltTabStyle::TitledGrid {
-                10.0 * l.dpi
-            } else {
-                14.0 * l.dpi
-            };
+        let card_radius = 14.0 * l.dpi;
+        let (base, outline) = if style.uses_live_capture() {
             let base = panel(&engine, l.width, l.height, card_radius, 1.0, 0.25)?;
-            let outline_rgb = match style {
-                AltTabStyle::OverviewGrid | AltTabStyle::CompactGrid | AltTabStyle::TitledGrid => {
-                    accent
-                }
-                _ => (255, 255, 255),
+            let outline_rgb = if style == AltTabStyle::OverviewGrid {
+                accent
+            } else {
+                (255, 255, 255)
             };
             let outline = panel_colored(
                 &engine,
@@ -726,26 +562,28 @@ impl Scene {
                 outline_rgb,
                 1.0,
             )?;
-            let fade = if style == AltTabStyle::ReflectiveDeck {
-                Some(draw_reflection_fade_mask(&engine, l.width, l.height)?)
-            } else {
-                None
-            };
-            (Some(base), Some(outline), fade)
+            (Some(base), Some(outline))
         } else {
-            (None, None, None)
+            (None, None)
+        };
+        let reflection_base = if style == AltTabStyle::ReflectiveDeck {
+            Some(draw_reflection_base(
+                &engine,
+                l.width,
+                l.height,
+                card_radius,
+            )?)
+        } else {
+            None
         };
 
         let mut icons = Vec::with_capacity(windows.len());
-        let mut titles = Vec::with_capacity(windows.len());
         for window in windows {
             icons.push(icon(&engine, window)?);
-            titles.push(window.title.clone());
         }
 
+        let mut highlight: Option<VisualNode> = None;
         let mut reflective_bar = None;
-        let mut list_state = None;
-        let mut icon_grid_state = None;
         let mut radial_state = None;
 
         if l.shows_bottom_strip() && !windows.is_empty() {
@@ -800,16 +638,7 @@ impl Scene {
             let track_h = (6.0 * l.dpi).round().max(4.0);
             let track_x = ((l.screen_w - track_w) * 0.5).round();
             let track_y = (l.screen_h - 46.0 * l.dpi).round();
-            let track_surf = panel_colored(
-                &engine,
-                track_w,
-                track_h,
-                track_h * 0.5,
-                (255, 255, 255),
-                0.18,
-                (255, 255, 255),
-                0.15,
-            )?;
+            let track_surf = panel(&engine, track_w, track_h, track_h * 0.5, 0.86, 0.28)?;
             child(&engine, &engine.root, Some(&track_surf))?
                 .set_transform(1.0, 1.0, track_x, track_y);
             let thumb_w = (track_w / windows.len().max(1) as f32)
@@ -850,91 +679,6 @@ impl Scene {
                     slot * 0.66,
                 );
             }
-        } else if style == AltTabStyle::VerticalList && !windows.is_empty() {
-            let (panel_x, panel_y, panel_w, panel_h, row_h, visible_rows) =
-                l.vertical_list_metrics(windows.len());
-            let pad = (12.0 * l.dpi).round();
-            let glass = panel(&engine, panel_w, panel_h, 16.0 * l.dpi, 0.90, 0.26)?;
-            child(&engine, &engine.root, Some(&glass))?.set_transform(1.0, 1.0, panel_x, panel_y);
-            let bar_surf = panel_colored(
-                &engine,
-                (panel_w - pad * 2.0).max(20.0),
-                (row_h - 4.0 * l.dpi).max(18.0),
-                10.0 * l.dpi,
-                accent,
-                0.38,
-                accent,
-                0.88,
-            )?;
-            highlight = Some(child(&engine, &engine.root, Some(&bar_surf))?);
-            let mut rows = Vec::with_capacity(visible_rows);
-            for _ in 0..visible_rows {
-                let row_icon = child(&engine, &engine.root, None)?;
-                let row_label = child(&engine, &engine.root, None)?;
-                rows.push(ListRowVisual {
-                    icon: row_icon,
-                    label: row_label,
-                });
-            }
-            let scrollbar = if windows.len() > visible_rows {
-                let thumb_h = ((panel_h - pad * 2.0) * visible_rows as f32 / windows.len() as f32)
-                    .max(24.0 * l.dpi);
-                let sb_surf = panel_colored(
-                    &engine,
-                    4.0 * l.dpi,
-                    thumb_h,
-                    2.0 * l.dpi,
-                    (255, 255, 255),
-                    0.45,
-                    (255, 255, 255),
-                    0.0,
-                )?;
-                Some(child(&engine, &engine.root, Some(&sb_surf))?)
-            } else {
-                None
-            };
-            list_state = Some(ListState {
-                rows,
-                scroll_start: usize::MAX,
-                scrollbar,
-            });
-        } else if style == AltTabStyle::IconGrid && !windows.is_empty() {
-            let (_, visible_len) = l.grid_window(windows.len(), 0);
-            let (panel_x, panel_y, panel_w, panel_h, cell, _pad) = l.icon_grid_metrics(visible_len);
-            let glass = panel(&engine, panel_w, panel_h, 16.0 * l.dpi, 0.88, 0.28)?;
-            child(&engine, &engine.root, Some(&glass))?.set_transform(1.0, 1.0, panel_x, panel_y);
-            // Framed active-window title bar panel directly underneath the icon matrix.
-            let title_bar_w = panel_w.max(300.0 * l.dpi);
-            let title_bar_h = (44.0 * l.dpi).round();
-            let title_bar_x = ((l.screen_w - title_bar_w) * 0.5).round();
-            let title_bar_y = (panel_y + panel_h + 14.0 * l.dpi).round();
-            let title_bar = panel(&engine, title_bar_w, title_bar_h, 12.0 * l.dpi, 0.88, 0.26)?;
-            child(&engine, &engine.root, Some(&title_bar))?.set_transform(
-                1.0,
-                1.0,
-                title_bar_x,
-                title_bar_y,
-            );
-
-            let active_surf = panel_colored(
-                &engine,
-                cell,
-                cell,
-                14.0 * l.dpi,
-                accent,
-                0.48,
-                accent,
-                0.92,
-            )?;
-            highlight = Some(child(&engine, &engine.root, Some(&active_surf))?);
-            let mut grid_icons = Vec::with_capacity(visible_len);
-            for _ in 0..visible_len {
-                grid_icons.push(child(&engine, &engine.root, None)?);
-            }
-            icon_grid_state = Some(IconGridState {
-                page_start: usize::MAX,
-                icons: grid_icons,
-            });
         } else if style == AltTabStyle::RadialWheel && !windows.is_empty() {
             let (cx, cy, r_inner, r_outer, slices) = l.radial_metrics(windows.len(), 0);
             let wheel_size = (r_outer * 2.0 + 16.0 * l.dpi).ceil();
@@ -987,16 +731,13 @@ impl Scene {
             group,
             base,
             outline,
-            reflection_fade,
+            reflection_base,
             icons,
-            titles,
             title_pill,
             title,
             title_icon,
             highlight,
             reflective_bar,
-            list_state,
-            icon_grid_state,
             radial_state,
             cards: HashMap::new(),
             stack: Vec::new(),
@@ -1011,8 +752,6 @@ impl Scene {
         let l = self.layout;
         match l.style {
             AltTabStyle::IconStrip => l.icon_strip_at(count, x, y),
-            AltTabStyle::VerticalList => l.vertical_list_at(count, selected, x, y),
-            AltTabStyle::IconGrid => l.icon_grid_at(count, selected, x, y),
             AltTabStyle::RadialWheel => l.radial_slice_at(count, selected, x, y),
             _ => l.icon_at(count, x, y).or_else(|| {
                 self.stack
@@ -1036,19 +775,6 @@ impl Scene {
             self.update_radial_hub(i, window)?;
             return Ok(());
         }
-        if l.style == AltTabStyle::VerticalList {
-            // VerticalList renders titles directly in each row; hide shared floating caption.
-            self.title.hide();
-            self.title_icon.hide();
-            return Ok(());
-        }
-        if l.style == AltTabStyle::TitledGrid {
-            // Each card already shows its clipped window title underneath.
-            self.title.hide();
-            self.title_icon.hide();
-            return Ok(());
-        }
-
         let (caption_y, max_w, show_icon) = match l.style {
             AltTabStyle::ReflectiveDeck => (
                 (l.screen_h - 82.0 * l.dpi).round(),
@@ -1063,16 +789,7 @@ impl Scene {
                     false,
                 )
             }
-            AltTabStyle::IconGrid => {
-                let (_, visible_len) = l.grid_window(self.icons.len(), i);
-                let (_, panel_y, panel_w, panel_h, _, _) = l.icon_grid_metrics(visible_len);
-                (
-                    (panel_y + panel_h + 14.0 * l.dpi + 22.0 * l.dpi).round(),
-                    (panel_w.max(300.0 * l.dpi) - 56.0 * l.dpi).max(160.0),
-                    true,
-                )
-            }
-            AltTabStyle::OverviewGrid | AltTabStyle::CompactGrid => {
+            AltTabStyle::OverviewGrid => {
                 let (_, visible_len) = l.grid_window(self.icons.len(), i);
                 let (_, gy, _, gh) = l.grid_container_rect(visible_len);
                 (
@@ -1085,11 +802,7 @@ impl Scene {
             }
             _ => {
                 let base_y = l.center.1 + l.height * 0.5 + 32.0 * l.dpi;
-                let clamped_y = if l.shows_bottom_strip() {
-                    base_y.min(l.strip_y - l.slot * 0.5 - 28.0 * l.dpi)
-                } else {
-                    base_y.min(l.screen_h - 42.0 * l.dpi)
-                };
+                let clamped_y = base_y.min(l.strip_y - l.slot * 0.5 - 28.0 * l.dpi);
                 (clamped_y.round(), l.width.max(360.0 * l.dpi), true)
             }
         };
@@ -1111,19 +824,21 @@ impl Scene {
         let left = l.center.0 - width * 0.5 + icon_offset;
         self.title
             .set_transform(1.0, 1.0, left.round(), (caption_y - height * 0.5).round());
-        // Cards can reach under the caption in the deck styles, so give the
-        // white text its own backing there.
-        if l.shows_bottom_strip() {
-            let pill_w = width + 54.0 * l.dpi;
-            let pill = panel(&self.engine, pill_w, height, height * 0.5, 0.86, 0.24)?;
-            self.title_pill.try_set_content(Some(&pill))?;
-            self.title_pill.set_transform(
-                1.0,
-                1.0,
-                (left - 46.0 * l.dpi).round(),
-                (caption_y - height * 0.5).round(),
-            );
-        }
+        // The live desktop behind the switcher can be any colour, so the white
+        // caption always gets its own backing.
+        let (pill_left, pill_w) = if show_icon {
+            (left - 46.0 * l.dpi, width + 54.0 * l.dpi)
+        } else {
+            (left - 16.0 * l.dpi, width + 32.0 * l.dpi)
+        };
+        let pill = panel(&self.engine, pill_w, height, height * 0.5, 0.86, 0.24)?;
+        self.title_pill.try_set_content(Some(&pill))?;
+        self.title_pill.set_transform(
+            1.0,
+            1.0,
+            pill_left.round(),
+            (caption_y - height * 0.5).round(),
+        );
         if show_icon {
             self.title_icon.try_set_content(Some(&self.icons[i]))?;
             place_icon(
@@ -1225,11 +940,7 @@ impl Scene {
         );
         let image = child(engine, &root.visual, None)?;
         let clip = engine.create_rect_clip()?;
-        let radius = if l.style == AltTabStyle::TitledGrid {
-            10.0 * l.dpi
-        } else {
-            14.0 * l.dpi
-        };
+        let radius = 14.0 * l.dpi;
         DcompEngine::update_rounded_clip_rect(
             &clip,
             1.0,
@@ -1244,7 +955,7 @@ impl Scene {
 
         // Real vertically flipped reflection child visual created ONLY for ReflectiveDeck.
         let reflection = if l.style == AltTabStyle::ReflectiveDeck {
-            let refl_root = child(engine, &root.visual, self.base.as_ref())?;
+            let refl_root = child(engine, &root.visual, self.reflection_base.as_ref())?;
             let flip = Matrix3x2 {
                 M11: 1.0,
                 M12: 0.0,
@@ -1266,36 +977,12 @@ impl Scene {
             );
             let refl_image = child(engine, &refl_root.visual, None)?;
             refl_image.set_clip(&clip);
-            if let Some(fade) = &self.reflection_fade {
-                let _fade_node = child(engine, &refl_root.visual, Some(fade))?;
-            }
             Some(ReflectionNode {
                 root: refl_root,
                 icon: refl_icon,
                 image: refl_image,
+                surface: None,
             })
-        } else {
-            None
-        };
-
-        // Clipped per-card window title underneath thumbnail ONLY for TitledGrid.
-        let card_title = if l.style == AltTabStyle::TitledGrid {
-            let title_text = self.titles.get(i).map_or("", String::as_str);
-            let title_h = (l.card_title_h - 4.0 * l.dpi).max(16.0);
-            let (surf, _) = draw_text_surface(
-                engine,
-                title_text,
-                design::fonts::scaled_size(12.5) * l.dpi,
-                false,
-                (l.width - 8.0 * l.dpi).max(24.0),
-                title_h,
-                (238, 242, 248),
-                0.95,
-                true,
-            )?;
-            let node = child(engine, &root.visual, Some(&surf))?;
-            node.set_transform(1.0, 1.0, 4.0 * l.dpi, (l.height + 4.0 * l.dpi).round());
-            Some(node)
         } else {
             None
         };
@@ -1308,7 +995,6 @@ impl Scene {
             surface: None,
             border,
             reflection,
-            _card_title: card_title,
             sampled: false,
         })
     }
@@ -1322,14 +1008,6 @@ impl Scene {
         match self.layout.style {
             AltTabStyle::IconStrip => {
                 self.arrange_icon_strip(count, selected, offset);
-                return self.commit();
-            }
-            AltTabStyle::VerticalList => {
-                self.arrange_vertical_list(count, selected, offset)?;
-                return self.commit();
-            }
-            AltTabStyle::IconGrid => {
-                self.arrange_icon_grid(count, selected, offset)?;
                 return self.commit();
             }
             AltTabStyle::RadialWheel => {
@@ -1369,21 +1047,6 @@ impl Scene {
             }
         }
 
-        if self.layout.style == AltTabStyle::CompactGrid
-            && let Some(highlight) = &self.highlight
-        {
-            let (start, len) = self.layout.grid_window(count, selected);
-            let local = selected.saturating_sub(start).min(len.saturating_sub(1));
-            let (cx, cy) = self.layout.grid_cell_center(local, len);
-            let pad = (6.0 * self.layout.dpi).round();
-            highlight.set_transform(
-                1.0,
-                1.0,
-                (cx - self.layout.width * 0.5 - pad).round(),
-                (cy - self.layout.height * 0.5 - pad).round(),
-            );
-        }
-
         if let Some(bar) = &self.reflective_bar {
             let max_travel = (bar.track_w - bar.thumb_w).max(0.0);
             let frac = if count <= 1 {
@@ -1416,116 +1079,6 @@ impl Scene {
             (start_x + visual_idx * slot).round(),
             (center_y - slot * 0.5).round(),
         );
-    }
-
-    fn arrange_vertical_list(&mut self, count: usize, selected: usize, offset: f32) -> Result<()> {
-        let l = self.layout;
-        let (panel_x, panel_y, panel_w, panel_h, row_h, visible_rows) =
-            l.vertical_list_metrics(count);
-        let pad = (12.0 * l.dpi).round();
-        let scroll_start = l.vertical_list_scroll(count, selected);
-
-        let needs_rebind = self
-            .list_state
-            .as_ref()
-            .is_some_and(|st| st.scroll_start != scroll_start);
-        if needs_rebind {
-            let text_w = (panel_w - pad * 2.0 - 52.0 * l.dpi).max(80.0);
-            let text_h = (24.0 * l.dpi).round();
-            let font_size = design::fonts::scaled_size(14.5) * l.dpi;
-            if let Some(st) = &mut self.list_state {
-                st.scroll_start = scroll_start;
-                for (row_idx, row) in st.rows.iter().enumerate() {
-                    let win_idx = scroll_start + row_idx;
-                    if win_idx >= count {
-                        row.icon.hide();
-                        row.label.hide();
-                        continue;
-                    }
-                    let row_y = panel_y + pad + row_idx as f32 * row_h;
-                    let cy = row_y + row_h * 0.5;
-                    row.icon.try_set_content(Some(&self.icons[win_idx]))?;
-                    place_icon(&row.icon, panel_x + pad + 20.0 * l.dpi, cy, 26.0 * l.dpi);
-                    let title_text = self.titles.get(win_idx).map_or("", String::as_str);
-                    let (surf, _) = draw_text_surface(
-                        &self.engine,
-                        title_text,
-                        font_size,
-                        false,
-                        text_w,
-                        text_h,
-                        (242, 246, 252),
-                        0.96,
-                        false,
-                    )?;
-                    row.label.try_set_content(Some(&surf))?;
-                    row.label.set_transform(
-                        1.0,
-                        1.0,
-                        (panel_x + pad + 42.0 * l.dpi).round(),
-                        (cy - text_h * 0.5).round(),
-                    );
-                }
-            }
-        }
-
-        if let Some(highlight) = &self.highlight {
-            let local = (selected.saturating_sub(scroll_start) as f32 - offset)
-                .clamp(0.0, visible_rows.saturating_sub(1) as f32);
-            highlight.set_transform(
-                1.0,
-                1.0,
-                (panel_x + pad).round(),
-                (panel_y + pad + local * row_h + 2.0 * l.dpi).round(),
-            );
-        }
-
-        if let Some(st) = &self.list_state
-            && let Some(sb) = &st.scrollbar
-            && count > visible_rows
-        {
-            let track_h = panel_h - pad * 2.0;
-            let thumb_h = (track_h * visible_rows as f32 / count as f32).max(24.0 * l.dpi);
-            let frac = scroll_start as f32 / (count - visible_rows) as f32;
-            sb.set_transform(
-                1.0,
-                1.0,
-                (panel_x + panel_w - 8.0 * l.dpi).round(),
-                (panel_y + pad + frac * (track_h - thumb_h)).round(),
-            );
-        }
-        Ok(())
-    }
-
-    fn arrange_icon_grid(&mut self, count: usize, selected: usize, _offset: f32) -> Result<()> {
-        let l = self.layout;
-        let (start, len) = l.grid_window(count, selected);
-        if let Some(st) = &mut self.icon_grid_state
-            && st.page_start != start
-        {
-            st.page_start = start;
-            let icon_side = (l.width * 0.62).round();
-            for (local, node) in st.icons.iter().enumerate() {
-                if local < len {
-                    node.try_set_content(Some(&self.icons[start + local]))?;
-                    let (cx, cy) = l.icon_grid_cell_center(local, len);
-                    place_icon(node, cx, cy, icon_side);
-                } else {
-                    node.hide();
-                }
-            }
-        }
-        if let Some(highlight) = &self.highlight {
-            let local = selected.saturating_sub(start).min(len.saturating_sub(1));
-            let (cx, cy) = l.icon_grid_cell_center(local, len);
-            highlight.set_transform(
-                1.0,
-                1.0,
-                (cx - l.width * 0.5).round(),
-                (cy - l.height * 0.5).round(),
-            );
-        }
-        Ok(())
     }
 
     fn arrange_radial_wheel(&mut self, count: usize, selected: usize, offset: f32) -> Result<()> {

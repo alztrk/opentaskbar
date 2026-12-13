@@ -386,27 +386,6 @@ impl SettingsView {
             })
             .collect();
 
-        let active_alt_tab_style = self.settings.alt_tab_style.resolved();
-        let alt_tab_style_opts: Vec<DropdownOption> = AltTabStyle::ALL
-            .iter()
-            .map(|&style| {
-                let entity = cx.entity().downgrade();
-                DropdownOption {
-                    label: SharedString::from(loc::t(style.locale_key())),
-                    flag_path: None,
-                    glyph: None,
-                    selected: active_alt_tab_style == style,
-                    on_select: std::rc::Rc::new(move |_win, app| {
-                        let _ = entity.update(app, |this, cx| {
-                            this.open_dropdown = None;
-                            this.settings.alt_tab_style = style;
-                            this.auto_save(cx);
-                        });
-                    }),
-                }
-            })
-            .collect();
-
         let out = vec![
             self.shortcuts_card(t, cx),
             if opentaskbar_platform::app_identity::is_packaged() {
@@ -595,32 +574,6 @@ impl SettingsView {
                             },
                             cx,
                         ),
-                        SettingRowLayout::Inline,
-                    ),
-                    self.setting_row(
-                        Some("Settings3dAltTab"),
-                        t,
-                        Some("\u{E7C4}"),
-                        loc::t("Settings3dAltTab"),
-                        Some(loc::t("SettingDescEnable3dAltTab").into()),
-                        self.bool_switch(
-                            "sw-3d-alt-tab",
-                            t,
-                            BoolSwitchBinding::Field {
-                                checked: self.settings.enable_3d_alt_tab,
-                                field: |s| &mut s.enable_3d_alt_tab,
-                            },
-                            cx,
-                        ),
-                        SettingRowLayout::Inline,
-                    ),
-                    self.setting_row(
-                        Some("SettingsAltTabStyle"),
-                        t,
-                        Some("\u{E8A9}"),
-                        loc::t("SettingsAltTabStyle"),
-                        Some(loc::t("SettingDescAltTabStyle").into()),
-                        self.make_dropdown("prefs-alt-tab-style", t, alt_tab_style_opts, cx),
                         SettingRowLayout::Inline,
                     ),
                 ];

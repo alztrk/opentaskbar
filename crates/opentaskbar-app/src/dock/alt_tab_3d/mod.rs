@@ -53,7 +53,7 @@ pub(super) fn sync_enabled(settings: &DockSettings) -> Lifetime {
 }
 
 pub(super) fn apply_settings(settings: &DockSettings) {
-    STYLE.set(settings.alt_tab_style.resolved());
+    STYLE.set(settings.alt_tab_style);
     if !settings.enable_3d_alt_tab {
         disable();
         return;
@@ -244,7 +244,7 @@ impl Drop for Session {
 
 impl Session {
     fn start(hwnd: HWND, step: Move) -> Result<Option<Self>> {
-        let style = STYLE.get().resolved();
+        let style = STYLE.get();
         let windows = tracker::enumerate_windows();
         let current = windows.iter().position(|w| w.is_foreground);
         let Some(selected) = select_for_style(style, windows.len(), current, step, 1) else {

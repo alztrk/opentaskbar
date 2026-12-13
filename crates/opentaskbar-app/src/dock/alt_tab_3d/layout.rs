@@ -1,4 +1,4 @@
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 use opentaskbar_core::settings::AltTabStyle;
 use windows_numerics::Matrix4x4;
@@ -26,13 +26,7 @@ pub(super) fn select_for_style(
 ) -> Option<usize> {
     let last = count.checked_sub(1)?;
     let cols = grid_cols.max(1);
-    let is_grid = matches!(
-        style.resolved(),
-        AltTabStyle::OverviewGrid
-            | AltTabStyle::CompactGrid
-            | AltTabStyle::TitledGrid
-            | AltTabStyle::IconGrid
-    );
+    let is_grid = style == AltTabStyle::OverviewGrid;
     Some(match step {
         Move::Next => current.map_or(0, |i| (i + 1) % count),
         Move::Previous => current.filter(|&i| i > 0).map_or(last, |i| i - 1),
@@ -104,6 +98,9 @@ impl Spring {
     }
 }
 
+/// Most cards the overview grid shows before it pages.
+const MAX_GRID_VISIBLE: usize = 16;
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Layout {
     pub style: AltTabStyle,
@@ -120,124 +117,47 @@ pub(super) struct Layout {
     pub grid_rows: usize,
     pub grid_gap_x: f32,
     pub grid_gap_y: f32,
-    pub card_title_h: f32,
 }
 
 impl Layout {
     pub fn new(style: AltTabStyle, w: f32, h: f32, dpi: f32, count: usize) -> Self {
-        let style = style.resolved();
         let w = w.max(320.0);
         let h = h.max(240.0);
         let dpi = dpi.max(0.5).min(h / 360.0).min(w / 480.0).max(0.5);
 
-        let (width, height, center, grid_cols, grid_rows, grid_gap_x, grid_gap_y, card_title_h) =
-            match style {
-                AltTabStyle::OverviewGrid => {
-                    let visible = count.clamp(1, 16);
-                    let cols = match visible {
-                        1 => 1,
-                        2 => 2,
-                        3..=6 => 3,
-                        _ => 4,
-                    };
-                    let rows = visible.div_ceil(cols);
-                    let gap_x = (22.0 * dpi).round();
-                    let gap_y = (22.0 * dpi).round();
-                    let max_w = w * 0.84;
-                    let max_h = h * 0.72;
-                    let cell_w = ((max_w - gap_x * (cols.saturating_sub(1)) as f32) / cols as f32)
-                        .clamp(120.0 * dpi, 420.0 * dpi);
-                    let cell_h = ((max_h - gap_y * (rows.saturating_sub(1)) as f32) / rows as f32)
-                        .clamp(78.0 * dpi, 270.0 * dpi);
-                    let cw = cell_w.min(cell_h / 0.625).round().max(96.0);
-                    let ch = (cw * 0.625).round().max(64.0);
-                    (cw, ch, (w * 0.5, h * 0.46), cols, rows, gap_x, gap_y, 0.0)
-                }
-                AltTabStyle::CompactGrid => {
-                    let visible = count.clamp(1, 20);
-                    let cols = match visible {
-                        1 => 1,
-                        2 => 2,
-                        3 => 3,
-                        4 => 4,
-                        5..=8 => 4,
-                        _ => 5,
-                    };
-                    let rows = visible.div_ceil(cols);
-                    let gap_x = (14.0 * dpi).round();
-                    let gap_y = (14.0 * dpi).round();
-                    let max_w = w * 0.80;
-                    let max_h = h * 0.68;
-                    let cell_w = ((max_w - gap_x * (cols.saturating_sub(1)) as f32) / cols as f32)
-                        .clamp(104.0 * dpi, 280.0 * dpi);
-                    let cell_h = ((max_h - gap_y * (rows.saturating_sub(1)) as f32) / rows as f32)
-                        .clamp(68.0 * dpi, 180.0 * dpi);
-                    let cw = cell_w.min(cell_h / 0.625).round().max(88.0);
-                    let ch = (cw * 0.625).round().max(56.0);
-                    (cw, ch, (w * 0.5, h * 0.46), cols, rows, gap_x, gap_y, 0.0)
-                }
-                AltTabStyle::TitledGrid => {
-                    let visible = count.clamp(1, 20);
-                    let cols = match visible {
-                        1 => 1,
-                        2 => 2,
-                        3 => 3,
-                        4..=8 => 4,
-                        _ => 5,
-                    };
-                    let rows = visible.div_ceil(cols);
-                    let title_h = (28.0 * dpi).round();
-                    let gap_x = (16.0 * dpi).round();
-                    let gap_y = (18.0 * dpi).round();
-                    let max_w = w * 0.82;
-                    let max_h = h * 0.72;
-                    let cell_w = ((max_w - gap_x * (cols.saturating_sub(1)) as f32) / cols as f32)
-                        .clamp(112.0 * dpi, 240.0 * dpi);
-                    let cell_h = (((max_h - gap_y * (rows.saturating_sub(1)) as f32)
-                        / rows as f32)
-                        - title_h)
-                        .clamp(76.0 * dpi, 185.0 * dpi);
-                    // Squared thumbnail cards with clipped title bar directly underneath.
-                    let cw = cell_w.min(cell_h / 0.78).round().max(92.0);
-                    let ch = (cw * 0.78).round().max(72.0);
-                    (
-                        cw,
-                        ch,
-                        (w * 0.5, h * 0.48),
-                        cols,
-                        rows,
-                        gap_x,
-                        gap_y,
-                        title_h,
-                    )
-                }
-                AltTabStyle::IconGrid => {
-                    let visible = count.clamp(1, 28);
-                    let cols = visible.clamp(1, 7);
-                    let rows = visible.div_ceil(cols);
-                    let side = (72.0 * dpi).round();
-                    (
-                        side,
-                        side,
-                        (w * 0.5, h * 0.46),
-                        cols,
-                        rows,
-                        (10.0 * dpi).round(),
-                        (10.0 * dpi).round(),
-                        0.0,
-                    )
-                }
-                AltTabStyle::ReflectiveDeck => {
-                    let cw = (w * 0.39).min(h * 0.74).round().max(160.0);
-                    let ch = (cw * 0.625).round().max(100.0);
-                    (cw, ch, (w * 0.5, h * 0.39), 1, 1, 0.0, 0.0, 0.0)
-                }
-                _ => {
-                    let cw = (w * 0.42).min(h * 0.82).round().max(160.0);
-                    let ch = (cw * 0.625).round().max(100.0);
-                    (cw, ch, (w * 0.5, h * 0.44), 1, 1, 0.0, 0.0, 0.0)
-                }
-            };
+        let (width, height, center, grid_cols, grid_rows, grid_gap_x, grid_gap_y) = match style {
+            AltTabStyle::OverviewGrid => {
+                let visible = count.clamp(1, MAX_GRID_VISIBLE);
+                let cols = match visible {
+                    1 => 1,
+                    2 => 2,
+                    3..=6 => 3,
+                    _ => 4,
+                };
+                let rows = visible.div_ceil(cols);
+                let gap_x = (22.0 * dpi).round();
+                let gap_y = (22.0 * dpi).round();
+                let max_w = w * 0.84;
+                let max_h = h * 0.72;
+                let cell_w = ((max_w - gap_x * (cols.saturating_sub(1)) as f32) / cols as f32)
+                    .clamp(120.0 * dpi, 420.0 * dpi);
+                let cell_h = ((max_h - gap_y * (rows.saturating_sub(1)) as f32) / rows as f32)
+                    .clamp(78.0 * dpi, 270.0 * dpi);
+                let cw = cell_w.min(cell_h / 0.625).round().max(96.0);
+                let ch = (cw * 0.625).round().max(64.0);
+                (cw, ch, (w * 0.5, h * 0.46), cols, rows, gap_x, gap_y)
+            }
+            AltTabStyle::ReflectiveDeck => {
+                let cw = (w * 0.39).min(h * 0.74).round().max(160.0);
+                let ch = (cw * 0.625).round().max(100.0);
+                (cw, ch, (w * 0.5, h * 0.39), 1, 1, 0.0, 0.0)
+            }
+            _ => {
+                let cw = (w * 0.42).min(h * 0.82).round().max(160.0);
+                let ch = (cw * 0.625).round().max(100.0);
+                (cw, ch, (w * 0.5, h * 0.44), 1, 1, 0.0, 0.0)
+            }
+        };
 
         let slot = (48.0 * dpi).min(w * 0.9 / count.max(1) as f32);
         let strip_left = (w - slot * count as f32) * 0.5;
@@ -257,19 +177,11 @@ impl Layout {
             grid_rows,
             grid_gap_x,
             grid_gap_y,
-            card_title_h,
         }
     }
 
     pub fn shows_bottom_strip(self) -> bool {
-        self.style.uses_live_capture()
-            && !matches!(
-                self.style,
-                AltTabStyle::ReflectiveDeck
-                    | AltTabStyle::OverviewGrid
-                    | AltTabStyle::CompactGrid
-                    | AltTabStyle::TitledGrid
-            )
+        self.style == AltTabStyle::CoverFlow
     }
 
     pub fn icon_at(self, count: usize, x: f32, y: f32) -> Option<usize> {
@@ -281,20 +193,11 @@ impl Layout {
             .then_some(i as usize)
     }
 
-    pub fn max_grid_visible(self) -> usize {
-        match self.style {
-            AltTabStyle::OverviewGrid => 16,
-            AltTabStyle::CompactGrid | AltTabStyle::TitledGrid => 20,
-            AltTabStyle::IconGrid => 28,
-            _ => 1,
-        }
-    }
-
     pub fn grid_window(self, count: usize, selected: usize) -> (usize, usize) {
         if count == 0 {
             return (0, 0);
         }
-        let cap = self.max_grid_visible();
+        let cap = MAX_GRID_VISIBLE;
         if count <= cap {
             return (0, count);
         }
@@ -319,7 +222,7 @@ impl Layout {
         } else {
             cols
         };
-        let cell_h = self.height + self.card_title_h;
+        let cell_h = self.height;
         let row_w =
             row_items as f32 * self.width + row_items.saturating_sub(1) as f32 * self.grid_gap_x;
         let total_h = rows as f32 * cell_h + rows.saturating_sub(1) as f32 * self.grid_gap_y;
@@ -333,7 +236,7 @@ impl Layout {
     pub fn grid_container_rect(self, visible_len: usize) -> (f32, f32, f32, f32) {
         let cols = self.grid_cols.max(1).min(visible_len.max(1));
         let rows = visible_len.max(1).div_ceil(cols);
-        let cell_h = self.height + self.card_title_h;
+        let cell_h = self.height;
         let total_w = cols as f32 * self.width + cols.saturating_sub(1) as f32 * self.grid_gap_x;
         let total_h = rows as f32 * cell_h + rows.saturating_sub(1) as f32 * self.grid_gap_y;
         let pad = (18.0 * self.dpi).round();
@@ -350,147 +253,66 @@ impl Layout {
             return Vec::new();
         }
         let selected = selected.min(count - 1);
-        match self.style {
-            AltTabStyle::OverviewGrid | AltTabStyle::CompactGrid | AltTabStyle::TitledGrid => {
-                let (start, len) = self.grid_window(count, selected);
-                let mut cards = Vec::with_capacity(len);
-                let focus_progress = (1.0 - offset.abs()).clamp(0.0, 1.0);
-                for local in 0..len {
-                    let index = start + local;
-                    let (cx, cy) = self.grid_cell_center(local, len);
-                    let active = index == selected;
-                    let (scale, depth, lift, alpha) = match self.style {
-                        AltTabStyle::OverviewGrid => {
-                            if active {
-                                (
-                                    1.0 + 0.055 * focus_progress,
-                                    -0.04 * focus_progress,
-                                    -5.0 * self.dpi * focus_progress,
-                                    1.0,
-                                )
-                            } else {
-                                (0.96, 0.03, 0.0, 0.92)
-                            }
-                        }
-                        AltTabStyle::CompactGrid => {
-                            if active {
-                                (
-                                    1.0 + 0.03 * focus_progress,
-                                    -0.02 * focus_progress,
-                                    0.0,
-                                    1.0,
-                                )
-                            } else {
-                                (0.97, 0.02, 0.0, 0.90)
-                            }
-                        }
-                        AltTabStyle::TitledGrid => {
-                            if active {
-                                (
-                                    1.0 + 0.035 * focus_progress,
-                                    -0.02 * focus_progress,
-                                    -2.0 * self.dpi * focus_progress,
-                                    1.0,
-                                )
-                            } else {
-                                (0.97, 0.02, 0.0, 0.92)
-                            }
-                        }
-                        _ => (1.0, 0.0, 0.0, 1.0),
-                    };
-                    cards.push((
-                        index,
-                        Pose {
-                            x: cx,
-                            y: cy + lift,
-                            depth,
-                            pitch: 0.0,
-                            yaw: 0.0,
-                            roll: 0.0,
-                            scale,
-                            pivot_x: self.width * 0.5,
-                            pivot_y: self.height * 0.5,
-                            alpha,
-                            reflection_alpha: 0.0,
-                        },
-                    ));
-                }
-                cards.sort_by(|a, b| b.1.depth.total_cmp(&a.1.depth));
-                cards
-            }
-            _ => self.cards_3d(count, selected, offset),
+        if self.style != AltTabStyle::OverviewGrid {
+            return self.cards_3d(count, selected, offset);
         }
+        let (start, len) = self.grid_window(count, selected);
+        let focus_progress = (1.0 - offset.abs()).clamp(0.0, 1.0);
+        let mut cards: Vec<(usize, Pose)> = (0..len)
+            .map(|local| {
+                let index = start + local;
+                let (cx, cy) = self.grid_cell_center(local, len);
+                let (scale, depth, lift, alpha) = if index == selected {
+                    (
+                        1.0 + 0.055 * focus_progress,
+                        -0.04 * focus_progress,
+                        -5.0 * self.dpi * focus_progress,
+                        1.0,
+                    )
+                } else {
+                    (0.96, 0.03, 0.0, 0.92)
+                };
+                let pose = Pose {
+                    x: cx,
+                    y: cy + lift,
+                    depth,
+                    yaw: 0.0,
+                    scale,
+                    alpha,
+                    reflection_alpha: 0.0,
+                };
+                (index, pose)
+            })
+            .collect();
+        cards.sort_by(|a, b| b.1.depth.total_cmp(&a.1.depth));
+        cards
     }
 
     fn cards_3d(self, count: usize, selected: usize, offset: f32) -> Vec<(usize, Pose)> {
         let base = -offset.round() as isize;
-        let (min_slot, max_slot, max_cards) = match self.style {
-            AltTabStyle::CoverFlow | AltTabStyle::Panorama | AltTabStyle::Rolodex => {
-                let half = (count / 2).min(3) as isize;
-                (-half, half, 7usize)
-            }
-            AltTabStyle::ReflectiveDeck
-            | AltTabStyle::Carousel
-            | AltTabStyle::Helix
-            | AltTabStyle::Fan => {
-                let half = (count / 2).min(4) as isize;
-                (-half, half, 9usize)
-            }
-            AltTabStyle::Sphere => {
-                let half = (count / 2).min(5) as isize;
-                (-half, half, 11usize)
-            }
-            AltTabStyle::Cube => {
-                let back = if count > 1 { -1 } else { 0 };
-                let front = (count as isize - 1).min(2);
-                (back, front, 4usize)
-            }
-            AltTabStyle::FlipStack
-            | AltTabStyle::Cascade
-            | AltTabStyle::Tunnel
-            | AltTabStyle::Shuffle
-            | AltTabStyle::Domino => {
-                let back = if offset.abs() > 0.001 && count > 1 {
-                    -1
-                } else {
-                    0
-                };
-                let front = (count as isize - 1).min(6);
-                (back, front, 7usize)
-            }
-            _ => (0, 0, 1usize),
+        let side_cap: usize = if self.style == AltTabStyle::ReflectiveDeck {
+            4
+        } else {
+            3
         };
+        let half = (count / 2).min(side_cap) as isize;
+        let max_cards = side_cap * 2 + 1;
 
         let mut cards = Vec::with_capacity(count.min(max_cards));
-        for slot in (base + min_slot)..=(base + max_slot) {
+        for slot in (base - half)..=(base + half) {
             let index = (selected as isize + slot).rem_euclid(count as isize) as usize;
             let distance = slot as f32 + offset;
             if cards.len() >= max_cards || cards.iter().any(|&(i, _)| i == index) {
                 continue;
             }
-            let symmetric_style = matches!(
-                self.style,
-                AltTabStyle::CoverFlow
-                    | AltTabStyle::ReflectiveDeck
-                    | AltTabStyle::Carousel
-                    | AltTabStyle::Helix
-                    | AltTabStyle::Fan
-                    | AltTabStyle::Panorama
-                    | AltTabStyle::Rolodex
-                    | AltTabStyle::Sphere
-            );
-            if symmetric_style && count > 1 && distance.abs() > count as f32 * 0.5 + 0.01 {
+            if count > 1 && distance.abs() > count as f32 * 0.5 + 0.01 {
                 continue;
             }
-            let pose = Pose::for_style(self, count, distance);
-            if pose.alpha <= 0.01 {
-                continue;
-            }
-            cards.push((index, pose));
+            cards.push((index, Pose::for_style(self, distance)));
         }
         // Guarantee the selected card is always present even for small counts.
         if !cards.iter().any(|&(i, _)| i == selected) {
-            cards.push((selected, Pose::for_style(self, count, offset)));
+            cards.push((selected, Pose::for_style(self, offset)));
         }
         cards.sort_by(|a, b| b.1.depth.total_cmp(&a.1.depth));
         cards
@@ -522,92 +344,6 @@ impl Layout {
         }
         let idx = ((x - start_x) / slot).floor();
         (idx >= 0.0 && idx < count as f32).then_some(idx as usize)
-    }
-
-    pub fn vertical_list_metrics(self, count: usize) -> (f32, f32, f32, f32, f32, usize) {
-        let row_h = (46.0 * self.dpi).round();
-        let pad = (12.0 * self.dpi).round();
-        let max_rows = (((self.screen_h * 0.72) - pad * 2.0) / row_h)
-            .floor()
-            .clamp(3.0, 10.0) as usize;
-        let visible_rows = count.clamp(1, max_rows);
-        let panel_w = (self.screen_w * 0.36).clamp(320.0 * self.dpi, 560.0 * self.dpi);
-        let panel_h = visible_rows as f32 * row_h + pad * 2.0;
-        let panel_x = (self.screen_w - panel_w) * 0.5;
-        let panel_y = (self.screen_h - panel_h) * 0.5;
-        (panel_x, panel_y, panel_w, panel_h, row_h, visible_rows)
-    }
-
-    pub fn vertical_list_scroll(self, count: usize, selected: usize) -> usize {
-        if count == 0 {
-            return 0;
-        }
-        let (_, _, _, _, _, visible_rows) = self.vertical_list_metrics(count);
-        if count <= visible_rows {
-            return 0;
-        }
-        let sel = selected.min(count - 1);
-        let half = visible_rows / 2;
-        sel.saturating_sub(half).min(count - visible_rows)
-    }
-
-    pub fn vertical_list_at(self, count: usize, selected: usize, x: f32, y: f32) -> Option<usize> {
-        if count == 0 {
-            return None;
-        }
-        let (panel_x, panel_y, panel_w, _, row_h, visible_rows) = self.vertical_list_metrics(count);
-        let pad = (12.0 * self.dpi).round();
-        if x < panel_x || x > panel_x + panel_w {
-            return None;
-        }
-        let local_y = y - (panel_y + pad);
-        if local_y < 0.0 {
-            return None;
-        }
-        let row = (local_y / row_h).floor() as usize;
-        let start = self.vertical_list_scroll(count, selected);
-        (row < visible_rows && start + row < count).then_some(start + row)
-    }
-
-    pub fn icon_grid_metrics(self, visible_len: usize) -> (f32, f32, f32, f32, f32, f32) {
-        let cols = self.grid_cols.max(1).min(visible_len.max(1));
-        let rows = visible_len.max(1).div_ceil(cols);
-        let cell = self.width;
-        let gap = self.grid_gap_x;
-        let pad = (16.0 * self.dpi).round();
-        let grid_w = cols as f32 * cell + cols.saturating_sub(1) as f32 * gap;
-        let grid_h = rows as f32 * cell + rows.saturating_sub(1) as f32 * gap;
-        let panel_w = grid_w + pad * 2.0;
-        let panel_h = grid_h + pad * 2.0;
-        let panel_x = (self.screen_w - panel_w) * 0.5;
-        let panel_y = self.screen_h * 0.45 - panel_h * 0.5;
-        (panel_x, panel_y, panel_w, panel_h, cell, pad)
-    }
-
-    pub fn icon_grid_cell_center(self, local_idx: usize, visible_len: usize) -> (f32, f32) {
-        let cols = self.grid_cols.max(1).min(visible_len.max(1));
-        let row = local_idx / cols;
-        let col = local_idx % cols;
-        let (panel_x, panel_y, _, _, cell, pad) = self.icon_grid_metrics(visible_len);
-        let gap = self.grid_gap_x;
-        let cx = panel_x + pad + col as f32 * (cell + gap) + cell * 0.5;
-        let cy = panel_y + pad + row as f32 * (cell + gap) + cell * 0.5;
-        (cx, cy)
-    }
-
-    pub fn icon_grid_at(self, count: usize, selected: usize, x: f32, y: f32) -> Option<usize> {
-        let (start, len) = self.grid_window(count, selected);
-        if len == 0 {
-            return None;
-        }
-        let half = self.width * 0.5;
-        for local in 0..len {
-            let (cx, cy) = self.icon_grid_cell_center(local, len);
-            if (x - cx).abs() <= half && (y - cy).abs() <= half {
-                return Some(start + local);
-            }
-        }
-        None
     }
 
     pub fn radial_window(self, count: usize, selected: usize) -> (usize, usize) {
@@ -681,86 +417,38 @@ pub(super) struct Pose {
     pub x: f32,
     pub y: f32,
     pub depth: f32,
-    pub pitch: f32,
     pub yaw: f32,
-    pub roll: f32,
     pub scale: f32,
-    pub pivot_x: f32,
-    pub pivot_y: f32,
     pub alpha: f32,
     pub reflection_alpha: f32,
 }
 
 impl Pose {
-    fn base(layout: Layout) -> Self {
-        Self {
-            x: layout.center.0,
-            y: layout.center.1,
+    pub fn for_style(layout: Layout, distance: f32) -> Self {
+        let (cx, cy) = layout.center;
+        let mut p = Self {
+            x: cx,
+            y: cy,
             depth: 0.0,
-            pitch: 0.0,
             yaw: 0.0,
-            roll: 0.0,
             scale: 1.0,
-            pivot_x: layout.width * 0.5,
-            pivot_y: layout.height * 0.5,
             alpha: 1.0,
             reflection_alpha: 0.0,
-        }
-    }
-
-    pub fn for_style(layout: Layout, count: usize, distance: f32) -> Self {
-        let mut p = Self::base(layout);
+        };
         let d = distance.abs();
         let w = layout.width;
-        let h = layout.height;
-        let (cx, cy) = layout.center;
 
-        match layout.style.resolved() {
-            AltTabStyle::CoverFlow | AltTabStyle::Unknown => {
+        // Side cards stay nearly opaque: they sit on the live desktop, not on a
+        // dark backdrop, so a strong fade would let other windows show through.
+        match layout.style {
+            AltTabStyle::CoverFlow => {
                 let side = d.min(1.0);
                 let spread = side * 0.67 + (d - 1.0).max(0.0) * 0.18;
                 p.yaw = distance.clamp(-1.0, 1.0) * 46_f32.to_radians();
                 p.depth = 0.14 * d;
                 p.scale = 1.0 - 0.13 * side;
                 p.x = cx + w * spread * distance.signum();
-                p.alpha = 1.0 / (1.0 + d * 0.48);
-            }
-            AltTabStyle::FlipStack => {
-                if distance >= 0.0 {
-                    p.x = cx - w * 0.16 * distance;
-                    p.y = cy - h * 0.10 * distance;
-                    p.yaw = -24_f32.to_radians() * (0.45 + 0.55 * distance.min(1.0));
-                    p.pitch = 4_f32.to_radians() * distance.min(2.0);
-                    p.depth = 0.18 * distance;
-                    p.scale = (1.0 - 0.08 * distance).max(0.45);
-                    p.alpha = (1.0 - 0.13 * distance).clamp(0.0, 1.0);
-                } else {
-                    let t = (-distance).clamp(0.0, 1.0);
-                    p.x = cx + w * 0.55 * t;
-                    p.y = cy + h * 0.22 * t;
-                    p.yaw = (-10.8 + 28.8 * t).to_radians();
-                    p.depth = -0.06 * t;
-                    p.scale = 1.0 + 0.08 * t;
-                    p.alpha = (1.0 - t).clamp(0.0, 1.0);
-                }
-            }
-            AltTabStyle::Cascade => {
-                if distance >= 0.0 {
-                    p.x = cx;
-                    p.y = cy + h * 0.02 - h * 0.17 * distance;
-                    p.pitch = (14.0 + 14.0 * distance.min(1.5)).to_radians();
-                    p.depth = 0.16 * distance;
-                    p.scale = (0.98 - 0.075 * distance).max(0.45);
-                    p.alpha = (1.0 - 0.13 * distance).clamp(0.0, 1.0);
-                } else {
-                    let t = (-distance).clamp(0.0, 1.0);
-                    p.x = cx;
-                    p.y = cy + h * (0.02 + 0.42 * t);
-                    p.pitch = 14_f32.to_radians() * (1.0 - t);
-                    p.depth = -0.05 * t;
-                    p.scale = 0.98 + 0.06 * t;
-                    p.alpha = (1.0 - t).clamp(0.0, 1.0);
-                }
+                p.alpha = (1.0 - 0.06 * d).max(0.75);
             }
             AltTabStyle::ReflectiveDeck => {
                 let side = d.min(1.0);
@@ -769,162 +457,16 @@ impl Pose {
                 p.depth = 0.16 * d;
                 p.scale = (0.96 - 0.14 * side - 0.03 * (d - 1.0).max(0.0)).max(0.55);
                 p.x = cx + w * spread * distance.signum();
-                p.alpha = (1.0 / (1.0 + d * 0.36)).clamp(0.15, 1.0);
-                p.reflection_alpha = (0.36 / (1.0 + d * 0.55)).clamp(0.05, 0.36);
+                p.alpha = (1.0 - 0.06 * d).max(0.75);
+                p.reflection_alpha = (0.45 / (1.0 + d * 0.4)).max(0.12);
             }
-            AltTabStyle::Carousel => {
-                let ring_n = count.clamp(4, 9) as f32;
-                let theta = distance * (TAU / ring_n);
-                let z_norm = (1.0 - theta.cos()).max(0.0);
-                p.x = cx + w * 0.88 * theta.sin();
-                p.y = cy - h * 0.06 * z_norm;
-                p.yaw = (theta * 0.72).clamp(-72_f32.to_radians(), 72_f32.to_radians());
-                p.depth = 0.52 * z_norm;
-                p.scale = (0.92 - 0.16 * z_norm).max(0.45);
-                p.alpha = (1.0 - 0.32 * z_norm).clamp(0.22, 1.0);
-            }
-            AltTabStyle::Helix => {
-                let theta = distance * 38_f32.to_radians();
-                let z_norm = (1.0 - theta.cos()).max(0.0);
-                p.x = cx + w * 0.78 * theta.sin();
-                p.y = cy + h * 0.24 * distance;
-                p.yaw = (theta * 0.65).clamp(-65_f32.to_radians(), 65_f32.to_radians());
-                p.roll = (distance * 6.0).clamp(-22.0, 22.0).to_radians();
-                p.depth = 0.24 * d + 0.28 * z_norm;
-                p.scale = (0.86 - 0.08 * d).max(0.42);
-                p.alpha = (1.0 / (1.0 + d * 0.34)).clamp(0.18, 1.0);
-            }
-            AltTabStyle::Fan => {
-                let angle = distance * 13_f32.to_radians();
-                let focus = (1.0 - d).clamp(0.0, 1.0);
-                let arc_r = h * 1.65;
-                p.pivot_x = w * 0.5;
-                p.pivot_y = h * 0.92;
-                p.x = cx + arc_r * angle.sin();
-                p.y = cy + h * 0.44 + arc_r * (1.0 - angle.cos()) - h * 0.18 * focus;
-                p.roll = angle;
-                p.yaw = distance.clamp(-1.0, 1.0) * 8_f32.to_radians();
-                p.depth = 0.08 * d;
-                p.scale = (0.78 + 0.16 * focus - 0.03 * d).max(0.50);
-                p.alpha = (1.0 / (1.0 + d * 0.26)).clamp(0.25, 1.0);
-            }
-            AltTabStyle::Panorama => {
-                let angle = distance * 24_f32.to_radians();
-                p.x = cx + w * 0.88 * distance;
-                p.y = cy;
-                // Concave curved gallery wall wrapping inward around the viewer.
-                p.yaw = -angle.clamp(-52_f32.to_radians(), 52_f32.to_radians());
-                p.depth = 0.06 * d;
-                p.scale = (0.86 - 0.04 * d).max(0.62);
-                p.alpha = (1.0 / (1.0 + d * 0.25)).clamp(0.35, 1.0);
-            }
-            AltTabStyle::Tunnel => {
-                if distance >= 0.0 {
-                    let swirl = distance * 22_f32.to_radians();
-                    let radius = w * 0.09 * distance;
-                    p.x = cx + radius * swirl.cos();
-                    p.y = cy + radius * swirl.sin() * 0.72;
-                    p.roll = distance * 14_f32.to_radians();
-                    p.pitch = 6_f32.to_radians() * distance.min(2.0);
-                    p.depth = 0.34 * distance;
-                    p.scale = (0.96 / (1.0 + 0.28 * distance)).max(0.28);
-                    p.alpha = (1.0 - 0.14 * distance).clamp(0.12, 1.0);
-                } else {
-                    let t = (-distance).clamp(0.0, 1.0);
-                    p.roll = -14_f32.to_radians() * t;
-                    p.depth = -0.10 * t;
-                    p.scale = 0.96 + 0.32 * t;
-                    p.alpha = (1.0 - t).clamp(0.0, 1.0);
-                }
-            }
-            AltTabStyle::Rolodex => {
-                let theta = distance * 36_f32.to_radians();
-                let z_norm = (1.0 - theta.cos()).max(0.0);
-                p.x = cx;
-                p.y = cy + h * 0.78 * theta.sin();
-                p.pitch = (-theta * 0.85).clamp(-68_f32.to_radians(), 68_f32.to_radians());
-                p.depth = 0.36 * z_norm + 0.08 * d;
-                p.scale = (0.94 - 0.14 * z_norm).max(0.45);
-                p.alpha = (1.0 - 0.28 * z_norm - 0.10 * d).clamp(0.15, 1.0);
-            }
-            AltTabStyle::Cube => {
-                let theta = distance * FRAC_PI_2;
-                let z_norm = (1.0 - theta.cos()).max(0.0);
-                p.x = cx + w * 0.48 * theta.sin();
-                p.y = cy;
-                p.yaw = theta.clamp(-84_f32.to_radians(), 84_f32.to_radians());
-                p.depth = 0.45 * z_norm;
-                p.scale = (0.96 - 0.08 * z_norm).max(0.60);
-                p.alpha = if theta.abs() > 86_f32.to_radians() {
-                    0.0
-                } else {
-                    (1.0 - 0.35 * z_norm).clamp(0.20, 1.0)
-                };
-            }
-            AltTabStyle::Sphere => {
-                let lon = distance * 32_f32.to_radians();
-                let lat = ((distance * 1.15).sin() * 24.0).to_radians() * d.min(1.0);
-                let front_z = lon.cos() * lat.cos();
-                let z_norm = (1.0 - front_z).max(0.0);
-                p.x = cx + w * 0.92 * lon.sin() * lat.cos();
-                p.y = cy + h * 0.88 * lat.sin();
-                p.yaw = (lon * 0.72).clamp(-64_f32.to_radians(), 64_f32.to_radians());
-                p.pitch = (-lat * 0.75).clamp(-48_f32.to_radians(), 48_f32.to_radians());
-                p.depth = 0.48 * z_norm + 0.05 * d;
-                p.scale = (0.86 - 0.20 * z_norm).max(0.38);
-                p.alpha = (1.0 - 0.42 * z_norm).clamp(0.18, 1.0);
-            }
-            AltTabStyle::Shuffle => {
-                if distance >= 0.0 {
-                    p.x = cx + w * 0.05 * distance;
-                    p.y = cy - h * 0.03 * distance;
-                    p.yaw = 5_f32.to_radians() * distance.min(2.0);
-                    p.roll = 2_f32.to_radians() * distance.min(3.0);
-                    p.depth = 0.14 * distance;
-                    p.scale = (0.96 - 0.05 * distance).max(0.55);
-                    p.alpha = (1.0 - 0.11 * distance).clamp(0.20, 1.0);
-                } else {
-                    let t = (-distance).clamp(0.0, 1.0);
-                    let arc = (t * PI).sin();
-                    p.x = cx - w * 0.34 * arc + w * 0.25 * t;
-                    p.y = cy - h * 0.48 * arc - h * 0.14 * t;
-                    p.pitch = -18_f32.to_radians() * arc;
-                    p.roll = -14_f32.to_radians() * arc;
-                    p.yaw = -20_f32.to_radians() * arc;
-                    p.depth = -0.08 * (1.0 - t) + 0.78 * t;
-                    p.scale = (0.96 - 0.22 * t + 0.06 * arc).max(0.45);
-                    p.alpha = (1.0 - 0.85 * t * t).clamp(0.10, 1.0);
-                }
-            }
-            AltTabStyle::Domino => {
-                p.pivot_x = w * 0.5;
-                p.pivot_y = h;
-                if distance >= 0.0 {
-                    let focus = (1.0 - distance).clamp(0.0, 1.0);
-                    p.x = cx + w * 0.09 * distance;
-                    p.y = cy + h * 0.46 - h * 0.08 * distance;
-                    p.pitch = (-20.0 * focus + 6.0 * (1.0 - focus)).to_radians();
-                    p.yaw = 10_f32.to_radians() * distance.min(2.0);
-                    p.depth = 0.18 * distance;
-                    p.scale = (0.94 - 0.06 * distance).max(0.48);
-                    p.alpha = (1.0 - 0.11 * distance).clamp(0.18, 1.0);
-                } else {
-                    let t = (-distance).clamp(0.0, 1.0);
-                    p.x = cx - w * 0.06 * t;
-                    p.y = cy + h * 0.46 + h * 0.10 * t;
-                    p.pitch = (-20.0 - 52.0 * t).to_radians();
-                    p.depth = -0.04 * t;
-                    p.scale = 0.94;
-                    p.alpha = (1.0 - t).clamp(0.0, 1.0);
-                }
-            }
-            _ => {}
+            AltTabStyle::OverviewGrid | AltTabStyle::IconStrip | AltTabStyle::RadialWheel => {}
         }
         p
     }
 
-    /// DirectComposition row-vector 4x4 projection:
-    /// `M = Translate(-pivot) * Scale * Rx(pitch) * Ry(yaw) * Rz(roll) * Perspective(focal) * Translate(x, y)`.
+    /// DirectComposition row-vector 4x4 projection around the card center:
+    /// `M = Translate(-center) * Scale * Ry(yaw) * Perspective(focal) * Translate(x, y)`.
     pub fn matrix(self, layout: Layout) -> Matrix4x4 {
         let s = self.scale.max(0.01);
         let focal = (layout.width * 1.6).max(320.0);
@@ -934,7 +476,7 @@ impl Pose {
             [1.0, 0.0, 0.0, 0.0],
             [0.0, 1.0, 0.0, 0.0],
             [0.0, 0.0, 1.0, 0.0],
-            [-self.pivot_x, -self.pivot_y, 0.0, 1.0],
+            [-layout.width * 0.5, -layout.height * 0.5, 0.0, 1.0],
         ];
         let scale = [
             [s, 0.0, 0.0, 0.0],
@@ -942,25 +484,11 @@ impl Pose {
             [0.0, 0.0, s, 0.0],
             [0.0, 0.0, 0.0, 1.0],
         ];
-        let (sp, cp) = self.pitch.sin_cos();
-        let rx = [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, cp, -sp, 0.0],
-            [0.0, sp, cp, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ];
         let (sy, cy) = self.yaw.sin_cos();
         let ry = [
             [cy, 0.0, sy, 0.0],
             [0.0, 1.0, 0.0, 0.0],
             [-sy, 0.0, cy, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ];
-        let (sr, cr) = self.roll.sin_cos();
-        let rz = [
-            [cr, sr, 0.0, 0.0],
-            [-sr, cr, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
             [0.0, 0.0, 0.0, 1.0],
         ];
         let persp = [
@@ -976,13 +504,7 @@ impl Pose {
             [self.x, self.y, 0.0, 1.0],
         ];
 
-        let m = mat_mul(
-            mat_mul(
-                mat_mul(mat_mul(mat_mul(mat_mul(t_neg, scale), rx), ry), rz),
-                persp,
-            ),
-            t_xy,
-        );
+        let m = mat_mul(mat_mul(mat_mul(mat_mul(t_neg, scale), ry), persp), t_xy);
 
         Matrix4x4 {
             M11: m[0][0],
@@ -1100,35 +622,29 @@ mod tests {
 
     #[test]
     fn grid_up_down_stepping_wraps_by_column() {
-        for style in [
-            AltTabStyle::OverviewGrid,
-            AltTabStyle::CompactGrid,
-            AltTabStyle::TitledGrid,
-            AltTabStyle::IconGrid,
-        ] {
-            // 10 items in 4 columns:
-            // row 0: 0 1 2 3
-            // row 1: 4 5 6 7
-            // row 2: 8 9
-            assert_eq!(select_for_style(style, 10, Some(0), Move::Down, 4), Some(4));
-            assert_eq!(select_for_style(style, 10, Some(4), Move::Down, 4), Some(8));
-            assert_eq!(select_for_style(style, 10, Some(8), Move::Down, 4), Some(0));
-            assert_eq!(select_for_style(style, 10, Some(6), Move::Down, 4), Some(2));
-            assert_eq!(select_for_style(style, 10, Some(2), Move::Up, 4), Some(6));
-            assert_eq!(select_for_style(style, 10, Some(0), Move::Up, 4), Some(8));
-            assert_eq!(select_for_style(style, 10, Some(5), Move::Up, 4), Some(1));
-        }
+        let style = AltTabStyle::OverviewGrid;
+        // 10 items in 4 columns:
+        // row 0: 0 1 2 3
+        // row 1: 4 5 6 7
+        // row 2: 8 9
+        assert_eq!(select_for_style(style, 10, Some(0), Move::Down, 4), Some(4));
+        assert_eq!(select_for_style(style, 10, Some(4), Move::Down, 4), Some(8));
+        assert_eq!(select_for_style(style, 10, Some(8), Move::Down, 4), Some(0));
+        assert_eq!(select_for_style(style, 10, Some(6), Move::Down, 4), Some(2));
+        assert_eq!(select_for_style(style, 10, Some(2), Move::Up, 4), Some(6));
+        assert_eq!(select_for_style(style, 10, Some(0), Move::Up, 4), Some(8));
+        assert_eq!(select_for_style(style, 10, Some(5), Move::Up, 4), Some(1));
     }
 
     #[test]
     fn perspective_is_symmetric_and_hit_testing_uses_the_projection() {
         let l = Layout::new(AltTabStyle::CoverFlow, 1920.0, 1080.0, 1.0, 7);
-        let mut previous = Pose::for_style(l, 7, 0.0);
+        let mut previous = Pose::for_style(l, 0.0);
         assert_eq!(previous.yaw, 0.0);
         assert!((previous.matrix(l).M44 - 1.0).abs() < 1e-5);
         for d in [1.0, 2.0, 3.0] {
-            let left = Pose::for_style(l, 7, -d);
-            let right = Pose::for_style(l, 7, d);
+            let left = Pose::for_style(l, -d);
+            let right = Pose::for_style(l, d);
             assert_eq!(left.yaw, -right.yaw);
             assert!((38.0..=52.0).contains(&right.yaw.to_degrees()));
             assert!(right.depth > previous.depth && right.alpha < previous.alpha);
@@ -1154,7 +670,7 @@ mod tests {
     }
 
     #[test]
-    fn all_21_styles_have_finite_matrices_bounded_counts_and_center_hit_tests() {
+    fn every_style_has_finite_matrices_bounded_counts_and_center_hit_tests() {
         for style in AltTabStyle::ALL {
             for count in [0usize, 1, 2, 7, 30] {
                 let layout = Layout::new(style, 1920.0, 1080.0, 1.25, count);
@@ -1222,30 +738,6 @@ mod tests {
                                     cy,
                                 );
                                 assert_eq!(hit, Some(selected));
-                            }
-                            AltTabStyle::VerticalList => {
-                                let (px, py, pw, _, row_h, vis) =
-                                    layout.vertical_list_metrics(count);
-                                assert!(vis <= 10);
-                                let scroll = layout.vertical_list_scroll(count, selected);
-                                let local = selected - scroll;
-                                let pad = (12.0 * layout.dpi).round();
-                                let hit = layout.vertical_list_at(
-                                    count,
-                                    selected,
-                                    px + pw * 0.5,
-                                    py + pad + (local as f32 + 0.5) * row_h,
-                                );
-                                assert_eq!(hit, Some(selected));
-                            }
-                            AltTabStyle::IconGrid => {
-                                let (start, len) = layout.grid_window(count, selected);
-                                assert!(len <= 28);
-                                let (cx, cy) = layout.icon_grid_cell_center(selected - start, len);
-                                assert_eq!(
-                                    layout.icon_grid_at(count, selected, cx, cy),
-                                    Some(selected)
-                                );
                             }
                             AltTabStyle::RadialWheel => {
                                 let (start, len) = layout.radial_window(count, selected);

@@ -392,99 +392,41 @@ pub enum AiUsageRing {
 /// Visual layout and animation style of the opt-in Alt+Tab window switcher.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AltTabStyle {
-    #[default]
-    CoverFlow,
-    FlipStack,
-    Cascade,
     ReflectiveDeck,
-    Carousel,
     OverviewGrid,
-    Helix,
-    Fan,
-    Panorama,
-    Tunnel,
-    Rolodex,
-    Cube,
-    Sphere,
-    Shuffle,
-    Domino,
-    CompactGrid,
-    TitledGrid,
     IconStrip,
-    VerticalList,
-    IconGrid,
     RadialWheel,
-    /// Unrecognised value written by another build; behaves as the default.
+    /// The default, and what any unrecognised or retired value loads as.
+    /// `serde(other)` requires it to stay the last variant.
+    #[default]
     #[serde(other)]
-    Unknown,
+    CoverFlow,
 }
 
 impl AltTabStyle {
-    pub const ALL: [Self; 21] = [
+    /// Picker order.
+    pub const ALL: [Self; 5] = [
         Self::CoverFlow,
-        Self::FlipStack,
-        Self::Cascade,
         Self::ReflectiveDeck,
-        Self::Carousel,
         Self::OverviewGrid,
-        Self::Helix,
-        Self::Fan,
-        Self::Panorama,
-        Self::Tunnel,
-        Self::Rolodex,
-        Self::Cube,
-        Self::Sphere,
-        Self::Shuffle,
-        Self::Domino,
-        Self::CompactGrid,
-        Self::TitledGrid,
         Self::IconStrip,
-        Self::VerticalList,
-        Self::IconGrid,
         Self::RadialWheel,
     ];
 
     #[must_use]
-    pub const fn resolved(self) -> Self {
-        match self {
-            Self::Unknown => Self::CoverFlow,
-            other => other,
-        }
-    }
-
-    #[must_use]
     pub const fn locale_key(self) -> &'static str {
         match self {
-            Self::CoverFlow | Self::Unknown => "AltTabStyleCoverFlow",
-            Self::FlipStack => "AltTabStyleFlipStack",
-            Self::Cascade => "AltTabStyleCascade",
+            Self::CoverFlow => "AltTabStyleCoverFlow",
             Self::ReflectiveDeck => "AltTabStyleReflectiveDeck",
-            Self::Carousel => "AltTabStyleCarousel",
             Self::OverviewGrid => "AltTabStyleOverviewGrid",
-            Self::Helix => "AltTabStyleHelix",
-            Self::Fan => "AltTabStyleFan",
-            Self::Panorama => "AltTabStylePanorama",
-            Self::Tunnel => "AltTabStyleTunnel",
-            Self::Rolodex => "AltTabStyleRolodex",
-            Self::Cube => "AltTabStyleCube",
-            Self::Sphere => "AltTabStyleSphere",
-            Self::Shuffle => "AltTabStyleShuffle",
-            Self::Domino => "AltTabStyleDomino",
-            Self::CompactGrid => "AltTabStyleCompactGrid",
-            Self::TitledGrid => "AltTabStyleTitledGrid",
             Self::IconStrip => "AltTabStyleIconStrip",
-            Self::VerticalList => "AltTabStyleVerticalList",
-            Self::IconGrid => "AltTabStyleIconGrid",
             Self::RadialWheel => "AltTabStyleRadialWheel",
         }
     }
 
     #[must_use]
     pub const fn uses_live_capture(self) -> bool {
-        !matches!(
-            self,
-            Self::IconStrip | Self::VerticalList | Self::IconGrid | Self::RadialWheel
-        )
+        !matches!(self, Self::IconStrip | Self::RadialWheel)
     }
 }
 

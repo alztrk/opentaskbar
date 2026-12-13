@@ -18,41 +18,49 @@ fn three_dimensional_alt_tab_is_opt_in_and_round_trips() {
 }
 
 #[test]
-fn alt_tab_style_round_trips_all_21_variants_and_capture_flags() {
-    assert_eq!(AltTabStyle::ALL.len(), 21);
-    let mut keys = std::collections::HashSet::new();
-    let mut live_count = 0usize;
-    let mut non_live_count = 0usize;
+fn alt_tab_style_round_trips_every_variant_and_capture_flags() {
+    assert_eq!(AltTabStyle::ALL.len(), 5);
     for style in AltTabStyle::ALL {
-        assert!(keys.insert(style.locale_key()));
         let settings = DockSettings {
             alt_tab_style: style,
             ..DockSettings::default()
         };
-        let encoded = serde_json::to_string(&settings).unwrap();
-        let restored: DockSettings = serde_json::from_str(&encoded).unwrap();
+        let json = serde_json::to_string(&settings).unwrap();
+        let restored: DockSettings = serde_json::from_str(&json).unwrap();
         assert_eq!(restored.alt_tab_style, style);
-        if style.uses_live_capture() {
-            live_count += 1;
-        } else {
-            non_live_count += 1;
-            assert!(matches!(
-                style,
-                AltTabStyle::IconStrip
-                    | AltTabStyle::VerticalList
-                    | AltTabStyle::IconGrid
-                    | AltTabStyle::RadialWheel
-            ));
-        }
+        assert_eq!(
+            style.uses_live_capture(),
+            !matches!(style, AltTabStyle::IconStrip | AltTabStyle::RadialWheel)
+        );
     }
-    assert_eq!(live_count, 17);
-    assert_eq!(non_live_count, 4);
-    let unknown: DockSettings =
-        serde_json::from_str(r#"{"AltTabStyle":"UnrecognizedFutureStyle"}"#).unwrap();
-    assert_eq!(unknown.alt_tab_style, AltTabStyle::Unknown);
-    assert_eq!(unknown.alt_tab_style.resolved(), AltTabStyle::CoverFlow);
-    assert_eq!(unknown.alt_tab_style.locale_key(), "AltTabStyleCoverFlow");
-    assert!(unknown.alt_tab_style.uses_live_capture());
+}
+
+#[test]
+fn retired_and_unknown_alt_tab_styles_load_as_cover_flow() {
+    for name in [
+        "FlipStack",
+        "Cascade",
+        "Carousel",
+        "Helix",
+        "Fan",
+        "Panorama",
+        "Tunnel",
+        "Rolodex",
+        "Cube",
+        "Sphere",
+        "Shuffle",
+        "Domino",
+        "CompactGrid",
+        "TitledGrid",
+        "VerticalList",
+        "IconGrid",
+        "Unknown",
+        "UnrecognizedFutureStyle",
+    ] {
+        let settings: DockSettings =
+            serde_json::from_str(&format!(r#"{{"AltTabStyle":"{name}"}}"#)).unwrap();
+        assert_eq!(settings.alt_tab_style, AltTabStyle::CoverFlow, "{name}");
+    }
 }
 
 fn temp_dir(name: &str) -> PathBuf {
