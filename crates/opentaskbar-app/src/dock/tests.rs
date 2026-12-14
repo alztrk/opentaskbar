@@ -5177,3 +5177,84 @@ fn exiting_slot_inserts_between_surviving_neighbors() {
     assert_eq!(exiting_insert_index(&previous, &slots(&["C"]), 1), 0);
     assert_eq!(exiting_insert_index(&previous, &slots(&["A"]), 1), 1);
 }
+
+#[test]
+fn unicode_pinned_shortcuts_keep_slot_stability_and_window_matching() {
+    let settings = DockSettings {
+        animations_enabled: true,
+        ..Default::default()
+    };
+    let pins = vec![
+        PinnedApp {
+            name: "Ðrαҡønÿεɭ".into(),
+            launch_path: r"C:\Users\Test\TaskBar\Ðrαҡønÿεɭ Shortcut.lnk".into(),
+            target_exe: Some(r"C:\Games\Ðrαҡønÿεɭ.exe".into()),
+            aumid: None,
+            icon_source: r"C:\Games\Ðrαҡønÿεɭ.exe".into(),
+        },
+        PinnedApp {
+            name: "İstanbul".into(),
+            launch_path: r"C:\Users\Test\TaskBar\İstanbul Shortcut.lnk".into(),
+            target_exe: Some(r"C:\Apps\İstanbul.exe".into()),
+            aumid: None,
+            icon_source: r"C:\Apps\İstanbul.exe".into(),
+        },
+        PinnedApp {
+            name: "Şirket Ğün".into(),
+            launch_path: r"C:\Users\Test\TaskBar\Şirket_Ğün.lnk".into(),
+            target_exe: None,
+            aumid: None,
+            icon_source: r"C:\Users\Test\TaskBar\Şirket_Ğün.lnk".into(),
+        },
+    ];
+    let running = vec![
+        flicker_window(10, r"C:\Games\ðrαҡønÿεɭ.exe"),
+        flicker_window(11, "C:\\Apps\\i\u{307}stanbul.exe"),
+        // Matches the third pin via Priority 3 fallback filename stem.
+        flicker_window(12, r"C:\Portable\şirket_ğün.exe"),
+    ];
+
+    let mut settled = build_slots_for(&pins, &running, &[], &settings);
+    assert_eq!(settled.len(), pins.len());
+    for slot in &mut settled {
+        assert!(slot.pinned);
+        assert_eq!(slot.windows.len(), 1);
+        slot.open_started = None;
+        slot.bounce_started = None;
+        slot.scale = 1.25;
+    }
+
+    let mut current = settled.clone();
+    for _ in 0..4 {
+        current = build_slots_for(&pins, &running, &current, &settings);
+        assert_eq!(current.len(), pins.len());
+        for (slot, original) in current.iter().zip(settled.iter()) {
+            assert_eq!(slot.key, original.key);
+            assert_eq!(slot.open_started, None);
+            assert_eq!(slot.bounce_started, None);
+            assert_eq!(slot.close_started, None);
+            assert!((slot.scale - 1.25).abs() < f32::EPSILON);
+            assert_eq!(slot.windows.len(), 1);
+        }
+    }
+
+    assert!(pins::spec_matches_pin(
+        &pins[0].launch_path.to_lowercase(),
+        &pins[0]
+    ));
+    assert!(pins::spec_matches_pin(&running[1].exe_path, &pins[1]));
+    assert!(!pins::spec_matches_pin(r"C:\Apps\Istanbul.exe", &pins[1]));
+    let mut lower_pin = pins[2].clone();
+    lower_pin.launch_path = lower_pin.launch_path.to_lowercase();
+    assert!(pins::pins_share_identity(&pins[2], &lower_pin));
+
+    // Saved raw executable paths must still match Unicode-lowercased `exe:` tokens.
+    assert!(layout::content_token_matches(
+        &format!("exe:{}", normalized_exe_path(r"C:\Games\Ðrαҡønÿεɭ.exe")),
+        r"C:\Games\Ðrαҡønÿεɭ.exe",
+    ));
+    assert!(layout::content_token_matches(
+        &format!("exe:{}", normalized_exe_path(r"C:\Apps\İstanbul.exe")),
+        r"C:\Apps\İstanbul.exe",
+    ));
+}
