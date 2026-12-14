@@ -432,6 +432,7 @@ fn every_shell_flyout_open_path_posts_the_anchor_request() {
         include_str!("show_desktop.rs"),
         include_str!("tray.rs"),
         include_str!("window_picker.rs"),
+        include_str!("worker_queue.rs"),
         include_str!("dcomp/chips.rs"),
         include_str!("dcomp/glass.rs"),
         include_str!("dcomp/model.rs"),
