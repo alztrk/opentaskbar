@@ -1946,6 +1946,137 @@ pub fn tracked_window_is_visible(hwnd: usize) -> bool {
     unsafe { IsWindowVisible(hwnd as HWND) != 0 }
 }
 
+/// PID half of the liveness check: false once the HWND is destroyed or recycled.
+pub fn tracked_window_is_alive(hwnd: usize, pid: u32) -> bool {
+    let mut owner = 0;
+    // SAFETY: a stale handle only makes the query fail and leaves `owner` zero.
+    unsafe { GetWindowThreadProcessId(hwnd as HWND, &raw mut owner) };
+    owner == pid
+}
+
+/// Prune policy of a tracked window: destroyed or recycled handles leave at once,
+/// a hidden but living one only after it stayed hidden for the whole grace
+/// window, so visibility flicker cannot oscillate the dock.
+pub fn hidden_window_should_leave(
+    alive: bool,
+    visible: bool,
+    hidden_since: Option<Instant>,
+    now: Instant,
+) -> bool {
+    if !alive {
+        return true;
+    }
+    !visible
+        && hidden_since
+            .is_some_and(|since| now.saturating_duration_since(since) >= WINDOW_HIDDEN_GRACE)
+}
+
+/// Applies [`hidden_window_should_leave`] to the tracked windows, keeping
+/// `hidden_since` current. Returns whether any window left.
+pub fn prune_hidden_windows(
+    windows: &mut Vec<RunningWindow>,
+    hidden_since: &mut HashMap<usize, Instant>,
+    now: Instant,
+    is_alive: impl Fn(&RunningWindow) -> bool,
+    is_visible: impl Fn(usize) -> bool,
+) -> bool {
+    let before = windows.len();
+    windows.retain(|window| {
+        let alive = is_alive(window);
+        let visible = is_visible(window.hwnd);
+        let leave = hidden_window_should_leave(
+            alive,
+            visible,
+            hidden_since.get(&window.hwnd).copied(),
+            now,
+        );
+        if alive && !visible && !leave {
+            hidden_since.entry(window.hwnd).or_insert(now);
+        } else {
+            hidden_since.remove(&window.hwnd);
+        }
+        !leave
+    });
+    windows.len() != before
+}
+
+/// Enumeration omits hidden windows, so a snapshot taken during a flicker must
+/// not drop one that is still inside its grace window.
+pub fn keep_graced_windows(
+    previous: &[RunningWindow],
+    mut stable: Vec<RunningWindow>,
+    hidden_since: &HashMap<usize, Instant>,
+    now: Instant,
+    is_alive: impl Fn(&RunningWindow) -> bool,
+    is_visible: impl Fn(usize) -> bool,
+) -> Vec<RunningWindow> {
+    for (index, old) in previous.iter().enumerate() {
+        if stable
+            .iter()
+            .any(|window| window.hwnd == old.hwnd && window.pid == old.pid)
+            || !is_alive(old)
+        {
+            continue;
+        }
+        let graced = match hidden_since.get(&old.hwnd) {
+            Some(since) => now.saturating_duration_since(*since) < WINDOW_HIDDEN_GRACE,
+            None => !is_visible(old.hwnd),
+        };
+        if graced {
+            stable.insert(index.min(stable.len()), old.clone());
+        }
+    }
+    stable
+}
+
+/// Remembers the group keys of windows that were pruned while still alive.
+pub fn record_recently_closed(
+    recent: &mut Vec<(String, Instant)>,
+    pruned_keys: impl IntoIterator<Item = String>,
+    now: Instant,
+) {
+    recent.retain(|(_, expires)| *expires > now);
+    for key in pruned_keys {
+        recent.retain(|(cached, _)| *cached != key);
+        recent.push((key, now + RECENTLY_CLOSED_TTL));
+    }
+    let excess = recent.len().saturating_sub(RECENTLY_CLOSED_CAPACITY);
+    recent.drain(..excess);
+}
+
+/// A window that returns shortly after its prune takes its place back instead of
+/// replaying the launch motion.
+pub fn restore_recently_closed(
+    previous: &[DockSlot],
+    next: &mut [DockSlot],
+    recent: &[(String, Instant)],
+    now: Instant,
+) {
+    for slot in next {
+        if slot.open_started.is_none()
+            || previous.iter().any(|old| old.key == slot.key)
+            || !recent
+                .iter()
+                .any(|(key, expires)| *key == slot.key && *expires > now)
+        {
+            continue;
+        }
+        slot.open_started = None;
+        slot.indicator_presence = 1.0;
+        slot.indicator_active = if slot.is_foreground { 1.0 } else { 0.0 };
+    }
+}
+
+/// Where an exiting slot goes: before the first slot that followed it and still
+/// exists, so it keeps the cell it occupied when the strip shrinks.
+pub fn exiting_insert_index(previous: &[DockSlot], next: &[DockSlot], old_index: usize) -> usize {
+    previous
+        .iter()
+        .skip(old_index + 1)
+        .find_map(|follower| next.iter().position(|slot| slot.key == follower.key))
+        .unwrap_or(next.len())
+}
+
 pub fn keep_closing_slots(
     previous: &[DockSlot],
     next: &mut Vec<DockSlot>,
@@ -1980,7 +2111,7 @@ pub fn keep_closing_slots(
             exiting.alert_badge = 0;
             exiting.badge = 0;
             exiting.close_started = Some(started);
-            next.insert(index.min(next.len()), exiting);
+            next.insert(exiting_insert_index(previous, next, index), exiting);
         }
     }
 }

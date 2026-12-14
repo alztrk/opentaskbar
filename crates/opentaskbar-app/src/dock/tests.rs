@@ -4973,3 +4973,206 @@ fn widget_less_docks_gate_telemetry_ticks_and_quota_alerts() {
     assert!(src.contains("state.evict_expired_genie_snapshots(Instant::now());"));
     assert!(src.contains("self.release_genie_snapshots_if_disabled();"));
 }
+
+fn flicker_window(hwnd: usize, exe: &str) -> RunningWindow {
+    RunningWindow {
+        hwnd,
+        pid: 42,
+        title: "Window".into(),
+        exe_path: exe.into(),
+        is_foreground: false,
+        aumid: String::new(),
+    }
+}
+
+/// One grace-gated reconcile with scripted visibility, as `sync_slots` runs it.
+fn flicker_reconcile(
+    windows: &mut Vec<RunningWindow>,
+    hidden_since: &mut HashMap<usize, Instant>,
+    slots: &[DockSlot],
+    hidden: Option<usize>,
+    now: Instant,
+) -> Vec<DockSlot> {
+    let visible = |hwnd| Some(hwnd) != hidden;
+    prune_hidden_windows(windows, hidden_since, now, |_| true, visible);
+    let mut next = build_slots(&[], windows, slots);
+    keep_closing_slots(slots, &mut next, now, visible);
+    next
+}
+
+#[test]
+fn hidden_window_grace_defers_prune_and_stops_flicker_churn() {
+    assert_eq!(WINDOW_HIDDEN_GRACE, layout::WINDOW_SNAPSHOT_MIN_INTERVAL);
+    let start = Instant::now();
+    let after = |ms| start + Duration::from_millis(ms);
+    let leaves =
+        |alive, visible, since, now| hidden_window_should_leave(alive, visible, since, now);
+    assert!(leaves(false, true, None, start));
+    assert!(!leaves(true, false, None, start));
+    assert!(!leaves(true, false, Some(start), after(300)));
+    assert!(!leaves(true, false, Some(start), after(700)));
+    assert!(leaves(true, false, Some(start), after(750)));
+    assert!(!leaves(true, true, Some(start), after(900)));
+
+    let mut windows = vec![flicker_window(1, r"C:\Apps\One.exe")];
+    let mut hidden_since = HashMap::new();
+    let visible = |_| true;
+    let hidden = |_| false;
+    assert!(!prune_hidden_windows(
+        &mut windows,
+        &mut hidden_since,
+        start,
+        |_| true,
+        hidden
+    ));
+    assert!(hidden_since.contains_key(&1));
+    assert!(!prune_hidden_windows(
+        &mut windows,
+        &mut hidden_since,
+        after(300),
+        |_| true,
+        visible
+    ));
+    assert!(
+        hidden_since.is_empty(),
+        "showing again clears the grace entry"
+    );
+    assert!(prune_hidden_windows(
+        &mut windows,
+        &mut hidden_since,
+        after(400),
+        |_| false,
+        visible
+    ));
+    assert!(windows.is_empty(), "destroyed windows leave at once");
+}
+
+#[test]
+fn a_snapshot_taken_while_hidden_keeps_the_window_within_grace() {
+    let start = Instant::now();
+    let previous = vec![flicker_window(1, r"C:\Apps\One.exe")];
+    let keep = |since: &HashMap<usize, Instant>, now, visible: bool| {
+        keep_graced_windows(&previous, Vec::new(), since, now, |_| true, |_| visible).len()
+    };
+    let first_seen = HashMap::from([(1, start)]);
+    assert_eq!(keep(&HashMap::new(), start, false), 1);
+    assert_eq!(
+        keep(&first_seen, start + Duration::from_millis(700), false),
+        1
+    );
+    assert_eq!(
+        keep(&first_seen, start + Duration::from_millis(700), true),
+        1
+    );
+    assert_eq!(keep(&first_seen, start + WINDOW_HIDDEN_GRACE, false), 0);
+    assert_eq!(
+        keep(&HashMap::new(), start, true),
+        0,
+        "a visible absentee follows hysteresis"
+    );
+    let dead = keep_graced_windows(
+        &previous,
+        Vec::new(),
+        &first_seen,
+        start,
+        |_| false,
+        |_| false,
+    );
+    assert!(dead.is_empty());
+}
+
+#[test]
+fn flickering_window_never_oscillates_slots() {
+    let start = Instant::now();
+    let mut windows = vec![
+        flicker_window(1, r"C:\Apps\One.exe"),
+        flicker_window(2, r"C:\Apps\Two.exe"),
+    ];
+    let mut hidden_since = HashMap::new();
+    let first = build_slots(&[], &windows, &[]);
+    let mut slots = first.clone();
+    for (ms, hidden) in [(100, None), (200, Some(1)), (800, Some(1)), (900, None)] {
+        let now = start + Duration::from_millis(ms);
+        slots = flicker_reconcile(&mut windows, &mut hidden_since, &slots, hidden, now);
+        assert_eq!(slots.len(), first.len());
+        for (slot, original) in slots.iter().zip(&first) {
+            assert_eq!(slot.key, original.key);
+            assert_eq!(slot.open_started, original.open_started);
+            assert_eq!(slot.bounce_started, original.bounce_started);
+            assert_eq!(slot.close_started, None);
+        }
+    }
+}
+
+#[test]
+fn genuinely_hidden_window_closes_once_after_grace() {
+    let start = Instant::now();
+    let mut windows = vec![flicker_window(1, r"C:\Apps\One.exe")];
+    let mut hidden_since = HashMap::new();
+    let mut slots = build_slots(&[], &windows, &[]);
+    slots = flicker_reconcile(&mut windows, &mut hidden_since, &slots, Some(1), start);
+    let gone = start + WINDOW_HIDDEN_GRACE;
+    slots = flicker_reconcile(&mut windows, &mut hidden_since, &slots, Some(1), gone);
+    assert_eq!(slots.len(), 1);
+    assert!(slots[0].is_exiting());
+    let expired = gone + slots[0].close_duration;
+    for now in [expired, expired + Duration::from_secs(1)] {
+        slots = flicker_reconcile(&mut windows, &mut hidden_since, &slots, Some(1), now);
+        assert!(slots.is_empty());
+    }
+}
+
+#[test]
+fn reappearing_window_after_recent_close_restores_without_bounce() {
+    assert_eq!(RECENTLY_CLOSED_TTL, Duration::from_secs(2));
+    let settings = DockSettings {
+        animations_enabled: true,
+        ..Default::default()
+    };
+    let start = Instant::now();
+    let window = flicker_window(1, r"C:\Apps\One.exe");
+    let windows = std::slice::from_ref(&window);
+    // A non-empty previous strip makes the newcomer a launch.
+    let other = build_slots(&[], &[flicker_window(2, r"C:\Apps\Two.exe")], &[]);
+    let born = build_slots_for(&[], windows, &other, &settings);
+    assert!(born[0].open_started.is_some());
+
+    let mut recent = Vec::new();
+    record_recently_closed(&mut recent, [born[0].key.clone()], start);
+    let mut restored = born.clone();
+    restore_recently_closed(
+        &other,
+        &mut restored,
+        &recent,
+        start + Duration::from_secs(1),
+    );
+    assert_eq!(restored[0].open_started, None);
+    assert_eq!(restored[0].indicator_presence, 1.0);
+
+    let mut late = born.clone();
+    restore_recently_closed(&other, &mut late, &recent, start + RECENTLY_CLOSED_TTL);
+    assert!(late[0].open_started.is_some());
+
+    record_recently_closed(
+        &mut recent,
+        (0..RECENTLY_CLOSED_CAPACITY * 2).map(|index| format!("exe:{index}")),
+        start,
+    );
+    assert_eq!(recent.len(), RECENTLY_CLOSED_CAPACITY);
+}
+
+#[test]
+fn exiting_slot_inserts_between_surviving_neighbors() {
+    let slots = |names: &[&str]| {
+        let windows: Vec<RunningWindow> = names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| flicker_window(index + 1, &format!(r"C:\Apps\{name}.exe")))
+            .collect();
+        build_slots(&[], &windows, &[])
+    };
+    let previous = slots(&["A", "B", "C"]);
+    assert_eq!(exiting_insert_index(&previous, &slots(&["A", "C"]), 1), 1);
+    assert_eq!(exiting_insert_index(&previous, &slots(&["C"]), 1), 0);
+    assert_eq!(exiting_insert_index(&previous, &slots(&["A"]), 1), 1);
+}
