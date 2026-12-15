@@ -478,6 +478,30 @@ pub fn run() {
             return;
         }
         enable_dpi_awareness();
+        if args
+            .iter()
+            .any(|a| a == opentaskbar_core::settings::APP_GROUP_EDITOR_ARG)
+        {
+            opentaskbar_core::log::init(opentaskbar_core::paths::rust_log_path());
+            std::panic::set_hook(Box::new(|info| {
+                let bt = std::backtrace::Backtrace::force_capture();
+                opentaskbar_core::log::error(format!("APP GROUP EDITOR PANIC: {info}\n{bt}"));
+            }));
+            let settings =
+                opentaskbar_core::settings::load_from(&opentaskbar_core::paths::settings_path());
+            opentaskbar_core::i18n::init(Some(&settings.language));
+            design::fonts::apply_settings(&settings);
+            let editor_args =
+                opentaskbar_core::settings::AppGroupEditorArgs::parse(args.iter().cloned())
+                    .unwrap_or_else(|| {
+                        opentaskbar_core::log::warn(
+                            "App group editor: malformed arguments; opening in create mode",
+                        );
+                        opentaskbar_core::settings::AppGroupEditorArgs::default()
+                    });
+            ui::settings::run_app_group_editor(editor_args);
+            return;
+        }
         if args.iter().any(|a| {
             a == ui::settings::SETTINGS_ARG
                 || a == "--settings-widget"

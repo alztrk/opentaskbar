@@ -500,7 +500,14 @@ pub(crate) fn spawn_app_group_editor(args: &opentaskbar_core::settings::AppGroup
         .args(args.to_args())
         .spawn()
     {
-        Ok(_) => {}
+        Ok(child) => {
+            // The dock owns the foreground after the menu click; hand that
+            // right to the editor so its window opens focused.
+            // SAFETY: plain Win32 call with a process id; no pointers.
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(child.id());
+            }
+        }
         Err(error) => {
             opentaskbar_core::log::error(format!("Cannot open app group editor: {error}"));
         }
