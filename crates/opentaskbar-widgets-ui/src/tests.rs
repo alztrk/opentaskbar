@@ -3271,20 +3271,32 @@ fn analytics_widgets_render_chips_island_details_and_flyouts_from_cached_data() 
         )));
     }
 
-    // DataFast and Dub flyouts include daily breakdown chart when daily points are cached.
+    // DataFast and Dub flyouts include a daily BarChart and ShareBarRow breakdown when daily points are cached.
     let df_flyout = runtime.build_analytics_spec("dev_datafast", &settings, true);
     assert!(
         df_flyout
             .blocks
             .iter()
-            .any(|b| matches!(b, FlyoutBlock::Chart { .. }))
+            .any(|b| matches!(b, FlyoutBlock::BarChart { .. }))
+    );
+    assert!(
+        df_flyout
+            .blocks
+            .iter()
+            .any(|b| matches!(b, FlyoutBlock::ShareBarRow { .. }))
     );
     let dub_flyout = runtime.build_analytics_spec("dev_dub", &settings, true);
     assert!(
         dub_flyout
             .blocks
             .iter()
-            .any(|b| matches!(b, FlyoutBlock::Chart { .. }))
+            .any(|b| matches!(b, FlyoutBlock::BarChart { .. }))
+    );
+    assert!(
+        dub_flyout
+            .blocks
+            .iter()
+            .any(|b| matches!(b, FlyoutBlock::ShareBarRow { .. }))
     );
 }
 
@@ -4026,7 +4038,7 @@ fn analytics_flyouts_attach_brand_headers_and_structured_blocks() {
         );
         assert!(spec.blocks.iter().any(|block| matches!(
             block,
-            FlyoutBlock::Chart { accent, .. } if *accent == kind.accent(true)
+            FlyoutBlock::BarChart { accent, .. } if *accent == kind.accent(true)
         )));
         // Clean action footer: refresh leads once an API key is saved, and Settings leads
         // until then; the dashboard sits beside the leading action in both states.
@@ -4653,4 +4665,704 @@ fn storage_island_card_includes_explorer_and_disk_cleanup_actions() {
     assert_eq!(action_ids, vec!["explorer", "disk_cleanup"]);
     assert_eq!(spec.actions[0].label, loc::t("OpenFileExplorer"));
     assert_eq!(spec.actions[1].label, loc::t("StorageDiskCleanup"));
+}
+
+#[test]
+fn weather_flyout_renders_hourly_strip_daily_range_rows_and_failure_banner() {
+    let settings = DockSettings::default();
+    let cache = telemetry::WeatherCache {
+        city: "Izmir".to_owned(),
+        temp_c: "22°".to_owned(),
+        temp_c_val: Some(22.0),
+        feels_like: "21°".to_owned(),
+        feels_like_c_val: Some(21.0),
+        condition: "Light rain".to_owned(),
+        kind: telemetry::WeatherKind::Rain,
+        humidity: "68%".to_owned(),
+        wind: "14 km/h".to_owned(),
+        wind_kmh_val: Some(14.0),
+        hourly: vec![
+            telemetry::WeatherHourlyPoint {
+                hour_label: "14:00".to_owned(),
+                temp_c: 22.0,
+                kind: telemetry::WeatherKind::Rain,
+                precip_prob: Some(60),
+            },
+            telemetry::WeatherHourlyPoint {
+                hour_label: "15:00".to_owned(),
+                temp_c: 21.0,
+                kind: telemetry::WeatherKind::Cloudy,
+                precip_prob: Some(30),
+            },
+            telemetry::WeatherHourlyPoint {
+                hour_label: "16:00".to_owned(),
+                temp_c: 19.0,
+                kind: telemetry::WeatherKind::Clear,
+                precip_prob: Some(0),
+            },
+        ],
+        forecast_days: vec![
+            ("Tue".to_owned(), "Rain".to_owned(), "16° / 23°".to_owned()),
+            ("Wed".to_owned(), "Clear".to_owned(), "15° / 25°".to_owned()),
+        ],
+        forecast_hi_lo_c: vec![(Some(23.0), Some(16.0)), (Some(25.0), Some(15.0))],
+        forecast_kinds: vec![telemetry::WeatherKind::Rain, telemetry::WeatherKind::Clear],
+        fetch_failed: true,
+        last_fetch: Some(std::time::Instant::now()),
+        ..Default::default()
+    };
+
+    let spec = WidgetRuntime::weather_spec(&cache, &settings, true);
+    assert!(
+        spec.blocks
+            .iter()
+            .any(|b| matches!(b, FlyoutBlock::HourlyStrip(items) if items.len() == 3))
+    );
+    let daily_rows = spec
+        .blocks
+        .iter()
+        .filter(|b| matches!(b, FlyoutBlock::DailyRangeRow { .. }))
+        .count();
+    assert_eq!(daily_rows, 2);
+    assert!(spec.blocks.iter().any(|b| matches!(
+        b,
+        FlyoutBlock::StateBanner {
+            kind: opentaskbar_ui::flyout::FlyoutStateKind::Stale,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn currency_converter_formats_forward_and_swapped_rates_and_builds_controls() {
+    let display = currency::CurrencyDisplay {
+        pair: "USD/EUR".to_owned(),
+        base: "USD".to_owned(),
+        quote: "EUR".to_owned(),
+        rate: Some("0.9200".to_owned()),
+        rate_value: Some(0.92),
+        change: Some("+0.42%".to_owned()),
+        change_positive: true,
+        stale: true,
+        status_key: "CurrencyStatusStale",
+        published_on: Some("2026-01-15".to_owned()),
+        high_30d: Some("0.9250".to_owned()),
+        low_30d: Some("0.9120".to_owned()),
+        history: vec![Some(0.915), Some(0.918), Some(0.92)],
+    };
+    assert_eq!(
+        currency::format_converted_currency("100", display.rate_value, false, "USD", "EUR"),
+        "92.00 EUR"
+    );
+    assert_eq!(
+        currency::format_converted_currency("92", display.rate_value, true, "USD", "EUR"),
+        "100.00 USD"
+    );
+    assert_eq!(
+        currency::format_converted_currency("12,5", display.rate_value, false, "USD", "EUR"),
+        "11.50 EUR"
+    );
+
+    let spec = WidgetRuntime::currency_spec_with_converter(&display, true, "100", false);
+    assert!(spec.blocks.iter().any(|b| matches!(
+        b,
+        FlyoutBlock::TextInput { id, .. } if *id == currency::CURRENCY_INPUT_AMOUNT
+    )));
+    assert!(spec.blocks.iter().any(|b| matches!(
+        b,
+        FlyoutBlock::ButtonBar(btns) if btns.iter().any(|btn| btn.id == currency::CURRENCY_ACTION_SWAP)
+    )));
+    assert!(spec.blocks.iter().any(|b| matches!(
+        b,
+        FlyoutBlock::StateBanner {
+            kind: opentaskbar_ui::flyout::FlyoutStateKind::Stale,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn stock_and_crypto_flyouts_expose_mode_controls_and_status_banners() {
+    let crypto_display = crypto::CryptoDisplay {
+        symbol: "BTC".to_owned(),
+        pinned_symbol: "BTC".to_owned(),
+        pair: "BTC/USD".to_owned(),
+        price: Some("$84,250".to_owned()),
+        high_price: Some("$85,100".to_owned()),
+        low_price: Some("$81,920".to_owned()),
+        change: Some("+2.84%".to_owned()),
+        change_positive: true,
+        stale: false,
+        status_key: "CryptoStatusAvailable",
+        period_label: "24H".to_owned(),
+        as_of: Some("Just now".to_owned()),
+        history: vec![Some(82_100.0), Some(83_400.0), Some(84_250.0)],
+        watchlist: vec![crypto::CryptoAssetDisplay {
+            symbol: "ETH".to_owned(),
+            pair: "ETH/USD".to_owned(),
+            price: Some("$3,120".to_owned()),
+            change: Some("-0.94%".to_owned()),
+            change_positive: Some(false),
+            day_change: Some("-0.94%".to_owned()),
+            status_key: "CryptoStatusAvailable",
+        }],
+    };
+    let crypto_spec = WidgetRuntime::crypto_spec_with_period(&crypto_display, true, 24);
+    assert!(crypto_spec.blocks.iter().any(|b| matches!(
+        b,
+        FlyoutBlock::ButtonBar(btns) if btns.len() == 3 && btns[1].primary
+    )));
+    assert!(
+        crypto_spec
+            .blocks
+            .iter()
+            .any(|b| matches!(b, FlyoutBlock::QuoteRow { .. }))
+    );
+
+    let unconfigured_stock = stock_market::StockMarketDisplay {
+        symbol: "INDEXA".to_owned(),
+        exchange: "US".to_owned(),
+        currency: Some("USD".to_owned()),
+        price: None,
+        last_trade: None,
+        previous_close: None,
+        change: None,
+        change_positive: true,
+        freshness: None,
+        stale: false,
+        status_key: "StockMarketNotConfigured",
+        period: opentaskbar_core::settings::StockMarketPeriod::Day,
+        candles: Vec::new(),
+    };
+    let stock_line = WidgetRuntime::stock_market_spec_with_mode(&unconfigured_stock, true, false);
+    assert!(stock_line.blocks.iter().any(|b| matches!(
+        b,
+        FlyoutBlock::StateBanner {
+            kind: opentaskbar_ui::flyout::FlyoutStateKind::Unconfigured,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn email_disclosure_rows_toggle_expanded_state() {
+    let rt = WidgetRuntime::default();
+    let settings = DockSettings::default();
+    let display = email::EmailActivityDisplay {
+        total_unread: Some(3),
+        accounts: vec![telemetry::EmailAccountSnapshot {
+            address: "user@example.com".to_owned(),
+            provider: telemetry::EmailProvider::Generic,
+            unread_count: Some(3),
+            state: telemetry::EmailAccountState::Available,
+            stale: false,
+        }],
+        state_key: "EmailAvailable",
+        stale: false,
+    };
+    let collapsed = rt.email_activity_spec_with_expanded("email", &display, &settings, true, None);
+    assert!(collapsed.blocks.iter().any(|b| matches!(
+        b,
+        FlyoutBlock::DisclosureRow {
+            id: 100,
+            expanded: false,
+            ..
+        }
+    )));
+    let expanded =
+        rt.email_activity_spec_with_expanded("email", &display, &settings, true, Some(0));
+    assert!(expanded.blocks.iter().any(|b| matches!(
+        b,
+        FlyoutBlock::DisclosureRow {
+            id: 100,
+            expanded: true,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn git_status_flyout_renders_callout_for_commit_and_empty_banner_when_unconfigured() {
+    let rt = WidgetRuntime::default();
+    let settings = DockSettings::default();
+    let empty_display = git_status::GitStatusDisplay {
+        state_key: "GitStatusChooseRepository",
+        ..Default::default()
+    };
+    let empty_spec = rt.git_status_spec(&empty_display, &settings, true);
+    assert!(empty_spec.blocks.iter().any(|b| matches!(
+        b,
+        FlyoutBlock::StateBanner {
+            kind: opentaskbar_ui::flyout::FlyoutStateKind::Unconfigured,
+            ..
+        }
+    )));
+
+    let populated_display = git_status::GitStatusDisplay {
+        repository_name: Some("workspace".to_owned()),
+        branch: Some("main".to_owned()),
+        ahead: Some(2),
+        behind: Some(0),
+        changed_files: Some(3),
+        last_commit_sha: Some("a1b2c3d".to_owned()),
+        last_commit_subject: Some("Refine layout geometry".to_owned()),
+        state_key: "GitStatusAvailable",
+        stale: false,
+    };
+    let populated = rt.git_status_spec(&populated_display, &settings, true);
+    assert!(
+        populated
+            .blocks
+            .iter()
+            .any(|b| matches!(b, FlyoutBlock::Callout { .. }))
+    );
+}
+
+#[test]
+fn dump_lead_d_flyout_pngs_when_requested() {
+    let Some(out_dir) = std::env::var_os("OPENTASKBAR_DUMP_FLYOUT_PNGS") else {
+        return;
+    };
+    let out_path = std::path::PathBuf::from(out_dir);
+    std::fs::create_dir_all(&out_path).expect("create flyout png output dir");
+
+    let save_spec = |name: &str, spec: &opentaskbar_ui::flyout::FlyoutSpec, is_dark: bool| {
+        let (w, h, bgra) = opentaskbar_ui::flyout::render_flyout_spec_offscreen(spec, is_dark, 1.0)
+            .unwrap_or_else(|| panic!("offscreen render failed for {name}"));
+        let mut rgba = Vec::with_capacity(bgra.len());
+        for px in bgra.as_chunks::<4>().0 {
+            let a = px[3];
+            let (r, g, b) = if a == 0 {
+                (0, 0, 0)
+            } else if a == 255 {
+                (px[2], px[1], px[0])
+            } else {
+                let af = f32::from(a);
+                (
+                    ((f32::from(px[2]) * 255.0) / af).min(255.0) as u8,
+                    ((f32::from(px[1]) * 255.0) / af).min(255.0) as u8,
+                    ((f32::from(px[0]) * 255.0) / af).min(255.0) as u8,
+                )
+            };
+            rgba.extend_from_slice(&[r, g, b, 255]);
+        }
+        let img = image::RgbaImage::from_raw(w, h, rgba).expect("valid rgba buffer");
+        let suffix = if is_dark { "dark" } else { "light" };
+        img.save(out_path.join(format!("{name}-{suffix}.png")))
+            .expect("save png");
+    };
+
+    let rt = WidgetRuntime::default();
+    let settings = DockSettings::default();
+
+    // 1. Weather (rain atmosphere + hourly strip + 5-day shared-scale ranges)
+    let weather_cache = telemetry::WeatherCache {
+        city: "Coastal Harbor".to_owned(),
+        temp_c: "19°".to_owned(),
+        temp_c_val: Some(19.0),
+        feels_like: "18°".to_owned(),
+        feels_like_c_val: Some(18.0),
+        condition: "Light rain".to_owned(),
+        kind: telemetry::WeatherKind::Rain,
+        humidity: "74%".to_owned(),
+        wind: "16 km/h".to_owned(),
+        wind_kmh_val: Some(16.0),
+        today_range: "14° / 20°".to_owned(),
+        today_hi_c: Some(20.0),
+        today_lo_c: Some(14.0),
+        last_fetch: Some(std::time::Instant::now()),
+        hourly: vec![
+            telemetry::WeatherHourlyPoint {
+                hour_label: "14:00".to_owned(),
+                temp_c: 19.0,
+                kind: telemetry::WeatherKind::Rain,
+                precip_prob: Some(70),
+            },
+            telemetry::WeatherHourlyPoint {
+                hour_label: "15:00".to_owned(),
+                temp_c: 18.0,
+                kind: telemetry::WeatherKind::Rain,
+                precip_prob: Some(55),
+            },
+            telemetry::WeatherHourlyPoint {
+                hour_label: "16:00".to_owned(),
+                temp_c: 18.0,
+                kind: telemetry::WeatherKind::Cloudy,
+                precip_prob: Some(30),
+            },
+            telemetry::WeatherHourlyPoint {
+                hour_label: "17:00".to_owned(),
+                temp_c: 17.0,
+                kind: telemetry::WeatherKind::Cloudy,
+                precip_prob: Some(15),
+            },
+            telemetry::WeatherHourlyPoint {
+                hour_label: "18:00".to_owned(),
+                temp_c: 16.0,
+                kind: telemetry::WeatherKind::Clear,
+                precip_prob: Some(0),
+            },
+            telemetry::WeatherHourlyPoint {
+                hour_label: "19:00".to_owned(),
+                temp_c: 15.0,
+                kind: telemetry::WeatherKind::Clear,
+                precip_prob: Some(0),
+            },
+        ],
+        forecast_days: vec![
+            ("Tue".to_owned(), "Rain".to_owned(), "14° / 20°".to_owned()),
+            (
+                "Wed".to_owned(),
+                "Cloudy".to_owned(),
+                "13° / 22°".to_owned(),
+            ),
+            ("Thu".to_owned(), "Clear".to_owned(), "15° / 24°".to_owned()),
+            ("Fri".to_owned(), "Clear".to_owned(), "16° / 25°".to_owned()),
+            ("Sat".to_owned(), "Storm".to_owned(), "12° / 19°".to_owned()),
+        ],
+        forecast_hi_lo_c: vec![
+            (Some(20.0), Some(14.0)),
+            (Some(22.0), Some(13.0)),
+            (Some(24.0), Some(15.0)),
+            (Some(25.0), Some(16.0)),
+            (Some(19.0), Some(12.0)),
+        ],
+        forecast_kinds: vec![
+            telemetry::WeatherKind::Rain,
+            telemetry::WeatherKind::Cloudy,
+            telemetry::WeatherKind::Clear,
+            telemetry::WeatherKind::Clear,
+            telemetry::WeatherKind::Storm,
+        ],
+        ..Default::default()
+    };
+    let weather_spec_dark = WidgetRuntime::weather_spec(&weather_cache, &settings, true);
+    save_spec("01-weather", &weather_spec_dark, true);
+    let weather_spec_light = WidgetRuntime::weather_spec(&weather_cache, &settings, false);
+    save_spec("01-weather", &weather_spec_light, false);
+
+    // 2. Crypto
+    let crypto_display = crypto::CryptoDisplay {
+        symbol: "BTC".to_owned(),
+        pinned_symbol: "BTC".to_owned(),
+        pair: "BTC/USD".to_owned(),
+        price: Some("$84,250.40".to_owned()),
+        high_price: Some("$85,100.00".to_owned()),
+        low_price: Some("$81,920.00".to_owned()),
+        change: Some("+2.84%".to_owned()),
+        change_positive: true,
+        stale: false,
+        status_key: "CryptoStatusAvailable",
+        period_label: "24H".to_owned(),
+        as_of: Some("2m ago".to_owned()),
+        history: vec![
+            Some(82_100.0),
+            Some(82_450.0),
+            Some(82_900.0),
+            Some(83_400.0),
+            Some(83_120.0),
+            Some(83_880.0),
+            Some(84_250.4),
+        ],
+        watchlist: vec![
+            crypto::CryptoAssetDisplay {
+                symbol: "ETH".to_owned(),
+                pair: "ETH/USD".to_owned(),
+                price: Some("$3,120.15".to_owned()),
+                change: Some("-0.94%".to_owned()),
+                change_positive: Some(false),
+                day_change: Some("-0.94%".to_owned()),
+                status_key: "CryptoStatusAvailable",
+            },
+            crypto::CryptoAssetDisplay {
+                symbol: "SOL".to_owned(),
+                pair: "SOL/USD".to_owned(),
+                price: Some("$168.50".to_owned()),
+                change: Some("+4.12%".to_owned()),
+                change_positive: Some(true),
+                day_change: Some("+4.12%".to_owned()),
+                status_key: "CryptoStatusAvailable",
+            },
+        ],
+    };
+    let crypto_spec = WidgetRuntime::crypto_spec_with_period(&crypto_display, true, 24);
+    save_spec("02-crypto", &crypto_spec, true);
+
+    // 3. Currency
+    let currency_display = currency::CurrencyDisplay {
+        pair: "USD/EUR".to_owned(),
+        base: "USD".to_owned(),
+        quote: "EUR".to_owned(),
+        rate: Some("0.9214".to_owned()),
+        rate_value: Some(0.9214),
+        change: Some("+0.38%".to_owned()),
+        change_positive: true,
+        stale: false,
+        status_key: "CurrencyStatusAvailable",
+        published_on: Some("2026-01-15".to_owned()),
+        high_30d: Some("0.9255".to_owned()),
+        low_30d: Some("0.9162".to_owned()),
+        history: vec![
+            Some(0.9175),
+            Some(0.9190),
+            Some(0.9182),
+            Some(0.9204),
+            Some(0.9218),
+            Some(0.9214),
+        ],
+    };
+    let currency_spec =
+        WidgetRuntime::currency_spec_with_converter(&currency_display, true, "250", false);
+    save_spec("03-currency", &currency_spec, true);
+
+    // 4. Stock Market (Line + Candlestick)
+    let stock_display = stock_market::StockMarketDisplay {
+        symbol: "INDEXA".to_owned(),
+        exchange: "US".to_owned(),
+        currency: Some("USD".to_owned()),
+        price: Some("$214.85".to_owned()),
+        last_trade: Some("$214.80".to_owned()),
+        previous_close: Some("$211.42".to_owned()),
+        change: Some("+1.62%".to_owned()),
+        change_positive: true,
+        freshness: Some("1m ago".to_owned()),
+        stale: false,
+        status_key: "StockMarketStatusAvailable",
+        period: opentaskbar_core::settings::StockMarketPeriod::Day,
+        candles: vec![
+            telemetry::StockCandle {
+                timestamp_unix: 1_700_000_000,
+                open: 211.4,
+                high: 213.2,
+                low: 211.1,
+                close: 212.8,
+            },
+            telemetry::StockCandle {
+                timestamp_unix: 1_700_003_600,
+                open: 212.8,
+                high: 214.0,
+                low: 212.2,
+                close: 213.5,
+            },
+            telemetry::StockCandle {
+                timestamp_unix: 1_700_007_200,
+                open: 213.5,
+                high: 214.6,
+                low: 212.9,
+                close: 213.1,
+            },
+            telemetry::StockCandle {
+                timestamp_unix: 1_700_010_800,
+                open: 213.1,
+                high: 215.4,
+                low: 213.0,
+                close: 214.9,
+            },
+            telemetry::StockCandle {
+                timestamp_unix: 1_700_014_400,
+                open: 214.9,
+                high: 216.4,
+                low: 214.2,
+                close: 214.85,
+            },
+        ],
+    };
+    let stock_line = WidgetRuntime::stock_market_spec_with_mode(&stock_display, true, false);
+    save_spec("04-stockmarket-line", &stock_line, true);
+    let stock_candle = WidgetRuntime::stock_market_spec_with_mode(&stock_display, true, true);
+    save_spec("04-stockmarket-candle", &stock_candle, true);
+
+    // 5. Awake
+    let awake_snap = awake::AwakeSnapshot {
+        mood: opentaskbar_ui::atmosphere::CaffeineMood::ActiveTimed,
+        remaining_secs: Some(2_730),
+        preset_minutes: Some(60),
+        keep_display: true,
+        default_minutes: 60,
+    };
+    let awake_spec = awake::build_awake_flyout(&awake_snap, true);
+    save_spec("05-awake", &awake_spec, true);
+
+    // 6. Keyboard
+    let kb_spec = opentaskbar_ui::flyout::FlyoutSpec {
+        atmosphere: None,
+        title: String::new(),
+        subtitle: None,
+        width_dips: 296.0,
+        blocks: vec![
+            FlyoutBlock::HeroHeader {
+                glyph: 0xE765,
+                glyph_color: (96, 165, 250),
+                title: loc::t("WidgetKeyboardLayout"),
+                subtitle: None,
+                right_value: Some("EN".to_owned()),
+            },
+            FlyoutBlock::ActionRow {
+                id: 1,
+                title: "English (US)".to_owned(),
+                subtitle: Some("US".to_owned()),
+                badge: Some("✓".to_owned()),
+                icon: None,
+                destructive: false,
+            },
+            FlyoutBlock::ActionRow {
+                id: 2,
+                title: "Turkish Q".to_owned(),
+                subtitle: Some("TR".to_owned()),
+                badge: None,
+                icon: None,
+                destructive: false,
+            },
+        ],
+    };
+    save_spec("06-keyboard", &kb_spec, true);
+
+    // 7. Git Status
+    let git_display = git_status::GitStatusDisplay {
+        repository_name: Some("core-workspace".to_owned()),
+        branch: Some("feat/ui-motion".to_owned()),
+        ahead: Some(3),
+        behind: Some(1),
+        changed_files: Some(4),
+        last_commit_sha: Some("c9e4f12".to_owned()),
+        last_commit_subject: Some(
+            "Add shared flyout height transitions and tabular figures".to_owned(),
+        ),
+        state_key: "GitStatusAvailable",
+        stale: false,
+    };
+    let git_spec = rt.git_status_spec(&git_display, &settings, true);
+    save_spec("07-gitstatus", &git_spec, true);
+
+    // 8. GitHub Activity (Heatmap + Repo PR/Issue/Review)
+    let mut gh_blocks = Vec::new();
+    let gh_data = telemetry::DeveloperData::GitHubActivity {
+        login: "maintainer".to_owned(),
+        today: 6,
+        week: 28,
+        month: 112,
+        year: 1_240,
+        streak: 19,
+        dock_cells: [2; telemetry::HEATMAP_DOCK_DAYS],
+        flyout_cells: (0..telemetry::HEATMAP_FLYOUT_DAYS)
+            .map(|i| ((i * 3 + 1) % 5) as u8)
+            .collect(),
+        island_cells: vec![2; telemetry::HEATMAP_ISLAND_DAYS],
+        island_start_day: 20_000,
+    };
+    developer::build_flyout_blocks(
+        &gh_data,
+        developer::DeveloperFlyoutState::default(),
+        &mut gh_blocks,
+    );
+    let gh_heatmap_spec = opentaskbar_ui::flyout::FlyoutSpec {
+        atmosphere: None,
+        title: "GitHub".to_owned(),
+        subtitle: None,
+        width_dips: 364.0,
+        blocks: gh_blocks,
+    };
+    save_spec("08-githubactivity-heatmap", &gh_heatmap_spec, true);
+
+    let gh_repo_display = github_activity::GitHubActivityDisplay {
+        repository: Some("org/core-app".to_owned()),
+        account_login: Some("maintainer".to_owned()),
+        open_pull_requests: Some(5),
+        open_issues: Some(14),
+        reviews_requested: Some(2),
+        pull_requests: vec![telemetry::GitHubItemSummary {
+            number: 412,
+            title: "Refactor shared animation easing".to_owned(),
+            html_url: "https://github.com/org/core-app/pull/412".to_owned(),
+        }],
+        issues: vec![telemetry::GitHubItemSummary {
+            number: 409,
+            title: "Fix high-DPI chart stroke alignment".to_owned(),
+            html_url: "https://github.com/org/core-app/issues/409".to_owned(),
+        }],
+        reviews: vec![],
+        latest_workflow: None,
+        state_key: "GitHubActivityAvailable",
+        stale: false,
+    };
+    let gh_repo_spec = rt.github_activity_spec(&gh_repo_display, &settings, true);
+    save_spec("08-githubactivity-repo", &gh_repo_spec, true);
+
+    // 9. Email (one expanded DisclosureRow)
+    let email_display = email::EmailActivityDisplay {
+        total_unread: Some(5),
+        accounts: vec![
+            telemetry::EmailAccountSnapshot {
+                address: "work@example.com".to_owned(),
+                provider: telemetry::EmailProvider::Generic,
+                unread_count: Some(5),
+                state: telemetry::EmailAccountState::Available,
+                stale: false,
+            },
+            telemetry::EmailAccountSnapshot {
+                address: "alerts@example.org".to_owned(),
+                provider: telemetry::EmailProvider::Generic,
+                unread_count: Some(0),
+                state: telemetry::EmailAccountState::Available,
+                stale: false,
+            },
+        ],
+        state_key: "EmailAvailable",
+        stale: false,
+    };
+    let email_spec =
+        rt.email_activity_spec_with_expanded("email", &email_display, &settings, true, Some(0));
+    save_spec("09-email", &email_spec, true);
+
+    // 10. Analytics
+    {
+        let mut an = rt.analytics.lock().expect("analytics lock");
+        an.providers.insert(
+            "dev_datafast",
+            telemetry::AnalyticsSnapshot {
+                primary_count: Some(14_820),
+                secondary_count: Some(3_410),
+                trend_pct: Some(12.4),
+                secondary_trend_pct: Some(8.2),
+                daily: vec![
+                    telemetry::AnalyticsDailyPoint {
+                        date: "2026-01-09".to_owned(),
+                        count: 1_840,
+                    },
+                    telemetry::AnalyticsDailyPoint {
+                        date: "2026-01-10".to_owned(),
+                        count: 2_120,
+                    },
+                    telemetry::AnalyticsDailyPoint {
+                        date: "2026-01-11".to_owned(),
+                        count: 2_490,
+                    },
+                    telemetry::AnalyticsDailyPoint {
+                        date: "2026-01-12".to_owned(),
+                        count: 2_310,
+                    },
+                    telemetry::AnalyticsDailyPoint {
+                        date: "2026-01-13".to_owned(),
+                        count: 2_890,
+                    },
+                    telemetry::AnalyticsDailyPoint {
+                        date: "2026-01-14".to_owned(),
+                        count: 1_620,
+                    },
+                    telemetry::AnalyticsDailyPoint {
+                        date: "2026-01-15".to_owned(),
+                        count: 1_550,
+                    },
+                ],
+                loading: false,
+                error: None,
+                last_fetched: Some(std::time::Instant::now()),
+                next_retry_at: None,
+                config_fingerprint: String::new(),
+                generation: 1,
+            },
+        );
+    }
+    let analytics_spec = rt.build_analytics_spec("dev_datafast", &settings, true);
+    save_spec("10-analytics", &analytics_spec, true);
 }

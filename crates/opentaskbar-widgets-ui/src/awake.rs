@@ -365,43 +365,45 @@ pub fn build_awake_flyout(snapshot: &AwakeSnapshot, is_dark: bool) -> FlyoutSpec
             FlyoutButton::new(id, duration_label(u64::from(minutes)), minutes == selected)
         })
         .collect();
+    let mut blocks = vec![
+        FlyoutBlock::HeroHeader {
+            glyph: AWAKE_GLYPH,
+            glyph_color: mood_accent(mood, is_dark),
+            title: loc::t("WidgetAwake"),
+            subtitle: Some(status_badge(snapshot)),
+            right_value: Some(
+                remaining_label(snapshot).unwrap_or_else(|| loc::t("AwakeRemainingOff")),
+            ),
+        },
+        FlyoutBlock::ButtonBar(presets),
+        FlyoutBlock::BadgeRow {
+            id: if snapshot.keep_display {
+                AWAKE_ACTION_SYSTEM_ONLY
+            } else {
+                AWAKE_ACTION_KEEP_DISPLAY
+            },
+            code: if snapshot.keep_display {
+                "\u{E7F4}".to_owned()
+            } else {
+                "\u{E708}".to_owned()
+            },
+            title: loc::t("AwakeKeepDisplay"),
+            active: snapshot.keep_display,
+        },
+        FlyoutBlock::Separator,
+        FlyoutBlock::ButtonBar(primary),
+    ];
+    if active {
+        blocks.push(FlyoutBlock::MetricTiles(
+            status_tiles(snapshot).into_iter().take(2).collect(),
+        ));
+    }
     FlyoutSpec {
         atmosphere: Some(SurfaceAtmosphere::Caffeine(mood)),
         title: String::new(),
         subtitle: None,
         width_dips: 318.0,
-        blocks: vec![
-            FlyoutBlock::HeroHeader {
-                glyph: AWAKE_GLYPH,
-                glyph_color: mood_accent(mood, is_dark),
-                title: loc::t("WidgetAwake"),
-                subtitle: Some(status_badge(snapshot)),
-                right_value: Some(
-                    remaining_label(snapshot).unwrap_or_else(|| loc::t("AwakeRemainingOff")),
-                ),
-            },
-            FlyoutBlock::ButtonBar(primary),
-            FlyoutBlock::Separator,
-            FlyoutBlock::ButtonBar(presets),
-            FlyoutBlock::MetricTiles(status_tiles(snapshot)),
-            FlyoutBlock::IconToggleGrid(vec![
-                (
-                    AWAKE_ACTION_KEEP_DISPLAY,
-                    0xE7F4,
-                    loc::t("AwakeKeepDisplay"),
-                    loc::t("AwakeDisplayKeptOn"),
-                    snapshot.keep_display,
-                ),
-                (
-                    AWAKE_ACTION_SYSTEM_ONLY,
-                    0xE708,
-                    loc::t("AwakeSystemOnly"),
-                    loc::t("AwakeDisplayMayDim"),
-                    !snapshot.keep_display,
-                ),
-            ]),
-            FlyoutBlock::Note(loc::t("AwakeMiddleClickHint")),
-        ],
+        blocks,
     }
 }
 

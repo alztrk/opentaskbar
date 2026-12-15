@@ -699,7 +699,8 @@
     "PeriodProgressChipMode": "停靠列顯示",
     "PeriodProgressChipModeBoth": "進度條與百分比",
     "PeriodProgressChipModeBar": "僅進度條",
-    "PeriodProgressChipModePercent": "僅百分比"
+    "PeriodProgressChipModePercent": "僅百分比",
+    "KeyboardNoLayouts": "未偵測到鍵盤配置"
   },
   "widgets": {
     "IslandDoNotDisturb": "è«å¿ææ¾",
@@ -1440,7 +1441,24 @@
     "EmailGoToSettings": "前往設定 →",
     "EmailInboxFolder": "收件匣",
     "SocialFollowerTokenLabel": "API 權杖",
-    "SocialFollowerTokenPlaceholder": "輸入 API 權杖"
+    "SocialFollowerTokenPlaceholder": "輸入 API 權杖",
+    "CurrencyConvertAmount": "金額",
+    "CurrencySwapDirection": "交換",
+    "CurrencyConvertedResult": "已換算",
+    "StockChartLine": "折線",
+    "StockChartCandle": "K線",
+    "StockDayRange": "日內區間",
+    "StockPeriodToday": "今天",
+    "StockPeriodPastWeek": "過去一週",
+    "StockPeriodPastMonth": "過去一個月",
+    "StockPeriodPastYear": "過去一年",
+    "CryptoPeriodHourShort": "1小時",
+    "CryptoPeriodDayShort": "24小時",
+    "CryptoPeriodWeekShort": "7天",
+    "GitStatusAheadBehind": "領先 / 落後",
+    "DeveloperLastWeeksCount": "最近 {0} 週",
+    "DeveloperContributionsTotal": "{0} 次貢獻",
+    "EmailInboxDetails": "帳戶詳情"
   },
   "common": {
     "SearchButtonColor": "搜尋圖示顏色",
@@ -1540,7 +1558,10 @@
     "ErrorPinBackgroundTargetEmpty": "無法釘選背景應用程式。釘選目標是空的。",
     "ErrorSaveDockPin": "無法儲存 Dock 釘選項。請檢查設定資料夾是否可寫，然後重試。",
     "ErrorSaveAppGroup": "無法儲存應用程式群組。請檢查設定資料夾是否可寫，然後再試一次。",
-    "ErrorAppGroupNoPartner": "沒有其他可分組的應用程式。"
+    "ErrorAppGroupNoPartner": "沒有其他可分組的應用程式。",
+    "FlyoutRetry": "重試",
+    "FlyoutDelayedData": "延遲或快取的資料",
+    "FlyoutNoData": "尚無資料"
   },
   "telemetry": {
     "StatsSettingsHeading": "系統儀表設定",
@@ -1662,7 +1683,9 @@
     "StatsGpuShort": "GPU",
     "WeatherPlace": "區 / 街區",
     "WeatherPlaceWholeCity": "整個城市",
-    "WeatherPlaceSearchPlaceholder": "輸入區或街區名稱..."
+    "WeatherPlaceSearchPlaceholder": "輸入區或街區名稱...",
+    "WeatherHourly": "每小時",
+    "WeatherForecastDaily": "每日預報"
   },
   "dock": {
     "TrayPinsInFlyoutOnly": "釘選的背景應用程式只會顯示在快顯選單中。",

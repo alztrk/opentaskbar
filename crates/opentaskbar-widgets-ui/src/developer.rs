@@ -687,7 +687,19 @@ pub(crate) fn flyout_with_state(
         build_flyout_blocks(data, state, &mut blocks);
     }
     if data.is_none() || error.is_some() {
-        blocks.push(FlyoutBlock::Note(status(error, data.is_some())));
+        let kind = match error {
+            None => opentaskbar_ui::flyout::FlyoutStateKind::Loading,
+            Some(Error::Unconfigured) => opentaskbar_ui::flyout::FlyoutStateKind::Unconfigured,
+            Some(_) if data.is_some() => opentaskbar_ui::flyout::FlyoutStateKind::Stale,
+            Some(_) => opentaskbar_ui::flyout::FlyoutStateKind::Error,
+        };
+        blocks.push(FlyoutBlock::StateBanner {
+            kind,
+            title: status(error, data.is_some()),
+            detail: None,
+            action_id: None,
+            action_label: None,
+        });
     }
     FlyoutSpec {
         atmosphere: Some(atmosphere(widget, data.as_deref())),
@@ -698,7 +710,11 @@ pub(crate) fn flyout_with_state(
     }
 }
 
-fn build_flyout_blocks(data: &Data, state: DeveloperFlyoutState, blocks: &mut Vec<FlyoutBlock>) {
+pub(crate) fn build_flyout_blocks(
+    data: &Data,
+    state: DeveloperFlyoutState,
+    blocks: &mut Vec<FlyoutBlock>,
+) {
     match data {
         Data::GitHubNotifications {
             open_prs,
@@ -911,14 +927,19 @@ fn build_flyout_blocks(data: &Data, state: DeveloperFlyoutState, blocks: &mut Ve
                     loc::t_fmt("DeveloperDays", &[&streak.to_string()]),
                 ),
             ]));
+            let cols = (flyout_cells.len() / 7).clamp(1, 20) as u8;
             blocks.push(FlyoutBlock::HeatmapGrid {
                 label: loc::t("DeveloperContributions"),
                 palette: opentaskbar_design::HeatmapPalette::GitHubGreen,
                 rows: 7,
-                cols: 16,
+                cols,
                 cells: flyout_cells.clone(),
                 less_label: loc::t("DeveloperHeatmapLess"),
                 more_label: loc::t("DeveloperHeatmapMore"),
+            });
+            blocks.push(FlyoutBlock::StatRow {
+                label: loc::t_fmt("DeveloperLastWeeksCount", &[&cols.to_string()]),
+                value: loc::t_fmt("DeveloperContributionsTotal", &[&year.to_string()]),
             });
         }
         Data::LeetCode {

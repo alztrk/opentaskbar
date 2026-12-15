@@ -699,7 +699,8 @@
     "PeriodProgressChipMode": "Отображение в доке",
     "PeriodProgressChipModeBoth": "Шкала и процент",
     "PeriodProgressChipModeBar": "Только шкала",
-    "PeriodProgressChipModePercent": "Только процент"
+    "PeriodProgressChipModePercent": "Только процент",
+    "KeyboardNoLayouts": "Раскладки клавиатуры не обнаружены"
   },
   "widgets": {
     "IslandDoNotDisturb": "ÐÐµ Ð±ÐµÑÐ¿Ð¾ÐºÐ¾Ð¸ÑÑ",
@@ -1440,7 +1441,24 @@
     "EmailGoToSettings": "Открыть Настройки →",
     "EmailInboxFolder": "Входящие",
     "SocialFollowerTokenLabel": "Токен API",
-    "SocialFollowerTokenPlaceholder": "Введите токен API"
+    "SocialFollowerTokenPlaceholder": "Введите токен API",
+    "CurrencyConvertAmount": "Сумма",
+    "CurrencySwapDirection": "Поменять",
+    "CurrencyConvertedResult": "Сконвертировано",
+    "StockChartLine": "Линия",
+    "StockChartCandle": "Свечи",
+    "StockDayRange": "Дневной диапазон",
+    "StockPeriodToday": "Сегодня",
+    "StockPeriodPastWeek": "За неделю",
+    "StockPeriodPastMonth": "За месяц",
+    "StockPeriodPastYear": "За год",
+    "CryptoPeriodHourShort": "1 ч",
+    "CryptoPeriodDayShort": "24 ч",
+    "CryptoPeriodWeekShort": "7 дн",
+    "GitStatusAheadBehind": "Впереди / позади",
+    "DeveloperLastWeeksCount": "Последние {0} нед.",
+    "DeveloperContributionsTotal": "{0} вкладов",
+    "EmailInboxDetails": "Данные аккаунта"
   },
   "common": {
     "SearchButtonColor": "Цвет значка поиска",
@@ -1540,7 +1558,10 @@
     "ErrorPinBackgroundTargetEmpty": "Не удалось закрепить фоновое приложение. Цель закрепления пуста.",
     "ErrorSaveDockPin": "Не удалось сохранить закрепление в доке. Убедитесь, что папка настроек доступна для записи, и повторите попытку.",
     "ErrorSaveAppGroup": "Не удалось сохранить группу приложений. Проверьте, доступна ли папка настроек для записи, и повторите попытку.",
-    "ErrorAppGroupNoPartner": "Нет другого приложения для группировки."
+    "ErrorAppGroupNoPartner": "Нет другого приложения для группировки.",
+    "FlyoutRetry": "Повторить",
+    "FlyoutDelayedData": "Устаревшие или кэшированные данные",
+    "FlyoutNoData": "Данных пока нет"
   },
   "telemetry": {
     "StatsSettingsHeading": "Параметры датчиков системы",
@@ -1662,7 +1683,9 @@
     "StatsGpuShort": "GPU",
     "WeatherPlace": "Район / квартал",
     "WeatherPlaceWholeCity": "Весь город",
-    "WeatherPlaceSearchPlaceholder": "Введите название района..."
+    "WeatherPlaceSearchPlaceholder": "Введите название района...",
+    "WeatherHourly": "Почасово",
+    "WeatherForecastDaily": "Прогноз на день"
   },
   "dock": {
     "TrayPinsInFlyoutOnly": "Закреплённые фоновые приложения только в меню",
