@@ -2310,30 +2310,28 @@ impl DockState {
         }
         self.hover_flyout_open = false;
         let order = order.borrow().clone();
-        if let Some(path) = remove_target {
-            if opentaskbar_core::settings::remove_member(&mut self.settings, &group_tag, &path) {
-                if let Err(error) = self.save_settings_change(&settings::settings_path()) {
-                    opentaskbar_core::log::error(format!(
-                        "Could not save app group member removal: {error}"
-                    ));
-                    tray::show_action_error(self.hwnd, &loc::t("ErrorSaveAppGroup"));
-                }
-                self.reload_settings_live();
+        // A drag reorder is persisted first so a member removal or the editor
+        // (which reads the saved file) never starts from the stale order.
+        let reordered = order != group.executable_paths;
+        if reordered && let Some(member) = self.settings.app_groups.get_mut(group_index) {
+            member.executable_paths.clone_from(&order);
+        }
+        let removed = remove_target.is_some_and(|path| {
+            opentaskbar_core::settings::remove_member(&mut self.settings, &group_tag, &path)
+        });
+        if reordered || removed {
+            if let Err(error) = self.save_settings_change(&settings::settings_path()) {
+                opentaskbar_core::log::error(format!("Could not save app group change: {error}"));
+                tray::show_action_error(self.hwnd, &loc::t("ErrorSaveAppGroup"));
             }
+            self.reload_settings_live();
+        }
+        if removed {
             return;
         }
         if edit_requested {
             self.open_app_group_editor(Some(group_tag), Vec::new());
             return;
-        }
-        if order != group.executable_paths {
-            if let Some(member) = self.settings.app_groups.get_mut(group_index) {
-                member.executable_paths.clone_from(&order);
-            }
-            if let Err(error) = self.save_settings_change(&settings::settings_path()) {
-                opentaskbar_core::log::error(format!("Could not save dock settings: {error}"));
-            }
-            self.reload_settings_live();
         }
         if let Some(path) = chosen {
             self.activate_group_member(&path);
