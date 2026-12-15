@@ -157,6 +157,7 @@ mod slots;
 mod stacks;
 mod state;
 mod sync;
+pub(crate) use self::sync::slot_identity_changed;
 mod visual;
 mod worker_queue;
 

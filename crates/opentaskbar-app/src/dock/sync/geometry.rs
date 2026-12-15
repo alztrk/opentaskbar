@@ -44,6 +44,35 @@ fn tracked_window_is_live(window: &RunningWindow) -> bool {
     tracked_window_is_alive(window.hwnd, window.pid) && tracked_window_is_visible(window.hwnd)
 }
 
+/// Structural identity comparison between two reconciliations of the same dock
+/// position: keys, window counts, animation state, badges, icon identity and
+/// the first four group-member icons. Unchanged groups must never report a
+/// change here, or every poll tick triggers a full visual rebuild and icon
+/// re-request.
+pub(crate) fn slot_identity_changed(a: &DockSlot, b: &DockSlot) -> bool {
+    a.key != b.key
+        || a.windows.len() != b.windows.len()
+        || a.open_started != b.open_started
+        || a.close_started != b.close_started
+        || a.badge != b.badge
+        || a.icon_source != b.icon_source
+        || a.icon_candidates != b.icon_candidates
+        || a.aumid != b.aumid
+        || a.rep_hwnd != b.rep_hwnd
+        || a.group_index != b.group_index
+        || a.secondary_icon_source != b.secondary_icon_source
+        || a.group_members.len() != b.group_members.len()
+        || a.group_members
+            .iter()
+            .zip(&b.group_members)
+            .take(4)
+            .any(|(x, y)| {
+                x.icon_source != y.icon_source
+                    || x.rep_hwnd != y.rep_hwnd
+                    || x.icon_candidates != y.icon_candidates
+            })
+}
+
 /// Physical screen rect of a shell button from its resting DIP cell. An empty
 /// result (hidden button) never overwrites a real anchor.
 pub(crate) fn shell_button_screen_anchor_in(
@@ -318,29 +347,10 @@ impl DockState {
         });
         let changed = len_changed
             || indicator_or_state_changed
-            || next.iter().zip(self.slots.iter()).any(|(a, b)| {
-                a.key != b.key
-                    || a.windows.len() != b.windows.len()
-                    || a.open_started != b.open_started
-                    || a.close_started != b.close_started
-                    || a.badge != b.badge
-                    || a.icon_source != b.icon_source
-                    || a.icon_candidates != b.icon_candidates
-                    || a.aumid != b.aumid
-                    || a.rep_hwnd != b.rep_hwnd
-                    || a.group_index != b.group_index
-                    || a.secondary_icon_source != b.secondary_icon_source
-                    || a.group_members.len() != b.group_members.len()
-                    || a.group_members
-                        .iter()
-                        .zip(&b.group_members)
-                        .take(4)
-                        .any(|(x, y)| {
-                            x.icon_source != y.icon_source
-                                || x.rep_hwnd != y.rep_hwnd
-                                || x.icon_candidates != y.icon_candidates
-                        })
-            });
+            || next
+                .iter()
+                .zip(self.slots.iter())
+                .any(|(a, b)| slot_identity_changed(a, b));
         // Purge cached EVENT_SYSTEM_ALERT counts for any slot that became foreground or closed
         // so stale counts cannot reappear on the next alert.
         if let Ok(mut counts) = NOTIFICATION_COUNTS.lock() {

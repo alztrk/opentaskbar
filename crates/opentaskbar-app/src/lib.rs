@@ -81,9 +81,46 @@ pub mod testing {
         group_content_width, island_detail_layout, island_header_layout, island_side_cluster_dips,
         island_width_for_content, pack_strip_pages, strip_max_width_dips,
     };
+    pub use crate::dock::{DockSlot, build_slots_for};
     pub use crate::dock::{
         compute_target_fps, effective_dock_background, target_fps_for_hz, widget_shrink_factors,
     };
+
+    /// Structural change verdict between two slot reconciliations, mirroring
+    /// the dock's own `sync_slots` detection (without the animation-only
+    /// indicator part). Unchanged app groups must report `false`.
+    pub fn dock_slots_report_change(next: &[DockSlot], prev: &[DockSlot]) -> bool {
+        next.len() != prev.len()
+            || next
+                .iter()
+                .zip(prev.iter())
+                .any(|(a, b)| crate::dock::slot_identity_changed(a, b))
+    }
+
+    /// (icon_source, rep_hwnd, icon_candidates) of one group member — the
+    /// fields the dock's change detection compares across ticks.
+    pub type GroupMemberIdentity = (String, Option<isize>, Vec<String>);
+
+    /// Identity summary of the first four group members of every group slot.
+    pub fn dock_group_member_identities(slots: &[DockSlot]) -> Vec<Vec<GroupMemberIdentity>> {
+        slots
+            .iter()
+            .filter(|slot| slot.group_index.is_some())
+            .map(|slot| {
+                slot.group_members
+                    .iter()
+                    .take(4)
+                    .map(|member| {
+                        (
+                            member.icon_source.clone(),
+                            member.rep_hwnd,
+                            member.icon_candidates.clone(),
+                        )
+                    })
+                    .collect()
+            })
+            .collect()
+    }
     pub use crate::platform::hud_monitor::HudMonitor;
     pub use crate::platform::icon_cache::WORKER_ARG as ICON_CACHE_WORKER_ARG;
     pub use crate::platform::notification_listener::{

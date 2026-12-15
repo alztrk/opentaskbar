@@ -228,6 +228,10 @@ pub fn merge_user_pins(
 }
 
 pub fn load_effective_pins(settings: &DockSettings) -> Vec<PinnedApp> {
+    // Settings or the pin set just changed: identities (shortcut targets,
+    // packaged apps) may have changed with them, so the memoized identity
+    // resolutions must not outlive the change.
+    pins::invalidate_identity_memos();
     let mut items = pins::load_pins();
     merge_user_pins(&mut items, settings, pins::pin_from_path);
     if let Some(ref order) = settings.pin_order {
@@ -1780,9 +1784,14 @@ pub fn collapse_app_groups(
                     s.label.clone(),
                 );
             }
+            // Lowest HWND (earliest-created window) among the member's running
+            // windows, never the first one in enumeration (Z) order: an
+            // activation must not flip which window represents the member, or
+            // every tick would report a structural group-slot change.
             if let Some(win) = running
                 .iter()
-                .find(|w| group_member_matches_window(path, w))
+                .filter(|w| group_member_matches_window(path, w))
+                .min_by_key(|w| w.hwnd)
             {
                 let exe = if !win.exe_path.trim().is_empty() {
                     win.exe_path.clone()
