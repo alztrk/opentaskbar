@@ -543,8 +543,8 @@ fn ungrouping_a_group_tile_keeps_its_apps_on_the_dock() {
             id: "tools".to_owned(),
             name: "Tools".to_owned(),
             executable_paths: vec![
-                r"C:\Windows\notepad.exe".to_owned(),
-                r"C:\Windows\calc.exe".to_owned(),
+                r"C:\Apps\editor.exe".to_owned(),
+                r"C:\Apps\calculator.exe".to_owned(),
             ],
         }],
         ..DockSettings::default()
@@ -560,13 +560,13 @@ fn ungrouping_a_group_tile_keeps_its_apps_on_the_dock() {
         settings
             .user_pinned_apps
             .iter()
-            .any(|app| app.eq_ignore_ascii_case(r"C:\Windows\notepad.exe"))
+            .any(|app| app.eq_ignore_ascii_case(r"C:\Apps\editor.exe"))
     );
     assert!(
         settings
             .user_pinned_apps
             .iter()
-            .any(|app| app.eq_ignore_ascii_case(r"C:\Windows\calc.exe"))
+            .any(|app| app.eq_ignore_ascii_case(r"C:\Apps\calculator.exe"))
     );
     // Unknown group ids are a no-op instead of a panic.
     assert!(!apply_item_removal(&mut settings, &removed));
