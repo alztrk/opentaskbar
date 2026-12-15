@@ -306,13 +306,6 @@ impl WidgetRuntime {
                 action_label: Some(loc::t("FlyoutRetry")),
             });
         }
-        let mut tiles = Vec::new();
-        if let Some(price) = &display.last_trade {
-            tiles.push((loc::t("StockMarketLastTrade"), price.clone()));
-        }
-        if let Some(price) = &display.previous_close {
-            tiles.push((loc::t("StockMarketPreviousClose"), price.clone()));
-        }
         if !candles.is_empty() {
             let min_low = candles
                 .iter()
@@ -324,15 +317,22 @@ impl WidgetRuntime {
                 .fold(f64::NEG_INFINITY, f64::max);
             if min_low.is_finite() && max_high.is_finite() {
                 let currency = display.currency.as_deref();
-                tiles.push((
-                    loc::t("StockDayRange"),
-                    format!(
+                middle.push(FlyoutBlock::StatRow {
+                    label: loc::t("StockDayRange"),
+                    value: format!(
                         "{} – {}",
                         format_price_with_currency(min_low, currency),
                         format_price_with_currency(max_high, currency)
                     ),
-                ));
+                });
             }
+        }
+        let mut tiles = Vec::new();
+        if let Some(price) = &display.last_trade {
+            tiles.push((loc::t("StockMarketLastTrade"), price.clone()));
+        }
+        if let Some(price) = &display.previous_close {
+            tiles.push((loc::t("StockMarketPreviousClose"), price.clone()));
         }
         let mut footer = Vec::new();
         if !candles.is_empty() {
@@ -643,10 +643,8 @@ impl WidgetRuntime {
                     == opentaskbar_core::settings::SurfaceBackground::TrueBlack);
         let condition_line = if snap.condition.is_empty() {
             loc::t("WidgetWeather")
-        } else if snap.feels_like.is_empty() {
-            snap.condition.clone()
         } else {
-            format!("{} · {} {feels}", snap.condition, loc::t("FeelsLikeLabel"))
+            snap.condition.clone()
         };
         let mut blocks = vec![
             FlyoutBlock::HeroHeader {
@@ -668,9 +666,12 @@ impl WidgetRuntime {
                     temp
                 }),
             },
-            // 3-column summary band matching the gallery forecast strip: Today, Humidity, Wind.
+            // Balanced 2x2 summary grid: Today, Feels like, Humidity, Wind.
+            // Keeping "Feels like" in its own tile prevents the HeroHeader subtitle from
+            // ellipsizing beside the temperature + weather motif at 328 DIP.
             FlyoutBlock::MetricTiles(vec![
                 (loc::t("WeatherToday"), dash_or(&today_range)),
+                (loc::t("FeelsLikeLabel"), dash_or(&feels)),
                 (loc::t("WeatherHumidity"), dash_or(&snap.humidity)),
                 (loc::t("WeatherWind"), dash_or(&wind)),
             ]),

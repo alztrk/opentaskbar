@@ -5366,3 +5366,128 @@ fn dump_lead_d_flyout_pngs_when_requested() {
     let analytics_spec = rt.build_analytics_spec("dev_datafast", &settings, true);
     save_spec("10-analytics", &analytics_spec, true);
 }
+
+#[test]
+fn stock_day_range_uses_full_width_stat_row_for_both_endpoints() {
+    let display = stock_market::StockMarketDisplay {
+        symbol: "INDEXA".to_owned(),
+        exchange: "US".to_owned(),
+        currency: Some("USD".to_owned()),
+        price: Some("$214.85".to_owned()),
+        last_trade: Some("$214.80".to_owned()),
+        previous_close: Some("$211.42".to_owned()),
+        change: Some("+1.62%".to_owned()),
+        change_positive: true,
+        freshness: Some("1m ago".to_owned()),
+        stale: false,
+        status_key: "StockMarketStatusAvailable",
+        period: opentaskbar_core::settings::StockMarketPeriod::Day,
+        candles: vec![
+            telemetry::StockCandle {
+                timestamp_unix: 1,
+                open: 212.0,
+                high: 214.1,
+                low: 211.10,
+                close: 213.4,
+            },
+            telemetry::StockCandle {
+                timestamp_unix: 2,
+                open: 213.4,
+                high: 216.40,
+                low: 213.0,
+                close: 214.85,
+            },
+        ],
+    };
+    for show_candles in [false, true] {
+        let spec = WidgetRuntime::stock_market_spec_with_mode(&display, true, show_candles);
+        assert_eq!(spec.width_dips, 380.0);
+        assert!(spec.blocks.iter().any(|block| matches!(
+            block,
+            FlyoutBlock::StatRow { label, value }
+                if label == &loc::t("StockDayRange")
+                    && value.contains("$211.10")
+                    && value.contains("$216.40")
+        )));
+        let tile_count = spec
+            .blocks
+            .iter()
+            .find_map(|block| match block {
+                FlyoutBlock::MetricTiles(tiles) => Some(tiles.len()),
+                _ => None,
+            })
+            .expect("stock flyout should keep two metric tiles");
+        assert_eq!(tile_count, 2);
+    }
+}
+
+#[test]
+fn weather_keeps_header_subtitle_concise_and_puts_feels_like_in_tiles() {
+    let settings = DockSettings::default();
+    let cache = telemetry::WeatherCache {
+        city: "Coastal Harbor".to_owned(),
+        temp_c: "19".to_owned(),
+        condition: "Light rain".to_owned(),
+        feels_like: "18°C".to_owned(),
+        feels_like_c_val: Some(18.0),
+        humidity: "74%".to_owned(),
+        wind: "16 km/h".to_owned(),
+        wind_kmh_val: Some(16.0),
+        kind: telemetry::WeatherKind::Rain,
+        ..Default::default()
+    };
+    let spec = WidgetRuntime::weather_spec(&cache, &settings, true);
+    assert!(spec.blocks.iter().any(|block| matches!(
+        block,
+        FlyoutBlock::HeroHeader {
+            subtitle: Some(sub),
+            ..
+        } if sub == "Light rain"
+    )));
+    let tiles = spec
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            FlyoutBlock::MetricTiles(tiles) => Some(tiles),
+            _ => None,
+        })
+        .expect("weather flyout should expose 2x2 metric tiles");
+    assert_eq!(tiles.len(), 4);
+    assert!(
+        tiles
+            .iter()
+            .any(|(label, val)| { label == &loc::t("FeelsLikeLabel") && val.contains("18") })
+    );
+}
+
+#[test]
+fn github_repo_header_omits_sentence_status_and_wraps_it_in_note() {
+    let rt = WidgetRuntime::default();
+    let settings = DockSettings::default();
+    let display = github_activity::GitHubActivityDisplay {
+        repository: Some("org/core-app".to_owned()),
+        account_login: Some("maintainer".to_owned()),
+        open_pull_requests: Some(5),
+        open_issues: Some(14),
+        reviews_requested: Some(2),
+        pull_requests: Vec::new(),
+        issues: Vec::new(),
+        reviews: Vec::new(),
+        latest_workflow: None,
+        state_key: "GitHubActivityAvailable",
+        stale: false,
+    };
+    let spec = rt.github_activity_spec(&display, &settings, true);
+    assert!(spec.blocks.iter().any(|block| matches!(
+        block,
+        FlyoutBlock::HeroHeader {
+            title,
+            right_value: None,
+            ..
+        } if title == &loc::t("WidgetGitHubActivity")
+    )));
+    assert!(spec.blocks.iter().any(|block| matches!(
+        block,
+        FlyoutBlock::Note(text) if text == &loc::t("GitHubActivityAvailable")
+    )));
+}

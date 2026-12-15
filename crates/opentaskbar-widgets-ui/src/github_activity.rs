@@ -286,10 +286,10 @@ impl WidgetRuntime {
                     .clone()
                     .unwrap_or_else(|| loc::t(display.state_key)),
             ),
-            right_value: Some(display.latest_workflow.as_ref().map_or_else(
-                || loc::t(display.state_key),
-                |workflow| loc::t(workflow.status_key),
-            )),
+            right_value: display
+                .latest_workflow
+                .as_ref()
+                .map(|workflow| loc::t(workflow.status_key)),
         }];
         if let (Some(pull_requests), Some(issues), Some(reviews)) = (
             display.open_pull_requests,
@@ -339,6 +339,9 @@ impl WidgetRuntime {
                 value: loc::t(workflow.status_key),
             });
         } else if display.open_pull_requests.is_some() {
+            if !display.stale {
+                blocks.push(FlyoutBlock::Note(loc::t(display.state_key)));
+            }
             blocks.push(FlyoutBlock::Note(loc::t("GitHubActivityNoWorkflow")));
         }
         if let Some(login) = &display.account_login {
