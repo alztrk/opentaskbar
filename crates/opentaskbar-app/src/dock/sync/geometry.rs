@@ -1890,6 +1890,39 @@ impl DockState {
         }
     }
 
+    /// Spawn arguments for the app-group editor filled with this dock's
+    /// monitor work area and, on a bottom dock, the room the dock occupies at
+    /// the bottom of that work area.
+    pub(crate) fn app_group_editor_args(
+        &self,
+        group_id: Option<String>,
+        seed_specs: Vec<String>,
+    ) -> opentaskbar_core::settings::AppGroupEditorArgs {
+        let center_x = self.monitor.left + self.monitor.width() / 2;
+        let center_y = self.monitor.top + self.monitor.height() / 2;
+        let (work, _) = crate::ui::flyout::monitor_work_area_at(center_x, center_y);
+        let work_area = (work.left, work.top, work.right, work.bottom);
+        let (_, dock_top, _, _) = self.dock_screen_rect();
+        let gap_px = (8.0 * self.dpi).round() as i32;
+        let dock_reserve_px = group_editor_dock_reserve(
+            self.dock_flyout_edge() == FlyoutEdge::Bottom,
+            dock_top,
+            work_area.3,
+            gap_px,
+        );
+        opentaskbar_core::settings::AppGroupEditorArgs {
+            group_id,
+            seed_specs,
+            monitor_work_area: Some(work_area),
+            dock_reserve_px,
+        }
+    }
+
+    /// Spawns the app-group editor for this dock.
+    pub(crate) fn open_app_group_editor(&self, group_id: Option<String>, seed_specs: Vec<String>) {
+        spawn_app_group_editor(&self.app_group_editor_args(group_id, seed_specs));
+    }
+
     /// Screen anchor for a flyout opened from the dock item `rect` (DIPs).
     /// Bottom docks anchor above the visible pill, centered on the item; side
     /// docks anchor beside the pill.

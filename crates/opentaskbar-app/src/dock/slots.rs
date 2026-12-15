@@ -848,16 +848,21 @@ pub fn group_mosaic_cells(count: usize) -> &'static [MosaicCell] {
 }
 
 /// Desired column count for the group flyout grid at `member_count` tiles:
-/// pairs/triples stay in one row, four forms a balanced 2x2, larger groups
-/// use up to four columns and scroll vertically inside the flyout.
+/// one or two tiles stay in one row, three tiles use three columns, and
+/// larger groups get `clamp(ceil(sqrt(n)), 2, 5)` columns so they stay
+/// balanced and scroll vertically inside the flyout.
 #[must_use]
 pub fn group_flyout_columns(member_count: usize) -> usize {
     match member_count {
         0 | 1 => 1,
-        2 => 2,
         3 => 3,
-        4 => 2,
-        _ => 4,
+        count => {
+            let mut columns = 2;
+            while columns * columns < count {
+                columns += 1;
+            }
+            columns.clamp(2, 5)
+        }
     }
 }
 
@@ -1733,7 +1738,7 @@ pub(super) fn build_slot_list(
     next
 }
 
-/// Collapses multi-app groups (`settings.app_groups` with >= 2 members) into
+/// Collapses app groups (`settings.app_groups` with >= 1 member) into
 /// single slots in the app strip: an adaptive mosaic of the first four
 /// members in group order (see `group_mosaic_cells`), combined running
 /// windows/badges.
@@ -1745,7 +1750,7 @@ pub fn collapse_app_groups(
     prev: &[DockSlot],
 ) {
     for (gidx, group) in settings.app_groups.iter().enumerate() {
-        if group.executable_paths.len() < 2 {
+        if group.executable_paths.is_empty() {
             continue;
         }
         let mut member_indices: Vec<usize> = Vec::new();
@@ -1858,7 +1863,8 @@ pub fn collapse_app_groups(
             primary_hwnd,
             _,
         ) = resolved[0].clone();
-        let (_, _, sec_icon_source, _, _, _sec_label) = resolved[1].clone();
+        let (_, _, sec_icon_source, _, _, _sec_label) =
+            resolved.get(1).cloned().unwrap_or_default();
 
         let mut combined_windows = Vec::new();
         let mut is_foreground = false;

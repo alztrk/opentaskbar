@@ -3414,9 +3414,18 @@ fn group_flyout_columns_balance_small_and_large_groups() {
     assert_eq!(group_flyout_columns(0), 1);
     assert_eq!(group_flyout_columns(1), 1);
     assert_eq!(group_flyout_columns(2), 2);
-    assert_eq!(group_flyout_columns(3), 3);
+    assert_eq!(group_flyout_columns(3), 3, "three tiles use three columns");
     assert_eq!(group_flyout_columns(4), 2, "four tiles form a balanced 2x2");
+    assert_eq!(group_flyout_columns(5), 3, "ceil(sqrt(5)) = 3");
+    assert_eq!(group_flyout_columns(9), 3);
+    assert_eq!(group_flyout_columns(10), 4, "ceil(sqrt(10)) = 4");
     assert_eq!(group_flyout_columns(12), 4);
+    assert_eq!(
+        group_flyout_columns(25),
+        5,
+        "large groups cap at five columns"
+    );
+    assert_eq!(group_flyout_columns(64), 5);
 }
 
 #[test]
@@ -3510,6 +3519,54 @@ fn collapse_sets_stable_group_id_on_the_group_slot() {
     assert_eq!(slots[0].key, "group:tools");
     assert_eq!(slots[0].group_index, Some(0));
     assert_eq!(slots[0].group_id, "tools");
+}
+
+#[test]
+fn one_member_group_renders_as_a_single_icon_group_tile() {
+    let pin_a = PinnedApp {
+        name: "A".into(),
+        launch_path: r"C:\Apps\a.exe".into(),
+        target_exe: Some(r"C:\Apps\a.exe".into()),
+        aumid: None,
+        icon_source: r"C:\Apps\a.exe".into(),
+    };
+    let settings = DockSettings {
+        app_groups: vec![opentaskbar_core::settings::DockAppGroup {
+            id: "solo".to_owned(),
+            name: "Solo".to_owned(),
+            executable_paths: vec![r"C:\Apps\a.exe".to_owned()],
+        }],
+        ..DockSettings::default()
+    };
+    let slots = build_slots_for(&[pin_a], &[], &[], &settings);
+    assert_eq!(slots.len(), 1, "the single member becomes one group tile");
+    assert_eq!(slots[0].group_index, Some(0));
+    assert_eq!(slots[0].group_id, "solo");
+    assert_eq!(slots[0].group_members.len(), 1);
+    // One member means no secondary mosaic icon; the primary icon stays the
+    // centered one drawn at full tile size.
+    assert_eq!(slots[0].secondary_icon_source, None);
+    assert_eq!(group_mosaic_cells(1).len(), 1);
+}
+
+#[test]
+fn one_member_group_without_a_pin_still_collapses() {
+    let settings = DockSettings {
+        app_groups: vec![opentaskbar_core::settings::DockAppGroup {
+            id: "solo".to_owned(),
+            name: "Solo".to_owned(),
+            executable_paths: vec![r"C:\Apps\a.exe".to_owned()],
+        }],
+        ..DockSettings::default()
+    };
+    let slots = build_slots_for(&[], &[], &[], &settings);
+    assert_eq!(
+        slots.len(),
+        1,
+        "the unpinned member still produces the group tile"
+    );
+    assert_eq!(slots[0].group_members.len(), 1);
+    assert_eq!(slots[0].secondary_icon_source, None);
 }
 
 #[test]
