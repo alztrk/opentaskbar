@@ -1171,7 +1171,7 @@
     "CurrencyRefreshDescription": "Frequência de obtenção das taxas de referência em segundo plano.",
     "CurrencyRefreshEvery": "A cada {0} min",
     "CurrencyShowChange": "Mostrar variação",
-    "CurrencyShowChangeDescription": "Mostrar a variação percentual em relação à data anterior com taxas para ambas as moedas.",
+    "CurrencyShowChangeDescription": "Exibe a variação percentual em comparação com a data anterior, usando as cotações das duas moedas.",
     "CurrencyExtraPairs": "Mais pares de moedas",
     "PrayerExtraLocations": "Locais de oração adicionais",
     "CurrencyExtraPairsDescription": "Cada par aparece como um widget de moeda próprio no dock.",
