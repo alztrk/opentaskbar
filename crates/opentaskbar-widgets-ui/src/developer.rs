@@ -904,8 +904,8 @@ pub(crate) fn build_flyout_blocks(
                 rows: 7,
                 cols,
                 cells: flyout_cells.clone(),
-                less_label: loc::t("DeveloperHeatmapLess"),
-                more_label: loc::t("DeveloperHeatmapMore"),
+                less_label: String::new(),
+                more_label: String::new(),
             });
             blocks.push(FlyoutBlock::StatRow {
                 label: loc::t_fmt("DeveloperLastWeeksCount", &[&cols.to_string()]),
@@ -2144,7 +2144,7 @@ mod tests {
             year: 912,
             streak: 14,
             dock_cells: [1; HEATMAP_DOCK_DAYS],
-            flyout_cells: vec![2; HEATMAP_FLYOUT_DAYS],
+            flyout_cells: vec![2; opentaskbar_widgets::telemetry::GITHUB_HEATMAP_FLYOUT_DAYS],
             island_cells: vec![2; HEATMAP_ISLAND_DAYS],
             island_start_day: 20_000,
         };
@@ -2165,7 +2165,7 @@ mod tests {
             FlyoutBlock::HeatmapGrid {
                 palette: opentaskbar_design::HeatmapPalette::GitHubGreen,
                 rows: 7,
-                cols: 16,
+                cols: 20,
                 ..
             }
         )));

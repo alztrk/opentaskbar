@@ -1974,17 +1974,17 @@ impl WidgetRuntime {
         let Some(meta) = telemetry::analytics_provider_meta(id) else {
             return Self::analytics_unavailable_spec(id);
         };
-        let snap = self
+        let (snap, selected_period) = self
             .analytics
             .lock()
             .ok()
-            .map(|cache| cache.snapshot(meta.id))
+            .map(|cache| (cache.snapshot(meta.id), cache.period(meta.id)))
             .unwrap_or_default();
         let configured = telemetry::analytics_is_configured(meta.id, settings);
         let Some(kind) = AnalyticsAtmosphereKind::for_snapshot(meta.id, &snap) else {
             return Self::analytics_unavailable_spec(id);
         };
-        let period = loc::t(meta.period_key);
+        let period = loc::t(selected_period.label_key());
         let metric = loc::t(meta.primary_metric_key);
         let accent = kind.accent(is_dark);
         // The brand header is always attached: an unconfigured or still-empty cache paints
@@ -2006,12 +2006,26 @@ impl WidgetRuntime {
             widget_name(meta.id)
         };
 
-        let mut blocks = vec![FlyoutBlock::GalleryHeader {
-            glyph: 0xE9D2,
-            glyph_color: accent,
-            title: workspace,
-            right_caption: Some(period.clone()),
-        }];
+        let mut blocks = vec![
+            FlyoutBlock::GalleryHeader {
+                glyph: 0xE9D2,
+                glyph_color: accent,
+                title: workspace,
+                right_caption: Some(period),
+            },
+            FlyoutBlock::ButtonBar(
+                telemetry::AnalyticsPeriod::ALL
+                    .into_iter()
+                    .map(|p| {
+                        FlyoutButton::new(
+                            p.action_id(),
+                            loc::t(p.label_key()),
+                            p == selected_period,
+                        )
+                    })
+                    .collect(),
+            ),
+        ];
         if let Some(total) = snap.primary_count {
             let trend_text = snap.trend_pct.and_then(telemetry::format_trend_pct);
             blocks.push(FlyoutBlock::Hero {
@@ -2021,19 +2035,8 @@ impl WidgetRuntime {
                 large: true,
                 right_meta: trend_text,
             });
-            if let Some(peak) = snap.daily.iter().max_by_key(|point| point.count) {
-                blocks.push(FlyoutBlock::StatRow {
-                    label: loc::t("AnalyticsPeakDay"),
-                    value: format!(
-                        "{} · {}",
-                        peak.date,
-                        telemetry::format_exact_count(peak.count)
-                    ),
-                });
-            }
 
             if !snap.daily.is_empty() {
-                blocks.push(FlyoutBlock::Separator);
                 let bars: Vec<flyout::BarChartPoint> = snap
                     .daily
                     .iter()
@@ -2044,11 +2047,27 @@ impl WidgetRuntime {
                     })
                     .collect();
                 blocks.push(FlyoutBlock::BarChart {
-                    label: loc::t("AnalyticsDailyBreakdown"),
+                    label: String::new(),
                     bars,
                     accent,
                     unit_suffix: String::new(),
                 });
+            }
+
+            if !snap.traffic_sources.is_empty() {
+                blocks.push(FlyoutBlock::Separator);
+                blocks.push(FlyoutBlock::StatRow {
+                    label: loc::t("AnalyticsTrafficSources"),
+                    value: String::new(),
+                });
+                for source in &snap.traffic_sources {
+                    blocks.push(FlyoutBlock::ShareBarRow {
+                        label: source.label.clone(),
+                        value: loc::t_fmt("Percent", &[&source.share_pct.to_string()]),
+                        share: (f32::from(source.share_pct) / 100.0).clamp(0.0, 1.0),
+                        accent,
+                    });
+                }
             }
         }
 

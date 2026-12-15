@@ -219,12 +219,12 @@ fn github_activity_computes_periods_streak_and_heatmap_grids() {
         panic!("Wrong variant");
     };
     assert_eq!((count, week, month, year, streak), (0, 14, 123, 345, 2));
-    assert_eq!(flyout_cells.len(), HEATMAP_FLYOUT_DAYS);
+    assert_eq!(flyout_cells.len(), GITHUB_HEATMAP_FLYOUT_DAYS);
     assert_eq!(dock_cells.len(), HEATMAP_DOCK_DAYS);
     // The island card's longer window ends on the same days, explicit levels included.
     assert_eq!(island_cells.len(), HEATMAP_ISLAND_DAYS);
     assert_eq!(
-        island_cells[HEATMAP_ISLAND_DAYS - HEATMAP_FLYOUT_DAYS..],
+        island_cells[HEATMAP_ISLAND_DAYS - GITHUB_HEATMAP_FLYOUT_DAYS..],
         flyout_cells[..]
     );
     assert_eq!(island_cells[HEATMAP_ISLAND_DAYS - 3..], [1, 3, 0]);

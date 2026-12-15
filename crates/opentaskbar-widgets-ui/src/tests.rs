@@ -5230,7 +5230,7 @@ fn dump_lead_d_flyout_pngs_when_requested() {
         year: 1_240,
         streak: 19,
         dock_cells: [2; telemetry::HEATMAP_DOCK_DAYS],
-        flyout_cells: (0..telemetry::HEATMAP_FLYOUT_DAYS)
+        flyout_cells: (0..telemetry::GITHUB_HEATMAP_FLYOUT_DAYS)
             .map(|i| ((i * 3 + 1) % 5) as u8)
             .collect(),
         island_cells: vec![2; telemetry::HEATMAP_ISLAND_DAYS],
@@ -5338,6 +5338,20 @@ fn dump_lead_d_flyout_pngs_when_requested() {
                     telemetry::AnalyticsDailyPoint {
                         date: "2026-01-15".to_owned(),
                         count: 1_550,
+                    },
+                ],
+                traffic_sources: vec![
+                    telemetry::AnalyticsTrafficSource {
+                        label: "Do\u{011F}rudan".to_owned(),
+                        share_pct: 48,
+                    },
+                    telemetry::AnalyticsTrafficSource {
+                        label: "GitHub".to_owned(),
+                        share_pct: 33,
+                    },
+                    telemetry::AnalyticsTrafficSource {
+                        label: "Arama".to_owned(),
+                        share_pct: 19,
                     },
                 ],
                 loading: false,
@@ -5468,13 +5482,64 @@ fn github_repo_header_omits_sentence_status_and_wraps_it_in_note() {
 }
 
 #[test]
-fn analytics_peak_day_uses_full_width_stat_row_and_wraps_setup_hint() {
+fn analytics_period_selector_invalidates_cache_and_renders_real_sources_only() {
     let rt = WidgetRuntime::default();
     let settings = DockSettings::default();
-    {
-        let mut guard = rt.analytics.lock().expect("analytics lock");
-        guard.providers.insert(
+
+    // 1. Supported provider endpoint & source parsing (local mocked JSON, zero network).
+    assert!(
+        telemetry::analytics_endpoint_for_period(
+            "dev_plausible",
+            "example.com",
+            telemetry::AnalyticsPeriod::Day24h
+        )
+        .unwrap()
+        .1
+        .contains("period=day")
+    );
+    assert!(
+        telemetry::analytics_endpoint_for_period(
             "dev_datafast",
+            "example.com",
+            telemetry::AnalyticsPeriod::Days30
+        )
+        .unwrap()
+        .1
+        .contains("period=30d")
+    );
+    assert!(
+        telemetry::analytics_endpoint_for_period("dev_dub", "", telemetry::AnalyticsPeriod::Day24h)
+            .unwrap()
+            .1
+            .contains("interval=24h")
+    );
+    let plausible_sources = telemetry::parse_plausible_sources(
+        r#"{"results":[{"source":"Direct / None","visitors":52},{"source":"GitHub","visitors":30},{"source":"Google","visitors":18}]}"#,
+    );
+    assert_eq!(plausible_sources.len(), 3);
+    assert_eq!(plausible_sources[0].label, "Direct / None");
+    assert_eq!(plausible_sources[0].share_pct, 52);
+
+    let dub_sources = telemetry::parse_dub_sources(
+        r#"[{"referer":"github.com","clicks":60},{"referer":"direct","clicks":40}]"#,
+    );
+    assert_eq!(dub_sources.len(), 2);
+    assert_eq!(dub_sources[0].label, "github.com");
+    assert_eq!(dub_sources[0].share_pct, 60);
+
+    // Unsupported or empty source payloads never fabricate rows.
+    assert_eq!(
+        telemetry::parse_plausible_sources(r#"{"results":[]}"#).len(),
+        0
+    );
+    assert_eq!(telemetry::parse_dub_sources("[]").len(), 0);
+
+    // 2. Populated snapshot with real traffic sources renders period selector + ShareBarRow,
+    //    and omits non-gallery Peak day StatRow.
+    {
+        let mut an = rt.analytics.lock().expect("analytics lock");
+        an.providers.insert(
+            "dev_plausible",
             telemetry::AnalyticsSnapshot {
                 primary_count: Some(14_820),
                 secondary_count: None,
@@ -5490,6 +5555,7 @@ fn analytics_peak_day_uses_full_width_stat_row_and_wraps_setup_hint() {
                         count: 2_890,
                     },
                 ],
+                traffic_sources: plausible_sources.clone(),
                 loading: false,
                 error: None,
                 last_fetched: Some(std::time::Instant::now()),
@@ -5499,22 +5565,90 @@ fn analytics_peak_day_uses_full_width_stat_row_and_wraps_setup_hint() {
             },
         );
     }
-    let spec = rt.build_analytics_spec("dev_datafast", &settings, true);
+    let spec = rt.build_analytics_spec("dev_plausible", &settings, true);
     assert!(spec.blocks.iter().any(|block| matches!(
         block,
-        FlyoutBlock::StatRow { label, value }
-            if label == &loc::t("AnalyticsPeakDay")
-                && value.contains("2026-01-13")
-                && value.contains(&telemetry::format_exact_count(2_890))
+        FlyoutBlock::ButtonBar(buttons)
+            if buttons.len() == 3
+                && buttons[0].id == telemetry::AnalyticsPeriod::Day24h.action_id()
+                && buttons[1].id == telemetry::AnalyticsPeriod::Days7.action_id()
+                && buttons[1].primary
+                && buttons[2].id == telemetry::AnalyticsPeriod::Days30.action_id()
     )));
+    assert!(!spec.blocks.iter().any(|block| matches!(
+        block,
+        FlyoutBlock::StatRow { label, .. } if label == &loc::t("AnalyticsPeakDay")
+    )));
+    let share_rows = spec
+        .blocks
+        .iter()
+        .filter(|block| matches!(block, FlyoutBlock::ShareBarRow { .. }))
+        .count();
+    assert_eq!(share_rows, 3);
+
+    // 3. Switching period invalidates cached entry, bumps generation, and activates new button.
+    let gen_before = rt
+        .analytics
+        .lock()
+        .expect("analytics lock")
+        .generation("dev_plausible");
+    let changed = rt
+        .analytics
+        .lock()
+        .expect("analytics lock")
+        .set_period("dev_plausible", telemetry::AnalyticsPeriod::Days30);
+    assert!(changed);
+    let (selected_period, gen_after, still_cached) = {
+        let an = rt.analytics.lock().expect("analytics lock");
+        (
+            an.period("dev_plausible"),
+            an.generation("dev_plausible"),
+            an.providers.contains_key("dev_plausible"),
+        )
+    };
+    assert_eq!(selected_period, telemetry::AnalyticsPeriod::Days30);
+    assert!(gen_after > gen_before);
+    assert!(!still_cached);
+
+    // 4. Snapshot without traffic sources renders no ShareBarRow (zero fabrication).
+    {
+        let mut an = rt.analytics.lock().expect("analytics lock");
+        an.providers.insert(
+            "dev_datafast",
+            telemetry::AnalyticsSnapshot {
+                primary_count: Some(5_200),
+                secondary_count: None,
+                trend_pct: Some(4.2),
+                secondary_trend_pct: None,
+                daily: vec![
+                    telemetry::AnalyticsDailyPoint {
+                        date: "2026-01-12".to_owned(),
+                        count: 2_310,
+                    },
+                    telemetry::AnalyticsDailyPoint {
+                        date: "2026-01-13".to_owned(),
+                        count: 2_890,
+                    },
+                ],
+                traffic_sources: Vec::new(),
+                loading: false,
+                error: None,
+                last_fetched: Some(std::time::Instant::now()),
+                next_retry_at: None,
+                config_fingerprint: String::new(),
+                generation: 1,
+            },
+        );
+    }
+    let no_sources_spec = rt.build_analytics_spec("dev_datafast", &settings, true);
     assert!(
-        !spec
+        !no_sources_spec
             .blocks
             .iter()
             .any(|block| matches!(block, FlyoutBlock::ShareBarRow { .. }))
     );
 
-    // Unconfigured empty analytics renders wrapped setup hint Note without truncation.
+    // 5. Unconfigured empty analytics renders wrapped setup hint Note without truncation.
     rt.analytics
         .lock()
         .expect("analytics lock")

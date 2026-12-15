@@ -293,7 +293,7 @@ impl FlyoutState<'_> {
                     // SAFETY: brushes belong to the active DC render target for this frame.
                     unsafe {
                         let _painted =
-                            paint_weather_surface_gradient(d2d, wf, h as f32, sf(14.0), is_dark);
+                            paint_weather_surface_gradient(d2d, wf, h as f32, sf(12.0), is_dark);
                     }
                     if decorative_motion_enabled() {
                         paint_weather_header_cues(d2d, wf, dpi, kind, is_dark, weather_phase);
@@ -559,8 +559,17 @@ impl FlyoutState<'_> {
                         } else {
                             TextAlign::Left
                         };
+                        let meta_pill_w = right_meta.as_deref().map_or(0.0, |meta| {
+                            (d2d.measure_text_width(
+                                meta,
+                                sf(10.5),
+                                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                                true,
+                            ) + sf(16.0))
+                            .clamp(sf(52.0), content_wf * 0.44)
+                        });
                         let right_limit = if right_meta.is_some() {
-                            pad_f + content_wf - sf(68.0)
+                            pad_f + content_wf - meta_pill_w - sf(8.0)
                         } else {
                             pad_f + content_wf
                         };
@@ -577,7 +586,7 @@ impl FlyoutState<'_> {
                             true,
                         );
                         if let Some(meta) = right_meta {
-                            let pill_w = sf(64.0).min(content_wf * 0.35);
+                            let pill_w = meta_pill_w;
                             let pill_h = sf(22.0);
                             let pl = pad_f + content_wf - pill_w;
                             let pt_y = yf + ((val_h as f32) - pill_h) * 0.5;
@@ -1997,29 +2006,35 @@ impl FlyoutState<'_> {
                         less_label,
                         more_label,
                     } => {
+                        let borderless =
+                            label.is_empty() && less_label.is_empty() && more_label.is_empty();
                         let (cell_px, gap_px, card_h, total_h) =
                             heatmap_grid_metrics_px(*rows, *cols, content_w, dpi);
-                        d2d.draw_text(
-                            label,
-                            d2d_rect(pad_f, yf, pad_f + content_wf, yf + sf(18.0)),
-                            sf(12.0),
-                            DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                            TextAlign::Left,
-                            text_fg,
-                            false,
-                        );
-                        let card_top = yf + sf(22.0);
+                        if !label.is_empty() {
+                            d2d.draw_text(
+                                label,
+                                d2d_rect(pad_f, yf, pad_f + content_wf, yf + sf(18.0)),
+                                sf(12.0),
+                                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                                TextAlign::Left,
+                                text_fg,
+                                false,
+                            );
+                        }
+                        let card_top = yf + if borderless { sf(4.0) } else { sf(22.0) };
                         let card_hf = card_h as f32;
-                        d2d.fill_rrect_bordered(
-                            pad_f,
-                            card_top,
-                            pad_f + content_wf,
-                            card_top + card_hf,
-                            card_r,
-                            card_bg,
-                            subtle_border,
-                            1.0,
-                        );
+                        if !borderless {
+                            d2d.fill_rrect_bordered(
+                                pad_f,
+                                card_top,
+                                pad_f + content_wf,
+                                card_top + card_hf,
+                                card_r,
+                                card_bg,
+                                subtle_border,
+                                1.0,
+                            );
+                        }
                         let rows_i = usize::from((*rows).max(1));
                         let cols_i = usize::from((*cols).max(1));
                         let cell_f = cell_px as f32;
@@ -2048,50 +2063,58 @@ impl FlyoutState<'_> {
                                 );
                             }
                         }
-                        // Right-aligned Less [0][1][2][3][4] More legend.
-                        let legend_y = oy + grid_h + sf(8.0);
-                        let legend_h = sf(14.0);
-                        let sw = sf(9.0);
-                        let sw_gap = sf(3.0);
-                        let swatches_w = 5.0 * sw + 4.0 * sw_gap;
-                        let more_w = sf(44.0);
-                        let less_w = sf(44.0);
-                        let right_edge = (ox + grid_w).min(pad_f + content_wf - sf(10.0));
-                        let more_l = right_edge - more_w;
-                        let sw_l = more_l - sf(4.0) - swatches_w;
-                        let less_l = sw_l - sf(4.0) - less_w;
-                        d2d.draw_text(
-                            less_label,
-                            d2d_rect(less_l, legend_y, sw_l - sf(4.0), legend_y + legend_h),
-                            sf(9.5),
-                            DWRITE_FONT_WEIGHT_NORMAL,
-                            TextAlign::Right,
-                            muted_fg,
-                            false,
-                        );
-                        let sw_top = legend_y + (legend_h - sw) * 0.5;
-                        for level in 0..=4u8 {
-                            let (rgb, alpha) = palette.level_rgba(level, is_dark);
-                            let sx = sw_l + f32::from(level) * (sw + sw_gap);
-                            d2d.fill_rrect(
-                                sx,
-                                sw_top,
-                                sx + sw,
-                                sw_top + sw,
-                                sf(2.0),
-                                d2d_rgba(rgb, alpha),
+                        if !less_label.is_empty() || !more_label.is_empty() {
+                            // Right-aligned Less [0][1][2][3][4] More legend.
+                            let legend_y = oy + grid_h + sf(8.0);
+                            let legend_h = sf(14.0);
+                            let sw = sf(9.0);
+                            let sw_gap = sf(3.0);
+                            let swatches_w = 5.0 * sw + 4.0 * sw_gap;
+                            let more_w = sf(44.0);
+                            let less_w = sf(44.0);
+                            let right_edge = (ox + grid_w).min(pad_f + content_wf - sf(10.0));
+                            let more_l = right_edge - more_w;
+                            let sw_l = more_l - sf(4.0) - swatches_w;
+                            let less_l = sw_l - sf(4.0) - less_w;
+                            d2d.draw_text(
+                                less_label,
+                                d2d_rect(less_l, legend_y, sw_l - sf(4.0), legend_y + legend_h),
+                                sf(9.5),
+                                DWRITE_FONT_WEIGHT_NORMAL,
+                                TextAlign::Right,
+                                muted_fg,
+                                false,
+                            );
+                            let sw_top = legend_y + (legend_h - sw) * 0.5;
+                            for level in 0..=4u8 {
+                                let (rgb, alpha) = palette.level_rgba(level, is_dark);
+                                let sx = sw_l + f32::from(level) * (sw + sw_gap);
+                                d2d.fill_rrect(
+                                    sx,
+                                    sw_top,
+                                    sx + sw,
+                                    sw_top + sw,
+                                    sf(2.0),
+                                    d2d_rgba(rgb, alpha),
+                                );
+                            }
+                            d2d.draw_text(
+                                more_label,
+                                d2d_rect(more_l, legend_y, right_edge, legend_y + legend_h),
+                                sf(9.5),
+                                DWRITE_FONT_WEIGHT_NORMAL,
+                                TextAlign::Left,
+                                muted_fg,
+                                false,
                             );
                         }
-                        d2d.draw_text(
-                            more_label,
-                            d2d_rect(more_l, legend_y, right_edge, legend_y + legend_h),
-                            sf(9.5),
-                            DWRITE_FONT_WEIGHT_NORMAL,
-                            TextAlign::Left,
-                            muted_fg,
-                            false,
-                        );
-                        y += total_h;
+                        if borderless {
+                            y += (rows_i as i32) * cell_px
+                                + ((rows_i as i32) - 1).max(0) * gap_px
+                                + s(12.0);
+                        } else {
+                            y += total_h;
+                        }
                     }
                     FlyoutBlock::BadgeRow {
                         id,
@@ -3771,6 +3794,8 @@ impl FlyoutState<'_> {
                         label,
                         value,
                         numeric,
+                        min,
+                        max,
                         password,
                         ..
                     } => {
@@ -3900,7 +3925,7 @@ impl FlyoutState<'_> {
                                 *numeric,
                             );
                         }
-                        if *numeric {
+                        if *numeric && *min >= 1.0 && *max <= 1440.0 {
                             d2d.draw_glyph(
                                 '\u{E916}',
                                 d2d_rect(
@@ -5174,9 +5199,9 @@ impl FlyoutState<'_> {
                             );
                         }
 
-                        // Band 3: 3 unboxed equal columns between top and bottom hairlines.
-                        let band_y = cond_y + cond_h + sf(14.0);
-                        let band_h = sf(62.0);
+                        // Band 3: 3 unboxed equal columns between top (y135) and bottom (y209) hairlines.
+                        let band_y = cond_y + cond_h + sf(13.0);
+                        let band_h = sf(74.0);
                         d2d.draw_line(wl, band_y, wr, band_y, hairline, 1.0);
                         let col_count = columns.len().max(1);
                         let col_gap = sf(8.0);
@@ -5185,8 +5210,8 @@ impl FlyoutState<'_> {
                             let cl = wl + idx as f32 * (col_w + col_gap);
                             d2d.draw_text(
                                 lbl,
-                                d2d_rect(cl, band_y + sf(11.0), cl + col_w, band_y + sf(29.0)),
-                                sf(12.2),
+                                d2d_rect(cl, band_y + sf(17.0), cl + col_w, band_y + sf(34.0)),
+                                sf(11.5),
                                 DWRITE_FONT_WEIGHT_NORMAL,
                                 TextAlign::Left,
                                 weather_sub,
@@ -5194,8 +5219,8 @@ impl FlyoutState<'_> {
                             );
                             d2d.draw_text(
                                 val,
-                                d2d_rect(cl, band_y + sf(30.0), cl + col_w, band_y + sf(52.0)),
-                                sf(13.2),
+                                d2d_rect(cl, band_y + sf(36.0), cl + col_w, band_y + sf(57.0)),
+                                sf(12.6),
                                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
                                 TextAlign::Left,
                                 weather_fg,
@@ -5213,6 +5238,9 @@ impl FlyoutState<'_> {
                     } => {
                         let h = s(46.0);
                         let hf = h as f32;
+                        // Shift daily rows +15 DIP into the surplus bottom margin so row centers
+                        // align with the owner reference (y241 / y287 / y333) at exact 328x357.
+                        let row_y = yf + sf(15.0);
                         let inset = sf(4.0);
                         let wl = pad_f + inset;
                         let wr = pad_f + content_wf - inset;
@@ -5231,13 +5259,13 @@ impl FlyoutState<'_> {
                         let ch = char::from_u32(u32::from(*glyph)).unwrap_or('\u{E753}');
                         d2d.draw_glyph(
                             ch,
-                            d2d_rect(wl, yf, wl + icon_w, yf + hf),
-                            sf(22.0),
+                            d2d_rect(wl, row_y, wl + icon_w, row_y + hf),
+                            sf(21.0),
                             icon_col,
                         );
                         let val_w = (d2d.measure_text_width(
                             temp_range,
-                            sf(14.0),
+                            sf(13.2),
                             DWRITE_FONT_WEIGHT_SEMI_BOLD,
                             true,
                         ) + sf(8.0))
@@ -5246,8 +5274,8 @@ impl FlyoutState<'_> {
                         let day_r = (wr - val_w).max(day_l + sf(32.0));
                         d2d.draw_text(
                             day,
-                            d2d_rect(day_l, yf, day_r, yf + hf),
-                            sf(14.0),
+                            d2d_rect(day_l, row_y, day_r, row_y + hf),
+                            sf(13.2),
                             DWRITE_FONT_WEIGHT_NORMAL,
                             TextAlign::Left,
                             weather_fg,
@@ -5255,8 +5283,8 @@ impl FlyoutState<'_> {
                         );
                         d2d.draw_text(
                             temp_range,
-                            d2d_rect(day_r, yf, wr, yf + hf),
-                            sf(14.0),
+                            d2d_rect(day_r, row_y, wr, row_y + hf),
+                            sf(13.2),
                             DWRITE_FONT_WEIGHT_SEMI_BOLD,
                             TextAlign::Right,
                             weather_fg,

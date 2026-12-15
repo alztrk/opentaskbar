@@ -839,6 +839,21 @@ impl WidgetRuntime {
                     }
                     LiveOutcome::Close
                 }
+                LiveEvent::Click(action_id)
+                    if telemetry::AnalyticsPeriod::from_action_id(action_id).is_some() =>
+                {
+                    if let Some(period) = telemetry::AnalyticsPeriod::from_action_id(action_id) {
+                        let changed = self
+                            .analytics
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .set_period(analytics.id, period);
+                        if changed {
+                            self.refresh_analytics_provider(analytics.id, settings, true);
+                        }
+                    }
+                    LiveOutcome::Update(self.build_analytics_spec(analytics.id, settings, is_dark))
+                }
                 LiveEvent::Click(3) => {
                     self.open_settings_for_widget(analytics.id);
                     LiveOutcome::Close

@@ -938,8 +938,21 @@ pub fn block_height_px_for_width(block: &FlyoutBlock, dpi: f32, content_w: i32) 
             let rows = cards.len().div_ceil(2) as i32;
             rows * s(98.0) + (rows - 1).max(0) * s(8.0) + s(6.0)
         }
-        FlyoutBlock::HeatmapGrid { rows, cols, .. } => {
-            heatmap_grid_metrics_px(*rows, *cols, content_w, dpi).3
+        FlyoutBlock::HeatmapGrid {
+            label,
+            rows,
+            cols,
+            less_label,
+            more_label,
+            ..
+        } => {
+            let (cell, gap, _, total_h) = heatmap_grid_metrics_px(*rows, *cols, content_w, dpi);
+            if label.is_empty() && less_label.is_empty() && more_label.is_empty() {
+                let rows_i = i32::from((*rows).max(1));
+                rows_i * cell + (rows_i - 1).max(0) * gap + s(12.0)
+            } else {
+                total_h
+            }
         }
         FlyoutBlock::BadgeRow { .. } => s(38.0) + s(4.0),
         FlyoutBlock::CheckRow { text, .. } => check_row_height_px(text, dpi, content_w) + s(4.0),
@@ -1383,8 +1396,21 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                 let gap = s(8.0);
                 y += rows * card_h + (rows - 1).max(0) * gap + s(6.0);
             }
-            FlyoutBlock::HeatmapGrid { rows, cols, .. } => {
-                y += heatmap_grid_metrics_px(*rows, *cols, content_w, dpi).3;
+            FlyoutBlock::HeatmapGrid {
+                label,
+                rows,
+                cols,
+                less_label,
+                more_label,
+                ..
+            } => {
+                let (cell, gap, _, total_h) = heatmap_grid_metrics_px(*rows, *cols, content_w, dpi);
+                if label.is_empty() && less_label.is_empty() && more_label.is_empty() {
+                    let rows_i = i32::from((*rows).max(1));
+                    y += rows_i * cell + (rows_i - 1).max(0) * gap + s(12.0);
+                } else {
+                    y += total_h;
+                }
             }
             FlyoutBlock::BadgeRow { id, .. } => {
                 let h = s(38.0);

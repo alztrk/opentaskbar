@@ -260,7 +260,7 @@ fn endpoints_secret_keys_and_aliases_match_contract() {
 
     let (df_host, df_path, _) = analytics_endpoint("dev_datafast", "").expect("datafast endpoint");
     assert_eq!(df_host, "datafa.st");
-    assert_eq!(df_path, "/api/v1/analytics/overview?period=14d");
+    assert_eq!(df_path, "/api/v1/analytics/overview?period=7d");
 
     let (dub_host, dub_path, _) = analytics_endpoint("dev_dub", "").expect("dub endpoint");
     assert_eq!(dub_host, "api.dub.co");

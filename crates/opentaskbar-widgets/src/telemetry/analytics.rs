@@ -143,6 +143,83 @@ pub fn analytics_dashboard_url(id: &str, settings: &DockSettings) -> String {
     meta.dashboard_url.to_owned()
 }
 
+/// Selectable analytics time window matching the gallery dropdown (`24h`, `7d`, `30d`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AnalyticsPeriod {
+    Day24h,
+    #[default]
+    Days7,
+    Days30,
+}
+
+impl AnalyticsPeriod {
+    pub const ALL: [Self; 3] = [Self::Day24h, Self::Days7, Self::Days30];
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::Day24h => "AnalyticsPeriod24h",
+            Self::Days7 => "AnalyticsPeriod7d",
+            Self::Days30 => "AnalyticsPeriod30d",
+        }
+    }
+
+    pub const fn action_id(self) -> u32 {
+        match self {
+            Self::Day24h => 10,
+            Self::Days7 => 11,
+            Self::Days30 => 12,
+        }
+    }
+
+    pub const fn from_action_id(id: u32) -> Option<Self> {
+        match id {
+            10 => Some(Self::Day24h),
+            11 => Some(Self::Days7),
+            12 => Some(Self::Days30),
+            _ => None,
+        }
+    }
+
+    pub const fn plausible_param(self) -> &'static str {
+        match self {
+            Self::Day24h => "day",
+            Self::Days7 => "7d",
+            Self::Days30 => "30d",
+        }
+    }
+
+    pub const fn datafast_param(self) -> &'static str {
+        match self {
+            Self::Day24h => "24h",
+            Self::Days7 => "7d",
+            Self::Days30 => "30d",
+        }
+    }
+
+    pub const fn dub_param(self) -> &'static str {
+        match self {
+            Self::Day24h => "24h",
+            Self::Days7 => "7d",
+            Self::Days30 => "30d",
+        }
+    }
+
+    pub const fn fingerprint_tag(self) -> &'static str {
+        match self {
+            Self::Day24h => "24h",
+            Self::Days7 => "7d",
+            Self::Days30 => "30d",
+        }
+    }
+}
+
+/// One real traffic source share returned by a supported analytics provider API.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnalyticsTrafficSource {
+    pub label: String,
+    pub share_pct: u8,
+}
+
 /// One daily data point for flyout charts and breakdowns.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AnalyticsDailyPoint {
@@ -178,6 +255,7 @@ pub struct AnalyticsParsed {
     pub trend_pct: Option<f64>,
     pub secondary_trend_pct: Option<f64>,
     pub daily: Vec<AnalyticsDailyPoint>,
+    pub traffic_sources: Vec<AnalyticsTrafficSource>,
 }
 
 /// Cached runtime state for one analytics widget.
@@ -188,6 +266,7 @@ pub struct AnalyticsSnapshot {
     pub trend_pct: Option<f64>,
     pub secondary_trend_pct: Option<f64>,
     pub daily: Vec<AnalyticsDailyPoint>,
+    pub traffic_sources: Vec<AnalyticsTrafficSource>,
     pub loading: bool,
     pub error: Option<AnalyticsError>,
     pub last_fetched: Option<Instant>,
@@ -205,6 +284,8 @@ pub struct AnalyticsSnapshot {
 #[derive(Default)]
 pub struct AnalyticsCache {
     pub providers: HashMap<&'static str, AnalyticsSnapshot>,
+    /// Selected reporting period per provider (defaults to `AnalyticsPeriod::Days7`).
+    pub periods: HashMap<&'static str, AnalyticsPeriod>,
     /// Provider -> generation of the fetch holding the single-flight slot.
     /// Keyed by generation so a stale worker's completion only ever releases
     /// its own claim, never a newer worker's.
@@ -220,6 +301,28 @@ impl AnalyticsCache {
         canonical_analytics_provider_id(id)
             .and_then(|canonical| self.providers.get(canonical).cloned())
             .unwrap_or_default()
+    }
+
+    /// Selected period for `id` (defaults to 7 days matching the gallery).
+    pub fn period(&self, id: &str) -> AnalyticsPeriod {
+        canonical_analytics_provider_id(id)
+            .and_then(|canonical| self.periods.get(canonical).copied())
+            .unwrap_or_default()
+    }
+
+    /// Updates the selected period for `id`, invalidating cached data and bumping
+    /// generation when changed. Returns `true` if the period changed.
+    pub fn set_period(&mut self, id: &str, period: AnalyticsPeriod) -> bool {
+        let Some(canonical) = canonical_analytics_provider_id(id) else {
+            return false;
+        };
+        if self.period(canonical) == period {
+            return false;
+        }
+        self.periods.insert(canonical, period);
+        self.providers.remove(canonical);
+        self.bump_generation(canonical);
+        true
     }
 
     /// Current generation for a provider (0 before its first fetch/release).
@@ -446,6 +549,116 @@ fn parse_daily_array(items: &[Value], count_keys: &[&str]) -> Vec<AnalyticsDaily
         .collect()
 }
 
+/// Normalizes raw `(label, count)` traffic sources into top-5 integer percentage
+/// shares. Returns empty when no positive counts exist (never fabricates data).
+fn normalize_source_shares(mut raw: Vec<(String, u64)>) -> Vec<AnalyticsTrafficSource> {
+    raw.retain(|(label, count)| !label.trim().is_empty() && *count > 0);
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    raw.sort_by_key(|a| std::cmp::Reverse(a.1));
+    let total: u64 = raw.iter().map(|(_, c)| *c).sum();
+    if total == 0 {
+        return Vec::new();
+    }
+    raw.into_iter()
+        .take(5)
+        .map(|(label, count)| {
+            let pct = ((count as f64 / total as f64) * 100.0)
+                .round()
+                .clamp(1.0, 100.0) as u8;
+            AnalyticsTrafficSource {
+                label: label.trim().to_owned(),
+                share_pct: pct,
+            }
+        })
+        .collect()
+}
+
+/// Parses Plausible `GET /api/v1/stats/breakdown?...&property=visit:source&metrics=visitors`.
+pub fn parse_plausible_sources(body: &str) -> Vec<AnalyticsTrafficSource> {
+    let Ok(root) = serde_json::from_str::<Value>(body) else {
+        return Vec::new();
+    };
+    let Some(items) = root.get("results").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let raw = items
+        .iter()
+        .filter_map(|item| {
+            let obj = item.as_object()?;
+            let label = obj.get("source").and_then(Value::as_str)?;
+            let count = obj
+                .get("visitors")
+                .or_else(|| obj.get("value"))
+                .and_then(value_as_u64)?;
+            Some((label.to_owned(), count))
+        })
+        .collect();
+    normalize_source_shares(raw)
+}
+
+/// Parses Dub `GET /analytics?interval=...&groupBy=referers`.
+pub fn parse_dub_sources(body: &str) -> Vec<AnalyticsTrafficSource> {
+    let Ok(root) = serde_json::from_str::<Value>(body) else {
+        return Vec::new();
+    };
+    let items = root
+        .as_array()
+        .or_else(|| root.get("data").and_then(Value::as_array));
+    let Some(items) = items else {
+        return Vec::new();
+    };
+    let raw = items
+        .iter()
+        .filter_map(|item| {
+            let obj = item.as_object()?;
+            let label = obj
+                .get("referer")
+                .or_else(|| obj.get("referrer"))
+                .or_else(|| obj.get("source"))
+                .and_then(Value::as_str)?;
+            let count = obj
+                .get("clicks")
+                .or_else(|| obj.get("count"))
+                .and_then(value_as_u64)?;
+            Some((label.to_owned(), count))
+        })
+        .collect();
+    normalize_source_shares(raw)
+}
+
+fn parse_datafast_sources(obj: &serde_json::Map<String, Value>) -> Vec<AnalyticsTrafficSource> {
+    let Some(items) = obj
+        .get("sources")
+        .or_else(|| obj.get("referrers"))
+        .or_else(|| obj.get("traffic_sources"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let raw = items
+        .iter()
+        .filter_map(|item| {
+            let row = item.as_object()?;
+            let label = row
+                .get("source")
+                .or_else(|| row.get("referrer"))
+                .or_else(|| row.get("name"))
+                .or_else(|| row.get("label"))
+                .and_then(Value::as_str)?;
+            let count = row
+                .get("visitors")
+                .or_else(|| row.get("count"))
+                .or_else(|| row.get("value"))
+                .or_else(|| row.get("share"))
+                .and_then(value_as_u64)?;
+            Some((label.to_owned(), count))
+        })
+        .collect();
+    normalize_source_shares(raw)
+}
+
 /// Parses Plausible `GET /api/v1/stats/aggregate?...&compare=previous_period&metrics=visitors,pageviews`.
 pub fn parse_plausible_aggregate(body: &str) -> Result<AnalyticsParsed, AnalyticsError> {
     let root: Value = serde_json::from_str(body).map_err(|_| AnalyticsError::InvalidResponse)?;
@@ -472,6 +685,7 @@ pub fn parse_plausible_aggregate(body: &str) -> Result<AnalyticsParsed, Analytic
         trend_pct: visitors_change,
         secondary_trend_pct,
         daily,
+        traffic_sources: Vec::new(),
     })
 }
 
@@ -544,12 +758,15 @@ pub fn parse_datafast_overview(body: &str) -> Result<AnalyticsParsed, AnalyticsE
         .or_else(|| obj.get("totalPageviews"))
         .and_then(value_as_u64);
 
+    let traffic_sources = parse_datafast_sources(obj);
+
     Ok(AnalyticsParsed {
         primary_count,
         secondary_count,
         trend_pct,
         secondary_trend_pct: None,
         daily,
+        traffic_sources,
     })
 }
 
@@ -607,6 +824,7 @@ pub fn parse_dub_timeseries(body: &str) -> Result<AnalyticsParsed, AnalyticsErro
         trend_pct,
         secondary_trend_pct: None,
         daily,
+        traffic_sources: Vec::new(),
     })
 }
 
@@ -651,8 +869,22 @@ pub type AnalyticsParser = fn(&str) -> Result<AnalyticsParsed, AnalyticsError>;
 /// Official `(host, path, parser)` triple for an analytics provider.
 pub type AnalyticsEndpoint = (&'static str, String, AnalyticsParser);
 
-/// Builds the official `(host, path, parser)` endpoint for an analytics provider.
+/// Pure JSON traffic-source parser signature for an analytics provider.
+pub type AnalyticsSourcesParser = fn(&str) -> Vec<AnalyticsTrafficSource>;
+
+/// Builds the official `(host, path, parser)` endpoint for an analytics provider
+/// using the default 7-day reporting window.
 pub fn analytics_endpoint(provider_id: &str, site_id: &str) -> Option<AnalyticsEndpoint> {
+    analytics_endpoint_for_period(provider_id, site_id, AnalyticsPeriod::Days7)
+}
+
+/// Builds the official `(host, path, parser)` endpoint for an analytics provider
+/// and selected [`AnalyticsPeriod`].
+pub fn analytics_endpoint_for_period(
+    provider_id: &str,
+    site_id: &str,
+    period: AnalyticsPeriod,
+) -> Option<AnalyticsEndpoint> {
     match canonical_analytics_provider_id(provider_id)? {
         "dev_plausible" => {
             let normalized = DockSettings::normalize_plausible_site_id(site_id);
@@ -660,24 +892,67 @@ pub fn analytics_endpoint(provider_id: &str, site_id: &str) -> Option<AnalyticsE
                 return None;
             }
             let encoded_site = percent_encode_query_value(&normalized);
+            let p = period.plausible_param();
             Some((
                 "plausible.io",
                 format!(
-                    "/api/v1/stats/aggregate?site_id={encoded_site}&period=7d&compare=previous_period&metrics=visitors,pageviews"
+                    "/api/v1/stats/aggregate?site_id={encoded_site}&period={p}&compare=previous_period&metrics=visitors,pageviews"
                 ),
                 parse_plausible_aggregate,
             ))
         }
-        "dev_datafast" => Some((
-            "datafa.st",
-            "/api/v1/analytics/overview?period=14d".to_owned(),
-            parse_datafast_overview,
-        )),
-        "dev_dub" => Some((
-            "api.dub.co",
-            "/analytics?interval=7d&groupBy=timeseries".to_owned(),
-            parse_dub_timeseries,
-        )),
+        "dev_datafast" => {
+            let p = period.datafast_param();
+            Some((
+                "datafa.st",
+                format!("/api/v1/analytics/overview?period={p}"),
+                parse_datafast_overview,
+            ))
+        }
+        "dev_dub" => {
+            let p = period.dub_param();
+            Some((
+                "api.dub.co",
+                format!("/analytics?interval={p}&groupBy=timeseries"),
+                parse_dub_timeseries,
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// Optional secondary traffic-sources endpoint for providers that expose one
+/// (Plausible `visit:source` breakdown, Dub `groupBy=referers`). DataFast has
+/// no separate public referrer endpoint here and is parsed inline when present.
+pub fn analytics_sources_endpoint_for_period(
+    provider_id: &str,
+    site_id: &str,
+    period: AnalyticsPeriod,
+) -> Option<(&'static str, String, AnalyticsSourcesParser)> {
+    match canonical_analytics_provider_id(provider_id)? {
+        "dev_plausible" => {
+            let normalized = DockSettings::normalize_plausible_site_id(site_id);
+            if normalized.is_empty() {
+                return None;
+            }
+            let encoded_site = percent_encode_query_value(&normalized);
+            let p = period.plausible_param();
+            Some((
+                "plausible.io",
+                format!(
+                    "/api/v1/stats/breakdown?site_id={encoded_site}&period={p}&property=visit:source&metrics=visitors&limit=5"
+                ),
+                parse_plausible_sources,
+            ))
+        }
+        "dev_dub" => {
+            let p = period.dub_param();
+            Some((
+                "api.dub.co",
+                format!("/analytics?interval={p}&groupBy=referers"),
+                parse_dub_sources,
+            ))
+        }
         _ => None,
     }
 }
@@ -716,7 +991,11 @@ fn analytics_config_fingerprint(
     }
 }
 
-fn config_fingerprint(id: &'static str, settings: &DockSettings) -> String {
+fn config_fingerprint(
+    id: &'static str,
+    settings: &DockSettings,
+    period: AnalyticsPeriod,
+) -> String {
     let meta = analytics_provider_meta(id);
     let has_key = analytics_has_api_key(id);
     let secret_stamp = meta.map_or_else(
@@ -724,12 +1003,13 @@ fn config_fingerprint(id: &'static str, settings: &DockSettings) -> String {
         |meta| analytics_secret_stamp(meta.secret_key),
     );
     let requires_site = meta.is_some_and(|meta| meta.requires_site_id);
-    analytics_config_fingerprint(
+    let base = analytics_config_fingerprint(
         has_key,
         &secret_stamp,
         &plausible_site_id(settings),
         requires_site,
-    )
+    );
+    format!("{base}|{}", period.fingerprint_tag())
 }
 
 /// Synchronous HTTPS fetch for one analytics provider using its DPAPI-stored Bearer token.
@@ -737,11 +1017,21 @@ pub fn fetch_analytics_provider(
     provider_id: &str,
     settings: &DockSettings,
 ) -> Result<AnalyticsParsed, AnalyticsError> {
+    fetch_analytics_provider_for_period(provider_id, settings, AnalyticsPeriod::Days7)
+}
+
+/// Synchronous HTTPS fetch for one analytics provider and selected [`AnalyticsPeriod`],
+/// also querying real traffic sources where the provider exposes an endpoint.
+pub fn fetch_analytics_provider_for_period(
+    provider_id: &str,
+    settings: &DockSettings,
+    period: AnalyticsPeriod,
+) -> Result<AnalyticsParsed, AnalyticsError> {
     let meta = analytics_provider_meta(provider_id).ok_or(AnalyticsError::InvalidResponse)?;
     let api_key = read_dpapi_secret(meta.secret_key).ok_or(AnalyticsError::Unauthorized)?;
     let site_id = plausible_site_id(settings);
-    let (host, path, parser) =
-        analytics_endpoint(meta.id, &site_id).ok_or(AnalyticsError::InvalidResponse)?;
+    let (host, path, parser) = analytics_endpoint_for_period(meta.id, &site_id, period)
+        .ok_or(AnalyticsError::InvalidResponse)?;
     let bearer = format!("Bearer {api_key}");
     let headers = [
         ("Authorization", bearer.as_str()),
@@ -750,7 +1040,17 @@ pub fn fetch_analytics_provider(
     let Some((status, body, retry_after)) = winhttp_json("GET", host, &path, &headers, None) else {
         return Err(AnalyticsError::Network);
     };
-    classify_http_response(status, retry_after, &body, parser)
+    let mut parsed = classify_http_response(status, retry_after, &body, parser)?;
+    if parsed.traffic_sources.is_empty()
+        && let Some((src_host, src_path, src_parser)) =
+            analytics_sources_endpoint_for_period(meta.id, &site_id, period)
+        && let Some((src_status, src_body, _)) =
+            winhttp_json("GET", src_host, &src_path, &headers, None)
+        && (200..=299).contains(&src_status)
+    {
+        parsed.traffic_sources = src_parser(&src_body);
+    }
+    Ok(parsed)
 }
 
 /// Tests live API connectivity for Settings UI feedback (runs on a background executor).
@@ -844,7 +1144,11 @@ where
     };
     let id = meta.id;
     let configured = analytics_is_configured(id, settings);
-    let fingerprint = config_fingerprint(id, settings);
+    let period = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .period(id);
+    let fingerprint = config_fingerprint(id, settings, period);
     let now = Instant::now();
 
     let generation = {
@@ -914,7 +1218,7 @@ where
                 generation,
                 published: false,
             };
-            let result = fetch_analytics_provider(id, &settings_clone);
+            let result = fetch_analytics_provider_for_period(id, &settings_clone, period);
             let finished = Instant::now();
             {
                 let mut guard = cache_clone
@@ -942,6 +1246,7 @@ where
                             entry.trend_pct = parsed.trend_pct;
                             entry.secondary_trend_pct = parsed.secondary_trend_pct;
                             entry.daily = parsed.daily;
+                            entry.traffic_sources = parsed.traffic_sources;
                             entry.error = None;
                             entry.last_fetched = Some(finished);
                             entry.next_retry_at = None;

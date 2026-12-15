@@ -92,6 +92,7 @@ pub fn valid_developer_secret(key: &str) -> bool {
 
 pub const HEATMAP_DOCK_DAYS: usize = 30;
 pub const HEATMAP_FLYOUT_DAYS: usize = 112; // 7 rows x 16 cols
+pub const GITHUB_HEATMAP_FLYOUT_DAYS: usize = 140; // 7 rows x 20 cols (owner gallery spec)
 /// Days behind the expanded island card: 28 weeks fill its full inner width.
 pub const HEATMAP_ISLAND_DAYS: usize = 196; // 7 rows x 28 cols
 
@@ -819,7 +820,7 @@ fn activity(data: &Value, current_day: i64) -> Result<DeveloperData> {
     } else {
         quantized
     };
-    let flyout_cells = island_cells[HEATMAP_ISLAND_DAYS - HEATMAP_FLYOUT_DAYS..].to_vec();
+    let flyout_cells = island_cells[HEATMAP_ISLAND_DAYS - GITHUB_HEATMAP_FLYOUT_DAYS..].to_vec();
     let dock_cells = slice_dock_cells(&flyout_cells);
 
     Ok(DeveloperData::GitHubActivity {
