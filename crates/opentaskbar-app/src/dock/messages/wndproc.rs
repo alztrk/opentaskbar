@@ -1599,6 +1599,21 @@ impl DockState {
             self.hover_flyout_pending = None;
             self.widget_runtime.hover.suppress(wid, Instant::now());
             match action {
+                WidgetContextAction::ScreenshotInstant => {
+                    let _ = crate::widgets::widget_screenshot::handle_screenshot_flyout_action(
+                        crate::widgets::widget_screenshot::SCREENSHOT_ACTION_INSTANT,
+                    );
+                }
+                WidgetContextAction::ScreenshotRecord => {
+                    let _ = crate::widgets::widget_screenshot::handle_screenshot_flyout_action(
+                        crate::widgets::widget_screenshot::SCREENSHOT_ACTION_RECORD,
+                    );
+                }
+                WidgetContextAction::ScreenshotSnip => {
+                    let _ = crate::widgets::widget_screenshot::handle_screenshot_flyout_action(
+                        crate::widgets::widget_screenshot::SCREENSHOT_ACTION_SNIP,
+                    );
+                }
                 WidgetContextAction::PlaceAllDisplays => {
                     // One canonical key per widget: drop legacy spellings first.
                     self.settings
@@ -2103,7 +2118,7 @@ impl DockState {
                     }
                     self.reload_settings_live();
                 } else {
-                    self.refresh_widgets_throttled();
+                    let _ = self.refresh_widgets();
                     self.update_visuals();
                 }
             }
@@ -2442,7 +2457,7 @@ impl DockState {
                 self.reload_settings_live();
             }
             widgets::DirectClickOutcome::Handled => {
-                self.refresh_widgets_throttled();
+                let _ = self.refresh_widgets();
                 self.update_visuals();
             }
             widgets::DirectClickOutcome::Failed => self.update_visuals(),
@@ -2466,7 +2481,7 @@ impl DockState {
                     }
                     self.reload_settings_live();
                 } else {
-                    self.refresh_widgets_throttled();
+                    let _ = self.refresh_widgets();
                     self.update_visuals();
                 }
             }

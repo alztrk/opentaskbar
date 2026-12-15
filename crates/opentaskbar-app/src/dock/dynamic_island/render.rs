@@ -651,6 +651,18 @@ impl DynamicIslandWindow {
                     }
                 }
                 if let Some(chip) = rt.productivity_chip(id, &self.settings) {
+                    if let widgets::island_productivity::ProductivityChip::Awake {
+                        countdown,
+                        mood,
+                    } = &chip
+                    {
+                        return sanitize_width(self.dcomp.dock_awake_width_for_text(
+                            *mood,
+                            countdown,
+                            COMPACT_HEIGHT_DIPS,
+                            widgets::island_productivity::compact_width(&chip),
+                        ));
+                    }
                     return sanitize_width(widgets::island_productivity::compact_width(&chip));
                 }
                 if let Some(pill) = rt.island_system_pill(id, &self.settings) {
@@ -1009,14 +1021,6 @@ impl DynamicIslandWindow {
                 .is_some_and(|id| registry::canonical_widget_id(id) == "prayer")
     }
 
-    /// True while the active page is the Calendar widget in Full presentation.
-    pub(crate) fn is_calendar_page_active(&self) -> bool {
-        self.current_presentation() == Presentation::Full
-            && self
-                .current_widget_id()
-                .is_some_and(|id| registry::canonical_widget_id(id) == "calendar")
-    }
-
     /// True while the expanded detail card is showing the dedicated Media layout,
     /// which already includes artwork, controls, and timeline so the header chip
     /// would only duplicate it.
@@ -1160,10 +1164,6 @@ impl DynamicIslandWindow {
                 .snapshot(&self.settings, std::time::Instant::now())
                 .mood;
             Some(AtmosphereScene::Caffeine { mood })
-        } else if self.is_calendar_page_active()
-            && let Some(mood) = crate::widgets::calendar::current_mood(&self.settings)
-        {
-            Some(AtmosphereScene::Calendar { mood })
         } else {
             None
         }
@@ -1226,16 +1226,6 @@ impl DynamicIslandWindow {
                 || self.settings.dynamic_island_background == SurfaceBackground::TrueBlack;
             (
                 Some(crate::dock::dynamic_island::caffeine_ambient_palette(
-                    mood,
-                    dark_family,
-                )),
-                false,
-            )
-        } else if let Some(AtmosphereScene::Calendar { mood }) = scene {
-            let dark_family = self.is_dark
-                || self.settings.dynamic_island_background == SurfaceBackground::TrueBlack;
-            (
-                Some(crate::dock::dynamic_island::calendar_ambient_palette(
                     mood,
                     dark_family,
                 )),

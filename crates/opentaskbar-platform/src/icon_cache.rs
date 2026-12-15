@@ -1527,6 +1527,8 @@ pub fn prefetch_process_icons_async(
                 pending.push((key, trimmed.to_owned()));
             }
         }
+        drop(inflight);
+        drop(cache);
     }
     if pending.is_empty() {
         return;

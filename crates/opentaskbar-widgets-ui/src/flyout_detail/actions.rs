@@ -84,6 +84,46 @@ impl BrightnessSession {
     }
 }
 
+/// Pre-dispatch routing for widget flyout clicks so unavailable or unconfigured
+/// widgets skip unnecessary intermediate popups.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WidgetFlyoutRoute {
+    OpenFlyout,
+    Skip,
+    OpenSettings(&'static str),
+    DirectScreenshot,
+}
+
+#[must_use]
+pub(crate) fn resolve_widget_flyout_route(
+    id: &str,
+    settings: &DockSettings,
+    has_battery: bool,
+) -> WidgetFlyoutRoute {
+    match canonical_widget_id(id) {
+        "screenshot" => WidgetFlyoutRoute::DirectScreenshot,
+        "battery" if !has_battery => WidgetFlyoutRoute::Skip,
+        "social_youtube"
+            if telemetry::normalize_social_handle(&settings.youtube_channel_id).is_none() =>
+        {
+            WidgetFlyoutRoute::OpenSettings("social_youtube")
+        }
+        "social_instagram"
+            if telemetry::normalize_social_handle(&settings.social_instagram_handle).is_none() =>
+        {
+            WidgetFlyoutRoute::OpenSettings("social_instagram")
+        }
+        "social_x" if telemetry::normalize_social_handle(&settings.social_x_handle).is_none() => {
+            WidgetFlyoutRoute::OpenSettings("social_x")
+        }
+        "twitch" if twitch_channels(settings).is_empty() => {
+            WidgetFlyoutRoute::OpenSettings("twitch")
+        }
+        "kick" if kick_channels(settings).is_empty() => WidgetFlyoutRoute::OpenSettings("kick"),
+        _ => WidgetFlyoutRoute::OpenFlyout,
+    }
+}
+
 impl WidgetRuntime {
     /// Applies one Brightness flyout event. Releasing a slider keeps the flyout open.
     pub(crate) fn brightness_flyout_event(
@@ -763,56 +803,56 @@ impl WidgetRuntime {
                 .enumerate()
                 .filter(|(_, p)| !p.connected)
                 .collect();
-                if !connected.is_empty() {
-                    blocks.push(FlyoutBlock::Note(loc::t("QuickBluetoothConnectedDevices")));
-                    blocks.push(FlyoutBlock::Spacer(4.0));
-                    for (index, peer) in connected {
-                        let is_expanded = expanded_bt.as_deref() == Some(peer.name.as_str());
-                        blocks.push(FlyoutBlock::BluetoothPeerRow {
-                            id: 200 + index as u32,
-                            name: peer.name.clone(),
-                            battery: peer.battery,
-                            glyph: peer.glyph,
-                            device_type: Some(loc::t(peer.device_type_key)),
-                            connected: true,
-                            expanded: is_expanded,
-                        });
-                        if is_expanded {
-                            blocks.push(FlyoutBlock::Spacer(6.0));
-                            blocks.push(FlyoutBlock::ButtonBar(vec![
-                                FlyoutButton::new(304, loc::t("Cancel"), false),
-                                FlyoutButton::new(302, loc::t("QuickBluetoothSettings"), true),
-                            ]));
-                        }
-                    }
-                }
-                if !paired.is_empty() {
-                    if !connected.is_empty() {
-                        blocks.push(FlyoutBlock::Spacer(12.0));
-                    }
-                    blocks.push(FlyoutBlock::Note(loc::t("BluetoothDevices")));
-                    blocks.push(FlyoutBlock::Spacer(4.0));
-                    for (index, peer) in paired {
-                        let is_expanded = expanded_bt.as_deref() == Some(peer.name.as_str());
-                        blocks.push(FlyoutBlock::BluetoothPeerRow {
-                            id: 200 + index as u32,
-                            name: peer.name.clone(),
-                            battery: None,
-                            glyph: peer.glyph,
-                            device_type: Some(loc::t(peer.device_type_key)),
-                            connected: false,
-                            expanded: is_expanded,
-                        });
-                        if is_expanded {
-                            blocks.push(FlyoutBlock::Spacer(6.0));
-                            blocks.push(FlyoutBlock::ButtonBar(vec![
-                                FlyoutButton::new(304, loc::t("Cancel"), false),
-                                FlyoutButton::new(302, loc::t("QuickBluetoothSettings"), true),
-                            ]));
-                        }
+            if !connected.is_empty() {
+                blocks.push(FlyoutBlock::Note(loc::t("QuickBluetoothConnectedDevices")));
+                blocks.push(FlyoutBlock::Spacer(4.0));
+                for &(index, peer) in &connected {
+                    let is_expanded = expanded_bt.as_deref() == Some(peer.name.as_str());
+                    blocks.push(FlyoutBlock::BluetoothPeerRow {
+                        id: 200 + index as u32,
+                        name: peer.name.clone(),
+                        battery: peer.battery,
+                        glyph: peer.glyph,
+                        device_type: Some(loc::t(peer.device_type_key)),
+                        connected: true,
+                        expanded: is_expanded,
+                    });
+                    if is_expanded {
+                        blocks.push(FlyoutBlock::Spacer(6.0));
+                        blocks.push(FlyoutBlock::ButtonBar(vec![
+                            FlyoutButton::new(304, loc::t("Cancel"), false),
+                            FlyoutButton::new(302, loc::t("QuickBluetoothSettings"), true),
+                        ]));
                     }
                 }
             }
+            if !paired.is_empty() {
+                if !connected.is_empty() {
+                    blocks.push(FlyoutBlock::Spacer(12.0));
+                }
+                blocks.push(FlyoutBlock::Note(loc::t("BluetoothDevices")));
+                blocks.push(FlyoutBlock::Spacer(4.0));
+                for (index, peer) in paired {
+                    let is_expanded = expanded_bt.as_deref() == Some(peer.name.as_str());
+                    blocks.push(FlyoutBlock::BluetoothPeerRow {
+                        id: 200 + index as u32,
+                        name: peer.name.clone(),
+                        battery: None,
+                        glyph: peer.glyph,
+                        device_type: Some(loc::t(peer.device_type_key)),
+                        connected: false,
+                        expanded: is_expanded,
+                    });
+                    if is_expanded {
+                        blocks.push(FlyoutBlock::Spacer(6.0));
+                        blocks.push(FlyoutBlock::ButtonBar(vec![
+                            FlyoutButton::new(304, loc::t("Cancel"), false),
+                            FlyoutButton::new(302, loc::t("QuickBluetoothSettings"), true),
+                        ]));
+                    }
+                }
+            }
+        }
         if let Some(message) = &state.message {
             blocks.push(FlyoutBlock::Note(message.clone()));
         }
@@ -972,10 +1012,31 @@ impl WidgetRuntime {
         refresh_all: &mut dyn FnMut(&crate::ChipSpecSource<'_>),
     ) -> bool {
         let background_id = id;
-        // Media is flyout-free unless its opt-in player flyout is enabled.
+        let canonical = canonical_widget_id(id);
+        match resolve_widget_flyout_route(
+            canonical,
+            settings,
+            if canonical == "battery" {
+                sample_battery().has_battery
+            } else {
+                true
+            },
+        ) {
+            WidgetFlyoutRoute::Skip => return false,
+            WidgetFlyoutRoute::OpenSettings(widget_id) => {
+                self.open_settings_for_widget(widget_id);
+                return false;
+            }
+            WidgetFlyoutRoute::DirectScreenshot => {
+                let _ = widget_screenshot::handle_screenshot_flyout_action(
+                    widget_screenshot::SCREENSHOT_ACTION_INSTANT,
+                );
+                return false;
+            }
+            WidgetFlyoutRoute::OpenFlyout => {}
+        }
         let has_flyout = matches!(id, "quicknetwork" | "quicknetworkwifi" | "quicknetworkbt")
-            || widget_has_flyout(id)
-            || (id == "media" && media_player_flyout_enabled(settings));
+            || widget_has_flyout(id);
         if !has_flyout {
             return false;
         }
@@ -1034,56 +1095,6 @@ impl WidgetRuntime {
                     media_ext::set_app_volume(&session.session_id, (ratio * 100.0).round() as u32);
             }
         };
-
-        if id.eq_ignore_ascii_case("calendar") {
-            let handle = flyout::LiveUpdateHandle::new();
-            crate::calendar::set_live_update_handle(Some(handle.clone()));
-            flyout::set_next_live_update_handle(Some(handle));
-            let (init, mut primary_url, mut row_urls) =
-                crate::calendar::flyout_with_links(settings, is_dark);
-            show_live!("calendar", init, |ev| match ev {
-                LiveEvent::Click(crate::calendar::ACTION_JOIN_PRIMARY) => {
-                    if let Some(ref url) = primary_url {
-                        crate::calendar::launch_meeting_url(url);
-                    }
-                    LiveOutcome::Close
-                }
-                LiveEvent::Click(crate::calendar::ACTION_REFRESH) => {
-                    crate::calendar::force_refresh(settings);
-                    let (spec, next_primary, next_rows) =
-                        crate::calendar::flyout_with_links(settings, is_dark);
-                    primary_url = next_primary;
-                    row_urls = next_rows;
-                    LiveOutcome::Update(spec)
-                }
-                LiveEvent::Click(crate::calendar::ACTION_OPEN_SETTINGS) => {
-                    self.open_settings_for_widget("calendar");
-                    LiveOutcome::Close
-                }
-                LiveEvent::Click(btn) if btn >= crate::calendar::ACTION_TIMELINE_BASE => {
-                    let idx = (btn - crate::calendar::ACTION_TIMELINE_BASE) as usize;
-                    if let Some(Some(url)) = row_urls.get(idx) {
-                        crate::calendar::launch_meeting_url(url);
-                        LiveOutcome::Close
-                    } else {
-                        let (spec, next_primary, next_rows) =
-                            crate::calendar::flyout_with_links(settings, is_dark);
-                        primary_url = next_primary;
-                        row_urls = next_rows;
-                        LiveOutcome::Update(spec)
-                    }
-                }
-                _ => {
-                    let (spec, next_primary, next_rows) =
-                        crate::calendar::flyout_with_links(settings, is_dark);
-                    primary_url = next_primary;
-                    row_urls = next_rows;
-                    LiveOutcome::Update(spec)
-                }
-            });
-            crate::calendar::set_live_update_handle(None);
-            return false;
-        }
 
         if let Some(widget) = telemetry::DeveloperWidget::from_id(id) {
             let mut state = crate::developer::DeveloperFlyoutState::default();
@@ -2593,13 +2604,6 @@ impl WidgetRuntime {
                                 }
                             }
                         },
-                        LiveEvent::Click(id @ reminders::ICS_JOIN_BASE..=319) => {
-                            if view == flyout::CalendarView::Days
-                                && let Some(url) = panel.meeting_url(id)
-                            {
-                                calendar::launch_meeting_url(url);
-                            }
-                        }
                         LiveEvent::Click(id) if reminders::owns(id) => {
                             if let Some(day) = selected {
                                 let (now, _) = reminders::LocalMoment::now();
@@ -2850,45 +2854,94 @@ impl WidgetRuntime {
                     *slot = None;
                 }
             }
-            // Exact `WeatherWidget.BuildFlyoutContent`
+            // Live Weather flyout: in-place refresh + open-only precipitation atmosphere cues.
             "weather" => {
-                let snap = self.weather_snapshot_for_widget(background_id, settings);
-                let spec = Self::weather_spec(&snap, settings, is_dark);
-                if show_primary!(spec) == Some(1) {
-                    let city = settings
-                        .weather_city_for_widget(background_id)
-                        .unwrap_or_default();
-                    let place = if city.eq_ignore_ascii_case(settings.weather_city.trim()) {
-                        settings.weather_place.as_ref()
-                    } else {
-                        None
-                    };
-                    telemetry::refresh_weather(
-                        &self.weather_cache_for_widget(background_id, settings),
-                        &city,
-                        place,
-                        true,
-                    );
-                    self.weather_retry_at =
-                        Some(Instant::now() + std::time::Duration::from_secs(30 * 60));
-                }
-            }
-            "currency" => {
-                let init = Self::currency_spec(
-                    &self.currency_widget_display(background_id, settings),
+                let init = Self::weather_spec(
+                    &self.weather_snapshot_for_widget(background_id, settings),
+                    settings,
                     is_dark,
                 );
-                show_live!("currency", init, |event| match event {
+                show_live!("weather", init, |event| match event {
                     LiveEvent::Click(1) => {
-                        self.refresh_currency_pairs(settings, true);
-                        LiveOutcome::Update(Self::currency_spec(
-                            &self.currency_widget_display(background_id, settings),
+                        let city = settings
+                            .weather_city_for_widget(background_id)
+                            .unwrap_or_default();
+                        let place = if city.eq_ignore_ascii_case(settings.weather_city.trim()) {
+                            settings.weather_place.as_ref()
+                        } else {
+                            None
+                        };
+                        telemetry::refresh_weather(
+                            &self.weather_cache_for_widget(background_id, settings),
+                            &city,
+                            place,
+                            true,
+                        );
+                        self.weather_retry_at =
+                            Some(Instant::now() + std::time::Duration::from_secs(30 * 60));
+                        LiveOutcome::Update(Self::weather_spec(
+                            &self.weather_snapshot_for_widget(background_id, settings),
+                            settings,
                             is_dark,
                         ))
                     }
-                    LiveEvent::Update => LiveOutcome::Update(Self::currency_spec(
+                    LiveEvent::Update => LiveOutcome::Update(Self::weather_spec(
+                        &self.weather_snapshot_for_widget(background_id, settings),
+                        settings,
+                        is_dark,
+                    )),
+                    _ => LiveOutcome::Close,
+                });
+            }
+            "currency" => {
+                let mut amount_text = "1".to_owned();
+                let mut swapped = false;
+                let init = Self::currency_spec_with_converter(
+                    &self.currency_widget_display(background_id, settings),
+                    is_dark,
+                    &amount_text,
+                    swapped,
+                );
+                show_live!("currency", init, |event| match event {
+                    LiveEvent::Click(CURRENCY_ACTION_REFRESH) => {
+                        self.refresh_currency_pairs(settings, true);
+                        LiveOutcome::Update(Self::currency_spec_with_converter(
+                            &self.currency_widget_display(background_id, settings),
+                            is_dark,
+                            &amount_text,
+                            swapped,
+                        ))
+                    }
+                    LiveEvent::Click(CURRENCY_ACTION_SWAP) => {
+                        swapped = !swapped;
+                        LiveOutcome::Update(Self::currency_spec_with_converter(
+                            &self.currency_widget_display(background_id, settings),
+                            is_dark,
+                            &amount_text,
+                            swapped,
+                        ))
+                    }
+                    LiveEvent::TextCommit {
+                        id: CURRENCY_INPUT_AMOUNT,
+                        text,
+                    }
+                    | LiveEvent::TextChange {
+                        id: CURRENCY_INPUT_AMOUNT,
+                        text,
+                    } => {
+                        amount_text = text;
+                        LiveOutcome::Update(Self::currency_spec_with_converter(
+                            &self.currency_widget_display(background_id, settings),
+                            is_dark,
+                            &amount_text,
+                            swapped,
+                        ))
+                    }
+                    LiveEvent::Update => LiveOutcome::Update(Self::currency_spec_with_converter(
                         &self.currency_widget_display(background_id, settings),
                         is_dark,
+                        &amount_text,
+                        swapped,
                     )),
                     _ => LiveOutcome::Close,
                 });
@@ -2896,7 +2949,7 @@ impl WidgetRuntime {
             "crypto" => {
                 let mut selected_symbol = settings.crypto_symbol_for_widget(background_id);
                 let mut settings_changed = false;
-                let init = Self::crypto_spec(
+                let init = Self::crypto_spec_with_period(
                     &crypto_display_for_symbol_from_shared(
                         &self.crypto,
                         selected_symbol.as_deref(),
@@ -2904,6 +2957,7 @@ impl WidgetRuntime {
                         true,
                     ),
                     is_dark,
+                    settings.crypto_period_hours(),
                 );
                 let cache = Arc::clone(&self.crypto);
                 show_live!("crypto", init, |event| match event {
@@ -2917,7 +2971,7 @@ impl WidgetRuntime {
                             true,
                             crate::island_quotes::island_quote_enabled(settings, "crypto"),
                         );
-                        LiveOutcome::Update(Self::crypto_spec(
+                        LiveOutcome::Update(Self::crypto_spec_with_period(
                             &crypto_display_for_symbol_from_shared(
                                 &cache,
                                 selected_symbol.as_deref(),
@@ -2925,6 +2979,37 @@ impl WidgetRuntime {
                                 true,
                             ),
                             is_dark,
+                            settings.crypto_period_hours(),
+                        ))
+                    }
+                    LiveEvent::Click(action_id @ 10..=12) => {
+                        let hours = match action_id {
+                            10 => 1,
+                            12 => 168,
+                            _ => 24,
+                        };
+                        if settings.crypto_period_hours() != hours {
+                            settings.set_crypto_period_hours(hours);
+                            settings_changed = true;
+                        }
+                        telemetry::refresh_crypto(
+                            &cache,
+                            &settings.crypto_watchlist(),
+                            &settings.crypto_quote(),
+                            settings.crypto_refresh_minutes(),
+                            hours,
+                            true,
+                            crate::island_quotes::island_quote_enabled(settings, "crypto"),
+                        );
+                        LiveOutcome::Update(Self::crypto_spec_with_period(
+                            &crypto_display_for_symbol_from_shared(
+                                &cache,
+                                selected_symbol.as_deref(),
+                                settings,
+                                true,
+                            ),
+                            is_dark,
+                            hours,
                         ))
                     }
                     LiveEvent::Click(action_id)
@@ -2934,7 +3019,7 @@ impl WidgetRuntime {
                         if let Some(symbol) = settings.crypto_watchlist().get(idx).cloned() {
                             selected_symbol = Some(symbol);
                         }
-                        LiveOutcome::Update(Self::crypto_spec(
+                        LiveOutcome::Update(Self::crypto_spec_with_period(
                             &crypto_display_for_symbol_from_shared(
                                 &cache,
                                 selected_symbol.as_deref(),
@@ -2942,6 +3027,7 @@ impl WidgetRuntime {
                                 true,
                             ),
                             is_dark,
+                            settings.crypto_period_hours(),
                         ))
                     }
                     LiveEvent::Click(action_id) if action_id >= CRYPTO_PIN_ID_BASE => {
@@ -2953,7 +3039,7 @@ impl WidgetRuntime {
                             }
                             selected_symbol = Some(symbol);
                         }
-                        LiveOutcome::Update(Self::crypto_spec(
+                        LiveOutcome::Update(Self::crypto_spec_with_period(
                             &crypto_display_for_symbol_from_shared(
                                 &cache,
                                 selected_symbol.as_deref(),
@@ -2961,9 +3047,10 @@ impl WidgetRuntime {
                                 true,
                             ),
                             is_dark,
+                            settings.crypto_period_hours(),
                         ))
                     }
-                    LiveEvent::Update => LiveOutcome::Update(Self::crypto_spec(
+                    LiveEvent::Update => LiveOutcome::Update(Self::crypto_spec_with_period(
                         &crypto_display_for_symbol_from_shared(
                             &cache,
                             selected_symbol.as_deref(),
@@ -2971,6 +3058,7 @@ impl WidgetRuntime {
                             true,
                         ),
                         is_dark,
+                        settings.crypto_period_hours(),
                     )),
                     _ => LiveOutcome::Close,
                 });
@@ -2982,7 +3070,8 @@ impl WidgetRuntime {
                     .unwrap_or_else(|| settings.stock_market_symbol());
                 let cache = self.stock_market_cache_for(background_id);
                 let display = self.stock_market_widget_display(background_id, settings, true);
-                let init = Self::stock_market_spec(&display, is_dark);
+                let mut show_candles = false;
+                let init = Self::stock_market_spec_with_mode(&display, is_dark, show_candles);
                 let mut settings_changed = false;
                 show_live!("stockmarket", init, |event| match event {
                     LiveEvent::Click(action_id @ 10..=13) => {
@@ -3006,10 +3095,23 @@ impl WidgetRuntime {
                             true,
                             false,
                         );
-                        LiveOutcome::Update(Self::stock_market_spec(
+                        LiveOutcome::Update(Self::stock_market_spec_with_mode(
                             &self.stock_market_widget_display(background_id, settings, true),
                             is_dark,
+                            show_candles,
                         ))
+                    }
+                    LiveEvent::Click(14) => {
+                        show_candles = !show_candles;
+                        LiveOutcome::Update(Self::stock_market_spec_with_mode(
+                            &self.stock_market_widget_display(background_id, settings, true),
+                            is_dark,
+                            show_candles,
+                        ))
+                    }
+                    LiveEvent::Click(2) => {
+                        self.open_settings_for_widget("stockmarket");
+                        LiveOutcome::Close
                     }
                     LiveEvent::Click(1) => {
                         let period = settings.stock_market_period();
@@ -3023,18 +3125,21 @@ impl WidgetRuntime {
                             true,
                             false,
                         );
-                        LiveOutcome::Update(Self::stock_market_spec(
+                        LiveOutcome::Update(Self::stock_market_spec_with_mode(
                             &self.stock_market_widget_display(background_id, settings, true),
                             is_dark,
+                            show_candles,
                         ))
                     }
-                    LiveEvent::Update => LiveOutcome::Update(Self::stock_market_spec(
+                    LiveEvent::Update => LiveOutcome::Update(Self::stock_market_spec_with_mode(
                         &self.stock_market_widget_display(background_id, settings, true),
                         is_dark,
+                        show_candles,
                     )),
-                    _ => LiveOutcome::Update(Self::stock_market_spec(
+                    _ => LiveOutcome::Update(Self::stock_market_spec_with_mode(
                         &self.stock_market_widget_display(background_id, settings, true),
                         is_dark,
+                        show_candles,
                     )),
                 });
                 return Self::flyout_settings_changed("stockmarket", settings_changed);
@@ -3150,11 +3255,13 @@ impl WidgetRuntime {
                 });
             }
             "email" => {
-                let init = self.email_activity_spec(
+                let mut expanded_index: Option<usize> = None;
+                let init = self.email_activity_spec_with_expanded(
                     id,
                     &email_activity_display_from_shared(&self.email_activity),
                     settings,
                     is_dark,
+                    expanded_index,
                 );
                 let cache = Arc::clone(&self.email_activity);
                 show_live!("email", init, |event| match event {
@@ -3191,19 +3298,37 @@ impl WidgetRuntime {
                             settings.email_refresh_minutes(),
                             true,
                         );
-                        LiveOutcome::Update(self.email_activity_spec(
+                        LiveOutcome::Update(self.email_activity_spec_with_expanded(
                             id,
                             &email_activity_display_from_shared(&cache),
                             settings,
                             is_dark,
+                            expanded_index,
                         ))
                     }
-                    LiveEvent::Update => LiveOutcome::Update(self.email_activity_spec(
-                        id,
-                        &email_activity_display_from_shared(&cache),
-                        settings,
-                        is_dark,
-                    )),
+                    LiveEvent::Click(row_id) if row_id >= EMAIL_ROW_ID_BASE => {
+                        let idx = (row_id - EMAIL_ROW_ID_BASE) as usize;
+                        expanded_index = if expanded_index == Some(idx) {
+                            None
+                        } else {
+                            Some(idx)
+                        };
+                        LiveOutcome::Update(self.email_activity_spec_with_expanded(
+                            id,
+                            &email_activity_display_from_shared(&cache),
+                            settings,
+                            is_dark,
+                            expanded_index,
+                        ))
+                    }
+                    LiveEvent::Update =>
+                        LiveOutcome::Update(self.email_activity_spec_with_expanded(
+                            id,
+                            &email_activity_display_from_shared(&cache),
+                            settings,
+                            is_dark,
+                            expanded_index,
+                        )),
                     _ => LiveOutcome::Close,
                 });
             }
@@ -3246,15 +3371,32 @@ impl WidgetRuntime {
                     _ => {}
                 }
             }
-            // Exact `KeyboardLayoutWidget.BuildFlyoutContent` (`BadgeRow` with code pill + full name)
+            // Keyboard layout switcher (`GalleryHeader` + selectable `BadgeRow` list with active checkmark)
             "keyboard" => {
                 let layouts = telemetry::installed_keyboard_layouts();
+                let mut blocks = vec![FlyoutBlock::GalleryHeader {
+                    glyph: 0xe765,
+                    glyph_color: opentaskbar_design::palette(is_dark).widget_accent,
+                    title: loc::t("WidgetKeyboardLayout"),
+                    right_caption: None,
+                }];
+                if layouts.is_empty() {
+                    blocks.push(FlyoutBlock::StateBanner {
+                        kind: flyout::FlyoutStateKind::Empty,
+                        title: loc::t("KeyboardNoLayouts"),
+                        detail: None,
+                        action_id: None,
+                        action_label: None,
+                    });
+                } else {
+                    blocks.extend(self.keyboard_layout_rows(&layouts, KEYBOARD_ROW_BASE));
+                }
                 let spec = FlyoutSpec {
                     atmosphere: None,
-                    title: loc::t("WidgetKeyboardLayout"),
+                    title: String::new(),
                     subtitle: None,
-                    width_dips: 268.0,
-                    blocks: self.keyboard_layout_rows(&layouts, KEYBOARD_ROW_BASE),
+                    width_dips: 296.0,
+                    blocks,
                 };
                 if let Some(act) = show_primary!(spec)
                     && act >= KEYBOARD_ROW_BASE
@@ -3268,12 +3410,6 @@ impl WidgetRuntime {
             "dayprogress" | "weekprogress" | "monthprogress" | "yearprogress" => {
                 let spec = Self::build_period_progress_spec(id);
                 let _ = show_primary!(spec);
-            }
-            "screenshot" => {
-                let spec = widget_screenshot::build_screenshot_flyout(is_dark);
-                if let Some(act) = show_primary!(spec) {
-                    widget_screenshot::handle_screenshot_flyout_action(act);
-                }
             }
             // `FocusWidget.BuildFocusFlyout` — Break phase + session number + pulse.
             "awake" => {
@@ -3378,13 +3514,16 @@ impl WidgetRuntime {
                 });
             }
             "battery" => {
-                let init = self.live_spec(id, settings, is_dark);
+                let Some(init) = Self::battery_flyout_spec(settings, is_dark) else {
+                    return false;
+                };
                 show_live!("battery", init, |ev| match ev {
                     LiveEvent::Click(1) => {
                         self.handle_island_detail_action(id, "power_settings", settings);
                         LiveOutcome::Close
                     }
-                    LiveEvent::Update => LiveOutcome::Update(self.live_spec(id, settings, is_dark)),
+                    LiveEvent::Update => Self::battery_flyout_spec(settings, is_dark)
+                        .map_or(LiveOutcome::Close, LiveOutcome::Update),
                     _ => LiveOutcome::KeepOpen,
                 });
             }
@@ -3464,270 +3603,6 @@ impl WidgetRuntime {
                     }
                     _ => LiveOutcome::Update(self.live_spec("countdown", settings, is_dark)),
                 });
-            }
-            // `MediaWidget` live flyout: multi-session SMTC switcher + seek anchor + per-app mixer + N6 lyrics.
-            "media" => {
-                let mut settings_changed = false;
-                let rendered_smtc_ids: std::cell::RefCell<Vec<String>> =
-                    std::cell::RefCell::new(Vec::new());
-                telemetry::refresh_media_session(&self.media_session, true);
-                let build = |runtime: &mut Self, cfg: &DockSettings| {
-                    let snap = runtime.media_snapshot();
-                    let details =
-                        media_ext::get_details(&snap, runtime.audio_vol, runtime.audio_muted);
-                    let sessions = media_ext::list_app_sessions();
-                    let mut spec = media_ext::build_media_flyout(&details, &sessions, cfg);
-                    spec.atmosphere = media_ext::media_cover_atmosphere(
-                        runtime.media_ambient_palette().as_ref(),
-                        &details,
-                        cfg,
-                    );
-                    // Multi-session SMTC switcher when 2+ media players are active/paused.
-                    let smtc_sessions = snap.active_sessions.clone();
-                    *rendered_smtc_ids.borrow_mut() = smtc_sessions
-                        .iter()
-                        .take(6)
-                        .map(|s| s.source_app_id.clone())
-                        .collect();
-                    if smtc_sessions.len() >= 2 {
-                        let pal = opentaskbar_design::palette(is_dark);
-                        let mut session_blocks = Vec::with_capacity(smtc_sessions.len().min(6) + 2);
-                        session_blocks.push(FlyoutBlock::Separator);
-                        session_blocks.push(FlyoutBlock::StatRow {
-                            label: loc::t("MediaSwitchSource"),
-                            value: smtc_sessions.len().to_string(),
-                        });
-                        for (idx, s) in smtc_sessions.iter().take(6).enumerate() {
-                            let is_active =
-                                s.source_app_id.eq_ignore_ascii_case(&snap.source_app_id);
-                            let track_line = if s.artist.trim().is_empty() {
-                                s.title.clone()
-                            } else {
-                                format!("{} — {}", s.title, s.artist)
-                            };
-                            let status = if s.playing {
-                                loc::t("MediaPlay")
-                            } else {
-                                loc::t("FocusPause")
-                            };
-                            session_blocks.push(FlyoutBlock::GlyphActionRow {
-                                id: 200 + idx as u32,
-                                glyph: if s.playing { 0xE768 } else { 0xE769 },
-                                glyph_color: if is_active {
-                                    pal.accent
-                                } else {
-                                    pal.text_secondary
-                                },
-                                title: s.app_name.clone(),
-                                subtitle: Some(track_line),
-                                badge: Some(if is_active { loc::t("Active") } else { status }),
-                            });
-                        }
-                        // Insert directly after transport controls (before volume separator)
-                        // so active players are immediately visible without scrolling.
-                        let insert_at = spec
-                            .blocks
-                            .iter()
-                            .position(|b| matches!(b, FlyoutBlock::Separator))
-                            .unwrap_or(spec.blocks.len());
-                        spec.blocks.splice(insert_at..insert_at, session_blocks);
-                    }
-                    if cfg.media_lyrics_enabled() && !snap.title.trim().is_empty() {
-                        let pos_secs = snap.effective_position_secs_f64();
-                        let dur_f64 = snap.effective_duration_secs_f64();
-                        let dur = (dur_f64 > 0.0).then_some(dur_f64.round() as u64);
-                        let cache = runtime
-                            .lyrics
-                            .get_or_insert_with(|| Box::new(lyrics::LyricsCache::new()));
-                        if let Some(synced) =
-                            cache.poll_for_track(true, &snap.title, &snap.artist, dur)
-                        {
-                            let window = synced.window_around_secs(pos_secs, 1, 1);
-                            if !window.is_empty() {
-                                let pal = opentaskbar_design::palette(is_dark);
-                                spec.blocks.push(FlyoutBlock::Separator);
-                                for (line_idx, line, is_current) in window {
-                                    spec.blocks.push(FlyoutBlock::GlyphActionRow {
-                                        id: 1000 + line_idx as u32,
-                                        glyph: if is_current { 0xE768 } else { 0xE8D2 },
-                                        glyph_color: if is_current {
-                                            pal.accent
-                                        } else {
-                                            pal.text_secondary
-                                        },
-                                        title: line.text.clone(),
-                                        subtitle: None,
-                                        badge: Some(media_ext::format_time(line.time_ms / 1000)),
-                                    });
-                                }
-                            }
-                        }
-                    }
-                    let lyrics_on = cfg.media_lyrics_enabled();
-                    let lyrics_label = format!(
-                        "{}: {}",
-                        loc::t("WidgetLyrics"),
-                        loc::t(if lyrics_on { "QuickOn" } else { "QuickOff" })
-                    );
-                    spec.blocks.push(FlyoutBlock::Separator);
-                    spec.blocks.push(FlyoutBlock::ButtonBar(vec![
-                        FlyoutButton::new(6, lyrics_label, lyrics_on),
-                        FlyoutButton::new(5, loc::t("MediaSwitchSource"), false).with_glyph(0xE8AB),
-                    ]));
-                    spec.blocks
-                        .push(FlyoutBlock::ButtonBar(vec![FlyoutButton::new(
-                            4,
-                            loc::t_fmt("RadioSettings", &[&loc::t("LauncherSound")]),
-                            false,
-                        )]));
-                    spec
-                };
-                let init = build(self, settings);
-                show_live!("media", init, |ev| match ev {
-                    LiveEvent::Click(btn @ 1..=3) => {
-                        let vk = match btn {
-                            1 => VK_MEDIA_PREV_TRACK,
-                            2 => VK_MEDIA_PLAY_PAUSE,
-                            _ => VK_MEDIA_NEXT_TRACK,
-                        };
-                        self.dispatch_media_command(vk);
-                        LiveOutcome::Update(build(self, settings))
-                    }
-                    LiveEvent::Click(4) => {
-                        pins::launch("ms-settings:sound".to_owned());
-                        LiveOutcome::Close
-                    }
-                    LiveEvent::Click(5) => {
-                        self.cancel_media_drag();
-                        self.media_seek.reset();
-                        media_ext::cycle_media_session();
-                        telemetry::schedule_fast_media_refresh(&self.media_session);
-                        telemetry::refresh_media_session(&self.media_session, true);
-                        refresh_chip(&self.chip_spec("media", settings, is_dark));
-                        LiveOutcome::Update(build(self, settings))
-                    }
-                    LiveEvent::Click(6) => {
-                        let next = !settings.media_lyrics_enabled();
-                        settings.set_media_lyrics_enabled(next);
-                        self.sync_lazy_subsystems(settings);
-                        settings_changed = true;
-                        LiveOutcome::Update(build(self, settings))
-                    }
-                    LiveEvent::Click(id @ 200..=209) => {
-                        let idx = (id - 200) as usize;
-                        if let Some(source_id) = rendered_smtc_ids.borrow().get(idx).cloned() {
-                            self.cancel_media_drag();
-                            // Show the picked player's listed track before SMTC answers.
-                            self.media_seek.reset();
-                            telemetry::preview_media_source(&self.media_session, &source_id);
-                            media_ext::select_media_source_id(Some(source_id));
-                            telemetry::refresh_media_session(&self.media_session, true);
-                            telemetry::schedule_fast_media_refresh(&self.media_session);
-                        }
-                        // The dock waits while this flyout runs: repaint its chip here.
-                        refresh_chip(&self.chip_spec("media", settings, is_dark));
-                        LiveOutcome::Update(build(self, settings))
-                    }
-                    LiveEvent::Click(60) => {
-                        toggle_audio_mute();
-                        (self.audio_vol, self.audio_muted) = get_audio_state();
-                        LiveOutcome::Update(build(self, settings))
-                    }
-                    LiveEvent::Click(id) if id >= 1000 => {
-                        let snap = self.media_snapshot();
-                        let dur_f64 = snap.effective_duration_secs_f64();
-                        let dur = (dur_f64 > 0.0).then_some(dur_f64.round() as u64);
-                        let line_idx = (id - 1000) as usize;
-                        let target_ms = self.lyrics.as_mut().and_then(|cache| {
-                            cache
-                                .poll_for_track(true, &snap.title, &snap.artist, dur)
-                                .and_then(|synced| synced.lines.get(line_idx))
-                                .map(|line| line.time_ms)
-                        });
-                        if let Some(ms) = target_ms
-                            && snap.can_seek
-                            && snap.timeline_status.is_ready()
-                            && dur_f64 > 0.0
-                        {
-                            let target_secs = (ms as f64 / 1000.0).clamp(0.0, dur_f64);
-                            let now = self.now_secs();
-                            confirm_seek(&mut self.media_timeline, target_secs, now);
-                            self.seek_media_coalesced(target_secs);
-                            telemetry::schedule_fast_media_refresh(&self.media_session);
-                        }
-                        LiveOutcome::Update(build(self, settings))
-                    }
-                    // C2 LiveEvent::SeekStart/Seek/SeekEnd — the drag owns the displayed position; provider
-                    // samples cannot move it, and seeks are coalesced onto a worker thread.
-                    LiveEvent::SeekStart { id: 50, ratio } => {
-                        self.begin_media_drag(ratio);
-                        LiveOutcome::Update(build(self, settings))
-                    }
-                    LiveEvent::Seek { id: 50, ratio } => {
-                        if self.media_drag.is_some() && ratio.is_finite() {
-                            self.update_media_drag(ratio);
-                        } else {
-                            let (can_seek, dur) =
-                                self.media_session.lock().ok().map_or((false, 0.0), |g| {
-                                    (
-                                        g.can_seek && g.timeline_status.is_ready(),
-                                        g.effective_duration_secs_f64(),
-                                    )
-                                });
-                            if can_seek && dur > 0.0 {
-                                let target = media_ext::seek_position_secs(ratio, dur);
-                                let now = self.now_secs();
-                                confirm_seek(&mut self.media_timeline, target, now);
-                                self.seek_media_coalesced(target);
-                                telemetry::schedule_fast_media_refresh(&self.media_session);
-                            }
-                        }
-                        LiveOutcome::Update(build(self, settings))
-                    }
-                    LiveEvent::SeekEnd { id: 50, ratio } => {
-                        self.finish_media_drag(ratio);
-                        LiveOutcome::Update(build(self, settings))
-                    }
-                    LiveEvent::Slider { id: 51, ratio } => {
-                        set_audio_volume((ratio * 100.0).round() as u32);
-                        (self.audio_vol, self.audio_muted) = get_audio_state();
-                        LiveOutcome::Update(build(self, settings))
-                    }
-                    LiveEvent::SliderEnd { id: 51 } => {
-                        play_volume_feedback();
-                        LiveOutcome::Update(build(self, settings))
-                    }
-                    // Per-app mixer rows (ids 120..=131) from `media_ext::list_app_sessions`.
-                    LiveEvent::Click(id) if (120..132).contains(&id) && id % 2 == 0 => {
-                        toggle_app_mute(((id - 120) / 2) as usize);
-                        LiveOutcome::Update(build(self, settings))
-                    }
-                    LiveEvent::Slider { id, ratio } if is_app_slider(id, 121..132) => {
-                        set_app_vol(((id - 121) / 2) as usize, ratio);
-                        LiveOutcome::Update(build(self, settings))
-                    }
-                    LiveEvent::SliderEnd { id } if is_app_slider(id, 121..132) => {
-                        LiveOutcome::KeepOpen
-                    }
-                    LiveEvent::Update => {
-                        telemetry::refresh_media_session(&self.media_session, false);
-                        if let Ok(guard) = self.media_session.lock() {
-                            let now = self.now_secs();
-                            let sample =
-                                media_ext::timeline_from_snapshot(&guard, self.timeline_epoch);
-                            let rate = guard.effective_playback_rate();
-                            self.media_timeline.update(sample, rate, now, now);
-                        }
-                        // Clear a drag whose track/session went away (no seek is sent).
-                        self.clear_stale_media_drag();
-                        // Source switches, track changes and play/pause also show on the
-                        // dock chip, which cannot repaint itself while this flyout runs.
-                        refresh_chip(&self.chip_spec("media", settings, is_dark));
-                        LiveOutcome::Update(build(self, settings))
-                    }
-                    _ => LiveOutcome::Close,
-                });
-                return Self::flyout_settings_changed("media", settings_changed);
             }
             "quicknetwork" | "quicknetworkwifi" | "quicknetworkbt" => {
                 let focus = if id == "quicknetworkbt" {
@@ -4642,8 +4517,10 @@ mod quick_bluetooth_tests {
 
     #[test]
     fn bluetooth_nearby_search_toggle_updates_spec_without_live_radio_calls() {
-        let mut runtime = WidgetRuntime::new();
-        runtime.bluetooth_on = true;
+        let runtime = WidgetRuntime {
+            bluetooth_on: true,
+            ..WidgetRuntime::default()
+        };
         {
             let mut state = quick_network_snapshot()
                 .lock()
@@ -4676,10 +4553,12 @@ mod quick_bluetooth_tests {
             FlyoutBlock::FullWidthButton { id: 306, label, .. }
                 if label == &loc::t("QuickBluetoothAddDevice")
         )));
-        assert!(!closed.blocks.iter().any(|b| matches!(
-            b,
-            FlyoutBlock::BluetoothPeerRow { id: 250, .. }
-        )));
+        assert!(
+            !closed
+                .blocks
+                .iter()
+                .any(|b| matches!(b, FlyoutBlock::BluetoothPeerRow { id: 250, .. }))
+        );
 
         // Toggle search on and expand nearby device row (id 250).
         let started = toggle_bluetooth_nearby_search();
@@ -4699,7 +4578,11 @@ mod quick_bluetooth_tests {
         )));
         assert!(open.blocks.iter().any(|b| matches!(
             b,
-            FlyoutBlock::BluetoothPeerRow { id: 250, expanded: true, .. }
+            FlyoutBlock::BluetoothPeerRow {
+                id: 250,
+                expanded: true,
+                ..
+            }
         )));
         assert!(open.blocks.iter().any(|b| matches!(
             b,
@@ -4715,6 +4598,86 @@ mod quick_bluetooth_tests {
             state.bt_searching = false;
             state.bt_nearby_loading = false;
             state.expanded_bluetooth = None;
+        }
+    }
+
+    #[test]
+    fn flyout_route_skips_or_redirects_unconfigured_and_unavailable_widgets() {
+        let mut settings = DockSettings::default();
+
+        // 1. Screenshot always triggers direct capture, never a flyout.
+        assert_eq!(
+            resolve_widget_flyout_route("screenshot", &settings, true),
+            WidgetFlyoutRoute::DirectScreenshot
+        );
+        assert!(!widget_has_flyout("screenshot"));
+
+        // 2. Battery skips the flyout when no battery is present, opens when present.
+        assert_eq!(
+            resolve_widget_flyout_route("battery", &settings, false),
+            WidgetFlyoutRoute::Skip
+        );
+        assert_eq!(
+            resolve_widget_flyout_route("battery", &settings, true),
+            WidgetFlyoutRoute::OpenFlyout
+        );
+        let no_battery = telemetry::BatteryInfo {
+            has_battery: false,
+            percent: 0,
+            on_ac: true,
+            charging: false,
+            saver_enabled: None,
+            life_secs: None,
+        };
+        assert!(WidgetRuntime::build_battery_spec(&no_battery, false, true).is_none());
+
+        // 3-7. Social & stream widgets open settings when unconfigured.
+        assert_eq!(
+            resolve_widget_flyout_route("social_instagram", &settings, true),
+            WidgetFlyoutRoute::OpenSettings("social_instagram")
+        );
+        assert_eq!(
+            resolve_widget_flyout_route("social_x", &settings, true),
+            WidgetFlyoutRoute::OpenSettings("social_x")
+        );
+        assert_eq!(
+            resolve_widget_flyout_route("social_youtube", &settings, true),
+            WidgetFlyoutRoute::OpenSettings("social_youtube")
+        );
+        assert_eq!(
+            resolve_widget_flyout_route("twitch", &settings, true),
+            WidgetFlyoutRoute::OpenSettings("twitch")
+        );
+        assert_eq!(
+            resolve_widget_flyout_route("kick", &settings, true),
+            WidgetFlyoutRoute::OpenSettings("kick")
+        );
+
+        // Once configured, all 5 open their flyouts normally.
+        settings.social_instagram_handle = "@opentaskbar".to_owned();
+        settings.social_x_handle = "@opentaskbar".to_owned();
+        settings.youtube_channel_id = "@opentaskbar".to_owned();
+        settings.extra.insert(
+            TWITCH_CHANNELS_SETTING.to_owned(),
+            serde_json::json!(["elraenn"]),
+        );
+        settings.extra.insert(
+            KICK_CHANNELS_SETTING.to_owned(),
+            serde_json::json!(["elraenn"]),
+        );
+
+        for id in [
+            "social_instagram",
+            "social_x",
+            "social_youtube",
+            "twitch",
+            "kick",
+        ] {
+            assert_eq!(
+                resolve_widget_flyout_route(id, &settings, true),
+                WidgetFlyoutRoute::OpenFlyout,
+                "configured {id} should open its flyout"
+            );
         }
     }
 }

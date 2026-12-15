@@ -429,9 +429,6 @@ impl WidgetRuntime {
 
     pub fn chip_spec(&self, id: &str, settings: &DockSettings, is_dark: bool) -> WidgetChipSpec {
         let pal = opentaskbar_design::active_palette(is_dark);
-        if id.eq_ignore_ascii_case("calendar") {
-            return super::calendar::chip(settings);
-        }
         if let Some(widget) = telemetry::DeveloperWidget::from_id(id) {
             return super::developer::chip(widget, settings, is_dark);
         }
@@ -1502,9 +1499,6 @@ impl WidgetRuntime {
         sub: Option<u8>,
         settings: &DockSettings,
     ) -> String {
-        if id.eq_ignore_ascii_case("calendar") {
-            return super::calendar::tooltip(settings);
-        }
         if let Some(widget) = telemetry::DeveloperWidget::from_id(id) {
             return super::developer::tooltip(widget, settings);
         }
@@ -2323,8 +2317,12 @@ impl WidgetRuntime {
         height: f32,
         settings: &DockSettings,
     ) -> DirectClickOutcome {
-        if awake::chip_switch_bounds(width, height)
-            .is_some_and(|(l, t, r, b)| (l..r).contains(&x) && (t..b).contains(&y))
+        // The inline toggle switch is only rendered in the OFF state; while ON
+        // the compact chip shows only the coffee icon and remaining time, so
+        // clicking anywhere on it opens the Keep Awake menu.
+        if !self.awake.is_active()
+            && awake::chip_switch_bounds(width, height)
+                .is_some_and(|(l, t, r, b)| (l..r).contains(&x) && (t..b).contains(&y))
         {
             self.awake.toggle(settings, Instant::now());
             DirectClickOutcome::Handled
@@ -2389,8 +2387,6 @@ impl WidgetRuntime {
                         self.dispatch_media_command(vk);
                         DirectClickOutcome::Handled
                     }
-                    // The player flyout is opt-in; otherwise the body is handled in place.
-                    None if media_player_flyout_enabled(settings) => DirectClickOutcome::OpenFlyout,
                     None => DirectClickOutcome::Handled,
                 }
             }
@@ -2474,7 +2470,6 @@ impl WidgetRuntime {
             | "social_kick"
             | "social_instagram"
             | "social_x"
-            | "calendar"
             | "kick"
             | "twitch"
             | sticky_notes::WIDGET_ID => DirectClickOutcome::OpenFlyout,
@@ -2653,10 +2648,6 @@ impl WidgetRuntime {
                 self.tooltip_text = None;
                 true
             }
-            "calendar" => {
-                super::calendar::force_refresh(settings);
-                true
-            }
             "twitch" => {
                 let channels = twitch_channels(settings);
                 if channels.is_empty() {
@@ -2804,13 +2795,6 @@ mod chip_behavior_tests {
             runtime.handle_direct_click("media", 20.0, 244.0, &mut settings),
             DirectClickOutcome::Handled
         );
-        // Opt-in: the body opens the player flyout instead.
-        set_setting(&mut settings, MEDIA_PLAYER_FLYOUT_SETTING, true.into());
-        assert_eq!(
-            runtime.handle_direct_click("media", 20.0, 244.0, &mut settings),
-            DirectClickOutcome::OpenFlyout
-        );
-        set_setting(&mut settings, MEDIA_PLAYER_FLYOUT_SETTING, false.into());
         // Capture the URI without opening Windows Settings during tests.
         let launched = std::cell::RefCell::new(Vec::new());
         assert_eq!(

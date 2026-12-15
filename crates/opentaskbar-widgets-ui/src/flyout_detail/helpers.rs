@@ -38,9 +38,6 @@ impl WidgetRuntime {
     /// update path (`LiveEvent::Update`) so Clock / Stats / Focus / Countdown / Stopwatch /
     /// NetSpeed show live data instead of a frozen snapshot.
     pub fn live_spec(&mut self, id: &str, settings: &DockSettings, is_dark: bool) -> FlyoutSpec {
-        if id.eq_ignore_ascii_case("calendar") {
-            return crate::calendar::flyout_with_links(settings, is_dark).0;
-        }
         if let Some(widget) = telemetry::DeveloperWidget::from_id(id) {
             return crate::developer::flyout_with_state(
                 widget,
@@ -69,18 +66,6 @@ impl WidgetRuntime {
                 self.sample_stats(settings, Instant::now());
                 // Keep the cached top-process list: live ticks used to reset it every second.
                 self.build_stats_spec(settings, is_dark)
-            }
-            "battery" => {
-                let battery = sample_battery();
-                let motion = battery.charging
-                    && !opentaskbar_platform::win32_helpers::forced_colors_enabled()
-                    && resolve_motion_policy(
-                        settings.animations_enabled,
-                        settings.focus_mode,
-                        opentaskbar_platform::win32_helpers::client_area_animations_enabled(),
-                    )
-                    .allows_motion();
-                Self::build_battery_spec(&battery, motion, is_dark)
             }
             "stopwatch" => {
                 self.tick_timers(settings);
@@ -234,6 +219,22 @@ impl WidgetRuntime {
                 );
             }
         }
+    }
+
+    pub(crate) fn battery_flyout_spec(
+        settings: &DockSettings,
+        is_dark: bool,
+    ) -> Option<FlyoutSpec> {
+        let battery = sample_battery();
+        let motion = battery.charging
+            && !opentaskbar_platform::win32_helpers::forced_colors_enabled()
+            && resolve_motion_policy(
+                settings.animations_enabled,
+                settings.focus_mode,
+                opentaskbar_platform::win32_helpers::client_area_animations_enabled(),
+            )
+            .allows_motion();
+        Self::build_battery_spec(&battery, motion, is_dark)
     }
 }
 

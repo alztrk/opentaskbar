@@ -460,7 +460,6 @@ fn island_flyout_dispatch_matches_the_registry_for_all_builtins() {
         "weather",
         "audio",
         "keyboard",
-        "screenshot",
         "battery",
         "storage",
         // Legacy PascalCase spellings resolve to the same widget.
@@ -473,6 +472,7 @@ fn island_flyout_dispatch_matches_the_registry_for_all_builtins() {
         assert!(has_real_widget_flyout(id), "{id} must open its flyout");
     }
     for id in [
+        "screenshot",
         "worldclock",
         "bluetoothbattery",
         "btbattery",
@@ -1571,42 +1571,6 @@ fn market_atmosphere_palettes_match_spec_and_meet_aa_contrast() {
 }
 
 #[test]
-fn calendar_surface_atmosphere_meets_wcag_aa_and_never_animates() {
-    use crate::widgets::media_ambient::wcag_contrast_ratio;
-    use crate::widgets::telemetry::CalendarMood;
-    let over = |(r, g, b): crate::design::Rgb, (br, bg, bb): crate::design::Rgb, alpha: f32| {
-        let channel =
-            |fg: u8, bg: u8| (f32::from(fg) * alpha + f32::from(bg) * (1.0 - alpha)).round() as u8;
-        (channel(r, br), channel(g, bg), channel(b, bb))
-    };
-    for mood in CalendarMood::ALL {
-        assert!(!AtmosphereScene::Calendar { mood }.is_animated());
-        let scene = SurfaceAtmosphere::Calendar(mood);
-        for dark in [false, true] {
-            let ink = SurfaceAtmosphere::ink(dark);
-            let base = SurfaceAtmosphere::glass_base(dark);
-            let pal = scene.palette(dark);
-            for stop in pal.colors {
-                assert!(
-                    wcag_contrast_ratio(ink, stop) >= 4.5,
-                    "Calendar {mood:?} dark={dark} raw stop={stop:?} failed WCAG AA"
-                );
-                for wallpaper in [(0, 0, 0), (255, 255, 255)] {
-                    let surface = over(base, wallpaper, SurfaceAtmosphere::GLASS_BASE_ALPHA);
-                    for alpha in [0.0, 0.24, 0.34, 0.38, 0.42, 0.48] {
-                        let painted = over(stop, surface, alpha);
-                        assert!(
-                            wcag_contrast_ratio(ink, painted) >= 4.5,
-                            "Calendar {mood:?} dark={dark} glass={painted:?} failed WCAG AA"
-                        );
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[test]
 fn glass_keeps_clock_and_weather_ink_legible_over_black_and_white_wallpapers() {
     use crate::widgets::WeatherKind;
     use crate::widgets::media_ambient::wcag_contrast_ratio;
@@ -2523,16 +2487,22 @@ mod productivity {
     #[test]
     fn only_a_running_timed_session_needs_the_second_tick() {
         let settings = DockSettings::default();
-        let awake = |countdown: &str, active| {
+        let awake = |countdown: &str, mood| {
             WidgetChipSpec::IslandProductivity(ProductivityChip::Awake {
                 countdown: countdown.to_owned(),
-                active,
+                mood,
             })
         };
-        assert!(chip_is_time_sensitive(&awake("00:42:18", true), &settings));
-        assert!(!chip_is_time_sensitive(&awake("\u{221E}", true), &settings));
+        assert!(chip_is_time_sensitive(
+            &awake("00:42:18", crate::widgets::CaffeineMood::ActiveTimed),
+            &settings
+        ));
         assert!(!chip_is_time_sensitive(
-            &awake("01:00:00", false),
+            &awake("\u{221E}", crate::widgets::CaffeineMood::ActiveIndefinite),
+            &settings
+        ));
+        assert!(!chip_is_time_sensitive(
+            &awake("01:00:00", crate::widgets::CaffeineMood::Off),
             &settings
         ));
     }

@@ -264,7 +264,6 @@ impl SettingsView {
             "social_twitch" | "social_kick" | "social_instagram" | "social_x" => {
                 self.render_social_follower_drawer(wid, t, window, cx)
             }
-            "calendar" => self.render_calendar_drawer(t, window, cx),
             "dayprogress" | "weekprogress" | "monthprogress" | "yearprogress" => {
                 self.render_period_progress_drawer(wid, t, cx)
             }
@@ -930,24 +929,6 @@ impl SettingsView {
                         ),
                         SettingRowLayout::Inline,
                     ),
-                    self.setting_row(
-                        None,
-                        t,
-                        Some("\u{E8A7}"),
-                        loc::t("MediaPlayerFlyout"),
-                        Some(loc::t("MediaPlayerFlyoutDescription").into()),
-                        self.bool_switch(
-                            "sw-media-player-flyout",
-                            t,
-                            BoolSwitchBinding::Extra {
-                                key: widgets::MEDIA_PLAYER_FLYOUT_SETTING.into(),
-                                default: false,
-                            },
-                            cx,
-                        ),
-                        SettingRowLayout::Inline,
-                    )
-                    .into_any_element(),
                     self.setting_row(
                         None,
                         t,

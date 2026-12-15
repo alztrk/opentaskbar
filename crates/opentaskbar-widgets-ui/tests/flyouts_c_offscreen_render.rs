@@ -68,7 +68,7 @@ fn procedural_app_icon(
             let rad = dx.hypot(dy);
             let emblem = match glyph {
                 AppGlyphFixture::Globe => {
-                    (rad >= 5.5 && rad <= 7.2)
+                    (5.5..=7.2).contains(&rad)
                         || (rad <= 6.5 && (dy.abs() <= 0.9 || (dx.abs() - 2.6).abs() <= 0.9))
                 }
                 AppGlyphFixture::Music => {
@@ -76,18 +76,21 @@ fn procedural_app_icon(
                     let note_r = (fx - 15.2).hypot(fy - 14.6) <= 2.4;
                     let stem_l = (fx - 10.6).abs() <= 0.9 && (7.2..=15.8).contains(&fy);
                     let stem_r = (fx - 16.8).abs() <= 0.9 && (6.2..=14.6).contains(&fy);
-                    let beam = (10.0..=17.4).contains(&fx) && (fy - (7.6 - (fx - 10.0) * 0.16)).abs() <= 1.2;
+                    let beam = (10.0..=17.4).contains(&fx)
+                        && (fy - (7.6 - (fx - 10.0) * 0.16)).abs() <= 1.2;
                     note_l || note_r || stem_l || stem_r || beam
                 }
                 AppGlyphFixture::Play => {
-                    let in_tri = fx >= 9.0
-                        && fx <= 17.2
-                        && dy.abs() <= (17.2 - fx) * 0.62;
-                    in_tri || (rad >= 6.8 && rad <= 8.0)
+                    let in_tri = (9.0..=17.2).contains(&fx) && dy.abs() <= (17.2 - fx) * 0.62;
+                    in_tri || (6.8..=8.0).contains(&rad)
                 }
                 AppGlyphFixture::Chat => {
-                    let bubble = dx.abs() <= 6.2 && (fy - 10.6).abs() <= 4.6
-                        && (dx.abs() - 3.6).max(0.0).hypot(((fy - 10.6).abs() - 2.0).max(0.0)) <= 2.6;
+                    let bubble = dx.abs() <= 6.2
+                        && (fy - 10.6).abs() <= 4.6
+                        && (dx.abs() - 3.6)
+                            .max(0.0)
+                            .hypot(((fy - 10.6).abs() - 2.0).max(0.0))
+                            <= 2.6;
                     let tail = (7.5..=11.5).contains(&fx)
                         && (14.2..=17.8).contains(&fy)
                         && (fx - 7.5) <= (17.8 - fy) * 1.1;

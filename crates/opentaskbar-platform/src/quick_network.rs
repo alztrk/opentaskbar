@@ -684,7 +684,8 @@ fn format_bt_mac_instance_id(address: u64) -> String {
 /// if the Bluetooth stack or radio is unavailable.
 #[must_use]
 pub fn scan_nearby_bluetooth_peers() -> Vec<BluetoothPeer> {
-    use windows_sys::Win32::System::LibraryLoader::{FreeLibrary, GetProcAddress, LoadLibraryW};
+    use windows_sys::Win32::Foundation::FreeLibrary;
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 
     type FindFirstFn = unsafe extern "system" fn(
         *const BluetoothDeviceSearchParams,
