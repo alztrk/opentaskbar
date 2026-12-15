@@ -1007,6 +1007,25 @@ impl WidgetRuntime {
         }
     }
 
+    /// Prefetches uncached per-app audio session icons off the UI thread and wakes
+    /// the open flyout when new icons land in the process icon cache.
+    pub(crate) fn prefetch_audio_app_icons(update: Option<flyout::LiveUpdateHandle>) {
+        let paths: Vec<String> = media_ext::list_app_sessions()
+            .into_iter()
+            .take(6)
+            .filter_map(|session| session.exe_path)
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+        let cb: Option<std::sync::Arc<dyn Fn() + Send + Sync>> = update.map(|handle| {
+            std::sync::Arc::new(move || {
+                handle.notify();
+            }) as std::sync::Arc<dyn Fn() + Send + Sync>
+        });
+        opentaskbar_platform::icon_cache::prefetch_process_icons_async(paths, cb);
+    }
+
     pub fn build_audio_mixer_spec(&self) -> FlyoutSpec {
         self.build_audio_mixer_spec_with_picker(None)
     }
@@ -1024,10 +1043,10 @@ impl WidgetRuntime {
             FlyoutBlock::PanelHeader {
                 glyph: 0xE767,
                 glyph_color: (0xa6, 0xcb, 0xff),
-                title: loc::t("WidgetAudio"),
+                title: loc::t("AudioMixerTitle"),
             },
             FlyoutBlock::AudioSliderSection {
-                label: loc::t("AudioOutput"),
+                label: loc::t("AudioOutputLabel"),
                 device_name: out_name.clone(),
                 value_text: if out_muted {
                     loc::t("AudioMuted")
@@ -1054,7 +1073,7 @@ impl WidgetRuntime {
             }));
         }
         blocks.push(FlyoutBlock::AudioSliderSection {
-            label: loc::t("AudioInput"),
+            label: loc::t("Microphone"),
             device_name: in_name.clone(),
             value_text: if mic.is_none() {
                 "—".to_owned()
@@ -1096,13 +1115,13 @@ impl WidgetRuntime {
             });
             for (index, session) in sessions.iter().take(6).enumerate() {
                 let icon = session.exe_path.as_deref().and_then(|exe| {
-                    opentaskbar_platform::icon_cache::extract_process_icon_cached(exe).map(|raw| {
-                        opentaskbar_ui::flyout::FlyoutIcon {
+                    opentaskbar_platform::icon_cache::lookup_process_icon_cached(exe)
+                        .flatten()
+                        .map(|raw| opentaskbar_ui::flyout::FlyoutIcon {
                             width: raw.width,
                             height: raw.height,
                             bgra: raw.pixels.to_vec(),
-                        }
-                    })
+                        })
                 });
                 blocks.push(FlyoutBlock::AudioSliderSection {
                     label: String::new(),

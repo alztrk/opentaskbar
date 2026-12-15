@@ -483,7 +483,7 @@ pub fn file_drop_spec(store: &LocalWidgetStore, view: &FileDropView, is_dark: bo
         FlyoutBlock::PanelHeader {
             glyph: 0xE8B7,
             glyph_color: blue,
-            title: loc::t("WidgetFileDrop"),
+            title: loc::t("FileDropPanelTitle"),
         },
         FlyoutBlock::DropZone {
             id: FILE_DROP_ZONE_ID,
@@ -491,7 +491,7 @@ pub fn file_drop_spec(store: &LocalWidgetStore, view: &FileDropView, is_dark: bo
         },
     ];
     if !entries.is_empty() {
-        blocks.push(FlyoutBlock::Spacer(6.0));
+        blocks.push(FlyoutBlock::Spacer(12.0));
         let remove_label = loc::t("FileDropRemove");
         for (index, entry) in entries.iter().enumerate() {
             blocks.push(FlyoutBlock::FileReferenceRow {
@@ -856,7 +856,7 @@ pub fn clipboard_history_spec(
     } else {
         blocks.push(FlyoutBlock::TextInput {
             id: CLIPBOARD_SEARCH_ID,
-            label: format!("\u{E721}{}", loc::t("DropdownSearchPlaceholder")),
+            label: format!("\0{}", loc::t("DropdownSearchPlaceholder")),
             value: view.search.clone(),
             numeric: false,
             password: false,
@@ -933,22 +933,12 @@ pub fn clipboard_history_spec(
                 )));
                 blocks.push(FlyoutBlock::ImageStrip(strip_items));
                 if let Some(pixels) = enlarged_pixels {
-                    blocks.push(FlyoutBlock::Image {
-                        glyph: 0xE91B,
-                        path: None,
-                        pixels: Some(pixels),
-                        size_dips: 160.0,
-                        centered: true,
+                    blocks.push(FlyoutBlock::Spacer(4.0));
+                    blocks.push(FlyoutBlock::ImagePreview {
+                        id: CLIPBOARD_ENLARGED_COPY_ID,
+                        pixels,
+                        max_height_dips: 210.0,
                     });
-                    blocks.push(FlyoutBlock::ButtonBar(vec![
-                        FlyoutButton::new(
-                            CLIPBOARD_ENLARGED_COPY_ID,
-                            loc::t("ClipboardCopyImage"),
-                            true,
-                        )
-                        .with_glyph(0xE8C8),
-                        FlyoutButton::new(CLIPBOARD_ENLARGED_CLOSE_ID, loc::t("Cancel"), false),
-                    ]));
                 }
             }
             if !text_entries.is_empty() {

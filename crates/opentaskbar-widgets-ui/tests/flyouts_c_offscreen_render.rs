@@ -28,16 +28,80 @@ fn bgra_to_rgba_image(width: u32, height: u32, bgra: &[u8]) -> Result<image::Rgb
         .ok_or_else(|| format!("invalid RGBA dimensions {width}x{height}"))
 }
 
-fn synthetic_app_icon(rgb: (u8, u8, u8)) -> FlyoutIcon {
+#[derive(Clone, Copy)]
+enum AppGlyphFixture {
+    Globe,
+    Music,
+    Play,
+    Chat,
+}
+
+/// Procedural non-solid 24×24 BGRA app-style badge icons for offscreen audio tests
+/// (no third-party brand assets copied).
+fn procedural_app_icon(
+    top: (u8, u8, u8),
+    bottom: (u8, u8, u8),
+    glyph: AppGlyphFixture,
+) -> FlyoutIcon {
     let (w, h) = (24u32, 24u32);
     let mut bgra = Vec::with_capacity((w * h * 4) as usize);
     for y in 0..h {
+        let fy = y as f32 + 0.5;
+        let t = y as f32 / (h - 1) as f32;
         for x in 0..w {
-            let dx = x as f32 - 11.5;
-            let dy = y as f32 - 11.5;
-            let inside = dx * dx + dy * dy <= 10.5 * 10.5;
-            let alpha = if inside { 255 } else { 0 };
-            bgra.extend_from_slice(&[rgb.2, rgb.1, rgb.0, alpha]);
+            let fx = x as f32 + 0.5;
+            // Rounded-square app tile mask (radius 6.0 px inside 24×24).
+            let qx = (fx - 12.0).abs() - 5.5;
+            let qy = (fy - 12.0).abs() - 5.5;
+            let dist = (qx.max(0.0).hypot(qy.max(0.0))) + qx.max(qy).min(0.0) - 5.5;
+            if dist > 0.5 {
+                bgra.extend_from_slice(&[0, 0, 0, 0]);
+                continue;
+            }
+            let r = (f32::from(top.0) + (f32::from(bottom.0) - f32::from(top.0)) * t) as u8;
+            let g = (f32::from(top.1) + (f32::from(bottom.1) - f32::from(top.1)) * t) as u8;
+            let b = (f32::from(top.2) + (f32::from(bottom.2) - f32::from(top.2)) * t) as u8;
+
+            // Crisp white inner geometric emblem per app category.
+            let dx = fx - 12.0;
+            let dy = fy - 12.0;
+            let rad = dx.hypot(dy);
+            let emblem = match glyph {
+                AppGlyphFixture::Globe => {
+                    (rad >= 5.5 && rad <= 7.2)
+                        || (rad <= 6.5 && (dy.abs() <= 0.9 || (dx.abs() - 2.6).abs() <= 0.9))
+                }
+                AppGlyphFixture::Music => {
+                    let note_l = (fx - 8.8).hypot(fy - 15.8) <= 2.4;
+                    let note_r = (fx - 15.2).hypot(fy - 14.6) <= 2.4;
+                    let stem_l = (fx - 10.6).abs() <= 0.9 && (7.2..=15.8).contains(&fy);
+                    let stem_r = (fx - 16.8).abs() <= 0.9 && (6.2..=14.6).contains(&fy);
+                    let beam = (10.0..=17.4).contains(&fx) && (fy - (7.6 - (fx - 10.0) * 0.16)).abs() <= 1.2;
+                    note_l || note_r || stem_l || stem_r || beam
+                }
+                AppGlyphFixture::Play => {
+                    let in_tri = fx >= 9.0
+                        && fx <= 17.2
+                        && dy.abs() <= (17.2 - fx) * 0.62;
+                    in_tri || (rad >= 6.8 && rad <= 8.0)
+                }
+                AppGlyphFixture::Chat => {
+                    let bubble = dx.abs() <= 6.2 && (fy - 10.6).abs() <= 4.6
+                        && (dx.abs() - 3.6).max(0.0).hypot(((fy - 10.6).abs() - 2.0).max(0.0)) <= 2.6;
+                    let tail = (7.5..=11.5).contains(&fx)
+                        && (14.2..=17.8).contains(&fy)
+                        && (fx - 7.5) <= (17.8 - fy) * 1.1;
+                    let dot = ((fx - 9.0).hypot(fy - 10.6) <= 1.1)
+                        || ((fx - 12.0).hypot(fy - 10.6) <= 1.1)
+                        || ((fx - 15.0).hypot(fy - 10.6) <= 1.1);
+                    (bubble || tail) && !dot
+                }
+            };
+            if emblem {
+                bgra.extend_from_slice(&[0xf8, 0xf9, 0xfc, 255]);
+            } else {
+                bgra.extend_from_slice(&[b, g, r, 255]);
+            }
         }
     }
     FlyoutIcon {
@@ -170,7 +234,7 @@ fn quick_settings_fixture(is_dark: bool) -> FlyoutSpec {
                     active: false,
                 },
             ]),
-            FlyoutBlock::Spacer(4.0),
+            FlyoutBlock::Spacer(12.0),
             FlyoutBlock::InlineSlider {
                 id: 10,
                 glyph: 0xE706,
@@ -179,7 +243,7 @@ fn quick_settings_fixture(is_dark: bool) -> FlyoutSpec {
                 ratio: 1.0,
                 enabled: true,
             },
-            FlyoutBlock::Spacer(4.0),
+            FlyoutBlock::Spacer(16.0),
             FlyoutBlock::FullWidthButton {
                 id: 30,
                 label: loc::t("QuickOpenAudioMixer"),
@@ -218,8 +282,9 @@ fn wifi_fixture(expanded_connected: bool) -> FlyoutSpec {
             FlyoutButton::new(305, loc::t("QuickDisconnect"), true),
         ]));
     }
+    blocks.push(FlyoutBlock::Spacer(12.0));
+    blocks.push(FlyoutBlock::Note(loc::t("QuickWifiAvailable")));
     blocks.push(FlyoutBlock::Spacer(4.0));
-    blocks.push(FlyoutBlock::Note(loc::t("QuickAvailableNetworks")));
     for (i, (ssid, bars, sec, detail)) in [
         ("Salon", 5u8, true, "5 GHz · WPA2".to_owned()),
         (
@@ -253,69 +318,95 @@ fn wifi_fixture(expanded_connected: bool) -> FlyoutSpec {
     }
 }
 
-fn bluetooth_fixture() -> FlyoutSpec {
+fn bluetooth_fixture(show_nearby: bool) -> FlyoutSpec {
     let blue = (0xa6, 0xcb, 0xff);
+    let mut blocks = vec![
+        FlyoutBlock::RadioHeader {
+            back_id: Some(10),
+            glyph: 0xE702,
+            glyph_color: blue,
+            title: loc::t("Bluetooth"),
+            toggle_id: 2,
+            enabled: true,
+            accent: blue,
+        },
+        FlyoutBlock::Note(loc::t("QuickBluetoothConnectedDevices")),
+        FlyoutBlock::Spacer(4.0),
+        FlyoutBlock::BluetoothPeerRow {
+            id: 200,
+            name: "Stüdyo Kulaklık".to_owned(),
+            battery: Some(78),
+            glyph: 0xE995,
+            device_type: Some(loc::t("BluetoothTypeHeadphones")),
+            connected: true,
+            expanded: false,
+        },
+        FlyoutBlock::BluetoothPeerRow {
+            id: 201,
+            name: "Kablosuz Fare".to_owned(),
+            battery: Some(42),
+            glyph: 0xE962,
+            device_type: Some(loc::t("BluetoothTypeMouse")),
+            connected: true,
+            expanded: false,
+        },
+        FlyoutBlock::Spacer(12.0),
+        FlyoutBlock::Note(loc::t("BluetoothDevices")),
+        FlyoutBlock::Spacer(4.0),
+        FlyoutBlock::BluetoothPeerRow {
+            id: 202,
+            name: "Mekanik Klavye".to_owned(),
+            battery: None,
+            glyph: 0xE765,
+            device_type: Some(loc::t("BluetoothTypeKeyboard")),
+            connected: false,
+            expanded: false,
+        },
+        FlyoutBlock::BluetoothPeerRow {
+            id: 203,
+            name: "Taşınabilir Hoparlör".to_owned(),
+            battery: None,
+            glyph: 0xE7F5,
+            device_type: Some(loc::t("BluetoothTypeSpeaker")),
+            connected: false,
+            expanded: false,
+        },
+        FlyoutBlock::Spacer(12.0),
+        FlyoutBlock::FullWidthButton {
+            id: 306,
+            label: if show_nearby {
+                loc::t("QuickBluetoothStopSearching")
+            } else {
+                loc::t("QuickBluetoothAddDevice")
+            },
+            primary: false,
+        },
+    ];
+    if show_nearby {
+        blocks.push(FlyoutBlock::Spacer(12.0));
+        blocks.push(FlyoutBlock::Note(loc::t("QuickBluetoothNearbyDevices")));
+        blocks.push(FlyoutBlock::Spacer(4.0));
+        blocks.push(FlyoutBlock::BluetoothPeerRow {
+            id: 250,
+            name: "Kablosuz Oyun Kolu".to_owned(),
+            battery: None,
+            glyph: 0xE7FC,
+            device_type: Some(loc::t("BluetoothTypeGamepad")),
+            connected: false,
+            expanded: true,
+        });
+        blocks.push(FlyoutBlock::Spacer(6.0));
+        blocks.push(FlyoutBlock::ButtonBar(vec![
+            FlyoutButton::new(304, loc::t("Cancel"), false),
+            FlyoutButton::new(302, loc::t("QuickBluetoothPair"), true),
+        ]));
+    }
     FlyoutSpec {
         atmosphere: Some(SurfaceAtmosphere::QuickNetworkBluetooth),
         title: String::new(),
         subtitle: None,
         width_dips: 360.0,
-        blocks: vec![
-            FlyoutBlock::RadioHeader {
-                back_id: Some(10),
-                glyph: 0xE702,
-                glyph_color: blue,
-                title: loc::t("Bluetooth"),
-                toggle_id: 2,
-                enabled: true,
-                accent: blue,
-            },
-            FlyoutBlock::Note(loc::t("QuickBluetoothConnectedDevices")),
-            FlyoutBlock::BluetoothPeerRow {
-                id: 200,
-                name: "Stüdyo Kulaklık".to_owned(),
-                battery: Some(78),
-                glyph: 0xE995,
-                device_type: Some(loc::t("BluetoothTypeHeadphones")),
-                connected: true,
-                expanded: false,
-            },
-            FlyoutBlock::BluetoothPeerRow {
-                id: 201,
-                name: "Kablosuz Fare".to_owned(),
-                battery: Some(42),
-                glyph: 0xE962,
-                device_type: Some(loc::t("BluetoothTypeMouse")),
-                connected: true,
-                expanded: false,
-            },
-            FlyoutBlock::Spacer(4.0),
-            FlyoutBlock::Note(loc::t("BluetoothDevices")),
-            FlyoutBlock::BluetoothPeerRow {
-                id: 202,
-                name: "Mekanik Klavye".to_owned(),
-                battery: None,
-                glyph: 0xE765,
-                device_type: Some(loc::t("BluetoothTypeKeyboard")),
-                connected: false,
-                expanded: false,
-            },
-            FlyoutBlock::BluetoothPeerRow {
-                id: 203,
-                name: "Taşınabilir Hoparlör".to_owned(),
-                battery: None,
-                glyph: 0xE7F5,
-                device_type: Some(loc::t("BluetoothTypeSpeaker")),
-                connected: false,
-                expanded: false,
-            },
-            FlyoutBlock::Spacer(8.0),
-            FlyoutBlock::FullWidthButton {
-                id: 302,
-                label: loc::t("QuickBluetoothAddDevice"),
-                primary: false,
-            },
-        ],
+        blocks,
     }
 }
 
@@ -329,10 +420,10 @@ fn audio_fixture() -> FlyoutSpec {
             FlyoutBlock::PanelHeader {
                 glyph: 0xE767,
                 glyph_color: (0xa6, 0xcb, 0xff),
-                title: loc::t("WidgetAudio"),
+                title: loc::t("AudioMixerTitle"),
             },
             FlyoutBlock::AudioSliderSection {
-                label: loc::t("AudioOutput"),
+                label: loc::t("AudioOutputLabel"),
                 device_name: "Stüdyo Kulaklık".to_owned(),
                 value_text: loc::t_fmt("Percent", &["72"]),
                 ratio: 0.72,
@@ -343,7 +434,7 @@ fn audio_fixture() -> FlyoutSpec {
                 compact: false,
             },
             FlyoutBlock::AudioSliderSection {
-                label: loc::t("AudioInput"),
+                label: loc::t("Microphone"),
                 device_name: "Masaüstü Mikrofon".to_owned(),
                 value_text: loc::t_fmt("Percent", &["46"]),
                 ratio: 0.46,
@@ -366,7 +457,11 @@ fn audio_fixture() -> FlyoutSpec {
                 muted: false,
                 mute_id: 100,
                 slider_id: 101,
-                icon: Some(synthetic_app_icon((0x3b, 0x82, 0xf6))),
+                icon: Some(procedural_app_icon(
+                    (0x38, 0x98, 0xff),
+                    (0x1e, 0x50, 0xb8),
+                    AppGlyphFixture::Globe,
+                )),
                 compact: true,
             },
             FlyoutBlock::AudioSliderSection {
@@ -377,7 +472,11 @@ fn audio_fixture() -> FlyoutSpec {
                 muted: false,
                 mute_id: 102,
                 slider_id: 103,
-                icon: Some(synthetic_app_icon((0x22, 0xc5, 0x5e))),
+                icon: Some(procedural_app_icon(
+                    (0x28, 0xd1, 0x6b),
+                    (0x13, 0x7a, 0x3d),
+                    AppGlyphFixture::Music,
+                )),
                 compact: true,
             },
             FlyoutBlock::AudioSliderSection {
@@ -388,7 +487,11 @@ fn audio_fixture() -> FlyoutSpec {
                 muted: true,
                 mute_id: 104,
                 slider_id: 105,
-                icon: Some(synthetic_app_icon((0x47, 0x55, 0x69))),
+                icon: Some(procedural_app_icon(
+                    (0x4f, 0x67, 0x86),
+                    (0x25, 0x33, 0x47),
+                    AppGlyphFixture::Play,
+                )),
                 compact: true,
             },
             FlyoutBlock::AudioSliderSection {
@@ -399,7 +502,11 @@ fn audio_fixture() -> FlyoutSpec {
                 muted: false,
                 mute_id: 106,
                 slider_id: 107,
-                icon: Some(synthetic_app_icon((0x63, 0x66, 0xf1))),
+                icon: Some(procedural_app_icon(
+                    (0x73, 0x7b, 0xff),
+                    (0x44, 0x4b, 0xc2),
+                    AppGlyphFixture::Chat,
+                )),
                 compact: true,
             },
         ],
@@ -424,7 +531,7 @@ fn clipboard_fixture(with_enlarged_preview: bool) -> FlyoutSpec {
         },
         FlyoutBlock::TextInput {
             id: 5,
-            label: format!("\u{E721}{}", loc::t("DropdownSearchPlaceholder")),
+            label: format!("\0{}", loc::t("DropdownSearchPlaceholder")),
             value: String::new(),
             numeric: false,
             password: false,
@@ -462,21 +569,11 @@ fn clipboard_fixture(with_enlarged_preview: bool) -> FlyoutSpec {
     if with_enlarged_preview {
         let preview = synthetic_thumb((0x38, 0x74, 0xa8), (0x1b, 0x3b, 0x59));
         blocks.push(FlyoutBlock::Spacer(4.0));
-        blocks.push(FlyoutBlock::Image {
-            glyph: 0xE91B,
-            path: None,
-            pixels: Some(Arc::new((
-                preview.width,
-                preview.height,
-                preview.bgra.clone(),
-            ))),
-            size_dips: 160.0,
-            centered: true,
+        blocks.push(FlyoutBlock::ImagePreview {
+            id: 4100,
+            pixels: Arc::new((preview.width, preview.height, preview.bgra.clone())),
+            max_height_dips: 210.0,
         });
-        blocks.push(FlyoutBlock::ButtonBar(vec![
-            FlyoutButton::new(4100, loc::t("ClipboardCopyImage"), true),
-            FlyoutButton::new(4101, loc::t("Cancel"), false),
-        ]));
     }
     blocks.push(FlyoutBlock::Spacer(6.0));
     blocks.push(FlyoutBlock::Note(format!(
@@ -517,7 +614,7 @@ fn file_drop_fixture(populated: bool) -> FlyoutSpec {
         FlyoutBlock::PanelHeader {
             glyph: 0xE8B7,
             glyph_color: (0xa6, 0xcb, 0xff),
-            title: loc::t("WidgetFileDrop"),
+            title: loc::t("FileDropPanelTitle"),
         },
         FlyoutBlock::DropZone {
             id: 1,
@@ -525,7 +622,7 @@ fn file_drop_fixture(populated: bool) -> FlyoutSpec {
         },
     ];
     if populated {
-        blocks.push(FlyoutBlock::Spacer(6.0));
+        blocks.push(FlyoutBlock::Spacer(12.0));
         let remove = loc::t("FileDropRemove");
         for (idx, (path, name, sz)) in [
             (r"C:\Projeler\sunum.pdf", "sunum.pdf", "2.4 MB"),
@@ -568,9 +665,16 @@ fn render_all_team_c_flyouts_offscreen() -> Result<(), String> {
         "QuickDisconnect",
         "QuickBluetoothConnectedDevices",
         "QuickBluetoothAddDevice",
+        "QuickBluetoothStopSearching",
+        "QuickBluetoothNearbyDevices",
+        "QuickBluetoothPair",
+        "QuickWifiAvailable",
         "QuickWifiOpen",
         "BluetoothTypeHeadphones",
+        "AudioMixerTitle",
+        "AudioOutputLabel",
         "ClipboardCopyImage",
+        "FileDropPanelTitle",
         "FileDropDropOrChoose",
         "FileDropRemove",
     ] {
@@ -593,7 +697,12 @@ fn render_all_team_c_flyouts_offscreen() -> Result<(), String> {
         &wifi_fixture(true),
         true,
     )?;
-    render_and_maybe_dump("03-quicknetworkbt-dark", &bluetooth_fixture(), true)?;
+    render_and_maybe_dump("03-quicknetworkbt-dark", &bluetooth_fixture(false), true)?;
+    render_and_maybe_dump(
+        "03-quicknetworkbt-nearby-dark",
+        &bluetooth_fixture(true),
+        true,
+    )?;
     render_and_maybe_dump("04-audio-dark", &audio_fixture(), true)?;
     render_and_maybe_dump("05-clipboardhistory-dark", &clipboard_fixture(false), true)?;
     render_and_maybe_dump(

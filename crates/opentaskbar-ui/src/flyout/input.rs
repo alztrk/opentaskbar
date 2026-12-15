@@ -427,7 +427,7 @@ impl FlyoutState<'_> {
             .and_then(|index| self.targets.get(index))
             .copied();
         let s = |v: f32| (v * self.dpi).round() as i32;
-        let pad = s(FLYOUT_PAD_DIPS);
+        let pad = s(flyout_pad_dips(&next));
         let margin = s(10.0);
         let work_w = (self.screen.right - self.screen.left - 2 * margin).max(1);
         let width_px = resolve_flyout_width_px(next.width_dips, work_w, self.dpi);

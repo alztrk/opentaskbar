@@ -1485,6 +1485,74 @@ pub fn extract_default_folder_icon() -> Option<RawIcon> {
         .filter(|raw| raw.width == ICON_PX && raw.height == ICON_PX)
 }
 
+/// Non-blocking cache lookup for a 32x32 straight-BGRA executable icon.
+///
+/// Returns `Some(cached)` when `exe_path` has already been probed (including negative
+/// cache hits) and `None` when not yet cached so callers can stay off the UI thread.
+#[must_use]
+pub fn lookup_process_icon_cached(exe_path: &str) -> Option<Option<RawIcon>> {
+    let trimmed = exe_path.trim();
+    if trimmed.is_empty() {
+        return Some(None);
+    }
+    let key = trimmed.to_ascii_lowercase();
+    let cache = PROCESS_ICON_CACHE.lock().ok()?;
+    cache.get(&key).cloned()
+}
+
+static PROCESS_ICON_INFLIGHT: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashSet<String>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+
+/// Prefetches uncached process executable icons on a background thread and calls
+/// `on_ready` when at least one new entry is populated. Never blocks the caller.
+pub fn prefetch_process_icons_async(
+    paths: Vec<String>,
+    on_ready: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+) {
+    let mut pending = Vec::new();
+    {
+        let cache = PROCESS_ICON_CACHE.lock().ok();
+        let mut inflight = PROCESS_ICON_INFLIGHT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for raw in paths {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let key = trimmed.to_ascii_lowercase();
+            let already_cached = cache.as_ref().is_some_and(|c| c.get(&key).is_some());
+            if !already_cached && inflight.insert(key.clone()) {
+                pending.push((key, trimmed.to_owned()));
+            }
+        }
+    }
+    if pending.is_empty() {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("opentaskbar-proc-icons".to_owned())
+        .spawn(move || {
+            let mut updated = false;
+            for (key, path) in pending {
+                let icon = extract_private_icon(&path, 32);
+                if icon.is_some() {
+                    updated = true;
+                }
+                if let Ok(mut cache) = PROCESS_ICON_CACHE.lock() {
+                    cache.insert(key.clone(), icon);
+                }
+                if let Ok(mut inflight) = PROCESS_ICON_INFLIGHT.lock() {
+                    inflight.remove(&key);
+                }
+            }
+            if updated && let Some(cb) = on_ready {
+                cb();
+            }
+        });
+}
+
 /// Extracts and caches a 32x32 straight-BGRA executable icon for flyout rows
 /// (System Stats top processes and Audio per-app mixer). Bounded to 96 entries / 384 KiB.
 pub fn extract_process_icon_cached(exe_path: &str) -> Option<RawIcon> {

@@ -636,9 +636,152 @@ pub fn bluetooth_peers() -> Vec<BluetoothPeer> {
     rows
 }
 
+#[repr(C)]
+struct BluetoothDeviceSearchParams {
+    dw_size: u32,
+    f_return_authenticated: i32,
+    f_return_remembered: i32,
+    f_return_unknown: i32,
+    f_return_connected: i32,
+    f_issue_inquiry: i32,
+    c_timeout_multiplier: u8,
+    h_radio: *mut std::ffi::c_void,
+}
+
+#[repr(C)]
+struct BtSystemTime {
+    year: u16,
+    month: u16,
+    day_of_week: u16,
+    day: u16,
+    hour: u16,
+    minute: u16,
+    second: u16,
+    milliseconds: u16,
+}
+
+#[repr(C)]
+struct BluetoothDeviceInfo {
+    dw_size: u32,
+    address: u64,
+    ul_class_of_device: u32,
+    f_connected: i32,
+    f_remembered: i32,
+    f_authenticated: i32,
+    st_last_seen: BtSystemTime,
+    st_last_used: BtSystemTime,
+    sz_name: [u16; 248],
+}
+
+fn format_bt_mac_instance_id(address: u64) -> String {
+    format!(r"BTHENUM\DEV_{:012X}\0", address & 0x0000_FFFF_FFFF_FFFF)
+}
+
+/// Discovers nearby unpaired Bluetooth devices via `bthprops.cpl` inquiry.
+///
+/// Runs a short bounded inquiry (`cTimeoutMultiplier = 2`, ~2.5s) and MUST be
+/// invoked on a background thread, never on the UI thread. Returns an empty list
+/// if the Bluetooth stack or radio is unavailable.
+#[must_use]
+pub fn scan_nearby_bluetooth_peers() -> Vec<BluetoothPeer> {
+    use windows_sys::Win32::System::LibraryLoader::{FreeLibrary, GetProcAddress, LoadLibraryW};
+
+    type FindFirstFn = unsafe extern "system" fn(
+        *const BluetoothDeviceSearchParams,
+        *mut BluetoothDeviceInfo,
+    ) -> *mut std::ffi::c_void;
+    type FindNextFn =
+        unsafe extern "system" fn(*mut std::ffi::c_void, *mut BluetoothDeviceInfo) -> i32;
+    type FindCloseFn = unsafe extern "system" fn(*mut std::ffi::c_void) -> i32;
+
+    let dll: Vec<u16> = "bthprops.cpl\0".encode_utf16().collect();
+    // SAFETY: `dll` is a NUL-terminated UTF-16 system module name.
+    let module = unsafe { LoadLibraryW(dll.as_ptr()) };
+    if module.is_null() {
+        return Vec::new();
+    }
+
+    let mut rows = Vec::new();
+    // SAFETY: `module` is a live module handle; symbol names are NUL-terminated ASCII.
+    let first_sym = unsafe { GetProcAddress(module, c"BluetoothFindFirstDevice".as_ptr().cast()) };
+    let next_sym = unsafe { GetProcAddress(module, c"BluetoothFindNextDevice".as_ptr().cast()) };
+    let close_sym = unsafe { GetProcAddress(module, c"BluetoothFindDeviceClose".as_ptr().cast()) };
+
+    if let (Some(first_raw), Some(next_raw), Some(close_raw)) = (first_sym, next_sym, close_sym) {
+        // SAFETY: function signatures match the documented `bthprops.cpl` exports.
+        let find_first: FindFirstFn = unsafe { std::mem::transmute(first_raw) };
+        let find_next: FindNextFn = unsafe { std::mem::transmute(next_raw) };
+        let find_close: FindCloseFn = unsafe { std::mem::transmute(close_raw) };
+
+        let params = BluetoothDeviceSearchParams {
+            dw_size: size_of::<BluetoothDeviceSearchParams>() as u32,
+            f_return_authenticated: 0,
+            f_return_remembered: 0,
+            f_return_unknown: 1,
+            f_return_connected: 0,
+            f_issue_inquiry: 1,
+            c_timeout_multiplier: 2,
+            h_radio: std::ptr::null_mut(),
+        };
+        // SAFETY: `BluetoothDeviceInfo` is a plain C POD struct with valid all-zero state.
+        let mut info: BluetoothDeviceInfo = unsafe { std::mem::zeroed() };
+        info.dw_size = size_of::<BluetoothDeviceInfo>() as u32;
+
+        // SAFETY: `params` and `info` carry their exact `dw_size` fields.
+        let handle = unsafe { find_first(&raw const params, &raw mut info) };
+        if !handle.is_null() {
+            let mut seen = HashSet::new();
+            loop {
+                let end = info
+                    .sz_name
+                    .iter()
+                    .position(|&ch| ch == 0)
+                    .unwrap_or(info.sz_name.len());
+                let name = String::from_utf16_lossy(&info.sz_name[..end])
+                    .trim()
+                    .to_owned();
+                if !name.is_empty() && info.f_authenticated == 0 && info.f_remembered == 0 {
+                    let instance_id = format_bt_mac_instance_id(info.address);
+                    if seen.insert(bluetooth_peer_dedupe_key(&instance_id, &name)) {
+                        rows.push(BluetoothPeer {
+                            name,
+                            instance_id,
+                            connected: false,
+                        });
+                    }
+                }
+                info.dw_size = size_of::<BluetoothDeviceInfo>() as u32;
+                // SAFETY: `handle` is live until `find_close` below.
+                if unsafe { find_next(handle, &raw mut info) } == 0 {
+                    break;
+                }
+            }
+            // SAFETY: closes the enumeration handle returned by `find_first`.
+            unsafe { find_close(handle) };
+        }
+    }
+    // SAFETY: releases the module loaded above.
+    unsafe { FreeLibrary(module) };
+    rows.sort_by_key(|row| row.name.to_lowercase());
+    rows
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bluetooth_inquiry_abi_sizes_match_platform_structs() {
+        #[cfg(target_pointer_width = "64")]
+        {
+            assert_eq!(size_of::<BluetoothDeviceSearchParams>(), 40);
+            assert_eq!(size_of::<BluetoothDeviceInfo>(), 560);
+        }
+        assert_eq!(
+            format_bt_mac_instance_id(0x0011_2233_4455),
+            r"BTHENUM\DEV_001122334455\0"
+        );
+    }
 
     #[test]
     fn peer_dedupe_keys_by_mac_identity_before_name() {

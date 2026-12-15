@@ -1231,6 +1231,13 @@ pub enum FlyoutBlock {
         size_dips: f32,
         centered: bool,
     },
+    /// Full-width clickable image preview (`.enlarged`, 9 DIP rounded corners,
+    /// aspect-preserving height capped at `max_height_dips`, no letterboxing).
+    ImagePreview {
+        id: u32,
+        pixels: std::sync::Arc<(u32, u32, Vec<u8>)>,
+        max_height_dips: f32,
+    },
     /// Horizontal wheel-scrollable strip of downscaled image thumbnails, each with
     /// its own copy target and top-right delete button.
     ImageStrip(Vec<ImageStripItem>),

@@ -202,6 +202,12 @@ struct QuickNetworkSnapshot {
     expanded_wifi: Option<String>,
     /// Currently expanded Bluetooth row name.
     expanded_bluetooth: Option<String>,
+    /// Whether the Bluetooth "Add device" nearby discovery panel is open.
+    bt_searching: bool,
+    /// True while a background Bluetooth inquiry scan is in flight.
+    bt_nearby_loading: bool,
+    /// Unpaired nearby Bluetooth devices returned by the latest inquiry scan.
+    bt_nearby: Vec<QuickBluetoothRow>,
     /// SSID awaiting a password entry in the picker (secured-network click).
     wifi_password_target: Option<String>,
     /// Last committed password text for `wifi_password_target`; the inline
@@ -528,6 +534,59 @@ fn start_quick_wifi_disconnect(
         .ok();
 }
 
+/// Toggles the inline Bluetooth "Add device" nearby discovery section.
+/// Returns `true` when the caller should start a background inquiry scan.
+fn toggle_bluetooth_nearby_search() -> bool {
+    let mut state = quick_network_snapshot()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    state.bt_searching = !state.bt_searching;
+    state.expanded_bluetooth = None;
+    if state.bt_searching && !state.bt_nearby_loading {
+        state.bt_nearby_loading = true;
+        true
+    } else {
+        false
+    }
+}
+
+/// Runs a bounded Bluetooth inquiry scan on a background thread and updates
+/// `bt_nearby` (excluding already-paired devices) without blocking the UI thread.
+fn start_quick_bluetooth_nearby_scan(update: flyout::LiveUpdateHandle) {
+    {
+        let mut state = quick_network_snapshot()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.bt_nearby_loading = true;
+        state.update = Some(update);
+    }
+    let _ = std::thread::Builder::new()
+        .name("opentaskbar-bt-nearby".to_owned())
+        .spawn(move || {
+            let discovered = quick_network::scan_nearby_bluetooth_peers();
+            let update = {
+                let mut state = quick_network_snapshot()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let paired_names: std::collections::HashSet<String> = state
+                    .bluetooth
+                    .iter()
+                    .map(|p| p.name.to_lowercase())
+                    .collect();
+                let filtered: Vec<quick_network::BluetoothPeer> = discovered
+                    .into_iter()
+                    .filter(|p| !paired_names.contains(&p.name.to_lowercase()))
+                    .collect();
+                state.bt_nearby = quick_bluetooth_rows(filtered, &[]);
+                state.bt_nearby_loading = false;
+                state.update.take()
+            };
+            if let Some(update) = update {
+                update.notify();
+            }
+        });
+}
+
 impl WidgetRuntime {
     fn build_quick_network_spec(
         &self,
@@ -622,8 +681,9 @@ impl WidgetRuntime {
                     }
                 }
                 if !other_indices.is_empty() {
+                    blocks.push(FlyoutBlock::Spacer(12.0));
+                    blocks.push(FlyoutBlock::Note(loc::t("QuickWifiAvailable")));
                     blocks.push(FlyoutBlock::Spacer(4.0));
-                    blocks.push(FlyoutBlock::Note(loc::t("QuickAvailableNetworks")));
                     let mut prompt_shown = false;
                     for index in other_indices {
                         let network = &state.wifi[index];
@@ -703,72 +763,117 @@ impl WidgetRuntime {
                 .enumerate()
                 .filter(|(_, p)| !p.connected)
                 .collect();
-            if !connected.is_empty() {
-                blocks.push(FlyoutBlock::Note(loc::t("QuickBluetoothConnectedDevices")));
-                for (index, peer) in connected {
-                    let is_expanded = expanded_bt.as_deref() == Some(peer.name.as_str());
-                    blocks.push(FlyoutBlock::BluetoothPeerRow {
-                        id: 200 + index as u32,
-                        name: peer.name.clone(),
-                        battery: peer.battery,
-                        glyph: peer.glyph,
-                        device_type: Some(loc::t(peer.device_type_key)),
-                        connected: true,
-                        expanded: is_expanded,
-                    });
-                    if is_expanded {
-                        blocks.push(FlyoutBlock::Spacer(4.0));
-                        blocks.push(FlyoutBlock::ButtonBar(vec![
-                            FlyoutButton::new(304, loc::t("Cancel"), false),
-                            FlyoutButton::new(302, loc::t("QuickBluetoothSettings"), true),
-                        ]));
-                    }
-                }
-            }
-            if !paired.is_empty() {
-                if !blocks.is_empty() {
+                if !connected.is_empty() {
+                    blocks.push(FlyoutBlock::Note(loc::t("QuickBluetoothConnectedDevices")));
                     blocks.push(FlyoutBlock::Spacer(4.0));
+                    for (index, peer) in connected {
+                        let is_expanded = expanded_bt.as_deref() == Some(peer.name.as_str());
+                        blocks.push(FlyoutBlock::BluetoothPeerRow {
+                            id: 200 + index as u32,
+                            name: peer.name.clone(),
+                            battery: peer.battery,
+                            glyph: peer.glyph,
+                            device_type: Some(loc::t(peer.device_type_key)),
+                            connected: true,
+                            expanded: is_expanded,
+                        });
+                        if is_expanded {
+                            blocks.push(FlyoutBlock::Spacer(6.0));
+                            blocks.push(FlyoutBlock::ButtonBar(vec![
+                                FlyoutButton::new(304, loc::t("Cancel"), false),
+                                FlyoutButton::new(302, loc::t("QuickBluetoothSettings"), true),
+                            ]));
+                        }
+                    }
                 }
-                blocks.push(FlyoutBlock::Note(loc::t("BluetoothDevices")));
-                for (index, peer) in paired {
-                    let is_expanded = expanded_bt.as_deref() == Some(peer.name.as_str());
-                    blocks.push(FlyoutBlock::BluetoothPeerRow {
-                        id: 200 + index as u32,
-                        name: peer.name.clone(),
-                        battery: None,
-                        glyph: peer.glyph,
-                        device_type: Some(loc::t(peer.device_type_key)),
-                        connected: false,
-                        expanded: is_expanded,
-                    });
-                    if is_expanded {
-                        blocks.push(FlyoutBlock::Spacer(4.0));
-                        blocks.push(FlyoutBlock::ButtonBar(vec![
-                            FlyoutButton::new(304, loc::t("Cancel"), false),
-                            FlyoutButton::new(302, loc::t("QuickBluetoothSettings"), true),
-                        ]));
+                if !paired.is_empty() {
+                    if !connected.is_empty() {
+                        blocks.push(FlyoutBlock::Spacer(12.0));
+                    }
+                    blocks.push(FlyoutBlock::Note(loc::t("BluetoothDevices")));
+                    blocks.push(FlyoutBlock::Spacer(4.0));
+                    for (index, peer) in paired {
+                        let is_expanded = expanded_bt.as_deref() == Some(peer.name.as_str());
+                        blocks.push(FlyoutBlock::BluetoothPeerRow {
+                            id: 200 + index as u32,
+                            name: peer.name.clone(),
+                            battery: None,
+                            glyph: peer.glyph,
+                            device_type: Some(loc::t(peer.device_type_key)),
+                            connected: false,
+                            expanded: is_expanded,
+                        });
+                        if is_expanded {
+                            blocks.push(FlyoutBlock::Spacer(6.0));
+                            blocks.push(FlyoutBlock::ButtonBar(vec![
+                                FlyoutButton::new(304, loc::t("Cancel"), false),
+                                FlyoutButton::new(302, loc::t("QuickBluetoothSettings"), true),
+                            ]));
+                        }
                     }
                 }
             }
-        }
         if let Some(message) = &state.message {
             blocks.push(FlyoutBlock::Note(message.clone()));
         }
+        let bt_searching = state.bt_searching;
+        let bt_nearby_loading = state.bt_nearby_loading;
+        let bt_nearby = state.bt_nearby.clone();
         drop(state);
         if location_button {
-            blocks.push(FlyoutBlock::Spacer(8.0));
+            blocks.push(FlyoutBlock::Spacer(12.0));
             blocks.push(FlyoutBlock::FullWidthButton {
                 id: 301,
                 label: loc::t("QuickOpenLocationSettings"),
                 primary: true,
             });
         } else if !wifi_focus && self.bluetooth_on {
-            blocks.push(FlyoutBlock::Spacer(8.0));
+            blocks.push(FlyoutBlock::Spacer(12.0));
             blocks.push(FlyoutBlock::FullWidthButton {
-                id: 302,
-                label: loc::t("QuickBluetoothAddDevice"),
+                id: 306,
+                label: if bt_searching {
+                    loc::t("QuickBluetoothStopSearching")
+                } else {
+                    loc::t("QuickBluetoothAddDevice")
+                },
                 primary: false,
             });
+            if bt_searching {
+                blocks.push(FlyoutBlock::Spacer(12.0));
+                blocks.push(FlyoutBlock::Note(loc::t("QuickBluetoothNearbyDevices")));
+                blocks.push(FlyoutBlock::Spacer(4.0));
+                if bt_nearby_loading && bt_nearby.is_empty() {
+                    blocks.push(FlyoutBlock::Note(loc::t("QuickBluetoothSearching")));
+                } else if bt_nearby.is_empty() {
+                    blocks.push(FlyoutBlock::Note(loc::t("BluetoothNoDevices")));
+                    blocks.push(FlyoutBlock::Spacer(6.0));
+                    blocks.push(FlyoutBlock::FullWidthButton {
+                        id: 302,
+                        label: loc::t("QuickBluetoothSettings"),
+                        primary: false,
+                    });
+                } else {
+                    for (index, peer) in bt_nearby.iter().enumerate() {
+                        let is_expanded = expanded_bt.as_deref() == Some(peer.name.as_str());
+                        blocks.push(FlyoutBlock::BluetoothPeerRow {
+                            id: 250 + index as u32,
+                            name: peer.name.clone(),
+                            battery: None,
+                            glyph: peer.glyph,
+                            device_type: Some(loc::t(peer.device_type_key)),
+                            connected: false,
+                            expanded: is_expanded,
+                        });
+                        if is_expanded {
+                            blocks.push(FlyoutBlock::Spacer(6.0));
+                            blocks.push(FlyoutBlock::ButtonBar(vec![
+                                FlyoutButton::new(304, loc::t("Cancel"), false),
+                                FlyoutButton::new(302, loc::t("QuickBluetoothPair"), true),
+                            ]));
+                        }
+                    }
+                }
+            }
         }
         FlyoutSpec {
             atmosphere: Some(if wifi_focus {
@@ -2556,6 +2661,9 @@ impl WidgetRuntime {
             // Exact `AudioWidget.PopulateFlyout` (live interactive Output + Input mixer!)
             "audio" => {
                 let mut picker = None;
+                let audio_update = flyout::LiveUpdateHandle::new();
+                flyout::set_next_live_update_handle(Some(audio_update.clone()));
+                Self::prefetch_audio_app_icons(Some(audio_update));
                 let init = self.build_audio_mixer_spec();
                 let audio_options = options.with_wheel_any_slider(0.05).with_background_events();
                 flyout::show_flyout_live_with_options(
@@ -2568,6 +2676,9 @@ impl WidgetRuntime {
                     border,
                     audio_options,
                     |ev| match ev {
+                        LiveEvent::Update => {
+                            LiveOutcome::Update(self.build_audio_mixer_spec_with_picker(picker))
+                        }
                         LiveEvent::Background => {
                             self.background_refresh(background_id, settings, is_dark, refresh_all);
                             LiveOutcome::Unchanged
@@ -3713,7 +3824,7 @@ impl WidgetRuntime {
                         }
                         LiveOutcome::Update(self.build_quick_network_spec(is_dark, focus, false))
                     }
-                    LiveEvent::Click(id @ 200..=299) => {
+                    LiveEvent::Click(id @ 200..=249) => {
                         let mut state = quick_network_snapshot()
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -3727,6 +3838,29 @@ impl WidgetRuntime {
                                 };
                         }
                         drop(state);
+                        LiveOutcome::Update(self.build_quick_network_spec(is_dark, focus, false))
+                    }
+                    LiveEvent::Click(id @ 250..=299) => {
+                        let mut state = quick_network_snapshot()
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        if let Some(peer) = state.bt_nearby.get((id - 250) as usize) {
+                            let name = peer.name.clone();
+                            state.expanded_bluetooth =
+                                if state.expanded_bluetooth.as_deref() == Some(name.as_str()) {
+                                    None
+                                } else {
+                                    Some(name)
+                                };
+                        }
+                        drop(state);
+                        LiveOutcome::Update(self.build_quick_network_spec(is_dark, focus, false))
+                    }
+                    LiveEvent::Click(306) => {
+                        let should_scan = toggle_bluetooth_nearby_search();
+                        if should_scan {
+                            start_quick_bluetooth_nearby_scan(connect_update.clone());
+                        }
                         LiveOutcome::Update(self.build_quick_network_spec(is_dark, focus, false))
                     }
                     LiveEvent::Click(300) => {
@@ -3934,7 +4068,7 @@ impl WidgetRuntime {
                                 active: mic_muted,
                             },
                         ]),
-                        FlyoutBlock::Spacer(4.0),
+                        FlyoutBlock::Spacer(12.0),
                         FlyoutBlock::InlineSlider {
                             id: 10,
                             glyph: 0xE706,
@@ -3947,7 +4081,7 @@ impl WidgetRuntime {
                             ratio: f32::from(br_level) / 100.0,
                             enabled: br_enabled,
                         },
-                        FlyoutBlock::Spacer(4.0),
+                        FlyoutBlock::Spacer(16.0),
                         FlyoutBlock::FullWidthButton {
                             id: 30,
                             label: loc::t("QuickOpenAudioMixer"),
@@ -4055,6 +4189,7 @@ impl WidgetRuntime {
                         (QsView::Home, LiveEvent::Click(30)) => {
                             mode = QsView::Audio;
                             audio_picker = None;
+                            Self::prefetch_audio_app_icons(Some(connect_update.clone()));
                             LiveOutcome::Update(build_for_mode(self, settings, mode, audio_picker))
                         }
                         (QsView::Home, LiveEvent::Slider { id: 10, ratio }) => {
@@ -4144,6 +4279,10 @@ impl WidgetRuntime {
                         }
                         // Wi-Fi / Bluetooth detail view actions
                         (QsView::Wifi | QsView::Bluetooth, LiveEvent::Click(10)) => {
+                            if let Ok(mut state) = quick_network_snapshot().lock() {
+                                state.bt_searching = false;
+                                state.expanded_bluetooth = None;
+                            }
                             mode = QsView::Home;
                             LiveOutcome::Update(build_qs_home(self, settings))
                         }
@@ -4161,6 +4300,7 @@ impl WidgetRuntime {
                             self.toggle_radio("bluetooth");
                             if let Ok(mut state) = quick_network_snapshot().lock() {
                                 state.expanded_bluetooth = None;
+                                state.bt_searching = false;
                             }
                             LiveOutcome::Update(build_for_mode(self, settings, mode, audio_picker))
                         }
@@ -4189,7 +4329,7 @@ impl WidgetRuntime {
                             }
                             LiveOutcome::Update(build_for_mode(self, settings, mode, audio_picker))
                         }
-                        (QsView::Bluetooth, LiveEvent::Click(id @ 200..=299)) => {
+                        (QsView::Bluetooth, LiveEvent::Click(id @ 200..=249)) => {
                             let mut state = quick_network_snapshot()
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -4203,6 +4343,29 @@ impl WidgetRuntime {
                                     };
                             }
                             drop(state);
+                            LiveOutcome::Update(build_for_mode(self, settings, mode, audio_picker))
+                        }
+                        (QsView::Bluetooth, LiveEvent::Click(id @ 250..=299)) => {
+                            let mut state = quick_network_snapshot()
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            if let Some(peer) = state.bt_nearby.get((id - 250) as usize) {
+                                let name = peer.name.clone();
+                                state.expanded_bluetooth =
+                                    if state.expanded_bluetooth.as_deref() == Some(name.as_str()) {
+                                        None
+                                    } else {
+                                        Some(name)
+                                    };
+                            }
+                            drop(state);
+                            LiveOutcome::Update(build_for_mode(self, settings, mode, audio_picker))
+                        }
+                        (QsView::Bluetooth, LiveEvent::Click(306)) => {
+                            let should_scan = toggle_bluetooth_nearby_search();
+                            if should_scan {
+                                start_quick_bluetooth_nearby_scan(connect_update.clone());
+                            }
                             LiveOutcome::Update(build_for_mode(self, settings, mode, audio_picker))
                         }
                         (QsView::Wifi | QsView::Bluetooth, LiveEvent::Click(300)) => {
@@ -4475,5 +4638,83 @@ mod quick_bluetooth_tests {
             &[live_row("bt:AABBCCDDEEFF", "Studio Cans", 0)],
         );
         assert_eq!(rows[0].battery, Some(0));
+    }
+
+    #[test]
+    fn bluetooth_nearby_search_toggle_updates_spec_without_live_radio_calls() {
+        let mut runtime = WidgetRuntime::new();
+        runtime.bluetooth_on = true;
+        {
+            let mut state = quick_network_snapshot()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.bluetooth = quick_bluetooth_rows(
+                vec![quick_network::BluetoothPeer {
+                    name: "Studio Headphones".to_owned(),
+                    instance_id: r"BTHENUM\DEV_AABBCCDDEEFF\0".to_owned(),
+                    connected: true,
+                }],
+                &[],
+            );
+            state.bt_nearby = quick_bluetooth_rows(
+                vec![quick_network::BluetoothPeer {
+                    name: "Wireless Gamepad".to_owned(),
+                    instance_id: r"BTHENUM\DEV_112233445566\0".to_owned(),
+                    connected: false,
+                }],
+                &[],
+            );
+            state.bt_searching = false;
+            state.bt_nearby_loading = false;
+            state.expanded_bluetooth = None;
+        }
+
+        // Before clicking "Add device" (id 306): button shows Add device, no nearby rows.
+        let closed = runtime.build_quick_network_spec(true, NetworkPickerFocus::Bluetooth, true);
+        assert!(closed.blocks.iter().any(|b| matches!(
+            b,
+            FlyoutBlock::FullWidthButton { id: 306, label, .. }
+                if label == &loc::t("QuickBluetoothAddDevice")
+        )));
+        assert!(!closed.blocks.iter().any(|b| matches!(
+            b,
+            FlyoutBlock::BluetoothPeerRow { id: 250, .. }
+        )));
+
+        // Toggle search on and expand nearby device row (id 250).
+        let started = toggle_bluetooth_nearby_search();
+        assert!(started);
+        {
+            let mut state = quick_network_snapshot()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.bt_nearby_loading = false;
+            state.expanded_bluetooth = Some("Wireless Gamepad".to_owned());
+        }
+        let open = runtime.build_quick_network_spec(true, NetworkPickerFocus::Bluetooth, true);
+        assert!(open.blocks.iter().any(|b| matches!(
+            b,
+            FlyoutBlock::FullWidthButton { id: 306, label, .. }
+                if label == &loc::t("QuickBluetoothStopSearching")
+        )));
+        assert!(open.blocks.iter().any(|b| matches!(
+            b,
+            FlyoutBlock::BluetoothPeerRow { id: 250, expanded: true, .. }
+        )));
+        assert!(open.blocks.iter().any(|b| matches!(
+            b,
+            FlyoutBlock::ButtonBar(btns)
+                if btns.iter().any(|btn| btn.id == 302 && btn.label == loc::t("QuickBluetoothPair"))
+        )));
+
+        // Reset shared snapshot cleanly.
+        let _ = toggle_bluetooth_nearby_search();
+        if let Ok(mut state) = quick_network_snapshot().lock() {
+            state.bluetooth.clear();
+            state.bt_nearby.clear();
+            state.bt_searching = false;
+            state.bt_nearby_loading = false;
+            state.expanded_bluetooth = None;
+        }
     }
 }
