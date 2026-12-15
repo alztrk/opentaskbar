@@ -293,11 +293,13 @@ impl EditorModel {
     // ------------------------------------------------------------------
 
     /// The edited group's id, or `None` when creating.
+    #[cfg(test)]
     pub fn group_id(&self) -> Option<&str> {
         self.group_id.as_deref()
     }
 
     /// Current group-name input, untrimmed.
+    #[cfg(test)]
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -325,6 +327,11 @@ impl EditorModel {
     /// Number of selected entries.
     pub fn selected_count(&self) -> usize {
         self.selection_order.len()
+    }
+
+    /// Selected entry keys in selection order (stored members first).
+    pub fn selected_keys(&self) -> &[String] {
+        &self.selection_order
     }
 
     /// Footer summary of the current selection.
@@ -391,6 +398,7 @@ impl EditorModel {
     // ------------------------------------------------------------------
 
     /// Current search input, untrimmed.
+    #[cfg(test)]
     pub fn query(&self) -> &str {
         &self.query
     }
@@ -499,6 +507,7 @@ impl EditorModel {
     }
 
     /// The focused entry, if visible.
+    #[cfg(test)]
     pub fn focused_entry(&self) -> Option<&Entry> {
         self.focus_index()
             .and_then(|index| self.visible_entry(index))

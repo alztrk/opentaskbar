@@ -1,7 +1,17 @@
-//! App-group editor: the pure, GPUI-free view-model.
+//! App-group editor: a separate GPUI process (`--app-group-editor`) that
+//! creates, edits and dissolves dock app groups.
 //!
-//! The dialog view (a separate GPUI process, built in a later phase) owns the
-//! rendering; everything decidable without a window lives in `model` so it can
-//! be unit-tested headlessly.
-#![allow(dead_code)] // The GPUI view that consumes this model lands in a later phase.
+//! `model` is the pure, GPUI-free view-model; `catalog` turns the
+//! installed-app list into it on a worker thread; `persist` commits the
+//! result to the settings file; `layout` holds the dialog geometry and
+//! colours; `view` is the window itself.
+mod catalog;
+mod layout;
 pub(crate) mod model;
+mod persist;
+mod view;
+
+pub use view::run_app_group_editor;
+
+#[cfg(test)]
+mod layout_tests;

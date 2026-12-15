@@ -216,6 +216,7 @@ mod widget_cards;
 pub mod window_chrome;
 
 pub use self::backup::*;
+pub use self::group_editor::run_app_group_editor;
 pub use self::model::*;
 pub use self::theme_editor::*;
 pub use self::widget_cards::*;
