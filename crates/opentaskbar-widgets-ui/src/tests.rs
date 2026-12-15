@@ -5491,3 +5491,104 @@ fn github_repo_header_omits_sentence_status_and_wraps_it_in_note() {
         FlyoutBlock::Note(text) if text == &loc::t("GitHubActivityAvailable")
     )));
 }
+
+#[test]
+fn analytics_peak_day_uses_full_width_stat_row_and_wraps_setup_hint() {
+    let rt = WidgetRuntime::default();
+    let settings = DockSettings::default();
+    {
+        let mut guard = rt.analytics.lock().expect("analytics lock");
+        guard.providers.insert(
+            "dev_datafast",
+            telemetry::AnalyticsSnapshot {
+                primary_count: Some(14_820),
+                secondary_count: None,
+                trend_pct: Some(12.4),
+                secondary_trend_pct: None,
+                daily: vec![
+                    telemetry::AnalyticsDailyPoint {
+                        date: "2026-01-12".to_owned(),
+                        count: 2_310,
+                    },
+                    telemetry::AnalyticsDailyPoint {
+                        date: "2026-01-13".to_owned(),
+                        count: 2_890,
+                    },
+                ],
+                loading: false,
+                error: None,
+                last_fetched: Some(std::time::Instant::now()),
+                next_retry_at: None,
+                config_fingerprint: String::new(),
+                generation: 1,
+            },
+        );
+    }
+    let spec = rt.build_analytics_spec("dev_datafast", &settings, true);
+    let tiles = spec
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            FlyoutBlock::MetricTiles(tiles) => Some(tiles),
+            _ => None,
+        })
+        .expect("analytics flyout should expose metric tiles");
+    assert_eq!(tiles.len(), 2);
+    assert!(spec.blocks.iter().any(|block| matches!(
+        block,
+        FlyoutBlock::StatRow { label, value }
+            if label == &loc::t("AnalyticsPeakDay")
+                && value.contains("2026-01-13")
+                && value.contains(&telemetry::format_exact_count(2_890))
+    )));
+    let expected_hint = if !telemetry::analytics_has_api_key("dev_datafast") {
+        loc::t("AnalyticsConfigureHint")
+    } else {
+        loc::t("AnalyticsSiteMissing")
+    };
+    assert!(spec.blocks.iter().any(|block| matches!(
+        block,
+        FlyoutBlock::Note(text) if text == &expected_hint
+    )));
+}
+
+#[test]
+fn email_connected_accounts_summary_renders_as_full_width_note() {
+    let rt = WidgetRuntime::default();
+    let settings = DockSettings::default();
+    let display = email::EmailActivityDisplay {
+        total_unread: Some(5),
+        accounts: vec![
+            telemetry::EmailAccountSnapshot {
+                address: "work@example.com".to_owned(),
+                provider: telemetry::EmailProvider::Outlook,
+                unread_count: Some(5),
+                state: telemetry::EmailAccountState::Available,
+                stale: false,
+            },
+            telemetry::EmailAccountSnapshot {
+                address: "alerts@example.org".to_owned(),
+                provider: telemetry::EmailProvider::Generic,
+                unread_count: Some(0),
+                state: telemetry::EmailAccountState::Available,
+                stale: false,
+            },
+        ],
+        state_key: "EmailAvailable",
+        stale: false,
+    };
+    let spec = rt.email_activity_spec_with_expanded("email", &display, &settings, true, Some(0));
+    assert!(spec.blocks.iter().any(|block| matches!(
+        block,
+        FlyoutBlock::HeroHeader {
+            subtitle: None,
+            right_value: Some(rv),
+            ..
+        } if rv == &loc::t_fmt("EmailUnreadCount", &["5"])
+    )));
+    let expected = loc::t_fmt("EmailConnectedAccounts", &["2"]);
+    assert!(spec.blocks.iter().any(|block| matches!(
+        block,
+        FlyoutBlock::Note(text) if text == &expected
+    )));
+}

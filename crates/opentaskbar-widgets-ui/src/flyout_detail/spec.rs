@@ -2138,24 +2138,28 @@ impl WidgetRuntime {
             if !snap.daily.is_empty() {
                 let sum: u64 = snap.daily.iter().map(|p| p.count).sum();
                 let average = sum / snap.daily.len() as u64;
+                if meta.id != "dev_plausible" {
+                    // For single-metric providers, Trend is already shown in the Hero pill;
+                    // keeping 2 tiles avoids a cramped 3-tile row while Peak day gets a
+                    // full-width StatRow below so date and count never ellipsize.
+                    tiles.truncate(1);
+                }
                 tiles.push((
                     loc::t("AnalyticsDailyAverage"),
                     telemetry::format_exact_count(average),
                 ));
-                if tiles.len() < 4
-                    && let Some(peak) = snap.daily.iter().max_by_key(|point| point.count)
-                {
-                    tiles.push((
-                        loc::t("AnalyticsPeakDay"),
-                        format!(
-                            "{} · {}",
-                            peak.date,
-                            telemetry::format_exact_count(peak.count)
-                        ),
-                    ));
-                }
             }
             blocks.push(FlyoutBlock::MetricTiles(tiles));
+            if let Some(peak) = snap.daily.iter().max_by_key(|point| point.count) {
+                blocks.push(FlyoutBlock::StatRow {
+                    label: loc::t("AnalyticsPeakDay"),
+                    value: format!(
+                        "{} · {}",
+                        peak.date,
+                        telemetry::format_exact_count(peak.count)
+                    ),
+                });
+            }
 
             if !snap.daily.is_empty() {
                 blocks.push(FlyoutBlock::Separator);
@@ -2192,13 +2196,9 @@ impl WidgetRuntime {
             } else {
                 loc::t("AnalyticsSiteMissing")
             };
-            blocks.push(FlyoutBlock::StateBanner {
-                kind: flyout::FlyoutStateKind::Unconfigured,
-                title: msg,
-                detail: None,
-                action_id: Some(3),
-                action_label: Some(loc::t("Settings")),
-            });
+            // Render the setup hint as a full-width wrapped Note; the primary Settings
+            // action already sits directly below in the footer ButtonBar.
+            blocks.push(FlyoutBlock::Note(msg));
         } else if snap.loading && snap.primary_count.is_none() {
             blocks.push(FlyoutBlock::StateBanner {
                 kind: flyout::FlyoutStateKind::Loading,
