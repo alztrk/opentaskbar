@@ -105,19 +105,19 @@ pub fn launch_app(source: String, window: Option<usize>, elevated: bool) {
 }
 
 /// `System.AppUserModel.ID` (`{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}, 5`).
-const PKEY_APPUSERMODEL_ID: PROPERTYKEY = PROPERTYKEY {
+pub(super) const PKEY_APPUSERMODEL_ID: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0x9F4C_2855_9F79_4B39_A8D0_E1D4_2DE1_D5F3),
     pid: 5,
 };
 
 /// `System.Link.TargetParsingPath` (`{B9B4B3FC-2B51-4A42-B5D8-324146AFCF25}, 2`).
-const PKEY_LINK_TARGET_PARSING_PATH: PROPERTYKEY = PROPERTYKEY {
+pub(super) const PKEY_LINK_TARGET_PARSING_PATH: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0xB9B4_B3FC_2B51_4A42_B5D8_3241_46AF_CF25),
     pid: 2,
 };
 
-const APPS_FOLDER_CLSID_PREFIX: &str = "::{4234d49b-0245-4df3-b780-3893943456e1}\\";
-const APPS_FOLDER_PREFIX: &str = "shell:AppsFolder\\";
+pub(super) const APPS_FOLDER_CLSID_PREFIX: &str = "::{4234d49b-0245-4df3-b780-3893943456e1}\\";
+pub(super) const APPS_FOLDER_PREFIX: &str = "shell:AppsFolder\\";
 const EXPLORER_AUMID: &str = "Microsoft.Windows.Explorer";
 
 fn is_packaged_aumid(id: &str) -> bool {

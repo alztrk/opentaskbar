@@ -205,6 +205,7 @@ pub(crate) fn resolve_detected_location(
 
 mod backup;
 pub mod components;
+pub(crate) mod group_editor;
 mod model;
 mod pages;
 mod plainui_theme;
