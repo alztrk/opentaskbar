@@ -370,16 +370,7 @@ impl WidgetRuntime {
                 action_label: Some(loc::t("FlyoutRetry")),
             });
         }
-        blocks.push(FlyoutBlock::Separator);
-        let mut actions = Vec::new();
-        if !settings.github_activity_repository().is_empty() || display.repository.is_some() {
-            actions.push(
-                FlyoutButton::new(1, loc::t("GitHubActivityOpenRepository"), false)
-                    .with_glyph(0xE8A7),
-            );
-        }
-        actions.push(FlyoutButton::new(2, loc::t("AiUsageRefresh"), false).with_glyph(0xE72C));
-        blocks.push(FlyoutBlock::ButtonBar(actions));
+        let _ = settings;
         FlyoutSpec {
             atmosphere: None,
             title: String::new(),

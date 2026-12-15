@@ -321,15 +321,7 @@ impl WidgetRuntime {
                 action_label: Some(loc::t("FlyoutRetry")),
             });
         }
-        blocks.push(FlyoutBlock::Separator);
-        let mut actions = Vec::new();
-        if settings.email_client_id().is_empty() && settings.google_email_client_id().is_empty() {
-            actions.push(FlyoutButton::new(1, loc::t("EmailConfigureClientId"), true));
-        } else {
-            actions.push(FlyoutButton::new(1, loc::t("EmailOpenInbox"), true).with_glyph(0xE715));
-        }
-        actions.push(FlyoutButton::new(2, loc::t("AiUsageRefresh"), false).with_glyph(0xE72C));
-        blocks.push(FlyoutBlock::ButtonBar(actions));
+        let _ = settings;
         FlyoutSpec {
             atmosphere: None,
             title: String::new(),

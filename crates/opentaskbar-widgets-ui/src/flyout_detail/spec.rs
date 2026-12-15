@@ -27,7 +27,9 @@ fn finance_flyout_with_footer(
     if !tiles.is_empty() {
         blocks.push(FlyoutBlock::MetricColumns(tiles));
     }
-    blocks.push(FlyoutBlock::ButtonBar(footer_buttons));
+    if !footer_buttons.is_empty() {
+        blocks.push(FlyoutBlock::ButtonBar(footer_buttons));
+    }
     FlyoutSpec {
         atmosphere,
         title: String::new(),
@@ -335,27 +337,7 @@ impl WidgetRuntime {
                 });
             }
         }
-        let mut tiles = Vec::new();
-        if let Some(price) = &display.last_trade {
-            tiles.push((loc::t("StockMarketLastTrade"), price.clone()));
-        }
-        if let Some(price) = &display.previous_close {
-            tiles.push((loc::t("StockMarketPreviousClose"), price.clone()));
-        }
-        let mut footer = Vec::new();
-        if !candles.is_empty() {
-            footer.push(FlyoutButton::new(
-                14,
-                loc::t(if show_candles {
-                    "StockChartLine"
-                } else {
-                    "StockChartCandle"
-                }),
-                false,
-            ));
-        }
-        footer.push(refresh_button());
-        finance_flyout_with_footer(None, hero, middle, tiles, footer, 380.0)
+        finance_flyout_with_footer(None, hero, middle, Vec::new(), Vec::new(), 380.0)
     }
 
     pub fn crypto_spec(display: &CryptoDisplay, is_dark: bool) -> FlyoutSpec {
@@ -365,7 +347,7 @@ impl WidgetRuntime {
     pub fn crypto_spec_with_period(
         display: &CryptoDisplay,
         is_dark: bool,
-        period_hours: u32,
+        _period_hours: u32,
     ) -> FlyoutSpec {
         let pal = opentaskbar_design::palette(is_dark);
         let trend_color = if display.change.is_some() {
@@ -403,31 +385,12 @@ impl WidgetRuntime {
                 large: false,
                 centered: false,
             },
-            FlyoutBlock::ButtonBar(vec![
-                FlyoutButton::new(10, loc::t("CryptoPeriodHourShort"), period_hours == 1),
-                FlyoutButton::new(
-                    11,
-                    loc::t("CryptoPeriodDayShort"),
-                    period_hours != 1 && period_hours != 168,
-                ),
-                FlyoutButton::new(12, loc::t("CryptoPeriodWeekShort"), period_hours == 168),
-            ]),
             FlyoutBlock::HistoryChart {
                 label: display.period_label.clone(),
                 points: display.history.clone(),
                 accent: trend_color,
             },
         ];
-        let mut tiles = Vec::new();
-        if let Some(low) = &display.low_price {
-            tiles.push((loc::t("FinanceLow"), low.clone()));
-        }
-        if let Some(high) = &display.high_price {
-            tiles.push((loc::t("FinanceHigh"), high.clone()));
-        }
-        if !tiles.is_empty() {
-            middle.push(FlyoutBlock::MetricTiles(tiles));
-        }
         if display.price.is_none() {
             let kind = if display.status_key == "CryptoLoading" {
                 flyout::FlyoutStateKind::Loading
@@ -457,39 +420,24 @@ impl WidgetRuntime {
         }
         if !display.watchlist.is_empty() {
             middle.push(FlyoutBlock::Separator);
-            middle.push(FlyoutBlock::StatRow {
-                label: loc::t("CryptoWatchlistTitle"),
-                value: String::new(),
-            });
-            for (index, asset) in display.watchlist.iter().enumerate() {
-                middle.push(FlyoutBlock::QuoteRow {
-                    id: CRYPTO_ROW_ID_BASE + index as u32,
-                    pin_id: CRYPTO_PIN_ID_BASE + index as u32,
-                    monogram: crypto_monogram(&asset.symbol),
-                    color_rgb: crypto_monogram_color_rgb(&asset.symbol),
-                    name: crypto_asset_name(&asset.symbol),
-                    ticker: asset.pair.clone(),
-                    price: asset.price.clone().unwrap_or_else(|| "—".to_owned()),
-                    change: asset.change.clone().unwrap_or_else(|| "—".to_owned()),
-                    change_positive: asset.change_positive,
-                    pinned: asset.symbol == display.pinned_symbol,
-                    selected: asset.symbol == display.symbol,
+            for asset in &display.watchlist {
+                let right = match (&asset.price, &asset.change) {
+                    (Some(p), Some(c)) => format!("{p}  {c}"),
+                    (Some(p), None) => p.clone(),
+                    (None, Some(c)) => c.clone(),
+                    (None, None) => "—".to_owned(),
+                };
+                middle.push(FlyoutBlock::StatRow {
+                    label: format!("{} {}", crypto_asset_name(&asset.symbol), asset.symbol),
+                    value: right,
                 });
             }
         }
-        middle.push(FlyoutBlock::Separator);
         let atmosphere = display
             .price
             .is_some()
             .then(|| finance_market_atmosphere(display.change.is_some(), display.change_positive));
-        finance_flyout_with_footer(
-            atmosphere,
-            hero,
-            middle,
-            Vec::new(),
-            vec![refresh_button()],
-            344.0,
-        )
+        finance_flyout_with_footer(atmosphere, hero, middle, Vec::new(), Vec::new(), 344.0)
     }
 
     pub fn currency_spec(display: &CurrencyDisplay, is_dark: bool) -> FlyoutSpec {
@@ -609,7 +557,6 @@ impl WidgetRuntime {
         let footer = vec![
             FlyoutButton::new(CURRENCY_ACTION_SWAP, loc::t("CurrencySwapDirection"), false)
                 .with_glyph(0xE8AB),
-            refresh_button(),
         ];
         let atmosphere = display
             .rate
@@ -635,9 +582,23 @@ impl WidgetRuntime {
         } else {
             snap.city.clone()
         };
-        // Chip, flyout and tooltip all use the same effective unit / formatting.
-        let (temp, feels, today_range) = weather_display(snap, settings);
         let unit = weather_unit(settings);
+        let temp = snap.temp_c_val.map_or_else(
+            || snap.temp_c.clone(),
+            |c| telemetry::format_temperature_compact(c, unit),
+        );
+        let feels = snap.feels_like_c_val.map_or_else(
+            || snap.feels_like.clone(),
+            |c| telemetry::format_temperature_compact(c, unit),
+        );
+        let today_range = match (snap.today_hi_c, snap.today_lo_c) {
+            (Some(hi), Some(lo)) => format!(
+                "{} / {}",
+                telemetry::format_temperature_compact(hi, unit),
+                telemetry::format_temperature_compact(lo, unit)
+            ),
+            _ => snap.today_range.clone(),
+        };
         let wind = snap.formatted_wind(unit);
         let atmosphere = (!snap.temp_c.is_empty()).then(|| {
             SurfaceAtmosphere::Weather(
@@ -699,8 +660,8 @@ impl WidgetRuntime {
             {
                 format!(
                     "{} / {}",
-                    telemetry::format_temperature(hi, unit),
-                    telemetry::format_temperature(lo, unit)
+                    telemetry::format_temperature_compact(hi, unit),
+                    telemetry::format_temperature_compact(lo, unit)
                 )
             } else {
                 high_low.clone()
@@ -739,8 +700,6 @@ impl WidgetRuntime {
                 action_label: Some(loc::t("FlyoutRetry")),
             });
         }
-        blocks.push(FlyoutBlock::Separator);
-        blocks.push(FlyoutBlock::ButtonBar(vec![refresh_button()]));
         FlyoutSpec {
             atmosphere,
             title: String::new(),
@@ -2047,64 +2006,21 @@ impl WidgetRuntime {
             widget_name(meta.id)
         };
 
-        let mut blocks = vec![FlyoutBlock::HeroHeader {
-            glyph: kind.glyph(),
+        let mut blocks = vec![FlyoutBlock::GalleryHeader {
+            glyph: 0xE9D2,
             glyph_color: accent,
             title: workspace,
-            subtitle: Some(format!("{status} · {period}")),
-            right_value: None,
+            right_caption: Some(period.clone()),
         }];
         if let Some(total) = snap.primary_count {
             let trend_text = snap.trend_pct.and_then(telemetry::format_trend_pct);
             blocks.push(FlyoutBlock::Hero {
                 value: telemetry::format_exact_count(total),
-                caption: Some(format!("{metric} · {period}")),
+                caption: Some(format!("{metric} · {status}")),
                 centered: false,
                 large: true,
-                right_meta: trend_text.clone(),
+                right_meta: trend_text,
             });
-
-            // Structured 2-column tiles: the period's primary metric, the trend against
-            // the previous period, plus the daily average and peak day when present.
-            let mut tiles = vec![
-                (metric.clone(), telemetry::format_exact_count(total)),
-                (
-                    loc::t("AnalyticsTrend"),
-                    trend_text.unwrap_or_else(|| "—".to_owned()),
-                ),
-            ];
-            if meta.id == "dev_plausible" {
-                // Plausible reports pageviews beside visitors, each with its own trend.
-                let pageviews = match snap.secondary_count {
-                    Some(pageviews) => {
-                        let base = telemetry::format_exact_count(pageviews);
-                        match snap
-                            .secondary_trend_pct
-                            .and_then(telemetry::format_trend_pct)
-                        {
-                            Some(trend) => format!("{base} ({trend})"),
-                            None => base,
-                        }
-                    }
-                    None => "—".to_owned(),
-                };
-                tiles.insert(1, (loc::t("AnalyticsPageviews"), pageviews));
-            }
-            if !snap.daily.is_empty() {
-                let sum: u64 = snap.daily.iter().map(|p| p.count).sum();
-                let average = sum / snap.daily.len() as u64;
-                if meta.id != "dev_plausible" {
-                    // For single-metric providers, Trend is already shown in the Hero pill;
-                    // keeping 2 tiles avoids a cramped 3-tile row while Peak day gets a
-                    // full-width StatRow below so date and count never ellipsize.
-                    tiles.truncate(1);
-                }
-                tiles.push((
-                    loc::t("AnalyticsDailyAverage"),
-                    telemetry::format_exact_count(average),
-                ));
-            }
-            blocks.push(FlyoutBlock::MetricTiles(tiles));
             if let Some(peak) = snap.daily.iter().max_by_key(|point| point.count) {
                 blocks.push(FlyoutBlock::StatRow {
                     label: loc::t("AnalyticsPeakDay"),
@@ -2133,27 +2049,21 @@ impl WidgetRuntime {
                     accent,
                     unit_suffix: String::new(),
                 });
-                let total_daily: u64 = snap.daily.iter().map(|p| p.count).sum::<u64>().max(1);
-                for point in snap.daily.iter().rev().take(5) {
-                    blocks.push(FlyoutBlock::ShareBarRow {
-                        label: point.date.clone(),
-                        value: telemetry::format_exact_count(point.count),
-                        share: (point.count as f32 / total_daily as f32).clamp(0.0, 1.0),
-                        accent,
-                    });
-                }
             }
         }
 
-        if !configured {
+        if !configured && snap.primary_count.is_none() {
             let msg = if !telemetry::analytics_has_api_key(meta.id) {
                 loc::t("AnalyticsConfigureHint")
             } else {
                 loc::t("AnalyticsSiteMissing")
             };
-            // Render the setup hint as a full-width wrapped Note; the primary Settings
-            // action already sits directly below in the footer ButtonBar.
             blocks.push(FlyoutBlock::Note(msg));
+            blocks.push(FlyoutBlock::Separator);
+            blocks.push(FlyoutBlock::ButtonBar(vec![
+                FlyoutButton::new(3, loc::t("Settings"), true).with_glyph(0xE713),
+                FlyoutButton::new(2, loc::t("AiUsageOpenDashboard"), false).with_glyph(0xE8A7),
+            ]));
         } else if snap.loading && snap.primary_count.is_none() {
             blocks.push(FlyoutBlock::StateBanner {
                 kind: flyout::FlyoutStateKind::Loading,
@@ -2175,19 +2085,6 @@ impl WidgetRuntime {
                 action_id: Some(1),
                 action_label: Some(loc::t("FlyoutRetry")),
             });
-        }
-
-        blocks.push(FlyoutBlock::Separator);
-        if configured {
-            blocks.push(FlyoutBlock::ButtonBar(vec![
-                FlyoutButton::new(1, loc::t("AiUsageRefresh"), true).with_glyph(0xE72C),
-                FlyoutButton::new(2, loc::t("AiUsageOpenDashboard"), false).with_glyph(0xE8A7),
-            ]));
-        } else {
-            blocks.push(FlyoutBlock::ButtonBar(vec![
-                FlyoutButton::new(3, loc::t("Settings"), true).with_glyph(0xE713),
-                FlyoutButton::new(2, loc::t("AiUsageOpenDashboard"), false).with_glyph(0xE8A7),
-            ]));
         }
 
         FlyoutSpec {

@@ -166,16 +166,33 @@ pub fn format_temperature(
 }
 
 /// Wind speed in km/h with the unit written as the UI language does (Turkish
-/// "km/s", Russian "км/ч", ...).
+/// "km/sa", Russian "км/ч", ...).
 pub fn format_wind_kmh(kmh: f64) -> String {
     let lang = loc::language();
     let unit = match lang.get(..2).unwrap_or_default() {
-        "tr" => "km/s",
+        "tr" => "km/sa",
         "ru" => "км/ч",
         "uk" => "км/год",
         _ => "km/h",
     };
     format!("{} {unit}", kmh.round() as i32)
+}
+
+/// Formats a temperature compactly for the Weather flyout (`7°` in Celsius,
+/// preserving `°F` in Fahrenheit).
+pub fn format_temperature_compact(
+    c: f64,
+    unit: opentaskbar_core::settings::TemperatureUnit,
+) -> String {
+    match unit {
+        opentaskbar_core::settings::TemperatureUnit::Fahrenheit => {
+            format!("{}°F", (c * 9.0 / 5.0 + 32.0).round() as i32)
+        }
+        opentaskbar_core::settings::TemperatureUnit::Celsius
+        | opentaskbar_core::settings::TemperatureUnit::Unknown => {
+            format!("{}°", c.round() as i32)
+        }
+    }
 }
 
 impl WeatherCache {

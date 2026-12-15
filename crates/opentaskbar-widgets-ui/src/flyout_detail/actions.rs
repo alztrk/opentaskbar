@@ -2887,12 +2887,11 @@ impl WidgetRuntime {
             // Keyboard layout switcher (`GalleryHeader` + selectable `BadgeRow` list with active checkmark)
             "keyboard" => {
                 let layouts = telemetry::installed_keyboard_layouts();
-                let active_code = active_keyboard_code();
                 let mut blocks = vec![FlyoutBlock::GalleryHeader {
                     glyph: 0xe765,
                     glyph_color: opentaskbar_design::palette(is_dark).widget_accent,
                     title: loc::t("WidgetKeyboardLayout"),
-                    right_caption: (!active_code.is_empty()).then_some(active_code),
+                    right_caption: None,
                 }];
                 if layouts.is_empty() {
                     blocks.push(FlyoutBlock::StateBanner {

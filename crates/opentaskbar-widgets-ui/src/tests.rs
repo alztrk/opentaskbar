@@ -2720,50 +2720,15 @@ fn crypto_snapshot_is_shared_by_chip_island_and_flyout_with_completed_candles() 
         block,
         FlyoutBlock::HistoryChart { points, .. } if points.len() == 24
     )));
-    let quote_rows: Vec<_> = flyout
+    let watchlist_rows: Vec<_> = flyout
         .blocks
         .iter()
         .filter_map(|block| match block {
-            FlyoutBlock::QuoteRow {
-                id,
-                pin_id,
-                monogram,
-                ticker,
-                pinned,
-                selected,
-                ..
-            } => Some((
-                *id,
-                *pin_id,
-                monogram.as_str(),
-                ticker.as_str(),
-                *pinned,
-                *selected,
-            )),
+            FlyoutBlock::StatRow { label, .. } => Some(label.as_str()),
             _ => None,
         })
         .collect();
-    assert_eq!(
-        quote_rows,
-        vec![
-            (
-                CRYPTO_ROW_ID_BASE,
-                CRYPTO_PIN_ID_BASE,
-                "BT",
-                "BTC/USD",
-                true,
-                true
-            ),
-            (
-                CRYPTO_ROW_ID_BASE + 1,
-                CRYPTO_PIN_ID_BASE + 1,
-                "ET",
-                "ETH/USD",
-                false,
-                false
-            ),
-        ]
-    );
+    assert_eq!(watchlist_rows, vec!["Bitcoin BTC", "Ethereum ETH"]);
     // Pinning ETH updates the primary `crypto` dock chip immediately from cache
     // without reordering `CryptoWatchlist`.
     settings.set_crypto_pinned("ETH");
@@ -3271,7 +3236,7 @@ fn analytics_widgets_render_chips_island_details_and_flyouts_from_cached_data() 
         )));
     }
 
-    // DataFast and Dub flyouts include a daily BarChart and ShareBarRow breakdown when daily points are cached.
+    // DataFast and Dub flyouts include a daily BarChart (without fabricated traffic source shares).
     let df_flyout = runtime.build_analytics_spec("dev_datafast", &settings, true);
     assert!(
         df_flyout
@@ -3280,7 +3245,7 @@ fn analytics_widgets_render_chips_island_details_and_flyouts_from_cached_data() 
             .any(|b| matches!(b, FlyoutBlock::BarChart { .. }))
     );
     assert!(
-        df_flyout
+        !df_flyout
             .blocks
             .iter()
             .any(|b| matches!(b, FlyoutBlock::ShareBarRow { .. }))
@@ -3293,7 +3258,7 @@ fn analytics_widgets_render_chips_island_details_and_flyouts_from_cached_data() 
             .any(|b| matches!(b, FlyoutBlock::BarChart { .. }))
     );
     assert!(
-        dub_flyout
+        !dub_flyout
             .blocks
             .iter()
             .any(|b| matches!(b, FlyoutBlock::ShareBarRow { .. }))
@@ -3997,69 +3962,33 @@ fn analytics_flyouts_attach_brand_headers_and_structured_blocks() {
             .blocks
             .iter()
             .find_map(|block| match block {
-                FlyoutBlock::HeroHeader {
+                FlyoutBlock::GalleryHeader {
                     glyph,
                     glyph_color,
                     title,
-                    subtitle,
-                    right_value,
-                } => Some((*glyph, *glyph_color, title, subtitle, right_value)),
+                    right_caption,
+                } => Some((*glyph, *glyph_color, title, right_caption)),
                 _ => None,
             })
-            .unwrap_or_else(|| panic!("{id} must open with a HeroHeader row"));
-        assert_eq!(header.0, kind.glyph());
+            .unwrap_or_else(|| panic!("{id} must open with a GalleryHeader row"));
+        assert_eq!(header.0, 0xE9D2);
         assert_eq!(header.1, kind.accent(true));
         assert_eq!(header.2, &title);
-        assert!(header.4.is_none());
-        let status = header.3.as_deref().expect("live status caption");
-        assert!(
-            status.contains(&loc::t("MediaLive")),
-            "{id} live header shows `{status}`"
-        );
+        assert!(header.3.is_some());
 
         // Hero primary metric keeps the period trend in its status pill.
         assert!(spec.blocks.iter().any(|block| matches!(
             block,
             FlyoutBlock::Hero { right_meta: Some(meta), large: true, .. } if meta.starts_with('+')
         )));
-        // Structured tiles stay balanced: two to four cells, never an empty grid.
-        let tiles = spec
-            .blocks
-            .iter()
-            .find_map(|block| match block {
-                FlyoutBlock::MetricTiles(tiles) => Some(tiles),
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("{id} must expose metric tiles"));
-        assert!(
-            (2..=4).contains(&tiles.len()),
-            "{id} tile count {}",
-            tiles.len()
-        );
         assert!(spec.blocks.iter().any(|block| matches!(
             block,
             FlyoutBlock::BarChart { accent, .. } if *accent == kind.accent(true)
         )));
-        // Clean action footer: refresh leads once an API key is saved, and Settings leads
-        // until then; the dashboard sits beside the leading action in both states.
-        let footer = spec
-            .blocks
-            .iter()
-            .find_map(|block| match block {
-                FlyoutBlock::ButtonBar(buttons) => Some(buttons),
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("{id} must end with an action bar"));
-        assert!(footer.iter().any(|button| button.id == 2));
-        let primary = if telemetry::analytics_has_api_key(id) {
-            (1, loc::t("AiUsageRefresh"), true)
-        } else {
-            (3, loc::t("Settings"), true)
-        };
-        assert_eq!(
-            footer.first().map(|b| (b.id, b.label.clone(), b.primary)),
-            Some(primary)
-        );
+        assert!(!spec.blocks.iter().any(|block| matches!(
+            block,
+            FlyoutBlock::HeroHeader { .. } | FlyoutBlock::MetricTiles(_)
+        )));
     }
 
     // Without cached traffic the calm wash stays attached and the status reads Idle.
@@ -4073,8 +4002,11 @@ fn analytics_flyouts_attach_brand_headers_and_structured_blocks() {
     );
     assert!(calm.blocks.iter().any(|block| matches!(
         block,
-        FlyoutBlock::HeroHeader { subtitle: Some(subtitle), .. }
-            if subtitle.contains(&loc::t("Idle"))
+        FlyoutBlock::GalleryHeader {
+            glyph: 0xE9D2,
+            right_caption: Some(_),
+            ..
+        }
     )));
     assert!(!calm.blocks.iter().any(|block| matches!(
         block,
@@ -4817,14 +4749,15 @@ fn stock_and_crypto_flyouts_expose_mode_controls_and_status_banners() {
     let crypto_spec = WidgetRuntime::crypto_spec_with_period(&crypto_display, true, 24);
     assert!(crypto_spec.blocks.iter().any(|b| matches!(
         b,
-        FlyoutBlock::ButtonBar(btns) if btns.len() == 3 && btns[1].primary
+        FlyoutBlock::GalleryHeader {
+            right_caption: Some(cap),
+            ..
+        } if cap == "24H"
     )));
-    assert!(
-        crypto_spec
-            .blocks
-            .iter()
-            .any(|b| matches!(b, FlyoutBlock::QuoteRow { .. }))
-    );
+    assert!(crypto_spec.blocks.iter().any(|b| matches!(
+        b,
+        FlyoutBlock::StatRow { label, .. } if label.contains("ETH")
+    )));
 
     let unconfigured_stock = stock_market::StockMarketDisplay {
         symbol: "INDEXA".to_owned(),
@@ -5048,10 +4981,10 @@ fn dump_lead_d_flyout_pngs_when_requested() {
     let weather_spec_light = WidgetRuntime::weather_spec(&weather_cache, &settings, false);
     save_spec("01-weather", &weather_spec_light, false);
 
-    // 1b. Turkish Weather fixture at 328 DIP comparable to owner reference.
+    // 1b. Turkish Weather fixture at 328 DIP identical to owner reference sample data (test only).
     loc::set_language("tr-TR");
     let weather_tr_cache = telemetry::WeatherCache {
-        city: "Ankara".to_owned(),
+        city: "İstanbul".to_owned(),
         temp_c: "7".to_owned(),
         temp_c_val: Some(7.0),
         condition: "Bulutlu".to_owned(),
@@ -5094,7 +5027,6 @@ fn dump_lead_d_flyout_pngs_when_requested() {
     };
     let weather_tr_dark = WidgetRuntime::weather_spec(&weather_tr_cache, &settings, true);
     save_spec("01-weather-tr", &weather_tr_dark, true);
-    loc::set_language("en-US");
 
     // 2. Crypto
     let crypto_display = crypto::CryptoDisplay {
@@ -5249,7 +5181,7 @@ fn dump_lead_d_flyout_pngs_when_requested() {
                 glyph: 0xE765,
                 glyph_color: (96, 165, 250),
                 title: loc::t("WidgetKeyboardLayout"),
-                right_caption: Some("EN".to_owned()),
+                right_caption: None,
             },
             FlyoutBlock::ActionRow {
                 id: 1,
@@ -5311,7 +5243,7 @@ fn dump_lead_d_flyout_pngs_when_requested() {
     );
     let gh_heatmap_spec = opentaskbar_ui::flyout::FlyoutSpec {
         atmosphere: None,
-        title: "GitHub".to_owned(),
+        title: String::new(),
         subtitle: None,
         width_dips: 364.0,
         blocks: gh_blocks,
@@ -5419,6 +5351,7 @@ fn dump_lead_d_flyout_pngs_when_requested() {
     }
     let analytics_spec = rt.build_analytics_spec("dev_datafast", &settings, true);
     save_spec("10-analytics", &analytics_spec, true);
+    loc::set_language("en-US");
 }
 
 #[test]
@@ -5463,15 +5396,6 @@ fn stock_day_range_uses_full_width_stat_row_for_both_endpoints() {
                     && value.contains("$211.10")
                     && value.contains("$216.40")
         )));
-        let col_count = spec
-            .blocks
-            .iter()
-            .find_map(|block| match block {
-                FlyoutBlock::MetricColumns(cols) => Some(cols.len()),
-                _ => None,
-            })
-            .expect("stock flyout should keep two unboxed metric columns");
-        assert_eq!(col_count, 2);
     }
 }
 
@@ -5576,15 +5500,6 @@ fn analytics_peak_day_uses_full_width_stat_row_and_wraps_setup_hint() {
         );
     }
     let spec = rt.build_analytics_spec("dev_datafast", &settings, true);
-    let tiles = spec
-        .blocks
-        .iter()
-        .find_map(|block| match block {
-            FlyoutBlock::MetricTiles(tiles) => Some(tiles),
-            _ => None,
-        })
-        .expect("analytics flyout should expose metric tiles");
-    assert_eq!(tiles.len(), 2);
     assert!(spec.blocks.iter().any(|block| matches!(
         block,
         FlyoutBlock::StatRow { label, value }
@@ -5592,12 +5507,26 @@ fn analytics_peak_day_uses_full_width_stat_row_and_wraps_setup_hint() {
                 && value.contains("2026-01-13")
                 && value.contains(&telemetry::format_exact_count(2_890))
     )));
+    assert!(
+        !spec
+            .blocks
+            .iter()
+            .any(|block| matches!(block, FlyoutBlock::ShareBarRow { .. }))
+    );
+
+    // Unconfigured empty analytics renders wrapped setup hint Note without truncation.
+    rt.analytics
+        .lock()
+        .expect("analytics lock")
+        .providers
+        .clear();
+    let empty_spec = rt.build_analytics_spec("dev_datafast", &settings, true);
     let expected_hint = if !telemetry::analytics_has_api_key("dev_datafast") {
         loc::t("AnalyticsConfigureHint")
     } else {
         loc::t("AnalyticsSiteMissing")
     };
-    assert!(spec.blocks.iter().any(|block| matches!(
+    assert!(empty_spec.blocks.iter().any(|block| matches!(
         block,
         FlyoutBlock::Note(text) if text == &expected_hint
     )));

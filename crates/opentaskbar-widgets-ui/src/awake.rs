@@ -399,7 +399,7 @@ pub fn build_awake_flyout(snapshot: &AwakeSnapshot, is_dark: bool) -> FlyoutSpec
         atmosphere: Some(SurfaceAtmosphere::Caffeine(mood)),
         title: String::new(),
         subtitle: None,
-        width_dips: 318.0,
+        width_dips: 348.0,
         blocks,
     }
 }
