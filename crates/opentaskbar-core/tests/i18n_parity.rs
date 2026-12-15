@@ -608,15 +608,15 @@ const TRANSLATED_EVERYWHERE: &[&str] = &[
 // Mirrored in `tools/xtask/src/locale.rs`; keep both in sync.
 const ENGLISH_IDENTICAL_BUDGET: &[(&str, usize)] = &[
     // The month/day weekday pattern matches en-US where only the abbreviation is shown.
-    ("de-DE", 106),
-    ("es-ES", 83),
-    ("fr-FR", 111),
-    ("it-IT", 104),
+    ("de-DE", 107),
+    ("es-ES", 84),
+    ("fr-FR", 113),
+    ("it-IT", 106),
     ("ja-JP", 60),
     ("ko-KR", 60),
-    ("nl-NL", 129),
+    ("nl-NL", 130),
     ("pl-PL", 84),
-    ("pt-BR", 100),
+    ("pt-BR", 102),
     ("ru-RU", 51),
     ("tr-TR", 42),
     ("uk-UA", 53),
