@@ -365,15 +365,17 @@ pub fn build_awake_flyout(snapshot: &AwakeSnapshot, is_dark: bool) -> FlyoutSpec
             FlyoutButton::new(id, duration_label(u64::from(minutes)), minutes == selected)
         })
         .collect();
-    let mut blocks = vec![
-        FlyoutBlock::HeroHeader {
+    let caption = if active {
+        Some(status_badge(snapshot))
+    } else {
+        Some(loc::t("AwakeRemainingOff"))
+    };
+    let blocks = vec![
+        FlyoutBlock::GalleryHeader {
             glyph: AWAKE_GLYPH,
             glyph_color: mood_accent(mood, is_dark),
             title: loc::t("WidgetAwake"),
-            subtitle: Some(status_badge(snapshot)),
-            right_value: Some(
-                remaining_label(snapshot).unwrap_or_else(|| loc::t("AwakeRemainingOff")),
-            ),
+            right_caption: caption,
         },
         FlyoutBlock::ButtonBar(presets),
         FlyoutBlock::BadgeRow {
@@ -393,11 +395,6 @@ pub fn build_awake_flyout(snapshot: &AwakeSnapshot, is_dark: bool) -> FlyoutSpec
         FlyoutBlock::Separator,
         FlyoutBlock::ButtonBar(primary),
     ];
-    if active {
-        blocks.push(FlyoutBlock::MetricTiles(
-            status_tiles(snapshot).into_iter().take(2).collect(),
-        ));
-    }
     FlyoutSpec {
         atmosphere: Some(SurfaceAtmosphere::Caffeine(mood)),
         title: String::new(),

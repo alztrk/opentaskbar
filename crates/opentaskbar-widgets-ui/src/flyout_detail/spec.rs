@@ -25,7 +25,7 @@ fn finance_flyout_with_footer(
     let mut blocks = vec![hero];
     blocks.extend(middle);
     if !tiles.is_empty() {
-        blocks.push(FlyoutBlock::MetricTiles(tiles));
+        blocks.push(FlyoutBlock::MetricColumns(tiles));
     }
     blocks.push(FlyoutBlock::ButtonBar(footer_buttons));
     FlyoutSpec {
@@ -208,12 +208,11 @@ impl WidgetRuntime {
             Some(fresh) => format!("{} · {fresh}", display.exchange),
             None => display.exchange.clone(),
         };
-        let hero = FlyoutBlock::HeroHeader {
+        let hero = FlyoutBlock::GalleryHeader {
             glyph: 0xe9d2,
             glyph_color: trend_color,
             title: display.symbol.clone(),
-            subtitle: Some(subtitle),
-            right_value: display.price.clone().or_else(|| Some("—".to_owned())),
+            right_caption: Some(subtitle),
         };
         let periods = [
             ("1D", opentaskbar_core::settings::StockMarketPeriod::Day),
@@ -227,19 +226,28 @@ impl WidgetRuntime {
             opentaskbar_core::settings::StockMarketPeriod::Month => "StockPeriodPastMonth",
             opentaskbar_core::settings::StockMarketPeriod::Year => "StockPeriodPastYear",
         });
-        let mut middle = vec![FlyoutBlock::ButtonBar(
-            periods
-                .iter()
-                .enumerate()
-                .map(|(index, (label, period))| {
-                    FlyoutButton::new(
-                        10 + index as u32,
-                        (*label).to_owned(),
-                        display.period == *period,
-                    )
-                })
-                .collect(),
-        )];
+        let mut middle = vec![
+            FlyoutBlock::Hero {
+                value: display.price.clone().unwrap_or_else(|| "—".to_owned()),
+                right_meta: display.change.clone(),
+                caption: None,
+                large: false,
+                centered: false,
+            },
+            FlyoutBlock::ButtonBar(
+                periods
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (label, period))| {
+                        FlyoutButton::new(
+                            10 + index as u32,
+                            (*label).to_owned(),
+                            display.period == *period,
+                        )
+                    })
+                    .collect(),
+            ),
+        ];
         if let Some(change) = &display.change {
             middle.push(FlyoutBlock::StatRow {
                 label: period_heading,
@@ -347,11 +355,7 @@ impl WidgetRuntime {
             ));
         }
         footer.push(refresh_button());
-        let atmosphere = display
-            .price
-            .is_some()
-            .then(|| finance_market_atmosphere(display.change.is_some(), display.change_positive));
-        finance_flyout_with_footer(atmosphere, hero, middle, tiles, footer, 380.0)
+        finance_flyout_with_footer(None, hero, middle, tiles, footer, 380.0)
     }
 
     pub fn crypto_spec(display: &CryptoDisplay, is_dark: bool) -> FlyoutSpec {
@@ -385,18 +389,20 @@ impl WidgetRuntime {
         } else {
             format!("{asset_name} · {}", display.pair)
         };
-        let subtitle = match &display.change {
-            Some(change) => format!("{change} · {}", display.period_label),
-            None => loc::t(display.status_key),
-        };
-        let hero = FlyoutBlock::HeroHeader {
+        let hero = FlyoutBlock::GalleryHeader {
             glyph: 0xe945,
             glyph_color: hero_color,
             title: hero_title,
-            subtitle: Some(subtitle),
-            right_value: display.price.clone().or_else(|| Some("—".to_owned())),
+            right_caption: Some(display.period_label.clone()),
         };
         let mut middle = vec![
+            FlyoutBlock::Hero {
+                value: display.price.clone().unwrap_or_else(|| "—".to_owned()),
+                right_meta: display.change.clone(),
+                caption: None,
+                large: false,
+                centered: false,
+            },
             FlyoutBlock::ButtonBar(vec![
                 FlyoutButton::new(10, loc::t("CryptoPeriodHourShort"), period_hours == 1),
                 FlyoutButton::new(
@@ -506,24 +512,26 @@ impl WidgetRuntime {
         } else {
             pal.success
         };
-        let subtitle = match (&display.change, &display.published_on) {
-            (Some(change), Some(date)) => format!("{change} · {date}"),
-            (Some(change), None) => change.clone(),
-            (None, Some(date)) => date.clone(),
-            (None, None) => loc::t(display.status_key),
-        };
-        let hero = FlyoutBlock::HeroHeader {
-            glyph: 0xe8c7,
+        let hero = FlyoutBlock::GalleryHeader {
+            glyph: 0xe8ab,
             glyph_color: trend_color,
             title: display.pair.clone(),
-            subtitle: Some(subtitle),
-            right_value: display.rate.clone().or_else(|| Some("—".to_owned())),
+            right_caption: display.published_on.clone(),
         };
-        let mut middle = vec![FlyoutBlock::HistoryChart {
-            label: display.pair.clone(),
-            points: display.history.clone(),
-            accent: trend_color,
-        }];
+        let mut middle = vec![
+            FlyoutBlock::Hero {
+                value: display.rate.clone().unwrap_or_else(|| "—".to_owned()),
+                right_meta: display.change.clone(),
+                caption: None,
+                large: false,
+                centered: false,
+            },
+            FlyoutBlock::HistoryChart {
+                label: display.pair.clone(),
+                points: display.history.clone(),
+                accent: trend_color,
+            },
+        ];
         let mut tiles = Vec::new();
         if let Some(low) = &display.low_30d {
             tiles.push((loc::t("FinanceLow"), low.clone()));
@@ -532,7 +540,7 @@ impl WidgetRuntime {
             tiles.push((loc::t("FinanceHigh"), high.clone()));
         }
         if !tiles.is_empty() {
-            middle.push(FlyoutBlock::MetricTiles(tiles));
+            middle.push(FlyoutBlock::MetricColumns(tiles));
         }
         // Interactive bidirectional currency converter matching the gallery card.
         let (from_code, to_code) = if swapped {
@@ -646,116 +654,63 @@ impl WidgetRuntime {
         } else {
             snap.condition.clone()
         };
-        let mut blocks = vec![
-            FlyoutBlock::HeroHeader {
-                glyph: if atmosphere.is_some_and(SurfaceAtmosphere::is_clear_night) {
-                    0xe708
-                } else {
-                    weather_icon_glyph(snap.kind)
-                },
-                glyph_color: weather_icon_color(snap.kind, dark_icon),
-                title: if city.is_empty() {
-                    loc::t("WidgetWeather")
-                } else {
-                    city
-                },
-                subtitle: Some(condition_line),
-                right_value: Some(if snap.temp_c.is_empty() {
-                    "—".to_owned()
-                } else {
-                    temp
-                }),
+        let feels_line = if snap.feels_like.is_empty() {
+            None
+        } else {
+            Some(format!("{} {feels}", loc::t("FeelsLikeLabel")))
+        };
+        let (location, caption) = if city.is_empty() {
+            (loc::t("WidgetWeather"), String::new())
+        } else {
+            (city, loc::t("WidgetWeather"))
+        };
+        let mut blocks = vec![FlyoutBlock::WeatherSummary {
+            location,
+            caption,
+            glyph: if atmosphere.is_some_and(SurfaceAtmosphere::is_clear_night) {
+                0xe708
+            } else {
+                weather_icon_glyph(snap.kind)
             },
-            // Balanced 2x2 summary grid: Today, Feels like, Humidity, Wind.
-            // Keeping "Feels like" in its own tile prevents the HeroHeader subtitle from
-            // ellipsizing beside the temperature + weather motif at 328 DIP.
-            FlyoutBlock::MetricTiles(vec![
+            glyph_color: weather_icon_color(snap.kind, dark_icon),
+            temp: if snap.temp_c.is_empty() {
+                "—".to_owned()
+            } else {
+                temp
+            },
+            condition: condition_line,
+            feels_like: feels_line,
+            columns: vec![
                 (loc::t("WeatherToday"), dash_or(&today_range)),
-                (loc::t("FeelsLikeLabel"), dash_or(&feels)),
                 (loc::t("WeatherHumidity"), dash_or(&snap.humidity)),
                 (loc::t("WeatherWind"), dash_or(&wind)),
-            ]),
-        ];
-        if !snap.hourly.is_empty() {
-            blocks.push(FlyoutBlock::StatRow {
-                label: loc::t("WeatherHourly"),
-                value: String::new(),
-            });
-            let items = snap
-                .hourly
-                .iter()
-                .take(6)
-                .map(|pt| flyout::HourlyForecastItem {
-                    label: pt.hour_label.clone(),
-                    glyph: weather_icon_glyph(pt.kind),
-                    glyph_color: weather_icon_color(pt.kind, dark_icon),
-                    temp: telemetry::format_temperature(pt.temp_c, unit),
-                    precip_pct: pt.precip_prob,
-                })
-                .collect();
-            blocks.push(FlyoutBlock::HourlyStrip(items));
-        }
-        if !snap.forecast_days.is_empty() {
-            blocks.push(FlyoutBlock::Separator);
-            blocks.push(FlyoutBlock::StatRow {
-                label: loc::t("WeatherForecastDaily"),
-                value: String::new(),
-            });
-            // Compute shared temperature scale across all daily forecast extremes.
-            let mut global_lo = f64::INFINITY;
-            let mut global_hi = f64::NEG_INFINITY;
-            for &(hi, lo) in snap.forecast_hi_lo_c.iter().take(5) {
-                if let Some(v) = lo.filter(|v| v.is_finite()) {
-                    global_lo = global_lo.min(v);
-                }
-                if let Some(v) = hi.filter(|v| v.is_finite()) {
-                    global_hi = global_hi.max(v);
-                }
-            }
-            let has_scale = global_lo.is_finite() && global_hi.is_finite() && global_hi > global_lo;
-            let span = if has_scale {
-                global_hi - global_lo
+            ],
+        }];
+        for (i, (day, _condition, high_low)) in snap.forecast_days.iter().take(5).enumerate() {
+            let kind = snap
+                .forecast_kinds
+                .get(i)
+                .copied()
+                .unwrap_or(WeatherKind::Cloudy);
+            let temp_range = if let Some((Some(hi), Some(lo))) =
+                snap.forecast_hi_lo_c.get(i).copied()
+                && hi.is_finite()
+                && lo.is_finite()
+            {
+                format!(
+                    "{} / {}",
+                    telemetry::format_temperature(hi, unit),
+                    telemetry::format_temperature(lo, unit)
+                )
             } else {
-                1.0
+                high_low.clone()
             };
-            for (i, (day, condition, high_low)) in snap.forecast_days.iter().take(5).enumerate() {
-                let kind = snap
-                    .forecast_kinds
-                    .get(i)
-                    .copied()
-                    .unwrap_or(WeatherKind::Cloudy);
-                if let Some((Some(hi), Some(lo))) = snap.forecast_hi_lo_c.get(i).copied()
-                    && hi.is_finite()
-                    && lo.is_finite()
-                {
-                    let (start, end) = if has_scale {
-                        (
-                            ((lo - global_lo) / span).clamp(0.0, 1.0) as f32,
-                            ((hi - global_lo) / span).clamp(0.0, 1.0) as f32,
-                        )
-                    } else {
-                        (0.2, 0.8)
-                    };
-                    blocks.push(FlyoutBlock::DailyRangeRow {
-                        day: day.clone(),
-                        glyph: weather_icon_glyph(kind),
-                        glyph_color: weather_icon_color(kind, dark_icon),
-                        low: telemetry::format_temperature(lo, unit),
-                        high: telemetry::format_temperature(hi, unit),
-                        range_start: start,
-                        range_end: end,
-                    });
-                } else {
-                    blocks.push(FlyoutBlock::GlyphStatRow {
-                        glyph: weather_icon_glyph(kind),
-                        glyph_color: weather_icon_color(kind, dark_icon),
-                        icon: None,
-                        label: day.clone(),
-                        detail: Some(condition.clone()),
-                        value: high_low.clone(),
-                    });
-                }
-            }
+            blocks.push(FlyoutBlock::WeatherForecastRow {
+                glyph: weather_icon_glyph(kind),
+                glyph_color: weather_icon_color(kind, dark_icon),
+                day: day.clone(),
+                temp_range,
+            });
         }
         if snap.temp_c.is_empty() {
             if snap.loading {

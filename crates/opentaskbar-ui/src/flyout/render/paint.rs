@@ -287,14 +287,24 @@ impl FlyoutState<'_> {
             }
 
             if let Some((scene, sky)) = atmosphere {
-                let progress = builtin_motif_progress(spec);
-                // SAFETY: all brushes and the temporary layer belong to the current DC render target.
-                unsafe {
-                    let _painted =
-                        paint_atmosphere_header(d2d, wf, dpi, scene, sky, is_dark, progress);
-                }
                 if let SurfaceAtmosphere::Weather(kind, _) = scene {
-                    paint_weather_header_cues(d2d, wf, dpi, kind, is_dark, weather_phase);
+                    // Continuous full-surface diagonal blue gradient matching the owner's
+                    // #weather design (`linear-gradient(162deg, #476581 0, #2c4257 38%, #1d2a39 78%)`).
+                    // SAFETY: brushes belong to the active DC render target for this frame.
+                    unsafe {
+                        let _painted =
+                            paint_weather_surface_gradient(d2d, wf, h as f32, sf(14.0), is_dark);
+                    }
+                    if decorative_motion_enabled() {
+                        paint_weather_header_cues(d2d, wf, dpi, kind, is_dark, weather_phase);
+                    }
+                } else {
+                    let progress = builtin_motif_progress(spec);
+                    // SAFETY: all brushes and the temporary layer belong to the current DC render target.
+                    unsafe {
+                        let _painted =
+                            paint_atmosphere_header(d2d, wf, dpi, scene, sky, is_dark, progress);
+                    }
                 }
             }
             if let Some((mood, sky, elapsed_cs)) = stopwatch_dial {
@@ -4964,6 +4974,293 @@ impl FlyoutState<'_> {
                             y += total_h;
                         }
                     }
+                    FlyoutBlock::GalleryHeader {
+                        glyph,
+                        glyph_color,
+                        title,
+                        right_caption,
+                    } => {
+                        let h = s(32.0);
+                        let row_h = sf(28.0);
+                        let icon_w = sf(22.0);
+                        let icon_rgb = system_ink.unwrap_or(*glyph_color);
+                        let ch = char::from_u32(u32::from(*glyph)).unwrap_or('\u{E706}');
+                        d2d.draw_glyph(
+                            ch,
+                            d2d_rect(pad_f, yf, pad_f + icon_w, yf + row_h),
+                            sf(19.0),
+                            d2d_rgba(icon_rgb, 1.0),
+                        );
+                        let cap_w = right_caption.as_deref().map_or(0.0, |cap| {
+                            if cap.is_empty() {
+                                0.0
+                            } else {
+                                (d2d.measure_text_width(
+                                    cap,
+                                    sf(12.5),
+                                    DWRITE_FONT_WEIGHT_NORMAL,
+                                    true,
+                                ) + sf(8.0))
+                                .min(content_wf * 0.45)
+                            }
+                        });
+                        let title_l = pad_f + icon_w + sf(8.0);
+                        let title_r = (pad_f + content_wf - cap_w).max(title_l + sf(40.0));
+                        d2d.draw_text(
+                            title,
+                            d2d_rect(title_l, yf, title_r, yf + row_h),
+                            sf(16.0),
+                            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                            TextAlign::Left,
+                            text_fg,
+                            false,
+                        );
+                        if let Some(cap) = right_caption.as_deref().filter(|s| !s.is_empty()) {
+                            d2d.draw_text(
+                                cap,
+                                d2d_rect(title_r, yf, pad_f + content_wf, yf + row_h),
+                                sf(12.5),
+                                DWRITE_FONT_WEIGHT_NORMAL,
+                                TextAlign::Right,
+                                muted_fg,
+                                true,
+                            );
+                        }
+                        y += h;
+                    }
+                    FlyoutBlock::WeatherSummary {
+                        location,
+                        caption,
+                        glyph,
+                        glyph_color,
+                        temp,
+                        condition,
+                        feels_like,
+                        columns,
+                    } => {
+                        let weather_sub = if is_dark {
+                            d2d_rgba((0xd0, 0xdc, 0xe8), 1.0)
+                        } else {
+                            d2d_rgba((0x4a, 0x5c, 0x70), 1.0)
+                        };
+                        let weather_fg = if is_dark {
+                            d2d_rgba((0xf6, 0xf7, 0xfa), 1.0)
+                        } else {
+                            text_fg
+                        };
+                        let pin_color = if is_dark {
+                            d2d_rgba((0xa6, 0xcb, 0xff), 1.0)
+                        } else {
+                            d2d_rgba(*glyph_color, 1.0)
+                        };
+                        let hairline = if is_dark {
+                            d2d_rgba((0xff, 0xff, 0xff), 0.14)
+                        } else {
+                            d2d_rgba((0x0f, 0x17, 0x2a), 0.12)
+                        };
+
+                        // Band 1: Location pin + city title on left, muted caption on right.
+                        let hdr_h = sf(28.0);
+                        let pin_w = sf(22.0);
+                        d2d.draw_glyph(
+                            '\u{E81D}',
+                            d2d_rect(pad_f, yf, pad_f + pin_w, yf + hdr_h),
+                            sf(19.0),
+                            pin_color,
+                        );
+                        let cap_w = if caption.is_empty() {
+                            0.0
+                        } else {
+                            (d2d.measure_text_width(
+                                caption,
+                                sf(12.5),
+                                DWRITE_FONT_WEIGHT_NORMAL,
+                                false,
+                            ) + sf(8.0))
+                            .min(content_wf * 0.42)
+                        };
+                        let title_l = pad_f + pin_w + sf(8.0);
+                        let title_r = (pad_f + content_wf - cap_w).max(title_l + sf(40.0));
+                        d2d.draw_text(
+                            location,
+                            d2d_rect(title_l, yf, title_r, yf + hdr_h),
+                            sf(16.0),
+                            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                            TextAlign::Left,
+                            weather_fg,
+                            false,
+                        );
+                        if !caption.is_empty() {
+                            d2d.draw_text(
+                                caption,
+                                d2d_rect(title_r, yf, pad_f + content_wf, yf + hdr_h),
+                                sf(12.5),
+                                DWRITE_FONT_WEIGHT_NORMAL,
+                                TextAlign::Right,
+                                weather_sub,
+                                false,
+                            );
+                        }
+
+                        // Band 2: Large condition glyph + 48px regular temp + condition/feels-like stack.
+                        let cond_y = yf + hdr_h + sf(12.0);
+                        let cond_h = sf(64.0);
+                        let icon_w = sf(48.0);
+                        let cond_ch = char::from_u32(u32::from(*glyph)).unwrap_or('\u{E753}');
+                        d2d.draw_glyph(
+                            cond_ch,
+                            d2d_rect(pad_f, cond_y, pad_f + icon_w, cond_y + cond_h),
+                            sf(44.0),
+                            if is_dark {
+                                weather_fg
+                            } else {
+                                d2d_rgba(*glyph_color, 1.0)
+                            },
+                        );
+                        let temp_l = pad_f + icon_w + sf(12.0);
+                        let temp_w = (d2d.measure_text_width(
+                            temp,
+                            sf(48.0),
+                            DWRITE_FONT_WEIGHT_NORMAL,
+                            true,
+                        ) + sf(4.0))
+                        .min(content_wf * 0.44);
+                        d2d.draw_text(
+                            temp,
+                            d2d_rect(temp_l, cond_y, temp_l + temp_w, cond_y + cond_h),
+                            sf(48.0),
+                            DWRITE_FONT_WEIGHT_NORMAL,
+                            TextAlign::Left,
+                            weather_fg,
+                            true,
+                        );
+                        let stack_l = temp_l + temp_w + sf(12.0);
+                        let stack_r = (pad_f + content_wf).max(stack_l + sf(24.0));
+                        if let Some(feels) = feels_like.as_deref().filter(|s| !s.is_empty()) {
+                            d2d.draw_text(
+                                condition,
+                                d2d_rect(stack_l, cond_y + sf(12.0), stack_r, cond_y + sf(32.0)),
+                                sf(14.0),
+                                DWRITE_FONT_WEIGHT_NORMAL,
+                                TextAlign::Left,
+                                weather_fg,
+                                false,
+                            );
+                            d2d.draw_text(
+                                feels,
+                                d2d_rect(stack_l, cond_y + sf(33.0), stack_r, cond_y + sf(52.0)),
+                                sf(12.5),
+                                DWRITE_FONT_WEIGHT_NORMAL,
+                                TextAlign::Left,
+                                weather_sub,
+                                true,
+                            );
+                        } else {
+                            d2d.draw_text(
+                                condition,
+                                d2d_rect(stack_l, cond_y, stack_r, cond_y + cond_h),
+                                sf(14.0),
+                                DWRITE_FONT_WEIGHT_NORMAL,
+                                TextAlign::Left,
+                                weather_fg,
+                                false,
+                            );
+                        }
+
+                        // Band 3: 3 unboxed equal columns between top and bottom hairlines.
+                        let band_y = cond_y + cond_h + sf(14.0);
+                        let band_h = sf(66.0);
+                        d2d.draw_line(pad_f, band_y, pad_f + content_wf, band_y, hairline, 1.0);
+                        let col_count = columns.len().max(1);
+                        let col_gap = sf(8.0);
+                        let col_w =
+                            (content_wf - col_gap * (col_count as f32 - 1.0)) / col_count as f32;
+                        for (idx, (lbl, val)) in columns.iter().enumerate() {
+                            let cl = pad_f + idx as f32 * (col_w + col_gap);
+                            d2d.draw_text(
+                                lbl,
+                                d2d_rect(cl, band_y + sf(12.0), cl + col_w, band_y + sf(30.0)),
+                                sf(12.0),
+                                DWRITE_FONT_WEIGHT_NORMAL,
+                                TextAlign::Left,
+                                weather_sub,
+                                false,
+                            );
+                            d2d.draw_text(
+                                val,
+                                d2d_rect(cl, band_y + sf(32.0), cl + col_w, band_y + sf(54.0)),
+                                sf(13.0),
+                                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                                TextAlign::Left,
+                                weather_fg,
+                                true,
+                            );
+                        }
+                        d2d.draw_line(
+                            pad_f,
+                            band_y + band_h,
+                            pad_f + content_wf,
+                            band_y + band_h,
+                            hairline,
+                            1.0,
+                        );
+                        y += s(192.0);
+                    }
+                    FlyoutBlock::WeatherForecastRow {
+                        glyph,
+                        glyph_color,
+                        day,
+                        temp_range,
+                    } => {
+                        let h = s(36.0);
+                        let hf = h as f32;
+                        let weather_fg = if is_dark {
+                            d2d_rgba((0xf6, 0xf7, 0xfa), 1.0)
+                        } else {
+                            text_fg
+                        };
+                        let icon_col = if is_dark {
+                            d2d_rgba((0xd7, 0xea, 0xff), 1.0)
+                        } else {
+                            d2d_rgba(*glyph_color, 1.0)
+                        };
+                        let icon_w = sf(24.0);
+                        let ch = char::from_u32(u32::from(*glyph)).unwrap_or('\u{E753}');
+                        d2d.draw_glyph(
+                            ch,
+                            d2d_rect(pad_f, yf, pad_f + icon_w, yf + hf),
+                            sf(21.0),
+                            icon_col,
+                        );
+                        let val_w = (d2d.measure_text_width(
+                            temp_range,
+                            sf(13.5),
+                            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                            true,
+                        ) + sf(8.0))
+                        .min(content_wf * 0.48);
+                        let day_l = pad_f + icon_w + sf(10.0);
+                        let day_r = (pad_f + content_wf - val_w).max(day_l + sf(32.0));
+                        d2d.draw_text(
+                            day,
+                            d2d_rect(day_l, yf, day_r, yf + hf),
+                            sf(14.0),
+                            DWRITE_FONT_WEIGHT_NORMAL,
+                            TextAlign::Left,
+                            weather_fg,
+                            false,
+                        );
+                        d2d.draw_text(
+                            temp_range,
+                            d2d_rect(day_r, yf, pad_f + content_wf, yf + hf),
+                            sf(13.5),
+                            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                            TextAlign::Right,
+                            weather_fg,
+                            true,
+                        );
+                        y += h;
+                    }
                     FlyoutBlock::DailyRangeRow {
                         day,
                         glyph,
@@ -5796,6 +6093,86 @@ fn builtin_motif_progress(spec: &FlyoutSpec) -> f32 {
             _ => None,
         })
         .unwrap_or(0.0)
+}
+
+/// Full-surface diagonal gradient matching the owner's `#weather` specification:
+/// `linear-gradient(162deg, #476581 0%, #2c4257 38%, #1d2a39 78%)` in dark mode,
+/// and a soft continuous sky-blue equivalent in light mode.
+unsafe fn paint_weather_surface_gradient(
+    d2d: &DcD2d,
+    width: f32,
+    height: f32,
+    radius: f32,
+    dark: bool,
+) -> windows::core::Result<()> {
+    use windows::Win32::Graphics::Direct2D::Common::D2D1_GRADIENT_STOP;
+    use windows::Win32::Graphics::Direct2D::*;
+    use windows_numerics::Vector2;
+    let target = d2d.target();
+    let stops = if dark {
+        [
+            D2D1_GRADIENT_STOP {
+                position: 0.0,
+                color: d2d_rgba((0x47, 0x65, 0x81), 1.0),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.38,
+                color: d2d_rgba((0x2c, 0x42, 0x57), 1.0),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.78,
+                color: d2d_rgba((0x1d, 0x2a, 0x39), 1.0),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 1.0,
+                color: d2d_rgba((0x1d, 0x2a, 0x39), 1.0),
+            },
+        ]
+    } else {
+        [
+            D2D1_GRADIENT_STOP {
+                position: 0.0,
+                color: d2d_rgba((0xd9, 0xe8, 0xf7), 1.0),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.38,
+                color: d2d_rgba((0xe8, 0xf1, 0xfa), 1.0),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.78,
+                color: d2d_rgba((0xf3, 0xf7, 0xfc), 1.0),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 1.0,
+                color: d2d_rgba((0xf3, 0xf7, 0xfc), 1.0),
+            },
+        ]
+    };
+    unsafe {
+        let collection =
+            target.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+        let brush = target.CreateLinearGradientBrush(
+            &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: Vector2 {
+                    X: width * 0.30,
+                    Y: 0.0,
+                },
+                endPoint: Vector2 {
+                    X: width * 0.70,
+                    Y: height,
+                },
+            },
+            None,
+            &collection,
+        )?;
+        let rrect = D2D1_ROUNDED_RECT {
+            rect: d2d_rect(0.0, 0.0, width, height),
+            radiusX: radius,
+            radiusY: radius,
+        };
+        target.FillRoundedRectangle(&rrect, &brush);
+    }
+    Ok(())
 }
 
 unsafe fn paint_atmosphere_header(

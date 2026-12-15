@@ -1300,6 +1300,34 @@ pub enum FlyoutBlock {
     },
     /// Compact horizontal hourly weather strip (up to 6 columns in a recessed well).
     HourlyStrip(Vec<HourlyForecastItem>),
+    /// Flat gallery header row (`article header`): 20px icon + 16px SemiBold title +
+    /// optional right-aligned muted caption, without a boxed icon well.
+    GalleryHeader {
+        glyph: u16,
+        glyph_color: Rgb,
+        title: String,
+        right_caption: Option<String>,
+    },
+    /// Native weather panel summary: location/caption header, large condition icon +
+    /// temperature + condition/feels-like stack, and 3 unboxed hairline-bordered columns.
+    WeatherSummary {
+        location: String,
+        caption: String,
+        glyph: u16,
+        glyph_color: Rgb,
+        temp: String,
+        condition: String,
+        feels_like: Option<String>,
+        columns: Vec<(String, String)>,
+    },
+    /// Compact unboxed daily weather row: condition icon + day on the left, paired
+    /// numeric high/low temperatures aligned right.
+    WeatherForecastRow {
+        glyph: u16,
+        glyph_color: Rgb,
+        day: String,
+        temp_range: String,
+    },
     /// Daily weather forecast row with shared-scale horizontal temperature range bar.
     DailyRangeRow {
         day: String,

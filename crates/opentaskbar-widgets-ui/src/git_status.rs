@@ -200,16 +200,26 @@ impl WidgetRuntime {
             Some(_) => pal.warning,
             None => pal.widget_accent,
         };
-        let mut blocks = vec![FlyoutBlock::HeroHeader {
+        let mut blocks = vec![FlyoutBlock::GalleryHeader {
             glyph: 0xe943,
             glyph_color: header_color,
             title: display
                 .repository_name
                 .clone()
                 .unwrap_or_else(|| loc::t("WidgetGitStatus")),
-            subtitle: Some(status_summary),
-            right_value: display.branch.clone(),
+            right_caption: None,
         }];
+        if let Some(branch) = &display.branch {
+            blocks.push(FlyoutBlock::Hero {
+                value: branch.clone(),
+                right_meta: Some(status_summary),
+                caption: None,
+                large: false,
+                centered: false,
+            });
+        } else {
+            blocks.push(FlyoutBlock::Note(status_summary));
+        }
         if let (Some(ahead), Some(behind)) = (display.ahead, display.behind) {
             blocks.push(FlyoutBlock::StatRow {
                 label: loc::t("GitStatusAheadBehind"),

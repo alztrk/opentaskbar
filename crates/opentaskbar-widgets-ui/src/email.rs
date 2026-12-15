@@ -253,12 +253,11 @@ impl WidgetRuntime {
             loc::t_fmt("EmailConnectedAccounts", &[&account_count.to_string()])
         };
         let mut blocks = vec![
-            FlyoutBlock::HeroHeader {
+            FlyoutBlock::GalleryHeader {
                 glyph: 0xe715,
                 glyph_color: opentaskbar_design::palette(is_dark).widget_accent,
                 title: loc::t("WidgetEmail"),
-                subtitle: None,
-                right_value: Some(match specific {
+                right_caption: Some(match specific {
                     Some(account) if account_count > 1 => email_unread_text(account),
                     _ => display.total_unread.map_or_else(
                         || "—".to_owned(),
@@ -267,7 +266,7 @@ impl WidgetRuntime {
                 }),
             },
             // Keep the localized account summary on a full-width wrapped line so it
-            // never ellipsizes beside the bold unread count in HeroHeader.
+            // never ellipsizes beside the unread count in the header.
             FlyoutBlock::Note(subtitle),
         ];
         let shown_accounts: Vec<&telemetry::EmailAccountSnapshot> =

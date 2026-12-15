@@ -2879,12 +2879,12 @@ fn weather_flyout_uses_dark_icon_colors_for_true_black_in_light_theme() {
     assert!(spec.atmosphere.is_some());
     assert!(spec.blocks.iter().any(|block| matches!(
         block,
-        FlyoutBlock::HeroHeader { glyph_color, .. }
+        FlyoutBlock::WeatherSummary { glyph_color, .. }
             if *glyph_color == weather_icon_color(WeatherKind::Cloudy, true)
     )));
     assert!(spec.blocks.iter().any(|block| matches!(
         block,
-        FlyoutBlock::GlyphStatRow { glyph_color, .. }
+        FlyoutBlock::WeatherForecastRow { glyph_color, .. }
             if *glyph_color == weather_icon_color(WeatherKind::Rain, true)
     )));
     // Unavailable weather stays neutral, so Light theme keeps its light-mode icon color.
@@ -2893,7 +2893,7 @@ fn weather_flyout_uses_dark_icon_colors_for_true_black_in_light_theme() {
     assert!(neutral.atmosphere.is_none());
     assert!(neutral.blocks.iter().any(|block| matches!(
         block,
-        FlyoutBlock::HeroHeader { glyph_color, .. }
+        FlyoutBlock::WeatherSummary { glyph_color, .. }
             if *glyph_color == weather_icon_color(WeatherKind::Clear, false)
     )));
 }
@@ -4713,15 +4713,22 @@ fn weather_flyout_renders_hourly_strip_daily_range_rows_and_failure_banner() {
     };
 
     let spec = WidgetRuntime::weather_spec(&cache, &settings, true);
-    assert!(
-        spec.blocks
-            .iter()
-            .any(|b| matches!(b, FlyoutBlock::HourlyStrip(items) if items.len() == 3))
-    );
+    assert!(spec.blocks.iter().any(|b| matches!(
+        b,
+        FlyoutBlock::WeatherSummary {
+            columns,
+            feels_like: Some(_),
+            ..
+        } if columns.len() == 3
+    )));
+    assert!(!spec.blocks.iter().any(|b| matches!(
+        b,
+        FlyoutBlock::HourlyStrip(_) | FlyoutBlock::DailyRangeRow { .. }
+    )));
     let daily_rows = spec
         .blocks
         .iter()
-        .filter(|b| matches!(b, FlyoutBlock::DailyRangeRow { .. }))
+        .filter(|b| matches!(b, FlyoutBlock::WeatherForecastRow { .. }))
         .count();
     assert_eq!(daily_rows, 2);
     assert!(spec.blocks.iter().any(|b| matches!(
@@ -5041,6 +5048,54 @@ fn dump_lead_d_flyout_pngs_when_requested() {
     let weather_spec_light = WidgetRuntime::weather_spec(&weather_cache, &settings, false);
     save_spec("01-weather", &weather_spec_light, false);
 
+    // 1b. Turkish Weather fixture at 328 DIP comparable to owner reference.
+    loc::set_language("tr-TR");
+    let weather_tr_cache = telemetry::WeatherCache {
+        city: "Ankara".to_owned(),
+        temp_c: "7".to_owned(),
+        temp_c_val: Some(7.0),
+        condition: "Bulutlu".to_owned(),
+        feels_like: "5°".to_owned(),
+        feels_like_c_val: Some(5.0),
+        humidity: "%74".to_owned(),
+        wind: "7 km/sa".to_owned(),
+        wind_kmh_val: Some(7.0),
+        today_hi_c: Some(9.0),
+        today_lo_c: Some(1.0),
+        kind: telemetry::WeatherKind::Cloudy,
+        forecast_days: vec![
+            (
+                "Çarşamba".to_owned(),
+                "Bulutlu".to_owned(),
+                "6° / 1°".to_owned(),
+            ),
+            (
+                "Perşembe".to_owned(),
+                "Parçalı bulutlu".to_owned(),
+                "8° / 0°".to_owned(),
+            ),
+            (
+                "Cuma".to_owned(),
+                "Bulutlu".to_owned(),
+                "11° / 2°".to_owned(),
+            ),
+        ],
+        forecast_hi_lo_c: vec![
+            (Some(6.0), Some(1.0)),
+            (Some(8.0), Some(0.0)),
+            (Some(11.0), Some(2.0)),
+        ],
+        forecast_kinds: vec![
+            telemetry::WeatherKind::Cloudy,
+            telemetry::WeatherKind::Clear,
+            telemetry::WeatherKind::Cloudy,
+        ],
+        ..Default::default()
+    };
+    let weather_tr_dark = WidgetRuntime::weather_spec(&weather_tr_cache, &settings, true);
+    save_spec("01-weather-tr", &weather_tr_dark, true);
+    loc::set_language("en-US");
+
     // 2. Crypto
     let crypto_display = crypto::CryptoDisplay {
         symbol: "BTC".to_owned(),
@@ -5190,12 +5245,11 @@ fn dump_lead_d_flyout_pngs_when_requested() {
         subtitle: None,
         width_dips: 296.0,
         blocks: vec![
-            FlyoutBlock::HeroHeader {
+            FlyoutBlock::GalleryHeader {
                 glyph: 0xE765,
                 glyph_color: (96, 165, 250),
                 title: loc::t("WidgetKeyboardLayout"),
-                subtitle: None,
-                right_value: Some("EN".to_owned()),
+                right_caption: Some("EN".to_owned()),
             },
             FlyoutBlock::ActionRow {
                 id: 1,
@@ -5409,20 +5463,20 @@ fn stock_day_range_uses_full_width_stat_row_for_both_endpoints() {
                     && value.contains("$211.10")
                     && value.contains("$216.40")
         )));
-        let tile_count = spec
+        let col_count = spec
             .blocks
             .iter()
             .find_map(|block| match block {
-                FlyoutBlock::MetricTiles(tiles) => Some(tiles.len()),
+                FlyoutBlock::MetricColumns(cols) => Some(cols.len()),
                 _ => None,
             })
-            .expect("stock flyout should keep two metric tiles");
-        assert_eq!(tile_count, 2);
+            .expect("stock flyout should keep two unboxed metric columns");
+        assert_eq!(col_count, 2);
     }
 }
 
 #[test]
-fn weather_keeps_header_subtitle_concise_and_puts_feels_like_in_tiles() {
+fn weather_uses_gallery_summary_and_unboxed_columns_without_boxed_tiles() {
     let settings = DockSettings::default();
     let cache = telemetry::WeatherCache {
         city: "Coastal Harbor".to_owned(),
@@ -5437,27 +5491,24 @@ fn weather_keeps_header_subtitle_concise_and_puts_feels_like_in_tiles() {
         ..Default::default()
     };
     let spec = WidgetRuntime::weather_spec(&cache, &settings, true);
+    assert_eq!(spec.width_dips, 328.0);
     assert!(spec.blocks.iter().any(|block| matches!(
         block,
-        FlyoutBlock::HeroHeader {
-            subtitle: Some(sub),
+        FlyoutBlock::WeatherSummary {
+            location,
+            condition,
+            feels_like: Some(feels),
+            columns,
             ..
-        } if sub == "Light rain"
+        } if location == "Coastal Harbor"
+            && condition == "Light rain"
+            && feels.contains("18")
+            && columns.len() == 3
     )));
-    let tiles = spec
-        .blocks
-        .iter()
-        .find_map(|block| match block {
-            FlyoutBlock::MetricTiles(tiles) => Some(tiles),
-            _ => None,
-        })
-        .expect("weather flyout should expose 2x2 metric tiles");
-    assert_eq!(tiles.len(), 4);
-    assert!(
-        tiles
-            .iter()
-            .any(|(label, val)| { label == &loc::t("FeelsLikeLabel") && val.contains("18") })
-    );
+    assert!(!spec.blocks.iter().any(|block| matches!(
+        block,
+        FlyoutBlock::HeroHeader { .. } | FlyoutBlock::MetricTiles(_)
+    )));
 }
 
 #[test]
@@ -5480,9 +5531,9 @@ fn github_repo_header_omits_sentence_status_and_wraps_it_in_note() {
     let spec = rt.github_activity_spec(&display, &settings, true);
     assert!(spec.blocks.iter().any(|block| matches!(
         block,
-        FlyoutBlock::HeroHeader {
+        FlyoutBlock::GalleryHeader {
             title,
-            right_value: None,
+            right_caption: None,
             ..
         } if title == &loc::t("WidgetGitHubActivity")
     )));
@@ -5580,9 +5631,8 @@ fn email_connected_accounts_summary_renders_as_full_width_note() {
     let spec = rt.email_activity_spec_with_expanded("email", &display, &settings, true, Some(0));
     assert!(spec.blocks.iter().any(|block| matches!(
         block,
-        FlyoutBlock::HeroHeader {
-            subtitle: None,
-            right_value: Some(rv),
+        FlyoutBlock::GalleryHeader {
+            right_caption: Some(rv),
             ..
         } if rv == &loc::t_fmt("EmailUnreadCount", &["5"])
     )));

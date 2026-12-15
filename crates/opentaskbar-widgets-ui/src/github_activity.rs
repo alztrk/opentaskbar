@@ -276,21 +276,18 @@ impl WidgetRuntime {
         settings: &DockSettings,
         is_dark: bool,
     ) -> FlyoutSpec {
-        let mut blocks = vec![FlyoutBlock::HeroHeader {
+        let mut blocks = vec![FlyoutBlock::GalleryHeader {
             glyph: 0xe943,
             glyph_color: opentaskbar_design::palette(is_dark).widget_accent,
             title: loc::t("WidgetGitHubActivity"),
-            subtitle: Some(
-                display
-                    .repository
-                    .clone()
-                    .unwrap_or_else(|| loc::t(display.state_key)),
-            ),
-            right_value: display
+            right_caption: display
                 .latest_workflow
                 .as_ref()
                 .map(|workflow| loc::t(workflow.status_key)),
         }];
+        if let Some(repo) = &display.repository {
+            blocks.push(FlyoutBlock::Note(repo.clone()));
+        }
         if let (Some(pull_requests), Some(issues), Some(reviews)) = (
             display.open_pull_requests,
             display.open_issues,

@@ -1014,6 +1014,9 @@ pub fn block_height_px_for_width(block: &FlyoutBlock, dpi: f32, content_w: i32) 
         FlyoutBlock::BlankRows(rows) => s(30.0) * *rows as i32,
         FlyoutBlock::StateBanner { detail, .. } => state_banner_height_px(detail.is_some(), dpi),
         FlyoutBlock::HourlyStrip(items) => hourly_strip_height_px(items, dpi),
+        FlyoutBlock::GalleryHeader { .. } => s(32.0),
+        FlyoutBlock::WeatherSummary { .. } => s(192.0),
+        FlyoutBlock::WeatherForecastRow { .. } => s(36.0),
         FlyoutBlock::DailyRangeRow { .. } => s(32.0),
         FlyoutBlock::BarChart { label, .. } => bar_chart_height_px(!label.is_empty(), dpi),
         FlyoutBlock::ShareBarRow { .. } => s(30.0) + s(4.0),
@@ -1688,6 +1691,9 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                 y += total_h;
             }
             FlyoutBlock::HourlyStrip(items) => y += hourly_strip_height_px(items, dpi),
+            FlyoutBlock::GalleryHeader { .. } => y += s(32.0),
+            FlyoutBlock::WeatherSummary { .. } => y += s(192.0),
+            FlyoutBlock::WeatherForecastRow { .. } => y += s(36.0),
             FlyoutBlock::DailyRangeRow { .. } => y += s(32.0),
             FlyoutBlock::BarChart { label, .. } => {
                 y += bar_chart_height_px(!label.is_empty(), dpi);
