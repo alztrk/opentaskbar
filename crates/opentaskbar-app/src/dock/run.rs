@@ -1997,6 +1997,11 @@ pub fn run(mut settings: DockSettings) {
                 light_strip,
             ) {
                 Ok(mut state) => {
+                    // Modern Explorer desktop drags use OLE IDataObject instead of
+                    // WM_DROPFILES. Keep legacy DragAcceptFiles only as fallback.
+                    if external_drop::register(hwnd_val) {
+                        unsafe { DragAcceptFiles(hwnd, 0) };
+                    }
                     state.settings_baseline.clone_from(&settings_baseline);
                     state.settings_unreadable = settings_unreadable;
                     state.sync_clipboard_history_listener();
