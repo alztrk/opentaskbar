@@ -8,17 +8,15 @@ use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{LazyLock, Mutex};
 
-use windows::core::{implement, Ref};
 use windows::Win32::Foundation::{HWND, POINTL};
-use windows::Win32::System::Com::{
-    IDataObject, DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL,
-};
+use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL};
 use windows::Win32::System::Ole::{
-    CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE,
-    IDropTarget, IDropTarget_Impl, RegisterDragDrop, ReleaseStgMedium, RevokeDragDrop,
+    CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE, IDropTarget, IDropTarget_Impl,
+    RegisterDragDrop, ReleaseStgMedium, RevokeDragDrop,
 };
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+use windows::core::{Ref, implement};
 use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 pub(crate) const WM_APP_EXTERNAL_FILE_DROP: u32 = WM_APP + 0x7B;
@@ -107,7 +105,10 @@ fn queue_drop(hwnd: usize, file_drop: FileDrop) -> bool {
 }
 
 pub(crate) fn take_pending(hwnd: usize) -> Vec<FileDrop> {
-    DROPS.lock().ok().and_then(|mut map| map.remove(&hwnd))
+    DROPS
+        .lock()
+        .ok()
+        .and_then(|mut map| map.remove(&hwnd))
         .map(|items| items.into_iter().collect())
         .unwrap_or_default()
 }
@@ -130,9 +131,8 @@ impl IDropTarget_Impl for DockDropTarget_Impl {
         // Querying the format avoids copying path data on every drag enter.
         // The actual bounded payload is read only when the user drops.
         self.accepts_files.set(
-            data.as_ref().is_some_and(|data| {
-                unsafe { data.QueryGetData(&file_format()) }.is_ok()
-            }),
+            data.as_ref()
+                .is_some_and(|data| unsafe { data.QueryGetData(&file_format()) }.is_ok()),
         );
         if !effect.is_null() {
             unsafe {
@@ -176,7 +176,8 @@ impl IDropTarget_Impl for DockDropTarget_Impl {
         pt: &POINTL,
         effect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
-        let paths = data.as_ref()
+        let paths = data
+            .as_ref()
             .and_then(|data| read_paths(data).ok())
             .unwrap_or_default();
         let chosen = if effect.is_null() {
@@ -184,12 +185,16 @@ impl IDropTarget_Impl for DockDropTarget_Impl {
         } else {
             unsafe { allowed_effect(*effect) }
         };
-        let accepted = !paths.is_empty() && chosen != DROPEFFECT_NONE
-            && queue_drop(self.hwnd, FileDrop {
-                files: paths,
-                screen_x: pt.x,
-                screen_y: pt.y,
-            });
+        let accepted = !paths.is_empty()
+            && chosen != DROPEFFECT_NONE
+            && queue_drop(
+                self.hwnd,
+                FileDrop {
+                    files: paths,
+                    screen_x: pt.x,
+                    screen_y: pt.y,
+                },
+            );
         if !effect.is_null() {
             unsafe { *effect = if accepted { chosen } else { DROPEFFECT_NONE } };
         }
@@ -204,7 +209,8 @@ pub(crate) fn register(hwnd: usize) -> bool {
     let target: IDropTarget = DockDropTarget {
         hwnd,
         accepts_files: Cell::new(false),
-    }.into();
+    }
+    .into();
     // SAFETY: the dock thread initializes COM as STA and pumps messages.
     let result = unsafe { RegisterDragDrop(HWND(hwnd as *mut _), &target) };
     if let Err(err) = result {
