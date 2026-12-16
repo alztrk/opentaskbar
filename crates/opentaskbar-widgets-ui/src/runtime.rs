@@ -2899,10 +2899,12 @@ mod release_tests {
             show_system_stats_widget: false,
             ..DockSettings::default()
         };
-        let mut runtime = WidgetRuntime::default();
-        runtime.weather_last_city = telemetry::weather_request_key(&settings.weather_city, None);
         let deadline = Instant::now() + Duration::from_mins(30);
-        runtime.weather_retry_at = Some(deadline);
+        let mut runtime = WidgetRuntime {
+            weather_last_city: telemetry::weather_request_key(&settings.weather_city, None),
+            weather_retry_at: Some(deadline),
+            ..WidgetRuntime::default()
+        };
         runtime
             .weather_extra
             .lock()

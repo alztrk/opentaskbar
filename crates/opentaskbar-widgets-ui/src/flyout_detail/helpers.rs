@@ -138,19 +138,13 @@ impl WidgetRuntime {
                 .get(id)
                 .map(|snapshot| snapshot.credential_id.clone())
         });
-        let cache = self.ai_full.lock().ok()?;
-        let (at, detail) = cache.get(id)?;
-        if at.elapsed() >= Duration::from_secs(600) {
-            return None;
-        }
-        if !detail.credential_id.is_empty()
-            && chip_credential_id.as_deref().is_some_and(|credential| {
-                !credential.is_empty() && credential != detail.credential_id
-            })
-        {
-            return None;
-        }
-        Some(read(detail))
+        self.ai_full.lock().ok()?.get(id).and_then(|(at, detail)| {
+            let rotated = !detail.credential_id.is_empty()
+                && chip_credential_id.as_deref().is_some_and(|credential| {
+                    !credential.is_empty() && credential != detail.credential_id
+                });
+            (at.elapsed() < Duration::from_secs(600) && !rotated).then(|| read(detail))
+        })
     }
 
     /// Whether the automatic poll may fetch full detail again after an earlier failure.

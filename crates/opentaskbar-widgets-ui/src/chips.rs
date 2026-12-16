@@ -19,12 +19,12 @@ fn weather_tooltip(
     cache: &Mutex<telemetry::WeatherCache>,
     settings: &DockSettings,
 ) -> Option<String> {
-    let snap = cache.lock().ok()?;
-    if snap.temp_c.is_empty() {
-        return None;
-    }
-    let temp = weather_temperature(&snap, settings);
-    Some(format!("{} · {} · {}", snap.city, temp, snap.condition))
+    cache.lock().ok().and_then(|snap| {
+        (!snap.temp_c.is_empty()).then(|| {
+            let temp = weather_temperature(&snap, settings);
+            format!("{} · {} · {}", snap.city, temp, snap.condition)
+        })
+    })
 }
 
 /// Formats a configured YouTube handle or `UC...` channel ID as the chip's fallback

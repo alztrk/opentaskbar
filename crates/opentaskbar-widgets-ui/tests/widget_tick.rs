@@ -104,9 +104,9 @@ fn measure(label: &str, mut tick: impl FnMut()) {
     let calls = CALLS.load(Ordering::Relaxed);
     let bytes = BYTES.load(Ordering::Relaxed);
     println!(
-        "{label} per iteration: {} allocations, {} bytes, {:?}",
-        calls / TICKS as usize,
-        bytes / TICKS as usize,
+        "{label} per iteration: {:.3} allocations, {:.3} bytes, {:?}",
+        calls as f64 / f64::from(TICKS),
+        bytes as f64 / f64::from(TICKS),
         elapsed / TICKS
     );
 }
