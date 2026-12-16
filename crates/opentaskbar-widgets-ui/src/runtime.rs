@@ -1720,7 +1720,7 @@ impl WidgetRuntime {
         for ai in telemetry::AI_PROVIDERS {
             if settings.is_widget_enabled(ai.id) {
                 telemetry::refresh_ai_provider(&self.ai_usage, ai.id, false);
-                if self.ai_full_detail(ai.id).is_none() && self.ai_full_retry_due(ai.id) {
+                if !self.has_ai_full_detail(ai.id) && self.ai_full_retry_due(ai.id) {
                     self.refresh_ai_full(ai.id);
                 }
             }

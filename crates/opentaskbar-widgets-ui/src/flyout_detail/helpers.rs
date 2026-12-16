@@ -116,6 +116,18 @@ impl WidgetRuntime {
     /// Last successfully fetched full AI detail. The flyout never substitutes an empty default
     /// when a cached payload exists.
     pub fn ai_full_detail(&self, id: &str) -> Option<telemetry::AiFullDetail> {
+        self.with_ai_full_detail(id, Clone::clone)
+    }
+
+    pub(crate) fn has_ai_full_detail(&self, id: &str) -> bool {
+        self.with_ai_full_detail(id, |_| ()).is_some()
+    }
+
+    fn with_ai_full_detail<T>(
+        &self,
+        id: &str,
+        read: impl FnOnce(&telemetry::AiFullDetail) -> T,
+    ) -> Option<T> {
         // Rotation guard for already-cached payloads: the chip snapshot's
         // credential identity is the same fingerprint the full detail was
         // fetched with, so a mismatch means the cached spend/breakdown
@@ -126,9 +138,11 @@ impl WidgetRuntime {
                 .get(id)
                 .map(|snapshot| snapshot.credential_id.clone())
         });
-        let detail = self.ai_full.lock().ok()?.get(id).and_then(|(at, detail)| {
-            (at.elapsed() < Duration::from_secs(600)).then(|| detail.clone())
-        })?;
+        let cache = self.ai_full.lock().ok()?;
+        let (at, detail) = cache.get(id)?;
+        if at.elapsed() >= Duration::from_secs(600) {
+            return None;
+        }
         if !detail.credential_id.is_empty()
             && chip_credential_id.as_deref().is_some_and(|credential| {
                 !credential.is_empty() && credential != detail.credential_id
@@ -136,7 +150,7 @@ impl WidgetRuntime {
         {
             return None;
         }
-        Some(detail)
+        Some(read(detail))
     }
 
     /// Whether the automatic poll may fetch full detail again after an earlier failure.
