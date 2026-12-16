@@ -191,6 +191,10 @@ mod dc_renderer {
 
     thread_local! {
         static DC_D2D: RefCell<Option<DcD2d>> = const { RefCell::new(None) };
+        #[cfg(feature = "testing")]
+        static UPLOADS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+        #[cfg(feature = "testing")]
+        static PRESENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
     impl DcD2d {
@@ -760,7 +764,7 @@ mod dc_renderer {
                 dpiX: 96.0,
                 dpiY: 96.0,
             };
-            unsafe {
+            let bitmap = unsafe {
                 self.target
                     .CreateBitmap(
                         D2D_SIZE_U {
@@ -771,8 +775,14 @@ mod dc_renderer {
                         w.checked_mul(4)?,
                         &props,
                     )
-                    .ok()
+                    .ok()?
+            };
+            #[cfg(feature = "testing")]
+            {
+                let (count, bytes) = UPLOADS.get();
+                UPLOADS.set((count + 1, bytes + premul.len()));
             }
+            Some(bitmap)
         }
 
         /// Premultiplies a straight-alpha BGRA32 buffer and uploads it to an `ID2D1Bitmap`
@@ -963,6 +973,24 @@ mod dc_renderer {
     }
 
     impl D2dIconBitmapCache {
+        #[cfg(feature = "testing")]
+        pub fn presentation_attempts() -> usize {
+            PRESENTS.get()
+        }
+
+        /// Retained bitmap count and payload bytes plus cumulative uploads on this thread.
+        #[cfg(feature = "testing")]
+        pub fn bitmap_stats(&self) -> ((usize, usize), (usize, usize)) {
+            let mut retained = (self.entries.len(), self.bytes);
+            DC_D2D.with(|slot| {
+                if let Some(d2d) = slot.borrow().as_ref() {
+                    retained.0 += d2d.covers.values().filter(|v| v.1.is_some()).count();
+                    retained.1 += d2d.cover_bytes;
+                }
+            });
+            (retained, UPLOADS.get())
+        }
+
         pub fn clear(&mut self) {
             self.entries.clear();
             self.target_gen = 0;
@@ -1278,6 +1306,8 @@ mod dc_renderer {
         if result != Some(true) {
             return;
         }
+        #[cfg(feature = "testing")]
+        PRESENTS.set(PRESENTS.get() + 1);
         if let Some(fg) = dcomp_fg {
             let pixels =
                 unsafe { std::slice::from_raw_parts(buffer.bits.cast::<u8>(), buffer.bytes) };
