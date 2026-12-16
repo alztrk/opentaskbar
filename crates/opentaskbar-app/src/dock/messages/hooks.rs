@@ -596,9 +596,21 @@ impl DockState {
     }
 
     pub(crate) fn handle_drop_files(&mut self, hdrop: usize) {
+        // WM_DROPFILES owns the HDROP handle; extraction releases it exactly once.
+        // OLE drops use the same policy after the COM layer copies the paths.
+        let files = win32::extract_dropped_files_bounded(hdrop, 64);
         let mut screen_pt = POINT { x: 0, y: 0 };
-        unsafe {
-            GetCursorPos(&mut screen_pt);
+        unsafe { GetCursorPos(&mut screen_pt) };
+        self.handle_external_file_drop(files, screen_pt);
+    }
+
+    pub(crate) fn handle_external_file_drop(
+        &mut self,
+        files: Vec<String>,
+        screen_pt: POINT,
+    ) {
+        if files.is_empty() {
+            return;
         }
         let mut pt = screen_pt;
         unsafe { ScreenToClient(self.hwnd as HWND, &mut pt) };
@@ -609,13 +621,9 @@ impl DockState {
         if let Some((_, rect)) = widget_rects.iter().find(|(id, _)| *id == "filedrop")
             && self.hit_rect_in_dock_viewport(&sm, Some(*rect), mx, my)
         {
-            let files = win32::extract_dropped_files_bounded(
-                hdrop,
-                opentaskbar_core::local_widget_data::MAX_FILE_DROP_ITEMS,
-            );
-            if files.is_empty() {
-                return;
-            }
+            let files = &files[..files
+                .len()
+                .min(opentaskbar_core::local_widget_data::MAX_FILE_DROP_ITEMS)];
             let result = self
                 .widget_runtime
                 .local_widget_store
@@ -642,11 +650,6 @@ impl DockState {
             }
             self.widget_runtime.tooltip_text = None;
             self.update_visuals();
-            return;
-        }
-
-        let files = win32::extract_dropped_files(hdrop);
-        if files.is_empty() {
             return;
         }
 
@@ -724,8 +727,19 @@ impl DockState {
             return;
         }
 
-        // If dropped directly onto an app icon, open the dropped files with that app.
+        // External executables/shortcuts are meant to be pinned even when the
+        // pointer is over an existing dock app. Only document/file drops open
+        // in the hovered app; never execute a dragged launcher by accident.
+        let all_launchers = files.iter().all(|path| {
+            let extension = Path::new(path).extension().and_then(|ext| ext.to_str());
+            matches!(extension, Some(ext)
+                if ext.eq_ignore_ascii_case("exe")
+                    || ext.eq_ignore_ascii_case("lnk")
+                    || ext.eq_ignore_ascii_case("url"))
+                && pins::pin_from_path(path).is_some()
+        });
         if let Some(idx) = self.hovered_idx
+            && !all_launchers
             && let Some(slot) = self.slots.get(idx)
         {
             let target = drop_launch_target(slot, &self.pins, &self.running_windows);
@@ -745,6 +759,7 @@ impl DockState {
             }
             let lower = path.to_lowercase();
             if (lower.ends_with(".exe") || lower.ends_with(".lnk") || lower.ends_with(".url"))
+                && pins::pin_from_path(&path).is_some()
                 && !self
                     .settings
                     .user_pinned_apps
