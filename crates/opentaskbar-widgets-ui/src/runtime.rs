@@ -39,9 +39,10 @@ pub fn wireless_poll_secs(settings: &DockSettings) -> u64 {
 }
 
 /// Delay before the next weather attempt for one city. With a reading the refresher's
-/// 30-minute cadence applies; without one the retries space out from 2 to 15 minutes.
+/// 30-minute cadence applies; without one the retries space out from 2 to 4 minutes, so a
+/// connection that comes back unnoticed never leaves the chip empty for long.
 fn weather_retry_delay(had_data: bool, misses: &mut u32) -> Duration {
-    const NO_DATA_SECS: [u64; 4] = [120, 240, 480, 900];
+    const NO_DATA_SECS: [u64; 2] = [120, 240];
     if had_data {
         *misses = 0;
         return Duration::from_secs(30 * 60);
@@ -1212,10 +1213,12 @@ impl WidgetRuntime {
         refresh_all(&|id| runtime.chip_spec(id, settings, is_dark));
     }
 
-    /// Back-off collected while there was no network says nothing about the service, so a
-    /// restored connection retries at once.
-    fn note_weather_connectivity(&mut self, offline: bool) {
-        if self.weather_offline && !offline {
+    /// Back-off collected on a worse connection says nothing about the service, so any
+    /// improvement (link up, portal signed in, VPN connected) retries at once.
+    fn note_weather_connectivity(&mut self, reachability: Option<u8>) {
+        let Some(current) = reachability else { return };
+        let before = self.weather_reachability.replace(current);
+        if before.is_some_and(|before| current > before) {
             if self.weather_fail_count > 0 {
                 self.weather_fail_count = 0;
                 self.weather_retry_at = None;
@@ -1224,10 +1227,11 @@ impl WidgetRuntime {
                 self.weather_extra_retry.remove(&key);
             }
         }
-        self.weather_offline = offline;
     }
 
     pub fn tick(&mut self, settings: &DockSettings) {
+        // Requests started from here are scheduled polls, which may wait while offline.
+        let _background = opentaskbar_platform::connectivity::background_scope(true);
         self.tick_timers(settings);
         self.show_due_reminders(settings);
         let now = self.last_tick;
@@ -1376,7 +1380,7 @@ impl WidgetRuntime {
         }
         if settings.is_widget_enabled("weather") {
             if self.weather_fail_count > 0 || !self.weather_extra_fails.is_empty() {
-                self.note_weather_connectivity(opentaskbar_platform::connectivity::is_offline());
+                self.note_weather_connectivity(opentaskbar_platform::connectivity::reachability());
             }
             // A new district counts as a new location too, so it is fetched at
             // once instead of after the 2-30 minute retry interval.
@@ -1451,6 +1455,8 @@ impl WidgetRuntime {
         }
         if settings.is_widget_enabled("crypto") {
             let force = self.take_day_change_request();
+            // A forced fetch answers a card the user opened.
+            let _scope = opentaskbar_platform::connectivity::background_scope(!force);
             telemetry::refresh_crypto(
                 &self.crypto,
                 &settings.crypto_watchlist(),
@@ -2956,12 +2962,12 @@ mod release_tests {
     }
 
     #[test]
-    fn weather_attempts_without_data_space_out_to_fifteen_minutes() {
+    fn weather_attempts_without_data_space_out_to_four_minutes() {
         let mut misses = 0;
         let delays: Vec<u64> = (0..6)
             .map(|_| weather_retry_delay(false, &mut misses).as_secs())
             .collect();
-        assert_eq!(delays, [120, 240, 480, 900, 900, 900]);
+        assert_eq!(delays, [120, 240, 240, 240, 240, 240]);
         assert_eq!(weather_retry_delay(true, &mut misses).as_secs(), 30 * 60);
         assert_eq!(misses, 0);
         assert_eq!(weather_retry_delay(false, &mut misses).as_secs(), 120);
@@ -2976,12 +2982,12 @@ mod release_tests {
             at += weather_retry_delay(false, &mut misses);
         }
         // A fixed 2-minute retry made 720 attempts.
-        assert_eq!(attempts, 99);
+        assert_eq!(attempts, 361);
     }
 
     #[test]
     fn reconnecting_clears_only_the_failure_back_off() {
-        let deadline = Instant::now() + Duration::from_mins(15);
+        let deadline = Instant::now() + Duration::from_mins(4);
         let mut runtime = WidgetRuntime {
             weather_fail_count: 3,
             weather_retry_at: Some(deadline),
@@ -2995,15 +3001,34 @@ mod release_tests {
             .weather_extra_retry
             .insert("healthy".into(), deadline);
 
-        runtime.note_weather_connectivity(false);
-        assert_eq!(runtime.weather_retry_at, Some(deadline));
-        runtime.note_weather_connectivity(true);
-        assert_eq!(runtime.weather_retry_at, Some(deadline));
-        runtime.note_weather_connectivity(false);
+        // First sample, steady and downward levels, and unknown readings change nothing.
+        for level in [Some(3), Some(3), Some(0), None, Some(0)] {
+            runtime.note_weather_connectivity(level);
+            assert_eq!(runtime.weather_retry_at, Some(deadline), "{level:?}");
+        }
+        runtime.note_weather_connectivity(Some(3));
         assert_eq!(runtime.weather_retry_at, None);
         assert_eq!(runtime.weather_fail_count, 0);
         assert_eq!(runtime.weather_extra_retry.len(), 1);
         assert!(runtime.weather_extra_retry.contains_key("healthy"));
+    }
+
+    #[test]
+    fn every_improvement_in_reachability_retries_weather() {
+        // Portal sign-in, VPN coming up and a constrained link clearing never pass through
+        // "no connectivity".
+        for (before, after) in [(0, 1), (1, 2), (1, 3), (2, 3)] {
+            let mut runtime = WidgetRuntime {
+                weather_fail_count: 2,
+                weather_retry_at: Some(Instant::now() + Duration::from_mins(4)),
+                ..WidgetRuntime::default()
+            };
+            runtime.note_weather_connectivity(Some(before));
+            assert!(runtime.weather_retry_at.is_some());
+            runtime.note_weather_connectivity(Some(after));
+            assert_eq!(runtime.weather_retry_at, None, "{before} -> {after}");
+            assert_eq!(runtime.weather_fail_count, 0);
+        }
     }
 
     #[test]
