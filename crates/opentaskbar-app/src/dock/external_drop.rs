@@ -14,7 +14,7 @@ use windows::Win32::System::Com::{
     IDataObject, DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL,
 };
 use windows::Win32::System::Ole::{
-    CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_MOVE, DROPEFFECT_NONE,
+    CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE,
     IDropTarget, IDropTarget_Impl, RegisterDragDrop, ReleaseStgMedium, RevokeDragDrop,
 };
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
@@ -69,29 +69,12 @@ fn read_paths(data: &IDataObject) -> windows::core::Result<Vec<String>> {
     Ok(paths)
 }
 
-fn only_launchers(files: &[String]) -> bool {
-    !files.is_empty() && files.iter().all(|path| {
-        matches!(
-            std::path::Path::new(path).extension().and_then(|ext| ext.to_str()),
-            Some(ext) if ext.eq_ignore_ascii_case("exe")
-                || ext.eq_ignore_ascii_case("lnk")
-                || ext.eq_ignore_ascii_case("url")
-        )
-    })
-}
-
-fn allowed_effect(mask: DROPEFFECT, launchers: bool) -> DROPEFFECT {
-    // Pinning is a link/copy-like operation: never request MOVE for an app
-    // binary or desktop shortcut (the source must not delete the original).
-    if launchers || crate::platform::win32::is_ctrl_down() {
-        if (mask & DROPEFFECT_COPY).0 != 0 {
-            DROPEFFECT_COPY
-        } else {
-            DROPEFFECT_NONE
-        }
-    } else if (mask & DROPEFFECT_MOVE).0 != 0 {
-        DROPEFFECT_MOVE
-    } else if (mask & DROPEFFECT_COPY).0 != 0 {
+fn allowed_effect(mask: DROPEFFECT) -> DROPEFFECT {
+    // Advertise COPY for every accepted Shell drop. The dock itself handles
+    // any requested file transfer (folder stack / Recycle Bin) explicitly.
+    // Returning MOVE for a launcher or an "open file with app" drop could make
+    // the drag source delete the original file after our handler returns.
+    if (mask & DROPEFFECT_COPY).0 != 0 {
         DROPEFFECT_COPY
     } else {
         DROPEFFECT_NONE
@@ -133,7 +116,6 @@ pub(crate) fn take_pending(hwnd: usize) -> Vec<FileDrop> {
 struct DockDropTarget {
     hwnd: usize,
     accepts_files: Cell<bool>,
-    launchers: Cell<bool>,
 }
 
 #[allow(non_snake_case)]
@@ -145,15 +127,17 @@ impl IDropTarget_Impl for DockDropTarget_Impl {
         _pt: &POINTL,
         effect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
-        let paths = data.as_ref()
-            .and_then(|data| read_paths(data).ok())
-            .unwrap_or_default();
-        self.accepts_files.set(!paths.is_empty());
-        self.launchers.set(only_launchers(&paths));
+        // Querying the format avoids copying path data on every drag enter.
+        // The actual bounded payload is read only when the user drops.
+        self.accepts_files.set(
+            data.as_ref().is_some_and(|data| {
+                unsafe { data.QueryGetData(&file_format()) }.is_ok()
+            }),
+        );
         if !effect.is_null() {
             unsafe {
                 *effect = if self.accepts_files.get() {
-                    allowed_effect(*effect, self.launchers.get())
+                    allowed_effect(*effect)
                 } else {
                     DROPEFFECT_NONE
                 };
@@ -171,7 +155,7 @@ impl IDropTarget_Impl for DockDropTarget_Impl {
         if !effect.is_null() {
             unsafe {
                 *effect = if self.accepts_files.get() {
-                    allowed_effect(*effect, self.launchers.get())
+                    allowed_effect(*effect)
                 } else {
                     DROPEFFECT_NONE
                 };
@@ -182,7 +166,6 @@ impl IDropTarget_Impl for DockDropTarget_Impl {
 
     fn DragLeave(&self) -> windows::core::Result<()> {
         self.accepts_files.set(false);
-        self.launchers.set(false);
         Ok(())
     }
 
@@ -199,7 +182,7 @@ impl IDropTarget_Impl for DockDropTarget_Impl {
         let chosen = if effect.is_null() {
             DROPEFFECT_NONE
         } else {
-            unsafe { allowed_effect(*effect, only_launchers(&paths)) }
+            unsafe { allowed_effect(*effect) }
         };
         let accepted = !paths.is_empty() && chosen != DROPEFFECT_NONE
             && queue_drop(self.hwnd, FileDrop {
@@ -211,7 +194,6 @@ impl IDropTarget_Impl for DockDropTarget_Impl {
             unsafe { *effect = if accepted { chosen } else { DROPEFFECT_NONE } };
         }
         self.accepts_files.set(false);
-        self.launchers.set(false);
         Ok(())
     }
 }
@@ -222,7 +204,6 @@ pub(crate) fn register(hwnd: usize) -> bool {
     let target: IDropTarget = DockDropTarget {
         hwnd,
         accepts_files: Cell::new(false),
-        launchers: Cell::new(false),
     }.into();
     // SAFETY: the dock thread initializes COM as STA and pumps messages.
     let result = unsafe { RegisterDragDrop(HWND(hwnd as *mut _), &target) };
