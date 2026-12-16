@@ -689,7 +689,10 @@ unsafe extern "system" fn dock_wnd_proc(
             for dropped in external_drop::take_pending(hwnd as usize) {
                 state.handle_external_file_drop(
                     dropped.files,
-                    POINT { x: dropped.screen_x, y: dropped.screen_y },
+                    POINT {
+                        x: dropped.screen_x,
+                        y: dropped.screen_y,
+                    },
                 );
             }
             0
