@@ -1183,7 +1183,8 @@ impl FlyoutState<'_> {
                             let icon_l = mute_l + (mute_sz - icon_sz) * 0.5;
                             let icon_t = mute_t + (mute_sz - icon_sz) * 0.5;
                             if let Some(ic) = icon {
-                                d2d.draw_bgra_bitmap(
+                                icon_bitmaps.draw_revision_icon(
+                                    d2d,
                                     ic.width,
                                     ic.height,
                                     &ic.bgra,
@@ -2545,7 +2546,8 @@ impl FlyoutState<'_> {
                         let icon_sz = sf(20.0);
                         let it = yf + (hf - icon_sz) * 0.5;
                         if let Some(ic) = icon {
-                            d2d.draw_bgra_bitmap(
+                            icon_bitmaps.draw_revision_icon(
+                                d2d,
                                 ic.width,
                                 ic.height,
                                 &ic.bgra,
@@ -2762,7 +2764,8 @@ impl FlyoutState<'_> {
                             let icon_sz = sf(18.0);
                             let it = cy + (row_h - icon_sz) * 0.5;
                             if let Some(ic) = &row.icon {
-                                d2d.draw_bgra_bitmap(
+                                icon_bitmaps.draw_revision_icon(
+                                    d2d,
                                     ic.width,
                                     ic.height,
                                     &ic.bgra,
