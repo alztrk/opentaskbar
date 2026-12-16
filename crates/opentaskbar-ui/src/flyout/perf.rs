@@ -12,11 +12,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 struct CountingAllocator;
 static CALLS: AtomicUsize = AtomicUsize::new(0);
+static REQUESTED: AtomicUsize = AtomicUsize::new(0);
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
 
 fn record(size: usize) {
     CALLS.fetch_add(1, Ordering::Relaxed);
+    REQUESTED.fetch_add(size, Ordering::Relaxed);
     let live = LIVE.fetch_add(size, Ordering::Relaxed) + size;
     PEAK.fetch_max(live, Ordering::Relaxed);
 }
@@ -117,6 +119,7 @@ fn idle_minute(hwnd: HWND) {
 #[ignore = "manual hidden-window benchmark with a 60 second idle observation"]
 fn flyout_cycles() -> Result<(), String> {
     const RUNS: usize = 51;
+    let observe_idle = std::env::var_os("OPENTASKBAR_PERF_TIMING_ONLY").is_none();
     let path = std::env::temp_dir().join(format!("otb-cover-{}.png", std::process::id()));
     image::RgbaImage::from_pixel(256, 256, image::Rgba([64, 32, 128, 192]))
         .save(&path)
@@ -139,6 +142,7 @@ fn flyout_cycles() -> Result<(), String> {
         let base = LIVE.load(Ordering::Relaxed);
         PEAK.store(base, Ordering::Relaxed);
         let calls = CALLS.load(Ordering::Relaxed);
+        let requested = REQUESTED.load(Ordering::Relaxed);
         let (_, before) = D2dIconBitmapCache::default().bitmap_stats();
         let start = Instant::now();
         let mut state = Box::new(offscreen_state(&spec, true, 1.0, None, None));
@@ -169,6 +173,7 @@ fn flyout_cycles() -> Result<(), String> {
         state.paint();
         let elapsed = start.elapsed();
         let first_calls = CALLS.load(Ordering::Relaxed) - calls;
+        let allocated = REQUESTED.load(Ordering::Relaxed) - requested;
         let peak = PEAK.load(Ordering::Relaxed).saturating_sub(base);
         let held = LIVE.load(Ordering::Relaxed).wrapping_sub(base) as isize;
         let dib = state
@@ -189,7 +194,7 @@ fn flyout_cycles() -> Result<(), String> {
         // Force a second draw to measure reuse independently of idle activity.
         state.paint();
         let (_, second) = state.icon_bitmaps.bitmap_stats();
-        if i == RUNS {
+        if i == RUNS && observe_idle {
             idle_minute(hwnd);
         }
         set_window_long_ptr(hwnd, GWLP_USERDATA, 0);
@@ -206,10 +211,12 @@ fn flyout_cycles() -> Result<(), String> {
             times[i - 1] = elapsed;
         }
         if i == RUNS {
-            println!("closed");
-            idle_minute(hwnd);
+            if observe_idle {
+                println!("closed");
+                idle_minute(hwnd);
+            }
             println!(
-                "first_allocs={first_calls} peak_delta={peak} open_delta={held} closed_delta={after} dib={dib} retained={retained:?} closed={closed:?} first_uploads=({}, {}) redraw_uploads=({}, {})",
+                "first_allocs={first_calls} allocated={allocated} peak_delta={peak} open_delta={held} closed_delta={after} dib={dib} retained={retained:?} closed={closed:?} first_uploads=({}, {}) redraw_uploads=({}, {})",
                 first.0 - before.0,
                 first.1 - before.1,
                 second.0 - first.0,
