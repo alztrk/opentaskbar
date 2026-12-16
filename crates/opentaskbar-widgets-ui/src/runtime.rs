@@ -38,6 +38,19 @@ pub fn wireless_poll_secs(settings: &DockSettings) -> u64 {
     .clamp(15, 300) as u64
 }
 
+/// Delay before the next weather attempt for one city. With a reading the refresher's
+/// 30-minute cadence applies; without one the retries space out from 2 to 15 minutes.
+fn weather_retry_delay(had_data: bool, misses: &mut u32) -> Duration {
+    const NO_DATA_SECS: [u64; 4] = [120, 240, 480, 900];
+    if had_data {
+        *misses = 0;
+        return Duration::from_secs(30 * 60);
+    }
+    let delay = NO_DATA_SECS[(*misses as usize).min(NO_DATA_SECS.len() - 1)];
+    *misses = misses.saturating_add(1);
+    Duration::from_secs(delay)
+}
+
 /// `IgnoredWirelessDevices` match by stable physical id (or legacy plain name).
 pub fn bt_is_ignored(ignored: &[String], device: &BluetoothBatteryDevice) -> bool {
     ignored
@@ -713,6 +726,7 @@ impl WidgetRuntime {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .clear();
             self.weather_extra_retry.clear();
+            self.weather_extra_fails = std::collections::HashMap::new();
             self.weather_width = weather_width_dips(false);
         }
         if released & REL_CURRENCY != 0 {
@@ -1198,6 +1212,21 @@ impl WidgetRuntime {
         refresh_all(&|id| runtime.chip_spec(id, settings, is_dark));
     }
 
+    /// Back-off collected while there was no network says nothing about the service, so a
+    /// restored connection retries at once.
+    fn note_weather_connectivity(&mut self, offline: bool) {
+        if self.weather_offline && !offline {
+            if self.weather_fail_count > 0 {
+                self.weather_fail_count = 0;
+                self.weather_retry_at = None;
+            }
+            for (key, _) in self.weather_extra_fails.drain() {
+                self.weather_extra_retry.remove(&key);
+            }
+        }
+        self.weather_offline = offline;
+    }
+
     pub fn tick(&mut self, settings: &DockSettings) {
         self.tick_timers(settings);
         self.show_due_reminders(settings);
@@ -1346,6 +1375,9 @@ impl WidgetRuntime {
             );
         }
         if settings.is_widget_enabled("weather") {
+            if self.weather_fail_count > 0 || !self.weather_extra_fails.is_empty() {
+                self.note_weather_connectivity(opentaskbar_platform::connectivity::is_offline());
+            }
             // A new district counts as a new location too, so it is fetched at
             // once instead of after the 2-30 minute retry interval.
             let location = telemetry::weather_request_key(
@@ -1355,6 +1387,7 @@ impl WidgetRuntime {
             if !self.weather_last_city.eq_ignore_ascii_case(&location) {
                 self.weather_last_city = location;
                 self.weather_retry_at = None;
+                self.weather_fail_count = 0;
             }
             let can_fetch = self.weather_retry_at.is_none_or(|at| now >= at);
             if can_fetch {
@@ -1365,12 +1398,8 @@ impl WidgetRuntime {
                     settings.weather_place.as_ref(),
                     false,
                 );
-                self.weather_retry_at = if had_data {
-                    Some(now + std::time::Duration::from_secs(30 * 60))
-                } else {
-                    // 2-minute retry while there is no usable data.
-                    Some(now + std::time::Duration::from_secs(120))
-                };
+                self.weather_retry_at =
+                    Some(now + weather_retry_delay(had_data, &mut self.weather_fail_count));
             }
             // Extra cities: same per-location retry shape, bounded by the cap.
             let extras = settings.weather_extra_cities();
@@ -1380,6 +1409,7 @@ impl WidgetRuntime {
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .clear();
                 self.weather_extra_retry.clear();
+                self.weather_extra_fails.clear();
             } else {
                 let wanted: std::collections::HashSet<String> =
                     extras.iter().map(|c| c.to_lowercase()).collect();
@@ -1388,6 +1418,8 @@ impl WidgetRuntime {
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .retain(|key, _| wanted.contains(key));
                 self.weather_extra_retry
+                    .retain(|key, _| wanted.contains(key));
+                self.weather_extra_fails
                     .retain(|key, _| wanted.contains(key));
                 for city in extras {
                     let key = city.to_lowercase();
@@ -1399,14 +1431,12 @@ impl WidgetRuntime {
                         let cache = self.weather_cache_for_city(settings, &city);
                         let had_data = cache.lock().is_ok_and(|g| !g.temp_c.is_empty());
                         telemetry::refresh_weather(&cache, &city, None, false);
-                        self.weather_extra_retry.insert(
-                            key,
-                            now + std::time::Duration::from_secs(if had_data {
-                                30 * 60
-                            } else {
-                                120
-                            }),
-                        );
+                        let mut fails = self.weather_extra_fails.remove(&key).unwrap_or(0);
+                        let delay = weather_retry_delay(had_data, &mut fails);
+                        if fails > 0 {
+                            self.weather_extra_fails.insert(key.clone(), fails);
+                        }
+                        self.weather_extra_retry.insert(key, now + delay);
                     }
                 }
             }
@@ -2923,6 +2953,57 @@ mod release_tests {
         assert_eq!(runtime.weather_extra_retry.len(), 0);
         assert_eq!(runtime.prayer_extra_retry.len(), 0);
         assert_eq!(runtime.weather_retry_at, Some(deadline));
+    }
+
+    #[test]
+    fn weather_attempts_without_data_space_out_to_fifteen_minutes() {
+        let mut misses = 0;
+        let delays: Vec<u64> = (0..6)
+            .map(|_| weather_retry_delay(false, &mut misses).as_secs())
+            .collect();
+        assert_eq!(delays, [120, 240, 480, 900, 900, 900]);
+        assert_eq!(weather_retry_delay(true, &mut misses).as_secs(), 30 * 60);
+        assert_eq!(misses, 0);
+        assert_eq!(weather_retry_delay(false, &mut misses).as_secs(), 120);
+    }
+
+    #[test]
+    fn weather_requests_in_a_failing_day() {
+        let day = Duration::from_secs(24 * 3600);
+        let (mut at, mut misses, mut attempts) = (Duration::ZERO, 0, 0);
+        while at < day {
+            attempts += 1;
+            at += weather_retry_delay(false, &mut misses);
+        }
+        // A fixed 2-minute retry made 720 attempts.
+        assert_eq!(attempts, 99);
+    }
+
+    #[test]
+    fn reconnecting_clears_only_the_failure_back_off() {
+        let deadline = Instant::now() + Duration::from_mins(15);
+        let mut runtime = WidgetRuntime {
+            weather_fail_count: 3,
+            weather_retry_at: Some(deadline),
+            ..WidgetRuntime::default()
+        };
+        runtime
+            .weather_extra_retry
+            .insert("failing".into(), deadline);
+        runtime.weather_extra_fails.insert("failing".into(), 2);
+        runtime
+            .weather_extra_retry
+            .insert("healthy".into(), deadline);
+
+        runtime.note_weather_connectivity(false);
+        assert_eq!(runtime.weather_retry_at, Some(deadline));
+        runtime.note_weather_connectivity(true);
+        assert_eq!(runtime.weather_retry_at, Some(deadline));
+        runtime.note_weather_connectivity(false);
+        assert_eq!(runtime.weather_retry_at, None);
+        assert_eq!(runtime.weather_fail_count, 0);
+        assert_eq!(runtime.weather_extra_retry.len(), 1);
+        assert!(runtime.weather_extra_retry.contains_key("healthy"));
     }
 
     #[test]
