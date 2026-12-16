@@ -1374,7 +1374,13 @@ impl WidgetRuntime {
             }
             // Extra cities: same per-location retry shape, bounded by the cap.
             let extras = settings.weather_extra_cities();
-            if !extras.is_empty() {
+            if extras.is_empty() {
+                self.weather_extra
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clear();
+                self.weather_extra_retry.clear();
+            } else {
                 let wanted: std::collections::HashSet<String> =
                     extras.iter().map(|c| c.to_lowercase()).collect();
                 self.weather_extra
@@ -1562,7 +1568,15 @@ impl WidgetRuntime {
             && let Some(now_sec) = telemetry::now_unix_sec()
         {
             let extras = settings.prayer_extra_locations();
-            if !extras.is_empty() {
+            if extras.is_empty() {
+                if let Some(cache) = std::sync::LazyLock::get(&self.prayer_extra) {
+                    cache
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clear();
+                }
+                self.prayer_extra_retry.clear();
+            } else {
                 let mut wanted = std::collections::HashSet::new();
                 for (country, city) in extras {
                     let key = telemetry::PrayerRefreshKey::new(
@@ -2875,6 +2889,38 @@ mod release_tests {
         // First pass only records the enable mask; releasing starts with the next change.
         runtime.release_disabled_widget_state(&settings);
         (runtime, settings)
+    }
+
+    #[test]
+    fn removing_last_extra_location_releases_data_and_retry_deadlines() {
+        let settings = DockSettings {
+            enabled_widgets: vec!["Weather".into(), "Prayer".into()],
+            weather_city: "Lisbon".into(),
+            show_system_stats_widget: false,
+            ..DockSettings::default()
+        };
+        let mut runtime = WidgetRuntime::default();
+        runtime.weather_last_city = telemetry::weather_request_key(&settings.weather_city, None);
+        let deadline = Instant::now() + Duration::from_mins(30);
+        runtime.weather_retry_at = Some(deadline);
+        runtime
+            .weather_extra
+            .lock()
+            .unwrap()
+            .insert("old".into(), Arc::default());
+        runtime
+            .prayer_extra
+            .lock()
+            .unwrap()
+            .insert("old".into(), Arc::default());
+        runtime.weather_extra_retry.insert("old".into(), deadline);
+        runtime.prayer_extra_retry.insert("old".into(), deadline);
+        runtime.tick(&settings);
+        assert_eq!(runtime.weather_extra.lock().unwrap().len(), 0);
+        assert_eq!(runtime.prayer_extra.lock().unwrap().len(), 0);
+        assert_eq!(runtime.weather_extra_retry.len(), 0);
+        assert_eq!(runtime.prayer_extra_retry.len(), 0);
+        assert_eq!(runtime.weather_retry_at, Some(deadline));
     }
 
     #[test]
