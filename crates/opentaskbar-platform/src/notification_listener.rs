@@ -354,10 +354,11 @@ impl NotificationMirror {
         self.cooldowns = VecDeque::new();
     }
 
-    /// Drops the background listener so the next poll re-seeds with the toasts already in the
-    /// Action Center (session unlock / display on) instead of replaying them as new pills.
+    /// Session lock / display off. The idle worker and its seen toast IDs stay, so the first
+    /// poll after resuming reports what arrived meanwhile instead of taking it as baseline.
     pub fn suspend(&mut self) {
-        self.release_listener();
+        self.recent = VecDeque::new();
+        self.last_msix_poll = None;
     }
 
     fn release_listener(&mut self) {
