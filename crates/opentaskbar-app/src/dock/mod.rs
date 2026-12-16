@@ -144,6 +144,7 @@ mod autohide;
 pub(crate) mod clipboard_history;
 mod drag_physics;
 mod edit_mode;
+mod external_drop;
 mod effects;
 mod flyouts;
 mod genie;
