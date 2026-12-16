@@ -420,8 +420,48 @@ impl DynamicIslandWindow {
         }
         self.step_transition();
     }
+    /// Session locked or display off: stops every island timer and the services that ride
+    /// the visibility tick. Their baselines are dropped so resuming re-seeds silently.
+    pub(crate) fn suspend(&mut self) {
+        if self.suspended {
+            return;
+        }
+        self.pause_modal_timers();
+        self.suspended = true;
+        unsafe {
+            KillTimer(self.hwnd as HWND, TIMER_VISIBILITY);
+        }
+        if let Some(services) = self.services.as_mut() {
+            services.hud.reset();
+            services.notifications.suspend();
+            services.last_poll = None;
+        }
+    }
+
+    /// Re-arms the island and refreshes it at once.
+    pub(crate) fn resume(&mut self) {
+        if !self.suspended {
+            return;
+        }
+        self.suspended = false;
+        if self.active_overlay.is_some() && self.paused_overlay_ms.is_none() {
+            // Shown while nothing could be seen: let it expire on the first tick.
+            self.paused_overlay_ms = Some(1);
+        }
+        unsafe {
+            SetTimer(
+                self.hwnd as HWND,
+                TIMER_VISIBILITY,
+                self.visibility_interval_ms,
+                None,
+            );
+        }
+        self.modal_paused = true;
+        self.resume_modal_timers();
+    }
+
     pub(crate) fn resume_modal_timers(&mut self) {
-        if !self.modal_paused {
+        if !self.modal_paused || self.suspended {
             return;
         }
         self.modal_paused = false;

@@ -354,6 +354,12 @@ impl NotificationMirror {
         self.cooldowns = VecDeque::new();
     }
 
+    /// Drops the background listener so the next poll re-seeds with the toasts already in the
+    /// Action Center (session unlock / display on) instead of replaying them as new pills.
+    pub fn suspend(&mut self) {
+        self.release_listener();
+    }
+
     fn release_listener(&mut self) {
         if self.worker.is_some() || self.last_msix_poll.is_some() || !self.recent.is_empty() {
             let mode = self.mode;
