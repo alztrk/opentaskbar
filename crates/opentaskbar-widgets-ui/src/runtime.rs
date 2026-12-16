@@ -598,9 +598,7 @@ impl WidgetRuntime {
         }
     }
 
-    /// Allocation-free fingerprint of the raw widget toggles. `is_widget_enabled` canonicalises
-    /// and allocates per lookup, so `tick` compares this hash every frame and rescans the
-    /// enabled set only when a settings reload changed something.
+    /// Compare raw toggles before rescanning all release-managed widget IDs.
     fn widget_toggles_fingerprint(settings: &DockSettings) -> u64 {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         for id in &settings.enabled_widgets {
