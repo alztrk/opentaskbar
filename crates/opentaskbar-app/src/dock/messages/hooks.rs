@@ -628,7 +628,7 @@ impl DockState {
                 .and_then(|mut store| {
                     crate::widgets::local_widgets::add_file_drop_references(
                         &mut store,
-                        &files,
+                        files,
                         self.settings.shelf_max_items(),
                     )
                 });
