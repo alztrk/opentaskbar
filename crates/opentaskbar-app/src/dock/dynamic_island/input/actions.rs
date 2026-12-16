@@ -531,6 +531,7 @@ impl DynamicIslandWindow {
     /// a media session is playing.
     pub(crate) fn update_waveform_timer(&mut self) {
         let wanted = self.is_visible
+            && !self.suspended
             && !self.flyout_open
             && !is_modal_flyout_active()
             && effective_animations_enabled(
@@ -938,14 +939,16 @@ impl DynamicIslandWindow {
     }
 
     pub(crate) fn arm_transition_timer(&mut self) {
-        if unsafe {
-            SetTimer(
-                self.hwnd as HWND,
-                TIMER_TRANSITION,
-                self.anim_interval_ms(),
-                None,
-            )
-        } == 0
+        // A suspended island has no timer to finish a transition: settle it at once.
+        if self.suspended
+            || unsafe {
+                SetTimer(
+                    self.hwnd as HWND,
+                    TIMER_TRANSITION,
+                    self.anim_interval_ms(),
+                    None,
+                )
+            } == 0
         {
             self.morph_anim = None;
             self.entrance = None;

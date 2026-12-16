@@ -1375,6 +1375,7 @@ impl DynamicIslandWindow {
     pub(crate) fn update_atmosphere_timer(&mut self, active_scene: bool) {
         let wanted = active_scene
             && self.is_visible
+            && !self.suspended
             && !self.flyout_open
             && !is_modal_flyout_active()
             && effective_animations_enabled(
