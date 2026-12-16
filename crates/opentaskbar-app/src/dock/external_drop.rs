@@ -63,7 +63,7 @@ fn read_paths(data: &IDataObject) -> windows::core::Result<Vec<String>> {
             }
         }
     }
-    unsafe { ReleaseStgMedium(&mut medium) };
+    unsafe { ReleaseStgMedium(&raw mut medium) };
     Ok(paths)
 }
 
@@ -113,6 +113,8 @@ pub(crate) fn take_pending(hwnd: usize) -> Vec<FileDrop> {
         .unwrap_or_default()
 }
 
+// The windows implement macro generates pointer casts and inline(always) methods.
+#[allow(clippy::ref_as_ptr, clippy::inline_always)]
 #[implement(IDropTarget)]
 struct DockDropTarget {
     hwnd: usize,
