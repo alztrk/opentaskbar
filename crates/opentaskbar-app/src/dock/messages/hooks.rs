@@ -604,11 +604,7 @@ impl DockState {
         self.handle_external_file_drop(files, screen_pt);
     }
 
-    pub(crate) fn handle_external_file_drop(
-        &mut self,
-        files: Vec<String>,
-        screen_pt: POINT,
-    ) {
+    pub(crate) fn handle_external_file_drop(&mut self, files: Vec<String>, screen_pt: POINT) {
         if files.is_empty() {
             return;
         }
