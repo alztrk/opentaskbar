@@ -38,6 +38,20 @@ pub fn wireless_poll_secs(settings: &DockSettings) -> u64 {
     .clamp(15, 300) as u64
 }
 
+/// Delay before the next weather attempt for one city. With a reading the refresher's
+/// 30-minute cadence applies; without one the retries space out from 2 to 4 minutes, so a
+/// connection that comes back unnoticed never leaves the chip empty for long.
+fn weather_retry_delay(had_data: bool, misses: &mut u32) -> Duration {
+    const NO_DATA_SECS: [u64; 2] = [120, 240];
+    if had_data {
+        *misses = 0;
+        return Duration::from_secs(30 * 60);
+    }
+    let delay = NO_DATA_SECS[(*misses as usize).min(NO_DATA_SECS.len() - 1)];
+    *misses = misses.saturating_add(1);
+    Duration::from_secs(delay)
+}
+
 /// `IgnoredWirelessDevices` match by stable physical id (or legacy plain name).
 pub fn bt_is_ignored(ignored: &[String], device: &BluetoothBatteryDevice) -> bool {
     ignored
@@ -598,9 +612,7 @@ impl WidgetRuntime {
         }
     }
 
-    /// Allocation-free fingerprint of the raw widget toggles. `is_widget_enabled` canonicalises
-    /// and allocates per lookup, so `tick` compares this hash every frame and rescans the
-    /// enabled set only when a settings reload changed something.
+    /// Compare raw toggles before rescanning all release-managed widget IDs.
     fn widget_toggles_fingerprint(settings: &DockSettings) -> u64 {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         for id in &settings.enabled_widgets {
@@ -715,6 +727,7 @@ impl WidgetRuntime {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .clear();
             self.weather_extra_retry.clear();
+            self.weather_extra_fails = std::collections::HashMap::new();
             self.weather_width = weather_width_dips(false);
         }
         if released & REL_CURRENCY != 0 {
@@ -813,9 +826,11 @@ impl WidgetRuntime {
             tombstones.shrink_to_fit();
         }
         if released & REL_STATS != 0 {
-            if let Ok(mut top) = self.stats_top.lock() {
-                *top = Vec::new();
-            }
+            // Detach every result slot so a pending sweep can only populate its old buffers.
+            self.stats_top = Arc::default();
+            self.stats_top_cpu = Arc::default();
+            self.stats_cpu_baseline = Arc::default();
+            self.stats_island_seen = None;
             self.last_stats_top = None;
             // Sparkline histories plus their CPU baseline; a fresh sampler reads 0 % for one
             // sample after re-enabling instead of a stale delta.
@@ -1198,7 +1213,33 @@ impl WidgetRuntime {
         refresh_all(&|id| runtime.chip_spec(id, settings, is_dark));
     }
 
+    /// Back-off collected on a worse connection says nothing about the service, so any
+    /// improvement (link up, portal signed in, VPN connected) retries at once.
+    fn note_weather_connectivity(&mut self, reachability: Option<u8>, route: Option<u32>) {
+        let level_up = reachability.is_some_and(|current| {
+            self.weather_reachability
+                .replace(current)
+                .is_some_and(|before| current > before)
+        });
+        // A route that appeared or moved to another interface; losing the route is not one.
+        let new_route =
+            self.weather_route_sampled && route.is_some() && route != self.weather_route;
+        self.weather_route = route;
+        self.weather_route_sampled = true;
+        if level_up || new_route {
+            if self.weather_fail_count > 0 {
+                self.weather_fail_count = 0;
+                self.weather_retry_at = None;
+            }
+            for (key, _) in self.weather_extra_fails.drain() {
+                self.weather_extra_retry.remove(&key);
+            }
+        }
+    }
+
     pub fn tick(&mut self, settings: &DockSettings) {
+        // Requests started from here are scheduled polls, which may wait while offline.
+        let _background = opentaskbar_platform::connectivity::background_scope(true);
         self.tick_timers(settings);
         self.show_due_reminders(settings);
         let now = self.last_tick;
@@ -1346,6 +1387,12 @@ impl WidgetRuntime {
             );
         }
         if settings.is_widget_enabled("weather") {
+            if self.weather_fail_count > 0 || !self.weather_extra_fails.is_empty() {
+                self.note_weather_connectivity(
+                    opentaskbar_platform::connectivity::reachability(),
+                    opentaskbar_platform::connectivity::route_interface(),
+                );
+            }
             // A new district counts as a new location too, so it is fetched at
             // once instead of after the 2-30 minute retry interval.
             let location = telemetry::weather_request_key(
@@ -1355,6 +1402,7 @@ impl WidgetRuntime {
             if !self.weather_last_city.eq_ignore_ascii_case(&location) {
                 self.weather_last_city = location;
                 self.weather_retry_at = None;
+                self.weather_fail_count = 0;
             }
             let can_fetch = self.weather_retry_at.is_none_or(|at| now >= at);
             if can_fetch {
@@ -1365,16 +1413,19 @@ impl WidgetRuntime {
                     settings.weather_place.as_ref(),
                     false,
                 );
-                self.weather_retry_at = if had_data {
-                    Some(now + std::time::Duration::from_secs(30 * 60))
-                } else {
-                    // 2-minute retry while there is no usable data.
-                    Some(now + std::time::Duration::from_secs(120))
-                };
+                self.weather_retry_at =
+                    Some(now + weather_retry_delay(had_data, &mut self.weather_fail_count));
             }
             // Extra cities: same per-location retry shape, bounded by the cap.
             let extras = settings.weather_extra_cities();
-            if !extras.is_empty() {
+            if extras.is_empty() {
+                self.weather_extra
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clear();
+                self.weather_extra_retry.clear();
+                self.weather_extra_fails.clear();
+            } else {
                 let wanted: std::collections::HashSet<String> =
                     extras.iter().map(|c| c.to_lowercase()).collect();
                 self.weather_extra
@@ -1382,6 +1433,8 @@ impl WidgetRuntime {
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .retain(|key, _| wanted.contains(key));
                 self.weather_extra_retry
+                    .retain(|key, _| wanted.contains(key));
+                self.weather_extra_fails
                     .retain(|key, _| wanted.contains(key));
                 for city in extras {
                     let key = city.to_lowercase();
@@ -1393,14 +1446,12 @@ impl WidgetRuntime {
                         let cache = self.weather_cache_for_city(settings, &city);
                         let had_data = cache.lock().is_ok_and(|g| !g.temp_c.is_empty());
                         telemetry::refresh_weather(&cache, &city, None, false);
-                        self.weather_extra_retry.insert(
-                            key,
-                            now + std::time::Duration::from_secs(if had_data {
-                                30 * 60
-                            } else {
-                                120
-                            }),
-                        );
+                        let mut fails = self.weather_extra_fails.remove(&key).unwrap_or(0);
+                        let delay = weather_retry_delay(had_data, &mut fails);
+                        if fails > 0 {
+                            self.weather_extra_fails.insert(key.clone(), fails);
+                        }
+                        self.weather_extra_retry.insert(key, now + delay);
                     }
                 }
             }
@@ -1415,6 +1466,8 @@ impl WidgetRuntime {
         }
         if settings.is_widget_enabled("crypto") {
             let force = self.take_day_change_request();
+            // A forced fetch answers a card the user opened.
+            let _scope = opentaskbar_platform::connectivity::background_scope(!force);
             telemetry::refresh_crypto(
                 &self.crypto,
                 &settings.crypto_watchlist(),
@@ -1562,7 +1615,15 @@ impl WidgetRuntime {
             && let Some(now_sec) = telemetry::now_unix_sec()
         {
             let extras = settings.prayer_extra_locations();
-            if !extras.is_empty() {
+            if extras.is_empty() {
+                if let Some(cache) = std::sync::LazyLock::get(&self.prayer_extra) {
+                    cache
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clear();
+                }
+                self.prayer_extra_retry.clear();
+            } else {
                 let mut wanted = std::collections::HashSet::new();
                 for (country, city) in extras {
                     let key = telemetry::PrayerRefreshKey::new(
@@ -1722,7 +1783,7 @@ impl WidgetRuntime {
         for ai in telemetry::AI_PROVIDERS {
             if settings.is_widget_enabled(ai.id) {
                 telemetry::refresh_ai_provider(&self.ai_usage, ai.id, false);
-                if self.ai_full_detail(ai.id).is_none() && self.ai_full_retry_due(ai.id) {
+                if !self.has_ai_full_detail(ai.id) && self.ai_full_retry_due(ai.id) {
                     self.refresh_ai_full(ai.id);
                 }
             }
@@ -2698,9 +2759,7 @@ impl WidgetRuntime {
         let spawned = std::thread::Builder::new()
             .name("opentaskbar-stats".to_owned())
             .spawn(move || {
-                let _flight = BoolFlightGuard {
-                    in_flight: Arc::clone(&in_flight),
-                };
+                let _flight = BoolFlightGuard { in_flight };
                 let sampled_at = Instant::now();
                 let mut processes = telemetry::sample_processes();
                 let icon = |process: &telemetry::TopProcess| {
@@ -2714,27 +2773,23 @@ impl WidgetRuntime {
                         )
                     })
                 };
-                // CPU share for every sampled process (not just the busiest
-                // three): the memory-ranked flyout rows show it as their detail,
-                // and the island card takes its top three from the same map.
-                let percent_by_name = baseline.lock().map_or_else(
-                    |_| std::collections::HashMap::new(),
+                // Rank once using indices into the memory-sorted sample. The first
+                // eight rows also need CPU details even if outside the busiest eight.
+                processes.sort_by_key(|p| std::cmp::Reverse(p.bytes));
+                let ranked = baseline.lock().map_or_else(
+                    |_| Vec::new(),
                     |mut slot| {
-                        let mut percents: std::collections::HashMap<String, f32> =
-                            std::collections::HashMap::new();
-                        if let Some((at, previous)) = slot.as_ref() {
+                        let ranked = slot.as_ref().map_or_else(Vec::new, |(at, previous)| {
                             let elapsed = sampled_at.saturating_duration_since(*at);
-                            for (index, percent) in telemetry::rank_processes_by_cpu(
+                            telemetry::rank_processes_by_cpu(
                                 previous,
                                 &processes,
                                 u64::try_from(elapsed.as_nanos() / 100).unwrap_or(u64::MAX),
                                 std::thread::available_parallelism()
                                     .map_or(1, |n| u32::try_from(n.get()).unwrap_or(u32::MAX)),
                                 processes.len(),
-                            ) {
-                                percents.insert(processes[index].name.clone(), percent);
-                            }
-                        }
+                            )
+                        });
                         *slot = Some((
                             sampled_at,
                             processes
@@ -2742,46 +2797,25 @@ impl WidgetRuntime {
                                 .map(|p| (p.name.clone(), p.cpu_time))
                                 .collect(),
                         ));
-                        percents
+                        ranked
                     },
                 );
-                let mut busiest: Vec<(&String, &f32)> = percent_by_name.iter().collect();
-                busiest.sort_by(|a, b| b.1.total_cmp(a.1).then_with(|| a.0.cmp(b.0)));
-                let busiest = busiest
-                    .into_iter()
+                let busiest = ranked
+                    .iter()
                     .take(3)
-                    .map(|(name, percent)| {
-                        let icon = processes
-                            .iter()
-                            .find(|process| &process.name == name)
-                            .and_then(icon);
-                        (name.clone(), icon, *percent)
+                    .map(|&(index, percent)| {
+                        let process = &processes[index];
+                        (process.name.clone(), icon(process), percent)
                     })
                     .collect::<Vec<_>>();
                 // Stored rows are the union of the heaviest (memory) and
                 // busiest (CPU) processes so the flyout table can sort by
                 // either column without a resample; the spec picks the top 8
                 // for the active sort. Icons are extracted only for these.
-                processes.sort_by_key(|p| std::cmp::Reverse(p.bytes));
-                let mut selected: Vec<&telemetry::TopProcess> = processes.iter().take(8).collect();
-                let mut cpu_ranked: Vec<(&String, &f32)> = percent_by_name.iter().collect();
-                cpu_ranked.sort_by(|a, b| b.1.total_cmp(a.1).then_with(|| a.0.cmp(b.0)));
-                for (name, _) in cpu_ranked.into_iter().take(8) {
-                    if let Some(process) = processes.iter().find(|p| &p.name == name)
-                        && !selected.iter().any(|chosen| chosen.name == process.name)
-                    {
-                        selected.push(process);
-                    }
-                }
-                let top = selected
-                    .into_iter()
-                    .map(|process| {
-                        (
-                            process.name.clone(),
-                            icon(process),
-                            process.bytes,
-                            percent_by_name.get(&process.name).copied(),
-                        )
+                let top = process_row_indices(processes.len(), &ranked)
+                    .map(|(index, percent)| {
+                        let process = &processes[index];
+                        (process.name.clone(), icon(process), process.bytes, percent)
                     })
                     .collect();
                 if let Ok(mut guard) = shared.lock() {
@@ -2790,7 +2824,6 @@ impl WidgetRuntime {
                 if let Ok(mut guard) = shared_cpu.lock() {
                     *guard = busiest;
                 }
-                in_flight.store(false, Ordering::Release);
             })
             .is_ok();
         if !spawned {
@@ -2831,9 +2864,50 @@ impl WidgetRuntime {
     }
 }
 
+fn process_row_indices(
+    count: usize,
+    ranked: &[(usize, f32)],
+) -> impl Iterator<Item = (usize, Option<f32>)> {
+    const LIMIT: usize = 8;
+    let mut memory = [None; LIMIT];
+    for &(index, percent) in ranked {
+        if index < LIMIT {
+            memory[index] = Some(percent);
+        }
+    }
+    memory.into_iter().take(count).enumerate().chain(
+        ranked
+            .iter()
+            .take(LIMIT)
+            .filter_map(|&(index, percent)| (index >= LIMIT).then_some((index, Some(percent)))),
+    )
+}
+
 #[cfg(test)]
 mod release_tests {
     use super::*;
+
+    #[test]
+    fn process_rows_include_both_rankings_without_duplicates() {
+        let ranked = [
+            (9, 90.),
+            (0, 80.),
+            (8, 70.),
+            (1, 60.),
+            (2, 50.),
+            (3, 40.),
+            (4, 30.),
+            (5, 20.),
+            (6, 10.),
+            (10, 5.),
+        ];
+        let rows: Vec<_> = process_row_indices(11, &ranked).collect();
+        assert_eq!(rows.len(), 10);
+        assert_eq!(rows[6], (6, Some(10.)));
+        assert_eq!(rows[7], (7, None));
+        assert_eq!(&rows[8..], &[(9, Some(90.)), (8, Some(70.))]);
+        assert_eq!(process_row_indices(2, &[]).count(), 2);
+    }
 
     /// Runtime with the three cache-bearing widgets enabled and their caches seeded the way a
     /// real poll would leave them.
@@ -2862,6 +2936,137 @@ mod release_tests {
         // First pass only records the enable mask; releasing starts with the next change.
         runtime.release_disabled_widget_state(&settings);
         (runtime, settings)
+    }
+
+    #[test]
+    fn removing_last_extra_location_releases_data_and_retry_deadlines() {
+        let settings = DockSettings {
+            enabled_widgets: vec!["Weather".into(), "Prayer".into()],
+            weather_city: "Lisbon".into(),
+            show_system_stats_widget: false,
+            ..DockSettings::default()
+        };
+        let deadline = Instant::now() + Duration::from_mins(30);
+        let mut runtime = WidgetRuntime {
+            weather_last_city: telemetry::weather_request_key(&settings.weather_city, None),
+            weather_retry_at: Some(deadline),
+            ..WidgetRuntime::default()
+        };
+        runtime
+            .weather_extra
+            .lock()
+            .unwrap()
+            .insert("old".into(), Arc::default());
+        runtime
+            .prayer_extra
+            .lock()
+            .unwrap()
+            .insert("old".into(), Arc::default());
+        runtime.weather_extra_retry.insert("old".into(), deadline);
+        runtime.prayer_extra_retry.insert("old".into(), deadline);
+        runtime.tick(&settings);
+        assert_eq!(runtime.weather_extra.lock().unwrap().len(), 0);
+        assert_eq!(runtime.prayer_extra.lock().unwrap().len(), 0);
+        assert_eq!(runtime.weather_extra_retry.len(), 0);
+        assert_eq!(runtime.prayer_extra_retry.len(), 0);
+        assert_eq!(runtime.weather_retry_at, Some(deadline));
+    }
+
+    #[test]
+    fn weather_attempts_without_data_space_out_to_four_minutes() {
+        let mut misses = 0;
+        let delays: Vec<u64> = (0..6)
+            .map(|_| weather_retry_delay(false, &mut misses).as_secs())
+            .collect();
+        assert_eq!(delays, [120, 240, 240, 240, 240, 240]);
+        assert_eq!(weather_retry_delay(true, &mut misses).as_secs(), 30 * 60);
+        assert_eq!(misses, 0);
+        assert_eq!(weather_retry_delay(false, &mut misses).as_secs(), 120);
+    }
+
+    #[test]
+    fn weather_requests_in_a_failing_day() {
+        let day = Duration::from_secs(24 * 3600);
+        let (mut at, mut misses, mut attempts) = (Duration::ZERO, 0, 0);
+        while at < day {
+            attempts += 1;
+            at += weather_retry_delay(false, &mut misses);
+        }
+        // A fixed 2-minute retry made 720 attempts.
+        assert_eq!(attempts, 361);
+    }
+
+    #[test]
+    fn reconnecting_clears_only_the_failure_back_off() {
+        let deadline = Instant::now() + Duration::from_mins(4);
+        let mut runtime = WidgetRuntime {
+            weather_fail_count: 3,
+            weather_retry_at: Some(deadline),
+            ..WidgetRuntime::default()
+        };
+        runtime
+            .weather_extra_retry
+            .insert("failing".into(), deadline);
+        runtime.weather_extra_fails.insert("failing".into(), 2);
+        runtime
+            .weather_extra_retry
+            .insert("healthy".into(), deadline);
+
+        // First sample, steady and downward levels, and unknown readings change nothing.
+        for level in [Some(3), Some(3), Some(0), None, Some(0)] {
+            runtime.note_weather_connectivity(level, Some(7));
+            assert_eq!(runtime.weather_retry_at, Some(deadline), "{level:?}");
+        }
+        runtime.note_weather_connectivity(Some(3), Some(7));
+        assert_eq!(runtime.weather_retry_at, None);
+        assert_eq!(runtime.weather_fail_count, 0);
+        assert_eq!(runtime.weather_extra_retry.len(), 1);
+        assert!(runtime.weather_extra_retry.contains_key("healthy"));
+    }
+
+    #[test]
+    fn every_improvement_in_reachability_retries_weather() {
+        // Portal sign-in, VPN coming up and a constrained link clearing never pass through
+        // "no connectivity".
+        for (before, after) in [(0, 1), (1, 2), (1, 3), (2, 3)] {
+            let mut runtime = WidgetRuntime {
+                weather_fail_count: 2,
+                weather_retry_at: Some(Instant::now() + Duration::from_mins(4)),
+                ..WidgetRuntime::default()
+            };
+            runtime.note_weather_connectivity(Some(before), Some(7));
+            assert!(runtime.weather_retry_at.is_some());
+            runtime.note_weather_connectivity(Some(after), Some(7));
+            assert_eq!(runtime.weather_retry_at, None, "{before} -> {after}");
+            assert_eq!(runtime.weather_fail_count, 0);
+        }
+    }
+
+    #[test]
+    fn a_new_route_interface_retries_weather_at_the_same_level() {
+        let cases = [
+            (Some(7), Some(7), false),
+            (Some(7), Some(12), true),
+            (None, Some(7), true),
+            (Some(7), None, false),
+            (None, None, false),
+        ];
+        for (before, after, retries) in cases {
+            let deadline = Instant::now() + Duration::from_mins(4);
+            let mut runtime = WidgetRuntime {
+                weather_fail_count: 2,
+                weather_retry_at: Some(deadline),
+                ..WidgetRuntime::default()
+            };
+            runtime.note_weather_connectivity(Some(3), before);
+            assert_eq!(runtime.weather_retry_at, Some(deadline), "first sample");
+            runtime.note_weather_connectivity(Some(3), after);
+            assert_eq!(
+                runtime.weather_retry_at.is_none(),
+                retries,
+                "{before:?} -> {after:?}"
+            );
+        }
     }
 
     #[test]
@@ -2898,9 +3103,23 @@ mod release_tests {
     #[test]
     fn disabling_stats_releases_top_process_rows_and_meters() {
         let (mut runtime, mut settings) = seeded_runtime();
+        let pending = Arc::clone(&runtime.stats_top);
+        runtime
+            .stats_top_cpu
+            .lock()
+            .unwrap()
+            .push(("busy".into(), None, 10.0));
+        *runtime.stats_cpu_baseline.lock().unwrap() =
+            Some((Instant::now(), HashMap::from([("busy".into(), 42)])));
         settings.set_widget_enabled("stats", false);
         runtime.release_disabled_widget_state(&settings);
-        assert!(runtime.stats_top.lock().unwrap().is_empty());
+        pending
+            .lock()
+            .unwrap()
+            .push(("late".into(), None, 128, None));
+        assert_eq!(runtime.stats_top.lock().unwrap().len(), 0);
+        assert_eq!(runtime.stats_top_cpu.lock().unwrap().len(), 0);
+        assert!(runtime.stats_cpu_baseline.lock().unwrap().is_none());
         assert_eq!(runtime.cpu_pct, 0);
         assert_eq!(runtime.stats.cpu_history.as_vec(), [] as [f32; 0]);
     }

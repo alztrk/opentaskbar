@@ -1,5 +1,6 @@
 #![allow(clippy::borrow_as_ptr, clippy::undocumented_unsafe_blocks)]
 #![allow(clippy::cast_lossless, clippy::map_unwrap_or)]
+use crate::dock::dynamic_island::suspension::{TimedState, discard_suspended_overlays};
 use crate::dock::dynamic_island::*;
 
 fn compact_slide_needed(unified: bool, distance: usize, from: f32, to: f32) -> bool {
@@ -45,6 +46,9 @@ impl DynamicIslandWindow {
     }
 
     pub(crate) fn update_fast_tick(&mut self) {
+        if self.suspended {
+            return;
+        }
         self.update_waveform_timer();
         let wanted = self.needs_fast_tick();
         if wanted == self.fast_tick {
@@ -255,6 +259,7 @@ impl DynamicIslandWindow {
     pub(crate) fn start_entrance(&mut self) {
         self.entrance_center = 0.5 * self.capsule_width() * self.dpi();
         let animate = self.is_visible
+            && !self.suspended
             && effective_animations_enabled(
                 self.settings.animations_enabled,
                 self.settings.focus_mode,
@@ -390,6 +395,12 @@ impl DynamicIslandWindow {
                 .as_millis()
                 .clamp(1, u32::MAX as u128) as u32
         });
+        self.settle_timed_state();
+    }
+
+    /// Stops the timer-driven work and brings it to its resting state: no timer flag claims
+    /// a live timer and no animation is left half applied.
+    fn settle_timed_state(&mut self) {
         for id in [
             TIMER_WIDGETS,
             TIMER_ANIM,
@@ -405,23 +416,83 @@ impl DynamicIslandWindow {
                 KillTimer(self.hwnd as HWND, id);
             }
         }
-        self.fast_tick = false;
-        self.waveform_timer = false;
-        self.atmosphere_timer = false;
         self.atmosphere.reset_clock();
-        self.hide_last_tick = None;
-        if let Some(slide) = self.slide_anim.take() {
-            self.slide_offset_px = slide.to_px;
+        let reset_capsule = TimedState {
+            fast_tick: &mut self.fast_tick,
+            waveform_timer: &mut self.waveform_timer,
+            atmosphere_timer: &mut self.atmosphere_timer,
+            hide_last_tick: &mut self.hide_last_tick,
+            slide_anim: &mut self.slide_anim,
+            slide_offset_px: &mut self.slide_offset_px,
+            entrance: &mut self.entrance,
+            detail_transition: &mut self.detail_transition,
+            morph_anim: &mut self.morph_anim,
         }
-        self.entrance = None;
-        let detail = clear_detail(&mut self.detail_transition);
-        if self.morph_anim.take().is_some() || detail {
+        .settle();
+        if reset_capsule {
             self.apply_capsule_transform(1.0, 1.0, 1.0, Instant::now());
         }
         self.step_transition();
     }
+    /// Session locked or display off: stops every island timer and the services that ride
+    /// the visibility tick.
+    pub(crate) fn suspend(&mut self) {
+        if self.suspended {
+            return;
+        }
+        self.pause_modal_timers();
+        self.suspended = true;
+        unsafe {
+            KillTimer(self.hwnd as HWND, TIMER_VISIBILITY);
+        }
+        if let Some(services) = self.services.as_mut() {
+            services.hud.reset();
+            services.notifications.suspend();
+            services.last_poll = None;
+        }
+    }
+
+    /// Re-arms the island and refreshes it at once.
+    pub(crate) fn resume(&mut self) {
+        if !self.suspended {
+            return;
+        }
+        self.suspended = false;
+        // Messages handled while suspended may have armed timers that the guard then
+        // killed, leaving their flags set or an animation on its first frame.
+        self.settle_timed_state();
+        if let Some(services) = self.services.as_mut() {
+            services.notifications.resume();
+        }
+        // Ended here rather than through the overlay timer, which a pointer resting on the
+        // pill would extend. A reminder that stays queued starts on the next tick.
+        self.overlay_deadline = None;
+        self.paused_overlay_ms = None;
+        let now_unix = crate::widgets::telemetry::now_unix_sec().map(i64::unsigned_abs);
+        if discard_suspended_overlays(&mut self.active_overlay, &mut self.overlay_queue, now_unix) {
+            self.overlay_layout = None;
+            self.hovered_overlay_btn = None;
+            self.pressed_overlay_btn = None;
+            self.on_geometry_changed();
+        }
+        unsafe {
+            SetTimer(
+                self.hwnd as HWND,
+                TIMER_VISIBILITY,
+                self.visibility_interval_ms,
+                None,
+            );
+        }
+        self.modal_paused = true;
+        // With a flyout still open the timers come back when it closes.
+        if self.flyout_open || is_modal_flyout_active() {
+            return;
+        }
+        self.resume_modal_timers();
+    }
+
     pub(crate) fn resume_modal_timers(&mut self) {
-        if !self.modal_paused {
+        if !self.modal_paused || self.suspended {
             return;
         }
         self.modal_paused = false;

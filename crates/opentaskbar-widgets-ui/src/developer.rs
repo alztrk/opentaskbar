@@ -1,4 +1,5 @@
 //! Developer widget polling and presentation shared by all dock monitors.
+use opentaskbar_platform::connectivity::SpawnInherited as _;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -97,6 +98,8 @@ struct Feed {
     generation: u64,
     busy: bool,
     next_poll: Option<Instant>,
+    /// The next fetch was asked for by the user, so it is not a background poll.
+    user_requested: bool,
     cooldown: Option<Instant>,
     cached: HashMap<Widget, Reading>,
 }
@@ -127,19 +130,20 @@ fn github_repositories(settings: &DockSettings) -> Vec<String> {
 pub fn poll(settings: &DockSettings, reloaded: bool) {
     let Ok(mut feeds) = FEEDS.lock() else { return };
     let now = Instant::now();
+    let mut repositories = None;
     for group in GROUPS {
         let enabled = Widget::ALL
             .into_iter()
             .filter(|widget| widget.group() == group && settings.is_widget_enabled(widget.id()));
-        let identity = account(group, settings);
-        let repositories = github_repositories(settings);
         if enabled.clone().next().is_none() && !feeds.contains_key(&group) {
             continue;
         }
+        let identity = account(group, settings);
+        let repositories = repositories.get_or_insert_with(|| github_repositories(settings));
         let feed = feeds.entry(group).or_default();
         let membership_changed = !enabled.clone().eq(feed.widgets.iter().copied());
         let identity_changed = feed.account != identity;
-        let repositories_changed = feed.repositories != repositories;
+        let repositories_changed = feed.repositories != *repositories;
         let credential_stamp = if reloaded || membership_changed || identity_changed {
             let secret_stamp = group.secret_key().and_then(|key| {
                 telemetry::secret_file_path(key)
@@ -162,7 +166,7 @@ pub fn poll(settings: &DockSettings, reloaded: bool) {
         if membership_changed || identity_changed || repositories_changed || credentials_changed {
             feed.widgets = enabled.collect();
             identity.clone_into(&mut feed.account);
-            feed.repositories.clone_from(&repositories);
+            feed.repositories.clone_from(repositories);
             feed.credential_stamp = credential_stamp;
             feed.generation = feed.generation.wrapping_add(1);
             feed.next_poll = None;
@@ -200,13 +204,17 @@ pub fn poll(settings: &DockSettings, reloaded: bool) {
             continue;
         }
         feed.busy = true;
+        let user_requested = std::mem::take(&mut feed.user_requested);
+        let _scope = opentaskbar_platform::connectivity::background_scope(
+            !user_requested && opentaskbar_platform::connectivity::is_background(),
+        );
         let generation = feed.generation;
         let widgets = feed.widgets.clone();
         let account = feed.account.clone();
         let repositories = feed.repositories.clone();
         if std::thread::Builder::new()
             .name("developer-widgets".to_owned())
-            .spawn(move || refresh(group, generation, &widgets, &account, &repositories))
+            .spawn_inherited(move || refresh(group, generation, &widgets, &account, &repositories))
             .is_err()
         {
             feed.busy = false;
@@ -224,6 +232,7 @@ pub fn request_refresh(widget: Widget) {
     let Ok(mut feeds) = FEEDS.lock() else { return };
     if let Some(feed) = feeds.get_mut(&widget.group()) {
         feed.next_poll = None;
+        feed.user_requested = true;
     }
 }
 

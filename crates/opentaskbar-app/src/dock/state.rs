@@ -1101,6 +1101,8 @@ pub struct DockState {
     pub(crate) bin_full_surf_px: f32,
     pub(crate) bin_is_full: bool,
     pub(crate) widget_visuals: Vec<WidgetVisual>,
+    /// One temporary surface key shared by sequential chip repaints.
+    pub(crate) widget_key_scratch: String,
     /// One native folder icon per `settings.stack_folders` entry (none on a light strip).
     pub(crate) stack_visuals: Vec<StackVisual>,
     /// Shared in-memory folder snapshot cache (zero synchronous `read_dir` on hover/click).
@@ -1343,7 +1345,10 @@ pub struct DockState {
     pub(crate) glass_light: crate::dock::dcomp::GlassHoverLight,
     /// Count of TIMER_WIDGETS ticks skipped while fully hidden (the heavy
     /// telemetry refresh runs only every Nth tick in that state).
-    pub(crate) hidden_widget_ticks: u8,
+    /// Last full widget refresh (or the moment the dock became fully hidden).
+    pub(crate) hidden_refresh_at: Option<Instant>,
+    /// `TIMER_WIDGETS` is currently armed with the hidden period.
+    pub(crate) widgets_timer_slow: bool,
     /// Explicit visibility override set by external commands (`hide-dock` / `show-dock` /
     /// `toggle-dock`). `Some(true)` keeps the dock hidden until shown again or Win-key revealed.
     pub(crate) manual_hidden_override: Option<bool>,
@@ -1779,6 +1784,7 @@ impl DockState {
             bin_full_surf_px,
             bin_is_full,
             widget_visuals: Vec::new(),
+            widget_key_scratch: String::new(),
             frame_scratch: FrameScratch::default(),
             content_order_cache: RefCell::default(),
             tray_order_cache: RefCell::default(),
@@ -1931,7 +1937,8 @@ impl DockState {
             hide_opacity_applied: 1.0,
             target_hidden: false,
             glass_light: crate::dock::dcomp::GlassHoverLight::new(),
-            hidden_widget_ticks: 0,
+            hidden_refresh_at: None,
+            widgets_timer_slow: false,
             manual_hidden_override: None,
             // Startup (`run.rs`) creates the HWND without `WS_EX_TRANSPARENT`,
             // shows it with `SW_SHOWNOACTIVATE`, and creates the corner with

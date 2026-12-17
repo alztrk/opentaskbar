@@ -401,6 +401,7 @@ fn island_flyouts_and_menus_open_below_the_island() {
         include_str!("strip.rs"),
         include_str!("../dynamic_island.rs"),
         include_str!("../../../../opentaskbar-ui/src/atmosphere.rs"),
+        include_str!("suspension.rs"),
         // Last: its unit tests would truncate the files after it.
         include_str!("card_kit.rs"),
         include_str!("motion.rs"),
@@ -3038,4 +3039,201 @@ fn detail_layout_uses_30_dip_action_buttons_capped_at_168_dips() {
     let btn = layout.buttons[0];
     assert!((btn.3 - btn.1 - 30.0).abs() < 0.01, "btn={btn:?}");
     assert!((btn.2 - btn.0 - 168.0).abs() < 0.01, "btn={btn:?}");
+}
+
+mod suspension_state {
+    use super::super::suspension::{TimedState, discard_suspended_overlays};
+    use super::*;
+
+    struct Fields {
+        fast_tick: bool,
+        waveform_timer: bool,
+        atmosphere_timer: bool,
+        hide_last_tick: Option<Instant>,
+        slide_anim: Option<SlideAnim>,
+        slide_offset_px: f32,
+        entrance: Option<Instant>,
+        detail_transition: Option<(Instant, i32)>,
+        morph_anim: Option<(Instant, bool)>,
+    }
+
+    impl Fields {
+        fn resting() -> Self {
+            Self {
+                fast_tick: false,
+                waveform_timer: false,
+                atmosphere_timer: false,
+                hide_last_tick: None,
+                slide_anim: None,
+                slide_offset_px: 0.0,
+                entrance: None,
+                detail_transition: None,
+                morph_anim: None,
+            }
+        }
+
+        fn settle(&mut self) -> bool {
+            TimedState {
+                fast_tick: &mut self.fast_tick,
+                waveform_timer: &mut self.waveform_timer,
+                atmosphere_timer: &mut self.atmosphere_timer,
+                hide_last_tick: &mut self.hide_last_tick,
+                slide_anim: &mut self.slide_anim,
+                slide_offset_px: &mut self.slide_offset_px,
+                entrance: &mut self.entrance,
+                detail_transition: &mut self.detail_transition,
+                morph_anim: &mut self.morph_anim,
+            }
+            .settle()
+        }
+    }
+
+    #[test]
+    fn timer_flags_left_by_killed_timers_are_cleared() {
+        let mut fields = Fields {
+            fast_tick: true,
+            waveform_timer: true,
+            atmosphere_timer: true,
+            hide_last_tick: Some(Instant::now()),
+            ..Fields::resting()
+        };
+        assert!(!fields.settle());
+        assert!(!fields.fast_tick && !fields.waveform_timer && !fields.atmosphere_timer);
+        assert!(fields.hide_last_tick.is_none());
+    }
+
+    #[test]
+    fn a_slide_lands_on_its_target() {
+        let mut fields = Fields {
+            slide_anim: Some(SlideAnim {
+                from_px: 10.0,
+                to_px: 240.0,
+                start: Instant::now(),
+            }),
+            slide_offset_px: 37.0,
+            ..Fields::resting()
+        };
+        assert!(!fields.settle());
+        assert!(fields.slide_anim.is_none());
+        assert!((fields.slide_offset_px - 240.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn an_entrance_on_its_first_frame_is_finished() {
+        let mut fields = Fields {
+            entrance: Some(Instant::now()),
+            ..Fields::resting()
+        };
+        assert!(!fields.settle());
+        assert!(fields.entrance.is_none());
+    }
+
+    #[test]
+    fn an_interrupted_morph_or_detail_asks_for_an_identity_transform() {
+        let mut morph = Fields {
+            morph_anim: Some((Instant::now(), true)),
+            ..Fields::resting()
+        };
+        assert!(morph.settle());
+        assert!(morph.morph_anim.is_none());
+
+        let mut detail = Fields {
+            detail_transition: Some((Instant::now(), -1)),
+            ..Fields::resting()
+        };
+        assert!(detail.settle());
+        assert!(detail.detail_transition.is_none());
+
+        let mut both = Fields {
+            morph_anim: Some((Instant::now(), false)),
+            detail_transition: Some((Instant::now(), 1)),
+            ..Fields::resting()
+        };
+        assert!(both.settle());
+        assert!(both.morph_anim.is_none() && both.detail_transition.is_none());
+        assert!(!both.settle(), "settling twice changes nothing");
+    }
+
+    fn notification(prayer_reminder: bool, timestamp_unix: u64) -> IslandOverlay {
+        IslandOverlay::Notification(
+            opentaskbar_platform::notification_listener::IslandNotification {
+                prayer_reminder,
+                id: timestamp_unix,
+                app_name: "App".to_owned(),
+                title: "Title".to_owned(),
+                body: String::new(),
+                timestamp_unix,
+                target_hwnd: 0,
+            },
+        )
+    }
+
+    fn hud() -> IslandOverlay {
+        IslandOverlay::Hud(opentaskbar_platform::hud_monitor::HudEvent {
+            kind: opentaskbar_platform::hud_monitor::HudKind::Volume,
+            icon: "",
+            title: "Volume".to_owned(),
+            subtitle: String::new(),
+            progress: Some(0.5),
+            accent_rgb: None,
+            duration_ms: 1500,
+        })
+    }
+
+    #[test]
+    fn stale_toasts_huds_and_shell_alerts_do_not_survive_a_suspension() {
+        let mut active = Some(Box::new(hud()));
+        let mut queue =
+            VecDeque::from([notification(false, 1_000), hud(), notification(false, 999)]);
+        assert!(discard_suspended_overlays(
+            &mut active,
+            &mut queue,
+            Some(1_000)
+        ));
+        assert!(active.is_none());
+        assert!(queue.is_empty());
+        assert!(!discard_suspended_overlays(
+            &mut active,
+            &mut queue,
+            Some(1_000)
+        ));
+    }
+
+    #[test]
+    fn only_a_current_prayer_reminder_stays_queued() {
+        let mut active = None;
+        let mut queue = VecDeque::from([
+            notification(true, 900),
+            notification(false, 1_000),
+            notification(true, 970),
+            hud(),
+        ]);
+        assert!(!discard_suspended_overlays(
+            &mut active,
+            &mut queue,
+            Some(1_000)
+        ));
+        assert_eq!(Vec::from(queue), [notification(true, 970)]);
+    }
+
+    #[test]
+    fn a_current_prayer_reminder_shown_while_suspended_is_queued_again() {
+        let mut active = Some(Box::new(notification(true, 990)));
+        let mut queue = VecDeque::from([hud()]);
+        assert!(discard_suspended_overlays(
+            &mut active,
+            &mut queue,
+            Some(1_000)
+        ));
+        assert!(active.is_none());
+        assert_eq!(Vec::from(queue), [notification(true, 990)]);
+    }
+
+    #[test]
+    fn nothing_is_kept_without_a_clock() {
+        let mut active = Some(Box::new(notification(true, 990)));
+        let mut queue = VecDeque::new();
+        assert!(discard_suspended_overlays(&mut active, &mut queue, None));
+        assert!(queue.is_empty());
+    }
 }
