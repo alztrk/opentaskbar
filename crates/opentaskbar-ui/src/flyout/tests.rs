@@ -2551,8 +2551,9 @@ mod tray_grid {
         spec: &FlyoutSpec,
         run: impl FnOnce(&mut FlyoutState<'static>, &Clicks),
     ) {
+        use opentaskbar_platform::win32_helpers::set_window_long_ptr;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, GWLP_USERDATA, SetWindowLongPtrW,
+            CreateWindowExW, DestroyWindow, GWLP_USERDATA,
         };
         let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
         let parent = unsafe {
@@ -2575,7 +2576,7 @@ mod tray_grid {
         let (mut state, clicks) = tray_state(spec);
         state.hwnd = parent;
         let ptr: *mut FlyoutState<'static> = &raw mut *state;
-        unsafe { SetWindowLongPtrW(parent, GWLP_USERDATA, ptr as isize) };
+        set_window_long_ptr(parent, GWLP_USERDATA, ptr as isize);
         {
             let state = unsafe { &mut *ptr };
             state
@@ -2584,7 +2585,7 @@ mod tray_grid {
             run(state, &clicks);
         }
         unsafe {
-            SetWindowLongPtrW(parent, GWLP_USERDATA, 0);
+            set_window_long_ptr(parent, GWLP_USERDATA, 0);
             DestroyWindow(parent);
         }
     }

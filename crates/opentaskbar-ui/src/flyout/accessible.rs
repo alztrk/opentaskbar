@@ -7,12 +7,13 @@
 //! pointer and keyboard handling.
 use super::model::{TrayTargetKey, tray_target_id, tray_target_key};
 use crate::flyout::*;
+use opentaskbar_platform::win32_helpers::set_window_long_ptr;
 use windows_sys::Win32::Graphics::Gdi::ValidateRect;
 use windows_sys::Win32::UI::Accessibility::NotifyWinEvent;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    BM_CLICK, EVENT_OBJECT_FOCUS, GWLP_ID, GetDlgItem, HTTRANSPARENT, OBJID_CLIENT,
-    SetWindowLongPtrW, SetWindowTextW, WM_APP, WM_NCHITTEST, WS_CHILD, WS_VISIBLE,
+    BM_CLICK, EVENT_OBJECT_FOCUS, GWLP_ID, GetDlgItem, HTTRANSPARENT, OBJID_CLIENT, SetWindowTextW,
+    WM_APP, WM_NCHITTEST, WS_CHILD, WS_VISIBLE,
 };
 
 /// Posted to the flyout when assistive technology invokes an element; `wparam`
@@ -117,7 +118,7 @@ impl AccessibleItems {
                         SetWindowTextW(child, text.as_ptr());
                     }
                     if item.id != id {
-                        SetWindowLongPtrW(child, GWLP_ID, id as isize);
+                        set_window_long_ptr(child, GWLP_ID, id as isize);
                     }
                     SetWindowPos(
                         child,
