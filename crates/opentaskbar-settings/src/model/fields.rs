@@ -597,23 +597,23 @@ impl SettingsView {
                 info,
                 None,
                 std::rc::Rc::new(move |action, _, _, app| {
-                    let direction = match action {
-                        SemanticAction::Increment => Some(1),
-                        SemanticAction::Decrement => Some(-1),
-                        SemanticAction::SetValue(value) if value.is_finite() => None,
+                    enum Request {
+                        Step(i32),
+                        Set(i32),
+                    }
+                    let request = match action {
+                        SemanticAction::Increment => Request::Step(1),
+                        SemanticAction::Decrement => Request::Step(-1),
+                        SemanticAction::SetValue(value) if value.is_finite() => {
+                            Request::Set(value.round().clamp(f64::from(min), f64::from(max)) as i32)
+                        }
                         SemanticAction::SetValue(_) => return Err(ActionError::InvalidValue),
                         _ => return Err(ActionError::Unsupported),
                     };
-                    let target = match action {
-                        SemanticAction::SetValue(value) => {
-                            value.round().clamp(f64::from(min), f64::from(max)) as i32
-                        }
-                        _ => 0,
-                    };
                     let (read, write) = (read.clone(), write.clone());
                     entity
-                        .update(app, move |this, cx| match direction {
-                            Some(direction) => {
+                        .update(app, move |this, cx| match request {
+                            Request::Step(direction) => {
                                 this.begin_stepper_repeat(
                                     min,
                                     max,
@@ -626,7 +626,7 @@ impl SettingsView {
                                 );
                                 this.end_stepper_repeat(cx);
                             }
-                            None => {
+                            Request::Set(target) => {
                                 if this.stepper_edit.is_some() && !this.commit_stepper_edit(cx) {
                                     return;
                                 }
