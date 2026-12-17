@@ -4,6 +4,10 @@
 //! This is an STA-only drop target owned by the dock UI thread. The COM callback never
 //! borrows DockState (OLE can pump nested messages); it posts a bounded file snapshot
 //! back to the normal dock window procedure instead.
+// The `windows` `#[implement]` expansion emits `inline(always)` and reference-to-pointer
+// casts in generated code; item-level `#[allow]` attributes are not propagated into it.
+#![allow(clippy::inline_always, clippy::ref_as_ptr)]
+
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{LazyLock, Mutex};
@@ -22,7 +26,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 pub(crate) const WM_APP_EXTERNAL_FILE_DROP: u32 = WM_APP + 0x7B;
 const MAX_DROP_FILES: u32 = 64;
 const MAX_DROP_QUEUE_PER_WINDOW: usize = 4;
-const MAX_PATH_CHARS: usize = 32_767;
+const MAX_PATH_CHARS: usize = opentaskbar_core::local_widget_data::MAX_FILE_PATH_CHARS;
 
 pub(crate) struct FileDrop {
     pub files: Vec<String>,
@@ -47,19 +51,21 @@ fn read_paths(data: &IDataObject) -> windows::core::Result<Vec<String>> {
     // IDataObject owns the STGMEDIUM until ReleaseStgMedium. Never call
     // DragFinish here: that is only for a WM_DROPFILES-owned HDROP.
     let mut medium = unsafe { data.GetData(&file_format()) }?;
-    let hdrop = HDROP(unsafe { medium.u.hGlobal.0 });
     let mut paths = Vec::new();
-    if !hdrop.0.is_null() {
-        let count = unsafe { DragQueryFileW(hdrop, u32::MAX, None) }.min(MAX_DROP_FILES);
-        for index in 0..count {
-            let len = unsafe { DragQueryFileW(hdrop, index, None) } as usize;
-            if len == 0 || len > MAX_PATH_CHARS {
-                continue;
-            }
-            let mut wide = vec![0u16; len + 1];
-            let written = unsafe { DragQueryFileW(hdrop, index, Some(&mut wide)) } as usize;
-            if written != 0 && written <= len {
-                paths.push(String::from_utf16_lossy(&wide[..written]));
+    if medium.tymed == TYMED_HGLOBAL.0 as u32 {
+        let hdrop = HDROP(unsafe { medium.u.hGlobal.0 });
+        if !hdrop.0.is_null() {
+            let count = unsafe { DragQueryFileW(hdrop, u32::MAX, None) }.min(MAX_DROP_FILES);
+            for index in 0..count {
+                let len = unsafe { DragQueryFileW(hdrop, index, None) } as usize;
+                if len == 0 || len > MAX_PATH_CHARS {
+                    continue;
+                }
+                let mut wide = vec![0u16; len + 1];
+                let written = unsafe { DragQueryFileW(hdrop, index, Some(&mut wide)) } as usize;
+                if written != 0 && written <= len {
+                    paths.push(String::from_utf16_lossy(&wide[..written]));
+                }
             }
         }
     }
@@ -99,7 +105,12 @@ fn queue_drop(hwnd: usize, file_drop: FileDrop) -> bool {
         )
     } != 0;
     if !posted {
-        pending.remove(&hwnd);
+        // Drop only this undeliverable drop; older queued entries may already
+        // have a posted message in flight.
+        queue.pop_back();
+        if queue.is_empty() {
+            pending.remove(&hwnd);
+        }
     }
     posted
 }
@@ -113,8 +124,6 @@ pub(crate) fn take_pending(hwnd: usize) -> Vec<FileDrop> {
         .unwrap_or_default()
 }
 
-// The windows implement macro generates pointer casts and inline(always) methods.
-#[allow(clippy::ref_as_ptr, clippy::inline_always)]
 #[implement(IDropTarget)]
 struct DockDropTarget {
     hwnd: usize,
@@ -227,5 +236,25 @@ pub(crate) fn unregister(hwnd: usize) {
     let _ = unsafe { RevokeDragDrop(HWND(hwnd as *mut _)) };
     if let Ok(mut drops) = DROPS.lock() {
         drops.remove(&hwnd);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::allowed_effect;
+    use windows::Win32::System::Ole::{
+        DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DROPEFFECT_NONE,
+    };
+
+    #[test]
+    fn drop_effect_never_advertises_a_destructive_move() {
+        assert_eq!(allowed_effect(DROPEFFECT_COPY), DROPEFFECT_COPY);
+        assert_eq!(
+            allowed_effect(DROPEFFECT(DROPEFFECT_COPY.0 | DROPEFFECT_MOVE.0)),
+            DROPEFFECT_COPY
+        );
+        assert_eq!(allowed_effect(DROPEFFECT_MOVE), DROPEFFECT_NONE);
+        assert_eq!(allowed_effect(DROPEFFECT_LINK), DROPEFFECT_NONE);
+        assert_eq!(allowed_effect(DROPEFFECT_NONE), DROPEFFECT_NONE);
     }
 }

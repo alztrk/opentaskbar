@@ -48,7 +48,7 @@ pub(crate) use opentaskbar_ui::host::{
 use windows::Win32::Graphics::DirectComposition::{
     IDCompositionRectangleClip, IDCompositionSurface,
 };
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use windows_sys::Win32::Foundation::{
     CloseHandle, HANDLE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };

@@ -12,6 +12,20 @@ use crate::dock::*;
 /// lit phase. Windows flashes at the caret blink rate (530 ms by default).
 const ATTENTION_FLASH_PHASE_MAX: Duration = Duration::from_millis(1500);
 
+/// Whether a dropped path is an executable/shortcut launcher that can be pinned.
+/// Launchers are pinned instead of being passed to the hovered app for execution.
+fn is_pinnable_launcher(path: &str) -> bool {
+    let is_launcher = Path::new(path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("exe")
+                || ext.eq_ignore_ascii_case("lnk")
+                || ext.eq_ignore_ascii_case("url")
+        });
+    is_launcher && pins::pin_from_path(path).is_some()
+}
+
 /// Records a flash for `hwnd` (replacing any earlier entry) and bounds the list
 /// so several apps flashing at once cannot misattribute each other's redraws.
 fn record_attention_flash(flashes: &mut Vec<(usize, Instant)>, hwnd: usize, now: Instant) {
@@ -725,49 +739,58 @@ impl DockState {
 
         // External executables/shortcuts are meant to be pinned even when the
         // pointer is over an existing dock app. Only document/file drops open
-        // in the hovered app; never execute a dragged launcher by accident.
-        let all_launchers = files.iter().all(|path| {
-            let extension = Path::new(path).extension().and_then(|ext| ext.to_str());
-            matches!(extension, Some(ext)
-                if ext.eq_ignore_ascii_case("exe")
-                    || ext.eq_ignore_ascii_case("lnk")
-                    || ext.eq_ignore_ascii_case("url"))
-                && pins::pin_from_path(path).is_some()
-        });
-        if let Some(idx) = self.hovered_idx
-            && !all_launchers
+        // in the hovered app; a mixed drop still pins its launchers instead of
+        // passing them to the app as arguments.
+        let launcher_files: Vec<&String> = files
+            .iter()
+            .filter(|path| is_pinnable_launcher(path))
+            .collect();
+        let document_files: Vec<String> = files
+            .iter()
+            .filter(|path| !is_pinnable_launcher(path))
+            .cloned()
+            .collect();
+        let launched_documents = if let Some(idx) = self.hovered_idx
+            && !document_files.is_empty()
             && let Some(slot) = self.slots.get(idx)
         {
             let target = drop_launch_target(slot, &self.pins, &self.running_windows);
-            let args = layout::build_quoted_arguments(&files);
+            let args = layout::build_quoted_arguments(&document_files);
             pins::launch_with_args(target, args);
+            true
+        } else {
+            false
+        };
+        if launched_documents && launcher_files.is_empty() {
             return;
         }
 
         // Otherwise pin dropped executables and shortcuts to the dock, and pin
-        // dropped folders as individual folder stacks.
+        // dropped folders as individual folder stacks. When documents were
+        // already launched above, only the remaining launchers are pinned.
         let mut added = false;
         let mut stacks_added = false;
-        for path in files {
-            if Path::new(&path).is_dir() {
-                stacks_added |= layout::add_stack_folder(&mut self.settings.stack_folders, &path);
+        for path in &files {
+            if launched_documents && !is_pinnable_launcher(path) {
                 continue;
             }
-            let lower = path.to_lowercase();
-            if (lower.ends_with(".exe") || lower.ends_with(".lnk") || lower.ends_with(".url"))
-                && pins::pin_from_path(&path).is_some()
+            if Path::new(path).is_dir() {
+                stacks_added |= layout::add_stack_folder(&mut self.settings.stack_folders, path);
+                continue;
+            }
+            if is_pinnable_launcher(path)
                 && !self
                     .settings
                     .user_pinned_apps
                     .iter()
-                    .any(|p| pin_specs_match(p, &path))
+                    .any(|p| pin_specs_match(p, path))
             {
                 // Same identity rule as the context-menu toggle: a dropped
                 // exe must cancel a stale `.lnk` unpinned entry for the app.
                 self.settings
                     .user_unpinned_apps
-                    .retain(|p| !pin_specs_match(p, &path));
-                self.settings.user_pinned_apps.push(path);
+                    .retain(|p| !pin_specs_match(p, path));
+                self.settings.user_pinned_apps.push(path.clone());
                 added = true;
             }
         }
