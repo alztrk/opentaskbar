@@ -329,15 +329,18 @@ impl EntityInputHandler for SettingsView {
         let len = buf.encode_utf16().count();
         let start = range.start.min(len);
         let end = range.end.clamp(start, len);
-        if start != range.start || end != range.end {
-            *adjusted_range = Some(start..end);
+        // The platform range can split a surrogate pair; report the range that
+        // was actually read back so it never assumes it got more than it did.
+        let bytes = opentaskbar_ui::text_input::byte_range_for_utf16(buf, start..end);
+        let actual = opentaskbar_ui::text_input::utf16_index_for_byte(buf, bytes.start)
+            ..opentaskbar_ui::text_input::utf16_index_for_byte(buf, bytes.end);
+        if actual != range {
+            *adjusted_range = Some(actual.clone());
         }
         if field.is_secret() {
-            return Some("•".repeat(end.saturating_sub(start)));
+            return Some("•".repeat(actual.end.saturating_sub(actual.start)));
         }
-        let from = Self::byte_index_for_utf16(buf, start);
-        let to = Self::byte_index_for_utf16(buf, end);
-        Some(buf[from..to].to_owned())
+        Some(buf[bytes].to_owned())
     }
 
     fn selected_text_range(
@@ -1214,12 +1217,12 @@ impl Render for SettingsView {
         } else {
             t.surface
         };
-        let caret_byte = Self::byte_index_for_utf16(&self.search_text, self.search_selection.start);
-        let (text_before, text_after) = self.search_text.split_at(caret_byte);
-        let selected_text = &self.search_text[caret_byte
-            ..Self::byte_index_for_utf16(&self.search_text, self.search_selection.end)
-                .max(caret_byte)];
+        let (text_before, selected_text, text_after) = opentaskbar_ui::text_input::selection_slices(
+            &self.search_text,
+            self.search_selection.clone(),
+        );
         let has_selection = !selected_text.is_empty();
+        let caret_byte = text_before.len();
         let family = SharedString::from(if self.settings.ui_font_family.trim().is_empty() {
             fonts::native_ui_face().to_owned()
         } else {

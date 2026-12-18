@@ -22,10 +22,9 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, Context, EntityInputHandler, FocusHandle,
-    Focusable, InteractiveElement, KeyBinding, KeyDownEvent, MouseButton, ScrollAnchor,
-    ScrollHandle, SharedString, TitlebarOptions, UTF16Selection, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowOptions, actions, div, img, prelude::*,
-    pulsating_between, px, rgba, size,
+    InteractiveElement, KeyBinding, KeyDownEvent, MouseButton, ScrollAnchor, ScrollHandle,
+    SharedString, TitlebarOptions, UTF16Selection, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowOptions, actions, div, img, prelude::*, pulsating_between, px, rgba, size,
 };
 use opentaskbar_core::dynamic_island;
 use opentaskbar_core::hotkey;

@@ -6,12 +6,11 @@
 //! and paste are handled by the platform; the entity supplies the buffer via
 //! `EntityInputHandler`.
 //!
-//! Settings uses `Div::on_key_down` plus the pure [`apply_keystroke`] / [`clamp_numeric`]
-//! helpers so keystroke handling stays testable and consistent with the native C2
-//! `TextInput` flyout block. The shared editing primitives below ([`prev_grapheme_boundary`],
-//! [`next_grapheme_boundary`], [`selection_slices`], [`byte_range_for_utf16`]) are the one
-//! implementation every in-app field uses, so UTF-16 selections, clipping and grapheme
-//! deletion cannot drift between surfaces.
+//! The shared editing primitives below ([`prev_grapheme_boundary`],
+//! [`next_grapheme_boundary`], [`selection_slices`], [`byte_range_for_utf16`]) and the
+//! keystroke core behind `apply_keystroke_at` are the one implementation every in-app
+//! field uses (Settings key handlers and the native C2 `TextInput` flyout block), so
+//! UTF-16 selections, clipping and grapheme deletion cannot drift between surfaces.
 
 use std::ops::Range;
 
@@ -251,11 +250,26 @@ pub fn utf16_index_for_byte(text: &str, byte: usize) -> usize {
 
 /// Whether `ch` continues the grapheme cluster started by `previous`.
 ///
-/// A compact subset of UAX #29: combining marks and other extending code
-/// points in the common scripts, variation selectors, emoji modifiers/tags,
-/// ZWJ sequences and regional-indicator pairs. It never rewrites text; the
-/// answer only decides where an edit may split.
-fn extends_cluster(previous: char, ch: char) -> bool {
+/// A pragmatic subset of UAX #29 without Unicode property tables:
+/// - CRLF pairs, Hangul jamo/syllable sequences and regional-indicator flags
+///   are handled with their exact UAX #29 rules;
+/// - combining marks and other extending code points in the common scripts,
+///   variation selectors, emoji modifiers/tags, Thai/Lao SARA AM and ZWJ
+///   sequences are covered by explicit ranges.
+///
+/// `regional_run` is the number of consecutive regional indicators ending at
+/// `previous` (inclusive); flags pair up, so only an odd run joins.
+/// It never rewrites text; the answer only decides where an edit may split.
+fn continues_cluster(previous: char, ch: char, regional_run: usize) -> bool {
+    if previous == '\r' && ch == '\n' {
+        return true;
+    }
+    if is_regional_indicator(previous) && is_regional_indicator(ch) {
+        return regional_run % 2 == 1;
+    }
+    if hangul_continues(previous, ch) {
+        return true;
+    }
     if previous == '\u{200D}' {
         return true; // A ZWJ glues the following code point into the cluster.
     }
@@ -290,8 +304,8 @@ fn extends_cluster(previous: char, ch: char) -> bool {
             | '\u{0D00}'..='\u{0D03}' | '\u{0D3B}'..='\u{0D4D}' | '\u{0D57}'
             | '\u{0D62}'..='\u{0D63}'                 // Malayalam
             | '\u{0D81}'..='\u{0D83}' | '\u{0DCA}' | '\u{0DCF}'..='\u{0DDF}' // Sinhala
-            | '\u{0E31}' | '\u{0E34}'..='\u{0E3A}' | '\u{0E47}'..='\u{0E4E}' // Thai
-            | '\u{0EB1}' | '\u{0EB4}'..='\u{0EBC}' | '\u{0EC8}'..='\u{0ECD}' // Lao
+            | '\u{0E31}' | '\u{0E33}' | '\u{0E34}'..='\u{0E3A}' | '\u{0E47}'..='\u{0E4E}' // Thai
+            | '\u{0EB1}' | '\u{0EB3}' | '\u{0EB4}'..='\u{0EBC}' | '\u{0EC8}'..='\u{0ECD}' // Lao
             | '\u{0F18}'..='\u{0F19}' | '\u{0F35}' | '\u{0F37}' | '\u{0F39}'
             | '\u{0F3E}'..='\u{0F3F}' | '\u{0F71}'..='\u{0F84}'
             | '\u{0F86}'..='\u{0F87}'                 // Tibetan
@@ -335,55 +349,99 @@ fn extends_cluster(previous: char, ch: char) -> bool {
             | '\u{114B0}'..='\u{114BD}' | '\u{115AF}'..='\u{115B5}' // Newa/Siddham
             | '\u{1D165}'..='\u{1D169}' | '\u{1D16D}'..='\u{1D172}' // musical symbols
             | '\u{1E000}'..='\u{1E02A}'               // Glagolitic supplement
-    ) || (is_regional_indicator(previous) && is_regional_indicator(ch))
+    )
 }
 
 fn is_regional_indicator(ch: char) -> bool {
     matches!(ch, '\u{1F1E6}'..='\u{1F1FF}')
 }
 
+/// Hangul syllable class for UAX #29 cluster rules.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hangul {
+    /// Leading consonant jamo.
+    L,
+    /// Vowel jamo.
+    V,
+    /// Trailing consonant jamo.
+    T,
+    /// Precomposed syllable without a trailing consonant.
+    Lv,
+    /// Precomposed syllable with a trailing consonant.
+    Lvt,
+}
+
+fn hangul_class(ch: char) -> Option<Hangul> {
+    match ch as u32 {
+        0x1100..=0x115F | 0xA960..=0xA97C => Some(Hangul::L),
+        0x1160..=0x11A7 | 0xD7B0..=0xD7C6 => Some(Hangul::V),
+        0x11A8..=0x11FF | 0xD7CB..=0xD7FB => Some(Hangul::T),
+        0xAC00..=0xD7A3 => Some(if (ch as u32 - 0xAC00).is_multiple_of(28) {
+            Hangul::Lv
+        } else {
+            Hangul::Lvt
+        }),
+        _ => None,
+    }
+}
+
+/// UAX #29 Hangul rules: L × (L | V | LV | LVT), (LV | V) × (V | T), (LVT | T) × T.
+fn hangul_continues(previous: char, ch: char) -> bool {
+    let (Some(previous), Some(next)) = (hangul_class(previous), hangul_class(ch)) else {
+        return false;
+    };
+    matches!(
+        (previous, next),
+        (Hangul::L, Hangul::L | Hangul::V | Hangul::Lv | Hangul::Lvt)
+            | (Hangul::Lv | Hangul::V, Hangul::V | Hangul::T)
+            | (Hangul::Lvt | Hangul::T, Hangul::T)
+    )
+}
+
+/// Byte offsets where a grapheme cluster may start, including 0 and the end.
+fn grapheme_boundaries(text: &str) -> Vec<usize> {
+    let mut boundaries = Vec::with_capacity(text.len() + 1);
+    boundaries.push(0);
+    let mut previous = None;
+    let mut regional_run = 0_usize;
+    for (index, ch) in text.char_indices() {
+        if let Some(prev) = previous
+            && !continues_cluster(prev, ch, regional_run)
+        {
+            boundaries.push(index);
+        }
+        regional_run = if is_regional_indicator(ch) {
+            regional_run + 1
+        } else {
+            0
+        };
+        previous = Some(ch);
+    }
+    if boundaries.last() != Some(&text.len()) {
+        boundaries.push(text.len());
+    }
+    boundaries
+}
+
 /// Previous grapheme-cluster boundary before `byte` (clamped to 0).
 #[must_use]
 pub fn prev_grapheme_boundary(text: &str, byte: usize) -> usize {
-    let mut byte = byte.min(text.len());
-    while byte > 0 && !text.is_char_boundary(byte) {
-        byte -= 1;
-    }
-    let Some((start, first)) = text[..byte].char_indices().next_back() else {
-        return 0;
-    };
-    let mut boundary = start;
-    let mut cluster_char = first;
-    while let Some((prev_start, prev)) = text[..boundary].char_indices().next_back() {
-        if !extends_cluster(prev, cluster_char) {
-            break;
-        }
-        boundary = prev_start;
-        cluster_char = prev;
-    }
-    boundary
+    let byte = byte.min(text.len());
+    grapheme_boundaries(text)
+        .into_iter()
+        .rev()
+        .find(|&boundary| boundary < byte)
+        .unwrap_or(0)
 }
 
 /// Next grapheme-cluster boundary after `byte` (clamped to the text length).
 #[must_use]
 pub fn next_grapheme_boundary(text: &str, byte: usize) -> usize {
-    let mut byte = byte.min(text.len());
-    while byte < text.len() && !text.is_char_boundary(byte) {
-        byte += 1;
-    }
-    let Some(first) = text[byte..].chars().next() else {
-        return text.len();
-    };
-    let mut boundary = byte + first.len_utf8();
-    let mut cluster_char = first;
-    for ch in text[boundary..].chars() {
-        if !extends_cluster(cluster_char, ch) {
-            break;
-        }
-        boundary += ch.len_utf8();
-        cluster_char = ch;
-    }
-    boundary
+    let byte = byte.min(text.len());
+    grapheme_boundaries(text)
+        .into_iter()
+        .find(|&boundary| boundary > byte)
+        .unwrap_or(text.len())
 }
 
 /// Clamps a UTF-16 selection to `text`, keeping `start <= end`.
@@ -493,7 +551,7 @@ fn insert_char(buffer: &mut String, selection: &mut Range<usize>, ch: char, nume
     }
     let mut encoded = [0_u8; 4];
     buffer.replace_range(start..end, ch.encode_utf8(&mut encoded));
-    let caret = selection.start + ch.len_utf16();
+    let caret = utf16_index_for_byte(buffer, start + ch.len_utf8());
     *selection = caret..caret;
     true
 }

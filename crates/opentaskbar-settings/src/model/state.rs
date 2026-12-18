@@ -3,6 +3,7 @@
 #![allow(clippy::map_unwrap_or)]
 use crate::pages::weather::weather_picker_selection;
 use crate::*;
+use gpui::Focusable;
 
 enum SaveMode {
     Merge,
@@ -1107,29 +1108,39 @@ impl SettingsView {
     ) {
         use opentaskbar_ui::text_input as edit;
         let (text, selection) = self.text_field_ref(field);
-        let start = edit::byte_index_for_utf16(text, selection.start);
-        let end = edit::byte_index_for_utf16(text, selection.end).max(start);
+        let (sel_start, sel_end) = (
+            selection.start.min(selection.end),
+            selection.start.max(selection.end),
+        );
+        let start = edit::byte_index_for_utf16(text, sel_start);
+        let end = edit::byte_index_for_utf16(text, sel_end).max(start);
         let len = text.encode_utf16().count();
         let next = if extend {
-            // The selection anchor stays at the start; the end is the active edge.
-            let anchor = selection.start;
-            let active = match key {
-                "left" => edit::utf16_index_for_byte(text, edit::prev_grapheme_boundary(text, end)),
-                "right" => {
-                    edit::utf16_index_for_byte(text, edit::next_grapheme_boundary(text, end))
+            // Anchor the opposite edge and move the edge the key points at:
+            // repeated Shift+Left/Right keeps growing instead of collapsing
+            // onto the anchor after the first step.
+            match key {
+                "left" => {
+                    let active =
+                        edit::utf16_index_for_byte(text, edit::prev_grapheme_boundary(text, start));
+                    active..sel_end
                 }
-                "home" => 0,
-                "end" => len,
+                "right" => {
+                    let active =
+                        edit::utf16_index_for_byte(text, edit::next_grapheme_boundary(text, end));
+                    sel_start..active
+                }
+                "home" => 0..sel_end,
+                "end" => sel_start..len,
                 _ => return,
-            };
-            anchor.min(active)..anchor.max(active)
+            }
         } else {
             let caret = match key {
-                "left" if start != end => start,
+                "left" if start != end => sel_start,
                 "left" => {
                     edit::utf16_index_for_byte(text, edit::prev_grapheme_boundary(text, start))
                 }
-                "right" if start != end => end,
+                "right" if start != end => sel_end,
                 "right" => {
                     edit::utf16_index_for_byte(text, edit::next_grapheme_boundary(text, end))
                 }
