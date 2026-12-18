@@ -630,22 +630,27 @@ pub(crate) struct TimerSync {
 }
 
 impl TimerSync {
-    /// Attaches to the process-wide clock shared by every dock and returns the
-    /// current shared snapshot, so the caller can seed its mirror fields from it:
-    /// the first advance then sees `local == base` and never merges defaults over
-    /// a running stopwatch/countdown.
-    fn with_shared(shared: Arc<Mutex<SharedTimers>>) -> (Self, TimersSnapshot) {
-        let base = shared
+    /// Attaches to the process-wide clock shared by every dock. Once the clock
+    /// has been advanced by a dock (`last_advance` is set) the current snapshot
+    /// is returned so the caller can seed its mirror fields from it: the first
+    /// advance then sees `local == base` and never merges defaults over a
+    /// running stopwatch/countdown. Before that first advance the shared state
+    /// is still empty and seeding would overwrite the settings-derived
+    /// countdown default, so `None` is returned.
+    fn with_shared(shared: Arc<Mutex<SharedTimers>>) -> (Self, Option<TimersSnapshot>) {
+        let state = shared
             .lock()
-            .map(|state| state.state.clone())
-            .unwrap_or_default();
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let base = state.state.clone();
+        let snapshot = state.last_advance.map(|_| state.state.clone());
+        drop(state);
         (
             Self {
                 shared,
-                base: base.clone(),
+                base,
                 process_shared: true,
             },
-            base,
+            snapshot,
         )
     }
 
@@ -995,8 +1000,11 @@ impl WidgetRuntime {
         runtime.awake = awake::AwakeController::with_shared_session(Arc::clone(&shared.awake));
         let (timer_sync, timers) = TimerSync::with_shared(Arc::clone(&shared.timers));
         runtime.timer_sync = timer_sync;
-        // Seed the mirrors so they equal the sync base before the first tick.
-        runtime.apply_timers(timers);
+        // Seed the mirrors from live shared state only; the first dock keeps its
+        // settings-derived countdown default until it advances the clock.
+        if let Some(timers) = timers {
+            runtime.apply_timers(timers);
+        }
         runtime
     }
 }
