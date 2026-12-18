@@ -723,19 +723,11 @@ impl SettingsView {
         self.auto_save(cx);
     }
 
-    /// Opens the shared Brush Picker modal preloaded with the live color of `token_key`.
+    /// Opens the shared Brush Picker modal preloaded with the live brush of `token_key`.
     pub(crate) fn open_token_brush_picker(&mut self, token_key: &str, cx: &mut Context<Self>) {
         self.token_name = token_key.to_owned();
-        let resolved = ThemeManager::resolve(token_key)
-            .and_then(|val| opentaskbar_design::theme::token_rgba(&val))
-            .unwrap_or_else(|| {
-                let accent = opentaskbar_design::active_palette(self.is_dark()).accent;
-                TokenRgba::from_rgb(accent.0, accent.1, accent.2)
-            });
-        self.brush_mode = BrushMode::Solid;
-        self.brush_hsv = Hsv::from(resolved);
-        self.brush_alpha = resolved.a;
-        self.brush_hex = resolved.hex();
+        let value = ThemeManager::resolve(token_key);
+        self.load_brush_token(value.as_ref());
         self.open_brush_picker(BrushPickerTarget::ThemeToken, cx);
     }
 
@@ -746,7 +738,6 @@ impl SettingsView {
         match target {
             BrushPickerTarget::ThemeToken => {}
             BrushPickerTarget::BorderSurface(index) => {
-                self.brush_mode = BrushMode::Solid;
                 let existing = match index {
                     0 => self.settings.dock_border_color.as_deref(),
                     1 => self.settings.menu_border_color.as_deref(),
@@ -759,12 +750,9 @@ impl SettingsView {
                         let rgb = opentaskbar_design::active_palette(self.is_dark()).border_rgb;
                         opentaskbar_design::tokens::Rgba::from_rgb(rgb.0, rgb.1, rgb.2)
                     });
-                self.brush_hsv = Hsv::from(parsed);
-                self.brush_alpha = parsed.a;
-                self.brush_hex = parsed.hex();
+                self.load_brush_token(Some(&opentaskbar_design::tokens::TokenValue::Solid(parsed)));
             }
             BrushPickerTarget::ShellButton(kind) => {
-                self.brush_mode = BrushMode::Solid;
                 let existing = opentaskbar_ui::chip_spec::shell_button_color(&self.settings, kind);
                 // Start from the theme colour the button has while unset.
                 let parsed = existing.unwrap_or_else(|| {
@@ -776,12 +764,9 @@ impl SettingsView {
                     };
                     opentaskbar_design::tokens::Rgba::from_rgb(r, g, b)
                 });
-                self.brush_hsv = Hsv::from(parsed);
-                self.brush_alpha = parsed.a;
-                self.brush_hex = parsed.hex();
+                self.load_brush_token(Some(&opentaskbar_design::tokens::TokenValue::Solid(parsed)));
             }
             BrushPickerTarget::DynamicIslandBackground => {
-                self.brush_mode = BrushMode::Solid;
                 let parsed = self
                     .settings
                     .dynamic_island_background_hex()
@@ -790,9 +775,7 @@ impl SettingsView {
                         let rgb = opentaskbar_design::active_palette(self.is_dark()).dock_pill;
                         opentaskbar_design::tokens::Rgba::from_rgb(rgb.0, rgb.1, rgb.2)
                     });
-                self.brush_hsv = Hsv::from(parsed);
-                self.brush_alpha = parsed.a;
-                self.brush_hex = parsed.hex();
+                self.load_brush_token(Some(&opentaskbar_design::tokens::TokenValue::Solid(parsed)));
             }
         }
         self.brush_snapshot = Some((
