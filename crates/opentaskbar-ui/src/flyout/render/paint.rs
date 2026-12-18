@@ -3253,7 +3253,9 @@ impl FlyoutState<'_> {
                                     bat_l + fill_w,
                                     bar_t + bar_h,
                                     bar_h * 0.5,
-                                    interaction_accent,
+                                    // Battery level is status data, not an
+                                    // interaction accent.
+                                    d2d_rgba(pal.widget_blue, 1.0),
                                 );
                             }
                         }
@@ -6623,7 +6625,9 @@ impl FlyoutState<'_> {
                                         sf(9.5),
                                         DWRITE_FONT_WEIGHT_MEDIUM,
                                         TextAlign::Center,
-                                        interaction_accent,
+                                        // Precipitation is a data readout, not
+                                        // an interaction accent.
+                                        d2d_rgba(pal.widget_blue, 1.0),
                                         true,
                                     );
                                 }
