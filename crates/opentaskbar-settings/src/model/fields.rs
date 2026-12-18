@@ -352,6 +352,8 @@ impl SettingsView {
                     .items_center()
                     .justify_end()
                     .whitespace_nowrap()
+                    .text_ellipsis()
+                    .overflow_hidden()
                     .text_size(px(opentaskbar_design::fonts::scaled_size(
                         opentaskbar_design::tokens::TypeRole::Control
                             .spec()
