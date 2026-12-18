@@ -1943,7 +1943,7 @@ impl SettingsView {
         let saved = match result {
             Ok(saved) => saved,
             Err(err) => {
-                rollback_staged_secrets(&secrets);
+                self.rollback_staged_secrets(&secrets);
                 self.report_save_error(err, cx);
                 return;
             }
@@ -1984,7 +1984,7 @@ impl SettingsView {
             )
             .is_err()
             {
-                rollback_staged_secrets(&staged);
+                self.rollback_staged_secrets(&staged);
                 self.stock_market_key_status = Some(loc::t("ErrorAiUsageApiKey"));
                 return Err(());
             }
@@ -2012,13 +2012,30 @@ impl SettingsView {
                 )
             };
             if result.is_err() {
-                rollback_staged_secrets(&staged);
+                self.rollback_staged_secrets(&staged);
                 self.github_activity_key_status = Some(loc::t("ErrorAiUsageApiKey"));
                 return Err(());
             }
             staged.github_activity = true;
         }
         Ok(staged)
+    }
+
+    /// Puts the encrypted blobs replaced by a failed save back. A restore
+    /// failure is logged and shown on the owning row, because the credential
+    /// may now be missing.
+    fn rollback_staged_secrets(&mut self, staged: &StagedSecrets) {
+        for change in staged.rollbacks.iter().rev() {
+            let Err(error) = restore_secret_blob(change.key, change.previous.as_deref()) else {
+                continue;
+            };
+            opentaskbar_core::log::error(format!("Restoring a credential failed: {error}"));
+            if change.key == widgets::telemetry::STOCK_MARKET_API_KEY_SECRET {
+                self.stock_market_key_status = Some(loc::t("ErrorAiUsageApiKey"));
+            } else {
+                self.github_activity_key_status = Some(loc::t("ErrorAiUsageApiKey"));
+            }
+        }
     }
 
     /// Clears the inputs of the credential edits that were just saved.
@@ -2177,8 +2194,21 @@ fn replace_secret(
     value: Option<&str>,
     rollbacks: &mut Vec<SecretRollback>,
 ) -> Result<(), ()> {
-    let previous =
-        widgets::telemetry::secret_file_path(key).and_then(|path| std::fs::read(path).ok());
+    let Some(path) = widgets::telemetry::secret_file_path(key) else {
+        return Err(());
+    };
+    // A failed read must not look like "no previous credential": rollback
+    // would then clear a credential that still exists.
+    let previous = match std::fs::read(&path) {
+        Ok(contents) => Some(contents),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            opentaskbar_core::log::error(format!(
+                "Reading a stored credential before save failed: {error}"
+            ));
+            return Err(());
+        }
+    };
     let saved = match value {
         Some(value) => widgets::telemetry::save_dpapi_secret(key, value),
         None => widgets::telemetry::clear_dpapi_secret(key),
@@ -2190,21 +2220,20 @@ fn replace_secret(
     Ok(())
 }
 
-fn rollback_staged_secrets(staged: &StagedSecrets) {
-    for change in staged.rollbacks.iter().rev() {
-        // Drop the cached existence flag first, then put the encrypted blob back.
-        let _ = widgets::telemetry::clear_dpapi_secret(change.key);
-        let Some(previous) = change.previous.as_deref() else {
-            continue;
-        };
-        let Some(path) = widgets::telemetry::secret_file_path(change.key) else {
-            continue;
-        };
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let _ = std::fs::write(path, previous);
+fn restore_secret_blob(key: &str, previous: Option<&[u8]>) -> Result<(), String> {
+    // Drop the cached existence flag, then put the encrypted blob back.
+    if !widgets::telemetry::clear_dpapi_secret(key) {
+        return Err("the staged credential could not be removed".to_owned());
     }
+    let Some(previous) = previous else {
+        return Ok(());
+    };
+    let path = widgets::telemetry::secret_file_path(key)
+        .ok_or_else(|| "the credential path is invalid".to_owned())?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(path, previous).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

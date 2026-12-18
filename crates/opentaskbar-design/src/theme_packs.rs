@@ -904,7 +904,10 @@ fn write_file_atomic(path: &Path, contents: &str) -> Result<(), String> {
 
 /// Writes the two files of a saved pack as one rollback-safe unit: the previous
 /// contents are captured first, and a failure of the second write restores the
-/// first instead of leaving a half-updated pack behind.
+/// first instead of leaving a half-updated pack behind. This is error-safe, not
+/// crash-atomic across both files: a process stop between the two replacements
+/// can leave one file new and one old (each file is replaced atomically and is
+/// never lost).
 fn write_pack_files(target: &Path, manifest_json: &str, widgets_json: &str) -> Result<(), String> {
     let manifest_path = target.join(MANIFEST_FILE_NAME);
     let widgets_path = target
@@ -914,7 +917,13 @@ fn write_pack_files(target: &Path, manifest_json: &str, widgets_json: &str) -> R
         fs::create_dir_all(parent).map_err(|e| format!("ErrorThemeInstall: {e}"))?;
     }
     // Both files are small and already bounded by the manifest size limits.
-    let previous_manifest = fs::read(&manifest_path).ok();
+    // Only a truly missing manifest may later be removed on rollback; an
+    // existing but unreadable one aborts before anything is written.
+    let previous_manifest = match fs::read(&manifest_path) {
+        Ok(contents) => Some(contents),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("ErrorThemeInstall: {error}")),
+    };
     write_file_atomic(&manifest_path, manifest_json)?;
     if let Err(error) = write_file_atomic(&widgets_path, widgets_json) {
         return Err(

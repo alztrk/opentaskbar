@@ -45,12 +45,19 @@ pub(crate) fn restore_overlay_focus(
 const THEME_STUDIO_SESSION: &str = "ThemeStudioSession";
 const THEME_STUDIO_COPY_SOURCE: &str = "copy_source";
 const THEME_STUDIO_NAME: &str = "custom_theme_name";
+/// Undo snapshot that the studio baseline replaced when it opened.
+const THEME_STUDIO_PRIOR: &str = "prior_snapshot";
 
 impl SettingsView {
     /// Records the draft the studio opened on. Closing the studio restores it;
     /// saving commits it. The snapshot also carries the studio session record
-    /// (copy source and name) so no extra view state is needed.
-    fn begin_theme_studio_session(&mut self, copy_source: Option<&str>) {
+    /// (copy source, name and the undo snapshot it displaced) so no extra view
+    /// state is needed.
+    pub(crate) fn begin_theme_studio_session(&mut self, copy_source: Option<&str>) {
+        if self.theme_studio_session().is_some() {
+            // An already open studio keeps its original baseline.
+            return;
+        }
         // A record can only linger here if a snapshot was restored outside the
         // studio; drop it so it can never be written to settings.json.
         self.settings.extra.remove(THEME_STUDIO_SESSION);
@@ -66,6 +73,14 @@ impl SettingsView {
             THEME_STUDIO_NAME.to_owned(),
             Value::String(self.custom_theme_name.clone()),
         );
+        // `theme_prev_snapshot` is also the one-level theme undo slot. Keep
+        // its previous value in the session so ending the studio restores it.
+        if let Some(mut prior) = self.theme_prev_snapshot.take() {
+            prior.extra.remove(THEME_STUDIO_SESSION);
+            if let Ok(value) = serde_json::to_value(&prior) {
+                session.insert(THEME_STUDIO_PRIOR.to_owned(), value);
+            }
+        }
         snapshot
             .extra
             .insert(THEME_STUDIO_SESSION.to_owned(), Value::Object(session));
@@ -98,6 +113,10 @@ impl SettingsView {
             self.theme_prev_snapshot = Some(snapshot);
             return false;
         };
+        // Put back the undo snapshot the studio displaced when it opened.
+        self.theme_prev_snapshot = session
+            .get(THEME_STUDIO_PRIOR)
+            .and_then(|value| serde_json::from_value::<DockSettings>(value.clone()).ok());
         if !restore {
             return true;
         }
@@ -131,6 +150,16 @@ impl SettingsView {
             .set_offset(gpui::point(px(0.0), px(0.0)));
         self.custom_theme_name_focus.focus(window, cx);
         cx.notify();
+    }
+
+    /// Opens the studio from a path without a window (search navigation); the
+    /// next render reconciles focus. Still starts the session so closing the
+    /// studio rolls its edits back.
+    pub(crate) fn open_theme_studio_without_focus(&mut self) {
+        self.begin_theme_studio_session(None);
+        self.theme_studio_open = true;
+        self.theme_studio_scroll
+            .set_offset(gpui::point(px(0.0), px(0.0)));
     }
 
     pub(crate) fn open_theme_studio(
