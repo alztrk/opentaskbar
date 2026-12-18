@@ -2587,15 +2587,26 @@ fn destroy_child(owner: HWND, child: HWND) {
 /// only touched when a value changed. Items that leave the visible set are
 /// destroyed, so the pool never exceeds the number of elements the dock can
 /// show at once.
+/// Stable cache key of a localized dock control name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum LocaleNameKey {
+    Widget(&'static str),
+    TrayButton,
+    RecycleBin,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct DockAccessibleElements {
     items: Vec<AccessibleItem>,
-    /// Localized widget names keyed by widget id, with the language they were
-    /// resolved for. Widget ids come from the dock's visual set, so the map
-    /// stays bounded; a language switch replaces the entries instead of
-    /// growing it, and an unchanged chip costs neither a lookup nor an
-    /// allocation per painted frame.
-    widget_names: HashMap<&'static str, (&'static str, String)>,
+    /// Localized names of the fixed controls and built-in widget chips, each
+    /// with the language it was resolved for. Keys come from the dock's visual
+    /// set, so the map stays bounded; a language switch replaces entries, and
+    /// an unchanged element costs one hash lookup per painted frame but no
+    /// registry call and no allocation.
+    locale_names: HashMap<LocaleNameKey, (&'static str, String)>,
+    /// Widget ids the locale cache was last synced with. A rebuilt widget
+    /// strip drops cached widget names so removed chips cannot keep entries.
+    widget_ids: Vec<&'static str>,
     last_token: usize,
 }
 
@@ -2648,28 +2659,66 @@ impl DockAccessibleElements {
         }
     }
 
-    /// Widget chip with its localized name resolved through the per-language
-    /// cache; the registry is only consulted when the language or widget set
-    /// changed.
-    fn want_widget(&mut self, owner: HWND, key: &str, id: &'static str, rect: ClientRect) {
-        let language = loc::language();
+    /// Localized element name resolved through the per-language cache. Custom
+    /// widget names are not cached: a manifest can rename one in place and
+    /// there is no registry revision to key the cache on, so only names that
+    /// are fixed per language are reused.
+    fn want_localized(
+        &mut self,
+        owner: HWND,
+        key: &str,
+        kind: DockAccessibleKind,
+        name_key: LocaleNameKey,
+        language: &'static str,
+        rect: ClientRect,
+    ) {
+        if let LocaleNameKey::Widget(id) = name_key
+            && crate::widgets::custom_widgets::is_custom(id)
+        {
+            let name = crate::widgets::widget_name(id);
+            Self::want_in(
+                &mut self.items,
+                &mut self.last_token,
+                owner,
+                key,
+                kind,
+                &name,
+                rect,
+            );
+            return;
+        }
         let entry = self
-            .widget_names
-            .entry(id)
+            .locale_names
+            .entry(name_key)
             .or_insert_with(|| (language, String::new()));
         if entry.0 != language || entry.1.is_empty() {
             entry.0 = language;
-            entry.1 = crate::widgets::widget_name(id);
+            entry.1 = match name_key {
+                LocaleNameKey::Widget(id) => crate::widgets::widget_name(id),
+                LocaleNameKey::TrayButton => loc::t("TrayApps"),
+                LocaleNameKey::RecycleBin => loc::t("RecycleBin"),
+            };
         }
         Self::want_in(
             &mut self.items,
             &mut self.last_token,
             owner,
             key,
-            DockAccessibleKind::Widget,
+            kind,
             &entry.1,
             rect,
         );
+    }
+
+    /// Drops cached widget names when the widget strip was rebuilt.
+    fn sync_widget_ids(&mut self, current: impl Iterator<Item = &'static str> + Clone) {
+        if self.widget_ids.iter().copied().eq(current.clone()) {
+            return;
+        }
+        self.widget_ids.clear();
+        self.widget_ids.extend(current);
+        self.locale_names
+            .retain(|key, _| !matches!(key, LocaleNameKey::Widget(_)));
     }
 
     fn finish(&mut self, owner: HWND, shown: bool) {
@@ -2798,6 +2847,7 @@ impl DockState {
         let (cross_start, cross_end) = axis.cross_span(pill);
         let base = self.size_profile().cell;
         let dpi = self.dpi;
+        let language = loc::language();
         // Shell centers run layout methods on the whole dock, so resolve them
         // before the pool borrow.
         let mut shells = [None; ShellButton::ALL.len()];
@@ -2814,6 +2864,7 @@ impl DockState {
             .then(|| self.tray_button_rect_in(cells, pill))
             .flatten();
         let mut pool = self.accessible.borrow_mut();
+        pool.sync_widget_ids(self.widget_visuals.iter().map(|widget| widget.id));
         pool.begin();
         for cell in cells {
             let (start, end) = axis.main_span(cell.rect);
@@ -2885,10 +2936,12 @@ impl DockState {
                     }
                     let (widget_cross_start, widget_cross_end) = axis.cross_span(cell.rect);
                     let rect = axis.rect(start, widget_cross_start, end, widget_cross_end);
-                    pool.want_widget(
+                    pool.want_localized(
                         hwnd,
                         &widget.order_token,
-                        widget.id,
+                        DockAccessibleKind::Widget,
+                        LocaleNameKey::Widget(widget.id),
+                        language,
                         client_px_rect(rect, dpi),
                     );
                 }
@@ -2920,11 +2973,12 @@ impl DockState {
             let end = end.min(sm.vp_right);
             if end - start > 0.5 {
                 let (button_cross_start, button_cross_end) = axis.cross_span(tray);
-                pool.want(
+                pool.want_localized(
                     hwnd,
                     "tray-overflow",
                     DockAccessibleKind::TrayButton,
-                    &loc::t("TrayApps"),
+                    LocaleNameKey::TrayButton,
+                    language,
                     client_px_rect(
                         axis.rect(start, button_cross_start, end, button_cross_end),
                         dpi,
@@ -2970,11 +3024,12 @@ impl DockState {
             let end = end.min(sm.vp_right);
             if end - start > 0.5 {
                 let (bin_cross_start, bin_cross_end) = axis.cross_span(rect);
-                pool.want(
+                pool.want_localized(
                     hwnd,
                     "bin",
                     DockAccessibleKind::RecycleBin,
-                    &loc::t("RecycleBin"),
+                    LocaleNameKey::RecycleBin,
+                    language,
                     client_px_rect(axis.rect(start, bin_cross_start, end, bin_cross_end), dpi),
                 );
             }
