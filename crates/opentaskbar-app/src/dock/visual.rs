@@ -1756,6 +1756,138 @@ pub(super) fn dock_renders_no_widgets(
     light_strip || (is_secondary && !secondary_widgets)
 }
 
+/// Everything the dock's theme-dependent surfaces need, resolved once from the
+/// live theme snapshot.
+///
+/// Both the initial window setup (`DockState::new`) and every live theme
+/// rebuild (`rebuild_theme_surfaces`) consume this snapshot, so a cold start
+/// paints exactly what reloading the same settings would paint. There is no
+/// separate fixed colour tuple for the initial surfaces.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DockRenderSnapshot {
+    /// Final pill radius in DIPs (user override > theme token > profile, then
+    /// shrink for small docks and clamp to half the pill height).
+    pub(crate) radius: f32,
+    pub(crate) pill_rgb: design::Rgb,
+    pub(crate) bd_rgba: (u8, u8, u8, f32),
+    pub(crate) hover_rgba: (u8, u8, u8, f32),
+    pub(crate) press_rgba: (u8, u8, u8, f32),
+    pub(crate) div_rgba: (u8, u8, u8, f32),
+    pub(crate) dot_act_rgba: (u8, u8, u8, f32),
+    pub(crate) accent: design::Rgb,
+}
+
+impl DockRenderSnapshot {
+    /// Resolves the snapshot from the same inputs on every path.
+    ///
+    /// Colours keep the stock dock look until a token actually diverges from
+    /// the default palette; the radius follows explicit user styles first and
+    /// the theme-pack `DockRadius` only when the style is `Theme` and no
+    /// explicit radius is set.
+    pub(crate) fn resolve(
+        settings: &DockSettings,
+        is_dark: bool,
+        pill_h: f32,
+        materials: &design::theme::SurfaceMaterials,
+    ) -> Self {
+        let tokens = &materials.tokens;
+        let themed_rgb = |key: &str, legacy: design::Rgb| -> design::Rgb {
+            tokens
+                .get(key)
+                .filter(|value| !design::theme::is_default_token(key, is_dark, value))
+                .and_then(design::theme::token_rgba)
+                .map(|color| (color.r, color.g, color.b))
+                .unwrap_or(legacy)
+        };
+        // Authored alpha modulates the role's stock alpha with one monotonic
+        // rule: 0 -> invisible, 255 -> the stock interaction weight. An opaque
+        // token therefore keeps today's look while a translucent one is not
+        // rounded up to it.
+        let themed_rgba =
+            |key: &str, legacy: design::Rgb, legacy_alpha: f32| -> (u8, u8, u8, f32) {
+                match tokens
+                    .get(key)
+                    .filter(|value| !design::theme::is_default_token(key, is_dark, value))
+                    .and_then(design::theme::token_rgba)
+                {
+                    Some(color) => (
+                        color.r,
+                        color.g,
+                        color.b,
+                        legacy_alpha * f32::from(color.a) / 255.0,
+                    ),
+                    None => (legacy.0, legacy.1, legacy.2, legacy_alpha),
+                }
+            };
+        let resolved_radius = design::shell_style::resolve_dock_corner_radius(settings, pill_h);
+        let radius = if settings.dock_corner_style != DockCornerStyle::Theme
+            || settings.dock_corner_radius.is_some()
+        {
+            resolved_radius
+        } else {
+            // Theme pack / editor `DockRadius` wins over the size profile.
+            dcomp::custom_token_radius(&["DockRadius"])
+                .or_else(|| {
+                    materials
+                        .radii
+                        .get("DockRadius")
+                        .map(|corner| corner.top_left as f32)
+                        .filter(|value| (*value - 20.0).abs() > 0.5) // stock reference radius
+                })
+                .map(|value| value.clamp(0.0, 32.0))
+                .unwrap_or(resolved_radius)
+        };
+        // Corners shrink with the dock and never exceed half its height.
+        let radius = (radius * layout::small_dock_factor(pill_h)).min(pill_h * 0.5);
+        let pill_rgb = design::theme::token_rgba(&materials.fill)
+            .map(|color| (color.r, color.g, color.b))
+            .unwrap_or_else(|| {
+                themed_rgb("DockMaterial", design::active_palette(is_dark).dock_pill)
+            });
+        let (bd_rgba, hover_rgba, press_rgba, div_rgba, dot_act_legacy) = if is_dark {
+            (
+                themed_rgba("DockBorderMaterial", (0xff, 0xff, 0xff), 0.11),
+                themed_rgba("WidgetCardHover", (0xff, 0xff, 0xff), 0.10),
+                themed_rgba("WidgetCardPressed", (0xff, 0xff, 0xff), 0.16),
+                themed_rgba("DockHighlight", (0xff, 0xff, 0xff), 0.14),
+                (0xff, 0xff, 0xff, 1.0),
+            )
+        } else {
+            (
+                themed_rgba("DockBorderMaterial", (0x18, 0x18, 0x1b), 0.11),
+                themed_rgba("WidgetCardHover", (0x18, 0x18, 0x1b), 0.07),
+                themed_rgba("WidgetCardPressed", (0x18, 0x18, 0x1b), 0.13),
+                themed_rgba("DockHighlight", (0x18, 0x18, 0x1b), 0.14),
+                (0x18, 0x18, 0x1b, 0.95),
+            )
+        };
+        let accent = themed_rgb("AccentBrush", design::active_palette(is_dark).accent);
+        // Running / active indicator dots follow `IndicatorBrush` and
+        // `IndicatorForegroundBrush` (or the accent) of an active theme pack.
+        let indicator_rgb = |keys: &[&str]| {
+            dcomp::custom_token_rgba(keys)
+                .map(|c| (c.r, c.g, c.b, (f32::from(c.a) / 255.0).max(0.55)))
+        };
+        let dot_run_theme = indicator_rgb(&["IndicatorBrush"]);
+        let dot_act_theme = indicator_rgb(&["IndicatorForegroundBrush", "AccentBrush"]);
+        let dot_act_rgba = if settings.active_indicator_style == ActiveIndicatorStyle::Dot {
+            dot_act_theme.or(dot_run_theme).unwrap_or(dot_act_legacy)
+        } else {
+            (accent.0, accent.1, accent.2, 1.0)
+        };
+        Self {
+            radius,
+            pill_rgb,
+            bd_rgba,
+            hover_rgba,
+            press_rgba,
+            div_rgba,
+            dot_act_rgba,
+            accent,
+        }
+    }
+}
+
 impl DockState {
     /// Dock background after OLED care triggers (see `effective_dock_background`).
     pub(crate) fn effective_background(&self) -> SurfaceBackground {
@@ -1828,59 +1960,12 @@ impl DockState {
 
         // The DComp dock used to ignore `ThemeManager` entirely: editor/pack changes
         // to DockMaterial, DockBorderMaterial, WidgetCard(Hover/Pressed), DockHighlight
-        // and DockRadius were invisible here. Resolve those materials now while
-        // keeping the stock dock look until a token actually diverges from default.
+        // and DockRadius were invisible here. One resolved snapshot now feeds every
+        // theme-dependent surface, shared with `DockState::new` so a cold start and a
+        // live rebuild can never resolve different values.
         let materials = design::theme::ThemeManager::materials(design::theme::SurfaceKind::Dock);
-        let tokens = &materials.tokens;
-        let themed_rgb = |key: &str, legacy: design::Rgb| -> design::Rgb {
-            tokens
-                .get(key)
-                .filter(|value| !design::theme::is_default_token(key, is_dark, value))
-                .and_then(design::theme::token_rgba)
-                .map(|color| (color.r, color.g, color.b))
-                .unwrap_or(legacy)
-        };
-        // Authored alpha modulates the role's stock alpha with one monotonic
-        // rule: 0 -> invisible, 255 -> the stock interaction weight. An opaque
-        // token therefore keeps today's look while a translucent one is not
-        // rounded up to it.
-        let themed_rgba =
-            |key: &str, legacy: design::Rgb, legacy_alpha: f32| -> (u8, u8, u8, f32) {
-                match tokens
-                    .get(key)
-                    .filter(|value| !design::theme::is_default_token(key, is_dark, value))
-                    .and_then(design::theme::token_rgba)
-                {
-                    Some(color) => (
-                        color.r,
-                        color.g,
-                        color.b,
-                        legacy_alpha * f32::from(color.a) / 255.0,
-                    ),
-                    None => (legacy.0, legacy.1, legacy.2, legacy_alpha),
-                }
-            };
-        let resolved_radius =
-            design::shell_style::resolve_dock_corner_radius(&self.settings, pill_h);
-        let radius = if self.settings.dock_corner_style != DockCornerStyle::Theme
-            || self.settings.dock_corner_radius.is_some()
-        {
-            resolved_radius
-        } else {
-            // Theme pack / editor `DockRadius` wins over the size profile.
-            dcomp::custom_token_radius(&["DockRadius"])
-                .or_else(|| {
-                    materials
-                        .radii
-                        .get("DockRadius")
-                        .map(|corner| corner.top_left as f32)
-                        .filter(|value| (*value - 20.0).abs() > 0.5) // stock reference radius
-                })
-                .map(|value| value.clamp(0.0, 32.0))
-                .unwrap_or(resolved_radius)
-        };
-        // Corners shrink with the dock and never exceed half its height.
-        let radius = (radius * layout::small_dock_factor(pill_h)).min(pill_h * 0.5);
+        let snapshot = DockRenderSnapshot::resolve(&self.settings, is_dark, pill_h, &materials);
+        let radius = snapshot.radius;
         self.pill_radius_dips = radius;
         // OLED care can force `TrueBlack` (low battery / Night Light triggers).
         let dock_background = if self.settings.dock_shell_style == DockShellStyle::Bare {
@@ -1888,43 +1973,16 @@ impl DockState {
         } else {
             self.effective_background()
         };
-        // Running / active indicator dots follow `IndicatorBrush` and
-        // `IndicatorForegroundBrush` (or the accent) of an active theme pack.
-        let indicator_rgb = |keys: &[&str]| {
-            dcomp::custom_token_rgba(keys)
-                .map(|c| (c.r, c.g, c.b, (f32::from(c.a) / 255.0).max(0.55)))
-        };
-        let dot_run_theme = indicator_rgb(&["IndicatorBrush"]);
-        let dot_act_theme = indicator_rgb(&["IndicatorForegroundBrush", "AccentBrush"]);
-        let pill_rgb = design::theme::token_rgba(&materials.fill)
-            .map(|color| (color.r, color.g, color.b))
-            .unwrap_or_else(|| {
-                themed_rgb("DockMaterial", design::active_palette(is_dark).dock_pill)
-            });
+        let pill_rgb = snapshot.pill_rgb;
         let rgba = |rgb: design::Rgb, alpha: f32| (rgb.0, rgb.1, rgb.2, alpha);
-        let (bd_rgb, hover_rgb, press_rgb, div_rgb, dot_act_rgb) = if is_dark {
-            (
-                themed_rgba("DockBorderMaterial", (0xff, 0xff, 0xff), 0.11),
-                themed_rgba("WidgetCardHover", (0xff, 0xff, 0xff), 0.10),
-                themed_rgba("WidgetCardPressed", (0xff, 0xff, 0xff), 0.16),
-                themed_rgba("DockHighlight", (0xff, 0xff, 0xff), 0.14),
-                (0xff, 0xff, 0xff, 1.0),
-            )
-        } else {
-            (
-                themed_rgba("DockBorderMaterial", (0x18, 0x18, 0x1b), 0.11),
-                themed_rgba("WidgetCardHover", (0x18, 0x18, 0x1b), 0.07),
-                themed_rgba("WidgetCardPressed", (0x18, 0x18, 0x1b), 0.13),
-                themed_rgba("DockHighlight", (0x18, 0x18, 0x1b), 0.14),
-                (0x18, 0x18, 0x1b, 0.95),
-            )
-        };
-        let accent = themed_rgb("AccentBrush", design::active_palette(is_dark).accent);
-        let dot_act_rgb = if self.settings.active_indicator_style == ActiveIndicatorStyle::Dot {
-            dot_act_theme.or(dot_run_theme).unwrap_or(dot_act_rgb)
-        } else {
-            rgba(accent, 1.0)
-        };
+        let (bd_rgb, hover_rgb, press_rgb, div_rgb, dot_act_rgb) = (
+            snapshot.bd_rgba,
+            snapshot.hover_rgba,
+            snapshot.press_rgba,
+            snapshot.div_rgba,
+            snapshot.dot_act_rgba,
+        );
+        let accent = snapshot.accent;
 
         let mut glass_cfg = design::spatial_glass::SpatialGlassConfig::from_settings(
             &self.settings,

@@ -345,6 +345,38 @@ pub fn alpha_from_opacity(opacity: f64) -> u8 {
     (clamp_opacity(opacity) * 255.0).round() as u8
 }
 
+/// Dimming layer behind a modal, ordered by how the surfaces can stack.
+///
+/// One authoritative policy for the scrim alpha of each modal layer; consumers
+/// pass the layer to their scrim helper instead of hardcoding a literal. The
+/// scrim only isolates the dialog from the page - it is never the dialog's own
+/// fill and never a text background. See DESIGN_SYSTEM.md §8.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModalScrim {
+    /// Brush picker (`0x78`): the top-most layer, can open over the studio.
+    Picker,
+    /// Widget and email editor panels (`0x99`).
+    Panel,
+    /// Theme Studio over the settings page (`0xc0`).
+    Studio,
+}
+
+impl ModalScrim {
+    /// The composite of a modal's background material over its scrim must stay
+    /// at least this opaque; a thinner material lets page content carry through
+    /// the card and fight its opaque ink and focus ring.
+    pub const MIN_MATERIAL_COMPOSITE_ALPHA: f32 = 0.75;
+
+    /// Alpha of the scrim for this layer. Fixed per surface, not cumulative.
+    pub const fn alpha(self) -> u8 {
+        match self {
+            Self::Picker => 0x78,
+            Self::Panel => 0x99,
+            Self::Studio => 0xc0,
+        }
+    }
+}
+
 /// Named colours accepted by `ColorConverter` (the subset used by reference themes).
 pub fn named_color(text: &str) -> Option<Rgba> {
     let rgb = |r, g, b| Rgba::from_rgb(r, g, b);
@@ -438,6 +470,27 @@ impl CornerRadius {
             bottom_right: lerp(self.bottom_right, target.bottom_right),
             bottom_left: lerp(self.bottom_left, target.bottom_left),
         }
+    }
+
+    /// Whether one uniform rounded-rect primitive can draw this shape exactly.
+    ///
+    /// Direct2D's `D2D1_ROUNDED_RECT` carries a single radius; DirectComposition
+    /// rectangle clips can express every corner independently. Consumers that
+    /// only have the former must not claim asymmetric tokens are fully supported.
+    pub const fn is_uniform(self) -> bool {
+        self.top_left == self.top_right
+            && self.top_left == self.bottom_right
+            && self.top_left == self.bottom_left
+    }
+
+    /// The single corner value a uniform-radius consumer draws.
+    ///
+    /// Top-left is the historical representative documented by the dock
+    /// renderer. It is deliberately not an average: asymmetric corners are
+    /// authored for corner-capable geometry and a uniform fallback must stay
+    /// one of the authored values.
+    pub const fn representative(self) -> i32 {
+        self.top_left
     }
 }
 
@@ -647,13 +700,33 @@ pub fn theme_to_picker_angle(angle_deg: f64) -> f64 {
 /// How much of a brush a token role can actually render.
 ///
 /// The theme layer stores complete brushes for every role (solid, linear and
-/// radial gradients); this policy only says what the renderers consume.
+/// radial gradients); this policy only says what the renderers consume. There
+/// are exactly two levels, and every consumer is assigned one of them:
+///
+/// - [`Self::FullGradient`]: the complete stop list and direction reach a
+///   gradient-capable renderer (today: the dock's Direct2D Windows logo for
+///   `WindowsLogoBrush`, through `themed_windows_logo_stops`).
+/// - [`Self::RepresentativeColor`]: the consumer paints one RGBA - the first
+///   authored stop through `theme::token_rgba`. This covers DirectComposition
+///   colour tuples (dock pill/chrome, widget chips), GDI/Direct2D solid fills
+///   (menu/flyout/popup chrome), the Settings `UiTheme`/PlainUI bridge and the
+///   dock palette aliases. Gradient stops are still kept in the theme data.
+///
+/// Theme-editor previews are not part of this policy: they can paint a
+/// gradient swatch and must show the full stored brush.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BrushSupport {
     /// The complete stop list and direction reach a gradient-capable renderer.
     FullGradient,
     /// Only one representative colour is rendered (`theme::token_rgba`).
     RepresentativeColor,
+}
+
+impl BrushSupport {
+    /// Whether this consumer can draw the complete gradient.
+    pub const fn renders_full_gradient(self) -> bool {
+        matches!(self, Self::FullGradient)
+    }
 }
 
 /// The single policy for which token roles render full gradients.
