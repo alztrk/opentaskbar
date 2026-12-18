@@ -215,6 +215,13 @@ impl ThemeState {
     }
 
     fn resolve(&self, key: &str) -> Option<&TokenValue> {
+        // Dock chrome hidden by `DockBackgroundMode = None` resolves as
+        // explicitly transparent in every layer-consuming path (materials,
+        // editor snapshot, custom tokens) instead of leaking the authored
+        // brush of a lower layer.
+        if self.dock_chrome_suppressed(key) {
+            return Some(transparent_token());
+        }
         self.layers()
             .into_iter()
             .rev()
@@ -235,7 +242,10 @@ impl ThemeState {
     /// priority). Layer precedence wins over alias order: all keys of a
     /// higher layer are considered before any key of a lower layer, so a
     /// manual override of the second alias beats a pack value of the first.
+    /// A suppressed dock-chrome key falls through to the next alias; a group
+    /// whose every candidate is suppressed resolves as transparent.
     fn resolve_alias_in(&self, layers: &[&TokenMap], keys: &[&str]) -> Option<TokenValue> {
+        let mut suppressed = false;
         for layer in layers.iter().rev() {
             for key in keys {
                 let Some(value) = layer.get(*key) else {
@@ -244,12 +254,13 @@ impl ThemeState {
                 // `DockBackgroundMode = None` removes dock chrome whichever
                 // layer authored the border/highlight; see `dock_chrome_suppressed`.
                 if self.dock_chrome_suppressed(key) {
-                    return Some(transparent());
+                    suppressed = true;
+                    continue;
                 }
                 return Some(value.clone());
             }
         }
-        None
+        suppressed.then(transparent)
     }
 
     /// Dock chrome keys that `DockBackgroundMode = None` removes.
@@ -269,9 +280,6 @@ impl ThemeState {
     }
 
     fn brush(&self, key: &str) -> TokenValue {
-        if self.dock_chrome_suppressed(key) {
-            return transparent();
-        }
         self.resolve(key)
             .cloned()
             .unwrap_or(TokenValue::Solid(Rgba::from_rgb(24, 28, 36)))
@@ -280,6 +288,9 @@ impl ThemeState {
     fn material_source(&self, key: &str) -> TokenValue {
         // Material keys can be overridden by packs via widgets/pack.json or by the
         // theme editor; the editor is the highest layer and wins for its keys.
+        if self.dock_chrome_suppressed(key) {
+            return transparent();
+        }
         self.overrides
             .get(key)
             .or_else(|| self.pack.get(key))
@@ -306,13 +317,11 @@ impl ThemeState {
 
     /// Every reference editor token, resolved through the real layer stack. This is the
     /// snapshot handed to GPUI/DComp consumers via `ThemeManager::materials`.
+    /// Uses [`Self::brush`] so `DockBackgroundMode = None` is reflected here too.
     fn editor_tokens(&self) -> TokenMap {
         super::tokens::EDITOR_TOKENS
             .iter()
-            .filter_map(|token| {
-                self.resolve(token.key)
-                    .map(|v| (token.key.to_owned(), v.clone()))
-            })
+            .map(|token| (token.key.to_owned(), self.brush(token.key)))
             .collect()
     }
 
@@ -476,6 +485,14 @@ fn scaled_alpha(opacity: f64) -> u8 {
 
 fn transparent() -> TokenValue {
     TokenValue::Solid(Rgba::new(0, 0, 0, 0))
+}
+
+/// Shared transparent token for suppressed dock chrome. A reference keeps
+/// [`ThemeState::resolve`]'s borrowed signature while distinguishing an
+/// explicitly transparent result from a missing token.
+fn transparent_token() -> &'static TokenValue {
+    static TRANSPARENT: TokenValue = TokenValue::Solid(Rgba::new(0, 0, 0, 0));
+    &TRANSPARENT
 }
 
 /// Clamps an opacity into `0.0..=1.0`; non-finite values mean "no surface".
@@ -1140,12 +1157,8 @@ pub fn has_active_theme_customization() -> bool {
     !state.pack.is_empty() || !state.overrides.is_empty()
 }
 
-/// General border fallbacks for a glass rim when the role-specific rim token
-/// is not authored. The role's own border key (see [`SurfaceRole`]) always
-/// wins first; these only keep a resolved surface tint from pairing with no
-/// rim at all. `WidgetCardStroke` is the widget-card hairline, `StrokeSubtle`
-/// the neutral one.
-const RIM_FALLBACK_KEYS: [&str; 2] = ["StrokeSubtle", "WidgetCardStroke"];
+/// Neutral border token tried after a role-specific glass rim.
+const RIM_FALLBACK_TOKEN: &str = "StrokeSubtle";
 
 /// Resolves `(surface_tint_rgb, rim_rgb)` for Clear Crystal `SpatialGlass` when
 /// a theme pack or manual token override is active. Returns `(None, None)` when
@@ -1156,9 +1169,9 @@ const RIM_FALLBACK_KEYS: [&str; 2] = ["StrokeSubtle", "WidgetCardStroke"];
 /// `WidgetIsland`, and an explicitly transparent value yields `None` instead of
 /// falling through to a lower layer.
 ///
-/// A resolved surface tint always gets a rim: when `rim_token` is not authored
-/// the documented border ladder ([`RIM_FALLBACK_KEYS`], then the surface colour
-/// itself) is used. An authored but transparent rim stays `None` on purpose.
+/// A resolved surface tint always gets a rim: the role-specific `rim_token`
+/// first, then [`RIM_FALLBACK_TOKEN`], then the stock palette border for the
+/// effective polarity. An authored but transparent rim stays `None` on purpose.
 pub fn theme_surface_tint(
     surface_token: &str,
     rim_token: &str,
@@ -1181,10 +1194,10 @@ pub fn theme_surface_tint(
         // An authored rim (even a transparent one) is authoritative.
         rgb_of(&state, rim_token)
     } else if surface_rgb.is_some() {
-        RIM_FALLBACK_KEYS
-            .iter()
-            .find_map(|key| rgb_of(&state, key))
-            .or(surface_rgb)
+        Some(rgb_of(&state, RIM_FALLBACK_TOKEN).unwrap_or_else(|| {
+            let is_dark = matches!(state.effective, AppTheme::Dark);
+            palette(is_dark).border_rgb
+        }))
     } else {
         None
     };

@@ -194,7 +194,10 @@ impl<'a> TeamBPaintCtx<'a> {
             btn_hover_bg: d2d_rgba(pal.hover, 1.0),
             card_r: sf(10.0),
             pill_r: sf(8.0),
-            blue: pal.widget_blue,
+            // General flyout interaction follows the theme accent; `WidgetBlue`
+            // stays a widget/chart series role instead of redefining buttons,
+            // selection and focus.
+            blue: pal.accent,
             mint: pal.success,
             amber: pal.warning,
             palette: *pal,
@@ -225,11 +228,16 @@ impl<'a> TeamBPaintCtx<'a> {
     }
 
     pub(crate) fn on_accent_fg(&self) -> D2D1_COLOR_F {
-        if self.is_dark {
-            d2d_rgba(self.palette.canvas, 1.0)
-        } else {
-            d2d_rgba((0xff, 0xff, 0xff), 1.0)
-        }
+        // Contrast against the fill that is actually painted instead of a
+        // fixed canvas/white pair; an authored `AccentText` is honoured when
+        // it stays legible.
+        let accent = opentaskbar_design::tokens::Rgba::from_rgb(
+            self.palette.accent.0,
+            self.palette.accent.1,
+            self.palette.accent.2,
+        );
+        let fg = accent.best_foreground(opentaskbar_design::active_accent_text(), 4.5);
+        d2d_rgba((fg.r, fg.g, fg.b), 1.0)
     }
 
     fn create_stroke_style(&self, d2d: &DcD2d, round: bool) -> Option<ID2D1StrokeStyle> {

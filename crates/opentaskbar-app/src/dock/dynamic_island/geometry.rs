@@ -2586,18 +2586,17 @@ pub fn custom_island_rgb(settings: &DockSettings) -> Option<Rgb> {
         })
 }
 
-/// `(glass tint, rim)` for the island. `UseTheme` follows the active theme surface
-/// (`DockMaterial`/`DockBorderMaterial`, then `WidgetIsland`/`WidgetIslandStroke`);
+/// `(glass tint, rim)` for the island. `UseTheme` follows the active theme surface:
+/// Island-specific tokens resolve first per channel (`WidgetIsland`/`WidgetIslandStroke`),
+/// then the dock surface (`DockMaterial`/`DockBorderMaterial`) fills the gaps;
 /// otherwise the custom background colour tints the glass.
 pub fn island_theme_tint(settings: &DockSettings) -> (Option<Rgb>, Option<Rgb>) {
     if settings.dynamic_island_use_theme {
-        let (tint, rim) = design::theme::theme_surface_tint("DockMaterial", "DockBorderMaterial");
-        if tint.is_some() && rim.is_some() {
-            return (tint, rim);
-        }
         let (island_tint, island_rim) =
             design::theme::theme_surface_tint("WidgetIsland", "WidgetIslandStroke");
-        (tint.or(island_tint), rim.or(island_rim))
+        let (dock_tint, dock_rim) =
+            design::theme::theme_surface_tint("DockMaterial", "DockBorderMaterial");
+        (island_tint.or(dock_tint), island_rim.or(dock_rim))
     } else {
         (custom_island_rgb(settings), None)
     }

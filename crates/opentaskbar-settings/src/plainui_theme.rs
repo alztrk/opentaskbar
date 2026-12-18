@@ -23,14 +23,18 @@ struct ThemeSyncKey {
     /// The whole `UiTheme` participates in the cache key, so a new field can
     /// never be omitted from invalidation by accident.
     theme: UiTheme,
+    /// Polarity is kept because it is also the fallback when the painted ink
+    /// is invisible: it can change without any `UiTheme` field changing.
+    is_dark: bool,
     /// Global UI font scale is not part of `UiTheme` but changes every token.
     font_size_bits: u32,
 }
 
 impl ThemeSyncKey {
-    fn capture(t: &UiTheme) -> Self {
+    fn capture(t: &UiTheme, is_dark: bool) -> Self {
         Self {
             theme: *t,
+            is_dark,
             font_size_bits: fonts::font_size().to_bits(),
         }
     }
@@ -199,7 +203,7 @@ pub(crate) fn from_ui_theme(t: &UiTheme, is_dark: bool) -> Theme {
 }
 
 fn sync_global_theme_if_changed(t: &UiTheme, is_dark: bool) -> bool {
-    let key = ThemeSyncKey::capture(t);
+    let key = ThemeSyncKey::capture(t, is_dark);
     let unchanged = LAST_SYNCED_THEME.with(|cell| *cell.borrow() == Some(key));
     if unchanged {
         return false;

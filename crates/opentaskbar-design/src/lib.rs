@@ -152,14 +152,6 @@ pub fn parse_hex_rgb(value: &str) -> Option<Rgb> {
     Some((color.r, color.g, color.b))
 }
 
-pub fn palette_with_border(is_dark: bool, border: Option<Rgb>) -> Palette {
-    let mut p = palette(is_dark);
-    if let Some(rgb) = border {
-        p.border_rgb = rgb;
-    }
-    p
-}
-
 fn blend_over(fg: tokens::Rgba, bg: Rgb) -> Rgb {
     if fg.a == 255 {
         return (fg.r, fg.g, fg.b);
@@ -241,7 +233,10 @@ pub fn active_palette(is_dark: bool) -> Palette {
     if let Some(c) = custom_surface(&["DockMaterial"], p.canvas) {
         p.dock_pill = c;
     }
-    if let Some(c) = custom_rgb(&["DockBorderMaterial", "StrokeSubtle", "WidgetCardStroke"]) {
+    // General border role. The dock's own `DockBorderMaterial` is resolved by
+    // the dock role/material snapshot and must not repaint menu or settings
+    // chrome through the shared palette.
+    if let Some(c) = custom_rgb(&["StrokeSubtle", "WidgetCardStroke"]) {
         p.border_rgb = c;
     }
     if let Some(c) = custom_rgb(&["DockHighlight"]) {

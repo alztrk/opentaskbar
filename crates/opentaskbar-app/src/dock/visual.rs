@@ -1767,6 +1767,29 @@ impl DockState {
                 .map(|color| (color.r, color.g, color.b))
                 .unwrap_or(legacy)
         };
+        // Authored alpha is part of the token. A translucent token uses its own
+        // alpha; an opaque token keeps the renderer's stock alpha so a theme can
+        // still override only the hue without flattening interaction opacity.
+        let themed_rgba =
+            |key: &str, legacy: design::Rgb, legacy_alpha: f32| -> (u8, u8, u8, f32) {
+                match tokens
+                    .get(key)
+                    .filter(|value| !design::theme::is_default_token(key, is_dark, value))
+                    .and_then(design::theme::token_rgba)
+                {
+                    Some(color) => (
+                        color.r,
+                        color.g,
+                        color.b,
+                        if color.a < 255 {
+                            f32::from(color.a) / 255.0
+                        } else {
+                            legacy_alpha
+                        },
+                    ),
+                    None => (legacy.0, legacy.1, legacy.2, legacy_alpha),
+                }
+            };
         let resolved_radius =
             design::shell_style::resolve_dock_corner_radius(&self.settings, pill_h);
         let radius = if self.settings.dock_corner_style != DockCornerStyle::Theme
@@ -1811,18 +1834,18 @@ impl DockState {
         let rgba = |rgb: design::Rgb, alpha: f32| (rgb.0, rgb.1, rgb.2, alpha);
         let (bd_rgb, hover_rgb, press_rgb, div_rgb, dot_act_rgb) = if is_dark {
             (
-                rgba(themed_rgb("DockBorderMaterial", (0xff, 0xff, 0xff)), 0.11),
-                rgba(themed_rgb("WidgetCardHover", (0xff, 0xff, 0xff)), 0.10),
-                rgba(themed_rgb("WidgetCardPressed", (0xff, 0xff, 0xff)), 0.16),
-                rgba(themed_rgb("DockHighlight", (0xff, 0xff, 0xff)), 0.14),
+                themed_rgba("DockBorderMaterial", (0xff, 0xff, 0xff), 0.11),
+                themed_rgba("WidgetCardHover", (0xff, 0xff, 0xff), 0.10),
+                themed_rgba("WidgetCardPressed", (0xff, 0xff, 0xff), 0.16),
+                themed_rgba("DockHighlight", (0xff, 0xff, 0xff), 0.14),
                 (0xff, 0xff, 0xff, 1.0),
             )
         } else {
             (
-                rgba(themed_rgb("DockBorderMaterial", (0x18, 0x18, 0x1b)), 0.11),
-                rgba(themed_rgb("WidgetCardHover", (0x18, 0x18, 0x1b)), 0.07),
-                rgba(themed_rgb("WidgetCardPressed", (0x18, 0x18, 0x1b)), 0.13),
-                rgba(themed_rgb("DockHighlight", (0x18, 0x18, 0x1b)), 0.14),
+                themed_rgba("DockBorderMaterial", (0x18, 0x18, 0x1b), 0.11),
+                themed_rgba("WidgetCardHover", (0x18, 0x18, 0x1b), 0.07),
+                themed_rgba("WidgetCardPressed", (0x18, 0x18, 0x1b), 0.13),
+                themed_rgba("DockHighlight", (0x18, 0x18, 0x1b), 0.14),
                 (0x18, 0x18, 0x1b, 0.95),
             )
         };
