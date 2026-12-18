@@ -219,37 +219,7 @@ impl SettingsView {
             .into_iter()
             .partition(|pack| theme_packs::is_built_in(&pack.id));
 
-        let stock_pal = opentaskbar_design::palette(is_dark);
-        let win_accent = opentaskbar_design::windows_palette::read_for(is_dark)
-            .tokens()
-            .get("AccentBrush")
-            .and_then(opentaskbar_design::theme::token_rgba)
-            .unwrap_or_else(|| {
-                TokenRgba::from_rgb(stock_pal.accent.0, stock_pal.accent.1, stock_pal.accent.2)
-            });
-        let win_default_swatches = ThemePreviewSwatches {
-            surface: TokenRgba::from_rgb(
-                stock_pal.dock_pill.0,
-                stock_pal.dock_pill.1,
-                stock_pal.dock_pill.2,
-            ),
-            card: TokenRgba::from_rgb(
-                stock_pal.elevated.0,
-                stock_pal.elevated.1,
-                stock_pal.elevated.2,
-            ),
-            accent: win_accent,
-            text: TokenRgba::from_rgb(
-                stock_pal.text_primary.0,
-                stock_pal.text_primary.1,
-                stock_pal.text_primary.2,
-            ),
-            border: TokenRgba::from_rgb(
-                stock_pal.border_rgb.0,
-                stock_pal.border_rgb.1,
-                stock_pal.border_rgb.2,
-            ),
-        };
+        let win_default_swatches = theme_packs::preview_windows_swatches(effective_theme);
 
         let mut specs: Vec<ThemeCardSpec> =
             Vec::with_capacity(built_in_packs.len() + custom_packs.len() + 1);
