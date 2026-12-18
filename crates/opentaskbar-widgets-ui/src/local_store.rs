@@ -116,27 +116,33 @@ impl WriteQueue {
 /// Single writer thread for one [`JsonFile`]: drains the newest queued text and
 /// exits only once `stopping` is set with nothing left to write.
 fn run_writer(path: &Path, queue: &WriteQueue) {
-    let mut state = queue.lock();
     loop {
-        if let Some(text) = state.pending.take() {
-            state.writing = true;
-            drop(state);
-            let saved = write(path, &text);
-            state = queue.lock();
-            state.writing = false;
-            queue.changed.notify_all();
-            if let Err(error) = saved {
-                log::warn(format!("Saving {} failed: {error}", path.display()));
+        let text = {
+            let mut state = queue.lock();
+            loop {
+                if let Some(text) = state.pending.take() {
+                    state.writing = true;
+                    break text;
+                }
+                if state.stopping {
+                    return;
+                }
+                state = queue
+                    .changed
+                    .wait(state)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
             }
-            continue;
+        };
+        let saved = write(path, &text);
+        {
+            let mut state = queue.lock();
+            state.writing = false;
         }
-        if state.stopping {
-            return;
+        queue.changed.notify_all();
+        // Logged without the queue lock held so a slow logger never blocks saves.
+        if let Err(error) = saved {
+            log::warn(format!("Saving {} failed: {error}", path.display()));
         }
-        state = queue
-            .changed
-            .wait(state)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
     }
 }
 
