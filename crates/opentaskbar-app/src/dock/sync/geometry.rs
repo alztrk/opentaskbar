@@ -1196,6 +1196,9 @@ impl DockState {
             let main_size = main_end - main_start;
             last.rect = axis.rect(right - main_size, cross_start, right, cross_end);
         }
+        // Expose the settled cells: the accessible bridge reads the same
+        // geometry that painting and hit testing consume.
+        self.sync_accessible(frame, out);
     }
 
     pub(crate) fn widget_main_size(&self, widget: &WidgetVisual) -> f32 {
