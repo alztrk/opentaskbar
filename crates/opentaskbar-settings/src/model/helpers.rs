@@ -1275,12 +1275,11 @@ pub struct DisabledHintState<'a> {
     pub(crate) active_hint: Option<&'a str>,
 }
 
-/// One channel of the brush colour driven by a picker bar.
+/// One channel of the brush colour driven by a picker bar. Saturation and
+/// value are edited on the 2D SV field, not on a separate bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BrushComponent {
     Hue,
-    Saturation,
-    Value,
     Alpha,
 }
 
