@@ -8,6 +8,7 @@
 use super::model::{TrayTargetKey, tray_target_id, tray_target_key};
 use crate::flyout::*;
 use opentaskbar_platform::win32_helpers::set_window_long_ptr;
+use std::borrow::Cow;
 use windows_sys::Win32::Graphics::Gdi::ValidateRect;
 use windows_sys::Win32::UI::Accessibility::NotifyWinEvent;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
@@ -37,19 +38,44 @@ pub(crate) struct AccessibleItems {
 }
 
 /// Accessible name of the target `id`, or `None` when it gets no element.
-pub(crate) fn accessible_name(spec: &FlyoutSpec, id: u32) -> Option<&str> {
+pub(crate) fn accessible_name(spec: &FlyoutSpec, id: u32) -> Option<Cow<'_, str>> {
     spec.blocks.iter().find_map(|block| match block {
+        FlyoutBlock::AppRow {
+            id: row,
+            title,
+            pin_id,
+            pinned,
+            stop_id,
+            close_id,
+            ..
+        } => {
+            if *row == id {
+                Some(Cow::Borrowed(title.as_str()))
+            } else if *pin_id == id {
+                Some(Cow::Owned(loc::t(if *pinned {
+                    "UnpinTrayIcon"
+                } else {
+                    "PinTrayIcon"
+                })))
+            } else if *stop_id == Some(id) {
+                Some(Cow::Owned(loc::t("Terminate")))
+            } else if *close_id == Some(id) {
+                Some(Cow::Owned(loc::t("CloseWindow")))
+            } else {
+                None
+            }
+        }
         FlyoutBlock::TrayIconGrid(cells) => cells
             .iter()
             .find(|cell| cell.id == id)
-            .map(|cell| cell.name.as_str()),
+            .map(|cell| Cow::Borrowed(cell.name.as_str())),
         FlyoutBlock::HeaderAction {
             id: action, label, ..
-        } if *action == id => Some(label.as_str()),
+        } if *action == id => Some(Cow::Borrowed(label.as_str())),
         FlyoutBlock::ButtonBar(buttons) => buttons
             .iter()
             .find(|button| button.id == id)
-            .map(|button| button.label.as_str()),
+            .map(|button| Cow::Borrowed(button.label.as_str())),
         _ => None,
     })
 }
@@ -63,7 +89,7 @@ impl AccessibleItems {
     }
 
     /// Brings the child windows in line with the painted targets. Does nothing,
-    /// and allocates nothing, while names and positions are unchanged.
+    /// and touches no window, while names and positions are unchanged.
     pub(crate) fn sync(
         &mut self,
         hwnd: HWND,
@@ -96,7 +122,7 @@ impl AccessibleItems {
                 .all(|((id, key, name, rect), item)| {
                     id == item.id
                         && key == item.key.as_key()
-                        && name == item.name
+                        && name.as_ref() == item.name
                         && rect == item.rect
                 });
         if unchanged {
@@ -108,13 +134,13 @@ impl AccessibleItems {
                 .iter()
                 .position(|item| item.key.as_key() == key)
                 .map(|index| previous.swap_remove(index));
-            let text = wide(name);
+            let text = wide(&name);
             let (child, token) = if let Some(item) = reused {
                 let child = item.hwnd as HWND;
                 // SAFETY: `child` is a live child of this thread's flyout window and
                 // `text` is NUL-terminated for the duration of the calls.
                 unsafe {
-                    if item.name != name {
+                    if item.name != name.as_ref() {
                         SetWindowTextW(child, text.as_ptr());
                     }
                     if item.id != id {
@@ -166,7 +192,7 @@ impl AccessibleItems {
                 token,
                 key: key.to_owned_key(),
                 id,
-                name: name.to_owned(),
+                name: name.into_owned(),
                 rect,
                 hwnd: child as usize,
             });

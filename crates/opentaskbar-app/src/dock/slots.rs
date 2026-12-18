@@ -2455,6 +2455,11 @@ type ClientRect = (i32, i32, i32, i32);
 pub(crate) enum DockAccessibleKind {
     Slot,
     Shell(ShellButton),
+    Stack,
+    Widget,
+    TrayPin,
+    TrayButton,
+    RecycleBin,
 }
 
 #[derive(Debug)]
@@ -2642,17 +2647,37 @@ impl DockAccessibleElements {
             .map(|item| (item.kind, item.key.clone()))
     }
 
+    /// Element a keyboard focus token names. Tray tokens distinguish the
+    /// overflow button and each pinned icon from the content strip's single
+    /// background-apps group token, while the pool stores one element per
+    /// painted surface.
+    fn item_for_focus_token(&self, key: &str) -> Option<&AccessibleItem> {
+        if let Some(item) = self
+            .items
+            .iter()
+            .find(|item| item.key == key && item.visible)
+        {
+            return Some(item);
+        }
+        if key == layout::TRAY_GROUP_TOKEN {
+            return self
+                .items
+                .iter()
+                .find(|item| item.kind == DockAccessibleKind::TrayButton && item.visible);
+        }
+        let pin = key.strip_prefix("tray-pin:")?;
+        self.items.iter().find(|item| {
+            item.kind == DockAccessibleKind::TrayPin && item.key == pin && item.visible
+        })
+    }
+
     /// Raises `EVENT_OBJECT_FOCUS` for the element keyed by `key` when it is on
     /// screen. The dock keeps the real keyboard focus.
     pub(crate) fn announce_focus(&self, owner: HWND, key: &str) {
         if owner.is_null() {
             return;
         }
-        let Some(item) = self
-            .items
-            .iter()
-            .find(|item| item.key == key && item.visible)
-        else {
+        let Some(item) = self.item_for_focus_token(key) else {
             return;
         };
         // SAFETY: looks up a child of this thread's dock window by control id
@@ -2705,8 +2730,9 @@ impl DockState {
             && !self.edit.active()
     }
 
-    /// Mirrors the visible app slots and shell buttons into child BUTTON
-    /// windows. Called once per painted frame after the final placed cells, so
+    /// Mirrors the visible app slots, folder stacks, widget chips, the
+    /// background-apps group and the Recycle Bin into child BUTTON windows.
+    /// Called once per painted frame after the final placed cells, so
     /// accessible bounds come from the same cells that painting uses and hit
     /// testing resolves its own spans from.
     pub(crate) fn sync_accessible(&self, frame: &FrameGeometry, cells: &[layout::PlacedCell]) {
@@ -2729,39 +2755,95 @@ impl DockState {
                 shells[kind.index()] = Some(self.shell_center_in_cells(kind, &sm, cells));
             }
         }
+        // The background-apps group is one laid-out cell holding the pinned
+        // icons and the overflow button; each is a separate accessible target.
+        let tray = self
+            .settings
+            .show_tray_button
+            .then(|| self.tray_button_rect_in(cells, pill))
+            .flatten();
         let mut pool = self.accessible.borrow_mut();
         pool.begin();
         for cell in cells {
-            let layout::ContentItem::App(index) = cell.item else {
-                continue;
-            };
-            let Some(slot) = self.slots.get(index) else {
-                continue;
-            };
-            if slot.is_exiting() {
-                continue;
-            }
             let (start, end) = axis.main_span(cell.rect);
-            let start = (start + slot.slide_x).max(sm.vp_left);
-            let end = (end + slot.slide_x).min(sm.vp_right);
-            if end - start <= 0.5 {
-                continue;
+            match cell.item {
+                layout::ContentItem::App(index) => {
+                    let Some(slot) = self.slots.get(index) else {
+                        continue;
+                    };
+                    if slot.is_exiting() {
+                        continue;
+                    }
+                    let start = (start + slot.slide_x).max(sm.vp_left);
+                    let end = (end + slot.slide_x).min(sm.vp_right);
+                    if end - start <= 0.5 {
+                        continue;
+                    }
+                    let name = if slot.label.trim().is_empty() {
+                        Cow::Owned(exe_display_name(&slot.launch_path, &slot.key))
+                    } else {
+                        Cow::Borrowed(slot.label.as_str())
+                    };
+                    // Same artwork band the pointer must hit.
+                    let (band_start, band_end) = self.app_icon_hit_band(slot, pill);
+                    let rect = axis.rect(start, band_start, end, band_end);
+                    pool.want(
+                        hwnd,
+                        &slot.key,
+                        DockAccessibleKind::Slot,
+                        &name,
+                        client_px_rect(rect, dpi),
+                    );
+                }
+                layout::ContentItem::Stack(index) => {
+                    let Some(stack) = self.stack_visuals.get(index) else {
+                        continue;
+                    };
+                    let start = (start + stack.slide_x).max(sm.vp_left);
+                    let end = (end + stack.slide_x).min(sm.vp_right);
+                    if end - start <= 0.5 {
+                        continue;
+                    }
+                    let name = if stack.label.trim().is_empty() {
+                        Path::new(&stack.path)
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .filter(|name| !name.is_empty())
+                            .unwrap_or(&stack.path)
+                    } else {
+                        stack.label.as_str()
+                    };
+                    let (stack_cross_start, stack_cross_end) = axis.cross_span(cell.rect);
+                    let rect = axis.rect(start, stack_cross_start, end, stack_cross_end);
+                    pool.want(
+                        hwnd,
+                        &stack.order_token,
+                        DockAccessibleKind::Stack,
+                        name,
+                        client_px_rect(rect, dpi),
+                    );
+                }
+                layout::ContentItem::Widget(index) => {
+                    let Some(widget) = self.widget_visuals.get(index) else {
+                        continue;
+                    };
+                    let start = (start + widget.slide_x).max(sm.vp_left);
+                    let end = (end + widget.slide_x).min(sm.vp_right);
+                    if end - start <= 0.5 {
+                        continue;
+                    }
+                    let (widget_cross_start, widget_cross_end) = axis.cross_span(cell.rect);
+                    let rect = axis.rect(start, widget_cross_start, end, widget_cross_end);
+                    pool.want(
+                        hwnd,
+                        &widget.order_token,
+                        DockAccessibleKind::Widget,
+                        &crate::widgets::widget_name(widget.id),
+                        client_px_rect(rect, dpi),
+                    );
+                }
+                layout::ContentItem::Start | layout::ContentItem::Tray => {}
             }
-            let name = if slot.label.trim().is_empty() {
-                Cow::Owned(exe_display_name(&slot.launch_path, &slot.key))
-            } else {
-                Cow::Borrowed(slot.label.as_str())
-            };
-            // Same artwork band the pointer must hit.
-            let (band_start, band_end) = self.app_icon_hit_band(slot, pill);
-            let rect = axis.rect(start, band_start, end, band_end);
-            pool.want(
-                hwnd,
-                &slot.key,
-                DockAccessibleKind::Slot,
-                &name,
-                client_px_rect(rect, dpi),
-            );
         }
         for kind in ShellButton::ALL {
             let Some(center) = shells[kind.index()] else {
@@ -2781,6 +2863,71 @@ impl DockState {
                 &kind.label(),
                 client_px_rect(rect, dpi),
             );
+        }
+        if let Some(tray) = tray {
+            let (start, end) = axis.main_span(tray);
+            let start = start.max(sm.vp_left);
+            let end = end.min(sm.vp_right);
+            if end - start > 0.5 {
+                let (button_cross_start, button_cross_end) = axis.cross_span(tray);
+                pool.want(
+                    hwnd,
+                    "tray-overflow",
+                    DockAccessibleKind::TrayButton,
+                    &loc::t("TrayApps"),
+                    client_px_rect(
+                        axis.rect(start, button_cross_start, end, button_cross_end),
+                        dpi,
+                    ),
+                );
+            }
+            let pin_cell = tray_pin_cell(base);
+            let gap = self.widget_gap();
+            let count = self.tray_pin_visuals.len();
+            for index in 0..count {
+                let Some(pin_key) = self.active_tray_pins.get(index) else {
+                    break;
+                };
+                let pin_rect = tray_pin_rect_for_axis(axis, tray, pin_cell, gap, count, index);
+                let (start, end) = axis.main_span(pin_rect);
+                let start = start.max(sm.vp_left);
+                let end = end.min(sm.vp_right);
+                if end - start <= 0.5 {
+                    continue;
+                }
+                let (pin_cross_start, pin_cross_end) = axis.cross_span(pin_rect);
+                let label = self
+                    .tray_pin_visuals
+                    .get(index)
+                    .map(|pin| pin.label.as_str())
+                    .filter(|label| !label.trim().is_empty())
+                    .map_or_else(|| tray::friendly_name(pin_key), str::to_owned);
+                pool.want(
+                    hwnd,
+                    pin_key,
+                    DockAccessibleKind::TrayPin,
+                    &label,
+                    client_px_rect(axis.rect(start, pin_cross_start, end, pin_cross_end), dpi),
+                );
+            }
+        }
+        if self.settings.show_recycle_bin {
+            let inset = layout::cell_inset_dips(cross_end - cross_start);
+            let right = sm.right_anchor_x;
+            let rect = axis.rect(right - base, cross_start + inset, right, cross_end - inset);
+            let (start, end) = axis.main_span(rect);
+            let start = start.max(sm.vp_left);
+            let end = end.min(sm.vp_right);
+            if end - start > 0.5 {
+                let (bin_cross_start, bin_cross_end) = axis.cross_span(rect);
+                pool.want(
+                    hwnd,
+                    "bin",
+                    DockAccessibleKind::RecycleBin,
+                    &loc::t("RecycleBin"),
+                    client_px_rect(axis.rect(start, bin_cross_start, end, bin_cross_end), dpi),
+                );
+            }
         }
         pool.finish(hwnd, shown);
     }
