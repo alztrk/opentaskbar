@@ -870,6 +870,32 @@ impl DcompEngine {
         })
     }
 
+    /// Tooltip pill height in DIPs for `text`, from the same DirectWrite
+    /// metrics the in-window surface uses (single line, no wrapping). The dock
+    /// tooltip popup shares it so both renderers agree exactly.
+    pub(crate) fn tooltip_height_dips(&self, text: &str) -> Option<f32> {
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        // SAFETY: COM calls on live factory/format; the layout is local.
+        let layout = unsafe {
+            self.dwrite_factory.CreateTextLayout(
+                &wide,
+                &self.tooltip_format,
+                TOOLTIP_MAX_W_DIPS - TOOLTIP_TEXT_PAD_DIPS * 2.0,
+                28.0,
+            )
+        }
+        .ok()?;
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        unsafe {
+            layout.GetMetrics(&mut metrics).ok()?;
+        }
+        Some(
+            (metrics.height + TOOLTIP_V_PAD_DIPS)
+                .max(TOOLTIP_MIN_H_DIPS)
+                .ceil(),
+        )
+    }
+
     /// Creates a crisp DirectWrite tooltip pill surface and returns `(surface, width_dips, height_dips)`.
     pub fn create_tooltip_surface(
         &self,

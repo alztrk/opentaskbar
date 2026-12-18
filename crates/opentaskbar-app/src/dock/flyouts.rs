@@ -1759,17 +1759,24 @@ impl DockState {
                     pill_cross_end - inset,
                 )
             });
-            let cx = bin_rc.map_or(pill_left + pill_w - 60.0, |(l, _, r, _)| (l + r) * 0.5);
+            let cx = bin_rc.map_or(axis.main_span(pill_rect).1 - 60.0, |rc| {
+                let (l, r) = axis.main_span(rc);
+                (l + r) * 0.5
+            });
             Some((Cow::Owned(loc::t("RecycleBin")), cx, pill_top - 8.0))
         } else if self.hovered_tray {
             let tray_rc = self.tray_button_rect_in(content, pill_rect);
-            let cx = tray_rc.map_or(pill_left + pill_w - 110.0, |(l, _, r, _)| (l + r) * 0.5);
+            let cx = tray_rc.map_or(axis.main_span(pill_rect).1 - 110.0, |rc| {
+                let (l, r) = axis.main_span(rc);
+                (l + r) * 0.5
+            });
             Some((Cow::Owned(loc::t("TrayApps")), cx, pill_top - 8.0))
         } else if let Some(index) = self.hovered_tray_pin
             && self.active_tray_pins.get(index).is_some()
             && let Some(tray) = self.tray_button_rect_in(content, pill_rect)
         {
-            let (left, _, right, _) = tray_pin_rect(
+            let pin_rc = tray_pin_rect_for_axis(
+                axis,
                 tray,
                 tray_pin_cell(base),
                 self.widget_gap(),
@@ -1790,13 +1797,17 @@ impl DockState {
                 || Cow::Borrowed(label),
                 |count| Cow::Owned(format!("{label} ({count})")),
             );
-            Some((tooltip, (left + right) * 0.5, pill_top - 8.0))
+            let (l, r) = axis.main_span(pin_rc);
+            Some((tooltip, (l + r) * 0.5, pill_top - 8.0))
         } else if let Some(index) = self.hovered_stack
             && let Some(text) = stack_tip
         {
             let cx = stack_rects
                 .get(index)
-                .map_or(pill_left + pill_w - 60.0, |(l, _, r, _)| (l + r) * 0.5);
+                .map_or(axis.main_span(pill_rect).1 - 60.0, |rc| {
+                    let (l, r) = axis.main_span(*rc);
+                    (l + r) * 0.5
+                });
             let lift = self
                 .stack_visuals
                 .get(index)
@@ -1863,9 +1874,6 @@ impl DockState {
             };
             let request = TooltipRequest {
                 text: text.as_ref(),
-                // A cleared cache means the dock invalidated the tooltip (theme or
-                // settings reload) even though its text may not have changed.
-                invalidate: self.tooltip_cache.is_none(),
                 dpi,
                 is_dark: self.is_dark,
                 border_rgb: self
@@ -1880,14 +1888,19 @@ impl DockState {
             // The popup escapes the dock window, which on a side dock is only the
             // shelf width. The in-window surface stays as the fallback when the
             // popup window cannot be created or presented.
-            if let Some((width_dips, height_dips)) =
-                TooltipPopup::with(|popup| popup.show(self.hwnd, &request)).flatten()
+            if TooltipPopup::with(|popup| popup.show(self.hwnd, &self.dcomp, &request))
+                .flatten()
+                .is_some()
             {
-                self.tooltip_cache = Some(TooltipCache {
-                    text: text.into_owned(),
-                    width_dips,
-                    height_dips,
-                });
+                // The popup owns the visible label and the node is hidden, so the
+                // fallback cache must not claim the node still shows this text.
+                self.tooltip_cache = None;
+                self.tooltip_node.hide();
+            } else if vertical {
+                // The in-window surface lays text out along the horizontal axis
+                // only; a side dock gets its tooltip from the popup or not at all.
+                self.tooltip_cache = None;
+                self.tooltip_node.set_content(None);
                 self.tooltip_node.hide();
             } else {
                 let needs_redraw = self
@@ -3516,9 +3529,6 @@ enum TooltipAnchor {
 
 struct TooltipRequest<'a> {
     text: &'a str,
-    /// The dock cleared its cached tooltip (theme/settings reload) even though
-    /// the text may not have changed.
-    invalidate: bool,
     dpi: f32,
     is_dark: bool,
     border_rgb: design::Rgb,
@@ -3657,14 +3667,12 @@ impl TooltipPopup {
         })
     }
 
-    /// Shows `req` and returns the pill size in DIPs; `None` when it cannot
-    /// be rendered or presented this frame.
-    fn show(&mut self, owner: usize, req: &TooltipRequest<'_>) -> Option<(f32, f32)> {
+    /// Shows `req`; `None` when it cannot be rendered or presented this frame.
+    fn show(&mut self, owner: usize, dcomp: &DcompEngine, req: &TooltipRequest<'_>) -> Option<()> {
         self.owner = owner;
-        let dpi = req.dpi.max(0.5);
         let key = TooltipRenderKey::new(req);
-        if req.invalidate || self.rendered.as_ref() != Some(&key) {
-            if let Some(size_px) = self.render(req) {
+        if self.rendered.as_ref() != Some(&key) {
+            if let Some(size_px) = self.render(dcomp, req) {
                 self.size_px = size_px;
                 self.rendered = Some(key);
                 // The window was resized: reposition even when the anchor is unchanged.
@@ -3695,7 +3703,7 @@ impl TooltipPopup {
             }
             self.visible = true;
         }
-        Some((self.size_px.0 as f32 / dpi, self.size_px.1 as f32 / dpi))
+        Some(())
     }
 
     fn hide(&mut self) {
@@ -3705,21 +3713,19 @@ impl TooltipPopup {
             }
             self.visible = false;
         }
+        // The next show must repaint: the theme may have changed while hidden.
+        self.rendered = None;
     }
 
     /// Draws the pill into an offscreen BGRA buffer and uploads it to the
     /// layered window. The buffer is as wide as the widest possible pill; only
     /// the measured pill width is presented.
-    fn render(&mut self, req: &TooltipRequest<'_>) -> Option<(i32, i32)> {
+    fn render(&mut self, dcomp: &DcompEngine, req: &TooltipRequest<'_>) -> Option<(i32, i32)> {
         let dpi = req.dpi.max(0.5);
         let max_w_px = (dcomp::TOOLTIP_MAX_W_DIPS * dpi).ceil() as i32;
-        let font_px = design::fonts::scaled_size(12.0) * dpi;
-        // DirectWrite's default single-line height is ~1.35 em; the extra
-        // vertical padding matches the former surface's.
-        let h_px = (font_px * 1.35 + dcomp::TOOLTIP_V_PAD_DIPS * dpi)
-            .ceil()
-            .max(dcomp::TOOLTIP_MIN_H_DIPS * dpi)
-            .max(1.0) as i32;
+        // DirectWrite metrics from the dock's tooltip format keep the popup and
+        // the in-window surface exactly the same height.
+        let h_px = (dcomp.tooltip_height_dips(req.text)? * dpi).ceil().max(1.0) as i32;
         let pad = dcomp::TOOLTIP_TEXT_PAD_DIPS * dpi;
         let pal = design::active_palette_with_border(req.is_dark, Some(req.border_rgb));
         let bg = color_rgba(pal.surface.0, pal.surface.1, pal.surface.2, 0.96);
@@ -3793,6 +3799,9 @@ impl TooltipPopup {
             let bmp =
                 CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
             if bmp.is_null() || bits.is_null() {
+                if !bmp.is_null() {
+                    DeleteObject(bmp as _);
+                }
                 DeleteDC(dc);
                 return None;
             }
@@ -3889,6 +3898,12 @@ impl Drop for TooltipPopup {
             DestroyWindow(self.hwnd);
         }
     }
+}
+
+/// Hides the dock tooltip popup when its owning dock window is destroyed or
+/// hidden natively. Frames from other docks leave a live owner's tooltip alone.
+pub(crate) fn hide_dock_tooltip(owner: usize) {
+    TooltipPopup::hide_shared(owner);
 }
 
 unsafe extern "system" fn tooltip_wnd_proc(
