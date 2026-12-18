@@ -48,6 +48,13 @@ impl SurfaceKind {
 /// (editor overrides > theme pack > Windows > stock palette), alias second.
 /// The general `surface` palette entry is the documented fallback for
 /// consumers that do not have a role yet.
+///
+/// Only [`Self::Popup`], [`Self::Menu`] and [`Self::Widget`] have live
+/// consumers today (general palette, menu/flyout chrome, widget material).
+/// The remaining roles are resolved by the renderer stages that migrate to
+/// them; [`Self::Dock`] and [`Self::WidgetIsland`] are reserved for the native
+/// dock/island surfaces, [`Self::SettingsControl`] and
+/// [`Self::SettingsPopover`] for the Settings bridge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SurfaceRole {
     /// Dock pill.
@@ -215,13 +222,6 @@ impl ThemeState {
     }
 
     fn resolve(&self, key: &str) -> Option<&TokenValue> {
-        // Dock chrome hidden by `DockBackgroundMode = None` resolves as
-        // explicitly transparent in every layer-consuming path (materials,
-        // editor snapshot, custom tokens) instead of leaking the authored
-        // brush of a lower layer.
-        if self.dock_chrome_suppressed(key) {
-            return Some(transparent_token());
-        }
         self.layers()
             .into_iter()
             .rev()
@@ -263,6 +263,30 @@ impl ThemeState {
         suppressed.then(transparent)
     }
 
+    /// Like [`Self::resolve_alias_in`] but an explicitly transparent candidate is
+    /// treated as unset and the next alias is considered. Used by ink/accent/border
+    /// roles, where alpha 0 cannot render; a fully suppressed group still resolves
+    /// transparent so `DockBackgroundMode = None` never reverts to a stock colour.
+    fn resolve_alias_visible_in(&self, layers: &[&TokenMap], keys: &[&str]) -> Option<TokenValue> {
+        let mut suppressed = false;
+        for layer in layers.iter().rev() {
+            for key in keys {
+                let Some(value) = layer.get(*key) else {
+                    continue;
+                };
+                if self.dock_chrome_suppressed(key) {
+                    suppressed = true;
+                    continue;
+                }
+                if token_rgba(value).is_some_and(|color| color.a == 0) {
+                    continue;
+                }
+                return Some(value.clone());
+            }
+        }
+        suppressed.then(transparent)
+    }
+
     /// Dock chrome keys that `DockBackgroundMode = None` removes.
     const DOCK_CHROME_KEYS: [&'static str; 2] = ["DockBorderMaterial", "DockHighlight"];
 
@@ -280,6 +304,11 @@ impl ThemeState {
     }
 
     fn brush(&self, key: &str) -> TokenValue {
+        // Suppression belongs to render/material paths only; `resolve` keeps
+        // the authored value for the theme editor.
+        if self.dock_chrome_suppressed(key) {
+            return transparent();
+        }
         self.resolve(key)
             .cloned()
             .unwrap_or(TokenValue::Solid(Rgba::from_rgb(24, 28, 36)))
@@ -485,14 +514,6 @@ fn scaled_alpha(opacity: f64) -> u8 {
 
 fn transparent() -> TokenValue {
     TokenValue::Solid(Rgba::new(0, 0, 0, 0))
-}
-
-/// Shared transparent token for suppressed dock chrome. A reference keeps
-/// [`ThemeState::resolve`]'s borrowed signature while distinguishing an
-/// explicitly transparent result from a missing token.
-fn transparent_token() -> &'static TokenValue {
-    static TRANSPARENT: TokenValue = TokenValue::Solid(Rgba::new(0, 0, 0, 0));
-    &TRANSPARENT
 }
 
 /// Clamps an opacity into `0.0..=1.0`; non-finite values mean "no surface".
@@ -1070,6 +1091,11 @@ impl ThemeManager {
     }
 
     /// Layered token lookup (editor overrides > theme pack > Windows > base palette).
+    ///
+    /// Returns the authored value. `DockBackgroundMode = None` suppression is a
+    /// render/material policy applied by [`ThemeManager::materials`],
+    /// [`resolve_custom_token`] and [`theme_surface_tint`], not here, so the theme
+    /// editor keeps showing what was authored.
     pub fn resolve(key: &str) -> Option<TokenValue> {
         lock().resolve(key).cloned()
     }
@@ -1080,6 +1106,14 @@ impl ThemeManager {
         let state = lock();
         let layers = state.layers();
         state.resolve_alias_in(&layers, keys)
+    }
+
+    /// Like [`Self::resolve_alias`] but skips explicitly transparent candidates
+    /// so a transparent winner cannot block a later alias.
+    pub fn resolve_alias_visible(keys: &[&str]) -> Option<TokenValue> {
+        let state = lock();
+        let layers = state.layers();
+        state.resolve_alias_visible_in(&layers, keys)
     }
 
     /// Materials produced for a surface by the latest rebuild.
@@ -1160,6 +1194,33 @@ pub fn has_active_theme_customization() -> bool {
 /// Neutral border token tried after a role-specific glass rim.
 const RIM_FALLBACK_TOKEN: &str = "StrokeSubtle";
 
+/// Authored RGBA of a surface/rim pair, preserving alpha and applying no fallback.
+///
+/// Use this when the caller composes layers itself (for example the Dynamic
+/// Island compositing its translucent overlay over the dock surface):
+/// [`theme_surface_tint`] would otherwise fill a missing rim with the general
+/// ladder before the caller can compose. An authored transparent value is
+/// returned as-is; a missing or suppressed one is `None`.
+pub fn theme_surface_tint_rgba(
+    surface_token: &str,
+    rim_token: &str,
+) -> (Option<Rgba>, Option<Rgba>) {
+    let rgba_of = |state: &ThemeState, key: &str| -> Option<Rgba> {
+        if state.dock_chrome_suppressed(key) {
+            return None;
+        }
+        token_rgba(state.authored(key)?)
+    };
+    let state = lock();
+    if state.pack.is_empty() && state.overrides.is_empty() {
+        return (None, None);
+    }
+    let surface = rgba_of(&state, surface_token);
+    let rim = rgba_of(&state, rim_token);
+    drop(state);
+    (surface, rim)
+}
+
 /// Resolves `(surface_tint_rgb, rim_rgb)` for Clear Crystal `SpatialGlass` when
 /// a theme pack or manual token override is active. Returns `(None, None)` when
 /// using the stock Windows Default chrome so Clear Crystal stays neutral.
@@ -1221,6 +1282,14 @@ pub fn resolve_custom_token(key: &str) -> Option<TokenValue> {
 pub fn resolve_custom_token_alias(keys: &[&str]) -> Option<TokenValue> {
     let state = lock();
     state.resolve_alias_in(&[&state.pack, &state.overrides], keys)
+}
+
+/// Like [`resolve_custom_token_alias`] but skips explicitly transparent
+/// candidates, for roles that cannot render alpha 0. A fully suppressed dock
+/// chrome group still resolves transparent.
+pub fn resolve_custom_token_alias_visible(keys: &[&str]) -> Option<TokenValue> {
+    let state = lock();
+    state.resolve_alias_visible_in(&[&state.pack, &state.overrides], keys)
 }
 
 /// Custom-layer fill for one surface role.

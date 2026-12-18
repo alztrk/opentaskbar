@@ -156,6 +156,9 @@ pub(crate) struct TeamBPaintCtx<'a> {
     pub(crate) blue: Rgb,
     pub(crate) mint: Rgb,
     pub(crate) amber: Rgb,
+    /// Authored on-accent ink, resolved once per paint context instead of
+    /// locking the global theme for every call.
+    pub(crate) accent_text: Option<opentaskbar_design::tokens::Rgba>,
     /// Resolved palette, so on-accent foregrounds and hairlines stay themed.
     pub(crate) palette: opentaskbar_design::Palette,
 }
@@ -200,6 +203,7 @@ impl<'a> TeamBPaintCtx<'a> {
             blue: pal.accent,
             mint: pal.success,
             amber: pal.warning,
+            accent_text: opentaskbar_design::active_accent_text(),
             palette: *pal,
         }
     }
@@ -227,16 +231,12 @@ impl<'a> TeamBPaintCtx<'a> {
         d2d_rgba(rgb, alpha)
     }
 
-    pub(crate) fn on_accent_fg(&self) -> D2D1_COLOR_F {
-        // Contrast against the fill that is actually painted instead of a
-        // fixed canvas/white pair; an authored `AccentText` is honoured when
-        // it stays legible.
-        let accent = opentaskbar_design::tokens::Rgba::from_rgb(
-            self.palette.accent.0,
-            self.palette.accent.1,
-            self.palette.accent.2,
-        );
-        let fg = accent.best_foreground(opentaskbar_design::active_accent_text(), 4.5);
+    /// Foreground that stays legible on `fill` (an actual painted accent/tint,
+    /// not necessarily the palette accent). The authored `AccentText` is
+    /// honoured when it meets the contrast target.
+    pub(crate) fn on_fill_fg(&self, fill: Rgb) -> D2D1_COLOR_F {
+        let fill = opentaskbar_design::tokens::Rgba::from_rgb(fill.0, fill.1, fill.2);
+        let fg = fill.best_foreground(self.accent_text, 4.5);
         d2d_rgba((fg.r, fg.g, fg.b), 1.0)
     }
 
@@ -331,7 +331,7 @@ pub(crate) fn paint_team_b_button_bar(
             };
             let fill_col = ctx.accent_color(fill_rgb, alpha_mul);
             let bd_col = ctx.accent_color(base_rgb, 0.25 * alpha_mul);
-            let fg_base = ctx.on_accent_fg();
+            let fg_base = ctx.on_fill_fg(fill_rgb);
             let fg_col = D2D1_COLOR_F {
                 a: fg_base.a * alpha_mul,
                 ..fg_base
@@ -610,7 +610,7 @@ pub(crate) fn paint_team_b_calendar_grid(
                     d2d.fill_rrect_bordered(l, t, r, b, ctx.card_r, ctx.btn_bg, ctx.line_col, 1.0);
                 }
                 let fg = if is_current {
-                    ctx.on_accent_fg()
+                    ctx.on_fill_fg(ctx.blue)
                 } else if in_range {
                     ctx.text_fg
                 } else {
@@ -1520,7 +1520,7 @@ pub(crate) fn paint_team_b_block(
                 ctx.pill_r,
                 ctx.accent_color(fill_rgb, 1.0),
             );
-            let btn_fg = ctx.on_accent_fg();
+            let btn_fg = ctx.on_fill_fg(fill_rgb);
             if let Some(g) = button_glyph.and_then(|cp| char::from_u32(u32::from(cp)))
                 && button_label.is_empty()
             {
@@ -1643,7 +1643,7 @@ pub(crate) fn paint_team_b_block(
                     '\u{E73E}',
                     d2d_rect(pad_f, box_t, pad_f + box_sz, box_t + box_sz),
                     ctx.sf(11.0),
-                    ctx.on_accent_fg(),
+                    ctx.on_fill_fg(ctx.mint),
                 );
             } else {
                 let bd = if row_hot {

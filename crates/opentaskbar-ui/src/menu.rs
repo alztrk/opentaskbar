@@ -386,9 +386,10 @@ impl BorderStyle {
 
 /// Border colour for a surface role: the role's own ladder (for a menu,
 /// `MenuStroke` then `StrokeSubtle`) before the stock palette. Keeps
-/// `DockBorderMaterial` from repainting menu or widget chrome.
+/// `DockBorderMaterial` from repainting menu or widget chrome, and skips
+/// transparent candidates so a transparent winner cannot block the ladder.
 fn role_border_rgb(is_dark: bool, role: opentaskbar_design::theme::SurfaceRole) -> Rgb {
-    opentaskbar_design::theme::ThemeManager::resolve_alias(role.border_keys())
+    opentaskbar_design::theme::ThemeManager::resolve_alias_visible(role.border_keys())
         .and_then(|value| opentaskbar_design::theme::token_rgba(&value))
         .filter(|color| color.a > 0)
         .map(|color| (color.r, color.g, color.b))

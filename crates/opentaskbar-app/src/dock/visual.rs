@@ -1767,9 +1767,10 @@ impl DockState {
                 .map(|color| (color.r, color.g, color.b))
                 .unwrap_or(legacy)
         };
-        // Authored alpha is part of the token. A translucent token uses its own
-        // alpha; an opaque token keeps the renderer's stock alpha so a theme can
-        // still override only the hue without flattening interaction opacity.
+        // Authored alpha modulates the role's stock alpha with one monotonic
+        // rule: 0 -> invisible, 255 -> the stock interaction weight. An opaque
+        // token therefore keeps today's look while a translucent one is not
+        // rounded up to it.
         let themed_rgba =
             |key: &str, legacy: design::Rgb, legacy_alpha: f32| -> (u8, u8, u8, f32) {
                 match tokens
@@ -1781,11 +1782,7 @@ impl DockState {
                         color.r,
                         color.g,
                         color.b,
-                        if color.a < 255 {
-                            f32::from(color.a) / 255.0
-                        } else {
-                            legacy_alpha
-                        },
+                        legacy_alpha * f32::from(color.a) / 255.0,
                     ),
                     None => (legacy.0, legacy.1, legacy.2, legacy_alpha),
                 }

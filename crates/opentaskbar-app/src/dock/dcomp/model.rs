@@ -142,12 +142,12 @@ pub fn preview_chip_radius(height: f32) -> f32 {
 
 /// First visible colour carried by a theme-pack / editor override token. The stock
 /// `base` and `windows` layers are ignored so Windows Default keeps its own recipe.
-/// Alias groups resolve layer-first: an editor override of a later alias beats a
-/// pack value of an earlier one.
+/// Alias groups resolve layer-first and skip transparent candidates: an editor
+/// override of a later alias beats a pack value of an earlier one, and an
+/// explicitly transparent winner does not block the next alias.
 pub fn custom_token_rgba(keys: &[&str]) -> Option<design::tokens::Rgba> {
-    design::theme::resolve_custom_token_alias(keys)
+    design::theme::resolve_custom_token_alias_visible(keys)
         .and_then(|value| design::theme::token_rgba(&value))
-        .filter(|rgba| rgba.a > 0)
 }
 
 /// Uniform corner radius (DIP) carried by a theme-pack / editor override token.
