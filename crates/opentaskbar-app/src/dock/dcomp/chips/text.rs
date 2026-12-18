@@ -342,10 +342,13 @@ pub unsafe fn draw_chip_card(
                     || color_rgba(ink, ink, ink, if is_dark { 0.10 } else { 0.07 }),
                     |c| solid(c, 1.0),
                 )),
-                WidgetInteraction::Pressed(_) => Some(theme.pressed.or(theme.hover).map_or_else(
-                    || color_rgba(ink, ink, ink, if is_dark { 0.16 } else { 0.12 }),
-                    |c| solid(c, if theme.pressed.is_some() { 1.0 } else { 1.4 }),
-                )),
+                WidgetInteraction::Pressed(_) => Some(match theme.pressed {
+                    Some(c) => solid(c, 1.0),
+                    None => theme.hover.map_or_else(
+                        || color_rgba(ink, ink, ink, if is_dark { 0.16 } else { 0.12 }),
+                        |c| solid(design::theme::pressed_from_hover(c), 1.0),
+                    ),
+                }),
             };
             if let Some(color) = overlay {
                 let brush = dc.CreateSolidColorBrush(&color, None)?;
