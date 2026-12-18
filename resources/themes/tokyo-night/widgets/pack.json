@@ -84,8 +84,8 @@
     "WidgetAccent": "#FF34548A",
     "WidgetBlue": "#FF2E7DE9",
     "WidgetWarning": "#FF8C6C3E",
-    "SurfaceDanger": "#FFF52A65",
-    "WidgetSelectedForeground": "#FF3157B2",
+    "SurfaceDanger": "#FFC61E4A",
+    "WidgetSelectedForeground": "#FF24407F",
     "IndicatorBrush": "#B034548A",
     "IndicatorForegroundBrush": { "stops": ["#FF34548A", "#FF2E7DE9"], "direction": "horizontal" },
     "WindowsLogoBrush": { "stops": ["#FF34548A", "#FF2E7DE9"], "direction": "diagonal" }

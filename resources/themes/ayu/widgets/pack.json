@@ -82,12 +82,12 @@
     "SettingsControlHover": "#FFEDF0F4",
     "SettingsSidebarOverlay": "#FFEBECEF",
     "WidgetAccent": "#FFFF9940",
-    "WidgetBlue": "#FF399EE6",
-    "WidgetWarning": "#FFFA8D3E",
-    "SurfaceDanger": "#FFF07171",
+    "WidgetBlue": "#FF2A7FC7",
+    "WidgetWarning": "#FFB45309",
+    "SurfaceDanger": "#FFC23B3B",
     "WidgetSelectedForeground": "#FF5C6773",
     "IndicatorBrush": "#B0FF9940",
-    "IndicatorForegroundBrush": { "stops": ["#FFFF9940", "#FF399EE6"], "direction": "horizontal" },
-    "WindowsLogoBrush": { "stops": ["#FFFF9940", "#FF399EE6"], "direction": "diagonal" }
+    "IndicatorForegroundBrush": { "stops": ["#FFFF9940", "#FF2A7FC7"], "direction": "horizontal" },
+    "WindowsLogoBrush": { "stops": ["#FFFF9940", "#FF2A7FC7"], "direction": "diagonal" }
   }
 }
