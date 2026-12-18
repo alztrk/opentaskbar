@@ -325,8 +325,15 @@ pub fn dropdown_option_row(
         0x00000000
     };
     let mut row_config = AccessibilityConfig::new().role(role);
-    if role == SemanticRole::Option {
-        row_config = row_config.selected(Some(opt.selected));
+    match role {
+        SemanticRole::ListItem | SemanticRole::Option | SemanticRole::MenuItem => {
+            row_config = row_config.selected(Some(opt.selected));
+        }
+        // Checkable menu rows carry their state as a toggle, not a selection.
+        SemanticRole::MenuItemCheckbox => {
+            row_config = row_config.checked(Some(opt.selected));
+        }
+        _ => {}
     }
 
     div()
@@ -552,10 +559,15 @@ pub fn dropdown_labeled(
         let selected = options.iter().position(|opt| opt.selected).unwrap_or(0);
         let (active, handle, just_opened) = open_menu(id.as_ref(), selected);
         let active = active.min(options.len().saturating_sub(1));
-        let row_role = if is_action_menu {
-            SemanticRole::MenuItem
+        let checkable = is_action_menu && options.iter().any(|opt| opt.selected);
+        let row_role = if !is_action_menu {
+            SemanticRole::ListItem
+        } else if checkable {
+            // Labeled dropdowns (watchlists) toggle several options; each row
+            // must expose its checked state, not just look like a command.
+            SemanticRole::MenuItemCheckbox
         } else {
-            SemanticRole::Option
+            SemanticRole::MenuItem
         };
         let mut menu_list = div()
             .id(SharedString::from(format!("dd-menu-{id}")))
@@ -582,11 +594,24 @@ pub fn dropdown_labeled(
             });
 
         for (idx, opt) in options.iter().enumerate() {
+            let select = opt.on_select.clone();
+            let row_menu_id = id.clone();
+            let on_select: DropdownSelectHandler =
+                std::rc::Rc::new(move |window: &mut gpui::Window, cx: &mut gpui::App| {
+                    // Activating a row ends the menu session even when its handler
+                    // clears `open_dropdown` without going through the toggle.
+                    close_menu(&row_menu_id);
+                    select(window, cx);
+                });
+            let opt = DropdownOption {
+                on_select,
+                ..opt.clone()
+            };
             menu_list = menu_list.child(dropdown_option_row(
                 &format!("dd-opt-{id}"),
                 theme,
                 idx,
-                opt,
+                &opt,
                 idx == active,
                 ring,
                 30.0,
@@ -651,11 +676,15 @@ pub fn dropdown_labeled(
                 let on_tab_next =
                     move |_: &crate::TabNext, window: &mut gpui::Window, cx: &mut gpui::App| {
                         tab_toggle(window, cx);
+                        // Action handlers consume by default; let the root
+                        // TabNext handler continue navigation from here.
+                        cx.propagate();
                     };
                 let prev_toggle = on_toggle.clone();
                 let on_tab_prev =
                     move |_: &crate::TabPrevious, window: &mut gpui::Window, cx: &mut gpui::App| {
                         prev_toggle(window, cx);
+                        cx.propagate();
                     };
                 let escape_id = menu_id.clone();
                 let escape_toggle = on_toggle.clone();

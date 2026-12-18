@@ -136,7 +136,7 @@ pub fn searchable_row(
         accent,
         SEARCH_ROW_H_PX,
         10.0,
-        plainui::accessibility::SemanticRole::Option,
+        plainui::accessibility::SemanticRole::ListItem,
         Some(close),
     )
 }
