@@ -185,6 +185,12 @@ fn active_scroll_handle(id: &str) -> Option<gpui::ScrollHandle> {
     })
 }
 
+/// Highlighted row of the open menu, read live so key handlers never act on a
+/// value captured at render time.
+fn active_index() -> usize {
+    OPEN_MENU.with(|slot| slot.borrow().as_ref().map_or(0, |menu| menu.active))
+}
+
 thread_local! {
     /// Focus handle of the trigger whose menu is open, so closing the menu can
     /// hand keyboard focus back to it. Only one dropdown is open at a time.
@@ -250,6 +256,7 @@ pub fn dropdown_option_row(
     accent: u32,
     min_h: f32,
     gap: f32,
+    role: SemanticRole,
     close: Option<DropdownSelectHandler>,
 ) -> AnyElement {
     let opt_bg = if is_active {
@@ -317,6 +324,10 @@ pub fn dropdown_option_row(
     } else {
         0x00000000
     };
+    let mut row_config = AccessibilityConfig::new().role(role);
+    if role == SemanticRole::Option {
+        row_config = row_config.selected(Some(opt.selected));
+    }
 
     div()
         .w_full()
@@ -346,11 +357,7 @@ pub fn dropdown_option_row(
                         .border_width(1.0)
                         .border_color(rgba_u32_to_hsla(focus_border).into()),
                 )
-                .accessibility(
-                    AccessibilityConfig::new()
-                        .role(SemanticRole::ListItem)
-                        .selected(Some(opt.selected)),
-                )
+                .accessibility(row_config)
                 .accessible_label(opt.label.clone())
                 .content(row_content)
                 .on_click(move |_, window, cx| {
@@ -373,6 +380,27 @@ pub fn dropdown_option_row(
 pub fn dropdown_popover(menu: gpui::Stateful<Div>, trigger_h: f32) -> AnyElement {
     deferred(ViewportPopover::new(
         menu.occlude().into_any_element(),
+        trigger_h,
+    ))
+    .with_priority(1)
+    .into_any_element()
+}
+
+/// Popover shell whose UI Automation node wraps the painted menu, so the
+/// reported bounds follow the viewport-flipped placement instead of the
+/// deferred layout slot.
+fn accessible_popover(
+    menu: gpui::Stateful<Div>,
+    info: plainui::accessibility::AccessibilityInfo,
+    focus: gpui::FocusHandle,
+    trigger_h: f32,
+) -> AnyElement {
+    deferred(ViewportPopover::new(
+        plainui::accessibility::wrap_accessible(
+            menu.occlude().into_any_element(),
+            info,
+            Some(focus),
+        ),
         trigger_h,
     ))
     .with_priority(1)
@@ -480,7 +508,15 @@ pub fn dropdown_labeled(
     let button_label = current_label.clone();
     let menu_name = current_label.clone();
     let style_override = trigger_style_override(theme, open);
-    let on_toggle: DropdownSelectHandler = std::rc::Rc::new(on_toggle);
+    let inner_toggle: DropdownSelectHandler = std::rc::Rc::new(on_toggle);
+    let toggle_id = id.clone();
+    // Every toggle ends the current menu session: opening starts a fresh
+    // highlight/scroll state on the next render, closing leaves none behind
+    // even when the dropdown is never rendered closed (page switch).
+    let on_toggle: DropdownSelectHandler = std::rc::Rc::new(move |window, cx| {
+        close_menu(&toggle_id);
+        inner_toggle(window, cx);
+    });
     let trigger = accessible_trigger(
         trigger_id,
         open,
@@ -516,6 +552,11 @@ pub fn dropdown_labeled(
         let selected = options.iter().position(|opt| opt.selected).unwrap_or(0);
         let (active, handle, just_opened) = open_menu(id.as_ref(), selected);
         let active = active.min(options.len().saturating_sub(1));
+        let row_role = if is_action_menu {
+            SemanticRole::MenuItem
+        } else {
+            SemanticRole::Option
+        };
         let mut menu_list = div()
             .id(SharedString::from(format!("dd-menu-{id}")))
             .w(px(MENU_WIDTH))
@@ -550,18 +591,20 @@ pub fn dropdown_labeled(
                 ring,
                 30.0,
                 10.0,
+                row_role,
                 None,
             ));
         }
 
-        // Focus moves into the menu when it opens so Up/Down/Home/End/Enter
-        // reach it; the trigger keeps its own tab stop. The menu is one tab
-        // stop: Tab closes it and continues to the next control.
+        // One handler per row: Enter reads the live highlight instead of the
+        // handler captured when this frame rendered.
+        let handlers: Vec<DropdownSelectHandler> =
+            options.iter().map(|opt| opt.on_select.clone()).collect();
+        let labels: Vec<SharedString> = options.iter().map(|opt| opt.label.clone()).collect();
         let menu_id = id.clone();
         let menu_theme = *theme;
         let menu_len = options.len();
         let menu_scroll = handle.clone();
-        let active_handler = options.get(active).map(|opt| opt.on_select.clone());
         let menu = crate::a11y::focus_tracked(
             gpui::ElementId::Name(SharedString::from(format!("dd-menu-focus-{id}"))),
             move |_, focus, window, cx| {
@@ -585,25 +628,43 @@ pub fn dropdown_labeled(
                             cx.refresh_windows();
                         }
                         "enter" => {
+                            let active = active_index();
                             // Close first: the option handler may also close
                             // the dropdown, and toggling afterwards would
                             // reopen it.
                             key_toggle(window, cx);
                             restore_trigger_focus(&format!("dd-trig-{key_id}"), window, cx);
-                            if let Some(handler) = &active_handler {
+                            if let Some(handler) = handlers.get(active) {
                                 handler(window, cx);
                             }
                             cx.stop_propagation();
                         }
-                        "escape" => {
-                            key_toggle(window, cx);
-                            restore_trigger_focus(&format!("dd-trig-{key_id}"), window, cx);
-                            cx.stop_propagation();
-                        }
-                        // Let Tab move on, but do not leave the menu open.
-                        "tab" => key_toggle(window, cx),
                         _ => {}
                     }
+                };
+                // Tab and Escape are keymap actions dispatched before
+                // `on_key_down` listeners, so the focused menu handles them as
+                // actions (leaf-first). Tab closes the menu and leaves the
+                // action to the root handler so navigation continues; Escape
+                // restores the trigger and consumes the action.
+                let tab_toggle = on_toggle.clone();
+                let on_tab_next =
+                    move |_: &crate::TabNext, window: &mut gpui::Window, cx: &mut gpui::App| {
+                        tab_toggle(window, cx);
+                    };
+                let prev_toggle = on_toggle.clone();
+                let on_tab_prev =
+                    move |_: &crate::TabPrevious, window: &mut gpui::Window, cx: &mut gpui::App| {
+                        prev_toggle(window, cx);
+                    };
+                let escape_id = menu_id.clone();
+                let escape_toggle = on_toggle.clone();
+                let on_escape = move |_: &crate::CloseWidgetPanel,
+                                      window: &mut gpui::Window,
+                                      cx: &mut gpui::App| {
+                    escape_toggle(window, cx);
+                    restore_trigger_focus(&format!("dd-trig-{escape_id}"), window, cx);
+                    cx.stop_propagation();
                 };
                 let mut info =
                     plainui::accessibility::AccessibilityInfo::for_role(if is_action_menu {
@@ -611,22 +672,33 @@ pub fn dropdown_labeled(
                     } else {
                         plainui::accessibility::SemanticRole::ListBox
                     });
-                info.name = Some(menu_name.clone());
-                plainui::accessibility::wrap_accessible(
-                    dropdown_popover(
-                        dropdown_scroll_shell(
-                            menu_id.as_ref(),
-                            menu_list
-                                .track_focus(&focus)
-                                .tab_index(0)
-                                .on_key_down(key_handler),
-                            &menu_theme,
-                            &menu_scroll,
-                        ),
-                        CONTROL_HEIGHT,
+                // The row-scoped setting name names the menu; the current
+                // value is only a fallback outside a setting row.
+                info.name = Some(crate::a11y::scoped_name().unwrap_or_else(|| menu_name.clone()));
+                // The highlighted row is the menu's value, so assistive
+                // technology follows arrow-key movement.
+                info.value_text = labels.get(active_index()).cloned();
+                let menu_element = apply_focus_ring(
+                    menu_list
+                        .track_focus(&focus)
+                        .tab_index(0)
+                        .on_key_down(key_handler)
+                        .on_action(on_tab_next)
+                        .on_action(on_tab_prev)
+                        .on_action(on_escape),
+                    &menu_theme,
+                    FocusPolicy::FocusVisible,
+                );
+                accessible_popover(
+                    dropdown_scroll_shell(
+                        menu_id.as_ref(),
+                        menu_element,
+                        &menu_theme,
+                        &menu_scroll,
                     ),
                     info,
-                    Some(focus),
+                    focus,
+                    CONTROL_HEIGHT,
                 )
             },
         );
