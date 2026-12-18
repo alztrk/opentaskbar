@@ -1239,6 +1239,16 @@ impl FlyoutState<'_> {
     /// Runs the primary action of target `id` exactly like a pointer release:
     /// live flyouts dispatch `LiveEvent::Click`, static ones select and close.
     fn invoke_primary_target(&mut self, id: u32) {
+        // A pointer press commits an active editor before activating a
+        // non-text target; an AT invocation must do the same so a typed
+        // rename is not lost.
+        let is_text = self
+            .targets
+            .iter()
+            .any(|target| target.id == id && target.is_text);
+        if !is_text && self.editing.is_some() {
+            self.commit_editing();
+        }
         if self.on_live.is_some() {
             self.dispatch_live(LiveEvent::Click(id));
             if self.spec.blocks.iter().any(

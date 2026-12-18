@@ -392,6 +392,24 @@ unsafe extern "system" fn accessible_proc(
     }
 }
 
+/// Runs the corner's show-desktop action while the strip is still visible.
+/// Mouse and assistive-technology invocations share it so a queued AT invoke
+/// cannot toggle the desktop after the corner was hidden.
+fn invoke_show_desktop(state: &CornerState) {
+    // SAFETY: `state` owns a live HWND on this thread.
+    if unsafe { IsWindowVisible(state.hwnd) } == 0 {
+        return;
+    }
+    if !state.accessible.is_null() {
+        // The corner itself never takes focus; announce the element that
+        // was just invoked.
+        unsafe {
+            NotifyWinEvent(EVENT_OBJECT_FOCUS, state.accessible, OBJID_CLIENT, 0);
+        }
+    }
+    opentaskbar_shell::taskbar::show_desktop();
+}
+
 unsafe extern "system" fn corner_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -438,18 +456,11 @@ unsafe extern "system" fn corner_wnd_proc(
             0
         }
         WM_APP_SHOW_DESKTOP_INVOKE => {
-            if !state.accessible.is_null() {
-                // The corner itself never takes focus; announce the element
-                // assistive technology just invoked.
-                unsafe {
-                    NotifyWinEvent(EVENT_OBJECT_FOCUS, state.accessible, OBJID_CLIENT, 0);
-                }
-            }
-            opentaskbar_shell::taskbar::show_desktop();
+            invoke_show_desktop(state);
             0
         }
         WM_LBUTTONUP => {
-            opentaskbar_shell::taskbar::show_desktop();
+            invoke_show_desktop(state);
             0
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
