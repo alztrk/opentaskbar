@@ -302,7 +302,9 @@ impl StatsSampleCore {
 }
 
 /// Minimum spacing between two real CPU samples; clones read the last value in between.
-const STATS_SAMPLE_MIN_INTERVAL: Duration = Duration::from_millis(500);
+/// One second matches the widget poll cadence, so two docks ticking with a phase
+/// offset still record at most one history point per second.
+const STATS_SAMPLE_MIN_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub struct SystemStatsSampler {

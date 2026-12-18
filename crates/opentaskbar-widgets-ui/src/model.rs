@@ -630,17 +630,23 @@ pub(crate) struct TimerSync {
 }
 
 impl TimerSync {
-    /// Attaches to the process-wide clock shared by every dock.
-    fn with_shared(shared: Arc<Mutex<SharedTimers>>) -> Self {
+    /// Attaches to the process-wide clock shared by every dock and returns the
+    /// current shared snapshot, so the caller can seed its mirror fields from it:
+    /// the first advance then sees `local == base` and never merges defaults over
+    /// a running stopwatch/countdown.
+    fn with_shared(shared: Arc<Mutex<SharedTimers>>) -> (Self, TimersSnapshot) {
         let base = shared
             .lock()
             .map(|state| state.state.clone())
             .unwrap_or_default();
-        Self {
-            shared,
+        (
+            Self {
+                shared,
+                base: base.clone(),
+                process_shared: true,
+            },
             base,
-            process_shared: true,
-        }
+        )
     }
 
     /// Merges local edits, advances the clock and returns the agreed snapshot,
@@ -987,7 +993,10 @@ impl WidgetRuntime {
         runtime.focus.mark_process_shared();
         runtime.sync_focus_mirrors();
         runtime.awake = awake::AwakeController::with_shared_session(Arc::clone(&shared.awake));
-        runtime.timer_sync = TimerSync::with_shared(Arc::clone(&shared.timers));
+        let (timer_sync, timers) = TimerSync::with_shared(Arc::clone(&shared.timers));
+        runtime.timer_sync = timer_sync;
+        // Seed the mirrors so they equal the sync base before the first tick.
+        runtime.apply_timers(timers);
         runtime
     }
 }

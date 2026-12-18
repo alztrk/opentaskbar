@@ -218,6 +218,8 @@ pub struct AwakeSnapshot {
 pub struct AwakeController {
     session: Arc<Mutex<AwakeSession>>,
     request: Option<KeepAwakeRequest>,
+    /// Set once the rejected-request warning was logged by this dock.
+    warned_rejection: bool,
 }
 
 impl AwakeController {
@@ -226,6 +228,7 @@ impl AwakeController {
         Self {
             session,
             request: None,
+            warned_rejection: false,
         }
     }
 
@@ -244,7 +247,8 @@ impl AwakeController {
             self.request = KeepAwakeRequest::acquire(scope);
             self.request.is_some()
         };
-        if !held {
+        if !held && !self.warned_rejection {
+            self.warned_rejection = true;
             opentaskbar_core::log::warn("Keep Awake: SetThreadExecutionState was rejected");
         }
         held

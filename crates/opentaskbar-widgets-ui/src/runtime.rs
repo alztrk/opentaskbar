@@ -529,7 +529,7 @@ impl WidgetRuntime {
     }
 
     /// Writes the agreed stopwatch/countdown snapshot back into the mirror fields.
-    fn apply_timers(&mut self, snapshot: TimersSnapshot) {
+    pub(crate) fn apply_timers(&mut self, snapshot: TimersSnapshot) {
         self.stopwatch_running = snapshot.stopwatch_running;
         self.stopwatch_secs = snapshot.stopwatch_secs;
         self.stopwatch_debt_secs = snapshot.stopwatch_debt_secs;

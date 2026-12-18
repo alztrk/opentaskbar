@@ -406,7 +406,7 @@ impl SharedFocusSession {
         }
         if !clock.running {
             clock.running = true;
-            clock.at = now.checked_sub(Duration::from_secs(secs));
+            clock.at = Some(now.checked_sub(Duration::from_secs(secs)).unwrap_or(now));
         }
         let at = clock.at.unwrap_or(now);
         let whole = now.saturating_duration_since(at).as_secs();
