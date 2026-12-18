@@ -173,7 +173,7 @@ pub fn custom_token_corner_radius(keys: &[&str]) -> Option<design::tokens::Corne
     match design::theme::resolve_custom_token_alias(keys)? {
         design::tokens::TokenValue::CornerRadius(corner) => Some(corner),
         design::tokens::TokenValue::Double(value) if value.is_finite() && value >= 0.0 => {
-            Some(design::tokens::CornerRadius::uniform(value as i32))
+            Some(design::tokens::CornerRadius::uniform(value.round() as i32))
         }
         _ => None,
     }
@@ -181,6 +181,10 @@ pub fn custom_token_corner_radius(keys: &[&str]) -> Option<design::tokens::Corne
 
 /// Gradient stops for the Start button Windows logo when a theme pack or editor
 /// override defines `WindowsLogoBrush`; `None` keeps the stock sky-to-azure logo.
+///
+/// Only the stops are consumed: the logo paints them through its own fixed
+/// linear diagonal geometry, so a radial brush is linearized and the authored
+/// gradient endpoints/angle are not applied.
 pub fn themed_windows_logo_stops() -> Option<Vec<D2D1_GRADIENT_STOP>> {
     if !design::theme::has_active_theme_customization() {
         return None;

@@ -132,9 +132,8 @@ reads it).
 ### Radius capability
 
 A `CornerRadius` token carries four independent corners, and the theme layer
-keeps them: `ThemeManager::radii()` and `ThemeManager::corner_radius()` return
-the full `CornerRadius`, and `DockSheenRadius` is deliberately asymmetric
-(top corners only).
+keeps them: `ThemeManager::radii()` returns the full `CornerRadius`, and
+`DockSheenRadius` is deliberately asymmetric (top corners only).
 
 What can draw them is not uniform:
 
@@ -203,11 +202,12 @@ A modal keeps three roles separate; they are never the same token:
 | Background material | The dialog's own fill may stay translucent in Glass mode, but the composite of material over scrim must reach at least 0.75 alpha. If it does not, raise the material's alpha - never the scrim's - so the card keeps its hue and the glass look. A modal is never fully transparent, even when the menu/surface token is `None`. |
 | Control ink | Text, icons, carets and focus rings stay opaque. They are never alpha-scaled with the background material or the scrim. |
 
-Per-layer scrim alphas are fixed per surface (not cumulative) and come from
-`tokens::ModalScrim`: Theme Studio `0xc0`, widget and email editors `0x99`,
-Brush Picker `0x78` (it can open on top of the Theme Studio). The scrim takes
-the active canvas hue (a neutral black when the glass canvas is transparent);
-the dialog material follows its own surface role.
+Per-layer scrim alphas come from `tokens::ModalScrim`: Theme Studio `0xc0`,
+widget and email editors `0x99`, Brush Picker `0x78` (it can open on top of the
+Theme Studio). Each layer's value is fixed, but stacked layers still composite -
+a picker over the studio dims more than either alone. The scrim takes the active
+canvas hue (a neutral black when the glass canvas is transparent); the dialog
+material follows its own surface role.
 
 ## 9. Glass and materials
 
@@ -271,9 +271,9 @@ role. What a renderer draws is a separate, explicit policy
 
 | Consumer | Support |
 | --- | --- |
-| Dock Windows logo (`WindowsLogoBrush`, Direct2D gradient brush) | Full gradient: every stop and the direction |
+| Dock Windows logo (`WindowsLogoBrush`, Direct2D gradient brush) | Every stop; logo geometry fixed (linear diagonal), so a radial brush is linearized and authored endpoints/angle are not applied |
 | Dock pill/chrome, widget chips, menu/flyout/popup chrome, Settings `UiTheme`/PlainUI bridge, palette aliases | Representative colour: the first authored stop (`theme::token_rgba`) |
-| Theme editor previews | Full stored brush (gradient swatches), never the representative fallback |
+| Theme editor previews | Every stored stop colour as a gradient swatch (the picker also keeps the linear angle); radial geometry is not kept |
 
 The representative colour is a documented, lossy fallback - not an average, a
 midpoint sample or an alpha blend. Stops are never discarded when a role is

@@ -1757,12 +1757,16 @@ pub(super) fn dock_renders_no_widgets(
 }
 
 /// Everything the dock's theme-dependent surfaces need, resolved once from the
-/// live theme snapshot.
+/// live theme snapshot: colours, radii and the pill's paint policy.
 ///
 /// Both the initial window setup (`DockState::new`) and every live theme
 /// rebuild (`rebuild_theme_surfaces`) consume this snapshot, so a cold start
 /// paints exactly what reloading the same settings would paint. There is no
-/// separate fixed colour tuple for the initial surfaces.
+/// separate fixed colour tuple for the initial surfaces and no second copy of
+/// the background/border alpha policy. Two runtime inputs stay explicit: the
+/// effective dock background is passed in (the caller owns the Bare shell style
+/// and OLED state) and [`Self::paint`] takes whether the Clear Crystal host
+/// actually attached.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DockRenderSnapshot {
     /// Final pill radius in DIPs (user override > theme token > profile, then
@@ -1775,6 +1779,27 @@ pub(crate) struct DockRenderSnapshot {
     pub(crate) div_rgba: (u8, u8, u8, f32),
     pub(crate) dot_act_rgba: (u8, u8, u8, f32),
     pub(crate) accent: design::Rgb,
+    /// Effective dock background for this frame (Bare shell style and OLED care
+    /// already applied by the caller).
+    pub(crate) dock_background: SurfaceBackground,
+    /// `dock_background` after the opacity→mode decision.
+    pub(crate) effective_background: SurfaceBackground,
+    custom_border_rgb: Option<design::Rgb>,
+    has_custom_border: bool,
+}
+
+/// Paint values derived from a [`DockRenderSnapshot`] for the pill surface.
+///
+/// The same policy serves the initial setup and the live rebuild;
+/// `glass_host_active` is the only runtime input (whether the Clear Crystal
+/// host attached and is enabled).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DockSurfacePaint {
+    pub(crate) true_black: bool,
+    pub(crate) bg_alpha: f32,
+    pub(crate) bd_alpha: f32,
+    pub(crate) user_bd: design::Rgb,
+    pub(crate) pill_bg: design::Rgb,
 }
 
 impl DockRenderSnapshot {
@@ -1789,7 +1814,18 @@ impl DockRenderSnapshot {
         is_dark: bool,
         pill_h: f32,
         materials: &design::theme::SurfaceMaterials,
+        dock_background: SurfaceBackground,
     ) -> Self {
+        // Use the same opacity→mode decision as the theme/material layer so the
+        // generated materials and the DComp pill can never disagree.
+        let effective_background =
+            design::theme::background_for_opacity(dock_background, settings.dock_opacity);
+        let custom_border_rgb = settings
+            .dock_border_color
+            .as_deref()
+            .and_then(design::parse_hex_rgb);
+        let has_custom_border =
+            custom_border_rgb.is_some() || (settings.dock_border_thickness - 1.0).abs() > 0.05;
         let tokens = &materials.tokens;
         let themed_rgb = |key: &str, legacy: design::Rgb| -> design::Rgb {
             tokens
@@ -1832,7 +1868,15 @@ impl DockRenderSnapshot {
                         .radii
                         .get("DockRadius")
                         .map(|corner| corner.top_left as f32)
-                        .filter(|value| (*value - 20.0).abs() > 0.5) // stock reference radius
+                        // Stock reference radius: a pack that keeps the default
+                        // value must not override the size profile.
+                        .filter(|value| {
+                            (*value
+                                - design::radius::RadiusManager::DEFAULT_REFERENCE_DOCK_RADIUS
+                                    as f32)
+                                .abs()
+                                > 0.5
+                        })
                 })
                 .map(|value| value.clamp(0.0, 32.0))
                 .unwrap_or(resolved_radius)
@@ -1884,6 +1928,64 @@ impl DockRenderSnapshot {
             div_rgba,
             dot_act_rgba,
             accent,
+            dock_background,
+            effective_background,
+            custom_border_rgb,
+            has_custom_border,
+        }
+    }
+
+    /// Pill paint policy for this snapshot.
+    ///
+    /// Shared by the initial setup and the live rebuild so background opacity,
+    /// border weight, custom border colour and the OLED black pill cannot drift
+    /// between the two paths. `glass_host_active` decides whether the Clear
+    /// Crystal host owns the rim instead of the DComp border.
+    pub(crate) fn paint(
+        &self,
+        settings: &DockSettings,
+        glass_host_active: bool,
+    ) -> DockSurfacePaint {
+        let true_black = self.dock_background == SurfaceBackground::TrueBlack;
+        // Opacity is general: Solid/TrueBlack draw the pill at the surface
+        // opacity instead of forcing it opaque (only `None` is frameless).
+        let bg_alpha = match self.dock_background {
+            SurfaceBackground::None => 0.0_f32,
+            SurfaceBackground::Solid => settings.dock_opacity.clamp(0.0, 1.0) as f32,
+            SurfaceBackground::Glass | SurfaceBackground::Unknown if glass_host_active => 0.0_f32,
+            SurfaceBackground::Glass | SurfaceBackground::Unknown => {
+                match self.effective_background {
+                    SurfaceBackground::None => 0.0_f32,
+                    SurfaceBackground::Solid => 1.0_f32,
+                    _ => (settings.dock_opacity.clamp(0.1, 1.0) * 0.88) as f32,
+                }
+            }
+            SurfaceBackground::TrueBlack => settings.dock_opacity.clamp(0.0, 1.0) as f32,
+        };
+        let bd_alpha = if self.dock_background == SurfaceBackground::None
+            || true_black
+            || (glass_host_active && !self.has_custom_border)
+        {
+            0.0
+        } else if self.custom_border_rgb.is_some() {
+            0.65
+        } else {
+            self.bd_rgba.3
+        };
+        let user_bd =
+            self.custom_border_rgb
+                .unwrap_or((self.bd_rgba.0, self.bd_rgba.1, self.bd_rgba.2));
+        let pill_bg = if true_black {
+            (0_u8, 0_u8, 0_u8)
+        } else {
+            self.pill_rgb
+        };
+        DockSurfacePaint {
+            true_black,
+            bg_alpha,
+            bd_alpha,
+            user_bd,
+            pill_bg,
         }
     }
 }
@@ -1963,20 +2065,25 @@ impl DockState {
         // and DockRadius were invisible here. One resolved snapshot now feeds every
         // theme-dependent surface, shared with `DockState::new` so a cold start and a
         // live rebuild can never resolve different values.
-        let materials = design::theme::ThemeManager::materials(design::theme::SurfaceKind::Dock);
-        let snapshot = DockRenderSnapshot::resolve(&self.settings, is_dark, pill_h, &materials);
-        let radius = snapshot.radius;
-        self.pill_radius_dips = radius;
         // OLED care can force `TrueBlack` (low battery / Night Light triggers).
         let dock_background = if self.settings.dock_shell_style == DockShellStyle::Bare {
             SurfaceBackground::None
         } else {
             self.effective_background()
         };
+        let materials = design::theme::ThemeManager::materials(design::theme::SurfaceKind::Dock);
+        let snapshot = DockRenderSnapshot::resolve(
+            &self.settings,
+            is_dark,
+            pill_h,
+            &materials,
+            dock_background,
+        );
+        let radius = snapshot.radius;
+        self.pill_radius_dips = radius;
         let pill_rgb = snapshot.pill_rgb;
         let rgba = |rgb: design::Rgb, alpha: f32| (rgb.0, rgb.1, rgb.2, alpha);
-        let (bd_rgb, hover_rgb, press_rgb, div_rgb, dot_act_rgb) = (
-            snapshot.bd_rgba,
+        let (hover_rgb, press_rgb, div_rgb, dot_act_rgb) = (
             snapshot.hover_rgba,
             snapshot.press_rgba,
             snapshot.div_rgba,
@@ -2022,48 +2129,15 @@ impl DockState {
             .spatial_glass
             .as_ref()
             .is_some_and(design::spatial_glass::SpatialGlassHost::is_enabled);
-        let custom_border_rgb = self
-            .settings
-            .dock_border_color
-            .as_deref()
-            .and_then(design::parse_hex_rgb);
-        let has_custom_border =
-            custom_border_rgb.is_some() || (self.settings.dock_border_thickness - 1.0).abs() > 0.05;
 
-        let true_black = dock_background == SurfaceBackground::TrueBlack;
-        // Use the same opacity→mode decision as the theme/material layer so the
-        // generated materials and the DComp pill can never disagree.
-        let effective_background =
-            design::theme::background_for_opacity(dock_background, self.settings.dock_opacity);
-        // Opacity is general: Solid/TrueBlack draw the pill at the surface
-        // opacity instead of forcing it opaque (only `None` is frameless).
-        let bg_alpha = match dock_background {
-            SurfaceBackground::None => 0.0_f32,
-            SurfaceBackground::Solid => self.settings.dock_opacity.clamp(0.0, 1.0) as f32,
-            SurfaceBackground::Glass | SurfaceBackground::Unknown if glass_host_active => 0.0_f32,
-            SurfaceBackground::Glass | SurfaceBackground::Unknown => match effective_background {
-                SurfaceBackground::None => 0.0_f32,
-                SurfaceBackground::Solid => 1.0_f32,
-                _ => (self.settings.dock_opacity.clamp(0.1, 1.0) * 0.88) as f32,
-            },
-            SurfaceBackground::TrueBlack => self.settings.dock_opacity.clamp(0.0, 1.0) as f32,
-        };
-        let bd_alpha = if dock_background == SurfaceBackground::None
-            || true_black
-            || (glass_host_active && !has_custom_border)
-        {
-            0.0
-        } else if custom_border_rgb.is_some() {
-            0.65
-        } else {
-            bd_rgb.3
-        };
-        let user_bd = custom_border_rgb.unwrap_or((bd_rgb.0, bd_rgb.1, bd_rgb.2));
-        let pill_bg = if true_black {
-            (0_u8, 0_u8, 0_u8)
-        } else {
-            (pill_rgb.0, pill_rgb.1, pill_rgb.2)
-        };
+        // One paint policy for the pill, shared with the initial setup: no
+        // second copy of the background/border alpha rules can drift here.
+        let paint = snapshot.paint(&self.settings, glass_host_active);
+        let true_black = paint.true_black;
+        let bg_alpha = paint.bg_alpha;
+        let bd_alpha = paint.bd_alpha;
+        let user_bd = paint.user_bd;
+        let pill_bg = paint.pill_bg;
         let create_pill = || {
             self.dcomp.create_pill_nodes(
                 radius * dpi,
@@ -2073,7 +2147,7 @@ impl DockState {
                 dpi,
                 self.settings.dock_border_thickness.clamp(0.0, 8.0) as f32,
                 true_black
-                    || effective_background == SurfaceBackground::Solid
+                    || snapshot.effective_background == SurfaceBackground::Solid
                     || self.settings.glass_rim_style == GlassRimStyle::None,
             )
         };

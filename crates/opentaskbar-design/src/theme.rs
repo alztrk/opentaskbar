@@ -1553,8 +1553,7 @@ impl ThemeManager {
     ///
     /// This is the uniform representative (top-left corner) consumed by
     /// Direct2D rounded rectangles. Corner-capable consumers must use
-    /// [`Self::radii`] or [`Self::corner_radius`] so an asymmetric token is not
-    /// silently flattened.
+    /// [`Self::radii`] so an asymmetric token is not silently flattened.
     pub fn radius(key: &str) -> Option<i32> {
         let now = std::time::Instant::now();
         lock().presented(now, |from, to, t| match t {
@@ -1586,11 +1585,6 @@ impl ThemeManager {
             Some(t) => interpolate_radii(&from.radii.rebuild(), &to.radii.rebuild(), t),
             None => to.radii.rebuild(),
         })
-    }
-
-    /// Full per-corner radius for one reference key, if the hierarchy defines it.
-    pub fn corner_radius(key: &str) -> Option<CornerRadius> {
-        Self::radii().get(key).copied()
     }
 
     fn notify_all() {

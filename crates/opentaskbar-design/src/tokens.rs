@@ -367,7 +367,11 @@ impl ModalScrim {
     /// the card and fight its opaque ink and focus ring.
     pub const MIN_MATERIAL_COMPOSITE_ALPHA: f32 = 0.75;
 
-    /// Alpha of the scrim for this layer. Fixed per surface, not cumulative.
+    /// Alpha of this layer's scrim.
+    ///
+    /// Each layer has a fixed value; when layers stack (a brush picker opened
+    /// over the Theme Studio) their scrims composite, so the dimming the user
+    /// sees is cumulative even though no layer's value changes.
     pub const fn alpha(self) -> u8 {
         match self {
             Self::Picker => 0x78,
@@ -470,17 +474,6 @@ impl CornerRadius {
             bottom_right: lerp(self.bottom_right, target.bottom_right),
             bottom_left: lerp(self.bottom_left, target.bottom_left),
         }
-    }
-
-    /// Whether one uniform rounded-rect primitive can draw this shape exactly.
-    ///
-    /// Direct2D's `D2D1_ROUNDED_RECT` carries a single radius; DirectComposition
-    /// rectangle clips can express every corner independently. Consumers that
-    /// only have the former must not claim asymmetric tokens are fully supported.
-    pub const fn is_uniform(self) -> bool {
-        self.top_left == self.top_right
-            && self.top_left == self.bottom_right
-            && self.top_left == self.bottom_left
     }
 
     /// The single corner value a uniform-radius consumer draws.
@@ -703,27 +696,34 @@ pub fn theme_to_picker_angle(angle_deg: f64) -> f64 {
 /// radial gradients); this policy only says what the renderers consume. There
 /// are exactly two levels, and every consumer is assigned one of them:
 ///
-/// - [`Self::FullGradient`]: the complete stop list and direction reach a
-///   gradient-capable renderer (today: the dock's Direct2D Windows logo for
-///   `WindowsLogoBrush`, through `themed_windows_logo_stops`).
+/// - [`Self::FullGradient`]: every stored stop reaches a gradient-capable
+///   renderer (today: the dock's Direct2D Windows logo for `WindowsLogoBrush`,
+///   through `themed_windows_logo_stops`). The consumer owns the geometry: the
+///   logo keeps its fixed linear diagonal, so a radial brush is linearized and
+///   authored endpoints/angle are not applied.
 /// - [`Self::RepresentativeColor`]: the consumer paints one RGBA - the first
 ///   authored stop through `theme::token_rgba`. This covers DirectComposition
 ///   colour tuples (dock pill/chrome, widget chips), GDI/Direct2D solid fills
 ///   (menu/flyout/popup chrome), the Settings `UiTheme`/PlainUI bridge and the
 ///   dock palette aliases. Gradient stops are still kept in the theme data.
 ///
-/// Theme-editor previews are not part of this policy: they can paint a
-/// gradient swatch and must show the full stored brush.
+/// Theme-editor previews are not part of this policy: they paint every stored
+/// stop colour as a gradient swatch (plus the linear angle in the picker), but
+/// they do not keep radial geometry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BrushSupport {
-    /// The complete stop list and direction reach a gradient-capable renderer.
+    /// Every stop reaches a gradient-capable renderer, which owns the geometry
+    /// (the Windows logo keeps its fixed linear diagonal).
     FullGradient,
     /// Only one representative colour is rendered (`theme::token_rgba`).
     RepresentativeColor,
 }
 
 impl BrushSupport {
-    /// Whether this consumer can draw the complete gradient.
+    /// Whether this consumer receives every stored stop.
+    ///
+    /// True for [`Self::FullGradient`]; the consumer still owns the geometry,
+    /// so this alone does not promise the authored direction or radial kind.
     pub const fn renders_full_gradient(self) -> bool {
         matches!(self, Self::FullGradient)
     }
