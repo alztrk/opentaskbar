@@ -22,9 +22,10 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, Context, EntityInputHandler, FocusHandle,
-    InteractiveElement, KeyBinding, KeyDownEvent, MouseButton, ScrollAnchor, ScrollHandle,
-    SharedString, TitlebarOptions, UTF16Selection, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowOptions, actions, div, img, prelude::*, pulsating_between, px, rgba, size,
+    Focusable, InteractiveElement, KeyBinding, KeyDownEvent, MouseButton, ScrollAnchor,
+    ScrollHandle, SharedString, TitlebarOptions, UTF16Selection, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowOptions, actions, div, img, prelude::*,
+    pulsating_between, px, rgba, size,
 };
 use opentaskbar_core::dynamic_island;
 use opentaskbar_core::hotkey;
@@ -76,7 +77,7 @@ use crate::components::{
 use opentaskbar_ui::hotkey_capture::{self, CaptureEvent};
 use opentaskbar_ui::prompt;
 use opentaskbar_ui::settings_search::{self, SettingsSearchEntry};
-use opentaskbar_ui::text_input::{TextInput, apply_keystroke, blinking_caret};
+use opentaskbar_ui::text_input::{TextInput, apply_keystroke_event, blinking_caret};
 use opentaskbar_widgets::telemetry::AiAuthSource;
 use opentaskbar_widgets_ui as widgets;
 
@@ -351,6 +352,9 @@ pub fn run_settings_window() {
                 KeyBinding::new("shift-tab", TabPrevious, None),
                 KeyBinding::new("escape", CloseWidgetPanel, None),
             ]);
+            // PlainUI text inputs dispatch editing through key-context actions;
+            // register them once for the whole Settings process.
+            plainui::components::text_input::bind_keys(cx);
             // Size Settings proportionally to the active (cursor) monitor's work area
             // and center it on that monitor for full multi-monitor support.
             let display_bounds: Vec<gpui::Bounds<gpui::Pixels>> =

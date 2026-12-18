@@ -332,7 +332,7 @@ impl EntityInputHandler for SettingsView {
         if start != range.start || end != range.end {
             *adjusted_range = Some(start..end);
         }
-        if field == ActiveTextField::StockMarketSecret {
+        if field.is_secret() {
             return Some("•".repeat(end.saturating_sub(start)));
         }
         let from = Self::byte_index_for_utf16(buf, start);
@@ -437,12 +437,51 @@ impl EntityInputHandler for SettingsView {
 
     fn bounds_for_range(
         &mut self,
-        _range_utf16: Range<usize>,
-        _element_bounds: Bounds<gpui::Pixels>,
-        _window: &mut Window,
+        range_utf16: Range<usize>,
+        element_bounds: Bounds<gpui::Pixels>,
+        window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<gpui::Pixels>> {
-        None
+        // Anchor the IME composition/candidate window at the caret. The text
+        // origin inside the field is approximated from its padding (plus the
+        // search icon); the font matches the rendered field so long prefixes
+        // stay close to the real caret.
+        let field = self.focused_text_field(window);
+        let (text, _) = self.text_field_ref(field);
+        let byte = Self::byte_index_for_utf16(text, range_utf16.start);
+        let prefix = &text[..byte];
+        let mut style = window.text_style();
+        style.font_family = SharedString::from(if self.settings.ui_font_family.trim().is_empty() {
+            fonts::native_ui_face().to_owned()
+        } else {
+            self.settings.ui_font_family.clone()
+        });
+        let font_size = match field {
+            ActiveTextField::Search => fonts::scaled_role_size(TypeRole::Compact),
+            _ => fonts::scaled_size(12.0),
+        };
+        let run = style.to_run(prefix.len());
+        let width = window
+            .text_system()
+            .shape_line(
+                SharedString::from(prefix.to_owned()),
+                px(font_size),
+                &[run],
+                None,
+            )
+            .width;
+        let inset = match field {
+            ActiveTextField::Search => 29.0,
+            ActiveTextField::CustomThemeName => 10.0,
+            _ => 9.0,
+        };
+        Some(Bounds {
+            origin: gpui::point(
+                element_bounds.origin.x + px(inset) + width,
+                element_bounds.origin.y,
+            ),
+            size: gpui::size(px(1.0), element_bounds.size.height),
+        })
     }
 
     fn character_index_for_point(
@@ -1177,6 +1216,10 @@ impl Render for SettingsView {
         };
         let caret_byte = Self::byte_index_for_utf16(&self.search_text, self.search_selection.start);
         let (text_before, text_after) = self.search_text.split_at(caret_byte);
+        let selected_text = &self.search_text[caret_byte
+            ..Self::byte_index_for_utf16(&self.search_text, self.search_selection.end)
+                .max(caret_byte)];
+        let has_selection = !selected_text.is_empty();
         let family = SharedString::from(if self.settings.ui_font_family.trim().is_empty() {
             fonts::native_ui_face().to_owned()
         } else {
@@ -1186,7 +1229,7 @@ impl Render for SettingsView {
             &self.search_text,
             caret_byte,
             std::time::Instant::now(),
-            search_focused && !search_reduced,
+            search_focused && !search_reduced && !has_selection,
             |prefix| {
                 if prefix.is_empty() || prefix.contains('\n') {
                     return 0.0;
@@ -1237,7 +1280,7 @@ impl Render for SettingsView {
                         })),
                 )
         } else {
-            div()
+            let mut line = div()
                 .flex_1()
                 .min_w_0()
                 .flex()
@@ -1261,14 +1304,27 @@ impl Render for SettingsView {
                             .top(px(2.0 * (1.0 - p)))
                             .child(text_before[start..].to_owned()),
                     )
-                })
-                .when(search_focused, |line| line.child(caret()))
-                .child(
-                    div()
-                        .text_size(px(field_font_size))
-                        .text_color(rgba(t.text_primary))
-                        .child(text_after.to_owned()),
-                )
+                });
+            if has_selection {
+                line = line
+                    .child(
+                        div()
+                            .whitespace_nowrap()
+                            .text_size(px(field_font_size))
+                            .text_color(rgba(t.text_primary))
+                            .bg(rgba(t.accent_soft))
+                            .child(selected_text.to_owned()),
+                    )
+                    .when(search_focused, |line| line.child(caret()));
+            } else {
+                line = line.when(search_focused, |line| line.child(caret()));
+            }
+            line.child(
+                div()
+                    .text_size(px(field_font_size))
+                    .text_color(rgba(t.text_primary))
+                    .child(text_after.to_owned()),
+            )
         };
 
         let clear_hover = t.surface_hover;
@@ -2141,7 +2197,10 @@ impl Render for SettingsView {
                     cx.stop_propagation();
                     return;
                 }
-                if this.search_transition.active && !this.search_focus.is_focused(window) {
+                if this.search_transition.active
+                    && !this.search_focus.is_focused(window)
+                    && !this.has_other_text_input_focused(window, cx)
+                {
                     match key {
                         "down" => {
                             let _ = set_window_focus_modality(
@@ -2180,7 +2239,7 @@ impl Render for SettingsView {
                         _ => {}
                     }
                 }
-                if this.can_start_type_to_search(window)
+                if this.can_start_type_to_search(window, cx)
                     && let Some(ch) = printable_search_char(event)
                 {
                     let _ = set_window_focus_modality(

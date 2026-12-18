@@ -33,8 +33,10 @@ impl SettingsView {
     }
 
     /// Shared PlainUI `TextInputState` builder cached on `SettingsView` by `key`.
-    /// Syncs programmatic buffer changes (e.g., Clear/Save) into the entity and
-    /// mirrors user edits back into `SettingsView`'s `ActiveTextField` buffer.
+    /// Syncs programmatic buffer changes (e.g., Clear/Save) into the entity,
+    /// mirrors user edits back into `SettingsView`'s `ActiveTextField` buffer,
+    /// and re-applies placeholder/masking/theme when the cached presentation is
+    /// stale (a reused key or a theme switch must never keep old styling).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn plain_text_input(
         &self,
@@ -50,25 +52,40 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = key.into();
+        let spec = PlainInputSpec::new(&placeholder, password, t, self.resolve_is_dark());
         let entity = {
             let mut map = self.plain_inputs.borrow_mut();
-            map.entry(key)
-                .or_insert_with(|| {
+            match map.entry(key) {
+                std::collections::hash_map::Entry::Occupied(mut entry) => {
+                    let cached = entry.get_mut();
+                    if cached.spec != spec {
+                        let theme = spec.theme(t);
+                        let placeholder = spec.placeholder.clone();
+                        cached.entity.update(cx, |state, cx| {
+                            state.set_placeholder(placeholder);
+                            state.set_password(spec.password);
+                            state.set_theme(theme, cx);
+                        });
+                        cached.spec = spec;
+                    }
+                    cached.entity.clone()
+                }
+                std::collections::hash_map::Entry::Vacant(entry) => {
                     let view = cx.entity().downgrade();
-                    let style = plainui::style::Style::new()
-                        .h(32.0)
-                        .px(10.0)
-                        .py(5.0)
-                        .rounded(7.0)
-                        .bg(crate::plainui_theme::rgba_u32_to_hsla(t.surface).into())
-                        .border_width(1.0)
-                        .border_color(crate::plainui_theme::rgba_u32_to_hsla(t.border).into());
-                    cx.new(|cx| {
+                    let theme = spec.theme(t);
+                    let entity = cx.new(|cx| {
                         let mut input = plainui::components::TextInputState::new(cx)
                             .placeholder(placeholder.clone())
                             .accessible_label(placeholder.clone())
                             .password(password)
-                            .style(style)
+                            .style(
+                                plainui::style::Style::new()
+                                    .h(32.0)
+                                    .px(10.0)
+                                    .py(5.0)
+                                    .rounded(7.0),
+                            )
+                            .theme(theme)
                             .on_change(move |val, _, app| {
                                 let _ = view.update(app, |this, cx| {
                                     let (cur, _) = this.text_field_ref(field);
@@ -83,9 +100,14 @@ impl SettingsView {
                             let _ = input.set_value(raw_buf);
                         }
                         input
-                    })
-                })
-                .clone()
+                    });
+                    entry.insert(PlainInput {
+                        entity: entity.clone(),
+                        spec,
+                    });
+                    entity
+                }
+            }
         };
         if entity.read(cx).value() != raw_buf {
             let synced = raw_buf.to_owned();

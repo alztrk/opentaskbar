@@ -966,6 +966,67 @@ pub(crate) struct SettingsScrollDrag {
     pub start_offset: f32,
 }
 
+/// Presentation a cached PlainUI text input was last configured with.
+///
+/// `TextInputState` keeps its style, placeholder and masking in private
+/// fields, so a cached entity can only be refreshed by re-applying them when
+/// one of these inputs changes.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PlainInputSpec {
+    pub(crate) placeholder: String,
+    pub(crate) password: bool,
+    pub(crate) is_dark: bool,
+    pub(crate) surface: u32,
+    pub(crate) surface_muted: u32,
+    pub(crate) border: u32,
+    pub(crate) border_width_bits: u32,
+    pub(crate) focus_indicator: u32,
+    pub(crate) focus_visible: bool,
+    pub(crate) text_primary: u32,
+    pub(crate) text_secondary: u32,
+    pub(crate) accent_soft: u32,
+    pub(crate) font_size_bits: u32,
+}
+
+impl PlainInputSpec {
+    pub(crate) fn new(
+        placeholder: &str,
+        password: bool,
+        t: &UiTheme,
+        is_dark: bool,
+    ) -> PlainInputSpec {
+        PlainInputSpec {
+            placeholder: placeholder.to_owned(),
+            password,
+            is_dark,
+            surface: t.surface,
+            surface_muted: t.surface_muted,
+            border: t.border,
+            border_width_bits: t.border_width.to_bits(),
+            focus_indicator: t.focus_indicator,
+            focus_visible: t.focus_visible,
+            text_primary: t.text_primary,
+            text_secondary: t.text_secondary,
+            accent_soft: t.accent_soft,
+            font_size_bits: fonts::font_size().to_bits(),
+        }
+    }
+
+    /// Theme for the cached input. PlainUI's input surface is its muted tone;
+    /// these fields keep the Settings surface fill.
+    pub(crate) fn theme(&self, t: &UiTheme) -> plainui::theme::Theme {
+        let mut theme = crate::plainui_theme::from_ui_theme(t, self.is_dark);
+        theme.colors.input = crate::plainui_theme::rgba_u32_to_hsla(t.surface);
+        theme
+    }
+}
+
+/// Cached PlainUI input entity together with the presentation it renders with.
+pub(crate) struct PlainInput {
+    pub(crate) entity: gpui::Entity<plainui::components::TextInputState>,
+    pub(crate) spec: PlainInputSpec,
+}
+
 pub struct SettingsView {
     pub page: SettingsPage,
     pub(crate) selected_account_provider: &'static str,
@@ -991,8 +1052,7 @@ pub struct SettingsView {
     /// One stable focus handle per rendered toggle switch, keyed by element id, so
     /// Tab order and keyboard focus survive re-renders of the `&self` page builders.
     pub(crate) switch_focus: std::cell::RefCell<HashMap<gpui::ElementId, FocusHandle>>,
-    pub(crate) plain_inputs:
-        std::cell::RefCell<HashMap<String, gpui::Entity<plainui::components::TextInputState>>>,
+    pub(crate) plain_inputs: std::cell::RefCell<HashMap<String, PlainInput>>,
     pub(crate) active_disabled_hint: Option<String>,
     /// Header search field. UTF-16 offsets keep the GPUI platform input handler and the
     /// rendered caret in agreement even for non-ASCII (e.g. Turkish) text.
