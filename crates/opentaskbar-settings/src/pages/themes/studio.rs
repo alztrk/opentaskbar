@@ -484,6 +484,7 @@ impl SettingsView {
                 row = row.child(div().flex_1().min_w_0().child(color_field(
                     SharedString::from(format!("studio-pick-{token_key}")),
                     t,
+                    true,
                     Some(resolved.to_gpui()),
                     loc::t(label_key),
                     Some(SharedString::from(resolved.hex())),
@@ -577,6 +578,7 @@ impl SettingsView {
             let brush_trigger = color_field(
                 "btn-open-brush-picker",
                 t,
+                true,
                 Some(active_token_color.to_gpui()),
                 active_token_color.hex(),
                 None,
@@ -646,6 +648,7 @@ impl SettingsView {
                         color_field(
                             SharedString::from(format!("tok-sw-{name}")),
                             t,
+                            true,
                             Some(sw_u32),
                             value,
                             None,

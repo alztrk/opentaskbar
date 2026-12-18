@@ -645,6 +645,7 @@ impl SettingsView {
         color_field(
             shell_color_key(kind),
             t,
+            true,
             color.map(TokenRgba::to_gpui),
             label,
             None,
@@ -665,13 +666,15 @@ impl SettingsView {
         cx: &mut Context<Self>,
         id: &str,
         row_id: &'static str,
+        enabled: bool,
         label: String,
         current: SurfaceBackground,
         apply: fn(&mut DockSettings, SurfaceBackground),
     ) -> AnyElement {
-        let dd = self.enum_dropdown_win(
+        let dd = self.enum_dropdown_win_with_state(
             id,
             t,
+            enabled,
             vec![
                 (loc::t("SurfaceGlass"), SurfaceBackground::Glass),
                 (loc::t("SurfaceSolid"), SurfaceBackground::Solid),
@@ -717,6 +720,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
         row_id: &'static str,
         slider_id: &'static str,
+        enabled: bool,
         kind: SurfaceKind,
         label: String,
         background: SurfaceBackground,
@@ -734,9 +738,10 @@ impl SettingsView {
             Some(glyph),
             label,
             None,
-            self.setting_slider(
+            self.setting_slider_with_state(
                 slider_id,
                 t,
+                enabled,
                 ((current as f32) - 0.2) / 0.8,
                 17,
                 {
