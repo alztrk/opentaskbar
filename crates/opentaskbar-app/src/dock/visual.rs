@@ -430,7 +430,13 @@ impl DockState {
     /// Motion decided without a layout pass: springs, slides, timers and
     /// effects already carry their own settled state.
     fn has_cheap_motion(&self, now: Instant) -> bool {
-        if design::theme::ThemeManager::theme_transition_active() {
+        // A running theme transition needs frames only while this dock can show
+        // them; an expired one needs exactly one final repaint (deferred while
+        // the dock is hidden).
+        if self.widget_anim_gate_open()
+            && (design::theme::ThemeManager::theme_transition_active()
+                || self.theme_painted_generation != Some(design::theme::ThemeManager::generation()))
+        {
             return true;
         }
         if self.edit.moving() || self.edit.tray_slide != 0.0 || self.edit.tray_velocity != 0.0 {

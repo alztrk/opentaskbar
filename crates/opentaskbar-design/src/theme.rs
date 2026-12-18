@@ -19,12 +19,15 @@
 //! motion (app toggle, Focus Mode, OS preference) applies changes instantly, and a new change
 //! retargets from the interpolated value currently presented, never from the previous end state.
 //!
-//! Surface adoption: the dock consumes the animated snapshot for its pill/chrome materials
-//! (`dock::visual::rebuild_theme_surfaces`, driven by the VSync loop), and the Settings PlainUI
-//! bridge fades its semantic colours on GPUI animation frames. Menu, flyout, Dynamic Island and
-//! widget consumers read the same interpolated values lazily (`resolve*`, `materials`,
-//! `theme_surface_tint*`) but are not yet driven by a frame loop, so they only animate when they
-//! repaint for another reason; adopting them is a follow-up stage.
+//! Surface adoption: the dock consumes the animated snapshot for its pill/chrome
+//! materials (`dock::visual::rebuild_theme_surfaces`, driven by the VSync loop), and the
+//! Settings PlainUI bridge fades its semantic colours on GPUI animation frames. Menu,
+//! flyout, Dynamic Island and widget-chip consumers read the same interpolated values
+//! lazily (`resolve*`, `materials`, `get_surface`, `theme_surface_tint*`) but are not yet
+//! driven by a frame loop, so they only animate when they repaint for another reason;
+//! adopting them is a follow-up stage. Driving the dock rebuilds all theme-dependent
+//! surfaces once per presented frame: bounded to the transition window and only on theme
+//! changes, but that cost is a stage-1 trade-off and has not been measured.
 // Best-effort filesystem/registration cleanup; failures are intentionally ignored.
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
 // Legacy paths assume invariants established by the caller; migration tracked separately.
@@ -547,6 +550,11 @@ impl ThemeSnapshot {
             let to = target.generated.get(&kind).cloned().unwrap_or_default();
             generated.insert(kind, interpolate_materials(&from, &to, t));
         }
+        let radii = radius_manager_from_map(&interpolate_radii(
+            &self.radii.rebuild(),
+            &target.radii.rebuild(),
+            t,
+        ));
         Self {
             current: target.current,
             effective: if t < 0.5 {
@@ -573,11 +581,22 @@ impl ThemeSnapshot {
             legacy_opacity: lerp_f64(self.legacy_opacity, target.legacy_opacity, t),
             settings_opacity: lerp_f64(self.settings_opacity, target.settings_opacity, t),
             opacity_overrides: target.opacity_overrides.clone(),
-            // Radii are derived integers; they snap to the target rather than
-            // producing fractional corner values mid-transition.
-            radii: target.radii.clone(),
+            radii,
         }
     }
+}
+
+/// Rebuilds an equivalent [`RadiusManager`] from an interpolated radius map.
+///
+/// Every derived key is stored as its own reference at the reference dock
+/// radius, so `rebuild()` returns exactly the interpolated corners while the
+/// existing derived-radius API keeps working.
+fn radius_manager_from_map(map: &BTreeMap<String, CornerRadius>) -> RadiusManager {
+    let tokens: TokenMap = map
+        .iter()
+        .map(|(key, radius)| (key.clone(), TokenValue::CornerRadius(*radius)))
+        .collect();
+    RadiusManager::from_tokens(&tokens)
 }
 
 /// Linear interpolation clamped to `0..=1`; non-finite inputs snap to `to`.
@@ -600,7 +619,7 @@ fn interpolate_optional_token(
         (Some(from), Some(to)) => Some(from.interpolate(to, t)),
         (Some(from), None) => {
             if from.is_brush() {
-                Some(from.clone().scaled_alpha(1.0 - t))
+                Some(fade_token(from, 1.0 - t))
             } else if t < 1.0 {
                 Some(from.clone())
             } else {
@@ -609,7 +628,7 @@ fn interpolate_optional_token(
         }
         (None, Some(to)) => {
             if to.is_brush() {
-                Some(to.clone().scaled_alpha(t))
+                Some(fade_token(to, t))
             } else if t > 0.0 {
                 Some(to.clone())
             } else {
@@ -617,6 +636,16 @@ fn interpolate_optional_token(
             }
         }
         (None, None) => None,
+    }
+}
+
+/// Scales a brush's alpha. [`TokenValue::scaled_alpha`] covers solid and
+/// gradient brushes but leaves `TokenValue::Color` untouched, so colour tokens
+/// are faded explicitly instead of popping out of a token map.
+fn fade_token(value: &TokenValue, scale: f64) -> TokenValue {
+    match value {
+        TokenValue::Color(color) => TokenValue::Color(color.scaled_alpha(scale)),
+        other => other.clone().scaled_alpha(scale),
     }
 }
 
@@ -1062,12 +1091,15 @@ struct ThemeTransition {
 }
 
 impl ThemeState {
-    /// Eased progress of the running transition, clearing it once finished.
+    /// Eased progress of the running transition in `0..=1`, or `None` when no
+    /// transition exists.
     ///
-    /// Reads call this before resolving a value, so a transition advances
-    /// lazily with the consumer's own frames and no timer or worker thread is
-    /// needed; a settled manager pays one `Option` check per read.
-    fn transition_progress(&mut self, now: std::time::Instant) -> Option<f64> {
+    /// Pure: reaching 1.0 does **not** discard the transition, so every
+    /// consumer can still observe the final value. The record is replaced on
+    /// the next commit (`start_transition`) or by an explicit abort
+    /// (`finish_theme_transition`). Reads take the target fast path once
+    /// progress is 1.0, so a settled manager pays no interpolation.
+    fn transition_progress(&self, now: std::time::Instant) -> Option<f64> {
         let transition = self.transition.as_ref()?;
         let elapsed = now.saturating_duration_since(transition.started);
         let raw = if transition.duration.is_zero() {
@@ -1075,29 +1107,25 @@ impl ThemeState {
         } else {
             elapsed.as_secs_f64() / transition.duration.as_secs_f64()
         };
-        if raw >= 1.0 {
-            self.transition = None;
-            return None;
-        }
-        Some(super::tokens::ease_in_out(raw))
+        Some(super::tokens::ease_in_out(raw.clamp(0.0, 1.0)))
     }
 
     /// Resolves one presented value: the interpolated view while a transition
     /// runs, the target value otherwise.
     fn presented<R>(
-        &mut self,
+        &self,
         now: std::time::Instant,
         read: impl FnOnce(&ThemeSnapshot, &ThemeSnapshot, Option<f64>) -> R,
     ) -> R {
         match (self.transition_progress(now), self.transition.as_ref()) {
-            (Some(t), Some(transition)) => read(&transition.from, &self.target, Some(t)),
+            (Some(t), Some(transition)) if t < 1.0 => read(&transition.from, &self.target, Some(t)),
             _ => read(&self.target, &self.target, None),
         }
     }
 
     /// Materializes the currently presented snapshot (used to retarget a
     /// running transition from what is actually on screen).
-    fn presented_snapshot(&mut self, now: std::time::Instant) -> ThemeSnapshot {
+    fn presented_snapshot(&self, now: std::time::Instant) -> ThemeSnapshot {
         self.presented(now, |from, to, t| match t {
             Some(t) => from.interpolate_towards(to, t),
             None => to.clone(),
@@ -1174,27 +1202,26 @@ impl ThemeManager {
         lock().generation
     }
 
-    /// Advances a running theme transition to now and reports whether one was
-    /// active, including the frame that just finished so the caller can paint
-    /// the final value. Consumers with their own frame loop call this once per
-    /// frame; a settled manager creates no timer and does no work.
-    pub fn advance_theme_transition() -> bool {
+    /// Whether a theme transition is still running (pure time check; the
+    /// expired record is kept until the next commit so consumers can read the
+    /// final value).
+    pub fn theme_transition_active() -> bool {
         let now = std::time::Instant::now();
-        let mut state = lock();
-        let active = state.transition.is_some();
-        let _ = state.transition_progress(now);
-        active
+        lock()
+            .transition_progress(now)
+            .is_some_and(|progress| progress < 1.0)
     }
 
-    /// Whether a theme transition still needs frames (checked without
-    /// advancing it).
-    pub fn theme_transition_active() -> bool {
+    /// Whether a transition record exists, running or already expired.
+    /// Consumers use it to decide whether the presented snapshot still needs
+    /// a final repaint.
+    pub fn theme_transition_exists() -> bool {
         lock().transition.is_some()
     }
 
-    /// Ends a running theme transition immediately, leaving the target
-    /// snapshot applied. Consumers that cannot present frames (hidden dock,
-    /// suspended session) use this instead of keeping the loop alive.
+    /// Aborts a running transition immediately, leaving the target snapshot
+    /// applied. Callers must repaint afterwards; used when motion is disabled
+    /// and no frames can present the interpolation.
     pub fn finish_theme_transition() {
         lock().transition = None;
     }
@@ -1627,8 +1654,9 @@ const RIM_FALLBACK_TOKEN: &str = "StrokeSubtle";
 /// ladder before the caller can compose. An authored transparent value is
 /// returned as-is; a missing or suppressed one is `None`.
 ///
-/// While a theme transition runs both endpoints are resolved and blended, so a
-/// switching pack fades instead of popping.
+/// While a theme transition runs both endpoints are resolved and cross-faded:
+/// colours blend when both sides have a tint, otherwise alpha fades the one
+/// that exists.
 pub fn theme_surface_tint_rgba(
     surface_token: &str,
     rim_token: &str,
@@ -1691,7 +1719,9 @@ fn interpolate_optional_rgba(from: Option<Rgba>, to: Option<Rgba>, t: f64) -> Op
 /// first, then [`RIM_FALLBACK_TOKEN`], then the stock palette border for the
 /// effective polarity. An authored but transparent rim stays `None` on purpose.
 ///
-/// While a theme transition runs both endpoints are resolved and blended.
+/// While a theme transition runs both endpoints are resolved: RGB blends when
+/// both sides have a tint, and the pair swaps at the midpoint otherwise (RGB
+/// has no alpha to fade).
 pub fn theme_surface_tint(
     surface_token: &str,
     rim_token: &str,
@@ -1927,11 +1957,17 @@ fn sync_snapshot(settings: &DockSettings, animate: bool) {
         state.generation = state.generation.wrapping_add(1);
         state.refresh_radii();
         state.rebuild_all();
-        state.start_transition(
-            from,
-            now,
-            std::time::Duration::from_millis(u64::from(super::tokens::MotionTokens::THEME_MS)),
-        );
+        // Only touch the transition when this commit has a reason to: a
+        // second dock handling the same reload (`source_changed == false`)
+        // must not clear the fade the first dock just started. Reduced motion
+        // (`!animate`) still aborts any running transition.
+        if source_changed || !animate {
+            state.start_transition(
+                from,
+                now,
+                std::time::Duration::from_millis(u64::from(super::tokens::MotionTokens::THEME_MS)),
+            );
+        }
         // One notification for the whole committed snapshot, sent while the
         // lock still guarantees it is the state consumers will read.
         notify(&state, None);

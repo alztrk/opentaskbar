@@ -210,6 +210,11 @@ impl DockState {
         }
         self.tooltip_cache = None;
         self.rebuild_theme_surfaces();
+        // An immediate sync left no transition: this rebuild is final. While a
+        // transition runs, the VSync loop paints the remaining frames.
+        if !design::theme::ThemeManager::theme_transition_exists() {
+            self.theme_painted_generation = Some(design::theme::ThemeManager::generation());
+        }
         self.sync_shell_reservation();
         // Preserve the user's current scroll position across widget additions/removals so
         // removing a widget never snaps the taskbar back to the leading edge; clamp safely
