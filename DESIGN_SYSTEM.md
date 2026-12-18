@@ -164,7 +164,8 @@ Surface order, from back to front:
 
 Elevation is expressed by surface tint and order first, shadow second. `shadow_lg`
 is reserved for genuinely floating elements (the save pill); ordinary cards have a
-1 DIP border and no shadow. Modal scrims use `modal_scrim(t, 0xc0)`.
+1 DIP border and no shadow. Modal scrims use `modal_scrim` with a per-layer
+alpha: Theme Studio `0xc0`, Brush Picker `0x78`, widget and email editors `0x99`.
 
 ## 9. Glass and materials
 
@@ -271,8 +272,10 @@ event handlers are removed as well as the styling. Pressed/hover transitions use
 ## 14. DPI and scaling
 
 - All sizes are logical DIPs. GPUI applies the window scale factor; Win32 calls
-  that need physical pixels go through `win32::dpi_scale` (pointer coordinates are
-  the only current settings call site).
+  that need physical pixels go through `win32::dpi_scale`. Current settings call
+  sites: pointer coordinates in `render.rs`, and the Clear Crystal glass host
+  converting the logical viewport and corner radius to physical pixels
+  (`model/fields.rs` on each glass sync, `model/state.rs` on attach).
 - The design reference is 100% DPI with a 13 px base font. Font scaling is a user
   setting (9-24) applied by `fonts::scaled_size`; control heights grow through
   `fonts::control_min_height` so scaled text never clips.
@@ -324,6 +327,7 @@ Before shipping a settings surface:
   removed; the normal Save/Cancel bar and the Theme Studio draft/restore session
   remain.
 - Theme Studio shows the eight core colour tokens, keeps advanced pack data and
-  import/export, and has one primary save action (update when editing an existing
-  custom theme, save-as-new otherwise). The advanced token inspector and the
-  technical contrast readout are removed.
+  import/export, and has one primary save action: update when an existing custom
+  theme was opened for editing, save-as-new when the studio was opened to create
+  or copy. The advanced token inspector and the technical contrast readout are
+  removed.

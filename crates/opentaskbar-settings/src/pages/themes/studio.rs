@@ -27,12 +27,17 @@ pub(crate) fn restore_overlay_focus(
 const THEME_STUDIO_SESSION: &str = "ThemeStudioSession";
 const THEME_STUDIO_COPY_SOURCE: &str = "copy_source";
 const THEME_STUDIO_NAME: &str = "custom_theme_name";
+const THEME_STUDIO_CREATE_NEW: &str = "create_new";
 
 impl SettingsView {
     /// Records the draft the studio opened on. Closing the studio restores it;
     /// saving commits it. The snapshot also carries the studio session record
-    /// (copy source and name) so no extra view state is needed.
-    pub(crate) fn begin_theme_studio_session(&mut self, copy_source: Option<&str>) {
+    /// (copy source, name and create-new intent) so no extra view state is needed.
+    pub(crate) fn begin_theme_studio_session(
+        &mut self,
+        copy_source: Option<&str>,
+        create_new: bool,
+    ) {
         if self.theme_studio_session().is_some() {
             // An already open studio keeps its original baseline.
             return;
@@ -52,6 +57,7 @@ impl SettingsView {
             THEME_STUDIO_NAME.to_owned(),
             Value::String(self.custom_theme_name.clone()),
         );
+        session.insert(THEME_STUDIO_CREATE_NEW.to_owned(), Value::Bool(create_new));
         snapshot
             .extra
             .insert(THEME_STUDIO_SESSION.to_owned(), Value::Object(session));
@@ -70,6 +76,15 @@ impl SettingsView {
         self.theme_studio_session()?
             .get(THEME_STUDIO_COPY_SOURCE)?
             .as_str()
+    }
+
+    /// True when the studio was opened from "New theme". A create-new session
+    /// must never update the custom theme that happens to be active behind it.
+    fn theme_studio_create_new(&self) -> bool {
+        self.theme_studio_session()
+            .and_then(|session| session.get(THEME_STUDIO_CREATE_NEW))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
     }
 
     /// Ends the studio session. With `restore`, the draft values the studio
@@ -123,7 +138,7 @@ impl SettingsView {
     /// next render reconciles focus. Still starts the session so closing the
     /// studio rolls its edits back.
     pub(crate) fn open_theme_studio_without_focus(&mut self) {
-        self.begin_theme_studio_session(None);
+        self.begin_theme_studio_session(None, false);
         self.theme_studio_open = true;
         self.theme_studio_scroll
             .set_offset(gpui::point(px(0.0), px(0.0)));
@@ -136,7 +151,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.open_dropdown = None;
-        self.begin_theme_studio_session(None);
+        self.begin_theme_studio_session(None, create_new);
         if create_new {
             self.custom_theme_name = loc::t("ThemePackNewDefault");
             let len = self.custom_theme_name.encode_utf16().count();
@@ -156,7 +171,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.open_dropdown = None;
-        self.begin_theme_studio_session(Some(source_id));
+        self.begin_theme_studio_session(Some(source_id), false);
         self.settings.theme_pack = source_id.to_owned();
         self.custom_theme_name = loc::t_fmt("ThemeNewEditableName", &[source_title]);
         let len = self.custom_theme_name.encode_utf16().count();
@@ -473,6 +488,10 @@ impl SettingsView {
         let is_active_custom = !self.settings.theme_pack.trim().is_empty()
             && !theme_packs::is_built_in(&self.settings.theme_pack)
             && self.theme_studio_copy_source().is_none();
+        // "New theme" opens the studio over whatever pack is active. Even when
+        // that pack is a custom one, the primary action must create a copy
+        // instead of silently overwriting it.
+        let update_existing = is_active_custom && !self.theme_studio_create_new();
 
         let body = div()
             .id("theme-studio-scroll")
@@ -493,7 +512,11 @@ impl SettingsView {
                     .gap(px(10.0))
                     .child(name_input),
             )
-            .child(self.highlight_target("ThemeTokens", t, token_grid));
+            .child(self.highlight_target(
+                "ThemeBrushPicker",
+                t,
+                div().child(self.highlight_target("ThemeTokens", t, token_grid)),
+            ));
 
         let footer = div()
             .w_full()
@@ -519,7 +542,7 @@ impl SettingsView {
                 ))
             })
             .child(div().flex_1())
-            .child(if is_active_custom {
+            .child(if update_existing {
                 button(
                     "btn-theme-update-custom",
                     t,

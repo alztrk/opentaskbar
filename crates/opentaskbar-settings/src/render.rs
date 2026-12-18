@@ -1652,6 +1652,9 @@ impl Render for SettingsView {
                     ],
                     move |index, win, app| select(&index, win, app),
                 );
+                // The search catalog routes "Theme" here; keep a real anchor on
+                // the surviving mode control.
+                let mode_items = self.highlight_target("Theme", &t, div().child(mode_items));
                 main.child(
                     div()
                         .w_full()
