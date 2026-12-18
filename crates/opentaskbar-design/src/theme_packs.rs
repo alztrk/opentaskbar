@@ -1008,23 +1008,90 @@ fn preview_base_tokens(is_dark: bool) -> TokenMap {
     tokens
 }
 
-/// Pure preview layer stack, lowest priority first: stock palette, Windows
-/// personalization, then the candidate pack. It never touches `ThemeManager`
-/// or any other global state.
-fn preview_layers(pack: Option<&ThemePack>, theme: AppTheme) -> [TokenMap; 3] {
-    let effective = effective_preview_theme(theme);
-    let is_dark = effective == AppTheme::Dark;
-    [
-        preview_base_tokens(is_dark),
-        crate::windows_palette::read_for(is_dark).tokens().clone(),
-        pack.map(|pack| widgets_override(pack, effective))
-            .unwrap_or_default(),
-    ]
+/// Dock chrome keys hidden when `DockBackgroundMode = None`.
+const PREVIEW_DOCK_CHROME_KEYS: [&str; 2] = ["DockBorderMaterial", "DockHighlight"];
+
+/// Reusable preview inputs for one theme polarity: the stock palette layer and
+/// the Windows personalization layer. Build it once per gallery fill and
+/// resolve any number of candidate packs without re-reading the registry or
+/// touching global theme state.
+#[derive(Clone, Debug)]
+pub struct ThemePreviewLayers {
+    theme: AppTheme,
+    base: TokenMap,
+    windows: TokenMap,
 }
 
-fn resolve_preview_swatch(layers: &[TokenMap], keys: &[&str], visible: bool) -> PreviewSwatch {
+impl ThemePreviewLayers {
+    /// Resolves the polarity once and reads the Windows palette once.
+    pub fn new(theme: AppTheme) -> Self {
+        let theme = effective_preview_theme(theme);
+        let is_dark = theme == AppTheme::Dark;
+        Self {
+            theme,
+            base: preview_base_tokens(is_dark),
+            windows: crate::windows_palette::read_for(is_dark).tokens().clone(),
+        }
+    }
+
+    /// Full preview detail for `pack` (gradients and transparency preserved).
+    ///
+    /// This is the render-side resolver: it never reports token problems and
+    /// never writes diagnostics. Only the runtime bridge
+    /// [`widgets_override`] reports them.
+    pub fn detail(&self, pack: &ThemePack) -> ThemePreviewDetail {
+        let pack_tokens = pack.resolve_widgets(self.theme).tokens;
+        self.resolve(&pack_tokens)
+    }
+
+    /// Compact swatches for `pack`.
+    pub fn swatches(&self, pack: &ThemePack) -> ThemePreviewSwatches {
+        ThemePreviewSwatches::from_detail(self.detail(pack))
+    }
+
+    /// Swatches for the "Windows appearance" card: no theme pack applied.
+    pub fn windows_swatches(&self) -> ThemePreviewSwatches {
+        ThemePreviewSwatches::from_detail(self.resolve(&TokenMap::new()))
+    }
+
+    fn resolve(&self, pack: &TokenMap) -> ThemePreviewDetail {
+        let layers = [&self.base, &self.windows, pack];
+        ThemePreviewDetail {
+            surface: resolve_preview_swatch(&layers, &["DockMaterial"], false),
+            card: resolve_preview_swatch(
+                &layers,
+                &["SettingsControl", "WidgetCard", "SettingsBackground"],
+                false,
+            ),
+            accent: resolve_preview_swatch(&layers, &["AccentBrush", "WidgetAccent"], true),
+            text: resolve_preview_swatch(&layers, &["TextPrimary"], true),
+            border: resolve_preview_swatch(
+                &layers,
+                &["DockBorderMaterial", "StrokeSubtle", "WidgetCardStroke"],
+                false,
+            ),
+        }
+    }
+}
+
+fn preview_layer_value<'a>(layers: &[&'a TokenMap], key: &str) -> Option<&'a TokenValue> {
+    layers.iter().rev().find_map(|layer| layer.get(key))
+}
+
+fn resolve_preview_swatch(layers: &[&TokenMap], keys: &[&str], visible: bool) -> PreviewSwatch {
+    // Mirrors `ThemeState::dock_chrome_suppressed`: `DockBackgroundMode = None`
+    // removes dock chrome whichever layer authored it.
+    let dock_chrome_suppressed = matches!(
+        preview_layer_value(layers, "DockBackgroundMode"),
+        Some(TokenValue::Mode(mode)) if mode == "None"
+    );
+    let mut suppressed = false;
     for layer in layers.iter().rev() {
         for key in keys {
+            if dock_chrome_suppressed && PREVIEW_DOCK_CHROME_KEYS.contains(key) {
+                suppressed = true;
+                continue;
+            }
             let Some(value) = layer.get(*key) else {
                 continue;
             };
@@ -1034,52 +1101,38 @@ fn resolve_preview_swatch(layers: &[TokenMap], keys: &[&str], visible: bool) -> 
                 TokenValue::RadialGradient(gradient) => PreviewSwatch::Radial(gradient.clone()),
                 _ => continue,
             };
-            // Ink roles (accent/text) cannot render alpha 0, so a transparent
-            // candidate falls through to the next alias like the live resolver.
-            if visible && swatch.is_transparent() {
+            // Ink roles (accent/text) cannot render alpha 0. The live resolver
+            // decides that from `token_rgba`, i.e. a gradient's first stop, so
+            // use the same summary here instead of inspecting every stop.
+            if visible && swatch.summary_rgba().a == 0 {
                 continue;
             }
             return swatch;
         }
     }
-    PreviewSwatch::default()
-}
-
-fn preview_detail_for(pack: Option<&ThemePack>, theme: AppTheme) -> ThemePreviewDetail {
-    let layers = preview_layers(pack, theme);
-    ThemePreviewDetail {
-        surface: resolve_preview_swatch(&layers, &["DockMaterial"], false),
-        card: resolve_preview_swatch(
-            &layers,
-            &["SettingsControl", "WidgetCard", "SettingsBackground"],
-            false,
-        ),
-        accent: resolve_preview_swatch(&layers, &["AccentBrush", "WidgetAccent"], true),
-        text: resolve_preview_swatch(&layers, &["TextPrimary"], true),
-        border: resolve_preview_swatch(
-            &layers,
-            &["DockBorderMaterial", "StrokeSubtle", "WidgetCardStroke"],
-            false,
-        ),
+    if suppressed {
+        PreviewSwatch::Solid(TokenRgba::new(0, 0, 0, 0))
+    } else {
+        PreviewSwatch::default()
     }
 }
 
 /// Full preview detail for `pack` (gradients and transparency preserved).
 pub fn preview_detail(pack: &ThemePack, theme: AppTheme) -> ThemePreviewDetail {
-    preview_detail_for(Some(pack), theme)
+    ThemePreviewLayers::new(theme).detail(pack)
 }
 
 /// Resolves five representative preview swatches from `pack` for `theme`
 /// through the real layer chain (stock palette, Windows personalization,
 /// candidate pack) without mutating global state.
 pub fn preview_swatches(pack: &ThemePack, theme: AppTheme) -> ThemePreviewSwatches {
-    ThemePreviewSwatches::from_detail(preview_detail_for(Some(pack), theme))
+    ThemePreviewLayers::new(theme).swatches(pack)
 }
 
 /// Swatches for the "Windows appearance" card: stock palette plus Windows
 /// personalization, with no theme pack applied.
 pub fn preview_windows_swatches(theme: AppTheme) -> ThemePreviewSwatches {
-    ThemePreviewSwatches::from_detail(preview_detail_for(None, theme))
+    ThemePreviewLayers::new(theme).windows_swatches()
 }
 
 /// Moves a freshly written temporary file onto `destination`, replacing it

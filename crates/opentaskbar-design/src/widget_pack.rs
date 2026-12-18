@@ -62,9 +62,10 @@ pub(crate) fn warn_once(message: &str) {
 /// widget manifest and returns its schema version.
 ///
 /// - A missing `Version` means version 1, so existing packs keep working.
-/// - An integer `Version` newer than [`MAX_SUPPORTED_MANIFEST_VERSION`] is
+/// - `Version` is normalized to its major integer: `2`, `2.0` and `"2.0"` are
+///   all major 2. A major newer than [`MAX_SUPPORTED_MANIFEST_VERSION`] is
 ///   rejected instead of being partially applied.
-/// - A non-integer `Version` is legacy metadata: it is reported once and
+/// - Values without a numeric major, and version 0, are reported once and
 ///   treated as version 1 rather than rejecting a previously working pack.
 /// - Unknown top-level fields are kept (forward compatibility) but reported
 ///   once to the diagnostic log.
@@ -76,40 +77,27 @@ pub(crate) fn check_manifest_compatibility(
     let object = value
         .as_object()
         .ok_or_else(|| format!("{label} must contain a JSON object."))?;
-    let invalid_version = || {
-        let error = format!("{label}: Version must be a positive integer.");
-        warn_once(&error);
-        error
-    };
-    let version: u64 = match object_get_ci(object, "version") {
+    let version = match object_get_ci(object, "version") {
         None => u64::from(MANIFEST_VERSION),
-        Some(Value::Number(number)) => {
-            if let Some(version) = number.as_u64() {
-                version
-            } else {
-                return Err(invalid_version());
-            }
-        }
-        Some(Value::String(text)) => {
-            if let Ok(version) = text.trim().parse::<u64>() {
+        Some(raw) => {
+            if let Some(version) = major_version(raw) {
                 version
             } else {
                 warn_once(&format!(
-                    "{label}: Version '{text}' is not an integer; treating it as {MANIFEST_VERSION}."
+                    "{label}: Version {raw} has no numeric major; treating it as {MANIFEST_VERSION}."
                 ));
                 u64::from(MANIFEST_VERSION)
             }
         }
-        Some(other) => {
-            warn_once(&format!(
-                "{label}: Version {other} is not an integer; treating it as {MANIFEST_VERSION}."
-            ));
-            u64::from(MANIFEST_VERSION)
-        }
     };
-    if version == 0 {
-        return Err(invalid_version());
-    }
+    let version = if version == 0 {
+        warn_once(&format!(
+            "{label}: Version 0 is not meaningful; treating it as {MANIFEST_VERSION}."
+        ));
+        u64::from(MANIFEST_VERSION)
+    } else {
+        version
+    };
     if version > u64::from(MAX_SUPPORTED_MANIFEST_VERSION) {
         let error = format!(
             "{label}: Version {version} is newer than this build supports (up to \
@@ -130,6 +118,23 @@ pub(crate) fn check_manifest_compatibility(
     }
     // The gate above proves the value fits in `u32`.
     Ok(u32::try_from(version).unwrap_or(MAX_SUPPORTED_MANIFEST_VERSION))
+}
+
+/// Major component of a manifest `Version`. JSON numbers (`2`, `2.0`) and
+/// strings (`"2"`, `"2.0"`, `"2.1.3"`) are normalized to the integer before
+/// the first `.`; anything else has no numeric major.
+fn major_version(value: &Value) -> Option<u64> {
+    match value {
+        Value::Number(number) => {
+            if let Some(version) = number.as_u64() {
+                return Some(version);
+            }
+            let version = number.as_f64()?;
+            (version.is_finite() && version >= 0.0).then(|| version.trunc() as u64)
+        }
+        Value::String(text) => text.trim().split('.').next()?.trim().parse().ok(),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Debug, Default)]
