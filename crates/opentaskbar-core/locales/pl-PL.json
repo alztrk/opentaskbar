@@ -351,6 +351,7 @@
     "Profiles": "Profile",
     "ProfileNew": "Nowy profil",
     "ProfileNamePrompt": "Wprowadź nazwę nowego profilu:",
+    "ProfileDelete": "Usuń profil",
     "CheckForUpdates": "Sprawdź aktualizacje",
     "TaskManager": "Menedżer zadań",
     "UpdateAvailable": "Dostępna jest wersja OpenTaskbar {0}. Otwórz stronę pobierania z menu doku.",

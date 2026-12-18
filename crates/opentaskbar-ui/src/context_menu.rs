@@ -66,6 +66,10 @@ const MENU_GROUP_EDIT_MAX: u32 = 5999;
 const MENU_PROFILE_APPLY_BASE: u32 = 6000;
 const MENU_PROFILE_APPLY_MAX: u32 = 6199;
 const MENU_PROFILE_SAVE_NEW: u32 = 6201;
+const MENU_PROFILE_DELETE_BASE: u32 = 6500;
+const MENU_PROFILE_DELETE_MAX: u32 = 6699;
+/// Profiles listed per submenu; the id ranges reserve more, this bounds menu height.
+const MENU_PROFILE_LIMIT: usize = 20;
 const MENU_STACK_ADD_DOWNLOADS: u32 = 6301;
 const MENU_STACK_ADD_DESKTOP: u32 = 6302;
 const MENU_STACK_ADD_DOCUMENTS: u32 = 6303;
@@ -393,6 +397,7 @@ pub enum ContextAction {
     Search,
     ApplyProfile(usize),
     SaveNewProfile,
+    DeleteProfile(usize),
     AddStack(&'static str),
     AddCustomFolderStack,
     RemoveStack(usize),
@@ -475,6 +480,9 @@ fn map_context_action(id: u32) -> ContextAction {
             ContextAction::ApplyProfile((id - MENU_PROFILE_APPLY_BASE) as usize)
         }
         MENU_PROFILE_SAVE_NEW => ContextAction::SaveNewProfile,
+        MENU_PROFILE_DELETE_BASE..=MENU_PROFILE_DELETE_MAX => {
+            ContextAction::DeleteProfile((id - MENU_PROFILE_DELETE_BASE) as usize)
+        }
         MENU_STACK_ADD_DOWNLOADS => ContextAction::AddStack("Downloads"),
         MENU_STACK_ADD_DESKTOP => ContextAction::AddStack("Desktop"),
         MENU_STACK_ADD_DOCUMENTS => ContextAction::AddStack("Documents"),
@@ -519,8 +527,8 @@ fn build_dock_menu_entries(settings: &DockSettings, extra: Vec<MenuEntry>) -> Ve
     let mut profile_items: Vec<MenuEntry> = settings
         .profiles
         .iter()
+        .take(MENU_PROFILE_LIMIT)
         .enumerate()
-        .take(20)
         .map(|(i, p)| {
             let active = settings
                 .active_profile
@@ -550,6 +558,26 @@ fn build_dock_menu_entries(settings: &DockSettings, extra: Vec<MenuEntry>) -> Ve
         MenuIcon::Plus,
         loc::t("ProfileNew"),
     ));
+    if !settings.profiles.is_empty() {
+        let delete_items = settings
+            .profiles
+            .iter()
+            .take(MENU_PROFILE_LIMIT)
+            .enumerate()
+            .map(|(i, p)| {
+                MenuEntry::destructive(
+                    MENU_PROFILE_DELETE_BASE + i as u32,
+                    MenuIcon::Trash,
+                    p.name.clone(),
+                )
+            })
+            .collect();
+        profile_items.push(MenuEntry::submenu(
+            MenuIcon::Trash,
+            loc::t("ProfileDelete"),
+            delete_items,
+        ));
+    }
 
     let mut stack_items: Vec<MenuEntry> = settings
         .stack_folders

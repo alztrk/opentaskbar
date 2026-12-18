@@ -351,6 +351,7 @@
     "Profiles": "Profiles",
     "ProfileNew": "New profile…",
     "ProfileNamePrompt": "Profile name (e.g. Work, Gaming)",
+    "ProfileDelete": "Delete profile",
     "CheckForUpdates": "Check for updates",
     "TaskManager": "Task Manager",
     "UpdateAvailable": "OpenTaskbar {0} is available. Open the download page from the dock menu.",

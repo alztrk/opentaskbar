@@ -47,15 +47,9 @@ fn apply_dock_profile(settings: &mut DockSettings, profile: &settings::DockProfi
     if profile.enabled_widgets.is_empty() {
         settings.enabled_widgets.clear();
     }
-    // The schema defaults missing lists to empty. Full snapshots always include
-    // these optional settings, so their empty lists represent explicit clears.
-    let full_snapshot = profile.dock_width_mode.is_some()
-        && profile.dock_width_pixels.is_some()
-        && profile.dock_width_percent.is_some()
-        && profile.theme.is_some()
-        && profile.theme_pack.is_some()
-        && profile.launcher_hotkey.is_some()
-        && profile.dock_hotkey.is_some();
+    // The schema defaults missing lists to empty. A full snapshot always includes
+    // these optional settings, so its empty lists represent explicit clears.
+    let full_snapshot = profile.is_full_snapshot();
     if full_snapshot {
         if profile.installed_widgets.is_empty() {
             settings.installed_widgets.clear();
@@ -2038,6 +2032,15 @@ impl DockState {
                             "Could not save new profile: {error}"
                         ));
                     }
+                    self.reload_settings_live();
+                }
+            }
+            ContextAction::DeleteProfile(idx) => {
+                if self.settings.remove_profile(idx) {
+                    if let Err(error) = self.save_settings_change(&settings::settings_path()) {
+                        opentaskbar_core::log::error(format!("Could not delete profile: {error}"));
+                    }
+                    // Reload even after a failed save so the menu and the dock agree with disk.
                     self.reload_settings_live();
                 }
             }

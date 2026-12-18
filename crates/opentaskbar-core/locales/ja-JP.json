@@ -351,6 +351,7 @@
     "Profiles": "プロファイル",
     "ProfileNew": "新しいプロファイル…",
     "ProfileNamePrompt": "プロファイル名 (例: 仕事、ゲーム)",
+    "ProfileDelete": "プロファイルを削除",
     "CheckForUpdates": "更新プログラムの確認",
     "TaskManager": "タスク マネージャー",
     "UpdateAvailable": "OpenTaskbar {0} が利用可能です。ドック メニューからダウンロード ページを開いてください。",

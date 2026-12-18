@@ -351,6 +351,7 @@
     "Profiles": "Profiller",
     "ProfileNew": "Yeni profil…",
     "ProfileNamePrompt": "Profil adı (ör. İş, Oyun)",
+    "ProfileDelete": "Profili sil",
     "CheckForUpdates": "Güncellemeleri denetle",
     "TaskManager": "Görev Yöneticisi",
     "UpdateAvailable": "OpenTaskbar {0} yayımlandı. Dock menüsünden indirme sayfasını açabilirsiniz.",

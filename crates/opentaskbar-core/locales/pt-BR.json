@@ -351,6 +351,7 @@
     "Profiles": "Perfis",
     "ProfileNew": "Novo perfil",
     "ProfileNamePrompt": "Nome do novo perfil:",
+    "ProfileDelete": "Excluir perfil",
     "CheckForUpdates": "Verificar atualizações",
     "TaskManager": "Gerenciador de Tarefas",
     "UpdateAvailable": "O OpenTaskbar {0} está disponível. Abra a página de download pelo menu do dock.",

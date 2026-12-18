@@ -351,6 +351,7 @@
     "Profiles": "Profielen",
     "ProfileNew": "Nieuw profiel",
     "ProfileNamePrompt": "Voer een naam in voor het nieuwe profiel:",
+    "ProfileDelete": "Profiel verwijderen",
     "CheckForUpdates": "Controleren op updates",
     "TaskManager": "Taakbeheer",
     "UpdateAvailable": "OpenTaskbar {0} is beschikbaar. Open de downloadpagina via het dockmenu.",

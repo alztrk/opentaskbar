@@ -351,6 +351,7 @@
     "Profiles": "設定檔案",
     "ProfileNew": "新增設定檔",
     "ProfileNamePrompt": "新設定檔名稱：",
+    "ProfileDelete": "刪除設定檔",
     "CheckForUpdates": "檢查更新",
     "TaskManager": "工作管理員",
     "UpdateAvailable": "OpenTaskbar {0} 已推出。請從 Dock 選單開啟下載頁面。",

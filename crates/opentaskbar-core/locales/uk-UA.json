@@ -351,6 +351,7 @@
     "Profiles": "Профілі",
     "ProfileNew": "Новий профіль",
     "ProfileNamePrompt": "Введіть назву нового профілю:",
+    "ProfileDelete": "Видалити профіль",
     "CheckForUpdates": "Перевірити наявність оновлень",
     "TaskManager": "Диспетчер завдань",
     "UpdateAvailable": "Доступна версія OpenTaskbar {0}. Відкрийте сторінку завантаження з меню док-панелі.",

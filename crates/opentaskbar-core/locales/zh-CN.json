@@ -351,6 +351,7 @@
     "Profiles": "配置文件",
     "ProfileNew": "新建配置",
     "ProfileNamePrompt": "新配置文件名称：",
+    "ProfileDelete": "删除配置",
     "CheckForUpdates": "检查更新",
     "TaskManager": "任务管理器",
     "UpdateAvailable": "OpenTaskbar {0} 已推出。请从程序坞菜单打开下载页面。",
