@@ -804,10 +804,12 @@ impl SettingsView {
                 .on_action(cx.listener(|this, _: &CloseWidgetPanel, window, cx| {
                     if this.open_dropdown.take().is_some() {
                         cx.notify();
+                        cx.stop_propagation();
                         return;
                     }
                     if this.brush_picker_open {
                         this.close_brush_picker(window, cx);
+                        cx.stop_propagation();
                         return;
                     }
                     this.close_theme_studio(window, cx);
