@@ -1,11 +1,11 @@
-//! Screen-reader elements for the custom-painted Background Apps flyout.
+//! Screen-reader elements for the custom-painted flyouts.
 //!
-//! Every icon in the grid, the grid's action buttons and the header action get
-//! a real `BUTTON` child window carrying their name, so assistive technology
-//! sees a named, invokable control at the right place. The children paint
-//! nothing and are transparent to hit-testing: the flyout keeps all drawing,
-//! pointer and keyboard handling.
-use super::model::{TrayTargetKey, tray_target_id, tray_target_key};
+//! Every row, tile, icon and action of the tray, app group and folder-stack
+//! flyouts gets a real `BUTTON` child window carrying its name, so assistive
+//! technology sees a named, invokable control at the right place. The children
+//! paint nothing and are transparent to hit-testing: the flyout keeps all
+//! drawing, pointer and keyboard handling.
+use super::model::{FlyoutTargetKey, flyout_target_id, flyout_target_key};
 use crate::flyout::*;
 use opentaskbar_platform::win32_helpers::set_window_long_ptr;
 use windows_sys::Win32::Graphics::Gdi::ValidateRect;
@@ -23,7 +23,7 @@ pub(crate) const WM_APP_ACCESSIBLE_INVOKE: u32 = WM_APP + 0x0B;
 #[derive(Debug)]
 struct Item {
     token: usize,
-    key: TrayTargetKey<String>,
+    key: FlyoutTargetKey<String>,
     id: u32,
     name: String,
     rect: (i32, i32, i32, i32),
@@ -36,6 +36,22 @@ pub(crate) struct AccessibleItems {
     last_token: usize,
 }
 
+/// Whether this flyout needs the screen-reader bridge: the tray, app group
+/// and folder-stack flyouts paint every row themselves, so assistive
+/// technology would otherwise see only an empty popup.
+pub(crate) fn mirrors_targets(tag: &str, spec: &FlyoutSpec) -> bool {
+    tag == "tray"
+        || tag.starts_with("stack:")
+        // App group flyouts carry their id as the tag; their spec is the
+        // editable title plus the member tile grid.
+        || spec.blocks.iter().any(|block| {
+            matches!(
+                block,
+                FlyoutBlock::AppTileGrid(_) | FlyoutBlock::EditableTitle { .. }
+            )
+        })
+}
+
 /// Accessible name of the target `id`, or `None` when it gets no element.
 pub(crate) fn accessible_name(spec: &FlyoutSpec, id: u32) -> Option<&str> {
     spec.blocks.iter().find_map(|block| match block {
@@ -45,11 +61,26 @@ pub(crate) fn accessible_name(spec: &FlyoutSpec, id: u32) -> Option<&str> {
             .map(|cell| cell.name.as_str()),
         FlyoutBlock::HeaderAction {
             id: action, label, ..
-        } if *action == id => Some(label.as_str()),
+        } if *action == id => Some(label),
         FlyoutBlock::ButtonBar(buttons) => buttons
             .iter()
             .find(|button| button.id == id)
             .map(|button| button.label.as_str()),
+        FlyoutBlock::ActionRow { id: row, title, .. } if *row == id => Some(title),
+        FlyoutBlock::AppTileGrid(tiles) => tiles
+            .iter()
+            .find(|tile| tile.id == id)
+            .map(|tile| tile.title.as_str()),
+        // The title element starts in-place editing itself, so the separate
+        // edit glyph needs no second element (and has no label of its own).
+        FlyoutBlock::EditableTitle {
+            id: title_id,
+            title,
+            ..
+        } if *title_id == id => Some(title),
+        FlyoutBlock::TextInput {
+            id: field, label, ..
+        } if *field == id => Some(label),
         _ => None,
     })
 }
@@ -59,7 +90,7 @@ impl AccessibleItems {
     /// `None` when its icon or button is no longer there.
     pub(crate) fn invocation_target(&self, token: usize, spec: &FlyoutSpec) -> Option<u32> {
         let item = self.items.iter().find(|item| item.token == token)?;
-        tray_target_id(spec, item.key.as_key())
+        flyout_target_id(spec, item.key.as_key())
     }
 
     /// Brings the child windows in line with the painted targets. Does nothing,
@@ -74,7 +105,7 @@ impl AccessibleItems {
         let wanted = || {
             targets.iter().filter_map(|target| {
                 let name = accessible_name(spec, target.id)?;
-                let key = tray_target_key(spec, target.id)?;
+                let key = flyout_target_key(spec, target.id)?;
                 let scroll = if target.in_header() { 0 } else { scroll };
                 let rc = target.rect;
                 Some((
