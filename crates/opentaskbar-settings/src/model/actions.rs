@@ -421,17 +421,6 @@ impl SettingsView {
                 let cur = self.brush_active_hsv();
                 self.set_brush_hsv(Hsv::new(f64::from(f) * 359.0, cur.s, cur.v), cx);
             }
-            // Saturation/Value keep `brush_hsv.h` as the authoritative hue: an
-            // achromatic colour has no hue in RGBA, so re-deriving it from the
-            // active colour would reset the field to 0 while dragging.
-            BrushComponent::Saturation => {
-                let cur = self.brush_active_hsv();
-                self.set_brush_hsv(Hsv::new(self.brush_hsv.h, f64::from(f), cur.v), cx);
-            }
-            BrushComponent::Value => {
-                let cur = self.brush_active_hsv();
-                self.set_brush_hsv(Hsv::new(self.brush_hsv.h, cur.s, f64::from(f)), cx);
-            }
             BrushComponent::Alpha => {
                 self.set_brush_alpha((f * 255.0).round() as u8, cx);
             }

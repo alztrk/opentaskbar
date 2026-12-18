@@ -76,11 +76,7 @@ impl SettingsView {
                     Some("DynamicIslandOpacity"),
                     t,
                     Some("\u{E8A1}"),
-                    format!(
-                        "{} · {}",
-                        loc::t("DynamicIslandTitle"),
-                        loc::t("SurfaceOpacityLabel")
-                    ),
+                    loc::t("SurfaceOpacityLabel"),
                     Some(loc::t("DynamicIslandOpacityDescription").into()),
                     self.setting_slider(
                         "di-opacity",
@@ -118,11 +114,7 @@ impl SettingsView {
                     Some("DynamicIslandUseTheme"),
                     t,
                     Some("\u{E790}"),
-                    format!(
-                        "{} · {}",
-                        loc::t("DynamicIslandTitle"),
-                        loc::t("DynamicIslandUseTheme")
-                    ),
+                    loc::t("DynamicIslandUseTheme"),
                     Some(loc::t("SettingDescDynamicIslandUseTheme").into()),
                     self.bool_switch(
                         "di-use-theme",
