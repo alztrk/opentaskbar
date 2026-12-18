@@ -19,10 +19,10 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     BM_CLICK, BM_SETCHECK, CreateWindowExW, DestroyWindow, EVENT_OBJECT_FOCUS,
-    EVENT_OBJECT_SELECTION, GetParent, HTTRANSPARENT, OBJID_CLIENT, PostMessageW, SW_HIDE,
-    SW_SHOWNA, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetWindowPos, SetWindowTextW,
-    ShowWindow, WM_APP, WM_ERASEBKGND, WM_KEYDOWN, WM_NCHITTEST, WM_PAINT, WM_SETFOCUS,
-    WM_SYSKEYDOWN, WS_CHILD, WS_EX_NOACTIVATE,
+    EVENT_OBJECT_SELECTION, GWLP_USERDATA, GetParent, GetWindowLongPtrW, HTTRANSPARENT,
+    OBJID_CLIENT, PostMessageW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW,
+    SetWindowPos, SetWindowTextW, ShowWindow, WM_APP, WM_ERASEBKGND, WM_KEYDOWN, WM_NCHITTEST,
+    WM_PAINT, WM_SETFOCUS, WM_SYSKEYDOWN, WS_CHILD, WS_EX_NOACTIVATE,
 };
 
 /// Posted to a menu pane when assistive technology invokes a row child;
@@ -30,9 +30,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 pub(crate) const WM_APP_MENU_ACCESSIBLE_INVOKE: u32 = WM_APP + 0x0C;
 
 /// Bounded pool size per pane. A pane viewport is capped at `MENU_MAX_H_DIPS`,
-/// where at most 88 separator-height rows fit, so 96 always covers one full
-/// screen while keeping the per-pane USER/GDI object count bounded.
+/// where at most 88 separator-height rows fit; pixel rounding at the 0.5 DPI
+/// clamp can raise that to 96, exactly this bound. Keep the two in sync if
+/// either constant moves.
 const MAX_ROWS: usize = 96;
+
+/// Whole viewport in separator rows, ignoring pixel rounding.
+const MAX_ROWS_ONE_SCREEN: usize = (MENU_MAX_H_DIPS as usize).div_ceil(SEP_H_DIPS as usize) + 1;
+const _: () = assert!(MAX_ROWS >= MAX_ROWS_ONE_SCREEN);
 
 /// Stable identity of one menu row inside its pane. Item rows use their command
 /// id (plus an occurrence counter for the rare duplicate id); submenu parents
@@ -116,6 +121,12 @@ fn row_checked(entry: &MenuEntry) -> bool {
     matches!(entry, MenuEntry::Item { label, .. } if label.starts_with('✓'))
 }
 
+/// Separators are dead space and mirror as disabled elements; every command
+/// row in this menu model is enabled.
+fn row_enabled(entry: &MenuEntry) -> bool {
+    !matches!(entry, MenuEntry::Separator)
+}
+
 /// Geometry snapshot of one pane, taken from its laid-out fields.
 #[derive(Clone, Copy)]
 pub(crate) struct RowGeometry {
@@ -123,7 +134,9 @@ pub(crate) struct RowGeometry {
     pub(crate) scroll_y: i32,
     pub(crate) top_viewport_h: i32,
     pub(crate) viewport_h: i32,
-    pub(crate) divider_y: Option<i32>,
+    /// Pane-local Y where the fixed footer starts, when one exists. Carried
+    /// from the layout instead of re-deriving it from the divider.
+    pub(crate) footer_start: Option<i32>,
     pub(crate) dpi: f32,
     pub(crate) menu_w: i32,
 }
@@ -132,9 +145,10 @@ pub(crate) struct RowGeometry {
 /// clipped pane-local rect `(x, y, width, height)`.
 ///
 /// Scrollable top rows are shifted by `scroll_y` and clipped to the top
-/// viewport; fixed footer rows use their viewport-space rects. Separator rects
-/// are reconstructed exactly as `measure_entries` lays them out, because the
-/// layout snapshot only stores interactive row rects.
+/// viewport; fixed footer rows use their viewport-space rects and are clipped
+/// to the whole pane. Separator rects are reconstructed exactly as
+/// `measure_entries` lays them out, because the layout snapshot only stores
+/// interactive row rects.
 fn for_each_visible_row<'a>(
     entries: &'a [MenuEntry],
     row_rects: &[Option<RECT>],
@@ -148,8 +162,11 @@ fn for_each_visible_row<'a>(
     for_each_row_key(entries, |index, key| {
         let entry = &entries[index];
         let is_footer = index >= split;
-        if is_footer && index == split {
-            y = geometry.divider_y.unwrap_or(0) + sep_h;
+        if is_footer
+            && index == split
+            && let Some(start) = geometry.footer_start
+        {
+            y = start;
         }
         let rect = if let Some(rc) = row_rects.get(index).copied().flatten() {
             y = rc.bottom;
@@ -174,7 +191,13 @@ fn for_each_visible_row<'a>(
         } else {
             0
         });
-        let bottom = rc.bottom.min(geometry.viewport_h);
+        // Same clip as `draw_menu_entries_rt`: the scrollable top section ends
+        // at the top viewport, the fixed footer at the pane bottom.
+        let bottom = rc.bottom.min(if is_footer {
+            geometry.viewport_h
+        } else {
+            geometry.top_viewport_h
+        });
         let left = rc.left.max(0);
         let right = rc.right.min(geometry.menu_w);
         if bottom <= top || right <= left {
@@ -306,6 +329,11 @@ impl Item {
 }
 
 /// Pool of child BUTTON windows mirroring one pane's visible rows.
+///
+/// Reused children keep their creation z-order, so a row that scrolls back
+/// into view can sit at a different position in the MSAA sibling order than
+/// in the painted order. The children are invisible, so this only affects AT
+/// navigation order and is covered by manual screen-reader verification.
 #[derive(Debug, Default)]
 pub(crate) struct AccessibleRows {
     items: Vec<Item>,
@@ -333,19 +361,37 @@ impl AccessibleRows {
         for item in &mut self.items {
             item.wanted = false;
         }
+        // First pass: mark and update every visible row that is already
+        // pooled. Nothing is created or destroyed here, so a saturated pool
+        // still sees the complete visible set before anything can be evicted.
         for_each_visible_row(entries, row_rects, geometry, |_, key, entry, rect| {
-            let name = row_name(entry);
-            let enabled = !matches!(entry, MenuEntry::Separator);
-            let checked = row_checked(entry);
             if let Some(item) = self.items.iter_mut().find(|item| item.key == key) {
                 item.wanted = true;
-                item.update(name, rect, enabled, checked);
-            } else if self.reserve() {
-                self.last_token += 1;
-                if let Some(mut item) = Item::create(hwnd, self.last_token, key, name, rect) {
-                    item.update(name, rect, enabled, checked);
-                    self.items.push(item);
-                }
+                item.update(
+                    row_name(entry),
+                    rect,
+                    row_enabled(entry),
+                    row_checked(entry),
+                );
+            }
+        });
+        // Second pass: create children only for visible rows without a pooled
+        // item. `wanted` is now complete, so `reserve` evicts genuinely
+        // off-screen rows and never a row that is on screen.
+        for_each_visible_row(entries, row_rects, geometry, |_, key, entry, rect| {
+            if self.items.iter().any(|item| item.key == key) || !self.reserve() {
+                return;
+            }
+            self.last_token += 1;
+            if let Some(mut item) = Item::create(hwnd, self.last_token, key, row_name(entry), rect)
+            {
+                item.update(
+                    row_name(entry),
+                    rect,
+                    row_enabled(entry),
+                    row_checked(entry),
+                );
+                self.items.push(item);
             }
         });
         for item in &mut self.items {
@@ -500,10 +546,22 @@ unsafe extern "system" fn row_proc(
             WM_ERASEBKGND => 1,
             WM_NCHITTEST => HTTRANSPARENT as LRESULT,
             WM_SETFOCUS => {
-                // The pane owns keyboard handling; a child must never take it.
+                // The pane owns keyboard handling. Prefer the session root:
+                // this row's submenu may be destroyed while the focus change
+                // is in flight, and the root outlives every submenu.
                 let parent = GetParent(hwnd);
+                let mut target = parent;
                 if !parent.is_null() {
-                    SetFocus(parent);
+                    let pane = GetWindowLongPtrW(parent, GWLP_USERDATA) as *mut MenuPane;
+                    if !pane.is_null() {
+                        let session = (*pane).session;
+                        if !session.is_null() && !(*session).root.is_null() {
+                            target = (*(*session).root).hwnd;
+                        }
+                    }
+                }
+                if !target.is_null() {
+                    SetFocus(target);
                 }
                 0
             }

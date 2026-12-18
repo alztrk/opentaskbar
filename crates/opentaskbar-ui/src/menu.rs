@@ -458,6 +458,8 @@ pub struct MenuPane {
     top_viewport_h: i32,
     /// Pane-local Y coordinate of the fixed divider between top and bottom sections.
     divider_y: Option<i32>,
+    /// Pane-local Y coordinate where the fixed footer starts, when present.
+    footer_start: Option<i32>,
     /// Total viewport height of the pane window in physical pixels.
     viewport_h: i32,
     /// Scroll offset in physical pixels into `top_content_h`.
@@ -497,7 +499,7 @@ impl MenuPane {
             entries,
             top_count,
             top_viewport_h,
-            divider_y,
+            footer_start,
             viewport_h,
             scroll_y,
             row_rects,
@@ -514,7 +516,7 @@ impl MenuPane {
                 scroll_y: *scroll_y,
                 top_viewport_h: *top_viewport_h,
                 viewport_h: *viewport_h,
-                divider_y: *divider_y,
+                footer_start: *footer_start,
                 dpi: *dpi,
                 menu_w: screen_rect.right - screen_rect.left,
             },

@@ -228,6 +228,7 @@ pub fn create_pane_window(
         top_content_h: layout.top_content_h,
         top_viewport_h: layout.top_viewport_h,
         divider_y: layout.divider_y,
+        footer_start: layout.footer_start,
         viewport_h,
         scroll_y: 0,
         row_rects: layout.row_rects,
