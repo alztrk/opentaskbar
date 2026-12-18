@@ -211,6 +211,48 @@ fn read_json_object(path: &Path, max_bytes: u64) -> Option<Value> {
     Some(value)
 }
 
+/// Reads the existing manifest a save merges into. A missing file is absent,
+/// but a present one that cannot be read as a JSON object is an error: treating
+/// it as absent would silently drop its unmodelled keys on save.
+fn read_merge_base(
+    base: Option<&Path>,
+    relative: &Path,
+    max_bytes: u64,
+) -> Result<Option<Value>, String> {
+    let Some(directory) = base else {
+        return Ok(None);
+    };
+    let path = directory.join(relative);
+    let meta = match fs::metadata(&path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("ErrorThemeInstall: {}: {error}", path.display())),
+    };
+    if !meta.is_file() {
+        return Err(format!(
+            "ErrorThemeInvalid: {} is not a file",
+            path.display()
+        ));
+    }
+    if meta.len() > max_bytes {
+        return Err(format!(
+            "ErrorThemeInvalid: {} exceeds the {max_bytes}-byte limit",
+            path.display()
+        ));
+    }
+    let text = fs::read_to_string(&path)
+        .map_err(|error| format!("ErrorThemeInstall: {}: {error}", path.display()))?;
+    let value: Value = serde_json::from_str(&relaxed_json(text.trim_start_matches('\u{feff}')))
+        .map_err(|error| format!("ErrorThemeInvalid: {}: {error}", path.display()))?;
+    if !value.is_object() {
+        return Err(format!(
+            "ErrorThemeInvalid: {} is not a JSON object",
+            path.display()
+        ));
+    }
+    Ok(Some(value))
+}
+
 fn load_manifest(directory: &Path) -> Option<ThemeManifest> {
     let value = read_json_object(&directory.join(MANIFEST_FILE_NAME), MAX_MANIFEST_BYTES)?;
     Some(ThemeManifest {
@@ -1269,17 +1311,15 @@ pub fn save_custom_theme_from(
         Some(target.as_path())
     };
     let manifest_json = manifest_json_with_base(
-        base.and_then(|dir| read_json_object(&dir.join(MANIFEST_FILE_NAME), MAX_MANIFEST_BYTES)),
+        read_merge_base(base, Path::new(MANIFEST_FILE_NAME), MAX_MANIFEST_BYTES)?,
         manifest,
     )?;
     let widgets_json = widgets_json_with_base(
-        base.and_then(|dir| {
-            read_json_object(
-                &dir.join(WIDGET_FOLDER)
-                    .join(crate::widget_pack::MANIFEST_FILE_NAME),
-                MAX_WIDGET_BYTES,
-            )
-        }),
+        read_merge_base(
+            base,
+            &Path::new(WIDGET_FOLDER).join(crate::widget_pack::MANIFEST_FILE_NAME),
+            MAX_WIDGET_BYTES,
+        )?,
         widgets,
     )?;
     if widgets_json.len() as u64 > MAX_WIDGET_BYTES {
