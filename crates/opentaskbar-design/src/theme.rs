@@ -1,8 +1,11 @@
 //! reference parity for `Services/Settings/ThemeManager.cs`.
 //!
 //! Owns four independently styled surfaces (dock / menu / widget / settings). Override layers
-//! are applied in order **base palette < Windows accent < theme pack**, so an explicitly selected
-//! pack wins for the keys it defines. Rebuilding a surface emits `ThemeChanged`.
+//! are applied in order **base palette < Windows accent < theme pack < editor overrides**, so an
+//! explicitly selected pack wins for the keys it defines and a manual editor value wins over the
+//! pack. Alias groups (several token keys naming one role) resolve **layer first, alias second**:
+//! every key of a higher layer is considered before any key of a lower layer. Rebuilding a
+//! surface emits `ThemeChanged`.
 // Best-effort filesystem/registration cleanup; failures are intentionally ignored.
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
 // Legacy paths assume invariants established by the caller; migration tracked separately.
@@ -36,6 +39,59 @@ pub enum SurfaceKind {
 
 impl SurfaceKind {
     pub const ALL: [Self; 4] = [Self::Dock, Self::Menu, Self::Widget, Self::Settings];
+}
+
+/// A themed surface role with its own token ladder.
+///
+/// Roles keep tokens authored for one surface from shadowing another surface:
+/// each role lists only its own aliases, and alias groups resolve layer first
+/// (editor overrides > theme pack > Windows > stock palette), alias second.
+/// The general `surface` palette entry is the documented fallback for
+/// consumers that do not have a role yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurfaceRole {
+    /// Dock pill.
+    Dock,
+    /// Menu / context-menu popup.
+    Menu,
+    /// Popup or flyout panel.
+    Popup,
+    /// Widget chip card.
+    Widget,
+    /// Dynamic Island capsule.
+    WidgetIsland,
+    /// Settings control fill.
+    SettingsControl,
+    /// Settings popover / dropdown panel.
+    SettingsPopover,
+}
+
+impl SurfaceRole {
+    /// Fill candidates, most specific first.
+    pub const fn surface_keys(self) -> &'static [&'static str] {
+        match self {
+            Self::Dock => &["DockMaterial"],
+            Self::Menu => &["MenuMaterial", "SurfacePopup"],
+            Self::Popup => &["SurfacePopup", "MenuMaterial"],
+            Self::Widget => &["DockWidgetSurface", "WidgetCard"],
+            Self::WidgetIsland => &["WidgetIsland"],
+            Self::SettingsControl => &["SettingsControl"],
+            Self::SettingsPopover => &["SurfacePopup", "MenuMaterial", "SettingsControl"],
+        }
+    }
+
+    /// Border candidates, most specific first.
+    pub const fn border_keys(self) -> &'static [&'static str] {
+        match self {
+            Self::Dock => &["DockBorderMaterial"],
+            Self::Menu => &["MenuStroke", "StrokeSubtle"],
+            Self::Popup => &["StrokeSubtle"],
+            Self::Widget => &["WidgetCardStroke", "StrokeSubtle"],
+            Self::WidgetIsland => &["WidgetIslandStroke"],
+            Self::SettingsControl => &["StrokeSubtle"],
+            Self::SettingsPopover => &["MenuStroke", "StrokeSubtle"],
+        }
+    }
 }
 
 /// Style of one surface: background mode, opacity and optional user border override.
@@ -154,8 +210,8 @@ impl Default for ThemeState {
 }
 
 impl ThemeState {
-    fn layers(&self) -> Vec<&TokenMap> {
-        vec![&self.base, &self.windows, &self.pack, &self.overrides]
+    fn layers(&self) -> [&TokenMap; 4] {
+        [&self.base, &self.windows, &self.pack, &self.overrides]
     }
 
     fn resolve(&self, key: &str) -> Option<&TokenValue> {
@@ -165,7 +221,47 @@ impl ThemeState {
             .find_map(|layer| layer.get(key))
     }
 
+    /// Resolves an alias group over `layers` (ordered lowest to highest
+    /// priority). Layer precedence wins over alias order: all keys of a
+    /// higher layer are considered before any key of a lower layer, so a
+    /// manual override of the second alias beats a pack value of the first.
+    fn resolve_alias_in(&self, layers: &[&TokenMap], keys: &[&str]) -> Option<TokenValue> {
+        for layer in layers.iter().rev() {
+            for key in keys {
+                let Some(value) = layer.get(*key) else {
+                    continue;
+                };
+                // `DockBackgroundMode = None` removes dock chrome whichever
+                // layer authored the border/highlight; see `dock_chrome_suppressed`.
+                if self.dock_chrome_suppressed(key) {
+                    return Some(transparent());
+                }
+                return Some(value.clone());
+            }
+        }
+        None
+    }
+
+    /// Dock chrome keys that `DockBackgroundMode = None` removes.
+    const DOCK_CHROME_KEYS: [&'static str; 2] = ["DockBorderMaterial", "DockHighlight"];
+
+    /// Whether `key` is dock chrome hidden by the effective `DockBackgroundMode`.
+    ///
+    /// The policy is applied while resolving instead of mutating the pack map,
+    /// so a manual `DockBackgroundMode` override follows exactly the same rule
+    /// as a pack value and switching the mode back restores the authored brush.
+    fn dock_chrome_suppressed(&self, key: &str) -> bool {
+        Self::DOCK_CHROME_KEYS.contains(&key)
+            && matches!(
+                self.resolve("DockBackgroundMode"),
+                Some(TokenValue::Mode(mode)) if mode.as_str() == "None"
+            )
+    }
+
     fn brush(&self, key: &str) -> TokenValue {
+        if self.dock_chrome_suppressed(key) {
+            return transparent();
+        }
         self.resolve(key)
             .cloned()
             .unwrap_or(TokenValue::Solid(Rgba::from_rgb(24, 28, 36)))
@@ -181,6 +277,21 @@ impl ThemeState {
             .or_else(|| self.base.get(key))
             .cloned()
             .unwrap_or_else(|| self.brush(key))
+    }
+
+    /// Fill for one surface role over the full layer stack. The role's first
+    /// key is the last-resort fallback when no layer defines the group.
+    fn role_material(&self, role: SurfaceRole) -> TokenValue {
+        let keys = role.surface_keys();
+        self.resolve_alias_in(&self.layers(), keys)
+            .unwrap_or_else(|| self.brush(keys[0]))
+    }
+
+    /// Border for one surface role over the full layer stack.
+    fn role_border(&self, role: SurfaceRole) -> TokenValue {
+        let keys = role.border_keys();
+        self.resolve_alias_in(&self.layers(), keys)
+            .unwrap_or_else(|| self.brush(keys[0]))
     }
 
     /// Every reference editor token, resolved through the real layer stack. This is the
@@ -200,20 +311,12 @@ impl ThemeState {
     }
 
     /// Replaces the theme-pack layer (used by `apply_pack_tokens_to_palette`).
+    ///
+    /// `DockBackgroundMode = None` is not written back into this layer: the
+    /// suppression is applied during resolution so the authored brushes stay
+    /// intact and every layer (pack or manual) follows the same policy.
     fn set_pack(&mut self, values: TokenMap) {
         self.pack = values;
-        if self
-            .pack
-            .get("DockBackgroundMode")
-            .and_then(|v| match v {
-                TokenValue::Mode(m) => Some(m == "None"),
-                _ => None,
-            })
-            .unwrap_or(false)
-        {
-            self.pack.insert("DockBorderMaterial".into(), transparent());
-            self.pack.insert("DockHighlight".into(), transparent());
-        }
         self.refresh_radii();
         self.generation = self.generation.wrapping_add(1);
         self.rebuild_all();
@@ -244,14 +347,19 @@ impl ThemeState {
         // Glass/Solid/None is derived from the effective per-surface opacity so the
         // material layer and the backdrop engine always agree on the same choice.
         let background = background_for_opacity(style.background, style.opacity);
+        // Each surface resolves its own fill/stroke ladder: the widget
+        // material is the widget card, never the menu material.
         let fill_source = match kind {
             SurfaceKind::Dock => self.material_source("DockMaterial"),
-            SurfaceKind::Menu | SurfaceKind::Widget => self.material_source("MenuMaterial"),
-            SurfaceKind::Settings => self.brush("SettingsBackground"),
+            SurfaceKind::Menu => self.role_material(SurfaceRole::Menu),
+            SurfaceKind::Widget => self.role_material(SurfaceRole::Widget),
+            SurfaceKind::Settings => self.material_source("SettingsBackground"),
         };
         let stroke_source = match kind {
             SurfaceKind::Dock => self.brush("DockBorderMaterial"),
-            _ => self.brush("MenuStroke"),
+            SurfaceKind::Menu => self.role_border(SurfaceRole::Menu),
+            SurfaceKind::Widget => self.role_border(SurfaceRole::Widget),
+            SurfaceKind::Settings => self.brush("MenuStroke"),
         };
         let sheen_source = self.brush("DockHighlight");
         let fill = apply_fill(fill_source, style);
@@ -297,29 +405,27 @@ impl ThemeState {
             });
         }
 
-        let hover_source = self
-            .overrides
-            .get("WidgetCardHover")
-            .or_else(|| self.pack.get("WidgetCardHover"))
-            .or_else(|| self.pack.get("SurfaceHover"))
-            .or_else(|| self.windows.get("WidgetCardHover"))
-            .cloned()
+        // Interaction aliases follow the same layer-first rule: a
+        // manual `SurfaceHover`/`SurfacePressed` override must not be skipped
+        // just because a pack defines the more specific key.
+        let authored_hover = self.resolve_alias_in(
+            &[&self.pack, &self.overrides],
+            &["WidgetCardHover", "SurfaceHover"],
+        );
+        let hover_source = authored_hover
+            .clone()
+            .or_else(|| self.resolve_alias_in(&[&self.windows], &["WidgetCardHover"]))
             .unwrap_or_else(|| self.brush("WidgetCardHover"));
-        let pressed_source = if let Some(value) = self
-            .overrides
-            .get("WidgetCardPressed")
-            .or_else(|| self.pack.get("WidgetCardPressed"))
-            .or_else(|| self.pack.get("SurfacePressed"))
-        {
-            value.clone()
-        } else if let Some(value) = self.pack.get("WidgetCardHover") {
-            value.clone().scaled_alpha(1.5)
-        } else {
-            self.windows
-                .get("WidgetCardPressed")
-                .cloned()
-                .unwrap_or_else(|| self.brush("WidgetCardPressed"))
-        };
+        let pressed_source = self
+            .resolve_alias_in(
+                &[&self.pack, &self.overrides],
+                &["WidgetCardPressed", "SurfacePressed"],
+            )
+            // No authored pressed brush: derive it from the authored hover so a
+            // hover-only theme keeps a visible press state.
+            .or_else(|| authored_hover.map(|hover| hover.scaled_alpha(1.5)))
+            .or_else(|| self.resolve_alias_in(&[&self.windows], &["WidgetCardPressed"]))
+            .unwrap_or_else(|| self.brush("WidgetCardPressed"));
         let scale = if matches!(
             background,
             SurfaceBackground::None | SurfaceBackground::TrueBlack
@@ -367,9 +473,25 @@ pub fn clamp_opacity(opacity: f64) -> f64 {
     super::tokens::clamp_opacity(opacity)
 }
 
-/// First concrete colour carried by a token value: a solid/colour value itself,
-/// or the leading stop of a (possibly themed) gradient. Used by the DComp dock
-/// renderer, which can only draw solid RGBA tuples.
+/// Representative colour carried by a token value: a solid/colour value
+/// itself, or the leading stop of a (possibly themed) gradient.
+///
+/// # Gradient policy
+///
+/// Linear and radial gradients have no single RGBA. This helper deliberately
+/// returns the **first authored stop** as their representative colour; it does
+/// not average stops, interpolate at a position, or blend alpha. That is a
+/// documented, lossy fallback for consumers that can only draw one solid colour
+/// (DirectComposition/GDI colour tuples). Gradient-capable renderers must
+/// consume the full [`TokenValue`] instead of calling this helper, and the
+/// theme editor should not offer gradient brushes for solid-only roles.
+///
+/// # Transparency policy
+///
+/// An explicitly authored transparent colour (`a == 0`) is returned as-is and
+/// is **not** the same as a missing token. Callers decide whether transparency
+/// is valid for their role: surface/brush roles honour it, while ink/accent
+/// roles use [`visible_rgba`].
 pub fn token_rgba(value: &TokenValue) -> Option<Rgba> {
     match value {
         TokenValue::Solid(color) | TokenValue::Color(color) => Some(*color),
@@ -377,6 +499,14 @@ pub fn token_rgba(value: &TokenValue) -> Option<Rgba> {
         TokenValue::RadialGradient(gradient) => gradient.stops.first().map(|stop| stop.color),
         _ => None,
     }
+}
+
+/// Colour for roles that cannot render transparency (text, accent, focus):
+/// an explicitly transparent token is treated as unset. Surface and decorative
+/// brush roles must use [`token_rgba`] directly so an authored transparent
+/// value is honoured instead of falling back to a stock colour.
+pub fn visible_rgba(value: &TokenValue) -> Option<Rgba> {
+    token_rgba(value).filter(|color| color.a > 0)
 }
 
 /// True while `value` is still the stock palette value for `key` (i.e. no
@@ -538,12 +668,13 @@ fn add_reference_editor_defaults(map: &mut TokenMap, dark: bool) {
     };
     let color = |d: &'static str, l: &'static str| -> &'static str { if dark { d } else { l } };
 
-    // Keys already seeded by `default_palette` (text/accent/focus) keep the
-    // `palette()` values so the stock dock look is unchanged; `entry().or_insert`
-    // below only fills genuinely missing reference keys.
+    // Keys already seeded by `default_palette` (text/accent/focus/hover/menu
+    // stroke) keep the `palette()` values so the stock dock look is unchanged;
+    // `entry().or_insert` below only fills genuinely missing reference keys.
+    // Re-seeding an already present key here would be dead code and hide which
+    // layer is authoritative.
     solid(map, "StrokeSubtle", color("#FF3A4352", "#FFE5E5E5"));
     solid(map, "SurfaceSelected", color("#14FFFFFF", "#0D000000"));
-    solid(map, "SurfaceHover", color("#18FFFFFF", "#12162038"));
     solid(map, "SurfacePressed", color("#22FFFFFF", "#16000000"));
     map.entry("DockBackgroundMode".into())
         .or_insert(TokenValue::Mode("Glass".into()));
@@ -558,8 +689,6 @@ fn add_reference_editor_defaults(map: &mut TokenMap, dark: bool) {
     radius(map, "WidgetQuickActionRadius", 18);
 
     solid(map, "WidgetCard", "#00000000");
-    solid(map, "WidgetCardHover", color("#22FFFFFF", "#18000000"));
-    solid(map, "WidgetCardPressed", color("#38FFFFFF", "#2A000000"));
     solid(map, "WidgetCardStroke", "#00000000");
     solid(map, "WidgetAccent", color("#FF2DD4BF", "#FF0D9488"));
     solid(map, "DockWidgetSurface", color("#38252B34", "#AFFFFFFF"));
@@ -631,15 +760,6 @@ fn add_editor_remainder_defaults(map: &mut TokenMap, dark: bool) {
             bottom_right: 0,
             bottom_left: 0,
         }));
-    let gradient = |map: &mut TokenMap, key: &str, top: &str, bottom: &str| {
-        map.entry(key.to_owned()).or_insert_with(|| {
-            TokenValue::Gradient(Gradient::vertical(
-                Rgba::from_hex(top).unwrap_or_default(),
-                Rgba::from_hex(bottom).unwrap_or_default(),
-            ))
-        });
-    };
-    gradient(map, "MenuStroke", "#70FFFFFF", "#4A0B1220");
 }
 
 fn transparent_color() -> Rgba {
@@ -922,9 +1042,17 @@ impl ThemeManager {
         Ok(())
     }
 
-    /// Layered token lookup (theme pack > Windows > base palette).
+    /// Layered token lookup (editor overrides > theme pack > Windows > base palette).
     pub fn resolve(key: &str) -> Option<TokenValue> {
         lock().resolve(key).cloned()
+    }
+
+    /// Layered alias lookup: editor overrides > theme pack > Windows > base,
+    /// then alias order inside one layer.
+    pub fn resolve_alias(keys: &[&str]) -> Option<TokenValue> {
+        let state = lock();
+        let layers = state.layers();
+        state.resolve_alias_in(&layers, keys)
     }
 
     /// Materials produced for a surface by the latest rebuild.
@@ -1005,12 +1133,26 @@ pub fn has_active_theme_customization() -> bool {
 /// Resolves `(surface_tint_rgb, rim_rgb)` for Clear Crystal `SpatialGlass` when
 /// a theme pack or manual token override is active. Returns `(None, None)` when
 /// using the stock Windows Default chrome so Clear Crystal stays neutral.
+///
+/// Only authored layers participate (editor overrides > theme pack > Windows
+/// palette): a stock base value must not shadow a role-specific token such as
+/// `WidgetIsland`, and an explicitly transparent value yields `None` instead of
+/// falling through to a lower layer.
 pub fn theme_surface_tint(
     surface_token: &str,
     rim_token: &str,
 ) -> (Option<crate::Rgb>, Option<crate::Rgb>) {
     let rgb_of = |state: &ThemeState, key: &str| -> Option<crate::Rgb> {
-        let value = state.resolve(key)?;
+        // Dock chrome suppressed by `DockBackgroundMode = None` means "no
+        // tint", not "fall back to a stock colour".
+        if state.dock_chrome_suppressed(key) {
+            return None;
+        }
+        let value = state
+            .overrides
+            .get(key)
+            .or_else(|| state.pack.get(key))
+            .or_else(|| state.windows.get(key))?;
         let rgba = token_rgba(value)?;
         (rgba.a > 0).then_some((rgba.r, rgba.g, rgba.b))
     };
@@ -1026,13 +1168,25 @@ pub fn theme_surface_tint(
 
 /// Resolves a token strictly from custom layers (`overrides` > `pack`),
 /// bypassing the stock `base` and `windows` layers.
+///
+/// Explicitly transparent tokens are returned as authored; dock chrome hidden
+/// by `DockBackgroundMode = None` resolves as transparent.
 pub fn resolve_custom_token(key: &str) -> Option<TokenValue> {
+    resolve_custom_token_alias(&[key])
+}
+
+/// Layer-first alias lookup restricted to the custom layers
+/// (`overrides` > `pack`). The stock `base` and Windows layers are excluded so
+/// a default value cannot shadow an explicitly authored role token, and a
+/// higher layer always wins before alias order is considered.
+pub fn resolve_custom_token_alias(keys: &[&str]) -> Option<TokenValue> {
     let state = lock();
-    state
-        .overrides
-        .get(key)
-        .or_else(|| state.pack.get(key))
-        .cloned()
+    state.resolve_alias_in(&[&state.pack, &state.overrides], keys)
+}
+
+/// Custom-layer fill for one surface role.
+pub fn resolve_custom_surface(role: SurfaceRole) -> Option<TokenValue> {
+    resolve_custom_token_alias(role.surface_keys())
 }
 
 /// Resolves a token strictly from the `windows` palette layer.
