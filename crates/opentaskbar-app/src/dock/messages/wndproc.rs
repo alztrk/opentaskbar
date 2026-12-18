@@ -2035,13 +2035,49 @@ impl DockState {
                     self.reload_settings_live();
                 }
             }
-            ContextAction::DeleteProfile(idx) => {
-                if self.settings.remove_profile(idx) {
-                    if let Err(error) = self.save_settings_change(&settings::settings_path()) {
-                        opentaskbar_core::log::error(format!("Could not delete profile: {error}"));
+            ContextAction::DeleteProfile { index, name } => {
+                let title = loc::t("ProfileDeleteConfirmTitle");
+                let message = loc::t_fmt("ProfileDeleteConfirmMessage", &[&name]);
+                let confirmed = crate::ui::prompt::confirm_replace(&title, &message);
+                self.reassert_taskbar_hidden_after_modal();
+                if !confirmed {
+                    return;
+                }
+                match self.settings.remove_profile(index, &name) {
+                    settings::ProfileRemoval::NotFound => {}
+                    removal => {
+                        if let settings::ProfileRemoval::Activate(profile) = &removal {
+                            // The core policy only switched the name; finish with the dock's
+                            // full apply path (hidden apps, extra keys, legacy flags).
+                            apply_dock_profile(&mut self.settings, profile);
+                        }
+                        match self.save_settings_change(&settings::settings_path()) {
+                            Ok(_) => {
+                                self.reload_settings_live();
+                                if self.reload_msg != 0 {
+                                    unsafe {
+                                        let _ = PostMessageW(
+                                            HWND_BROADCAST,
+                                            self.reload_msg,
+                                            self.hwnd,
+                                            0,
+                                        );
+                                    }
+                                }
+                            }
+                            Err(error) => {
+                                opentaskbar_core::log::error(format!(
+                                    "Could not delete profile: {error}"
+                                ));
+                                let _ = crate::platform::toast::show_info_toast(&loc::t(
+                                    "ProfileDeleteFailed",
+                                ));
+                                // Reload even after a failed save so the menu and the dock
+                                // agree with disk.
+                                self.reload_settings_live();
+                            }
+                        }
                     }
-                    // Reload even after a failed save so the menu and the dock agree with disk.
-                    self.reload_settings_live();
                 }
             }
             ContextAction::AddStack(folder) => {

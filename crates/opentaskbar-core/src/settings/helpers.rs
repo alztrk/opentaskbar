@@ -2527,38 +2527,70 @@ impl DockSettings {
         apply_full_profile(self, profile);
     }
 
-    /// Removes the profile at `index` and keeps [`Self::active_profile`] pointing at an
-    /// existing profile. Returns whether a profile was removed.
+    /// Removes the profile identified by `name`, keeping [`Self::active_profile`] consistent.
+    ///
+    /// `index` is the menu-time position and only a fast path: when the list changed since
+    /// the menu was built (a concurrent settings reload), the profile is re-resolved by its
+    /// stable name so a shifted neighbour can never be deleted instead.
     ///
     /// When the removed profile was active, the profile that slid into the removed slot - or
-    /// the last remaining one - is applied, so the active name never outlives its profile.
+    /// the last remaining one - becomes active and is returned in
+    /// [`ProfileRemoval::Activate`] so the caller can finish applying its own profile fields.
     /// An active name that was already dangling is cleared to the default without applying
     /// an unrelated profile, and with no profiles left the active name is cleared while the
     /// current settings are kept, preserving the user's last state.
-    pub fn remove_profile(&mut self, index: usize) -> bool {
-        if index >= self.profiles.len() {
-            return false;
-        }
+    pub fn remove_profile(&mut self, index: usize, name: &str) -> ProfileRemoval {
+        let index = if self
+            .profiles
+            .get(index)
+            .is_some_and(|profile| profile.name.eq_ignore_ascii_case(name))
+        {
+            index
+        } else {
+            match self
+                .profiles
+                .iter()
+                .position(|profile| profile.name.eq_ignore_ascii_case(name))
+            {
+                Some(index) => index,
+                None => return ProfileRemoval::NotFound,
+            }
+        };
         let removed = self.profiles.remove(index);
         let Some(active) = self.active_profile.clone() else {
-            return true;
+            return ProfileRemoval::Removed;
         };
         if self
             .profiles
             .iter()
             .any(|profile| profile.name.eq_ignore_ascii_case(&active))
         {
-            return true;
+            return ProfileRemoval::Removed;
         }
         if !removed.name.eq_ignore_ascii_case(&active) || self.profiles.is_empty() {
             // Already dangling (do not activate an unrelated profile) or nothing is left.
             self.active_profile = None;
-            return true;
+            return ProfileRemoval::Cleared;
         }
         let fallback = self.profiles[index.min(self.profiles.len() - 1)].clone();
-        apply_full_profile(self, &fallback);
-        true
+        self.active_profile = Some(fallback.name.clone());
+        ProfileRemoval::Activate(Box::new(fallback))
     }
+}
+
+/// Outcome of [`DockSettings::remove_profile`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum ProfileRemoval {
+    /// No profile with that identity exists any more.
+    NotFound,
+    /// A profile was removed; the active profile did not change.
+    Removed,
+    /// The active profile was removed and this fallback is now active by name. Apply it
+    /// through the full profile path to restore fields [`apply_full_profile`] does not map.
+    Activate(Box<DockProfile>),
+    /// The active profile was removed (or was already dangling) and the active name was
+    /// cleared; the current settings are kept.
+    Cleared,
 }
 
 /// Resolves the dock width in DIPs. `Auto` uses the content-fitted width when one was saved,

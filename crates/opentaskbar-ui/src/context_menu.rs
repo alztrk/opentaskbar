@@ -24,7 +24,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use opentaskbar_core::i18n as loc;
-use opentaskbar_core::settings::DockSettings;
+use opentaskbar_core::settings::{DockProfile, DockSettings};
 use opentaskbar_platform::jumplist::broker::{
     JUMPLIST_ICON_WORKER_ACTIVE, JUMPLIST_SYNC_WAIT_BUDGET, jump_list_key,
     resolve_jump_list_bounded,
@@ -68,8 +68,8 @@ const MENU_PROFILE_APPLY_MAX: u32 = 6199;
 const MENU_PROFILE_SAVE_NEW: u32 = 6201;
 const MENU_PROFILE_DELETE_BASE: u32 = 6500;
 const MENU_PROFILE_DELETE_MAX: u32 = 6699;
-/// Profiles listed per submenu; the id ranges reserve more, this bounds menu height.
-const MENU_PROFILE_LIMIT: usize = 20;
+/// Profiles listed per submenu: the full id range, so no profile becomes unreachable.
+const MENU_PROFILE_LIMIT: usize = (MENU_PROFILE_APPLY_MAX - MENU_PROFILE_APPLY_BASE + 1) as usize;
 const MENU_STACK_ADD_DOWNLOADS: u32 = 6301;
 const MENU_STACK_ADD_DESKTOP: u32 = 6302;
 const MENU_STACK_ADD_DOCUMENTS: u32 = 6303;
@@ -158,7 +158,7 @@ const MENU_ISLAND_DISPLAY_MAX: u32 = 5299;
 /// Group member tile right-click menu (group flyout).
 const GROUP_MEMBER_MENU_REMOVE: u32 = 4200;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WidgetContextAction {
     None,
     OpenSettings,
@@ -391,13 +391,18 @@ pub fn show_widget_context_menu(
     map_widget_context_action(chosen)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ContextAction {
     None,
     Search,
     ApplyProfile(usize),
     SaveNewProfile,
-    DeleteProfile(usize),
+    /// Deletes the profile named `name`; `index` is only the menu-time position and is
+    /// re-verified against the name before anything is removed.
+    DeleteProfile {
+        index: usize,
+        name: String,
+    },
     AddStack(&'static str),
     AddCustomFolderStack,
     RemoveStack(usize),
@@ -434,7 +439,7 @@ pub enum ContextAction {
     Exit,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AppContextAction {
     None,
     Open,
@@ -480,9 +485,9 @@ fn map_context_action(id: u32) -> ContextAction {
             ContextAction::ApplyProfile((id - MENU_PROFILE_APPLY_BASE) as usize)
         }
         MENU_PROFILE_SAVE_NEW => ContextAction::SaveNewProfile,
-        MENU_PROFILE_DELETE_BASE..=MENU_PROFILE_DELETE_MAX => {
-            ContextAction::DeleteProfile((id - MENU_PROFILE_DELETE_BASE) as usize)
-        }
+        // Profile deletion carries the profile name, which this id-only mapper does not
+        // know; `show_dock_context_menu_with_entries` resolves it from settings.
+        MENU_PROFILE_DELETE_BASE..=MENU_PROFILE_DELETE_MAX => ContextAction::None,
         MENU_STACK_ADD_DOWNLOADS => ContextAction::AddStack("Downloads"),
         MENU_STACK_ADD_DESKTOP => ContextAction::AddStack("Desktop"),
         MENU_STACK_ADD_DOCUMENTS => ContextAction::AddStack("Documents"),
@@ -565,11 +570,18 @@ fn build_dock_menu_entries(settings: &DockSettings, extra: Vec<MenuEntry>) -> Ve
             .take(MENU_PROFILE_LIMIT)
             .enumerate()
             .map(|(i, p)| {
-                MenuEntry::destructive(
-                    MENU_PROFILE_DELETE_BASE + i as u32,
-                    MenuIcon::Trash,
-                    p.name.clone(),
-                )
+                let active = settings
+                    .active_profile
+                    .as_deref()
+                    .is_some_and(|a| a.eq_ignore_ascii_case(&p.name));
+                MenuEntry::Item {
+                    id: MENU_PROFILE_DELETE_BASE + i as u32,
+                    icon: MenuIcon::Trash,
+                    image: None,
+                    label: p.name.clone(),
+                    shortcut: active.then(|| loc::t("Active")),
+                    destructive: true,
+                }
             })
             .collect();
         profile_items.push(MenuEntry::submenu(
@@ -853,7 +865,24 @@ pub fn show_dock_context_menu_with_entries(
         anchor,
     )
     .unwrap_or(0);
-    (chosen, map_context_action(chosen))
+    let action = profile_delete_action(chosen, &settings.profiles)
+        .unwrap_or_else(|| map_context_action(chosen));
+    (chosen, action)
+}
+
+/// Resolves a profile-delete menu id to the profile it displayed, so the action carries the
+/// stable name and a concurrent settings reload cannot delete a shifted neighbour.
+fn profile_delete_action(id: u32, profiles: &[DockProfile]) -> Option<ContextAction> {
+    let index = id.checked_sub(MENU_PROFILE_DELETE_BASE)? as usize;
+    if index > (MENU_PROFILE_DELETE_MAX - MENU_PROFILE_DELETE_BASE) as usize {
+        return None;
+    }
+    profiles
+        .get(index)
+        .map(|profile| ContextAction::DeleteProfile {
+            index,
+            name: profile.name.clone(),
+        })
 }
 
 /// Outcome of [`show_app_jump_list_menu`].
