@@ -2601,7 +2601,11 @@ impl DockAccessibleElements {
         name: &str,
         rect: ClientRect,
     ) {
-        if let Some(item) = self.items.iter_mut().find(|item| item.key == key) {
+        if let Some(item) = self
+            .items
+            .iter_mut()
+            .find(|item| item.kind == kind && item.key == key)
+        {
             item.wanted = true;
             item.update(kind, name, rect);
             return;
@@ -2689,8 +2693,8 @@ fn client_px_rect(rect: DipRect, dpi: f32) -> ClientRect {
 impl DockState {
     /// The dock's visible geometry is settled: no auto-hide slide, drag,
     /// reflow or edit-mode transform moves the painted cells away from the
-    /// accessible bounds.
-    fn accessible_shown(&self) -> bool {
+    /// accessible bounds. Shared by the pool sync and invocation handling.
+    pub(crate) fn accessible_shown(&self) -> bool {
         !self.target_hidden
             && self.hide_motion.value <= 0.001
             && !self.hide_native
@@ -2702,8 +2706,9 @@ impl DockState {
     }
 
     /// Mirrors the visible app slots and shell buttons into child BUTTON
-    /// windows. Called from the shared frame placement, so accessible bounds
-    /// always come from the same cells that painting and hit testing use.
+    /// windows. Called once per painted frame after the final placed cells, so
+    /// accessible bounds come from the same cells that painting uses and hit
+    /// testing resolves its own spans from.
     pub(crate) fn sync_accessible(&self, frame: &FrameGeometry, cells: &[layout::PlacedCell]) {
         let hwnd = self.hwnd as HWND;
         if hwnd.is_null() {
@@ -2714,7 +2719,6 @@ impl DockState {
         let sm = frame.scroll;
         let pill = frame.rect();
         let (cross_start, cross_end) = axis.cross_span(pill);
-        let cross_center = (cross_start + cross_end) * 0.5;
         let base = self.size_profile().cell;
         let dpi = self.dpi;
         // Shell centers run layout methods on the whole dock, so resolve them
@@ -2748,7 +2752,9 @@ impl DockState {
             } else {
                 Cow::Borrowed(slot.label.as_str())
             };
-            let rect = axis.rect(start, cross_start, end, cross_end);
+            // Same artwork band the pointer must hit.
+            let (band_start, band_end) = self.app_icon_hit_band(slot, pill);
+            let rect = axis.rect(start, band_start, end, band_end);
             pool.want(
                 hwnd,
                 &slot.key,
@@ -2766,12 +2772,8 @@ impl DockState {
             if end - start <= 0.5 {
                 continue;
             }
-            let rect = axis.rect(
-                start,
-                cross_center - base * 0.5,
-                end,
-                cross_center + base * 0.5,
-            );
+            // Full pill cross span, exactly like `hit_shell_button`.
+            let rect = axis.rect(start, cross_start, end, cross_end);
             pool.want(
                 hwnd,
                 shell_accessible_key(kind),

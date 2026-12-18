@@ -2499,6 +2499,9 @@ impl DockState {
         self.ensure_animation();
         self.evaluate_auto_hide();
         self.update_visuals();
+        // Announce only real accessible children (app slots and shell
+        // buttons): stack, widget and tray focus has no pooled element, and
+        // clearing focus raises no event.
         if self.keyboard_focus != previous
             && let Some(key) = self.keyboard_focus.as_deref()
         {
@@ -2538,8 +2541,9 @@ impl DockState {
     /// that has since been hidden.
     pub(crate) fn invoke_accessible(&mut self, token: usize) {
         // The element's last synced state may already be stale: never act
-        // while the dock is hidden, mid-gesture or being edited.
-        if self.target_hidden || self.any_drag_active() || self.edit.active() {
+        // while the dock is hidden, mid-gesture or being edited. This is the
+        // same predicate that hides the children.
+        if !self.accessible_shown() {
             return;
         }
         let target = self.accessible.borrow().target(token);

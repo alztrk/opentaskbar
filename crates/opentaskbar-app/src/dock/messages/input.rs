@@ -746,19 +746,6 @@ impl DockState {
         self.update_visuals();
     }
 
-    /// Runs a shell button's action for the pointer path and for accessible
-    /// invocation. Re-publishes the resting-layout anchors first so the
-    /// Start/Search flyout lands on the button even if the strip was magnified
-    /// (P1-7).
-    pub(crate) fn invoke_shell_button(&mut self, shell: ShellButton) {
-        self.refresh_shell_button_anchors();
-        match shell {
-            ShellButton::Start => self.toggle_start_menu(false),
-            ShellButton::Search => self.toggle_search_menu(),
-            ShellButton::TaskView => opentaskbar_shell::taskbar::open_task_view(),
-        }
-    }
-
     pub(crate) fn handle_lbutton_down(&mut self, mx: f32, my: f32) {
         // A fresh press edge ends any pending Escape release swallow.
         clear_escape_click_latch();
@@ -1382,6 +1369,20 @@ impl DockState {
             }
         } else {
             self.update_visuals();
+        }
+    }
+
+    /// Runs a shell button's action for the pointer path and for accessible
+    /// invocation. Re-publishes the resting-layout anchors first so the
+    /// Start/Search flyout lands on the button even if the strip was magnified
+    /// (P1-7). Kept next to `handle_lbutton_up` so both callers share one
+    /// action table.
+    pub(crate) fn invoke_shell_button(&mut self, shell: ShellButton) {
+        self.refresh_shell_button_anchors();
+        match shell {
+            ShellButton::Start => self.toggle_start_menu(false),
+            ShellButton::Search => self.toggle_search_menu(),
+            ShellButton::TaskView => opentaskbar_shell::taskbar::open_task_view(),
         }
     }
 
