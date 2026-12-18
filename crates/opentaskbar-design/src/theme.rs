@@ -539,9 +539,10 @@ impl ThemeSnapshot {
     /// Full interpolated snapshot at eased progress `t`, used to retarget a
     /// running transition from the value actually on screen.
     ///
-    /// Derived materials interpolate exactly; the layer maps cross-fade so a
-    /// later `resolve` keeps moving in the same direction; discrete identity
-    /// fields (`effective` polarity, generation) swap at the midpoint.
+    /// Derived materials and radii interpolate exactly; the layer maps
+    /// cross-fade so a later `resolve` keeps moving in the same direction; the
+    /// discrete `effective` polarity swaps at the midpoint and the generation
+    /// is the target's (it identifies the committed snapshot, not the blend).
     fn interpolate_towards(&self, target: &Self, t: f64) -> Self {
         let t = t.clamp(0.0, 1.0);
         let mut generated = BTreeMap::new();

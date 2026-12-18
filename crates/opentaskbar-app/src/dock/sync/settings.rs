@@ -209,11 +209,15 @@ impl DockState {
             wv.last_key.clear();
         }
         self.tooltip_cache = None;
+        // An expired transition record lingers until the next commit, so the
+        // activity (not mere existence) decides whether this rebuild is final.
+        let theme_generation = design::theme::ThemeManager::generation();
+        let theme_fading = design::theme::ThemeManager::theme_transition_active();
         self.rebuild_theme_surfaces();
-        // An immediate sync left no transition: this rebuild is final. While a
-        // transition runs, the VSync loop paints the remaining frames.
-        if !design::theme::ThemeManager::theme_transition_exists() {
-            self.theme_painted_generation = Some(design::theme::ThemeManager::generation());
+        // An immediate sync left no running transition: this rebuild is final.
+        // While a fade runs, the VSync loop paints the remaining frames.
+        if !theme_fading {
+            self.theme_painted_generation = Some(theme_generation);
         }
         self.sync_shell_reservation();
         // Preserve the user's current scroll position across widget additions/removals so

@@ -427,6 +427,25 @@ impl DockState {
         self.has_cheap_motion(now) || self.has_fisheye_motion(now)
     }
 
+    /// Paints the final theme snapshot once the dock is visible again.
+    ///
+    /// A theme change while the dock was hidden defers its final repaint (see
+    /// `step_animations`), and some reveal paths - the native hide settle and
+    /// the auto-hide evaluation - do not request a producer frame themselves.
+    /// Calling this from those paths makes the deferred repaint deterministic:
+    /// it wakes the VSync loop, whose next frame paints the fade (or the final
+    /// snapshot) and records the painted generation.
+    pub(crate) fn sync_deferred_theme_repaint(&mut self) {
+        if !self.widget_anim_gate_open() {
+            return;
+        }
+        if design::theme::ThemeManager::theme_transition_active()
+            || self.theme_painted_generation != Some(design::theme::ThemeManager::generation())
+        {
+            self.ensure_animation();
+        }
+    }
+
     /// Motion decided without a layout pass: springs, slides, timers and
     /// effects already carry their own settled state.
     fn has_cheap_motion(&self, now: Instant) -> bool {

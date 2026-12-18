@@ -726,6 +726,24 @@ impl RadialGradient {
         }
     }
 
+    /// The same radial geometry painted with one flat colour, so a solid can
+    /// cross-fade against a radial brush without dropping stops.
+    pub fn flat_like(color: Rgba, like: &Self) -> Self {
+        Self {
+            stops: like
+                .stops
+                .iter()
+                .map(|stop| GradientStop {
+                    color,
+                    position: stop.position,
+                })
+                .collect(),
+            center: like.center,
+            origin: like.origin,
+            radius: like.radius,
+        }
+    }
+
     /// Interpolates stops, center, origin and radius toward `target`.
     /// Different stop counts swap at the midpoint (see [`Gradient::interpolate`]).
     pub fn interpolate(&self, target: &Self, t: f64) -> Self {
@@ -869,6 +887,12 @@ impl TokenValue {
             }
             (Self::Gradient(from), Self::Solid(to) | Self::Color(to)) => {
                 Self::Gradient(from.interpolate(&Gradient::flat_like(*to, from), t))
+            }
+            (Self::Solid(from) | Self::Color(from), Self::RadialGradient(to)) => {
+                Self::RadialGradient(RadialGradient::flat_like(*from, to).interpolate(to, t))
+            }
+            (Self::RadialGradient(from), Self::Solid(to) | Self::Color(to)) => {
+                Self::RadialGradient(from.interpolate(&RadialGradient::flat_like(*to, from), t))
             }
             (Self::CornerRadius(from), Self::CornerRadius(to)) => {
                 Self::CornerRadius(from.interpolate(*to, t))
