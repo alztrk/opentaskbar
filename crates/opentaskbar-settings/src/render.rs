@@ -1771,8 +1771,7 @@ impl Render for SettingsView {
             .relative()
             .when_some(
                 {
-                    let has_theme_undo = theme_gallery && self.theme_prev_snapshot.is_some();
-                    let want_bar = settings_dirty || self.saved_confirmation || has_theme_undo;
+                    let want_bar = settings_dirty || self.saved_confirmation;
                     if want_bar != self.save_bar_visible {
                         self.save_bar_visible = want_bar;
                         self.save_bar_anim_gen = self.save_bar_anim_gen.wrapping_add(1);
@@ -1786,14 +1785,9 @@ impl Render for SettingsView {
                     } else {
                         want_bar || self.save_bar_ever_shown
                     };
-                    render_bar.then_some((
-                        want_bar,
-                        has_theme_undo,
-                        reduced,
-                        self.save_bar_anim_gen,
-                    ))
+                    render_bar.then_some((want_bar, reduced, self.save_bar_anim_gen))
                 },
-                |panel, (want_bar, has_theme_undo, reduced, anim_gen)| {
+                |panel, (want_bar, reduced, anim_gen)| {
                     let pill = div()
                         .flex()
                         .items_center()
@@ -1810,20 +1804,6 @@ impl Render for SettingsView {
                         // clicks), but only while visible so the faded-out pill never blocks
                         // controls underneath.
                         .when(want_bar, |bar| bar.occlude())
-                        .when(has_theme_undo, |bar| {
-                            bar.child(button(
-                                "btn-theme-undo",
-                                &t,
-                                loc::t("Restore"),
-                                ButtonVariant::Secondary,
-                                cx.listener(|this, _, win, cx| {
-                                    if let Some(prev) = this.theme_prev_snapshot.take() {
-                                        this.settings = prev;
-                                        this.apply_theme_change(Some(win), cx);
-                                    }
-                                }),
-                            ))
-                        })
                         .when(settings_dirty, |bar| {
                             bar.child(
                                 div()

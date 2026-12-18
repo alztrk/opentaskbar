@@ -3,9 +3,9 @@
 #![allow(clippy::assigning_clones)]
 use crate::components::{CONTROL_INNER_RADIUS, setting_section};
 use crate::*;
-use plainui::components::{
-    Button, ButtonStyleOverride, ButtonVariant as PlainButtonVariant, SegmentedControl,
-};
+#[cfg(test)]
+use plainui::components::{Button, ButtonStyleOverride};
+use plainui::components::{ButtonVariant as PlainButtonVariant, SegmentedControl};
 use plainui::style::{Style, StyleColor};
 
 use crate::pages::themes::ThemeCardSpec;
@@ -36,6 +36,7 @@ fn paint(hex: u32) -> StyleColor {
 }
 
 /// Paint override that keeps a PlainUI button on OpenTaskbar colours.
+#[cfg(test)]
 fn theme_paint(bg: u32, hover_bg: u32, fg: u32, border: u32) -> ButtonStyleOverride {
     let hsla = crate::plainui_theme::rgba_u32_to_hsla;
     ButtonStyleOverride {
@@ -112,6 +113,10 @@ pub(crate) fn theme_preset_card(
 
 /// Round accent swatch. PlainUI `ColorSwatch` is a square, non-interactive
 /// preview, so the swatch stays a circle built on a PlainUI button.
+///
+/// The standalone accent row was removed in favour of Theme Studio's accent
+/// control; the helper stays as the control-visual regression fixture.
+#[cfg(test)]
 pub(crate) fn theme_accent_swatch(
     t: &UiTheme,
     slug: &str,
@@ -440,52 +445,6 @@ impl SettingsView {
         // SECTION 2: Material Presets & Glass Optics
         // ---------------------------------------------------------------------
         if show_glass {
-            // Accent swatch row
-            let mono_hex = if is_dark { "#FFE4E4E7" } else { "#FF27272A" };
-            let accents: [(&str, &str); 10] = [
-                ("aurora", "#FF38BDF8"),
-                ("mauve", "#FFCBA6F7"),
-                ("nord", "#FF88C0D0"),
-                ("gruvbox", "#FFFABD2F"),
-                ("solarized", "#FF2AA198"),
-                ("tokyo", "#FF7AA2F7"),
-                ("emerald", "#FF10B981"),
-                ("rose", "#FFF43F5E"),
-                ("coral", "#FFF97316"),
-                ("mono", mono_hex),
-            ];
-            let active_accent_u32 = t.accent;
-            let mut swatch_bar = div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_end()
-                .gap(px(6.0));
-            for (slug, hex) in accents {
-                let color_u32 = parse_hex_color(hex).unwrap_or(t.accent);
-                let is_selected = (color_u32 & 0xFFFF_FF00) == (active_accent_u32 & 0xFFFF_FF00);
-                let hex_click = hex.to_owned();
-                swatch_bar = swatch_bar.child(theme_accent_swatch(
-                    t,
-                    slug,
-                    hex,
-                    color_u32,
-                    is_selected,
-                    cx.listener(move |this, _, win, cx| {
-                        this.apply_accent_swatch(&hex_click, win, cx);
-                    }),
-                ));
-            }
-            swatch_bar = swatch_bar.child(compact_card_button(
-                "btn-accent-custom-picker",
-                t,
-                loc::t("ThemeCustomBadge"),
-                ButtonVariant::Secondary,
-                cx.listener(|this, _, _, cx| {
-                    this.open_token_brush_picker("AccentBrush", cx);
-                }),
-            ));
-
             let rim_dd = self.enum_dropdown_win(
                 "themes-glass-rim",
                 t,
@@ -506,26 +465,15 @@ impl SettingsView {
                 cx,
             );
 
-            let mut glass_rows: Vec<AnyElement> = vec![
-                self.setting_row(
-                    Some("Theme"),
-                    t,
-                    None,
-                    loc::t("ColorSwatchAccent"),
-                    None,
-                    swatch_bar,
-                    SettingRowLayout::Inline,
-                ),
-                self.setting_row(
-                    None,
-                    t,
-                    None,
-                    loc::t("GlassRimLabel"),
-                    None,
-                    rim_dd,
-                    SettingRowLayout::Inline,
-                ),
-            ];
+            let mut glass_rows: Vec<AnyElement> = vec![self.setting_row(
+                None,
+                t,
+                None,
+                loc::t("GlassRimLabel"),
+                None,
+                rim_dd,
+                SettingRowLayout::Inline,
+            )];
 
             let any_glass = self.settings.dock_background == SurfaceBackground::Glass
                 || self.settings.dynamic_island_background == SurfaceBackground::Glass

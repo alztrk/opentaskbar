@@ -591,6 +591,9 @@ where
         .child(
             div()
                 .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .whitespace_nowrap()
                 .text_size(px(fonts::scaled_size(11.5)))
                 .text_color(rgba(theme.text_primary))
                 .child(label.clone()),
