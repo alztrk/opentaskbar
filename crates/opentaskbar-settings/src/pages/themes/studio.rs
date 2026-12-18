@@ -465,6 +465,7 @@ impl SettingsView {
                 row = row.child(div().flex_1().min_w_0().child(color_field(
                     SharedString::from(format!("studio-pick-{token_key}")),
                     t,
+                    true,
                     Some(resolved.to_gpui()),
                     loc::t(label_key),
                     Some(SharedString::from(resolved.hex())),

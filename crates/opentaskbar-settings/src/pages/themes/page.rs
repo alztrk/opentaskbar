@@ -651,6 +651,7 @@ impl SettingsView {
                             cx,
                             "surf-dock",
                             "SurfaceDock",
+                            true,
                             loc::t("SurfaceDock"),
                             self.settings.dock_background,
                             |settings, value| settings.dock_background = value,
@@ -660,24 +661,31 @@ impl SettingsView {
                     self.highlight_target(
                         "DockOpacity",
                         t,
-                        div().w_full().flex().flex_col().child(disabled_hint(
-                            SharedString::from("hint-opacity-0"),
-                            t,
-                            self.settings.dock_background == SurfaceBackground::None,
-                            loc::t("DisabledReasonOpacityNeedsSurface"),
-                            self.surface_opacity_row(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .child(disabled_hint_with_state(
+                                SharedString::from("hint-opacity-0"),
                                 t,
+                                self.settings.dock_background == SurfaceBackground::None,
+                                loc::t("DisabledReasonOpacityNeedsSurface"),
+                                |enabled, cx| {
+                                    self.surface_opacity_row(
+                                        t,
+                                        cx,
+                                        "SurfaceOpacityLabel:Dock",
+                                        "surf-op-dock",
+                                        enabled,
+                                        SurfaceKind::Dock,
+                                        loc::t("SurfaceOpacityLabel"),
+                                        self.settings.dock_background,
+                                        self.settings.dock_opacity,
+                                    )
+                                },
+                                self.disabled_hint_state(),
                                 cx,
-                                "SurfaceOpacityLabel:Dock",
-                                "surf-op-dock",
-                                SurfaceKind::Dock,
-                                loc::t("SurfaceOpacityLabel"),
-                                self.settings.dock_background,
-                                self.settings.dock_opacity,
-                            ),
-                            self.disabled_hint_state(),
-                            cx,
-                        )),
+                            )),
                     )
                     .into_any_element(),
                     0usize,
@@ -693,6 +701,7 @@ impl SettingsView {
                         cx,
                         "surf-menu",
                         "SurfaceMenu",
+                        true,
                         loc::t("SurfaceMenu"),
                         self.settings.menu_background,
                         |settings, value| settings.menu_background = value,
@@ -700,24 +709,31 @@ impl SettingsView {
                     self.highlight_target(
                         "SurfaceOpacityLabel:Surfaces",
                         t,
-                        div().w_full().flex().flex_col().child(disabled_hint(
-                            SharedString::from("hint-opacity-1"),
-                            t,
-                            self.settings.menu_background == SurfaceBackground::None,
-                            loc::t("DisabledReasonOpacityNeedsSurface"),
-                            self.surface_opacity_row(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .child(disabled_hint_with_state(
+                                SharedString::from("hint-opacity-1"),
                                 t,
+                                self.settings.menu_background == SurfaceBackground::None,
+                                loc::t("DisabledReasonOpacityNeedsSurface"),
+                                |enabled, cx| {
+                                    self.surface_opacity_row(
+                                        t,
+                                        cx,
+                                        "SurfaceOpacityLabel:Menu",
+                                        "surf-op-menu",
+                                        enabled,
+                                        SurfaceKind::Menu,
+                                        loc::t("SurfaceOpacityLabel"),
+                                        self.settings.menu_background,
+                                        self.settings.menu_opacity,
+                                    )
+                                },
+                                self.disabled_hint_state(),
                                 cx,
-                                "SurfaceOpacityLabel:Menu",
-                                "surf-op-menu",
-                                SurfaceKind::Menu,
-                                loc::t("SurfaceOpacityLabel"),
-                                self.settings.menu_background,
-                                self.settings.menu_opacity,
-                            ),
-                            self.disabled_hint_state(),
-                            cx,
-                        )),
+                            )),
                     )
                     .into_any_element(),
                     1usize,
@@ -733,25 +749,29 @@ impl SettingsView {
                         cx,
                         "surf-widget",
                         "SurfaceWidget",
+                        true,
                         loc::t("SurfaceWidget"),
                         self.settings.widget_background,
                         |settings, value| settings.widget_background = value,
                     ),
-                    disabled_hint(
+                    disabled_hint_with_state(
                         SharedString::from("hint-opacity-2"),
                         t,
                         self.settings.widget_background == SurfaceBackground::None,
                         loc::t("DisabledReasonOpacityNeedsSurface"),
-                        self.surface_opacity_row(
-                            t,
-                            cx,
-                            "SurfaceOpacityLabel:Widget",
-                            "surf-op-widget",
-                            SurfaceKind::Widget,
-                            loc::t("SurfaceOpacityLabel"),
-                            self.settings.widget_background,
-                            self.settings.widget_opacity,
-                        ),
+                        |enabled, cx| {
+                            self.surface_opacity_row(
+                                t,
+                                cx,
+                                "SurfaceOpacityLabel:Widget",
+                                "surf-op-widget",
+                                enabled,
+                                SurfaceKind::Widget,
+                                loc::t("SurfaceOpacityLabel"),
+                                self.settings.widget_background,
+                                self.settings.widget_opacity,
+                            )
+                        },
                         self.disabled_hint_state(),
                         cx,
                     )
@@ -769,25 +789,29 @@ impl SettingsView {
                         cx,
                         "surf-settings",
                         "SurfaceSettings",
+                        true,
                         loc::t("SurfaceSettings"),
                         self.settings.settings_background,
                         |settings, value| settings.settings_background = value,
                     ),
-                    disabled_hint(
+                    disabled_hint_with_state(
                         SharedString::from("hint-opacity-3"),
                         t,
                         self.settings.settings_background == SurfaceBackground::None,
                         loc::t("DisabledReasonOpacityNeedsSurface"),
-                        self.surface_opacity_row(
-                            t,
-                            cx,
-                            "SurfaceOpacityLabel:Settings",
-                            "surf-op-settings",
-                            SurfaceKind::Settings,
-                            loc::t("SurfaceOpacityLabel"),
-                            self.settings.settings_background,
-                            self.settings.settings_opacity,
-                        ),
+                        |enabled, cx| {
+                            self.surface_opacity_row(
+                                t,
+                                cx,
+                                "SurfaceOpacityLabel:Settings",
+                                "surf-op-settings",
+                                enabled,
+                                SurfaceKind::Settings,
+                                loc::t("SurfaceOpacityLabel"),
+                                self.settings.settings_background,
+                                self.settings.settings_opacity,
+                            )
+                        },
                         self.disabled_hint_state(),
                         cx,
                     )
@@ -828,6 +852,7 @@ impl SettingsView {
             let color_btn = color_field(
                 SharedString::from(format!("{surf_border_id}-color")),
                 t,
+                true,
                 surf_border_color.as_deref().and_then(parse_hex_color),
                 surf_border_color.unwrap_or_else(|| loc::t("Automatic")),
                 None,
@@ -967,35 +992,38 @@ impl SettingsView {
                     shell_style_dd,
                     SettingRowLayout::Inline,
                 ),
-                disabled_hint(
+                disabled_hint_with_state(
                     SharedString::from("hint-page-0"),
                     t,
                     self.settings.dock_shell_style != DockShellStyle::SplitIslands,
                     loc::t("DisabledReasonSplitIslands"),
-                    self.setting_row(
-                        None,
-                        t,
-                        None,
-                        loc::t("IslandGapLabel"),
-                        None,
-                        self.setting_slider(
-                            "island-gap",
+                    |enabled, cx| {
+                        self.setting_row(
+                            None,
                             t,
-                            island_gap as f32 / 64.0,
-                            65,
-                            loc::t_fmt("PixelsValue", &[&island_gap.to_string()]),
-                            |this, i, win, cx| {
-                                let next = (i as i32).clamp(0, 64);
-                                if this.settings.island_gap_dips != next {
-                                    this.settings.island_gap_dips = next;
-                                    this.settings.active_shell_preset = None;
-                                    this.apply_theme_change(Some(win), cx);
-                                }
-                            },
-                            cx,
-                        ),
-                        SettingRowLayout::Inline,
-                    ),
+                            None,
+                            loc::t("IslandGapLabel"),
+                            None,
+                            self.setting_slider_with_state(
+                                "island-gap",
+                                t,
+                                enabled,
+                                island_gap as f32 / 64.0,
+                                65,
+                                loc::t_fmt("PixelsValue", &[&island_gap.to_string()]),
+                                |this, i, win, cx| {
+                                    let next = (i as i32).clamp(0, 64);
+                                    if this.settings.island_gap_dips != next {
+                                        this.settings.island_gap_dips = next;
+                                        this.settings.active_shell_preset = None;
+                                        this.apply_theme_change(Some(win), cx);
+                                    }
+                                },
+                                cx,
+                            ),
+                            SettingRowLayout::Inline,
+                        )
+                    },
                     self.disabled_hint_state(),
                     cx,
                 )
@@ -1057,35 +1085,38 @@ impl SettingsView {
                     icon_container_dd,
                     SettingRowLayout::Inline,
                 ),
-                disabled_hint(
+                disabled_hint_with_state(
                     SharedString::from("hint-page-1"),
                     t,
                     self.settings.icon_container_style == IconContainerStyle::None,
                     loc::t("DisabledReasonIconContainerNone"),
-                    self.setting_row(
-                        None,
-                        t,
-                        None,
-                        loc::t("IconContainerOpacityLabel"),
-                        None,
-                        self.setting_slider(
-                            "icon-bubble-opacity",
+                    |enabled, cx| {
+                        self.setting_row(
+                            None,
                             t,
-                            self.settings.icon_container_opacity.clamp(0.0, 1.0) as f32,
-                            21,
-                            loc::t_fmt("OpacityPercent", &[&container_pct.to_string()]),
-                            |this, i, win, cx| {
-                                let next = (i as f64 * 0.05).clamp(0.0, 1.0);
-                                if (this.settings.icon_container_opacity - next).abs() > 0.001 {
-                                    this.settings.icon_container_opacity = next;
-                                    this.settings.active_shell_preset = None;
-                                    this.apply_theme_change(Some(win), cx);
-                                }
-                            },
-                            cx,
-                        ),
-                        SettingRowLayout::Inline,
-                    ),
+                            None,
+                            loc::t("IconContainerOpacityLabel"),
+                            None,
+                            self.setting_slider_with_state(
+                                "icon-bubble-opacity",
+                                t,
+                                enabled,
+                                self.settings.icon_container_opacity.clamp(0.0, 1.0) as f32,
+                                21,
+                                loc::t_fmt("OpacityPercent", &[&container_pct.to_string()]),
+                                |this, i, win, cx| {
+                                    let next = (i as f64 * 0.05).clamp(0.0, 1.0);
+                                    if (this.settings.icon_container_opacity - next).abs() > 0.001 {
+                                        this.settings.icon_container_opacity = next;
+                                        this.settings.active_shell_preset = None;
+                                        this.apply_theme_change(Some(win), cx);
+                                    }
+                                },
+                                cx,
+                            ),
+                            SettingRowLayout::Inline,
+                        )
+                    },
                     self.disabled_hint_state(),
                     cx,
                 )
@@ -1356,34 +1387,40 @@ impl SettingsView {
                                 ),
                                 SettingRowLayout::Inline,
                             ),
-                            disabled_hint(
+                            disabled_hint_with_state(
                                 SharedString::from("hint-page-6"),
                                 t,
                                 !self.settings.burn_in_shift_enabled,
                                 loc::t_fmt("DisabledReasonEnableAbove", &[&loc::t("BurnInShift")]),
-                                self.setting_row(
-                                    Some("BurnInShiftInterval"),
-                                    t,
-                                    None,
-                                    loc::t("BurnInShiftInterval"),
-                                    None,
-                                    self.setting_slider(
-                                        "burn-in-interval",
+                                |enabled, cx| {
+                                    self.setting_row(
+                                        Some("BurnInShiftInterval"),
                                         t,
-                                        (shift_minutes - 5) as f32 / 115.0,
-                                        116,
-                                        loc::t_fmt("MinutesShort", &[&shift_minutes.to_string()]),
-                                        |this, i, _, cx| {
-                                            let next = (5 + i as i32).clamp(5, 120);
-                                            if this.settings.burn_in_shift_minutes != next {
-                                                this.settings.burn_in_shift_minutes = next;
-                                                this.auto_save(cx);
-                                            }
-                                        },
-                                        cx,
-                                    ),
-                                    SettingRowLayout::Inline,
-                                ),
+                                        None,
+                                        loc::t("BurnInShiftInterval"),
+                                        None,
+                                        self.setting_slider_with_state(
+                                            "burn-in-interval",
+                                            t,
+                                            enabled,
+                                            (shift_minutes - 5) as f32 / 115.0,
+                                            116,
+                                            loc::t_fmt(
+                                                "MinutesShort",
+                                                &[&shift_minutes.to_string()],
+                                            ),
+                                            |this, i, _, cx| {
+                                                let next = (5 + i as i32).clamp(5, 120);
+                                                if this.settings.burn_in_shift_minutes != next {
+                                                    this.settings.burn_in_shift_minutes = next;
+                                                    this.auto_save(cx);
+                                                }
+                                            },
+                                            cx,
+                                        ),
+                                        SettingRowLayout::Inline,
+                                    )
+                                },
                                 self.disabled_hint_state(),
                                 cx,
                             )
@@ -1405,7 +1442,7 @@ impl SettingsView {
                                 ),
                                 SettingRowLayout::Inline,
                             ),
-                            disabled_hint(
+                            disabled_hint_with_state(
                                 SharedString::from("hint-page-7"),
                                 t,
                                 !self.settings.oled_auto_trigger_enabled,
@@ -1413,25 +1450,28 @@ impl SettingsView {
                                     "DisabledReasonEnableAbove",
                                     &[&loc::t("OledAutoTrigger")],
                                 ),
-                                self.setting_row(
-                                    Some("OledLowBatteryThreshold"),
-                                    t,
-                                    None,
-                                    loc::t("OledLowBatteryThreshold"),
-                                    None,
-                                    self.enum_dropdown(
-                                        "oled-low-battery-threshold",
+                                |enabled, cx| {
+                                    self.setting_row(
+                                        Some("OledLowBatteryThreshold"),
                                         t,
-                                        threshold_options,
-                                        self.settings.oled_low_battery_threshold,
-                                        |this, value, cx| {
-                                            this.settings.oled_low_battery_threshold = value;
-                                            this.auto_save(cx);
-                                        },
-                                        cx,
-                                    ),
-                                    SettingRowLayout::Inline,
-                                ),
+                                        None,
+                                        loc::t("OledLowBatteryThreshold"),
+                                        None,
+                                        self.enum_dropdown_with_state(
+                                            "oled-low-battery-threshold",
+                                            t,
+                                            enabled,
+                                            threshold_options,
+                                            self.settings.oled_low_battery_threshold,
+                                            |this, value, cx| {
+                                                this.settings.oled_low_battery_threshold = value;
+                                                this.auto_save(cx);
+                                            },
+                                            cx,
+                                        ),
+                                        SettingRowLayout::Inline,
+                                    )
+                                },
                                 self.disabled_hint_state(),
                                 cx,
                             )
