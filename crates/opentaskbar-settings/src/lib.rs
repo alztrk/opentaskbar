@@ -55,7 +55,7 @@ use opentaskbar_design::theme::{
     token_overrides_from_json,
 };
 use opentaskbar_design::theme_packs::{self, ThemePackManifest, ThemePreviewSwatches};
-use opentaskbar_design::tokens::{EDITOR_TOKENS, Rgba as TokenRgba, TokenKind};
+use opentaskbar_design::tokens::Rgba as TokenRgba;
 use opentaskbar_design::widget_pack::WidgetPackManifest;
 use opentaskbar_platform::cursor_auth;
 use opentaskbar_platform::{country_city, pins, startup_registration, toast, update};
