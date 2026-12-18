@@ -221,6 +221,16 @@ impl ThemeState {
             .find_map(|layer| layer.get(key))
     }
 
+    /// Highest authored value for `key` (editor overrides > theme pack >
+    /// Windows palette), excluding the stock base palette so a default cannot
+    /// shadow an explicit role token.
+    fn authored(&self, key: &str) -> Option<&TokenValue> {
+        self.overrides
+            .get(key)
+            .or_else(|| self.pack.get(key))
+            .or_else(|| self.windows.get(key))
+    }
+
     /// Resolves an alias group over `layers` (ordered lowest to highest
     /// priority). Layer precedence wins over alias order: all keys of a
     /// higher layer are considered before any key of a lower layer, so a
@@ -1130,6 +1140,13 @@ pub fn has_active_theme_customization() -> bool {
     !state.pack.is_empty() || !state.overrides.is_empty()
 }
 
+/// General border fallbacks for a glass rim when the role-specific rim token
+/// is not authored. The role's own border key (see [`SurfaceRole`]) always
+/// wins first; these only keep a resolved surface tint from pairing with no
+/// rim at all. `WidgetCardStroke` is the widget-card hairline, `StrokeSubtle`
+/// the neutral one.
+const RIM_FALLBACK_KEYS: [&str; 2] = ["StrokeSubtle", "WidgetCardStroke"];
+
 /// Resolves `(surface_tint_rgb, rim_rgb)` for Clear Crystal `SpatialGlass` when
 /// a theme pack or manual token override is active. Returns `(None, None)` when
 /// using the stock Windows Default chrome so Clear Crystal stays neutral.
@@ -1138,6 +1155,10 @@ pub fn has_active_theme_customization() -> bool {
 /// palette): a stock base value must not shadow a role-specific token such as
 /// `WidgetIsland`, and an explicitly transparent value yields `None` instead of
 /// falling through to a lower layer.
+///
+/// A resolved surface tint always gets a rim: when `rim_token` is not authored
+/// the documented border ladder ([`RIM_FALLBACK_KEYS`], then the surface colour
+/// itself) is used. An authored but transparent rim stays `None` on purpose.
 pub fn theme_surface_tint(
     surface_token: &str,
     rim_token: &str,
@@ -1148,12 +1169,7 @@ pub fn theme_surface_tint(
         if state.dock_chrome_suppressed(key) {
             return None;
         }
-        let value = state
-            .overrides
-            .get(key)
-            .or_else(|| state.pack.get(key))
-            .or_else(|| state.windows.get(key))?;
-        let rgba = token_rgba(value)?;
+        let rgba = token_rgba(state.authored(key)?)?;
         (rgba.a > 0).then_some((rgba.r, rgba.g, rgba.b))
     };
     let state = lock();
@@ -1161,7 +1177,17 @@ pub fn theme_surface_tint(
         return (None, None);
     }
     let surface_rgb = rgb_of(&state, surface_token);
-    let rim_rgb = rgb_of(&state, rim_token);
+    let rim_rgb = if state.authored(rim_token).is_some() {
+        // An authored rim (even a transparent one) is authoritative.
+        rgb_of(&state, rim_token)
+    } else if surface_rgb.is_some() {
+        RIM_FALLBACK_KEYS
+            .iter()
+            .find_map(|key| rgb_of(&state, key))
+            .or(surface_rgb)
+    } else {
+        None
+    };
     drop(state);
     (surface_rgb, rim_rgb)
 }
