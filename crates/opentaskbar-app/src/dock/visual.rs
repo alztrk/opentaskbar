@@ -430,6 +430,9 @@ impl DockState {
     /// Motion decided without a layout pass: springs, slides, timers and
     /// effects already carry their own settled state.
     fn has_cheap_motion(&self, now: Instant) -> bool {
+        if design::theme::ThemeManager::theme_transition_active() {
+            return true;
+        }
         if self.edit.moving() || self.edit.tray_slide != 0.0 || self.edit.tray_velocity != 0.0 {
             return true;
         }

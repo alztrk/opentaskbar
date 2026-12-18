@@ -13,6 +13,9 @@ impl DockState {
         // the VSync path, and no exiting slots waiting for a close animation that
         // will never be ticked. Snap EVERY animated channel to target in one pass.
         if !self.animations_effective() {
+            // A theme transition started before motion was disabled has no
+            // frames to run on: land on the target snapshot.
+            design::theme::ThemeManager::finish_theme_transition();
             // Applies the last pointer move; every drag channel jumps.
             self.step_drag_physics(0.0, now);
             let previous_count = self.slots.len();
@@ -632,6 +635,21 @@ impl DockState {
 
         if !moving {
             self.last_frame = None;
+        }
+        // Theme transitions ease the shared design snapshot. Rebuilding the
+        // theme-dependent surfaces only while the transition runs keeps the
+        // VSync producer parked when it settles (no idle render loop). The
+        // prepared frame geometry stays valid: a theme change never moves
+        // cells, it only repaints surfaces.
+        if design::theme::ThemeManager::advance_theme_transition() {
+            if self.widget_anim_gate_open() {
+                self.rebuild_theme_surfaces();
+                moving = true;
+            } else {
+                // Nothing of the dock is on screen: land on the target instead
+                // of animating frames nobody can see.
+                design::theme::ThemeManager::finish_theme_transition();
+            }
         }
         self.frame_scratch.hover = hover;
         // Scale and scroll can change the live cells, but the growth limit
