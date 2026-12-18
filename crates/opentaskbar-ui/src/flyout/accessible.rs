@@ -123,7 +123,11 @@ fn tray_row_accessible_name(spec: &FlyoutSpec, id: u32) -> Option<Cow<'_, str>> 
             return Some(Cow::Borrowed(title.as_str()));
         }
         let key = if *pin_id == id {
-            Some(if *pinned { "UnpinTrayIcon" } else { "PinTrayIcon" })
+            Some(if *pinned {
+                "UnpinTrayIcon"
+            } else {
+                "PinTrayIcon"
+            })
         } else if *stop_id == Some(id) {
             Some("Terminate")
         } else if *close_id == Some(id) {
