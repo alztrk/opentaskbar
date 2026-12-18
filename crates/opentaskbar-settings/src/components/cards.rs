@@ -325,7 +325,16 @@ pub fn disabled_hint(
     } else {
         element
     };
-    disabled_hint_shell(id, theme, disabled, reasons.into(), control, hint_state, cx)
+    disabled_hint_shell(
+        id,
+        theme,
+        disabled,
+        reasons.into(),
+        control,
+        true,
+        hint_state,
+        cx,
+    )
 }
 
 /// [`disabled_hint`] whose control is rebuilt from the row's enabled flag.
@@ -335,6 +344,8 @@ pub fn disabled_hint(
 /// focus handle/tab stop while disabled). Real disabled controls already carry
 /// their own pointer, keyboard and UI Automation gating, so no event shield is
 /// placed around the row and Tab, Shift-Tab and Escape stay with the window.
+/// The control's disabled palette is the only dim layer: the row adds no
+/// second opacity on top of it.
 pub fn disabled_hint_with_state(
     id: SharedString,
     theme: &UiTheme,
@@ -345,26 +356,37 @@ pub fn disabled_hint_with_state(
     cx: &mut Context<crate::SettingsView>,
 ) -> Div {
     let control = build(!disabled, cx);
-    disabled_hint_shell(id, theme, disabled, reasons.into(), control, hint_state, cx)
+    disabled_hint_shell(
+        id,
+        theme,
+        disabled,
+        reasons.into(),
+        control,
+        false,
+        hint_state,
+        cx,
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn disabled_hint_shell(
     id: SharedString,
     theme: &UiTheme,
     disabled: bool,
     reasons: DisabledReasons,
     element: AnyElement,
+    dim_control: bool,
     hint_state: crate::DisabledHintState<'_>,
     cx: &mut Context<crate::SettingsView>,
 ) -> Div {
     if !disabled {
         return div().w_full().child(element);
     }
-    let dimmed = div()
-        .flex_1()
-        .min_w_0()
-        .opacity(DISABLED_OPACITY)
-        .child(element);
+    let mut dimmed = div().flex_1().min_w_0();
+    if dim_control {
+        dimmed = dimmed.opacity(DISABLED_OPACITY);
+    }
+    let dimmed = dimmed.child(element);
     if reasons.0.is_empty() {
         return div().w_full().min_w_0().child(dimmed);
     }

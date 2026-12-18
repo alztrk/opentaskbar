@@ -91,7 +91,7 @@ pub(crate) fn island_presets(
         } else {
             t.border
         };
-        return presets
+        let mut control = presets
             .iter()
             .fold(SegmentedControl::new(index), |group, (_, label)| {
                 group.option(
@@ -108,10 +108,13 @@ pub(crate) fn island_presets(
             )
             .typeahead(false)
             .accessible_label(loc::t("DynamicIslandHorizontalPosition"))
-            .focus_handle(focus)
-            .disabled(!enabled)
-            .on_change(move |index, win, app| select(presets[index].0, win, app))
-            .into_any_element();
+            .disabled(!enabled);
+        if enabled {
+            control = control
+                .focus_handle(focus)
+                .on_change(move |index, win, app| select(presets[index].0, win, app));
+        }
+        return control.into_any_element();
     }
     // SegmentedControl requires a selection and ignores reselects. Dragged
     // positions may have no match, or need a click to snap a near match exactly.
