@@ -2164,11 +2164,9 @@ impl Render for SettingsView {
                     return;
                 }
                 if this.theme_studio_open {
-                    this.theme_studio_open = false;
-                    if let Some(prev) = this.overlay_return_focus.take() {
-                        prev.focus(window, cx);
-                    }
-                    cx.notify();
+                    // Defense in depth: the studio's own handler normally
+                    // consumes Escape, but every close must end the session.
+                    this.close_theme_studio(window, cx);
                     cx.stop_propagation();
                     return;
                 }

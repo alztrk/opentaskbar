@@ -2235,19 +2235,29 @@ fn replace_secret(
 }
 
 fn restore_secret_blob(key: &str, previous: Option<&[u8]>) -> Result<(), String> {
-    // Drop the cached existence flag, then put the encrypted blob back.
-    if !widgets::telemetry::clear_dpapi_secret(key) {
-        return Err("the staged credential could not be removed".to_owned());
-    }
     let Some(previous) = previous else {
-        return Ok(());
+        // Nothing to put back: only now remove the staged credential.
+        return if widgets::telemetry::clear_dpapi_secret(key) {
+            Ok(())
+        } else {
+            Err("the staged credential could not be removed".to_owned())
+        };
     };
     let path = widgets::telemetry::secret_file_path(key)
         .ok_or_else(|| "the credential path is invalid".to_owned())?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    std::fs::write(path, previous).map_err(|e| e.to_string())
+    // Replace the staged blob with one rename so a failed write never leaves
+    // both the staged credential and the previous one missing.
+    let temporary = widgets::telemetry::guid_tmp_path(&path);
+    let restored =
+        std::fs::write(&temporary, previous).and_then(|()| std::fs::rename(&temporary, &path));
+    if let Err(error) = restored {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error.to_string());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
