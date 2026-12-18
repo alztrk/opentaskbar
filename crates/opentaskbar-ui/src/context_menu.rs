@@ -24,7 +24,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use opentaskbar_core::i18n as loc;
-use opentaskbar_core::settings::{DockProfile, DockSettings};
+use opentaskbar_core::settings::DockSettings;
 use opentaskbar_platform::jumplist::broker::{
     JUMPLIST_ICON_WORKER_ACTIVE, JUMPLIST_SYNC_WAIT_BUDGET, jump_list_key,
     resolve_jump_list_bounded,
@@ -68,7 +68,8 @@ const MENU_PROFILE_APPLY_MAX: u32 = 6199;
 const MENU_PROFILE_SAVE_NEW: u32 = 6201;
 const MENU_PROFILE_DELETE_BASE: u32 = 6500;
 const MENU_PROFILE_DELETE_MAX: u32 = 6699;
-/// Profiles listed per submenu: the full id range, so no profile becomes unreachable.
+/// Profiles listed per submenu: one slot per id in the apply range. Longer lists keep the
+/// first 200 profiles; the rest stay stored but are not shown.
 const MENU_PROFILE_LIMIT: usize = (MENU_PROFILE_APPLY_MAX - MENU_PROFILE_APPLY_BASE + 1) as usize;
 const MENU_STACK_ADD_DOWNLOADS: u32 = 6301;
 const MENU_STACK_ADD_DESKTOP: u32 = 6302;
@@ -486,7 +487,7 @@ fn map_context_action(id: u32) -> ContextAction {
         }
         MENU_PROFILE_SAVE_NEW => ContextAction::SaveNewProfile,
         // Profile deletion carries the profile name, which this id-only mapper does not
-        // know; `show_dock_context_menu_with_entries` resolves it from settings.
+        // know; `show_dock_context_menu_with_entries` resolves it from the displayed snapshot.
         MENU_PROFILE_DELETE_BASE..=MENU_PROFILE_DELETE_MAX => ContextAction::None,
         MENU_STACK_ADD_DOWNLOADS => ContextAction::AddStack("Downloads"),
         MENU_STACK_ADD_DESKTOP => ContextAction::AddStack("Desktop"),
@@ -857,6 +858,14 @@ pub fn show_dock_context_menu_with_entries(
     anchor: Option<crate::menu::MenuAnchor>,
 ) -> (u32, ContextAction) {
     let entries = build_dock_menu_entries(settings, extra);
+    // The modal menu pumps messages, so a reload can change `settings.profiles`
+    // before it returns. Snapshot the names the delete submenu displays first.
+    let delete_names: Vec<String> = settings
+        .profiles
+        .iter()
+        .take(MENU_PROFILE_LIMIT)
+        .map(|profile| profile.name.clone())
+        .collect();
     let chosen = menu::show_popup_menu_with_anchor(
         hwnd,
         is_dark,
@@ -865,24 +874,24 @@ pub fn show_dock_context_menu_with_entries(
         anchor,
     )
     .unwrap_or(0);
-    let action = profile_delete_action(chosen, &settings.profiles)
-        .unwrap_or_else(|| map_context_action(chosen));
+    let action =
+        profile_delete_action(chosen, &delete_names).unwrap_or_else(|| map_context_action(chosen));
     (chosen, action)
 }
 
-/// Resolves a profile-delete menu id to the profile it displayed, so the action carries the
-/// stable name and a concurrent settings reload cannot delete a shifted neighbour.
-fn profile_delete_action(id: u32, profiles: &[DockProfile]) -> Option<ContextAction> {
+/// Resolves a profile-delete menu id against the names the delete submenu displayed
+/// (snapshotted before the modal). A reload during the menu can therefore only make the
+/// action fail safely as `NotFound`, never delete a shifted neighbour; the confirmation
+/// dialog's reload is covered by `remove_profile`'s name re-resolution.
+fn profile_delete_action(id: u32, names: &[String]) -> Option<ContextAction> {
     let index = id.checked_sub(MENU_PROFILE_DELETE_BASE)? as usize;
     if index > (MENU_PROFILE_DELETE_MAX - MENU_PROFILE_DELETE_BASE) as usize {
         return None;
     }
-    profiles
-        .get(index)
-        .map(|profile| ContextAction::DeleteProfile {
-            index,
-            name: profile.name.clone(),
-        })
+    names.get(index).map(|name| ContextAction::DeleteProfile {
+        index,
+        name: name.clone(),
+    })
 }
 
 /// Outcome of [`show_app_jump_list_menu`].

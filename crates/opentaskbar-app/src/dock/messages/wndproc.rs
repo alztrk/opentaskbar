@@ -2044,7 +2044,9 @@ impl DockState {
                     return;
                 }
                 match self.settings.remove_profile(index, &name) {
-                    settings::ProfileRemoval::NotFound => {}
+                    // The menu was stale (the profile vanished or was renamed): drop it from
+                    // this dock too instead of keeping a name that no longer exists on disk.
+                    settings::ProfileRemoval::NotFound => self.reload_settings_live(),
                     removal => {
                         if let settings::ProfileRemoval::Activate(profile) = &removal {
                             // The core policy only switched the name; finish with the dock's

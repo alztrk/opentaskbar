@@ -2531,7 +2531,8 @@ impl DockSettings {
     ///
     /// `index` is the menu-time position and only a fast path: when the list changed since
     /// the menu was built (a concurrent settings reload), the profile is re-resolved by its
-    /// stable name so a shifted neighbour can never be deleted instead.
+    /// stable name so a shifted neighbour can never be deleted instead. Name matching uses
+    /// the same culture-aware key as profile uniqueness validation.
     ///
     /// When the removed profile was active, the profile that slid into the removed slot - or
     /// the last remaining one - becomes active and is returned in
@@ -2540,18 +2541,14 @@ impl DockSettings {
     /// an unrelated profile, and with no profiles left the active name is cleared while the
     /// current settings are kept, preserving the user's last state.
     pub fn remove_profile(&mut self, index: usize, name: &str) -> ProfileRemoval {
-        let index = if self
-            .profiles
-            .get(index)
-            .is_some_and(|profile| profile.name.eq_ignore_ascii_case(name))
-        {
+        let turkish = self.language.trim().to_ascii_lowercase().starts_with("tr");
+        let name_key = culture_ignore_case_key(name, turkish);
+        let matches_name =
+            |profile: &DockProfile| culture_ignore_case_key(&profile.name, turkish) == name_key;
+        let index = if self.profiles.get(index).is_some_and(matches_name) {
             index
         } else {
-            match self
-                .profiles
-                .iter()
-                .position(|profile| profile.name.eq_ignore_ascii_case(name))
-            {
+            match self.profiles.iter().position(matches_name) {
                 Some(index) => index,
                 None => return ProfileRemoval::NotFound,
             }
@@ -2560,14 +2557,16 @@ impl DockSettings {
         let Some(active) = self.active_profile.clone() else {
             return ProfileRemoval::Removed;
         };
+        let active_key = culture_ignore_case_key(&active, turkish);
         if self
             .profiles
             .iter()
-            .any(|profile| profile.name.eq_ignore_ascii_case(&active))
+            .any(|profile| culture_ignore_case_key(&profile.name, turkish) == active_key)
         {
             return ProfileRemoval::Removed;
         }
-        if !removed.name.eq_ignore_ascii_case(&active) || self.profiles.is_empty() {
+        if culture_ignore_case_key(&removed.name, turkish) != active_key || self.profiles.is_empty()
+        {
             // Already dangling (do not activate an unrelated profile) or nothing is left.
             self.active_profile = None;
             return ProfileRemoval::Cleared;
