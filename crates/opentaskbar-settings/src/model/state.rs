@@ -628,7 +628,13 @@ impl SettingsView {
         self.open_dropdown = None;
         self.finish_stepper_edit(cx);
         self.brush_picker_open = false;
-        self.theme_studio_open = false;
+        if self.theme_studio_open {
+            // Leaving the studio through a deep link is a close: roll back its
+            // draft edits instead of leaving them live.
+            self.end_theme_studio_session(true);
+            self.theme_studio_open = false;
+            self.sync_settings_glass(window);
+        }
 
         if let Some(widget_id) = link.widget {
             self.page = SettingsPage::Widgets;
@@ -1879,6 +1885,13 @@ impl SettingsView {
         self.stepper_repeat_dirty = false;
         self.stepper_edit = None;
         self.clear_saved_confirmation();
+        // The studio session is part of the discarded draft; drop it without
+        // restoring, since `settings` is replaced by the saved baseline below.
+        self.end_theme_studio_session(false);
+        self.theme_studio_open = false;
+        // Credential edits are staged in the text buffers until Save; discarding
+        // them must not touch the DPAPI store.
+        self.discard_secret_drafts();
         // A stale save-error banner must not survive Cancel. The unreadable
         // banner is the exception: it routes through `save_error` too, but
         // saving stays blocked for the session, so it stays until Start clean.
@@ -1914,6 +1927,12 @@ impl SettingsView {
             cx.notify();
             return;
         }
+        // Credential edits are staged by the widget rows and only reach the
+        // DPAPI store here, as part of the explicit Save.
+        let Ok(secrets) = self.commit_staged_secrets() else {
+            cx.notify();
+            return;
+        };
         let result = write_settings_change(
             &settings::settings_path(),
             &self.saved_settings,
@@ -1924,11 +1943,106 @@ impl SettingsView {
         let saved = match result {
             Ok(saved) => saved,
             Err(err) => {
+                rollback_staged_secrets(&secrets);
                 self.report_save_error(err, cx);
                 return;
             }
         };
+        self.finish_staged_secrets(&secrets);
         self.finish_save(saved, false, cx);
+    }
+
+    /// Applies credential edits staged by the widget rows to the DPAPI store.
+    /// Returns the encrypted blobs that were replaced so a failed settings write
+    /// can put them back. Only the explicit Save path calls this.
+    fn commit_staged_secrets(&mut self) -> Result<StagedSecrets, ()> {
+        let mut staged = StagedSecrets::default();
+        let stock_pending = self.settings.stock_market_credential_revision()
+            != self.saved_settings.stock_market_credential_revision();
+        let github_pending = self.settings.github_activity_credential_revision()
+            != self.saved_settings.github_activity_credential_revision();
+        // Validate every staged value before the first write so a bad one can
+        // never leave the other credential already committed.
+        let stock_value = self.stock_market_secret_buffer.trim().to_owned();
+        if stock_pending && stock_value.len() > 4096 {
+            self.stock_market_key_status = Some(loc::t("StockMarketApiKeyTooLong"));
+            return Err(());
+        }
+        let github_value = self.github_activity_secret_buffer.trim().to_owned();
+        if github_pending
+            && (github_value.len() > 4096 || github_value.chars().any(char::is_control))
+        {
+            self.github_activity_key_status = Some(loc::t("GitHubActivityTokenTooLong"));
+            return Err(());
+        }
+        if stock_pending {
+            let value = (!stock_value.is_empty()).then_some(stock_value.as_str());
+            if replace_secret(
+                widgets::telemetry::STOCK_MARKET_API_KEY_SECRET,
+                value,
+                &mut staged.rollbacks,
+            )
+            .is_err()
+            {
+                rollback_staged_secrets(&staged);
+                self.stock_market_key_status = Some(loc::t("ErrorAiUsageApiKey"));
+                return Err(());
+            }
+            staged.stock_market = true;
+        }
+        if github_pending {
+            let result = if github_value.is_empty() {
+                replace_secret(
+                    widgets::telemetry::GITHUB_ACTIVITY_TOKEN_SECRET,
+                    None,
+                    &mut staged.rollbacks,
+                )
+                .and_then(|()| {
+                    replace_secret(
+                        widgets::telemetry::LEGACY_GITHUB_ACTIVITY_TOKEN_SECRET,
+                        None,
+                        &mut staged.rollbacks,
+                    )
+                })
+            } else {
+                replace_secret(
+                    widgets::telemetry::GITHUB_ACTIVITY_TOKEN_SECRET,
+                    Some(&github_value),
+                    &mut staged.rollbacks,
+                )
+            };
+            if result.is_err() {
+                rollback_staged_secrets(&staged);
+                self.github_activity_key_status = Some(loc::t("ErrorAiUsageApiKey"));
+                return Err(());
+            }
+            staged.github_activity = true;
+        }
+        Ok(staged)
+    }
+
+    /// Clears the inputs of the credential edits that were just saved.
+    fn finish_staged_secrets(&mut self, staged: &StagedSecrets) {
+        if staged.stock_market {
+            self.stock_market_secret_buffer.clear();
+            self.stock_market_secret_selection = 0..0;
+            self.stock_market_key_status = None;
+        }
+        if staged.github_activity {
+            self.github_activity_secret_buffer.clear();
+            self.github_activity_secret_selection = 0..0;
+            self.github_activity_key_status = None;
+        }
+    }
+
+    /// Drops staged credential input without touching the DPAPI store.
+    pub(crate) fn discard_secret_drafts(&mut self) {
+        self.stock_market_secret_buffer.clear();
+        self.stock_market_secret_selection = 0..0;
+        self.stock_market_key_status = None;
+        self.github_activity_secret_buffer.clear();
+        self.github_activity_secret_selection = 0..0;
+        self.github_activity_key_status = None;
     }
 
     pub(crate) fn replace_settings(
@@ -1965,6 +2079,8 @@ impl SettingsView {
             backup,
         ) {
             Ok(saved) => {
+                // A wholesale replacement supersedes any staged credential edit.
+                self.discard_secret_drafts();
                 self.finish_save(saved, true, cx);
                 true
             }
@@ -1984,6 +2100,7 @@ impl SettingsView {
             Ok(()) => {
                 self.settings_unreadable = None;
                 self.save_error = None;
+                self.discard_secret_drafts();
                 let uri_enabled_changed = self.saved_settings.uri_protocol_enabled()
                     != self.settings.uri_protocol_enabled();
                 self.saved_settings = self.settings.clone();
@@ -2036,6 +2153,57 @@ impl SettingsView {
             notify_docks_reload();
         }
         cx.notify();
+    }
+}
+
+/// Credential edits committed by one Save, together with the encrypted blobs
+/// they replaced so a failed settings write can restore them.
+#[derive(Default)]
+struct StagedSecrets {
+    rollbacks: Vec<SecretRollback>,
+    stock_market: bool,
+    github_activity: bool,
+}
+
+struct SecretRollback {
+    key: &'static str,
+    previous: Option<Vec<u8>>,
+}
+
+/// Writes (`Some`) or removes (`None`) one DPAPI secret, remembering the
+/// previous encrypted blob for rollback.
+fn replace_secret(
+    key: &'static str,
+    value: Option<&str>,
+    rollbacks: &mut Vec<SecretRollback>,
+) -> Result<(), ()> {
+    let previous =
+        widgets::telemetry::secret_file_path(key).and_then(|path| std::fs::read(path).ok());
+    let saved = match value {
+        Some(value) => widgets::telemetry::save_dpapi_secret(key, value),
+        None => widgets::telemetry::clear_dpapi_secret(key),
+    };
+    if !saved {
+        return Err(());
+    }
+    rollbacks.push(SecretRollback { key, previous });
+    Ok(())
+}
+
+fn rollback_staged_secrets(staged: &StagedSecrets) {
+    for change in staged.rollbacks.iter().rev() {
+        // Drop the cached existence flag first, then put the encrypted blob back.
+        let _ = widgets::telemetry::clear_dpapi_secret(change.key);
+        let Some(previous) = change.previous.as_deref() else {
+            continue;
+        };
+        let Some(path) = widgets::telemetry::secret_file_path(change.key) else {
+            continue;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(path, previous);
     }
 }
 
