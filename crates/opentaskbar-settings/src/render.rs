@@ -635,7 +635,14 @@ impl Render for SettingsView {
             self.settings.settings_opacity,
         )
         .with_focus_visible(current_focus_modality(window, cx) == InputModality::Keyboard);
-        crate::plainui_theme::sync_global_theme(&t, is_dark);
+        let theme_animating = crate::plainui_theme::sync_global_theme_animated(
+            &t,
+            is_dark,
+            !self.settings_motion_reduced(),
+        );
+        if theme_animating {
+            window.request_animation_frame();
+        }
         // Outer chrome: 8 DIP rounded surface on Windows 11 (matching DWMWCP_ROUND and the
         // SpatialGlassHost clip), square on Windows 10. Exactly one crisp border: the glass
         // host's optical rim when it is active, otherwise a GPUI border on the root.
