@@ -427,12 +427,10 @@ pub fn draw_menu_entries_rt(
     let text_col = col(pal.text_primary, if is_dark { 0.99 } else { 0.98 });
     let icon_col = col(pal.text_primary, if is_dark { 0.86 } else { 0.84 });
     let hint_col = col(pal.text_secondary, 0.92);
-    let danger_col = if is_dark {
-        rgba_f(0xfc, 0xa5, 0xa5, 1.0)
-    } else {
-        rgba_f(0xb9, 0x1c, 0x1c, 1.0)
-    };
     let danger_idle_col = col(pal.danger_fg, 0.86);
+    // Hovered destructive rows use the full semantic danger foreground; the
+    // palette derives it from `SurfaceDanger` so theme overrides reach it.
+    let danger_col = col(pal.danger_fg, 1.0);
     let sep_col = col(pal.sep_rgb, if transparent_glass_bg { 0.85 } else { 1.0 });
     let accent_col = col(pal.accent, 1.0);
 

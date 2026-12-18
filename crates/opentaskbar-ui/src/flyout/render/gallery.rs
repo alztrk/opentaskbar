@@ -126,12 +126,11 @@ impl Pen<'_, '_> {
         );
     }
 
+    /// Neutral ink hairline. These dividers are low-alpha optical overlays, so
+    /// they follow the theme's primary ink (which keeps the original polarity
+    /// and weight on stock themes) instead of hardcoding white/black.
     fn hairline(&mut self, y: f32, alpha: f32) {
-        let color = if self.ctx.is_dark {
-            d2d_rgba((0xff, 0xff, 0xff), alpha)
-        } else {
-            d2d_rgba((0, 0, 0), alpha)
-        };
+        let color = d2d_rgba(self.ctx.palette.text_primary, alpha);
         let thick = self.k.round().max(1.0);
         self.d2d.fill_rrect(
             self.left,
