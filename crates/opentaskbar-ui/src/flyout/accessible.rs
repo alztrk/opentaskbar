@@ -1,15 +1,17 @@
-//! Screen-reader elements for the custom-painted Background Apps flyout.
+//! Screen-reader elements for the custom-painted flyouts.
 //!
-//! Every icon in the grid, the grid's action buttons and the header action get
-//! a real `BUTTON` child window carrying their name, so assistive technology
-//! sees a named, invokable control at the right place. The children paint
-//! nothing and are transparent to hit-testing: the flyout keeps all drawing,
-//! pointer and keyboard handling.
-use super::model::{TrayTargetKey, tray_target_id, tray_target_key};
+//! Flyout rows, tiles, icons and actions that have a name (tray icon-grid
+//! cells, header and button actions, app-group tiles and title, folder-stack
+//! rows) get a real `BUTTON` child window carrying that name, so assistive
+//! technology sees a named, invokable control at the right place. Tray list
+//! rows (`AppRow`) still get no element. The children paint nothing and are
+//! transparent to hit-testing: the flyout keeps all drawing, pointer and
+//! keyboard handling.
+use super::model::{FlyoutTargetKey, flyout_target_id, flyout_target_key};
 use crate::flyout::*;
+use opentaskbar_core::i18n as loc;
 use opentaskbar_platform::win32_helpers::set_window_long_ptr;
 use std::borrow::Cow;
-use std::collections::HashMap;
 use windows_sys::Win32::Graphics::Gdi::ValidateRect;
 use windows_sys::Win32::UI::Accessibility::NotifyWinEvent;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
@@ -25,47 +27,36 @@ pub(crate) const WM_APP_ACCESSIBLE_INVOKE: u32 = WM_APP + 0x0B;
 #[derive(Debug)]
 struct Item {
     token: usize,
-    key: TrayTargetKey<String>,
+    key: FlyoutTargetKey<String>,
     id: u32,
     name: String,
     rect: (i32, i32, i32, i32),
     hwnd: usize,
-    /// Part of the target list of the current sync; false items are destroyed.
-    wanted: bool,
-}
-
-/// Localized action names of Background Apps rows, kept for one language at a
-/// time. Target ids are positional, so the pin state is part of the key.
-#[derive(Debug, Default)]
-struct RowActionNames {
-    language: &'static str,
-    names: HashMap<(u32, bool, &'static str), String>,
-}
-
-impl RowActionNames {
-    fn get(&mut self, language: &'static str, id: u32, pinned: bool, key: &'static str) -> &str {
-        if self.language != language {
-            self.language = language;
-            self.names.clear();
-        }
-        self.names
-            .entry((id, pinned, language))
-            .or_insert_with(|| loc::t(key))
-            .as_str()
-    }
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct AccessibleItems {
     items: Vec<Item>,
-    row_action_names: RowActionNames,
     last_token: usize,
 }
 
-/// Accessible name of the target `id` in the shared flyout contract, or `None`
-/// when it gets no element: grid icons, the header action and button-bar
-/// actions. Background Apps list rows and their trailing actions are named by
-/// [`tray_row_accessible_name`] in the tray host instead.
+/// Whether this flyout needs the screen-reader bridge: the tray, app group
+/// and folder-stack flyouts paint every row themselves, so assistive
+/// technology would otherwise see only an empty popup.
+pub(crate) fn mirrors_targets(tag: &str, spec: &FlyoutSpec) -> bool {
+    tag == "tray"
+        || tag.starts_with("stack:")
+        // App group flyouts carry their id as the tag; their spec is the
+        // editable title plus the member tile grid.
+        || spec.blocks.iter().any(|block| {
+            matches!(
+                block,
+                FlyoutBlock::AppTileGrid(_) | FlyoutBlock::EditableTitle { .. }
+            )
+        })
+}
+
+/// Accessible name of the target `id`, or `None` when it gets no element.
 pub(crate) fn accessible_name(spec: &FlyoutSpec, id: u32) -> Option<&str> {
     spec.blocks.iter().find_map(|block| match block {
         FlyoutBlock::TrayIconGrid(cells) => cells
@@ -74,27 +65,47 @@ pub(crate) fn accessible_name(spec: &FlyoutSpec, id: u32) -> Option<&str> {
             .map(|cell| cell.name.as_str()),
         FlyoutBlock::HeaderAction {
             id: action, label, ..
-        } if *action == id => Some(label.as_str()),
+        } if *action == id => Some(label),
         FlyoutBlock::ButtonBar(buttons) => buttons
             .iter()
             .find(|button| button.id == id)
             .map(|button| button.label.as_str()),
+        FlyoutBlock::ActionRow { id: row, title, .. } if *row == id => Some(title),
+        FlyoutBlock::AppTileGrid(tiles) => tiles
+            .iter()
+            .find(|tile| tile.id == id)
+            .map(|tile| tile.title.as_str()),
+        FlyoutBlock::EditableTitle {
+            id: title_id,
+            title,
+            ..
+        } if *title_id == id => Some(title),
+        FlyoutBlock::TextInput {
+            id: field, label, ..
+        } if *field == id => Some(label),
         _ => None,
     })
 }
 
-/// Tray-host-specific name for a Background Apps list row or one of its
-/// trailing actions. Kept apart from the shared [`accessible_name`] contract,
-/// which deliberately leaves list rows alone. Action names describe the action
-/// only: no catalog string combines them with the app title, so the title stays
-/// a separate element instead of being concatenated into a sentence.
-fn tray_row_accessible_name<'a>(
-    spec: &'a FlyoutSpec,
-    id: u32,
-    action_names: &'a mut RowActionNames,
-    language: &'static str,
-) -> Option<Cow<'a, str>> {
-    let mut action = None;
+/// Name of target `id` for the screen-reader bridge: the borrowed block name,
+/// plus owned names whose label comes from the catalog. `accessible_name`
+/// stays borrowed for its callers; the edit glyph is the only owned case.
+fn element_name(spec: &FlyoutSpec, id: u32) -> Option<Cow<'_, str>> {
+    if let Some(name) = accessible_name(spec, id) {
+        return Some(Cow::Borrowed(name));
+    }
+    spec.blocks.iter().find_map(|block| match block {
+        FlyoutBlock::EditableTitle { edit_id, .. } if *edit_id == id => {
+            Some(Cow::Owned(loc::t("Edit")))
+        }
+        _ => None,
+    })
+}
+
+/// Tray-host-only name for a Background Apps list row or one of its trailing
+/// actions. `accessible_name` deliberately leaves list rows alone because its
+/// borrowed contract is shared with other flyouts and pinned by tests.
+fn tray_row_accessible_name(spec: &FlyoutSpec, id: u32) -> Option<Cow<'_, str>> {
     for block in &spec.blocks {
         let FlyoutBlock::AppRow {
             id: row,
@@ -111,115 +122,20 @@ fn tray_row_accessible_name<'a>(
         if *row == id {
             return Some(Cow::Borrowed(title.as_str()));
         }
-        if *pin_id == id {
-            action = Some((
-                *pinned,
-                if *pinned {
-                    "UnpinTrayIcon"
-                } else {
-                    "PinTrayIcon"
-                },
-            ));
-            break;
-        }
-        if *stop_id == Some(id) {
-            action = Some((false, "Terminate"));
-            break;
-        }
-        if *close_id == Some(id) {
-            action = Some((false, "CloseWindow"));
-            break;
-        }
-    }
-    let (pinned, name_key) = action?;
-    Some(Cow::Borrowed(
-        action_names.get(language, id, pinned, name_key),
-    ))
-}
-
-impl Item {
-    fn create(
-        hwnd: HWND,
-        token: usize,
-        key: TrayTargetKey<String>,
-        id: u32,
-        name: &str,
-        rect: (i32, i32, i32, i32),
-    ) -> Option<Self> {
-        let text = wide(name);
-        let class = wide("BUTTON");
-        // SAFETY: standard child-window creation under this thread's flyout
-        // window; both strings are NUL-terminated and outlive the call.
-        let child = unsafe {
-            CreateWindowExW(
-                0,
-                class.as_ptr(),
-                text.as_ptr(),
-                WS_CHILD | WS_VISIBLE,
-                rect.0,
-                rect.1,
-                rect.2,
-                rect.3,
-                hwnd,
-                id as usize as _,
-                GetModuleHandleW(std::ptr::null()),
-                std::ptr::null(),
-            )
+        let key = if *pin_id == id {
+            Some(if *pinned { "UnpinTrayIcon" } else { "PinTrayIcon" })
+        } else if *stop_id == Some(id) {
+            Some("Terminate")
+        } else if *close_id == Some(id) {
+            Some("CloseWindow")
+        } else {
+            None
         };
-        if child.is_null() {
-            return None;
-        }
-        // SAFETY: `child` is a live child of this thread's flyout window.
-        if unsafe { SetWindowSubclass(child, Some(element_proc), 1, token) } == 0 {
-            // SAFETY: the child belongs to this thread and is no longer referenced.
-            unsafe {
-                DestroyWindow(child);
-            }
-            return None;
-        }
-        Some(Self {
-            token,
-            key,
-            id,
-            name: name.to_owned(),
-            rect,
-            hwnd: child as usize,
-            wanted: true,
-        })
-    }
-
-    /// Applies changed values only: an unchanged element makes no Win32 call.
-    fn update(&mut self, id: u32, name: &str, rect: (i32, i32, i32, i32)) {
-        if self.id != id {
-            self.id = id;
-            set_window_long_ptr(self.hwnd as HWND, GWLP_ID, id as isize);
-        }
-        if self.name != name {
-            self.name.clear();
-            self.name.push_str(name);
-            let text = wide(name);
-            // SAFETY: `self.hwnd` is a live child of this thread's flyout window
-            // and `text` is NUL-terminated for the duration of the call.
-            unsafe {
-                SetWindowTextW(self.hwnd as HWND, text.as_ptr());
-            }
-        }
-        if self.rect != rect {
-            self.rect = rect;
-            // SAFETY: `self.hwnd` is a live child of this thread's flyout window.
-            unsafe {
-                SetWindowPos(
-                    self.hwnd as HWND,
-                    std::ptr::null_mut(),
-                    rect.0,
-                    rect.1,
-                    rect.2,
-                    rect.3,
-                    SWP_NOZORDER | SWP_NOACTIVATE,
-                );
-            }
+        if let Some(key) = key {
+            return Some(Cow::Owned(loc::t(key)));
         }
     }
+    None
 }
 
 impl AccessibleItems {
@@ -227,11 +143,11 @@ impl AccessibleItems {
     /// `None` when its icon or button is no longer there.
     pub(crate) fn invocation_target(&self, token: usize, spec: &FlyoutSpec) -> Option<u32> {
         let item = self.items.iter().find(|item| item.token == token)?;
-        tray_target_id(spec, item.key.as_key())
+        flyout_target_id(spec, item.key.as_key())
     }
 
-    /// Brings the child windows in line with the painted targets in one pass:
-    /// each name is resolved once and an unchanged element makes no Win32 call.
+    /// Brings the child windows in line with the painted targets. Does nothing,
+    /// and allocates nothing, while names and positions are unchanged.
     pub(crate) fn sync(
         &mut self,
         hwnd: HWND,
@@ -239,63 +155,113 @@ impl AccessibleItems {
         targets: &[HitTarget],
         scroll: i32,
     ) {
-        let Self {
-            items,
-            row_action_names,
-            last_token,
-        } = self;
-        let language = loc::language();
-        for item in items.iter_mut() {
-            item.wanted = false;
-        }
-        for target in targets {
-            let Some(key) = tray_target_key(spec, target.id) else {
-                continue;
-            };
-            let name = if let Some(name) = accessible_name(spec, target.id) {
-                Cow::Borrowed(name)
-            } else if let Some(name) =
-                tray_row_accessible_name(spec, target.id, row_action_names, language)
-            {
-                name
-            } else {
-                continue;
-            };
-            let scroll = if target.in_header() { 0 } else { scroll };
-            let rc = target.rect;
-            let rect = (
-                rc.left,
-                rc.top - scroll,
-                rc.right - rc.left,
-                rc.bottom - rc.top,
-            );
-            if let Some(item) = items.iter_mut().find(|item| item.key.as_key() == key) {
-                item.wanted = true;
-                item.update(target.id, &name, rect);
-            } else {
-                *last_token += 1;
-                if let Some(item) = Item::create(
-                    hwnd,
-                    *last_token,
-                    key.to_owned_key(),
+        let wanted = || {
+            targets.iter().filter_map(|target| {
+                let name = element_name(spec, target.id)
+                    .or_else(|| tray_row_accessible_name(spec, target.id))?;
+                let key = flyout_target_key(spec, target.id)?;
+                let scroll = if target.in_header() { 0 } else { scroll };
+                let rc = target.rect;
+                Some((
                     target.id,
-                    &name,
-                    rect,
-                ) {
-                    items.push(item);
-                }
-            }
+                    key,
+                    name,
+                    (
+                        rc.left,
+                        rc.top - scroll,
+                        rc.right - rc.left,
+                        rc.bottom - rc.top,
+                    ),
+                ))
+            })
+        };
+        let unchanged = wanted().count() == self.items.len()
+            && wanted()
+                .zip(&self.items)
+                .all(|((id, key, name, rect), item)| {
+                    id == item.id
+                        && key == item.key.as_key()
+                        && name.as_ref() == item.name.as_str()
+                        && rect == item.rect
+                });
+        if unchanged {
+            return;
         }
-        items.retain(|item| {
-            if item.wanted {
-                return true;
-            }
+        let mut previous = std::mem::take(&mut self.items);
+        for (id, key, name, rect) in wanted() {
+            let reused = previous
+                .iter()
+                .position(|item| item.key.as_key() == key)
+                .map(|index| previous.swap_remove(index));
+            let text = wide(name.as_ref());
+            let (child, token) = if let Some(item) = reused {
+                let child = item.hwnd as HWND;
+                // SAFETY: `child` is a live child of this thread's flyout window and
+                // `text` is NUL-terminated for the duration of the calls.
+                unsafe {
+                    if item.name.as_str() != name.as_ref() {
+                        SetWindowTextW(child, text.as_ptr());
+                    }
+                    if item.id != id {
+                        set_window_long_ptr(child, GWLP_ID, id as isize);
+                    }
+                    SetWindowPos(
+                        child,
+                        std::ptr::null_mut(),
+                        rect.0,
+                        rect.1,
+                        rect.2,
+                        rect.3,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+                (child, item.token)
+            } else {
+                self.last_token += 1;
+                let token = self.last_token;
+                let class = wide("BUTTON");
+                // SAFETY: standard child-window creation under this thread's flyout
+                // window; both strings are NUL-terminated and outlive the call.
+                unsafe {
+                    let child = CreateWindowExW(
+                        0,
+                        class.as_ptr(),
+                        text.as_ptr(),
+                        WS_CHILD | WS_VISIBLE,
+                        rect.0,
+                        rect.1,
+                        rect.2,
+                        rect.3,
+                        hwnd,
+                        id as usize as _,
+                        GetModuleHandleW(std::ptr::null()),
+                        std::ptr::null(),
+                    );
+                    if child.is_null() {
+                        continue;
+                    }
+                    if SetWindowSubclass(child, Some(element_proc), 1, token) == 0 {
+                        DestroyWindow(child);
+                        continue;
+                    }
+                    (child, token)
+                }
+            };
+            self.items.push(Item {
+                token,
+                key: key.to_owned_key(),
+                id,
+                name: name.into_owned(),
+                rect,
+                hwnd: child as usize,
+            });
+        }
+        for item in previous {
             // SAFETY: the child belongs to this thread and is no longer referenced.
             unsafe {
                 DestroyWindow(item.hwnd as HWND);
             }
-            false
-        });
+        }
     }
 }
 
