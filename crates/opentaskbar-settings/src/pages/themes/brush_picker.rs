@@ -14,6 +14,17 @@ const SV_FIELD_COLS: usize = 24;
 const SV_FIELD_ROWS: usize = 12;
 /// Width of the colour bars inside the picker card.
 const BAR_W: f32 = 312.0;
+/// Height of the gradient stop strip.
+const STRIP_H: f32 = 24.0;
+/// Hairline border around the picker tracks. Absolute children (canvas,
+/// thumb, markers, slider overlay) are positioned inside it, so their
+/// coordinate space is the content box, not the outer `*_W` constants.
+const TRACK_BORDER_DIP: f32 = 1.0;
+/// Content width shared by the colour bars, the strip track and their handles.
+const BAR_TRACK_W: f32 = BAR_W - 2.0 * TRACK_BORDER_DIP;
+/// Content box of the SV field (the canvas and its marker).
+const SV_TRACK_W: f32 = SV_FIELD_W - 2.0 * TRACK_BORDER_DIP;
+const SV_TRACK_H: f32 = SV_FIELD_H - 2.0 * TRACK_BORDER_DIP;
 
 #[cfg(test)]
 pub(crate) const BRUSH_HUE_MAX: f32 = 359.0;
@@ -179,7 +190,7 @@ fn color_bar(
                 .absolute()
                 .left(px(clamped_thumb_offset(
                     f64::from(frac),
-                    BAR_W,
+                    BAR_TRACK_W,
                     BRUSH_TRACK_DIP,
                 )))
                 .top(px(0.0))
@@ -217,12 +228,20 @@ impl SettingsView {
         if !self.brush_picker_open {
             return None;
         }
-        // Every ThemeToken target keeps the gradient editor so an authored pack
-        // gradient is never flattened on apply. Which roles actually render the
-        // complete brush is recorded once in
-        // `opentaskbar_design::tokens::brush_support`; the others draw the
-        // representative first stop through `theme::token_rgba`.
-        let allow_gradient = self.brush_picker_target == BrushPickerTarget::ThemeToken;
+        // Gradient editing stays available for roles that render a full
+        // gradient and for tokens that already carry gradient data (a pack
+        // gradient must never be flattened on apply). `brush_support` is the
+        // single policy for which roles render the complete brush; the others
+        // draw the representative first stop through `theme::token_rgba`.
+        let renders_gradient = matches!(
+            opentaskbar_design::tokens::brush_support(&self.token_name),
+            opentaskbar_design::tokens::BrushSupport::FullGradient
+        );
+        let has_gradient_data = self.brush_mode == BrushMode::Gradient
+            || self.brush_stops.len() > 2
+            || self.brush_stops.windows(2).any(|pair| pair[0] != pair[1]);
+        let allow_gradient = self.brush_picker_target == BrushPickerTarget::ThemeToken
+            && (renders_gradient || has_gradient_data);
         let is_gradient = allow_gradient && self.brush_mode == BrushMode::Gradient;
         let active_color = self.brush_active_color();
         // `brush_hsv` is the authoritative hue (HSV hue is undefined for gray,
@@ -243,8 +262,8 @@ impl SettingsView {
         let prepaint_bounds = sv_bounds.clone();
         let down_bounds = sv_bounds.clone();
         let move_bounds = sv_bounds;
-        let marker_x = clamped_thumb_offset(active_hsv.s, SV_FIELD_W, BRUSH_TRACK_DIP);
-        let marker_y = clamped_thumb_offset(1.0 - active_hsv.v, SV_FIELD_H, BRUSH_TRACK_DIP);
+        let marker_x = clamped_thumb_offset(active_hsv.s, SV_TRACK_W, BRUSH_TRACK_DIP);
+        let marker_y = clamped_thumb_offset(1.0 - active_hsv.v, SV_TRACK_H, BRUSH_TRACK_DIP);
         let sv_field = div()
             .id("figma-sv-field")
             .relative()
@@ -586,11 +605,18 @@ impl SettingsView {
             let down_bounds = strip_bounds.clone();
             let move_bounds = strip_bounds;
             let paint_stops = stops.clone();
+            let stop_count = stops.len();
+            let strip_focus =
+                self.switch_focus_handle(&gpui::ElementId::from("figma-gradient-strip"), cx);
+            let selected_color = stops
+                .get(self.brush_selected_stop)
+                .copied()
+                .unwrap_or(active_color);
             let mut strip = div()
                 .id("figma-gradient-strip")
                 .relative()
                 .w(px(BAR_W))
-                .h(px(24.0))
+                .h(px(STRIP_H))
                 .rounded(px(7.0))
                 .border_1()
                 .border_color(rgba(t.border))
@@ -607,11 +633,7 @@ impl SettingsView {
                 .size_full(),
             );
             for (index, color) in stops.iter().enumerate() {
-                let left = clamped_thumb_offset(
-                    index as f64 / (stops.len() - 1) as f64,
-                    BAR_W,
-                    BRUSH_TRACK_DIP,
-                );
+                let left = strip_stop_center(index, stop_count) - BRUSH_TRACK_DIP * 0.5;
                 let selected = index == self.brush_selected_stop;
                 strip = strip.child(
                     div()
@@ -626,35 +648,61 @@ impl SettingsView {
                         .bg(rgba(color.with_alpha(255).to_gpui())),
                 );
             }
-            // One pointer surface for select + drag instead of one handler per
-            // painted segment; markers stay separate visual elements.
-            strip = strip.child(
-                div()
-                    .id("figma-strip-hit")
-                    .absolute()
-                    .inset_0()
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                            if let Some(rect) = down_bounds.get() {
-                                let position = strip_position(f32::from(ev.position.x), rect);
-                                let target = gradient_stop_at(position, this.brush_stops.len());
-                                this.select_brush_stop(target, cx);
-                            }
-                        }),
-                    )
-                    .on_mouse_move(cx.listener(move |this, ev: &gpui::MouseMoveEvent, _, cx| {
-                        if ev.dragging()
-                            && let Some(rect) = move_bounds.get()
-                        {
-                            let position = strip_position(f32::from(ev.position.x), rect);
-                            let from = this.brush_selected_stop;
-                            let target = gradient_stop_at(position, this.brush_stops.len());
-                            this.move_brush_stop(from, target, cx);
+            // One focusable pointer surface for select + drag instead of one
+            // handler per painted segment; the markers stay separate visual
+            // elements and are exposed as a slider position.
+            let hit_surface = div()
+                .id("figma-strip-hit")
+                .absolute()
+                .inset_0()
+                .track_focus(&strip_focus)
+                .tab_index(0)
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .role(gpui::Role::Slider)
+                .aria_label(loc::t("Gradient"))
+                .aria_value(selected_color.hex())
+                .aria_numeric_value(self.brush_selected_stop as f64)
+                .aria_min_numeric_value(0.0)
+                .aria_max_numeric_value(stop_count.saturating_sub(1) as f64)
+                .aria_position_in_set((self.brush_selected_stop + 1).min(stop_count))
+                .aria_size_of_set(stop_count)
+                .cursor_pointer()
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    let count = this.brush_stops.len();
+                    if count == 0 {
+                        return;
+                    }
+                    let selected = this.brush_selected_stop.min(count - 1);
+                    match event.keystroke.key.as_str() {
+                        "left" => this.select_brush_stop(selected.saturating_sub(1), cx),
+                        "right" => this.select_brush_stop((selected + 1).min(count - 1), cx),
+                        "home" => this.select_brush_stop(0, cx),
+                        "end" => this.select_brush_stop(count - 1, cx),
+                        "delete" | "backspace" => this.remove_brush_stop(cx),
+                        "insert" | "=" | "+" => this.add_brush_stop(cx),
+                        _ => {}
+                    }
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                        if let Some(rect) = down_bounds.get() {
+                            let target = strip_stop_at(f32::from(ev.position.x), rect, stop_count);
+                            this.select_brush_stop(target, cx);
                         }
-                    })),
-            );
+                    }),
+                )
+                .on_mouse_move(cx.listener(move |this, ev: &gpui::MouseMoveEvent, _, cx| {
+                    if ev.dragging()
+                        && let Some(rect) = move_bounds.get()
+                    {
+                        let target = strip_stop_at(f32::from(ev.position.x), rect, stop_count);
+                        let from = this.brush_selected_stop;
+                        this.move_brush_stop(from, target, cx);
+                    }
+                }));
+            strip = strip.child(apply_focus_ring(hit_surface, t, FocusPolicy::Always));
 
             modal = modal
                 .child(strip)
@@ -1070,15 +1118,27 @@ fn sv_field_hsv_continuous(
     Some(Hsv::new(hue, saturation, value))
 }
 
-/// Normalized x position of a pointer on the gradient strip.
-fn strip_position(pointer_x: f32, rect: SvFieldRect) -> f64 {
-    if !pointer_x.is_finite() || !rect.origin_x.is_finite() || !rect.width.is_finite() {
-        return 0.0;
+/// Centre of stop `index` of `count` on the strip track, clamped so the
+/// handle stays fully inside it. [`strip_stop_at`] is its exact inverse.
+fn strip_stop_center(index: usize, count: usize) -> f32 {
+    let fraction = if count <= 1 {
+        0.0
+    } else {
+        index as f64 / (count - 1) as f64
+    };
+    let half = BRUSH_TRACK_DIP * 0.5;
+    (fraction as f32 * BAR_TRACK_W).clamp(half, (BAR_TRACK_W - half).max(half))
+}
+
+/// Nearest stop index for a pointer x inside the strip canvas `rect` - the
+/// inverse of [`strip_stop_center`] over the same track.
+fn strip_stop_at(pointer_x: f32, rect: SvFieldRect, count: usize) -> usize {
+    if count <= 1 || !pointer_x.is_finite() || !rect.width.is_finite() || rect.width <= 0.0 {
+        return 0;
     }
-    if rect.width <= 0.0 {
-        return 0.0;
-    }
-    f64::from(((pointer_x - rect.origin_x) / rect.width).clamp(0.0, 1.0))
+    let half = BRUSH_TRACK_DIP * 0.5;
+    let center = (pointer_x - rect.origin_x).clamp(half, (rect.width - half).max(half));
+    gradient_stop_at(f64::from(center / rect.width), count)
 }
 
 /// Paints the continuous SV field: a white→hue saturation ramp with a

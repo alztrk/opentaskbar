@@ -837,25 +837,21 @@ impl SettingsView {
             BrushPickerTarget::ThemeToken => {
                 let name = self.token_name.trim().to_owned();
                 if !name.is_empty() {
-                    let brush = build_brush(
-                        self.brush_mode,
-                        self.brush_hsv,
-                        self.brush_alpha,
-                        self.brush_angle,
-                        &self.brush_stops,
-                    );
-                    let mut map = self
-                        .settings
-                        .extra
-                        .get("ThemeTokens")
-                        .and_then(Value::as_object)
-                        .cloned()
-                        .unwrap_or_default();
-                    map.insert(name.clone(), brush_to_json(&brush));
-                    persist_theme_tokens(&mut self.settings, map);
-                    self.token_apply_status = loc::t_fmt("BrushTokenSaved", &[&name]);
-                    self.sync_settings_glass(window);
-                    self.auto_save(cx);
+                    let current = ThemeManager::resolve(&name);
+                    if let Some(value) = self.brush_token_override(current.as_ref()) {
+                        let mut map = self
+                            .settings
+                            .extra
+                            .get("ThemeTokens")
+                            .and_then(Value::as_object)
+                            .cloned()
+                            .unwrap_or_default();
+                        map.insert(name.clone(), value);
+                        persist_theme_tokens(&mut self.settings, map);
+                        self.token_apply_status = loc::t_fmt("BrushTokenSaved", &[&name]);
+                        self.sync_settings_glass(window);
+                        self.auto_save(cx);
+                    }
                 }
                 self.close_brush_picker(window, cx);
             }

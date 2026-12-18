@@ -106,6 +106,38 @@ pub fn brush_to_json(spec: &BrushSpec) -> Value {
     }
 }
 
+/// Serializes a radial brush into the JSON shape understood by
+/// `token_overrides_from_json`, keeping the radial kind and geometry.
+///
+/// The brush picker edits linear brushes; without this, applying a radial token
+/// would replace it with a solid/linear override. `stops` are the colours the
+/// picker can represent (padded to the two-stop minimum the parser accepts).
+pub fn radial_brush_to_json(
+    gradient: &opentaskbar_design::tokens::RadialGradient,
+    stops: &[opentaskbar_design::tokens::Rgba],
+) -> Value {
+    let mut colors: Vec<String> = stops
+        .iter()
+        .take(MAX_GRADIENT_STOPS)
+        .map(|color| color.hex())
+        .collect();
+    // `parse_brush` rejects fewer than two stops.
+    let fill = colors
+        .first()
+        .cloned()
+        .unwrap_or_else(|| opentaskbar_design::tokens::Rgba::new(0, 0, 0, 0).hex());
+    while colors.len() < 2 {
+        colors.push(fill.clone());
+    }
+    json!({
+        "type": "radial",
+        "stops": colors,
+        "center": [gradient.center.0, gradient.center.1],
+        "origin": [gradient.origin.0, gradient.origin.1],
+        "radius": [gradient.radius.0, gradient.radius.1],
+    })
+}
+
 /// Persists manual token overrides under `extra["ThemeTokens"]` and applies them to the
 /// highest `overrides` layer without disturbing the active theme-pack layer.
 pub fn persist_theme_tokens(settings: &mut DockSettings, map: Map<String, Value>) {

@@ -421,13 +421,16 @@ impl SettingsView {
                 let cur = self.brush_active_hsv();
                 self.set_brush_hsv(Hsv::new(f64::from(f) * 359.0, cur.s, cur.v), cx);
             }
+            // Saturation/Value keep `brush_hsv.h` as the authoritative hue: an
+            // achromatic colour has no hue in RGBA, so re-deriving it from the
+            // active colour would reset the field to 0 while dragging.
             BrushComponent::Saturation => {
                 let cur = self.brush_active_hsv();
-                self.set_brush_hsv(Hsv::new(cur.h, f64::from(f), cur.v), cx);
+                self.set_brush_hsv(Hsv::new(self.brush_hsv.h, f64::from(f), cur.v), cx);
             }
             BrushComponent::Value => {
                 let cur = self.brush_active_hsv();
-                self.set_brush_hsv(Hsv::new(cur.h, cur.s, f64::from(f)), cx);
+                self.set_brush_hsv(Hsv::new(self.brush_hsv.h, cur.s, f64::from(f)), cx);
             }
             BrushComponent::Alpha => {
                 self.set_brush_alpha((f * 255.0).round() as u8, cx);
@@ -575,6 +578,51 @@ impl SettingsView {
         self.brush_hsv = Hsv::from(color);
         self.brush_alpha = color.a;
         self.brush_hex = color.hex();
+    }
+
+    /// JSON override for the current picker brush.
+    ///
+    /// A radial token keeps its kind and geometry instead of becoming a solid
+    /// override; `None` means the picker only displayed its representative
+    /// colour and nothing changed, so no override should shadow the pack.
+    pub(crate) fn brush_token_override(
+        &self,
+        current: Option<&opentaskbar_design::tokens::TokenValue>,
+    ) -> Option<Value> {
+        if let Some(opentaskbar_design::tokens::TokenValue::RadialGradient(gradient)) = current {
+            let representative = gradient
+                .stops
+                .first()
+                .map_or_else(|| self.brush_active_color(), |stop| stop.color);
+            // `load_brush_token` seeds HSV/alpha from the representative stop, so
+            // identical values mean the picker displayed the radial without an edit.
+            if self.brush_mode == BrushMode::Solid
+                && self.brush_alpha == representative.a
+                && self.brush_hsv == Hsv::from(representative)
+            {
+                return None;
+            }
+            let stops: Vec<opentaskbar_design::tokens::Rgba> =
+                if self.brush_mode == BrushMode::Gradient {
+                    self.brush_stops.clone()
+                } else {
+                    let mut stops: Vec<_> = gradient.stops.iter().map(|stop| stop.color).collect();
+                    if stops.is_empty() {
+                        stops.push(self.brush_active_color());
+                    } else {
+                        stops[0] = self.brush_active_color();
+                    }
+                    stops
+                };
+            return Some(radial_brush_to_json(gradient, &stops));
+        }
+        Some(brush_to_json(&build_brush(
+            self.brush_mode,
+            self.brush_hsv,
+            self.brush_alpha,
+            self.brush_angle,
+            &self.brush_stops,
+        )))
     }
 
     pub(crate) fn edit_border_color(&mut self, surface: usize, cx: &mut Context<Self>) {
