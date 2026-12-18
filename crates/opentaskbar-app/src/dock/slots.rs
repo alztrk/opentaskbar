@@ -2170,6 +2170,7 @@ pub fn content_min_pill_width(settings: &DockSettings, slot_count: usize, mon_w_
     )
 }
 
+#[cfg(test)]
 pub(crate) fn content_min_with_widgets(
     settings: &DockSettings,
     slot_count: usize,
@@ -2185,7 +2186,7 @@ pub(crate) fn content_min_with_widgets(
     )
 }
 
-fn content_min_with_widgets_with_profile(
+pub(crate) fn content_min_with_widgets_with_profile(
     settings: &DockSettings,
     slot_count: usize,
     mon_w_dips: f32,

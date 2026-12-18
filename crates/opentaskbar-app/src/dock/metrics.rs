@@ -40,8 +40,9 @@ pub struct EffectiveMetrics {
 }
 
 impl EffectiveMetrics {
-    /// `_dpi_scale` stays in the signature for the existing callers; native
-    /// taskbar measurements are resolved with the tray's own DPI instead.
+    /// `_dpi_scale` is retained for the existing callers only: the native
+    /// taskbar thickness is resolved with Explorer's own tray DPI, never with
+    /// the dock's combined DPI scale (which includes the user dock multiplier).
     pub(crate) fn for_monitor(settings: &DockSettings, mon_w_dips: f32, _dpi_scale: f32) -> Self {
         let positive = |v: f32| (v.is_finite() && v > 0.0).then_some(v);
         let mut widget_densities = HashMap::new();

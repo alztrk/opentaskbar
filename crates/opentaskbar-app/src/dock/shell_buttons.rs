@@ -149,6 +149,7 @@ pub fn widgets_strip_width(settings: &DockSettings, has_apps: bool) -> f32 {
     strip_width(settings, has_apps, &widgets::active_widgets(settings))
 }
 
+#[cfg(test)]
 fn strip_width(
     settings: &DockSettings,
     has_apps: bool,
@@ -252,32 +253,39 @@ pub fn tray_pin_cell(base: f32) -> f32 {
     (base * 0.78).max(14.0)
 }
 
+#[cfg(test)]
 pub fn visible_tray_pin_count(
     settings: &DockSettings,
     slot_count: usize,
     mon_w_dips: f32,
 ) -> usize {
-    pin_count_with_strip(settings, slot_count, mon_w_dips, || {
-        strip_width(
-            settings,
-            slot_count > 0 || stack_folder_count(settings) > 0,
-            &widgets::active_widgets(settings),
-        )
-    })
+    visible_tray_pin_count_with(
+        settings,
+        slot_count,
+        mon_w_dips,
+        layout::size_profile(settings),
+    )
 }
 
-fn pin_count_with_strip(
+pub fn visible_tray_pin_count_with(
     settings: &DockSettings,
     slot_count: usize,
     mon_w_dips: f32,
-    strip: impl FnOnce() -> f32,
+    profile: layout::SizeProfile,
 ) -> usize {
     pin_count_with_strip_profile(
         settings,
         slot_count,
         mon_w_dips,
-        strip,
-        layout::size_profile(settings),
+        || {
+            strip_width_with(
+                settings,
+                slot_count > 0 || stack_folder_count(settings) > 0,
+                &widgets::active_widgets(settings),
+                profile,
+            )
+        },
+        profile,
     )
 }
 
@@ -318,13 +326,30 @@ fn pin_count_with_strip_profile(
 /// hidden, or the width budget changed). `tray_pin_visuals` is only resized
 /// inside `rebuild_visual_tree`, so a settings reload must check this and
 /// rebuild before anything indexes the pinned-apps list through the visuals.
+#[cfg(test)]
 pub fn tray_pin_visual_count_stale(
     visual_count: usize,
     settings: &DockSettings,
     slot_count: usize,
     mon_w_dips: f32,
 ) -> bool {
-    visual_count != visible_tray_pin_count(settings, slot_count, mon_w_dips)
+    tray_pin_visual_count_stale_with(
+        visual_count,
+        settings,
+        slot_count,
+        mon_w_dips,
+        layout::size_profile(settings),
+    )
+}
+
+pub fn tray_pin_visual_count_stale_with(
+    visual_count: usize,
+    settings: &DockSettings,
+    slot_count: usize,
+    mon_w_dips: f32,
+    profile: layout::SizeProfile,
+) -> bool {
+    visual_count != visible_tray_pin_count_with(settings, slot_count, mon_w_dips, profile)
 }
 
 pub fn widgets_section_width_with(

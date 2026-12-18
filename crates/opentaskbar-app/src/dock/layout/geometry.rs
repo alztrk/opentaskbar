@@ -129,6 +129,9 @@ pub fn gap_for_with(settings: &DockSettings, profile: SizeProfile, baseline: f32
     baseline + icon_padding_dips(settings)
 }
 
+// Nominal-profile entry point kept for the layout API and unit tests; the live
+// dock resolves gaps from its per-monitor profile through `slot_gap_with`.
+#[allow(dead_code)]
 pub fn slot_gap(settings: &DockSettings) -> f32 {
     slot_gap_with(settings, size_profile(settings))
 }
@@ -137,6 +140,7 @@ pub fn slot_gap_with(settings: &DockSettings, profile: SizeProfile) -> f32 {
     gap_for_with(settings, profile, BASE_CELL_GAP_DIPS).max(min_icon_gap_with(profile))
 }
 
+#[allow(dead_code)]
 pub fn shell_gap(settings: &DockSettings) -> f32 {
     shell_gap_with(settings, size_profile(settings))
 }
@@ -145,6 +149,7 @@ pub fn shell_gap_with(settings: &DockSettings, profile: SizeProfile) -> f32 {
     gap_for_with(settings, profile, SHELL_GAP_DIPS).max(min_icon_gap_with(profile))
 }
 
+#[allow(dead_code)]
 pub fn widget_gap(settings: &DockSettings) -> f32 {
     widget_gap_with(settings, size_profile(settings))
 }

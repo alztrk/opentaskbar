@@ -1728,7 +1728,7 @@ impl DockState {
             icon_base_bottom - icon_size * 0.5
         };
         let artwork_size = if self.icon_bubble.is_some() {
-            icon_container_size_dips(&self.settings)
+            icon_container_size_dips_with(self.size_profile())
         } else {
             icon_size
         };
@@ -2121,7 +2121,7 @@ impl DockState {
         let icon_size = self.size_profile().icon;
         let (_, icon_base_bottom, _) = app_icon_vertical_metrics(pill_top, pill_h, icon_size);
         let artwork_size = if self.icon_bubble.is_some() {
-            icon_container_size_dips(&self.settings)
+            icon_container_size_dips_with(self.size_profile())
         } else {
             icon_size
         };
@@ -2198,7 +2198,7 @@ impl DockState {
             bottom
         };
         let artwork = if self.icon_bubble.is_some() {
-            icon_container_size_dips(&self.settings)
+            icon_container_size_dips_with(self.size_profile())
         } else {
             icon_size
         };

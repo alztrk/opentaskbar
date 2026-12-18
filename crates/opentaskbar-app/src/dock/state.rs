@@ -542,10 +542,6 @@ pub fn pill_viewport(pill_left: f32, pill_w: f32) -> (f32, f32) {
     (vp_left, vp_right)
 }
 
-pub fn scroll_min_pill_width(settings: &DockSettings) -> f32 {
-    scroll_min_pill_width_with(layout::size_profile(settings))
-}
-
 pub fn scroll_min_pill_width_with(profile: layout::SizeProfile) -> f32 {
     (profile.cell * 2.5 + 36.0).max(160.0)
 }
@@ -2103,8 +2099,7 @@ pub(crate) fn shell_glyph_surface_px(cell: f32, pill_h: f32, dpi: f32, in_bubble
     (dips * dpi).round().max(1.0) as u32
 }
 
-pub(crate) fn icon_container_size_dips(settings: &DockSettings) -> f32 {
-    let profile = layout::size_profile(settings);
+pub(crate) fn icon_container_size_dips_with(profile: layout::SizeProfile) -> f32 {
     (profile.icon + 8.0).min(profile.cell)
 }
 

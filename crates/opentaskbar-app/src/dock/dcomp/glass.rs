@@ -195,7 +195,8 @@ impl DcompEngine {
         let h = pill_h_px.ceil().max(4.0) as u32;
         let r = radius_px.clamp(0.0, (pill_h_px * 0.5).max(0.0));
         let cap_w = (r.ceil() as u32).max(2);
-        // Specular hairline thickness (one device pixel at 100%+ DPI).
+        // Specular hairline thickness: never below one device pixel, so the
+        // highlight stays visible at sub-100% dock scales.
         let bw = dpi.max(1.0);
         let stroke_w = (border_width_dips * dpi).max(0.0);
         // The fill owns the whole surface; the border stroke is centered on its
