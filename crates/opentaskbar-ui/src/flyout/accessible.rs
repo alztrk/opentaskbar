@@ -37,10 +37,34 @@ pub(crate) struct AccessibleItems {
     last_token: usize,
 }
 
-/// Accessible name of the target `id`, or `None` when it gets no element.
-pub(crate) fn accessible_name(spec: &FlyoutSpec, id: u32) -> Option<Cow<'_, str>> {
+/// Accessible name of the target `id` in the shared flyout contract, or `None`
+/// when it gets no element: grid icons, the header action and button-bar
+/// actions. Background Apps list rows and their trailing actions are named by
+/// [`tray_row_accessible_name`] in the tray host instead.
+pub(crate) fn accessible_name(spec: &FlyoutSpec, id: u32) -> Option<&str> {
     spec.blocks.iter().find_map(|block| match block {
-        FlyoutBlock::AppRow {
+        FlyoutBlock::TrayIconGrid(cells) => cells
+            .iter()
+            .find(|cell| cell.id == id)
+            .map(|cell| cell.name.as_str()),
+        FlyoutBlock::HeaderAction {
+            id: action, label, ..
+        } if *action == id => Some(label.as_str()),
+        FlyoutBlock::ButtonBar(buttons) => buttons
+            .iter()
+            .find(|button| button.id == id)
+            .map(|button| button.label.as_str()),
+        _ => None,
+    })
+}
+
+/// Tray-host-specific name for a Background Apps list row or one of its
+/// trailing actions. Kept apart from the shared [`accessible_name`] contract,
+/// which deliberately leaves list rows alone, so only the tray host adds the
+/// row, pin and end-process semantics.
+pub(crate) fn tray_row_accessible_name(spec: &FlyoutSpec, id: u32) -> Option<Cow<'_, str>> {
+    spec.blocks.iter().find_map(|block| {
+        let FlyoutBlock::AppRow {
             id: row,
             title,
             pin_id,
@@ -48,35 +72,25 @@ pub(crate) fn accessible_name(spec: &FlyoutSpec, id: u32) -> Option<Cow<'_, str>
             stop_id,
             close_id,
             ..
-        } => {
-            if *row == id {
-                Some(Cow::Borrowed(title.as_str()))
-            } else if *pin_id == id {
-                Some(Cow::Owned(loc::t(if *pinned {
-                    "UnpinTrayIcon"
-                } else {
-                    "PinTrayIcon"
-                })))
-            } else if *stop_id == Some(id) {
-                Some(Cow::Owned(loc::t("Terminate")))
-            } else if *close_id == Some(id) {
-                Some(Cow::Owned(loc::t("CloseWindow")))
+        } = block
+        else {
+            return None;
+        };
+        if *row == id {
+            Some(Cow::Borrowed(title.as_str()))
+        } else if *pin_id == id {
+            Some(Cow::Owned(loc::t(if *pinned {
+                "UnpinTrayIcon"
             } else {
-                None
-            }
+                "PinTrayIcon"
+            })))
+        } else if *stop_id == Some(id) {
+            Some(Cow::Owned(loc::t("Terminate")))
+        } else if *close_id == Some(id) {
+            Some(Cow::Owned(loc::t("CloseWindow")))
+        } else {
+            None
         }
-        FlyoutBlock::TrayIconGrid(cells) => cells
-            .iter()
-            .find(|cell| cell.id == id)
-            .map(|cell| Cow::Borrowed(cell.name.as_str())),
-        FlyoutBlock::HeaderAction {
-            id: action, label, ..
-        } if *action == id => Some(Cow::Borrowed(label.as_str())),
-        FlyoutBlock::ButtonBar(buttons) => buttons
-            .iter()
-            .find(|button| button.id == id)
-            .map(|button| Cow::Borrowed(button.label.as_str())),
-        _ => None,
     })
 }
 
@@ -99,7 +113,9 @@ impl AccessibleItems {
     ) {
         let wanted = || {
             targets.iter().filter_map(|target| {
-                let name = accessible_name(spec, target.id)?;
+                let name = accessible_name(spec, target.id)
+                    .map(Cow::Borrowed)
+                    .or_else(|| tray_row_accessible_name(spec, target.id))?;
                 let key = tray_target_key(spec, target.id)?;
                 let scroll = if target.in_header() { 0 } else { scroll };
                 let rc = target.rect;

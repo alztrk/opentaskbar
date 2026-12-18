@@ -2552,6 +2552,12 @@ impl DockState {
         if !self.accessible_shown() {
             return;
         }
+        // A modal flyout owns the dock in its nested loop; a queued invocation
+        // from a child behind it must not re-enter that state. The first frame
+        // after it closes re-syncs the children.
+        if dynamic_island::is_modal_flyout_active() {
+            return;
+        }
         let target = self.accessible.borrow().target(token);
         let Some((kind, key)) = target else {
             return;

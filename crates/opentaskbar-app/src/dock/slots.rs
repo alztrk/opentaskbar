@@ -2580,14 +2580,22 @@ fn destroy_child(owner: HWND, child: HWND) {
     drop(guard);
 }
 
-/// Bounded pool of child BUTTON windows mirroring the dock's visible app slots
-/// and shell buttons. Elements are reused by stable identity key (slot key or
-/// shell button), never by position, and only touched when a value changed.
-/// Items that leave the visible set are destroyed, so the pool never exceeds
-/// the number of elements the dock can show at once.
+/// Bounded pool of child BUTTON windows mirroring the dock's visible content
+/// surfaces: app slots, folder stacks, widget chips, shell buttons, the
+/// background-apps group (pinned icons and overflow button) and the Recycle
+/// Bin. Elements are reused by stable identity key, never by position, and
+/// only touched when a value changed. Items that leave the visible set are
+/// destroyed, so the pool never exceeds the number of elements the dock can
+/// show at once.
 #[derive(Debug, Default)]
 pub(crate) struct DockAccessibleElements {
     items: Vec<AccessibleItem>,
+    /// Localized widget names keyed by widget id, with the language they were
+    /// resolved for. Widget ids come from the dock's visual set, so the map
+    /// stays bounded; a language switch replaces the entries instead of
+    /// growing it, and an unchanged chip costs neither a lookup nor an
+    /// allocation per painted frame.
+    widget_names: HashMap<&'static str, (&'static str, String)>,
     last_token: usize,
 }
 
@@ -2606,8 +2614,27 @@ impl DockAccessibleElements {
         name: &str,
         rect: ClientRect,
     ) {
-        if let Some(item) = self
-            .items
+        Self::want_in(
+            &mut self.items,
+            &mut self.last_token,
+            owner,
+            key,
+            kind,
+            name,
+            rect,
+        );
+    }
+
+    fn want_in(
+        items: &mut Vec<AccessibleItem>,
+        last_token: &mut usize,
+        owner: HWND,
+        key: &str,
+        kind: DockAccessibleKind,
+        name: &str,
+        rect: ClientRect,
+    ) {
+        if let Some(item) = items
             .iter_mut()
             .find(|item| item.kind == kind && item.key == key)
         {
@@ -2615,10 +2642,34 @@ impl DockAccessibleElements {
             item.update(kind, name, rect);
             return;
         }
-        self.last_token += 1;
-        if let Some(item) = AccessibleItem::create(owner, self.last_token, key, kind, name, rect) {
-            self.items.push(item);
+        *last_token += 1;
+        if let Some(item) = AccessibleItem::create(owner, *last_token, key, kind, name, rect) {
+            items.push(item);
         }
+    }
+
+    /// Widget chip with its localized name resolved through the per-language
+    /// cache; the registry is only consulted when the language or widget set
+    /// changed.
+    fn want_widget(&mut self, owner: HWND, key: &str, id: &'static str, rect: ClientRect) {
+        let language = loc::language();
+        let entry = self
+            .widget_names
+            .entry(id)
+            .or_insert_with(|| (language, String::new()));
+        if entry.0 != language || entry.1.is_empty() {
+            entry.0 = language;
+            entry.1 = crate::widgets::widget_name(id);
+        }
+        Self::want_in(
+            &mut self.items,
+            &mut self.last_token,
+            owner,
+            key,
+            DockAccessibleKind::Widget,
+            &entry.1,
+            rect,
+        );
     }
 
     fn finish(&mut self, owner: HWND, shown: bool) {
@@ -2834,11 +2885,10 @@ impl DockState {
                     }
                     let (widget_cross_start, widget_cross_end) = axis.cross_span(cell.rect);
                     let rect = axis.rect(start, widget_cross_start, end, widget_cross_end);
-                    pool.want(
+                    pool.want_widget(
                         hwnd,
                         &widget.order_token,
-                        DockAccessibleKind::Widget,
-                        &crate::widgets::widget_name(widget.id),
+                        widget.id,
                         client_px_rect(rect, dpi),
                     );
                 }
@@ -2901,7 +2951,7 @@ impl DockState {
                     .get(index)
                     .map(|pin| pin.label.as_str())
                     .filter(|label| !label.trim().is_empty())
-                    .map_or_else(|| tray::friendly_name(pin_key), str::to_owned);
+                    .map_or_else(|| Cow::Owned(tray::friendly_name(pin_key)), Cow::Borrowed);
                 pool.want(
                     hwnd,
                     pin_key,
