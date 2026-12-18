@@ -12,11 +12,11 @@
     clippy::unnecessary_debug_formatting
 )]
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
 use zip::write::SimpleFileOptions;
@@ -45,6 +45,25 @@ const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_WIDGET_BYTES: u64 = 128 * 1024;
 const MAX_ID_LEN: usize = 120;
+
+/// Generation of the embedded built-in theme packs.
+///
+/// Bump whenever anything under `resources/themes` changes. The installed
+/// generation is recorded in [`BUNDLED_GENERATION_FILE`] and only an older
+/// marker triggers a refresh, so a downgraded build never overwrites packs
+/// installed by a newer one.
+const BUNDLED_THEME_GENERATION: u64 = 1;
+
+/// Records the bundled generation installed in the user themes folder.
+const BUNDLED_GENERATION_FILE: &str = ".bundled-generation";
+/// Guards concurrent refreshes (the dock and settings processes start together).
+const BUNDLED_LOCK_FILE: &str = ".bundled-install.lock";
+/// Holds the previous built-in folders until a refresh commits.
+const BUNDLED_BACKUP_FOLDER: &str = ".bundled-backup";
+/// The generation marker is a short decimal number; anything bigger is corrupt.
+const MAX_GENERATION_BYTES: u64 = 32;
+/// A lock older than this was left behind by a crashed process.
+const BUNDLED_LOCK_STALE: Duration = Duration::from_secs(300);
 
 const ALLOWED_EXTENSIONS: &[&str] = &[
     ".json", ".png", ".ico", ".jpg", ".jpeg", ".bmp", ".md", ".txt",
@@ -730,16 +749,93 @@ pub fn root() -> PathBuf {
     opentaskbar_core::paths::theme_root()
 }
 
-/// Copies bundled themes into the user themes folder on first launch. Returns the number of
-/// files written; existing files are never replaced.
-pub fn install_bundled() -> Result<usize, String> {
-    let destination_root = root();
-    fs::create_dir_all(&destination_root).map_err(|e| e.to_string())?;
+/// Generation recorded in the themes folder, or `None` when the marker is
+/// missing, unreadable or corrupt. Every `None` case is treated as "refresh".
+fn installed_bundled_generation(root: &Path) -> Option<u64> {
+    let path = root.join(BUNDLED_GENERATION_FILE);
+    let meta = fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_GENERATION_BYTES {
+        return None;
+    }
+    // Bounded even if the file is replaced between the metadata check and the read.
+    let mut limited = File::open(&path).ok()?.take(MAX_GENERATION_BYTES + 1);
+    let mut text = String::new();
+    limited.read_to_string(&mut text).ok()?;
+    if text.len() as u64 > MAX_GENERATION_BYTES {
+        return None;
+    }
+    text.trim().parse().ok()
+}
+
+/// Whether the bundled packs on disk must be installed again.
+///
+/// The marker is the only read on the common path; the twelve directory checks
+/// keep repairing a deleted built-in pack as the old installer did.
+fn bundled_refresh_needed(root: &Path, installed: Option<u64>) -> bool {
+    match installed {
+        Some(generation) if generation >= BUNDLED_THEME_GENERATION => {
+            BUNDLED_THEME_IDS.iter().any(|id| !root.join(*id).is_dir())
+        }
+        _ => true,
+    }
+}
+
+/// Refresh lock; removes its file when dropped.
+struct BundledLock {
+    path: PathBuf,
+}
+
+impl BundledLock {
+    /// Acquires the refresh lock, taking over one abandoned by a crashed process.
+    ///
+    /// `Ok(None)` means another live process is refreshing; it advances the
+    /// marker, so this process keeps its current pack instead of racing it.
+    fn acquire(root: &Path) -> Result<Option<Self>, String> {
+        let path = root.join(BUNDLED_LOCK_FILE);
+        for _ in 0..2 {
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut file) => {
+                    let _ = writeln!(file, "{}", std::process::id());
+                    return Ok(Some(Self { path }));
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    if !lock_is_stale(&path) {
+                        return Ok(None);
+                    }
+                    let _ = fs::remove_file(&path);
+                }
+                Err(error) => return Err(format!("ErrorThemeInstall: {error}")),
+            }
+        }
+        Ok(None)
+    }
+}
+
+fn lock_is_stale(path: &Path) -> bool {
+    fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+        .is_some_and(|age| age > BUNDLED_LOCK_STALE)
+}
+
+impl Drop for BundledLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// Writes every embedded theme file into `staging` under its built-in id.
+///
+/// Paths are validated like the old direct installer, and one that is not under
+/// a built-in id is rejected, so a bad asset table can never touch a custom
+/// theme folder.
+fn stage_bundled(staging: &Path) -> Result<usize, String> {
     let paths = embedded_asset_paths("themes");
     if paths.is_empty() {
         return Err("No built-in theme resources were found.".into());
     }
-    let mut installed = 0usize;
+    let mut written = 0usize;
     for path in paths {
         let relative: &str = path
             .strip_prefix("themes/")
@@ -750,19 +846,188 @@ pub fn install_bundled() -> Result<usize, String> {
                 "Built-in theme resource path was rejected: {relative:?}"
             ));
         }
-        let destination = destination_root.join(relative);
-        if destination.exists() {
-            continue;
-        }
-        if let Some(parent) = destination.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        let Some(Component::Normal(id)) = relative.components().next() else {
+            return Err(format!("Unexpected asset path: {path}"));
+        };
+        let id = id.to_string_lossy();
+        if !is_built_in(&id) {
+            return Err(format!(
+                "Built-in theme resource path was rejected: {relative:?}"
+            ));
         }
         let bytes = embedded_asset_bytes(path)
             .ok_or_else(|| format!("Built-in theme resource '{path}' is missing."))?;
-        fs::write(&destination, bytes).map_err(|e| e.to_string())?;
-        installed += 1;
+        let destination = staging.join(relative);
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("ErrorThemeInstall: {e}"))?;
+        }
+        fs::write(&destination, bytes).map_err(|e| format!("ErrorThemeInstall: {e}"))?;
+        written += 1;
     }
-    Ok(installed)
+    // A missing id would leave a half-installed set after the swap.
+    for id in BUNDLED_THEME_IDS {
+        if !staging.join(id).join(MANIFEST_FILE_NAME).is_file() {
+            return Err(format!("Built-in theme '{id}' is incomplete."));
+        }
+    }
+    Ok(written)
+}
+
+/// Moves the staged built-in folders into place, keeping the previous ones in
+/// [`BUNDLED_BACKUP_FOLDER`] until the generation marker is committed.
+fn swap_bundled(root: &Path, staging: &Path) -> Result<(), String> {
+    let backup_root = root.join(BUNDLED_BACKUP_FOLDER);
+    fs::create_dir_all(&backup_root).map_err(|e| format!("ErrorThemeInstall: {e}"))?;
+    let mut swapped: Vec<&str> = Vec::new();
+    for id in BUNDLED_THEME_IDS {
+        if let Err(error) = swap_one(root, staging, &backup_root, id) {
+            return Err(match restore_bundled(root, &backup_root, &swapped) {
+                Ok(()) => error,
+                Err(rollback) => format!("{error}; rollback: {rollback}"),
+            });
+        }
+        swapped.push(id);
+    }
+    Ok(())
+}
+
+/// Replaces one built-in folder; the old folder is left in `backup_root`.
+fn swap_one(root: &Path, staging: &Path, backup_root: &Path, id: &str) -> Result<(), String> {
+    let target = root.join(id);
+    let staged = staging.join(id);
+    let backup = backup_root.join(id);
+    let moved_old = if target.exists() {
+        fs::rename(&target, &backup).map_err(|e| format!("ErrorThemeInstall: {e}"))?;
+        true
+    } else {
+        false
+    };
+    if let Err(error) = fs::rename(&staged, &target) {
+        let restore = if moved_old {
+            fs::rename(&backup, &target).err()
+        } else {
+            None
+        };
+        return Err(match restore {
+            Some(restore) => format!("ErrorThemeInstall: {error}; restore {id}: {restore}"),
+            None => format!("ErrorThemeInstall: {error}"),
+        });
+    }
+    Ok(())
+}
+
+/// Restores the folders captured before a failed refresh.
+///
+/// A folder without a previous copy is removed again so the set matches the
+/// pre-refresh state. Backups stay on disk when a restore fails, so no theme
+/// content is ever lost.
+fn restore_bundled(root: &Path, backup_root: &Path, ids: &[&str]) -> Result<(), String> {
+    let mut problems = Vec::new();
+    for id in ids.iter().rev() {
+        let target = root.join(id);
+        let backup = backup_root.join(id);
+        if let Err(error) = remove_path(&target) {
+            problems.push(format!("{id}: {error}"));
+            continue;
+        }
+        if backup.exists()
+            && let Err(error) = fs::rename(&backup, &target)
+        {
+            problems.push(format!("{id}: {error}"));
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems.join("; "))
+    }
+}
+
+/// Removes a file or directory, treating an already missing path as success.
+fn remove_path(path: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(_) => fs::remove_file(path),
+    }
+}
+
+/// Restores folders left half-swapped by a crash, then clears the backup folder.
+fn recover_bundled(root: &Path) {
+    let backup_root = root.join(BUNDLED_BACKUP_FOLDER);
+    if !backup_root.is_dir() {
+        return;
+    }
+    for id in BUNDLED_THEME_IDS {
+        let target = root.join(id);
+        let backup = backup_root.join(id);
+        if !target.exists() && backup.exists() {
+            let _ = fs::rename(&backup, &target);
+        }
+    }
+    let _ = fs::remove_dir_all(&backup_root);
+}
+
+/// Records the installed generation atomically, never lowering a marker that a
+/// newer build already wrote.
+fn write_bundled_generation(root: &Path, installed: Option<u64>) -> Result<(), String> {
+    if installed.is_some_and(|generation| generation >= BUNDLED_THEME_GENERATION) {
+        return Ok(());
+    }
+    write_file_atomic(
+        &root.join(BUNDLED_GENERATION_FILE),
+        &format!("{BUNDLED_THEME_GENERATION}\n"),
+    )
+}
+
+/// Installs the bundled themes into the user themes folder, refreshing them when
+/// the embedded generation changed. Returns the number of files written.
+///
+/// An existing install is updated in place, but only the twelve built-in ids are
+/// touched: custom theme folders are never read, moved or removed. A refresh
+/// that fails leaves the previous packs in place and keeps the old marker, so
+/// it is retried on the next start.
+pub fn install_bundled() -> Result<usize, String> {
+    let destination_root = root();
+    fs::create_dir_all(&destination_root).map_err(|e| e.to_string())?;
+    if !bundled_refresh_needed(
+        &destination_root,
+        installed_bundled_generation(&destination_root),
+    ) {
+        return Ok(0);
+    }
+    let Some(_lock) = BundledLock::acquire(&destination_root)? else {
+        return Ok(0);
+    };
+    // Another process may have refreshed while this one waited for the lock.
+    let installed = installed_bundled_generation(&destination_root);
+    if !bundled_refresh_needed(&destination_root, installed) {
+        return Ok(0);
+    }
+    recover_bundled(&destination_root);
+
+    let staging = temp_path(&destination_root, "bundled-stage");
+    let result = (|| -> Result<usize, String> {
+        fs::create_dir_all(&staging).map_err(|e| format!("ErrorThemeInstall: {e}"))?;
+        let written = stage_bundled(&staging)?;
+        swap_bundled(&destination_root, &staging)?;
+        if let Err(error) = write_bundled_generation(&destination_root, installed) {
+            // The marker is the commit point: a failed write restores the old packs.
+            let backup_root = destination_root.join(BUNDLED_BACKUP_FOLDER);
+            let rollback = restore_bundled(&destination_root, &backup_root, &BUNDLED_THEME_IDS);
+            if rollback.is_ok() {
+                let _ = fs::remove_dir_all(&backup_root);
+            }
+            return Err(match rollback {
+                Ok(()) => error,
+                Err(rollback) => format!("{error}; rollback: {rollback}"),
+            });
+        }
+        let _ = fs::remove_dir_all(destination_root.join(BUNDLED_BACKUP_FOLDER));
+        Ok(written)
+    })();
+    let _ = fs::remove_dir_all(&staging);
+    result
 }
 
 fn is_safe_relative(path: &Path) -> bool {
