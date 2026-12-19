@@ -280,6 +280,11 @@ impl DockState {
         // Keep the state across rebuilds: a dock recreated while the session is
         // locked must start suspended instead of drawing on a lost device.
         super::state::set_session_suspension(session_locked, display_off);
+        if !self.is_secondary {
+            // Locked or display-off time is never counted; the tracker also flushes here.
+            self.widget_runtime
+                .on_screen_time_suspension(session_locked, display_off);
+        }
         let now_suspended = self.is_suspended();
         if was_suspended == now_suspended {
             return;
