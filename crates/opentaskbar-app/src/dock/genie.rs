@@ -2777,8 +2777,10 @@ impl DockState {
             return true;
         }
         self.cancel_genie(true);
-        super::tracker::activate_window(hwnd);
-        self.record_restored_foreground(hwnd);
+        let result = super::tracker::activate_window_verified(hwnd, pid);
+        if result == tracker::Activation::Foreground {
+            self.record_restored_foreground(hwnd);
+        }
         self.note_external_foreground();
         true
     }
@@ -2855,56 +2857,27 @@ impl DockState {
     }
 
     pub(super) fn activate_dock_windows(&mut self, index: usize, windows: &[(usize, u32)]) -> bool {
+        use super::tracker::WindowIntent;
         if windows.is_empty() && self.activate_existing_on_other_monitor(index) {
             return true;
         }
-        if let [(hwnd, pid)] = windows
-            && self.genie_enabled()
+        let Some(intent) = super::tracker::resolve_window_intent(windows, self.keyboard_target_hwnd)
+        else {
+            return false;
+        };
+        let (hwnd, pid, minimize) = match intent {
+            WindowIntent::Activate { hwnd, pid } => (hwnd, pid, false),
+            WindowIntent::Minimize { hwnd, pid } => (hwnd, pid, true),
+        };
+        if self.genie_enabled()
             && let Some((point, edge)) = self.genie_target(index)
+            && self.try_genie(Window { hwnd, pid }, point, edge, minimize, true)
         {
-            let window = Window {
-                hwnd: *hwnd,
-                pid: *pid,
-            };
-            if window.live() && self.try_genie(window, point, edge, true, true) {
-                return true;
-            }
-        } else if windows.len() > 1 && self.genie_enabled() {
-            // Multi-window group: resolve the exact next target in cycle order
-            // and animate activation without toggling the current window.
-            let live: Vec<(usize, u32)> = windows
-                .iter()
-                .copied()
-                .filter(|&(hwnd, pid)| {
-                    let w = Window { hwnd, pid };
-                    w.live() && w.visible()
-                })
-                .collect();
-            if let Some(&(target_hwnd, target_pid)) = {
-                let fg = foreground_hwnd();
-                match live.iter().position(|&(h, _)| h == fg) {
-                    Some(pos) => live.get((pos + 1) % live.len()),
-                    None => live.first(),
-                }
-            } {
-                let target = Window {
-                    hwnd: target_hwnd,
-                    pid: target_pid,
-                };
-                if let Some((point, edge)) = self.genie_target(index)
-                    && self.try_genie(target, point, edge, false, true)
-                {
-                    return true;
-                }
-            }
+            return true;
         }
-        // Finish any pending minimize/restore cleanly before native activation
-        // so switching to a non-Genie item never abandons an in-flight action.
+        // Do not resolve the group again after cancelling an animation.
         self.cancel_genie(true);
-        let handled =
-            super::tracker::activate_or_toggle_verified(windows, self.keyboard_target_hwnd);
-        // Remember the app this click activated: the next click must see it as
-        // active even while `GetForegroundWindow` briefly reports no window.
+        let handled = super::tracker::execute_window_intent(intent);
         self.note_external_foreground();
         handled
     }
