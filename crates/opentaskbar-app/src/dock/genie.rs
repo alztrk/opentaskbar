@@ -9,7 +9,7 @@ use gpu::{Capture, Gpu, Overlay, PixelProbe, Snapshot};
 use opentaskbar_shell::tracker;
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, AtomicU32, Ordering},
+    atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
     mpsc::{Receiver, TryRecvError, channel},
 };
 use std::time::{Duration, Instant};
@@ -94,6 +94,13 @@ const RENDERER_RESET_DEBOUNCE: Duration = Duration::from_millis(500);
 /// to reuse it across a burst of window actions, short enough to give the GPU
 /// memory back on an idle session; the next action just allocates a new one.
 const OVERLAY_IDLE_LIMIT: Duration = Duration::from_secs(30);
+
+// One process-wide generation for activation visuals, including queued cross-monitor work.
+static ACTIVATION_GENERATION: AtomicUsize = AtomicUsize::new(0);
+
+fn supersede_activation() -> usize {
+    ACTIVATION_GENERATION.fetch_add(1, Ordering::AcqRel).wrapping_add(1)
+}
 
 static CAPTURE_SLOTS: Mutex<CaptureSlots> = Mutex::new(CaptureSlots::new());
 static RENDERER: Mutex<Renderer> = Mutex::new(Renderer::Disabled);
@@ -486,6 +493,7 @@ struct Window {
 /// reactivate the window or run after another foreground choice.
 #[derive(Clone, Copy)]
 pub(super) struct ActivationVisual {
+    generation: usize,
     window: Window,
     was_minimized: bool,
     previous: usize,
@@ -518,6 +526,7 @@ impl ActivationVisual {
     ) -> (Self, super::tracker::Activation) {
         let window = Window { hwnd, pid };
         let visual = Self {
+            generation: supersede_activation(),
             window,
             was_minimized: window.minimized(),
             previous: foreground_for_target(hwnd),
@@ -556,7 +565,10 @@ impl ActivationVisual {
 
     pub(super) fn foreground_status(self) -> super::tracker::Activation {
         use super::tracker::Activation;
-        if self.requested.elapsed() >= RESTORE_CAPTURE_LIMIT || !self.window.live() {
+        if self.generation != ACTIVATION_GENERATION.load(Ordering::Acquire)
+            || self.requested.elapsed() >= RESTORE_CAPTURE_LIMIT
+            || !self.window.live()
+        {
             return Activation::Stale;
         }
         let current = foreground_for_target(self.window.hwnd);
@@ -2765,6 +2777,7 @@ impl DockState {
         pid: u32,
         slot_index: Option<usize>,
     ) -> bool {
+        supersede_activation();
         super::alt_tab_3d::cancel_pending_visual();
         let window = Window { hwnd, pid };
         if !window.live() {
@@ -2794,6 +2807,7 @@ impl DockState {
         pid: u32,
         slot_index: Option<usize>,
     ) -> bool {
+        supersede_activation();
         super::alt_tab_3d::cancel_pending_visual();
         let idx = slot_index.or_else(|| self.find_slot_index_for_hwnd(hwnd));
         if let Some(idx) = idx {
@@ -2814,6 +2828,7 @@ impl DockState {
         pid: u32,
         slot_index: Option<usize>,
     ) -> bool {
+        supersede_activation();
         super::alt_tab_3d::cancel_pending_visual();
         let window = Window { hwnd, pid };
         if !window.live() {
@@ -2860,6 +2875,7 @@ impl DockState {
     }
 
     pub(super) fn activate_dock_windows(&mut self, index: usize, windows: &[(usize, u32)]) -> bool {
+        supersede_activation();
         super::alt_tab_3d::cancel_pending_visual();
         use super::tracker::WindowIntent;
         if windows.is_empty() && self.activate_existing_on_other_monitor(index) {
@@ -3114,6 +3130,8 @@ impl DockState {
         let window = visual.window;
         let reason = if !self.genie_enabled() {
             Some("disabled")
+        } else if visual.generation != ACTIVATION_GENERATION.load(Ordering::Acquire) {
+            Some("superseded")
         } else if !window.live() {
             Some("stale")
         } else if visual.requested.elapsed() >= RESTORE_CAPTURE_LIMIT {
