@@ -1080,10 +1080,8 @@ fn start_degraded_reconcile(reason: &str) {
                             state.generation,
                             replacement_active(),
                         ) {
-                            DEGRADED_PENDING.store(
-                                explorer_unavailable || unavailable,
-                                Ordering::SeqCst,
-                            );
+                            DEGRADED_PENDING
+                                .store(explorer_unavailable || unavailable, Ordering::SeqCst);
                         }
                     }
                     break;
