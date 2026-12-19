@@ -1410,6 +1410,12 @@ pub(super) fn on_foreground(dock: usize) {
     }
 }
 
+/// A newer explicit dock action supersedes a pending switcher visual.
+/// This never cancels or retries a native foreground request.
+pub(super) fn cancel_pending_visual() {
+    PENDING.set(None);
+}
+
 pub(crate) fn pending_activation() -> bool {
     PENDING.with(|pending| pending.get().is_some())
 }
