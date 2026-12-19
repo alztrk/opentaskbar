@@ -32,6 +32,10 @@ thread_local! {
     /// `layout::win_tap_decide`); cleared when its keyup is answered.
     static BUFFERED_WIN_KEY: std::cell::Cell<Option<BufferedWinKey>> =
         const { std::cell::Cell::new(None) };
+    /// A Win DOWN that our hook successfully injected after swallowing the
+    /// physical DOWN. Only that exact synthetic press can be released here.
+    static REPLAYED_WIN_DOWN: std::cell::Cell<Option<u16>> =
+        const { std::cell::Cell::new(None) };
     /// Debounce stamp for `WM_APP_WINKEY_REVEAL` (~120 ms) so Win-key spam doesn't stutter.
     static LAST_WIN_REVEAL_POST: std::cell::Cell<Option<Instant>> =
         const { std::cell::Cell::new(None) };
@@ -1280,19 +1284,38 @@ fn send_win_inputs(inputs: &[INPUT]) -> usize {
     }
 }
 
-fn inject_win_key(vk_code: u16, up: bool) {
-    let inputs = [win_input(vk_code, up)];
-    let sent = send_win_inputs(&inputs);
-    if sent != inputs.len() {
+fn inject_win_key_down(vk_code: u16) {
+    if send_win_inputs(&[win_input(vk_code, false)]) == 1 {
+        REPLAYED_WIN_DOWN.with(|held| held.set(Some(vk_code)));
+    } else {
         opentaskbar_core::log::warn(format!(
-            "Win-key replay SendInput sent {sent} of {} events (vk=0x{vk_code:02X}, up={up}).",
-            inputs.len()
+            "Could not replay swallowed Win DOWN (vk=0x{vk_code:02X})."
         ));
     }
 }
 
-fn inject_win_key_down(vk_code: u16) {
-    inject_win_key(vk_code, false);
+/// Finish only a Win DOWN this hook actually injected. The physical UP was
+/// never paired with the swallowed physical DOWN, so consume that UP and
+/// inject our own matching UP in the same synthetic input stream.
+fn release_replayed_win_down(vk_code: u16) {
+    if !REPLAYED_WIN_DOWN.with(|held| held.get() == Some(vk_code)) {
+        return;
+    }
+    if send_win_inputs(&[win_input(vk_code, true)]) == 1 {
+        REPLAYED_WIN_DOWN.with(|held| held.set(None));
+    } else {
+        opentaskbar_core::log::warn(format!(
+            "Could not release owned replayed Win DOWN (vk=0x{vk_code:02X})."
+        ));
+    }
+}
+
+/// A hook setting change or shutdown must not discard the ledger while an
+/// injected Win DOWN remains logically held.
+fn drain_replayed_win_down() {
+    if let Some(vk_code) = REPLAYED_WIN_DOWN.with(std::cell::Cell::get) {
+        release_replayed_win_down(vk_code);
+    }
 }
 
 /// Replays a complete Win tap in one `SendInput` batch, so the down and up stay
@@ -1311,6 +1334,7 @@ fn inject_win_tap(vk_code: u16) {
             // before leaving the callback. Never release a physical key.
             let released = send_win_inputs(&[win_input(vk_code, true)]);
             if released != 1 {
+                REPLAYED_WIN_DOWN.with(|held| held.set(Some(vk_code)));
                 opentaskbar_core::log::warn(format!(
                     "Could not balance partially injected Win tap (vk=0x{vk_code:02X})."
                 ));
@@ -1510,8 +1534,12 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
                     return 1;
                 }
                 WinTapAction::PassUpAfterInject => {
+                    // A swallowed physical DOWN cannot be completed by
+                    // forwarding a physical UP after a queued synthetic DOWN.
+                    // Close the synthetic pair ourselves and consume this UP.
+                    release_replayed_win_down(buffered.vk_code as u16);
                     WIN_COMBO_CONSUMED.with(|flag| flag.set(false));
-                    return unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) };
+                    return 1;
                 }
                 WinTapAction::InjectWinDownAndPassUp => {
                     // The buffered keydown was swallowed. Replaying only the
@@ -2028,6 +2056,7 @@ impl DockHookThread {
                     while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
                         if msg.hwnd.is_null() && msg.message == WM_HOOK_SYNC_KEYBOARD {
                             let enabled = msg.wParam != 0;
+                            drain_replayed_win_down();
                             WIN_KEY_ALONE.with(|flag| flag.set(false));
                             WIN_COMBO_CONSUMED.with(|flag| flag.set(false));
                             // A buffered press whose keyup will now pass unanswered must not
@@ -2077,6 +2106,7 @@ impl DockHookThread {
                         DispatchMessageW(&msg);
                     }
                     HOOK_THREAD_ID.store(0, Ordering::Release);
+                    drain_replayed_win_down();
                     if !keyboard_hook.is_null() {
                         let _ = UnhookWindowsHookEx(keyboard_hook);
                     }
