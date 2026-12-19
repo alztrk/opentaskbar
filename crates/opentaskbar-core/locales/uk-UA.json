@@ -207,9 +207,9 @@
     "SettingDescKickChannels": "Назви каналів Kick через кому для відстеження прямих трансляцій та підписників. Обліковий запис чи вхід не потрібні.",
     "SettingDescTwitchChannels": "Назви каналів Twitch через кому для відстеження прямих трансляцій. Обліковий запис чи вхід не потрібні.",
     "SettingDescWeatherPlace": "Введіть район або квартал, щоб отримати точніший прогноз у великому місті.",
-    "SettingDescScreenTime": "Відстежувати час в активних програмах за 7 днів.",
-    "SettingDescScreenTimeTracking": "Дані про активні програми зберігаються 7 днів лише на цьому пристрої.",
-    "SettingDescScreenTimeClearHistory": "Очистити всю локальну історію використання."
+    "SettingDescScreenTime": "Локально відстежувати час програм на передньому плані за останні 7 днів.",
+    "SettingDescScreenTimeTracking": "Зберігати використання програм на передньому плані 7 днів лише на цьому пристрої. Дані його не залишають.",
+    "SettingDescScreenTimeClearHistory": "Видалити всю збережену локальну історію екранного часу."
   },
   "other": {
     "AltTabScopeAllMonitors": "Усі екрани",
@@ -1485,12 +1485,12 @@
     "ScreenTimeAtPcToday": "сьогодні за комп’ютером",
     "ScreenTimeDayDateFormat": "{0}, {2} {1}",
     "ScreenTimeWeeklyFooter": "За останні сім днів у середньому {0} на день. Виберіть день, щоб побачити програми.",
-    "ScreenTimeNoActivity": "За цей день немає записів.",
-    "ScreenTimeTrackingPaused": "Облік часу призупинено.",
+    "ScreenTimeNoActivity": "За цей день активність програм не записано.",
+    "ScreenTimeTrackingPaused": "Облік екранного часу призупинено.",
     "ScreenTimeLessThanMinute": "< 1 хв",
-    "ScreenTimeTrackingToggle": "Відстежувати час",
+    "ScreenTimeTrackingToggle": "Відстежувати екранний час",
     "ScreenTimeClearHistory": "Очистити історію",
-    "ScreenTimeHistoryCleared": "Історію очищено",
+    "ScreenTimeHistoryCleared": "Історію екранного часу очищено.",
     "ScreenTimeSevenDays": "Останні 7 днів"
   },
   "common": {

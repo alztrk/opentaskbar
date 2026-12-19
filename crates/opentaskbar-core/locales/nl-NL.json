@@ -207,9 +207,9 @@
     "SettingDescKickChannels": "Door komma's gescheiden Kick-kanaalnamen om livestreams en volgers te volgen. Geen account of login nodig.",
     "SettingDescTwitchChannels": "Door komma's gescheiden Twitch-kanaalnamen om op livestreams te letten. Geen account of login nodig.",
     "SettingDescWeatherPlace": "Typ een stadsdeel of wijk voor een preciezere voorspelling in een grote stad.",
-    "SettingDescScreenTime": "Houd het gebruik van actieve apps van de laatste 7 dagen bij.",
-    "SettingDescScreenTimeTracking": "Het gebruik van actieve apps wordt 7 dagen alleen op dit apparaat bewaard.",
-    "SettingDescScreenTimeClearHistory": "Wis de volledige lokale gebruiksgeschiedenis."
+    "SettingDescScreenTime": "Houd lokaal de tijd van apps op de voorgrond bij over de laatste 7 dagen.",
+    "SettingDescScreenTimeTracking": "Bewaar het gebruik van apps op de voorgrond 7 dagen alleen op dit apparaat. Er gaat niets van dit apparaat af.",
+    "SettingDescScreenTimeClearHistory": "Wis alle lokaal opgeslagen schermtijdgeschiedenis."
   },
   "other": {
     "AltTabScopeAllMonitors": "Alle schermen",
@@ -1485,12 +1485,12 @@
     "ScreenTimeAtPcToday": "vandaag op de pc",
     "ScreenTimeDayDateFormat": "{0} {2} {1}",
     "ScreenTimeWeeklyFooter": "Afgelopen zeven dagen: gemiddeld {0} per dag. Kies een dag om de apps te zien.",
-    "ScreenTimeNoActivity": "Geen appgebruik vastgelegd voor deze dag.",
+    "ScreenTimeNoActivity": "Geen app-activiteit vastgelegd voor deze dag.",
     "ScreenTimeTrackingPaused": "Schermtijd bijhouden is gepauzeerd.",
     "ScreenTimeLessThanMinute": "< 1 min",
     "ScreenTimeTrackingToggle": "Schermtijd bijhouden",
     "ScreenTimeClearHistory": "Geschiedenis wissen",
-    "ScreenTimeHistoryCleared": "Geschiedenis gewist",
+    "ScreenTimeHistoryCleared": "Schermtijdgeschiedenis gewist.",
     "ScreenTimeSevenDays": "Laatste 7 dagen"
   },
   "common": {
