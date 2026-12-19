@@ -273,7 +273,10 @@ fn vertical_widget_summary(
         WidgetChipSpec::Weather {
             icon_color, kind, ..
         } => (
-            WidgetIcon::Glyph(crate::widgets::weather_icon_glyph(*kind)),
+            WidgetIcon::Glyph(crate::widgets::weather_icon_glyph_at(
+                *kind,
+                spec.atmosphere().is_some_and(SurfaceAtmosphere::is_clear_night),
+            )),
             *icon_color,
         ),
         WidgetChipSpec::Awake { mood, .. } => (
