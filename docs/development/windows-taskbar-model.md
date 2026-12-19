@@ -176,10 +176,10 @@ etrafında toplanmıştır.
 
 ### Özel Alt+Tab ve foreground sahipliği
 
-- Özel seçici, ilk Tab olayını tüketmeden önce klavye hook thread'ine ait giriş penceresinin foreground ve klavye odağını doğrular. Sahiplik alınamazsa aynı fiziksel Alt+Tab hareketi Windows seçicisine bırakılır.
-- Alt bırakılarak yapılan seçim, giriş penceresinin aynı zaman damgasını ve Alt tarafını taşıyan klavye bırakma mesajını alması ve asenkron tuş durumunun bırakılmış olması üzerine bir kez aktive edilir. Sahiplik kaybolursa veya bırakma doğrulanamazsa seçim güvenli biçimde sonlandırılır.
-- Esc iptali, yalnızca ilgili oturum halen güncelse ve giriş penceresi foreground ise önceki pencereyi aktive eder. Seçim reddedildiğinde oturum kapanışı ek bir aktivasyon isteği oluşturmaz.
-- Tanılama için `OpenTaskbar.exe --alt-tab-trace` ile uygulamayı başlat. `%LOCALAPPDATA%\OpenTaskbar\log.txt` içindeki `EVENT AltTabTrace` kayıtlarında `keyboard-claim`, `native-gesture`, `alt-up`, `alt-up-delivered`, `activation-handoff`, `activation-outcome` ve `overlay-restore` olaylarını aynı `g` kimliğiyle karşılaştır. Kayıtlar pencere içeriği veya başlığı içermez.
+- Özel seçici klavye hareketini low-level hook üzerinden sahiplenir. Giriş penceresinin foreground talebi reddedilse de özel seçici ve klavye gezinmesi açık kalır.
+- Giriş penceresi klavye odağına sahipse, aynı zaman damgasını ve Alt tarafını taşıyan bırakma mesajının teslimini bekler. Sahiplik alınamadığında hook gerçek son Alt-up olayının tek karşılığını `SendInput` ile iletir. Yerine konan olayın hook zincirinde doğrulanması ve asenkron Alt durumunun bırakılmış olması üzerine, güncel seçim için tek bir hedef aktivasyon isteği yapılır. İletim doğrulanamazsa fiziksel bırakma olayı Windows'a geçirilir. Foreground değişikliği, UIPI engeli veya doğrulanamayan bırakma, güvensiz bir aktivasyon isteğine yol açmaz.
+- Enter ve Space, foreground sahipliği alınamadığında Alt bırakılıncaya kadar klavye gezinmesini durdurur. Esc açık iptaldir. İptal yalnızca ilgili oturum halen güncelse ve giriş penceresi foreground ise önceki pencereyi aktive eder. Seçim reddedildiğinde oturum kapanışı ek bir aktivasyon isteği oluşturmaz.
+- Tanılama için `OpenTaskbar.exe --alt-tab-trace` ile uygulamayı başlat. `%LOCALAPPDATA%\OpenTaskbar\log.txt` içindeki `EVENT AltTabTrace` kayıtlarında `keyboard-claim`, `alt-up`, `alt-up-relay`, `alt-up-relayed`, `alt-up-delivered`, `activation-handoff`, `activation-outcome` ve `overlay-restore` olaylarını aynı `g` kimliğiyle karşılaştır. Kayıtlar pencere içeriği veya başlığı içermez.
 
 ### Doğruluk ve sınırlar (P2)
 

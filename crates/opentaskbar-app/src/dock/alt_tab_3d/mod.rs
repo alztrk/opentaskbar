@@ -44,6 +44,7 @@ const FINISH_CANCEL: usize = 0;
 const FINISH_SELECT: usize = 1;
 const FINISH_ALT_RELEASE: usize = 2;
 const ALT_RELEASE_LIMIT: Duration = Duration::from_millis(250);
+const RELAY_ALT_UP_TAG: usize = 0x4F54_4152;
 const CLOSE_SELECTED: u32 = WM_APP + 3;
 const FRAME_READY: u32 = WM_APP + 4;
 const RELEASE_INPUT: u32 = WM_APP + 5;
@@ -63,9 +64,10 @@ static TARGET_HWND: AtomicUsize = AtomicUsize::new(0);
 // drops the old scene. Only the matching gesture may retire the hook owner.
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 static NEXT_GESTURE: AtomicUsize = AtomicUsize::new(1);
-// Physical modifier state is tracked by the hook; the input window confirms delivery.
+// The hook tracks physical modifiers; the input window or relay confirms release.
 static PHYSICAL_ALT: AtomicU8 = AtomicU8::new(0);
 static DELIVERED_ALT_UP: AtomicUsize = AtomicUsize::new(0);
+static RELAYED_ALT_UP: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone, Copy)]
 struct KeyboardClaim {
@@ -96,8 +98,8 @@ impl AltRelease {
 fn alt_release_ready(gesture: usize, delivered: usize, alt_down: bool) -> bool {
     gesture != 0 && delivered == gesture && !alt_down
 }
-// The hook must never wait for the UI thread. If a foreground handoff is in
-// progress, a new physical chord remains with the native Windows switcher.
+// The hook never waits for the UI thread. A busy foreground handoff can
+// prevent focus acquisition, but the hook still owns the new gesture.
 static FOREGROUND_TRANSITION: Mutex<()> = Mutex::new(());
 
 fn keyboard_claim(gesture: usize) -> Option<KeyboardClaim> {
@@ -105,6 +107,18 @@ fn keyboard_claim(gesture: usize) -> Option<KeyboardClaim> {
         .lock()
         .ok()?
         .filter(|claim| claim.gesture == gesture)
+}
+
+fn previous_is_foreground(claim: KeyboardClaim, foreground: usize) -> bool {
+    if foreground == 0 || foreground != claim.previous.0 {
+        return false;
+    }
+    let mut pid = 0;
+    // SAFETY: a read-only identity query against the observed foreground HWND.
+    unsafe {
+        GetWindowThreadProcessId(foreground as HWND, &raw mut pid);
+    }
+    pid != 0 && pid == claim.previous.1
 }
 
 fn release_keyboard(gesture: usize) {
@@ -231,6 +245,8 @@ thread_local! {
     static INPUT_WINDOW: Cell<HWND> = const { Cell::new(null_mut()) };
     static NATIVE_GESTURE: Cell<usize> = const { Cell::new(0) };
     static RELEASED_GESTURE: Cell<Option<AltRelease>> = const { Cell::new(None) };
+    static RELAYED_RELEASE: Cell<Option<AltRelease>> = const { Cell::new(None) };
+    static DEFERRED_SELECTION: Cell<usize> = const { Cell::new(0) };
     static DISPATCHING: Cell<bool> = const { Cell::new(false) };
     static DEFERRED: RefCell<VecDeque<(HWND, u32, WPARAM, LPARAM)>> = const { RefCell::new(VecDeque::new()) };
     static PREVIEW_CACHE: RefCell<PreviewCache> = RefCell::new(PreviewCache::new());
@@ -421,6 +437,7 @@ fn disable() {
     HOOK_THREAD.with(|slot| drop(slot.borrow_mut().take()));
     PHYSICAL_ALT.store(0, Ordering::Release);
     DELIVERED_ALT_UP.store(0, Ordering::Release);
+    RELAYED_ALT_UP.store(0, Ordering::Release);
     let hwnd = TARGET.replace(null_mut());
     if !hwnd.is_null() {
         // COM may pump a settings reload during a draw. In that case the
@@ -497,14 +514,13 @@ fn begin_gesture() -> usize {
     id
 }
 
-// The input HWND lives on the hook thread. Foreground is acquired before
-// consuming the original Tab, so a declined request can leave the entire
-// gesture with Windows. No synchronous send to the rendering thread is needed.
+// Focus is useful for delivery of ordinary keyboard messages but the hook
+// can own the Alt+Tab chord even when the input window cannot get foreground.
 fn claim_keyboard(gesture: usize) -> bool {
-    let Ok(_transition) = FOREGROUND_TRANSITION.try_lock() else {
+    let transition = FOREGROUND_TRANSITION.try_lock().ok();
+    if transition.is_none() {
         trace::event(gesture, "keyboard-claim-busy", &[]);
-        return false;
-    };
+    }
     let input = INPUT_WINDOW.get();
     let previous_claim = KEYBOARD_CLAIM.lock().ok().and_then(|claim| *claim);
     // SAFETY: this thread owns the input popup and queries only Win32 identities.
@@ -525,7 +541,8 @@ fn claim_keyboard(gesture: usize) -> bool {
             cbSize: size_of::<MONITORINFO>() as u32,
             ..Default::default()
         };
-        let prepared = GetMonitorInfoW(monitor as _, &raw mut info) != 0
+        let prepared = transition.is_some()
+            && GetMonitorInfoW(monitor as _, &raw mut info) != 0
             && SetWindowPos(
                 input,
                 HWND_TOPMOST,
@@ -554,9 +571,8 @@ fn claim_keyboard(gesture: usize) -> bool {
             fields.push(("focused", focused.to_string()));
             trace::event(gesture, "keyboard-claim", &fields);
         }
-        if !focused {
+        if !focused && transition.is_some() {
             ShowWindow(input, SW_HIDE);
-            return false;
         }
         KeyboardClaim {
             gesture,
@@ -571,10 +587,62 @@ fn claim_keyboard(gesture: usize) -> bool {
         return true;
     }
     // SAFETY: the window belongs to this thread.
-    unsafe {
-        ShowWindow(input, SW_HIDE);
+    if transition.is_some() {
+        unsafe {
+            ShowWindow(input, SW_HIDE);
+        }
     }
+    drop(transition);
     false
+}
+
+// Relay the user's actual final Alt release through our process when the
+// input HWND could not acquire focus. Only consume the physical event if
+// Windows accepts its replacement. Never synthesize an additional Alt press.
+fn alt_release_input(event: &KBDLLHOOKSTRUCT) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: event.vkCode as u16,
+                wScan: event.scanCode as u16,
+                dwFlags: KEYEVENTF_KEYUP
+                    | if event.flags & LLKHF_EXTENDED != 0 {
+                        KEYEVENTF_EXTENDEDKEY
+                    } else {
+                        0
+                    },
+                time: event.time,
+                dwExtraInfo: RELAY_ALT_UP_TAG,
+            },
+        },
+    }
+}
+
+fn relay_alt_release(event: &KBDLLHOOKSTRUCT, release: AltRelease) -> bool {
+    RELAYED_RELEASE.set(Some(release));
+    let input = alt_release_input(event);
+    // SAFETY: the initialized INPUT replaces precisely the key-up that the
+    // hook is processing. SendInput copies the record before returning.
+    let accepted = unsafe { SendInput(1, &raw const input, size_of::<INPUT>() as i32) } == 1;
+    // Our hook observes the injected event reentrantly. If another hook
+    // rejects it or delivery is unconfirmed, do not swallow the real key-up.
+    let confirmed = accepted && RELAYED_ALT_UP.load(Ordering::Acquire) == release.gesture;
+    if !confirmed {
+        RELAYED_RELEASE.set(None);
+        log::warn(
+            "Alt+Tab could not confirm the relayed Alt release; forwarding the original input.",
+        );
+    }
+    trace::event(
+        release.gesture,
+        "alt-up-relay",
+        &[
+            ("accepted", accepted.to_string()),
+            ("confirmed", confirmed.to_string()),
+        ],
+    );
+    confirmed
 }
 
 unsafe extern "system" fn input_wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -649,6 +717,31 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
         let alt = event.flags & LLKHF_ALTDOWN != 0;
         let up = event.flags & LLKHF_UP != 0;
         let is_menu = matches!(key, VK_LMENU | VK_RMENU | VK_MENU);
+        if is_menu
+            && up
+            && event.flags & LLKHF_INJECTED != 0
+            && event.dwExtraInfo == RELAY_ALT_UP_TAG
+            && let Some(release) = RELAYED_RELEASE.get()
+            && release.matches_message(
+                event.time,
+                alt_side(key, event.flags),
+                PHYSICAL_ALT.load(Ordering::Acquire),
+            )
+        {
+            RELAYED_RELEASE.set(None);
+            // SAFETY: this is the replacement for the user's original release.
+            let next = unsafe { CallNextHookEx(null_mut(), code, msg, data) };
+            if next == 0 {
+                RELAYED_ALT_UP.store(release.gesture, Ordering::Release);
+                DELIVERED_ALT_UP.store(release.gesture, Ordering::Release);
+                trace::event(
+                    release.gesture,
+                    "alt-up-relayed",
+                    &[("event_time", event.time.to_string())],
+                );
+            }
+            return next;
+        }
         let alt_released = if is_menu && event.flags & LLKHF_INJECTED == 0 {
             let (next, released) =
                 update_physical_alt(PHYSICAL_ALT.load(Ordering::Acquire), key, event.flags, up);
@@ -696,23 +789,44 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
             }
             if alt_released {
                 let native_gesture = NATIVE_GESTURE.replace(0);
-                if active {
-                    RELEASED_GESTURE.set(Some(AltRelease {
+                DEFERRED_SELECTION.set(0);
+                let relayed = if active {
+                    let release = AltRelease {
                         gesture,
                         event_time: event.time,
                         side: alt_side(key, event.flags),
-                    }));
-                }
-                // Let the remaining hooks observe the physical release before
-                // the UI is asked to commit. The OS may still be processing
-                // the event until this callback returns.
-                let next = unsafe { CallNextHookEx(null_mut(), code, msg, data) };
+                    };
+                    // SAFETY: query the current foreground without changing it.
+                    let foreground = unsafe { GetForegroundWindow() } as usize;
+                    if let Some(claim) = keyboard_claim(gesture) {
+                        if foreground == claim.hwnd {
+                            RELEASED_GESTURE.set(Some(release));
+                            false
+                        } else if previous_is_foreground(claim, foreground) {
+                            relay_alt_release(event, release)
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                // The original is forwarded if no replacement was accepted.
+                // The input state is separately checked before committing.
+                let next = if relayed {
+                    1
+                } else {
+                    unsafe { CallNextHookEx(null_mut(), code, msg, data) }
+                };
                 let finished = active && post_owned(FINISH, FINISH_ALT_RELEASE, gesture);
                 if trace::enabled() {
                     let mut fields = trace::input_fields();
                     fields.push(("owner", gesture.to_string()));
                     fields.push(("tabs", trace::tab_events().to_string()));
                     fields.push(("finish_posted", finished.to_string()));
+                    fields.push(("relayed", relayed.to_string()));
                     fields.push((
                         "physical_alt",
                         PHYSICAL_ALT.load(Ordering::Acquire).to_string(),
@@ -739,6 +853,10 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
             // Ownership starts at the first accepted Tab, before scene creation.
             // Never let a modified repeat open the native switcher on top.
             let direction = if down(VK_SHIFT) { VK_LEFT } else { VK_RIGHT };
+            if DEFERRED_SELECTION.get() == gesture {
+                CONSUMED_TAB_DOWN.with(|slot| slot.set(slot.get() | tab_source));
+                return 1;
+            }
             let posted = post(NAVIGATE, usize::from(direction));
             if tab_count != 0 && tab_count <= trace::MAX_LOGGED_TABS {
                 trace::event(
@@ -774,6 +892,20 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
                     _ => (NAVIGATE, usize::from(action)),
                 };
                 let owner = if active { gesture } else { begin_gesture() };
+                if active
+                    && cmd == FINISH
+                    && param == FINISH_SELECT
+                    && keyboard_claim(owner).is_some_and(
+                        |claim| unsafe { GetForegroundWindow() } as usize != claim.hwnd,
+                    )
+                {
+                    DEFERRED_SELECTION.set(owner);
+                    trace::event(owner, "keyboard-selection-awaits-alt-up", &[]);
+                    return 1;
+                }
+                if active && DEFERRED_SELECTION.get() == owner && cmd != FINISH {
+                    return 1;
+                }
                 if !active && trace::enabled() {
                     let mut fields = trace::foreground_fields();
                     fields.push(("via", "hook".to_owned()));
@@ -785,9 +917,7 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
                         || NEXT_GESTURE.load(Ordering::Acquire) != owner.wrapping_add(1)
                     {
                         clear_keyboard(INPUT_WINDOW.get(), owner);
-                        log::warn(
-                            "Alt+Tab keyboard ownership unavailable; Windows owns this gesture.",
-                        );
+                        log::warn("Alt+Tab could not initialize the keyboard gesture.");
                         trace::event(owner, "native-gesture", &[]);
                         NATIVE_GESTURE.set(owner);
                         CONSUMED_TAB_DOWN.with(|slot| slot.set(slot.get() & !tab_source));
@@ -795,8 +925,7 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
                         // SAFETY: the original Tab and its release go to Windows.
                         return unsafe { CallNextHookEx(null_mut(), code, msg, data) };
                     }
-                    // Publish the owner only after the actual foreground and
-                    // focus checks; a reentrant hook cannot consume unowned Tab.
+                    // Publish the gesture only after its input snapshot is available.
                     ACTIVE.store(owner, Ordering::Release);
                 }
                 if post(cmd, param) {
@@ -1668,8 +1797,8 @@ fn handle(
         }
     }
     // The hook runs before Windows updates asynchronous key state. Commit
-    // only after Windows delivers Alt-up to the verified input window and
-    // asynchronous state also reports Alt released.
+    // only after the matching release is delivered or its relay is confirmed
+    // and asynchronous state also reports Alt released.
     if msg == FINISH && w == FINISH_ALT_RELEASE {
         session.alt_release = Some(Instant::now());
         if !alt_release_ready(
@@ -2003,8 +2132,12 @@ fn dispatch_command(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) {
             keyboard,
         } => {
             // SAFETY: query the live foreground immediately before the handoff.
-            let owned = unsafe { GetForegroundWindow() } as usize == session.keyboard.hwnd;
-            if keyboard && !owned {
+            let foreground = unsafe { GetForegroundWindow() } as usize;
+            let owned = foreground == session.keyboard.hwnd;
+            let relayed = RELAYED_ALT_UP.load(Ordering::Acquire) == gesture
+                && previous_is_foreground(session.keyboard, foreground)
+                && !down(VK_MENU);
+            if keyboard && !owned && !relayed {
                 trace::gesture_event(gesture, "activation-ownership-lost", &[]);
                 log::warn("Alt+Tab keyboard ownership was lost before activation.");
                 return;
@@ -2019,6 +2152,7 @@ fn dispatch_command(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) {
                 fields.push(("active", ACTIVE.load(Ordering::Acquire).to_string()));
                 fields.push(("next", NEXT_GESTURE.load(Ordering::Acquire).to_string()));
                 fields.push(("keyboard_owned", owned.to_string()));
+                fields.push(("release_relayed", relayed.to_string()));
                 fields.push((
                     "source",
                     if keyboard { "keyboard" } else { "pointer" }.to_owned(),
@@ -2043,7 +2177,13 @@ fn dispatch_command(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) {
         }
         SessionAction::ShowDesktop { monitor, keyboard } => {
             // SAFETY: read-only foreground ownership check.
-            if keyboard && unsafe { GetForegroundWindow() } as usize != session.keyboard.hwnd {
+            let foreground = unsafe { GetForegroundWindow() } as usize;
+            if keyboard
+                && foreground != session.keyboard.hwnd
+                && !(previous_is_foreground(session.keyboard, foreground)
+                    && RELAYED_ALT_UP.load(Ordering::Acquire) == gesture
+                    && !down(VK_MENU))
+            {
                 trace::gesture_event(gesture, "activation-ownership-lost", &[]);
                 return;
             }
@@ -2068,6 +2208,36 @@ mod tests {
         assert!(!activation_gesture_current(4, 5, 6));
         assert!(!activation_gesture_current(4, 0, 6));
         assert!(!activation_gesture_current(0, 0, 1));
+    }
+
+    #[test]
+    fn relayed_input_preserves_the_original_alt_release_without_a_press() {
+        for (vk, extended) in [(VK_LMENU, 0), (VK_RMENU, LLKHF_EXTENDED)] {
+            let original = KBDLLHOOKSTRUCT {
+                vkCode: u32::from(vk),
+                scanCode: 0x38,
+                flags: LLKHF_UP | extended,
+                time: 123,
+                dwExtraInfo: 0,
+            };
+            let input = alt_release_input(&original);
+            assert_eq!(input.r#type, INPUT_KEYBOARD);
+            // SAFETY: alt_release_input always initializes the keyboard arm.
+            let keyboard = unsafe { input.Anonymous.ki };
+            assert_eq!(keyboard.wVk, vk);
+            assert_eq!(keyboard.wScan, 0x38);
+            assert_eq!(
+                keyboard.dwFlags,
+                KEYEVENTF_KEYUP
+                    | if extended != 0 {
+                        KEYEVENTF_EXTENDEDKEY
+                    } else {
+                        0
+                    }
+            );
+            assert_eq!(keyboard.time, original.time);
+            assert_eq!(keyboard.dwExtraInfo, RELAY_ALT_UP_TAG);
+        }
     }
 
     #[test]
