@@ -174,6 +174,13 @@ etrafında toplanmıştır.
 - Task View / Alt-Tab / flyout açıkken dock görünür kalır; ikincil dock yalnızca kendi monitöründeki
   fullscreen uygulama için gizlenir.
 
+### Özel Alt+Tab ve foreground sahipliği
+
+- Özel seçici, ilk Tab olayını tüketmeden önce klavye hook thread'ine ait giriş penceresinin foreground ve klavye odağını doğrular. Sahiplik alınamazsa aynı fiziksel Alt+Tab hareketi Windows seçicisine bırakılır.
+- Alt bırakılarak yapılan seçim, giriş penceresinin aynı zaman damgasını ve Alt tarafını taşıyan klavye bırakma mesajını alması ve asenkron tuş durumunun bırakılmış olması üzerine bir kez aktive edilir. Sahiplik kaybolursa veya bırakma doğrulanamazsa seçim güvenli biçimde sonlandırılır.
+- Esc iptali, yalnızca ilgili oturum halen güncelse ve giriş penceresi foreground ise önceki pencereyi aktive eder. Seçim reddedildiğinde oturum kapanışı ek bir aktivasyon isteği oluşturmaz.
+- Tanılama için `OpenTaskbar.exe --alt-tab-trace` ile uygulamayı başlat. `%LOCALAPPDATA%\OpenTaskbar\log.txt` içindeki `ALT-TAB-TRACE` kayıtlarında `keyboard-claim`, `alt-up`, `alt-up-delivered`, `activation-handoff`, `activation-outcome` ve `overlay-restore` olaylarını aynı `g` kimliğiyle karşılaştır. Kayıtlar pencere içeriği veya başlığı içermez.
+
 ### Doğruluk ve sınırlar (P2)
 
 - Yazılar `Local\OpenTaskbar.Settings.Lock` ile serileştirilir; GUID temp dosya + rename kullanılır.

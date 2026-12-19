@@ -1,5 +1,5 @@
-//! Opt-in Alt+Tab. The hook only posts commands. The dock UI thread owns
-//! the hidden message target, and only a visible session owns GPU resources.
+//! Opt-in Alt+Tab. The hook thread owns the keyboard input window. The dock UI
+//! thread owns the overlay, and only a visible session owns GPU resources.
 mod cache;
 mod capture;
 mod layout;
@@ -10,7 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashSet, VecDeque};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
-use std::sync::mpsc;
+use std::sync::{Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -37,10 +37,16 @@ use layout::{Move, Spring, select_for_style};
 use scene::Scene;
 
 const CLASS: &str = "OpenTaskbarAltTab3D";
+const INPUT_CLASS: &str = "OpenTaskbarAltTabInput";
 const NAVIGATE: u32 = WM_APP + 1;
 const FINISH: u32 = WM_APP + 2;
+const FINISH_CANCEL: usize = 0;
+const FINISH_SELECT: usize = 1;
+const FINISH_ALT_RELEASE: usize = 2;
+const ALT_RELEASE_LIMIT: Duration = Duration::from_millis(250);
 const CLOSE_SELECTED: u32 = WM_APP + 3;
 const FRAME_READY: u32 = WM_APP + 4;
+const RELEASE_INPUT: u32 = WM_APP + 5;
 const FRAME: usize = 1;
 /// 10ms (`USER_TIMER_MINIMUM`) avoids 15.625ms tick rounding 16ms up to 31.25ms (~32 FPS).
 const FRAME_MS: u32 = 10;
@@ -57,8 +63,58 @@ static TARGET_HWND: AtomicUsize = AtomicUsize::new(0);
 // drops the old scene. Only the matching gesture may retire the hook owner.
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 static NEXT_GESTURE: AtomicUsize = AtomicUsize::new(1);
-// Written by the keyboard hook, read by the UI only for diagnostics.
+// Physical modifier state is tracked by the hook; the input window confirms delivery.
 static PHYSICAL_ALT: AtomicU8 = AtomicU8::new(0);
+static DELIVERED_ALT_UP: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Clone, Copy)]
+struct KeyboardClaim {
+    gesture: usize,
+    hwnd: usize,
+    previous: (usize, u32),
+    monitor: usize,
+    monitor_source: &'static str,
+}
+
+// Only scalar HWND/PID/monitor identities cross the hook and UI threads.
+// The mutex is never held during a Win32 call or scene operation.
+static KEYBOARD_CLAIM: Mutex<Option<KeyboardClaim>> = Mutex::new(None);
+
+#[derive(Clone, Copy)]
+struct AltRelease {
+    gesture: usize,
+    event_time: u32,
+    side: u8,
+}
+
+impl AltRelease {
+    fn matches_message(self, message_time: u32, side: u8, alt_held: u8) -> bool {
+        self.gesture != 0 && self.event_time == message_time && self.side == side && alt_held == 0
+    }
+}
+
+fn alt_release_ready(gesture: usize, delivered: usize, alt_down: bool) -> bool {
+    gesture != 0 && delivered == gesture && !alt_down
+}
+// The hook must never wait for the UI thread. If a foreground handoff is in
+// progress, a new physical chord remains with the native Windows switcher.
+static FOREGROUND_TRANSITION: Mutex<()> = Mutex::new(());
+
+fn keyboard_claim(gesture: usize) -> Option<KeyboardClaim> {
+    KEYBOARD_CLAIM
+        .lock()
+        .ok()?
+        .filter(|claim| claim.gesture == gesture)
+}
+
+fn release_keyboard(gesture: usize) {
+    if let Some(claim) = keyboard_claim(gesture) {
+        // SAFETY: an asynchronous scalar command to the input window's thread.
+        if unsafe { PostMessageW(claim.hwnd as HWND, RELEASE_INPUT, gesture, 0) } == 0 {
+            log::warn("Alt+Tab could not queue input window cleanup.");
+        }
+    }
+}
 
 fn retire(gesture: usize) {
     if ACTIVE
@@ -86,6 +142,26 @@ impl HookThread {
                 // Windows LowLevelHooksTimeout that drops Alt+Tab to Explorer.
                 unsafe {
                     let instance = GetModuleHandleW(null());
+                    crate::ui::register_popup_class(INPUT_CLASS, input_wndproc, instance, 0);
+                    let input = CreateWindowExW(
+                        WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                        wide(INPUT_CLASS).as_ptr(),
+                        null(),
+                        WS_POPUP,
+                        0,
+                        0,
+                        1,
+                        1,
+                        null_mut(),
+                        null_mut(),
+                        instance,
+                        null(),
+                    );
+                    if input.is_null() {
+                        let _ = tx.send(Err(Error::from_thread()));
+                        return;
+                    }
+                    INPUT_WINDOW.set(input);
                     let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), instance, 0);
                     if hook.is_null() {
                         let error = Error::from_thread();
@@ -95,6 +171,7 @@ impl HookThread {
                             &[("ok", "false".to_owned()), ("err", format!("{error}"))],
                         );
                         let _ = tx.send(Err(error));
+                        DestroyWindow(input);
                         return;
                     }
                     let mut msg = std::mem::zeroed::<MSG>();
@@ -103,8 +180,8 @@ impl HookThread {
                     // The low-level hook alone owns Alt+Tab. RegisterHotKey is
                     // deliberately not attempted: the shell normally owns the
                     // combination (ERROR_HOTKEY_ALREADY_REGISTERED), and owning
-                    // it would disable the native switcher even when this hook
-                    // cannot run. Consuming every Tab keeps exactly one owner.
+                    // it would prevent the native switcher from handling chords
+                    // the input window cannot claim.
                     trace::event(0, "hotkey-register", &[("attempted", "false".to_owned())]);
                     let _ = tx.send(Ok(GetCurrentThreadId()));
                     while GetMessageW(&raw mut msg, null_mut(), 0, 0) > 0 {
@@ -112,6 +189,10 @@ impl HookThread {
                         DispatchMessageW(&raw const msg);
                     }
                     unhook(hook);
+                    DestroyWindow(input);
+                    if let Ok(mut claim) = KEYBOARD_CLAIM.lock() {
+                        *claim = None;
+                    }
                 }
             })
             .map_err(|_| Error::from_thread())?;
@@ -147,6 +228,9 @@ thread_local! {
     /// Track swallowed Tab DOWN by physical/injected source so only its
     /// matching UP is swallowed. Alt DOWN/UP are always passed to Windows.
     static CONSUMED_TAB_DOWN: Cell<u8> = const { Cell::new(0) };
+    static INPUT_WINDOW: Cell<HWND> = const { Cell::new(null_mut()) };
+    static NATIVE_GESTURE: Cell<bool> = const { Cell::new(false) };
+    static RELEASED_GESTURE: Cell<Option<AltRelease>> = const { Cell::new(None) };
     static DISPATCHING: Cell<bool> = const { Cell::new(false) };
     static DEFERRED: RefCell<VecDeque<(HWND, u32, WPARAM, LPARAM)>> = const { RefCell::new(VecDeque::new()) };
     static PREVIEW_CACHE: RefCell<PreviewCache> = RefCell::new(PreviewCache::new());
@@ -336,6 +420,7 @@ fn disable() {
     clear_preview_cache();
     HOOK_THREAD.with(|slot| drop(slot.borrow_mut().take()));
     PHYSICAL_ALT.store(0, Ordering::Release);
+    DELIVERED_ALT_UP.store(0, Ordering::Release);
     let hwnd = TARGET.replace(null_mut());
     if !hwnd.is_null() {
         // COM may pump a settings reload during a draw. In that case the
@@ -409,8 +494,142 @@ fn update_physical_alt(held: u8, key: u16, flags: u32, up: bool) -> (u8, bool) {
 fn begin_gesture() -> usize {
     let id = NEXT_GESTURE.fetch_add(1, Ordering::Relaxed).max(1);
     trace::begin_gesture(id);
-    ACTIVE.store(id, Ordering::Release);
     id
+}
+
+// The input HWND lives on the hook thread. Foreground is acquired before
+// consuming the original Tab, so a declined request can leave the entire
+// gesture with Windows. No synchronous send to the rendering thread is needed.
+fn claim_keyboard(gesture: usize) -> bool {
+    let Ok(_transition) = FOREGROUND_TRANSITION.try_lock() else {
+        return false;
+    };
+    let input = INPUT_WINDOW.get();
+    let previous_claim = KEYBOARD_CLAIM.lock().ok().and_then(|claim| *claim);
+    // SAFETY: this thread owns the input popup and queries only Win32 identities.
+    let claim = unsafe {
+        let foreground = GetForegroundWindow();
+        let (previous, monitor, monitor_source) = if foreground == input {
+            let Some(old) = previous_claim else {
+                return false;
+            };
+            (old.previous, old.monitor, old.monitor_source)
+        } else {
+            let mut pid = 0;
+            GetWindowThreadProcessId(foreground, &raw mut pid);
+            let (monitor, source) = super::switcher_monitor_or_cursor();
+            ((foreground as usize, pid), monitor, source)
+        };
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let prepared = GetMonitorInfoW(monitor as _, &raw mut info) != 0
+            && SetWindowPos(
+                input,
+                HWND_TOPMOST,
+                info.rcMonitor.left,
+                info.rcMonitor.top,
+                1,
+                1,
+                SWP_NOACTIVATE,
+            ) != 0;
+        if prepared {
+            ShowWindow(input, SW_SHOWNOACTIVATE);
+        }
+        let accepted = prepared && SetForegroundWindow(input) != 0;
+        let verified = prepared && GetForegroundWindow() == input;
+        if verified && GetFocus() != input {
+            SetFocus(input);
+        }
+        let focused = verified && GetFocus() == input;
+        if trace::enabled() {
+            let mut fields = trace::foreground_fields();
+            fields.extend(trace::input_fields());
+            fields.push(("input_hwnd", trace::hex(input as usize)));
+            fields.push(("accepted", accepted.to_string()));
+            fields.push(("verified", verified.to_string()));
+            fields.push(("focused", focused.to_string()));
+            trace::event(gesture, "keyboard-claim", &fields);
+        }
+        if !focused {
+            ShowWindow(input, SW_HIDE);
+            return false;
+        }
+        KeyboardClaim {
+            gesture,
+            hwnd: input as usize,
+            previous,
+            monitor,
+            monitor_source,
+        }
+    };
+    if let Ok(mut slot) = KEYBOARD_CLAIM.lock() {
+        *slot = Some(claim);
+        return true;
+    }
+    // SAFETY: the window belongs to this thread.
+    unsafe {
+        ShowWindow(input, SW_HIDE);
+    }
+    false
+}
+
+unsafe extern "system" fn input_wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if msg == RELEASE_INPUT {
+        clear_keyboard(hwnd, w);
+        return 0;
+    }
+    if matches!(msg, WM_KEYUP | WM_SYSKEYUP) && matches!(w as u16, VK_MENU | VK_LMENU | VK_RMENU) {
+        // SAFETY: the keyboard message was retrieved by this thread. Win32
+        // defines KBDLLHOOKSTRUCT.time as the corresponding message time.
+        let message_time = unsafe { GetMessageTime() } as u32;
+        // Bit 24 of the keyboard message lParam is the extended-key flag.
+        let side = alt_side(
+            w as u16,
+            if l & (1 << 24) != 0 {
+                LLKHF_EXTENDED
+            } else {
+                0
+            },
+        );
+        if let Some(release) = RELEASED_GESTURE.get()
+            && release.matches_message(message_time, side, PHYSICAL_ALT.load(Ordering::Acquire))
+        {
+            RELEASED_GESTURE.set(None);
+            DELIVERED_ALT_UP.store(release.gesture, Ordering::Release);
+            if trace::enabled() {
+                let mut fields = trace::input_fields();
+                fields.push(("message_time", message_time.to_string()));
+                trace::event(release.gesture, "alt-up-delivered", &fields);
+            }
+        }
+        return 0;
+    }
+    if msg == WM_SYSCOMMAND && w & 0xfff0 == SC_KEYMENU as usize {
+        return 0;
+    }
+    // SAFETY: delegate unhandled input window messages to the native procedure.
+    unsafe { DefWindowProcW(hwnd, msg, w, l) }
+}
+
+fn clear_keyboard(hwnd: HWND, gesture: usize) {
+    let clear = if let Ok(mut slot) = KEYBOARD_CLAIM.lock() {
+        if slot.is_some_and(|claim| claim.gesture == gesture) {
+            *slot = None;
+            true
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    if clear {
+        // SAFETY: the matching input window still belongs to this thread.
+        unsafe {
+            ShowWindow(hwnd, SW_HIDE);
+        }
+    }
 }
 
 unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRESULT {
@@ -469,11 +688,19 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
                 return 1;
             }
             if alt_released {
+                NATIVE_GESTURE.set(false);
+                if active {
+                    RELEASED_GESTURE.set(Some(AltRelease {
+                        gesture,
+                        event_time: event.time,
+                        side: alt_side(key, event.flags),
+                    }));
+                }
                 // Let the remaining hooks observe the physical release before
                 // the UI is asked to commit. The OS may still be processing
                 // the event until this callback returns.
                 let next = unsafe { CallNextHookEx(null_mut(), code, msg, data) };
-                let finished = active && post_owned(FINISH, 1, gesture);
+                let finished = active && post_owned(FINISH, FINISH_ALT_RELEASE, gesture);
                 if trace::enabled() {
                     let mut fields = trace::input_fields();
                     fields.push(("owner", gesture.to_string()));
@@ -486,10 +713,15 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
                     fields.push(("hook_next", next.to_string()));
                     fields.push(("flags", format!("{:#x}", event.flags)));
                     fields.push(("vk", key.to_string()));
+                    fields.push(("event_time", event.time.to_string()));
                     trace::event(gesture, "alt-up", &fields);
                 }
-                if finished {
+                if active {
                     retire(gesture);
+                    if !finished {
+                        log::warn("Alt+Tab could not queue the release command.");
+                        release_keyboard(gesture);
+                    }
                 }
                 return next;
             }
@@ -513,7 +745,11 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
             }
             CONSUMED_TAB_DOWN.with(|slot| slot.set(slot.get() | tab_source));
             return 1;
-        } else if event.flags & LLKHF_INJECTED == 0 && alt && (active || key == VK_TAB) {
+        } else if event.flags & LLKHF_INJECTED == 0
+            && alt
+            && (active || key == VK_TAB)
+            && !NATIVE_GESTURE.get()
+        {
             let blocked = down(VK_CONTROL) || down(VK_LWIN) || down(VK_RWIN);
             let action = if active && key == VK_F4 && !blocked {
                 Some(VK_F4)
@@ -522,8 +758,8 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
             };
             if let Some(action) = action {
                 let (cmd, param) = match action {
-                    VK_ESCAPE => (FINISH, 0),
-                    VK_RETURN | VK_SPACE => (FINISH, 1),
+                    VK_ESCAPE => (FINISH, FINISH_CANCEL),
+                    VK_RETURN | VK_SPACE => (FINISH, FINISH_SELECT),
                     VK_DELETE | VK_F4 => (CLOSE_SELECTED, 0),
                     _ => (NAVIGATE, usize::from(action)),
                 };
@@ -534,6 +770,23 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
                     fields.push(("key", action.to_string()));
                     trace::event(owner, "gesture-begin", &fields);
                 }
+                if !active {
+                    if !claim_keyboard(owner)
+                        || NEXT_GESTURE.load(Ordering::Acquire) != owner.wrapping_add(1)
+                    {
+                        clear_keyboard(INPUT_WINDOW.get(), owner);
+                        log::warn("Alt+Tab keyboard ownership denied; Windows owns this gesture.");
+                        trace::event(owner, "native-gesture", &[]);
+                        NATIVE_GESTURE.set(true);
+                        CONSUMED_TAB_DOWN.with(|slot| slot.set(slot.get() & !tab_source));
+                        trace::end_gesture();
+                        // SAFETY: the original Tab and its release go to Windows.
+                        return unsafe { CallNextHookEx(null_mut(), code, msg, data) };
+                    }
+                    // Publish the owner only after the actual foreground and
+                    // focus checks; a reentrant hook cannot consume unowned Tab.
+                    ACTIVE.store(owner, Ordering::Release);
+                }
                 if post(cmd, param) {
                     if key == VK_TAB {
                         CONSUMED_TAB_DOWN.with(|slot| slot.set(slot.get() | tab_source));
@@ -542,7 +795,7 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
                         trace::event(
                             owner,
                             "finish-posted",
-                            &[("commit", u8::from(param == 1).to_string())],
+                            &[("commit", u8::from(param == FINISH_SELECT).to_string())],
                         );
                         retire(owner);
                     }
@@ -550,13 +803,15 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
                 }
                 if !active {
                     retire(owner);
+                    clear_keyboard(INPUT_WINDOW.get(), owner);
+                    NATIVE_GESTURE.set(true);
                 }
             } else if active
                 && !matches!(
                     key,
                     VK_SHIFT | VK_LSHIFT | VK_RSHIFT | VK_MENU | VK_LMENU | VK_RMENU
                 )
-                && post(FINISH, 0)
+                && post(FINISH, FINISH_CANCEL)
             {
                 trace::event(gesture, "finish-posted", &[("commit", "0".to_owned())]);
                 retire(gesture);
@@ -602,18 +857,12 @@ unsafe extern "system" fn wheel(code: i32, msg: WPARAM, data: LPARAM) -> LRESULT
     unsafe { CallNextHookEx(null_mut(), code, msg, data) }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum FocusOnClose {
-    RestorePrevious,
-    HandedOff,
-}
-
 struct Session {
     gesture: usize,
     trace_id: u64,
     hwnd: HWND,
-    previous_foreground: (usize, u32),
-    focus_on_close: FocusOnClose,
+    keyboard: KeyboardClaim,
+    alt_release: Option<Instant>,
     monitor: usize,
     style: AltTabStyle,
     is_dark: bool,
@@ -636,24 +885,7 @@ struct Session {
 impl Drop for Session {
     fn drop(&mut self) {
         retire(self.gesture);
-        // Cancelling a switcher that owns focus should return it to the
-        // original window, provided no newer gesture or user choice intervened.
-        // SAFETY: this query does not modify the foreground window.
-        let owns_foreground = unsafe { GetForegroundWindow() } == self.hwnd;
-        if self.focus_on_close == FocusOnClose::RestorePrevious
-            && current_activation_gesture(self.gesture)
-            && owns_foreground
-        {
-            let (previous, pid) = self.previous_foreground;
-            let result = tracker::activate_window_verified(previous, pid);
-            if trace::enabled() {
-                trace::event(
-                    self.gesture,
-                    "overlay-restore",
-                    &[("result", trace::activation_name(result).to_owned())],
-                );
-            }
-        }
+        release_keyboard(self.gesture);
         FRAME_NOTIFY_PENDING.store(false, Ordering::Release);
         unhook(self.wheel);
         // SAFETY: the owning popup is destroyed only after the session ends.
@@ -683,17 +915,10 @@ impl Drop for Session {
 
 impl Session {
     fn start(hwnd: HWND, step: Move, gesture: usize) -> Option<Self> {
-        // SAFETY: these calls only query the current foreground window and PID.
-        let previous_foreground = unsafe {
-            let previous = GetForegroundWindow();
-            let mut pid = 0;
-            GetWindowThreadProcessId(previous, &raw mut pid);
-            (previous as usize, pid)
-        };
+        let keyboard = keyboard_claim(gesture)?;
         let style = STYLE.get();
-        // The switcher is logically independent of the Dock: anchor it on the
-        // active application's monitor, or the cursor when none is active.
-        let (monitor, monitor_source) = super::switcher_monitor_or_cursor();
+        let monitor = keyboard.monitor;
+        let monitor_source = keyboard.monitor_source;
         let mut windows = tracker::enumerate_windows();
         if WINDOW_SCOPE.get() == AltTabWindowScope::CurrentMonitorOnly && monitor != 0 {
             // Keep the same MonitorFromWindow policy used by dock ownership so
@@ -716,12 +941,16 @@ impl Session {
             aumid: String::new(),
             is_foreground: false,
         });
-        let current = windows.iter().position(|w| w.is_foreground).or_else(|| {
-            // A modal popup can be foreground while only its owner is listed.
-            // SAFETY: read-only HWND queries, no input queue attachment.
-            let owner = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) } as usize;
-            windows.iter().position(|w| owner != 0 && w.hwnd == owner)
-        });
+        let current = windows
+            .iter()
+            .position(|w| (w.hwnd, w.pid) == keyboard.previous)
+            .or_else(|| {
+                // A modal popup can be foreground while only its owner is listed.
+                // SAFETY: read-only HWND queries, no input queue attachment.
+                let owner =
+                    unsafe { GetAncestor(keyboard.previous.0 as HWND, GA_ROOTOWNER) } as usize;
+                windows.iter().position(|w| owner != 0 && w.hwnd == owner)
+            });
         let Some(selected) = select_for_style(style, windows.len(), current, step, 1) else {
             trace::event(gesture, "session-none", &[]);
             return None;
@@ -755,8 +984,8 @@ impl Session {
             gesture,
             trace_id,
             hwnd,
-            previous_foreground,
-            focus_on_close: FocusOnClose::RestorePrevious,
+            keyboard,
+            alt_release: None,
             monitor,
             style,
             is_dark,
@@ -775,7 +1004,6 @@ impl Session {
             fade_done: false,
             wheel: null_mut(),
         };
-        session.claim_keyboard();
         // A fast tap can commit straight from the snapshot, before allocating surfaces.
         if let Err(error) = session.timer(10) {
             // Alt-up can still commit the selection without an overlay.
@@ -784,48 +1012,6 @@ impl Session {
             ));
         }
         Some(session)
-    }
-
-    fn claim_keyboard(&self) {
-        let active = ACTIVE.load(Ordering::Acquire);
-        if active != self.gesture && !current_activation_gesture(self.gesture) {
-            return;
-        }
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: this is our popup. Keep it one pixel wide until its scene is
-        // prepared so keyboard ownership does not depend on GPU readiness.
-        unsafe {
-            if GetMonitorInfoW(self.monitor as _, &raw mut info) == 0
-                || SetWindowPos(
-                    self.hwnd,
-                    HWND_TOPMOST,
-                    info.rcMonitor.left,
-                    info.rcMonitor.top,
-                    1,
-                    1,
-                    SWP_NOACTIVATE,
-                ) == 0
-            {
-                log::warn("Alt+Tab could not prepare keyboard ownership.");
-                return;
-            }
-            ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-            let accepted = SetForegroundWindow(self.hwnd) != 0;
-            if trace::enabled() {
-                let mut fields = trace::foreground_fields();
-                fields.extend(trace::input_fields());
-                fields.push(("accepted", accepted.to_string()));
-                fields.push(("verified", (GetForegroundWindow() == self.hwnd).to_string()));
-                fields.push((
-                    "physical_alt",
-                    PHYSICAL_ALT.load(Ordering::Acquire).to_string(),
-                ));
-                trace::event(self.gesture, "overlay-activate", &fields);
-            }
-        }
     }
 
     fn timer(&self, ms: u32) -> Result<()> {
@@ -1270,9 +1456,17 @@ impl Session {
     }
 }
 
-enum CommitAction {
-    Activate { hwnd: usize, pid: u32 },
-    ShowDesktop { monitor: usize },
+enum SessionAction {
+    Cancel,
+    Activate {
+        hwnd: usize,
+        pid: u32,
+        keyboard: bool,
+    },
+    ShowDesktop {
+        monitor: usize,
+        keyboard: bool,
+    },
 }
 
 fn handle(
@@ -1281,15 +1475,17 @@ fn handle(
     w: WPARAM,
     l: LPARAM,
     slot: &mut Option<Session>,
-) -> Result<Option<CommitAction>> {
+) -> Result<Option<SessionAction>> {
     if matches!(msg, NAVIGATE | FINISH | CLOSE_SELECTED)
         && slot
             .as_ref()
             .is_some_and(|session| session.gesture != l as usize)
     {
         // A nested COM pump may defer an old command until after a new session.
-        // A nested COM pump may defer an old command until after a new session.
-        if msg != NAVIGATE || l as usize != ACTIVE.load(Ordering::Acquire) {
+        if msg != NAVIGATE
+            || (l as usize != ACTIVE.load(Ordering::Acquire)
+                && !current_activation_gesture(l as usize))
+        {
             trace::event(l as usize, "command-stale", &[("msg", msg.to_string())]);
             return Ok(None);
         }
@@ -1322,6 +1518,9 @@ fn handle(
         return Ok(None);
     }
     if msg == NAVIGATE {
+        if ACTIVE.load(Ordering::Acquire) != l as usize && !current_activation_gesture(l as usize) {
+            return Ok(None);
+        }
         let step = match w as u16 {
             VK_LEFT => Move::Previous,
             VK_UP => Move::Up,
@@ -1350,11 +1549,22 @@ fn handle(
             *slot = Session::start(hwnd, step, l as usize);
             if slot.is_none() {
                 retire(l as usize);
+                release_keyboard(l as usize);
             }
         }
         return Ok(None);
     }
     let Some(session) = slot else { return Ok(None) };
+    if msg == WM_TIMER
+        && (keyboard_claim(session.gesture).is_none()
+            || NEXT_GESTURE.load(Ordering::Acquire) != session.gesture.wrapping_add(1))
+    {
+        drop(slot.take());
+        return Ok(None);
+    }
+    if session.alt_release.is_some() && msg != WM_TIMER {
+        return Ok(None);
+    }
     if matches!(msg, FINISH | WM_LBUTTONUP) && trace::enabled() {
         let mut fields = trace::foreground_fields();
         fields.extend(trace::input_fields());
@@ -1378,7 +1588,7 @@ fn handle(
         ));
         fields.push((
             "commit",
-            u8::from(msg == WM_LBUTTONUP || w == 1).to_string(),
+            u8::from(msg == WM_LBUTTONUP || w != FINISH_CANCEL).to_string(),
         ));
         let selected = if msg == WM_LBUTTONUP {
             session.hit(f32::from(l as i16), f32::from((l >> 16) as i16))
@@ -1440,8 +1650,55 @@ fn handle(
             return Ok(None);
         }
     }
+    // The hook runs before Windows updates asynchronous key state. Commit
+    // only after Windows delivers Alt-up to the verified input window and
+    // asynchronous state also reports Alt released.
+    if msg == FINISH && w == FINISH_ALT_RELEASE {
+        session.alt_release = Some(Instant::now());
+        if !alt_release_ready(
+            session.gesture,
+            DELIVERED_ALT_UP.load(Ordering::Acquire),
+            down(VK_MENU),
+        ) {
+            if let Err(error) = session.timer(FRAME_MS) {
+                log::warn(format!("Alt+Tab could not wait for Alt release: {error}"));
+                drop(slot.take());
+            }
+            return Ok(None);
+        }
+    }
+    let release_ready = if let Some(started) = session.alt_release {
+        if !current_activation_gesture(session.gesture)
+            && ACTIVE.load(Ordering::Acquire) != session.gesture
+        {
+            drop(slot.take());
+            return Ok(None);
+        }
+        if !alt_release_ready(
+            session.gesture,
+            DELIVERED_ALT_UP.load(Ordering::Acquire),
+            down(VK_MENU),
+        ) {
+            if started.elapsed() >= ALT_RELEASE_LIMIT {
+                trace::event(session.gesture, "alt-release-timeout", &[]);
+                log::warn("Alt+Tab did not observe the Alt release before its deadline.");
+                drop(slot.take());
+            }
+            return Ok(None);
+        }
+        session.alt_release = None;
+        trace::event(
+            session.gesture,
+            "alt-release-observed",
+            &trace::input_fields(),
+        );
+        true
+    } else {
+        false
+    };
     let target = match msg {
-        FINISH => (w == 1).then_some(session.selected),
+        _ if release_ready => Some(session.selected),
+        FINISH => (w == FINISH_SELECT).then_some(session.selected),
         WM_LBUTTONUP => session.hit(f32::from(l as i16), f32::from((l >> 16) as i16)),
         // A release may arrive between PeekMessage and dispatch. Let the
         // queued FINISH choose commit vs. cancel before tearing down the session.
@@ -1456,44 +1713,46 @@ fn handle(
             session.tick()?;
             return Ok(None);
         }
-        WM_TIMER => {
-            trace::event(
-                session.gesture,
-                "timer-commit",
-                &[("selected", session.selected.to_string())],
-            );
-            Some(session.selected)
-        }
+        // Only the hook can commit a keyboard selection. A timer observing
+        // Alt up may run before the matching FINISH command arrives.
+        WM_TIMER => return Ok(None),
         _ => None,
     };
-    let action = target
-        .and_then(|i| session.windows.get(i))
-        .and_then(|window| {
-            if window.hwnd == 0 {
-                Some(CommitAction::ShowDesktop {
-                    monitor: session.monitor,
-                })
-            } else if capture::live(window) {
-                // HWND/PID identity is verified again at commit time so a
-                // recycled handle never activates an unrelated window.
-                Some(CommitAction::Activate {
-                    hwnd: window.hwnd,
-                    pid: window.pid,
-                })
-            } else {
-                None
-            }
-        });
+    let action = if msg == FINISH && w == FINISH_CANCEL {
+        Some(SessionAction::Cancel)
+    } else {
+        target
+            .and_then(|i| session.windows.get(i))
+            .and_then(|window| {
+                if window.hwnd == 0 {
+                    Some(SessionAction::ShowDesktop {
+                        monitor: session.monitor,
+                        keyboard: msg != WM_LBUTTONUP,
+                    })
+                } else if capture::live(window) {
+                    // HWND/PID identity is verified again at commit time so a
+                    // recycled handle never activates an unrelated window.
+                    Some(SessionAction::Activate {
+                        hwnd: window.hwnd,
+                        pid: window.pid,
+                        keyboard: msg != WM_LBUTTONUP,
+                    })
+                } else {
+                    None
+                }
+            })
+    };
     if trace::enabled() {
         let mut fields = Vec::new();
         match &action {
-            Some(CommitAction::Activate { hwnd, pid }) => {
+            Some(SessionAction::Cancel) => fields.push(("kind", "cancel".to_owned())),
+            Some(SessionAction::Activate { hwnd, pid, .. }) => {
                 fields.push(("kind", "activate".to_owned()));
                 fields.push(("target", trace::hex(*hwnd)));
                 fields.push(("target_pid", pid.to_string()));
                 fields.extend(trace::window_fields(*hwnd));
             }
-            Some(CommitAction::ShowDesktop { monitor }) => {
+            Some(SessionAction::ShowDesktop { monitor, .. }) => {
                 fields.push(("kind", "desktop".to_owned()));
                 fields.push(("mon", trace::hex(*monitor)));
             }
@@ -1501,9 +1760,9 @@ fn handle(
         }
         trace::event(session.gesture, "finish-action", &fields);
     }
-    // A keyboard-active overlay must hand off foreground before SW_HIDE
-    // can select the previous application. Release the session borrow first.
-    if !matches!(action, Some(CommitAction::Activate { .. })) {
+    // Explicit cancellation and selection are handled by dispatch_command.
+    // Destruction itself does not issue any foreground activation request.
+    if action.is_none() {
         drop(slot.take());
     }
     Ok(action)
@@ -1684,15 +1943,53 @@ fn dispatch_command(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) {
         }
         result
     });
-    match result {
-        Ok(Some(CommitAction::Activate { hwnd, pid })) => {
-            let gesture =
-                SESSION.with_borrow(|slot| slot.as_ref().map_or(0, |session| session.gesture));
-            let mut session = SESSION.with_borrow_mut(Option::take);
-            retire(gesture);
-            if !current_activation_gesture(gesture) {
-                trace::gesture_event(gesture, "activation-stale-gesture", &[]);
-                drop(session);
+    let action = match result {
+        Ok(Some(action)) => action,
+        Err(error) => {
+            log::warn(format!("Alt+Tab overlay: {error}"));
+            return;
+        }
+        Ok(None) => return,
+    };
+    let Some(session) = SESSION.with_borrow_mut(Option::take) else {
+        return;
+    };
+    let gesture = session.gesture;
+    retire(gesture);
+    // The hook can start a new generation while the UI is processing an old
+    // command. Serialize the actual foreground transition with the input
+    // claim and revalidate the generation inside that reservation.
+    let Ok(_transition) = FOREGROUND_TRANSITION.try_lock() else {
+        trace::gesture_event(gesture, "activation-transition-busy", &[]);
+        return;
+    };
+    if !current_activation_gesture(gesture) {
+        trace::gesture_event(gesture, "activation-stale-gesture", &[]);
+        return;
+    }
+    match action {
+        SessionAction::Cancel => {
+            // SAFETY: querying foreground ownership on the overlay thread.
+            if unsafe { GetForegroundWindow() } as usize == session.keyboard.hwnd {
+                let (previous, pid) = session.keyboard.previous;
+                let result = tracker::activate_window_verified(previous, pid);
+                trace::event(
+                    gesture,
+                    "overlay-restore",
+                    &[("result", trace::activation_name(result).to_owned())],
+                );
+            }
+        }
+        SessionAction::Activate {
+            hwnd,
+            pid,
+            keyboard,
+        } => {
+            // SAFETY: query the live foreground immediately before the handoff.
+            let owned = unsafe { GetForegroundWindow() } as usize == session.keyboard.hwnd;
+            if keyboard && !owned {
+                trace::gesture_event(gesture, "activation-ownership-lost", &[]);
+                log::warn("Alt+Tab keyboard ownership was lost before activation.");
                 return;
             }
             if trace::enabled() {
@@ -1704,47 +2001,43 @@ fn dispatch_command(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) {
                 ));
                 fields.push(("active", ACTIVE.load(Ordering::Acquire).to_string()));
                 fields.push(("next", NEXT_GESTURE.load(Ordering::Acquire).to_string()));
+                fields.push(("keyboard_owned", owned.to_string()));
+                fields.push((
+                    "source",
+                    if keyboard { "keyboard" } else { "pointer" }.to_owned(),
+                ));
                 trace::event(gesture, "activation-handoff", &fields);
             }
             let (visual, result) =
                 super::genie::ActivationVisual::submit_switcher(hwnd, pid, gesture);
-            if matches!(
-                result,
-                tracker::Activation::Foreground | tracker::Activation::Requested
-            ) && let Some(session) = session.as_mut()
-            {
-                session.focus_on_close = FocusOnClose::HandedOff;
-            }
             drop(session);
             trace::gesture_event(
                 gesture,
                 "activation-outcome",
                 &[("result", trace::activation_name(result).to_owned())],
             );
-            match result {
-                tracker::Activation::Stale => {}
-                tracker::Activation::Denied
-                | tracker::Activation::Requested
-                | tracker::Activation::Foreground => {
-                    PENDING.set(Some(visual));
-                    if matches!(
-                        result,
-                        tracker::Activation::Foreground | tracker::Activation::Requested
-                    ) {
-                        on_foreground(0);
-                    } else {
-                        clear_pending_activation();
-                    }
-                }
+            if matches!(
+                result,
+                tracker::Activation::Foreground | tracker::Activation::Requested
+            ) {
+                PENDING.set(Some(visual));
+                on_foreground(0);
             }
         }
-        Ok(Some(CommitAction::ShowDesktop { monitor })) => {
+        SessionAction::ShowDesktop { monitor, keyboard } => {
+            // SAFETY: read-only foreground ownership check.
+            if keyboard && unsafe { GetForegroundWindow() } as usize != session.keyboard.hwnd {
+                trace::gesture_event(gesture, "activation-ownership-lost", &[]);
+                return;
+            }
+            drop(session);
+            if !current_activation_gesture(gesture) {
+                return;
+            }
             if !crate::dock::run::post_show_desktop_to_monitor(monitor) {
                 log::warn("Show Desktop has no live dock on the selected display.");
             }
         }
-        Err(error) => log::warn(format!("Alt+Tab overlay: {error}")),
-        Ok(None) => {}
     }
 }
 
@@ -1758,6 +2051,23 @@ mod tests {
         assert!(!activation_gesture_current(4, 5, 6));
         assert!(!activation_gesture_current(4, 0, 6));
         assert!(!activation_gesture_current(0, 0, 1));
+    }
+
+    #[test]
+    fn alt_release_requires_the_matching_windows_message_and_released_key_state() {
+        let release = AltRelease {
+            gesture: 7,
+            event_time: 123,
+            side: 2,
+        };
+        assert!(release.matches_message(123, 2, 0));
+        assert!(!release.matches_message(122, 2, 0));
+        assert!(!release.matches_message(123, 1, 0));
+        assert!(!release.matches_message(123, 2, 1));
+        assert!(!alt_release_ready(7, 6, false));
+        assert!(!alt_release_ready(7, 7, true));
+        assert!(alt_release_ready(7, 7, false));
+        assert!(!alt_release_ready(0, 0, false));
     }
 
     #[test]
