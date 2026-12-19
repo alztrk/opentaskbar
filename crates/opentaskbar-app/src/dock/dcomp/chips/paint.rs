@@ -3949,14 +3949,13 @@ impl DcompEngine {
                                     px[1] = ((u32::from(px[1]) * a + 127) / 255) as u8;
                                     px[2] = ((u32::from(px[2]) * a + 127) / 255) as u8;
                                 }
-                                let props = D2D1_BITMAP_PROPERTIES1 {
+                                let props = windows::Win32::Graphics::Direct2D::D2D1_BITMAP_PROPERTIES {
                                     pixelFormat: D2D1_PIXEL_FORMAT {
                                         format: DXGI_FORMAT_B8G8R8A8_UNORM,
                                         alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
                                     },
                                     dpiX: 96.0,
                                     dpiY: 96.0,
-                                    ..Default::default()
                                 };
                                 if let Ok(bitmap) = dc.CreateBitmap(
                                     D2D_SIZE_U { width: *bw, height: *bh },
@@ -3968,8 +3967,7 @@ impl DcompEngine {
                                         &bitmap,
                                         Some(&dest),
                                         1.0,
-                                        D2D1_INTERPOLATION_MODE_LINEAR,
-                                        None,
+                                        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
                                         None,
                                     );
                                     drew = true;
@@ -6455,7 +6453,9 @@ fn screen_time_pill_renders_in_both_themes() {
                 1.0,
                 ChipChrome::FrostedPill,
                 &ChipPaintData::Live,
-                DcompEngine::preview_pixels,
+                |engine, width, height, paint| {
+                    engine.preview_pixels(width, height, &mut |dc| paint(dc))
+                },
             )
             .expect("render screen time pill");
         assert!(image.pixels().any(|p| p[3] > 200));
