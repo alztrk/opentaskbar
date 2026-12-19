@@ -229,7 +229,7 @@ thread_local! {
     /// matching UP is swallowed. Alt DOWN/UP are always passed to Windows.
     static CONSUMED_TAB_DOWN: Cell<u8> = const { Cell::new(0) };
     static INPUT_WINDOW: Cell<HWND> = const { Cell::new(null_mut()) };
-    static NATIVE_GESTURE: Cell<bool> = const { Cell::new(false) };
+    static NATIVE_GESTURE: Cell<usize> = const { Cell::new(0) };
     static RELEASED_GESTURE: Cell<Option<AltRelease>> = const { Cell::new(None) };
     static DISPATCHING: Cell<bool> = const { Cell::new(false) };
     static DEFERRED: RefCell<VecDeque<(HWND, u32, WPARAM, LPARAM)>> = const { RefCell::new(VecDeque::new()) };
@@ -502,6 +502,7 @@ fn begin_gesture() -> usize {
 // gesture with Windows. No synchronous send to the rendering thread is needed.
 fn claim_keyboard(gesture: usize) -> bool {
     let Ok(_transition) = FOREGROUND_TRANSITION.try_lock() else {
+        trace::event(gesture, "keyboard-claim-busy", &[]);
         return false;
     };
     let input = INPUT_WINDOW.get();
@@ -547,6 +548,7 @@ fn claim_keyboard(gesture: usize) -> bool {
             let mut fields = trace::foreground_fields();
             fields.extend(trace::input_fields());
             fields.push(("input_hwnd", trace::hex(input as usize)));
+            fields.push(("prepared", prepared.to_string()));
             fields.push(("accepted", accepted.to_string()));
             fields.push(("verified", verified.to_string()));
             fields.push(("focused", focused.to_string()));
@@ -639,6 +641,11 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
         let key = event.vkCode as u16;
         let gesture = ACTIVE.load(Ordering::Acquire);
         let active = gesture != 0;
+        let trace_gesture = if active {
+            gesture
+        } else {
+            NATIVE_GESTURE.get()
+        };
         let alt = event.flags & LLKHF_ALTDOWN != 0;
         let up = event.flags & LLKHF_UP != 0;
         let is_menu = matches!(key, VK_LMENU | VK_RMENU | VK_MENU);
@@ -678,7 +685,7 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
                 "injected",
                 u8::from(event.flags & LLKHF_INJECTED != 0).to_string(),
             ));
-            trace::event(gesture, "tab", &fields);
+            trace::event(trace_gesture, "tab", &fields);
         }
         if up {
             if key == VK_TAB && CONSUMED_TAB_DOWN.with(|slot| slot.get() & tab_source != 0) {
@@ -688,7 +695,7 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
                 return 1;
             }
             if alt_released {
-                NATIVE_GESTURE.set(false);
+                let native_gesture = NATIVE_GESTURE.replace(0);
                 if active {
                     RELEASED_GESTURE.set(Some(AltRelease {
                         gesture,
@@ -714,7 +721,10 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
                     fields.push(("flags", format!("{:#x}", event.flags)));
                     fields.push(("vk", key.to_string()));
                     fields.push(("event_time", event.time.to_string()));
-                    trace::event(gesture, "alt-up", &fields);
+                    trace::event(trace_gesture, "alt-up", &fields);
+                }
+                if native_gesture != 0 {
+                    trace::end_gesture();
                 }
                 if active {
                     retire(gesture);
@@ -748,7 +758,7 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
         } else if event.flags & LLKHF_INJECTED == 0
             && alt
             && (active || key == VK_TAB)
-            && !NATIVE_GESTURE.get()
+            && NATIVE_GESTURE.get() == 0
         {
             let blocked = down(VK_CONTROL) || down(VK_LWIN) || down(VK_RWIN);
             let action = if active && key == VK_F4 && !blocked {
@@ -775,9 +785,11 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
                         || NEXT_GESTURE.load(Ordering::Acquire) != owner.wrapping_add(1)
                     {
                         clear_keyboard(INPUT_WINDOW.get(), owner);
-                        log::warn("Alt+Tab keyboard ownership denied; Windows owns this gesture.");
+                        log::warn(
+                            "Alt+Tab keyboard ownership unavailable; Windows owns this gesture.",
+                        );
                         trace::event(owner, "native-gesture", &[]);
-                        NATIVE_GESTURE.set(true);
+                        NATIVE_GESTURE.set(owner);
                         CONSUMED_TAB_DOWN.with(|slot| slot.set(slot.get() & !tab_source));
                         trace::end_gesture();
                         // SAFETY: the original Tab and its release go to Windows.
@@ -804,7 +816,12 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
                 if !active {
                     retire(owner);
                     clear_keyboard(INPUT_WINDOW.get(), owner);
-                    NATIVE_GESTURE.set(true);
+                    NATIVE_GESTURE.set(owner);
+                    trace::event(
+                        owner,
+                        "native-gesture",
+                        &[("reason", "post-failed".to_owned())],
+                    );
                 }
             } else if active
                 && !matches!(
