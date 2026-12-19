@@ -35,8 +35,7 @@ fn dock_layout_changed(
     let new = resolve_dock_monitors(current, settings);
     old.len() != new.len()
         || old.iter().any(|(old, old_main)| {
-            let Some((new, new_main)) = new.iter().find(|(new, _)| new.handle == old.handle)
-            else {
+            let Some((new, new_main)) = new.iter().find(|(new, _)| new.handle == old.handle) else {
                 return true;
             };
             old_main != new_main
