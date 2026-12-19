@@ -419,9 +419,11 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
                 }
                 if finished {
                     retire(gesture);
-                    // The gesture owns its terminating key: keep Alt-up from
-                    // reaching the background app as a bare menu key.
-                    return 1;
+                    // We forwarded the physical Alt-down. Forward its matching
+                    // Alt-up too: swallowing only the release can strand the
+                    // foreground thread's keyboard/menu state and interfere
+                    // with subsequent input and foreground handoffs.
+                    // FINISH is already queued with the gesture ID.
                 }
             }
         } else if active && alt && key == VK_TAB {
