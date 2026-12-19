@@ -888,7 +888,8 @@ fn inject_chord(keys: &[u16]) -> bool {
     }
 
     if !ok {
-        release_held_keys();
+        // send_chord already holds CHORD_INJECTION.
+        release_held_keys_locked();
     }
     ok
 }
@@ -923,6 +924,11 @@ fn schedule_chord<const N: usize>(keys: [u16; N]) -> bool {
 /// leave Win/Ctrl/Alt stuck down. Safe to call repeatedly: a second call with
 /// nothing held is a no-op.
 pub fn release_held_keys() {
+    // Session lock/unlock may race a worker sending a chord. Never drain
+    // that worker's in-flight keys before its own matching key-ups.
+    let _injection = CHORD_INJECTION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     release_held_keys_locked();
 }
 
