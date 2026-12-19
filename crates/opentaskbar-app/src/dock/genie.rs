@@ -2765,6 +2765,7 @@ impl DockState {
         pid: u32,
         slot_index: Option<usize>,
     ) -> bool {
+        super::alt_tab_3d::cancel_pending_visual();
         let window = Window { hwnd, pid };
         if !window.live() {
             return false;
@@ -2793,6 +2794,7 @@ impl DockState {
         pid: u32,
         slot_index: Option<usize>,
     ) -> bool {
+        super::alt_tab_3d::cancel_pending_visual();
         let idx = slot_index.or_else(|| self.find_slot_index_for_hwnd(hwnd));
         if let Some(idx) = idx {
             return self.activate_dock_windows(idx, &[(hwnd, pid)]);
@@ -2812,6 +2814,7 @@ impl DockState {
         pid: u32,
         slot_index: Option<usize>,
     ) -> bool {
+        super::alt_tab_3d::cancel_pending_visual();
         let window = Window { hwnd, pid };
         if !window.live() {
             return false;
@@ -2857,6 +2860,7 @@ impl DockState {
     }
 
     pub(super) fn activate_dock_windows(&mut self, index: usize, windows: &[(usize, u32)]) -> bool {
+        super::alt_tab_3d::cancel_pending_visual();
         use super::tracker::WindowIntent;
         if windows.is_empty() && self.activate_existing_on_other_monitor(index) {
             return true;
