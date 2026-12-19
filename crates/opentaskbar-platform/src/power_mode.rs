@@ -732,19 +732,56 @@ fn query_power_source() -> (bool, bool, PowerSource) {
     (true, has_battery, source)
 }
 
-fn query_active_plan() -> Option<Guid128> {
-    let mut active_ptr: *mut GUID = std::ptr::null_mut();
-    // SAFETY: `PowerGetActiveScheme` writes an OS-allocated `GUID` pointer which we copy and
-    // release via `LocalFree` before returning.
-    unsafe {
-        let rc = PowerGetActiveScheme(std::ptr::null_mut(), &raw mut active_ptr);
-        if rc != ERROR_SUCCESS || active_ptr.is_null() {
+/// Owns the fixed local allocation returned by PowerGetActiveScheme.
+struct ActiveScheme(std::ptr::NonNull<GUID>);
+
+impl ActiveScheme {
+    fn id(&self) -> Option<Guid128> {
+        let ptr = self.0.as_ptr();
+        // SAFETY: the allocation is live until this guard is dropped.
+        let bytes = unsafe { windows_sys::Win32::System::Memory::LocalSize(ptr.cast()) };
+        if bytes < size_of::<GUID>() || !ptr.is_aligned() {
             return None;
         }
-        let guid = Guid128::from_sys_guid(*active_ptr);
-        let _ = LocalFree(active_ptr.cast());
-        Some(guid)
+        // SAFETY: a successful query initializes one GUID. The checked allocation
+        // is exclusively owned here. Only the copied value escapes this borrow.
+        let scheme = unsafe { std::slice::from_raw_parts(ptr.cast_const(), 1) };
+        scheme.first().copied().map(Guid128::from_sys_guid)
     }
+}
+
+impl Drop for ActiveScheme {
+    fn drop(&mut self) {
+        // SAFETY: PowerGetActiveScheme transfers one LocalFree allocation to us.
+        unsafe {
+            LocalFree(self.0.as_ptr().cast());
+        }
+    }
+}
+
+fn query_active_plan() -> Option<Guid128> {
+    let mut ptr = std::ptr::null_mut();
+    // SAFETY: the out parameter points to writable storage for one pointer.
+    let rc = unsafe { PowerGetActiveScheme(std::ptr::null_mut(), &raw mut ptr) };
+    if rc != ERROR_SUCCESS {
+        return None;
+    }
+    ActiveScheme(std::ptr::NonNull::new(ptr)?).id()
+}
+
+fn decode_power_text(buf: &[u8], bytes: u32) -> Option<String> {
+    let data = buf.get(..bytes as usize)?;
+    let (pairs, remainder) = data.as_chunks::<2>();
+    if pairs.is_empty() || !remainder.is_empty() {
+        return None;
+    }
+    let units: Vec<_> = pairs
+        .iter()
+        .map(|p| u16::from_le_bytes(*p))
+        .take_while(|&unit| unit != 0)
+        .collect();
+    let text = String::from_utf16_lossy(&units).trim().to_owned();
+    (!text.is_empty()).then_some(text)
 }
 
 fn read_plan_friendly_name(guid: &GUID) -> Option<String> {
@@ -778,18 +815,7 @@ fn read_plan_friendly_name(guid: &GUID) -> Option<String> {
     if rc2 != ERROR_SUCCESS {
         return None;
     }
-    let byte_len = (needed as usize).min(buf.len());
-    let units: Vec<u16> = buf[..byte_len]
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| u16::from_le_bytes(*pair))
-        .collect();
-    let trimmed_len = units.iter().position(|&c| c == 0).unwrap_or(units.len());
-    let text = String::from_utf16_lossy(&units[..trimmed_len])
-        .trim()
-        .to_owned();
-    (!text.is_empty()).then_some(text)
+    decode_power_text(&buf, needed)
 }
 
 fn enumerate_plans(active_plan: Option<Guid128>) -> Vec<PowerPlan> {
@@ -921,14 +947,10 @@ fn read_hklm_overlay_guid(value_name: &str) -> Option<Guid128> {
         if rc != ERROR_SUCCESS {
             return None;
         }
-        let units: Vec<u16> = buf[..(bytes as usize).min(buf.len())]
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|p| u16::from_le_bytes(*p))
-            .collect();
-        let len = units.iter().position(|&c| c == 0).unwrap_or(units.len());
-        let text = String::from_utf16_lossy(&units[..len]);
+        if kind != REG_SZ {
+            return None;
+        }
+        let text = decode_power_text(&buf, bytes)?;
         Guid128::parse_str(&text)
     }
 }
@@ -1102,22 +1124,21 @@ impl PowerModeWatcher {
 
 impl Drop for PowerModeWatcher {
     fn drop(&mut self) {
-        if !self.effective_handle.is_null() {
-            if let Some(unregister) = PowrprofOverlayApi::load().unregister_effective {
-                // SAFETY: `effective_handle` came from `register_effective`; unregister blocks
-                // until any in-flight callback finishes before returning.
-                unsafe {
-                    let _ = unregister(self.effective_handle.cast_const());
-                }
-            }
-            self.effective_handle = std::ptr::null_mut();
+        // SAFETY: the watcher owns the registered context until callbacks drain.
+        if let Some(signal) = unsafe { self.signal_ptr.as_ref() } {
+            signal.armed.store(false, Ordering::Release);
         }
-        if !self.signal_ptr.is_null() {
-            // SAFETY: Callback has been unregistered above, so we hold exclusive ownership.
-            unsafe {
-                drop(Box::from_raw(self.signal_ptr));
-            }
-            self.signal_ptr = std::ptr::null_mut();
+        // If unregister fails the OS may still invoke the callback. Keep its
+        // disarmed context alive in that case, even after the watcher is gone.
+        if !self.effective_handle.is_null()
+            && let Some(unregister) = PowrprofOverlayApi::load().unregister_effective
+            // SAFETY: this is the live handle returned by registration.
+            && unsafe { unregister(self.effective_handle.cast_const()) } >= 0
+            && !self.signal_ptr.is_null()
+        {
+            // SAFETY: successful unregistration drains callbacks, returning
+            // exclusive ownership of the original Box to this watcher.
+            unsafe { drop(Box::from_raw(self.signal_ptr)) };
         }
         for handle in self.setting_handles.drain(..) {
             // SAFETY: Each handle came from `RegisterPowerSettingNotification`.
@@ -1146,6 +1167,30 @@ mod tests {
             PowerMode::from_overlay_guid(GUID_PLAN_BALANCED),
             PowerMode::Balanced
         );
+    }
+
+    #[test]
+    fn active_scheme_copies_the_guid_before_releasing_the_allocation() {
+        use windows_sys::Win32::System::Memory::{LMEM_FIXED, LocalAlloc};
+        let id = {
+            // SAFETY: allocate and initialize a fixed local GUID just as the API does.
+            let ptr = unsafe { LocalAlloc(LMEM_FIXED, size_of::<GUID>()) }.cast::<GUID>();
+            let scheme = ActiveScheme(std::ptr::NonNull::new(ptr).unwrap());
+            // SAFETY: the live fixed allocation holds exactly one GUID.
+            unsafe { ptr.write(GUID_PLAN_BALANCED.to_sys_guid()) };
+            scheme.id()
+        };
+        assert_eq!(id, Some(GUID_PLAN_BALANCED));
+    }
+
+    #[test]
+    fn power_text_checks_the_returned_length_before_decoding() {
+        let data = [65, 0, 0, 0, 66, 0];
+        assert_eq!(decode_power_text(&data, 6).as_deref(), Some("A"));
+        assert_eq!(decode_power_text(&data, 2).as_deref(), Some("A"));
+        for bytes in [0, 1, 3, 8, u32::MAX] {
+            assert_eq!(decode_power_text(&data, bytes), None);
+        }
     }
 
     #[test]
