@@ -275,7 +275,8 @@ fn vertical_widget_summary(
         } => (
             WidgetIcon::Glyph(crate::widgets::weather_icon_glyph_at(
                 *kind,
-                spec.atmosphere().is_some_and(SurfaceAtmosphere::is_clear_night),
+                spec.atmosphere()
+                    .is_some_and(SurfaceAtmosphere::is_clear_night),
             )),
             *icon_color,
         ),
