@@ -2895,7 +2895,7 @@ impl DockState {
                 Window { hwnd, pid },
                 point,
                 edge,
-                minimize,
+                true,
                 true,
                 Some(minimize),
             )
