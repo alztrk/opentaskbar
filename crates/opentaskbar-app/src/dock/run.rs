@@ -1284,7 +1284,7 @@ fn send_win_inputs(inputs: &[INPUT]) -> usize {
     }
 }
 
-fn inject_fn replayed_win_bit(vk_code: u16) -> u8 {
+fn replayed_win_bit(vk_code: u16) -> u8 {
     match vk_code {
         VK_LWIN => 1,
         VK_RWIN => 2,
@@ -1333,7 +1333,7 @@ fn drain_replayed_win_down() {
     release_replayed_win_down(VK_RWIN);
 }
 
-s a complete Win tap in one `SendInput` batch, so the down and up stay
+/// Injects a complete Win tap in one `SendInput` batch, so the down and up stay
 /// adjacent in the input stream and the down can never be split from its up.
 fn inject_win_tap(vk_code: u16) {
     let inputs = [win_input(vk_code, false), win_input(vk_code, true)];
