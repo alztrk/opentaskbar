@@ -1186,9 +1186,12 @@ pub fn resolve_window_intent(
     let mut candidates = live;
     let target = candidates
         .find(|&(hwnd, _)| matches_fg(hwnd))
-        .and_then(|_| candidates.next())
+        .map(|_| candidates.next().unwrap_or(first))
         .unwrap_or(first);
-    Some(WindowIntent::Activate { hwnd: target.0, pid: target.1 })
+    Some(WindowIntent::Activate {
+        hwnd: target.0,
+        pid: target.1,
+    })
 }
 
 /// Execute an already resolved intent without selecting another window.
