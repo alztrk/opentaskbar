@@ -33,6 +33,19 @@ pub fn note_up(vk: u16) {
     }
 }
 
+/// Snapshot the keys still owned by our synthetic chords, in release order.
+/// Unlike `release_all`, a failed SendInput UP leaves its ownership recorded
+/// so a later cleanup attempt can retry. Called only under CHORD_INJECTION.
+pub fn held_for_release() -> Vec<u16> {
+    HELD_KEYS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .rev()
+        .copied()
+        .collect()
+}
+
 /// Drains and returns every still-held key, in the original press order.
 /// Callers inject a `KEYEVENTF_KEYUP` for each returned key. A second call
 /// returns an empty vector, which makes this safe to use as a finally path.
