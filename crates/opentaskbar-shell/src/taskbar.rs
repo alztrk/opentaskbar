@@ -855,6 +855,16 @@ pub(crate) fn send_chord(keys: &[u16]) -> bool {
     if CHORDS_STOPPED.load(Ordering::Acquire) {
         return false;
     }
+    // A prior failed synthetic UP is still owned. Release it before another
+    // chord can generate a duplicate DOWN, or decline this shortcut if UIPI
+    // continues to reject the release.
+    if modifiers::held_count() != 0 {
+        release_held_keys_locked();
+        if modifiers::held_count() != 0 {
+            log::warn("Deferring shell chord: a synthetic key-up is still pending.");
+            return false;
+        }
+    }
     inject_chord(keys)
 }
 
@@ -945,16 +955,22 @@ pub fn release_held_keys_for_shutdown() {
 }
 
 fn release_held_keys_locked() {
-    let held = modifiers::release_all();
+    // Keep unsuccessful releases in the ledger. Taking the whole Vec before
+    // SendInput discarded exactly the failed UP needed on the next cleanup.
+    let held = modifiers::held_for_release();
     if !held.is_empty() {
         log::info(format!(
-            "Releasing {} synthetic shell modifier key(s).",
+            "Releasing {} synthetic shell key(s).",
             held.len()
         ));
     }
     for vk in held {
-        if !send_key(vk, true) {
-            log::warn(format!("Could not release synthetic modifier 0x{vk:02X}."));
+        if send_key(vk, true) {
+            modifiers::note_up(vk);
+        } else {
+            log::warn(format!(
+                "Could not release owned synthetic key 0x{vk:02X}; retaining for retry."
+            ));
         }
     }
 }
