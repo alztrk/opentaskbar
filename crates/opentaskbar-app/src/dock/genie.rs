@@ -3041,32 +3041,6 @@ impl DockState {
     ) -> bool {
         let now = Instant::now();
         let minimized = window.minimized();
-        // Coalesce the same intent only. A restore during minimize or a new
-        // toggle after the target became foreground supersedes the flight.
-        if let Some(transition) = &self.genie
-            && transition.window == window
-            && now.duration_since(transition.started) < TRANSITION_TIMEOUT
-        {
-            match transition.stage {
-                Stage::AwaitingActivation { .. } if minimized => return true,
-                Stage::Capturing {
-                    close_after: false, ..
-                }
-                | Stage::Minimizing { .. }
-                    if !minimized && allow_minimize =>
-                {
-                    return true;
-                }
-                Stage::CapturingRestore { .. } | Stage::Restoring { .. }
-                    if !allow_minimize
-                        && !minimized
-                        && foreground_for_target(window.hwnd) == window.hwnd =>
-                {
-                    return true;
-                }
-                _ => {}
-            }
-        }
         let dock_hwnd = self.hwnd;
         let last_foreground = self.keyboard_target_hwnd;
         let action = match resolved_minimize {
@@ -3086,6 +3060,37 @@ impl DockState {
         };
         if action == GenieAction::Minimize && !allow_minimize {
             return false;
+        }
+        // Compare the new resolved action with the *existing* animation before
+        // coalescing it. A background Activate after an in-flight Minimize must
+        // supersede that Minimize, even if the target is not yet IsIconic.
+        if let Some(transition) = &self.genie
+            && transition.window == window
+            && now.duration_since(transition.started) < TRANSITION_TIMEOUT
+        {
+            match transition.stage {
+                Stage::AwaitingActivation { .. }
+                    if action != GenieAction::Minimize && minimized =>
+                {
+                    return true;
+                }
+                Stage::Capturing {
+                    close_after: false, ..
+                }
+                | Stage::Minimizing { .. }
+                    if action == GenieAction::Minimize && !minimized =>
+                {
+                    return true;
+                }
+                Stage::CapturingRestore { .. } | Stage::Restoring { .. }
+                    if action != GenieAction::Minimize
+                        && !minimized
+                        && foreground_for_target(window.hwnd) == window.hwnd =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
         }
         // Track any previously-minimizing window we are about to finish via
         // `cancel_genie(true)` so its async `SW_MINIMIZE` focus transfer is
