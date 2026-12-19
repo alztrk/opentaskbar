@@ -1305,6 +1305,17 @@ fn inject_win_tap(vk_code: u16) {
             "Win-key tap SendInput sent {sent} of {} events (vk=0x{vk_code:02X}).",
             inputs.len()
         ));
+        if sent == 1 {
+            // Only our synthetic DOWN was delivered. The physical UP was
+            // swallowed by the hook, so attempt to balance that owned DOWN
+            // before leaving the callback. Never release a physical key.
+            let released = send_win_inputs(&[win_input(vk_code, true)]);
+            if released != 1 {
+                opentaskbar_core::log::warn(format!(
+                    "Could not balance partially injected Win tap (vk=0x{vk_code:02X})."
+                ));
+            }
+        }
     }
 }
 
