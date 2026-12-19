@@ -1500,12 +1500,21 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
             BUFFERED_WIN_KEY.with(|slot| slot.set(buffered_state));
             match action {
                 WinTapAction::SwallowUpToggle => {
-                    LAST_WIN_REVEAL_POST.with(|slot| slot.set(Some(now)));
-                    // One reveal + one toggle, then `return 1` before
-                    // the gated branch below: neither message double-posts.
+                    // The original physical DOWN was swallowed. If the
+                    // owning dock cannot accept the toggle, replay a complete
+                    // native tap rather than silently swallowing the gesture.
+                    let mut posted = false;
                     if let Ok(list) = ACTIVE_DOCK_HWNDS.try_lock() {
                         for hwnd in list.iter() {
-                            if *hwnd != 0 {
+                            if *hwnd != 0
+                                && (buffered.monitor == 0
+                                    || unsafe {
+                                        MonitorFromWindow(
+                                            *hwnd as HWND,
+                                            MONITOR_DEFAULTTONEAREST,
+                                        ) as usize
+                                    } == buffered.monitor)
+                            {
                                 unsafe {
                                     let _ = PostMessageW(
                                         *hwnd as HWND,
@@ -1513,22 +1522,33 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
                                         buffered.monitor,
                                         0,
                                     );
-                                    let _ = PostMessageW(
+                                    if PostMessageW(
                                         *hwnd as HWND,
                                         WM_APP_WINKEY_START_TOGGLE,
                                         buffered.monitor,
                                         0,
-                                    );
+                                    ) != 0
+                                    {
+                                        posted = true;
+                                    }
                                 }
                             }
                         }
+                    }
+                    if posted {
+                        LAST_WIN_REVEAL_POST.with(|slot| slot.set(Some(now)));
+                    } else {
+                        inject_win_tap(buffered.vk_code as u16);
+                        opentaskbar_core::log::warn(
+                            "Win-key toggle could not be queued; replayed native tap.",
+                        );
                     }
                     WIN_COMBO_CONSUMED.with(|flag| flag.set(false));
                     opentaskbar_core::log::result(
                         "WinKeyStartToggle",
                         "swallowed-keyup",
-                        true,
-                        true,
+                        posted,
+                        posted,
                         &[("monitor", format!("{:#x}", buffered.monitor))],
                     );
                     return 1;
@@ -1633,14 +1653,18 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
             && (win_down || buffered_at_entry.is_some())
             && let Some(slot_idx) = shortcut
         {
-            WIN_COMBO_CONSUMED.with(|flag| flag.set(true));
             let shift_held = isize::from(shift_down < 0);
             let primary = ACTIVE_DOCK_HWNDS
                 .try_lock()
                 .ok()
                 .and_then(|list| list.first().copied())
                 .unwrap_or(0);
-            if primary != 0 {
+            if primary != 0
+                && unsafe {
+                    PostMessageW(primary as HWND, WM_APP_WIN_SLOT, slot_idx, shift_held) != 0
+                }
+            {
+                WIN_COMBO_CONSUMED.with(|flag| flag.set(true));
                 // Inject a harmless unassigned key so releasing `Win` after we swallow
                 // the digit does not cause Windows to open the Start menu.
                 // SAFETY: `VK_WIN_COMBO_MASK` is an unassigned VK; injected events are
@@ -1648,7 +1672,6 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
                 unsafe {
                     keybd_event(VK_WIN_COMBO_MASK, 0, 0, 0);
                     keybd_event(VK_WIN_COMBO_MASK, 0, KEYEVENTF_KEYUP_FLAG, 0);
-                    let _ = PostMessageW(primary as HWND, WM_APP_WIN_SLOT, slot_idx, shift_held);
                 }
                 return 1;
             }
