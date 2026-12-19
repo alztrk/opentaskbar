@@ -99,7 +99,9 @@ const OVERLAY_IDLE_LIMIT: Duration = Duration::from_secs(30);
 static ACTIVATION_GENERATION: AtomicUsize = AtomicUsize::new(0);
 
 fn supersede_activation() -> usize {
-    ACTIVATION_GENERATION.fetch_add(1, Ordering::AcqRel).wrapping_add(1)
+    ACTIVATION_GENERATION
+        .fetch_add(1, Ordering::AcqRel)
+        .wrapping_add(1)
 }
 
 static CAPTURE_SLOTS: Mutex<CaptureSlots> = Mutex::new(CaptureSlots::new());
@@ -2881,7 +2883,8 @@ impl DockState {
         if windows.is_empty() && self.activate_existing_on_other_monitor(index) {
             return true;
         }
-        let Some(intent) = super::tracker::resolve_window_intent(windows, self.keyboard_target_hwnd)
+        let Some(intent) =
+            super::tracker::resolve_window_intent(windows, self.keyboard_target_hwnd)
         else {
             return false;
         };
