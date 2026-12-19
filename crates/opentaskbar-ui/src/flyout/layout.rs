@@ -1790,6 +1790,7 @@ pub fn block_height_px_for_width(block: &FlyoutBlock, dpi: f32, content_w: i32) 
         FlyoutBlock::ScreenTimePanel(panel) => {
             screen_time_layout_metrics(panel, dpi, content_w).total_h
         }
+        FlyoutBlock::PowerModePanel(panel) => power_mode_panel_height_px(panel, content_w, dpi),
     }
 }
 
@@ -2895,6 +2896,9 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                     ));
                 }
                 y += m.total_h;
+            }
+            FlyoutBlock::PowerModePanel(panel) => {
+                y += layout_power_mode_panel(panel, pad, content_w, y, dpi, &mut targets);
             }
         }
     }
