@@ -32,10 +32,10 @@ thread_local! {
     /// `layout::win_tap_decide`); cleared when its keyup is answered.
     static BUFFERED_WIN_KEY: std::cell::Cell<Option<BufferedWinKey>> =
         const { std::cell::Cell::new(None) };
-    /// A Win DOWN that our hook successfully injected after swallowing the
-    /// physical DOWN. Only that exact synthetic press can be released here.
-    static REPLAYED_WIN_DOWN: std::cell::Cell<Option<u16>> =
-        const { std::cell::Cell::new(None) };
+    /// Bit 0/1: synthetic LWIN/RWIN DOWN successfully injected by this hook.
+    /// Record both sides independently; never overwrite an unreleased side.
+    static REPLAYED_WIN_DOWN: std::cell::Cell<u8> =
+        const { std::cell::Cell::new(0) };
     /// Debounce stamp for `WM_APP_WINKEY_REVEAL` (~120 ms) so Win-key spam doesn't stutter.
     static LAST_WIN_REVEAL_POST: std::cell::Cell<Option<Instant>> =
         const { std::cell::Cell::new(None) };
@@ -1284,9 +1284,26 @@ fn send_win_inputs(inputs: &[INPUT]) -> usize {
     }
 }
 
+fn inject_fn replayed_win_bit(vk_code: u16) -> u8 {
+    match vk_code {
+        VK_LWIN => 1,
+        VK_RWIN => 2,
+        _ => 0,
+    }
+}
+
 fn inject_win_key_down(vk_code: u16) {
+    let bit = replayed_win_bit(vk_code);
+    if bit == 0 {
+        return;
+    }
+    // Never send another DOWN while the earlier injected press is still
+    // owned. A failed UP must remain recorded for the shutdown drain.
+    if REPLAYED_WIN_DOWN.with(|held| held.get() & bit != 0) {
+        return;
+    }
     if send_win_inputs(&[win_input(vk_code, false)]) == 1 {
-        REPLAYED_WIN_DOWN.with(|held| held.set(Some(vk_code)));
+        REPLAYED_WIN_DOWN.with(|held| held.set(held.get() | bit));
     } else {
         opentaskbar_core::log::warn(format!(
             "Could not replay swallowed Win DOWN (vk=0x{vk_code:02X})."
@@ -1294,15 +1311,14 @@ fn inject_win_key_down(vk_code: u16) {
     }
 }
 
-/// Finish only a Win DOWN this hook actually injected. The physical UP was
-/// never paired with the swallowed physical DOWN, so consume that UP and
-/// inject our own matching UP in the same synthetic input stream.
+/// Finish only the synthetic Win DOWN actually injected by this hook.
 fn release_replayed_win_down(vk_code: u16) {
-    if !REPLAYED_WIN_DOWN.with(|held| held.get() == Some(vk_code)) {
+    let bit = replayed_win_bit(vk_code);
+    if bit == 0 || !REPLAYED_WIN_DOWN.with(|held| held.get() & bit != 0) {
         return;
     }
     if send_win_inputs(&[win_input(vk_code, true)]) == 1 {
-        REPLAYED_WIN_DOWN.with(|held| held.set(None));
+        REPLAYED_WIN_DOWN.with(|held| held.set(held.get() & !bit));
     } else {
         opentaskbar_core::log::warn(format!(
             "Could not release owned replayed Win DOWN (vk=0x{vk_code:02X})."
@@ -1310,15 +1326,14 @@ fn release_replayed_win_down(vk_code: u16) {
     }
 }
 
-/// A hook setting change or shutdown must not discard the ledger while an
-/// injected Win DOWN remains logically held.
+/// A hook setting change or shutdown must drain both independently owned
+/// synthetic Win presses, without releasing physical modifier keys.
 fn drain_replayed_win_down() {
-    if let Some(vk_code) = REPLAYED_WIN_DOWN.with(std::cell::Cell::get) {
-        release_replayed_win_down(vk_code);
-    }
+    release_replayed_win_down(VK_LWIN);
+    release_replayed_win_down(VK_RWIN);
 }
 
-/// Replays a complete Win tap in one `SendInput` batch, so the down and up stay
+s a complete Win tap in one `SendInput` batch, so the down and up stay
 /// adjacent in the input stream and the down can never be split from its up.
 fn inject_win_tap(vk_code: u16) {
     let inputs = [win_input(vk_code, false), win_input(vk_code, true)];
@@ -1334,7 +1349,7 @@ fn inject_win_tap(vk_code: u16) {
             // before leaving the callback. Never release a physical key.
             let released = send_win_inputs(&[win_input(vk_code, true)]);
             if released != 1 {
-                REPLAYED_WIN_DOWN.with(|held| held.set(Some(vk_code)));
+                REPLAYED_WIN_DOWN.with(|held| held.set(held.get() | replayed_win_bit(vk_code)));
                 opentaskbar_core::log::warn(format!(
                     "Could not balance partially injected Win tap (vk=0x{vk_code:02X})."
                 ));
