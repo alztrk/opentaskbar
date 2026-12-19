@@ -6225,7 +6225,9 @@ fn power_mode_pill_renders_all_modes_and_themes_with_distinct_gauges() {
                     1.0,
                     ChipChrome::FrostedPill,
                     data,
-                    DcompEngine::preview_pixels,
+                    |engine, width, height, paint| {
+                        engine.preview_pixels(width, height, &mut |dc| paint(dc))
+                    },
                 )
                 .expect("power mode pill render"),
         )
