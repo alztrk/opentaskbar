@@ -959,10 +959,7 @@ fn release_held_keys_locked() {
     // SendInput discarded exactly the failed UP needed on the next cleanup.
     let held = modifiers::held_for_release();
     if !held.is_empty() {
-        log::info(format!(
-            "Releasing {} synthetic shell key(s).",
-            held.len()
-        ));
+        log::info(format!("Releasing {} synthetic shell key(s).", held.len()));
     }
     for vk in held {
         if send_key(vk, true) {
