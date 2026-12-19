@@ -1509,10 +1509,8 @@ pub unsafe extern "system" fn win_key_hook(code: i32, wparam: WPARAM, lparam: LP
                             if *hwnd != 0
                                 && (buffered.monitor == 0
                                     || unsafe {
-                                        MonitorFromWindow(
-                                            *hwnd as HWND,
-                                            MONITOR_DEFAULTTONEAREST,
-                                        ) as usize
+                                        MonitorFromWindow(*hwnd as HWND, MONITOR_DEFAULTTONEAREST)
+                                            as usize
                                     } == buffered.monitor)
                             {
                                 unsafe {
