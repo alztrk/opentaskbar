@@ -206,7 +206,10 @@
     "SettingDescMarketsPrimarySymbol": "Symbole épinglé sur la puce Marchés. Faites un clic molette pour parcourir les cinq symboles.",
     "SettingDescKickChannels": "Noms de chaînes Kick séparés par des virgules à surveiller pour les directs et abonnés. Aucun compte ni connexion requis.",
     "SettingDescTwitchChannels": "Noms de chaînes Twitch séparés par des virgules à surveiller pour les directs. Aucun compte ni connexion requis.",
-    "SettingDescWeatherPlace": "Saisissez un arrondissement ou un quartier pour une prévision plus précise dans une grande ville."
+    "SettingDescWeatherPlace": "Saisissez un arrondissement ou un quartier pour une prévision plus précise dans une grande ville.",
+    "SettingDescScreenTime": "Suivre le temps passé dans les applications actives sur 7 jours.",
+    "SettingDescScreenTimeTracking": "Les durées sont conservées 7 jours sur cet appareil uniquement.",
+    "SettingDescScreenTimeClearHistory": "Effacer tout l’historique local du temps d’écran."
   },
   "other": {
     "AltTabScopeAllMonitors": "Tous les écrans",
@@ -1477,7 +1480,18 @@
     "StopwatchTotalTime": "Cumulé",
     "StopwatchLapSummary": "Meilleur tour {0} · {1}  /  Moy. {2}",
     "QuickNotesIndex": "Note {0} sur {1}",
-    "TodoCompletedCount": "Terminées ({0})"
+    "TodoCompletedCount": "Terminées ({0})",
+    "WidgetScreenTime": "Temps d’écran",
+    "ScreenTimeAtPcToday": "sur le PC aujourd’hui",
+    "ScreenTimeDayDateFormat": "{0} {2} {1}",
+    "ScreenTimeWeeklyFooter": "Sur sept jours, {0} par jour en moyenne. Choisissez un jour pour voir les applications.",
+    "ScreenTimeNoActivity": "Aucune activité enregistrée ce jour-là.",
+    "ScreenTimeTrackingPaused": "Le suivi du temps d’écran est en pause.",
+    "ScreenTimeLessThanMinute": "< 1 min",
+    "ScreenTimeTrackingToggle": "Suivre le temps d’écran",
+    "ScreenTimeClearHistory": "Effacer l’historique",
+    "ScreenTimeHistoryCleared": "Historique effacé",
+    "ScreenTimeSevenDays": "7 derniers jours"
   },
   "common": {
     "SearchButtonColor": "Couleur de l’icône de recherche",

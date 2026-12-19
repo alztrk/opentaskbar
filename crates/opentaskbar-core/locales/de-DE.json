@@ -206,7 +206,10 @@
     "SettingDescMarketsPrimarySymbol": "Angeheftetes Symbol auf dem Märkte-Chip. Mit Mittelklick durch alle fünf Symbole wechseln.",
     "SettingDescKickChannels": "Kommagetrennte Kick-Kanalnamen für Live-Streams und Follower. Kein Konto oder Login erforderlich.",
     "SettingDescTwitchChannels": "Kommagetrennte Twitch-Kanalnamen für Live-Streams. Kein Konto oder Login erforderlich.",
-    "SettingDescWeatherPlace": "Geben Sie einen Bezirk oder Stadtteil ein, um in einer großen Stadt eine genauere Vorhersage zu erhalten."
+    "SettingDescWeatherPlace": "Geben Sie einen Bezirk oder Stadtteil ein, um in einer großen Stadt eine genauere Vorhersage zu erhalten.",
+    "SettingDescScreenTime": "Nutzung aktiver Apps der letzten 7 Tage lokal erfassen.",
+    "SettingDescScreenTimeTracking": "Die Nutzung aktiver Apps wird 7 Tage lang nur auf diesem Gerät gespeichert.",
+    "SettingDescScreenTimeClearHistory": "Alle gespeicherten Nutzungszeiten löschen."
   },
   "other": {
     "AltTabScopeAllMonitors": "Alle Bildschirme",
@@ -1477,7 +1480,18 @@
     "StopwatchTotalTime": "Gesamt",
     "StopwatchLapSummary": "Schnellste Runde {0} · {1}  /  Durchschn. {2}",
     "QuickNotesIndex": "Notiz {0} / {1}",
-    "TodoCompletedCount": "Abgeschlossen ({0})"
+    "TodoCompletedCount": "Abgeschlossen ({0})",
+    "WidgetScreenTime": "Bildschirmzeit",
+    "ScreenTimeAtPcToday": "heute am PC",
+    "ScreenTimeDayDateFormat": "{0}, {2}. {1}",
+    "ScreenTimeWeeklyFooter": "Letzte sieben Tage: im Schnitt {0} pro Tag. Wähle einen Tag für die App-Liste.",
+    "ScreenTimeNoActivity": "Für diesen Tag wurde keine Aktivität erfasst.",
+    "ScreenTimeTrackingPaused": "Erfassung pausiert.",
+    "ScreenTimeLessThanMinute": "< 1 Min.",
+    "ScreenTimeTrackingToggle": "Bildschirmzeit erfassen",
+    "ScreenTimeClearHistory": "Verlauf löschen",
+    "ScreenTimeHistoryCleared": "Verlauf gelöscht",
+    "ScreenTimeSevenDays": "Letzte 7 Tage"
   },
   "common": {
     "SearchButtonColor": "Farbe des Suchsymbols",

@@ -206,7 +206,10 @@
     "SettingDescMarketsPrimarySymbol": "Закреплённый тикер на чипе «Рынки». Нажмите средней кнопкой мыши, чтобы переключить все пять тикеров.",
     "SettingDescKickChannels": "Имена каналов Kick через запятую для отслеживания прямых трансляций и подписчиков. Аккаунт или вход не требуются.",
     "SettingDescTwitchChannels": "Имена каналов Twitch через запятую для отслеживания прямых трансляций. Аккаунт или вход не требуются.",
-    "SettingDescWeatherPlace": "Введите район или квартал, чтобы получить более точный прогноз в большом городе."
+    "SettingDescWeatherPlace": "Введите район или квартал, чтобы получить более точный прогноз в большом городе.",
+    "SettingDescScreenTime": "Учитывать время в активных приложениях за 7 дней.",
+    "SettingDescScreenTimeTracking": "Данные об активных приложениях хранятся 7 дней только на этом устройстве.",
+    "SettingDescScreenTimeClearHistory": "Удалить всю историю использования на устройстве."
   },
   "other": {
     "AltTabScopeAllMonitors": "Все экраны",
@@ -1477,7 +1480,18 @@
     "StopwatchTotalTime": "Всего",
     "StopwatchLapSummary": "Быстрейший круг {0} · {1}  /  Ср. {2}",
     "QuickNotesIndex": "Заметка {0} / {1}",
-    "TodoCompletedCount": "Выполнено ({0})"
+    "TodoCompletedCount": "Выполнено ({0})",
+    "WidgetScreenTime": "Экранное время",
+    "ScreenTimeAtPcToday": "сегодня за компьютером",
+    "ScreenTimeDayDateFormat": "{0}, {2} {1}",
+    "ScreenTimeWeeklyFooter": "За последние семь дней в среднем {0} в день. Выберите день, чтобы увидеть приложения.",
+    "ScreenTimeNoActivity": "За этот день нет записей.",
+    "ScreenTimeTrackingPaused": "Учёт времени приостановлен.",
+    "ScreenTimeLessThanMinute": "< 1 мин",
+    "ScreenTimeTrackingToggle": "Учитывать время",
+    "ScreenTimeClearHistory": "Очистить историю",
+    "ScreenTimeHistoryCleared": "История очищена",
+    "ScreenTimeSevenDays": "За 7 дней"
   },
   "common": {
     "SearchButtonColor": "Цвет значка поиска",

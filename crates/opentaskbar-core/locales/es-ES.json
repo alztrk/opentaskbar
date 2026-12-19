@@ -206,7 +206,10 @@
     "SettingDescMarketsPrimarySymbol": "Símbolo fijado en el chip de Mercados. Haz clic central para alternar entre los cinco símbolos.",
     "SettingDescKickChannels": "Nombres de canales de Kick separados por comas para ver directos y seguidores. No se requiere cuenta ni inicio de sesión.",
     "SettingDescTwitchChannels": "Nombres de canales de Twitch separados por comas para ver transmisiones en directo. No se requiere cuenta ni inicio de sesión.",
-    "SettingDescWeatherPlace": "Escribe un distrito o barrio para obtener un pronóstico más preciso en una ciudad grande."
+    "SettingDescWeatherPlace": "Escribe un distrito o barrio para obtener un pronóstico más preciso en una ciudad grande.",
+    "SettingDescScreenTime": "Registra el uso de las aplicaciones activas durante los últimos 7 días.",
+    "SettingDescScreenTimeTracking": "El uso de las aplicaciones activas se guarda 7 días solo en este dispositivo.",
+    "SettingDescScreenTimeClearHistory": "Borra todo el historial local de uso."
   },
   "other": {
     "AltTabScopeAllMonitors": "Todas las pantallas",
@@ -1477,7 +1480,18 @@
     "StopwatchTotalTime": "Total",
     "StopwatchLapSummary": "Vuelta más rápida {0} · {1}  /  Prom. {2}",
     "QuickNotesIndex": "Nota {0} / {1}",
-    "TodoCompletedCount": "Completadas ({0})"
+    "TodoCompletedCount": "Completadas ({0})",
+    "WidgetScreenTime": "Tiempo de pantalla",
+    "ScreenTimeAtPcToday": "hoy en el PC",
+    "ScreenTimeDayDateFormat": "{0}, {2} de {1}",
+    "ScreenTimeWeeklyFooter": "Últimos siete días: {0} al día de media. Elige un día para ver sus aplicaciones.",
+    "ScreenTimeNoActivity": "No hay actividad registrada este día.",
+    "ScreenTimeTrackingPaused": "El registro de uso está en pausa.",
+    "ScreenTimeLessThanMinute": "< 1 min",
+    "ScreenTimeTrackingToggle": "Registrar el uso",
+    "ScreenTimeClearHistory": "Borrar historial",
+    "ScreenTimeHistoryCleared": "Historial borrado",
+    "ScreenTimeSevenDays": "Últimos 7 días"
   },
   "common": {
     "SearchButtonColor": "Color del icono de búsqueda",

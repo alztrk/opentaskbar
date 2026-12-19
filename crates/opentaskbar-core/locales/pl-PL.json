@@ -206,7 +206,10 @@
     "SettingDescMarketsPrimarySymbol": "Przypięty symbol na kafelku Rynki. Kliknij środkowym przyciskiem, aby przełączać między pięcioma symbolami.",
     "SettingDescKickChannels": "Nazwy kanałów Kick oddzielone przecinkami do śledzenia transmisji na żywo i obserwujących. Konto ani logowanie nie jest wymagane.",
     "SettingDescTwitchChannels": "Nazwy kanałów Twitch oddzielone przecinkami do śledzenia transmisji na żywo. Konto ani logowanie nie jest wymagane.",
-    "SettingDescWeatherPlace": "Wpisz dzielnicę lub osiedle, aby uzyskać dokładniejszą prognozę w dużym mieście."
+    "SettingDescWeatherPlace": "Wpisz dzielnicę lub osiedle, aby uzyskać dokładniejszą prognozę w dużym mieście.",
+    "SettingDescScreenTime": "Śledź czas korzystania z aplikacji przez ostatnie 7 dni.",
+    "SettingDescScreenTimeTracking": "Dane o aktywnych aplikacjach są zapisywane przez 7 dni tylko na tym urządzeniu.",
+    "SettingDescScreenTimeClearHistory": "Usuń całą lokalną historię użycia."
   },
   "other": {
     "AltTabScopeAllMonitors": "Wszystkie ekrany",
@@ -1477,7 +1480,18 @@
     "StopwatchTotalTime": "Łącznie",
     "StopwatchLapSummary": "Najszybsze okrążenie {0} · {1}  /  Śr. {2}",
     "QuickNotesIndex": "Notatka {0} / {1}",
-    "TodoCompletedCount": "Ukończone ({0})"
+    "TodoCompletedCount": "Ukończone ({0})",
+    "WidgetScreenTime": "Czas przed ekranem",
+    "ScreenTimeAtPcToday": "dzisiaj przy komputerze",
+    "ScreenTimeDayDateFormat": "{0}, {2} {1}",
+    "ScreenTimeWeeklyFooter": "Ostatnie siedem dni: średnio {0} dziennie. Wybierz dzień, aby zobaczyć aplikacje.",
+    "ScreenTimeNoActivity": "Brak aktywności w tym dniu.",
+    "ScreenTimeTrackingPaused": "Rejestrowanie czasu jest wstrzymane.",
+    "ScreenTimeLessThanMinute": "< 1 min",
+    "ScreenTimeTrackingToggle": "Rejestruj czas",
+    "ScreenTimeClearHistory": "Wyczyść historię",
+    "ScreenTimeHistoryCleared": "Historia usunięta",
+    "ScreenTimeSevenDays": "Ostatnie 7 dni"
   },
   "common": {
     "SearchButtonColor": "Kolor ikony wyszukiwania",

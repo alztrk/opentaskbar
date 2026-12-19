@@ -206,7 +206,10 @@
     "SettingDescMarketsPrimarySymbol": "マーケットチップに固定する銘柄。中クリックで5銘柄を順番に切り替えられます。",
     "SettingDescKickChannels": "ライブ配信とフォロワー数を監視するKickチャンネル名をカンマ区切りで入力します。アカウントやログインは不要です。",
     "SettingDescTwitchChannels": "ライブ配信を監視するTwitchチャンネル名をカンマ区切りで入力します。アカウントやログインは不要です。",
-    "SettingDescWeatherPlace": "大都市でより正確な天気予報を得るには、地区や地域名を入力してください。"
+    "SettingDescWeatherPlace": "大都市でより正確な天気予報を得るには、地区や地域名を入力してください。",
+    "SettingDescScreenTime": "直近7日間のアプリの使用時間を記録します。",
+    "SettingDescScreenTimeTracking": "前面のアプリの使用時間を7日間、この端末にのみ保存します。",
+    "SettingDescScreenTimeClearHistory": "この端末の使用履歴をすべて削除します。"
   },
   "other": {
     "AltTabScopeAllMonitors": "すべての画面",
@@ -1477,7 +1480,18 @@
     "StopwatchTotalTime": "合計",
     "StopwatchLapSummary": "最速ラップ {0} · {1}  /  平均 {2}",
     "QuickNotesIndex": "メモ {0} / {1}",
-    "TodoCompletedCount": "完了 ({0})"
+    "TodoCompletedCount": "完了 ({0})",
+    "WidgetScreenTime": "スクリーンタイム",
+    "ScreenTimeAtPcToday": "今日のPC使用時間",
+    "ScreenTimeDayDateFormat": "{1}{2}日（{0}）",
+    "ScreenTimeWeeklyFooter": "直近7日間の平均は1日{0}です。日付を選ぶと使用したアプリを確認できます。",
+    "ScreenTimeNoActivity": "この日の使用記録はありません。",
+    "ScreenTimeTrackingPaused": "記録を一時停止中です。",
+    "ScreenTimeLessThanMinute": "1分未満",
+    "ScreenTimeTrackingToggle": "使用時間を記録",
+    "ScreenTimeClearHistory": "履歴を削除",
+    "ScreenTimeHistoryCleared": "履歴を削除しました",
+    "ScreenTimeSevenDays": "直近7日間"
   },
   "common": {
     "SearchButtonColor": "検索アイコンの色",
