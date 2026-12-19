@@ -1007,7 +1007,7 @@ fn foreground_is(hwnd: HWND) -> bool {
 /// `SetForegroundWindow` request and, only when that did not apply, the
 /// documented Alt/Ctrl+Tab switch path (`SwitchToThisWindow` with
 /// `fUnknown = TRUE`). The result is the verified foreground state, never the
-/// mere request: `Denied` means the window still is not foreground.
+/// mere request: `Requested` remains pending; only a denied request uses the fallback.
 pub fn activate_window_for_switcher(hwnd: usize, pid: u32) -> Activation {
     if !identity_matches(hwnd, pid) {
         return Activation::Stale;
@@ -1015,14 +1015,16 @@ pub fn activate_window_for_switcher(hwnd: usize, pid: u32) -> Activation {
     let target = hwnd as HWND;
     let requested = request_activation(target);
     match requested {
-        Activation::Stale => return Activation::Stale,
-        Activation::Foreground => return Activation::Foreground,
-        Activation::Denied | Activation::Requested => {}
+        Activation::Stale | Activation::Foreground | Activation::Requested => return requested,
+        Activation::Denied => {}
     }
     if foreground_is(target) {
         return Activation::Foreground;
     }
-    // SAFETY: the HWND identity was verified above; TRUE marks the
+    if !identity_matches(hwnd, pid) {
+        return Activation::Stale;
+    }
+    // SAFETY: the HWND identity was rechecked above; TRUE marks the
     // Alt/Ctrl+Tab key sequence as documented for SwitchToThisWindow.
     unsafe { SwitchToThisWindow(target, 1) };
     if foreground_is(target) {
