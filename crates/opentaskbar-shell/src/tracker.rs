@@ -1155,8 +1155,7 @@ pub fn resolve_window_intent(
     last_foreground: usize,
 ) -> Option<WindowIntent> {
     let live = windows.iter().copied().filter(|&(hwnd, pid)| {
-        identity_matches(hwnd, pid)
-            && unsafe { IsWindowVisible(hwnd as HWND) != 0 }
+        identity_matches(hwnd, pid) && unsafe { IsWindowVisible(hwnd as HWND) != 0 }
     });
     let mut candidates = live.clone();
     let first = candidates.next()?;
@@ -1166,7 +1165,11 @@ pub fn resolve_window_intent(
         // SAFETY: the PID output is local and Win32 validates the handle.
         unsafe { GetWindowThreadProcessId(live_fg as HWND, &raw mut fg_pid) };
     }
-    let external = if fg_pid == std::process::id() { 0 } else { live_fg };
+    let external = if fg_pid == std::process::id() {
+        0
+    } else {
+        live_fg
+    };
     let fg = toggle_foreground(external, last_foreground);
     let root = if fg == 0 {
         0
@@ -1177,11 +1180,13 @@ pub fn resolve_window_intent(
     let matches_fg = |hwnd| hwnd == fg || hwnd == root;
     if candidates.next().is_none() {
         let (hwnd, pid) = first;
-        return Some(if matches_fg(hwnd) && unsafe { IsIconic(hwnd as HWND) == 0 } {
-            WindowIntent::Minimize { hwnd, pid }
-        } else {
-            WindowIntent::Activate { hwnd, pid }
-        });
+        return Some(
+            if matches_fg(hwnd) && unsafe { IsIconic(hwnd as HWND) == 0 } {
+                WindowIntent::Minimize { hwnd, pid }
+            } else {
+                WindowIntent::Activate { hwnd, pid }
+            },
+        );
     }
     let mut candidates = live;
     let target = candidates
