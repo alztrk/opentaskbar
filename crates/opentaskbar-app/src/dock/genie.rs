@@ -509,9 +509,7 @@ impl ActivationVisual {
         Self::request(hwnd, pid, 0, false)
     }
 
-    /// Alt+Tab commit: the switcher cannot own the foreground, so the
-    /// activation uses the switcher-specific Win32 path (see
-    /// `tracker::activate_window_for_switcher`) instead of the click path.
+    /// Alt+Tab commits share the verified activation path with pointer actions.
     pub(super) fn submit_switcher(
         hwnd: usize,
         pid: u32,
@@ -549,11 +547,7 @@ impl ActivationVisual {
             fields.push(("switcher", switcher.to_string()));
             trace::event(trace_id, "activation-submit", &fields);
         }
-        let result = if switcher {
-            super::tracker::activate_window_for_switcher(hwnd, pid)
-        } else {
-            super::tracker::activate_window_verified(hwnd, pid)
-        };
+        let result = super::tracker::activate_window_verified(hwnd, pid);
         if trace_id != 0 || trace::relevant() {
             let mut fields = trace::foreground_fields();
             fields.extend(trace::window_fields(hwnd));
@@ -583,25 +577,6 @@ impl ActivationVisual {
         }
     }
 
-    /// A delayed switcher retry must not override a newer foreground choice.
-    pub(super) fn switcher_retry_allowed(self, overlay: usize) -> bool {
-        if self.generation != ACTIVATION_GENERATION.load(Ordering::Acquire)
-            || self.requested.elapsed() >= RESTORE_CAPTURE_LIMIT
-            || !super::tracker::window_identity_matches(self.window.hwnd, self.window.pid)
-        {
-            return false;
-        }
-        let current = foreground_hwnd();
-        // SAFETY: read-only query of the shell desktop HWND.
-        let shell =
-            unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetShellWindow() as usize };
-        switcher_foreground_unchanged(self.previous, current, overlay, shell)
-    }
-
-    pub(super) fn pid(self) -> u32 {
-        self.window.pid
-    }
-
     pub(super) fn hwnd(self) -> usize {
         self.window.hwnd
     }
@@ -609,16 +584,6 @@ impl ActivationVisual {
     pub(super) fn trace(self) -> usize {
         self.trace
     }
-}
-
-fn switcher_foreground_unchanged(
-    previous: usize,
-    current: usize,
-    overlay: usize,
-    shell: usize,
-) -> bool {
-    current != 0
-        && (current == previous || current == overlay || (previous == overlay && current == shell))
 }
 
 /// Show Desktop restore ownership that survives a dock window rebuild. The
@@ -4357,16 +4322,6 @@ fn log_error(operation: &str, error: &windows::core::Error) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn switcher_retry_respects_a_new_foreground_choice() {
-        assert!(switcher_foreground_unchanged(10, 10, 20, 30));
-        assert!(switcher_foreground_unchanged(10, 20, 20, 30));
-        assert!(switcher_foreground_unchanged(20, 30, 20, 30));
-        assert!(!switcher_foreground_unchanged(10, 30, 20, 30));
-        assert!(!switcher_foreground_unchanged(10, 40, 20, 30));
-        assert!(!switcher_foreground_unchanged(0, 0, 20, 30));
-    }
 
     #[test]
     fn genie_surface_includes_the_neck_outside_the_source_bounds() {
