@@ -2871,7 +2871,14 @@ impl DockState {
         };
         if self.genie_enabled()
             && let Some((point, edge)) = self.genie_target(index)
-            && self.try_genie(Window { hwnd, pid }, point, edge, minimize, true)
+            && self.try_genie_intent(
+                Window { hwnd, pid },
+                point,
+                edge,
+                minimize,
+                true,
+                Some(minimize),
+            )
         {
             return true;
         }
@@ -2990,6 +2997,25 @@ impl DockState {
         allow_minimize: bool,
         require_foreground_for_minimize: bool,
     ) -> bool {
+        self.try_genie_intent(
+            window,
+            dock_point,
+            edge,
+            allow_minimize,
+            require_foreground_for_minimize,
+            None,
+        )
+    }
+
+    fn try_genie_intent(
+        &mut self,
+        window: Window,
+        dock_point: (i32, i32),
+        edge: DockEdge,
+        allow_minimize: bool,
+        require_foreground_for_minimize: bool,
+        resolved_minimize: Option<bool>,
+    ) -> bool {
         let now = Instant::now();
         let minimized = window.minimized();
         // Coalesce the same intent only. A restore during minimize or a new
@@ -3020,11 +3046,21 @@ impl DockState {
         }
         let dock_hwnd = self.hwnd;
         let last_foreground = self.keyboard_target_hwnd;
-        let action = GenieAction::toggle(
-            minimized,
-            !require_foreground_for_minimize
-                || (!minimized && window.foreground_for_toggle(dock_hwnd, last_foreground)),
-        );
+        let action = match resolved_minimize {
+            Some(true) => GenieAction::Minimize,
+            Some(false) => {
+                if minimized {
+                    GenieAction::Restore
+                } else {
+                    GenieAction::Switch
+                }
+            }
+            None => GenieAction::toggle(
+                minimized,
+                !require_foreground_for_minimize
+                    || (!minimized && window.foreground_for_toggle(dock_hwnd, last_foreground)),
+            ),
+        };
         if action == GenieAction::Minimize && !allow_minimize {
             return false;
         }
