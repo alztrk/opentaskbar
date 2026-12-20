@@ -3761,7 +3761,7 @@ impl TooltipPopup {
         let max_w_px = (dcomp::TOOLTIP_MAX_W_DIPS * dpi).ceil() as i32;
         // DirectWrite metrics from the dock's tooltip format keep the popup and
         // the in-window surface exactly the same height.
-        let h_px = (dcomp.tooltip_height_dips(req.text)? * dpi).ceil().max(1.0) as i32;
+        let h_px = dcomp::surface_px(dcomp.tooltip_height_dips(req.text)?, dpi) as i32;
         let pad = dcomp::TOOLTIP_TEXT_PAD_DIPS * dpi;
         let pal = design::active_palette_with_border(req.is_dark, Some(req.border_rgb));
         let bg = color_rgba(pal.surface.0, pal.surface.1, pal.surface.2, 0.96);

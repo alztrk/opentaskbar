@@ -970,8 +970,8 @@ impl DynamicIslandWindow {
     pub(crate) fn window_size_px(&self) -> (i32, i32) {
         let dpi = self.dpi();
         let (ox, oy) = self.origin_dips();
-        let w = ((self.capsule_width() + ox * 2.0) * dpi).ceil().max(1.0) as i32;
-        let h = ((self.height_dips() + oy + ox) * dpi).ceil().max(1.0) as i32;
+        let w = crate::dock::dcomp::surface_px(self.capsule_width() + ox * 2.0, dpi) as i32;
+        let h = crate::dock::dcomp::surface_px(self.height_dips() + oy + ox, dpi) as i32;
         (w, h)
     }
 
@@ -1035,8 +1035,8 @@ impl DynamicIslandWindow {
     pub(crate) fn sync_glass_rect(&mut self) {
         let dpi = self.dpi();
         let (ox, oy) = self.origin_dips();
-        let w_px = (self.capsule_width() * dpi).ceil().max(1.0);
-        let h_px = (self.height_dips() * dpi).ceil().max(1.0);
+        let w_px = crate::dock::dcomp::surface_px(self.capsule_width(), dpi) as f32;
+        let h_px = crate::dock::dcomp::surface_px(self.height_dips(), dpi) as f32;
         let radius_px = self.corner_radius_dips() * dpi;
         let offset_y = -(self.hide_progress * self.hide_slide_px()).round();
         if let Some(ref mut glass) = self.spatial_glass {
@@ -1439,8 +1439,8 @@ impl DynamicIslandWindow {
             }
         };
         let dpi = self.dpi();
-        let w_px = (self.capsule_width() * dpi).ceil().max(1.0);
-        let h_px = (self.height_dips() * dpi).ceil().max(1.0);
+        let w_px = crate::dock::dcomp::surface_px(self.capsule_width(), dpi) as f32;
+        let h_px = crate::dock::dcomp::surface_px(self.height_dips(), dpi) as f32;
         let [left, top, right, bottom, top_radius_px, radius_px] = self.backdrop_clip(w_px, h_px);
         if let Some(ambient) = self.media_ambient.as_deref_mut() {
             ambient.sync_and_position_with_radii(
@@ -1533,8 +1533,8 @@ impl DynamicIslandWindow {
         let dpi = self.dpi();
         let w = self.capsule_width();
         let h = self.height_dips();
-        let w_px = (w * dpi).ceil().max(1.0);
-        let h_px = (h * dpi).ceil().max(1.0);
+        let w_px = crate::dock::dcomp::surface_px(w, dpi) as f32;
+        let h_px = crate::dock::dcomp::surface_px(h, dpi) as f32;
         let [left, top, right, bottom, top_radius_px, radius_px] = self.backdrop_clip(w_px, h_px);
         DcompEngine::update_rounded_clip_rect(
             &self.atmosphere_clip,
