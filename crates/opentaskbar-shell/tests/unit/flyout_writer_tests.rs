@@ -198,4 +198,17 @@ fn executable_names_match_whole_file_name() {
         r"C:\Temp\startmenuexperiencehost.exe.bak",
         &names
     ));
+    let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+    assert!(utf16_exe_name_matches(
+        &wide(r"C:\Windows\SystemApps\StartMenuExperienceHost.exe"),
+        &names
+    ));
+    assert!(!utf16_exe_name_matches(
+        &wide(r"C:\Temp\evil-startmenuexperiencehost.exe"),
+        &names
+    ));
+    assert!(!utf16_exe_name_matches(
+        &wide(r"C:\Temp\startmenuexperiencehost.exe.bak"),
+        &names
+    ));
 }
