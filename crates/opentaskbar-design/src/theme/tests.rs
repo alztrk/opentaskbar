@@ -496,7 +496,7 @@ fn pack_cache_follows_file_changes() {
     std::thread::sleep(std::time::Duration::from_millis(20));
     std::fs::write(
         dir.join("widgets").join("pack.json"),
-        r##"{"dark":{"AccentBrush":"#FF445566"}}"##,
+        r##"{"dark":{"AccentBrush":"#FF445566","WidgetAccent":"#FF000000"}}"##,
     )
     .expect("edit pack");
     assert_eq!(
@@ -506,7 +506,7 @@ fn pack_cache_follows_file_changes() {
 
     // Atomic replace: write a sibling then rename over the live file.
     let staged = dir.join("widgets").join("pack.json.tmp");
-    std::fs::write(&staged, r##"{"dark":{"AccentBrush":"#FF778899"}}"##).expect("stage");
+    std::fs::write(&staged, r##"{"dark":{"AccentBrush":"#FF778899","WidgetAccent":"#FF000000"}}"##).expect("stage");
     std::fs::rename(&staged, dir.join("widgets").join("pack.json")).expect("replace");
     assert_eq!(
         brush(&pack_tokens_cached(&root, "demo", AppTheme::Dark)),

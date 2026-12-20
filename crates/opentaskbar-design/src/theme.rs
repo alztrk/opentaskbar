@@ -247,10 +247,7 @@ impl ThemeSnapshot {
     }
 
     fn resolve(&self, key: &str) -> Option<&TokenValue> {
-        self.layers()
-            .into_iter()
-            .rev()
-            .find_map(|layer| layer.get(key))
+        stack_resolve(&self.layers(), key)
     }
 
     /// Highest authored value for `key` (editor overrides > theme pack >
@@ -264,68 +261,19 @@ impl ThemeSnapshot {
     }
 
     /// Resolves an alias group over `layers` (ordered lowest to highest
-    /// priority). Layer precedence wins over alias order: all keys of a
-    /// higher layer are considered before any key of a lower layer, so a
-    /// manual override of the second alias beats a pack value of the first.
-    /// A suppressed dock-chrome key falls through to the next alias; a group
-    /// whose every candidate is suppressed resolves as transparent.
+    /// priority) with the shared layer-first policy.
     fn resolve_alias_in(&self, layers: &[&TokenMap], keys: &[&str]) -> Option<TokenValue> {
-        let mut suppressed = false;
-        for layer in layers.iter().rev() {
-            for key in keys {
-                let Some(value) = layer.get(*key) else {
-                    continue;
-                };
-                // `DockBackgroundMode = None` removes dock chrome whichever
-                // layer authored the border/highlight; see `dock_chrome_suppressed`.
-                if self.dock_chrome_suppressed(key) {
-                    suppressed = true;
-                    continue;
-                }
-                return Some(value.clone());
-            }
-        }
-        suppressed.then(transparent)
+        stack_resolve_alias(layers, keys)
     }
 
-    /// Like [`Self::resolve_alias_in`] but an explicitly transparent candidate is
-    /// treated as unset and the next alias is considered. Used by ink/accent/border
-    /// roles, where alpha 0 cannot render; a fully suppressed group still resolves
-    /// transparent so `DockBackgroundMode = None` never reverts to a stock colour.
+    /// Visible variant of [`Self::resolve_alias_in`].
     fn resolve_alias_visible_in(&self, layers: &[&TokenMap], keys: &[&str]) -> Option<TokenValue> {
-        let mut suppressed = false;
-        for layer in layers.iter().rev() {
-            for key in keys {
-                let Some(value) = layer.get(*key) else {
-                    continue;
-                };
-                if self.dock_chrome_suppressed(key) {
-                    suppressed = true;
-                    continue;
-                }
-                if token_rgba(value).is_some_and(|color| color.a == 0) {
-                    continue;
-                }
-                return Some(value.clone());
-            }
-        }
-        suppressed.then(transparent)
+        stack_resolve_alias_visible(layers, keys)
     }
-
-    /// Dock chrome keys that `DockBackgroundMode = None` removes.
-    const DOCK_CHROME_KEYS: [&'static str; 2] = ["DockBorderMaterial", "DockHighlight"];
 
     /// Whether `key` is dock chrome hidden by the effective `DockBackgroundMode`.
-    ///
-    /// The policy is applied while resolving instead of mutating the pack map,
-    /// so a manual `DockBackgroundMode` override follows exactly the same rule
-    /// as a pack value and switching the mode back restores the authored brush.
     fn dock_chrome_suppressed(&self, key: &str) -> bool {
-        Self::DOCK_CHROME_KEYS.contains(&key)
-            && matches!(
-                self.resolve("DockBackgroundMode"),
-                Some(TokenValue::Mode(mode)) if mode.as_str() == "None"
-            )
+        stack_dock_chrome_suppressed(&self.layers(), key)
     }
 
     fn brush(&self, key: &str) -> TokenValue {
@@ -776,7 +724,7 @@ fn apply_fill(source: TokenValue, style: SurfaceStyle) -> TokenValue {
     }
 }
 
-fn default_palette(dark: bool) -> TokenMap {
+pub(crate) fn default_palette(dark: bool) -> TokenMap {
     let p = palette(dark);
     let mut map = TokenMap::new();
     let put = |map: &mut TokenMap, key: &str, color: Rgba| {
@@ -1118,6 +1066,61 @@ pub(crate) mod test_counters {
     pub(crate) fn material_clones() -> usize {
         MATERIAL_CLONES.with(Cell::get)
     }
+}
+
+/// Highest-priority value for `key` across ordered token layers
+/// (lowest priority first).
+pub fn stack_resolve<'a>(layers: &[&'a TokenMap], key: &str) -> Option<&'a TokenValue> {
+    layers.iter().rev().find_map(|layer| layer.get(key))
+}
+
+/// Dock chrome keys hidden when `DockBackgroundMode = None`.
+const DOCK_CHROME_KEYS: [&str; 2] = ["DockBorderMaterial", "DockHighlight"];
+
+/// Whether `key` is dock chrome hidden by the effective background mode.
+pub fn stack_dock_chrome_suppressed(layers: &[&TokenMap], key: &str) -> bool {
+    DOCK_CHROME_KEYS.contains(&key)
+        && matches!(
+            stack_resolve(layers, "DockBackgroundMode"),
+            Some(TokenValue::Mode(mode)) if mode == "None"
+        )
+}
+
+/// Layer-first alias resolution: all keys of a higher layer are considered
+/// before any key of a lower layer, so a manual override of the second alias
+/// beats a pack value of the first. Suppressed groups resolve as transparent.
+pub fn stack_resolve_alias(layers: &[&TokenMap], keys: &[&str]) -> Option<TokenValue> {
+    stack_resolve_alias_impl(layers, keys, false)
+}
+
+/// Like [`stack_resolve_alias`] but skips explicitly transparent values, for
+/// ink roles that cannot render alpha 0.
+pub fn stack_resolve_alias_visible(layers: &[&TokenMap], keys: &[&str]) -> Option<TokenValue> {
+    stack_resolve_alias_impl(layers, keys, true)
+}
+
+fn stack_resolve_alias_impl(
+    layers: &[&TokenMap],
+    keys: &[&str],
+    visible: bool,
+) -> Option<TokenValue> {
+    let mut suppressed = false;
+    for layer in layers.iter().rev() {
+        for key in keys {
+            let Some(value) = layer.get(*key) else {
+                continue;
+            };
+            if stack_dock_chrome_suppressed(layers, key) {
+                suppressed = true;
+                continue;
+            }
+            if visible && token_rgba(value).is_some_and(|color| color.a == 0) {
+                continue;
+            }
+            return Some(value.clone());
+        }
+    }
+    suppressed.then(transparent)
 }
 
 /// Read-only projection of the theme at one instant.
