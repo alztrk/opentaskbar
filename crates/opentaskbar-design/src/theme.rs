@@ -2070,28 +2070,21 @@ fn sync_snapshot(settings: &DockSettings, animate: bool) {
     }
 }
 
-/// File identity for the theme-pack cache: modification time plus length.
+/// File identity for the theme-pack cache: the exact file contents.
 ///
-/// Covers deletion (`None`), renames, atomic replace (new file, new mtime) and
-/// ordinary edits. A writer that rewrites a file with the same length inside
-/// the filesystem timestamp granularity could still be missed; an explicit
-/// reload remains the escape hatch.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// `mtime + length` was not sufficient: an atomic replace with the same length
+/// inside the filesystem timestamp granularity was served stale (reproduced by
+/// a test). Comparing the bytes detects deletion, rename, atomic replace and
+/// rapid updates exactly. The files are small (a few KiB), so the read is cheap;
+/// the expensive JSON parse and token resolution stay cached.
+#[derive(Clone, PartialEq, Eq)]
 struct FileStamp {
-    modified: Option<std::time::SystemTime>,
-    len: u64,
+    bytes: Option<Vec<u8>>,
 }
 
 fn file_stamp(path: &std::path::Path) -> FileStamp {
-    match std::fs::metadata(path) {
-        Ok(meta) => FileStamp {
-            modified: meta.modified().ok(),
-            len: meta.len(),
-        },
-        Err(_) => FileStamp {
-            modified: None,
-            len: 0,
-        },
+    FileStamp {
+        bytes: std::fs::read(path).ok(),
     }
 }
 
@@ -2157,7 +2150,7 @@ fn pack_tokens_cached(root: &std::path::Path, id: &str, effective: AppTheme) -> 
             crate::theme_packs::widgets_override(&pack, effective)
         }
         Err(error) => {
-            if manifest.modified.is_some() || widgets.modified.is_some() {
+            if manifest.bytes.is_some() || widgets.bytes.is_some() {
                 report_pack_error(format!("Theme '{id}' could not be loaded: {error}"));
             }
             TokenMap::new()

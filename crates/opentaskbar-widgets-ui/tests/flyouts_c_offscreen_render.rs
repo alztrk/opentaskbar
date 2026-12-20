@@ -92,13 +92,17 @@ fn render_and_maybe_dump(name: &str, spec: &FlyoutSpec, is_dark: bool) -> Result
     assert_eq!(bgra.len(), (w * h * 4) as usize);
     assert!(bgra.iter().any(|&b| b != 0), "blank surface for {name}");
 
-    let hash = render_hash(w, h, &bgra);
-    match GOLDEN_HASHES.iter().find(|(golden, _)| *golden == name) {
-        Some((_, expected)) => assert_eq!(
-            hash, *expected,
-            "golden render changed for {name}: protected flyout pixels differ"
-        ),
-        None => println!("GOLDEN {name} {hash:#018x}"),
+    // The golden hashes are recorded at the normal test DPI; dump mode uses a
+    // different DPI for review PNGs, so only assert outside dump mode.
+    if dump_dir.is_none() {
+        let hash = render_hash(w, h, &bgra);
+        match GOLDEN_HASHES.iter().find(|(golden, _)| *golden == name) {
+            Some((_, expected)) => assert_eq!(
+                hash, *expected,
+                "golden render changed for {name}: protected flyout pixels differ"
+            ),
+            None => println!("GOLDEN {name} {hash:#018x}"),
+        }
     }
 
     if let Some(dir) = dump_dir {
