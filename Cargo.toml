@@ -117,6 +117,11 @@ debug = 0
 [profile.dev.package."*"]
 debug = false
 
+# Repository gates scan large source and locale catalogs. Optimize the gate
+# executable in development without changing application build profiles.
+[profile.dev.package.opentaskbar-xtask]
+opt-level = 2
+
 [profile.debugging]
 inherits = "dev"
 debug = true

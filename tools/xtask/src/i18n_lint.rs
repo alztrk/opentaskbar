@@ -5,6 +5,7 @@
 //! every literal key used in Rust source against all 15 catalogs, and forbids bare
 //! string literals in the text positions of UI helper calls (symbols/glyphs aside).
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -486,6 +487,10 @@ fn check_language_mix(
     markers: &[(String, Vec<String>)],
     errors: &mut Vec<String>,
 ) -> usize {
+    let english: HashMap<&str, &str> = english
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
     let mut unchanged = 0usize;
     for (locale, entries) in catalogs {
         if locale == "en-US" {
@@ -497,8 +502,7 @@ fn check_language_mix(
             }
             // Untranslated values are byte-identical to en-US and contain none of this
             // locale's distinctive markers. Format strings and product names are allowed.
-            if let Some((_, en_value)) = english.iter().find(|(name, _)| name == key)
-                && value == en_value
+            if english.get(key.as_str()).is_some_and(|en| value == en)
                 && !is_format_or_term(key, value)
                 && !marker_counts(value, markers)
                     .iter()
@@ -657,6 +661,13 @@ pub fn run() -> Result<String, Vec<String>> {
         }
     }
 
+    let catalog_keys: Vec<_> = catalogs
+        .iter()
+        .map(|(locale, entries)| {
+            let keys: HashSet<&str> = entries.iter().map(|(key, _)| key.as_str()).collect();
+            (locale, keys)
+        })
+        .collect();
     let mut files = Vec::new();
     for crate_name in [
         "opentaskbar-core",
@@ -711,8 +722,8 @@ pub fn run() -> Result<String, Vec<String>> {
         for key in literal_keys(&text) {
             checked_keys += 1;
             let path = crate::locale_groups::path_for(&key);
-            for (locale, entries) in &catalogs {
-                if !entries.iter().any(|(name, _)| name == &path) {
+            for (locale, keys) in &catalog_keys {
+                if !keys.contains(path.as_str()) {
                     errors.push(format!("{display}: missing i18n key `{key}` in {locale}"));
                 }
             }
@@ -743,14 +754,12 @@ pub fn run() -> Result<String, Vec<String>> {
             checked_calls += 1;
         }
     }
-
     let english = catalogs
         .iter()
         .find(|(locale, _)| locale == "en-US")
-        .map(|(_, entries)| entries.clone())
-        .unwrap_or_default();
-    let markers = learn_markers(&catalogs, &english);
-    let unchanged = check_language_mix(&catalogs, &english, &markers, &mut errors);
+        .map_or(&[][..], |(_, entries)| entries.as_slice());
+    let markers = learn_markers(&catalogs, english);
+    let unchanged = check_language_mix(&catalogs, english, &markers, &mut errors);
 
     if errors.is_empty() {
         Ok(format!(
@@ -797,6 +806,31 @@ mod tests {
                 .iter()
                 .any(|(locale, _)| *locale == "tr-TR")
         );
+    }
+
+    #[test]
+    fn counts_only_matching_english_values_for_the_same_key() {
+        let english = vec![
+            ("settings.OpenPanel".to_owned(), "Open settings".to_owned()),
+            (
+                "settings.ClosePanel".to_owned(),
+                "Close settings".to_owned(),
+            ),
+        ];
+        let catalogs = vec![(
+            "de-DE".to_owned(),
+            vec![
+                ("settings.OpenPanel".to_owned(), "Open settings".to_owned()),
+                (
+                    "settings.ClosePanel".to_owned(),
+                    "Einstellungen schließen".to_owned(),
+                ),
+                ("settings.OtherPanel".to_owned(), "Open settings".to_owned()),
+            ],
+        )];
+        let mut errors = Vec::new();
+        assert_eq!(check_language_mix(&catalogs, &english, &[], &mut errors), 1);
+        assert_eq!(errors, [] as [String; 0]);
     }
 
     #[test]
