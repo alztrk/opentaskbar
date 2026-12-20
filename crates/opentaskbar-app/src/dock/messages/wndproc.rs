@@ -3515,28 +3515,28 @@ impl DockState {
         }
         // A dock without widgets would only duplicate the main dock's toasts.
         let alerts_changed = !self.renders_no_widgets() && self.check_ai_quota_resets();
-        // A widgets tick repaints chips on the UI thread; while an
+        // A widget tick repaints chips on the UI thread; while an
         // animation (scroll/magnification) is running, defer it to the
-        // next tick instead of dropping frames mid-gesture. While the
-        // dock is fully auto-hidden the timer slows down and the heavy
-        // telemetry refresh runs every 20 s: nothing on screen can
-        // change, and the reveal path refreshes immediately anyway.
+        // next tick instead of dropping frames mid-gesture.
+        // While the dock is fully auto-hidden nothing on the dock is on
+        // screen: skip the chip rebuild and frame commit entirely. The
+        // runtime still advances timers, reminders and provider schedules
+        // at the 20 s cadence (without starting remote fetches) and the
+        // islands keep ticking; the reveal path refreshes immediately.
         // Cheap alert checks above still run every tick.
         let fully_hidden = self.target_hidden && self.hide_motion.value >= 0.98;
-        let skip_heavy = if fully_hidden {
+        if fully_hidden {
             let now = Instant::now();
             let last = *self.hidden_refresh_at.get_or_insert(now);
-            let due = crate::dock::visual::hidden_refresh_due(last, now);
-            if due {
+            if crate::dock::visual::hidden_refresh_due(last, now) {
                 self.hidden_refresh_at = Some(now);
+                self.refresh_widgets_while_hidden();
             }
-            !due
         } else {
             self.hidden_refresh_at = None;
-            false
-        };
-        if !self.is_animating() && !skip_heavy && (self.refresh_widgets() || alerts_changed) {
-            self.update_visuals();
+            if !self.is_animating() && (self.refresh_widgets() || alerts_changed) {
+                self.update_visuals();
+            }
         }
         self.sync_clock_second_timer();
         self.display_care_tick();

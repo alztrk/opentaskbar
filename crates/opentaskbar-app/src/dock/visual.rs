@@ -1793,6 +1793,27 @@ impl DockState {
         (false, false)
     }
 
+    /// The fully hidden dock's widget refresh: keeps the runtime's timers,
+    /// reminders and provider schedules alive and lets the islands advance, but
+    /// rebuilds no dock chip and commits no frame - nothing of the dock is on
+    /// screen. Remote fetches are left to the reveal refresh.
+    pub(crate) fn refresh_widgets_while_hidden(&mut self) {
+        if dynamic_island::is_modal_flyout_active() {
+            return;
+        }
+        // A dock without widgets leaves telemetry polling to the main dock.
+        if !self.renders_no_widgets() || self.overflow_runtime_settings.is_some() {
+            let settings = self
+                .overflow_runtime_settings
+                .as_ref()
+                .map_or(&self.settings, |(_, settings)| settings);
+            self.widget_runtime.tick_while_hidden(settings);
+        }
+        if let Some(island) = &mut self.dynamic_island {
+            island.tick();
+        }
+    }
+
     pub(crate) fn refresh_widgets(&mut self) -> bool {
         if dynamic_island::is_modal_flyout_active() {
             return false;

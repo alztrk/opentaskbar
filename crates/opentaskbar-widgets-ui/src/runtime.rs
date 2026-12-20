@@ -1407,10 +1407,14 @@ impl WidgetRuntime {
         }
         // Do not hand confirmed-offline automatic polls to workers. This keeps their caches and
         // retry state untouched, so the first online tick follows the normal scheduler. The
-        // query is lazy because local-only ticks must not sample the routing table.
+        // query is lazy because local-only ticks must not sample the routing table. The hidden
+        // dock's refresh also defers every remote fetch to the reveal poll.
+        let defer_remote_fetch = self.defer_remote_fetch;
         let remote_fetch_allowed = std::cell::OnceCell::new();
         let allow_remote_fetch = || {
-            *remote_fetch_allowed.get_or_init(|| !opentaskbar_platform::connectivity::is_offline())
+            !defer_remote_fetch
+                && *remote_fetch_allowed
+                    .get_or_init(|| !opentaskbar_platform::connectivity::is_offline())
         };
         // Single cached read of the expensive chip inputs. Every renderer below (including the
         // 144 Hz animation path) reads this snapshot instead of touching the disk / locale APIs.
@@ -1916,6 +1920,15 @@ impl WidgetRuntime {
                 telemetry::refresh_social_follower(&self.social, platform, handle, false);
             }
         }
+    }
+
+    /// A dock tick while the dock is fully hidden: timers, reminders, provider
+    /// schedules and the island hand-off keep advancing, but no remote fetch is
+    /// started. The reveal path polls right away instead.
+    pub fn tick_while_hidden(&mut self, settings: &DockSettings) {
+        self.defer_remote_fetch = true;
+        self.tick(settings);
+        self.defer_remote_fetch = false;
     }
 
     /// Triggers an opt-in background refresh for one Developer analytics widget and wakes

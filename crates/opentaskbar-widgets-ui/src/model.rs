@@ -551,6 +551,9 @@ pub struct WidgetRuntime {
     pub tick_debt_secs: f64,
     /// Sensor polling is capped at 1 Hz; hover/click refreshes only rebuild chip specs.
     pub last_poll: Option<Instant>,
+    /// Set for the hidden dock's refresh: provider schedules still advance, but no
+    /// remote fetch is started until the dock is visible again.
+    pub defer_remote_fetch: bool,
     pub last_night_light_check: Option<Instant>,
     pub tooltip_text: Option<TooltipTextCache>,
     /// 5 s TTL cache for `ai_provider_detected` so Dynamic Island detail frames never
@@ -1255,6 +1258,7 @@ impl WidgetRuntime {
             last_tick: Instant::now(),
             tick_debt_secs: 0.0,
             last_poll: None,
+            defer_remote_fetch: false,
             last_night_light_check: None,
             tooltip_text: None,
             ai_detected_cache: HashMap::new(),
