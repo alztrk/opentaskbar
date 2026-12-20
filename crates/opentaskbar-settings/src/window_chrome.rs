@@ -808,13 +808,19 @@ pub fn acquire_settings_instance(forward: Option<&DeepLink>) -> Option<SettingsI
     }
     for _ in 0..30 {
         if focus_existing_settings_window_with_deep_link(forward) {
-            break;
+            return None;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    // Keep the handle open: closing it would let a racing third launch believe it owns
-    // Settings. It is released when this (exiting) process ends.
-    None
+    // The mutex owner never produced a Settings window (stuck startup or an
+    // unrelated GPUI process that acquired the mutex). Swallowing the launch
+    // would make Settings unreachable, so proceed as a second instance
+    // instead of exiting silently. The stale owner is not killed.
+    opentaskbar_core::log::warn(
+        "Settings: the single-instance owner has no Settings window after 3 s; opening a new one",
+    );
+    // Keep the handle open for this process lifetime, like the owner does.
+    Some(SettingsInstanceLock { _handle: handle })
 }
 
 fn work_area_from_monitor_info(
