@@ -60,6 +60,9 @@ pub fn ss_collection_match(device: &HidDevice) -> Result<SsProtocol, &'static st
     if device.vid != 0x1038 {
         return Err("vid");
     }
+    if is_steelseries_apex_pid(device.pid) {
+        return Err("apex_passive");
+    }
     let Some(protocol) = ss_protocol_for_pid(device.pid) else {
         return Err("pid");
     };
@@ -284,7 +287,7 @@ pub fn ss_protocol_for_pid(pid: u16) -> Option<SsProtocol> {
         0x12B3 | 0x12B6 | 0x12D5 | 0x12D7 => Some(SsProtocol::Arctis1),
         0x12C2 | 0x12C4 => Some(SsProtocol::Arctis9),
         0x1290 => Some(SsProtocol::ArctisPro),
-        0x1624 | 0x1626 | 0x162C | 0x162E | 0x1630 => Some(SsProtocol::Keyboard),
+        0x1624 | 0x1626 | 0x162C | 0x162E | 0x1630 | 0x1632 => Some(SsProtocol::Keyboard),
         0x1838 | 0x183A | 0x1852 | 0x1854 | 0x1858 | 0x185A | 0x185E | 0x1860 | 0x1842 | 0x1848
         | 0x1830 | 0x1832 | 0x172B => Some(SsProtocol::Mouse),
         _ => None,
@@ -326,7 +329,7 @@ pub fn ss_default_name(pid: u16) -> &'static str {
         0x12C2 | 0x12C4 => "Arctis 9 Wireless",
         0x1290 => "Arctis Pro Wireless",
         0x1624 | 0x1626 => "Apex Pro Mini Wireless",
-        0x162C | 0x162E | 0x1630 => "Apex Pro TKL Wireless",
+        0x162C | 0x162E | 0x1630 | 0x1632 => "Apex Pro TKL Wireless",
         0x1838 | 0x183A | 0x1852 | 0x1854 => "Aerox 3 Wireless",
         0x1858 | 0x185A => "Aerox 5 Wireless",
         0x185E | 0x1860 => "Aerox 9 Wireless",
@@ -947,124 +950,136 @@ pub fn probe_standard_hid(
 
 pub fn probe_steelseries(devices: &[HidDevice], cancel: &AtomicBool) -> Vec<WirelessReading> {
     let budget = Budget::new(1000);
+    let mut seen = HashSet::new();
+    // Bug SS1: Apex Pro Mini / TKL 2023 use listen-only GetInputReport(0) on FFC1:0001
+    // and must NEVER receive mouse 0xD2 writes.
+    let mut result = probe_steelseries_apex_keyboards(devices, cancel, &budget, &mut seen);
     let candidates = ss_select_candidates(devices);
-    ss_probe_candidates(&candidates, |device, protocol, remaining_devices| {
-        if budget.expired(cancel) {
-            return None;
-        }
-        let session = HidSession::open(&device.path, false)?;
-        let out_len = device.output_len as usize;
-        let in_len = (device.input_len as usize).max(8);
-
-        if protocol == SsProtocol::ArctisPro {
-            let per_step = budget.remaining_ms().min(220);
-            if per_step < 40 {
+    result.extend(ss_probe_candidates(
+        &candidates,
+        |device, protocol, remaining_devices| {
+            if budget.expired(cancel)
+                || is_steelseries_apex_pid(device.pid)
+                || seen.contains(&device.id("hid"))
+            {
                 return None;
             }
-            let try_link = |prepend_zero: bool| -> Option<(bool, bool)> {
+            let session = HidSession::open(&device.path, false)?;
+            let out_len = device.output_len as usize;
+            let in_len = (device.input_len as usize).max(8);
+
+            if protocol == SsProtocol::ArctisPro {
+                let per_step = budget.remaining_ms().min(220);
+                if per_step < 40 {
+                    return None;
+                }
+                let try_link = |prepend_zero: bool| -> Option<(bool, bool)> {
+                    if budget.expired(cancel) {
+                        return None;
+                    }
+                    drain_input_reports(&session, in_len);
+                    let req = ss_build_arctis_pro_request(0x41, out_len, prepend_zero);
+                    let mut resp = vec![0u8; in_len];
+                    let len = session.transact(
+                        &req,
+                        &mut resp,
+                        per_step.min(budget.remaining_ms()),
+                        |pkt| ss_arctis_pro_parse_link(pkt, prepend_zero).is_some(),
+                        cancel,
+                    )?;
+                    ss_arctis_pro_parse_link(&resp[..len], prepend_zero)
+                        .map(|on| (on, prepend_zero))
+                };
+                let (connected, prepend_zero) = try_link(false).or_else(|| try_link(true))?;
+                let level = if connected && !budget.expired(cancel) {
+                    let req = ss_build_arctis_pro_request(0x40, out_len, prepend_zero);
+                    let mut resp = vec![0u8; in_len];
+                    session
+                        .transact(
+                            &req,
+                            &mut resp,
+                            per_step.min(budget.remaining_ms()),
+                            |pkt| ss_arctis_pro_parse_headset(pkt, prepend_zero).is_some(),
+                            cancel,
+                        )
+                        .and_then(|len| ss_arctis_pro_parse_headset(&resp[..len], prepend_zero))
+                } else {
+                    None
+                };
+                let spare = if !budget.expired(cancel) {
+                    let req = ss_build_arctis_pro_request(0x42, out_len, prepend_zero);
+                    let mut resp = vec![0u8; in_len];
+                    session
+                        .transact(
+                            &req,
+                            &mut resp,
+                            per_step.min(budget.remaining_ms()),
+                            |pkt| ss_arctis_pro_parse_spare(pkt, prepend_zero).is_some(),
+                            cancel,
+                        )
+                        .and_then(|len| ss_arctis_pro_parse_spare(&resp[..len], prepend_zero))
+                        .flatten()
+                } else {
+                    None
+                };
+                if connected {
+                    let level = level?;
+                    return Some(SsParsed {
+                        level,
+                        charging: false,
+                        connected: true,
+                        spare,
+                    });
+                }
+                return Some(SsParsed {
+                    level: 0.0,
+                    charging: false,
+                    connected: false,
+                    spare,
+                });
+            }
+
+            let (timeout_ms, max_reads) =
+                if matches!(protocol, SsProtocol::NovaPro | SsProtocol::NovaProOmni) {
+                    let slice = budget.remaining_ms() / (remaining_devices as u32).max(1);
+                    (slice.clamp(250, 900).min(budget.remaining_ms()), 64usize)
+                } else {
+                    (budget.remaining_ms().min(250), 4usize)
+                };
+            let try_query = |prepend_zero: bool| {
                 if budget.expired(cancel) {
                     return None;
                 }
                 drain_input_reports(&session, in_len);
-                let req = ss_build_arctis_pro_request(0x41, out_len, prepend_zero);
-                let mut resp = vec![0u8; in_len];
-                let len = session.transact(
-                    &req,
-                    &mut resp,
-                    per_step.min(budget.remaining_ms()),
-                    |pkt| ss_arctis_pro_parse_link(pkt, prepend_zero).is_some(),
-                    cancel,
-                )?;
-                ss_arctis_pro_parse_link(&resp[..len], prepend_zero).map(|on| (on, prepend_zero))
-            };
-            let (connected, prepend_zero) = try_link(false).or_else(|| try_link(true))?;
-            let level = if connected && !budget.expired(cancel) {
-                let req = ss_build_arctis_pro_request(0x40, out_len, prepend_zero);
-                let mut resp = vec![0u8; in_len];
+                let request = ss_build_request(protocol, out_len, prepend_zero);
+                let mut response = vec![0u8; in_len];
+                let effective_timeout = timeout_ms.min(budget.remaining_ms());
+                if effective_timeout < 40 {
+                    return None;
+                }
                 session
-                    .transact(
-                        &req,
-                        &mut resp,
-                        per_step.min(budget.remaining_ms()),
-                        |pkt| ss_arctis_pro_parse_headset(pkt, prepend_zero).is_some(),
+                    .transact_bounded(
+                        &request,
+                        &mut response,
+                        effective_timeout,
+                        max_reads,
+                        |packet| ss_valid_packet(protocol, packet),
                         cancel,
                     )
-                    .and_then(|len| ss_arctis_pro_parse_headset(&resp[..len], prepend_zero))
-            } else {
-                None
+                    .and_then(|len| ss_parse(protocol, &response[..len]))
             };
-            let spare = if !budget.expired(cancel) {
-                let req = ss_build_arctis_pro_request(0x42, out_len, prepend_zero);
-                let mut resp = vec![0u8; in_len];
-                session
-                    .transact(
-                        &req,
-                        &mut resp,
-                        per_step.min(budget.remaining_ms()),
-                        |pkt| ss_arctis_pro_parse_spare(pkt, prepend_zero).is_some(),
-                        cancel,
-                    )
-                    .and_then(|len| ss_arctis_pro_parse_spare(&resp[..len], prepend_zero))
-                    .flatten()
+            // `00 B0` / `00 20` already lead with report id 0; `06 B0` / `01 B0` carry their own
+            // report id; the remaining commands are tried numbered first, then report-id-0 prefixed.
+            if ss_uses_report_id_zero(protocol)
+                || matches!(protocol, SsProtocol::NovaPro | SsProtocol::NovaProOmni)
+            {
+                try_query(false)
             } else {
-                None
-            };
-            if connected {
-                let level = level?;
-                return Some(SsParsed {
-                    level,
-                    charging: false,
-                    connected: true,
-                    spare,
-                });
+                try_query(false).or_else(|| try_query(true))
             }
-            return Some(SsParsed {
-                level: 0.0,
-                charging: false,
-                connected: false,
-                spare,
-            });
-        }
-
-        let (timeout_ms, max_reads) =
-            if matches!(protocol, SsProtocol::NovaPro | SsProtocol::NovaProOmni) {
-                let slice = budget.remaining_ms() / (remaining_devices as u32).max(1);
-                (slice.clamp(250, 900).min(budget.remaining_ms()), 64usize)
-            } else {
-                (budget.remaining_ms().min(250), 4usize)
-            };
-        let try_query = |prepend_zero: bool| {
-            if budget.expired(cancel) {
-                return None;
-            }
-            drain_input_reports(&session, in_len);
-            let request = ss_build_request(protocol, out_len, prepend_zero);
-            let mut response = vec![0u8; in_len];
-            let effective_timeout = timeout_ms.min(budget.remaining_ms());
-            if effective_timeout < 40 {
-                return None;
-            }
-            session
-                .transact_bounded(
-                    &request,
-                    &mut response,
-                    effective_timeout,
-                    max_reads,
-                    |packet| ss_valid_packet(protocol, packet),
-                    cancel,
-                )
-                .and_then(|len| ss_parse(protocol, &response[..len]))
-        };
-        // `00 B0` / `00 20` already lead with report id 0; `06 B0` / `01 B0` carry their own
-        // report id; the remaining commands are tried numbered first, then report-id-0 prefixed.
-        if ss_uses_report_id_zero(protocol)
-            || matches!(protocol, SsProtocol::NovaPro | SsProtocol::NovaProOmni)
-        {
-            try_query(false)
-        } else {
-            try_query(false).or_else(|| try_query(true))
-        }
-    })
+        },
+    ));
+    result
 }
 
 // ---------------------------------------------------------------------------
@@ -1135,42 +1150,50 @@ pub fn asus_rog_query(pid: u16, device_path: &str) -> Option<AsusRogQuery> {
             Some(AsusRogQuery::Keyboard { report_id: 0x02 })
         } else if path.contains("&mi_02&col03") {
             Some(AsusRogQuery::Mouse { report_id: 0x03 })
-        } else if pid == ASUS_SPEEDNOVA_PID
-            && hid_interface_index(device_path).is_none_or(|mi| mi == 0)
-            && !path.contains("&mi_02")
-        {
-            Some(AsusRogQuery::Mouse { report_id: 0 })
         } else {
             None
         };
+    }
+    if is_asus_rog_keyboard_pid(pid) {
+        let mi = hid_interface_index(device_path);
+        let lower = device_path.to_ascii_lowercase();
+        if ASUS_OMNI_CAPABLE_KEYBOARD_DONGLES.contains(&pid)
+            && mi == Some(2)
+            && (lower.contains("&col02") || !lower.contains("&col"))
+        {
+            return Some(AsusRogQuery::Keyboard { report_id: 0x02 });
+        }
+        return (ASUS_ANY_IFACE_KEYBOARDS.contains(&pid) || mi.is_none_or(|m| m == 1))
+            .then_some(AsusRogQuery::Keyboard { report_id: 0 });
     }
     let req_mi = asus_required_interface(pid);
     if hid_interface_index(device_path).is_some_and(|mi| mi != req_mi) {
         return None;
     }
-    Some(if is_asus_rog_keyboard_pid(pid) {
-        AsusRogQuery::Keyboard { report_id: 0 }
-    } else {
-        AsusRogQuery::Mouse { report_id: 0 }
-    })
+    Some(AsusRogQuery::Mouse { report_id: 0 })
 }
 
 /// Pair-list query on an OMNI receiver's `mi_02&col01` collection; the reply lists the paired
 /// peripherals as 4-byte slots from byte 5, each starting with a little-endian product id.
 pub const ASUS_OMNI_PAIR_LIST_REQUEST: [u8; 4] = [0x01, 0xA0, 0x00, 0x00];
 
-/// Product ids of the peripherals paired with an OMNI receiver, from its pair-list reply.
+/// Product ids of the peripherals paired with an OMNI receiver, from its pair-list reply
+/// (4-byte LE records starting at byte 5: `off = 5, 9, 13, ...`, stopping at `0x0000`).
 pub fn parse_asus_omni_pair_list(reply: &[u8]) -> Vec<u16> {
-    if reply.len() < 5 || reply[0] != ASUS_OMNI_PAIR_LIST_REQUEST[0] || reply[1] != 0xA0 {
+    if reply.len() < 7 || reply[0] != ASUS_OMNI_PAIR_LIST_REQUEST[0] || reply[1] != 0xA0 {
         return Vec::new();
     }
-    reply[5..]
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|slot| u16::from_le_bytes([slot[0], slot[1]]))
-        .take_while(|&pid| pid != 0)
-        .collect()
+    let mut pids = Vec::new();
+    let mut off = 5usize;
+    while off + 1 < reply.len() {
+        let pid = u16::from_le_bytes([reply[off], reply[off + 1]]);
+        if pid == 0 {
+            break;
+        }
+        pids.push(pid);
+        off += 4;
+    }
+    pids
 }
 
 /// Model name of the paired peripheral that answers `query` on an OMNI receiver.
@@ -1195,7 +1218,7 @@ pub fn is_asus_reply(query: AsusRogQuery, reply: &[u8]) -> bool {
     if query == AsusRogQuery::RaikiriController {
         return parse_raikiri_ii_reply(reply).is_some();
     }
-    reply.len() > 10
+    reply.len() >= 10
         && ((reply[0] == query.report_id()
             && reply[1] == ASUS_CMD_CATEGORY
             && reply[2] == query.command())
@@ -1528,14 +1551,11 @@ pub fn corsair_headset_profile(pid: u16) -> Option<CorsairHeadsetProfile> {
         .find(|p| p.pid == pid)
 }
 
-/// Checks whether a HID collection matches a Corsair headset or Bragi peripheral rule.
+/// Checks whether a HID collection matches a Corsair headset or peripheral rule.
 /// Shared by `probe_corsair` and `--dump-wireless-hid`.
 pub fn corsair_collection_match(device: &HidDevice) -> Result<&'static str, &'static str> {
     if device.vid != CORSAIR_VID {
         return Err("vid");
-    }
-    if crate::wireless_battery::mice::reserved(device) {
-        return Err("mouse_profile");
     }
     if let Some(profile) = corsair_headset_profile(device.pid) {
         return match profile.protocol {
@@ -1572,13 +1592,34 @@ pub fn corsair_collection_match(device: &HidDevice) -> Result<&'static str, &'st
             }
         };
     }
-    if device.usage_page != BRAGI_USAGE_PAGE {
-        return Err("usage_page_or_usage");
+    let io64 = matches!(device.input_len, 64 | 65) && matches!(device.output_len, 64 | 65);
+    if is_corsair_compx_collection(device) {
+        Ok("compx17")
+    } else if is_corsair_slipstream_v2_collection(device) {
+        Ok("slipstream_v2")
+    } else if is_corsair_bragi_v1_collection(device) {
+        Ok("usage+length")
+    } else if device.usage_page == CORSAIR_LEGACY_USAGE_PAGE {
+        if io64 {
+            Ok("usage+length")
+        } else {
+            Err("report_length")
+        }
+    } else if is_corsair_bragi_v1_pid(device.pid) || is_corsair_slipstream_v2_pid(device.pid) {
+        if device.usage_page != BRAGI_USAGE_PAGE || device.usage != BRAGI_USAGE {
+            Err("usage_page_or_usage")
+        } else {
+            Err("report_length")
+        }
+    } else if is_corsair_compx_pid(device.pid) {
+        if device.usage_page != 0xFF02 || device.usage != 0x0002 {
+            Err("usage_page_or_usage")
+        } else {
+            Err("report_length")
+        }
+    } else {
+        Err("pid")
     }
-    if !matches!(device.input_len, 64 | 65) || !matches!(device.output_len, 64 | 65) {
-        return Err("report_length");
-    }
-    Ok("usage+length")
 }
 
 /// Filters and orders Corsair HID collections: skips legacy `0xFF00` fallback whenever
@@ -1706,20 +1747,11 @@ pub fn is_bragi_headset_charge_reply(
     &r[..6] != previous_level_prefix
 }
 
-/// Strips a leading report-id byte: `00`/`01`/`02` before a routed Bragi frame
-/// (`<route|channel> 02 <status>`), or `00` before a legacy `64 ...` block.
+/// Strips a leading report-id byte: double-header `00 01 <slot> 02`, single-header
+/// `00`/`01`/`02` before a routed Bragi frame (`<route|channel> 02 <status>`), or `00`
+/// before a legacy `C9 64` / `64 ...` block.
 pub fn corsair_framing(reply: &[u8]) -> &[u8] {
-    if reply.len() >= 6 && reply[0] == 0x00 && reply[1] == 0x64 {
-        return &reply[1..];
-    }
-    if reply.len() >= 7
-        && matches!(reply[0], 0x00..=0x02)
-        && matches!(reply[1], 0x00 | 0x01 | 0x08 | 0x09)
-        && reply[2] == 0x02
-    {
-        return &reply[1..];
-    }
-    reply
+    corsair_framing_v2(reply)
 }
 
 pub fn valid_bragi(reply: &[u8]) -> bool {
@@ -1752,12 +1784,12 @@ pub fn bragi_level_percent(raw: u16) -> Option<u32> {
     (raw <= 1000).then(|| (u32::from(raw) + 5) / 10)
 }
 
-/// Property `0x0010` is the charge state: `1` = charging, `2` = on battery, `3` = full.
+/// Property `0x0010` is the charge state: `1` = charging, `2` = on battery, `3` = full (charging).
 /// Anything else is not a charge state (and never a level).
 pub fn bragi_charging_state(raw: u16) -> Option<bool> {
     match raw {
-        1 => Some(true),
-        2 | 3 => Some(false),
+        1 | 3 => Some(true),
+        2 => Some(false),
         _ => None,
     }
 }

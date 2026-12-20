@@ -415,14 +415,18 @@ pub fn probe_corsair(
         return Vec::new();
     }
     let budget = Budget::new(950);
-    let mut result = Vec::new();
     let mut seen_ids = HashSet::new();
+    let mut result = probe_corsair_mice_and_keyboards(devices, cancel, &budget, &mut seen_ids);
     for device in corsair_select_candidates(devices) {
         if budget.expired(cancel) {
             break;
         }
         let hid_id = device.id("hid");
-        if seen_ids.contains(&hid_id) {
+        if seen_ids.contains(&hid_id)
+            || is_corsair_bragi_v1_pid(device.pid)
+            || is_corsair_slipstream_v2_pid(device.pid)
+            || is_corsair_compx_pid(device.pid)
+        {
             continue;
         }
         let Some(session) = HidSession::open(&device.path, false) else {
@@ -564,7 +568,10 @@ pub fn probe_corsair(
             continue;
         }
 
-        // Unlisted Corsair Bragi peripherals (mice / keyboards) keep the existing exchange.
+        if device.usage_page != CORSAIR_LEGACY_USAGE_PAGE {
+            continue;
+        }
+        // Unlisted legacy 0xFFC5 Corsair headsets fallback.
         let out_len = (device.output_len as usize).max(64);
         let in_len = (device.input_len as usize).max(64);
         let name = if device.product.trim().is_empty() {
@@ -572,55 +579,35 @@ pub fn probe_corsair(
         } else {
             device.product.trim().to_owned()
         };
-        let kind = crate::wireless_vendors_ext::classify_wireless_device_kind(
-            device.vid,
-            device.pid,
-            &name,
-            BatterySource::CorsairHid,
-            &id,
-        );
-        // Slipstream sub-device (0x09) first, then the directly attached host (0x08).
-        for endpoint in [0x09u8, 0x08u8] {
-            if budget.expired(cancel) {
-                break;
-            }
-            let Some(level) = bragi_get_property(
-                &session,
-                endpoint,
-                BRAGI_PROPERTY_LEVEL,
-                out_len,
-                in_len,
-                cancel,
-            )
-            .and_then(bragi_level_percent) else {
-                continue;
-            };
-            let charging = bragi_get_property(
-                &session,
-                endpoint,
-                BRAGI_PROPERTY_STATUS,
-                out_len,
-                in_len,
-                cancel,
-            )
-            .and_then(bragi_charging_state)
-            .unwrap_or(false);
+        drain_input_reports(&session, in_len);
+        let req = build_corsair_legacy_request(out_len);
+        let mut resp = vec![0u8; in_len];
+        if let Some(read_len) =
+            session.transact(&req, &mut resp, 220, is_corsair_legacy_reply, cancel)
+            && let Some(parsed) = parse_corsair_legacy(&resp[..read_len], &id, &name)
+        {
             seen_ids.insert(hid_id);
             result.push(reading_with_meta(
-                id.clone(),
-                name.clone(),
-                percent_01(level as i32),
-                true,
-                charging,
+                parsed.id,
+                parsed.name,
+                percent_01(parsed.level),
+                parsed.connected,
+                parsed.charging,
                 BatterySource::CorsairHid,
-                kind,
+                WirelessDeviceKind::Headphones,
                 None,
             ));
-            break;
         }
     }
     let fallback = probe_standard_hid(devices, cancel, BatterySource::CorsairHid, |d| {
-        d.vid == CORSAIR_VID && !mice::reserved(d) && !seen_ids.contains(&d.id("hid"))
+        d.vid == CORSAIR_VID
+            && d.pid != CORSAIR_DARK_CORE_PRO_SE_CABLE_DEFERRED_PID
+            && corsair_headset_profile(d.pid).is_none()
+            && !is_corsair_bragi_v1_pid(d.pid)
+            && !is_corsair_slipstream_v2_pid(d.pid)
+            && !is_corsair_compx_pid(d.pid)
+            && !mice::reserved(d)
+            && !seen_ids.contains(&d.id("hid"))
     });
     result.extend(fallback);
     result
@@ -1310,8 +1297,6 @@ pub fn probe_hyperx(
 pub fn is_verified_keyboard_24g_profile(vid: u16, pid: u16) -> Option<(u16, usize)> {
     match (vid, pid) {
         (0x258A, 0x010C | 0x013C | 0x0152 | 0x00B5) => Some((0xFF00, 64)),
-        (0x3554, 0xFA09) => Some((0xFF02, 17)),
-        (0x3151, 0x4011 | 0x4015) => Some((0xFF02, 64)),
         _ => None,
     }
 }
@@ -1409,12 +1394,10 @@ pub(crate) enum CompxShape {
 }
 
 pub(crate) fn compx_shape(device: &HidDevice) -> Result<CompxShape, &'static str> {
-    use crate::wireless_vendors_ext::{KEYCHRON_VENDOR_USAGE_PAGE, KEYCHRON_VID};
-
     if mice::reserved(device) {
         return Err("profile");
     }
-    if !is_compx_vendor(device.vid) {
+    if !is_compx_vendor(device.vid) || is_phase2_reserved_collection(device) {
         return Err("vid");
     }
     // Only preserve the existing WLMouse fallback outside the exact catalog.
@@ -1428,10 +1411,7 @@ pub(crate) fn compx_shape(device: &HidDevice) -> Result<CompxShape, &'static str
     {
         return Ok(CompxShape::Compx17);
     }
-
-    if !(matches!(device.usage_page, 0xFF02 | 0xFF00)
-        || (device.vid == KEYCHRON_VID && device.usage_page == KEYCHRON_VENDOR_USAGE_PAGE))
-    {
+    if !matches!(device.usage_page, 0xFF02 | 0xFF00) {
         return Err("usage_page");
     }
     if matches!(device.input_len, 64 | 65) && matches!(device.output_len, 64 | 65) {
@@ -1478,8 +1458,11 @@ pub fn probe_compx_and_mice(
         {
             continue;
         }
-        // Leave dedicated 2.4G / Keychron / NuPhy / GMMK keyboards to Keyboard24gHid.
+        // Leave dedicated 2.4G / BY 20B / Rongyuan / Phase 2 / Keychron / NuPhy / GMMK devices to Keyboard24gHid.
         if is_verified_keyboard_24g_profile(device.vid, device.pid).is_some()
+            || is_by_20b_keyboard_collection(device)
+            || is_rongyuan_phase1_pid(device.vid, device.pid)
+            || is_phase2_reserved_collection(device)
             || is_keychron_keyboard(device.vid, device.pid, &device.product, device.usage_page)
             || is_glorious_keyboard(device.vid, device.pid, &device.product)
             || device.vid == NUPHY_VID
@@ -1601,33 +1584,42 @@ pub fn probe_keyboard_24g(
     policy: &ProbePolicy,
 ) -> Vec<WirelessReading> {
     use crate::wireless_vendors_ext::{
-        NUPHY_VID, build_glorious_request, build_nuphy_request, is_glorious_keyboard,
-        is_valid_nuphy_reply, keyboard_24g_default_name, nuphy_model_name, parse_glorious_reply,
-        parse_nuphy_reply,
+        build_glorious_request, is_glorious_keyboard, keyboard_24g_default_name,
+        parse_glorious_reply,
     };
 
     if !policy.allows_source(BatterySource::Keyboard24gHid) {
         return Vec::new();
     }
     let budget = Budget::new(950);
-    let mut result = Vec::new();
     let mut seen = HashSet::new();
+    let eligible: Vec<HidDevice> = devices
+        .iter()
+        .filter(|d| {
+            !is_ignored_wired(d.vid, d.pid, &d.product)
+                && !is_ignored_wired_product(&d.product)
+                && !policy.is_vid_disabled(d.vid, &d.product)
+        })
+        .cloned()
+        .collect();
+    let mut result = probe_by20_keyboards(&eligible, cancel, &budget, &mut seen);
+    result.extend(probe_rongyuan_4011(&eligible, cancel, &budget, &mut seen));
+    result.extend(probe_nuphy_keyboards(&eligible, cancel, &budget, &mut seen));
+    result.extend(probe_phase2_keyboards(
+        &eligible, cancel, &budget, &mut seen,
+    ));
 
-    for device in devices {
+    for device in &eligible {
         if budget.expired(cancel) {
             break;
         }
-        if is_ignored_wired(device.vid, device.pid, &device.product)
-            || is_ignored_wired_product(&device.product)
-            || policy.is_vid_disabled(device.vid, &device.product)
-            || seen.contains(&device.id("hid"))
-        {
+        if seen.contains(&device.id("hid")) {
             continue;
         }
 
         let id = device.id("kbd24g");
 
-        // 2. Glorious GMMK Wireless keyboards (0x320F)
+        // 2. Glorious GMMK Wireless keyboards (0x320F, product-gated for 0x5088 per Bug GL1)
         if is_glorious_keyboard(device.vid, device.pid, &device.product)
             && matches!(device.usage_page, 0xFF00..=0xFF02)
             && device.feature_len >= 64
@@ -1660,44 +1652,7 @@ pub fn probe_keyboard_24g(
             continue;
         }
 
-        // 2b. NuPhy 2.4G Wireless Keyboards (0x19F5: Air75 V2 / Halo75 V2 / NuPhyIO)
-        if device.vid == NUPHY_VID
-            && matches!(device.usage_page, 0xFF00..=0xFF60 | 0x0001)
-            && matches!(device.input_len, 64 | 65)
-            && matches!(device.output_len, 64 | 65)
-        {
-            let Some(session) = HidSession::open(&device.path, false) else {
-                continue;
-            };
-            let out_len = (device.output_len as usize).max(64);
-            let in_len = (device.input_len as usize).max(64);
-            let req = build_nuphy_request(out_len);
-            let mut resp = vec![0u8; in_len];
-            let name = if device.product.trim().is_empty() {
-                nuphy_model_name(device.pid).to_owned()
-            } else {
-                device.product.trim().to_owned()
-            };
-            if let Some(bytes) =
-                session.transact(&req, &mut resp, 240, is_valid_nuphy_reply, cancel)
-                && let Some(parsed) = parse_nuphy_reply(&resp[..bytes], device.pid, &id, &name)
-            {
-                seen.insert(device.id("hid"));
-                result.push(reading_with_meta(
-                    parsed.id,
-                    parsed.name,
-                    percent_01(parsed.level),
-                    parsed.connected,
-                    parsed.charging,
-                    BatterySource::Keyboard24gHid,
-                    WirelessDeviceKind::Keyboard,
-                    None,
-                ));
-            }
-            continue;
-        }
-
-        // 3. Verified 2.4G keyboards: AULA F75/F99, Weikav NUT75, Royal Kludge, Compx FA09, MonsGeek, Akko
+        // 3. Verified 2.4G keyboards (Sinowealth 0x258A)
         let Some((required_page, expected_len)) =
             is_verified_keyboard_24g_profile(device.vid, device.pid)
         else {
@@ -1806,6 +1761,9 @@ pub fn probe_gamepad_hid(
         &budget,
         &mut seen,
         |d| HidSession::open_read_only(&d.path),
+    ));
+    result.extend(probe_phase2_controllers(
+        devices, cancel, policy, &budget, &mut seen,
     ));
 
     let fallback = probe_standard_hid(devices, cancel, BatterySource::GamepadHid, |d| {
