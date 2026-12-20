@@ -337,3 +337,98 @@ fn earbud_grouping_merges_left_right_and_case_under_one_device() {
     assert!(buds.earbud_parts[2].charging);
     assert_eq!(buds.member_ids.len(), 3);
 }
+
+#[test]
+fn earbud_grouping_supports_bare_primary_numeric_hints_and_razer_lr_suffixes() {
+    // BLE GATT multi-part earbuds with bare base ID + #2/#3 numeric labels.
+    let ble_l = BluetoothBatteryDevice::new(
+        "bt:AABBCCDDEEFF".to_owned(),
+        "Buds Pro (1)".to_owned(),
+        85,
+        BluetoothDeviceKind::Headphones,
+    );
+    let ble_r = BluetoothBatteryDevice::new(
+        "bt:AABBCCDDEEFF#2".to_owned(),
+        "Buds Pro (2)".to_owned(),
+        80,
+        BluetoothDeviceKind::Headphones,
+    );
+    let ble_c = BluetoothBatteryDevice::new(
+        "bt:AABBCCDDEEFF#3".to_owned(),
+        "Buds Pro (3)".to_owned(),
+        60,
+        BluetoothDeviceKind::Headphones,
+    );
+
+    // Razer Hammerhead V3 X with non-BT logical ID + #2 and (L)/(R) suffixes.
+    let rz_r = BluetoothBatteryDevice::new(
+        "razer_audio:1532:0A64:1#2".to_owned(),
+        "Razer Hammerhead V3 X (R)".to_owned(),
+        72,
+        BluetoothDeviceKind::Headphones,
+    );
+    let rz_l = BluetoothBatteryDevice::new(
+        "razer_audio:1532:0A64:1".to_owned(),
+        "Razer Hammerhead V3 X (L)".to_owned(),
+        78,
+        BluetoothDeviceKind::Headphones,
+    );
+
+    // Non-headphone #2 component (e.g., mouse + charging dock) must NOT be grouped as earbuds.
+    let mouse = BluetoothBatteryDevice::new(
+        "bt:112233445566".to_owned(),
+        "Pro Mouse".to_owned(),
+        90,
+        BluetoothDeviceKind::Mouse,
+    );
+    let dock = BluetoothBatteryDevice::new(
+        "bt:112233445566#2".to_owned(),
+        "Pro Mouse (2)".to_owned(),
+        100,
+        BluetoothDeviceKind::Mouse,
+    );
+
+    // Headset with spare battery keeps secondary_level intact.
+    let mut nova = BluetoothBatteryDevice::new(
+        "steelseries:1038:12E0:1".to_owned(),
+        "Arctis Nova Pro Wireless".to_owned(),
+        0,
+        BluetoothDeviceKind::Headphones,
+    );
+    nova.connected = false;
+    nova.stale = false;
+    nova.secondary_level = Some(87);
+
+    let grouped = group_wireless_devices(&[ble_l, ble_r, ble_c, rz_r, rz_l, mouse, dock, nova]);
+    assert_eq!(grouped.len(), 5);
+
+    let buds = grouped
+        .iter()
+        .find(|g| g.id == "bt:AABBCCDDEEFF")
+        .expect("BLE buds group");
+    assert!(buds.is_earbuds);
+    assert_eq!(buds.name, "Buds Pro");
+    assert_eq!(buds.percent, 80);
+    assert_eq!(buds.earbud_parts.len(), 3);
+    assert_eq!(buds.earbud_parts[0].part, EarbudPartKind::Left);
+    assert_eq!(buds.earbud_parts[1].part, EarbudPartKind::Right);
+    assert_eq!(buds.earbud_parts[2].part, EarbudPartKind::Case);
+
+    let hammerhead = grouped
+        .iter()
+        .find(|g| g.id == "razer_audio:1532:0A64:1")
+        .expect("Razer Hammerhead group uses canonical base id");
+    assert!(hammerhead.is_earbuds);
+    assert_eq!(hammerhead.name, "Razer Hammerhead V3 X");
+    assert_eq!(hammerhead.percent, 72);
+    assert_eq!(hammerhead.earbud_parts.len(), 2);
+    assert_eq!(hammerhead.earbud_parts[0].part, EarbudPartKind::Left);
+    assert_eq!(hammerhead.earbud_parts[1].part, EarbudPartKind::Right);
+
+    let headset = grouped
+        .iter()
+        .find(|g| g.id == "steelseries:1038:12E0:1")
+        .expect("Nova Pro row");
+    assert!(!headset.connected && !headset.stale);
+    assert_eq!(headset.secondary_level, Some(87));
+}

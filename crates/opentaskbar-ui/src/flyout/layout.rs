@@ -1701,7 +1701,14 @@ pub(crate) fn wireless_battery_detail_rects(
     let right = pad + content_w;
     let mut y = body_top;
 
-    let hero_h = s(98.0);
+    let has_secondary = match panel.view {
+        WirelessFlyoutView::Detail(idx) => panel
+            .devices
+            .get(idx)
+            .is_some_and(|d| d.secondary_level.is_some()),
+        WirelessFlyoutView::Grid => false,
+    };
+    let hero_h = s(if has_secondary { 118.0 } else { 98.0 });
     let hero = rect_i32(pad, y, right, y + hero_h);
     y += hero_h + s(10.0);
 

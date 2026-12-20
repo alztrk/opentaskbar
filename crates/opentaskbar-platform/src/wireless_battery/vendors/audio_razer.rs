@@ -1695,8 +1695,17 @@ pub fn probe_razer_audio_with_emit(
     cancel: &AtomicBool,
     emit: &dyn Fn(WirelessReading),
 ) {
-    prune_disconnected_v3_sessions(devices);
     let budget = Budget::new(950);
+    probe_razer_audio_with_budget(devices, &budget, cancel, emit);
+}
+
+pub(crate) fn probe_razer_audio_with_budget(
+    devices: &[HidDevice],
+    budget: &Budget,
+    cancel: &AtomicBool,
+    emit: &dyn Fn(WirelessReading),
+) {
+    prune_disconnected_v3_sessions(devices);
     let mut seen: HashSet<String> = HashSet::new();
 
     for (d, profile) in razer_audio_select_candidates(devices) {
@@ -1710,7 +1719,7 @@ pub fn probe_razer_audio_with_emit(
         let name = razer_audio_display_name(d, profile);
         match profile.protocol {
             RazerAudioProtocol::MtkStandard => {
-                if let Some((level, charging)) = probe_mtk_standard(d, profile, &budget, cancel) {
+                if let Some((level, charging)) = probe_mtk_standard(d, profile, budget, cancel) {
                     seen.insert(logical_id.clone());
                     emit(reading_with_meta(
                         logical_id,
@@ -1725,7 +1734,7 @@ pub fn probe_razer_audio_with_emit(
                 }
             }
             RazerAudioProtocol::BarracudaXChroma => {
-                if let Some((level, charging)) = probe_barracuda_x_chroma(d, &budget, cancel) {
+                if let Some((level, charging)) = probe_barracuda_x_chroma(d, budget, cancel) {
                     seen.insert(logical_id.clone());
                     emit(reading_with_meta(
                         logical_id,
@@ -1740,8 +1749,7 @@ pub fn probe_razer_audio_with_emit(
                 }
             }
             RazerAudioProtocol::BlackSharkV3 => {
-                if let Some((level, charging)) =
-                    probe_blackshark_v3(d, &logical_id, &budget, cancel)
+                if let Some((level, charging)) = probe_blackshark_v3(d, &logical_id, budget, cancel)
                 {
                     seen.insert(logical_id.clone());
                     emit(reading_with_meta(
@@ -1757,7 +1765,7 @@ pub fn probe_razer_audio_with_emit(
                 }
             }
             RazerAudioProtocol::Feature07 => {
-                if let Some((level, charging)) = probe_feature07(d, &logical_id, &budget, cancel) {
+                if let Some((level, charging)) = probe_feature07(d, &logical_id, budget, cancel) {
                     seen.insert(logical_id.clone());
                     emit(reading_with_meta(
                         logical_id,
@@ -1772,7 +1780,7 @@ pub fn probe_razer_audio_with_emit(
                 }
             }
             RazerAudioProtocol::HammerheadV3X => {
-                if let Some((left, right)) = probe_hammerhead_v3x(d, &budget, cancel) {
+                if let Some((left, right)) = probe_hammerhead_v3x(d, budget, cancel) {
                     seen.insert(logical_id.clone());
                     if let Some(lvl) = left {
                         emit(reading_with_meta(
@@ -1801,7 +1809,7 @@ pub fn probe_razer_audio_with_emit(
                 }
             }
             RazerAudioProtocol::AvneraFeatureFf => {
-                match probe_avnera_feature_ff(d, &budget, cancel) {
+                match probe_avnera_feature_ff(d, budget, cancel) {
                     Some(RazerAvneraReply::Fresh {
                         level, charging, ..
                     }) => {
@@ -1833,7 +1841,7 @@ pub fn probe_razer_audio_with_emit(
 
     // Kraken V3 Pro (052C) uses a CDC serial COM port rather than HID; probe only when
     // budget remains and no Synapse process owns the port.
-    probe_kraken_v3_pro_cdc(&budget, cancel, emit);
+    probe_kraken_v3_pro_cdc(budget, cancel, emit);
 }
 
 #[cfg(test)]

@@ -78,6 +78,10 @@ fn entry(d: &HidDevice) -> Option<(Profile, Transport)> {
     let i = DEVICES.binary_search_by_key(&key(d), |r| r.0).ok()?;
     Some((DEVICES[i].1, DEVICES[i].2))
 }
+pub(super) fn is_catalog_pid(vid: u16, pid: u16) -> bool {
+    let k = u32::from(vid) << 16 | u32::from(pid);
+    DEVICES.binary_search_by_key(&k, |r| r.0).is_ok()
+}
 pub(super) fn reserved(d: &HidDevice) -> bool {
     entry(d).is_some() || matches!(key(d), 0x3554_FA09) || matches!(d.vid, 0x3367 | 0x361D | 0x04A5)
 }

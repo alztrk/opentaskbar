@@ -1556,6 +1556,9 @@ pub fn corsair_collection_match(device: &HidDevice) -> Result<&'static str, &'st
     if device.vid != CORSAIR_VID {
         return Err("vid");
     }
+    if crate::wireless_battery::mice::reserved(device) {
+        return Err("mouse_profile");
+    }
     if let Some(profile) = corsair_headset_profile(device.pid) {
         return match profile.protocol {
             CorsairHeadsetProtocol::LegacyVoid => {
@@ -2153,7 +2156,9 @@ pub fn parse_keyboard_24g(
 }
 
 pub fn is_keyboard_24g(vendor_id: u16, product_id: u16) -> bool {
-    if vendor_id == 0x258A && (0x2011..=0x2022).contains(&product_id) {
+    if (vendor_id == 0x258A && (0x2011..=0x2022).contains(&product_id))
+        || crate::wireless_battery::mice::is_catalog_pid(vendor_id, product_id)
+    {
         return false;
     }
     matches!(vendor_id, 0x258A)

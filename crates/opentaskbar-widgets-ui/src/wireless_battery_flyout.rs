@@ -347,7 +347,7 @@ pub fn build_wireless_battery_flyout(
                 connected: g.connected,
                 source_label: g.source_label.clone(),
                 sampled_at: g.sampled_at,
-                secondary_level: None,
+                secondary_level: g.secondary_level,
             };
             let kind = telemetry::resolve_bluetooth_device_kind(&probe, &kind_overrides);
             let coarse = g.coarse
@@ -448,13 +448,17 @@ pub fn build_wireless_battery_flyout(
                 forecast_outcome_strings(outcome, state, coarse);
             let badge_short = state_badge_short(state, coarse);
             let badge_full = state_badge_full(state, coarse);
-            let accessible_name = match badge_full.as_deref() {
+            let mut accessible_name = match badge_full.as_deref() {
                 Some(b) => format!("{} {}, {}", g.name, percent_text, b),
                 None if !detail_subtitle.is_empty() => {
                     format!("{} {}, {}", g.name, percent_text, detail_subtitle)
                 }
                 None => format!("{} {}", g.name, percent_text),
             };
+            if let Some(spare) = g.secondary_level {
+                accessible_name.push_str(", ");
+                accessible_name.push_str(&crate::format_percent(u32::from(spare.min(100))));
+            }
             let hide_accessible_name = loc::t_fmt("WirelessBatteryHideDeviceNamed", &[&g.name]);
 
             WirelessFlyoutDevice {
@@ -463,6 +467,7 @@ pub fn build_wireless_battery_flyout(
                 kind,
                 percent: percent_opt,
                 percent_text,
+                secondary_level: g.secondary_level,
                 state,
                 coarse,
                 conn_short,
@@ -1071,6 +1076,7 @@ fn sample_devices_catalog() -> Vec<WirelessFlyoutDevice> {
             kind: BluetoothDeviceKind::Mouse,
             percent: Some(84),
             percent_text: pct_str(84),
+            secondary_level: None,
             state: WirelessChipState::Normal,
             coarse: false,
             conn_short: loc::t("WirelessBatteryConnReceiverShort"),
@@ -1095,6 +1101,7 @@ fn sample_devices_catalog() -> Vec<WirelessFlyoutDevice> {
             kind: BluetoothDeviceKind::Headphones,
             percent: Some(76),
             percent_text: pct_str(76),
+            secondary_level: None,
             state: WirelessChipState::Normal,
             coarse: false,
             conn_short: format!(
@@ -1177,6 +1184,7 @@ fn sample_devices_catalog() -> Vec<WirelessFlyoutDevice> {
             kind: BluetoothDeviceKind::Headphones,
             percent: Some(16),
             percent_text: pct_str(16),
+            secondary_level: None,
             state: WirelessChipState::Low,
             coarse: false,
             conn_short: loc::t("WirelessBatteryConnBtShort"),
@@ -1206,6 +1214,7 @@ fn sample_devices_catalog() -> Vec<WirelessFlyoutDevice> {
             kind: BluetoothDeviceKind::Keyboard,
             percent: Some(68),
             percent_text: pct_str(68),
+            secondary_level: None,
             state: WirelessChipState::Charging,
             coarse: false,
             conn_short: loc::t("WirelessBatteryConnBtShort"),
@@ -1235,6 +1244,7 @@ fn sample_devices_catalog() -> Vec<WirelessFlyoutDevice> {
             kind: BluetoothDeviceKind::Gamepad,
             percent: Some(8),
             percent_text: pct_str(8),
+            secondary_level: None,
             state: WirelessChipState::Critical,
             coarse: false,
             conn_short: loc::t("WirelessBatteryConnReceiverShort"),
@@ -1264,6 +1274,7 @@ fn sample_devices_catalog() -> Vec<WirelessFlyoutDevice> {
             kind: BluetoothDeviceKind::Mouse,
             percent: Some(54),
             percent_text: format!("~{}", pct_str(54)),
+            secondary_level: None,
             state: WirelessChipState::Sleeping,
             coarse: false,
             conn_short: loc::t("WirelessBatteryConnReceiverShort"),
@@ -1293,6 +1304,7 @@ fn sample_devices_catalog() -> Vec<WirelessFlyoutDevice> {
             kind: BluetoothDeviceKind::Speaker,
             percent: Some(75),
             percent_text: format!("~{}", pct_str(75)),
+            secondary_level: None,
             state: WirelessChipState::Normal,
             coarse: true,
             conn_short: loc::t("WirelessBatteryConnBtShort"),
@@ -1321,6 +1333,7 @@ fn sample_devices_catalog() -> Vec<WirelessFlyoutDevice> {
             kind: BluetoothDeviceKind::Generic,
             percent: Some(91),
             percent_text: pct_str(91),
+            secondary_level: None,
             state: WirelessChipState::Normal,
             coarse: false,
             conn_short: loc::t("WirelessBatteryConnBtShort"),
@@ -1491,5 +1504,59 @@ mod tests {
         };
         assert_eq!(panel.view, WirelessFlyoutView::Grid);
         assert!(panel.devices.is_empty() && panel.empty_action_is_restore);
+    }
+
+    #[test]
+    fn switched_off_headset_with_live_spare_never_shows_zero_and_exposes_secondary_level() {
+        use opentaskbar_platform::wireless_battery::{
+            BatterySource, WirelessDeviceKind, WirelessReading,
+        };
+
+        let reading = WirelessReading {
+            id: "steelseries:1038:12E0:BASE".to_owned(),
+            name: "Arctis Nova Pro Wireless".to_owned(),
+            level_01: -1.0,
+            sampled_at: Instant::now(),
+            is_connected: false,
+            is_charging: false,
+            source: BatterySource::SteelSeriesHid,
+            stale: false,
+            device_kind: WirelessDeviceKind::Headphones,
+            secondary_level: Some(0.87),
+        };
+        let (rows, none_found) = crate::connected_wireless_rows(vec![reading]);
+        assert!(!none_found);
+        assert_eq!(rows.len(), 1);
+        assert!(!rows[0].connected && !rows[0].stale && rows[0].has_live_spare());
+        assert_eq!(rows[0].secondary_level, Some(87));
+
+        let history = WirelessBatteryHistoryStore::default();
+        let settings = DockSettings::default();
+        let session = WirelessFlyoutSession {
+            selected_device_key: Some(rows[0].id.clone()),
+            ..Default::default()
+        };
+        let spec =
+            build_wireless_battery_flyout(&rows, false, &history, 100_000, &settings, &session);
+        let FlyoutBlock::WirelessBatteryPanel(panel) = &spec.blocks[0] else {
+            panic!("missing panel")
+        };
+        assert_eq!(panel.view, WirelessFlyoutView::Detail(0));
+        let dev = &panel.devices[0];
+        assert_eq!(dev.state, WirelessChipState::Disconnected);
+        assert_eq!(dev.percent, None);
+        assert_eq!(dev.percent_text, "—");
+        assert!(!dev.percent_text.contains('0') && !dev.percent_text.contains("-1"));
+        assert_eq!(dev.secondary_level, Some(87));
+        assert!(dev.accessible_name.contains("87"));
+
+        // Dock chip view must also keep it Disconnected rather than 0%.
+        let runtime = crate::WidgetRuntime::with_settings(&settings);
+        if let Ok(mut guard) = runtime.bt_battery.lock() {
+            guard.devices = rows;
+        }
+        let chip_devs = runtime.bluetooth_chip_devices(&settings);
+        assert_eq!(chip_devs.len(), 1);
+        assert_eq!(chip_devs[0].state, WirelessChipState::Disconnected);
     }
 }

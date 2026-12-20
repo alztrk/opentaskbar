@@ -139,16 +139,17 @@ fn format_collection(d: &HidDevice) -> String {
                 .ok_or("usage_page_or_length"),
         ),
         0x1532 => {
-            probe(
-                "Razer",
-                (d.feature_len >= 90)
-                    .then_some("feature>=90")
-                    .ok_or("feature_len<90"),
-            );
             if is_razer_audio_pid(d.pid) {
                 probe(
                     "RazerAudio",
                     razer_audio_collection_match(d).map(|_| "usage+length"),
+                );
+            } else {
+                probe(
+                    "Razer",
+                    (d.feature_len >= 90)
+                        .then_some("feature>=90")
+                        .ok_or("feature_len<90"),
                 );
             }
         }
@@ -524,5 +525,38 @@ mod tests {
         // Deferred PID (0552) is not matched by RazerAudio.
         d.pid = 0x0552;
         assert!(!format_collection(&d).contains("RazerAudio="));
+
+        // Listed Razer audio PID with feature_len >= 90 is routed exclusively to RazerAudio.
+        d.pid = 0x0565;
+        d.usage_page = 0xFF14;
+        d.usage = 0x0001;
+        d.input_len = 64;
+        d.output_len = 64;
+        d.feature_len = 91;
+        let row = format_collection(&d);
+        assert!(row.contains("RazerAudio=match(usage+length)"), "{row}");
+        assert!(!row.contains("Razer="), "{row}");
+    }
+
+    #[test]
+    fn corsair_catalog_mouse_is_not_claimed_by_corsair_headset_probe() {
+        let mut d = receiver(0xFF02, 0, 17, 17);
+        d.vid = CORSAIR_VID;
+        d.pid = 0x2B2A;
+        d.usage = 2;
+        let row = format_collection(&d);
+        assert!(row.contains("Mouse=match(C17)"), "{row}");
+        assert!(row.contains("Corsair=skip(mouse_profile)"), "{row}");
+
+        // Even a 0xFF42 64-byte collection on the same mouse PID stays reserved for Mouse.
+        d.usage_page = 0xFF42;
+        d.usage = 1;
+        d.input_len = 64;
+        d.output_len = 64;
+        let bragi_row = format_collection(&d);
+        assert!(
+            bragi_row.contains("Corsair=skip(mouse_profile)"),
+            "{bragi_row}"
+        );
     }
 }

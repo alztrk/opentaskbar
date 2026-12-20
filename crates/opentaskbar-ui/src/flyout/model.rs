@@ -1583,6 +1583,7 @@ pub struct WirelessFlyoutDevice {
     pub kind: telemetry::BluetoothDeviceKind,
     pub percent: Option<u8>,
     pub percent_text: String,
+    pub secondary_level: Option<u8>,
     pub state: crate::chip_spec::WirelessChipState,
     pub coarse: bool,
     pub conn_short: String,

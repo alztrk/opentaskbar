@@ -741,7 +741,7 @@ pub fn probe_corsair(
         }
     }
     let fallback = probe_standard_hid(devices, cancel, BatterySource::CorsairHid, |d| {
-        d.vid == CORSAIR_VID && !seen_ids.contains(&d.id("hid"))
+        d.vid == CORSAIR_VID && !mice::reserved(d) && !seen_ids.contains(&d.id("hid"))
     });
     result.extend(fallback);
     result

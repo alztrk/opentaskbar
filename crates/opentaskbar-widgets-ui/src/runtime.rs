@@ -128,12 +128,20 @@ pub fn wireless_kind_to_bt(kind: wireless_battery::WirelessDeviceKind) -> Blueto
 }
 
 /// One aggregated reading -> one widget row, with level, spare level, sample time,
-/// staleness and link state taken from the same sample. Unknown levels yield `None`: they
-/// are never shown as 0%.
+/// staleness and link state taken from the same sample. Unknown levels yield `None`
+/// unless a live base station reports a fresh spare battery while the primary headset
+/// is switched off (`!is_connected && !stale && secondary_level.is_some()`).
 pub fn wireless_reading_to_row(
     reading: wireless_battery::WirelessReading,
 ) -> Option<BluetoothBatteryDevice> {
-    let percent = u32::from(reading.level_percent_opt()?);
+    let secondary_level = reading
+        .secondary_level
+        .map(|spare| (spare * 100.0).round().clamp(0.0, 100.0) as u8);
+    let percent = match reading.level_percent_opt() {
+        Some(level) => u32::from(level),
+        None if !reading.is_connected && !reading.stale && secondary_level.is_some() => 0,
+        None => return None,
+    };
     Some(BluetoothBatteryDevice {
         kind: wireless_kind_to_bt(reading.device_kind),
         percent,
@@ -142,9 +150,7 @@ pub fn wireless_reading_to_row(
         stale: reading.stale,
         connected: reading.is_connected && !reading.stale,
         sampled_at: Some(reading.sampled_at),
-        secondary_level: reading
-            .secondary_level
-            .map(|spare| (spare * 100.0).round().clamp(0.0, 100.0) as u8),
+        secondary_level,
         id: reading.id,
         name: reading.name,
     })
@@ -204,7 +210,7 @@ pub fn connected_wireless_rows(
     let none_found = rows.is_empty();
     (
         rows.into_iter()
-            .filter(BluetoothBatteryDevice::is_live)
+            .filter(|row| row.is_live() || row.has_live_spare())
             .collect(),
         none_found,
     )

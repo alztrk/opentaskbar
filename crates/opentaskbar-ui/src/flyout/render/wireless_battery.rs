@@ -1675,6 +1675,72 @@ fn paint_detail_view(
         }
     }
 
+    if let Some(spare) = dev.secondary_level {
+        let spare = spare.min(100);
+        let spare_state = if spare <= 10 {
+            WirelessChipState::Critical
+        } else if spare <= 20 {
+            WirelessChipState::Low
+        } else {
+            WirelessChipState::Normal
+        };
+        let spare_y = info_y + chip_h + sf(8.0);
+        let spare_cy = spare_y + sf(7.0);
+        let ico_l = info_l;
+        let ico_t = spare_cy - sf(4.0);
+        let ico_w = sf(13.0);
+        let ico_h = sf(8.0);
+        let ico_col = d2d_rgba(pal.text_secondary, 0.85 * body_alpha);
+        d2d.stroke_rrect(
+            ico_l,
+            ico_t,
+            ico_l + ico_w,
+            ico_t + ico_h,
+            sf(2.0),
+            ico_col,
+            1.0,
+        );
+        d2d.fill_rrect(
+            ico_l + ico_w + sf(1.0),
+            spare_cy - sf(2.0),
+            ico_l + ico_w + sf(2.5),
+            spare_cy + sf(2.0),
+            sf(0.75),
+            ico_col,
+        );
+        let pct_text = crate::chip_spec::format_percent(u32::from(spare));
+        let pct_w =
+            (d2d.measure_text_width(&pct_text, sf(11.0), DWRITE_FONT_WEIGHT_SEMI_BOLD, true)
+                + sf(2.0))
+            .min((info_r - info_l) * 0.35);
+        let bar_l = ico_l + ico_w + sf(8.0);
+        let bar_r = (info_r - pct_w - sf(6.0)).max(bar_l + sf(24.0));
+        draw_linear_bar(
+            d2d,
+            bar_l,
+            spare_cy - sf(2.25),
+            bar_r,
+            sf(4.5),
+            f32::from(spare) / 100.0,
+            spare_state,
+            false,
+            body_alpha,
+            None,
+            dpi,
+            is_dark,
+            pal,
+        );
+        d2d.draw_text(
+            &pct_text,
+            d2d_rect(bar_r + sf(6.0), spare_y, info_r, spare_y + sf(14.0)),
+            sf(11.0),
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            TextAlign::Right,
+            d2d_rgba(state_text_rgb(spare_state, is_dark, pal), body_alpha),
+            true,
+        );
+    }
+
     // ------------------------------------------------------------------
     // 2. Earbuds 3-part Switcher (Left / Right / Case)
     // ------------------------------------------------------------------

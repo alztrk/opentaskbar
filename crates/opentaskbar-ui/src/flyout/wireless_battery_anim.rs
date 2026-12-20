@@ -588,6 +588,7 @@ mod tests {
                     kind: BluetoothDeviceKind::Mouse,
                     percent: Some(84),
                     percent_text: "84%".to_owned(),
+                    secondary_level: None,
                     state: WirelessChipState::Normal,
                     coarse: false,
                     conn_short: "Receiver".to_owned(),
@@ -609,6 +610,7 @@ mod tests {
                     kind: BluetoothDeviceKind::Keyboard,
                     percent: Some(68),
                     percent_text: "68%".to_owned(),
+                    secondary_level: None,
                     state: if charging {
                         WirelessChipState::Charging
                     } else {

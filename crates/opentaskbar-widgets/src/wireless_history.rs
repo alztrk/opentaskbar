@@ -969,6 +969,7 @@ pub struct GroupedWirelessDevice {
     pub kind: BluetoothDeviceKind,
     pub is_earbuds: bool,
     pub percent: u8,
+    pub secondary_level: Option<u8>,
     pub source_label: String,
     pub charging: bool,
     pub stale: bool,
@@ -982,7 +983,7 @@ pub struct GroupedWirelessDevice {
 }
 
 /// Extracts `(base_name, part)` when a platform row name carries a split-earbud
-/// suffix like `"Wireless Earbuds (Left)"`, `"Buds - Right"`, or `"Audio (Case)"`.
+/// suffix like `"Wireless Earbuds (Left)"`, `"Hammerhead (L)"`, `"Buds - Right"`, or `"Audio (Case)"`.
 #[must_use]
 pub fn split_earbud_part_name(name: &str) -> Option<(String, EarbudPartKind)> {
     let trimmed = name.trim();
@@ -992,6 +993,8 @@ pub fn split_earbud_part_name(name: &str) -> Option<(String, EarbudPartKind)> {
         ("(right)", EarbudPartKind::Right),
         ("(charging case)", EarbudPartKind::Case),
         ("(case)", EarbudPartKind::Case),
+        ("(l)", EarbudPartKind::Left),
+        ("(r)", EarbudPartKind::Right),
         ("(sol)", EarbudPartKind::Left),
         ("(sağ)", EarbudPartKind::Right),
         ("(sag)", EarbudPartKind::Right),
@@ -1017,21 +1020,53 @@ pub fn split_earbud_part_name(name: &str) -> Option<(String, EarbudPartKind)> {
     None
 }
 
+fn split_numeric_component_name(name: &str) -> Option<(String, EarbudPartKind)> {
+    let trimmed = name.trim();
+    for (suffix, part) in [
+        ("(1)", EarbudPartKind::Left),
+        ("(2)", EarbudPartKind::Right),
+        ("(3)", EarbudPartKind::Case),
+    ] {
+        if let Some(prefix) = trimmed.strip_suffix(suffix) {
+            let base = prefix.trim().trim_end_matches('-').trim();
+            if !base.is_empty() {
+                return Some((base.to_owned(), part));
+            }
+        }
+    }
+    None
+}
+
 fn earbud_part_from_id_slot(id: &str) -> Option<EarbudPartKind> {
-    let slot = id.split_once('#')?.1.trim();
-    match slot {
-        "1" => Some(EarbudPartKind::Left),
-        "2" => Some(EarbudPartKind::Right),
-        "3" => Some(EarbudPartKind::Case),
+    let slot = id.split_once('#')?.1.trim().to_ascii_lowercase();
+    match slot.as_str() {
+        "1" | "l" | "left" => Some(EarbudPartKind::Left),
+        "2" | "r" | "right" => Some(EarbudPartKind::Right),
+        "3" | "c" | "case" => Some(EarbudPartKind::Case),
         _ => None,
     }
 }
 
-fn base_group_key(device: &BluetoothBatteryDevice) -> Option<String> {
+fn canonical_component_base_id(id: &str) -> String {
+    let trimmed = id.trim();
+    let base = trimmed.split_once('#').map_or(trimmed, |(b, _)| b.trim());
+    canonical_bt_id(base).unwrap_or_else(|| base.to_owned())
+}
+
+fn base_group_key(
+    device: &BluetoothBatteryDevice,
+    multi_component_headphone_bases: &std::collections::HashSet<String>,
+) -> Option<String> {
+    if device.kind == BluetoothDeviceKind::Headphones {
+        let base_id = canonical_component_base_id(&device.id).to_ascii_lowercase();
+        if multi_component_headphone_bases.contains(&base_id) {
+            return Some(format!("id:{base_id}"));
+        }
+    }
     if let Some(bt) = canonical_bt_id(&device.id)
-        && (device.id.contains('#') || split_earbud_part_name(&device.name).is_some())
+        && split_earbud_part_name(&device.name).is_some()
     {
-        return Some(bt.to_ascii_lowercase());
+        return Some(format!("id:{}", bt.to_ascii_lowercase()));
     }
     if let Some((base_name, _)) = split_earbud_part_name(&device.name) {
         return Some(format!("name:{}", base_name.to_ascii_lowercase()));
@@ -1040,13 +1075,27 @@ fn base_group_key(device: &BluetoothBatteryDevice) -> Option<String> {
 }
 
 /// Groups raw [`BluetoothBatteryDevice`] rows so split multi-battery earbuds
-/// (Left / Right / Case under one Bluetooth address or shared name) collapse
-/// into a single [`GroupedWirelessDevice`] while all other devices remain 1:1.
+/// (Left / Right / Case under one Bluetooth address, `#<component>` id family,
+/// or shared name) collapse into a single [`GroupedWirelessDevice`] while all
+/// other devices remain 1:1.
 #[must_use]
 pub fn group_wireless_devices(devices: &[BluetoothBatteryDevice]) -> Vec<GroupedWirelessDevice> {
+    let mut multi_component_headphone_bases = std::collections::HashSet::new();
+    for dev in devices {
+        if dev.kind == BluetoothDeviceKind::Headphones
+            && dev
+                .id
+                .split_once('#')
+                .is_some_and(|(_, suffix)| !suffix.trim().is_empty())
+        {
+            multi_component_headphone_bases
+                .insert(canonical_component_base_id(&dev.id).to_ascii_lowercase());
+        }
+    }
+
     let mut group_counts: BTreeMap<String, usize> = BTreeMap::new();
     for dev in devices {
-        if let Some(key) = base_group_key(dev) {
+        if let Some(key) = base_group_key(dev, &multi_component_headphone_bases) {
             *group_counts.entry(key).or_insert(0) += 1;
         }
     }
@@ -1056,15 +1105,17 @@ pub fn group_wireless_devices(devices: &[BluetoothBatteryDevice]) -> Vec<Grouped
 
     for dev in devices {
         let coarse = is_coarse_source_label(&dev.source_label);
-        if let Some(key) = base_group_key(dev)
+        if let Some(key) = base_group_key(dev, &multi_component_headphone_bases)
             && group_counts.get(&key).copied().unwrap_or(0) >= 2
         {
-            let (base_name, part) = split_earbud_part_name(&dev.name).unwrap_or_else(|| {
-                (
-                    dev.name.clone(),
-                    earbud_part_from_id_slot(&dev.id).unwrap_or(EarbudPartKind::Left),
-                )
-            });
+            let (base_name, part) = split_earbud_part_name(&dev.name)
+                .or_else(|| split_numeric_component_name(&dev.name))
+                .unwrap_or_else(|| {
+                    (
+                        dev.name.clone(),
+                        earbud_part_from_id_slot(&dev.id).unwrap_or(EarbudPartKind::Left),
+                    )
+                });
             let part_row = EarbudPartReading {
                 part,
                 id: dev.id.clone(),
@@ -1084,6 +1135,9 @@ pub fn group_wireless_devices(devices: &[BluetoothBatteryDevice]) -> Vec<Grouped
                 grouped.connected |= dev.connected;
                 grouped.stale &= dev.stale;
                 grouped.charging |= dev.charging && dev.is_live();
+                if grouped.secondary_level.is_none() {
+                    grouped.secondary_level = dev.secondary_level;
+                }
                 // Representative earbud percentage: minimum of connected left/right
                 // buds (or overall minimum when only case is connected).
                 let bud_min = grouped
@@ -1098,7 +1152,7 @@ pub fn group_wireless_devices(devices: &[BluetoothBatteryDevice]) -> Vec<Grouped
                 }
                 grouped.earbud_parts.sort_by_key(|p| p.part.sort_order());
             } else {
-                let canonical_id = canonical_bt_id(&dev.id).unwrap_or_else(|| dev.id.clone());
+                let canonical_id = canonical_component_base_id(&dev.id);
                 group_indices.insert(key, out.len());
                 out.push(GroupedWirelessDevice {
                     id: canonical_id,
@@ -1106,6 +1160,7 @@ pub fn group_wireless_devices(devices: &[BluetoothBatteryDevice]) -> Vec<Grouped
                     kind: BluetoothDeviceKind::Headphones,
                     is_earbuds: true,
                     percent: dev.percent.min(100) as u8,
+                    secondary_level: dev.secondary_level,
                     source_label: dev.source_label.clone(),
                     charging: dev.charging && dev.is_live(),
                     stale: dev.stale,
@@ -1130,6 +1185,7 @@ pub fn group_wireless_devices(devices: &[BluetoothBatteryDevice]) -> Vec<Grouped
             kind: dev.kind,
             is_earbuds,
             percent: dev.percent.min(100) as u8,
+            secondary_level: dev.secondary_level,
             source_label: dev.source_label.clone(),
             charging: dev.charging && dev.is_live(),
             stale: dev.stale,

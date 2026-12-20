@@ -95,15 +95,24 @@ pub fn razer_query(
 }
 
 pub fn probe_razer(devices: &[HidDevice], cancel: &AtomicBool) -> Vec<WirelessReading> {
+    let budget = Budget::new(850);
+    probe_razer_with_budget(devices, &budget, cancel)
+}
+
+pub(crate) fn probe_razer_with_budget(
+    devices: &[HidDevice],
+    budget: &Budget,
+    cancel: &AtomicBool,
+) -> Vec<WirelessReading> {
     let mut result = Vec::new();
     // Keyed by physical identity: several Razer collections of one device (or a dongle
     // answering for every transaction id) never produce duplicate rows.
     let mut seen: HashSet<String> = HashSet::new();
     for device in devices
         .iter()
-        .filter(|d| d.vid == 0x1532 && d.feature_len >= 90)
+        .filter(|d| d.vid == 0x1532 && d.feature_len >= 90 && !is_razer_audio_pid(d.pid))
     {
-        if cancel.load(Ordering::Relaxed) {
+        if budget.expired(cancel) {
             break;
         }
         let id = device.id("razer");
@@ -117,7 +126,7 @@ pub fn probe_razer(devices: &[HidDevice], cancel: &AtomicBool) -> Vec<WirelessRe
         // The transaction id selects the device slot (wired / HyperSpeed dongle variants);
         // the first slot that answers a correlated reply is this device's reading.
         for transaction_id in [0x1Fu8, 0x3F, 0xFF, 0x7F, 0x00] {
-            if cancel.load(Ordering::Relaxed) {
+            if budget.expired(cancel) {
                 break;
             }
             let Some(raw_level) =
