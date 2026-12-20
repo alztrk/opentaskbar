@@ -60,31 +60,10 @@ fn true_black_is_opaque_black_without_stroke_sheen_or_shadow() {
         translucent.fill,
         TokenValue::Solid(Rgba::new(0, 0, 0, scaled_alpha(0.5)))
     );
-    assert_eq!(m.stroke, transparent());
-    assert_eq!(m.sheen, transparent());
-    assert_eq!(m.border_material, transparent());
-    assert_eq!(m.shadow_opacity, 0.0);
     assert_eq!(
         background_for_opacity(SurfaceBackground::TrueBlack, 0.0),
         SurfaceBackground::TrueBlack
     );
-}
-
-#[test]
-fn user_border_override_wins_over_theme_stroke() {
-    let state = ThemeState::default();
-    let style = SurfaceStyle::new(
-        SurfaceBackground::Glass,
-        0.9,
-        3.0,
-        Some(Rgba::from_rgb(9, 8, 7)),
-    );
-    let m = state.build_with_style(SurfaceKind::Dock, style);
-    assert_eq!(
-        m.border_material,
-        TokenValue::Solid(Rgba::from_rgb(9, 8, 7))
-    );
-    assert_eq!(m.border_thickness, 3.0);
 }
 
 #[test]
@@ -462,9 +441,10 @@ fn theme_read_path_is_instrumented() {
         "active_palette must resolve from one locked snapshot"
     );
     let _ = ThemeManager::materials(SurfaceKind::Dock);
-    assert!(
-        test_counters::material_clones() > 0,
-        "material reads must be counted"
+    assert_eq!(
+        test_counters::material_clones(),
+        0,
+        "a settled material read must share the snapshot instead of deep-cloning it"
     );
     test_counters::reset();
     sync_from_settings(&DockSettings {

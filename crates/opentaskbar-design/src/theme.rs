@@ -37,6 +37,7 @@
 use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use opentaskbar_core::settings::{AppTheme, DockSettings, SurfaceBackground};
@@ -160,19 +161,14 @@ impl Default for SurfaceStyle {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SurfaceMaterials {
     pub fill: TokenValue,
-    pub stroke: TokenValue,
-    pub sheen: TokenValue,
-    pub border_material: TokenValue,
-    pub border_thickness: f64,
-    pub shadow_opacity: f64,
-    pub sidebar: Option<TokenValue>,
-    pub content: Option<TokenValue>,
-    pub hover: TokenValue,
-    pub pressed: TokenValue,
     /// Snapshot of every registered editor token after all layers are applied.
-    pub tokens: TokenMap,
+    ///
+    /// Shared by every surface of one snapshot: the map is identical for all
+    /// four kinds, so cloning the `Arc` is O(1) instead of duplicating 48
+    /// owned token entries per surface.
+    pub tokens: Arc<TokenMap>,
     /// Concentric radii derived from the live dock radius and pack references.
-    pub radii: BTreeMap<String, CornerRadius>,
+    pub radii: Arc<BTreeMap<String, CornerRadius>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -202,7 +198,7 @@ struct ThemeSnapshot {
     /// Theme-editor tokens saved by the user. Highest layer so the real palette
     /// (and not just a preview swatch) reflects the editor's values.
     overrides: TokenMap,
-    generated: BTreeMap<SurfaceKind, SurfaceMaterials>,
+    generated: BTreeMap<SurfaceKind, Arc<SurfaceMaterials>>,
     generation: u64,
     legacy_opacity: f64,
     settings_opacity: f64,
@@ -366,13 +362,6 @@ impl ThemeSnapshot {
             .unwrap_or_else(|| self.brush(keys[0]))
     }
 
-    /// Border for one surface role over the full layer stack.
-    fn role_border(&self, role: SurfaceRole) -> TokenValue {
-        let keys = role.border_keys();
-        self.resolve_alias_in(&self.layers(), keys)
-            .unwrap_or_else(|| self.brush(keys[0]))
-    }
-
     /// Every reference editor token, resolved through the real layer stack. This is the
     /// snapshot handed to GPUI/DComp consumers via `ThemeManager::materials`.
     /// Uses [`Self::brush`] so `DockBackgroundMode = None` is reflected here too.
@@ -399,9 +388,9 @@ impl ThemeSnapshot {
     fn rebuild_all(&mut self) {
         // Derived data is global to the snapshot: resolve it once and share it
         // with every surface instead of recomputing per surface.
-        let tokens = self.editor_tokens();
+        let tokens = Arc::new(self.editor_tokens());
         self.radii = RadiusManager::from_tokens(&tokens);
-        let radii = self.radii.rebuild();
+        let radii = Arc::new(self.radii.rebuild());
         for kind in SurfaceKind::ALL {
             let materials = self.build(kind, &tokens, &radii);
             self.store(kind, materials);
@@ -409,15 +398,15 @@ impl ThemeSnapshot {
     }
 
     fn rebuild(&mut self, kind: SurfaceKind) {
-        let tokens = self.editor_tokens();
+        let tokens = Arc::new(self.editor_tokens());
         self.radii = RadiusManager::from_tokens(&tokens);
-        let radii = self.radii.rebuild();
+        let radii = Arc::new(self.radii.rebuild());
         let materials = self.build(kind, &tokens, &radii);
         self.store(kind, materials);
     }
 
     fn store(&mut self, kind: SurfaceKind, m: SurfaceMaterials) {
-        self.generated.insert(kind, m);
+        self.generated.insert(kind, Arc::new(m));
     }
 
     fn style(&self, kind: SurfaceKind) -> SurfaceStyle {
@@ -427,121 +416,22 @@ impl ThemeSnapshot {
     fn build(
         &self,
         kind: SurfaceKind,
-        tokens: &TokenMap,
-        radii: &std::collections::BTreeMap<String, CornerRadius>,
+        tokens: &Arc<TokenMap>,
+        radii: &Arc<std::collections::BTreeMap<String, CornerRadius>>,
     ) -> SurfaceMaterials {
         let style = self.style(kind);
-        // Glass/Solid/None is derived from the effective per-surface opacity so the
-        // material layer and the backdrop engine always agree on the same choice.
-        let background = background_for_opacity(style.background, style.opacity);
-        // Each surface resolves its own fill/stroke ladder: the widget
-        // material is the widget card, never the menu material.
+        // Each surface resolves its own fill ladder: the widget material is the
+        // widget card, never the menu material.
         let fill_source = match kind {
             SurfaceKind::Dock => self.material_source("DockMaterial"),
             SurfaceKind::Menu => self.role_material(SurfaceRole::Menu),
             SurfaceKind::Widget => self.role_material(SurfaceRole::Widget),
             SurfaceKind::Settings => self.material_source("SettingsBackground"),
         };
-        let stroke_source = match kind {
-            SurfaceKind::Dock => self.brush("DockBorderMaterial"),
-            SurfaceKind::Menu => self.role_border(SurfaceRole::Menu),
-            SurfaceKind::Widget => self.role_border(SurfaceRole::Widget),
-            SurfaceKind::Settings => self.brush("MenuStroke"),
-        };
-        let sheen_source = self.brush("DockHighlight");
-        let fill = apply_fill(fill_source, style);
-        let stroke = apply_stroke(stroke_source, style);
-        let sheen = apply_stroke(sheen_source, style);
-        let thickness = if style.border_thickness.is_finite() {
-            style.border_thickness.clamp(0.0, 12.0)
-        } else {
-            1.0
-        };
-        let border_material = if matches!(
-            background,
-            SurfaceBackground::None | SurfaceBackground::TrueBlack
-        ) {
-            transparent()
-        } else if let Some(color) = style.border_color {
-            TokenValue::Solid(color)
-        } else {
-            stroke.clone()
-        };
-
-        let mut sidebar = None;
-        let mut content = None;
-        if kind == SurfaceKind::Settings {
-            let source = self.brush("SettingsSidebarOverlay");
-            sidebar = Some(match background {
-                SurfaceBackground::None | SurfaceBackground::TrueBlack => transparent(),
-                SurfaceBackground::Solid => source.with_alpha(scaled_alpha(style.opacity)),
-                SurfaceBackground::Glass | SurfaceBackground::Unknown => {
-                    source.with_alpha(scaled_alpha(style.opacity))
-                }
-            });
-            content = Some(match background {
-                SurfaceBackground::Solid => self
-                    .brush("SettingsBackground")
-                    .with_alpha(scaled_alpha(style.opacity)),
-                // TrueBlack must never pick up the themed (accent-tinted) content brush.
-                SurfaceBackground::TrueBlack => {
-                    TokenValue::Solid(Rgba::new(0, 0, 0, scaled_alpha(style.opacity)))
-                }
-                // SettingsFrame already paints behind the window: avoid double stacking.
-                _ => transparent(),
-            });
-        }
-
-        // Interaction aliases follow the same layer-first rule: a
-        // manual `SurfaceHover`/`SurfacePressed` override must not be skipped
-        // just because a pack defines the more specific key.
-        let authored_hover = self.resolve_alias_in(
-            &[&self.pack, &self.overrides],
-            &["WidgetCardHover", "SurfaceHover"],
-        );
-        let hover_source = authored_hover
-            .clone()
-            .or_else(|| self.resolve_alias_in(&[&self.windows], &["WidgetCardHover"]))
-            .unwrap_or_else(|| self.brush("WidgetCardHover"));
-        let pressed_source = self
-            .resolve_alias_in(
-                &[&self.pack, &self.overrides],
-                &["WidgetCardPressed", "SurfacePressed"],
-            )
-            // No authored pressed brush: derive it from the authored hover so a
-            // hover-only theme keeps a visible press state.
-            .or_else(|| authored_hover.map(|hover| hover.scaled_alpha(PRESSED_HOVER_ALPHA_SCALE)))
-            .or_else(|| self.resolve_alias_in(&[&self.windows], &["WidgetCardPressed"]))
-            .unwrap_or_else(|| self.brush("WidgetCardPressed"));
-        let scale = if matches!(
-            background,
-            SurfaceBackground::None | SurfaceBackground::TrueBlack
-        ) {
-            1.0
-        } else {
-            style.opacity
-        };
-
         SurfaceMaterials {
-            fill,
-            stroke,
-            sheen,
-            border_material,
-            border_thickness: thickness,
-            shadow_opacity: if matches!(
-                background,
-                SurfaceBackground::None | SurfaceBackground::TrueBlack
-            ) {
-                0.0
-            } else {
-                0.45
-            },
-            sidebar,
-            content,
-            hover: hover_source.scaled_alpha(scale),
-            pressed: pressed_source.scaled_alpha(scale),
-            tokens: tokens.clone(),
-            radii: radii.clone(),
+            fill: apply_fill(fill_source, style),
+            tokens: Arc::clone(tokens),
+            radii: Arc::clone(radii),
         }
     }
 
@@ -555,10 +445,18 @@ impl ThemeSnapshot {
     fn interpolate_towards(&self, target: &Self, t: f64) -> Self {
         let t = t.clamp(0.0, 1.0);
         let mut generated = BTreeMap::new();
+        let fallback = SurfaceMaterials::default();
         for kind in SurfaceKind::ALL {
-            let from = self.generated.get(&kind).cloned().unwrap_or_default();
-            let to = target.generated.get(&kind).cloned().unwrap_or_default();
-            generated.insert(kind, interpolate_materials(&from, &to, t));
+            let from = self.generated.get(&kind);
+            let to = target.generated.get(&kind);
+            generated.insert(
+                kind,
+                Arc::new(interpolate_materials(
+                    from.map_or(&fallback, |m| m.as_ref()),
+                    to.map_or(&fallback, |m| m.as_ref()),
+                    t,
+                )),
+            );
         }
         let radii = radius_manager_from_map(&interpolate_radii(
             &self.radii.rebuild(),
@@ -728,20 +626,10 @@ fn interpolate_materials(
     to: &SurfaceMaterials,
     t: f64,
 ) -> SurfaceMaterials {
-    let token = |from: &TokenValue, to: &TokenValue| from.interpolate(to, t);
     SurfaceMaterials {
-        fill: token(&from.fill, &to.fill),
-        stroke: token(&from.stroke, &to.stroke),
-        sheen: token(&from.sheen, &to.sheen),
-        border_material: token(&from.border_material, &to.border_material),
-        border_thickness: lerp_f64(from.border_thickness, to.border_thickness, t),
-        shadow_opacity: lerp_f64(from.shadow_opacity, to.shadow_opacity, t),
-        sidebar: interpolate_optional_token(from.sidebar.as_ref(), to.sidebar.as_ref(), t),
-        content: interpolate_optional_token(from.content.as_ref(), to.content.as_ref(), t),
-        hover: token(&from.hover, &to.hover),
-        pressed: token(&from.pressed, &to.pressed),
-        tokens: interpolate_token_map(&from.tokens, &to.tokens, t),
-        radii: interpolate_radii(&from.radii, &to.radii, t),
+        fill: from.fill.interpolate(&to.fill, t),
+        tokens: Arc::new(interpolate_token_map(&from.tokens, &to.tokens, t)),
+        radii: Arc::new(interpolate_radii(&from.radii, &to.radii, t)),
     }
 }
 
@@ -885,17 +773,6 @@ fn apply_fill(source: TokenValue, style: SurfaceStyle) -> TokenValue {
         SurfaceBackground::Glass | SurfaceBackground::Unknown => {
             source.with_alpha(scaled_alpha(style.opacity))
         }
-    }
-}
-
-fn apply_stroke(source: TokenValue, style: SurfaceStyle) -> TokenValue {
-    if matches!(
-        style.background,
-        SurfaceBackground::None | SurfaceBackground::TrueBlack
-    ) {
-        transparent()
-    } else {
-        source
     }
 }
 
@@ -1741,16 +1618,23 @@ impl ThemeManager {
     }
 
     /// Materials produced for a surface by the latest rebuild.
-    pub fn materials(kind: SurfaceKind) -> SurfaceMaterials {
-        #[cfg(test)]
-        test_counters::record_material_clone();
+    pub fn materials(kind: SurfaceKind) -> Arc<SurfaceMaterials> {
         let now = std::time::Instant::now();
         lock().presented(now, |from, to, t| {
-            let from = from.generated.get(&kind).cloned().unwrap_or_default();
-            let to = to.generated.get(&kind).cloned().unwrap_or_default();
+            let from = from.generated.get(&kind);
+            let to = to.generated.get(&kind);
             match t {
-                Some(t) => interpolate_materials(&from, &to, t),
-                None => to,
+                Some(t) => {
+                    #[cfg(test)]
+                    test_counters::record_material_clone();
+                    let fallback = SurfaceMaterials::default();
+                    Arc::new(interpolate_materials(
+                        from.map_or(&fallback, |m| m.as_ref()),
+                        to.map_or(&fallback, |m| m.as_ref()),
+                        t,
+                    ))
+                }
+                None => to.cloned().unwrap_or_default(),
             }
         })
     }
@@ -2375,9 +2259,9 @@ impl ThemeSnapshot {
             radii: self.radii.clone(),
         };
         clone.styles.insert(kind, style);
-        let tokens = clone.editor_tokens();
+        let tokens = Arc::new(clone.editor_tokens());
         clone.radii = RadiusManager::from_tokens(&tokens);
-        let radii = clone.radii.rebuild();
+        let radii = Arc::new(clone.radii.rebuild());
         clone.build(kind, &tokens, &radii)
     }
 }
