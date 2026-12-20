@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use crate::wireless_battery::vendors::*;
 
+pub mod beitong;
 pub mod eightbitdo;
 pub mod flydigi;
 pub mod gamesir;
@@ -156,6 +157,9 @@ pub(crate) fn probe_phase2_controllers(
     result.extend(flydigi::probe_flydigi(
         devices, cancel, policy, budget, seen,
     ));
+    result.extend(beitong::probe_beitong(
+        devices, cancel, policy, budget, seen,
+    ));
     result
 }
 
@@ -182,4 +186,5 @@ pub fn append_phase2_diagnostics(
     eightbitdo::format_diagnostics(device, probe);
     gamesir::format_diagnostics(device, probe);
     flydigi::format_diagnostics(device, probe);
+    beitong::format_diagnostics(device, probe);
 }
