@@ -848,7 +848,12 @@ pub fn run_probe(
     match source {
         BatterySource::XInput => probe_xinput(cancel),
         BatterySource::StandardHid => {
-            probe_standard_hid(devices, cancel, BatterySource::StandardHid, |_| true)
+            for reading in probe_standard_hid(devices, cancel, BatterySource::StandardHid, |_| true)
+            {
+                emit(reading);
+            }
+            probe_usb_audio_headsets_with_emit(devices, cancel, policy, emit);
+            Vec::new()
         }
         BatterySource::LogitechHidPlusPlus => {
             for reading in probe_logitech(devices, cancel) {
@@ -1017,6 +1022,7 @@ pub fn clear_retained_readings() {
     clear_ble_notify_state();
     clear_razer_audio_state();
     clear_g435_state();
+    clear_usb_audio_state();
     lock_cache().clear();
     lock_tombstones().clear();
     *LAST_AGGREGATE

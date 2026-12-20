@@ -1,0 +1,37 @@
+//! Hub for extended USB/HID/Serial wireless audio headset families.
+//!
+//! Dispatches strictly listed VID/PIDs under one bounded budget inside `StandardHid`,
+//! performing zero I/O when no listed device is connected, honoring `multi_brand_enabled`,
+//! `listen_only` (passive/read-only readers stay active; active writers skip), and
+//! per-vendor disable tokens.
+
+use crate::wireless_battery::vendors::*;
+
+/// Shared `--dump-wireless-hid` descriptor matcher for extended USB/HID audio headset families.
+pub fn usb_audio_diagnostic_match(
+    d: &HidDevice,
+) -> Option<(&'static str, Result<&'static str, &'static str>)> {
+    if sony_audio_profile(d.vid, d.pid).is_some() {
+        return Some(("SonyAudio", sony_audio_collection_match(d)));
+    }
+    None
+}
+
+/// Drops cached persistent handles and rate-limit state across extended USB audio readers.
+pub fn clear_usb_audio_state() {
+    clear_sony_audio_state();
+}
+
+/// Probes connected extended USB/HID/Serial headset families within one bounded budget.
+pub fn probe_usb_audio_headsets_with_emit(
+    devices: &[HidDevice],
+    cancel: &AtomicBool,
+    policy: &ProbePolicy,
+    emit: &dyn Fn(WirelessReading),
+) {
+    if !policy.multi_brand_enabled || cancel.load(Ordering::Relaxed) {
+        return;
+    }
+    let budget = Budget::new(950);
+    probe_sony_audio_with_emit(devices, &budget, cancel, policy, emit);
+}

@@ -2190,6 +2190,11 @@ pub fn classify_wireless_device_kind(
                 | 0x056C | 0x056E | 0x0574 | 0x0576 | 0x0577 | 0x0579 | 0x057A | 0x057C | 0x057D
                 | 0x0587 | 0x0588 | 0x0A4E | 0x0A55 | 0x0A5B | 0x0A64,
             ) => return WirelessDeviceKind::Headphones,
+            // Sony PlayStation / INZONE wireless headsets and earbuds
+            (0x054C, 0x0D5E | 0x0E53 | 0x0EBF | 0x0EC2 | 0x0ECC | 0x0FA8)
+            | (0x12BA, 0x0035 | 0x0050) => {
+                return WirelessDeviceKind::Headphones;
+            }
             // Logitech Headsets
             (
                 0x046D,
@@ -2593,7 +2598,7 @@ pub fn vendor_token_for_vid(vid: u16) -> Option<&'static str> {
         ENDGAME_GEAR_VID => Some("endgame"),
         FINALMOUSE_VID => Some("finalmouse"),
         ZOWIE_BENQ_VID | ZOWIE_ENHANCED_RX_VID | ZOWIE_BENQ_RX_VID => Some("zowie"),
-        0x054C => Some("sony"),
+        0x054C | 0x12BA => Some("sony"),
         0x057E => Some("nintendo"),
         _ => None,
     }

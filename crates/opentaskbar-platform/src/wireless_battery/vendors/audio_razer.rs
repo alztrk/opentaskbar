@@ -1023,7 +1023,11 @@ fn is_razer_synapse_running() -> bool {
     false
 }
 
-fn find_kraken_v3_pro_com_ports() -> Vec<(String, String)> {
+pub(crate) fn find_usb_com_ports(
+    vid: u16,
+    pid: u16,
+    required_iface: Option<u8>,
+) -> Vec<(String, String)> {
     use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
         DICS_FLAG_GLOBAL, DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, DIREG_DEV, SP_DEVINFO_DATA,
         SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW,
@@ -1035,6 +1039,7 @@ fn find_kraken_v3_pro_com_ports() -> Vec<(String, String)> {
         RegQueryValueExW as WinRegQueryValueExW,
     };
 
+    let vid_pid_tag = format!("VID_{vid:04X}&PID_{pid:04X}");
     // GUID_DEVINTERFACE_COMPORT: {86E0D1E0-8089-11D0-9CE4-08003E301F73}
     let guid_comport =
         windows_sys::core::GUID::from_u128(0x86e0_d1e0_8089_11d0_9ce4_0800_3e30_1f73);
@@ -1074,7 +1079,13 @@ fn find_kraken_v3_pro_com_ports() -> Vec<(String, String)> {
         }
         let nul = id_buf.iter().position(|&c| c == 0).unwrap_or(id_buf.len());
         let instance_id = String::from_utf16_lossy(&id_buf[..nul]);
-        if !matches_kraken_v3_pro_com_instance(&instance_id) {
+        let upper = instance_id.trim().to_ascii_uppercase();
+        if !upper.contains(&vid_pid_tag) {
+            continue;
+        }
+        if let Some(req_mi) = required_iface
+            && hid_interface_number(&upper).is_some_and(|mi| mi != req_mi)
+        {
             continue;
         }
         let hkey: HKEY = unsafe {
@@ -1116,11 +1127,56 @@ fn find_kraken_v3_pro_com_ports() -> Vec<(String, String)> {
     ports
 }
 
+/// Opens a matched USB CDC serial port exclusively without blocking (`FILE_FLAG_OVERLAPPED`,
+/// `share_mode = 0`, skipping immediately if in use) and configures `baud` 8N1.
+pub(crate) fn open_usb_com_port(com_path: &str, baud: u32) -> Option<OwnedHandle> {
+    let path_w = wide(com_path);
+    let raw_handle = unsafe {
+        CreateFileW(
+            path_w.as_ptr(),
+            GENERIC_READ | GENERIC_WRITE,
+            0,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_OVERLAPPED,
+            0,
+        )
+    };
+    let handle = OwnedHandle::new(raw_handle)?;
+    let mut dcb: Win32Dcb = unsafe { std::mem::zeroed() };
+    dcb.dcb_length = size_of::<Win32Dcb>() as u32;
+    if unsafe { GetCommState(handle.raw(), &raw mut dcb) } == 0 {
+        return None;
+    }
+    dcb.baud_rate = baud;
+    dcb.byte_size = 8;
+    dcb.parity = 0; // NOPARITY
+    dcb.stop_bits = 0; // ONESTOPBIT
+    // fBinary=1, DTR_CONTROL_ENABLE (0x10), RTS_CONTROL_ENABLE (0x1000), no flow control.
+    dcb.flags = 0x0001 | 0x0010 | 0x1000;
+    if unsafe { SetCommState(handle.raw(), &raw const dcb) } == 0 {
+        return None;
+    }
+    let timeouts = Win32CommTimeouts {
+        read_interval_timeout: 50,
+        read_total_timeout_multiplier: 0,
+        read_total_timeout_constant: 150,
+        write_total_timeout_multiplier: 0,
+        write_total_timeout_constant: 150,
+    };
+    if unsafe { SetCommTimeouts(handle.raw(), &raw const timeouts) } == 0 {
+        return None;
+    }
+    // PURGE_TXABORT | PURGE_RXABORT | PURGE_TXCLEAR | PURGE_RXCLEAR
+    unsafe { PurgeComm(handle.raw(), 0x000F) };
+    Some(handle)
+}
+
 fn probe_kraken_v3_pro_cdc(budget: &Budget, cancel: &AtomicBool, emit: &dyn Fn(WirelessReading)) {
     if budget.expired(cancel) || budget.remaining_ms() < 150 {
         return;
     }
-    let ports = find_kraken_v3_pro_com_ports();
+    let ports = find_usb_com_ports(RAZER_AUDIO_VID, RAZER_KRAKEN_V3_PRO_PID, Some(4));
     if ports.is_empty() || is_razer_synapse_running() {
         return;
     }
@@ -1129,47 +1185,9 @@ fn probe_kraken_v3_pro_cdc(budget: &Budget, cancel: &AtomicBool, emit: &dyn Fn(W
         if budget.expired(cancel) || budget.remaining_ms() < 150 {
             break;
         }
-        let path_w = wide(&com_path);
-        let raw_handle = unsafe {
-            CreateFileW(
-                path_w.as_ptr(),
-                GENERIC_READ | GENERIC_WRITE,
-                0,
-                std::ptr::null(),
-                OPEN_EXISTING,
-                FILE_FLAG_OVERLAPPED,
-                0,
-            )
-        };
-        let Some(handle) = OwnedHandle::new(raw_handle) else {
+        let Some(handle) = open_usb_com_port(&com_path, 9600) else {
             continue;
         };
-        let mut dcb: Win32Dcb = unsafe { std::mem::zeroed() };
-        dcb.dcb_length = size_of::<Win32Dcb>() as u32;
-        if unsafe { GetCommState(handle.raw(), &raw mut dcb) } == 0 {
-            continue;
-        }
-        dcb.baud_rate = 9600;
-        dcb.byte_size = 8;
-        dcb.parity = 0; // NOPARITY
-        dcb.stop_bits = 0; // ONESTOPBIT
-        // fBinary=1, DTR_CONTROL_ENABLE (0x10), RTS_CONTROL_ENABLE (0x1000), no flow control.
-        dcb.flags = 0x0001 | 0x0010 | 0x1000;
-        if unsafe { SetCommState(handle.raw(), &raw const dcb) } == 0 {
-            continue;
-        }
-        let timeouts = Win32CommTimeouts {
-            read_interval_timeout: 50,
-            read_total_timeout_multiplier: 0,
-            read_total_timeout_constant: 150,
-            write_total_timeout_multiplier: 0,
-            write_total_timeout_constant: 150,
-        };
-        if unsafe { SetCommTimeouts(handle.raw(), &raw const timeouts) } == 0 {
-            continue;
-        }
-        // PURGE_TXABORT | PURGE_RXABORT | PURGE_TXCLEAR | PURGE_RXCLEAR
-        unsafe { PurgeComm(handle.raw(), 0x000F) };
 
         let write_ms = budget.remaining_ms().min(150);
         if overlapped_io(handle.raw(), true, write_ms, &req, None).is_none_or(|n| n == 0) {
