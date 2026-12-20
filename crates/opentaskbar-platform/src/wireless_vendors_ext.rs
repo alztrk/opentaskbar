@@ -2190,6 +2190,12 @@ pub fn classify_wireless_device_kind(
                 | 0x056C | 0x056E | 0x0574 | 0x0576 | 0x0577 | 0x0579 | 0x057A | 0x057C | 0x057D
                 | 0x0587 | 0x0588 | 0x0A4E | 0x0A55 | 0x0A5B | 0x0A64,
             ) => return WirelessDeviceKind::Headphones,
+            // ASUS ROG & TUF wireless headsets and earbuds
+            (
+                0x0B05,
+                0x18D6 | 0x18D7 | 0x194F | 0x1963 | 0x1A31 | 0x1AFA | 0x1B82 | 0x1B84 | 0x1CAC
+                | 0x1E6B,
+            ) => return WirelessDeviceKind::Headphones,
             // ROCCAT Syn Max Air wireless headset (3A37 deferred)
             (0x1E7D, 0x3A3F) => return WirelessDeviceKind::Headphones,
             // Sennheiser / EPOS wireless headsets

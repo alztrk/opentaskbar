@@ -42,6 +42,9 @@ pub fn usb_audio_diagnostic_match(
     {
         return Some(("RoccatAudio", roccat_audio_collection_match(d)));
     }
+    if asus_audio_profile(d.vid, d.pid).is_some() {
+        return Some(("AsusAudio", asus_audio_collection_match(d)));
+    }
     None
 }
 
@@ -50,6 +53,7 @@ pub fn clear_usb_audio_state() {
     clear_sony_audio_state();
     clear_jabra_audio_state();
     clear_audeze_audio_state();
+    clear_asus_audio_state();
 }
 
 /// Probes connected extended USB/HID/Serial headset families within one bounded budget.
@@ -71,4 +75,5 @@ pub fn probe_usb_audio_headsets_with_emit(
     probe_poly_audio_with_emit(devices, &budget, cancel, policy, emit);
     probe_sennheiser_audio_with_emit(devices, &budget, cancel, policy, emit);
     probe_roccat_audio_with_emit(devices, &budget, cancel, policy, emit);
+    probe_asus_audio_with_emit(devices, &budget, cancel, policy, emit);
 }
