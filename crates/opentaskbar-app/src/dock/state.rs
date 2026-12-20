@@ -140,6 +140,8 @@ pub struct WidgetVisual {
     pub(crate) media_ambient: Option<Box<MediaAmbientVisuals>>,
     pub(crate) live_ambient: Option<Box<DockLiveAmbient>>,
     pub(crate) node: VisualNode,
+    /// Persistent chip surface reused in place whenever pixel dimensions match.
+    pub(crate) surface: Option<dcomp::OwnedSurface>,
     pub(crate) last_key: String,
     pub(crate) glass_hover: Option<GlassChipHover>,
     /// The chip content runs a compositor opacity pulse (AI quota reset alert);

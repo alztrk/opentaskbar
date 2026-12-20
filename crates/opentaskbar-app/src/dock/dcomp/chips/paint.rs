@@ -1007,40 +1007,8 @@ impl DcompEngine {
         }
     }
 
-    /// Renders the narrow portrait card used by the left and right dock strips.
-    #[allow(clippy::too_many_arguments)]
-    pub fn create_vertical_widget_chip_surface(
-        &self,
-        id: &str,
-        spec: &WidgetChipSpec,
-        settings: &opentaskbar_core::settings::DockSettings,
-        width_dips: f32,
-        height_dips: f32,
-        dpi: f32,
-        is_dark: bool,
-        interaction: WidgetInteraction,
-        border_rgb: Option<Rgb>,
-        border_width_dips: f32,
-        chrome: ChipChrome,
-    ) -> Result<IDCompositionSurface> {
-        self.paint_vertical_widget_chip_surface(
-            id,
-            spec,
-            settings,
-            width_dips,
-            height_dips,
-            dpi,
-            is_dark,
-            interaction,
-            border_rgb,
-            border_width_dips,
-            chrome,
-            |engine, w, h, paint| engine.draw_surface(w, h, |dc, _, _| paint(dc)),
-        )
-    }
-
-    /// The body of [`Self::create_vertical_widget_chip_surface`] over an
-    /// arbitrary render target (the drag ghost paints it into a DIB).
+    /// Paints the narrow portrait card used by the left and right dock strips
+    /// over an arbitrary render target (reused `OwnedSurface` on the dock, or a DIB for the drag ghost).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn paint_vertical_widget_chip_surface<R>(
         &self,
@@ -1235,68 +1203,6 @@ impl DcompEngine {
             }
             Ok(())
         })
-    }
-
-    /// Renders one of the 1-to-1 reference dock widget modules at automatic `height_dips`
-    /// derived from the live dock pill height, using Slate/Aurora tokens and Windows 11 Fluent icons,
-    /// with explicit [`ChipPaintData`] (such as an active Keep Awake content crossfade).
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn create_widget_chip_surface_with_data(
-        &self,
-        spec: &WidgetChipSpec,
-        width_dips: f32,
-        height_dips: f32,
-        dpi: f32,
-        is_dark: bool,
-        interaction: WidgetInteraction,
-        border_rgb: Option<Rgb>,
-        border_width_dips: f32,
-        chrome: ChipChrome,
-        data: &ChipPaintData,
-    ) -> Result<IDCompositionSurface> {
-        self.paint_widget_chip_surface(
-            spec,
-            width_dips,
-            height_dips,
-            dpi,
-            is_dark,
-            interaction,
-            border_rgb,
-            border_width_dips,
-            chrome,
-            data,
-            |engine, w, h, paint| engine.draw_surface(w, h, |dc, _, _| paint(dc)),
-        )
-    }
-
-    /// `create_widget_chip_surface` with an explicit chrome (`ChipChrome::Bare` for the
-    /// Dynamic Island, where chips sit directly inside the capsule).
-    #[allow(clippy::too_many_arguments)]
-    pub fn create_widget_chip_surface_with_chrome(
-        &self,
-        spec: &WidgetChipSpec,
-        width_dips: f32,
-        height_dips: f32,
-        dpi: f32,
-        is_dark: bool,
-        interaction: WidgetInteraction,
-        border_rgb: Option<Rgb>,
-        border_width_dips: f32,
-        chrome: ChipChrome,
-    ) -> Result<IDCompositionSurface> {
-        self.paint_widget_chip_surface(
-            spec,
-            width_dips,
-            height_dips,
-            dpi,
-            is_dark,
-            interaction,
-            border_rgb,
-            border_width_dips,
-            chrome,
-            &ChipPaintData::Live,
-            |engine, w, h, paint| engine.draw_surface(w, h, |dc, _, _| paint(dc)),
-        )
     }
 
     #[allow(clippy::too_many_arguments)]

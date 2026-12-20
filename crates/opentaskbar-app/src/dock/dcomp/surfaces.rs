@@ -4707,6 +4707,42 @@ impl OwnedSurface {
         }
     }
 
+    pub(crate) fn surface(&self) -> &IDCompositionSurface {
+        &self.surface
+    }
+
+    /// Repaints `slot` in place when the existing surface matches `(width, height)`,
+    /// otherwise allocates a new `IDCompositionSurface`. Returns `Ok(true)` when a
+    /// new surface was created and the owning `VisualNode` must call `set_content`.
+    pub(crate) fn draw_into<F>(
+        slot: &mut Option<Self>,
+        engine: &DcompEngine,
+        width: u32,
+        height: u32,
+        draw: F,
+    ) -> Result<bool>
+    where
+        F: FnOnce(&windows::Win32::Graphics::Direct2D::ID2D1RenderTarget) -> Result<()>,
+    {
+        let (w, h) = (width.max(1), height.max(1));
+        if let Some(existing) = slot.as_ref()
+            && (w, h) == (existing.width, existing.height)
+        {
+            match engine.repaint_surface(&existing.surface, w, h, |dc, _, _| draw(dc)) {
+                Ok(()) => return Ok(false),
+                Err(error) => {
+                    // Drop the dead surface so the next retry allocates a fresh one
+                    // instead of looping on an invalidated swap backing.
+                    *slot = None;
+                    return Err(error);
+                }
+            }
+        }
+        let surface = engine.draw_surface(w, h, |dc, _, _| draw(dc))?;
+        *slot = Some(Self::new(surface, w, h));
+        Ok(true)
+    }
+
     /// Repaints on the compatible surface, or recreates it when the pixel size
     /// changed. Returns whether the surface object was replaced. A failed
     /// recreation keeps the previous surface (stale but valid) and is logged.

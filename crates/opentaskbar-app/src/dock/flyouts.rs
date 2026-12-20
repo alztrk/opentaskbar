@@ -3478,8 +3478,9 @@ impl ChipPaint<'_> {
             dcomp::counters::record(dcomp::counters::Counter::SurfaceReused);
             return false;
         }
-        let surface = if let Some(settings) = self.vertical_settings {
-            engine.create_vertical_widget_chip_surface(
+        let slot = &mut wv.surface;
+        let result = if let Some(settings) = self.vertical_settings {
+            engine.paint_vertical_widget_chip_surface(
                 // Instance chips such as `currency:EUR-TRY` draw with their widget's icon.
                 widgets::canonical_widget_id(wv.id),
                 spec,
@@ -3492,13 +3493,14 @@ impl ChipPaint<'_> {
                 self.border_rgb,
                 self.border_width,
                 self.chrome,
+                |engine, w, h, paint| dcomp::OwnedSurface::draw_into(slot, engine, w, h, paint),
             )
         } else {
             let paint_data = match awake_crossfade {
                 Some(cf) => dcomp::ChipPaintData::AwakeTransition(cf),
                 None => dcomp::ChipPaintData::Live,
             };
-            engine.create_widget_chip_surface_with_data(
+            engine.paint_widget_chip_surface(
                 spec,
                 width / self.fit,
                 height / self.fit,
@@ -3509,12 +3511,15 @@ impl ChipPaint<'_> {
                 self.border_width,
                 self.chrome,
                 &paint_data,
+                |engine, w, h, paint| dcomp::OwnedSurface::draw_into(slot, engine, w, h, paint),
             )
         };
-        let Ok(surface) = surface else {
+        let Ok(replaced) = result else {
             return false;
         };
-        wv.node.set_content(Some(&surface));
+        if replaced && let Some(owned) = wv.surface.as_ref() {
+            wv.node.set_content(Some(owned.surface()));
+        }
         wv.last_key.clone_from(key);
         true
     }

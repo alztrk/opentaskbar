@@ -178,7 +178,13 @@ impl DcompEngine {
         height: u32,
         draw_fn: impl FnOnce(&ID2D1DeviceContext, f32, f32) -> Result<()>,
     ) -> Result<()> {
-        self.paint_into(surface, width.max(1), height.max(1), draw_fn)
+        let res = self.paint_into(surface, width.max(1), height.max(1), draw_fn);
+        if res.is_ok() {
+            // An in-place surface repaint does not call `SetContent`, so mark the
+            // engine dirty to guarantee `commit_if_dirty()` flushes the new frame.
+            self.dirty.set(true);
+        }
+        res
     }
 
     fn paint_into(

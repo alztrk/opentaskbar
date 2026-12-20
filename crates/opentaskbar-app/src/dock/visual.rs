@@ -1523,6 +1523,7 @@ impl DockState {
                     live_ambient: widgets::LivePlatform::from_widget_id(wd.id)
                         .and_then(|_| DockLiveAmbient::new(&self.dcomp, &node)),
                     node,
+                    surface: None,
                     last_key: String::new(),
                     glass_hover: None,
                     pulsing: false,
