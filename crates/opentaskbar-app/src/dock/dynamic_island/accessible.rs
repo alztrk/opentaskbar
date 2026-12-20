@@ -13,8 +13,9 @@ use windows_sys::Win32::Graphics::Gdi::ValidateRect;
 use windows_sys::Win32::UI::Accessibility::NotifyWinEvent;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    BM_CLICK, EVENT_OBJECT_FOCUS, GetDlgItem, GetParent, OBJID_CLIENT, PostMessageW, SW_HIDE,
-    SW_SHOWNA, SetWindowTextW, ShowWindow, WM_APP, WM_ERASEBKGND, WM_NCHITTEST, WM_PAINT, WS_CHILD,
+    BM_CLICK, BM_SETCHECK, EVENT_OBJECT_FOCUS, EVENT_OBJECT_STATECHANGE, GetParent, OBJID_CLIENT,
+    PostMessageW, SW_HIDE, SW_SHOWNA, SetWindowTextW, ShowWindow, WM_APP, WM_ERASEBKGND,
+    WM_NCHITTEST, WM_PAINT, WS_CHILD,
 };
 
 /// Posted to the island when assistive technology invokes an element; `wparam` is the
@@ -84,6 +85,7 @@ pub(crate) struct AccessibleElement {
     pub(crate) token: usize,
     pub(crate) target: AccessibleTarget,
     pub(crate) name: AccessibleName,
+    pub(crate) checked: Option<bool>,
     pub(crate) rect: (i32, i32, i32, i32),
 }
 
@@ -92,6 +94,7 @@ impl AccessibleElement {
         token: 0,
         target: AccessibleTarget::Header(IslandButton::Expand),
         name: AccessibleName::Expand,
+        checked: None,
         rect: (0, 0, 1, 1),
     };
 }
@@ -101,6 +104,7 @@ struct Item {
     token: usize,
     target: AccessibleTarget,
     name: AccessibleName,
+    checked: Option<bool>,
     rect: (i32, i32, i32, i32),
     hwnd: usize,
     /// Part of the currently painted control set.
@@ -143,14 +147,22 @@ impl Item {
             destroy_child(child);
             return None;
         }
-        Some(Self {
+        let item = Self {
             token: element.token,
             target: element.target,
             name: element.name,
+            checked: None,
             rect: element.rect,
             hwnd: child as usize,
             wanted: true,
             visible: false,
+        };
+        if let Some(checked) = element.checked {
+            apply_checked(child, checked, false);
+        }
+        Some(Self {
+            checked: element.checked,
+            ..item
         })
     }
 
@@ -163,6 +175,12 @@ impl Item {
             // `text` is NUL-terminated for the duration of the call.
             unsafe {
                 SetWindowTextW(self.hwnd as HWND, text.as_ptr());
+            }
+        }
+        if self.checked != element.checked {
+            self.checked = element.checked;
+            if let Some(checked) = element.checked {
+                apply_checked(self.hwnd as HWND, checked, self.visible);
             }
         }
         if self.rect != element.rect {
@@ -192,6 +210,23 @@ impl Item {
         // `SW_SHOWNA` never activates the no-activate island.
         unsafe {
             ShowWindow(self.hwnd as HWND, if visible { SW_SHOWNA } else { SW_HIDE });
+        }
+    }
+}
+
+fn apply_checked(child: HWND, checked: bool, announce: bool) {
+    const BST_UNCHECKED: usize = 0;
+    const BST_CHECKED: usize = 1;
+    // SAFETY: `child` is a live BUTTON child window owned by this thread.
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(
+            child,
+            BM_SETCHECK,
+            if checked { BST_CHECKED } else { BST_UNCHECKED },
+            0,
+        );
+        if announce {
+            NotifyWinEvent(EVENT_OBJECT_STATECHANGE, child, OBJID_CLIENT, 0);
         }
     }
 }
@@ -265,20 +300,16 @@ impl AccessibleElements {
             return;
         }
         let token = target_token(target);
-        if !self
+        let Some(item) = self
             .items
             .iter()
-            .any(|item| item.token == token && item.visible)
-        {
+            .find(|item| item.token == token && item.visible)
+        else {
             return;
-        }
-        // SAFETY: looks up a child of this thread's island window by control id and
-        // raises a notification for it; neither call retains pointers.
+        };
+        // SAFETY: `item.hwnd` is a live child BUTTON owned by this thread.
         unsafe {
-            let child = GetDlgItem(hwnd, token as i32);
-            if !child.is_null() {
-                NotifyWinEvent(EVENT_OBJECT_FOCUS, child, OBJID_CLIENT, 0);
-            }
+            NotifyWinEvent(EVENT_OBJECT_FOCUS, item.hwnd as HWND, OBJID_CLIENT, 0);
         }
     }
 
@@ -323,12 +354,16 @@ impl DynamicIslandWindow {
         out: &mut [AccessibleElement; MAX_ACCESSIBLE_ELEMENTS],
     ) -> usize {
         let mut count = 0;
-        let mut push = |target: AccessibleTarget, name: AccessibleName, rect: DipRect| {
+        let mut push = |target: AccessibleTarget,
+                        name: AccessibleName,
+                        checked: Option<bool>,
+                        rect: DipRect| {
             if let Some(slot) = out.get_mut(count) {
                 *slot = AccessibleElement {
                     token: target_token(target),
                     target,
                     name,
+                    checked,
                     rect: self.client_rect_px(rect),
                 };
                 count += 1;
@@ -348,6 +383,7 @@ impl DynamicIslandWindow {
                         } else {
                             AccessibleName::Expand
                         },
+                        None,
                         rect,
                     );
                 }
@@ -357,6 +393,7 @@ impl DynamicIslandWindow {
                     push(
                         AccessibleTarget::Header(IslandButton::Pin),
                         AccessibleName::Pin,
+                        Some(self.pinned),
                         rect,
                     );
                 }
@@ -364,6 +401,7 @@ impl DynamicIslandWindow {
                     push(
                         AccessibleTarget::Header(IslandButton::Prev),
                         AccessibleName::Previous,
+                        None,
                         rect,
                     );
                 }
@@ -371,6 +409,7 @@ impl DynamicIslandWindow {
                     push(
                         AccessibleTarget::Header(IslandButton::Next),
                         AccessibleName::Next,
+                        None,
                         rect,
                     );
                 }
@@ -385,6 +424,7 @@ impl DynamicIslandWindow {
                                 index: usize::from(page),
                                 count: self.groups.len(),
                             },
+                            Some(page as usize == self.current_page),
                             hit,
                         );
                     }
@@ -396,6 +436,7 @@ impl DynamicIslandWindow {
                         push(
                             AccessibleTarget::Overlay(*button),
                             AccessibleName::Dismiss,
+                            None,
                             *rect,
                         );
                     }
