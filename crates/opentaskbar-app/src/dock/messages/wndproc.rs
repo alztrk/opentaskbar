@@ -3258,6 +3258,7 @@ impl DockState {
         if self.genie.is_none() && !self.is_animating() && !self.has_pending_motion(now) {
             return;
         }
+        crate::dock::dcomp::counters::record(crate::dock::dcomp::counters::Counter::FrameTick);
         let due = std::mem::take(&mut self.dock_frame_due);
         let (moving, prepared) = self.step_animations(now);
         self.update_preview_anchor();

@@ -6,8 +6,18 @@ use windows_sys::Win32::Foundation::POINT;
 
 impl DockState {
     pub(crate) fn step_animations(&mut self, now: Instant) -> (bool, Option<sync::FrameGeometry>) {
-        self.bump_layout_revision();
+        // Only channels that feed the measured frame invalidate layout.
+        // Compositor property animations (press / hover / indicator / glass)
+        // are deduplicated by `VisualNode` and must not evict the hit-test
+        // cache. Hit testing already remeasures while a frame is in flight, so
+        // the settle transition below covers the final snapped values with a
+        // single invalidation instead of one per tick.
+        let was_moving = self.last_frame.is_some();
+        let mut layout_moving = false;
         let edit_moving = self.step_edit_mode(now);
+        if edit_moving {
+            layout_moving = true;
+        }
         let animations = self.icon_animations;
         let press_scale = press_scale_for(animations.press_depth);
         // With animations disabled there must be no spring/fisheye/bounce math on
@@ -149,6 +159,8 @@ impl DockState {
                 .clamp(0.0, self.live_scroll_metrics().max_scroll);
             self.dock_frame_due = false;
             self.last_frame = None;
+            // The snap above may have moved every animated cell.
+            self.invalidate_layout();
             return (false, None);
         }
         if self.drag.is_none() && self.stack_drag.is_none() && self.widget_drag.is_none() {
@@ -177,6 +189,9 @@ impl DockState {
         // the slide springs its reorder retargets step.
         let (drag_moving, mut prepared) = self.step_drag_physics(dt, now);
         let mut moving = drag_moving || edit_moving;
+        if drag_moving {
+            layout_moving = true;
+        }
 
         let scroll_before = self.scroll_offset;
         let max_scroll = prepared
@@ -189,8 +204,10 @@ impl DockState {
             if sdiff.abs() > 0.3 {
                 self.scroll_offset = (self.scroll_offset + sdiff * scroll_k).clamp(0.0, max_scroll);
                 moving = true;
+                layout_moving = true;
             } else if (self.scroll_offset - self.scroll_target).abs() > 0.0 {
                 self.scroll_offset = self.scroll_target;
+                layout_moving = true;
             }
         } else {
             self.scroll_offset = self.scroll_offset.clamp(0.0, max_scroll);
@@ -222,7 +239,9 @@ impl DockState {
         if self.scroll_offset != scroll_before || self.reflow_in_motion() {
             prepared = None;
         }
-        moving |= self.step_reflow(now, dt);
+        let reflow_moving = self.step_reflow(now, dt);
+        moving |= reflow_moving;
+        layout_moving |= reflow_moving;
 
         // Fisheye targets come from the *resting* layout (frozen per hover
         // session) and the budget is computed once per frame: O(N), and the
@@ -249,6 +268,7 @@ impl DockState {
             if let Some(started) = slot.open_started {
                 if open_progress(Some(started), slot.open_duration, now) < 1.0 {
                     moving = true;
+                    layout_moving = true;
                 } else {
                     slot.open_started = None;
                 }
@@ -256,6 +276,7 @@ impl DockState {
             if slot.close_started.is_some() {
                 if close_progress(slot.close_started, slot.close_duration, now) < 1.0 {
                     moving = true;
+                    layout_moving = true;
                 } else {
                     slot.close_started = None;
                 }
@@ -317,6 +338,7 @@ impl DockState {
             slot.scale_velocity = velocity;
             if !settled {
                 moving = true;
+                layout_moving = true;
             }
 
             // Reorder & seamless drag-landing slide spring (`SPRING_SLIDE`).
@@ -328,6 +350,7 @@ impl DockState {
                 SPRING_SLIDE,
             ) {
                 moving = true;
+                layout_moving = true;
             }
 
             // Tactile press-down squish + springy release.
@@ -445,6 +468,9 @@ impl DockState {
                 sv.scale = scale;
                 sv.scale_velocity = velocity;
                 moving |= !settled;
+                if !settled {
+                    layout_moving = true;
+                }
                 let press_target = if self.pressed_stack == Some(idx) {
                     0.86
                 } else {
@@ -564,26 +590,32 @@ impl DockState {
         }
 
         for stack in &mut self.stack_visuals {
-            moving |= step_scalar_spring(
+            if step_scalar_spring(
                 &mut stack.slide_x,
                 &mut stack.slide_vel_x,
                 0.0,
                 dt,
                 SPRING_SLIDE,
-            );
+            ) {
+                moving = true;
+                layout_moving = true;
+            }
         }
         let awake_motion = self.awake_motion_enabled();
         let mut awake_repaint = Vec::new();
         let mut awake_settled = false;
         for (idx, widget) in self.widget_visuals.iter_mut().enumerate() {
-            if widget.slide_x != 0.0 || widget.slide_vel_x != 0.0 {
-                moving |= step_scalar_spring(
+            if (widget.slide_x != 0.0 || widget.slide_vel_x != 0.0)
+                && step_scalar_spring(
                     &mut widget.slide_x,
                     &mut widget.slide_vel_x,
                     0.0,
                     dt,
                     SPRING_SLIDE,
-                );
+                )
+            {
+                moving = true;
+                layout_moving = true;
             }
             if let Some(mut anim) = widget.awake_anim.take() {
                 if !awake_motion {
@@ -591,15 +623,18 @@ impl DockState {
                     widget.last_key.clear();
                     awake_repaint.push(idx);
                     awake_settled = true;
+                    layout_moving = true;
                 } else if anim.step(&mut widget.width_dips, dt) {
                     widget.awake_anim = Some(anim);
                     awake_repaint.push(idx);
                     moving = true;
+                    layout_moving = true;
                 } else {
                     widget.width_dips = anim.target_width;
                     widget.last_key.clear();
                     awake_repaint.push(idx);
                     awake_settled = true;
+                    layout_moving = true;
                 }
             }
         }
@@ -609,14 +644,17 @@ impl DockState {
         if awake_settled {
             self.sync_window_bounds();
         }
-        if self.edit.tray_slide != 0.0 || self.edit.tray_velocity != 0.0 {
-            moving |= step_scalar_spring(
+        if (self.edit.tray_slide != 0.0 || self.edit.tray_velocity != 0.0)
+            && step_scalar_spring(
                 &mut self.edit.tray_slide,
                 &mut self.edit.tray_velocity,
                 0.0,
                 dt,
                 SPRING_SLIDE,
-            );
+            )
+        {
+            moving = true;
+            layout_moving = true;
         }
         moving |= self.has_pending_hover_effect(now);
         if dcomp::flip_clock_anim_active(now) {
@@ -642,6 +680,11 @@ impl DockState {
             self.hover_rest_sm = None;
         }
 
+        if layout_moving || (was_moving && !moving) {
+            // Cells moved, or the last animated frame just settled: evict the
+            // cached hit-test frame exactly once.
+            self.invalidate_layout();
+        }
         if !moving {
             self.last_frame = None;
         }

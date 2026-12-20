@@ -366,6 +366,7 @@ fn every_shell_flyout_open_path_posts_the_anchor_request() {
         include_str!("atmosphere_motif_test.rs"),
         include_str!("alt_tab_3d/trace.rs"),
         include_str!("dcomp/chips/ghost.rs"),
+        include_str!("dcomp/counters.rs"),
         include_str!("drag_input.rs"),
         include_str!("input_trace.rs"),
         include_str!("widget_drag_ghost.rs"),
@@ -5956,4 +5957,43 @@ fn group_member_matching_is_equivalent_across_cold_and_warm_resolutions() {
     );
     assert!(cold_results[11], "identical AppsFolder specs must match");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Only layout and structure generations may evict the cached hit-test
+/// frame; compositor property and surface paint changes are keyed elsewhere
+/// (`VisualNode` state, `last_key`, `theme_painted_generation`).
+#[test]
+fn hit_test_key_tracks_layout_and_structure_only() {
+    use crate::dock::state::{HitTestKey, Invalidation};
+
+    fn key(invalidation: &Invalidation) -> HitTestKey {
+        HitTestKey {
+            layout: invalidation.layout(),
+            structure: invalidation.structure(),
+            slots: 3,
+            stacks: 1,
+            widgets: 2,
+            scroll_offset: 0,
+            scroll_target: 0,
+        }
+    }
+
+    let invalidation = Invalidation::default();
+    let resting = key(&invalidation);
+
+    invalidation.invalidate_layout();
+    let after_layout = key(&invalidation);
+    assert_ne!(after_layout, resting, "layout changes must evict");
+    assert_eq!(
+        after_layout.structure, resting.structure,
+        "layout does not invent a topology change"
+    );
+
+    invalidation.invalidate_structure();
+    let after_structure = key(&invalidation);
+    assert_ne!(after_structure, after_layout, "topology changes must evict");
+    assert!(
+        after_structure.layout > after_layout.layout,
+        "a topology change is also a geometry change"
+    );
 }

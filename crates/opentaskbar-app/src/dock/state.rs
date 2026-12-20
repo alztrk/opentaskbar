@@ -1003,12 +1003,61 @@ impl FrameScratch {
     }
 }
 
+/// Dock invalidation generations, one per class of change.
+///
+/// The classes stay separate instead of sharing one revision:
+///
+/// - **property** - matrix / opacity / clip / content of an existing visual.
+///   [`VisualNode`](crate::dock::dcomp::VisualNode) deduplicates these against
+///   its own last-applied state and `DcompEngine::dirty` drives the single
+///   commit, so property changes need no generation and never bump layout.
+/// - **paint** - static surface content (colours, materials, text). Owned by
+///   the paint keys: `DockWidgetVisual::last_key` and
+///   `DockState::theme_painted_generation`.
+/// - **layout** - anything that feeds `FrameGeometry`: pill geometry, cell
+///   widths, icon scales or slides, scroll offset. Consumed by [`HitTestKey`].
+/// - **structure** - topology changes (add / remove / reorder). Implies a
+///   layout change, is consumed by [`HitTestKey`] and the tree sync, and
+///   clears the paint keys because the visuals are recreated.
+#[derive(Default)]
+pub(crate) struct Invalidation {
+    layout: std::cell::Cell<u64>,
+    structure: std::cell::Cell<u64>,
+}
+
+impl Invalidation {
+    pub(crate) fn layout(&self) -> u64 {
+        self.layout.get()
+    }
+
+    pub(crate) fn structure(&self) -> u64 {
+        self.structure.get()
+    }
+
+    /// A geometry, text-metric or layout input changed.
+    pub(crate) fn invalidate_layout(&self) {
+        crate::dock::dcomp::counters::record(crate::dock::dcomp::counters::Counter::LayoutRevision);
+        self.layout.set(self.layout.get().wrapping_add(1));
+    }
+
+    /// Visual-tree topology changed; geometry changed with it.
+    pub(crate) fn invalidate_structure(&self) {
+        crate::dock::dcomp::counters::record(
+            crate::dock::dcomp::counters::Counter::StructureRevision,
+        );
+        self.structure.set(self.structure.get().wrapping_add(1));
+        self.invalidate_layout();
+    }
+}
+
 /// Identity of the layout state a cached hit-test frame was computed from.
-/// `revision` changes whenever layout-affecting state is touched; the counts
-/// and scroll values catch structural changes that arrive without a redraw.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Only the layout and structure generations participate: property and paint
+/// changes cannot move a hit-test cell. The counts and scroll values catch
+/// structural changes that arrive without a redraw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct HitTestKey {
-    pub(crate) revision: u64,
+    pub(crate) layout: u64,
+    pub(crate) structure: u64,
     pub(crate) slots: usize,
     pub(crate) stacks: usize,
     pub(crate) widgets: usize,
@@ -1038,9 +1087,9 @@ pub struct DockState {
     /// Bounded child BUTTON windows exposing the visible dock content and
     /// shell surfaces to MSAA/UIA; synced from the shared frame placement.
     pub(crate) accessible: RefCell<DockAccessibleElements>,
-    /// Bumped whenever layout-affecting state changes; a cached hit-test frame
-    /// is only reused while this is unchanged.
-    pub(crate) layout_revision: std::cell::Cell<u64>,
+    /// Layout and topology generations; a cached hit-test frame is only reused
+    /// while both are unchanged (see [`Invalidation`]).
+    pub(crate) invalidation: Invalidation,
     /// Reusable fisheye-target scratch for the settled-motion query, so
     /// `has_dock_motion` never allocates.
     pub(crate) hover_scratch: RefCell<HoverScratch>,
@@ -1867,7 +1916,7 @@ impl DockState {
             frame_scratch: FrameScratch::default(),
             hit_test: RefCell::default(),
             accessible: RefCell::default(),
-            layout_revision: std::cell::Cell::new(0),
+            invalidation: Invalidation::default(),
             hover_scratch: RefCell::default(),
             content_order_cache: RefCell::default(),
             tray_order_cache: RefCell::default(),
@@ -2072,9 +2121,14 @@ impl DockState {
 
     /// Invalidates any cached hit-test frame. Call after changing state that
     /// can move the pill, its cells or the scroll viewport.
-    pub(crate) fn bump_layout_revision(&self) {
-        self.layout_revision
-            .set(self.layout_revision.get().wrapping_add(1));
+    pub(crate) fn invalidate_layout(&self) {
+        self.invalidation.invalidate_layout();
+    }
+
+    /// Invalidates the hit-test frame and marks the visual-tree topology as
+    /// changed (visuals added, removed or reordered).
+    pub(crate) fn invalidate_structure(&self) {
+        self.invalidation.invalidate_structure();
     }
 
     pub(crate) fn dock_icon_target_px(&self) -> u32 {

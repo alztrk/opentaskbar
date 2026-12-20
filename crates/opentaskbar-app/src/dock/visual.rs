@@ -740,6 +740,7 @@ impl DockState {
             self.ensure_animation();
             return;
         }
+        crate::dock::dcomp::counters::record(crate::dock::dcomp::counters::Counter::FrameRequested);
         self.dock_frame_due = true;
         if self.last_frame.is_none() {
             self.last_frame = Some(Instant::now());
@@ -748,7 +749,10 @@ impl DockState {
     }
 
     pub(crate) fn rebuild_visual_tree(&mut self) {
-        self.bump_layout_revision();
+        self.invalidate_structure();
+        crate::dock::dcomp::counters::record(
+            crate::dock::dcomp::counters::Counter::VisualTreeRebuild,
+        );
         self.dcomp.remove_all_children(&self.dcomp.root);
         self.dcomp.add_child(&self.dcomp.root, &self.pill.left);
         self.dcomp.add_child(&self.dcomp.root, &self.pill.center);
@@ -2192,6 +2196,9 @@ impl DockState {
     }
 
     pub(crate) fn rebuild_theme_surfaces(&mut self) {
+        crate::dock::dcomp::counters::record(
+            crate::dock::dcomp::counters::Counter::ThemeSurfaceRebuild,
+        );
         self.clear_edit_visuals();
         let dpi = self.dpi;
         let is_dark = self.is_dark;

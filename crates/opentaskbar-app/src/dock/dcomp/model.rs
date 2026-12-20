@@ -2,6 +2,7 @@
 // Best-effort filesystem/registration cleanup; failures are intentionally ignored.
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
 #![allow(clippy::semicolon_if_nothing_returned)]
+use crate::dock::dcomp::counters::{Counter, record};
 use crate::dock::dcomp::*;
 use opentaskbar_design::fonts::TextCache;
 
@@ -350,6 +351,7 @@ impl VisualNode {
         };
         let key = [sx, sy, tx, ty, angle, center.0, center.1];
         if self.state.matrix.get() == Some(key) {
+            record(Counter::PropertyDeduplicated);
             return;
         }
         let [m11, m12, m21, m22, m31, m32] = rotated_matrix(sx, sy, tx, ty, angle, center);
@@ -366,6 +368,7 @@ impl VisualNode {
             if self.transform.SetMatrix(&mat).is_ok() {
                 self.state.matrix.set(Some(key));
                 self.dirty.set(true);
+                record(Counter::PropertyUpdated);
             }
         }
     }
@@ -387,6 +390,7 @@ impl VisualNode {
         unsafe {
             let key = surface.map_or(0, |s| s.as_raw() as usize);
             if self.state.content.get() == Some(key) {
+                record(Counter::PropertyDeduplicated);
                 return Ok(());
             }
             match surface {
@@ -395,6 +399,7 @@ impl VisualNode {
             }?;
             self.state.content.set(Some(key));
             self.dirty.set(true);
+            record(Counter::PropertyUpdated);
             Ok(())
         }
     }
@@ -405,6 +410,7 @@ impl VisualNode {
         }
         let opacity = opacity.clamp(0.0, 1.0);
         if self.state.alpha.get() == Some(opacity) {
+            record(Counter::PropertyDeduplicated);
             return;
         }
         if let Some(visual) = &self.opacity {
@@ -413,6 +419,7 @@ impl VisualNode {
                 if visual.SetOpacity2(opacity).is_ok() {
                     self.state.alpha.set(Some(opacity));
                     self.dirty.set(true);
+                    record(Counter::PropertyUpdated);
                 }
             }
         }
@@ -421,9 +428,14 @@ impl VisualNode {
     pub fn set_clip(&self, clip: &IDCompositionRectangleClip) {
         unsafe {
             let key = clip.as_raw() as usize;
-            if self.state.clip.get() != Some(key) && self.visual.SetClip(clip).is_ok() {
+            if self.state.clip.get() == Some(key) {
+                record(Counter::PropertyDeduplicated);
+                return;
+            }
+            if self.visual.SetClip(clip).is_ok() {
                 self.state.clip.set(Some(key));
                 self.dirty.set(true);
+                record(Counter::PropertyUpdated);
             }
         }
     }

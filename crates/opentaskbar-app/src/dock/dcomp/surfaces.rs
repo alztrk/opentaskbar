@@ -2,6 +2,7 @@
 // Best-effort filesystem/registration cleanup; failures are intentionally ignored.
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
 #![allow(clippy::map_unwrap_or, clippy::redundant_closure_for_method_calls)]
+use crate::dock::dcomp::counters::{Counter, record};
 use crate::dock::dcomp::ink::Ink;
 use crate::dock::dcomp::*;
 use opentaskbar_ui::motion::Curve;
@@ -203,6 +204,7 @@ impl DcompEngine {
             let transform = self.dcomp_device.CreateMatrixTransform()?;
             visual.SetTransform(&transform)?;
             let opacity = visual.cast().ok();
+            record(Counter::VisualNodeCreated);
             Ok(VisualNode {
                 visual,
                 transform,
@@ -232,6 +234,7 @@ impl DcompEngine {
                 },
             );
         });
+        record(Counter::ClipCreated);
         Ok(clip)
     }
 
@@ -437,6 +440,7 @@ impl DcompEngine {
     pub fn add_child(&self, parent: &IDCompositionVisual, child: &VisualNode) {
         unsafe {
             if parent.AddVisual(&child.visual, false, None).is_ok() {
+                record(Counter::AddVisual);
                 self.dirty.set(true);
             }
         }
@@ -445,6 +449,7 @@ impl DcompEngine {
     pub fn remove_all_children(&self, parent: &IDCompositionVisual) {
         unsafe {
             if parent.RemoveAllVisuals().is_ok() {
+                record(Counter::RemoveAllVisuals);
                 self.dirty.set(true);
             }
         }
@@ -461,9 +466,9 @@ impl DcompEngine {
         !self.dirty.get()
     }
     pub fn commit(&self) {
-        unsafe {
-            self.dirty.set(self.dcomp_device.Commit().is_err());
-        }
+        let failed = unsafe { self.dcomp_device.Commit().is_err() };
+        record(Counter::DcompCommit);
+        self.dirty.set(failed);
     }
 
     /// Detaches the visual tree from its HWND target and commits, so DWM drops the

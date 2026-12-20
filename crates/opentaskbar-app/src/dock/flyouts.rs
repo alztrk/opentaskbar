@@ -151,7 +151,7 @@ impl DockState {
     }
 
     pub(crate) fn update_visuals(&mut self) {
-        self.bump_layout_revision();
+        self.invalidate_layout();
         self.draw_frame(None);
     }
 
@@ -3499,6 +3499,7 @@ impl ChipPaint<'_> {
             key.push_str("|vertical");
         }
         if *key == wv.last_key {
+            dcomp::counters::record(dcomp::counters::Counter::SurfaceReused);
             return false;
         }
         let surface = if let Some(settings) = self.vertical_settings {

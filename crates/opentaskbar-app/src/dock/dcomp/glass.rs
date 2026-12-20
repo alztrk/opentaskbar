@@ -1,4 +1,5 @@
 #![allow(clippy::borrow_as_ptr, clippy::undocumented_unsafe_blocks)]
+use crate::dock::dcomp::counters::{Counter, record};
 use crate::dock::dcomp::*;
 use opentaskbar_ui::motion::{MotionChannel, MotionPreset, ScalarSpringParams};
 use windows::Win32::Graphics::DirectComposition::{
@@ -159,6 +160,7 @@ impl DcompEngine {
                 DXGI_ALPHA_MODE_PREMULTIPLIED,
             )?
         };
+        record(Counter::SurfaceCreated);
         let mut offset = POINT::default();
         let dc: ID2D1DeviceContext = unsafe { surface.BeginDraw(None, &mut offset)? };
         unsafe {
@@ -176,6 +178,7 @@ impl DcompEngine {
         }
         let draw_res = draw_fn(&dc, w as f32, h as f32);
         let end_res = unsafe { surface.EndDraw() };
+        record(Counter::SurfaceRepainted);
         if let Err(ref err) = end_res {
             opentaskbar_core::log::error(format!(
                 "DirectComposition EndDraw failed ({w}x{h}): {err}"

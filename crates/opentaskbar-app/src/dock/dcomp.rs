@@ -127,6 +127,7 @@ use crate::design::d2d::d2d_rect as rect;
 mod card_motion;
 mod card_paint;
 mod chips;
+pub(crate) mod counters;
 mod glass;
 mod ink;
 mod live_card;

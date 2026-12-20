@@ -262,7 +262,7 @@ impl DockState {
     }
 
     pub(crate) fn sync_slots(&mut self, animate_closes: bool) -> bool {
-        self.bump_layout_revision();
+        self.invalidate_structure();
         if self.drag.is_some() || self.stack_drag.is_some() || self.widget_drag.is_some() {
             return false;
         }
@@ -557,7 +557,7 @@ impl DockState {
     }
 
     pub(crate) fn sync_window_bounds(&mut self) {
-        self.bump_layout_revision();
+        self.invalidate_layout();
         // Feed the live resting content width (dynamic widget widths, stacks,
         // plus any growing widget width transition reserve) into the window
         // sizing so the HWND always holds the whole resting strip without
@@ -788,6 +788,9 @@ impl DockState {
 
     // Measure without placing cells until a frame is actually submitted.
     pub(super) fn prepare_frame(&mut self, now: Instant, growth: Option<f32>) -> FrameGeometry {
+        crate::dock::dcomp::counters::record(
+            crate::dock::dcomp::counters::Counter::LayoutCalculated,
+        );
         let mut widths = std::mem::take(&mut self.frame_scratch.widths);
         let frame = self.measure_frame(now, &mut widths, growth);
         self.frame_scratch.widths = widths;
@@ -2170,7 +2173,8 @@ impl DockState {
         }
         let mut cache = self.hit_test.borrow_mut();
         let key = HitTestKey {
-            revision: self.layout_revision.get(),
+            layout: self.invalidation.layout(),
+            structure: self.invalidation.structure(),
             slots: self.slots.len(),
             stacks: self.stack_visuals.len(),
             widgets: self.widget_visuals.len(),

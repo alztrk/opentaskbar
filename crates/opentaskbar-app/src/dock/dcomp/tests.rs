@@ -773,3 +773,38 @@ fn dock_chip_paint_golden_hashes() {
         }
     }
 }
+
+/// Steady state is property-silent: writing the same matrix, opacity, content
+/// and clip twice must reach the compositor once and then be deduplicated by
+/// `VisualNode`'s own caches (no layout invalidation is involved).
+#[test]
+fn repeated_property_writes_are_deduplicated() {
+    let engine = DcompEngine::for_previews().expect("DcompEngine::for_previews");
+    let node = engine.create_node().expect("visual node");
+    let surface = engine
+        .draw_surface(2, 2, |_dc, _width, _height| Ok(()))
+        .expect("2x2 surface");
+    let clip = engine.create_rect_clip().expect("rect clip");
+    counters::reset();
+
+    node.set_transform(1.0, 1.0, 4.0, 8.0);
+    node.set_transform(1.0, 1.0, 4.0, 8.0);
+    node.set_opacity(0.5);
+    node.set_opacity(0.5);
+    node.set_content(Some(&surface));
+    node.set_content(Some(&surface));
+    node.set_clip(&clip);
+    node.set_clip(&clip);
+
+    let recorded = counters::snapshot();
+    assert_eq!(
+        recorded.property_updates, 4,
+        "one update per changed property"
+    );
+    assert_eq!(
+        recorded.property_deduplicated, 4,
+        "identical writes must be skipped"
+    );
+    counters::reset();
+    assert_eq!(counters::snapshot(), counters::Counters::default());
+}
