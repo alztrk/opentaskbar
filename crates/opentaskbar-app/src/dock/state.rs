@@ -1553,6 +1553,9 @@ impl DockState {
         initial_rect: (i32, i32, i32, i32),
         is_secondary: bool,
         light_strip: bool,
+        // Resolved by the caller for the window rect: the same profile must drive
+        // the initial surfaces, so it is not computed twice per monitor.
+        effective: EffectiveMetrics,
     ) -> windows::core::Result<Self> {
         let dpi = monitor.dpi_scale;
         let settings_baseline = settings.clone();
@@ -1568,10 +1571,6 @@ impl DockState {
         // dock, which owns the bounded recovery decision.
         crate::dock::dcomp::recovery::register_window(hwnd);
         super::genie::update_renderer(&settings);
-        // One effective profile for the whole window: the per-monitor height
-        // (Fill/Pixels/Percent) must drive the initial surfaces exactly like a
-        // later settings reload does.
-        let effective = EffectiveMetrics::for_monitor(&settings, monitor.width() as f32 / dpi, dpi);
         let profile = effective.size_profile(&settings);
         let base = profile.cell;
         let pill_h = profile.shelf;

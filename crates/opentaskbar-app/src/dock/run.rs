@@ -2627,6 +2627,7 @@ pub fn run(mut settings: DockSettings) {
                 rect,
                 !is_main,
                 light_strip,
+                monitor_effective,
             ) {
                 Ok(mut state) => {
                     main_created |= is_main;

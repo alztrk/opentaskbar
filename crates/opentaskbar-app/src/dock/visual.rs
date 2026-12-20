@@ -2361,47 +2361,46 @@ impl DockState {
                 pill_flat,
             )
         };
-        if paint_only {
-            // Reuse the attached pill nodes: a theme transition must not
-            // replace topology. Sizes only change when the interpolated radius
-            // crosses a device pixel; that repaint is local to the pill.
-            self.dcomp.repaint_pill_nodes(
-                &mut self.pill,
-                pill_radius_px,
-                pill_h_px,
-                pill_bg,
-                pill_border,
-                dpi,
-                pill_bw,
-                pill_flat,
-            );
-            match (&mut self.pill_tray, split) {
-                (Some(tray), true) => {
-                    self.dcomp.repaint_pill_nodes(
-                        tray,
-                        pill_radius_px,
-                        pill_h_px,
-                        pill_bg,
-                        pill_border,
-                        dpi,
-                        pill_bw,
-                        pill_flat,
-                    );
-                }
-                (None, false) => {}
-                // The split-island topology changed mid-transition: fall back
-                // to the full path once instead of leaving stale nodes.
-                _ => {
-                    self.sync_theme_surfaces(false);
-                    return;
-                }
+        // Reuse the attached pill nodes in both modes: the topology never
+        // changes here, and a same-size repaint keeps the GPU surfaces. Sizes
+        // only change when the interpolated radius crosses a device pixel; that
+        // repaint is local to the pill.
+        self.dcomp.repaint_pill_nodes(
+            &mut self.pill,
+            pill_radius_px,
+            pill_h_px,
+            pill_bg,
+            pill_border,
+            dpi,
+            pill_bw,
+            pill_flat,
+        );
+        let mut tray = self.pill_tray.take();
+        match (tray.as_mut(), split) {
+            (Some(pill), true) => {
+                self.dcomp.repaint_pill_nodes(
+                    pill,
+                    pill_radius_px,
+                    pill_h_px,
+                    pill_bg,
+                    pill_border,
+                    dpi,
+                    pill_bw,
+                    pill_flat,
+                );
             }
-        } else {
-            if let Ok(pill) = create_pill() {
-                self.pill = pill;
+            (None, true) if !paint_only => tray = create_pill().ok(),
+            (Some(_), false) if !paint_only => tray = None,
+            (None, false) => {}
+            // A transition cannot invent or drop the split-island topology:
+            // fall back to the full path once instead of leaving stale nodes.
+            _ => {
+                self.pill_tray = tray;
+                self.sync_theme_surfaces(false);
+                return;
             }
-            self.pill_tray = if split { create_pill().ok() } else { None };
         }
+        self.pill_tray = tray;
         let bubble_px = (icon_container_size_dips_with(self.size_profile()) * dpi).ceil() as u32;
         let bubble_radius = match self.settings.dock_corner_style {
             DockCornerStyle::Capsule
