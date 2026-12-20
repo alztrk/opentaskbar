@@ -577,14 +577,35 @@ pub fn foreground_executable(window: usize) -> Option<String> {
 }
 
 fn is_application_frame(hwnd: HWND, path: &str) -> bool {
-    window_has_class(hwnd, "ApplicationFrameWindow")
-        || std::path::Path::new(path)
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.eq_ignore_ascii_case("ApplicationFrameHost.exe"))
+    window_has_class(hwnd, "ApplicationFrameWindow") || is_frame_host_path(path)
+}
+
+/// Frame check when the class was already read this pass (no second query).
+fn is_frame_class(class: &str, path: &str) -> bool {
+    class.eq_ignore_ascii_case("ApplicationFrameWindow") || is_frame_host_path(path)
+}
+
+fn is_frame_host_path(path: &str) -> bool {
+    std::path::Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("ApplicationFrameHost.exe"))
 }
 
 fn window_title(hwnd: HWND) -> String {
+    // One call for the common case: a stack buffer, no length query and no heap
+    // allocation beyond the returned String. Titles at or above the buffer size
+    // fall back to the exact-length path.
+    let mut buffer = [0u16; 256];
+    // SAFETY: bounded UTF-16 buffer on a live HWND from the caller.
+    let copied = unsafe { GetWindowTextW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32) };
+    if copied <= 0 {
+        return String::new();
+    }
+    let copied = copied as usize;
+    if copied < buffer.len() {
+        return String::from_utf16_lossy(&buffer[..copied]);
+    }
     // SAFETY: reading window title into buffer.
     unsafe {
         let len = GetWindowTextLengthW(hwnd);
@@ -649,9 +670,11 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         }
         // One authoritative shell-eligibility check: WS_EX owner/tool/noactivate
         // rules, ITaskbarList_Deleted, hidden DWM cloak (with the shell-cloak
-        // exception) and hidden immersive frames.
+        // exception) and hidden immersive frames. The class is read once here
+        // and reused by the frame check below.
         let cloak = cloak_state(hwnd);
-        if !crate::window_rules::has_taskbar_button_for_hwnd(hwnd as usize, cloak) {
+        let class = crate::window_rules::window_class(hwnd as usize);
+        if !crate::window_rules::has_taskbar_button_for_class(hwnd as usize, cloak, &class) {
             return 1;
         }
         let title = window_title(hwnd);
@@ -674,7 +697,7 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         if is_shell_noise(&owner.exe_path) {
             return 1;
         }
-        let is_frame = is_application_frame(hwnd, &owner.exe_path);
+        let is_frame = is_frame_class(&class, &owner.exe_path);
         let info = if is_frame {
             hosted_process_info(
                 hwnd,
