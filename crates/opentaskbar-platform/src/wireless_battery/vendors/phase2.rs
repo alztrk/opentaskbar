@@ -22,6 +22,7 @@ pub mod leadjoy;
 pub mod mchose;
 pub mod nvidia_shield;
 pub mod pmokey;
+pub mod royal_kludge;
 pub mod sonix;
 pub mod steam;
 pub mod vgn_atk;
@@ -187,6 +188,7 @@ pub fn is_phase2_reserved_collection(device: &HidDevice) -> bool {
         || akko_rongyuan::is_akko_rongyuan_reserved_device(device)
         || pmokey::is_pmokey_reserved_device(device)
         || weikav::is_weikav_reserved_device(device)
+        || royal_kludge::is_rk_reserved_device(device)
 }
 
 /// Probes Phase 2 controller families (called from `probe_gamepad_hid`).
@@ -244,6 +246,7 @@ pub(crate) fn probe_phase2_keyboards(
     result.extend(akko_rongyuan::probe_akko_rongyuan(devices, cancel, budget, seen));
     result.extend(pmokey::probe_pmokey(devices, cancel, budget, seen));
     result.extend(weikav::probe_weikav(devices, cancel, budget, seen));
+    result.extend(royal_kludge::probe_royal_kludge(devices, cancel, budget, seen));
     result
 }
 
@@ -269,4 +272,5 @@ pub fn append_phase2_diagnostics(
     akko_rongyuan::format_diagnostics(device, probe);
     pmokey::format_diagnostics(device, probe);
     weikav::format_diagnostics(device, probe);
+    royal_kludge::format_diagnostics(device, probe);
 }
