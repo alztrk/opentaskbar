@@ -257,6 +257,9 @@ pub struct NodeState {
     pub(crate) alpha: Cell<Option<f32>>,
     pub(crate) content: Cell<Option<usize>>,
     pub(crate) clip: Cell<Option<usize>>,
+    /// The composition surface currently attached as content, kept so a theme
+    /// transition can redraw it in place instead of creating a new GPU surface.
+    pub(crate) surface: std::cell::RefCell<Option<IDCompositionSurface>>,
 }
 pub struct ClipState {
     pub(crate) dirty: Weak<Cell<bool>>,
@@ -393,6 +396,7 @@ impl VisualNode {
                 Some(s) => self.visual.SetContent(s),
                 None => self.visual.SetContent(None),
             }?;
+            *self.state.surface.borrow_mut() = surface.cloned();
             self.state.content.set(Some(key));
             self.dirty.set(true);
             Ok(())
@@ -450,6 +454,8 @@ pub struct PillNodes {
     pub center: VisualNode,
     pub right: VisualNode,
     pub cap_w_px: f32,
+    /// Surface height in device pixels; a geometry change forces a recreate.
+    pub height_px: u32,
 }
 
 impl PillNodes {

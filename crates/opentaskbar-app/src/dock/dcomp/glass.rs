@@ -142,6 +142,199 @@ pub(crate) const TOOLTIP_TEXT_PAD_DIPS: f32 = 11.0;
 pub(crate) const TOOLTIP_V_PAD_DIPS: f32 = 10.0;
 pub(crate) const TOOLTIP_RADIUS_DIPS: f32 = 8.0;
 
+/// Inputs and derived geometry/colours of the three-piece dock pill.
+///
+/// Extracted so the exact same drawing code feeds both surface creation and
+/// in-place redraw during a theme transition (no duplicated paint path).
+#[derive(Clone, Copy)]
+struct PillPaint {
+    radius: f32,
+    height_px: u32,
+    cap_w: u32,
+    specular_w: f32,
+    stroke_w: f32,
+    stroke_half: f32,
+    border_alpha: f32,
+    top_bg: D2D1_COLOR_F,
+    bottom_bg: D2D1_COLOR_F,
+    border_color: D2D1_COLOR_F,
+    specular_alpha: f32,
+    specular_color: D2D1_COLOR_F,
+}
+
+impl PillPaint {
+    fn new(
+        radius_px: f32,
+        pill_h_px: f32,
+        bg: (u8, u8, u8, f32),
+        border: (u8, u8, u8, f32),
+        dpi: f32,
+        border_width_dips: f32,
+        flat: bool,
+    ) -> Self {
+        let radius = radius_px.clamp(0.0, (pill_h_px * 0.5).max(0.0));
+        let height_px = pill_h_px.ceil().max(4.0) as u32;
+        let cap_w = (radius.ceil() as u32).max(2);
+        // Specular hairline thickness: never below one device pixel, so the
+        // highlight stays visible at sub-100% dock scales.
+        let specular_w = dpi.max(1.0);
+        let stroke_w = (border_width_dips * dpi).max(0.0);
+        let is_dark = (u16::from(bg.0) + u16::from(bg.1) + u16::from(bg.2)) < 384;
+        let top_bg = if flat {
+            color_rgba(bg.0, bg.1, bg.2, bg.3)
+        } else {
+            color_rgba(
+                bg.0.saturating_add(if is_dark { 10 } else { 6 }),
+                bg.1.saturating_add(if is_dark { 10 } else { 6 }),
+                bg.2.saturating_add(if is_dark { 12 } else { 6 }),
+                bg.3,
+            )
+        };
+        let specular_alpha = if flat || bg.3 <= 0.0 {
+            0.0_f32
+        } else if is_dark {
+            0.14_f32
+        } else {
+            0.72_f32
+        };
+        Self {
+            radius,
+            height_px,
+            cap_w,
+            specular_w,
+            stroke_w,
+            stroke_half: stroke_w * 0.5,
+            border_alpha: border.3,
+            top_bg,
+            bottom_bg: color_rgba(bg.0, bg.1, bg.2, bg.3),
+            border_color: color_rgba(border.0, border.1, border.2, border.3),
+            specular_alpha,
+            specular_color: color_rgba(0xff, 0xff, 0xff, specular_alpha),
+        }
+    }
+
+    fn paint_cap(
+        self,
+        dc: &ID2D1DeviceContext,
+        w: f32,
+        height: f32,
+        is_left: bool,
+    ) -> Result<()> {
+        unsafe {
+            let bg_brush = linear_grad_brush(
+                dc,
+                (0.0, 0.0),
+                (0.0, height),
+                &[(0.0, self.top_bg), (1.0, self.bottom_bg)],
+            )?;
+            let border_brush = dc.CreateSolidColorBrush(&self.border_color, None)?;
+            let spec_brush = linear_grad_brush(
+                dc,
+                (0.0, self.specular_w),
+                (0.0, (height * 0.62).max(self.specular_w + 1.0)),
+                &[
+                    (0.0, color_rgba(0xff, 0xff, 0xff, self.specular_alpha)),
+                    (0.55, color_rgba(0xff, 0xff, 0xff, self.specular_alpha * 0.36)),
+                    (1.0, color_rgba(0xff, 0xff, 0xff, 0.0)),
+                ],
+            )?;
+            // Fill: the real surface extent (only the pill's own rounded
+            // corners shape it). Specular and stroke: one hairline / half
+            // stroke inside the *outer* edge; the cap's inner edge stays
+            // open so it joins the center piece seamlessly.
+            let r = self.radius;
+            let (fill_l, fill_r, spec_l, spec_r, stroke_l, stroke_r) = if is_left {
+                (
+                    0.0,
+                    w + r * 2.0,
+                    self.specular_w,
+                    w + r * 2.0,
+                    self.stroke_half,
+                    w + r * 2.0,
+                )
+            } else {
+                (
+                    -(r * 2.0),
+                    w,
+                    -(r * 2.0),
+                    w - self.specular_w,
+                    -(r * 2.0),
+                    w - self.stroke_half,
+                )
+            };
+            let fill = rrect(fill_l, 0.0, fill_r, height, r);
+            let spec = rrect(
+                spec_l,
+                self.specular_w,
+                spec_r,
+                height - self.specular_w,
+                (r - self.specular_w).max(0.5),
+            );
+            let stroke = rrect(
+                stroke_l,
+                self.stroke_half,
+                stroke_r,
+                height - self.stroke_half,
+                (r - self.stroke_half).max(0.5),
+            );
+            dc.PushAxisAlignedClip(
+                &rect(0.0, 0.0, w, height),
+                windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            );
+            dc.FillRoundedRectangle(&fill, &bg_brush);
+            if self.specular_alpha > 0.0 {
+                dc.DrawRoundedRectangle(&spec, &spec_brush, self.specular_w, None);
+            }
+            if self.border_alpha > 0.0 && self.stroke_w > 0.0 {
+                dc.DrawRoundedRectangle(&stroke, &border_brush, self.stroke_w, None);
+            }
+            dc.PopAxisAlignedClip();
+            Ok(())
+        }
+    }
+
+    fn paint_center(self, dc: &ID2D1DeviceContext, height: f32) -> Result<()> {
+        unsafe {
+            let bg_brush = linear_grad_brush(
+                dc,
+                (0.0, 0.0),
+                (0.0, height),
+                &[(0.0, self.top_bg), (1.0, self.bottom_bg)],
+            )?;
+            let border_brush = dc.CreateSolidColorBrush(&self.border_color, None)?;
+            let spec_brush = dc.CreateSolidColorBrush(&self.specular_color, None)?;
+            dc.FillRectangle(&rect(0.0, 0.0, 1.0, height), &bg_brush);
+            if self.specular_alpha > 0.0 {
+                dc.DrawLine(
+                    Vector2 {
+                        X: 0.0,
+                        Y: self.specular_w,
+                    },
+                    Vector2 {
+                        X: 1.0,
+                        Y: self.specular_w,
+                    },
+                    &spec_brush,
+                    self.specular_w,
+                    None,
+                );
+            }
+            if self.border_alpha > 0.0 && self.stroke_w > 0.0 {
+                for y in [self.stroke_half, height - self.stroke_half] {
+                    dc.DrawLine(
+                        Vector2 { X: 0.0, Y: y },
+                        Vector2 { X: 1.0, Y: y },
+                        &border_brush,
+                        self.stroke_w,
+                        None,
+                    );
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
 impl DcompEngine {
     pub(crate) fn draw_surface(
         &self,
@@ -159,6 +352,21 @@ impl DcompEngine {
                 DXGI_ALPHA_MODE_PREMULTIPLIED,
             )?
         };
+        self.draw_into_surface(&surface, w, h, draw_fn)?;
+        Ok(surface)
+    }
+
+    /// Paints into an existing composition surface. Reusing the surface keeps
+    /// its GPU texture alive across theme-transition frames.
+    fn draw_into_surface(
+        &self,
+        surface: &IDCompositionSurface,
+        width: u32,
+        height: u32,
+        draw_fn: impl FnOnce(&ID2D1DeviceContext, f32, f32) -> Result<()>,
+    ) -> Result<()> {
+        let w = width.max(1);
+        let h = height.max(1);
         let mut offset = POINT::default();
         let dc: ID2D1DeviceContext = unsafe { surface.BeginDraw(None, &mut offset)? };
         unsafe {
@@ -183,7 +391,27 @@ impl DcompEngine {
         }
         draw_res?;
         end_res?;
-        Ok(surface)
+        Ok(())
+    }
+
+    /// Redraws a node's existing surface in place.
+    ///
+    /// Returns `false` when the node has no cached surface (the caller then
+    /// creates one). The surface keeps its size; callers must verify geometry
+    /// before reusing it.
+    pub(crate) fn redraw_node(
+        &self,
+        node: &VisualNode,
+        width: u32,
+        height: u32,
+        draw_fn: impl FnOnce(&ID2D1DeviceContext, f32, f32) -> Result<()>,
+    ) -> Result<bool> {
+        let surface = node.state.surface.borrow().clone();
+        let Some(surface) = surface else {
+            return Ok(false);
+        };
+        self.draw_into_surface(&surface, width, height, draw_fn)?;
+        Ok(true)
     }
 
     /// Creates a 3-piece horizontal pill (left cap, 1px stretchable center, right cap) so
@@ -201,128 +429,24 @@ impl DcompEngine {
         border_width_dips: f32,
         flat: bool,
     ) -> Result<PillNodes> {
-        let h = pill_h_px.ceil().max(4.0) as u32;
-        let r = radius_px.clamp(0.0, (pill_h_px * 0.5).max(0.0));
-        let cap_w = (r.ceil() as u32).max(2);
-        // Specular hairline thickness: never below one device pixel, so the
-        // highlight stays visible at sub-100% dock scales.
-        let bw = dpi.max(1.0);
-        let stroke_w = (border_width_dips * dpi).max(0.0);
-        // The fill owns the whole surface; the border stroke is centered on its
-        // own inner path so it never pulls the fill inward (BUG-01).
-        let stroke_half = stroke_w * 0.5;
-        let is_dark = (u16::from(bg.0) + u16::from(bg.1) + u16::from(bg.2)) < 384;
-        let top_bg = if flat {
-            color_rgba(bg.0, bg.1, bg.2, bg.3)
-        } else {
-            color_rgba(
-                bg.0.saturating_add(if is_dark { 10 } else { 6 }),
-                bg.1.saturating_add(if is_dark { 10 } else { 6 }),
-                bg.2.saturating_add(if is_dark { 12 } else { 6 }),
-                bg.3,
-            )
-        };
-        let bot_bg = color_rgba(bg.0, bg.1, bg.2, bg.3);
-        let bd_col = color_rgba(border.0, border.1, border.2, border.3);
-        let spec_alpha = if flat || bg.3 <= 0.0 {
-            0.0_f32
-        } else if is_dark {
-            0.14_f32
-        } else {
-            0.72_f32
-        };
-        let spec_col = color_rgba(0xff, 0xff, 0xff, spec_alpha);
-
-        let make_spec_grad = |dc: &ID2D1DeviceContext, fh: f32| unsafe {
-            linear_grad_brush(
-                dc,
-                (0.0, bw),
-                (0.0, (fh * 0.62).max(bw + 1.0)),
-                &[
-                    (0.0, color_rgba(0xff, 0xff, 0xff, spec_alpha)),
-                    (0.55, color_rgba(0xff, 0xff, 0xff, spec_alpha * 0.36)),
-                    (1.0, color_rgba(0xff, 0xff, 0xff, 0.0)),
-                ],
-            )
-        };
-        let make_grad = |dc: &ID2D1DeviceContext, fh: f32| unsafe {
-            linear_grad_brush(dc, (0.0, 0.0), (0.0, fh), &[(0.0, top_bg), (1.0, bot_bg)])
-        };
-        let draw_cap = |is_left: bool| {
-            self.draw_surface(cap_w, h, |dc, w, fh| unsafe {
-                let bg_brush = make_grad(dc, fh)?;
-                let bd_brush = dc.CreateSolidColorBrush(&bd_col, None)?;
-                let spec_brush = make_spec_grad(dc, fh)?;
-                // Fill: the real surface extent (only the pill's own rounded
-                // corners shape it). Specular and stroke: one hairline / half
-                // stroke inside the *outer* edge; the cap's inner edge stays
-                // open so it joins the center piece seamlessly.
-                let (fill_l, fill_r, spec_l, spec_r, stroke_l, stroke_r) = if is_left {
-                    (0.0, w + r * 2.0, bw, w + r * 2.0, stroke_half, w + r * 2.0)
-                } else {
-                    (
-                        -(r * 2.0),
-                        w,
-                        -(r * 2.0),
-                        w - bw,
-                        -(r * 2.0),
-                        w - stroke_half,
-                    )
-                };
-                let rr = rrect(fill_l, 0.0, fill_r, fh, r);
-                let spec_rr = rrect(spec_l, bw, spec_r, fh - bw, (r - bw).max(0.5));
-                let stroke_rr = rrect(
-                    stroke_l,
-                    stroke_half,
-                    stroke_r,
-                    fh - stroke_half,
-                    (r - stroke_half).max(0.5),
-                );
-                dc.PushAxisAlignedClip(
-                    &rect(0.0, 0.0, w, fh),
-                    windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                );
-                dc.FillRoundedRectangle(&rr, &bg_brush);
-                if spec_alpha > 0.0 {
-                    dc.DrawRoundedRectangle(&spec_rr, &spec_brush, bw, None);
-                }
-                if border.3 > 0.0 && stroke_w > 0.0 {
-                    dc.DrawRoundedRectangle(&stroke_rr, &bd_brush, stroke_w, None);
-                }
-                dc.PopAxisAlignedClip();
-                Ok(())
-            })
-        };
-
-        let left_surf = draw_cap(true)?;
-        let center_surf = self.draw_surface(1, h, |dc, _w, fh| unsafe {
-            let bg_brush = make_grad(dc, fh)?;
-            let bd_brush = dc.CreateSolidColorBrush(&bd_col, None)?;
-            let spec_brush = dc.CreateSolidColorBrush(&spec_col, None)?;
-            dc.FillRectangle(&rect(0.0, 0.0, 1.0, fh), &bg_brush);
-            if spec_alpha > 0.0 {
-                dc.DrawLine(
-                    Vector2 { X: 0.0, Y: bw },
-                    Vector2 { X: 1.0, Y: bw },
-                    &spec_brush,
-                    bw,
-                    None,
-                );
-            }
-            if border.3 > 0.0 && stroke_w > 0.0 {
-                for y in [stroke_half, fh - stroke_half] {
-                    dc.DrawLine(
-                        Vector2 { X: 0.0, Y: y },
-                        Vector2 { X: 1.0, Y: y },
-                        &bd_brush,
-                        stroke_w,
-                        None,
-                    );
-                }
-            }
-            Ok(())
+        let paint = PillPaint::new(
+            radius_px,
+            pill_h_px,
+            bg,
+            border,
+            dpi,
+            border_width_dips,
+            flat,
+        );
+        let left_surf = self.draw_surface(paint.cap_w, paint.height_px, |dc, w, fh| {
+            paint.paint_cap(dc, w, fh, true)
         })?;
-        let right_surf = draw_cap(false)?;
+        let center_surf = self.draw_surface(1, paint.height_px, |dc, _w, fh| {
+            paint.paint_center(dc, fh)
+        })?;
+        let right_surf = self.draw_surface(paint.cap_w, paint.height_px, |dc, w, fh| {
+            paint.paint_cap(dc, w, fh, false)
+        })?;
 
         let left = self.create_node()?;
         let center = self.create_node()?;
@@ -348,8 +472,50 @@ impl DcompEngine {
             left,
             center,
             right,
-            cap_w_px: cap_w as f32,
+            cap_w_px: paint.cap_w as f32,
+            height_px: paint.height_px,
         })
+    }
+
+    /// Redraws an existing pill in place when its geometry is unchanged.
+    ///
+    /// Returns `false` when the cached surfaces cannot be reused (no surface or
+    /// a different size); the caller then recreates the pill. Colours are
+    /// redrawn with the exact same [`PillPaint`] code as creation.
+    #[allow(clippy::too_many_arguments)]
+    pub fn redraw_pill_nodes(
+        &self,
+        nodes: &PillNodes,
+        radius_px: f32,
+        pill_h_px: f32,
+        bg: (u8, u8, u8, f32),
+        border: (u8, u8, u8, f32),
+        dpi: f32,
+        border_width_dips: f32,
+        flat: bool,
+    ) -> Result<bool> {
+        let paint = PillPaint::new(
+            radius_px,
+            pill_h_px,
+            bg,
+            border,
+            dpi,
+            border_width_dips,
+            flat,
+        );
+        if paint.height_px != nodes.height_px || paint.cap_w as f32 != nodes.cap_w_px {
+            return Ok(false);
+        }
+        let left = self.redraw_node(&nodes.left, paint.cap_w, paint.height_px, |dc, w, fh| {
+            paint.paint_cap(dc, w, fh, true)
+        })?;
+        let center = self.redraw_node(&nodes.center, 1, paint.height_px, |dc, _w, fh| {
+            paint.paint_center(dc, fh)
+        })?;
+        let right = self.redraw_node(&nodes.right, paint.cap_w, paint.height_px, |dc, w, fh| {
+            paint.paint_cap(dc, w, fh, false)
+        })?;
+        Ok(left && center && right)
     }
 
     pub fn create_rounded_rect_surface(
