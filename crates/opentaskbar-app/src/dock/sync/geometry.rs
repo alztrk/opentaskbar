@@ -2554,9 +2554,9 @@ mod stabilization_tests {
         RunningWindow {
             hwnd,
             pid,
-            title: format!("window-{hwnd}"),
-            exe_path: format!("C:\\apps\\app-{pid}.exe"),
-            aumid: String::new(),
+            title: format!("window-{hwnd}").into(),
+            exe_path: format!("C:\\apps\\app-{pid}.exe").into(),
+            aumid: "".into(),
             is_foreground: false,
         }
     }
@@ -2891,9 +2891,9 @@ mod tests {
         RunningWindow {
             hwnd,
             pid: 1,
-            title: String::new(),
-            exe_path: String::new(),
-            aumid: String::new(),
+            title: "".into(),
+            exe_path: "".into(),
+            aumid: "".into(),
             is_foreground,
         }
     }

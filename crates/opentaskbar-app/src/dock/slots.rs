@@ -567,7 +567,7 @@ pub fn running_slot_identity(
                 .filter(|id| is_apps_folder_aumid(id) || is_frame_host_exe(exe_for_icons))
                 .map(|id| format!(r"shell:AppsFolder\{id}"))
         });
-    let fallback_exe = rep.map_or("", |w| w.exe_path.as_str());
+    let fallback_exe = rep.map_or("", |w| w.exe_path.as_ref());
     let icon_source = candidates
         .first()
         .cloned()
@@ -1600,7 +1600,7 @@ pub(super) fn build_slot_list(
                         .map(|w| PreviewItem {
                             hwnd: w.hwnd,
                             pid: w.pid,
-                            title: w.title.clone(),
+                            title: w.title.to_string(),
                         })
                         .collect(),
                     is_foreground,
@@ -1731,7 +1731,7 @@ pub(super) fn build_slot_list(
                         .map(|w| PreviewItem {
                             hwnd: w.hwnd,
                             pid: w.pid,
-                            title: w.title.clone(),
+                            title: w.title.to_string(),
                         })
                         .collect(),
                     is_foreground,
@@ -1803,7 +1803,7 @@ pub(super) fn build_slot_list(
                 .map(|w| PreviewItem {
                     hwnd: w.hwnd,
                     pid: w.pid,
-                    title: w.title.clone(),
+                    title: w.title.to_string(),
                 })
                 .collect(),
             is_foreground,
@@ -1864,7 +1864,7 @@ pub(super) fn build_slot_list(
                 .map(|w| PreviewItem {
                     hwnd: w.hwnd,
                     pid: w.pid,
-                    title: w.title.clone(),
+                    title: w.title.to_string(),
                 })
                 .collect(),
             is_foreground,
@@ -1977,7 +1977,7 @@ pub fn collapse_app_groups(
                 .min_by_key(|w| w.hwnd)
             {
                 let exe = if !win.exe_path.trim().is_empty() {
-                    win.exe_path.clone()
+                    win.exe_path.to_string()
                 } else {
                     path.to_owned()
                 };

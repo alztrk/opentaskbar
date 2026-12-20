@@ -1850,9 +1850,9 @@ fn app_groups_flyout_renders_group_headers_member_rows_and_icons() {
     let running = vec![opentaskbar_shell::tracker::RunningWindow {
         hwnd: 42,
         pid: 100,
-        title: "Chrome".to_owned(),
-        exe_path: r"C:\Program Files\Google\Chrome\Application\chrome.exe".to_owned(),
-        aumid: String::new(),
+        title: "Chrome".into(),
+        exe_path: r"C:\Program Files\Google\Chrome\Application\chrome.exe".into(),
+        aumid: "".into(),
         is_foreground: false,
     }];
     let sample_icon = |path: &str| {

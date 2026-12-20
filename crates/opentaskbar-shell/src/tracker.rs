@@ -6,9 +6,9 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::mem::size_of;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND as WinHwnd, PROPERTYKEY, RPC_E_CHANGED_MODE};
@@ -201,15 +201,18 @@ fn current_desktop_membership(hwnd: usize) -> Option<bool> {
         .map(windows::core::BOOL::as_bool)
 }
 
+/// One enumerated top-level window. The identity strings are immutable
+/// [`Arc<str>`] handles: every projection, snapshot and stage shares the same
+/// text, and a clone only bumps a reference count instead of copying it.
 #[derive(Clone, Debug)]
 pub struct RunningWindow {
     pub hwnd: usize,
     pub pid: u32,
-    pub title: String,
+    pub title: Arc<str>,
     /// Image of the hosted app, or of the owner for an ordinary window.
-    pub exe_path: String,
+    pub exe_path: Arc<str>,
     /// Shell or process AppUserModelID, empty when neither provides an identity.
-    pub aumid: String,
+    pub aumid: Arc<str>,
     pub is_foreground: bool,
 }
 
@@ -870,9 +873,9 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         ctx.out.push(RunningWindow {
             hwnd: hwnd as usize,
             pid,
-            title,
-            exe_path: info.exe_path,
-            aumid,
+            title: title.into(),
+            exe_path: info.exe_path.into(),
+            aumid: aumid.into(),
             is_foreground: hwnd == ctx.foreground,
         });
         1

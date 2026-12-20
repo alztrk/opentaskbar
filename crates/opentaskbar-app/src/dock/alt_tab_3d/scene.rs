@@ -253,11 +253,11 @@ fn draw_close_button_surface(
 }
 
 fn app_display_name(window: &RunningWindow) -> String {
-    std::path::Path::new(&window.exe_path)
+    std::path::Path::new(window.exe_path.as_ref())
         .file_stem()
         .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty())
-        .map_or_else(|| window.title.clone(), str::to_owned)
+        .map_or_else(|| window.title.to_string(), str::to_owned)
 }
 
 /// The mirrored card plate under a reflective card. It fades to fully
@@ -947,7 +947,7 @@ impl Scene {
         let mut keys = Vec::with_capacity(windows.len());
         for window in windows {
             icons.push(icon(&engine, window, &palette)?);
-            titles.push(window.title.clone());
+            titles.push(window.title.to_string());
             closable.push(window.hwnd != 0);
             keys.push(PreviewKey::new(window.hwnd, window.pid));
         }
@@ -2017,8 +2017,8 @@ mod tests {
             hwnd: source.0 as usize,
             pid: std::process::id(),
             title: "Fixture".into(),
-            exe_path: String::new(),
-            aumid: String::new(),
+            exe_path: "".into(),
+            aumid: "".into(),
             is_foreground: false,
         };
         let windows: [RunningWindow; 3] = std::array::from_fn(|_| window.clone());

@@ -1082,9 +1082,9 @@ impl Session {
         windows.push(RunningWindow {
             hwnd: 0,
             pid: 0,
-            title: i18n::t("Desktop"),
-            exe_path: String::new(),
-            aumid: String::new(),
+            title: i18n::t("Desktop").into(),
+            exe_path: "".into(),
+            aumid: "".into(),
             is_foreground: false,
         });
         let current = windows

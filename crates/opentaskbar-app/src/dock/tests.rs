@@ -675,7 +675,7 @@ fn build_slots_preserves_unified_user_order() {
         title: "Gamma Window".into(),
         exe_path: r"C:\Gamma.exe".into(),
         is_foreground: true,
-        aumid: String::new(),
+        aumid: "".into(),
     }];
     let initial = build_slots(&pins, &running, &[]);
     assert_eq!(initial.len(), 3);
@@ -694,7 +694,7 @@ fn foreground_switch_does_not_trigger_strip_reflow() {
         pid: 42,
         title: "Alpha Window".into(),
         exe_path: r"C:\Alpha.exe".into(),
-        aumid: String::new(),
+        aumid: "".into(),
         is_foreground: false,
     }];
     let current = build_slots(&[], &running, &[]);
@@ -805,7 +805,7 @@ fn closing_slot_waits_for_the_last_window_and_cancels_if_the_app_reopens() {
         title: "First".into(),
         exe_path: r"C:\Apps\Running.exe".into(),
         is_foreground: true,
-        aumid: String::new(),
+        aumid: "".into(),
     }];
     windows.push(RunningWindow {
         hwnd: 101,
@@ -845,10 +845,10 @@ fn closing_slot_waits_for_the_last_window_and_cancels_if_the_app_reopens() {
 
     let pin = PinnedApp {
         name: "Running".into(),
-        launch_path: windows[0].exe_path.clone(),
-        target_exe: Some(windows[0].exe_path.clone()),
+        launch_path: windows[0].exe_path.to_string(),
+        target_exe: Some(windows[0].exe_path.to_string()),
         aumid: None,
-        icon_source: windows[0].exe_path.clone(),
+        icon_source: windows[0].exe_path.to_string(),
     };
     let pins = [pin];
     let previous = build_slots(&pins, &windows, &[]);
@@ -1164,9 +1164,9 @@ fn explorer_windows_join_the_aumid_only_file_explorer_pin() {
         hwnd: 1,
         pid: 10,
         title: "Documents".into(),
-        exe_path: explorer.to_uppercase(),
+        exe_path: explorer.to_uppercase().into(),
         is_foreground: false,
-        aumid: String::new(),
+        aumid: "".into(),
     };
     let slots = build_slots_for(&[pin], &[window], &[], &DockSettings::default());
     assert_eq!(slots.len(), 1);
@@ -2622,7 +2622,7 @@ fn aumid_first_grouping_separates_hosted_uwp_apps_and_upgrades_identity() {
         pid: 2001,
         title: "Calculator".into(),
         exe_path: host_exe.into(),
-        aumid: String::new(),
+        aumid: "".into(),
         is_foreground: false,
     };
     let initial = build_slots_for(&[], &[unattached], &[], &DockSettings::default());
@@ -2660,7 +2660,7 @@ fn slot_icon_representative_is_stable_when_foreground_window_changes() {
         pid: 1001,
         title: "Main".into(),
         exe_path: r"C:\Apps\Main.exe".into(),
-        aumid: String::new(),
+        aumid: "".into(),
         is_foreground: false,
     };
     let mut secondary = main.clone();
@@ -3042,7 +3042,7 @@ fn deterministic_pin_matching_chrome_and_pwa_never_swap() {
         pid: 4001,
         title: "DevTools - Google Chrome".into(),
         exe_path: chrome_exe.into(),
-        aumid: String::new(),
+        aumid: "".into(),
         is_foreground: false,
     };
     let pwa_win = RunningWindow {
@@ -3245,16 +3245,16 @@ fn empty_exe_and_aumid_windows_isolate_by_hwnd_and_keep_hwnd_icon_key() {
         hwnd: 901,
         pid: 7001,
         title: "Task Manager".into(),
-        exe_path: String::new(),
-        aumid: String::new(),
+        exe_path: "".into(),
+        aumid: "".into(),
         is_foreground: true,
     };
     let regedit = RunningWindow {
         hwnd: 902,
         pid: 7002,
         title: "Registry Editor".into(),
-        exe_path: String::new(),
-        aumid: String::new(),
+        exe_path: "".into(),
+        aumid: "".into(),
         is_foreground: false,
     };
 
@@ -5280,7 +5280,7 @@ fn flicker_window(hwnd: usize, exe: &str) -> RunningWindow {
         title: "Window".into(),
         exe_path: exe.into(),
         is_foreground: false,
-        aumid: String::new(),
+        aumid: "".into(),
     }
 }
 
@@ -5740,9 +5740,9 @@ fn group_slot_identity_is_deterministic_across_rebuilds() {
     let win = |hwnd: usize, exe: &str| RunningWindow {
         hwnd,
         pid: 4000 + hwnd as u32,
-        title: format!("Window {hwnd}"),
-        exe_path: exe.to_owned(),
-        aumid: String::new(),
+        title: format!("Window {hwnd}").into(),
+        exe_path: exe.into(),
+        aumid: "".into(),
         is_foreground: false,
     };
     let running = vec![
@@ -5885,8 +5885,8 @@ fn group_member_matching_is_equivalent_across_cold_and_warm_resolutions() {
         hwnd,
         pid: 5000 + hwnd as u32,
         title: "T".into(),
-        exe_path: exe_path.to_owned(),
-        aumid: aumid.to_owned(),
+        exe_path: exe_path.into(),
+        aumid: aumid.into(),
         is_foreground: false,
     };
     let running = vec![

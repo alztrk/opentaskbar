@@ -56,17 +56,17 @@ fn chromium_browser_and_pwa_stay_separate_even_when_aggregating_by_exe() {
     let vivaldi = RunningWindow {
         hwnd: 101,
         pid: 1001,
-        title: "Vivaldi".to_owned(),
-        exe_path: r"C:\Users\u\AppData\Local\Vivaldi\Application\vivaldi.exe".to_owned(),
-        aumid: "Vivaldi".to_owned(),
+        title: "Vivaldi".into(),
+        exe_path: r"C:\Users\u\AppData\Local\Vivaldi\Application\vivaldi.exe".into(),
+        aumid: "Vivaldi".into(),
         is_foreground: false,
     };
     let muse_pwa = RunningWindow {
         hwnd: 102,
         pid: 1001,
-        title: "Muse".to_owned(),
-        exe_path: r"C:\Users\u\AppData\Local\Vivaldi\Application\vivaldi.exe".to_owned(),
-        aumid: "Vivaldi._crx_abcdef123456".to_owned(),
+        title: "Muse".into(),
+        exe_path: r"C:\Users\u\AppData\Local\Vivaldi\Application\vivaldi.exe".into(),
+        aumid: "Vivaldi._crx_abcdef123456".into(),
         is_foreground: false,
     };
     let key_browser = running_group_key(&vivaldi, true);
@@ -82,9 +82,9 @@ fn chromium_browser_and_pwa_stay_separate_even_when_aggregating_by_exe() {
     let custom_pwa = RunningWindow {
         hwnd: 103,
         pid: 1002,
-        title: "Custom PWA".to_owned(),
-        exe_path: r"C:\Apps\MyBrowser\mybrowser.exe".to_owned(),
-        aumid: "MyBrowser._crx_deadbeef".to_owned(),
+        title: "Custom PWA".into(),
+        exe_path: r"C:\Apps\MyBrowser\mybrowser.exe".into(),
+        aumid: "MyBrowser._crx_deadbeef".into(),
         is_foreground: false,
     };
     assert_eq!(
@@ -111,9 +111,9 @@ fn preview_order_survives_activation_zorder_changes() {
         RunningWindow {
             hwnd,
             pid: 4242,
-            title: title.to_owned(),
-            exe_path: r"C:\Apps\test.exe".to_owned(),
-            aumid: "testapp".to_owned(),
+            title: title.into(),
+            exe_path: r"C:\Apps\test.exe".into(),
+            aumid: "testapp".into(),
             is_foreground: foreground,
         }
     }

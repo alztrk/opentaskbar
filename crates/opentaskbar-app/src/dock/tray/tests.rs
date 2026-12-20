@@ -235,9 +235,9 @@ fn window(path: &str, pid: u32, hwnd: usize) -> RunningWindow {
     RunningWindow {
         hwnd,
         pid,
-        title: "Visible Window".to_owned(),
-        exe_path: path.to_owned(),
-        aumid: String::new(),
+        title: "Visible Window".into(),
+        exe_path: path.into(),
+        aumid: "".into(),
         is_foreground: false,
     }
 }
@@ -737,7 +737,7 @@ fn merge_background_apps_keeps_unpromoted_registry_apps() {
         pid: 5320,
         title: "ChatGPT".into(),
         exe_path: r"C:\Program Files\ChatGPT\ChatGPT.exe".into(),
-        aumid: String::new(),
+        aumid: "".into(),
         is_foreground: false,
     }];
     let apps = merge_background_apps(registry, windows);

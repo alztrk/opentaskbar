@@ -122,15 +122,36 @@ fn running_window_carries_the_packaged_aumid() {
         is_foreground: false,
     };
     let cloned = window.clone();
-    assert_eq!(cloned.aumid, "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App");
-    assert_eq!(cloned.exe_path, r"C:\WhatsApp.Root.exe");
+    assert_eq!(
+        cloned.aumid.as_ref(),
+        "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"
+    );
+    assert_eq!(cloned.exe_path.as_ref(), r"C:\WhatsApp.Root.exe");
     assert_eq!(cloned.hwnd, 42);
 
     let classic = RunningWindow {
-        aumid: String::new(),
+        aumid: "".into(),
         ..window
     };
-    assert_eq!(classic.aumid, "");
+    assert_eq!(classic.aumid.as_ref(), "");
+}
+
+#[test]
+fn running_window_clone_shares_identity_strings() {
+    let window = RunningWindow {
+        hwnd: 7,
+        pid: 9,
+        title: "Editor".into(),
+        exe_path: r"C:\Apps\editor.exe".into(),
+        aumid: "Vendor.Editor_123!App".into(),
+        is_foreground: true,
+    };
+    let cloned = window.clone();
+    // Cloning a snapshot entry must hand out the same immutable text, not a copy.
+    assert!(Arc::ptr_eq(&window.title, &cloned.title));
+    assert!(Arc::ptr_eq(&window.exe_path, &cloned.exe_path));
+    assert!(Arc::ptr_eq(&window.aumid, &cloned.aumid));
+    assert_eq!(cloned.title.as_ref(), "Editor");
 }
 
 #[test]

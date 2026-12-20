@@ -1883,9 +1883,9 @@ fn app_group_rebuild_performs_no_filesystem_or_com_resolutions() {
     let win = |hwnd: usize, exe: &str| RunningWindow {
         hwnd,
         pid: 4000 + hwnd as u32,
-        title: format!("Window {hwnd}"),
-        exe_path: exe.to_owned(),
-        aumid: String::new(),
+        title: format!("Window {hwnd}").into(),
+        exe_path: exe.into(),
+        aumid: "".into(),
         is_foreground: false,
     };
     let running = vec![

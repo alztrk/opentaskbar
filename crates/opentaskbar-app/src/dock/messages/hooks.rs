@@ -83,8 +83,8 @@ fn attention_is_bound_to_tracked_windows() {
         hwnd: 456,
         pid: 100,
         title: "Tray".into(),
-        exe_path: pin.launch_path.clone(),
-        aumid: String::new(),
+        exe_path: pin.launch_path.clone().into(),
+        aumid: "".into(),
         is_foreground: false,
     };
     let slots = build_slots_for(&[pin], &[running], &[], &settings);
