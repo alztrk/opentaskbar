@@ -120,7 +120,7 @@ impl SettingsView {
                     .justify_center()
                     .when(selected, |dot| {
                         dot.bg(rgba(accent))
-                            .child(icon_glyph("\u{E73E}", 10., t.accent_fg))
+                            .child(icon_glyph("\u{E73E}", 11., t.accent_fg))
                     });
                 let labels = div()
                     .flex_1()
@@ -154,7 +154,18 @@ impl SettingsView {
                     .items_center()
                     .justify_center()
                     .overflow_hidden()
-                    .child(self.render_chip_preview("bluetoothbattery", key, Some(*choice)));
+                    .child(
+                        div()
+                            .max_w_full()
+                            .rounded(px(7.))
+                            .bg(rgba(t.surface_muted))
+                            .overflow_hidden()
+                            .child(self.render_chip_preview(
+                                "bluetoothbattery",
+                                key,
+                                Some(*choice),
+                            )),
+                    );
                 let frame = apply_focus_ring(
                     div()
                         .id(*key)
