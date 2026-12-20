@@ -10,7 +10,7 @@ use crate::wireless_battery::vendors::*;
 pub const LOGITECH_G435_HOLTEK_PID: u16 = 0x0ADF;
 
 const G435_ONLINE_POLL_INTERVAL: Duration = Duration::from_secs(60);
-const G435_OFFLINE_BACKOFF: Duration = Duration::from_secs(900);
+const G435_OFFLINE_BACKOFF: Duration = Duration::from_mins(15);
 
 const G435_STEP1_OPEN: &[u8] = &[0x01];
 const G435_STEP2_START: &[u8] = &[0x01];
@@ -441,6 +441,6 @@ mod tests {
         gate.record_offline(t0 + Duration::from_secs(60));
         assert_eq!(gate.cached_level, None);
         assert!(!gate.is_due(t0 + Duration::from_secs(959)));
-        assert!(gate.is_due(t0 + Duration::from_secs(960)));
+        assert!(gate.is_due(t0 + Duration::from_mins(16)));
     }
 }

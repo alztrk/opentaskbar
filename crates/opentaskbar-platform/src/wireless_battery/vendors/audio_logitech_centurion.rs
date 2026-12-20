@@ -332,6 +332,7 @@ fn centurion_flush(session: &HidSession, in_len: usize) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn centurion_direct_exchange(
     session: &HidSession,
     prefix: CenturionPrefix,

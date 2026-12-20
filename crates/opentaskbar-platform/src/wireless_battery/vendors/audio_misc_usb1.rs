@@ -231,7 +231,7 @@ pub fn parse_fifine_ht6_reply(raw: &[u8]) -> FifineHt6Reply {
     if raw[1] == 0x0A || (raw[1] == 0x65 && raw[3] == 0x1A) {
         return FifineHt6Reply::Offline;
     }
-    if raw[1] == 0x65 && raw[2] <= 100 && matches!(raw[3], 0x02 | 0x03 | 0x04) {
+    if raw[1] == 0x65 && raw[2] <= 100 && matches!(raw[3], 0x02..=0x04) {
         return FifineHt6Reply::Battery {
             level: raw[2],
             charging: raw[3] == 0x03,

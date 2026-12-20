@@ -266,7 +266,7 @@ pub fn classify_jabra_gnp_reply(
     if frame_len < 6 || frame_len + 1 > raw.len() {
         return JabraGnpPacket::Ignore;
     }
-    JabraGnpPacket::Data(&raw[7..frame_len + 1])
+    JabraGnpPacket::Data(&raw[7..=frame_len])
 }
 
 /// Decodes a Jabra GNP Battery (`12/02`) payload (`p[0]` = flags, `p[1]` = percent `0..=100`).
@@ -292,7 +292,7 @@ pub fn parse_jabra_name_payload(payload: &[u8]) -> Option<String> {
     if name_len == 0 || name_len > payload.len() - 1 {
         return None;
     }
-    let text = std::str::from_utf8(&payload[1..1 + name_len])
+    let text = std::str::from_utf8(&payload[1..=name_len])
         .ok()?
         .trim_matches(|c: char| c == '\0' || c.is_whitespace());
     (!text.is_empty()).then(|| text.to_owned())

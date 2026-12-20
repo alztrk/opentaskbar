@@ -672,15 +672,12 @@ pub fn probe_xhm_audio_with_emit(
         return;
     }
     // Poll HECATE cable (A211) before receiver (A00B), and Moondrop control before cable presence.
-    candidates.sort_by_key(|(_, p, k)| {
-        let rank = match (p.protocol, k) {
-            (XhmProtocol::HecateG5MaxCable, _) => 0u8,
-            (XhmProtocol::HecateG5MaxRx, _) => 1u8,
-            (XhmProtocol::MoondropGm01Pro, XhmCollectionKind::MoondropControl) => 0u8,
-            (XhmProtocol::MoondropGm01Pro, XhmCollectionKind::MoondropUsbCablePresence) => 1u8,
-            _ => 2u8,
-        };
-        rank
+    candidates.sort_by_key(|(_, p, k)| match (p.protocol, k) {
+        (XhmProtocol::HecateG5MaxCable, _) => 0u8,
+        (XhmProtocol::HecateG5MaxRx, _) => 1u8,
+        (XhmProtocol::MoondropGm01Pro, XhmCollectionKind::MoondropControl) => 0u8,
+        (XhmProtocol::MoondropGm01Pro, XhmCollectionKind::MoondropUsbCablePresence) => 1u8,
+        _ => 2u8,
     });
 
     let xiberia_disabled = policy.is_vid_disabled(XIBERIA_VID, "Xiberia");

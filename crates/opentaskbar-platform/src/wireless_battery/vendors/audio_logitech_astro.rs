@@ -391,13 +391,12 @@ pub(crate) fn probe_astro(
                 let bat_req = build_astro_legacy_battery_request();
                 let primary = astro_legacy_exchange(&session, &bat_req, budget, cancel)
                     .map(|rep| parse_astro_legacy_battery_reply(&rep));
-                match primary {
-                    Some(AstroLegacyBatteryReply::Level(pct, chg)) => Some((pct, chg)),
-                    _ => {
-                        let gen3_req = build_astro_gen3_fallback_request();
-                        astro_legacy_exchange(&session, &gen3_req, budget, cancel)
-                            .and_then(|rep| parse_astro_gen3_fallback_reply(&rep))
-                    }
+                if let Some(AstroLegacyBatteryReply::Level(pct, chg)) = primary {
+                    Some((pct, chg))
+                } else {
+                    let gen3_req = build_astro_gen3_fallback_request();
+                    astro_legacy_exchange(&session, &gen3_req, budget, cancel)
+                        .and_then(|rep| parse_astro_gen3_fallback_reply(&rep))
                 }
             }
         };

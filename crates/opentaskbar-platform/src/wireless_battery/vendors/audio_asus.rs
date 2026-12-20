@@ -484,7 +484,7 @@ pub fn tuf_h3_mv_to_percent(mv: u16) -> u8 {
         }
         interpolated
     };
-    (((u16::from(raw_pct) + 24) / 25) * 25).min(100) as u8
+    (u16::from(raw_pct).div_ceil(25) * 25).min(100) as u8
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

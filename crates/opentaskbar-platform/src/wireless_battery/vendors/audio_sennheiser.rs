@@ -352,30 +352,43 @@ fn epos_exchange(
     Some(classify_epos_h3pro_reply(&resp[..n], target, group, cmd))
 }
 
+enum EposH3ProProbe {
+    Battery(u8),
+    Offline,
+    NoResponse,
+}
+
 fn probe_epos_h3pro(
     d: &HidDevice,
     is_dongle: bool,
     budget: &Budget,
     cancel: &AtomicBool,
-) -> Option<Option<u8>> {
+) -> EposH3ProProbe {
     if budget.expired(cancel) || budget.remaining_ms() < 80 {
-        return None;
+        return EposH3ProProbe::NoResponse;
     }
-    let session = HidSession::open(&d.path, false)?;
+    let Some(session) = HidSession::open(&d.path, false) else {
+        return EposH3ProProbe::NoResponse;
+    };
     drain_input_reports(&session, EPOS_REPORT_LEN);
 
     if is_dongle {
-        match epos_exchange(
+        let Some(conn) = epos_exchange(
             &session,
             EPOS_TARGET_LOCAL,
             EPOS_GROUP_CONN,
             EPOS_CMD_CONN,
             budget,
             cancel,
-        )? {
-            EposH3ProReply::Value(0) => return Some(None),
+        ) else {
+            return EposH3ProProbe::NoResponse;
+        };
+        match conn {
+            EposH3ProReply::Value(0) => return EposH3ProProbe::Offline,
             EposH3ProReply::Value(_) => {}
-            EposH3ProReply::OfflineBounced | EposH3ProReply::Ignore => return None,
+            EposH3ProReply::OfflineBounced | EposH3ProReply::Ignore => {
+                return EposH3ProProbe::NoResponse;
+            }
         }
     }
 
@@ -384,17 +397,20 @@ fn probe_epos_h3pro(
     } else {
         EPOS_TARGET_LOCAL
     };
-    match epos_exchange(
+    let Some(bat) = epos_exchange(
         &session,
         bat_target,
         EPOS_GROUP_BATTERY,
         EPOS_CMD_BATTERY,
         budget,
         cancel,
-    )? {
-        EposH3ProReply::Value(val) if val <= 100 => Some(Some(val as u8)),
-        EposH3ProReply::OfflineBounced => Some(None),
-        _ => None,
+    ) else {
+        return EposH3ProProbe::NoResponse;
+    };
+    match bat {
+        EposH3ProReply::Value(val) if val <= 100 => EposH3ProProbe::Battery(val as u8),
+        EposH3ProReply::OfflineBounced => EposH3ProProbe::Offline,
+        _ => EposH3ProProbe::NoResponse,
     }
 }
 
@@ -452,9 +468,9 @@ pub fn probe_sennheiser_audio_with_emit(
             continue;
         }
         let is_dongle = profile.protocol == SennheiserProtocol::EposH3ProDongle;
-        if let Some(outcome) = probe_epos_h3pro(d, is_dongle, budget, cancel) {
-            resolved_epos.insert(id.clone());
-            if let Some(level) = outcome {
+        match probe_epos_h3pro(d, is_dongle, budget, cancel) {
+            EposH3ProProbe::Battery(level) => {
+                resolved_epos.insert(id.clone());
                 let name = if d.product.trim().is_empty() {
                     profile.default_name.to_owned()
                 } else {
@@ -471,6 +487,10 @@ pub fn probe_sennheiser_audio_with_emit(
                     None,
                 ));
             }
+            EposH3ProProbe::Offline => {
+                resolved_epos.insert(id);
+            }
+            EposH3ProProbe::NoResponse => {}
         }
     }
 

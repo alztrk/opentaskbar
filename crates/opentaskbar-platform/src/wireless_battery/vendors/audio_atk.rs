@@ -193,7 +193,7 @@ pub fn build_atk_serial_request(sub: u8) -> [u8; ATK_REPORT_LEN] {
 
 /// Scans complete 64-byte chunks for Link Status (`[1..3] == [0x00, 0x04]`).
 pub fn parse_atk_serial_link_stream(buf: &[u8]) -> Option<bool> {
-    for chunk in buf.chunks_exact(ATK_REPORT_LEN) {
+    for chunk in buf.as_chunks::<ATK_REPORT_LEN>().0 {
         if chunk[1] == 0x00 && chunk[2] == 0x04 {
             return Some(chunk[4] == 0x01);
         }
@@ -203,7 +203,7 @@ pub fn parse_atk_serial_link_stream(buf: &[u8]) -> Option<bool> {
 
 /// Scans complete 64-byte chunks for Battery (`[1..3] == [0x00, 0x03]`).
 pub fn parse_atk_serial_battery_stream(buf: &[u8]) -> Option<(u8, bool)> {
-    for chunk in buf.chunks_exact(ATK_REPORT_LEN) {
+    for chunk in buf.as_chunks::<ATK_REPORT_LEN>().0 {
         if chunk[1] == 0x00 && chunk[2] == 0x03 {
             let b = chunk[4];
             let level = b & 0x7F;
@@ -705,6 +705,7 @@ pub fn probe_atk_audio_with_emit(
 mod tests {
     use super::*;
 
+    #[allow(clippy::too_many_arguments)]
     fn hid(
         vid: u16,
         pid: u16,

@@ -284,7 +284,7 @@ pub fn parse_sony_pslink_name(raw: &[u8]) -> Option<String> {
         .iter()
         .position(|&b| !(0x20..=0x7E).contains(&b))
         .unwrap_or(raw.len() - 1);
-    let name = std::str::from_utf8(&raw[1..1 + end]).ok()?.trim();
+    let name = std::str::from_utf8(&raw[1..=end]).ok()?.trim();
     (!name.is_empty()).then(|| name.to_owned())
 }
 
@@ -634,22 +634,19 @@ fn probe_pulse3d_passive(
                 break;
             }
             let started = Instant::now();
-            match session.read_report(&mut buf, wait_ms) {
-                Some(n) => {
-                    state.consecutive_errors = 0;
-                    if let Some(parsed) = parse_sony_pulse3d_report(&buf[..n]) {
-                        state.apply_report(parsed, Instant::now());
+            if let Some(n) = session.read_report(&mut buf, wait_ms) {
+                state.consecutive_errors = 0;
+                if let Some(parsed) = parse_sony_pulse3d_report(&buf[..n]) {
+                    state.apply_report(parsed, Instant::now());
+                }
+            } else {
+                if started.elapsed().as_millis() < 5 && wait_ms >= 15 {
+                    state.consecutive_errors = state.consecutive_errors.saturating_add(1);
+                    if state.consecutive_errors >= 10 {
+                        drop_session = true;
                     }
                 }
-                None => {
-                    if started.elapsed().as_millis() < 5 && wait_ms >= 15 {
-                        state.consecutive_errors = state.consecutive_errors.saturating_add(1);
-                        if state.consecutive_errors >= 10 {
-                            drop_session = true;
-                        }
-                    }
-                    break;
-                }
+                break;
             }
         }
         if drop_session {
@@ -1077,6 +1074,7 @@ pub fn probe_sony_audio_with_emit(
 mod tests {
     use super::*;
 
+    #[allow(clippy::too_many_arguments)]
     fn hid(
         vid: u16,
         pid: u16,

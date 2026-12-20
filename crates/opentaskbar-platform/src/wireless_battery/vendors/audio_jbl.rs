@@ -389,17 +389,21 @@ fn sleep_cancellable(ms: u64, cancel: &AtomicBool, budget: &Budget) -> bool {
     !budget.expired(cancel)
 }
 
-fn probe_jbl_hidv1_feature(
-    d: &HidDevice,
-    budget: &Budget,
-    cancel: &AtomicBool,
-) -> Option<Option<u8>> {
-    let session = HidSession::open(&d.path, true)?;
+enum JblHidV1Probe {
+    Battery(u8),
+    Offline,
+    NoResponse,
+}
+
+fn probe_jbl_hidv1_feature(d: &HidDevice, budget: &Budget, cancel: &AtomicBool) -> JblHidV1Probe {
+    let Some(session) = HidSession::open(&d.path, true) else {
+        return JblHidV1Probe::NoResponse;
+    };
     let feat_len = usize::from(d.feature_len).max(2);
     let mut buf = vec![0u8; feat_len];
     for _attempt in 0..2u8 {
         if budget.expired(cancel) {
-            return None;
+            return JblHidV1Probe::NoResponse;
         }
         buf.fill(0);
         buf[0] = 0x68;
@@ -407,20 +411,20 @@ fn probe_jbl_hidv1_feature(
             continue;
         }
         match parse_jbl_hidv1_link(&buf) {
-            Some(JblHidV1Link::Offline) => return Some(None),
+            Some(JblHidV1Link::Offline) => return JblHidV1Probe::Offline,
             Some(JblHidV1Link::Connected) => {
                 buf.fill(0);
                 buf[0] = 0x49;
                 if session.get_feature(&mut buf)
                     && let Some(pct) = parse_jbl_hidv1_battery(&buf)
                 {
-                    return Some(Some(pct));
+                    return JblHidV1Probe::Battery(pct);
                 }
             }
             None => {}
         }
     }
-    None
+    JblHidV1Probe::NoResponse
 }
 
 fn probe_jbl_q910_passive(d: &HidDevice, budget: &Budget, cancel: &AtomicBool) -> Option<u8> {
@@ -560,9 +564,9 @@ pub fn probe_jbl_audio_with_emit(
                 if resolved_v1.contains(&id) {
                     continue;
                 }
-                if let Some(outcome) = probe_jbl_hidv1_feature(d, budget, cancel) {
-                    resolved_v1.insert(id.clone());
-                    if let Some(pct) = outcome {
+                match probe_jbl_hidv1_feature(d, budget, cancel) {
+                    JblHidV1Probe::Battery(pct) => {
+                        resolved_v1.insert(id.clone());
                         let charging = profile.pid == JBL_Q810_PID && q810_charging;
                         emit(reading_with_meta(
                             id,
@@ -575,6 +579,10 @@ pub fn probe_jbl_audio_with_emit(
                             None,
                         ));
                     }
+                    JblHidV1Probe::Offline => {
+                        resolved_v1.insert(id);
+                    }
+                    JblHidV1Probe::NoResponse => {}
                 }
             }
             JblCollectionKind::Q910PassiveFallback => {

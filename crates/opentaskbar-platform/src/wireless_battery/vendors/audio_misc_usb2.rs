@@ -882,6 +882,7 @@ pub fn probe_misc_usb2_audio_with_emit(
 mod tests {
     use super::*;
 
+    #[allow(clippy::too_many_arguments)]
     fn hid(
         vid: u16,
         pid: u16,
