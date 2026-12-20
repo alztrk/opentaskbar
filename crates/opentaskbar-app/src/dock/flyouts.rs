@@ -2200,7 +2200,11 @@ impl DockState {
     }
 
     pub(crate) fn show_preview_for_slot(&mut self, idx: usize) {
-        if !self.settings.previews_enabled {
+        self.show_preview_for_slot_with_policy(idx, false);
+    }
+
+    pub(crate) fn show_preview_for_slot_with_policy(&mut self, idx: usize, drag: bool) {
+        if !drag && !self.settings.previews_enabled {
             return;
         }
         let Some(slot) = self.slots.get(idx) else {

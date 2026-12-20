@@ -145,6 +145,7 @@ use opentaskbar_core::wide;
 
 mod autohide;
 pub(crate) mod clipboard_history;
+mod drag_hover;
 pub(crate) mod drag_input;
 mod drag_physics;
 mod edit_mode;
@@ -255,6 +256,7 @@ const FULLSCREEN_RECHECK_MS: u32 = 300;
 const TIMER_MOTION_SETTLE: usize = 19;
 /// One-shot retry after the graphics recovery backoff.
 const TIMER_GRAPHICS_RECOVERY: usize = 20;
+const TIMER_DRAG_HOVER: usize = 21;
 
 /// `GUID_SESSION_DISPLAY_STATUS` (`{2B84C20E-AD23-4DDF-93DB-05FFBD7EFCA5}`).
 const GUID_SESSION_DISPLAY_STATUS: windows_sys::core::GUID =

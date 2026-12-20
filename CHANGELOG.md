@@ -12,6 +12,10 @@ gated against it by `cargo xtask gate version`.
 - Retain recovery state through failed shell operations and recheck it after final process exit.
 - Recover a dock whose UI remains unresponsive, and preserve newer dock sessions during recovery.
 
+### Dock interaction
+
+- Hover over a running app while dragging to activate its window. For apps with multiple windows, hover over a thumbnail to activate the selected window.
+
 ### Multi-monitor behavior
 
 - Keep the custom Alt+Tab selection available when foreground focus is declined, forward the final Alt release through its input owner, and verify the selected target before starting Genie.
