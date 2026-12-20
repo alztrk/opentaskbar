@@ -24,6 +24,7 @@ pub mod ichip;
 pub mod ikbc;
 pub mod keychron;
 pub mod leadjoy;
+pub mod lofree;
 pub mod mchose;
 pub mod nvidia_shield;
 pub mod pmokey;
@@ -203,6 +204,7 @@ pub fn is_phase2_reserved_collection(device: &HidDevice) -> bool {
         || dark_project::is_dark_project_reserved_device(device)
         || ichip::is_ichip_collection(device)
         || ikbc::is_ikbc_collection(device)
+        || lofree::is_lofree_reserved_device(device)
 }
 
 /// Probes Phase 2 controller families (called from `probe_gamepad_hid`).
@@ -268,6 +270,7 @@ pub(crate) fn probe_phase2_keyboards(
     result.extend(dark_project::probe_dark_project(devices, cancel, budget, seen));
     result.extend(ichip::probe_ichip(devices, cancel, budget, seen));
     result.extend(ikbc::probe_ikbc(devices, cancel, budget, seen));
+    result.extend(lofree::probe_lofree(devices, cancel, budget, seen));
     result
 }
 
@@ -301,4 +304,5 @@ pub fn append_phase2_diagnostics(
     dark_project::format_diagnostics(device, probe);
     ichip::format_diagnostics(device, probe);
     ikbc::format_diagnostics(device, probe);
+    lofree::format_diagnostics(device, probe);
 }
