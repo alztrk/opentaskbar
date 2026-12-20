@@ -1078,6 +1078,22 @@ pub(crate) struct HitTestCache {
     pub(crate) stack_rects: Vec<DipRect>,
 }
 
+thread_local! {
+    /// Session suspension shared by every dock on this UI thread. A rebuild
+    /// creates a fresh [`DockState`]; without this it would forget that the
+    /// session is locked and keep drawing (and spending GPU recovery budget).
+    static SESSION_SUSPENSION: std::cell::Cell<(bool, bool)> = const { std::cell::Cell::new((false, false)) };
+}
+
+/// `(session_locked, display_off)` last reported to any dock on this thread.
+pub(crate) fn session_suspension() -> (bool, bool) {
+    SESSION_SUSPENSION.with(std::cell::Cell::get)
+}
+
+pub(crate) fn set_session_suspension(session_locked: bool, display_off: bool) {
+    SESSION_SUSPENSION.with(|state| state.set((session_locked, display_off)));
+}
+
 pub struct DockState {
     pub(crate) content_order_cache: RefCell<layout::ContentOrderCache>,
     pub(crate) tray_order_cache: RefCell<Option<(Vec<String>, bool)>>,
@@ -2089,8 +2105,8 @@ impl DockState {
             recently_closed_keys: Vec::new(),
             power_notify: 0,
             volume_watcher: None,
-            session_locked: false,
-            display_off: false,
+            session_locked: session_suspension().0,
+            display_off: session_suspension().1,
             shell_hook_registered: false,
             attention_flashes: Vec::new(),
             overlap_dirty: true,

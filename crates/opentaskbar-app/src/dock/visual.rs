@@ -277,6 +277,9 @@ impl DockState {
         let was_suspended = self.is_suspended();
         self.session_locked = session_locked;
         self.display_off = display_off;
+        // Keep the state across rebuilds: a dock recreated while the session is
+        // locked must start suspended instead of drawing on a lost device.
+        super::state::set_session_suspension(session_locked, display_off);
         let now_suspended = self.is_suspended();
         if was_suspended == now_suspended {
             return;
