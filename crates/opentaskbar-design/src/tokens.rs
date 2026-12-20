@@ -1254,6 +1254,18 @@ pub fn editor_token_kind(key: &str) -> Option<TokenKind> {
         .map(|token| token.kind)
 }
 
+/// Canonical registered spelling of `key`, or `None` when it is not a registered
+/// editor token.
+///
+/// Token lookup is case-insensitive but the resolved map is case-sensitive, so
+/// every producer must store the canonical spelling instead of the authored one.
+pub fn canonical_editor_key(key: &str) -> Option<&'static str> {
+    EDITOR_TOKENS
+        .iter()
+        .find(|token| token.key.eq_ignore_ascii_case(key))
+        .map(|token| token.key)
+}
+
 /// Number of registered editor tokens.
 pub const fn editor_token_count() -> usize {
     EDITOR_TOKENS.len()

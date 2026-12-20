@@ -983,3 +983,20 @@ fn focus_policy_distinguishes_focus_visible_controls_from_text_inputs() {
     assert!(!is_keyboard_focus_trigger("shift", false, false, false));
     assert!(!is_keyboard_focus_trigger("a", false, false, false));
 }
+
+#[test]
+fn forced_colors_project_onto_every_semantic_role() {
+    use super::UiTheme;
+
+    let mut theme = UiTheme::new(true);
+    theme.apply_forced_colors(0xffff_ffff, 0x0000_00ff);
+    assert_eq!(theme.canvas_bg, 0x0000_00ff);
+    assert_eq!(theme.surface, 0x0000_00ff);
+    assert_eq!(theme.border, 0xffff_ffff);
+    assert_eq!(theme.text_primary, 0xffff_ffff);
+    assert_eq!(theme.text_secondary, 0xffff_ffff);
+    assert_eq!(theme.accent, 0xffff_ffff);
+    assert_eq!(theme.accent_fg, 0x0000_00ff);
+    assert_eq!(theme.destructive_fg, 0x0000_00ff);
+    assert_eq!(theme.scrollbar_thumb, 0xffff_ffff);
+}

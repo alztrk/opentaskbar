@@ -285,6 +285,60 @@ impl UiTheme {
         background: opentaskbar_core::settings::SurfaceBackground,
         opacity: f64,
     ) -> Self {
+        let mut theme = Self::for_settings_background_inner(is_dark, background, opacity);
+        // High Contrast is never disabled: while it is active, the OpenTaskbar-painted
+        // chrome follows the Windows system pair. PlainUI keeps its own high-contrast
+        // adaptation on top of the bridged theme.
+        if let Some((foreground, background)) =
+            opentaskbar_platform::win32_helpers::forced_window_colors()
+        {
+            theme.apply_forced_colors(gpui_rgba(foreground, 0xff), gpui_rgba(background, 0xff));
+        }
+        theme
+    }
+
+    /// Projects the Windows forced-colours text/background pair onto every
+    /// semantic role. Only called while High Contrast is active.
+    pub(crate) fn apply_forced_colors(&mut self, foreground: u32, background: u32) {
+        self.canvas_bg = background;
+        self.sidebar_bg = background;
+        self.surface = background;
+        self.surface_muted = background;
+        self.surface_hover = foreground;
+        self.popover_bg = background;
+        self.border = foreground;
+        self.separator = foreground;
+        self.line_strong = foreground;
+        self.focus_indicator = foreground;
+        self.text_primary = foreground;
+        self.text_secondary = foreground;
+        self.accent = foreground;
+        self.accent_hover = foreground;
+        self.accent_pressed = foreground;
+        self.accent_soft = background;
+        self.accent_fg = background;
+        self.switch_off = background;
+        self.switch_on = foreground;
+        self.switch_thumb = background;
+        self.destructive = foreground;
+        self.destructive_soft = background;
+        self.destructive_hover = foreground;
+        self.destructive_fg = background;
+        self.destructive_hover_solid = foreground;
+        self.warning = foreground;
+        self.warning_soft = background;
+        self.warning_hover = foreground;
+        self.warning_fg = background;
+        self.success = foreground;
+        self.success_fg = background;
+        self.scrollbar_thumb = foreground;
+    }
+
+    fn for_settings_background_inner(
+        is_dark: bool,
+        background: opentaskbar_core::settings::SurfaceBackground,
+        opacity: f64,
+    ) -> Self {
         use opentaskbar_core::settings::SurfaceBackground;
         // The GPUI theme must follow the same effective-background decision as the
         // glass host: Glass at full opacity is Solid (opaque canvas), Glass at zero

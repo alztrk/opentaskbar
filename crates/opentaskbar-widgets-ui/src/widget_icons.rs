@@ -151,6 +151,14 @@ fn resolve_uncached(id: &str, settings: &DockSettings) -> Option<WidgetIcon> {
     is_file.then_some(WidgetIcon::Asset(own))
 }
 
+/// Last manifest fingerprint: `(theme id, theme generation, fingerprint)`.
+///
+/// The stat result is cached per theme generation instead of being queried on
+/// every chip paint. `invalidate()` drops it together with the icon cache, so
+/// the existing Reload/theme-change path still observes edited manifests.
+static PACK_FINGERPRINT: LazyLock<RwLock<Option<(String, u64, String)>>> =
+    LazyLock::new(|| RwLock::new(None));
+
 /// Modification time of the active theme's icon manifest. Part of the cache fingerprint so
 /// editing `pack.json` (or reloading widgets) cannot keep serving a stale icon.
 fn pack_fingerprint(settings: &DockSettings) -> String {
@@ -158,7 +166,15 @@ fn pack_fingerprint(settings: &DockSettings) -> String {
     if theme.is_empty() {
         return String::new();
     }
-    paths::theme_root()
+    let generation = opentaskbar_design::theme::ThemeManager::generation();
+    if let Ok(cache) = PACK_FINGERPRINT.read()
+        && let Some((cached_theme, cached_generation, fingerprint)) = cache.as_ref()
+        && cached_theme == theme
+        && *cached_generation == generation
+    {
+        return fingerprint.clone();
+    }
+    let fingerprint = paths::theme_root()
         .join(theme)
         .join("widgets")
         .join("icons")
@@ -167,7 +183,11 @@ fn pack_fingerprint(settings: &DockSettings) -> String {
         .and_then(|meta| meta.modified())
         .ok()
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map_or_else(String::new, |age| age.as_millis().to_string())
+        .map_or_else(String::new, |age| age.as_millis().to_string());
+    if let Ok(mut cache) = PACK_FINGERPRINT.write() {
+        *cache = Some((theme.to_owned(), generation, fingerprint.clone()));
+    }
+    fingerprint
 }
 
 /// Resolves the icon for `id`, falling back to `default`. Cached on the settings
@@ -208,6 +228,9 @@ pub fn resolve_widget_icon(id: &str, settings: &DockSettings, default: WidgetIco
 pub fn invalidate() {
     if let Ok(mut cache) = ICON_CACHE.write() {
         cache.clear();
+    }
+    if let Ok(mut fingerprint) = PACK_FINGERPRINT.write() {
+        *fingerprint = None;
     }
 }
 

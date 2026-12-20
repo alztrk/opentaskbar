@@ -457,3 +457,81 @@ fn theme_read_path_is_instrumented() {
         "one theme commit must derive the editor token map exactly once"
     );
 }
+
+#[test]
+fn override_json_keys_are_canonicalized() {
+    let map: serde_json::Map<String, Value> = serde_json::from_str(
+        r##"{"accentbrush":"#FF112233","AccentBrush":"#FF445566"}"##,
+    )
+    .unwrap();
+    let tokens = token_overrides_from_json(&map);
+    assert_eq!(
+        tokens.get("AccentBrush"),
+        Some(&TokenValue::Solid(Rgba::from_rgb(0x44, 0x55, 0x66)))
+    );
+    assert!(!tokens.contains_key("accentbrush"));
+}
+
+#[test]
+fn pack_cache_follows_file_changes() {
+    let _guard = theme_test_guard();
+    let root = std::env::temp_dir().join(format!("ot-pack-cache-{}", std::process::id()));
+    let dir = root.join("demo");
+    std::fs::create_dir_all(dir.join("widgets")).expect("create pack dir");
+    std::fs::write(dir.join("theme.json"), r#"{"name":"Demo"}"#).expect("manifest");
+    std::fs::write(
+        dir.join("widgets").join("pack.json"),
+        r##"{"dark":{"AccentBrush":"#FF112233"}}"##,
+    )
+    .expect("pack");
+    let brush = |tokens: &TokenMap| tokens.get("AccentBrush").cloned();
+
+    let first = pack_tokens_cached(&root, "demo", AppTheme::Dark);
+    assert_eq!(
+        brush(&first),
+        Some(TokenValue::Solid(Rgba::from_rgb(0x11, 0x22, 0x33)))
+    );
+    assert_eq!(pack_tokens_cached(&root, "demo", AppTheme::Dark), first);
+
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(
+        dir.join("widgets").join("pack.json"),
+        r##"{"dark":{"AccentBrush":"#FF445566"}}"##,
+    )
+    .expect("edit pack");
+    assert_eq!(
+        brush(&pack_tokens_cached(&root, "demo", AppTheme::Dark)),
+        Some(TokenValue::Solid(Rgba::from_rgb(0x44, 0x55, 0x66)))
+    );
+
+    // Atomic replace: write a sibling then rename over the live file.
+    let staged = dir.join("widgets").join("pack.json.tmp");
+    std::fs::write(&staged, r##"{"dark":{"AccentBrush":"#FF778899"}}"##).expect("stage");
+    std::fs::rename(&staged, dir.join("widgets").join("pack.json")).expect("replace");
+    assert_eq!(
+        brush(&pack_tokens_cached(&root, "demo", AppTheme::Dark)),
+        Some(TokenValue::Solid(Rgba::from_rgb(0x77, 0x88, 0x99)))
+    );
+
+    // Deletion resolves to empty; recreation reloads.
+    std::fs::remove_file(dir.join("widgets").join("pack.json")).expect("delete");
+    assert!(pack_tokens_cached(&root, "demo", AppTheme::Dark).is_empty());
+    std::fs::write(
+        dir.join("widgets").join("pack.json"),
+        r##"{"dark":{"AccentBrush":"#FFAABBCC"}}"##,
+    )
+    .expect("recreate");
+    assert_eq!(
+        brush(&pack_tokens_cached(&root, "demo", AppTheme::Dark)),
+        Some(TokenValue::Solid(Rgba::from_rgb(0xaa, 0xbb, 0xcc)))
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn windows_palette_comparison_tracks_the_resolved_layer() {
+    let _guard = theme_test_guard();
+    let palette = crate::windows_palette::read_for(true);
+    ThemeManager::set_windows_palette(&palette);
+    assert!(!windows_palette_differs(&palette));
+}

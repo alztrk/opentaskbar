@@ -1731,6 +1731,15 @@ pub fn apply_pack_tokens_to_palette(tokens: impl Borrow<TokenMap>) {
     ThemeManager::notify_all();
 }
 
+/// Whether `palette` differs from the Windows layer currently resolved.
+///
+/// Personalization broadcasts arrive for many reasons; this lets a caller skip
+/// a full theme reload unless the accent/neutral ramp actually changed, even
+/// when the light/dark polarity did not.
+pub fn windows_palette_differs(palette: &windows_palette::WindowsPalette) -> bool {
+    lock().windows != *palette.tokens()
+}
+
 /// Returns `true` whenever `ThemeManager` currently has non-empty theme-pack
 /// tokens or manual editor token overrides loaded (either endpoint while a
 /// transition is fading customization in or out).
@@ -2058,6 +2067,115 @@ fn sync_snapshot(settings: &DockSettings, animate: bool) {
     }
 }
 
+/// File identity for the theme-pack cache: modification time plus length.
+///
+/// Covers deletion (`None`), renames, atomic replace (new file, new mtime) and
+/// ordinary edits. A writer that rewrites a file with the same length inside
+/// the filesystem timestamp granularity could still be missed; an explicit
+/// reload remains the escape hatch.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+}
+
+fn file_stamp(path: &std::path::Path) -> FileStamp {
+    match std::fs::metadata(path) {
+        Ok(meta) => FileStamp {
+            modified: meta.modified().ok(),
+            len: meta.len(),
+        },
+        Err(_) => FileStamp {
+            modified: None,
+            len: 0,
+        },
+    }
+}
+
+struct PackCacheEntry {
+    id: String,
+    variant: AppTheme,
+    manifest: FileStamp,
+    widgets: FileStamp,
+    tokens: TokenMap,
+}
+
+/// One-entry cache for the active pack: bounded by construction and keyed by
+/// everything that changes its resolved tokens.
+static PACK_CACHE: Mutex<Option<PackCacheEntry>> = Mutex::new(None);
+
+/// Last reported pack error, so a broken pack logs once instead of per sync.
+static LAST_PACK_ERROR: Mutex<Option<String>> = Mutex::new(None);
+
+fn report_pack_error(message: String) {
+    let should_log = {
+        let mut last = LAST_PACK_ERROR
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if last.as_deref() == Some(message.as_str()) {
+            false
+        } else {
+            *last = Some(message.clone());
+            true
+        }
+    };
+    if should_log {
+        opentaskbar_core::log::warn(message);
+    }
+}
+
+/// Resolved widget tokens for one pack, reusing the last parse when the id,
+/// variant and both file stamps are unchanged. The caller owns `root` so this
+/// stays testable without the real user profile.
+fn pack_tokens_cached(
+    root: &std::path::Path,
+    id: &str,
+    effective: AppTheme,
+) -> TokenMap {
+    let dir = root.join(id);
+    let manifest = file_stamp(&dir.join(crate::theme_packs::MANIFEST_FILE_NAME));
+    let widgets = file_stamp(
+        &dir.join(crate::theme_packs::WIDGET_FOLDER)
+            .join("pack.json"),
+    );
+    if let Ok(cache) = PACK_CACHE.lock()
+        && let Some(entry) = cache.as_ref()
+        && entry.id == id
+        && entry.variant == effective
+        && entry.manifest == manifest
+        && entry.widgets == widgets
+    {
+        return entry.tokens.clone();
+    }
+    let tokens = match crate::theme_packs::ThemePack::load(&dir) {
+        Ok(pack) => {
+            if !pack.problems.is_empty() {
+                report_pack_error(format!(
+                    "Theme '{id}' loaded with problems: {}",
+                    pack.problems.join("; ")
+                ));
+            }
+            crate::theme_packs::widgets_override(&pack, effective)
+        }
+        Err(error) => {
+            if manifest.modified.is_some() || widgets.modified.is_some() {
+                report_pack_error(format!("Theme '{id}' could not be loaded: {error}"));
+            }
+            TokenMap::new()
+        }
+    };
+    if let Ok(mut cache) = PACK_CACHE.lock() {
+        *cache = Some(PackCacheEntry {
+            id: id.to_owned(),
+            variant: effective,
+            manifest,
+            widgets,
+            tokens: tokens.clone(),
+        });
+    }
+    tokens
+}
+
 /// Widget tokens of the active theme pack, or an empty map when no pack (or an
 /// invalid/missing one) is selected. Installs bundled packs on demand.
 fn active_pack_tokens(settings: &DockSettings, effective: AppTheme) -> TokenMap {
@@ -2065,13 +2183,14 @@ fn active_pack_tokens(settings: &DockSettings, effective: AppTheme) -> TokenMap 
     if id.is_empty() || !crate::theme_packs::is_safe_id(id) {
         return TokenMap::new();
     }
-    let dir = opentaskbar_core::paths::theme_root().join(id);
+    let root = opentaskbar_core::paths::theme_root();
+    let dir = root.join(id);
     if !dir.is_dir() && crate::theme_packs::is_built_in_theme(id) {
-        let _ = crate::theme_packs::install_bundled();
+        if let Err(error) = crate::theme_packs::install_bundled() {
+            report_pack_error(format!("Bundled themes could not be installed: {error}"));
+        }
     }
-    crate::theme_packs::ThemePack::load(&dir)
-        .map(|pack| crate::theme_packs::widgets_override(&pack, effective))
-        .unwrap_or_default()
+    pack_tokens_cached(&root, id, effective)
 }
 
 /// OS `SPI_GETCLIENTAREAANIMATION` preference, read directly here so the design
@@ -2138,7 +2257,18 @@ pub fn token_overrides_from_json(map: &serde_json::Map<String, Value>) -> TokenM
             _ => None,
         };
         if let Some(token) = token {
-            out.insert(key.clone(), token);
+            // Canonical spelling wins; non-canonical variants only fill gaps.
+            let canonical = super::tokens::canonical_editor_key(key).unwrap_or(key);
+            match out.entry(canonical.to_owned()) {
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    if key == canonical {
+                        entry.insert(token);
+                    }
+                }
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(token);
+                }
+            }
         }
     }
     out

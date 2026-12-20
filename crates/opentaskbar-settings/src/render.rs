@@ -821,7 +821,7 @@ impl Render for SettingsView {
             let (built_in_count, custom_count) = self
                 .theme_packs_cache
                 .as_ref()
-                .map(|(_, specs)| theme_pack_sidebar_counts(specs))
+                .map(|(_, _, _, specs)| theme_pack_sidebar_counts(specs))
                 .unwrap_or((0, 0));
             let rail = UiTheme {
                 surface_muted: t.accent_soft,

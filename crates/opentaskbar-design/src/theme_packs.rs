@@ -595,6 +595,27 @@ fn validate_theme(directory: &Path) -> Result<(), String> {
                 return Err("ErrorThemeInvalid: too many widget tokens".to_string());
             }
         }
+        // The runtime drops the whole pack when tokens + the active variant exceed
+        // MAX_TOKENS, so reject it at import instead of importing a pack that
+        // silently applies nothing. Count unique case-insensitive keys: that is
+        // exactly what the runtime resolves after canonicalization, so no pack
+        // that works today is rejected.
+        let merged_len = |layer: &str| -> usize {
+            let mut keys = std::collections::BTreeSet::new();
+            for key in ["tokens", layer] {
+                if let Some(map) = json_get_ci(&value, key).and_then(Value::as_object) {
+                    keys.extend(map.keys().map(|key| key.to_ascii_lowercase()));
+                }
+            }
+            keys.len()
+        };
+        if merged_len("dark") > crate::widget_pack::MAX_TOKENS
+            || merged_len("light") > crate::widget_pack::MAX_TOKENS
+        {
+            return Err(
+                "ErrorThemeInvalid: merged widget tokens exceed the 256 limit".to_string(),
+            );
+        }
     }
     Ok(())
 }

@@ -207,11 +207,17 @@ impl SettingsView {
     /// Populates `theme_packs_cache` once per `is_dark` state or explicit invalidation,
     /// avoiding synchronous filesystem discovery and JSON parsing on every scroll frame.
     pub(crate) fn ensure_theme_packs_cache(&mut self, is_dark: bool) {
-        if self
-            .theme_packs_cache
-            .as_ref()
-            .is_some_and(|(cached_dark, _)| *cached_dark == is_dark)
-        {
+        let generation = opentaskbar_design::theme::ThemeManager::generation();
+        let root_stamp = std::fs::metadata(Self::themes_root())
+            .and_then(|meta| meta.modified())
+            .ok();
+        if self.theme_packs_cache.as_ref().is_some_and(
+            |(cached_dark, cached_generation, cached_stamp, _)| {
+                *cached_dark == is_dark
+                    && *cached_generation == generation
+                    && *cached_stamp == root_stamp
+            },
+        ) {
             return;
         }
         let effective_theme = if is_dark {
@@ -257,7 +263,7 @@ impl SettingsView {
                 swatches,
             });
         }
-        self.theme_packs_cache = Some((is_dark, specs));
+        self.theme_packs_cache = Some((is_dark, generation, root_stamp, specs));
     }
 
     pub(crate) fn render_themes(
@@ -305,7 +311,7 @@ impl SettingsView {
             let cached = self
                 .theme_packs_cache
                 .as_ref()
-                .map(|(_, cached)| cached.as_slice())
+                .map(|(_, _, _, cached)| cached.as_slice())
                 .unwrap_or_default();
             let specs: Vec<&ThemeCardSpec> = cached
                 .iter()

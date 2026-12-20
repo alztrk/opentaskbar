@@ -405,13 +405,18 @@ unsafe extern "system" fn dock_wnd_proc(
     let state = unsafe { &mut *ptr };
 
     // Windows can broadcast several notifications for one appearance change.
-    // Rebuild each dock only when its effective light/dark mode has changed.
-    if matches!(msg, WM_SETTINGCHANGE | WM_THEMECHANGED)
-        && state.is_dark != resolve_is_dark(state.settings.theme)
-    {
-        // SAFETY: the dock HWND belongs to this thread.
-        if unsafe { PostMessageW(hwnd, WM_APP_SYSTEM_THEME_CHANGED, 0, 0) } == 0 {
-            opentaskbar_core::log::error("Could not queue system theme change");
+    // Rebuild each dock when its effective light/dark mode changed, or when the
+    // accent/neutral ramp changed without a polarity flip.
+    if matches!(msg, WM_SETTINGCHANGE | WM_THEMECHANGED) {
+        let dark = resolve_is_dark(state.settings.theme);
+        let palette_changed = opentaskbar_design::theme::windows_palette_differs(
+            &opentaskbar_design::windows_palette::read_for(dark),
+        );
+        if state.is_dark != dark || palette_changed {
+            // SAFETY: the dock HWND belongs to this thread.
+            if unsafe { PostMessageW(hwnd, WM_APP_SYSTEM_THEME_CHANGED, 0, 0) } == 0 {
+                opentaskbar_core::log::error("Could not queue system theme change");
+            }
         }
     }
 
@@ -519,10 +524,9 @@ unsafe extern "system" fn dock_wnd_proc(
             0
         }
         WM_APP_SYSTEM_THEME_CHANGED => {
-            if state.is_dark != resolve_is_dark(state.settings.theme) {
-                crate::ui::flyout::dismiss_active_flyout();
-                state.reload_settings_live();
-            }
+            // Posted only when polarity or the Windows palette actually changed.
+            crate::ui::flyout::dismiss_active_flyout();
+            state.reload_settings_live();
             0
         }
         WM_NCHITTEST => {

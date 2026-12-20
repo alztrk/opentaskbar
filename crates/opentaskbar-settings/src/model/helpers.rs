@@ -1006,7 +1006,14 @@ pub struct SettingsView {
     pub(crate) widget_category: &'static str,
     pub(crate) theme_nav_filter: ThemeNavFilter,
     pub(crate) theme_surface_tab: ThemeSurfaceTab,
-    pub(crate) theme_packs_cache: Option<(bool, Vec<crate::pages::themes::ThemeCardSpec>)>,
+    /// `(is_dark, theme generation, theme root mtime, cards)`: an accent change,
+    /// a theme reload or an external pack edit invalidates the gallery.
+    pub(crate) theme_packs_cache: Option<(
+        bool,
+        u64,
+        Option<std::time::SystemTime>,
+        Vec<crate::pages::themes::ThemeCardSpec>,
+    )>,
     pub(crate) last_glass_sync: Option<(SpatialGlassConfig, u32, u32, u32)>,
     pub(crate) system_is_dark: bool,
     pub(crate) theme_studio_open: bool,

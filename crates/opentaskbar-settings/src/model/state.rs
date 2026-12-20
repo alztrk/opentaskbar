@@ -592,11 +592,18 @@ impl SettingsView {
                         if changes.theme {
                             view.system_is_dark =
                                 opentaskbar_design::windows_palette::system_is_dark();
-                            if view.settings.theme == AppTheme::System
-                                && view.resolve_is_dark()
+                            let dark = view.resolve_is_dark();
+                            let polarity_changed = view.settings.theme == AppTheme::System
+                                && dark
                                     != (opentaskbar_design::theme::ThemeManager::effective_theme()
-                                        == AppTheme::Dark)
-                            {
+                                        == AppTheme::Dark);
+                            // Accent changes keep the same polarity, so compare the
+                            // Windows palette as well instead of only light/dark.
+                            let palette_changed =
+                                opentaskbar_design::theme::windows_palette_differs(
+                                    &opentaskbar_design::windows_palette::read_for(dark),
+                                );
+                            if polarity_changed || palette_changed {
                                 sync_from_settings(&view.settings);
                                 cx.notify();
                             }
