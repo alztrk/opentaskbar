@@ -2190,6 +2190,10 @@ pub fn classify_wireless_device_kind(
                 | 0x056C | 0x056E | 0x0574 | 0x0576 | 0x0577 | 0x0579 | 0x057A | 0x057C | 0x057D
                 | 0x0587 | 0x0588 | 0x0A4E | 0x0A55 | 0x0A5B | 0x0A64,
             ) => return WirelessDeviceKind::Headphones,
+            // Xiberia, HECATE G5 Max, & Moondrop GM01 Pro wireless headsets
+            (0x36F9, 0xC001 | 0xF001 | 0xF002 | 0xF008 | 0xF016)
+            | (0x35BB, 0xA00B | 0xA211)
+            | (0x35D8, 0x0133) => return WirelessDeviceKind::Headphones,
             // ATK & VGN wireless headsets (10D6 dongles deferred)
             (0x373B, 0x107C | 0x11CA | 0x11CB | 0x1203 | 0x1204 | 0x1262 | 0x12D4 | 0x12D6)
             | (0x372E, 0x10BB) => return WirelessDeviceKind::Headphones,
@@ -2648,6 +2652,9 @@ pub fn vendor_token_for_vid(vid: u16) -> Option<&'static str> {
         0x047F => Some("poly"),
         0x1395 => Some("sennheiser"),
         0x1E7D => Some("roccat"),
+        0x36F9 => Some("xiberia"),
+        0x35BB => Some("hecate"),
+        0x35D8 => Some("moondrop"),
         0x057E => Some("nintendo"),
         _ => None,
     }
