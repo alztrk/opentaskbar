@@ -1810,15 +1810,15 @@ impl WidgetRuntime {
             if let Some(force) = refresh {
                 self.spawn_wireless_refresh(settings, force);
             }
+            let devices = self.bluetooth_chip_devices(settings);
+            let appearance = settings.wireless_battery_appearance.resolved();
+            let tier = opentaskbar_ui::chip_spec::WirelessBatterySizeTier::from_shelf_dips(
+                opentaskbar_ui::layout::size_profile(settings).shelf,
+            );
+            self.bt_width = opentaskbar_ui::chip_spec::bluetooth_chip_width_dips(
+                appearance, tier, &devices,
+            );
             let ignored = setting_string_list(settings, "IgnoredWirelessDevices");
-            let visible_count = self.bt_battery.lock().ok().map_or(0, |cache| {
-                cache
-                    .devices
-                    .iter()
-                    .filter(|d| !bt_is_ignored(&ignored, d))
-                    .count()
-            });
-            self.bt_width = bluetooth_width_dips(visible_count);
 
             let threshold = setting_i64(
                 settings,
@@ -2055,14 +2055,12 @@ impl WidgetRuntime {
                 )
             }
             "bluetoothbattery" => {
-                let ignored = setting_string_list(settings, "IgnoredWirelessDevices");
-                let visible_count = self.bt_battery.lock().ok().map_or(0, |g| {
-                    g.devices
-                        .iter()
-                        .filter(|d| !bt_is_ignored(&ignored, d))
-                        .count()
-                });
-                bluetooth_width_dips(visible_count)
+                let appearance = settings.wireless_battery_appearance.resolved();
+                let tier = opentaskbar_ui::chip_spec::WirelessBatterySizeTier::from_shelf_dips(
+                    opentaskbar_ui::layout::size_profile(settings).shelf,
+                );
+                let devices = self.bluetooth_chip_devices(settings);
+                opentaskbar_ui::chip_spec::bluetooth_chip_width_dips(appearance, tier, &devices)
             }
             "aiusage_claude" | "aiusage_codex"
                 if telemetry::AiPercentMode::for_provider(settings, canonical)

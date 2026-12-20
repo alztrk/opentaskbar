@@ -201,6 +201,11 @@ pub fn setting_value(settings: &DockSettings, key: &str) -> Option<serde_json::V
             "wirelessbatterypollseconds" => {
                 return Some(Value::from(settings.wireless_battery_poll_seconds));
             }
+            "wirelessbatteryappearance" => {
+                return Some(Value::String(
+                    settings.wireless_battery_appearance.as_str().to_owned(),
+                ));
+            }
             "wirelessdevicealiases" => {
                 return serde_json::to_value(&settings.wireless_device_aliases).ok();
             }

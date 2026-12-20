@@ -83,7 +83,11 @@ fn preview_width_for_spec(
             widgets::setting_bool(settings, "StorageCompactMode", false),
             resolve_widget_density(settings, "storage") == WidgetDensityMode::Compact,
         ),
-        WidgetChipSpec::Bluetooth { devices } => widgets::bluetooth_width_dips(devices.len()),
+        WidgetChipSpec::Bluetooth {
+            appearance,
+            tier,
+            devices,
+        } => opentaskbar_ui::chip_spec::bluetooth_chip_width_dips(*appearance, *tier, devices),
         WidgetChipSpec::Brightness { show_percent, .. } => {
             let w = widgets::brightness_width_dips(*show_percent) * density;
             return if *show_percent { w } else { w.max(48.0) };
@@ -504,20 +508,21 @@ fn with_preview_fixtures(
             *percent = 78;
             *charging = true;
         }
-        WidgetChipSpec::Bluetooth { devices } if devices.is_empty() => {
-            devices.push((
+        WidgetChipSpec::Bluetooth { devices, .. } if devices.is_empty() => {
+            use opentaskbar_ui::chip_spec::{BluetoothChipDevice, WirelessChipState};
+            devices.push(BluetoothChipDevice::simple(
+                "preview-mouse",
+                "Wireless Mouse",
                 widgets::telemetry::BluetoothDeviceKind::Mouse,
                 84,
-                false,
-                false,
-                false,
+                WirelessChipState::Normal,
             ));
-            devices.push((
+            devices.push(BluetoothChipDevice::simple(
+                "preview-bt",
+                "Bluetooth Device",
                 widgets::telemetry::BluetoothDeviceKind::Generic,
                 62,
-                false,
-                false,
-                false,
+                WirelessChipState::Normal,
             ));
         }
 
@@ -954,20 +959,22 @@ mod tests {
             widgets::stats_width_dips(4)
         );
         let bluetooth = WidgetChipSpec::Bluetooth {
+            appearance: opentaskbar_core::settings::WirelessBatteryAppearance::Classic,
+            tier: opentaskbar_ui::chip_spec::WirelessBatterySizeTier::Compact,
             devices: vec![
-                (
+                opentaskbar_ui::chip_spec::BluetoothChipDevice::simple(
+                    "m",
+                    "Mouse",
                     widgets::telemetry::BluetoothDeviceKind::Mouse,
                     84,
-                    false,
-                    false,
-                    false,
+                    opentaskbar_ui::chip_spec::WirelessChipState::Normal,
                 ),
-                (
+                opentaskbar_ui::chip_spec::BluetoothChipDevice::simple(
+                    "g",
+                    "Device",
                     widgets::telemetry::BluetoothDeviceKind::Generic,
                     62,
-                    false,
-                    false,
-                    false,
+                    opentaskbar_ui::chip_spec::WirelessChipState::Normal,
                 ),
             ],
         };

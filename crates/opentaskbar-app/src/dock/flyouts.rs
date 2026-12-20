@@ -3487,6 +3487,10 @@ impl ChipPaint<'_> {
             self.chrome,
         );
         let awake_crossfade = wv.awake_anim.as_ref().map(AwakeChipTransition::crossfade);
+        let wireless_motion = wv
+            .wireless_anim
+            .as_ref()
+            .map(WirelessChipTransition::paint_state);
         if let Some(cf) = &awake_crossfade {
             use std::fmt::Write as _;
             let _ = write!(
@@ -3514,6 +3518,21 @@ impl ChipPaint<'_> {
                 (tr.progress.clamp(0.0, 1.0) * 100.0).round() as u32
             );
         }
+        if let Some(wm) = &wireless_motion {
+            use std::fmt::Write as _;
+            let _ = write!(
+                key,
+                "|wb=s{}|sh{:?}|r{}:{}:{}:{}:{}:{}",
+                (wm.switch_alpha * 100.0).round() as u32,
+                wm.charge_sheen.map(|v| (v * 100.0).round() as u32),
+                (wm.ratios[0] * 100.0).round() as u32,
+                (wm.ratios[1] * 100.0).round() as u32,
+                (wm.ratios[2] * 100.0).round() as u32,
+                (wm.ratios[3] * 100.0).round() as u32,
+                (wm.ratios[4] * 100.0).round() as u32,
+                (wm.ratios[5] * 100.0).round() as u32,
+            );
+        }
         if self.vertical_settings.is_some() {
             key.push_str("|vertical");
         }
@@ -3536,10 +3555,11 @@ impl ChipPaint<'_> {
                 self.chrome,
             )
         } else {
-            let paint_data = match (awake_crossfade, power_mode_transition) {
-                (Some(cf), _) => dcomp::ChipPaintData::AwakeTransition(cf),
-                (_, Some(tr)) => dcomp::ChipPaintData::PowerModeTransition(tr),
-                (None, None) => dcomp::ChipPaintData::Live,
+            let paint_data = match (awake_crossfade, power_mode_transition, wireless_motion) {
+                (Some(cf), _, _) => dcomp::ChipPaintData::AwakeTransition(cf),
+                (_, Some(tr), _) => dcomp::ChipPaintData::PowerModeTransition(tr),
+                (_, _, Some(wm)) => dcomp::ChipPaintData::WirelessMotion(wm),
+                (None, None, None) => dcomp::ChipPaintData::Live,
             };
             engine.create_widget_chip_surface_with_data(
                 spec,

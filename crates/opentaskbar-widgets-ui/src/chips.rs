@@ -1041,43 +1041,17 @@ impl WidgetRuntime {
                 }
             }
             "bluetoothbattery" => {
-                let ignored = setting_string_list(settings, "IgnoredWirelessDevices");
-                let kind_overrides = telemetry::parse_bluetooth_kind_overrides(
-                    setting_value(settings, "WirelessBatteryKindOverrides").as_ref(),
+                let appearance = settings.wireless_battery_appearance.resolved();
+                let shelf = opentaskbar_ui::layout::size_profile(settings).shelf;
+                let tier = opentaskbar_ui::chip_spec::WirelessBatterySizeTier::from_shelf_dips(
+                    shelf,
                 );
-                let low_threshold = setting_i64(
-                    settings,
-                    "WirelessBatteryLowThreshold",
-                    i64::from(settings.wireless_battery_low_threshold.max(0)),
-                )
-                .max(0) as u32;
-                let devices: Vec<(telemetry::BluetoothDeviceKind, u32, bool, bool, bool)> = self
-                    .bt_battery
-                    .lock()
-                    .ok()
-                    .map(|g| {
-                        g.devices
-                            .iter()
-                            .filter(|d| !bt_is_ignored(&ignored, d))
-                            .take(BLUETOOTH_MAX_TILES)
-                            .map(|d| {
-                                // A retained last-known level never shows the live low-battery
-                                // or charging accent.
-                                let live = d.is_live();
-                                let kind =
-                                    telemetry::resolve_bluetooth_device_kind(d, &kind_overrides);
-                                (
-                                    kind,
-                                    d.percent,
-                                    live && low_threshold > 0 && d.percent <= low_threshold,
-                                    live && d.charging,
-                                    !live,
-                                )
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                WidgetChipSpec::Bluetooth { devices }
+                let devices = self.bluetooth_chip_devices(settings);
+                WidgetChipSpec::Bluetooth {
+                    appearance,
+                    tier,
+                    devices,
+                }
             }
             "storage" => {
                 let primary_only = setting_bool(settings, "StorageCompactMode", false);
@@ -1525,20 +1499,106 @@ impl WidgetRuntime {
             .map_or("", |cache| cache.text.as_str())
     }
 
-    /// Names of the devices the BluetoothBattery chip shows, in tile order.
-    pub fn shown_bluetooth_device_names(&self, settings: &DockSettings) -> Vec<String> {
+    /// Builds the grouped, filtered wireless device rows shared by the dock chip,
+    /// width calculator, and hover tooltips across all 6 appearances.
+    pub fn bluetooth_chip_devices(
+        &self,
+        settings: &DockSettings,
+    ) -> Vec<opentaskbar_ui::chip_spec::BluetoothChipDevice> {
+        use opentaskbar_ui::chip_spec::{BluetoothChipDevice, WirelessChipState};
         let ignored = setting_string_list(settings, "IgnoredWirelessDevices");
-        self.bt_battery
+        let kind_overrides = telemetry::parse_bluetooth_kind_overrides(
+            setting_value(settings, "WirelessBatteryKindOverrides").as_ref(),
+        );
+        let low_threshold = setting_i64(
+            settings,
+            "WirelessBatteryLowThreshold",
+            i64::from(settings.wireless_battery_low_threshold.max(0)),
+        )
+        .max(0) as u32;
+        let raw_visible: Vec<telemetry::BluetoothBatteryDevice> = self
+            .bt_battery
             .lock()
+            .ok()
             .map(|g| {
                 g.devices
                     .iter()
                     .filter(|d| !bt_is_ignored(&ignored, d))
-                    .take(BLUETOOTH_MAX_TILES)
-                    .map(|d| d.name.clone())
+                    .cloned()
                     .collect()
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let grouped = opentaskbar_widgets::wireless_history::group_wireless_devices(&raw_visible);
+        grouped
+            .into_iter()
+            .map(|g| {
+                let probe = telemetry::BluetoothBatteryDevice {
+                    id: g.id.clone(),
+                    name: g.name.clone(),
+                    percent: u32::from(g.percent),
+                    kind: g.kind,
+                    source_label: g.source_label.clone(),
+                    charging: g.charging,
+                    stale: g.stale,
+                    connected: g.connected,
+                    sampled_at: g.sampled_at,
+                    secondary_level: None,
+                };
+                let kind = telemetry::resolve_bluetooth_device_kind(&probe, &kind_overrides);
+                let live = g.connected && !g.stale;
+                let pct = u32::from(g.percent);
+                let classic_low = live && low_threshold > 0 && pct <= low_threshold;
+                let state = if !live {
+                    if g.stale {
+                        WirelessChipState::Sleeping
+                    } else {
+                        WirelessChipState::Disconnected
+                    }
+                } else if g.charging {
+                    WirelessChipState::Charging
+                } else if pct <= 10 {
+                    WirelessChipState::Critical
+                } else if low_threshold > 0 && pct <= low_threshold {
+                    WirelessChipState::Low
+                } else {
+                    WirelessChipState::Normal
+                };
+                BluetoothChipDevice {
+                    id: g.id,
+                    name: g.name,
+                    kind,
+                    is_earbuds: g.is_earbuds,
+                    percent: pct,
+                    state,
+                    classic_low,
+                    coarse: g.coarse,
+                }
+            })
+            .collect()
+    }
+
+    /// Names of the devices the BluetoothBattery chip shows, in device order.
+    pub fn shown_bluetooth_device_names(&self, settings: &DockSettings) -> Vec<String> {
+        self.bluetooth_chip_devices(settings)
+            .into_iter()
+            .map(|d| d.name)
+            .collect()
+    }
+
+    /// Hover sub-tile index into [`Self::bluetooth_chip_devices`] under `rel_x` DIPs.
+    pub fn bluetooth_tile_at_for(
+        &self,
+        settings: &DockSettings,
+        rel_x: f32,
+        width: f32,
+    ) -> Option<u8> {
+        let appearance = settings.wireless_battery_appearance.resolved();
+        let tier = opentaskbar_ui::chip_spec::WirelessBatterySizeTier::from_shelf_dips(
+            opentaskbar_ui::layout::size_profile(settings).shelf,
+        );
+        let devices = self.bluetooth_chip_devices(settings);
+        opentaskbar_ui::chip_spec::bluetooth_chip_tile_at(appearance, tier, &devices, rel_x, width)
+            .and_then(|idx| u8::try_from(idx).ok())
     }
 
     pub fn build_hover_tooltip(
@@ -2012,14 +2072,33 @@ impl WidgetRuntime {
                     loc::t_fmt("BatteryPercent", &[&b.percent.to_string()])
                 }
             }
-            // Each tile names its own device; the chip edge falls back to the widget name.
-            "bluetoothbattery" => sub
-                .and_then(|tile| {
-                    self.shown_bluetooth_device_names(settings)
-                        .get(usize::from(tile))
-                        .cloned()
-                })
-                .unwrap_or_else(|| loc::t("BluetoothBattery").to_owned()),
+            // Each tile names its own device + live percent; the chip edge falls back to the widget name.
+            "bluetoothbattery" => {
+                let devices = self.bluetooth_chip_devices(settings);
+                sub.and_then(|tile| devices.get(usize::from(tile)))
+                    .map(|dev| match dev.state {
+                        opentaskbar_ui::chip_spec::WirelessChipState::Disconnected => {
+                            format!("{} · {}", dev.name, loc::t("StockMarketDisconnected"))
+                        }
+                        opentaskbar_ui::chip_spec::WirelessChipState::Sleeping => {
+                            format!(
+                                "{} · {}",
+                                dev.name,
+                                loc::t_fmt("WirelessBatteryStale", &[&format_percent(dev.percent)])
+                            )
+                        }
+                        opentaskbar_ui::chip_spec::WirelessChipState::Charging => {
+                            format!(
+                                "{} · {} · {}",
+                                dev.name,
+                                format_percent(dev.percent),
+                                loc::t("Charging")
+                            )
+                        }
+                        _ => format!("{} · {}", dev.name, format_percent(dev.percent)),
+                    })
+                    .unwrap_or_else(|| loc::t("BluetoothBattery").to_owned())
+            }
             "prayer" => {
                 if let Some(moment) = self.prayer_moment(settings)
                     && let Some(cache) = self.prayer_cache(settings)
@@ -2939,14 +3018,14 @@ mod chip_behavior_tests {
             "WirelessBatteryKindOverrides".to_owned(),
             serde_json::json!({ "hid:046d:c547:1": "mouse" }),
         );
-        let WidgetChipSpec::Bluetooth { devices } =
+        let WidgetChipSpec::Bluetooth { devices, .. } =
             runtime.chip_spec("bluetoothbattery", &settings, true)
         else {
             panic!("expected Bluetooth chip");
         };
         assert_eq!(devices.len(), 1);
-        assert_eq!(devices[0].0, BluetoothDeviceKind::Mouse);
-        assert_eq!(devices[0].1, 82);
+        assert_eq!(devices[0].kind, BluetoothDeviceKind::Mouse);
+        assert_eq!(devices[0].percent, 82);
     }
 
     #[test]
@@ -2965,16 +3044,19 @@ mod chip_behavior_tests {
             cache.devices.push(device);
         }
 
-        let WidgetChipSpec::Bluetooth { devices } =
+        let WidgetChipSpec::Bluetooth { devices, .. } =
             runtime.chip_spec("bluetoothbattery", &DockSettings::default(), true)
         else {
             panic!("expected Bluetooth chip");
         };
         assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].kind, BluetoothDeviceKind::Headphones);
+        assert_eq!(devices[0].percent, 42);
         assert_eq!(
-            devices[0],
-            (BluetoothDeviceKind::Headphones, 42, false, false, true)
+            devices[0].state,
+            opentaskbar_ui::chip_spec::WirelessChipState::Sleeping
         );
+        assert!(!devices[0].classic_low);
     }
 
     #[test]
