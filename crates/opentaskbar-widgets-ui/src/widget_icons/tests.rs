@@ -193,3 +193,30 @@ fn decode_cache_enforces_byte_budget_and_lru_eviction() {
     );
     assert!(cache.get(Path::new("huge.png"), now).is_none());
 }
+
+#[test]
+fn decode_cache_holds_typical_theme_pack_with_zero_evictions() {
+    let mut cache = DecodeCache::default();
+    let now = SystemTime::now();
+    // 40 typical 128x128 BGRA icons = 2.5 MiB, well inside the 4 MiB budget.
+    let icon_bytes = 128 * 128 * 4;
+    for i in 0..40 {
+        cache.insert(
+            PathBuf::from(format!("theme_icon_{i}.png")),
+            now,
+            Arc::new((128, 128, vec![0u8; icon_bytes])),
+        );
+    }
+    assert_eq!(cache.entries.len(), 40);
+    assert_eq!(cache.bytes, 40 * icon_bytes);
+    let mut hits = 0usize;
+    for i in 0..40 {
+        if cache
+            .get(Path::new(&format!("theme_icon_{i}.png")), now)
+            .is_some()
+        {
+            hits += 1;
+        }
+    }
+    assert_eq!(hits, 40);
+}

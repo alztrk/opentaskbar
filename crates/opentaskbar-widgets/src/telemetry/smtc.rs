@@ -799,6 +799,7 @@ pub fn clear_media_session(cache: &Mutex<MediaSessionSnapshot>) {
             true
         } else {
             crate::artwork::clear_artwork_cache();
+            clear_source_covers();
             if let Ok(mut sticky) = ACTIVE_SESSION_STICKY.lock() {
                 *sticky = None;
             }
@@ -1661,6 +1662,14 @@ pub(crate) fn cached_source_cover(key: &SourceCoverKey) -> Option<CachedCover> {
         .iter()
         .find(|(cached, _)| cached == key)
         .map(|(_, cover)| cover.clone())
+}
+
+pub(crate) fn clear_source_covers() {
+    let mut covers = SOURCE_COVERS.lock().unwrap_or_else(|e| e.into_inner());
+    if !covers.is_empty() {
+        covers.clear();
+        covers.shrink_to_fit();
+    }
 }
 
 pub(crate) fn remember_source_cover(
@@ -3798,5 +3807,19 @@ mod smtc_policy_tests {
         assert!(ids.iter().all(|&id| id == ids[0]));
 
         worker.shutdown();
+    }
+
+    #[test]
+    fn clear_source_covers_releases_retained_buffers() {
+        let key = SourceCoverKey::new("test.player", "Track", "Artist");
+        remember_source_cover(
+            key.clone(),
+            Some(Arc::new((4, 4, vec![0u8; 64]))),
+            ArtworkState::default(),
+        );
+        assert!(cached_source_cover(&key).is_some());
+        clear_source_covers();
+        assert!(cached_source_cover(&key).is_none());
+        assert_eq!(SOURCE_COVERS.lock().unwrap().capacity(), 0);
     }
 }
