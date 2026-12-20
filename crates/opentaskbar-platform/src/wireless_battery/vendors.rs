@@ -1,5 +1,6 @@
 use crate::wireless_battery::*;
 
+mod asus_rog;
 mod audio;
 mod audio_razer;
 mod bluetooth;
@@ -12,6 +13,7 @@ mod probes;
 mod razer;
 mod xinput_wgi;
 
+pub use self::asus_rog::*;
 pub use self::audio::*;
 pub use self::audio_razer::*;
 pub use self::bluetooth::*;

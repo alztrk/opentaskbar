@@ -2110,6 +2110,14 @@ pub fn classify_wireless_device_kind(
             return profile.device_kind;
         }
         match (vid, pid) {
+            // ASUS ROG Raikiri II controller & ASUS ROG keyboards (Bugs A2/A5)
+            (0x0B05, 0x1C92) => return WirelessDeviceKind::Gamepad,
+            (
+                0x0B05,
+                0x193C | 0x193E | 0x1A07 | 0x1A83 | 0x1A85 | 0x1AAE | 0x1AB0 | 0x1B04 | 0x1B06
+                | 0x1B3F | 0x1B42 | 0x1B78 | 0x1B7A | 0x1C10 | 0x1C12 | 0x1C24 | 0x1C25 | 0x1CEA
+                | 0x1CF1,
+            ) => return WirelessDeviceKind::Keyboard,
             // Razer wireless & USB-cabled wireless keyboards (Bug R5)
             (
                 0x1532,

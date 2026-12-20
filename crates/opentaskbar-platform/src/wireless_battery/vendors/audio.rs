@@ -1077,36 +1077,30 @@ pub const ASUS_CMD_GET_BATTERY: u8 = 0x07;
 /// Keyboard power query; mice answer battery on [`ASUS_CMD_GET_BATTERY`] instead.
 pub const ASUS_CMD_GET_KEYBOARD_POWER: u8 = 0x01;
 
-/// ROG OMNI receivers: one dongle carries a keyboard and a mouse on separate collections.
-const ASUS_OMNI_RECEIVER_PIDS: [u16; 2] = [0x1ACE, 0x1AD0];
-/// Wireless-capable ROG products enumerate under these PIDs only while their USB cable is
-/// attached. A cabled device is charging, not running on battery, so it gets no tile.
-const ASUS_ROG_CABLED_PIDS: [u16; 20] = [
-    0x1846, 0x1847, 0x185B, 0x1877, 0x1898, 0x18E1, 0x1910, 0x1958, 0x1A03, 0x1A88, 0x1A92, 0x1B63,
-    0x1B67, 0x1C69, 0x1C7F, 0x1C8F, // mice
-    0x1A83, 0x1C24, 0x1B3F, 0x1CEF, // Azoth, Azoth X, Azoth Extreme, Azoth Extreme SE
-];
-/// Keyboard-only wireless dongles (Azoth, Azoth X).
-const ASUS_ROG_KEYBOARD_DONGLE_PIDS: [u16; 2] = [0x1A85, 0x1C25];
+/// ROG OMNI / SpeedNova receivers: one dongle carries a keyboard and a mouse on separate collections.
+const ASUS_OMNI_RECEIVER_PIDS: [u16; 2] = [ASUS_OMNI_PID, ASUS_SPEEDNOVA_PID];
 
 /// How one ROG vendor interface is asked for its battery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AsusRogQuery {
     Mouse { report_id: u8 },
     Keyboard { report_id: u8 },
+    RaikiriController,
 }
 
 impl AsusRogQuery {
-    fn report_id(self) -> u8 {
+    pub(crate) fn report_id(self) -> u8 {
         match self {
             Self::Mouse { report_id } | Self::Keyboard { report_id } => report_id,
+            Self::RaikiriController => 0xB0,
         }
     }
 
-    fn command(self) -> u8 {
+    pub(crate) fn command(self) -> u8 {
         match self {
             Self::Mouse { .. } => ASUS_CMD_GET_BATTERY,
             Self::Keyboard { .. } => ASUS_CMD_GET_KEYBOARD_POWER,
+            Self::RaikiriController => 0x04,
         }
     }
 
@@ -1114,35 +1108,47 @@ impl AsusRogQuery {
         match self {
             Self::Mouse { .. } => WirelessDeviceKind::Mouse,
             Self::Keyboard { .. } => WirelessDeviceKind::Keyboard,
+            Self::RaikiriController => WirelessDeviceKind::Gamepad,
         }
     }
-}
-
-pub fn is_asus_rog_cabled(pid: u16) -> bool {
-    ASUS_ROG_CABLED_PIDS.contains(&pid)
 }
 
 pub fn is_asus_omni_receiver(pid: u16) -> bool {
     ASUS_OMNI_RECEIVER_PIDS.contains(&pid)
 }
 
-/// Picks the battery query for a ROG vendor interface; `None` means it has no battery to show
-/// (a cabled device, or an OMNI receiver collection that carries no peripheral).
+/// Picks the battery query for a listed ROG vendor interface; `None` means it is not a
+/// listed mouse/keyboard/controller interface (headsets, deferred Claymore II `1A05`,
+/// wrong interface index, or OMNI control collection). Cabled wireless ROG devices are
+/// allowed so their charging level is reported (Bug A4).
 pub fn asus_rog_query(pid: u16, device_path: &str) -> Option<AsusRogQuery> {
+    if !is_asus_supported_pid(pid) {
+        return None;
+    }
+    if pid == ASUS_RAIKIRI_II_PID {
+        let mi_ok = hid_interface_index(device_path).is_none_or(|mi| mi == 4);
+        return mi_ok.then_some(AsusRogQuery::RaikiriController);
+    }
     if is_asus_omni_receiver(pid) {
         let path = device_path.to_ascii_lowercase();
         return if path.contains("&mi_02&col02") {
             Some(AsusRogQuery::Keyboard { report_id: 0x02 })
         } else if path.contains("&mi_02&col03") {
             Some(AsusRogQuery::Mouse { report_id: 0x03 })
+        } else if pid == ASUS_SPEEDNOVA_PID
+            && hid_interface_index(device_path).is_none_or(|mi| mi == 0)
+            && !path.contains("&mi_02")
+        {
+            Some(AsusRogQuery::Mouse { report_id: 0 })
         } else {
             None
         };
     }
-    if is_asus_rog_cabled(pid) {
+    let req_mi = asus_required_interface(pid);
+    if hid_interface_index(device_path).is_some_and(|mi| mi != req_mi) {
         return None;
     }
-    Some(if ASUS_ROG_KEYBOARD_DONGLE_PIDS.contains(&pid) {
+    Some(if is_asus_rog_keyboard_pid(pid) {
         AsusRogQuery::Keyboard { report_id: 0 }
     } else {
         AsusRogQuery::Mouse { report_id: 0 }
@@ -1152,30 +1158,6 @@ pub fn asus_rog_query(pid: u16, device_path: &str) -> Option<AsusRogQuery> {
 /// Pair-list query on an OMNI receiver's `mi_02&col01` collection; the reply lists the paired
 /// peripherals as 4-byte slots from byte 5, each starting with a little-endian product id.
 pub const ASUS_OMNI_PAIR_LIST_REQUEST: [u8; 4] = [0x01, 0xA0, 0x00, 0x00];
-
-/// Peripheral product ids as an OMNI receiver reports them in its pair list.
-const ASUS_OMNI_KEYBOARDS: [(u16, &str); 6] = [
-    (0x1A85, "ROG Azoth"),
-    (0x1B42, "ROG Azoth Extreme"),
-    (0x1CF1, "ROG Azoth Extreme SE"),
-    (0x1AB0, "ROG Strix Scope II 96"),
-    (0x1B7A, "ROG Strix Scope II 96 RX"),
-    (0x1B06, "ROG Falchion RX LP"),
-];
-const ASUS_OMNI_MICE: [(u16, &str); 12] = [
-    (0x1B65, "ROG Harpe Ace Mini"),
-    (0x1C0E, "ROG Keris II Origin"),
-    (0x1D4E, "ROG Keris II Origin"),
-    (0x1A94, "ROG Harpe Ace Aim Lab Edition"),
-    (0x1AD7, "ROG Strix Impact III Wireless"),
-    (0x1A72, "ROG Gladius III Aimpoint"),
-    (0x1A68, "ROG Keris Wireless Aimpoint"),
-    (0x1A6A, "ROG Keris Wireless Aimpoint"),
-    (0x1B1A, "ROG Keris II Ace"),
-    (0x1B18, "ROG Keris II Ace"),
-    (0x1B68, "ROG Harpe Ace Extreme"),
-    (0x1B69, "ROG Harpe Ace Extreme"),
-];
 
 /// Product ids of the peripherals paired with an OMNI receiver, from its pair-list reply.
 pub fn parse_asus_omni_pair_list(reply: &[u8]) -> Vec<u16> {
@@ -1193,18 +1175,14 @@ pub fn parse_asus_omni_pair_list(reply: &[u8]) -> Vec<u16> {
 
 /// Model name of the paired peripheral that answers `query` on an OMNI receiver.
 pub fn asus_omni_model_name(query: AsusRogQuery, paired: &[u16]) -> Option<&'static str> {
-    let models: &[(u16, &str)] = match query {
-        AsusRogQuery::Keyboard { .. } => &ASUS_OMNI_KEYBOARDS,
-        AsusRogQuery::Mouse { .. } => &ASUS_OMNI_MICE,
-    };
-    paired
-        .iter()
-        .find_map(|pid| models.iter().find(|(model, _)| model == pid))
-        .map(|(_, name)| *name)
+    asus_omni_paired_pid(query, paired).map(|(_, name)| name)
 }
 
 /// Output report: report id, command category, command, zero padding.
 pub fn build_asus_request(query: AsusRogQuery, report_len: usize) -> Vec<u8> {
+    if query == AsusRogQuery::RaikiriController {
+        return build_raikiri_ii_request(report_len);
+    }
     let mut packet = vec![0u8; report_len.max(64)];
     packet[0] = query.report_id();
     packet[1] = ASUS_CMD_CATEGORY;
@@ -1214,23 +1192,22 @@ pub fn build_asus_request(query: AsusRogQuery, report_len: usize) -> Vec<u8> {
 
 /// Whether an input report answers `query` (an `FF AA` error reply does not).
 pub fn is_asus_reply(query: AsusRogQuery, reply: &[u8]) -> bool {
+    if query == AsusRogQuery::RaikiriController {
+        return parse_raikiri_ii_reply(reply).is_some();
+    }
     reply.len() > 10
-        && reply[0] == query.report_id()
-        && reply[1] == ASUS_CMD_CATEGORY
-        && reply[2] == query.command()
+        && ((reply[0] == query.report_id()
+            && reply[1] == ASUS_CMD_CATEGORY
+            && reply[2] == query.command())
+            || (query.report_id() == 0
+                && reply[0] == ASUS_CMD_CATEGORY
+                && reply[1] == query.command()))
 }
 
 /// `(level, charging)` from a reply to `query`. A zero level without charging is a peripheral
 /// that is asleep or not paired, which reports nothing useful.
 pub fn parse_asus_rog_reply(query: AsusRogQuery, reply: &[u8]) -> Option<(u8, bool)> {
-    if !is_asus_reply(query, reply) {
-        return None;
-    }
-    let (level, charging) = match query {
-        AsusRogQuery::Mouse { .. } => (reply[5], reply[10] > 0),
-        AsusRogQuery::Keyboard { .. } => (reply[6], reply[9] == 1),
-    };
-    (level <= 100 && (level > 0 || charging)).then_some((level, charging))
+    parse_asus_rog_reply_for_pid(0, query, reply)
 }
 
 pub fn normalize_framing(reply: &[u8]) -> &[u8] {

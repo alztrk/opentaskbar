@@ -109,9 +109,15 @@ fn asus_rog_queries_follow_the_device_connection() {
         asus_rog_query(0x1ACE, &omni.replace("col03", "col01")),
         None
     );
-    // A cabled keyboard or mouse is charging, so it gets no tile.
-    assert_eq!(asus_rog_query(0x1B3F, ""), None);
-    assert_eq!(asus_rog_query(0x1B67, ""), None);
+    // Bug A4: cabled wireless ROG keyboards and mice are unblocked so charging is reported.
+    assert_eq!(
+        asus_rog_query(0x1B3F, ""),
+        Some(AsusRogQuery::Keyboard { report_id: 0 })
+    );
+    assert_eq!(
+        asus_rog_query(0x1B67, ""),
+        Some(AsusRogQuery::Mouse { report_id: 0 })
+    );
     assert_eq!(
         asus_rog_query(0x1A85, ""),
         Some(AsusRogQuery::Keyboard { report_id: 0 })
