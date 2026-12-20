@@ -205,6 +205,9 @@ pub fn logitech_headset_diagnostic_match(
         if d.pid == LOGITECH_G321_PID {
             return Some(("LogitechG321", g321_collection_match(d)));
         }
+        if d.pid == LOGITECH_G435_HOLTEK_PID {
+            return Some(("LogitechG435", g435_collection_match(d)));
+        }
     }
     if astro_profile(d.vid, d.pid).is_some() {
         return Some((
@@ -237,7 +240,10 @@ pub fn probe_logitech_headsets_with_emit(
     let has_astro = devices
         .iter()
         .any(|d| astro_profile(d.vid, d.pid).is_some());
-    if !has_g735 && !has_g930 && !has_centurion && !has_g32x && !has_astro {
+    let has_g435 = devices
+        .iter()
+        .any(|d| d.vid == LOGITECH_VID && d.pid == LOGITECH_G435_HOLTEK_PID);
+    if !has_g735 && !has_g930 && !has_centurion && !has_g32x && !has_astro && !has_g435 {
         return;
     }
     let budget = Budget::new(1000);
@@ -255,6 +261,9 @@ pub fn probe_logitech_headsets_with_emit(
     }
     if has_astro {
         probe_astro(devices, &budget, cancel, emit);
+    }
+    if has_g435 {
+        probe_g435(devices, &budget, cancel, emit);
     }
 }
 

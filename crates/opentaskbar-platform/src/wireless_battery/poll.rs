@@ -1016,6 +1016,7 @@ impl Drop for ProbeDone {
 pub fn clear_retained_readings() {
     clear_ble_notify_state();
     clear_razer_audio_state();
+    clear_g435_state();
     lock_cache().clear();
     lock_tombstones().clear();
     *LAST_AGGREGATE
