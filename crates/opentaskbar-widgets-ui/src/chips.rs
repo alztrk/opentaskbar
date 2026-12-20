@@ -1505,16 +1505,8 @@ impl WidgetRuntime {
         settings: &DockSettings,
     ) -> Vec<opentaskbar_ui::chip_spec::BluetoothChipDevice> {
         use opentaskbar_ui::chip_spec::{BluetoothChipDevice, WirelessChipState};
-        let ignored = setting_string_list(settings, "IgnoredWirelessDevices");
-        let kind_overrides = telemetry::parse_bluetooth_kind_overrides(
-            setting_value(settings, "WirelessBatteryKindOverrides").as_ref(),
-        );
-        let low_threshold = setting_i64(
-            settings,
-            "WirelessBatteryLowThreshold",
-            i64::from(settings.wireless_battery_low_threshold.max(0)),
-        )
-        .max(0) as u32;
+        let ignored = &settings.ignored_wireless_devices;
+        let low_threshold = settings.wireless_battery_low_threshold.max(0) as u32;
         let raw_visible: Vec<telemetry::BluetoothBatteryDevice> = self
             .bt_battery
             .lock()
@@ -1522,11 +1514,17 @@ impl WidgetRuntime {
             .map(|g| {
                 g.devices
                     .iter()
-                    .filter(|d| !bt_is_ignored(&ignored, d))
+                    .filter(|d| !bt_is_ignored(ignored, d))
                     .cloned()
                     .collect()
             })
             .unwrap_or_default();
+        if raw_visible.is_empty() {
+            return Vec::new();
+        }
+        let kind_overrides = telemetry::parse_bluetooth_kind_overrides(
+            setting_value(settings, "WirelessBatteryKindOverrides").as_ref(),
+        );
         let grouped = opentaskbar_widgets::wireless_history::group_wireless_devices(&raw_visible);
         grouped
             .into_iter()
