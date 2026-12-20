@@ -1690,7 +1690,7 @@
     "WirelessBatteryEtaDaysHours": "~{0}g {1}sa",
     "WirelessBatteryEtaHours": "~{0}sa",
     "WirelessBatteryEtaMinutes": "~{0}dk",
-    "WirelessBatteryFlyoutTitle": "Piller",
+    "WirelessBatteryFlyoutTitle": "Kablosuz Piller",
     "WirelessBatteryHiddenToast": "{0} gizlendi",
     "WirelessBatteryHideDevice": "Cihazı gizle",
     "WirelessBatteryHideDeviceNamed": "{0} cihazını gizle",
