@@ -750,13 +750,19 @@ pub fn pin_real_exe_lower(pin: &PinnedApp) -> Option<String> {
         })
 }
 
-/// Stable cache key for a dock slot's icon surface/retry state. Chrome exposes
-/// profile-badged window icons, so each live profile needs its own window key
-/// even when all profiles share the same executable icon source. When a slot has
-/// no `exe_path` or `aumid` (empty `icon_source`) but does have a live HWND
-/// (e.g., elevated Task Manager), falls back to `"hwnd:<handle>"` so
-/// `extract_hwnd_icon_bgra` still runs and caches cleanly.
+/// Stable cache key for a dock slot's icon surface/retry state, as stored on
+/// the slot by [`build_slot_list`]. See [`compute_slot_icon_key`] for the rules.
 pub fn slot_icon_key(slot: &DockSlot) -> Option<Cow<'_, str>> {
+    slot.icon_key.as_deref().map(Cow::Borrowed)
+}
+
+/// Computes [`slot_icon_key`] for `slot`. Chrome exposes profile-badged window
+/// icons, so each live profile needs its own window key even when all profiles
+/// share the same executable icon source. When a slot has no `exe_path` or
+/// `aumid` (empty `icon_source`) but does have a live HWND (e.g., elevated Task
+/// Manager), falls back to `"hwnd:<handle>"` so `extract_hwnd_icon_bgra` still
+/// runs and caches cleanly.
+pub fn compute_slot_icon_key(slot: &DockSlot) -> Option<Cow<'_, str>> {
     if let Some(id) = slot.aumid.as_deref()
         && let Some(hwnd) = slot.rep_hwnd.filter(|&hwnd| hwnd != 0)
         && (is_chromium_pwa_aumid(id)
@@ -1574,6 +1580,7 @@ pub(super) fn build_slot_list(
                     group_index: None,
                     group_id: String::new(),
                     secondary_icon_source: None,
+                    icon_key: None,
                     group_members: Vec::new(),
                 });
             }
@@ -1704,6 +1711,7 @@ pub(super) fn build_slot_list(
                     group_index: None,
                     group_id: String::new(),
                     secondary_icon_source: None,
+                    icon_key: None,
                     group_members: Vec::new(),
                 });
             }
@@ -1767,6 +1775,7 @@ pub(super) fn build_slot_list(
             group_index: None,
             group_id: String::new(),
             secondary_icon_source: None,
+            icon_key: None,
             group_members: Vec::new(),
         });
     }
@@ -1837,11 +1846,17 @@ pub(super) fn build_slot_list(
             group_index: None,
             group_id: String::new(),
             secondary_icon_source: None,
+            icon_key: None,
             group_members: Vec::new(),
         });
     }
 
     collapse_app_groups(&mut next, settings, pins, running, prev);
+    // One key computation per slot per poll instead of per slot per frame.
+    // Every field the key reads is fixed once the list is built.
+    for slot in &mut next {
+        slot.icon_key = compute_slot_icon_key(slot).map(Cow::into_owned);
+    }
     next
 }
 
@@ -2037,6 +2052,7 @@ pub fn collapse_app_groups(
             group_index: Some(gidx),
             group_id: group.id.clone(),
             secondary_icon_source: (!sec_icon_source.trim().is_empty()).then_some(sec_icon_source),
+            icon_key: None,
             group_members,
         };
 

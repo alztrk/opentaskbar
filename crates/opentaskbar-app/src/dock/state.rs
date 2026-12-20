@@ -669,6 +669,10 @@ pub struct DockSlot {
     /// `collapse_app_groups`; unlike the index it survives group reordering.
     pub(crate) group_id: String,
     pub(crate) secondary_icon_source: Option<String>,
+    /// Precomputed [`slots::slot_icon_key`] for this poll. Slots are rebuilt
+    /// every poll and these fields never mutate afterwards, so the key cannot go
+    /// stale; computing it here removes a `format!` per slot per frame in draw.
+    pub(crate) icon_key: Option<String>,
 }
 
 impl DockSlot {
