@@ -33,14 +33,21 @@ used as decoration instead of meaning.
 
 | Concern | Code |
 | --- | --- |
+| Primitive palette (`Palette`, `DARK`/`LIGHT`) | `crates/opentaskbar-design/src/lib.rs` |
+| Windows accent/neutral palette layer | `crates/opentaskbar-design/src/windows_palette.rs` |
 | Semantic type roles, motion tokens | `crates/opentaskbar-design/src/tokens.rs` |
 | Font family, user font scale | `crates/opentaskbar-design/src/fonts.rs` |
 | Concentric radii | `crates/opentaskbar-design/src/radius.rs` |
+| Theme layers, snapshot, transition engine | `crates/opentaskbar-design/src/theme.rs` |
+| Theme pack discovery, install, import/export | `crates/opentaskbar-design/src/theme_packs.rs` |
+| Clear Crystal material engine | `crates/opentaskbar-design/src/spatial_glass.rs` |
 | Settings theme roles (`UiTheme`) | `crates/opentaskbar-settings/src/components.rs` |
 | Settings spacing/control metrics | `crates/opentaskbar-settings/src/components.rs` |
 | PlainUI bridge | `crates/opentaskbar-settings/src/plainui_theme.rs` |
 | Window chrome, layout breakpoints | `crates/opentaskbar-settings/src/model/helpers.rs` |
-| Theme packs | `resources/themes/*` |
+| Dock size profiles | `crates/opentaskbar-core/src/settings/model.rs` and `crates/opentaskbar-ui/src/layout.rs` |
+| Group editor palette | `crates/opentaskbar-settings/src/group_editor/layout.rs` |
+| Theme packs | `resources/themes/*` (all colour/radius tokens live in `widgets/pack.json`; `theme.json` is metadata) |
 | Brush model | `crates/opentaskbar-design/src/brush.rs` |
 | Dock render snapshot (initial setup and live rebuild) | `crates/opentaskbar-app/src/dock/visual.rs` |
 
@@ -148,6 +155,14 @@ historical dock value) and must not claim an asymmetric token is fully drawn.
 The theme format and editor may accept `"x,y"` or four-value radius syntax
 because the data is preserved for corner-capable geometry; this is a data
 capability, not a promise that every renderer draws it.
+
+Current consumption (recorded, not a target): only `DockRadius` and
+`DockWidgetRadius` reach a renderer today. `DockSheenRadius` is authored by every
+bundled pack but has no production consumer; it is data-only until a
+corner-capable sheen visual is implemented. The bundled packs' radius block
+equals the stock reference defaults, and a pack's `DockRadius` still overrides
+the size-profile radius when the `Theme` corner style is active - this is the
+current, preserved behaviour.
 
 ## 6. Iconography
 
@@ -314,6 +329,12 @@ event handlers are removed as well as the styling. Pressed/hover transitions use
   their control through `a11y::name_scope`.
 - Modals trap focus, return focus to their opener on close, and do not allow
   click-through to the surface behind them.
+
+Coverage note (2026-12): the GPUI Settings window follows these rules, but the
+native surfaces do not all expose an MSAA/UIA bridge yet. Widget flyouts, the
+Dynamic Island expanded detail and HUD content, window previews, the Alt+Tab
+switcher and Dock edit mode are currently outside the accessible tree. This is
+a recorded gap, not an accepted design.
 
 ## 13. High contrast
 
