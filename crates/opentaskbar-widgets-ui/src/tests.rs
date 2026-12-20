@@ -533,6 +533,48 @@ fn stats_flyout_top_processes_show_cpu_share_next_to_memory() {
 }
 
 #[test]
+fn stats_tooltip_lists_metrics_vertically() {
+    let mut runtime = WidgetRuntime {
+        cpu_pct: 12,
+        ram_pct: 34,
+        gpu_pct: 56,
+        gpu_samples: 4,
+        gpu_misses: 0,
+        stats_uptime: "2h 15m".to_owned(),
+        ..WidgetRuntime::default()
+    };
+    let tooltip = runtime.build_hover_tooltip("stats", None, &DockSettings::default());
+    let lines: Vec<&str> = tooltip.lines().collect();
+    assert_eq!(lines.len(), 4, "{tooltip}");
+    assert_eq!(
+        lines[0],
+        format!("{} {}", loc::t("StatsUptime"), runtime.stats_uptime)
+    );
+    assert_eq!(
+        lines[1],
+        format!(
+            "{} {}",
+            loc::t("StatsCpuShort"),
+            loc::t_fmt("Percent", &["12"])
+        )
+    );
+    assert_eq!(
+        lines[2],
+        format!(
+            "{} {}",
+            loc::t("StatsRamShort"),
+            loc::t_fmt("Percent", &["34"])
+        )
+    );
+    assert_eq!(lines[3], loc::t_fmt("StatsGpuTooltip", &["56"]));
+
+    // Without a validated GPU meter the GPU line disappears entirely.
+    runtime.gpu_samples = 0;
+    let tooltip = runtime.build_hover_tooltip("stats", None, &DockSettings::default());
+    assert_eq!(tooltip.lines().count(), 3, "{tooltip}");
+}
+
+#[test]
 fn stats_top_processes_back_off_while_the_flyout_is_closed() {
     // Interval selection: fast while the Stats flyout is open, slow otherwise.
     assert_eq!(

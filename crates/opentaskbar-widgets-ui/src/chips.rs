@@ -1840,34 +1840,31 @@ impl WidgetRuntime {
                 format!("{top} · {bottom}")
             }
             "stats" => {
-                let history = self.stats.cpu_history.as_vec();
-                let avg = if history.is_empty() {
-                    0.0
-                } else {
-                    history.iter().sum::<f32>() / history.len() as f32
-                };
-                let gpu = if gpu_metrics_visible(self.gpu_samples, self.gpu_misses) {
-                    match self.gpu_temp_c {
+                // One metric per line: the dock tooltip surface is a multi-line
+                // DirectWrite layout, and a vertical list scans faster than the
+                // single horizontal line (issue #668).
+                let percent = |value: u32| loc::t_fmt("Percent", &[&value.to_string()]);
+                let mut lines = vec![format!("{} {}", loc::t("StatsUptime"), self.stats_uptime)];
+                lines.push(format!(
+                    "{} {}",
+                    loc::t("StatsCpuShort"),
+                    percent(self.cpu_pct)
+                ));
+                lines.push(format!(
+                    "{} {}",
+                    loc::t("StatsRamShort"),
+                    percent(self.ram_pct)
+                ));
+                if gpu_metrics_visible(self.gpu_samples, self.gpu_misses) {
+                    lines.push(match self.gpu_temp_c {
                         Some(t) => loc::t_fmt(
                             "StatsGpuTooltipWithTemp",
                             &[&self.gpu_pct.to_string(), &t.to_string()],
                         ),
                         None => loc::t_fmt("StatsGpuTooltip", &[&self.gpu_pct.to_string()]),
-                    }
-                } else {
-                    String::new()
-                };
-                loc::t_fmt(
-                    "StatsTooltip",
-                    &[
-                        &self.cpu_pct.to_string(),
-                        &format!("{avg:.0}"),
-                        &self.ram_pct.to_string(),
-                        &gpu,
-                        &loc::t("StatsUptime"),
-                        &self.stats_uptime,
-                    ],
-                )
+                    });
+                }
+                lines.join("\n")
             }
             "dayprogress" => {
                 let (day, _, _, left) = day_progress_metrics();
