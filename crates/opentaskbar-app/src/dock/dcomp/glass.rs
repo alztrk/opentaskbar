@@ -142,6 +142,10 @@ pub(crate) const TOOLTIP_MIN_H_DIPS: f32 = 26.0;
 pub(crate) const TOOLTIP_TEXT_PAD_DIPS: f32 = 11.0;
 pub(crate) const TOOLTIP_V_PAD_DIPS: f32 = 10.0;
 pub(crate) const TOOLTIP_RADIUS_DIPS: f32 = 8.0;
+/// Probe height for measuring a tooltip's text: tall enough that
+/// `DWRITE_TEXT_METRICS` reports every explicit line of a multi-line label
+/// instead of clipping the layout box before the pill height is derived.
+const TOOLTIP_PROBE_H_DIPS: f32 = 4096.0;
 
 impl DcompEngine {
     pub(crate) fn draw_surface(
@@ -943,8 +947,8 @@ impl DcompEngine {
     }
 
     /// Tooltip pill height in DIPs for `text`, from the same DirectWrite
-    /// metrics the in-window surface uses (single line, no wrapping). The dock
-    /// tooltip popup shares it so both renderers agree exactly.
+    /// metrics the in-window surface uses (no wrapping; explicit lines kept).
+    /// The dock tooltip popup shares it so both renderers agree exactly.
     pub(crate) fn tooltip_height_dips(&self, text: &str) -> Option<f32> {
         let wide: Vec<u16> = text.encode_utf16().collect();
         // SAFETY: COM calls on live factory/format; the layout is local.
@@ -953,7 +957,7 @@ impl DcompEngine {
                 &wide,
                 &self.tooltip_format,
                 TOOLTIP_MAX_W_DIPS - TOOLTIP_TEXT_PAD_DIPS * 2.0,
-                28.0,
+                TOOLTIP_PROBE_H_DIPS,
             )
         }
         .ok()?;
@@ -983,7 +987,7 @@ impl DcompEngine {
                 &wide,
                 &self.tooltip_format,
                 TOOLTIP_MAX_W_DIPS - TOOLTIP_TEXT_PAD_DIPS * 2.0,
-                28.0,
+                TOOLTIP_PROBE_H_DIPS,
             )?
         };
         let mut metrics = DWRITE_TEXT_METRICS::default();
