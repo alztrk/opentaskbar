@@ -66,3 +66,68 @@ impl ChipPreviewRenderer for DockChipPreviewRenderer {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opentaskbar_core::settings::WirelessBatteryAppearance as Look;
+    use opentaskbar_ui::chip_spec::{
+        BluetoothChipDevice as Device, WirelessBatterySizeTier as Tier, WirelessChipState as State,
+        bluetooth_chip_width_dips,
+    };
+    use opentaskbar_widgets::telemetry::BluetoothDeviceKind as Kind;
+
+    #[test]
+    fn wireless_appearance_surfaces() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let renderer = DockChipPreviewRenderer::new();
+        let dir = std::env::var_os("OPENTASKBAR_DUMP_WIRELESS").map(std::path::PathBuf::from);
+        if let Some(path) = &dir {
+            std::fs::create_dir_all(path)?;
+        }
+        for dark in [true, false] {
+            let theme = if dark { "dark" } else { "light" };
+            for look in [
+                Look::Classic,
+                Look::Ring,
+                Look::RingPercent,
+                Look::SingleFocus,
+                Look::CompactColumns,
+                Look::FilledCapsule,
+            ] {
+                for shelf in [32, 40, 48, 58] {
+                    if shelf != 48 && look != Look::RingPercent {
+                        continue;
+                    }
+                    let tier = Tier::from_shelf_dips(shelf as f32);
+                    let devices = vec![
+                        Device::simple("mouse", "Mouse", Kind::Mouse, 84, State::Normal),
+                        Device::simple("keyboard", "Keyboard", Kind::Keyboard, 76, State::Charging),
+                        Device::simple("headset", "Headset", Kind::Headphones, 16, State::Low),
+                        Device::simple("pad", "Controller", Kind::Gamepad, 8, State::Critical),
+                    ];
+                    let width = bluetooth_chip_width_dips(look, tier, &devices);
+                    let pixels = renderer.paint_widget_chip(
+                        &WidgetChipSpec::Bluetooth {
+                            appearance: look,
+                            tier,
+                            devices,
+                        },
+                        &ChipPaintData::Live,
+                        width,
+                        (shelf - 8) as f32,
+                        2.0,
+                        dark,
+                        None,
+                        0.0,
+                        ChipChrome::Card,
+                    )?;
+                    assert!(pixels.pixels().any(|p| p[3] != 0));
+                    if let Some(path) = &dir {
+                        pixels.save(path.join(format!("chip-{look:?}-{shelf}-{theme}.png")))?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}

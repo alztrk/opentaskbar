@@ -233,17 +233,40 @@ impl SettingsView {
     }
 
     pub(crate) fn render_widget_preview(&self, id: &'static str) -> AnyElement {
+        self.render_chip_preview(id, id, None)
+    }
+
+    pub(super) fn render_chip_preview(
+        &self,
+        id: &'static str,
+        cache_key: &'static str,
+        appearance: Option<opentaskbar_core::settings::WirelessBatteryAppearance>,
+    ) -> AnyElement {
         let Some(previews) = self.widget_previews.clone() else {
             return div().into_any_element();
         };
         let chip = previews
             .chips
             .borrow_mut()
-            .entry(id)
+            .entry(cache_key)
             .or_insert_with(|| {
                 let settings = &previews.expanded;
                 let profile = opentaskbar_ui::layout::size_profile(settings);
-                let (spec, data) = preview_spec(&self.widget_runtime, id, settings, previews.dark);
+                let (mut spec, data) =
+                    preview_spec(&self.widget_runtime, id, settings, previews.dark);
+                if let (
+                    Some(choice),
+                    WidgetChipSpec::Bluetooth {
+                        appearance,
+                        devices,
+                        tier,
+                    },
+                ) = (appearance, &mut spec)
+                {
+                    *appearance = choice;
+                    *tier = opentaskbar_ui::chip_spec::WirelessBatterySizeTier::Compact;
+                    devices.truncate(2);
+                }
                 let base = self
                     .widget_runtime
                     .widget_width_dips_for_density(id, settings, 1.0);
@@ -252,7 +275,11 @@ impl SettingsView {
                     spec,
                     data,
                     width,
-                    height: profile.cell / previews.fit,
+                    height: if appearance.is_some() {
+                        40.0
+                    } else {
+                        profile.cell / previews.fit
+                    },
                     image: OnceCell::new(),
                 })
             })
@@ -512,17 +539,17 @@ fn with_preview_fixtures(
             use opentaskbar_ui::chip_spec::{BluetoothChipDevice, WirelessChipState};
             devices.push(BluetoothChipDevice::simple(
                 "preview-mouse",
-                "Wireless Mouse",
+                loc::t("WirelessBatterySampleMouse"),
                 widgets::telemetry::BluetoothDeviceKind::Mouse,
                 84,
                 WirelessChipState::Normal,
             ));
             devices.push(BluetoothChipDevice::simple(
                 "preview-bt",
-                "Bluetooth Device",
-                widgets::telemetry::BluetoothDeviceKind::Generic,
-                62,
-                WirelessChipState::Normal,
+                loc::t("WirelessBatterySampleKeyboard"),
+                widgets::telemetry::BluetoothDeviceKind::Keyboard,
+                16,
+                WirelessChipState::Low,
             ));
         }
 

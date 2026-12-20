@@ -600,8 +600,97 @@ impl SettingsView {
             "bluetoothbattery" => {
                 // Typed field is the single authority for the ignored list
                 // (legacy `extra` copies are retired on load).
+                use opentaskbar_core::settings::WirelessBatteryAppearance as Look;
+                let mut picker = div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .gap_2()
+                    .child(loc::t("WirelessBatteryAppearance"));
+                for pair in [
+                    [
+                        (
+                            Look::Classic,
+                            "WirelessBatteryClassic",
+                            loc::t("WirelessBatteryClassic"),
+                        ),
+                        (
+                            Look::Ring,
+                            "WirelessBatteryRing",
+                            loc::t("WirelessBatteryRing"),
+                        ),
+                    ],
+                    [
+                        (
+                            Look::RingPercent,
+                            "WirelessBatteryRingPercent",
+                            loc::t("WirelessBatteryRingPercent"),
+                        ),
+                        (
+                            Look::SingleFocus,
+                            "WirelessBatterySingleFocus",
+                            loc::t("WirelessBatterySingleFocus"),
+                        ),
+                    ],
+                    [
+                        (
+                            Look::CompactColumns,
+                            "WirelessBatteryCompactColumns",
+                            loc::t("WirelessBatteryCompactColumns"),
+                        ),
+                        (
+                            Look::FilledCapsule,
+                            "WirelessBatteryFilledCapsule",
+                            loc::t("WirelessBatteryFilledCapsule"),
+                        ),
+                    ],
+                ] {
+                    let mut row = div().flex().w_full().gap_2();
+                    for (choice, key, label) in pair {
+                        let selected = self.settings.wireless_battery_appearance == choice
+                            || (choice == Look::Classic
+                                && self.settings.wireless_battery_appearance == Look::Unknown);
+                        row = row.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .items_center()
+                                .p_1()
+                                .gap_1()
+                                .rounded_md()
+                                .border_1()
+                                .border_color(rgba(if selected { t.accent } else { t.border }))
+                                .bg(rgba(if selected { t.accent_soft } else { t.surface }))
+                                .child(self.render_chip_preview(
+                                    "bluetoothbattery",
+                                    key,
+                                    Some(choice),
+                                ))
+                                .child(button_with_state(
+                                    key,
+                                    t,
+                                    label,
+                                    if selected {
+                                        ButtonVariant::Primary
+                                    } else {
+                                        ButtonVariant::Secondary
+                                    },
+                                    true,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.settings.wireless_battery_appearance = choice;
+                                        this.auto_save(cx);
+                                        cx.notify();
+                                    }),
+                                )),
+                        );
+                    }
+                    picker = picker.child(row);
+                }
                 let ignored_count = self.settings.ignored_wireless_devices.len();
                 vec![
+                    picker.into_any_element(),
                     self.setting_row(
                         Some("WirelessBatteryLowThreshold"),
                         t,
@@ -689,10 +778,13 @@ impl SettingsView {
                             if ignored_count > 0 {
                                 loc::t_fmt(
                                     "RestoreIgnoredCount",
-                                    &[&loc::t("Restore"), &ignored_count.to_string()],
+                                    &[
+                                        &loc::t("WirelessBatteryRestoreAction"),
+                                        &ignored_count.to_string(),
+                                    ],
                                 )
                             } else {
-                                loc::t("Restore")
+                                loc::t("WirelessBatteryRestoreAction")
                             },
                             ButtonVariant::Secondary,
                             ignored_count > 0,
