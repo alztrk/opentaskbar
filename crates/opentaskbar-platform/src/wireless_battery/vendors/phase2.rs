@@ -21,6 +21,7 @@ pub mod evision;
 pub mod flydigi;
 pub mod gamesir;
 pub mod ichip;
+pub mod ikbc;
 pub mod keychron;
 pub mod leadjoy;
 pub mod mchose;
@@ -201,6 +202,7 @@ pub fn is_phase2_reserved_collection(device: &HidDevice) -> bool {
         || cherry::is_cherry_reserved_device(device)
         || dark_project::is_dark_project_reserved_device(device)
         || ichip::is_ichip_collection(device)
+        || ikbc::is_ikbc_collection(device)
 }
 
 /// Probes Phase 2 controller families (called from `probe_gamepad_hid`).
@@ -265,6 +267,7 @@ pub(crate) fn probe_phase2_keyboards(
     result.extend(cherry::probe_cherry(devices, cancel, budget, seen));
     result.extend(dark_project::probe_dark_project(devices, cancel, budget, seen));
     result.extend(ichip::probe_ichip(devices, cancel, budget, seen));
+    result.extend(ikbc::probe_ikbc(devices, cancel, budget, seen));
     result
 }
 
@@ -297,4 +300,5 @@ pub fn append_phase2_diagnostics(
     cherry::format_diagnostics(device, probe);
     dark_project::format_diagnostics(device, probe);
     ichip::format_diagnostics(device, probe);
+    ikbc::format_diagnostics(device, probe);
 }
