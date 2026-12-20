@@ -3,6 +3,7 @@
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
 #![allow(clippy::map_unwrap_or, clippy::struct_excessive_bools)]
 use crate::dock::sync::TrayValidationState;
+use crate::dock::vsync::VsyncRegistration;
 use crate::dock::*;
 use opentaskbar_core::settings::{DockShellStyle, GlassRimStyle};
 use std::cell::RefCell;
@@ -1541,6 +1542,9 @@ pub struct DockState {
     pub(crate) tick_pending: Arc<AtomicBool>,
     pub(crate) shutdown: Arc<AtomicBool>,
     pub(crate) target_fps: Arc<AtomicU32>,
+    /// Membership in the process-wide VSync producer. Dropping it unregisters
+    /// this dock and joins the producer when it was the last one.
+    pub(crate) vsync_registration: Option<VsyncRegistration>,
 }
 
 impl DockState {
@@ -2202,6 +2206,7 @@ impl DockState {
             tick_pending,
             shutdown,
             target_fps,
+            vsync_registration: None,
         };
         // Startup takes the same themed path as a live reload (OLED inputs, theme-pack
         // pill/indicator/radius tokens); it ends with `rebuild_visual_tree`.
@@ -2219,7 +2224,7 @@ impl DockState {
         state.sync_window_bounds();
         state.request_missing_icons();
         state.update_visuals();
-        state.spawn_vsync_thread();
+        state.register_vsync_target();
         Ok(state)
     }
 

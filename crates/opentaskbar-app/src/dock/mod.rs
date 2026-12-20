@@ -53,7 +53,7 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, HANDLE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows_sys::Win32::Graphics::Dwm::{
-    DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmFlush, DwmGetWindowAttribute,
+    DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
     MONITOR_DEFAULTTONEAREST, MonitorFromPoint, MonitorFromWindow, ScreenToClient,
@@ -166,6 +166,7 @@ mod slots;
 mod stacks;
 mod state;
 mod sync;
+mod vsync;
 mod wake_scheduler;
 pub(crate) mod widget_drag_ghost;
 mod widget_overflow;

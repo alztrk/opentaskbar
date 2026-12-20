@@ -137,89 +137,16 @@ impl DockState {
         self.wakes.arm(self.hwnd as HWND, TIMER_SCHEDULER);
     }
 
-    pub(crate) fn spawn_vsync_thread(&self) {
-        let hwnd_val = self.hwnd;
-        let signal = self.anim_signal.clone();
-        let tick_pending = self.tick_pending.clone();
-        let shutdown = self.shutdown.clone();
-        let target_fps = self.target_fps.clone();
-        std::thread::Builder::new()
-            .name("dock-vsync".to_owned())
-            // The parked worker only sleeps, parks on the condvar and posts ticks:
-            // a compact 256 KiB stack keeps its reserved address space (and peak
-            // commit) a fraction of the 2 MiB default.
-            .stack_size(256 * 1024)
-            .spawn(move || {
-                let (lock, cvar) = &*signal;
-                // Last time a VSync tick was actually posted. If `tick_pending`
-                // stays set without the window processing it (a modal message
-                // loop removed it, or the post was lost), the producer would
-                // otherwise stall forever and freeze every animation.
-                let mut last_post = Instant::now();
-                loop {
-                    {
-                        let mut active = lock.lock().unwrap_or_else(|e| e.into_inner());
-                        while !*active && !shutdown.load(Ordering::Relaxed) {
-                            active = cvar.wait(active).unwrap_or_else(|e| e.into_inner());
-                        }
-                        drop(active);
-                    }
-                    if shutdown.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    let fps = target_fps.load(Ordering::Relaxed);
-                    if fps == 0 {
-                        let flush_start = Instant::now();
-                        let hr = unsafe { DwmFlush() };
-                        // If DwmFlush fails (e.g. DWM composition unavailable, RDP/VM,
-                        // secure desktop) or returns immediately without waiting for VBlank,
-                        // sleep one frame interval so this thread never spins at 100% of a core.
-                        if hr != 0 || flush_start.elapsed() < Duration::from_millis(2) {
-                            std::thread::sleep(Duration::from_millis(16));
-                        }
-                    } else {
-                        std::thread::sleep(Duration::from_nanos(
-                            1_000_000_000u64 / u64::from(fps.max(15)),
-                        ));
-                    }
-                    if shutdown.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    // Animation may have been paused while we slept; do not post
-                    // a VSYNC tick into a window that no longer needs frames.
-                    {
-                        let (lock, _) = &*signal;
-                        if !*lock
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        {
-                            continue;
-                        }
-                    }
-                    if !tick_pending.swap(true, Ordering::AcqRel) {
-                        let posted = unsafe { PostMessageW(hwnd_val as HWND, WM_APP_VSYNC, 0, 0) };
-                        if posted == 0 {
-                            tick_pending.store(false, Ordering::Release);
-                        } else {
-                            last_post = Instant::now();
-                        }
-                    } else if last_post.elapsed() > Duration::from_millis(120) {
-                        // The pending tick never reached the window. Force a new
-                        // one so a lost message cannot freeze the animation loop.
-                        tick_pending.store(false, Ordering::Release);
-                        if !tick_pending.swap(true, Ordering::AcqRel) {
-                            let posted =
-                                unsafe { PostMessageW(hwnd_val as HWND, WM_APP_VSYNC, 0, 0) };
-                            if posted == 0 {
-                                tick_pending.store(false, Ordering::Release);
-                            } else {
-                                last_post = Instant::now();
-                            }
-                        }
-                    }
-                }
-            })
-            .ok();
+    /// Registers this dock with the process-wide VSync producer, which serves
+    /// every dock window from one frame clock and one 256 KiB thread.
+    pub(crate) fn register_vsync_target(&mut self) {
+        self.vsync_registration = Some(super::vsync::register(
+            self.hwnd,
+            Arc::clone(&self.anim_signal),
+            Arc::clone(&self.tick_pending),
+            Arc::clone(&self.target_fps),
+            Arc::clone(&self.shutdown),
+        ));
     }
 
     pub(crate) fn is_animating(&self) -> bool {
@@ -235,6 +162,9 @@ impl DockState {
             drop(guard);
             if active {
                 cvar.notify_one();
+                if let Some(registration) = &self.vsync_registration {
+                    registration.wake();
+                }
             }
         }
     }

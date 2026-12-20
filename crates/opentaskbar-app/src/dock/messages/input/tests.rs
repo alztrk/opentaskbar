@@ -219,8 +219,8 @@ fn start_press_avoids_sync_process_scan_and_capture_loss_clears_pressed_shell() 
         "WM_CAPTURECHANGED must clear pressed_shell so shell press animations cannot spin forever"
     );
 
-    let visual = include_str!("../../visual.rs");
-    let vsync = visual
+    let producer = include_str!("../../vsync.rs");
+    let vsync = producer
         .split("let hr = unsafe { DwmFlush() };")
         .nth(1)
         .expect("DwmFlush check in dock-vsync");
