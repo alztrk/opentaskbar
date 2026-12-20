@@ -40,6 +40,8 @@ used as decoration instead of meaning.
 | Core closed-form spring motion engine (`MotionChannel`, `MotionPreset`, `Curve`) | `crates/opentaskbar-ui/src/motion.rs` |
 | Shared FPS / refresh-rate capping (`target_fps_for_hz`, consumed by Dock and Dynamic Island) | `crates/opentaskbar-app/src/dock/metrics.rs` |
 | Dynamic Island single view mode (`IslandViewMode`, `derive_view_mode`) | `crates/opentaskbar-app/src/dock/dynamic_island/model.rs` |
+| Dynamic Island UIA/MSAA bridge (pooled child `BUTTON`s driven by `view_mode()`) | `crates/opentaskbar-app/src/dock/dynamic_island/accessible.rs` |
+| Localization catalogs (15 lazy `Arc<Catalog>` locales, `substitute_placeholders`) | `crates/opentaskbar-core/src/i18n.rs` |
 | Windows accent/neutral palette layer | `crates/opentaskbar-design/src/windows_palette.rs` |
 | Theme layers, snapshot, surface roles, transition engine | `crates/opentaskbar-design/src/theme.rs` |
 | Theme pack discovery, install, import/export | `crates/opentaskbar-design/src/theme_packs.rs` |

@@ -340,7 +340,10 @@ impl DynamicIslandWindow {
                 if let Some(rect) = header.expand {
                     push(
                         AccessibleTarget::Header(IslandButton::Expand),
-                        if self.island.expanded {
+                        if matches!(
+                            self.view_mode(),
+                            IslandViewMode::Expanded | IslandViewMode::Maximized
+                        ) {
                             AccessibleName::Collapse
                         } else {
                             AccessibleName::Expand

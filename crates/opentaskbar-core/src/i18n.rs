@@ -302,6 +302,9 @@ pub fn key_count(culture: &str) -> usize {
 /// Inserted argument text is never rescanned, so an argument containing `"{1}"` (or a template
 /// with `{10}` and more) keeps its literal value.
 pub fn substitute_placeholders(template: &str, args: &[&str]) -> String {
+    if args.is_empty() {
+        return template.to_owned();
+    }
     let mut result = String::with_capacity(template.len() + args.len() * 8);
     let mut rest = template;
     while let Some(start) = rest.find('{') {

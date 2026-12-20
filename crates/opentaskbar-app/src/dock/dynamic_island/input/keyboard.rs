@@ -26,7 +26,7 @@ impl DynamicIslandWindow {
     /// the no-activate island.
     pub(crate) fn handle_key(&mut self, vk: u16) {
         let page = self.current_page;
-        let expanded = self.island.expanded;
+        let view_mode = self.view_mode();
         let pinned = self.pinned;
         let overlay_button = self.hovered_action;
         self.handle_key_inner(vk);
@@ -38,7 +38,7 @@ impl DynamicIslandWindow {
                 AccessibleTarget::Header(IslandButton::Dot(page)),
             );
         }
-        if self.island.expanded != expanded {
+        if self.view_mode() != view_mode {
             self.accessible.announce_focus(
                 self.hwnd as HWND,
                 AccessibleTarget::Header(IslandButton::Expand),

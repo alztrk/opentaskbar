@@ -79,6 +79,7 @@ fn substitution_does_not_rescan_inserted_arguments() {
         substitute_placeholders("{0} {x} {{2}", &["A"]),
         "A {x} {{2}"
     );
+    assert_eq!(substitute_placeholders("plain {0}", &[]), "plain {0}");
 }
 
 #[test]
