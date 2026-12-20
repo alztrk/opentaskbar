@@ -200,8 +200,20 @@ pub(crate) fn prepare_shutdown(reason: ShutdownReason) {
     }
     if first_request {
         opentaskbar_core::log::info(format!("Dock shutdown requested: {reason}."));
+        // Forensic breadcrumb, written once per shutdown and removed only after
+        // the native taskbar has been restored. If the process is terminated by
+        // the deadline (or crashes) before restoration, the next start reports
+        // the unfinished reason instead of leaving the user with a hidden
+        // taskbar and no diagnosis. One small file write, never per frame.
+        let _ = std::fs::write(
+            opentaskbar_core::paths::journal_path(SHUTDOWN_MARKER),
+            reason.to_string(),
+        );
     }
 }
+
+/// Marks a shutdown that has not yet restored the native taskbar.
+pub const SHUTDOWN_MARKER: &str = "shutdown-in-progress.txt";
 
 /// Monitor that owns the active Win tap: foreground window's monitor, falling
 /// back to the cursor's monitor when no foreground window exists.
