@@ -53,6 +53,10 @@ pub(crate) fn is_remote_session() -> bool {
 pub const SETTINGS_WINDOW_PROP: &str = "OpenTaskbarSettingsWindow";
 /// Per-session named mutex owned by the running `--settings` process.
 pub const SETTINGS_MUTEX_NAME: &str = r"Local\OpenTaskbar.SettingsWindow";
+/// Serializes fallback openers when the primary mutex owner has no window: at
+/// most one extra Settings process is created, and concurrent launches wait for
+/// its window instead of opening more.
+pub const SETTINGS_FALLBACK_MUTEX_NAME: &str = r"Local\OpenTaskbar.SettingsWindow.Fallback";
 /// `SetWindowSubclass` id for the non-client subclass.
 pub const NC_SUBCLASS_ID: usize = 0x4F54_4E43; // "OTNC"
 /// Private message (WM_APP range; GPUI only uses WM_USER-based ids) that re-runs
@@ -782,6 +786,9 @@ fn focus_existing_settings_window_with_deep_link(forward: Option<&DeepLink>) -> 
 /// Per-session ownership of the Settings window, held for the `--settings` process lifetime.
 pub struct SettingsInstanceLock {
     _handle: isize,
+    /// Held only by the process that opened a window while the primary owner
+    /// had none; released with the process.
+    _fallback: isize,
 }
 
 /// Acquires the Settings single-instance lock. `None` means another `--settings` process
@@ -800,11 +807,17 @@ pub fn acquire_settings_instance(forward: Option<&DeepLink>) -> Option<SettingsI
         return if focus_existing_settings_window_with_deep_link(forward) {
             None
         } else {
-            Some(SettingsInstanceLock { _handle: 0 })
+            Some(SettingsInstanceLock {
+                _handle: 0,
+                _fallback: 0,
+            })
         };
     }
     if !already_exists {
-        return Some(SettingsInstanceLock { _handle: handle });
+        return Some(SettingsInstanceLock {
+            _handle: handle,
+            _fallback: 0,
+        });
     }
     for _ in 0..30 {
         if focus_existing_settings_window_with_deep_link(forward) {
@@ -814,13 +827,35 @@ pub fn acquire_settings_instance(forward: Option<&DeepLink>) -> Option<SettingsI
     }
     // The mutex owner never produced a Settings window (stuck startup or an
     // unrelated GPUI process that acquired the mutex). Swallowing the launch
-    // would make Settings unreachable, so proceed as a second instance
-    // instead of exiting silently. The stale owner is not killed.
+    // would make Settings unreachable, so one fallback instance is opened. The
+    // stale owner is not killed.
+    let fallback_name = wide(SETTINGS_FALLBACK_MUTEX_NAME);
+    // SAFETY: named mutex with a NUL-terminated name; kept for this process lifetime.
+    let (fallback, fallback_exists) = unsafe {
+        let handle = create_mutex_w(std::ptr::null(), 0, fallback_name.as_ptr());
+        (handle, GetLastError() == ERROR_ALREADY_EXISTS)
+    };
+    if fallback != 0 && fallback_exists {
+        // Another launch is already opening the fallback window: wait for it
+        // and forward instead of creating a second Settings process.
+        for _ in 0..50 {
+            if focus_existing_settings_window_with_deep_link(forward) {
+                return None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        opentaskbar_core::log::warn(
+            "Settings: a fallback opener exists but no window appeared; giving up",
+        );
+        return None;
+    }
     opentaskbar_core::log::warn(
-        "Settings: the single-instance owner has no Settings window after 3 s; opening a new one",
+        "Settings: the single-instance owner has no Settings window after 3 s; opening a fallback",
     );
-    // Keep the handle open for this process lifetime, like the owner does.
-    Some(SettingsInstanceLock { _handle: handle })
+    Some(SettingsInstanceLock {
+        _handle: handle,
+        _fallback: fallback,
+    })
 }
 
 fn work_area_from_monitor_info(
