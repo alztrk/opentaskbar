@@ -30,6 +30,7 @@ const HIDPP10_GET_REGISTER: u8 = 0x81;
 const HIDPP10_REG_BATTERY_STATUS: u8 = 0x07;
 const HIDPP10_REG_BATTERY_MILEAGE: u8 = 0x0D;
 const HIDPP_ERR_INVALID_SUBID: u8 = 0x01;
+const HIDPP_ERR_OUT_OF_RANGE: u8 = 0x04;
 const HIDPP_ERR_UNKNOWN_DEVICE: u8 = 0x08;
 const HIDPP_ERR_RESOURCE_OFFLINE: u8 = 0x09;
 
@@ -700,6 +701,7 @@ fn hidpp_transact_v2(
 
 fn hidpp_ping_slot(
     io: &mut dyn HidppIo,
+    pid: u16,
     device_index: u8,
     is_receiver: bool,
     budget: &Budget,
@@ -719,20 +721,23 @@ fn hidpp_ping_slot(
         return PingOutcome::Offline;
     };
     if let Some(err) = hidpp_error_code(&reply, device_index, 0x00, req[3]) {
+        // Wire addendum §3.1: 0x01 -> HID++ 1.0, 0x04/0x09 -> offline/out of range,
+        // 0x08 -> no device at index (on direct USB non-C0A9, retry idx 0x00).
         return match err {
-            HIDPP_ERR_RESOURCE_OFFLINE => PingOutcome::Offline,
+            HIDPP_ERR_OUT_OF_RANGE | HIDPP_ERR_RESOURCE_OFFLINE => PingOutcome::Offline,
             HIDPP_ERR_INVALID_SUBID => PingOutcome::Hidpp10(device_index),
             HIDPP_ERR_UNKNOWN_DEVICE => {
-                if !is_receiver && device_index == 0xFF {
+                if !is_receiver && pid != HIDPP_SUPERSTRIKE_USB_PID && device_index == 0xFF {
                     PingOutcome::DirectUsbFallback00
                 } else {
-                    PingOutcome::Hidpp10(device_index)
+                    PingOutcome::Offline
                 }
             }
             _ => PingOutcome::Offline,
         };
     }
-    if reply.len() >= 7 && reply[6] == HIDPP_PING_DATA {
+    // Wire addendum §3.1: ping 0x0000 fn 1 accepts either 0x00 or 0xAA at reply[6].
+    if reply.len() >= 7 && matches!(reply[6], 0x00 | HIDPP_PING_DATA) {
         let major = reply[4];
         if major >= 2 {
             PingOutcome::Hidpp20
@@ -955,7 +960,10 @@ fn hidpp10_query_battery(
                 return Some(parsed);
             }
         }
-        Err(Some(HIDPP_ERR_RESOURCE_OFFLINE | HIDPP_ERR_UNKNOWN_DEVICE) | None) => {
+        Err(
+            Some(HIDPP_ERR_OUT_OF_RANGE | HIDPP_ERR_RESOURCE_OFFLINE | HIDPP_ERR_UNKNOWN_DEVICE)
+            | None,
+        ) => {
             return None;
         }
         Err(Some(_)) => {}
@@ -1100,7 +1108,7 @@ fn probe_logitech_group_with_io(
         if seen.contains(&(receiver_key.clone(), slot)) {
             continue;
         }
-        let outcome = hidpp_ping_slot(io, slot, is_receiver, budget, cancel);
+        let outcome = hidpp_ping_slot(io, primary.pid, slot, is_receiver, budget, cancel);
         match outcome {
             PingOutcome::Offline => {}
             PingOutcome::Hidpp10(idx) => {
@@ -1781,5 +1789,47 @@ mod tests {
             ),
             Some((-1.0, true))
         );
+    }
+
+    #[test]
+    fn wire_31_ping_zero_byte_err_04_receiver_08_and_c0a9_no_hidpp10_fallback() {
+        let budget = Budget::new(2000);
+        let cancel = AtomicBool::new(false);
+
+        // Ping reply with 0x00 at reply[6] (instead of 0xAA) is accepted per wire §3.1.
+        let mut io_zero_ping = MockHidppIo {
+            has_long: true,
+            has_short: true,
+            sent: Vec::new(),
+            handler: Box::new(|req: &[u8]| {
+                let mut r = vec![0u8; 20];
+                r[..7].copy_from_slice(&[0x11, req[1], 0x00, req[3], 0x04, 0x02, 0x00]);
+                vec![r]
+            }),
+        };
+        assert_eq!(
+            hidpp_ping_slot(&mut io_zero_ping, 0xC548, 0x01, true, &budget, &cancel),
+            PingOutcome::Hidpp20
+        );
+
+        // Error 0x04 -> Offline; receiver error 0x08 -> Offline; C0A9 error 0x08 -> Offline (no idx 0 fallback)
+        for (err_code, pid, is_rx, idx) in [
+            (0x04u8, 0xC548u16, true, 0x02u8),
+            (0x08, 0xC548, true, 0x03),
+            (0x08, HIDPP_SUPERSTRIKE_USB_PID, false, 0xFF),
+        ] {
+            let mut io_err = MockHidppIo {
+                has_long: true,
+                has_short: true,
+                sent: Vec::new(),
+                handler: Box::new(move |req: &[u8]| {
+                    vec![vec![0x10, req[1], 0x8F, req[2], req[3], err_code, 0x00]]
+                }),
+            };
+            assert_eq!(
+                hidpp_ping_slot(&mut io_err, pid, idx, is_rx, &budget, &cancel),
+                PingOutcome::Offline
+            );
+        }
     }
 }
