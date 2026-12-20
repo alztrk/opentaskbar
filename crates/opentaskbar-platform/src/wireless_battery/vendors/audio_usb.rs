@@ -14,6 +14,12 @@ pub fn usb_audio_diagnostic_match(
     if sony_audio_profile(d.vid, d.pid).is_some() {
         return Some(("SonyAudio", sony_audio_collection_match(d)));
     }
+    if jbl_audio_profile(d.vid, d.pid).is_some() {
+        return Some((
+            "JblAudio",
+            jbl_audio_collection_match(d).map(jbl_audio_diagnostic_label),
+        ));
+    }
     None
 }
 
@@ -34,4 +40,5 @@ pub fn probe_usb_audio_headsets_with_emit(
     }
     let budget = Budget::new(950);
     probe_sony_audio_with_emit(devices, &budget, cancel, policy, emit);
+    probe_jbl_audio_with_emit(devices, &budget, cancel, policy, emit);
 }
