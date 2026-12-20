@@ -156,6 +156,41 @@ pub const TIMER_WAVEFORM: usize = 8;
 pub const TIMER_TRANSITION: usize = 10;
 /// ~30 Hz atmospheric particle/sky layer for Weather & Clock when visible and animated.
 pub const TIMER_ATMOSPHERE: usize = 11;
+/// Height multiplier for the functional Maximized host state relative to Expanded.
+pub const MAXIMIZED_HEIGHT_FACTOR: f32 = 1.45;
+/// Minimum DIP height of the functional Maximized host state when monitor space allows.
+pub const MAXIMIZED_HEIGHT_MIN_DIPS: f32 = 340.0;
+/// Bottom/top safety inset reserved when clamping Maximized height to a monitor.
+pub const MAXIMIZED_MARGIN_DIPS: f32 = 24.0;
+
+/// Returns the spring tuning for `Expanded <-> Maximized` transitions using the
+/// shared core `opentaskbar_ui::motion` engine.
+#[must_use]
+pub const fn maximize_spring_params() -> opentaskbar_ui::motion::ScalarSpringParams {
+    opentaskbar_ui::motion::MotionPreset::Fluid.spring(0.0, 1.05, 0.002, 0.01)
+}
+
+/// Computes the functional Maximized host height in DIPs, safely clamped to the
+/// monitor's logical height minus `MAXIMIZED_MARGIN_DIPS` across mixed DPIs.
+#[must_use]
+pub fn maximized_height_dips(base_expanded_h: f32, monitor_h_px: i32, dpi: f32) -> f32 {
+    let base = if base_expanded_h.is_finite() {
+        base_expanded_h.max(COMPACT_HEIGHT_DIPS)
+    } else {
+        island_geo::EXPANDED_HEIGHT_DIPS
+    };
+    let scale = if dpi.is_finite() && dpi > 0.0 {
+        dpi
+    } else {
+        1.0
+    };
+    let desired = (base * MAXIMIZED_HEIGHT_FACTOR).max(MAXIMIZED_HEIGHT_MIN_DIPS);
+    if monitor_h_px <= 0 {
+        return desired;
+    }
+    let available = ((monitor_h_px as f32) / scale - MAXIMIZED_MARGIN_DIPS * 2.0).max(base);
+    desired.min(available)
+}
 /// Timers paused on modal flyout entry / session suspend and killed on destroy.
 /// `TIMER_VISIBILITY` is managed separately because it stays armed while a modal
 /// flyout runs only to be killed explicitly on `suspend` and `destroy`.

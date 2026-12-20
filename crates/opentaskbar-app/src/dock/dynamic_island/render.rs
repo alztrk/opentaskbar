@@ -272,6 +272,12 @@ impl DynamicIslandWindow {
             minimal_text: None,
             minimal_is_lyric: false,
             morph_anim: None,
+            maximized: false,
+            maximize_motion: opentaskbar_ui::motion::MotionChannel::new(
+                0.0,
+                maximize_spring_params(),
+            ),
+            maximize_last_tick: None,
             detail_transition: None,
             accessible: AccessibleElements::default(),
         });
@@ -590,20 +596,26 @@ impl DynamicIslandWindow {
         match self.current_presentation() {
             Presentation::Full => {
                 if self.island.expanded {
-                    if let Some((_, _, card)) = self.active_system_card() {
+                    let base = if let Some((_, _, card)) = self.active_system_card() {
                         let available = self.monitor.height() as f32 / self.dpi();
-                        return card_kit::system_card_height(card, self.detail_bottom_inset())
-                            .min(available.max(COMPACT_HEIGHT_DIPS));
+                        card_kit::system_card_height(card, self.detail_bottom_inset())
+                            .min(available.max(COMPACT_HEIGHT_DIPS))
+                    } else if let Some(height) = self.measured_height() {
+                        height
+                    } else {
+                        expanded_detail_height(
+                            self.current_widget_id(),
+                            self.width_dips,
+                            self.detail_bottom_inset(),
+                            self.clock_selected_day.is_some(),
+                        )
+                    };
+                    if self.maximized || self.maximize_motion.active {
+                        let target = maximized_height_dips(base, self.monitor.height(), self.dpi());
+                        let t = self.maximize_motion.value.clamp(0.0, 1.05);
+                        return (base + (target - base) * t).max(base);
                     }
-                    if let Some(height) = self.measured_height() {
-                        return height;
-                    }
-                    expanded_detail_height(
-                        self.current_widget_id(),
-                        self.width_dips,
-                        self.detail_bottom_inset(),
-                        self.clock_selected_day.is_some(),
-                    )
+                    base
                 } else {
                     policy::island_height_dips(false)
                 }

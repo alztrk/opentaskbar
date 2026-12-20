@@ -506,4 +506,98 @@ mod page_sync_tests {
             "DI-03 bench: pack_strip_pages+widget_focus_position+header_layout avg={elapsed_us:.2} us/iter ({iters} iters, 16 widgets)"
         );
     }
+
+    #[test]
+    fn maximized_height_respects_mixed_dpi_and_monitor_bounds() {
+        // 1080p at 100% DPI: 246 * 1.45 = 356.7 DIP fits comfortably.
+        let h_100 = maximized_height_dips(246.0, 1080, 1.0);
+        assert!((h_100 - 356.7).abs() < 0.1, "got {h_100}");
+        // 1080p at 200% DPI: logical height = 540 DIP, minus 48 = 492 DIP -> fits.
+        let h_200 = maximized_height_dips(246.0, 1080, 2.0);
+        assert!((h_200 - 356.7).abs() < 0.1, "got {h_200}");
+        // 1080p at 300% DPI: logical height = 360 DIP, minus 48 = 312 DIP -> clamped.
+        let h_300 = maximized_height_dips(246.0, 1080, 3.0);
+        assert!((h_300 - 312.0).abs() < 0.1, "got {h_300}");
+        // Non-finite inputs stay safe and bounded.
+        assert!(maximized_height_dips(f32::NAN, 1080, f32::NAN).is_finite());
+        // Spring tuning comes from the active core motion engine.
+        let mut ch = opentaskbar_ui::motion::MotionChannel::new(0.0, maximize_spring_params());
+        ch.aim(1.0, true);
+        assert!(ch.active);
+        let _ = ch.step(1.0 / 60.0);
+        assert!(ch.value > 0.0 && ch.value <= 1.05);
+    }
+
+    #[test]
+    fn di04_release_latency_percentiles() {
+        fn percentiles(mut samples: Vec<f64>) -> (f64, f64, f64) {
+            samples.sort_by(f64::total_cmp);
+            let n = samples.len();
+            let p = |q: f64| samples[((n - 1) as f64 * q).round() as usize];
+            (p(0.50), p(0.95), p(0.99))
+        }
+
+        let ids: Vec<String> = (0..16).map(|i| format!("widget_{i}")).collect();
+        let widths: [f32; 16] = [
+            120.0, 148.0, 196.0, 112.0, 116.0, 120.0, 114.0, 156.0, 96.0, 136.0, 244.0, 84.0,
+            104.0, 140.0, 184.0, 216.0,
+        ];
+        let iters = 1_000_usize;
+
+        let mut layout_us = Vec::with_capacity(iters);
+        let mut hittest_us = Vec::with_capacity(iters);
+        let mut event_us = Vec::with_capacity(iters);
+        let mut spring_us = Vec::with_capacity(iters);
+        let mut sizing_us = Vec::with_capacity(iters);
+
+        let header = island_header_layout_for_height(540.0, 50.0, 246.0, 4, 1, true, true);
+        let mut spring = opentaskbar_ui::motion::MotionChannel::new(0.0, maximize_spring_params());
+        spring.aim(1.0, true);
+
+        for i in 0..iters {
+            let t = std::time::Instant::now();
+            let groups = pack_strip_pages(&widths, 540.0, 6.0);
+            let _h =
+                island_header_layout_for_height(540.0, 50.0, 246.0, groups.len(), 1, true, true);
+            layout_us.push(t.elapsed().as_secs_f64() * 1_000_000.0);
+
+            let t = std::time::Instant::now();
+            let px = (i % 540) as f32;
+            let py = (i % 246) as f32;
+            let _hit = header
+                .expand
+                .is_some_and(|r| px >= r.0 && px <= r.2 && py >= r.1 && py <= r.3)
+                || header
+                    .pin
+                    .is_some_and(|r| px >= r.0 && px <= r.2 && py >= r.1 && py <= r.3);
+            hittest_us.push(t.elapsed().as_secs_f64() * 1_000_000.0);
+
+            let t = std::time::Instant::now();
+            let _act = island_chip_expand_action(i % 2 == 0, 0, i % 3);
+            let _pos = widget_focus_position(&ids, &groups, "widget_10");
+            event_us.push(t.elapsed().as_secs_f64() * 1_000_000.0);
+
+            let t = std::time::Instant::now();
+            if !spring.active {
+                let target = if spring.value > 0.5 { 0.0 } else { 1.0 };
+                spring.aim(target, true);
+            }
+            let _ = spring.step(1.0 / 60.0);
+            spring_us.push(t.elapsed().as_secs_f64() * 1_000_000.0);
+
+            let t = std::time::Instant::now();
+            let dpi = [1.0_f32, 1.25, 1.5, 2.0, 3.0][i % 5];
+            let _sz = maximized_height_dips(246.0, 1080, dpi);
+            sizing_us.push(t.elapsed().as_secs_f64() * 1_000_000.0);
+        }
+
+        let (lp50, lp95, lp99) = percentiles(layout_us);
+        let (hp50, hp95, hp99) = percentiles(hittest_us);
+        let (ep50, ep95, ep99) = percentiles(event_us);
+        let (sp50, sp95, sp99) = percentiles(spring_us);
+        let (zp50, zp95, zp99) = percentiles(sizing_us);
+        eprintln!(
+            "DI-04 latency us (n={iters}): layout p50={lp50:.2} p95={lp95:.2} p99={lp99:.2} | hittest p50={hp50:.2} p95={hp95:.2} p99={hp99:.2} | event p50={ep50:.2} p95={ep95:.2} p99={ep99:.2} | spring p50={sp50:.2} p95={sp95:.2} p99={sp99:.2} | sizing p50={zp50:.2} p95={zp95:.2} p99={zp99:.2}"
+        );
+    }
 }

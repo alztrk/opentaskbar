@@ -354,6 +354,15 @@ pub enum Presentation {
     Overlay,
 }
 
+/// Mutually exclusive view mode of the unified Dynamic Island widget host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IslandViewMode {
+    Minimized,
+    Compact,
+    Expanded,
+    Maximized,
+}
+
 impl Drop for DynamicIslandManager {
     fn drop(&mut self) {
         self.destroy_all();
@@ -530,8 +539,14 @@ pub struct DynamicIslandWindow {
     pub(crate) waveform_timer: bool,
     pub(crate) minimal_text: Option<String>,
     pub(crate) minimal_is_lyric: bool,
-    /// Active expand/collapse (maximize/minimize) morph animation `(start, expanding)`.
+    /// Active expand/collapse morph animation `(start, expanding)`.
     pub(crate) morph_anim: Option<(Instant, bool)>,
+    /// Functional maximized state inside the single Dynamic Island host.
+    pub(crate) maximized: bool,
+    /// Spring progress (`0.0` = Expanded, `1.0` = Maximized) driven by the
+    /// shared `opentaskbar_ui::motion` core engine.
+    pub(crate) maximize_motion: opentaskbar_ui::motion::MotionChannel,
+    pub(crate) maximize_last_tick: Option<Instant>,
     /// Active expanded page/slot transition `(start, direction)`: the detail
     /// card slides in from the navigation direction while fading in.
     pub(crate) detail_transition: Option<(Instant, i32)>,

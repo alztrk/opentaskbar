@@ -978,8 +978,30 @@ impl DynamicIslandWindow {
             let (sx, sy, alpha) = morph_pose(&mut self.morph_anim, now);
             self.apply_capsule_transform(sx, sy, alpha, now);
         }
+        if self.maximize_motion.active {
+            let dt = self
+                .maximize_last_tick
+                .replace(now)
+                .map_or(1.0 / 60.0, |prev| {
+                    now.saturating_duration_since(prev)
+                        .as_secs_f32()
+                        .clamp(0.001, 0.05)
+                });
+            let _ = self.maximize_motion.step(dt);
+            if !self.maximize_motion.active {
+                self.maximize_last_tick = None;
+            }
+            self.detail_key.clear();
+            self.chrome_key.clear();
+            self.relayout();
+            self.position_window();
+            self.render_all();
+        }
         self.step_entrance(now);
-        if self.morph_anim.is_none() && self.entrance.is_none() && self.detail_transition.is_none()
+        if self.morph_anim.is_none()
+            && self.entrance.is_none()
+            && self.detail_transition.is_none()
+            && !self.maximize_motion.active
         {
             unsafe {
                 KillTimer(self.hwnd as HWND, TIMER_TRANSITION);

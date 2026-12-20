@@ -297,6 +297,55 @@ impl DynamicIslandWindow {
         }
     }
 
+    /// Returns the single mutually exclusive view mode of this host window.
+    #[allow(dead_code)]
+    pub(crate) fn view_mode(&self) -> IslandViewMode {
+        match self.current_presentation() {
+            Presentation::Minimal => IslandViewMode::Minimized,
+            Presentation::Overlay | Presentation::Full => {
+                if !self.island.expanded {
+                    IslandViewMode::Compact
+                } else if self.maximized {
+                    IslandViewMode::Maximized
+                } else {
+                    IslandViewMode::Expanded
+                }
+            }
+        }
+    }
+
+    /// Toggles the functional Maximized state inside the unified host using the
+    /// core `opentaskbar_ui::motion` spring engine. Entering Maximized expands
+    /// the host first when it is currently Compact.
+    pub(crate) fn set_maximized(&mut self, maximized: bool) {
+        if maximized && !self.island.expanded {
+            self.set_expanded(true);
+        }
+        if self.maximized == maximized {
+            return;
+        }
+        self.maximized = maximized;
+        self.detail_scroll_offset = 0.0;
+        let target = if maximized { 1.0 } else { 0.0 };
+        let enabled = effective_animations_enabled(
+            self.settings.animations_enabled,
+            self.settings.focus_mode,
+        );
+        self.maximize_motion.aim(target, enabled);
+        if self.maximize_motion.active {
+            self.maximize_last_tick = Some(Instant::now());
+            self.arm_transition_timer();
+        } else {
+            self.maximize_last_tick = None;
+        }
+        self.detail_key.clear();
+        self.chrome_key.clear();
+        self.relayout();
+        self.position_window();
+        self.render_all();
+        self.update_fast_tick();
+    }
+
     pub(crate) fn set_expanded(&mut self, expanded: bool) {
         if !self.island.set_expanded(expanded) {
             return;
@@ -305,6 +354,9 @@ impl DynamicIslandWindow {
             self.expanded_focus_id = self.current_widget_id().map(str::to_owned);
             self.detail_scroll_offset = 0.0;
         } else {
+            self.maximized = false;
+            self.maximize_motion.jump(0.0);
+            self.maximize_last_tick = None;
             clear_detail(&mut self.detail_transition);
             self.close_clock_notes_drawer();
             self.restore_expanded_focus();
@@ -410,6 +462,9 @@ impl DynamicIslandWindow {
             }
         }
         self.atmosphere.reset_clock();
+        self.maximize_motion
+            .jump(if self.maximized { 1.0 } else { 0.0 });
+        self.maximize_last_tick = None;
         let reset_capsule = TimedState {
             fast_tick: &mut self.fast_tick,
             waveform_timer: &mut self.waveform_timer,
