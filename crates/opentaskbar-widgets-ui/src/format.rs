@@ -37,6 +37,12 @@ pub fn clock_weekday_is_redundant(date: &str, weekday: &str) -> bool {
     if wd.is_empty() {
         return true;
     }
+    if wd.is_ascii() {
+        return date.split_whitespace().any(|word| {
+            let trimmed = word.trim_matches(|ch: char| !ch.is_alphanumeric());
+            trimmed.eq_ignore_ascii_case(wd)
+        });
+    }
     let wd = wd.to_lowercase();
     date.split_whitespace().any(|word| {
         word.trim_matches(|ch: char| !ch.is_alphanumeric())

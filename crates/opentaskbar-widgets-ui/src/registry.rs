@@ -912,30 +912,33 @@ fn eq_compact_id(a: &str, b: &str) -> bool {
 
 /// Resolves a user-facing / legacy widget ID to its canonical catalog ID without heap allocation.
 pub fn canonical_widget_id(id: &str) -> &str {
-    // Virtual per-account email pages (`email:0`, `email:1`, ...) share the `email` descriptor.
-    if super::email::email_page_account_index(id).is_some() {
-        return "email";
-    }
-    // Additional finance widget instances (`currency:EUR-TRY`, `markets:ETH`, `crypto:SOL`, `stockmarket:NVDA`).
-    if opentaskbar_core::settings::parse_currency_instance_id(id).is_some() {
-        return "currency";
-    }
-    if opentaskbar_core::settings::parse_markets_instance_id(id).is_some() {
-        return "markets";
-    }
-    if opentaskbar_core::settings::parse_crypto_instance_id(id).is_some() {
-        return "crypto";
-    }
-    if opentaskbar_core::settings::parse_stock_market_instance_id(id).is_some() {
-        return "stockmarket";
-    }
-    if opentaskbar_core::settings::parse_git_status_instance_id(id).is_some() {
-        return "gitstatus";
-    }
-    if opentaskbar_core::settings::parse_github_activity_instance_id(id).is_some() {
-        return "githubactivity";
-    }
     // Fast path: exact case-insensitive match against built-in IDs (covers 99% of hot-path calls).
+    // All virtual/instance IDs contain ':' so skip the 7 instance parsers when none is present.
+    if id.as_bytes().contains(&b':') {
+        // Virtual per-account email pages (`email:0`, `email:1`, ...) share the `email` descriptor.
+        if super::email::email_page_account_index(id).is_some() {
+            return "email";
+        }
+        // Additional finance widget instances (`currency:EUR-TRY`, `markets:ETH`, `crypto:SOL`, `stockmarket:NVDA`).
+        if opentaskbar_core::settings::parse_currency_instance_id(id).is_some() {
+            return "currency";
+        }
+        if opentaskbar_core::settings::parse_markets_instance_id(id).is_some() {
+            return "markets";
+        }
+        if opentaskbar_core::settings::parse_crypto_instance_id(id).is_some() {
+            return "crypto";
+        }
+        if opentaskbar_core::settings::parse_stock_market_instance_id(id).is_some() {
+            return "stockmarket";
+        }
+        if opentaskbar_core::settings::parse_git_status_instance_id(id).is_some() {
+            return "gitstatus";
+        }
+        if opentaskbar_core::settings::parse_github_activity_instance_id(id).is_some() {
+            return "githubactivity";
+        }
+    }
     if let Some(w) = BUILTINS.iter().find(|w| w.id.eq_ignore_ascii_case(id)) {
         return w.id;
     }

@@ -51,6 +51,15 @@ fn aliases_and_canonical_ids_resolve() {
     assert_eq!(canonical_widget_id("CLAUDE"), "aiusage_claude");
     assert_eq!(canonical_widget_id("btbattery"), "bluetoothbattery");
     assert_eq!(canonical_widget_id("unknown"), "unknown");
+    assert_eq!(canonical_widget_id("email:0"), "email");
+    assert_eq!(canonical_widget_id("currency:EUR-TRY"), "currency");
+    assert_eq!(canonical_widget_id("crypto:SOL"), "crypto");
+    assert_eq!(canonical_widget_id("stockmarket:NVDA"), "stockmarket");
+    assert!(crate::format::clock_weekday_is_redundant(
+        "Fri, Nov 27",
+        "fri"
+    ));
+    assert!(!crate::format::clock_weekday_is_redundant("Nov 27", "Fri"));
 }
 
 #[test]
