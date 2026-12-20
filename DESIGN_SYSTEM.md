@@ -36,7 +36,10 @@ used as decoration instead of meaning.
 | Concern | Code |
 | --- | --- |
 | Primitive palette (`Palette`, `DARK`/`LIGHT`) | `crates/opentaskbar-design/src/lib.rs` |
-| Typed token values, semantic type/motion/interaction scales | `crates/opentaskbar-design/src/tokens.rs` |
+| Typed token values, semantic type/motion/interaction scales, shared easing (`ease_in_out`, `ease_in_out_f32`, `cubic_ease_out`) | `crates/opentaskbar-design/src/tokens.rs` |
+| Core closed-form spring motion engine (`MotionChannel`, `MotionPreset`, `Curve`) | `crates/opentaskbar-ui/src/motion.rs` |
+| Shared FPS / refresh-rate capping (`target_fps_for_hz`, consumed by Dock and Dynamic Island) | `crates/opentaskbar-app/src/dock/metrics.rs` |
+| Dynamic Island single view mode (`IslandViewMode`, `derive_view_mode`) | `crates/opentaskbar-app/src/dock/dynamic_island/model.rs` |
 | Windows accent/neutral palette layer | `crates/opentaskbar-design/src/windows_palette.rs` |
 | Theme layers, snapshot, surface roles, transition engine | `crates/opentaskbar-design/src/theme.rs` |
 | Theme pack discovery, install, import/export | `crates/opentaskbar-design/src/theme_packs.rs` |

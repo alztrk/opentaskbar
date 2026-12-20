@@ -560,6 +560,8 @@ mod page_sync_tests {
 
     #[test]
     fn di04_release_latency_percentiles() {
+        use std::hint::black_box;
+
         fn percentiles(mut samples: Vec<f64>) -> (f64, f64, f64) {
             samples.sort_by(f64::total_cmp);
             let n = samples.len();
@@ -572,62 +574,125 @@ mod page_sync_tests {
             120.0, 148.0, 196.0, 112.0, 116.0, 120.0, 114.0, 156.0, 96.0, 136.0, 244.0, 84.0,
             104.0, 140.0, 184.0, 216.0,
         ];
-        let iters = 1_000_usize;
+        // Batch 100 ops per sample so measurements stay well above OS timer resolution,
+        // and feed every input/output through `black_box` to prevent dead-code elimination.
+        let rounds = 100_usize;
+        let batch = 100_usize;
 
-        let mut layout_us = Vec::with_capacity(iters);
-        let mut hittest_us = Vec::with_capacity(iters);
-        let mut event_us = Vec::with_capacity(iters);
-        let mut spring_us = Vec::with_capacity(iters);
-        let mut sizing_us = Vec::with_capacity(iters);
+        let mut layout_us = Vec::with_capacity(rounds);
+        let mut hittest_us = Vec::with_capacity(rounds);
+        let mut event_us = Vec::with_capacity(rounds);
+        let mut spring_us = Vec::with_capacity(rounds);
+        let mut easing_us = Vec::with_capacity(rounds);
+        let mut sizing_us = Vec::with_capacity(rounds);
 
         let header = island_header_layout_for_height(540.0, 50.0, 246.0, 4, 1, true, true);
         let mut spring = opentaskbar_ui::motion::MotionChannel::new(0.0, maximize_spring_params());
         spring.aim(1.0, true);
+        let groups_fixture = pack_strip_pages(&widths, 540.0, 6.0);
 
-        for i in 0..iters {
+        for r in 0..rounds {
             let t = std::time::Instant::now();
-            let groups = pack_strip_pages(&widths, 540.0, 6.0);
-            let _h =
-                island_header_layout_for_height(540.0, 50.0, 246.0, groups.len(), 1, true, true);
-            layout_us.push(t.elapsed().as_secs_f64() * 1_000_000.0);
-
-            let t = std::time::Instant::now();
-            let px = (i % 540) as f32;
-            let py = (i % 246) as f32;
-            let _hit = header
-                .expand
-                .is_some_and(|r| px >= r.0 && px <= r.2 && py >= r.1 && py <= r.3)
-                || header
-                    .pin
-                    .is_some_and(|r| px >= r.0 && px <= r.2 && py >= r.1 && py <= r.3);
-            hittest_us.push(t.elapsed().as_secs_f64() * 1_000_000.0);
-
-            let t = std::time::Instant::now();
-            let _act = island_chip_expand_action(i % 2 == 0, 0, i % 3);
-            let _pos = widget_focus_position(&ids, &groups, "widget_10");
-            event_us.push(t.elapsed().as_secs_f64() * 1_000_000.0);
-
-            let t = std::time::Instant::now();
-            if !spring.active {
-                let target = if spring.value > 0.5 { 0.0 } else { 1.0 };
-                spring.aim(target, true);
+            for _ in 0..batch {
+                let groups = pack_strip_pages(black_box(&widths), black_box(540.0), black_box(6.0));
+                let h = island_header_layout_for_height(
+                    black_box(540.0),
+                    50.0,
+                    246.0,
+                    groups.len(),
+                    1,
+                    true,
+                    true,
+                );
+                black_box(h.content_width());
             }
-            let _ = spring.step(1.0 / 60.0);
-            spring_us.push(t.elapsed().as_secs_f64() * 1_000_000.0);
+            layout_us.push(t.elapsed().as_secs_f64() * 1_000_000.0 / batch as f64);
 
             let t = std::time::Instant::now();
-            let dpi = [1.0_f32, 1.25, 1.5, 2.0, 3.0][i % 5];
-            let _sz = maximized_height_dips(246.0, 1080, dpi);
-            sizing_us.push(t.elapsed().as_secs_f64() * 1_000_000.0);
+            for b in 0..batch {
+                let px = black_box(((r * batch + b) % 540) as f32);
+                let py = black_box(((r * batch + b) % 246) as f32);
+                let hit = header
+                    .expand
+                    .is_some_and(|rc| px >= rc.0 && px <= rc.2 && py >= rc.1 && py <= rc.3)
+                    || header
+                        .pin
+                        .is_some_and(|rc| px >= rc.0 && rc.2 >= px && py >= rc.1 && py <= rc.3);
+                black_box(hit);
+            }
+            hittest_us.push(t.elapsed().as_secs_f64() * 1_000_000.0 / batch as f64);
+
+            let t = std::time::Instant::now();
+            for b in 0..batch {
+                let i = r * batch + b;
+                let act =
+                    island_chip_expand_action(black_box(i.is_multiple_of(2)), 0, black_box(i % 3));
+                let pos = widget_focus_position(&ids, &groups_fixture, black_box("widget_10"));
+                let mode =
+                    derive_view_mode(Presentation::Full, true, black_box(i.is_multiple_of(2)));
+                black_box((act, pos, mode));
+            }
+            event_us.push(t.elapsed().as_secs_f64() * 1_000_000.0 / batch as f64);
+
+            let t = std::time::Instant::now();
+            for _ in 0..batch {
+                if !spring.active {
+                    let target = if spring.value > 0.5 { 0.0 } else { 1.0 };
+                    spring.aim(target, true);
+                }
+                let moving = spring.step(black_box(1.0 / 60.0));
+                black_box((moving, spring.value));
+            }
+            spring_us.push(t.elapsed().as_secs_f64() * 1_000_000.0 / batch as f64);
+
+            let t = std::time::Instant::now();
+            for b in 0..batch {
+                let u = black_box(((r * batch + b) % 100) as f32 / 100.0);
+                black_box(cubic_ease_out(u));
+                black_box(opentaskbar_design::tokens::ease_in_out_f32(u));
+            }
+            easing_us.push(t.elapsed().as_secs_f64() * 1_000_000.0 / batch as f64);
+
+            let t = std::time::Instant::now();
+            for b in 0..batch {
+                let dpi = black_box([1.0_f32, 1.25, 1.5, 2.0, 3.0][b % 5]);
+                black_box(maximized_height_dips(
+                    black_box(246.0),
+                    black_box(1080),
+                    dpi,
+                ));
+            }
+            sizing_us.push(t.elapsed().as_secs_f64() * 1_000_000.0 / batch as f64);
         }
 
         let (lp50, lp95, lp99) = percentiles(layout_us);
         let (hp50, hp95, hp99) = percentiles(hittest_us);
         let (ep50, ep95, ep99) = percentiles(event_us);
         let (sp50, sp95, sp99) = percentiles(spring_us);
+        let (kp50, kp95, kp99) = percentiles(easing_us);
         let (zp50, zp95, zp99) = percentiles(sizing_us);
         eprintln!(
-            "DI-04 latency us (n={iters}): layout p50={lp50:.2} p95={lp95:.2} p99={lp99:.2} | hittest p50={hp50:.2} p95={hp95:.2} p99={hp99:.2} | event p50={ep50:.2} p95={ep95:.2} p99={ep99:.2} | spring p50={sp50:.2} p95={sp95:.2} p99={sp99:.2} | sizing p50={zp50:.2} p95={zp95:.2} p99={zp99:.2}"
+            "Foundation batched latency us/op (rounds={rounds}, batch={batch}): layout p50={lp50:.3} p95={lp95:.3} p99={lp99:.3} | hittest p50={hp50:.3} p95={hp95:.3} p99={hp99:.3} | event p50={ep50:.3} p95={ep95:.3} p99={ep99:.3} | spring p50={sp50:.3} p95={sp95:.3} p99={sp99:.3} | easing p50={kp50:.3} p95={kp95:.3} p99={kp99:.3} | sizing p50={zp50:.3} p95={zp95:.3} p99={zp99:.3}"
         );
+    }
+
+    #[test]
+    fn shared_target_fps_for_hz_covers_common_monitor_rates() {
+        let mut settings = DockSettings {
+            animations_enabled: true,
+            focus_mode: false,
+            animation_fps: None,
+            animation_fps_cap: 0,
+            ..DockSettings::default()
+        };
+        for hz in [60_u32, 120, 144, 165, 240] {
+            assert_eq!(crate::dock::target_fps_for_hz(&settings, hz), 0);
+        }
+        settings.animation_fps_cap = 60;
+        for hz in [120_u32, 144, 165, 240] {
+            assert_eq!(crate::dock::target_fps_for_hz(&settings, hz), 60);
+        }
+        settings.focus_mode = true;
+        assert_eq!(crate::dock::target_fps_for_hz(&settings, 144), 0);
     }
 }
