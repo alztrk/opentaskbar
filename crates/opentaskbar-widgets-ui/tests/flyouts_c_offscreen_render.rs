@@ -67,16 +67,16 @@ fn render_hash(width: u32, height: u32, bgra: &[u8]) -> u64 {
 /// Golden hashes recorded from the unmodified renderer at the baseline commit.
 /// A mismatch means a protected flyout pixel changed.
 const GOLDEN_HASHES: &[(&str, u64)] = &[
-    ("01-quicksettings-dark", 0xd54639329a266835),
-    ("01-quicksettings-light", 0x3e9068049081091b),
-    ("02-quicknetworkwifi-dark", 0x74ee4f939548235a),
-    ("02-quicknetworkwifi-expanded-dark", 0xedb5839d0ff3937f),
-    ("03-quicknetworkbt-dark", 0x039cfe6baa650e51),
-    ("04-audio-dark", 0x8742a89309118723),
-    ("05-clipboardhistory-dark", 0xe34bf0a99178429d),
-    ("05-clipboardhistory-preview-dark", 0x872e73e058c953d4),
-    ("06-filedrop-empty-dark", 0xfc524859f575855c),
-    ("06-filedrop-dark", 0xe8066f0313faf146),
+    ("01-quicksettings-dark", 0xd546_3932_9a26_6835),
+    ("01-quicksettings-light", 0x3e90_6804_9081_091b),
+    ("02-quicknetworkwifi-dark", 0x74ee_4f93_9548_235a),
+    ("02-quicknetworkwifi-expanded-dark", 0xedb5_839d_0ff3_937f),
+    ("03-quicknetworkbt-dark", 0x039c_fe6b_aa65_0e51),
+    ("04-audio-dark", 0x8742_a893_0911_8723),
+    ("05-clipboardhistory-dark", 0xe34b_f0a9_9178_429d),
+    ("05-clipboardhistory-preview-dark", 0x872e_73e0_58c9_53d4),
+    ("06-filedrop-empty-dark", 0xfc52_4859_f575_855c),
+    ("06-filedrop-dark", 0xe806_6f03_13fa_f146),
 ];
 
 fn render_and_maybe_dump(name: &str, spec: &FlyoutSpec, is_dark: bool) -> Result<(), String> {

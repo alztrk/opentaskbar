@@ -690,10 +690,10 @@ fn dock_chip_paint_golden_hashes() {
     }
 
     const GOLDEN: &[(&str, u64)] = &[
-        ("dev-pill-star", 0x95b222b4dee70d02),
-        ("pr-issues", 0xce80e6ec4a10cbf7),
-        ("audio", 0x24632d9820ddc07c),
-        ("twitch", 0x4f9a84e55b01aa60),
+        ("dev-pill-star", 0x95b2_22b4_dee7_0d02),
+        ("pr-issues", 0xce80_e6ec_4a10_cbf7),
+        ("audio", 0x2463_2d98_20dd_c07c),
+        ("twitch", 0x4f9a_84e5_5b01_aa60),
     ];
 
     let engine = DcompEngine::for_previews().expect("DcompEngine::for_previews");

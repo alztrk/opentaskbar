@@ -2184,10 +2184,11 @@ fn active_pack_tokens(settings: &DockSettings, effective: AppTheme) -> TokenMap 
     }
     let root = opentaskbar_core::paths::theme_root();
     let dir = root.join(id);
-    if !dir.is_dir() && crate::theme_packs::is_built_in_theme(id) {
-        if let Err(error) = crate::theme_packs::install_bundled() {
-            report_pack_error(format!("Bundled themes could not be installed: {error}"));
-        }
+    if !dir.is_dir()
+        && crate::theme_packs::is_built_in_theme(id)
+        && let Err(error) = crate::theme_packs::install_bundled()
+    {
+        report_pack_error(format!("Bundled themes could not be installed: {error}"));
     }
     pack_tokens_cached(&root, id, effective)
 }
