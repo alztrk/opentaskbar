@@ -2355,7 +2355,13 @@ impl Drop for DockUiComGuard {
 pub fn run(mut settings: DockSettings) {
     let _com_guard = DockUiComGuard::init();
     let mut all_monitors = win32::enumerate_display_monitors();
-    monitors::migrate_saved_monitor_bindings(&settings::settings_path(), &all_monitors);
+    // Migrate from the already-loaded snapshot: the settings file is only read
+    // (and locked) again when there was actually something to migrate.
+    monitors::migrate_reloaded_monitor_bindings(
+        &settings::settings_path(),
+        &mut settings,
+        &all_monitors,
+    );
     monitors::migrate_monitor_bindings(&mut settings, &all_monitors);
 
     let class_name = wide("OpenTaskBarDock");
@@ -2389,13 +2395,11 @@ pub fn run(mut settings: DockSettings) {
     // write; reconcile it with the file once so startup writes never clobber a newer edit.
     // A rejected file keeps the dock on its defaults and flags writes as blocked, so the
     // recoverable original is never replaced; a later readable reload clears the flag.
+    // One load serves both: `load_with_recovery` already parsed the file (or recorded
+    // why it was rejected), so there is no second read.
     let startup_load = settings::load_with_recovery(&settings::settings_path());
     let mut settings_unreadable = startup_load.unreadable;
-    let mut settings_baseline = if settings_unreadable.is_some() {
-        startup_load.settings
-    } else {
-        settings::try_load_from(&settings::settings_path()).unwrap_or_else(|_| settings.clone())
-    };
+    let mut settings_baseline = startup_load.settings;
     // Omit WS_EX_NOACTIVATE so WM_MOUSEACTIVATE can selectively return
     // MA_ACTIVATE when clicking an app icon over an open Windows Start/Search
     // flyout (natively light-dismissing it and granting SetForegroundWindow
