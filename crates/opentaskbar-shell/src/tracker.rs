@@ -375,11 +375,6 @@ fn title_digest(title: &str) -> u64 {
     hash.finish()
 }
 
-/// Passes a successfully read window AUMID stays usable before the property
-/// store is queried again. At the ~750 ms snapshot cadence this is ~30 s: an
-/// in-place AUMID change is picked up within that bound, while an unchanged
-/// desktop skips nearly every property read.
-
 /// A fresh read wins; otherwise the remembered AUMID stands, as long as the
 /// window is still owned by the process it was read from.
 fn merge_aumid(fresh: Option<String>, memo: Option<(u32, &str)>, live_pid: u32) -> Option<String> {
