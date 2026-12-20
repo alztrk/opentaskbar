@@ -1481,9 +1481,41 @@ pub fn extract_recycle_bin_icon(full: bool) -> Option<RawIcon> {
 /// BGRA32 image. Synchronous and cheap (no Shell/COM), so folder stacks can show it on
 /// the first frame while their real, possibly customised, icon resolves in the worker.
 pub fn extract_default_folder_icon() -> Option<RawIcon> {
-    extract_private_icon(&imageres_spec(-3), ICON_PX)
-        .filter(|raw| raw.width == ICON_PX && raw.height == ICON_PX)
+    let spec = imageres_spec(-3);
+    let key = MemoryCacheKey {
+        spec_lower: spec.to_ascii_lowercase(),
+        size: ICON_PX,
+    };
+    if let Ok(cache) = memory_cache().read()
+        && let Some(entry) = cache.entries.get(&key)
+    {
+        entry.last_used.store(
+            MEMORY_CACHE_TICK.fetch_add(1, Ordering::Relaxed),
+            Ordering::Relaxed,
+        );
+        return Some(entry.icon.clone());
+    }
+    #[cfg(test)]
+    FOLDER_ICON_EXTRACTIONS.fetch_add(1, Ordering::Relaxed);
+    let extracted = extract_private_icon(&spec, ICON_PX)
+        .filter(|raw| raw.width == ICON_PX && raw.height == ICON_PX)?;
+    if let Ok(mut cache) = memory_cache().write() {
+        let tick = MEMORY_CACHE_TICK.fetch_add(1, Ordering::Relaxed);
+        cache.insert(
+            key,
+            &extracted,
+            tick,
+            MEMORY_CACHE_CAPACITY,
+            MEMORY_CACHE_MAX_BYTES,
+        );
+    }
+    Some(extracted)
 }
+
+/// Counts real folder-icon extractions in tests (cache hits do not count).
+#[cfg(test)]
+pub(crate) static FOLDER_ICON_EXTRACTIONS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 /// Nonblocking lookup for the mixer paint path. Only workers should extract artwork.
 #[must_use]

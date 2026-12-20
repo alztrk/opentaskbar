@@ -782,3 +782,25 @@ fn normalize_square_removes_asymmetric_transparent_padding() {
     // ...while the removed quadrant stays transparent at the corner it maps to.
     assert_eq!(normalized.pixels[(15 * 16 + 15) * 4 + 3], 0);
 }
+
+#[test]
+fn default_folder_icon_is_extracted_once_and_cached() {
+    let spec = imageres_spec(-3);
+    let key = MemoryCacheKey {
+        spec_lower: spec.to_ascii_lowercase(),
+        size: ICON_PX,
+    };
+    if let Ok(mut cache) = memory_cache().write() {
+        cache.entries.remove(&key);
+    }
+    FOLDER_ICON_EXTRACTIONS.store(0, Ordering::Relaxed);
+    let first = extract_default_folder_icon();
+    let second = extract_default_folder_icon();
+    assert!(first.is_some(), "imageres.dll folder icon must extract");
+    assert_eq!(first.map(|icon| icon.pixels), second.map(|icon| icon.pixels));
+    assert_eq!(
+        FOLDER_ICON_EXTRACTIONS.load(Ordering::Relaxed),
+        1,
+        "the second call must hit the bounded icon cache"
+    );
+}
