@@ -10,12 +10,14 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use crate::wireless_battery::vendors::*;
+
 pub mod akko_rongyuan;
 pub mod alienware;
 pub mod aula;
 pub mod beitong;
 pub mod bigbigwon;
 pub mod cherry;
+pub mod cooler_master;
 pub mod dareu;
 pub mod dark_project;
 pub mod eightbitdo;
@@ -217,6 +219,7 @@ pub fn is_phase2_reserved_collection(device: &HidDevice) -> bool {
         || endorfy::is_endorfy_reserved_device(device)
         || alienware::is_alienware_reserved_device(device)
         || msi::is_msi_reserved_device(device)
+        || cooler_master::is_cooler_master_reserved_device(device)
 }
 
 /// Probes Phase 2 controller families (called from `probe_gamepad_hid`).
@@ -269,17 +272,25 @@ pub(crate) fn probe_phase2_keyboards(
     result.extend(keychron::probe_keychron(devices, cancel, budget, seen));
     result.extend(sonix::probe_sonix(devices, cancel, budget, seen));
     result.extend(aula::probe_aula(devices, cancel, budget, seen));
-    result.extend(mchose::probe_mchose_keyboards(devices, cancel, budget, seen));
+    result.extend(mchose::probe_mchose_keyboards(
+        devices, cancel, budget, seen,
+    ));
     result.extend(vgn_atk::probe_vgn_atk(devices, cancel, budget, seen));
-    result.extend(akko_rongyuan::probe_akko_rongyuan(devices, cancel, budget, seen));
+    result.extend(akko_rongyuan::probe_akko_rongyuan(
+        devices, cancel, budget, seen,
+    ));
     result.extend(pmokey::probe_pmokey(devices, cancel, budget, seen));
     result.extend(weikav::probe_weikav(devices, cancel, budget, seen));
-    result.extend(royal_kludge::probe_royal_kludge(devices, cancel, budget, seen));
+    result.extend(royal_kludge::probe_royal_kludge(
+        devices, cancel, budget, seen,
+    ));
     result.extend(evision::probe_evision(devices, cancel, budget, seen));
     result.extend(sinowealth::probe_sinowealth(devices, cancel, budget, seen));
     result.extend(semico::probe_semico(devices, cancel, budget, seen));
     result.extend(cherry::probe_cherry(devices, cancel, budget, seen));
-    result.extend(dark_project::probe_dark_project(devices, cancel, budget, seen));
+    result.extend(dark_project::probe_dark_project(
+        devices, cancel, budget, seen,
+    ));
     result.extend(ichip::probe_ichip(devices, cancel, budget, seen));
     result.extend(ikbc::probe_ikbc(devices, cancel, budget, seen));
     result.extend(lofree::probe_lofree(devices, cancel, budget, seen));
@@ -289,6 +300,9 @@ pub(crate) fn probe_phase2_keyboards(
     result.extend(endorfy::probe_endorfy(devices, cancel, budget, seen));
     result.extend(alienware::probe_alienware(devices, cancel, budget, seen));
     result.extend(msi::probe_msi(devices, cancel, budget, seen));
+    result.extend(cooler_master::probe_cooler_master(
+        devices, cancel, budget, seen,
+    ));
     result
 }
 
@@ -329,4 +343,5 @@ pub fn append_phase2_diagnostics(
     endorfy::format_diagnostics(device, probe);
     alienware::format_diagnostics(device, probe);
     msi::format_diagnostics(device, probe);
+    cooler_master::format_diagnostics(device, probe);
 }
