@@ -3611,11 +3611,11 @@ mod release_tests {
 
         // Disabling Stats clears the shared slots in place instead of detaching second.
         first.release_disabled_widget_state(&settings);
-        first
-            .stats_top
-            .lock()
-            .unwrap()
-            .push(("late".to_owned(), None, 1, None));
+        first.stats_top.lock().unwrap().push(TopProcessRow {
+            name: "late".to_owned(),
+            bytes: 1,
+            ..TopProcessRow::default()
+        });
         settings.set_widget_enabled("stats", false);
         first.release_disabled_widget_state(&settings);
         assert!(first.stats_top.lock().unwrap().is_empty());
