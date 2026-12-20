@@ -15,6 +15,7 @@ pub mod aula;
 pub mod beitong;
 pub mod bigbigwon;
 pub mod eightbitdo;
+pub mod evision;
 pub mod flydigi;
 pub mod gamesir;
 pub mod keychron;
@@ -189,6 +190,7 @@ pub fn is_phase2_reserved_collection(device: &HidDevice) -> bool {
         || pmokey::is_pmokey_reserved_device(device)
         || weikav::is_weikav_reserved_device(device)
         || royal_kludge::is_rk_reserved_device(device)
+        || evision::is_evision_reserved_device(device)
 }
 
 /// Probes Phase 2 controller families (called from `probe_gamepad_hid`).
@@ -247,6 +249,7 @@ pub(crate) fn probe_phase2_keyboards(
     result.extend(pmokey::probe_pmokey(devices, cancel, budget, seen));
     result.extend(weikav::probe_weikav(devices, cancel, budget, seen));
     result.extend(royal_kludge::probe_royal_kludge(devices, cancel, budget, seen));
+    result.extend(evision::probe_evision(devices, cancel, budget, seen));
     result
 }
 
@@ -273,4 +276,5 @@ pub fn append_phase2_diagnostics(
     pmokey::format_diagnostics(device, probe);
     weikav::format_diagnostics(device, probe);
     royal_kludge::format_diagnostics(device, probe);
+    evision::format_diagnostics(device, probe);
 }
