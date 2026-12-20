@@ -606,6 +606,7 @@ impl SettingsView {
                     .flex_col()
                     .w_full()
                     .gap_2()
+                    .text_color(rgba(t.text_primary))
                     .child(loc::t("WirelessBatteryAppearance"));
                 for pair in [
                     [

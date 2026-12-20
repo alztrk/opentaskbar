@@ -3181,8 +3181,10 @@ fn wireless_battery_appearance_defaults_to_classic_and_round_trips_all_variants(
     );
 
     for appearance in WirelessBatteryAppearance::ALL {
-        let mut settings = DockSettings::default();
-        settings.wireless_battery_appearance = appearance;
+        let settings = DockSettings {
+            wireless_battery_appearance: appearance,
+            ..DockSettings::default()
+        };
         let json = serde_json::to_string(&settings).unwrap();
         let loaded: DockSettings = serde_json::from_str(&json).unwrap();
         assert_eq!(loaded.wireless_battery_appearance, appearance);

@@ -106,7 +106,7 @@ mod tests {
                         Device::simple("pad", "Controller", Kind::Gamepad, 8, State::Critical),
                     ];
                     let width = bluetooth_chip_width_dips(look, tier, &devices);
-                    let pixels = renderer.paint_widget_chip(
+                    let mut pixels = renderer.paint_widget_chip(
                         &WidgetChipSpec::Bluetooth {
                             appearance: look,
                             tier,
@@ -123,6 +123,19 @@ mod tests {
                     )?;
                     assert!(pixels.pixels().any(|p| p[3] != 0));
                     if let Some(path) = &dir {
+                        // GPUI expects straight-alpha BGRA. Composite over the shelf for PNG review.
+                        let background = if dark { 24_u16 } else { 245 };
+                        for pixel in pixels.pixels_mut() {
+                            pixel.0.swap(0, 2);
+                            let alpha = u16::from(pixel[3]);
+                            for channel in &mut pixel.0[..3] {
+                                *channel = ((u16::from(*channel) * alpha
+                                    + background * (255 - alpha)
+                                    + 127)
+                                    / 255) as u8;
+                            }
+                            pixel[3] = 255;
+                        }
                         pixels.save(path.join(format!("chip-{look:?}-{shelf}-{theme}.png")))?;
                     }
                 }

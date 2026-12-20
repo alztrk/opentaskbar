@@ -879,7 +879,7 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
         | (WirelessBatteryAppearance::RingPercent, WirelessBatterySizeTier::ExtraSmall) => {
             let ring_d = match tier {
                 WirelessBatterySizeTier::Medium => 28.0,
-                WirelessBatterySizeTier::ExtraSmall => 26.0,
+                WirelessBatterySizeTier::ExtraSmall => (height_dips - 2.0).clamp(12.0, 26.0),
                 _ => 24.0,
             };
             let stroke_w = if tier == WirelessBatterySizeTier::ExtraSmall {
