@@ -2492,6 +2492,9 @@ pub fn run(mut settings: DockSettings) {
 
         let mut created: Vec<(HWND, *mut DockState)> = Vec::new();
         let mut main_created = false;
+        // Taskbar replacement inputs captured from the main monitor's dock and
+        // started once the whole monitor loop has finished painting.
+        let mut main_replacement: Option<(usize, bool, i32, *mut DockState)> = None;
 
         for (mut monitor, is_main) in target_monitors {
             if shutdown_requested() {
@@ -2799,20 +2802,12 @@ pub fn run(mut settings: DockSettings) {
                             // avoid reserving a bottom AppBar on Monitor 1.
                             0
                         };
-                        if matches!(
-                            opentaskbar_shell::taskbar::begin_replacement(
-                                hwnd_val,
-                                auto_hide,
-                                replacement_appbar_px,
-                            ),
-                            opentaskbar_shell::taskbar::ReplacementStart::ShellPending
-                        ) {
-                            // SAFETY: The newly created dock owns this allocation on
-                            // the UI thread, and no state borrow remains after startup.
-                            unsafe {
-                                (*ptr).taskbar_start_retries = TASKBAR_START_RETRY_ATTEMPTS;
-                            };
-                        }
+                        // Deferred until every dock has painted: replacement starts in a
+                        // fixed order inside `begin_replacement` (journal -> watchdog ->
+                        // hide) and only the moment it starts moves, never the fail-closed
+                        // contract. Running it here would make the second monitor's window
+                        // creation and first paint wait on the watchdog and AppBar RPCs.
+                        main_replacement = Some((hwnd_val, auto_hide, replacement_appbar_px, ptr));
                     }
                 }
                 Err(err) => {
@@ -2830,6 +2825,23 @@ pub fn run(mut settings: DockSettings) {
                         DestroyWindow(hwnd);
                     }
                 }
+            }
+        }
+
+        // Taskbar replacement starts only once every dock has painted. The order
+        // inside `begin_replacement` (journal -> watchdog -> hide) is unchanged;
+        // moving the whole call out of the monitor loop just stops it from
+        // delaying the remaining monitors' window creation and first paint.
+        if main_created && let Some((hwnd, auto_hide, appbar_px, ptr)) = main_replacement {
+            if matches!(
+                opentaskbar_shell::taskbar::begin_replacement(hwnd, auto_hide, appbar_px),
+                opentaskbar_shell::taskbar::ReplacementStart::ShellPending
+            ) {
+                // SAFETY: The newly created dock owns this allocation on the UI
+                // thread, and no state borrow remains after startup.
+                unsafe {
+                    (*ptr).taskbar_start_retries = TASKBAR_START_RETRY_ATTEMPTS;
+                };
             }
         }
 
