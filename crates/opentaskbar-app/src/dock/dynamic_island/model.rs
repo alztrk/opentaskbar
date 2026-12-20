@@ -363,6 +363,36 @@ pub enum IslandViewMode {
     Maximized,
 }
 
+/// Derives the single mutually exclusive [`IslandViewMode`] from the window's
+/// presentation and expansion flags. `maximized` can never take effect unless
+/// the host is in `Presentation::Full` and expanded.
+#[must_use]
+pub const fn derive_view_mode(
+    presentation: Presentation,
+    expanded: bool,
+    maximized: bool,
+) -> IslandViewMode {
+    match presentation {
+        Presentation::Minimal => IslandViewMode::Minimized,
+        Presentation::Overlay => {
+            if expanded {
+                IslandViewMode::Expanded
+            } else {
+                IslandViewMode::Compact
+            }
+        }
+        Presentation::Full => {
+            if !expanded {
+                IslandViewMode::Compact
+            } else if maximized {
+                IslandViewMode::Maximized
+            } else {
+                IslandViewMode::Expanded
+            }
+        }
+    }
+}
+
 impl Drop for DynamicIslandManager {
     fn drop(&mut self) {
         self.destroy_all();

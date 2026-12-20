@@ -298,27 +298,22 @@ impl DynamicIslandWindow {
     }
 
     /// Returns the single mutually exclusive view mode of this host window.
-    #[allow(dead_code)]
     pub(crate) fn view_mode(&self) -> IslandViewMode {
-        match self.current_presentation() {
-            Presentation::Minimal => IslandViewMode::Minimized,
-            Presentation::Overlay | Presentation::Full => {
-                if !self.island.expanded {
-                    IslandViewMode::Compact
-                } else if self.maximized {
-                    IslandViewMode::Maximized
-                } else {
-                    IslandViewMode::Expanded
-                }
-            }
-        }
+        derive_view_mode(
+            self.current_presentation(),
+            self.island.expanded,
+            self.maximized,
+        )
     }
 
     /// Toggles the functional Maximized state inside the unified host using the
     /// core `opentaskbar_ui::motion` spring engine. Entering Maximized expands
     /// the host first when it is currently Compact.
     pub(crate) fn set_maximized(&mut self, maximized: bool) {
-        if maximized && !self.island.expanded {
+        if maximized && matches!(self.view_mode(), IslandViewMode::Minimized) {
+            return;
+        }
+        if maximized && matches!(self.view_mode(), IslandViewMode::Compact) {
             self.set_expanded(true);
         }
         if self.maximized == maximized {

@@ -93,7 +93,8 @@ impl DynamicIslandWindow {
             } else if vk == u16::from(b'P') {
                 self.toggle_pin();
             } else if vk == u16::from(b'M') && has_expandable_content(self.current_widget_id()) {
-                self.set_maximized(!self.maximized);
+                let maximize = self.view_mode() != IslandViewMode::Maximized;
+                self.set_maximized(maximize);
             }
             return;
         }
@@ -221,7 +222,7 @@ impl DynamicIslandWindow {
             self.close_clock_notes_drawer();
             return;
         }
-        if self.maximized {
+        if self.view_mode() == IslandViewMode::Maximized {
             self.set_maximized(false);
             return;
         }

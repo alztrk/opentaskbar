@@ -529,6 +529,36 @@ mod page_sync_tests {
     }
 
     #[test]
+    fn derive_view_mode_enforces_single_consistent_state() {
+        assert_eq!(
+            derive_view_mode(Presentation::Minimal, false, false),
+            IslandViewMode::Minimized
+        );
+        // Stale expanded/maximized flags cannot leak into Minimized.
+        assert_eq!(
+            derive_view_mode(Presentation::Minimal, true, true),
+            IslandViewMode::Minimized
+        );
+        // Stale maximized flag cannot leak into Compact.
+        assert_eq!(
+            derive_view_mode(Presentation::Full, false, true),
+            IslandViewMode::Compact
+        );
+        assert_eq!(
+            derive_view_mode(Presentation::Full, true, false),
+            IslandViewMode::Expanded
+        );
+        assert_eq!(
+            derive_view_mode(Presentation::Full, true, true),
+            IslandViewMode::Maximized
+        );
+        assert_eq!(
+            derive_view_mode(Presentation::Overlay, true, true),
+            IslandViewMode::Expanded
+        );
+    }
+
+    #[test]
     fn di04_release_latency_percentiles() {
         fn percentiles(mut samples: Vec<f64>) -> (f64, f64, f64) {
             samples.sort_by(f64::total_cmp);

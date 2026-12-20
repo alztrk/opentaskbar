@@ -412,6 +412,11 @@ impl DynamicIslandWindow {
             self.current_page = page;
             self.focus_slot = slot;
             self.slide_anim = None;
+            if self.page_ids.is_empty() && (self.maximized || self.maximize_motion.active) {
+                self.maximized = false;
+                self.maximize_motion.jump(0.0);
+                self.maximize_last_tick = None;
+            }
         }
         // Keep the shared state machine's page view in sync without losing the
         // expanded flag: a settings reload must not silently collapse the island.
