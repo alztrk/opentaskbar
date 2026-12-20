@@ -36,7 +36,7 @@ raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.11"
 serde_json = { version = "1", features = ["preserve_order"] }
-zip = { version = "9", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # Each workspace member enables only the Win32/WinRT namespaces it uses so
 # standalone builds of `opentaskbar-core` and `opentaskbar-shell` do not
 # compile app-only bindings. Radio toggles use raw WinRT activation in
