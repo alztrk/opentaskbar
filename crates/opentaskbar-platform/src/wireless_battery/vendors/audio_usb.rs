@@ -20,12 +20,16 @@ pub fn usb_audio_diagnostic_match(
             jbl_audio_collection_match(d).map(jbl_audio_diagnostic_label),
         ));
     }
+    if jabra_audio_profile(d.vid, d.pid).is_some() {
+        return Some(("JabraAudio", jabra_audio_collection_match(d)));
+    }
     None
 }
 
 /// Drops cached persistent handles and rate-limit state across extended USB audio readers.
 pub fn clear_usb_audio_state() {
     clear_sony_audio_state();
+    clear_jabra_audio_state();
 }
 
 /// Probes connected extended USB/HID/Serial headset families within one bounded budget.
@@ -41,4 +45,5 @@ pub fn probe_usb_audio_headsets_with_emit(
     let budget = Budget::new(950);
     probe_sony_audio_with_emit(devices, &budget, cancel, policy, emit);
     probe_jbl_audio_with_emit(devices, &budget, cancel, policy, emit);
+    probe_jabra_audio_with_emit(devices, &budget, cancel, policy, emit);
 }

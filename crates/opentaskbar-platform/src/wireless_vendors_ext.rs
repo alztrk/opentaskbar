@@ -2190,6 +2190,12 @@ pub fn classify_wireless_device_kind(
                 | 0x056C | 0x056E | 0x0574 | 0x0576 | 0x0577 | 0x0579 | 0x057A | 0x057C | 0x057D
                 | 0x0587 | 0x0588 | 0x0A4E | 0x0A55 | 0x0A5B | 0x0A64,
             ) => return WirelessDeviceKind::Headphones,
+            // Jabra GNP wireless headsets and Link dongles
+            (
+                0x0B0E,
+                0x24C7 | 0x24C8 | 0x24C9 | 0x24CA | 0x24E9 | 0x2517 | 0x2518 | 0x2519 | 0x2546
+                | 0x2547 | 0x2548 | 0x2E50 | 0x2E51 | 0x2E56 | 0x2E57,
+            ) => return WirelessDeviceKind::Headphones,
             // JBL & AKG wireless headsets
             (
                 0x0ECB,
@@ -2607,6 +2613,7 @@ pub fn vendor_token_for_vid(vid: u16) -> Option<&'static str> {
         ZOWIE_BENQ_VID | ZOWIE_ENHANCED_RX_VID | ZOWIE_BENQ_RX_VID => Some("zowie"),
         0x054C | 0x12BA => Some("sony"),
         0x0ECB => Some("jbl"),
+        0x0B0E => Some("jabra"),
         0x057E => Some("nintendo"),
         _ => None,
     }

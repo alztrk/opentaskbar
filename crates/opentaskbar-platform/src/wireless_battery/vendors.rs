@@ -2,6 +2,7 @@ use crate::wireless_battery::*;
 
 mod asus_rog;
 mod audio;
+mod audio_jabra;
 mod audio_jbl;
 mod audio_logitech;
 mod audio_logitech_astro;
@@ -28,6 +29,7 @@ mod xinput_wgi;
 
 pub use self::asus_rog::*;
 pub use self::audio::*;
+pub use self::audio_jabra::*;
 pub use self::audio_jbl::*;
 pub use self::audio_logitech::*;
 pub use self::audio_logitech_astro::*;
