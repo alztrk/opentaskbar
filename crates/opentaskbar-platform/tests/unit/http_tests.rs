@@ -31,3 +31,20 @@ fn cfg_keeps_each_caller_policy_explicit() {
     assert_eq!(other.proxy, Proxy::Default);
     assert_eq!(other.port, 443);
 }
+
+#[test]
+fn request_headers_ask_for_gzip_exactly_once() {
+    let default = request_header_text(&HttpCfg::new("OpenTaskbar/1.0"));
+    assert_eq!(default.matches("Accept-Encoding").count(), 1);
+    assert!(default.contains("Accept-Encoding: gzip"));
+
+    let mut custom = HttpCfg::new("OpenTaskbar/1.0");
+    custom
+        .headers
+        .push(("Accept-Encoding".to_owned(), "identity".to_owned()));
+    custom.headers.push(("X-Test".to_owned(), "1".to_owned()));
+    let text = request_header_text(&custom);
+    assert_eq!(text.matches("Accept-Encoding").count(), 1);
+    assert!(text.contains("Accept-Encoding: identity"));
+    assert!(text.contains("X-Test: 1"));
+}

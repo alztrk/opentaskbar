@@ -17,13 +17,14 @@ use std::time::Duration;
 
 use windows_sys::Win32::Networking::WinHttp::{
     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-    WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_ADDREQ_FLAG_REPLACE, WINHTTP_FLAG_SECURE,
-    WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP,
-    WINHTTP_OPTION_REDIRECT_POLICY_NEVER, WINHTTP_QUERY_ETAG, WINHTTP_QUERY_FLAG_NUMBER,
-    WINHTTP_QUERY_RETRY_AFTER, WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders,
-    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
-    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
-    WinHttpSetOption, WinHttpSetTimeouts,
+    WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_ADDREQ_FLAG_REPLACE, WINHTTP_DECOMPRESSION_FLAG_GZIP,
+    WINHTTP_FLAG_SECURE, WINHTTP_OPTION_DECOMPRESSION, WINHTTP_OPTION_REDIRECT_POLICY,
+    WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP, WINHTTP_OPTION_REDIRECT_POLICY_NEVER,
+    WINHTTP_QUERY_ETAG, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_RETRY_AFTER,
+    WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect,
+    WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable, WinHttpQueryHeaders,
+    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption,
+    WinHttpSetTimeouts,
 };
 
 use super::win32_helpers::wide;
@@ -368,27 +369,53 @@ fn open_request(cfg: &HttpCfg, host: &str, path: &str, method: &str) -> Option<R
                 return None;
             }
         }
-        if !cfg.headers.is_empty() {
-            let header_text = cfg
-                .headers
-                .iter()
-                .map(|(key, value)| {
-                    format!(
-                        "{key}: {value}
-"
-                    )
-                })
-                .collect::<String>();
-            let header_wide: Vec<u16> = header_text.encode_utf16().collect();
-            WinHttpAddRequestHeaders(
-                handles.request,
-                header_wide.as_ptr(),
-                header_wide.len() as u32,
-                WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE,
-            );
+        // Ask for compressed responses (JSON/CSV bodies compress several-fold)
+        // and let WinHTTP decompress them transparently. A caller that already
+        // set the header keeps its choice; the option is harmless for identity.
+        let header_text = request_header_text(cfg);
+        let header_wide: Vec<u16> = header_text.encode_utf16().collect();
+        WinHttpAddRequestHeaders(
+            handles.request,
+            header_wide.as_ptr(),
+            header_wide.len() as u32,
+            WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE,
+        );
+        let mut decompression: u32 = WINHTTP_DECOMPRESSION_FLAG_GZIP;
+        if WinHttpSetOption(
+            handles.request,
+            WINHTTP_OPTION_DECOMPRESSION,
+            std::ptr::from_mut(&mut decompression).cast(),
+            size_of::<u32>() as u32,
+        ) == 0
+        {
+            return None;
         }
     }
     Some(handles)
+}
+
+/// Header block for one request: the caller's headers plus `Accept-Encoding:
+/// gzip` when the caller did not choose one. Kept separate from the WinHTTP
+/// plumbing so the policy is testable without a network.
+fn request_header_text(cfg: &HttpCfg) -> String {
+    let mut text = cfg
+        .headers
+        .iter()
+        .map(|(key, value)| {
+            format!(
+                "{key}: {value}
+"
+            )
+        })
+        .collect::<String>();
+    if !cfg
+        .headers
+        .iter()
+        .any(|(key, _)| key.eq_ignore_ascii_case("accept-encoding"))
+    {
+        text.push_str("Accept-Encoding: gzip\n");
+    }
+    text
 }
 
 /// Convenience wrapper for callers that need the complete response body.
