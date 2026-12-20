@@ -6,9 +6,10 @@
 //! string literals in the text positions of UI helper calls (symbols/glyphs aside).
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::repo_root;
+use crate::sources::rust_files;
 
 /// Marker words are learned from each catalog itself: the most frequent tokens that
 /// occur in that locale but NOT in en-US. Adding a new language needs no lint change.
@@ -96,26 +97,6 @@ fn shell_title_dependencies(source: &str, detector: bool) -> impl Iterator<Item 
             || (detector && trimmed.contains("GetWindowTextW"));
         (!trimmed.starts_with("//") && forbidden).then_some(index + 1)
     })
-}
-
-fn is_unit_test_file(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name == "tests.rs" || name.ends_with("_tests.rs"))
-}
-
-fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            rust_files(&path, out);
-        } else if path.extension().is_some_and(|ext| ext == "rs") && !is_unit_test_file(&path) {
-            out.push(path);
-        }
-    }
 }
 
 fn line_of(text: &str, offset: usize) -> usize {
@@ -693,6 +674,10 @@ pub fn run() -> Result<String, Vec<String>> {
         );
     }
 
+    let core_sources = root.join("crates/opentaskbar-core/src");
+    let shell_sources = root.join("crates/opentaskbar-shell/src");
+    rust_files(&shell_sources, &mut files);
+
     let mut checked_keys = 0usize;
     let mut checked_calls = 0usize;
     for file in files {
@@ -700,6 +685,21 @@ pub fn run() -> Result<String, Vec<String>> {
             continue;
         };
         let display = file.display();
+
+        // Shell sources participate in title checks, while core sources do not.
+        // Read each source once even when both checks apply.
+        if !file.starts_with(&core_sources) {
+            let detector = file.ends_with("flyout_reposition/discovery.rs")
+                || file.ends_with("opentaskbar-platform/src/start_menu_state.rs");
+            for line in shell_title_dependencies(&text, detector) {
+                errors.push(format!(
+                    "{display}:{line}: localized shell title dependency; use process identity"
+                ));
+            }
+        }
+        if file.starts_with(&shell_sources) {
+            continue;
+        }
 
         for offset in manual_language_branches(&text) {
             errors.push(format!(
@@ -741,35 +741,6 @@ pub fn run() -> Result<String, Vec<String>> {
                 line_of(&text, offset)
             ));
             checked_calls += 1;
-        }
-    }
-
-    let mut shell_sources = Vec::new();
-    for crate_name in [
-        "opentaskbar-app",
-        "opentaskbar-design",
-        "opentaskbar-platform",
-        "opentaskbar-settings",
-        "opentaskbar-shell",
-        "opentaskbar-ui",
-        "opentaskbar-widgets",
-        "opentaskbar-widgets-ui",
-    ] {
-        rust_files(
-            &root.join("crates").join(crate_name).join("src"),
-            &mut shell_sources,
-        );
-    }
-    for path in shell_sources {
-        let detector = path.ends_with("flyout_reposition/discovery.rs")
-            || path.ends_with("opentaskbar-platform/src/start_menu_state.rs");
-        if let Ok(source) = fs::read_to_string(&path) {
-            for line in shell_title_dependencies(&source, detector) {
-                errors.push(format!(
-                    "{}:{line}: localized shell title dependency; use process identity",
-                    path.display()
-                ));
-            }
         }
     }
 

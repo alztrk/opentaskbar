@@ -27,6 +27,7 @@ mod msi_ice;
 mod policy;
 mod portable;
 mod release;
+mod sources;
 mod target_dir;
 mod version;
 
