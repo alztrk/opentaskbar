@@ -177,6 +177,7 @@ fn compile_watchdog(
         source: &source,
         out_dir,
         target,
+        cargo_metadata: false,
         libs: &[
             "user32",
             "shell32",

@@ -16,6 +16,7 @@ pub struct Spec<'a> {
     pub out_dir: &'a Path,
     pub target: &'a str,
     pub libs: &'a [&'a str],
+    pub cargo_metadata: bool,
 }
 
 fn file_name(path: &Path) -> Result<&OsStr, String> {
@@ -44,8 +45,6 @@ fn default_host_triple() -> &'static str {
 }
 
 pub fn try_build(spec: &Spec<'_>) -> Result<PathBuf, String> {
-    // Both callers include this module from a crate two levels below the root.
-    println!("cargo:rerun-if-changed=../../tools/build-support/native_exe.rs");
     let output_dir = spec.out_dir.join(spec.name);
     fs::create_dir_all(&output_dir)
         .map_err(|e| format!("could not create {}: {e}", output_dir.display()))?;
@@ -73,9 +72,10 @@ pub fn try_build(spec: &Spec<'_>) -> Result<PathBuf, String> {
         .opt_level(2)
         .warnings(true)
         .debug(false)
+        .cargo_metadata(spec.cargo_metadata)
         .out_dir(&output_dir);
-    // `try_get_compiler` emits rerun directives for the compiler environment.
-    // We invoke the compiler ourselves, so no library link metadata is emitted.
+    // Build scripts need compiler environment directives. The release CLI runs
+    // outside Cargo and must keep those directives out of its output.
     let tool = build.try_get_compiler().map_err(|e| {
         format!(
             "could not locate C compiler for {} ({}): {e}",
