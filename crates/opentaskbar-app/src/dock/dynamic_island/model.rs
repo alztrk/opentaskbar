@@ -535,6 +535,8 @@ pub struct DynamicIslandWindow {
     /// Surface cache keys: an unchanged key skips the redraw, and a render pass that
     /// changed nothing skips `IDCompositionDevice::Commit`.
     pub(crate) page_keys: Vec<String>,
+    /// Persistent chip surfaces reused in place whenever pixel dimensions match.
+    pub(crate) page_surfaces: Vec<Option<crate::dock::dcomp::OwnedSurface>>,
     pub(crate) page_pos: Vec<(f32, f32)>,
     pub(crate) page_base: Vec<(f32, f32)>,
     pub(crate) window_bounds: Option<(i32, i32, i32, i32)>,

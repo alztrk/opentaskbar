@@ -243,6 +243,7 @@ impl DynamicIslandWindow {
             fullscreen_cached: false,
             input_passthrough: false,
             page_keys: Vec::new(),
+            page_surfaces: Vec::new(),
             page_pos: Vec::new(),
             page_base: Vec::new(),
             window_bounds: None,
@@ -468,9 +469,15 @@ impl DynamicIslandWindow {
             return;
         }
         let mut dirty = false;
-        for (node, key) in self.page_nodes.iter().zip(self.page_keys.iter_mut()) {
+        for ((node, key), surface) in self
+            .page_nodes
+            .iter()
+            .zip(self.page_keys.iter_mut())
+            .zip(self.page_surfaces.iter_mut())
+        {
             if !key.is_empty() && node.try_set_content(None).is_ok() {
                 key.clear();
+                *surface = None;
                 dirty = true;
             }
         }
@@ -671,6 +678,7 @@ impl DynamicIslandWindow {
         self.dcomp.remove_all_children(&self.viewport_node.visual);
         self.page_nodes.clear();
         self.page_keys.clear();
+        self.page_surfaces.clear();
         self.page_pos.clear();
         self.page_base.clear();
         for _ in &self.page_ids {
@@ -678,6 +686,7 @@ impl DynamicIslandWindow {
                 self.dcomp.add_child(&self.viewport_node.visual, &node);
                 self.page_nodes.push(node);
                 self.page_keys.push(String::new());
+                self.page_surfaces.push(None);
                 self.page_pos.push((f32::NAN, f32::NAN));
                 self.page_base.push((0.0, 0.0));
             }
@@ -1859,6 +1868,7 @@ impl DynamicIslandWindow {
                             continue;
                         }
                         self.page_keys[idx].clear();
+                        self.page_surfaces[idx] = None;
                         dirty = true;
                     }
                     // Off-screen pages stay parked; they are drawn when they slide in.
@@ -1887,6 +1897,7 @@ impl DynamicIslandWindow {
                             if self.page_nodes[idx].try_set_content(Some(&surf)).is_err() {
                                 continue;
                             }
+                            self.page_surfaces[idx] = None;
                             self.page_keys[idx].clone_from(&key);
                             dirty = true;
                         }
@@ -1900,8 +1911,9 @@ impl DynamicIslandWindow {
                         spec.write_cache_key(&mut key);
                         let _ =
                             write!(key, "|{w:.1}|{h:.1}|{dpi}|{}|{interaction:?}", self.is_dark);
-                        if key != self.page_keys[idx]
-                            && let Ok(surf) = self.dcomp.create_widget_chip_surface_with_chrome(
+                        if key != self.page_keys[idx] {
+                            let surface_slot = &mut self.page_surfaces[idx];
+                            if let Ok(replaced) = self.dcomp.paint_widget_chip_surface(
                                 &spec,
                                 w,
                                 h,
@@ -1911,13 +1923,28 @@ impl DynamicIslandWindow {
                                 border_rgb,
                                 border_width,
                                 ChipChrome::Bare,
-                            )
-                        {
-                            if self.page_nodes[idx].try_set_content(Some(&surf)).is_err() {
-                                continue;
+                                &crate::dock::dcomp::ChipPaintData::Live,
+                                |engine, sw, sh, paint| {
+                                    crate::dock::dcomp::OwnedSurface::draw_into(
+                                        surface_slot,
+                                        engine,
+                                        sw,
+                                        sh,
+                                        paint,
+                                    )
+                                },
+                            ) {
+                                if replaced
+                                    && let Some(owned) = self.page_surfaces[idx].as_ref()
+                                    && self.page_nodes[idx]
+                                        .try_set_content(Some(owned.surface()))
+                                        .is_err()
+                                {
+                                    continue;
+                                }
+                                self.page_keys[idx].clone_from(&key);
+                                dirty = true;
                             }
-                            self.page_keys[idx].clone_from(&key);
-                            dirty = true;
                         }
                     }
                 }

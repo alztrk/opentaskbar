@@ -63,9 +63,15 @@ impl DynamicIslandWindow {
             }
             self.details_node.set_content(None);
             self.details_node.set_opacity(0.0);
-            for (node, key) in self.page_nodes.iter().zip(&mut self.page_keys) {
+            for ((node, key), surface) in self
+                .page_nodes
+                .iter()
+                .zip(&mut self.page_keys)
+                .zip(&mut self.page_surfaces)
+            {
                 node.set_content(None);
                 key.clear();
+                *surface = None;
             }
             self.details_node.hide();
             self.details_visible = false;
