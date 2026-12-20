@@ -193,6 +193,12 @@ pub fn logitech_headset_diagnostic_match(
         if d.pid == LOGITECH_G930_PID {
             return Some(("LogitechG930", g930_collection_match(d)));
         }
+        if centurion_profile(d.pid).is_some() {
+            return Some((
+                "LogitechCenturion",
+                centurion_collection_match(d).map(|_| "ffa0+64"),
+            ));
+        }
     }
     None
 }
@@ -210,7 +216,10 @@ pub fn probe_logitech_headsets_with_emit(
     let has_g930 = devices
         .iter()
         .any(|d| d.vid == LOGITECH_VID && d.pid == LOGITECH_G930_PID);
-    if !has_g735 && !has_g930 {
+    let has_centurion = devices
+        .iter()
+        .any(|d| d.vid == LOGITECH_VID && centurion_profile(d.pid).is_some());
+    if !has_g735 && !has_g930 && !has_centurion {
         return;
     }
     let budget = Budget::new(1000);
@@ -219,6 +228,9 @@ pub fn probe_logitech_headsets_with_emit(
     }
     if has_g930 {
         probe_g930(devices, &budget, cancel, emit);
+    }
+    if has_centurion {
+        probe_centurion(devices, &budget, cancel, emit);
     }
 }
 
