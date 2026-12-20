@@ -220,8 +220,9 @@ const TIMER_PREVIEW_WATCH: usize = 5;
 const TASKBAR_START_RETRY_ATTEMPTS: u8 = 10;
 /// Fast close-watcher cadence while a close animation or recent window transition is active.
 const WINDOW_CLOSE_FAST_MS: u32 = 50;
-/// Steady-state fallback close-watcher cadence (4 Hz); `HSHELL_WINDOWDESTROYED` handles instant closes.
-const WINDOW_CLOSE_IDLE_MS: u32 = 250;
+/// Steady-state fallback close-watcher cadence (1 Hz); `HSHELL_WINDOWDESTROYED`
+/// handles instant closes and transitions use the fast cadence.
+const WINDOW_CLOSE_IDLE_MS: u32 = 1000;
 /// Hold the close watcher at `WINDOW_CLOSE_FAST_MS` briefly after a window transition settles.
 const WINDOW_CLOSE_FAST_HOLD: Duration = Duration::from_millis(600);
 /// How long a living but hidden window keeps its slot: one periodic
@@ -449,7 +450,7 @@ unsafe extern "system" {
 }
 
 /// Chooses the close-watcher cadence: off when suspended or no live windows,
-/// 50 ms during close/open transitions (and briefly afterwards), 250 ms in steady state.
+/// 50 ms during close/open transitions (and briefly afterwards), 1 s in steady state.
 #[allow(clippy::fn_params_excessive_bools)] // independent facts about one dock
 pub(crate) fn desired_window_close_timer_ms(
     suspended: bool,

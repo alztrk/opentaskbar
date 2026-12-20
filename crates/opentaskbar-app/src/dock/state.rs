@@ -1415,7 +1415,7 @@ pub struct DockState {
     /// Last applied scroll-chevron inset state so `square_inset_clip_corners` marks dirty only on change.
     pub(crate) last_scroll_clip_inset: (bool, bool),
     /// Current close-watcher interval in ms (`None` = disarmed, `Some(50)` = fast
-    /// transition/close-animation cadence, `Some(250)` = steady-state 4 Hz fallback cadence).
+    /// transition/close-animation cadence, `Some(1000)` = steady-state 1 Hz fallback cadence).
     pub(crate) window_close_timer_ms: Option<u32>,
     /// Coalesced timer deadlines for the periodic UI wake sources.
     pub(crate) wakes: super::wake_scheduler::WakeScheduler,

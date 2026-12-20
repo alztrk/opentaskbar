@@ -245,7 +245,7 @@ impl DockState {
     }
 
     /// Arms the close watcher at 50 ms while a close animation or rapid window
-    /// transition is active, backs off to 250 ms (4 Hz) in steady state, and kills it
+    /// transition is active, backs off to 1 s in steady state, and kills it
     /// when suspended or when no slot tracks live windows.
     pub(crate) fn sync_window_close_timer(&mut self) {
         let now = Instant::now();

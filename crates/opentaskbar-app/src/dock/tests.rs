@@ -4554,7 +4554,9 @@ fn idle_minute_wakeup_budget() {
     // Before: the same timers with a free-running 2 s widget timer and the close timer
     // armed whether or not the dock is on screen; the island ignored suspension.
     let free_widgets = (613, 2000);
-    let close = (401, WINDOW_CLOSE_IDLE_MS);
+    // Historical 4 Hz close watcher: the baseline this budget is measured
+    // against, independent of the current (now 1 Hz) steady cadence.
+    let close = (401, 250);
     let before_clock_only = wakeups_per_minute(&[(911, 1000), free_widgets]);
     let after_clock_only = wakeups_per_minute(&[clock, widgets]);
     let before_hidden = wakeups_per_minute(&[poll, free_widgets, close, island]);
