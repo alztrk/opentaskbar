@@ -16,6 +16,7 @@
 // majors. cargo-deny still reports multiple versions and checks advisories.
 #![allow(clippy::multiple_crate_versions)]
 
+mod gate_batch;
 mod git;
 mod guards;
 mod i18n_lint;
@@ -77,7 +78,7 @@ fn usage() {
     eprintln!("Usage: cargo xtask release --help");
     eprintln!("Usage: cargo xtask target --help");
     eprintln!(
-        "Usage: cargo xtask gate <locale|i18n|version|portable|manifests|msi|policy|readiness> [options]"
+        "Usage: cargo xtask gate <source|all|locale|i18n|version|portable|manifests|msi|policy|readiness> [options]"
     );
     eprintln!("  locale     parity of the 15 Rust locale catalogs");
     eprintln!("  i18n       literal key validity and localized UI text arguments");
@@ -87,6 +88,8 @@ fn usage() {
     eprintln!("  msi        WiX ICE, dialog/payload contract and optional smoke install");
     eprintln!("  policy     flag asset parity, logging, parity + store-compliance gates");
     eprintln!("  readiness  independent release-readiness blockers (fails while tracked)");
+    eprintln!("  source     locale, i18n and policy in one process");
+    eprintln!("  all        source and release gates; requires --tag and --msi-path");
     eprintln!(
         "Common: --quiet; --tag, --output-dir, --architecture, --msi-path, --transform, --smoke-install"
     );
@@ -98,6 +101,8 @@ fn run_gate(args: &[String]) -> Result<String, Vec<String>> {
         .find(|arg| !arg.starts_with('-'))
         .map(String::as_str);
     match subcommand {
+        Some("source") => gate_batch::run(false, args),
+        Some("all") => gate_batch::run(true, args),
         Some("locale") => locale::run(),
         Some("i18n") => i18n_lint::run(),
         Some("version") => version::run(option(args, "tag").as_deref()),
