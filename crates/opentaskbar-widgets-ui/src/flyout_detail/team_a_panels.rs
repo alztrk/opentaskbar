@@ -367,6 +367,9 @@ impl WidgetRuntime {
             let sampling = self.stats_top_in_flight.load(Ordering::Relaxed)
                 || self
                     .last_stats_top
+                    .lock()
+                    .ok()
+                    .and_then(|t| *t)
                     .is_some_and(|t| t.elapsed() < Duration::from_secs(10));
             blocks.push(FlyoutBlock::Note(loc::t(if sampling {
                 "StatsSamplingProcesses"

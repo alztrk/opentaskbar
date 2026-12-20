@@ -41,6 +41,11 @@ pub struct WidgetPollSnapshot {
     pub fixed_ready_drives: Vec<DriveSpace>,
     pub keyboard_code: String,
     sampled_at: Option<Instant>,
+    /// When each input was last sampled. The process-wide shared snapshot is
+    /// used by docks with different widget sets, so freshness is per input: a
+    /// dock that does not use Storage must not erase another dock's drives.
+    drives_at: Option<Instant>,
+    keyboard_at: Option<Instant>,
 }
 
 impl WidgetPollSnapshot {
@@ -56,6 +61,8 @@ impl WidgetPollSnapshot {
             fixed_ready_drives,
             keyboard_code,
             sampled_at: Some(sampled_at),
+            drives_at: Some(sampled_at),
+            keyboard_at: Some(sampled_at),
         }
     }
 
@@ -94,6 +101,32 @@ impl WidgetPollSnapshot {
         }
         if !need_keyboard {
             self.keyboard_code = String::new();
+        }
+    }
+
+    /// Refreshes a snapshot shared by several docks: samples only the inputs this dock
+    /// needs, and only when no dock sampled them within [`POLL_TTL`]. Inputs that are
+    /// not needed keep their last reading instead of being erased, so a dock without
+    /// Storage or Keyboard cannot wipe another dock's fresh sample.
+    pub fn refresh_shared_for(&mut self, need_drives: bool, need_keyboard: bool, now: Instant) {
+        let stale =
+            |at: Option<Instant>| at.is_none_or(|at| now.saturating_duration_since(at) >= POLL_TTL);
+        let mut sampled = false;
+        if need_drives && stale(self.drives_at) {
+            self.drives = sample_drives();
+            self.fixed_ready_drives = fixed_ready(&self.drives);
+            self.drives_at = Some(now);
+            sampled = true;
+        }
+        if need_keyboard && stale(self.keyboard_at) {
+            self.keyboard_code = active_keyboard_code();
+            self.keyboard_at = Some(now);
+            sampled = true;
+        }
+        // Only an actual sample advances the stamp, so a second dock can tell
+        // that it reused the first dock's reading.
+        if sampled {
+            self.sampled_at = Some(now);
         }
     }
 

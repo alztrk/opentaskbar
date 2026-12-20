@@ -416,9 +416,9 @@ fn live_stats_tick_keeps_the_cached_top_process_list() {
     let mut runtime = WidgetRuntime::default();
     let settings = DockSettings::default();
     let stamp = Instant::now();
-    runtime.last_stats_top = Some(stamp);
+    *runtime.last_stats_top.lock().unwrap() = Some(stamp);
     let _ = runtime.live_spec("stats", &settings, true);
-    assert_eq!(runtime.last_stats_top, Some(stamp));
+    assert_eq!(*runtime.last_stats_top.lock().unwrap(), Some(stamp));
 }
 
 #[test]
@@ -591,11 +591,11 @@ fn stats_top_processes_back_off_while_the_flyout_is_closed() {
     let stamp = Instant::now()
         .checked_sub(Duration::from_secs(6))
         .expect("now is well after the Unix epoch");
-    runtime.last_stats_top = Some(stamp);
+    *runtime.last_stats_top.lock().unwrap() = Some(stamp);
     // Flyout closed: 6 s is far below the 60 s background interval - no resample spawn,
     // and the TTL early return must not leave `in_flight` wedged set.
     runtime.sample_top_processes_async(Instant::now());
-    assert_eq!(runtime.last_stats_top, Some(stamp));
+    assert_eq!(*runtime.last_stats_top.lock().unwrap(), Some(stamp));
     assert!(!runtime.stats_top_in_flight.load(Ordering::Acquire));
 
     // A live handle that has not been detached counts as an open flyout.

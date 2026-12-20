@@ -293,7 +293,9 @@ pub struct WidgetRuntime {
     pub ram_pct: u32,
     pub stats_uptime: String,
     pub stats_top: Arc<Mutex<Vec<TopProcessRow>>>,
-    pub last_stats_top: Option<Instant>,
+    /// Last top-process sweep request, shared by every dock runtime so two docks
+    /// never run the same `EnumProcesses` sweep one after the other.
+    pub last_stats_top: Arc<Mutex<Option<Instant>>>,
     /// Live-update handle of the open Stats flyout (`is_closed()` once dismissed). The
     /// background top-process sweep runs at 5 s while it is open and backs off to 60 s
     /// otherwise, so the idle dock stops scanning ~1,024 processes every 5 seconds.
@@ -505,6 +507,12 @@ pub struct WidgetRuntime {
     pub timeline_epoch: Instant,
     /// 1 s TTL cache for disk / keyboard reads made by chip renderers on every VSync.
     pub poll_snapshot: WidgetPollSnapshot,
+    /// Process-wide source of `poll_snapshot` when this runtime shares telemetry
+    /// with another dock; `None` in previews and tests, which sample privately.
+    pub(crate) poll_snapshot_shared: Option<Arc<Mutex<WidgetPollSnapshot>>>,
+    /// True when the top-process slots are the process-wide hub: disabling Stats
+    /// then clears them in place instead of detaching this dock from the sweep.
+    pub(crate) stats_shared: bool,
     /// User-owned note and task records. Loading and writes happen outside render callbacks.
     pub local_widget_store: Mutex<super::local_widgets::LocalWidgetStore>,
     /// Calendar day reminders and the next one due.
@@ -912,6 +920,14 @@ struct SharedTelemetry {
     system_info_loading: Arc<AtomicBool>,
     stats: telemetry::SystemStatsSampler,
     net: Arc<Mutex<telemetry::NetSpeedSampler>>,
+    /// One poll snapshot and one top-process state for the whole process: the
+    /// first dock samples drives, keyboard and processes, every other dock reuses it.
+    poll_snapshot: Arc<Mutex<WidgetPollSnapshot>>,
+    stats_top: Arc<Mutex<Vec<TopProcessRow>>>,
+    stats_top_cpu: Arc<Mutex<Vec<TopCpuRow>>>,
+    stats_cpu_baseline: Arc<Mutex<Option<CpuTimeBaseline>>>,
+    stats_top_in_flight: Arc<AtomicBool>,
+    last_stats_top: Arc<Mutex<Option<Instant>>>,
     focus: SharedFocusSession,
     awake: Arc<Mutex<awake::AwakeSession>>,
     timers: Arc<Mutex<SharedTimers>>,
@@ -959,6 +975,12 @@ fn shared_telemetry() -> &'static SharedTelemetry {
         system_info_loading: Arc::default(),
         stats: telemetry::SystemStatsSampler::default(),
         net: Arc::default(),
+        poll_snapshot: Arc::default(),
+        stats_top: Arc::default(),
+        stats_top_cpu: Arc::default(),
+        stats_cpu_baseline: Arc::default(),
+        stats_top_in_flight: Arc::default(),
+        last_stats_top: Arc::default(),
         focus: SharedFocusSession::default(),
         awake: Arc::default(),
         timers: Arc::default(),
@@ -990,9 +1012,21 @@ mod shared_telemetry_tests {
         assert!(Arc::ptr_eq(&first.system_info, &second.system_info));
         assert!(Arc::ptr_eq(&first.bt_battery, &second.bt_battery));
         assert!(!first.night_light_on);
+        // The expensive poll inputs and the top-process sweep are process-wide too.
+        assert!(Arc::ptr_eq(
+            first.poll_snapshot_shared.as_ref().unwrap(),
+            second.poll_snapshot_shared.as_ref().unwrap()
+        ));
+        assert!(Arc::ptr_eq(&first.stats_top, &second.stats_top));
+        assert!(Arc::ptr_eq(
+            &first.stats_top_in_flight,
+            &second.stats_top_in_flight
+        ));
+        assert!(Arc::ptr_eq(&first.last_stats_top, &second.last_stats_top));
         // UI state and private runtimes stay independent.
-        assert!(!Arc::ptr_eq(&first.stats_top, &second.stats_top));
         let private = WidgetRuntime::with_settings(&settings);
+        assert!(!Arc::ptr_eq(&first.stats_top, &private.stats_top));
+        assert!(private.poll_snapshot_shared.is_none());
         assert!(!Arc::ptr_eq(&first.weather, &private.weather));
         assert!(!Arc::ptr_eq(&first.brightness, &private.brightness));
     }
@@ -1034,13 +1068,28 @@ impl WidgetRuntime {
             cpu_pct: 0,
             ram_pct: 0,
             stats_uptime: String::new(),
-            stats_top: Arc::new(Mutex::new(Vec::new())),
-            last_stats_top: None,
+            stats_top: shared.map_or_else(
+                || Arc::new(Mutex::new(Vec::new())),
+                |s| Arc::clone(&s.stats_top),
+            ),
+            last_stats_top: shared.map_or_else(
+                || Arc::new(Mutex::new(None)),
+                |s| Arc::clone(&s.last_stats_top),
+            ),
             stats_live_update: Arc::new(Mutex::new(None)),
-            stats_top_in_flight: Arc::new(AtomicBool::new(false)),
-            stats_top_cpu: Arc::new(Mutex::new(Vec::new())),
+            stats_top_in_flight: shared.map_or_else(
+                || Arc::new(AtomicBool::new(false)),
+                |s| Arc::clone(&s.stats_top_in_flight),
+            ),
+            stats_top_cpu: shared.map_or_else(
+                || Arc::new(Mutex::new(Vec::new())),
+                |s| Arc::clone(&s.stats_top_cpu),
+            ),
             stats_process_sort: StatsProcessSort::default(),
-            stats_cpu_baseline: Arc::new(Mutex::new(None)),
+            stats_cpu_baseline: shared.map_or_else(
+                || Arc::new(Mutex::new(None)),
+                |s| Arc::clone(&s.stats_cpu_baseline),
+            ),
             stats_island_seen: None,
             gpu_pct: 0,
             gpu_temp_c: None,
@@ -1177,6 +1226,8 @@ impl WidgetRuntime {
             last_media_session_identity: String::new(),
             timeline_epoch: Instant::now(),
             poll_snapshot: WidgetPollSnapshot::default(),
+            poll_snapshot_shared: shared.map(|s| Arc::clone(&s.poll_snapshot)),
+            stats_shared: shared.is_some(),
             local_widget_store: Mutex::new(super::local_widgets::LocalWidgetStore::default()),
             reminders: super::reminders::ReminderService::default(),
             system_info: shared.map_or_else(Arc::default, |s| Arc::clone(&s.system_info)),

@@ -838,12 +838,32 @@ impl WidgetRuntime {
             tombstones.shrink_to_fit();
         }
         if released & REL_STATS != 0 {
-            // Detach every result slot so a pending sweep can only populate its old buffers.
-            self.stats_top = Arc::default();
-            self.stats_top_cpu = Arc::default();
-            self.stats_cpu_baseline = Arc::default();
+            if self.stats_shared {
+                // The slots belong to the process-wide hub: clear them in place so a
+                // second dock keeps sharing the sweep after Stats is re-enabled.
+                if let Ok(mut top) = self.stats_top.lock() {
+                    top.clear();
+                    top.shrink_to_fit();
+                }
+                if let Ok(mut cpu) = self.stats_top_cpu.lock() {
+                    cpu.clear();
+                    cpu.shrink_to_fit();
+                }
+                if let Ok(mut baseline) = self.stats_cpu_baseline.lock() {
+                    *baseline = None;
+                }
+                *self
+                    .last_stats_top
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            } else {
+                // Detach every result slot so a pending sweep can only populate its old buffers.
+                self.stats_top = Arc::default();
+                self.stats_top_cpu = Arc::default();
+                self.stats_cpu_baseline = Arc::default();
+                self.last_stats_top = Arc::new(Mutex::new(None));
+            }
             self.stats_island_seen = None;
-            self.last_stats_top = None;
             // Sparkline histories plus their CPU baseline; the next sample reads 0 %
             // instead of a stale delta.
             self.stats.reset();
@@ -1266,6 +1286,27 @@ impl WidgetRuntime {
         }
     }
 
+    /// Refreshes the 1 s poll snapshot. With a process-wide hub the first dock samples
+    /// drives/keyboard and every other dock copies the same reading; private runtimes
+    /// (previews, tests) sample directly as before.
+    fn refresh_poll_snapshot(&mut self, need_drives: bool, need_keyboard: bool, now: Instant) {
+        let Some(shared) = self.poll_snapshot_shared.clone() else {
+            self.poll_snapshot.refresh_for(need_drives, need_keyboard);
+            return;
+        };
+        {
+            let mut snapshot = shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            snapshot.refresh_shared_for(need_drives, need_keyboard, now);
+            self.poll_snapshot = snapshot.clone();
+        }
+        // Keep the local demand-gating: a dock without Storage/Keyboard retains no reading
+        // even though the hub keeps the sample for the dock that needs it.
+        self.poll_snapshot
+            .release_unused(need_drives, need_keyboard);
+    }
+
     pub fn tick(&mut self, settings: &DockSettings) {
         // Requests started from here are scheduled polls, which may wait while offline.
         let _background = opentaskbar_platform::connectivity::background_scope(true);
@@ -1373,7 +1414,7 @@ impl WidgetRuntime {
         };
         // Single cached read of the expensive chip inputs. Every renderer below (including the
         // 144 Hz animation path) reads this snapshot instead of touching the disk / locale APIs.
-        self.poll_snapshot.refresh_for(need_drives, need_keyboard);
+        self.refresh_poll_snapshot(need_drives, need_keyboard, now);
         self.storage_width = storage_width_dips_for(
             self.poll_snapshot.fixed_drives().len(),
             storage_primary_only,
@@ -2997,14 +3038,18 @@ impl WidgetRuntime {
                 .is_some_and(|seen| now.saturating_duration_since(seen) < Duration::from_secs(10));
         // TTL gate first: it is a pure read. Checking it after the `swap` leaked
         // `in_flight = true` on the early-return path and wedged the sweep forever.
-        if self
+        let mut last_stats_top = self
             .last_stats_top
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if last_stats_top
             .is_some_and(|t| now.duration_since(t) < Self::stats_top_process_interval(watched))
             || self.stats_top_in_flight.swap(true, Ordering::AcqRel)
         {
             return;
         }
-        self.last_stats_top = Some(now);
+        *last_stats_top = Some(now);
+        drop(last_stats_top);
         let shared = Arc::clone(&self.stats_top);
         let shared_cpu = Arc::clone(&self.stats_top_cpu);
         let baseline = Arc::clone(&self.stats_cpu_baseline);
@@ -3113,7 +3158,10 @@ impl WidgetRuntime {
     /// Explicit invalidation used by the Stats flyout open path and its Refresh button. Live
     /// ticks must never reset the cache - that used to spawn a new thread every second.
     pub fn invalidate_top_processes(&mut self) {
-        self.last_stats_top = None;
+        *self
+            .last_stats_top
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         self.sample_top_processes_async(Instant::now());
     }
 
@@ -3484,5 +3532,80 @@ mod release_tests {
             after_disable,
             WidgetRuntime::widget_toggles_fingerprint(&settings)
         );
+    }
+
+    #[test]
+    fn shared_poll_snapshot_samples_once_for_two_docks() {
+        let settings = DockSettings::default();
+        let mut first = WidgetRuntime::with_shared_telemetry(&settings);
+        let mut second = WidgetRuntime::with_shared_telemetry(&settings);
+        let shared = first
+            .poll_snapshot_shared
+            .clone()
+            .expect("shared poll source");
+        let stamp = Instant::now();
+        let seeded = WidgetPollSnapshot::with_samples(
+            vec![telemetry::DriveSpace {
+                letter: 'Q',
+                free_gb: 3.0,
+                total_gb: 9.0,
+            }],
+            "ZZ".to_owned(),
+            stamp,
+        );
+        *shared.lock().unwrap() = seeded;
+
+        // Both docks poll inside the TTL: neither resamples, so the seeded reading survives.
+        first.refresh_poll_snapshot(true, true, stamp + Duration::from_millis(100));
+        second.refresh_poll_snapshot(true, true, stamp + Duration::from_millis(200));
+        let letters = |snapshot: &WidgetPollSnapshot| {
+            snapshot
+                .drives
+                .iter()
+                .map(|drive| drive.letter)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(letters(&first.poll_snapshot), ['Q']);
+        assert_eq!(letters(&second.poll_snapshot), ['Q']);
+        assert_eq!(second.poll_snapshot.keyboard_code, "ZZ");
+        assert_eq!(shared.lock().unwrap().sampled_at(), Some(stamp));
+
+        // A dock that needs neither input keeps the shared reading for the other dock,
+        // while its own copy still honours demand-gating.
+        second.refresh_poll_snapshot(false, false, stamp + Duration::from_secs(5));
+        assert_eq!(letters(&shared.lock().unwrap()), ['Q']);
+        assert!(second.poll_snapshot.drives.is_empty());
+        assert_eq!(second.poll_snapshot.keyboard_code, "");
+    }
+
+    #[test]
+    fn shared_top_process_sweep_runs_once_for_two_docks() {
+        let mut settings = DockSettings::default();
+        settings.set_widget_enabled("stats", true);
+        let mut first = WidgetRuntime::with_shared_telemetry(&settings);
+        let mut second = WidgetRuntime::with_shared_telemetry(&settings);
+        assert!(Arc::ptr_eq(&first.stats_top, &second.stats_top));
+
+        // A sweep claimed by one dock suppresses the other dock's sweep.
+        let stamp = Instant::now();
+        *first.last_stats_top.lock().unwrap() = Some(stamp);
+        first.stats_top_in_flight.store(true, Ordering::Release);
+        second.sample_top_processes_async(stamp + Duration::from_secs(120));
+        assert_eq!(*second.last_stats_top.lock().unwrap(), Some(stamp));
+        assert!(second.stats_top_in_flight.load(Ordering::Acquire));
+        first.stats_top_in_flight.store(false, Ordering::Release);
+
+        // Disabling Stats clears the shared slots in place instead of detaching second.
+        first.release_disabled_widget_state(&settings);
+        first
+            .stats_top
+            .lock()
+            .unwrap()
+            .push(("late".to_owned(), None, 1, None));
+        settings.set_widget_enabled("stats", false);
+        first.release_disabled_widget_state(&settings);
+        assert!(first.stats_top.lock().unwrap().is_empty());
+        assert!(Arc::ptr_eq(&first.stats_top, &second.stats_top));
+        assert!(second.last_stats_top.lock().unwrap().is_none());
     }
 }
