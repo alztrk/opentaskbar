@@ -350,6 +350,11 @@ struct SnapshotCache {
     window_ids: HashMap<usize, WindowIdEntry>,
 }
 
+/// Passes a window's property-store AUMID is trusted before it is read again.
+/// A changed owner or title invalidates it immediately; this only bounds how
+/// long an identity upgrade that changes neither can go unnoticed.
+const AUMID_REREAD_PASSES: u64 = 8;
+
 struct WindowIdEntry {
     pid: u32,
     aumid: String,
@@ -357,13 +362,23 @@ struct WindowIdEntry {
     /// A fresh entry lets later passes skip the COM read entirely.
     property_read: u64,
     pass: u64,
+    /// Title digest when the property store last answered successfully.
+    title_hash: u64,
+    /// Pass of the last successful property-store read; `None` keeps retrying.
+    read_pass: Option<u64>,
+}
+
+fn title_digest(title: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    title.hash(&mut hash);
+    hash.finish()
 }
 
 /// Passes a successfully read window AUMID stays usable before the property
 /// store is queried again. At the ~750 ms snapshot cadence this is ~30 s: an
 /// in-place AUMID change is picked up within that bound, while an unchanged
 /// desktop skips nearly every property read.
-const WINDOW_AUMID_REFRESH_PASSES: u64 = 40;
 
 /// A fresh read wins; otherwise the remembered AUMID stands, as long as the
 /// window is still owned by the process it was read from.
@@ -375,25 +390,32 @@ fn merge_aumid(fresh: Option<String>, memo: Option<(u32, &str)>, live_pid: u32) 
 }
 
 impl SnapshotCache {
-    /// A window's AUMID while its property-store read is still fresh and the
-    /// handle is still owned by the same process. Callers use it to skip the
-    /// COM property read; a `None` means "read it now".
-    fn window_aumid(&self, hwnd: usize, pid: u32) -> Option<&str> {
-        let entry = self.window_ids.get(&hwnd)?;
-        (entry.pid == pid
-            && entry.property_read != 0
-            && self.pass.saturating_sub(entry.property_read) < WINDOW_AUMID_REFRESH_PASSES)
-            .then_some(entry.aumid.as_str())
+    /// Whether this window's property store need not be read again: the memo
+    /// was read successfully for the same owner and title recently.
+    fn window_aumid_is_fresh(&self, hwnd: usize, pid: u32, title_hash: u64) -> bool {
+        self.window_ids.get(&hwnd).is_some_and(|entry| {
+            entry.pid == pid
+                && !entry.aumid.is_empty()
+                && entry.title_hash == title_hash
+                && entry
+                    .read_pass
+                    .is_some_and(|read| self.pass.wrapping_sub(read) < AUMID_REREAD_PASSES)
+        })
     }
 
     /// The AUMID of a window in this pass: its property store, else what an
     /// earlier pass resolved, else the hosting process's AUMID.
+    ///
+    /// `title_hash` and `property_resolved` (the property store actually
+    /// answered) keep the memo's freshness record current.
     fn resolve_window_aumid(
         &mut self,
         hwnd: usize,
         pid: u32,
         property: Option<String>,
         process: String,
+        title_hash: u64,
+        property_resolved: bool,
     ) -> String {
         let previous = self.window_ids.get(&hwnd);
         let memo = previous.map(|entry| (entry.pid, entry.aumid.as_str()));
@@ -404,11 +426,28 @@ impl SnapshotCache {
         };
         let aumid = merge_aumid(property, memo, pid).unwrap_or(process);
         if !aumid.is_empty() {
+            let (title_hash, read_pass) = match self.window_ids.get(&hwnd) {
+                Some(entry) if entry.pid == pid => (
+                    if property_resolved {
+                        title_hash
+                    } else {
+                        entry.title_hash
+                    },
+                    if property_resolved {
+                        Some(self.pass)
+                    } else {
+                        entry.read_pass
+                    },
+                ),
+                _ => (title_hash, property_resolved.then_some(self.pass)),
+            };
             let entry = WindowIdEntry {
                 pid,
                 aumid: aumid.clone(),
                 property_read,
                 pass: self.pass,
+                title_hash,
+                read_pass,
             };
             self.window_ids.insert(hwnd, entry);
         }
@@ -675,27 +714,15 @@ fn is_frame_host_path(path: &str) -> bool {
         .is_some_and(|name| name.eq_ignore_ascii_case("ApplicationFrameHost.exe"))
 }
 
-fn window_title(hwnd: HWND) -> String {
-    // One call for the common case: a stack buffer, no length query and no heap
-    // allocation beyond the returned String. Titles at or above the buffer size
-    // fall back to the exact-length path.
-    let mut buffer = [0u16; 256];
-    // SAFETY: bounded UTF-16 buffer on a live HWND from the caller.
-    let copied = unsafe { GetWindowTextW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32) };
-    if copied <= 0 {
-        return String::new();
-    }
-    let copied = copied as usize;
-    if copied < buffer.len() {
-        return String::from_utf16_lossy(&buffer[..copied]);
-    }
+fn window_title(hwnd: HWND, buf: &mut Vec<u16>) -> String {
     // SAFETY: reading window title into buffer.
     unsafe {
         let len = GetWindowTextLengthW(hwnd);
         if len <= 0 {
             return String::new();
         }
-        let mut buf = vec![0u16; (len + 1) as usize];
+        buf.clear();
+        buf.resize((len + 1) as usize, 0);
         let copied = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
         if copied <= 0 {
             String::new()
@@ -705,13 +732,29 @@ fn window_title(hwnd: HWND) -> String {
     }
 }
 
+/// ASCII case-insensitive suffix test without allocating.
+fn ends_with_ignore_ascii_case(text: &str, suffix: &str) -> bool {
+    text.len() >= suffix.len()
+        && text.is_char_boundary(text.len() - suffix.len())
+        && text[text.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+}
+
 fn is_shell_noise(exe_path: &str) -> bool {
-    let lower = exe_path.to_lowercase();
-    lower.ends_with(r"\textinputhost.exe")
-        || lower.ends_with(r"\shellexperiencehost.exe")
-        || lower.ends_with(r"\searchhost.exe")
-        || lower.ends_with(r"\startmenuexperiencehost.exe")
-        || lower.ends_with(r"\lockapp.exe")
+    // Executable paths are ASCII in practice, so match the suffix in place.
+    // Non-ASCII paths keep the Unicode-aware lowercase comparison (the only
+    // case where it can differ from ASCII folding).
+    let matches = |suffix: &str| {
+        if exe_path.is_ascii() {
+            ends_with_ignore_ascii_case(exe_path, suffix)
+        } else {
+            exe_path.to_lowercase().ends_with(suffix)
+        }
+    };
+    matches(r"\textinputhost.exe")
+        || matches(r"\shellexperiencehost.exe")
+        || matches(r"\searchhost.exe")
+        || matches(r"\startmenuexperiencehost.exe")
+        || matches(r"\lockapp.exe")
 }
 
 const SETTINGS_AUMID: &str =
@@ -742,6 +785,8 @@ struct EnumCtx<'a> {
     foreground: HWND,
     cache: &'a mut SnapshotCache,
     out: &'a mut Vec<RunningWindow>,
+    /// Reused UTF-16 title buffer; one window title is read per callback.
+    title_buf: &'a mut Vec<u16>,
 }
 
 unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -760,7 +805,7 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         if !crate::window_rules::has_taskbar_button_for_class(hwnd as usize, cloak, &class) {
             return 1;
         }
-        let title = window_title(hwnd);
+        let title = window_title(hwnd, ctx.title_buf);
         if title.is_empty() {
             return 1;
         }
@@ -769,18 +814,29 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         if pid == 0 || pid == ctx.self_pid {
             return 1;
         }
-        // Skip the COM property read while the memoized AUMID is fresh; the
-        // memo is re-read every WINDOW_AUMID_REFRESH_PASSES at the latest.
-        let property_id = if ctx.has_com && ctx.cache.window_aumid(hwnd as usize, pid).is_none() {
-            window_aumid(hwnd)
-        } else {
-            None
-        };
         let owner = cached_process_info(&mut *ctx.cache, pid, hwnd).unwrap_or_default();
         if is_shell_noise(&owner.exe_path) {
             return 1;
         }
         let is_frame = is_frame_class(&class, &owner.exe_path);
+        // The property store is a cross-process COM read. A frame window's
+        // identity can be taken over by its hosted app at any moment, so it is
+        // read every pass; an ordinary window reuses the memo while its owner
+        // and title are unchanged. `resolve_window_aumid` falls back to the
+        // memo either way.
+        let title_hash = title_digest(&title);
+        let property_id = if ctx.has_com
+            && (is_frame
+                || !ctx
+                    .cache
+                    .window_aumid_is_fresh(hwnd as usize, pid, title_hash))
+        {
+            window_aumid(hwnd)
+        } else {
+            None
+        };
+        let property_resolved = property_id.is_some();
+>>>>>>> 060318e5 (perf(shell): cut tracker per-window allocations and property-store reads)
         let info = if is_frame {
             hosted_process_info(
                 hwnd,
@@ -796,9 +852,14 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         if is_shell_noise(&info.exe_path) {
             return 1;
         }
-        let aumid = ctx
-            .cache
-            .resolve_window_aumid(hwnd as usize, pid, property_id, info.aumid);
+        let aumid = ctx.cache.resolve_window_aumid(
+            hwnd as usize,
+            pid,
+            property_id,
+            info.aumid,
+            title_hash,
+            property_resolved,
+        );
         if is_frame
             && ctx.has_com
             && is_background_settings_frame(
@@ -828,6 +889,8 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
 struct EnumerationSession {
     has_com: bool,
     cache: SnapshotCache,
+    /// UTF-16 scratch for `GetWindowTextW`, reused across windows and passes.
+    title_buf: Vec<u16>,
 }
 
 fn run_enumeration_pass(session: &mut EnumerationSession) -> Vec<RunningWindow> {
@@ -841,6 +904,7 @@ fn run_enumeration_pass(session: &mut EnumerationSession) -> Vec<RunningWindow> 
             foreground: unsafe { GetForegroundWindow() },
             cache: &mut session.cache,
             out: &mut out,
+            title_buf: &mut session.title_buf,
         };
         // SAFETY: `EnumWindows` invokes `enum_proc` synchronously on this thread
         // while `ctx` stays alive.
@@ -861,6 +925,7 @@ pub fn enumerate_windows() -> Vec<RunningWindow> {
     let mut session = EnumerationSession {
         has_com: hr.is_ok() || hr == RPC_E_CHANGED_MODE,
         cache: SnapshotCache::new(),
+        title_buf: Vec::new(),
     };
     run_enumeration_pass(&mut session)
 }
@@ -942,6 +1007,7 @@ fn snapshot_worker_main(queue: mpsc::Receiver<SnapshotRequest>) {
     let mut session = EnumerationSession {
         has_com: hr.is_ok() || hr == RPC_E_CHANGED_MODE,
         cache: SnapshotCache::new(),
+        title_buf: Vec::new(),
     };
     // The most recent pass, kept so periodic scans from several monitors' docks
     // within `max_age` of each other share one `EnumWindows` + PropertyStore walk.

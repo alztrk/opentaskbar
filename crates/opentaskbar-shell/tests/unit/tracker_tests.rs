@@ -507,8 +507,14 @@ fn aumid_memo_survives_a_transient_property_store_failure() {
     let mut cache = SnapshotCache::new();
     let pass = |cache: &mut SnapshotCache, pid: u32, property: Option<&str>| {
         cache.begin_pass();
-        let aumid =
-            cache.resolve_window_aumid(1, pid, property.map(str::to_owned), "process".to_owned());
+        let aumid = cache.resolve_window_aumid(
+            1,
+            pid,
+            property.map(str::to_owned),
+            "process".to_owned(),
+            0,
+            property.is_some(),
+        );
         cache.end_pass();
         aumid
     };
@@ -527,39 +533,99 @@ fn aumid_memo_survives_a_transient_property_store_failure() {
 }
 
 #[test]
-fn aumid_property_read_is_skipped_while_the_memo_is_fresh() {
+fn property_store_read_is_skipped_only_while_owner_title_and_age_match() {
+    let title = title_digest("Document - App");
+    let other_title = title_digest("Other - App");
     let mut cache = SnapshotCache::new();
-    let pass = |cache: &mut SnapshotCache, pid: u32, property: Option<&str>| {
-        cache.begin_pass();
-        let aumid =
-            cache.resolve_window_aumid(1, pid, property.map(str::to_owned), "process".to_owned());
-        cache.end_pass();
-        aumid
-    };
-    assert_eq!(pass(&mut cache, 7, Some("App.Id")), "App.Id");
+    cache.begin_pass();
+    assert!(!cache.window_aumid_is_fresh(1, 7, title));
+    let aumid = cache.resolve_window_aumid(
+        1,
+        7,
+        Some("App.Id".to_owned()),
+        "process".to_owned(),
+        title,
+        true,
+    );
+    assert_eq!(aumid, "App.Id");
+    assert!(cache.window_aumid_is_fresh(1, 7, title));
+    assert!(
+        !cache.window_aumid_is_fresh(1, 8, title),
+        "a recycled handle must re-read"
+    );
+    assert!(
+        !cache.window_aumid_is_fresh(1, 7, other_title),
+        "a title change must re-read"
+    );
+    assert!(
+        !cache.window_aumid_is_fresh(2, 7, title),
+        "another window has no memo"
+    );
+    cache.end_pass();
 
-    // The memo is usable on every pass inside the refresh bound...
-    let mut fresh_passes = 0;
-    loop {
+    // The memo is trusted for a bounded number of passes, then re-read.
+    for _ in 0..(AUMID_REREAD_PASSES - 1) {
         cache.begin_pass();
-        let still_fresh = cache.window_aumid(1, 7).is_some();
-        // Keep the window alive in this pass, as the real pass does.
-        let _ = cache.resolve_window_aumid(1, 7, None, "process".to_owned());
+        assert!(cache.window_aumid_is_fresh(1, 7, title));
+        assert_eq!(
+            cache.resolve_window_aumid(1, 7, None, "process".to_owned(), title, false),
+            "App.Id"
+        );
         cache.end_pass();
-        if !still_fresh {
-            break;
-        }
-        fresh_passes += 1;
     }
-    // ...and expires exactly at the bound.
-    assert_eq!(fresh_passes, WINDOW_AUMID_REFRESH_PASSES as i32 - 1);
+    cache.begin_pass();
+    assert!(
+        !cache.window_aumid_is_fresh(1, 7, title),
+        "the re-read cadence must expire"
+    );
+    cache.end_pass();
+}
 
-    // A recycled handle never reuses the memo, and a new read starts a new bound.
+#[test]
+fn failed_property_read_keeps_retrying_instead_of_arming_the_memo() {
+    let title = title_digest("App");
+    let mut cache = SnapshotCache::new();
     cache.begin_pass();
-    assert_eq!(cache.window_aumid(1, 8), None);
-    cache.end_pass();
-    assert_eq!(pass(&mut cache, 7, Some("New.Id")), "New.Id");
+    // First sighting without a successful property read: never fresh.
+    cache.resolve_window_aumid(1, 7, None, "process".to_owned(), title, false);
+    assert!(!cache.window_aumid_is_fresh(1, 7, title));
+    // A successful read arms it...
+    cache.resolve_window_aumid(
+        1,
+        7,
+        Some("App.Id".to_owned()),
+        "process".to_owned(),
+        title,
+        true,
+    );
+    assert!(cache.window_aumid_is_fresh(1, 7, title));
+    let read_pass = cache.window_ids.get(&1).and_then(|entry| entry.read_pass);
+    // ...and a later failure keeps the memo without extending its age.
     cache.begin_pass();
-    assert_eq!(cache.window_aumid(1, 7), Some("New.Id"));
+    assert_eq!(
+        cache.resolve_window_aumid(1, 7, None, "process".to_owned(), title, false),
+        "App.Id"
+    );
+    assert_eq!(
+        cache.window_ids.get(&1).and_then(|entry| entry.read_pass),
+        read_pass
+    );
     cache.end_pass();
+}
+
+#[test]
+fn shell_noise_matching_stays_unicode_aware_without_allocating() {
+    assert!(ends_with_ignore_ascii_case(
+        r"C:\x\TextInputHost.EXE",
+        r"\textinputhost.exe"
+    ));
+    assert!(!ends_with_ignore_ascii_case(
+        r"C:\x\TextInputHost.exe.bak",
+        r"\textinputhost.exe"
+    ));
+    assert!(!ends_with_ignore_ascii_case("short", r"\textinputhost.exe"));
+    // Non-ASCII before the suffix still matches through the lowercase fallback.
+    assert!(is_shell_noise(r"C:\Wîndows\System32\SearchHost.exe"));
+    assert!(is_shell_noise(r"C:\Windows\System32\SearchHost.exe"));
+    assert!(!is_shell_noise(r"C:\Windows\System32\explorer.exe"));
 }
