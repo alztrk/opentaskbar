@@ -245,16 +245,10 @@ impl DynamicIslandWindow {
         crate::dock::widget_transfer::unregister_surface(self.hwnd);
         crate::dock::drag_input::cancel(self.hwnd);
         unsafe {
-            KillTimer(self.hwnd as HWND, TIMER_TRANSITION);
             KillTimer(self.hwnd as HWND, TIMER_VISIBILITY);
-            KillTimer(self.hwnd as HWND, TIMER_WIDGETS);
-            KillTimer(self.hwnd as HWND, TIMER_ANIM);
-            KillTimer(self.hwnd as HWND, TIMER_HIDE_ANIM);
-            KillTimer(self.hwnd as HWND, TIMER_OVERLAY);
-            KillTimer(self.hwnd as HWND, TIMER_HOVER_EXPAND);
-            KillTimer(self.hwnd as HWND, TIMER_AUTO_CLOSE);
-            KillTimer(self.hwnd as HWND, TIMER_WAVEFORM);
-            KillTimer(self.hwnd as HWND, TIMER_ATMOSPHERE);
+            for id in PAUSABLE_TIMERS {
+                KillTimer(self.hwnd as HWND, id);
+            }
             set_window_long_ptr(self.hwnd as HWND, GWLP_USERDATA, 0);
         }
         // With USERDATA cleared, child teardown notifications can no longer

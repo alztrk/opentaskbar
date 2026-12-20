@@ -153,7 +153,7 @@ impl DynamicIslandWindow {
         self.current_page = target;
         self.focus_slot = 0;
         self.detail_scroll_offset = 0.0;
-        self.island.page_index = target.min(self.page_ids.len().saturating_sub(1));
+        self.island.page_index = self.current_page;
         self.hovered_chip = None;
         self.hovered_widget_sub = None;
         self.hovered_action = None;
@@ -335,7 +335,7 @@ impl DynamicIslandWindow {
         {
             self.current_page = page;
             self.focus_slot = slot;
-            self.island.page_index = page.min(self.page_ids.len().saturating_sub(1));
+            self.island.page_index = self.current_page;
         }
     }
 
@@ -404,17 +404,7 @@ impl DynamicIslandWindow {
     /// Stops the timer-driven work and brings it to its resting state: no timer flag claims
     /// a live timer and no animation is left half applied.
     fn settle_timed_state(&mut self) {
-        for id in [
-            TIMER_WIDGETS,
-            TIMER_ANIM,
-            TIMER_HIDE_ANIM,
-            TIMER_TRANSITION,
-            TIMER_WAVEFORM,
-            TIMER_ATMOSPHERE,
-            TIMER_HOVER_EXPAND,
-            TIMER_AUTO_CLOSE,
-            TIMER_OVERLAY,
-        ] {
+        for id in PAUSABLE_TIMERS {
             unsafe {
                 KillTimer(self.hwnd as HWND, id);
             }

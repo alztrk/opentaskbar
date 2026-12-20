@@ -157,6 +157,20 @@ pub const TIMER_WAVEFORM: usize = 8;
 pub const TIMER_TRANSITION: usize = 10;
 /// ~30 Hz atmospheric particle/sky layer for Weather & Clock when visible and animated.
 pub const TIMER_ATMOSPHERE: usize = 11;
+/// Timers paused on modal flyout entry / session suspend and killed on destroy.
+/// `TIMER_VISIBILITY` is managed separately because it stays armed while a modal
+/// flyout runs only to be killed explicitly on `suspend` and `destroy`.
+pub(crate) const PAUSABLE_TIMERS: [usize; 9] = [
+    TIMER_WIDGETS,
+    TIMER_ANIM,
+    TIMER_HIDE_ANIM,
+    TIMER_TRANSITION,
+    TIMER_WAVEFORM,
+    TIMER_ATMOSPHERE,
+    TIMER_HOVER_EXPAND,
+    TIMER_AUTO_CLOSE,
+    TIMER_OVERLAY,
+];
 
 pub const WAVEFORM_INTERVAL_MS: u32 = 66;
 pub const ATMOSPHERE_INTERVAL_MS: u32 = 33;

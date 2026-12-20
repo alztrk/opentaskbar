@@ -3238,4 +3238,27 @@ mod suspension_state {
         assert!(discard_suspended_overlays(&mut active, &mut queue, None));
         assert!(queue.is_empty());
     }
+
+    #[test]
+    fn pausable_timers_are_unique_and_exclude_visibility() {
+        let mut seen = std::collections::HashSet::new();
+        for id in PAUSABLE_TIMERS {
+            assert_ne!(id, TIMER_VISIBILITY);
+            assert!(seen.insert(id), "duplicate timer id {id}");
+        }
+        assert_eq!(seen.len(), PAUSABLE_TIMERS.len());
+        for expected in [
+            TIMER_WIDGETS,
+            TIMER_ANIM,
+            TIMER_HIDE_ANIM,
+            TIMER_TRANSITION,
+            TIMER_WAVEFORM,
+            TIMER_ATMOSPHERE,
+            TIMER_HOVER_EXPAND,
+            TIMER_AUTO_CLOSE,
+            TIMER_OVERLAY,
+        ] {
+            assert!(seen.contains(&expected), "missing timer id {expected}");
+        }
+    }
 }
