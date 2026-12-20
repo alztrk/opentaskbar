@@ -26,6 +26,7 @@ pub mod ikbc;
 pub mod keychron;
 pub mod leadjoy;
 pub mod lofree;
+pub mod machenike;
 pub mod mchose;
 pub mod nvidia_shield;
 pub mod pmokey;
@@ -209,6 +210,7 @@ pub fn is_phase2_reserved_collection(device: &HidDevice) -> bool {
         || lofree::is_lofree_reserved_device(device)
         || dareu::is_dareu_kb_reserved_device(device)
         || rapoo::is_rapoo_kb_reserved_device(device)
+        || machenike::is_machenike_reserved_device(device)
 }
 
 /// Probes Phase 2 controller families (called from `probe_gamepad_hid`).
@@ -277,6 +279,7 @@ pub(crate) fn probe_phase2_keyboards(
     result.extend(lofree::probe_lofree(devices, cancel, budget, seen));
     result.extend(dareu::probe_dareu_keyboards(devices, cancel, budget, seen));
     result.extend(rapoo::probe_rapoo_keyboards(devices, cancel, budget, seen));
+    result.extend(machenike::probe_machenike(devices, cancel, budget, seen));
     result
 }
 
@@ -313,4 +316,5 @@ pub fn append_phase2_diagnostics(
     lofree::format_diagnostics(device, probe);
     dareu::format_diagnostics(device, probe);
     rapoo::format_diagnostics(device, probe);
+    machenike::format_diagnostics(device, probe);
 }
