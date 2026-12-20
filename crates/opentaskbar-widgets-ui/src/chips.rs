@@ -1043,9 +1043,8 @@ impl WidgetRuntime {
             "bluetoothbattery" => {
                 let appearance = settings.wireless_battery_appearance.resolved();
                 let shelf = opentaskbar_ui::layout::size_profile(settings).shelf;
-                let tier = opentaskbar_ui::chip_spec::WirelessBatterySizeTier::from_shelf_dips(
-                    shelf,
-                );
+                let tier =
+                    opentaskbar_ui::chip_spec::WirelessBatterySizeTier::from_shelf_dips(shelf);
                 let devices = self.bluetooth_chip_devices(settings);
                 WidgetChipSpec::Bluetooth {
                     appearance,

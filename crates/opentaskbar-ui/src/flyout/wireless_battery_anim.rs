@@ -555,14 +555,10 @@ fn active_earbud_parts(
     spec: &WirelessBatteryPanelSpec,
 ) -> Option<&[super::model::WirelessFlyoutEarbudPart]> {
     match spec.view {
-        WirelessFlyoutView::Detail(idx) => spec
-            .devices
-            .get(idx)
-            .and_then(|dev| dev.earbuds.as_deref()),
-        WirelessFlyoutView::Grid => spec
-            .devices
-            .iter()
-            .find_map(|dev| dev.earbuds.as_deref()),
+        WirelessFlyoutView::Detail(idx) => {
+            spec.devices.get(idx).and_then(|dev| dev.earbuds.as_deref())
+        }
+        WirelessFlyoutView::Grid => spec.devices.iter().find_map(|dev| dev.earbuds.as_deref()),
     }
 }
 
@@ -737,7 +733,9 @@ mod tests {
             std::hint::black_box(motion.step(1.0 / 240.0));
         }
         assert!(start.elapsed() < std::time::Duration::from_secs(1));
-        for _ in 0..480 { motion.step(1.0 / 240.0); }
+        for _ in 0..480 {
+            motion.step(1.0 / 240.0);
+        }
         assert!(!motion.is_active());
     }
 }

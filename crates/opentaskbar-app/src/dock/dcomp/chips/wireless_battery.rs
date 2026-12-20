@@ -17,9 +17,9 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_CUSTOM, D2D1_ELLIPSE,
-    D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
-    D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, ID2D1Factory,
-    ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+    D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2, D2D1_LINE_JOIN_ROUND,
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
+    ID2D1Factory, ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
 };
 use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 use windows::core::{Interface, Result};
@@ -43,7 +43,10 @@ const BOLT_12_PATH: &str = "M7.1 0.8L2.4 6.6h3.2L4.8 11.2l4.8-5.8H6.4l.7-4.6Z";
 const MOON_12_PATH: &str = "M9.4 7.7A4.2 4.2 0 0 1 4.3 2.6a4.3 4.3 0 1 0 5.1 5.1Z";
 
 #[inline]
-pub(crate) fn wireless_device_svg_path(kind: BluetoothDeviceKind, is_earbuds: bool) -> &'static str {
+pub(crate) fn wireless_device_svg_path(
+    kind: BluetoothDeviceKind,
+    is_earbuds: bool,
+) -> &'static str {
     if is_earbuds {
         return EARBUDS_SVG_PATH;
     }
@@ -244,7 +247,13 @@ unsafe fn draw_state_badge(
             unsafe {
                 let path = engine.d2d_factory.CreatePathGeometry()?;
                 let sink = path.Open()?;
-                sink.BeginFigure(Vector2 { X: cx, Y: cy - half }, D2D1_FIGURE_BEGIN_HOLLOW);
+                sink.BeginFigure(
+                    Vector2 {
+                        X: cx,
+                        Y: cy - half,
+                    },
+                    D2D1_FIGURE_BEGIN_HOLLOW,
+                );
                 sink.AddLine(Vector2 {
                     X: cx + half,
                     Y: cy + half * 0.85,
@@ -323,8 +332,7 @@ unsafe fn draw_state_badge(
             let half = sz * 0.34;
             let c = pal.text_secondary;
             unsafe {
-                let b =
-                    dc.CreateSolidColorBrush(&color_rgba(c.0, c.1, c.2, alpha * 0.85), None)?;
+                let b = dc.CreateSolidColorBrush(&color_rgba(c.0, c.1, c.2, alpha * 0.85), None)?;
                 let sw = (sz * 0.17).clamp(1.2, 1.7);
                 dc.DrawLine(
                     Vector2 {
@@ -453,7 +461,10 @@ unsafe fn draw_battery_ring(
         let sweep = TAU * clamped;
         let sleep_dashes = [1.4_f32, 1.3];
         let (arc_style, arc_a) = if dev.state == WirelessChipState::Sleeping {
-            (make_stroke(engine, false, Some(&sleep_dashes)), alpha * 0.78)
+            (
+                make_stroke(engine, false, Some(&sleep_dashes)),
+                alpha * 0.78,
+            )
         } else {
             (Some(engine.round_stroke.clone()), alpha)
         };
@@ -548,7 +559,10 @@ unsafe fn draw_horizontal_charge_sheen(
     let peak_a = env * if is_dark { 0.42 } else { 0.52 } * alpha;
     unsafe {
         let clip_rc = rect(x, y, x + fill_w, y + h);
-        dc.PushAxisAlignedClip(&clip_rc, windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        dc.PushAxisAlignedClip(
+            &clip_rc,
+            windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+        );
         let stops = dc.CreateGradientStopCollection(
             &[
                 D2D1_GRADIENT_STOP {
@@ -626,7 +640,12 @@ unsafe fn draw_overflow_pill(
                 pal.text_primary.2,
                 if is_dark { 0.08 } else { 0.06 } * alpha,
             ),
-            color_rgba(pal.border_rgb.0, pal.border_rgb.1, pal.border_rgb.2, 0.85 * alpha),
+            color_rgba(
+                pal.border_rgb.0,
+                pal.border_rgb.1,
+                pal.border_rgb.2,
+                0.85 * alpha,
+            ),
             color_rgba(
                 pal.text_secondary.0,
                 pal.text_secondary.1,
@@ -802,8 +821,8 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
     let (shown, overflow, overflow_alert) = bluetooth_visible_selection(resolved, tier, devices);
     if shown.is_empty() {
         let bt_path = wireless_device_svg_path(BluetoothDeviceKind::Generic, false);
-        let show_no_dev =
-            resolved == WirelessBatteryAppearance::SingleFocus && tier != WirelessBatterySizeTier::ExtraSmall;
+        let show_no_dev = resolved == WirelessBatteryAppearance::SingleFocus
+            && tier != WirelessBatterySizeTier::ExtraSmall;
         let label = if show_no_dev {
             opentaskbar_core::i18n::t("WirelessBatteryEmptyShort")
         } else {
@@ -1095,8 +1114,15 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
                         let badge_gap = if has_badge { badge_sz + 2.5 } else { 0.0 };
                         let row_w = badge_gap + text_w;
                         let mut rx = (tile_cx - row_w * 0.5).max(tl + 1.0);
-                        let row_top = ring_cy + ring_d * 0.5 + if tier == WirelessBatterySizeTier::Medium { 1.5 } else { 0.5 };
-                        let row_bot = (height_dips - if is_crit { 3.5 } else { 1.0 }).max(row_top + 9.0);
+                        let row_top = ring_cy
+                            + ring_d * 0.5
+                            + if tier == WirelessBatterySizeTier::Medium {
+                                1.5
+                            } else {
+                                0.5
+                            };
+                        let row_bot =
+                            (height_dips - if is_crit { 3.5 } else { 1.0 }).max(row_top + 9.0);
                         let row_cy = (row_top + row_bot) * 0.5;
                         if has_badge {
                             draw_state_badge(
@@ -1112,7 +1138,12 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
                             )?;
                             rx += badge_gap;
                         }
-                        draw_text(&pct_str, pct_fmt, rect(rx, row_top, tl + tw - 1.0, row_bot), &tb);
+                        draw_text(
+                            &pct_str,
+                            pct_fmt,
+                            rect(rx, row_top, tl + tw - 1.0, row_bot),
+                            &tb,
+                        );
                         if is_crit {
                             let cbg = danger_solid_rgb(is_dark);
                             let cb = dc.CreateSolidColorBrush(
@@ -1232,7 +1263,12 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
                         alpha,
                     )?;
                 }
-                draw_text(&pct_str, fmt_11_b_l, rect(pct_l, 0.0, right_r, height_dips), &tb);
+                draw_text(
+                    &pct_str,
+                    fmt_11_b_l,
+                    rect(pct_l, 0.0, right_r, height_dips),
+                    &tb,
+                );
 
                 // Middle column: device name (hidden at 32 px ExtraSmall) + 4 px bar.
                 let mid_r = (right_start - 7.0).max(x + 28.0);
@@ -1370,11 +1406,7 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
                     } else {
                         19.0
                     };
-                    let tube_h = if has_badge {
-                        full_h - 6.0
-                    } else {
-                        full_h
-                    };
+                    let tube_h = if has_badge { full_h - 6.0 } else { full_h };
                     let tube_bot = if has_badge {
                         cy + (tube_h + 10.5) * 0.5
                     } else {
@@ -1581,14 +1613,22 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
                     let sleep_dashes = [3.5_f32, 2.5];
                     let disc_dashes = [1.5_f32, 2.2];
                     let bd_style = match dev.state {
-                        WirelessChipState::Sleeping => make_stroke(engine, false, Some(&sleep_dashes)),
+                        WirelessChipState::Sleeping => {
+                            make_stroke(engine, false, Some(&sleep_dashes))
+                        }
                         WirelessChipState::Disconnected => {
                             make_stroke(engine, false, Some(&disc_dashes))
                         }
                         _ => None,
                     };
                     dc.DrawRoundedRectangle(
-                        &rrect(pl + 0.5, pt + 0.5, pr - 0.5, pb - 0.5, (pill_r - 0.5).max(1.0)),
+                        &rrect(
+                            pl + 0.5,
+                            pt + 0.5,
+                            pr - 0.5,
+                            pb - 0.5,
+                            (pill_r - 0.5).max(1.0),
+                        ),
                         &bd_b,
                         1.0,
                         bd_style.as_ref(),
@@ -1599,7 +1639,8 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
                     let has_badge = dev.state.has_side_badge();
                     let text_w = measure_text_w(&pct_str, fmt_11_b_l);
                     let badge_sz = 9.0_f32;
-                    let content_w = ico_sz + 4.0 + text_w + if has_badge { 4.0 + badge_sz } else { 0.0 };
+                    let content_w =
+                        ico_sz + 4.0 + text_w + if has_badge { 4.0 + badge_sz } else { 0.0 };
                     let left_inset = if dev.state == WirelessChipState::Critical {
                         3.0
                     } else {
@@ -1612,7 +1653,12 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
                         &engine.d2d_factory,
                         dc,
                         path,
-                        rect(cx_cur, cy - ico_sz * 0.5, cx_cur + ico_sz, cy + ico_sz * 0.5),
+                        rect(
+                            cx_cur,
+                            cy - ico_sz * 0.5,
+                            cx_cur + ico_sz,
+                            cy + ico_sz * 0.5,
+                        ),
                         tones.icon,
                         alpha,
                         Some(&engine.round_stroke),
@@ -1705,7 +1751,10 @@ mod tests {
         let mut frames = 0;
         while anim.step(1.0 / 60.0) {
             frames += 1;
-            assert!(frames < 180, "charging sheen must settle and never loop forever");
+            assert!(
+                frames < 180,
+                "charging sheen must settle and never loop forever"
+            );
         }
         assert_eq!(anim.paint_state().charge_sheen, None);
 

@@ -19,10 +19,7 @@ fn opaque_history_key_hashes_serial_and_mac_never_in_clear() {
     assert!(!key.contains("046D"));
     assert!(!key.contains("C547"));
     // Cross-provider HID ids with the same VID:PID:serial hash identically.
-    assert_eq!(
-        opaque_history_key("logitech:046D:C547:SECRET99887766"),
-        key
-    );
+    assert_eq!(opaque_history_key("logitech:046D:C547:SECRET99887766"), key);
 
     let raw_bt = "bt:AA11BB22CC33";
     let bt_key = opaque_history_key(raw_bt);
@@ -33,10 +30,7 @@ fn opaque_history_key_hashes_serial_and_mac_never_in_clear() {
 
 #[test]
 fn store_persists_compactly_survives_restart_and_never_stores_clear_serials() {
-    let dir = std::env::temp_dir().join(format!(
-        "ot_wb_history_test_{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("ot_wb_history_test_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     let path = dir.join("wireless-battery-history.json");
 
@@ -158,7 +152,10 @@ fn twelve_hour_buckets_preserve_off_gaps_without_interpolating() {
     assert_eq!(buckets[8], Some(90));
     // Mid-gap buckets (indices 9..16) must stay None!
     for idx in 10..15 {
-        assert_eq!(buckets[idx], None, "bucket {idx} inside off gap must be None");
+        assert_eq!(
+            buckets[idx], None,
+            "bucket {idx} inside off gap must be None"
+        );
     }
     assert_eq!(buckets[16], Some(89));
     assert_eq!(buckets[24], Some(84));
@@ -188,8 +185,14 @@ fn forecast_computes_accurate_remaining_time_from_steady_measured_discharge() {
             rate_pct_per_hour,
             forecast_25,
         } => {
-            assert!((rate_pct_per_hour - 10.0).abs() < 0.25, "rate={rate_pct_per_hour}");
-            assert!((remaining_mins as i32 - 300).abs() <= 5, "mins={remaining_mins}");
+            assert!(
+                (rate_pct_per_hour - 10.0).abs() < 0.25,
+                "rate={rate_pct_per_hour}"
+            );
+            assert!(
+                (remaining_mins as i32 - 300).abs() <= 5,
+                "mins={remaining_mins}"
+            );
             assert_eq!(forecast_25[0], Some(50));
             assert_eq!(forecast_25[2], Some(40));
             assert_eq!(forecast_25[10], Some(0));
@@ -326,7 +329,10 @@ fn earbud_grouping_merges_left_right_and_case_under_one_device() {
     let buds = &grouped[0];
     assert!(buds.is_earbuds);
     assert_eq!(buds.name, "Wireless Earbuds");
-    assert_eq!(buds.percent, 76, "representative percent is min of left/right buds");
+    assert_eq!(
+        buds.percent, 76,
+        "representative percent is min of left/right buds"
+    );
     assert_eq!(buds.earbud_parts.len(), 3);
     assert_eq!(buds.earbud_parts[0].part, EarbudPartKind::Left);
     assert_eq!(buds.earbud_parts[1].part, EarbudPartKind::Right);

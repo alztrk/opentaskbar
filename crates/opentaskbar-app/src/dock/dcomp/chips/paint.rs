@@ -422,55 +422,50 @@ fn vertical_widget_summary(
         ),
         WidgetChipSpec::Bluetooth { devices, .. } => {
             let order = opentaskbar_ui::chip_spec::bluetooth_priority_order(devices);
-            order
-                .first()
-                .and_then(|&idx| devices.get(idx))
-                .map_or_else(
-                    || (unavailable(), String::new(), None),
-                    |dev| {
-                        use opentaskbar_ui::chip_spec::WirelessChipState;
-                        // Correction #1: accent for normal, emerald ONLY for charging.
-                        color = match dev.state {
-                            WirelessChipState::Charging => {
-                                super::wireless_battery::emerald_rgb(is_dark)
-                            }
-                            WirelessChipState::Low => {
-                                super::wireless_battery::warning_text_rgb(&pal, is_dark)
-                            }
-                            WirelessChipState::Critical => {
-                                super::wireless_battery::danger_text_rgb(&pal, is_dark)
-                            }
-                            WirelessChipState::Sleeping | WirelessChipState::Disconnected => {
-                                pal.text_secondary
-                            }
-                            WirelessChipState::Normal => pal.accent,
-                        };
-                        let pct = match dev.state {
-                            WirelessChipState::Disconnected => "—".to_owned(),
-                            WirelessChipState::Sleeping => {
-                                format!("~{}", crate::widgets::format_percent(dev.percent))
-                            }
-                            WirelessChipState::Low => {
-                                format!("△ {}", crate::widgets::format_percent(dev.percent))
-                            }
-                            WirelessChipState::Critical => {
-                                format!("! {}", crate::widgets::format_percent(dev.percent))
-                            }
-                            WirelessChipState::Charging => {
-                                format!("⚡ {}", crate::widgets::format_percent(dev.percent))
-                            }
-                            WirelessChipState::Normal => {
-                                crate::widgets::format_percent(dev.percent)
-                            }
-                        };
-                        (
-                            pct,
-                            crate::widgets::telemetry::bluetooth_kind_label(dev.kind).clone(),
-                            (dev.state != WirelessChipState::Disconnected)
-                                .then_some(dev.percent as f32 / 100.0),
-                        )
-                    },
-                )
+            order.first().and_then(|&idx| devices.get(idx)).map_or_else(
+                || (unavailable(), String::new(), None),
+                |dev| {
+                    use opentaskbar_ui::chip_spec::WirelessChipState;
+                    // Correction #1: accent for normal, emerald ONLY for charging.
+                    color = match dev.state {
+                        WirelessChipState::Charging => {
+                            super::wireless_battery::emerald_rgb(is_dark)
+                        }
+                        WirelessChipState::Low => {
+                            super::wireless_battery::warning_text_rgb(&pal, is_dark)
+                        }
+                        WirelessChipState::Critical => {
+                            super::wireless_battery::danger_text_rgb(&pal, is_dark)
+                        }
+                        WirelessChipState::Sleeping | WirelessChipState::Disconnected => {
+                            pal.text_secondary
+                        }
+                        WirelessChipState::Normal => pal.accent,
+                    };
+                    let pct = match dev.state {
+                        WirelessChipState::Disconnected => "—".to_owned(),
+                        WirelessChipState::Sleeping => {
+                            format!("~{}", crate::widgets::format_percent(dev.percent))
+                        }
+                        WirelessChipState::Low => {
+                            format!("△ {}", crate::widgets::format_percent(dev.percent))
+                        }
+                        WirelessChipState::Critical => {
+                            format!("! {}", crate::widgets::format_percent(dev.percent))
+                        }
+                        WirelessChipState::Charging => {
+                            format!("⚡ {}", crate::widgets::format_percent(dev.percent))
+                        }
+                        WirelessChipState::Normal => crate::widgets::format_percent(dev.percent),
+                    };
+                    (
+                        pct,
+                        crate::widgets::telemetry::bluetooth_kind_label(dev.kind).clone(),
+                        (dev.state != WirelessChipState::Disconnected)
+                            .then_some(dev.percent as f32 / 100.0),
+                    )
+                },
+            )
         }
         WidgetChipSpec::Storage { drives } => drives.first().map_or_else(
             || (unavailable(), String::new(), None),

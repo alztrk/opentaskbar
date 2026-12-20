@@ -519,9 +519,10 @@ impl DockState {
                     "screenshot" => Some(crate::widgets::widget_screenshot::screenshot_chip_zone(
                         rel_x, w,
                     )),
-                    "bluetoothbattery" => self
-                        .widget_runtime
-                        .bluetooth_tile_at_for(&self.settings, rel_x, w),
+                    "bluetoothbattery" => {
+                        self.widget_runtime
+                            .bluetooth_tile_at_for(&self.settings, rel_x, w)
+                    }
                     _ => None,
                 }
             });

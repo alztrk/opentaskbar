@@ -1819,9 +1819,8 @@ impl WidgetRuntime {
             let tier = opentaskbar_ui::chip_spec::WirelessBatterySizeTier::from_shelf_dips(
                 opentaskbar_ui::layout::size_profile(settings).shelf,
             );
-            self.bt_width = opentaskbar_ui::chip_spec::bluetooth_chip_width_dips(
-                appearance, tier, &devices,
-            );
+            self.bt_width =
+                opentaskbar_ui::chip_spec::bluetooth_chip_width_dips(appearance, tier, &devices);
             let ignored = setting_string_list(settings, "IgnoredWirelessDevices");
 
             let threshold = setting_i64(

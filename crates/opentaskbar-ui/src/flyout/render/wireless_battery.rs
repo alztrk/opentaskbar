@@ -34,10 +34,10 @@ use crate::flyout::layout::{
 use crate::flyout::model::{
     WIRELESS_BATTERY_BACK_ID, WIRELESS_BATTERY_BT_SETTINGS_ID, WIRELESS_BATTERY_BUD_TAB_BASE,
     WIRELESS_BATTERY_CARD_BASE, WIRELESS_BATTERY_DETAIL_HIDE_ID, WIRELESS_BATTERY_EMPTY_ACTION_ID,
-    WIRELESS_BATTERY_EMPTY_BT_SETTINGS_ID, WIRELESS_BATTERY_HIDE_BASE,
-    WIRELESS_BATTERY_REFRESH_ID, WIRELESS_BATTERY_SETTINGS_ID, WIRELESS_BATTERY_UNDO_HIDE_ID,
-    WirelessBatteryPanelSpec, WirelessChartLabels, WirelessFlyoutDevice, WirelessFlyoutEarbudPart,
-    WirelessFlyoutToast, WirelessFlyoutView,
+    WIRELESS_BATTERY_EMPTY_BT_SETTINGS_ID, WIRELESS_BATTERY_HIDE_BASE, WIRELESS_BATTERY_REFRESH_ID,
+    WIRELESS_BATTERY_SETTINGS_ID, WIRELESS_BATTERY_UNDO_HIDE_ID, WirelessBatteryPanelSpec,
+    WirelessChartLabels, WirelessFlyoutDevice, WirelessFlyoutEarbudPart, WirelessFlyoutToast,
+    WirelessFlyoutView,
 };
 use crate::flyout::wireless_battery_anim::WirelessBatteryMotion;
 use opentaskbar_design::Rgb;
@@ -52,8 +52,10 @@ const PATH_HEADPHONES: &str = "M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1
 const PATH_EARBUDS: &str = "M6 8.5a2.8 2.8 0 1 1 2.8 2.8H7.2v7.2a1.2 1.2 0 0 1-2.4 0v-7.5 M18 8.5a2.8 2.8 0 1 0-2.8 2.8h1.6v7.2a1.2 1.2 0 0 0 2.4 0v-7.5";
 const PATH_GAMEPAD: &str = "M6 11h4 M8 9v4 M15 12h.01 M18 10h.01 M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z";
 const PATH_SPEAKER: &str = "M6 2h12a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z M12 6h.01 M12 10a4 4 0 1 1 0 8 4 4 0 0 1 0-8z";
-const PATH_PHONE: &str = "M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z M12 18h.01";
-const PATH_WATCH: &str = "M12 6a6 6 0 1 1 0 12 6 6 0 0 1 0-12z M12 10v2l1 1 M9 6l.5-3.5h5L15 6 M9 18l.5 3.5h5L15 18";
+const PATH_PHONE: &str =
+    "M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z M12 18h.01";
+const PATH_WATCH: &str =
+    "M12 6a6 6 0 1 1 0 12 6 6 0 0 1 0-12z M12 10v2l1 1 M9 6l.5-3.5h5L15 6 M9 18l.5 3.5h5L15 18";
 const PATH_REFRESH: &str = "M21 12a9 9 0 1 1-2.64-6.36L21 8 M21 3v5h-5";
 const PATH_SETTINGS: &str = "M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z";
 const PATH_EYE_OFF: &str = "M10.73 5.08A10.4 10.4 0 0 1 12 5c7 0 10 7 10 7a13.1 13.1 0 0 1-1.67 2.68 M6.61 6.61A13.5 13.5 0 0 0 2 12s3 7 10 7a9.7 9.7 0 0 0 5.39-1.61 M2 2l20 20";
@@ -199,10 +201,7 @@ pub(crate) fn paint_wireless_battery_header(
                 D2D1_EXTEND_MODE_CLAMP,
             ) && let Ok(brush) = factory_target.CreateLinearGradientBrush(
                 &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                    startPoint: Vector2 {
-                        X: start_x,
-                        Y: 0.0,
-                    },
+                    startPoint: Vector2 { X: start_x, Y: 0.0 },
                     endPoint: Vector2 {
                         X: start_x + bar_w,
                         Y: 0.0,
@@ -269,7 +268,11 @@ pub(crate) fn paint_wireless_battery_header(
                 false,
             );
             let max_title_w = ((hdr.actions_left - hdr.title_left) as f32
-                - if pill_w > 0.0 { pill_w + sf(12.0) } else { sf(6.0) })
+                - if pill_w > 0.0 {
+                    pill_w + sf(12.0)
+                } else {
+                    sf(6.0)
+                })
             .max(sf(40.0));
             let title_w = (title_w_raw.ceil() + sf(2.0)).min(max_title_w);
             d2d.draw_text(
@@ -445,7 +448,14 @@ fn draw_header_icon_button(
     let r = rect.right as f32;
     let b = rect.bottom as f32;
     if hot > 0.01 {
-        d2d.fill_rrect(l, t, r, b, sf(7.0), d2d_rgba(pal.hover, hot.clamp(0.0, 1.0)));
+        d2d.fill_rrect(
+            l,
+            t,
+            r,
+            b,
+            sf(7.0),
+            d2d_rgba(pal.hover, hot.clamp(0.0, 1.0)),
+        );
     }
     let ico = sf(15.0);
     let cx = (l + r) * 0.5;
@@ -457,7 +467,12 @@ fn draw_header_icon_button(
     } else {
         pal.text_secondary
     };
-    let icon_rect = d2d_rect(cx - ico * 0.5, cy - ico * 0.5, cx + ico * 0.5, cy + ico * 0.5);
+    let icon_rect = d2d_rect(
+        cx - ico * 0.5,
+        cy - ico * 0.5,
+        cx + ico * 0.5,
+        cy + ico * 0.5,
+    );
     if rotate_deg.abs() > 0.1 {
         let rad = rotate_deg.to_radians();
         let (sin_a, cos_a) = rad.sin_cos();
@@ -616,8 +631,14 @@ fn paint_grid_view(
             well_l + well_sz,
             well_t + well_sz,
             sf(10.0),
-            d2d_rgba(pal.text_primary, (if is_dark { 0.045 } else { 0.035 }) * body_alpha),
-            d2d_rgba(pal.text_primary, (if is_dark { 0.085 } else { 0.09 }) * body_alpha),
+            d2d_rgba(
+                pal.text_primary,
+                (if is_dark { 0.045 } else { 0.035 }) * body_alpha,
+            ),
+            d2d_rgba(
+                pal.text_primary,
+                (if is_dark { 0.085 } else { 0.09 }) * body_alpha,
+            ),
             1.0,
         );
         let ico = sf(18.0);
@@ -705,11 +726,11 @@ fn paint_grid_view(
             br,
             bb,
             sf(7.0),
+            d2d_rgba(if b_hot { pal.hover } else { pal.elevated }, body_alpha),
             d2d_rgba(
-                if b_hot { pal.hover } else { pal.elevated },
-                body_alpha,
+                pal.border_rgb,
+                (if is_dark { 0.85 } else { 1.0 }) * body_alpha,
             ),
-            d2d_rgba(pal.border_rgb, (if is_dark { 0.85 } else { 1.0 }) * body_alpha),
             1.0,
         );
         d2d.draw_text(
@@ -759,21 +780,8 @@ fn paint_grid_view(
             let sheen = motion.and_then(WirelessBatteryMotion::charging_sheen_progress);
 
             paint_device_card(
-                d2d,
-                dev,
-                layout,
-                card_slide,
-                alpha,
-                hover_v,
-                press_v,
-                hide_vis,
-                hide_hot,
-                fill_ratio,
-                motion,
-                sheen,
-                dpi,
-                is_dark,
-                pal,
+                d2d, dev, layout, card_slide, alpha, hover_v, press_v, hide_vis, hide_hot,
+                fill_ratio, motion, sheen, dpi, is_dark, pal,
             );
         }
     }
@@ -901,7 +909,12 @@ fn paint_device_card(
         }
     }
 
-    let pad_l = cl + sf(if dev.state == WirelessChipState::Critical { 12.0 } else { 10.0 });
+    let pad_l = cl
+        + sf(if dev.state == WirelessChipState::Critical {
+            12.0
+        } else {
+            10.0
+        });
     let pad_r = cr - sf(10.0);
     let pad_t = ct + sf(10.0);
     let pad_b = cb - sf(9.0);
@@ -940,12 +953,8 @@ fn paint_device_card(
         for (p_idx, part) in parts.iter().take(3).enumerate() {
             let x0 = buds_l + p_idx as f32 * (col_w + col_gap);
             let x1 = x0 + col_w;
-            let lbl_w = d2d.measure_text_width(
-                &part.label,
-                sf(9.5),
-                DWRITE_FONT_WEIGHT_MEDIUM,
-                false,
-            );
+            let lbl_w =
+                d2d.measure_text_width(&part.label, sf(9.5), DWRITE_FONT_WEIGHT_MEDIUM, false);
             d2d.draw_text(
                 &part.label,
                 d2d_rect(x0, buds_t, x1, buds_t + sf(12.0)),
@@ -1066,22 +1075,29 @@ fn paint_device_card(
         let ico = sf(20.0);
         d2d.draw_svg_stroke_24(
             device_svg_path(dev.kind, dev.earbuds.is_some()),
-            d2d_rect(r_cx - ico * 0.5, r_cy - ico * 0.5, r_cx + ico * 0.5, r_cy + ico * 0.5),
+            d2d_rect(
+                r_cx - ico * 0.5,
+                r_cy - ico * 0.5,
+                r_cx + ico * 0.5,
+                r_cy + ico * 0.5,
+            ),
             ico_rgb,
             alpha,
             1.8,
         );
         let info_l = pad_l + ring_d + sf(14.0);
         let info_r = pad_r - sf(2.0);
-        let pct_w = d2d.measure_text_width(
-            &dev.percent_text,
-            sf(22.0),
-            DWRITE_FONT_WEIGHT_BOLD,
-            true,
-        ) + sf(4.0);
+        let pct_w =
+            d2d.measure_text_width(&dev.percent_text, sf(22.0), DWRITE_FONT_WEIGHT_BOLD, true)
+                + sf(4.0);
         d2d.draw_text(
             &dev.name,
-            d2d_rect(info_l, ct + sf(13.0), (info_r - pct_w - sf(6.0)).max(info_l + sf(40.0)), ct + sf(35.0)),
+            d2d_rect(
+                info_l,
+                ct + sf(13.0),
+                (info_r - pct_w - sf(6.0)).max(info_l + sf(40.0)),
+                ct + sf(35.0),
+            ),
             sf(13.5),
             DWRITE_FONT_WEIGHT_SEMI_BOLD,
             TextAlign::Left,
@@ -1117,7 +1133,12 @@ fn paint_device_card(
         }
         d2d.draw_text(
             &dev.detail_subtitle,
-            d2d_rect(info_l, ct + sf(40.0), (badge_l - sf(6.0)).max(info_l + sf(40.0)), ct + sf(57.0)),
+            d2d_rect(
+                info_l,
+                ct + sf(40.0),
+                (badge_l - sf(6.0)).max(info_l + sf(40.0)),
+                ct + sf(57.0),
+            ),
             sf(11.0),
             DWRITE_FONT_WEIGHT_NORMAL,
             TextAlign::Left,
@@ -1160,22 +1181,29 @@ fn paint_device_card(
         let ico = sf(18.0);
         d2d.draw_svg_stroke_24(
             device_svg_path(dev.kind, dev.earbuds.is_some()),
-            d2d_rect(r_cx - ico * 0.5, r_cy - ico * 0.5, r_cx + ico * 0.5, r_cy + ico * 0.5),
+            d2d_rect(
+                r_cx - ico * 0.5,
+                r_cy - ico * 0.5,
+                r_cx + ico * 0.5,
+                r_cy + ico * 0.5,
+            ),
             ico_rgb,
             alpha,
             1.8,
         );
         let info_l = pad_l + ring_d + sf(12.0);
         let info_r = pad_r;
-        let pct_w = d2d.measure_text_width(
-            &dev.percent_text,
-            sf(17.0),
-            DWRITE_FONT_WEIGHT_BOLD,
-            true,
-        ) + sf(4.0);
+        let pct_w =
+            d2d.measure_text_width(&dev.percent_text, sf(17.0), DWRITE_FONT_WEIGHT_BOLD, true)
+                + sf(4.0);
         d2d.draw_text(
             &dev.name,
-            d2d_rect(info_l, ct + sf(15.0), (info_r - pct_w - sf(6.0)).max(info_l + sf(40.0)), ct + sf(34.0)),
+            d2d_rect(
+                info_l,
+                ct + sf(15.0),
+                (info_r - pct_w - sf(6.0)).max(info_l + sf(40.0)),
+                ct + sf(34.0),
+            ),
             sf(12.5),
             DWRITE_FONT_WEIGHT_SEMI_BOLD,
             TextAlign::Left,
@@ -1225,7 +1253,12 @@ fn paint_device_card(
             let combined = format!("{} · {}", dev.conn_full, dev.estimate_mini);
             d2d.draw_text(
                 &combined,
-                d2d_rect(info_l, ct + sf(41.0), right_edge.max(info_l + sf(32.0)), ct + sf(58.0)),
+                d2d_rect(
+                    info_l,
+                    ct + sf(41.0),
+                    right_edge.max(info_l + sf(32.0)),
+                    ct + sf(58.0),
+                ),
                 sf(10.5),
                 DWRITE_FONT_WEIGHT_NORMAL,
                 TextAlign::Left,
@@ -1235,7 +1268,12 @@ fn paint_device_card(
         } else {
             d2d.draw_text(
                 sub_text,
-                d2d_rect(info_l, ct + sf(41.0), right_edge.max(info_l + sf(32.0)), ct + sf(58.0)),
+                d2d_rect(
+                    info_l,
+                    ct + sf(41.0),
+                    right_edge.max(info_l + sf(32.0)),
+                    ct + sf(58.0),
+                ),
                 sf(10.5),
                 DWRITE_FONT_WEIGHT_NORMAL,
                 TextAlign::Left,
@@ -1265,7 +1303,12 @@ fn paint_device_card(
         let ico = sf(15.0);
         d2d.draw_svg_stroke_24(
             device_svg_path(dev.kind, dev.earbuds.is_some()),
-            d2d_rect(r_cx - ico * 0.5, r_cy - ico * 0.5, r_cx + ico * 0.5, r_cy + ico * 0.5),
+            d2d_rect(
+                r_cx - ico * 0.5,
+                r_cy - ico * 0.5,
+                r_cx + ico * 0.5,
+                r_cy + ico * 0.5,
+            ),
             ico_rgb,
             alpha,
             1.85,
@@ -1407,8 +1450,10 @@ fn paint_detail_view(
     });
 
     let active_state = active_part.map_or(dev.state, |p| p.state);
-    let active_pct_text = active_part.map_or(dev.percent_text.as_str(), |p| p.percent_text.as_str());
-    let active_subtitle = active_part.map_or(dev.detail_subtitle.as_str(), |p| p.detail_subtitle.as_str());
+    let active_pct_text =
+        active_part.map_or(dev.percent_text.as_str(), |p| p.percent_text.as_str());
+    let active_subtitle =
+        active_part.map_or(dev.detail_subtitle.as_str(), |p| p.detail_subtitle.as_str());
     let active_badge = active_part
         .and_then(|p| p.state_badge_full.as_deref())
         .or(dev.state_badge_full.as_deref());
@@ -1446,7 +1491,10 @@ fn paint_detail_view(
                 hr,
                 hb,
                 h_rad,
-                d2d_rgba(pal.warning, (if is_dark { 0.56 } else { 0.62 }) * body_alpha),
+                d2d_rgba(
+                    pal.warning,
+                    (if is_dark { 0.56 } else { 0.62 }) * body_alpha,
+                ),
                 1.0,
             );
         }
@@ -1476,13 +1524,21 @@ fn paint_detail_view(
                 hr,
                 hb,
                 h_rad,
-                d2d_rgba(pal.border_rgb, (if is_dark { 0.85 } else { 1.0 }) * body_alpha),
+                d2d_rgba(
+                    pal.border_rgb,
+                    (if is_dark { 0.85 } else { 1.0 }) * body_alpha,
+                ),
                 1.0,
             );
         }
     }
 
-    let hero_pad_l = hl + sf(if active_state == WirelessChipState::Critical { 15.0 } else { 12.0 });
+    let hero_pad_l = hl
+        + sf(if active_state == WirelessChipState::Critical {
+            15.0
+        } else {
+            12.0
+        });
     let ring_d = sf(74.0);
     let r_cx = hero_pad_l + ring_d * 0.5;
     let r_cy = (ht + hb) * 0.5;
@@ -1515,7 +1571,12 @@ fn paint_detail_view(
     let pct_sz = if dev.coarse { sf(15.0) } else { sf(16.5) };
     d2d.draw_text(
         active_pct_text,
-        d2d_rect(r_cx - sf(30.0), r_cy - sf(15.0), r_cx + sf(30.0), r_cy + sf(4.0)),
+        d2d_rect(
+            r_cx - sf(30.0),
+            r_cy - sf(15.0),
+            r_cx + sf(30.0),
+            r_cy + sf(4.0),
+        ),
         pct_sz,
         DWRITE_FONT_WEIGHT_BOLD,
         TextAlign::Center,
@@ -1524,7 +1585,12 @@ fn paint_detail_view(
     );
     d2d.draw_text(
         active_ring_sub,
-        d2d_rect(r_cx - sf(30.0), r_cy + sf(3.0), r_cx + sf(30.0), r_cy + sf(16.0)),
+        d2d_rect(
+            r_cx - sf(30.0),
+            r_cy + sf(3.0),
+            r_cx + sf(30.0),
+            r_cy + sf(16.0),
+        ),
         sf(9.5),
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
         TextAlign::Center,
@@ -1561,9 +1627,10 @@ fn paint_detail_view(
     }
 
     // Connection pill + optional state badge.
-    let conn_w = (d2d.measure_text_width(&dev.conn_full, sf(10.5), DWRITE_FONT_WEIGHT_MEDIUM, false)
-        + sf(12.0))
-    .min((info_r - info_l) * 0.62);
+    let conn_w =
+        (d2d.measure_text_width(&dev.conn_full, sf(10.5), DWRITE_FONT_WEIGHT_MEDIUM, false)
+            + sf(12.0))
+        .min((info_r - info_l) * 0.62);
     let chip_h = sf(19.0);
     d2d.fill_rrect_bordered(
         info_l,
@@ -1572,7 +1639,10 @@ fn paint_detail_view(
         info_y + chip_h,
         sf(5.0),
         d2d_rgba(pal.surface, body_alpha),
-        d2d_rgba(pal.border_rgb, (if is_dark { 0.85 } else { 1.0 }) * body_alpha),
+        d2d_rgba(
+            pal.border_rgb,
+            (if is_dark { 0.85 } else { 1.0 }) * body_alpha,
+        ),
         1.0,
     );
     d2d.draw_text(
@@ -1635,8 +1705,14 @@ fn paint_detail_view(
                 )
             } else {
                 (
-                    d2d_rgba(pal.text_primary, (if is_dark { 0.04 } else { 0.032 }) * body_alpha),
-                    d2d_rgba(pal.text_primary, (if is_dark { 0.08 } else { 0.085 }) * body_alpha),
+                    d2d_rgba(
+                        pal.text_primary,
+                        (if is_dark { 0.04 } else { 0.032 }) * body_alpha,
+                    ),
+                    d2d_rgba(
+                        pal.text_primary,
+                        (if is_dark { 0.08 } else { 0.085 }) * body_alpha,
+                    ),
                 )
             };
             d2d.fill_rrect_bordered(tl, tt, tr, tb, sf(8.0), bg, border, 1.0);
@@ -1651,7 +1727,14 @@ fn paint_detail_view(
                     DWRITE_FONT_WEIGHT_MEDIUM
                 },
                 TextAlign::Left,
-                d2d_rgba(if selected { pal.accent } else { pal.text_secondary }, body_alpha),
+                d2d_rgba(
+                    if selected {
+                        pal.accent
+                    } else {
+                        pal.text_secondary
+                    },
+                    body_alpha,
+                ),
                 false,
             );
             d2d.draw_text(
@@ -1837,8 +1920,7 @@ fn paint_chart_card(
     let readout_max_r = (m_swatch_l - sf(8.0)).max(ml + sf(60.0));
 
     if let Some(idx) = hover_idx {
-        let (bold_part, sub_part) =
-            format_hover_readout(idx, history, forecast, coarse, labels);
+        let (bold_part, sub_part) = format_hover_readout(idx, history, forecast, coarse, labels);
         let bw = d2d.measure_text_width(&bold_part, sf(11.5), DWRITE_FONT_WEIGHT_SEMI_BOLD, true);
         d2d.draw_text(
             &bold_part,
@@ -1956,7 +2038,10 @@ fn paint_chart_card(
         plot_t - sf(2.0),
         now_x,
         plot_b,
-        d2d_rgba(pal.text_primary, (if is_dark { 0.24 } else { 0.26 }) * alpha),
+        d2d_rgba(
+            pal.text_primary,
+            (if is_dark { 0.24 } else { 0.26 }) * alpha,
+        ),
         1.0,
         &[2.5, 2.5],
     );
@@ -2014,7 +2099,12 @@ fn paint_chart_card(
     let area_alpha = motion.map_or(1.0, WirelessBatteryMotion::chart_area_alpha) * alpha;
     if measured_prog > 0.005 {
         let reveal_r = plot_l + (now_x - plot_l) * measured_prog + sf(3.0);
-        let m_clip = d2d_rect(plot_l - sf(2.0), plot_t - sf(4.0), reveal_r, plot_b + sf(2.0));
+        let m_clip = d2d_rect(
+            plot_l - sf(2.0),
+            plot_t - sf(4.0),
+            reveal_r,
+            plot_b + sf(2.0),
+        );
         // SAFETY: balanced with PopAxisAlignedClip below.
         unsafe {
             d2d.target()
@@ -2048,13 +2138,7 @@ fn paint_chart_card(
                 0.22 * area_alpha,
                 0.01 * area_alpha,
             );
-            draw_polyline_stroke(
-                d2d,
-                &pts,
-                d2d_rgba(series_rgb, alpha),
-                sf(2.2),
-                None,
-            );
+            draw_polyline_stroke(d2d, &pts, d2d_rgba(series_rgb, alpha), sf(2.2), None);
         }
         unsafe {
             d2d.target().PopAxisAlignedClip();
@@ -2093,7 +2177,12 @@ fn paint_chart_card(
         let f_prog = motion.map_or(1.0, WirelessBatteryMotion::chart_forecast_progress);
         if f_pts_raw.len() >= 2 && f_prog > 0.005 {
             let reveal_r = now_x + (plot_r - now_x) * f_prog + sf(3.0);
-            let f_clip = d2d_rect(now_x - sf(2.0), plot_t - sf(4.0), reveal_r, plot_b + sf(4.0));
+            let f_clip = d2d_rect(
+                now_x - sf(2.0),
+                plot_t - sf(4.0),
+                reveal_r,
+                plot_b + sf(4.0),
+            );
             // SAFETY: balanced with PopAxisAlignedClip below.
             unsafe {
                 d2d.target()
@@ -2278,7 +2367,10 @@ pub(crate) fn format_hover_readout(
         let val_str = if coarse { format!("~{pct}") } else { pct };
         (val_str, time_label)
     } else if idx <= 24 {
-        ("—".to_owned(), format!("{time_label} · {}", labels.off_label))
+        (
+            "—".to_owned(),
+            format!("{time_label} · {}", labels.off_label),
+        )
     } else {
         ("—".to_owned(), time_label)
     }
@@ -2609,7 +2701,14 @@ fn draw_linear_bar(
         } else {
             alpha
         };
-        d2d.fill_rrect(left, top, fill_r, top + height, rad, d2d_rgba(tone, fill_alpha));
+        d2d.fill_rrect(
+            left,
+            top,
+            fill_r,
+            top + height,
+            rad,
+            d2d_rgba(tone, fill_alpha),
+        );
         if let Some(p) = sheen
             && state == WirelessChipState::Charging
         {
@@ -2697,8 +2796,14 @@ fn draw_state_tag(
                 r,
                 b,
                 rad,
-                d2d_rgba(charging_rgb(is_dark), (if is_dark { 0.14 } else { 0.11 }) * alpha),
-                d2d_rgba(charging_rgb(is_dark), (if is_dark { 0.32 } else { 0.28 }) * alpha),
+                d2d_rgba(
+                    charging_rgb(is_dark),
+                    (if is_dark { 0.14 } else { 0.11 }) * alpha,
+                ),
+                d2d_rgba(
+                    charging_rgb(is_dark),
+                    (if is_dark { 0.32 } else { 0.28 }) * alpha,
+                ),
                 1.0,
             );
         }
@@ -2709,8 +2814,14 @@ fn draw_state_tag(
                 r,
                 b,
                 rad,
-                d2d_rgba(pal.text_primary, (if is_dark { 0.045 } else { 0.038 }) * alpha),
-                d2d_rgba(pal.text_primary, (if is_dark { 0.085 } else { 0.09 }) * alpha),
+                d2d_rgba(
+                    pal.text_primary,
+                    (if is_dark { 0.045 } else { 0.038 }) * alpha,
+                ),
+                d2d_rgba(
+                    pal.text_primary,
+                    (if is_dark { 0.085 } else { 0.09 }) * alpha,
+                ),
                 1.0,
             );
         }
@@ -2739,7 +2850,13 @@ fn draw_state_tag(
             d2d.draw_svg_stroke_24(PATH_LOW_TRI, ico_rc, fg_rgb, alpha, 2.2);
         }
         WirelessChipState::Charging => {
-            d2d.draw_svg_fill(PATH_BOLT_FILL_12, 12.0, ico_rc, charging_rgb(is_dark), alpha);
+            d2d.draw_svg_fill(
+                PATH_BOLT_FILL_12,
+                12.0,
+                ico_rc,
+                charging_rgb(is_dark),
+                alpha,
+            );
         }
         WirelessChipState::Sleeping => {
             d2d.draw_svg_stroke_24(PATH_MOON, ico_rc, fg_rgb, alpha, 2.1);

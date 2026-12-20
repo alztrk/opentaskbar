@@ -33,10 +33,24 @@ fn render(name: &str, spec: opentaskbar_ui::flyout::FlyoutSpec, is_dark: bool) -
 
 #[test]
 fn wireless_flyout_states() -> RenderResult {
- for dark in [true,false] {
- let theme=if dark {"dark"} else {"light"};
- for count in [1,4,8] {render(&format!("grid-{count}-{theme}"),sample_wireless_flyout_grid(count),dark)?;}
- for (name,spec) in [("detail",sample_wireless_flyout_detail_hover()),("insufficient",sample_wireless_flyout_detail_no_history()),("earbuds",sample_wireless_flyout_detail_earbuds(0)),("empty",sample_wireless_flyout_empty(false)),("hidden",sample_wireless_flyout_empty(true))]{render(&format!("{name}-{theme}"),spec,dark)?;}
- }
- Ok(())
+    for dark in [true, false] {
+        let theme = if dark { "dark" } else { "light" };
+        for count in [1, 4, 8] {
+            render(
+                &format!("grid-{count}-{theme}"),
+                sample_wireless_flyout_grid(count),
+                dark,
+            )?;
+        }
+        for (name, spec) in [
+            ("detail", sample_wireless_flyout_detail_hover()),
+            ("insufficient", sample_wireless_flyout_detail_no_history()),
+            ("earbuds", sample_wireless_flyout_detail_earbuds(0)),
+            ("empty", sample_wireless_flyout_empty(false)),
+            ("hidden", sample_wireless_flyout_empty(true)),
+        ] {
+            render(&format!("{name}-{theme}"), spec, dark)?;
+        }
+    }
+    Ok(())
 }

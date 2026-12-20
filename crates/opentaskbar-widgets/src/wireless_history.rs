@@ -337,7 +337,10 @@ impl WirelessBatteryHistoryStore {
             return false;
         }
         let key = opaque_history_key(raw_device_id);
-        self.record_sample_by_key(&key, BatterySample::new(unix_secs, percent, charging, coarse))
+        self.record_sample_by_key(
+            &key,
+            BatterySample::new(unix_secs, percent, charging, coarse),
+        )
     }
 
     /// Records a sample under an already-hashed opaque key.
@@ -659,9 +662,7 @@ pub fn build_12h_history_buckets(
         let mut best_in_bucket: Option<(u64, u8)> = None;
         for s in &recent {
             let dist = s.unix_secs.abs_diff(bucket_t);
-            if dist <= half_bucket
-                && best_in_bucket.is_none_or(|(best_d, _)| dist <= best_d)
-            {
+            if dist <= half_bucket && best_in_bucket.is_none_or(|(best_d, _)| dist <= best_d) {
                 best_in_bucket = Some((dist, s.percent));
             }
         }
@@ -680,8 +681,8 @@ pub fn build_12h_history_buckets(
                     *slot = Some(a.percent);
                 } else {
                     let frac = (bucket_t - a.unix_secs) as f32 / span as f32;
-                    let v = f32::from(a.percent)
-                        + (f32::from(b.percent) - f32::from(a.percent)) * frac;
+                    let v =
+                        f32::from(a.percent) + (f32::from(b.percent) - f32::from(a.percent)) * frac;
                     *slot = Some(v.round().clamp(0.0, 100.0) as u8);
                 }
             }
@@ -902,7 +903,9 @@ pub fn estimate_measured_discharge(
     }
 
     let remaining_hours = f32::from(current_pct) / drain_rate;
-    if !remaining_hours.is_finite() || remaining_hours <= 0.0 || remaining_hours > MAX_FORECAST_HOURS
+    if !remaining_hours.is_finite()
+        || remaining_hours <= 0.0
+        || remaining_hours > MAX_FORECAST_HOURS
     {
         return ForecastOutcome::Unavailable(ForecastUnavailableReason::NotEnoughHistory);
     }
@@ -1096,9 +1099,7 @@ pub fn group_wireless_devices(devices: &[BluetoothBatteryDevice]) -> Vec<Grouped
                 if let Some(min_pct) = bud_min.or(any_min) {
                     grouped.percent = min_pct;
                 }
-                grouped
-                    .earbud_parts
-                    .sort_by_key(|p| p.part.sort_order());
+                grouped.earbud_parts.sort_by_key(|p| p.part.sort_order());
             } else {
                 let canonical_id = canonical_bt_id(&dev.id).unwrap_or_else(|| dev.id.clone());
                 group_indices.insert(key, out.len());

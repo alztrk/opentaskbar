@@ -1128,7 +1128,10 @@ fn media_flyout_open_paths_are_gated_off_while_wireless_exposes_flyout() {
         );
     }
     for id in ["bluetoothbattery", "BluetoothBattery", "btbattery"] {
-        assert!(widget_has_flyout(id), "{id} must expose the Layout B flyout");
+        assert!(
+            widget_has_flyout(id),
+            "{id} must expose the Layout B flyout"
+        );
         assert!(!crate::registry::widget_opens_no_dock_popup(id));
     }
 }
