@@ -10,7 +10,6 @@
 #![allow(clippy::let_underscore_untyped)]
 #![allow(clippy::unreadable_literal)]
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -265,9 +264,37 @@ fn executable_stem(value: &str) -> &str {
     diagnostics::exe_stem(value)
 }
 
-/// Maps live LibreWolf process ids to their executable stem.
-fn librewolf_processes() -> HashMap<u32, String> {
-    let mut pids = vec![0u32; 1024];
+/// Returns `true` if a UTF-16 image path refers to `librewolf.exe` (or stem `librewolf`),
+/// comparing in place with zero heap allocations.
+fn utf16_is_librewolf(path: &[u16]) -> bool {
+    let start = path
+        .iter()
+        .rposition(|&u| u == u16::from(b'\\') || u == u16::from(b'/'))
+        .map_or(0, |idx| idx + 1);
+    let base = &path[start..];
+    let stem = if base.len() >= 4
+        && base[base.len() - 4..]
+            .iter()
+            .copied()
+            .zip(*b".exe")
+            .all(|(u, b)| u <= 0x7f && (u as u8).eq_ignore_ascii_case(&b))
+    {
+        &base[..base.len() - 4]
+    } else {
+        base
+    };
+    const TARGET: &[u8] = b"librewolf";
+    stem.len() == TARGET.len()
+        && stem
+            .iter()
+            .copied()
+            .zip(TARGET.iter().copied())
+            .all(|(u, b)| u <= 0x7f && (u as u8).eq_ignore_ascii_case(&b))
+}
+
+/// Live LibreWolf process ids without allocating per-process path strings.
+fn librewolf_processes() -> std::collections::HashSet<u32> {
+    let mut pids = [0u32; 1024];
     let mut needed = 0u32;
     // SAFETY: `pids` is a live buffer; `needed` receives the required byte count.
     if unsafe {
@@ -278,10 +305,10 @@ fn librewolf_processes() -> HashMap<u32, String> {
         )
     } == 0
     {
-        return HashMap::new();
+        return std::collections::HashSet::new();
     }
     let count = (needed as usize / size_of::<u32>()).min(pids.len());
-    let mut out = HashMap::new();
+    let mut out = std::collections::HashSet::new();
     let mut buffer = [0u16; 260];
     for &pid in &pids[..count] {
         if pid == 0 {
@@ -296,13 +323,8 @@ fn librewolf_processes() -> HashMap<u32, String> {
             let mut len = buffer.len() as u32;
             let ok = QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut len) != 0;
             let _ = CloseHandle(process);
-            if !ok || len == 0 {
-                continue;
-            }
-            let full = String::from_utf16_lossy(&buffer[..len as usize]);
-            let stem = executable_stem(&full);
-            if stem.eq_ignore_ascii_case("librewolf") {
-                out.insert(pid, stem.to_owned());
+            if ok && len > 0 && utf16_is_librewolf(&buffer[..len as usize]) {
+                out.insert(pid);
             }
         }
     }
@@ -310,12 +332,12 @@ fn librewolf_processes() -> HashMap<u32, String> {
 }
 
 struct WindowScan<'a> {
-    processes: &'a HashMap<u32, String>,
-    windows: Vec<(HWND, String)>,
+    processes: &'a std::collections::HashSet<u32>,
+    windows: Vec<HWND>,
 }
 
 /// Top-level visible windows owned by LibreWolf processes.
-fn librewolf_windows(processes: &HashMap<u32, String>) -> Vec<(HWND, String)> {
+fn librewolf_windows(processes: &std::collections::HashSet<u32>) -> Vec<HWND> {
     if processes.is_empty() {
         return Vec::new();
     }
@@ -325,10 +347,8 @@ fn librewolf_windows(processes: &HashMap<u32, String>) -> Vec<(HWND, String)> {
             let scan = &mut *(lparam as *mut WindowScan<'_>);
             let mut pid = 0u32;
             GetWindowThreadProcessId(hwnd, &mut pid);
-            if let Some(stem) = scan.processes.get(&pid)
-                && IsWindowVisible(hwnd) != 0
-            {
-                scan.windows.push((hwnd, stem.clone()));
+            if scan.processes.contains(&pid) && IsWindowVisible(hwnd) != 0 {
+                scan.windows.push(hwnd);
             }
             1
         }
@@ -394,19 +414,25 @@ pub fn librewolf_timeline(source_app_id: &str, title: &str) -> Option<(f64, f64)
     if title.trim().is_empty() || !crate::telemetry::is_librewolf_source(source_app_id) {
         return None;
     }
+    // Enumerate processes and windows before creating the COM UIA automation object so
+    // absent LibreWolf sessions pay zero `CoCreateInstance(&CUIAutomation)` cost.
+    let processes = librewolf_processes();
+    let windows = librewolf_windows(&processes);
+    if windows.is_empty() {
+        return None;
+    }
     let _com = ComInit::new();
     let uia = Automation::new()?;
-    let processes = librewolf_processes();
     let document_condition = uia.property_condition_i32(
         uia_raw::UIA_CONTROL_TYPE_PROPERTY_ID,
         uia_raw::UIA_DOCUMENT_CONTROL_TYPE_ID,
     )?;
     let mut result: Option<(f64, f64)> = None;
 
-    for (hwnd, process_stem) in librewolf_windows(&processes) {
+    for hwnd in windows {
         // SAFETY: `hwnd` is live for the duration of this iteration.
         let app_id = unsafe { window_app_id(hwnd) };
-        if !source_matches_window(source_app_id, app_id.as_deref(), &process_stem) {
+        if !source_matches_window(source_app_id, app_id.as_deref(), "librewolf") {
             continue;
         }
         let Some(root_com) = uia.element_from_handle(hwnd) else {

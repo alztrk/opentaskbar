@@ -507,6 +507,18 @@ fn waveform_bars_are_zero_when_not_playing_and_bounded_when_playing() {
 }
 
 #[test]
+fn utf16_librewolf_matcher_matches_exact_stem_without_allocating() {
+    let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+    assert!(utf16_is_librewolf(&wide(
+        r"C:\Program Files\LibreWolf\librewolf.exe"
+    )));
+    assert!(utf16_is_librewolf(&wide(r"C:/Apps/LIBREWOLF.EXE")));
+    assert!(utf16_is_librewolf(&wide("librewolf")));
+    assert!(!utf16_is_librewolf(&wide(r"C:\Apps\not-librewolf.exe")));
+    assert!(!utf16_is_librewolf(&wide(r"C:\Apps\firefox.exe")));
+}
+
+#[test]
 fn fractional_progress_and_playback_rates_advance_and_clamp_accurately() {
     let epoch = Instant::now();
     for (rate_opt, expected_pos) in [
