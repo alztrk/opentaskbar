@@ -59,6 +59,57 @@ fn tracked_window_is_live(window: &RunningWindow) -> bool {
     tracked_window_is_alive(window.hwnd, window.pid) && tracked_window_is_visible(window.hwnd)
 }
 
+/// Liveness knowledge carried by the latest worker snapshot.
+///
+/// The worker only emits windows it just enumerated as visible top-level
+/// windows owned by a live process, so a tracked window present in the
+/// snapshot needs no second `IsWindowVisible` / `GetWindowThreadProcessId`
+/// query on the UI thread. Windows missing from it (hidden, destroyed or
+/// filtered out) still get the real Win32 check.
+pub(crate) struct SnapshotLiveness<'a> {
+    snapshot: &'a [RunningWindow],
+    fresh: bool,
+}
+
+/// How old a worker snapshot may be and still vouch for liveness. Beyond it
+/// (a stalled enumeration) the UI thread verifies with Win32 again instead of
+/// trusting stale data.
+const SNAPSHOT_LIVENESS_MAX_AGE: Duration = Duration::from_secs(2);
+
+impl<'a> SnapshotLiveness<'a> {
+    pub(crate) fn new(
+        snapshot: &'a [RunningWindow],
+        captured_at: Option<Instant>,
+        now: Instant,
+    ) -> Self {
+        Self {
+            snapshot,
+            fresh: captured_at
+                .is_some_and(|at| now.saturating_duration_since(at) <= SNAPSHOT_LIVENESS_MAX_AGE),
+        }
+    }
+
+    fn confirms(&self, hwnd: usize, pid: u32) -> bool {
+        self.fresh
+            && self
+                .snapshot
+                .iter()
+                .any(|window| window.hwnd == hwnd && window.pid == pid)
+    }
+
+    fn confirms_hwnd(&self, hwnd: usize) -> bool {
+        self.fresh && self.snapshot.iter().any(|window| window.hwnd == hwnd)
+    }
+
+    pub(crate) fn is_alive(&self, window: &RunningWindow) -> bool {
+        self.confirms(window.hwnd, window.pid) || tracked_window_is_alive(window.hwnd, window.pid)
+    }
+
+    pub(crate) fn is_visible(&self, hwnd: usize) -> bool {
+        self.confirms_hwnd(hwnd) || tracked_window_is_visible(hwnd)
+    }
+}
+
 /// Structural identity comparison between two reconciliations of the same dock
 /// position: keys, window counts, animation state, badges, icon identity and
 /// the first four group-member icons. Unchanged groups must never report a
@@ -285,13 +336,14 @@ impl DockState {
                         tracked_window_is_live,
                     );
                     self.window_inventory = if animate_closes {
+                        let liveness = SnapshotLiveness::new(&windows, Some(now), now);
                         keep_graced_windows(
                             &self.window_inventory,
                             stable,
                             &self.window_hidden_since,
                             now,
-                            |window| tracked_window_is_alive(window.hwnd, window.pid),
-                            tracked_window_is_visible,
+                            |window| liveness.is_alive(window),
+                            |hwnd| liveness.is_visible(hwnd),
                         )
                     } else {
                         stable
@@ -310,12 +362,17 @@ impl DockState {
         }
         let mut pruned_closed = false;
         if animate_closes {
+            let liveness = SnapshotLiveness::new(
+                &self.window_snapshot_previous,
+                self.last_window_snapshot,
+                now,
+            );
             pruned_closed = prune_hidden_windows(
                 &mut self.window_inventory,
                 &mut self.window_hidden_since,
                 now,
-                |window| tracked_window_is_alive(window.hwnd, window.pid),
-                tracked_window_is_visible,
+                |window| liveness.is_alive(window),
+                |hwnd| liveness.is_visible(hwnd),
             );
         } else {
             // A frozen reconcile neither prunes nor ages the grace windows.
@@ -2455,8 +2512,10 @@ impl DockState {
 
 #[cfg(test)]
 mod stabilization_tests {
-    use super::stabilize_window_snapshot;
-    use crate::dock::RunningWindow;
+    use super::{SNAPSHOT_LIVENESS_MAX_AGE, SnapshotLiveness, stabilize_window_snapshot};
+    use crate::dock::{RunningWindow, prune_hidden_windows};
+    use std::collections::HashMap;
+    use std::time::Instant;
 
     fn window(hwnd: usize, pid: u32) -> RunningWindow {
         RunningWindow {
@@ -2557,6 +2616,48 @@ mod stabilization_tests {
             |_| false,
         );
         assert!(stable.is_empty());
+    }
+
+    #[test]
+    fn worker_snapshot_answers_liveness_without_a_second_win32_query() {
+        let now = Instant::now();
+        let tracked = window(0x5000_0004, 42);
+        let snapshot = [tracked.clone()];
+        let liveness = SnapshotLiveness::new(&snapshot, Some(now), now);
+        assert!(liveness.is_alive(&tracked));
+        assert!(liveness.is_visible(tracked.hwnd));
+        // A recycled HWND owned by another process is not vouched for.
+        let recycled = window(0x5000_0004, 43);
+        assert!(!liveness.is_alive(&recycled));
+        // Windows missing from the snapshot fall back to the real query; an
+        // invalid handle is neither alive nor visible.
+        let gone = window(0x7FFF_FFF0, 42);
+        assert!(!liveness.is_alive(&gone));
+        assert!(!liveness.is_visible(gone.hwnd));
+        // A stale snapshot trusts nothing and verifies with Win32 again.
+        let stale =
+            SnapshotLiveness::new(&snapshot, Some(now), now + SNAPSHOT_LIVENESS_MAX_AGE * 2);
+        assert!(!stale.is_alive(&gone));
+        assert!(!stale.is_visible(gone.hwnd));
+    }
+
+    #[test]
+    fn snapshot_confirmed_window_is_not_pruned_on_a_stale_visibility_query() {
+        let now = Instant::now();
+        let tracked = window(1, 10);
+        let snapshot = [tracked.clone()];
+        let mut windows = vec![tracked];
+        let mut hidden_since = HashMap::new();
+        let liveness = SnapshotLiveness::new(&snapshot, Some(now), now);
+        let pruned = prune_hidden_windows(
+            &mut windows,
+            &mut hidden_since,
+            now,
+            |window| liveness.is_alive(window),
+            |hwnd| liveness.is_visible(hwnd),
+        );
+        assert!(!pruned);
+        assert!(hidden_since.is_empty());
     }
 }
 
