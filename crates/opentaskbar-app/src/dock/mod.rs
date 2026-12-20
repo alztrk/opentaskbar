@@ -100,7 +100,8 @@ pub mod show_desktop;
 pub mod tray;
 
 use self::dcomp::{
-    DcompEngine, OwnedSurface, PillNodes, ShellGlyph, VisualNode, WidgetInteraction,
+    AttachedChildren, DcompEngine, OwnedSurface, PillNodes, ShellGlyph, VisualNode,
+    WidgetInteraction,
 };
 use self::dynamic_island::{InputDisposition, IslandInput, IslandState};
 use self::layout::{

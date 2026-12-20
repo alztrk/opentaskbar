@@ -753,28 +753,9 @@ impl DockState {
         crate::dock::dcomp::counters::record(
             crate::dock::dcomp::counters::Counter::VisualTreeRebuild,
         );
-        self.dcomp.remove_all_children(&self.dcomp.root);
-        self.dcomp.add_child(&self.dcomp.root, &self.pill.left);
-        self.dcomp.add_child(&self.dcomp.root, &self.pill.center);
-        self.dcomp.add_child(&self.dcomp.root, &self.pill.right);
-        if let Some(pill) = &self.pill_tray {
-            for node in [&pill.left, &pill.center, &pill.right] {
-                self.dcomp.add_child(&self.dcomp.root, node);
-            }
-        }
-        self.dcomp.add_child(&self.dcomp.root, &self.edit_under);
-        self.pill_scroll_container.remove_all_children();
-        self.dcomp
-            .add_child(&self.dcomp.root, &self.pill_scroll_container);
-        self.scroll_container.remove_all_children();
-        self.dcomp
-            .add_child(&self.dcomp.root, &self.scroll_container);
-
-        for i in 0..3 {
-            self.pill_scroll_container.add_child(&self.shell_bgs[i]);
-            self.pill_scroll_container.add_child(&self.shell_icons[i]);
-        }
-        self.pill_scroll_container.add_child(&self.divider);
+        // Reconcile the folder stacks first: the desired child lists below
+        // read the post-sync set.
+        self.sync_stack_visuals();
 
         while self.slot_visuals.len() < self.slots.len() {
             if let (
@@ -888,54 +869,12 @@ impl DockState {
                     }
                     if let Some(node) = node {
                         node.set_content(Some(surface));
-                        self.scroll_container.add_child(node);
                     }
                 } else {
                     *node = None;
                 }
             }
-            // Secondary group-member icon sits behind the primary icon in z-order.
-            if let Some(sec) = &sv.secondary_icon {
-                self.scroll_container.add_child(sec);
-            }
-            for cell in &sv.mosaic_cells {
-                if let Some(node) = &cell.icon {
-                    self.scroll_container.add_child(node);
-                }
-            }
-            self.scroll_container.add_child(&sv.icon);
-            self.scroll_container.add_child(&sv.dot);
-            if let Some(badge) = &sv.badge {
-                self.scroll_container.add_child(badge);
-            }
         }
-        // Reattach after rebuilding the child collection and keep the count above
-        // every mosaic icon in DirectComposition's z-order.
-        for sv in &self.slot_visuals {
-            if let Some(badge) = &sv.group_overflow_badge {
-                self.scroll_container.add_child(badge);
-            }
-        }
-        for wv in &self.widget_visuals {
-            self.pill_scroll_container.add_child(&wv.bg);
-            if let Some(ambient) = &wv.media_ambient {
-                self.pill_scroll_container.add_child(&ambient.clip_node);
-            }
-            if let Some(live) = &wv.live_ambient {
-                self.pill_scroll_container.add_child(&live.anchor);
-            }
-            self.pill_scroll_container.add_child(&wv.node);
-        }
-
-        self.sync_stack_visuals();
-        for sv in &self.stack_visuals {
-            // Backdrop stays inside the rounded pill clip; the folder icon lives in
-            // the headroom-capable container so magnification can lift it.
-            self.pill_scroll_container.add_child(&sv.bg);
-            self.scroll_container.add_child(&sv.icon);
-        }
-
-        self.pill_scroll_container.add_child(&self.widget_divider);
         let count = visible_tray_pin_count_with(
             &self.settings,
             self.slots.len(),
@@ -975,28 +914,100 @@ impl DockState {
                 press_vel: 0.0,
             });
         }
-        for pin in &self.tray_pin_visuals {
-            self.pill_scroll_container.add_child(&pin.bg);
-            self.pill_scroll_container.add_child(&pin.icon);
+        // Desired child lists, bottom to top. Identical to the old attach order,
+        // but reconciled: unchanged entries are never detached or re-added.
+        let mut root: Vec<&VisualNode> = Vec::with_capacity(15);
+        root.push(&self.pill.left);
+        root.push(&self.pill.center);
+        root.push(&self.pill.right);
+        if let Some(pill) = &self.pill_tray {
+            root.push(&pill.left);
+            root.push(&pill.center);
+            root.push(&pill.right);
         }
-        self.pill_scroll_container.add_child(&self.tray_bg);
-        self.pill_scroll_container.add_child(&self.tray_node);
-        self.pill_scroll_container
-            .add_child(&self.keyboard_focus_pill_node);
-        // With the app icons, so magnification can rise above the pill.
-        self.scroll_container.add_child(&self.bin_bg);
-        self.scroll_container.add_child(&self.bin_node);
-        self.scroll_container
-            .add_child(&self.keyboard_focus_scroll_node);
+        root.push(&self.edit_under);
+        root.push(&self.pill_scroll_container);
+        root.push(&self.scroll_container);
+        root.push(&self.scroll_prev_node);
+        root.push(&self.scroll_next_node);
+        root.push(&self.edit_shadow);
+        root.push(&self.drag_ghost);
+        root.push(&self.tooltip_node);
+        root.push(&self.edit_root);
 
-        self.dcomp
-            .add_child(&self.dcomp.root, &self.scroll_prev_node);
-        self.dcomp
-            .add_child(&self.dcomp.root, &self.scroll_next_node);
-        self.dcomp.add_child(&self.dcomp.root, &self.edit_shadow);
-        self.dcomp.add_child(&self.dcomp.root, &self.drag_ghost);
-        self.dcomp.add_child(&self.dcomp.root, &self.tooltip_node);
-        self.dcomp.add_child(&self.dcomp.root, &self.edit_root);
+        let mut pill: Vec<&VisualNode> = Vec::with_capacity(24);
+        for i in 0..3 {
+            pill.push(&self.shell_bgs[i]);
+            pill.push(&self.shell_icons[i]);
+        }
+        pill.push(&self.divider);
+        for wv in &self.widget_visuals {
+            pill.push(&wv.bg);
+            if let Some(ambient) = &wv.media_ambient {
+                pill.push(&ambient.clip_node);
+            }
+            if let Some(live) = &wv.live_ambient {
+                pill.push(&live.anchor);
+            }
+            pill.push(&wv.node);
+        }
+        for sv in &self.stack_visuals {
+            // Backdrop stays inside the rounded pill clip; the folder icon lives in
+            // the headroom-capable container so magnification can lift it.
+            pill.push(&sv.bg);
+        }
+        pill.push(&self.widget_divider);
+        for pin in &self.tray_pin_visuals {
+            pill.push(&pin.bg);
+            pill.push(&pin.icon);
+        }
+        pill.push(&self.tray_bg);
+        pill.push(&self.tray_node);
+        pill.push(&self.keyboard_focus_pill_node);
+
+        let mut scroll: Vec<&VisualNode> = Vec::with_capacity(self.slot_visuals.len() * 8 + 8);
+        for sv in &self.slot_visuals {
+            for node in [&sv.bg, &sv.active_tile, &sv.attention_tile]
+                .into_iter()
+                .flatten()
+            {
+                scroll.push(node);
+            }
+            // Secondary group-member icon sits behind the primary icon in z-order.
+            if let Some(sec) = &sv.secondary_icon {
+                scroll.push(sec);
+            }
+            for cell in &sv.mosaic_cells {
+                if let Some(node) = &cell.icon {
+                    scroll.push(node);
+                }
+            }
+            scroll.push(&sv.icon);
+            scroll.push(&sv.dot);
+            if let Some(badge) = &sv.badge {
+                scroll.push(badge);
+            }
+        }
+        // After the slots and above every mosaic icon in z-order.
+        for sv in &self.slot_visuals {
+            if let Some(badge) = &sv.group_overflow_badge {
+                scroll.push(badge);
+            }
+        }
+        for sv in &self.stack_visuals {
+            scroll.push(&sv.icon);
+        }
+        // With the app icons, so magnification can rise above the pill.
+        scroll.push(&self.bin_bg);
+        scroll.push(&self.bin_node);
+        scroll.push(&self.keyboard_focus_scroll_node);
+
+        self.root_children
+            .reconcile(&self.dcomp, &self.dcomp.root, &root);
+        self.pill_scroll_children
+            .reconcile(&self.dcomp, &self.pill_scroll_container.visual, &pill);
+        self.scroll_children
+            .reconcile(&self.dcomp, &self.scroll_container.visual, &scroll);
         // Any structural rebuild invalidates the frozen resting layout.
         self.hover_rest_sm = None;
     }

@@ -866,3 +866,49 @@ fn pill_repaint_reuses_surfaces_until_geometry_changes() {
         "a cap radius change must recreate the cap surface"
     );
 }
+
+#[test]
+fn attached_children_reconcile_only_the_delta() {
+    let engine = DcompEngine::for_previews().expect("DcompEngine::for_previews");
+    let parent = engine.create_node().expect("parent node");
+    let (a, b, c, d) = (
+        engine.create_node().expect("a"),
+        engine.create_node().expect("b"),
+        engine.create_node().expect("c"),
+        engine.create_node().expect("d"),
+    );
+    let mut list = AttachedChildren::default();
+    let totals = |list: &mut AttachedChildren, desired: &[&VisualNode]| {
+        counters::reset();
+        let changed = list.reconcile(&engine, &parent.visual, desired);
+        let snapshot = counters::snapshot();
+        (
+            changed,
+            snapshot.add_visuals,
+            snapshot.remove_visuals,
+            snapshot.remove_all_visuals,
+        )
+    };
+
+    let ids = |list: &AttachedChildren| list.attached_ids();
+    let raw = |node: &VisualNode| node.visual.as_raw();
+    // Initial attach is the only time the whole list is added.
+    assert_eq!(totals(&mut list, &[&a, &b, &c]), (true, 3, 0, 0));
+    assert_eq!(ids(&list), [raw(&a), raw(&b), raw(&c)]);
+    // Identical desired list: no COM work at all.
+    assert_eq!(totals(&mut list, &[&a, &b, &c]), (false, 0, 0, 0));
+    // Middle removal keeps both neighbours attached.
+    assert_eq!(totals(&mut list, &[&a, &c]), (true, 0, 1, 0));
+    assert_eq!(ids(&list), [raw(&a), raw(&c)]);
+    // Middle insertion above the prefix.
+    assert_eq!(totals(&mut list, &[&a, &d, &c]), (true, 1, 0, 0));
+    assert_eq!(ids(&list), [raw(&a), raw(&d), raw(&c)]);
+    // Head replacement (no common prefix) inserts below the suffix.
+    assert_eq!(totals(&mut list, &[&b, &d, &c]), (true, 1, 1, 0));
+    assert_eq!(ids(&list), [raw(&b), raw(&d), raw(&c)]);
+    // Full replacement still avoids RemoveAllVisuals.
+    assert_eq!(totals(&mut list, &[&a]), (true, 1, 3, 0));
+    // Emptying the container removes the last child, never RemoveAllVisuals.
+    assert_eq!(totals(&mut list, &[]), (true, 0, 1, 0));
+    assert_eq!(totals(&mut list, &[]), (false, 0, 0, 0));
+}

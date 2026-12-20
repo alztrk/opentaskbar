@@ -460,13 +460,68 @@ impl DcompEngine {
         Ok(())
     }
 
-    pub fn add_child(&self, parent: &IDCompositionVisual, child: &VisualNode) {
+    /// Appends `child` on top of `parent`'s children. Returns false on a COM failure.
+    pub fn add_child(&self, parent: &IDCompositionVisual, child: &VisualNode) -> bool {
         unsafe {
             if parent.AddVisual(&child.visual, false, None).is_ok() {
                 record(Counter::AddVisual);
                 self.dirty.set(true);
+                return true;
             }
         }
+        false
+    }
+
+    /// Inserts `child` directly above `reference`; returns false on a COM failure.
+    fn insert_child_above(
+        &self,
+        parent: &IDCompositionVisual,
+        child: &VisualNode,
+        reference: &VisualNode,
+    ) -> bool {
+        unsafe {
+            if parent
+                .AddVisual(&child.visual, true, Some(&reference.visual))
+                .is_ok()
+            {
+                record(Counter::AddVisual);
+                self.dirty.set(true);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Inserts `child` directly below `reference`; returns false on a COM failure.
+    fn insert_child_below(
+        &self,
+        parent: &IDCompositionVisual,
+        child: &VisualNode,
+        reference: &VisualNode,
+    ) -> bool {
+        unsafe {
+            if parent
+                .AddVisual(&child.visual, false, Some(&reference.visual))
+                .is_ok()
+            {
+                record(Counter::AddVisual);
+                self.dirty.set(true);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Detaches one child; returns false on a COM failure.
+    fn remove_child(&self, parent: &IDCompositionVisual, child: &VisualNode) -> bool {
+        unsafe {
+            if parent.RemoveVisual(&child.visual).is_ok() {
+                record(Counter::RemoveVisual);
+                self.dirty.set(true);
+                return true;
+            }
+        }
+        false
     }
 
     pub fn remove_all_children(&self, parent: &IDCompositionVisual) {
@@ -4662,4 +4717,146 @@ impl std::ops::Deref for OwnedSurface {
     fn deref(&self) -> &Self::Target {
         &self.surface
     }
+}
+
+/// Tracks the children attached to one container (bottom to top) so a visual
+/// rebuild can apply only the structural delta instead of clearing the whole
+/// container: unchanged nodes are never detached or re-added.
+#[derive(Default)]
+pub(crate) struct AttachedChildren {
+    children: Vec<VisualNode>,
+    /// A COM call failed: the recorded order may not match the real tree, so
+    /// the next reconcile clears and re-attaches from scratch.
+    invalid: bool,
+}
+
+impl AttachedChildren {
+    /// Reconciles `parent`'s children with `desired` (bottom to top) and
+    /// returns whether the tree changed.
+    ///
+    /// The longest common prefix and suffix are kept; only the middle is
+    /// detached and inserted again. Insertions use the neighbouring attached
+    /// node as the reference, so the final z-order always equals `desired`.
+    pub(crate) fn reconcile(
+        &mut self,
+        dcomp: &DcompEngine,
+        parent: &IDCompositionVisual,
+        desired: &[&VisualNode],
+    ) -> bool {
+        if !self.invalid && self.matches(desired) {
+            return false;
+        }
+        if !self.invalid && self.apply_delta(dcomp, parent, desired) {
+            return true;
+        }
+        self.reattach_all(dcomp, parent, desired);
+        true
+    }
+
+    /// Attached COM identities, bottom to top (tests only).
+    #[cfg(test)]
+    pub(crate) fn attached_ids(&self) -> Vec<*mut core::ffi::c_void> {
+        self.children
+            .iter()
+            .map(|child| child.visual.as_raw())
+            .collect()
+    }
+
+    fn matches(&self, desired: &[&VisualNode]) -> bool {
+        self.children.len() == desired.len()
+            && self
+                .children
+                .iter()
+                .zip(desired)
+                .all(|(attached, wanted)| same_node(attached, wanted))
+    }
+
+    /// Applies only the changed middle. Returns false (leaving `invalid` to the
+    /// caller) when a COM call fails.
+    fn apply_delta(
+        &mut self,
+        dcomp: &DcompEngine,
+        parent: &IDCompositionVisual,
+        desired: &[&VisualNode],
+    ) -> bool {
+        let mut prefix = 0;
+        while prefix < self.children.len()
+            && prefix < desired.len()
+            && same_node(&self.children[prefix], desired[prefix])
+        {
+            prefix += 1;
+        }
+        let mut suffix = 0;
+        while suffix < self.children.len() - prefix
+            && suffix < desired.len() - prefix
+            && same_node(
+                &self.children[self.children.len() - 1 - suffix],
+                desired[desired.len() - 1 - suffix],
+            )
+        {
+            suffix += 1;
+        }
+        let middle_end = self.children.len() - suffix;
+        // Detach top-down so the remaining entries are still attached.
+        for child in self.children[prefix..middle_end].iter().rev() {
+            if !dcomp.remove_child(parent, child) {
+                return false;
+            }
+        }
+        let inserted = &desired[prefix..desired.len() - suffix];
+        let attached = if prefix > 0 {
+            let mut reference = self.children[prefix - 1].clone();
+            for child in inserted {
+                if !dcomp.insert_child_above(parent, child, &reference) {
+                    return false;
+                }
+                reference = (*child).clone();
+            }
+            true
+        } else if suffix > 0 {
+            let mut reference = desired[desired.len() - suffix].clone();
+            for child in inserted.iter().rev() {
+                if !dcomp.insert_child_below(parent, child, &reference) {
+                    return false;
+                }
+                reference = (*child).clone();
+            }
+            true
+        } else {
+            inserted.iter().all(|child| dcomp.add_child(parent, child))
+        };
+        if !attached {
+            return false;
+        }
+        self.children.drain(prefix..middle_end);
+        for (offset, child) in inserted.iter().enumerate() {
+            self.children.insert(prefix + offset, (*child).clone());
+        }
+        true
+    }
+
+    /// Safe fallback: clears the container and attaches `desired` in order.
+    /// Keeps `invalid` set if a call fails so the next reconcile retries.
+    fn reattach_all(
+        &mut self,
+        dcomp: &DcompEngine,
+        parent: &IDCompositionVisual,
+        desired: &[&VisualNode],
+    ) {
+        dcomp.remove_all_children(parent);
+        self.children.clear();
+        self.invalid = false;
+        for child in desired {
+            if !dcomp.add_child(parent, child) {
+                self.invalid = true;
+                return;
+            }
+            self.children.push((*child).clone());
+        }
+    }
+}
+
+/// Identity of an attached visual: clones share the same COM object.
+fn same_node(a: &VisualNode, b: &VisualNode) -> bool {
+    a.visual.as_raw() == b.visual.as_raw()
 }

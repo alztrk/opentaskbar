@@ -1170,6 +1170,11 @@ pub struct DockState {
     pub(crate) scroll_container: VisualNode,
     pub(crate) scroll_clip: IDCompositionRectangleClip,
     pub(crate) keyboard_focus_scroll_node: VisualNode,
+    /// Children attached to the dock root, the pill strip and the scroll
+    /// strip, kept in z-order so a rebuild applies only the structural delta.
+    pub(crate) root_children: AttachedChildren,
+    pub(crate) pill_scroll_children: AttachedChildren,
+    pub(crate) scroll_children: AttachedChildren,
     /// Rounded capsule clip matching the dock pill inner geometry for widgets and pill-bound
     /// controls so overflowing cards never poke past the pill's rounded corners.
     pub(crate) pill_scroll_container: VisualNode,
@@ -1925,6 +1930,9 @@ impl DockState {
             scroll_container,
             scroll_clip,
             keyboard_focus_scroll_node,
+            root_children: AttachedChildren::default(),
+            pill_scroll_children: AttachedChildren::default(),
+            scroll_children: AttachedChildren::default(),
             pill_scroll_container,
             pill_scroll_clip,
             keyboard_focus_pill_node,
