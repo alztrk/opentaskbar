@@ -73,28 +73,53 @@ impl ChipCardStyle {
     }
 
     fn resolve_for(chrome: ChipChrome, orientation: ChipCardOrientation) -> Self {
-        let themed = if design::theme::has_active_theme_customization() {
-            let card = ThemedChipCard {
-                fill: custom_surface_rgba(&["DockWidgetSurface", "WidgetCard"]),
-                hover: custom_surface_rgba(&["WidgetCardHover", "SurfaceHover"]),
-                pressed: custom_surface_rgba(&["WidgetCardPressed", "SurfacePressed"]),
-                stroke: custom_token_rgba(&["WidgetCardStroke"]),
-                radius: custom_token_radius(&["DockWidgetRadius"]),
+        // One locked snapshot for every role this style needs (fill/hover/pressed/
+        // stroke/radius/surface) instead of one lock per lookup.
+        let (themed, surface) = design::theme::read(|reader| {
+            let themed = if reader.has_customization() {
+                let card = ThemedChipCard {
+                    fill: reader
+                        .custom(&["DockWidgetSurface", "WidgetCard"])
+                        .and_then(|value| design::theme::token_rgba(&value)),
+                    hover: reader
+                        .custom(&["WidgetCardHover", "SurfaceHover"])
+                        .and_then(|value| design::theme::token_rgba(&value)),
+                    pressed: reader
+                        .custom(&["WidgetCardPressed", "SurfacePressed"])
+                        .and_then(|value| design::theme::token_rgba(&value)),
+                    stroke: reader
+                        .custom_visible(&["WidgetCardStroke"])
+                        .and_then(|value| design::theme::token_rgba(&value)),
+                    radius: reader
+                        .custom(&["DockWidgetRadius"])
+                        .and_then(|value| match value {
+                            design::tokens::TokenValue::CornerRadius(corner) => {
+                                Some(corner.representative() as f32)
+                            }
+                            design::tokens::TokenValue::Double(value) if value.is_finite() => {
+                                Some(value.round() as f32)
+                            }
+                            _ => None,
+                        })
+                        .filter(|value| value.is_finite() && *value >= 0.0)
+                        .map(|value| value.min(64.0)),
+                };
+                let any = card.fill.is_some()
+                    || card.hover.is_some()
+                    || card.pressed.is_some()
+                    || card.stroke.is_some()
+                    || card.radius.is_some();
+                any.then_some(card)
+            } else {
+                None
             };
-            let any = card.fill.is_some()
-                || card.hover.is_some()
-                || card.pressed.is_some()
-                || card.stroke.is_some()
-                || card.radius.is_some();
-            any.then_some(card)
-        } else {
-            None
-        };
+            (themed, reader.style(design::theme::SurfaceKind::Widget))
+        });
         Self {
             chrome,
             orientation,
             themed,
-            surface: design::theme::ThemeManager::get_surface(design::theme::SurfaceKind::Widget),
+            surface,
         }
     }
 
@@ -150,15 +175,6 @@ pub fn preview_chip_radius(height: f32) -> f32 {
 /// cannot render as text or a stroke, so it counts as unset there.
 pub fn custom_token_rgba(keys: &[&str]) -> Option<design::tokens::Rgba> {
     design::theme::resolve_custom_token_alias_visible(keys)
-        .and_then(|value| design::theme::token_rgba(&value))
-}
-
-/// Surface-role override colour: an explicitly transparent brush is meaningful
-/// (it hides that layer), so it is kept as `Some(Rgba { a: 0, .. })` instead of
-/// being treated as unset. Mirrors the surface half of
-/// [`design::theme::token_rgba`]'s transparency policy.
-pub fn custom_surface_rgba(keys: &[&str]) -> Option<design::tokens::Rgba> {
-    design::theme::resolve_custom_token_alias(keys)
         .and_then(|value| design::theme::token_rgba(&value))
 }
 

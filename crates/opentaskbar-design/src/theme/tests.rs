@@ -456,7 +456,11 @@ fn theme_read_path_is_instrumented() {
     sync_from_settings(&DockSettings::default());
     test_counters::reset();
     let _ = crate::active_palette(true);
-    assert!(test_counters::locks() > 0, "palette reads must be counted");
+    assert_eq!(
+        test_counters::locks(),
+        1,
+        "active_palette must resolve from one locked snapshot"
+    );
     let _ = ThemeManager::materials(SurfaceKind::Dock);
     assert!(
         test_counters::material_clones() > 0,
@@ -467,8 +471,9 @@ fn theme_read_path_is_instrumented() {
         theme: AppTheme::Light,
         ..DockSettings::default()
     });
-    assert!(
-        test_counters::derivations() > 0,
-        "snapshot derivation must be counted"
+    assert_eq!(
+        test_counters::derivations(),
+        1,
+        "one theme commit must derive the editor token map exactly once"
     );
 }
