@@ -18,6 +18,7 @@ pub mod cherry;
 pub mod dareu;
 pub mod dark_project;
 pub mod eightbitdo;
+pub mod endorfy;
 pub mod evision;
 pub mod flydigi;
 pub mod gamesir;
@@ -211,6 +212,7 @@ pub fn is_phase2_reserved_collection(device: &HidDevice) -> bool {
         || dareu::is_dareu_kb_reserved_device(device)
         || rapoo::is_rapoo_kb_reserved_device(device)
         || machenike::is_machenike_reserved_device(device)
+        || endorfy::is_endorfy_reserved_device(device)
 }
 
 /// Probes Phase 2 controller families (called from `probe_gamepad_hid`).
@@ -280,6 +282,7 @@ pub(crate) fn probe_phase2_keyboards(
     result.extend(dareu::probe_dareu_keyboards(devices, cancel, budget, seen));
     result.extend(rapoo::probe_rapoo_keyboards(devices, cancel, budget, seen));
     result.extend(machenike::probe_machenike(devices, cancel, budget, seen));
+    result.extend(endorfy::probe_endorfy(devices, cancel, budget, seen));
     result
 }
 
@@ -317,4 +320,5 @@ pub fn append_phase2_diagnostics(
     dareu::format_diagnostics(device, probe);
     rapoo::format_diagnostics(device, probe);
     machenike::format_diagnostics(device, probe);
+    endorfy::format_diagnostics(device, probe);
 }
