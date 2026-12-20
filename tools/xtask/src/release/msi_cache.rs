@@ -58,16 +58,6 @@ fn add_directory(hash: &mut Sha256, root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn resolve_executable(tool: &Path) -> Option<PathBuf> {
-    if tool.is_absolute() {
-        return tool.is_file().then(|| tool.to_owned());
-    }
-    let paths = std::env::var_os("PATH")?;
-    std::env::split_paths(&paths)
-        .map(|directory| directory.join(tool))
-        .find(|candidate| candidate.is_file())
-}
-
 impl Inputs {
     pub(super) fn read(
         commit: &str,
@@ -79,9 +69,11 @@ impl Inputs {
     ) -> Result<Option<Self>, String> {
         // Other WiX installations still build normally. Cache only the standard
         // .NET tool layout whose managed assemblies and UI extension we can hash.
-        let Some(wix) = resolve_executable(wix) else {
+        // A relative executable can resolve differently under Windows process
+        // search rules. Avoid caching when its actual location is unknown.
+        if !wix.is_absolute() || !wix.is_file() {
             return Ok(None);
-        };
+        }
         let Some(tool_dir) = wix.parent() else {
             return Ok(None);
         };
@@ -96,19 +88,19 @@ impl Inputs {
         if !distribution.is_dir() || !extension.is_file() {
             return Ok(None);
         }
-        let runtimes = Command::new("dotnet")
-            .arg("--list-runtimes")
-            .output()
-            .map_err(|error| format!("cannot inspect .NET runtimes: {error}"))?;
-        if !runtimes.status.success() {
-            return Err("cannot inspect .NET runtimes for MSI cache".to_owned());
-        }
+        let runtimes = match Command::new("dotnet").arg("--list-runtimes").output() {
+            Ok(output) if output.status.success() => output,
+            Ok(_) | Err(_) => {
+                eprintln!("warning: cannot inspect .NET runtimes; MSI cache disabled");
+                return Ok(None);
+            }
+        };
         let mut hash = Sha256::new();
         for value in ["msi-v1", commit, tag, arch, wix_version] {
             add_field(&mut hash, value.as_bytes());
         }
         add_field(&mut hash, file_hash(payload)?.as_bytes());
-        add_field(&mut hash, file_hash(&wix)?.as_bytes());
+        add_field(&mut hash, file_hash(wix)?.as_bytes());
         add_field(&mut hash, &runtimes.stdout);
         add_directory(&mut hash, &distribution)?;
         add_directory(&mut hash, &extension_dir)?;
@@ -155,6 +147,27 @@ impl Inputs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toolchain_fingerprint_tracks_file_names_and_contents() {
+        let stage = super::super::workspace::Stage::new(&std::env::temp_dir(), "msi-tools-test")
+            .expect("test directory");
+        let directory = stage.path().join("tools");
+        fs::create_dir(&directory).expect("tools");
+        let fingerprint = || {
+            let mut hash = Sha256::new();
+            add_directory(&mut hash, &directory).expect("fingerprint");
+            hash.finalize().to_vec()
+        };
+        fs::write(directory.join("a.dll"), b"first").expect("first tool");
+        let original = fingerprint();
+        fs::write(directory.join("a.dll"), b"second").expect("changed tool");
+        assert_ne!(original, fingerprint());
+        fs::write(directory.join("a.dll"), b"first").expect("restore tool");
+        assert_eq!(original, fingerprint());
+        fs::rename(directory.join("a.dll"), directory.join("b.dll")).expect("rename tool");
+        assert_ne!(original, fingerprint());
+    }
 
     #[test]
     fn cache_checks_input_key_and_output_content() {
