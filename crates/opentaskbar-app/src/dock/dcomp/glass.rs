@@ -990,6 +990,14 @@ impl DcompEngine {
                 TOOLTIP_PROBE_H_DIPS,
             )?
         };
+        // Multi-line labels read as a list: keep every line on the same left
+        // edge instead of centering each one. Single-line pills hug their text,
+        // so their look is unchanged.
+        unsafe {
+            layout.SetTextAlignment(
+                windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_LEADING,
+            )?;
+        }
         let mut metrics = DWRITE_TEXT_METRICS::default();
         unsafe {
             layout.GetMetrics(&mut metrics)?;

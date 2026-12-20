@@ -3792,7 +3792,7 @@ impl TooltipPopup {
                 design::d2d::d2d_rect(pad, 0.0, w - pad, h_px as f32),
                 12.0 * dpi,
                 DWRITE_FONT_WEIGHT_MEDIUM,
-                design::d2d::TextAlign::Center,
+                design::d2d::TextAlign::Left,
                 ink,
                 false,
             );
