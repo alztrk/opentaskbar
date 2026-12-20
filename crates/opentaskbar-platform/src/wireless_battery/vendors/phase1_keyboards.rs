@@ -905,7 +905,7 @@ pub const NUPHY_HALO96_V2_PID: u16 = 0x3247;
 pub const NUPHY_AIR75_V2_SONIX_PID: u16 = 0x3245;
 pub const NUPHY_HALO75_V2_SONIX_PID: u16 = 0x32F5;
 
-const HALO96_STEP_GAP: Duration = Duration::from_secs(2);
+const HALO96_STEP_GAP: Duration = Duration::from_millis(500);
 const HALO96_SAMPLE_TTL: Duration = Duration::from_secs(35);
 
 pub fn is_nuphy_io_collection(device: &HidDevice) -> bool {
@@ -936,7 +936,8 @@ pub fn is_nuphy_halo96_collection(device: &HidDevice) -> bool {
         && device.pid == NUPHY_HALO96_V2_PID
         && device.usage_page == 0x000C
         && device.usage == 0x0001
-        && device.input_len >= 3
+        && device.input_len == 3
+        && path_matches_interface(&device.path, 1)
 }
 
 pub fn is_nuphy_sonix_collection(device: &HidDevice) -> bool {
@@ -983,14 +984,16 @@ enum Halo96Step {
     Release,
 }
 
-/// Passive Consumer Control (`000C:0001`, report ID `0x03`) nibble state machine for
-/// NuPhy Halo96 V2 custom QMK/VIA firmware (`19F5:3247`).
+/// Passive Consumer Control (`000C:0001`, iface 1, input_len == 3, report ID `0x03`) nibble
+/// state machine for NuPhy Halo96 V2 custom QMK/VIA firmware (`19F5:3247`).
+/// Wire §4.7 timing: `now - started_at <= 500 ms` from `0x000F` to `0x0007`, and `<= 500 ms`
+/// from `0x0007` through `High`/`Low`/`Release`.
 #[derive(Clone, Debug)]
 pub struct Halo96NibbleDecoder {
     step: Halo96Step,
     charging: bool,
     level: u8,
-    step_at: Option<Instant>,
+    started_at: Option<Instant>,
     last_sample: Option<(u8, bool, Instant)>,
 }
 
@@ -1006,7 +1009,7 @@ impl Halo96NibbleDecoder {
             step: Halo96Step::Start,
             charging: false,
             level: 0,
-            step_at: None,
+            started_at: None,
             last_sample: None,
         }
     }
@@ -1017,7 +1020,7 @@ impl Halo96NibbleDecoder {
         }
         let usage = u16::from_le_bytes([report[1], report[2]]);
         let within_gap = self
-            .step_at
+            .started_at
             .is_some_and(|t| now.saturating_duration_since(t) <= HALO96_STEP_GAP);
 
         match usage {
@@ -1025,26 +1028,24 @@ impl Halo96NibbleDecoder {
                 self.step = Halo96Step::ChargingPrefix;
                 self.charging = false;
                 self.level = 0;
-                self.step_at = Some(now);
+                self.started_at = Some(now);
                 None
             }
             0x0007 => {
                 self.charging = self.step == Halo96Step::ChargingPrefix && within_gap;
                 self.level = 0;
                 self.step = Halo96Step::High;
-                self.step_at = Some(now);
+                self.started_at = Some(now);
                 None
             }
             0x0008..=0x000E if self.step == Halo96Step::High && within_gap => {
                 self.level = ((usage - 0x08) as u8) << 4;
                 self.step = Halo96Step::Low;
-                self.step_at = Some(now);
                 None
             }
             0x0010..=0x001F if self.step == Halo96Step::Low && within_gap => {
                 self.level |= (usage - 0x10) as u8;
                 self.step = Halo96Step::Release;
-                self.step_at = Some(now);
                 None
             }
             0x0000 if self.step == Halo96Step::Release && within_gap => {
@@ -1075,7 +1076,7 @@ impl Halo96NibbleDecoder {
         self.step = Halo96Step::Start;
         self.charging = false;
         self.level = 0;
-        self.step_at = None;
+        self.started_at = None;
     }
 }
 
@@ -1854,10 +1855,66 @@ mod tests {
             3,
             0,
             0,
-            r"\\?\hid#vid_19f5&pid_3247#7&1",
+            r"\\?\hid#vid_19f5&pid_3247&mi_01#7&1",
             "NuPhy Halo96 V2",
         );
         assert!(is_nuphy_halo96_collection(&halo_dev));
+        // Wire §4.7 strict gating: wrong interface (mi_00) or input_len != 3 rejected
+        let mut wrong_iface = halo_dev.clone();
+        wrong_iface.path = r"\\?\hid#vid_19f5&pid_3247&mi_00#7&1".into();
+        assert!(!is_nuphy_halo96_collection(&wrong_iface));
+        let mut wrong_len = halo_dev.clone();
+        wrong_len.input_len = 4;
+        assert!(!is_nuphy_halo96_collection(&wrong_len));
+
+        // Wire §4.7 timing: 500 ms max from 0x000F->0x0007 and 500 ms total from 0x0007->Release
+        let t0 = Instant::now();
+        let mut timing_dec = Halo96NibbleDecoder::new();
+        // 500 ms exactly from 0F->07 and 500 ms total from 07->Release succeeds
+        assert_eq!(timing_dec.feed(&[0x03, 0x0F, 0x00], t0), None);
+        let t_start = t0 + Duration::from_millis(500);
+        assert_eq!(timing_dec.feed(&[0x03, 0x07, 0x00], t_start), None);
+        assert_eq!(
+            timing_dec.feed(&[0x03, 0x0D, 0x00], t_start + Duration::from_millis(200)),
+            None
+        );
+        assert_eq!(
+            timing_dec.feed(&[0x03, 0x15, 0x00], t_start + Duration::from_millis(400)),
+            None
+        );
+        assert_eq!(
+            timing_dec.feed(&[0x03, 0x00, 0x00], t_start + Duration::from_millis(500)),
+            Some((85, true))
+        );
+
+        // 501 ms cumulative from 0x0007 to Release (> 500 ms even with <= 250 ms between steps) -> reject
+        let mut slow_dec = Halo96NibbleDecoder::new();
+        assert_eq!(slow_dec.feed(&[0x03, 0x07, 0x00], t0), None);
+        assert_eq!(
+            slow_dec.feed(&[0x03, 0x0D, 0x00], t0 + Duration::from_millis(200)),
+            None
+        );
+        assert_eq!(
+            slow_dec.feed(&[0x03, 0x15, 0x00], t0 + Duration::from_millis(400)),
+            None
+        );
+        assert_eq!(
+            slow_dec.feed(&[0x03, 0x00, 0x00], t0 + Duration::from_millis(501)),
+            None
+        );
+
+        // 600 ms gap from 0x000F to 0x0007 clears charging prefix (still decodes discharging)
+        let mut slow_prefix = Halo96NibbleDecoder::new();
+        assert_eq!(slow_prefix.feed(&[0x03, 0x0F, 0x00], t0), None);
+        let t_late = t0 + Duration::from_millis(600);
+        assert_eq!(slow_prefix.feed(&[0x03, 0x07, 0x00], t_late), None);
+        assert_eq!(slow_prefix.feed(&[0x03, 0x0D, 0x00], t_late), None);
+        assert_eq!(slow_prefix.feed(&[0x03, 0x15, 0x00], t_late), None);
+        assert_eq!(
+            slow_prefix.feed(&[0x03, 0x00, 0x00], t_late),
+            Some((85, false))
+        );
+
         let mut io = MockHalo96Io {
             frames: VecDeque::from([
                 [0x03, 0x0F, 0x00],
