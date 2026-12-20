@@ -24,6 +24,7 @@ pub mod mchose;
 pub mod nvidia_shield;
 pub mod pmokey;
 pub mod royal_kludge;
+pub mod sinowealth;
 pub mod sonix;
 pub mod steam;
 pub mod vgn_atk;
@@ -191,6 +192,7 @@ pub fn is_phase2_reserved_collection(device: &HidDevice) -> bool {
         || weikav::is_weikav_reserved_device(device)
         || royal_kludge::is_rk_reserved_device(device)
         || evision::is_evision_reserved_device(device)
+        || sinowealth::is_sinowealth_002f_collection(device)
 }
 
 /// Probes Phase 2 controller families (called from `probe_gamepad_hid`).
@@ -250,6 +252,7 @@ pub(crate) fn probe_phase2_keyboards(
     result.extend(weikav::probe_weikav(devices, cancel, budget, seen));
     result.extend(royal_kludge::probe_royal_kludge(devices, cancel, budget, seen));
     result.extend(evision::probe_evision(devices, cancel, budget, seen));
+    result.extend(sinowealth::probe_sinowealth(devices, cancel, budget, seen));
     result
 }
 
@@ -277,4 +280,5 @@ pub fn append_phase2_diagnostics(
     weikav::format_diagnostics(device, probe);
     royal_kludge::format_diagnostics(device, probe);
     evision::format_diagnostics(device, probe);
+    sinowealth::format_diagnostics(device, probe);
 }
