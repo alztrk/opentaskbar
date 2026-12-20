@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use crate::wireless_battery::vendors::*;
 pub mod akko_rongyuan;
+pub mod alienware;
 pub mod aula;
 pub mod beitong;
 pub mod bigbigwon;
@@ -213,6 +214,7 @@ pub fn is_phase2_reserved_collection(device: &HidDevice) -> bool {
         || rapoo::is_rapoo_kb_reserved_device(device)
         || machenike::is_machenike_reserved_device(device)
         || endorfy::is_endorfy_reserved_device(device)
+        || alienware::is_alienware_reserved_device(device)
 }
 
 /// Probes Phase 2 controller families (called from `probe_gamepad_hid`).
@@ -283,6 +285,7 @@ pub(crate) fn probe_phase2_keyboards(
     result.extend(rapoo::probe_rapoo_keyboards(devices, cancel, budget, seen));
     result.extend(machenike::probe_machenike(devices, cancel, budget, seen));
     result.extend(endorfy::probe_endorfy(devices, cancel, budget, seen));
+    result.extend(alienware::probe_alienware(devices, cancel, budget, seen));
     result
 }
 
@@ -321,4 +324,5 @@ pub fn append_phase2_diagnostics(
     rapoo::format_diagnostics(device, probe);
     machenike::format_diagnostics(device, probe);
     endorfy::format_diagnostics(device, probe);
+    alienware::format_diagnostics(device, probe);
 }
