@@ -177,6 +177,7 @@ fn heartbeat_thread_pulses_until_stopped() {
         heartbeat.clone(),
         Arc::clone(&stop),
         Duration::from_millis(20),
+        None,
     )
     .expect("heartbeat thread must spawn");
 
@@ -191,6 +192,26 @@ fn heartbeat_thread_pulses_until_stopped() {
 
     thread::sleep(Duration::from_millis(80));
     assert!(!is_signalled(&heartbeat), "no pulse after stop");
+}
+
+#[test]
+fn heartbeat_requires_a_fresh_ui_tick() {
+    let heartbeat = test_event("ui-heartbeat", false);
+    let stop = Arc::new(AtomicBool::new(false));
+    let ui_pulse = Arc::new(AtomicBool::new(false));
+    let thread = spawn_heartbeat(
+        heartbeat.clone(),
+        Arc::clone(&stop),
+        Duration::from_millis(10),
+        Some(Arc::clone(&ui_pulse)),
+    )
+    .expect("heartbeat thread must spawn");
+    assert!(!wait_signalled(&heartbeat, Duration::from_millis(50)));
+    ui_pulse.store(true, Ordering::Release);
+    assert!(wait_signalled(&heartbeat, Duration::from_secs(5)));
+    assert!(!wait_signalled(&heartbeat, Duration::from_millis(50)));
+    stop.store(true, Ordering::Relaxed);
+    thread.join().expect("heartbeat thread must stop");
 }
 
 /// A briefly-lived real child (`ping -n 5` ≈ 4 s) used where a test needs a
@@ -226,10 +247,13 @@ fn clean_exit_stops_heartbeat_before_signalling() {
         heartbeat.clone(),
         Arc::clone(&stop),
         Duration::from_millis(20),
+        None,
     );
     let mut state = WatchdogState {
         clean_exit: clean_exit.clone(),
-        heartbeat,
+        final_exit: test_event("stop-final", true),
+        _heartbeat: heartbeat,
+        ui_pulse: Arc::new(AtomicBool::new(true)),
         stop: Arc::clone(&stop),
         pulse_thread: thread,
         child: None,
@@ -254,12 +278,15 @@ fn clean_exit_signal_waits_for_verified_restore() {
         heartbeat.clone(),
         Arc::clone(&stop),
         Duration::from_millis(20),
+        None,
     );
     *WATCHDOG
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(WatchdogState {
         clean_exit: clean_exit.clone(),
-        heartbeat,
+        final_exit: test_event("gate-final", true),
+        _heartbeat: heartbeat,
+        ui_pulse: Arc::new(AtomicBool::new(true)),
         stop,
         pulse_thread,
         child: Some(live_child()),
@@ -289,6 +316,35 @@ fn clean_exit_signal_waits_for_verified_restore() {
 }
 
 #[test]
+fn final_exit_hands_recovery_to_the_watchdog_after_process_exit() {
+    let _serial = GATE_SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let clean_exit = test_event("final-clean", true);
+    let final_exit = test_event("final-handoff", true);
+    *WATCHDOG
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(WatchdogState {
+        clean_exit: clean_exit.clone(),
+        final_exit: final_exit.clone(),
+        _heartbeat: test_event("final-heartbeat", false),
+        ui_pulse: Arc::new(AtomicBool::new(true)),
+        stop: Arc::new(AtomicBool::new(false)),
+        pulse_thread: None,
+        child: None,
+    });
+    set_restore_verified(false);
+    notify_final_exit();
+    assert!(!is_signalled(&final_exit));
+    assert!(!is_signalled(&clean_exit));
+    set_restore_verified(true);
+    notify_final_exit();
+    assert!(is_signalled(&final_exit));
+    assert!(is_signalled(&clean_exit));
+    set_restore_verified(false);
+}
+
+#[test]
 fn dead_child_or_dead_pulse_is_not_armed() {
     // Regression: `is_armed()` used to be a bare `slot.is_some()`, so a slot
     // whose C watchdog process had died (or whose pulse thread never ran —
@@ -304,9 +360,16 @@ fn dead_child_or_dead_pulse_is_not_armed() {
     let stop = Arc::new(AtomicBool::new(false));
     let mut live = WatchdogState {
         clean_exit: test_event("live-clean", true),
-        heartbeat: heartbeat.clone(),
+        final_exit: test_event("live-final", true),
+        _heartbeat: heartbeat.clone(),
+        ui_pulse: Arc::new(AtomicBool::new(true)),
         stop: Arc::clone(&stop),
-        pulse_thread: spawn_heartbeat(heartbeat, Arc::clone(&stop), Duration::from_millis(20)),
+        pulse_thread: spawn_heartbeat(
+            heartbeat,
+            Arc::clone(&stop),
+            Duration::from_millis(20),
+            None,
+        ),
         child: Some(live_child()),
     };
     assert!(watchdog_state_is_live(&mut live), "both halves running");
@@ -315,7 +378,9 @@ fn dead_child_or_dead_pulse_is_not_armed() {
     // Running child + finished pulse thread: not live.
     let mut dead_pulse = WatchdogState {
         clean_exit: test_event("deadpulse-clean", true),
-        heartbeat: test_event("deadpulse-hb", false),
+        final_exit: test_event("deadpulse-final", true),
+        _heartbeat: test_event("deadpulse-hb", false),
+        ui_pulse: Arc::new(AtomicBool::new(true)),
         stop: Arc::new(AtomicBool::new(false)),
         pulse_thread: Some(thread::spawn(|| {})),
         child: Some(live_child()),
@@ -340,9 +405,16 @@ fn dead_child_or_dead_pulse_is_not_armed() {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         *slot = Some(WatchdogState {
             clean_exit: test_event("deadchild-clean", true),
-            heartbeat: heartbeat.clone(),
+            final_exit: test_event("deadchild-final", true),
+            _heartbeat: heartbeat.clone(),
+            ui_pulse: Arc::new(AtomicBool::new(true)),
             stop: Arc::clone(&stop),
-            pulse_thread: spawn_heartbeat(heartbeat, Arc::clone(&stop), Duration::from_millis(20)),
+            pulse_thread: spawn_heartbeat(
+                heartbeat,
+                Arc::clone(&stop),
+                Duration::from_millis(20),
+                None,
+            ),
             child: Some(exited_child()),
         });
     }
@@ -383,7 +455,7 @@ fn heartbeat_loop_gives_up_on_a_broken_event_handle() {
     };
     let stop = Arc::new(AtomicBool::new(false));
     let thread = thread::spawn(move || {
-        heartbeat_loop(broken, stop, Duration::from_millis(1));
+        heartbeat_loop(broken, stop, Duration::from_millis(1), None);
     });
     thread
         .join()
@@ -394,7 +466,7 @@ fn heartbeat_loop_gives_up_on_a_broken_event_handle() {
 fn native_watchdog_restores_a_hidden_taskbar_without_a_journal() {
     let source = include_str!("../../../../tools/watchdog/watchdog.c");
     let restore = source
-        .split("static void RestoreNativeTaskbars")
+        .split("static BOOL RestoreNativeTaskbars")
         .nth(1)
         .expect("RestoreNativeTaskbars must exist");
     let fallback = restore

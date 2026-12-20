@@ -1162,6 +1162,7 @@ pub struct DockState {
     pub(crate) appbar_reason: &'static str,
     pub(crate) appbar_recovery_pending: bool,
     pub(crate) appbar_recovery_attempts: u8,
+    pub(crate) taskbar_start_retries: u8,
     /// Last per-monitor AppBar `(edge, rect)` committed for this dock so
     /// unrelated settings reloads do not spam redundant `SHAppBarMessage` calls.
     /// Last successfully submitted request, used to avoid repeating a reservation
@@ -1932,6 +1933,7 @@ impl DockState {
             appbar_reason: "secondary-light-strip",
             appbar_recovery_pending: false,
             appbar_recovery_attempts: 0,
+            taskbar_start_retries: 0,
             last_monitor_appbar: None,
             dcomp,
             spatial_glass,

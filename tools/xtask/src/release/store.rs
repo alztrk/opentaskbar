@@ -177,7 +177,15 @@ fn compile_watchdog(
         source: &source,
         out_dir,
         target,
-        libs: &["user32", "shell32"],
+        libs: &[
+            "user32",
+            "shell32",
+            "dwmapi",
+            "ole32",
+            "oleaut32",
+            "uiautomationcore",
+            "uuid",
+        ],
     })?;
     super::validate(&watchdog, machine)?;
     Ok(watchdog)

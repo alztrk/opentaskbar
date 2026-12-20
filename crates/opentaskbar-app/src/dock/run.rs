@@ -2766,11 +2766,20 @@ pub fn run(mut settings: DockSettings) {
                             // avoid reserving a bottom AppBar on Monitor 1.
                             0
                         };
-                        opentaskbar_shell::taskbar::begin_replacement(
-                            hwnd_val,
-                            auto_hide,
-                            replacement_appbar_px,
-                        );
+                        if matches!(
+                            opentaskbar_shell::taskbar::begin_replacement(
+                                hwnd_val,
+                                auto_hide,
+                                replacement_appbar_px,
+                            ),
+                            opentaskbar_shell::taskbar::ReplacementStart::ShellPending
+                        ) {
+                            // SAFETY: The newly created dock owns this allocation on
+                            // the UI thread, and no state borrow remains after startup.
+                            unsafe {
+                                (*ptr).taskbar_start_retries = TASKBAR_START_RETRY_ATTEMPTS;
+                            };
+                        }
                     }
                 }
                 Err(err) => {

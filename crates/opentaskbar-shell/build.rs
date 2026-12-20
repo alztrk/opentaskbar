@@ -82,7 +82,15 @@ mod embedded {
             source: &source,
             out_dir: &out_dir,
             target: &target,
-            libs: &["user32", "shell32"],
+            libs: &[
+                "user32",
+                "shell32",
+                "dwmapi",
+                "ole32",
+                "oleaut32",
+                "uiautomationcore",
+                "uuid",
+            ],
         })
         .unwrap_or_else(|err| panic!("{err}"));
 

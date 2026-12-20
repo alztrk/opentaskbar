@@ -29,8 +29,8 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowThreadProcessId, IsWindow, IsWindowVisible, SWP_NOACTIVATE, SWP_NOSIZE,
-    SWP_NOZORDER, SetWindowPos,
+    EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
+    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
 };
 
 /// -1 = follow `DockSettings.extra["native_flyout_reposition"]`, 0/1 = override.
@@ -240,19 +240,32 @@ pub fn clear() {
     let _ = fs::remove_file(journal_path());
 }
 
-fn move_back(position: FlyoutPosition) {
+fn move_back(position: FlyoutPosition) -> bool {
     // SAFETY: restoring position of a window we previously recorded, without
     // resize/Z-order/focus side effects.
     unsafe {
-        SetWindowPos(
+        let mut pid = 0;
+        if GetWindowThreadProcessId(position.hwnd as HWND, &raw mut pid) == 0 || pid != position.pid
+        {
+            return false;
+        }
+        let requested = SetWindowPos(
             position.hwnd as HWND,
             std::ptr::null_mut(),
             position.left,
             position.top,
             0,
             0,
-            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-        );
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+        ) != 0;
+        let mut rect = RECT::default();
+        pid = 0;
+        requested
+            && GetWindowThreadProcessId(position.hwnd as HWND, &raw mut pid) != 0
+            && pid == position.pid
+            && GetWindowRect(position.hwnd as HWND, &raw mut rect) != 0
+            && rect.left == position.left
+            && rect.top == position.top
     }
 }
 
@@ -302,8 +315,9 @@ fn restore_positions(positions: Vec<FlyoutPosition>) -> bool {
                 continue;
             }
         }
-        move_back(position);
-        outcomes.push(Some(true));
+        // An asynchronous move may still be pending. Keep the journal until a
+        // subsequent observation confirms the requested position.
+        outcomes.push(move_back(position).then_some(true));
     }
     let disposition = classify_disposition(outcomes);
     if disposition == JournalDisposition::Restored {

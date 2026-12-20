@@ -134,7 +134,7 @@ pub fn tray_is_presented(lease: &TaskbarLease) -> bool {
             (&raw mut cloaked).cast(),
             size_of::<u32>() as u32,
         );
-        if cloak_query == 0 && cloaked != 0 {
+        if cloak_query != 0 || cloaked != 0 {
             return false;
         }
         let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
@@ -156,6 +156,287 @@ pub fn tray_is_presented(lease: &TaskbarLease) -> bool {
             && rect.bottom > bounds.top
             && rect.top < bounds.bottom
     }
+}
+
+/// The primary tray can be visible while Explorer's Start or task-list child
+/// remains hidden. Remember only children that were visible before takeover.
+pub const START_CONTENT: u32 = 1;
+pub const TASK_LIST_CONTENT: u32 = 2;
+pub const TASK_BAND_CONTENT: u32 = 4;
+pub const XAML_START_CONTENT: u32 = 8;
+
+#[must_use]
+pub const fn content_is_ready_for_replacement(content: u32) -> bool {
+    content & (START_CONTENT | XAML_START_CONTENT) != 0
+        && content & (TASK_LIST_CONTENT | TASK_BAND_CONTENT) != 0
+}
+
+#[must_use]
+pub const fn content_is_restored(expected: u32, visible: Option<u32>) -> bool {
+    match visible {
+        Some(visible) => {
+            // Explorer can switch between classic and XAML Start after a restart.
+            // Both representations are independently verified before setting their bit.
+            let required = expected & !(START_CONTENT | XAML_START_CONTENT);
+            content_is_ready_for_replacement(visible) && visible & required == required
+        }
+        None => false,
+    }
+}
+
+fn content_bit(hwnd: HWND) -> u32 {
+    let class = class_name(hwnd);
+    if class.eq_ignore_ascii_case("Start") {
+        START_CONTENT
+    } else if class.eq_ignore_ascii_case("MSTaskListWClass") {
+        TASK_LIST_CONTENT
+    } else if class.eq_ignore_ascii_case("MSTaskSwWClass") {
+        TASK_BAND_CONTENT
+    } else {
+        0
+    }
+}
+
+/// XAML Start buttons have no classic Start HWND. Query UI Automation only
+/// when the tray has a visible XAML host and task band. A timed-out provider
+/// can delay the caller by at most 900 ms and cannot create unbounded workers.
+fn xaml_start_present(lease: &TaskbarLease) -> bool {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    static QUERY_RUNNING: AtomicBool = AtomicBool::new(false);
+    struct QueryGuard;
+    impl Drop for QueryGuard {
+        fn drop(&mut self) {
+            QUERY_RUNNING.store(false, Ordering::Release);
+        }
+    }
+    if QUERY_RUNNING.swap(true, Ordering::AcqRel) {
+        return false;
+    }
+    let lease = *lease;
+    let (sender, receiver) = mpsc::sync_channel(1);
+    if std::thread::Builder::new()
+        .name("taskbar-start-query".into())
+        .spawn(move || {
+            let _guard = QueryGuard;
+            sender.send(query_xaml_start(lease)).is_ok()
+        })
+        .is_err()
+    {
+        QUERY_RUNNING.store(false, Ordering::Release);
+        return false;
+    }
+    receiver
+        .recv_timeout(Duration::from_millis(900))
+        .unwrap_or(false)
+        && lease.is_valid_primary()
+}
+
+fn query_xaml_start(lease: TaskbarLease) -> bool {
+    use std::mem::ManuallyDrop;
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+        CoUninitialize,
+    };
+    use windows::Win32::System::Variant::{
+        VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_BSTR, VariantClear,
+    };
+    use windows::Win32::UI::Accessibility::{
+        CUIAutomation8, IUIAutomation, IUIAutomation2, TreeScope_Descendants,
+        UIA_AutomationIdPropertyId, UIA_ButtonControlTypeId,
+    };
+    use windows::core::{BSTR, Interface};
+    use windows_sys::Win32::UI::HiDpi::{
+        DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        SetThreadDpiAwarenessContext,
+    };
+
+    struct DpiContext(DPI_AWARENESS_CONTEXT);
+    impl Drop for DpiContext {
+        fn drop(&mut self) {
+            // SAFETY: restore the context returned by SetThreadDpiAwarenessContext.
+            unsafe { SetThreadDpiAwarenessContext(self.0) };
+        }
+    }
+    let previous =
+        // SAFETY: the worker restores the previous DPI context before returning.
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    if previous.is_null() {
+        return false;
+    }
+    let _dpi = DpiContext(previous);
+
+    struct Apartment;
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            // SAFETY: this guard is created only after successful initialization.
+            unsafe { CoUninitialize() };
+        }
+    }
+    // SAFETY: this worker owns its COM apartment and all interfaces below.
+    if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
+        return false;
+    }
+    let _apartment = Apartment;
+    // SAFETY: COM is initialized on this thread.
+    let Ok(automation): windows::core::Result<IUIAutomation> =
+        (unsafe { CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER) })
+    else {
+        return false;
+    };
+    let Ok(bounded) = automation.cast::<IUIAutomation2>() else {
+        return false;
+    };
+    // SAFETY: configure bounded provider calls before querying the desktop.
+    let timeouts_configured = unsafe {
+        bounded.SetConnectionTimeout(500).is_ok() && bounded.SetTransactionTimeout(500).is_ok()
+    };
+    if !timeouts_configured {
+        return false;
+    }
+    let mut value = VARIANT {
+        Anonymous: VARIANT_0 {
+            Anonymous: ManuallyDrop::new(VARIANT_0_0 {
+                vt: VT_BSTR,
+                Anonymous: VARIANT_0_0_0 {
+                    bstrVal: ManuallyDrop::new(BSTR::from("StartButton")),
+                },
+                ..Default::default()
+            }),
+        },
+    };
+    // SAFETY: value owns a BSTR until VariantClear, including on failure.
+    let condition =
+        unsafe { automation.CreatePropertyCondition(UIA_AutomationIdPropertyId, &value) };
+    // SAFETY: value was initialized above and has not been cleared.
+    let cleared = unsafe { VariantClear(&raw mut value) }.is_ok();
+    let Ok(condition) = condition else {
+        return false;
+    };
+    if !cleared || !lease.is_valid_primary() {
+        return false;
+    }
+    let mut tray = RECT::default();
+    // SAFETY: the lease is revalidated before reading the tray rectangle.
+    if unsafe { GetWindowRect(lease.hwnd as HWND, &raw mut tray) } == 0 {
+        return false;
+    }
+    // SAFETY: all UIA interfaces remain in this apartment.
+    let Ok(root) = (unsafe {
+        automation.ElementFromHandle(windows::Win32::Foundation::HWND(lease.hwnd as *mut _))
+    }) else {
+        return false;
+    };
+    // SAFETY: root and condition belong to the current COM apartment.
+    let Ok(elements) = (unsafe { root.FindAll(TreeScope_Descendants, &condition) }) else {
+        return false;
+    };
+    // SAFETY: elements is the valid array returned by FindAll.
+    let Ok(length) = (unsafe { elements.Length() }) else {
+        return false;
+    };
+    (0..length.min(16)).any(|index| {
+        // SAFETY: property reads are on an element returned by UIA.
+        unsafe {
+            let Ok(element) = elements.GetElement(index) else {
+                return false;
+            };
+            if element.CurrentProcessId().ok() != Some(lease.pid as i32)
+                || element.CurrentControlType().ok() != Some(UIA_ButtonControlTypeId)
+                || !element
+                    .CurrentIsOffscreen()
+                    .is_ok_and(|value| !value.as_bool())
+            {
+                return false;
+            }
+            element.CurrentBoundingRectangle().is_ok_and(|rect| {
+                rect.right > rect.left
+                    && rect.bottom > rect.top
+                    && rect.right > tray.left
+                    && rect.left < tray.right
+                    && rect.bottom > tray.top
+                    && rect.top < tray.bottom
+            })
+        }
+    })
+}
+
+/// Returns the visible content classes under the current primary tray, and
+/// optionally reveals only classes recorded before replacement.
+pub fn primary_content(lease: &TaskbarLease, reveal: u32) -> Option<u32> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumChildWindows, IsChild, SW_SHOWNOACTIVATE, ShowWindow,
+    };
+
+    struct Content {
+        primary: usize,
+        pid: u32,
+        reveal: u32,
+        visible: u32,
+        xaml_host: bool,
+    }
+    unsafe extern "system" fn visit(hwnd: HWND, param: LPARAM) -> i32 {
+        // SAFETY: EnumChildWindows is synchronous and the caller owns Content.
+        let content = unsafe { &mut *(param as *mut Content) };
+        // SAFETY: IsChild rejects handles recycled outside the primary tray.
+        if unsafe { IsChild(content.primary as HWND, hwnd) } == 0 || process_id(hwnd) != content.pid
+        {
+            return 1;
+        }
+        let bit = content_bit(hwnd);
+        // SAFETY: hwnd is a child from the current synchronous enumeration.
+        let visible = unsafe { IsWindowVisible(hwnd) } != 0;
+        if class_name(hwnd) == "Windows.UI.Composition.DesktopWindowContentBridge" {
+            // Reveal only a host recorded as present before takeover.
+            // SAFETY: hwnd is a validated child of the current Explorer tray.
+            unsafe {
+                if content.reveal & XAML_START_CONTENT != 0 && !visible {
+                    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                }
+                content.xaml_host |= IsWindowVisible(hwnd) != 0;
+            }
+        }
+        if bit != 0 {
+            // SAFETY: the child belongs to the validated shell process.
+            unsafe {
+                if content.reveal & bit != 0 && IsWindowVisible(hwnd) == 0 {
+                    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                }
+                if IsWindowVisible(hwnd) != 0 {
+                    content.visible |= bit;
+                }
+            }
+        }
+        1
+    }
+    if !lease.is_valid_primary() {
+        return None;
+    }
+    let mut content = Content {
+        primary: lease.hwnd,
+        pid: lease.pid,
+        reveal,
+        visible: 0,
+        xaml_host: false,
+    };
+    // SAFETY: the stack value remains live until the synchronous enumeration ends.
+    unsafe {
+        EnumChildWindows(
+            lease.hwnd as HWND,
+            Some(visit),
+            (&raw mut content) as LPARAM,
+        );
+    }
+    if content.xaml_host
+        && content.visible & START_CONTENT == 0
+        && content.visible & (TASK_LIST_CONTENT | TASK_BAND_CONTENT) != 0
+        && xaml_start_present(lease)
+    {
+        content.visible |= XAML_START_CONTENT;
+    }
+    lease.is_valid_primary().then_some(content.visible)
 }
 
 /// Explorer's primary taskbar, skipping any `Shell_TrayWnd` the shell does not own.

@@ -569,6 +569,8 @@ struct ReplacementConfig {
 #[derive(Debug)]
 struct RuntimeState {
     config: ReplacementConfig,
+    /// Final shutdown is sticky, including while a dock rebuild is in flight.
+    shutting_down: bool,
     /// Monotonic session generation (mirrors the flyout generation tokens):
     /// bumped on every `configure_replacement` and every session stop, under
     /// the same mutex that snapshots `config`, so a (config, generation)
@@ -584,6 +586,9 @@ struct RuntimeState {
     degraded_pending: bool,
     degraded_spawn_failures: u8,
     shell_operations: usize,
+    /// A stale operation is restoring the shell after its last writer exits.
+    restoring: bool,
+    restore_pending: bool,
     /// Identity of the AppBar registration bound to the previous Explorer tray.
     registered_hwnd: usize,
     registered_pid: u32,
@@ -597,6 +602,7 @@ impl RuntimeState {
                 auto_hide: false,
                 desired_total_px: 0,
             },
+            shutting_down: false,
             generation: 0,
             hide_attempts: 0,
             hide_clean: 0,
@@ -606,9 +612,24 @@ impl RuntimeState {
             degraded_pending: false,
             degraded_spawn_failures: 0,
             shell_operations: 0,
+            restoring: false,
+            restore_pending: false,
             registered_hwnd: 0,
             registered_pid: 0,
         }
+    }
+
+    fn finish_shell_operation(&mut self, token: u64, active: bool) -> bool {
+        self.shell_operations -= 1;
+        if self.generation == token || active || self.shell_operations != 0 {
+            return false;
+        }
+        if self.restoring {
+            self.restore_pending = true;
+            return false;
+        }
+        self.restoring = true;
+        true
     }
 }
 
@@ -679,7 +700,7 @@ pub(crate) struct ShellOperation(u64);
 
 pub(crate) fn begin_shell_operation(token: u64) -> Option<ShellOperation> {
     let mut state = runtime();
-    if !session_token_is_current(token, state.generation, replacement_active()) {
+    if state.restoring || !session_token_is_current(token, state.generation, replacement_active()) {
         return None;
     }
     state.shell_operations += 1;
@@ -687,18 +708,52 @@ pub(crate) fn begin_shell_operation(token: u64) -> Option<ShellOperation> {
     Some(ShellOperation(token))
 }
 
+pub(crate) struct ShellRestore;
+
+pub(crate) fn begin_shell_restore() -> Option<ShellRestore> {
+    let mut state = runtime();
+    if state.restoring {
+        return None;
+    }
+    state.restoring = true;
+    drop(state);
+    Some(ShellRestore)
+}
+
+pub(crate) fn shell_restore_idle() -> bool {
+    !runtime().restoring
+}
+
+impl Drop for ShellRestore {
+    fn drop(&mut self) {
+        let retry = {
+            let mut state = runtime();
+            state.restoring = false;
+            let retry =
+                state.restore_pending && state.shell_operations == 0 && !replacement_active();
+            state.restore_pending = false;
+            state.restoring = retry;
+            retry
+        };
+        if retry {
+            let _guard = ShellRestore;
+            taskbar::restore_from_journal_owned();
+        }
+    }
+}
+
 impl Drop for ShellOperation {
     fn drop(&mut self) {
-        let stale = {
-            let state = runtime();
-            state.generation != self.0 && !replacement_active()
+        let restore = {
+            let mut state = runtime();
+            state.finish_shell_operation(self.0, replacement_active())
         };
-        if stale {
-            // The call may have landed after teardown restored Explorer.
-            // Keep ownership blocked until the restore attempt finishes.
-            taskbar::restore_from_journal();
+        if restore {
+            // Allow verification to observe zero writers while preventing a
+            // new replacement from starting before this restore finishes.
+            let _guard = ShellRestore;
+            taskbar::restore_from_journal_owned();
         }
-        runtime().shell_operations -= 1;
     }
 }
 
@@ -731,6 +786,19 @@ fn sleep_while_active(ms: u64, token: u64) -> bool {
 /// uninstalls them, via [`shutdown_shell_hooks`].
 pub fn end_replacement_session() {
     stop_replacement_session(true);
+}
+
+/// Reject any later replacement, including a startup or rebuild that resumed
+/// after the application began its final shutdown.
+pub(crate) fn begin_shutdown() {
+    let mut state = runtime();
+    state.shutting_down = true;
+    REPLACEMENT_ACTIVE.store(false, Ordering::SeqCst);
+    drop(state);
+}
+
+pub(crate) fn shutdown_started() -> bool {
+    runtime().shutting_down
 }
 
 pub(crate) fn abort_replacement_session() {
@@ -776,7 +844,7 @@ fn runtime() -> std::sync::MutexGuard<'static, RuntimeState> {
 /// reconcile can re-assert it without app-crate wiring.
 pub fn configure_replacement(dock_hwnd: usize, auto_hide: bool, desired_total_px: i32) -> bool {
     let mut state = runtime();
-    if state.shell_operations != 0 {
+    if state.shutting_down || state.restoring || state.shell_operations != 0 {
         return false;
     }
     let was_active = replacement_active();
@@ -872,22 +940,29 @@ pub const fn reset_budgets() -> (u32, u32) {
 /// reset the 45-attempt degraded budget, then run the two bounded reconcile
 /// passes reference uses so a secondary tray recreated mid-pass is caught too.
 pub fn reconcile_after_taskbar_created() -> bool {
-    if !replacement_active() {
-        return false;
-    }
+    reconcile_after_taskbar_created_for(replacement_generation())
+}
+
+fn reconcile_after_taskbar_created_for(token: u64) -> bool {
     // Config and generation are one snapshot: both passes below run under
     // this token, so a teardown (or a new session) between or during the
     // passes stops the stale driver instead of letting pass two commit
     // the old session's geometry into the new one.
-    let (config, token) = {
+    let config = {
         let mut state = runtime();
+        if !session_token_is_current(token, state.generation, replacement_active()) {
+            return false;
+        }
         state.degraded_pending = false;
         let (degraded, hide) = reset_budgets();
         state.degraded_attempts = degraded;
         state.hide_attempts = hide;
         state.hide_clean = 0;
         state.hide_stable_settle = true;
-        (state.config, state.generation)
+        state.config
+    };
+    let Some(_operation) = begin_shell_operation(token) else {
+        return false;
     };
     if !session_token_still_current(token) {
         return false;
@@ -1050,13 +1125,27 @@ fn run_degraded_reconcile_step_for(token: u64) -> RetryDecision {
     if !decision.should_retry {
         return decision;
     }
-    let reconciled = reconcile_once_with_generation(
-        token,
-        config.dock_hwnd,
-        config.auto_hide,
-        config.desired_total_px,
-        "DegradedReconcile",
-    );
+    let tray_changed = native_tray::try_acquire().is_some_and(|tray| {
+        let state = runtime();
+        should_re_register_taskbar(
+            state.registered_hwnd != 0,
+            state.registered_hwnd,
+            state.registered_pid,
+            tray.hwnd,
+            tray.pid,
+        )
+    });
+    let reconciled = if tray_changed {
+        reconcile_after_taskbar_created_for(token)
+    } else {
+        reconcile_once_with_generation(
+            token,
+            config.dock_hwnd,
+            config.auto_hide,
+            config.desired_total_px,
+            "DegradedReconcile",
+        )
+    };
     degraded_step_decision(decision, reconciled)
 }
 
@@ -1352,8 +1441,9 @@ fn on_shell_tray_change() {
                 ("new_pid", tray.pid.to_string()),
             ],
         );
-        note_taskbar_identity(tray.hwnd, tray.pid);
-        let _ = reconcile_after_taskbar_created();
+        // The hook must never perform synchronous AppBar calls. The existing
+        // bounded worker handles the new Explorer generation.
+        restart_degraded_reconcile("TaskbarCreated");
     } else {
         let stable = runtime().hide_stable_settle;
         if hide_shown_tray_immediately(stable) {
@@ -1643,12 +1733,14 @@ pub fn uninstall_shell_hooks() {
 /// A bounded worker wait can expire inside a native AppBar call. A restore
 /// started before those writers exit cannot authorize a clean shutdown.
 pub(crate) fn replacement_workers_stopped() -> bool {
-    // Intermediate teardown keeps the hook installed. During final shutdown
-    // uninstall clears the thread ID before waiting for the pump to exit.
-    (!SHELL_HOOK_RUNNING.load(Ordering::Acquire) || SHELL_HOOK_THREAD.load(Ordering::Acquire) != 0)
+    // Intermediate teardown keeps the hook installed with replacement inactive.
+    // Final shutdown must wait for the pump itself, not its published thread ID.
+    let state = runtime();
+    (!state.shutting_down || !SHELL_HOOK_RUNNING.load(Ordering::Acquire))
+        && !replacement_active()
         && !HIDE_RETRY_ACTIVE.load(Ordering::Acquire)
         && !DEGRADED_ACTIVE.load(Ordering::Acquire)
-        && runtime().shell_operations == 0
+        && state.shell_operations == 0
 }
 
 /// Real-shutdown hook teardown: uninstalls the watcher, drops the app

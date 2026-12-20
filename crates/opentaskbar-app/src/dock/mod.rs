@@ -215,6 +215,7 @@ const TIMER_PREVIEW_HIDE: usize = 3;
 const TIMER_WIDGETS: usize = 4;
 const TIMER_PREVIEW_WATCH: usize = 5;
 const TIMER_WINDOW_CLOSE: usize = 6;
+const TASKBAR_START_RETRY_ATTEMPTS: u8 = 10;
 /// Fast close-watcher cadence while a close animation or recent window transition is active.
 const WINDOW_CLOSE_FAST_MS: u32 = 50;
 /// Steady-state fallback close-watcher cadence (4 Hz); `HSHELL_WINDOWDESTROYED` handles instant closes.

@@ -6,6 +6,12 @@ gated against it by `cargo xtask gate version`.
 
 ## Unreleased
 
+### Windows taskbar recovery
+
+- Verify native taskbar content before replacement and after restoration, including the Windows 11 XAML Start button.
+- Retain recovery state through failed shell operations and recheck it after final process exit.
+- Recover a dock whose UI remains unresponsive, and preserve newer dock sessions during recovery.
+
 ### Multi-monitor behavior
 
 - Keep the custom Alt+Tab selection available when foreground focus is declined, forward the final Alt release through its input owner, and verify the selected target before starting Genie.

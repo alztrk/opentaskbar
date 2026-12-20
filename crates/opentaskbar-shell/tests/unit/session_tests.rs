@@ -11,6 +11,44 @@ fn serial() -> std::sync::MutexGuard<'static, ()> {
 }
 
 #[test]
+fn final_shutdown_rejects_a_late_dock_rebuild() {
+    let _serial = serial();
+    assert!(configure_replacement(0x1234, false, 64));
+    let token = replacement_generation();
+    begin_shutdown();
+    assert!(!session_token_still_current(token));
+    assert!(!configure_replacement(0x5678, false, 64));
+    stop_replacement_session(false);
+    // Other tests share the process-wide runtime; production never clears this flag.
+    runtime().shutting_down = false;
+}
+
+#[test]
+fn only_the_last_stale_writer_owns_the_restore() {
+    let mut state = RuntimeState::new();
+    state.generation = 2;
+    state.shell_operations = 2;
+    assert!(!state.finish_shell_operation(1, false));
+    assert!(!state.restoring);
+    assert!(state.finish_shell_operation(1, false));
+    assert_eq!(state.shell_operations, 0);
+    assert!(state.restoring);
+
+    state.restoring = false;
+    state.shell_operations = 1;
+    assert!(!state.finish_shell_operation(2, true));
+    assert!(!state.restoring);
+
+    state.restoring = true;
+    state.shell_operations = 1;
+    assert!(!state.finish_shell_operation(1, false));
+    assert!(
+        state.restore_pending,
+        "the active restore must retry after the last writer"
+    );
+}
+
+#[test]
 fn degraded_budget_covers_45_attempts_then_exhausts() {
     for attempt in 1..=45 {
         let decision = evaluate_degraded_reconcile_retry(attempt);

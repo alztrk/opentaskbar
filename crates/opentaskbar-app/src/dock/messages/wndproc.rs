@@ -1612,11 +1612,17 @@ unsafe extern "system" fn dock_wnd_proc(
             0
         }
         WM_TIMER if wparam == TIMER_POLL => {
+            if !state.is_secondary {
+                opentaskbar_shell::watchdog::heartbeat();
+            }
             if state.is_suspended() {
                 return 0;
             }
             state.recover_shell_reservation();
             if !state.is_secondary {
+                if state.taskbar_start_retries > 0 {
+                    state.retry_taskbar_start();
+                }
                 state.retry_display_change();
                 opentaskbar_shell::session::rearm_degraded_if_pending();
                 crate::dock::run::acknowledge_update_startup();
@@ -1719,6 +1725,30 @@ unsafe extern "system" fn dock_wnd_proc(
 }
 
 impl DockState {
+    fn retry_taskbar_start(&mut self) {
+        if !crate::taskbar_consent::replacement_enabled() {
+            self.taskbar_start_retries = 0;
+            return;
+        }
+        self.taskbar_start_retries -= 1;
+        let auto_hide = self.settings.auto_hide != AutoHideMode::Disabled;
+        let height = if self.monitor.is_primary {
+            self.effective.reserved_strip_px(&self.settings, self.dpi)
+        } else {
+            0
+        };
+        if !matches!(
+            opentaskbar_shell::taskbar::begin_replacement(self.hwnd, auto_hide, height),
+            opentaskbar_shell::taskbar::ReplacementStart::ShellPending
+        ) {
+            self.taskbar_start_retries = 0;
+        } else if self.taskbar_start_retries == 0 {
+            opentaskbar_core::log::warn(
+                "Windows Shell did not become ready; leaving the native taskbar available.",
+            );
+        }
+    }
+
     /// Physical screen point of a dock-local DIP coordinate.
     pub(crate) fn click_screen_point(&self, mx: f32, my: f32) -> POINT {
         let (left, top, _, _) = self.dock_screen_rect();
