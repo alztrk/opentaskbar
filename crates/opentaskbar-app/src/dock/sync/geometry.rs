@@ -4,6 +4,7 @@
 #![allow(clippy::map_unwrap_or)]
 use super::frame::{FrameGeometry, FrameLayout, strip_widths};
 use crate::dock::*;
+use std::sync::Arc;
 
 /// Project the shared inventory onto a Dock without changing the inventory itself.
 pub(crate) fn dock_windows_for_monitor(
@@ -375,7 +376,7 @@ impl DockState {
                         &windows,
                         tracked_window_is_live,
                     );
-                    self.window_inventory = if animate_closes {
+                    let inventory = if animate_closes {
                         let liveness = SnapshotLiveness::new(&windows, Some(now), now);
                         keep_graced_windows(
                             &self.window_inventory,
@@ -388,6 +389,7 @@ impl DockState {
                     } else {
                         stable
                     };
+                    self.window_inventory = Arc::new(inventory);
                     self.window_snapshot_previous = windows;
                     self.last_window_snapshot = Some(now);
                     self.window_snapshot_in_flight = false;
@@ -408,7 +410,7 @@ impl DockState {
                 now,
             );
             pruned_closed = prune_hidden_windows(
-                &mut self.window_inventory,
+                Arc::make_mut(&mut self.window_inventory),
                 &mut self.window_hidden_since,
                 now,
                 |window| liveness.is_alive(window),

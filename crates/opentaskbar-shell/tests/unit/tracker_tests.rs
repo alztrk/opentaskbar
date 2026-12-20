@@ -155,6 +155,55 @@ fn running_window_clone_shares_identity_strings() {
 }
 
 #[test]
+fn snapshot_handle_shares_the_window_list_across_docks() {
+    let snapshot: WindowSnapshot = Arc::new(vec![RunningWindow {
+        hwnd: 21,
+        pid: 3,
+        title: "Editor".into(),
+        exe_path: r"C:\Apps\editor.exe".into(),
+        aumid: "Vendor.Editor_123!App".into(),
+        is_foreground: false,
+    }]);
+    // Every dock receives the same pass, not a deep copy of it.
+    let other_dock = snapshot.clone();
+    assert!(Arc::ptr_eq(&snapshot, &other_dock));
+
+    // A dock projects into its own buffer; mutating that view stays local.
+    let mut dock_view = other_dock.to_vec();
+    dock_view[0].is_foreground = true;
+    dock_view[0].title = "renamed".into();
+    assert!(!snapshot[0].is_foreground);
+    assert!(!other_dock[0].is_foreground);
+    assert_eq!(snapshot[0].title.as_ref(), "Editor");
+    assert_eq!(other_dock[0].title.as_ref(), "Editor");
+}
+
+#[test]
+fn inventory_clone_is_shared_until_a_dock_mutates_it() {
+    let snapshot: WindowSnapshot = Arc::new(vec![RunningWindow {
+        hwnd: 1,
+        pid: 2,
+        title: "A".into(),
+        exe_path: "a.exe".into(),
+        aumid: "".into(),
+        is_foreground: false,
+    }]);
+    let mut inventory = snapshot.clone();
+    assert!(Arc::ptr_eq(&snapshot, &inventory));
+
+    // The first mutation copies the list; the shared pass stays untouched.
+    Arc::make_mut(&mut inventory).push(RunningWindow {
+        hwnd: 2,
+        ..snapshot[0].clone()
+    });
+    assert!(!Arc::ptr_eq(&snapshot, &inventory));
+    assert_eq!(snapshot.len(), 1);
+    assert_eq!(inventory.len(), 2);
+    // The copied entry still shares the immutable identity text.
+    assert!(Arc::ptr_eq(&inventory[0].title, &snapshot[0].title));
+}
+
+#[test]
 fn process_info_rejects_an_invalid_pid_and_aumid_rejects_a_null_handle() {
     assert!(process_info(u32::MAX).is_none());
     assert!(process_image_path(u32::MAX).is_none());
@@ -512,6 +561,48 @@ fn snapshot_pass_reuse_honours_every_max_age_in_the_batch() {
         fresh_enough,
         [periodic, None].into_iter()
     ));
+}
+
+#[test]
+fn one_enumeration_pass_is_shared_by_every_request_that_reuses_it() {
+    let mut last_pass = None;
+    let mut enumerations = 0;
+    let periodic = Some(Duration::from_secs(60));
+
+    let first = pass_for_batch(
+        &mut last_pass,
+        Instant::now(),
+        [periodic].into_iter(),
+        || {
+            enumerations += 1;
+            Vec::new()
+        },
+    )
+    .expect("a batch always resolves to a pass");
+    let second = pass_for_batch(
+        &mut last_pass,
+        Instant::now(),
+        [periodic, periodic].into_iter(),
+        || {
+            enumerations += 1;
+            Vec::new()
+        },
+    )
+    .expect("a batch always resolves to a pass");
+    assert_eq!(enumerations, 1, "a reusable pass must not re-enumerate");
+    assert!(
+        Arc::ptr_eq(&first, &second),
+        "every request of a pass receives the same snapshot handle"
+    );
+
+    // An urgent request (creation/activation follow-up) forces a new pass.
+    let third = pass_for_batch(&mut last_pass, Instant::now(), [None].into_iter(), || {
+        enumerations += 1;
+        Vec::new()
+    })
+    .expect("a batch always resolves to a pass");
+    assert_eq!(enumerations, 2);
+    assert!(!Arc::ptr_eq(&second, &third));
 }
 
 #[test]

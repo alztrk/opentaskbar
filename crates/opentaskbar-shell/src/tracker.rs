@@ -216,6 +216,11 @@ pub struct RunningWindow {
     pub is_foreground: bool,
 }
 
+/// One immutable enumeration pass, shared by every dock and pipeline stage that
+/// consumes it. Cloning the handle never copies a window or its text; a stage
+/// that needs to mutate projects the list into its own buffer first.
+pub type WindowSnapshot = Arc<Vec<RunningWindow>>;
+
 /// Raw `DWMWA_CLOAKED` value (0 when the query failed). Kept separate from the
 /// boolean helper so the `CLOAKED_SHELL` virtual-desktop exception survives.
 fn cloak_state(hwnd: HWND) -> u32 {
@@ -931,7 +936,7 @@ pub fn enumerate_windows() -> Vec<RunningWindow> {
 /// A snapshot request: the worker replies with the enumeration result and then
 /// parks again.
 struct SnapshotRequest {
-    reply: mpsc::Sender<Vec<RunningWindow>>,
+    reply: mpsc::Sender<WindowSnapshot>,
     wake: Option<(usize, u32)>,
     /// Oldest enumeration pass this request accepts. `None` always forces a fresh
     /// pass (window creation/activation follow-ups); `Some` lets a periodic scan
@@ -995,6 +1000,24 @@ fn spawn_snapshot_worker() -> Option<SyncSender<SnapshotRequest>> {
     }
 }
 
+/// The pass a batch receives: the previous one when every request accepts its
+/// age, otherwise one fresh enumeration stored for later requests. Every
+/// request of the batch gets a clone of the same handle.
+fn pass_for_batch(
+    last_pass: &mut Option<(Instant, WindowSnapshot)>,
+    now: Instant,
+    max_ages: impl Iterator<Item = Option<Duration>>,
+    enumerate: impl FnOnce() -> Vec<RunningWindow>,
+) -> Option<WindowSnapshot> {
+    let reusable =
+        snapshot_pass_reusable(last_pass.as_ref().map(|(taken, _)| *taken), now, max_ages);
+    if !reusable {
+        let windows = enumerate();
+        *last_pass = Some((Instant::now(), Arc::new(windows)));
+    }
+    last_pass.as_ref().map(|(_, snapshot)| Arc::clone(snapshot))
+}
+
 fn snapshot_worker_main(queue: mpsc::Receiver<SnapshotRequest>) {
     // One thread and one COM apartment for every snapshot this process takes;
     // the previous design paid a thread create/destroy plus
@@ -1009,24 +1032,21 @@ fn snapshot_worker_main(queue: mpsc::Receiver<SnapshotRequest>) {
     };
     // The most recent pass, kept so periodic scans from several monitors' docks
     // within `max_age` of each other share one `EnumWindows` + PropertyStore walk.
-    let mut last_pass: Option<(Instant, Vec<RunningWindow>)> = None;
+    let mut last_pass: Option<(Instant, WindowSnapshot)> = None;
     // Parked on `recv()` between requests: no CPU, no stack churn.
     while let Ok(first) = queue.recv() {
         let batch = drain_snapshot_batch(first, &queue);
-        let reusable = snapshot_pass_reusable(
-            last_pass.as_ref().map(|(taken, _)| *taken),
+        let pass = pass_for_batch(
+            &mut last_pass,
             Instant::now(),
             batch.iter().map(|request| request.max_age),
+            || run_enumeration_pass(&mut session),
         );
-        if !reusable {
-            let snapshot = run_enumeration_pass(&mut session);
-            last_pass = Some((Instant::now(), snapshot));
-        }
-        let Some((_, snapshot)) = &last_pass else {
+        let Some(snapshot) = pass else {
             continue;
         };
         for request in batch {
-            if request.reply.send(snapshot.clone()).is_ok()
+            if request.reply.send(Arc::clone(&snapshot)).is_ok()
                 && let Some((hwnd, message)) = request.wake
             {
                 // SAFETY: the message carries no pointers or owned data. If the
@@ -1042,7 +1062,7 @@ fn snapshot_worker_main(queue: mpsc::Receiver<SnapshotRequest>) {
 /// refresh) must never block the UI thread on `OpenProcess`/DWM/COM calls.
 /// The synchronous [`enumerate_windows`] API is kept for callers that already
 /// run off the UI thread. Always answered by a fresh enumeration pass.
-pub fn enumerate_windows_async(tx: mpsc::Sender<Vec<RunningWindow>>) {
+pub fn enumerate_windows_async(tx: mpsc::Sender<WindowSnapshot>) {
     let _ = queue_snapshot(SnapshotRequest {
         reply: tx,
         wake: None,
@@ -1056,7 +1076,7 @@ pub fn enumerate_windows_async(tx: mpsc::Sender<Vec<RunningWindow>>) {
 /// `max_age: None` forces a fresh pass; `Some(age)` accepts a pass taken at most
 /// `age` ago (for example by another monitor's dock on the same refresh tick).
 pub fn enumerate_windows_async_and_notify(
-    tx: mpsc::Sender<Vec<RunningWindow>>,
+    tx: mpsc::Sender<WindowSnapshot>,
     hwnd: usize,
     message: u32,
     max_age: Option<Duration>,

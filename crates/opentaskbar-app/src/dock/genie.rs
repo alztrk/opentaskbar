@@ -2090,7 +2090,7 @@ impl DockState {
         // An empty worker result is still a valid fresh snapshot. Only use the
         // startup slot snapshot before the first worker reply; otherwise falling
         // back to `running_windows` would resurrect stale windows on a click.
-        let windows = if self.last_window_snapshot.is_some() {
+        let windows: &[tracker::RunningWindow] = if self.last_window_snapshot.is_some() {
             &self.window_snapshot_previous
         } else {
             &self.running_windows

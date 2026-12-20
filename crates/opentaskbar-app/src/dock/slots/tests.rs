@@ -168,9 +168,9 @@ fn test_window(hwnd: usize, title: &str) -> RunningWindow {
     RunningWindow {
         hwnd,
         pid: 4242,
-        title: title.to_owned(),
-        exe_path: r"C:\Apps\test.exe".to_owned(),
-        aumid: "testapp".to_owned(),
+        title: title.into(),
+        exe_path: r"C:\Apps\test.exe".into(),
+        aumid: "testapp".into(),
         is_foreground: false,
     }
 }
@@ -220,19 +220,19 @@ fn slot_build_signature_tracks_every_build_input() {
         slot_build_signature(&pins, &window, &settings, false, false, true)
     );
     window = running.clone();
-    window[0].title.push('!');
+    window[0].title = format!("{}{}", window[0].title, '!').into();
     assert_ne!(
         base,
         slot_build_signature(&pins, &window, &settings, false, false, true)
     );
     window = running.clone();
-    window[0].exe_path.push('x');
+    window[0].exe_path = format!("{}{}", window[0].exe_path, 'x').into();
     assert_ne!(
         base,
         slot_build_signature(&pins, &window, &settings, false, false, true)
     );
     window = running.clone();
-    window[0].aumid.push('x');
+    window[0].aumid = format!("{}{}", window[0].aumid, 'x').into();
     assert_ne!(
         base,
         slot_build_signature(&pins, &window, &settings, false, false, true)
@@ -313,25 +313,25 @@ fn slot_list_rebuild_from_its_own_output_is_a_fixpoint() {
         RunningWindow {
             hwnd: 11,
             pid: 1,
-            title: "Alpha one".to_owned(),
-            exe_path: r"C:\Apps\alpha.exe".to_owned(),
-            aumid: "alpha".to_owned(),
+            title: "Alpha one".into(),
+            exe_path: r"C:\Apps\alpha.exe".into(),
+            aumid: "alpha".into(),
             is_foreground: true,
         },
         RunningWindow {
             hwnd: 22,
             pid: 2,
-            title: "Alpha two".to_owned(),
-            exe_path: r"C:\Apps\alpha.exe".to_owned(),
-            aumid: "alpha".to_owned(),
+            title: "Alpha two".into(),
+            exe_path: r"C:\Apps\alpha.exe".into(),
+            aumid: "alpha".into(),
             is_foreground: false,
         },
         RunningWindow {
             hwnd: 33,
             pid: 3,
-            title: "Other".to_owned(),
-            exe_path: r"C:\Apps\other.exe".to_owned(),
-            aumid: String::new(),
+            title: "Other".into(),
+            exe_path: r"C:\Apps\other.exe".into(),
+            aumid: "".into(),
             is_foreground: false,
         },
     ];

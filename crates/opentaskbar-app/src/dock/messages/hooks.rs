@@ -193,7 +193,7 @@ impl DockState {
                 // The worker snapshot that still lists this window is older than
                 // the destroy notice; drop it so the reconcile below verifies the
                 // handle instead of trusting the stale enumeration.
-                self.window_snapshot_previous
+                Arc::make_mut(&mut self.window_snapshot_previous)
                     .retain(|window| window.hwnd != target_hwnd);
                 if self.is_suspended() || self.drag.is_some() {
                     return;

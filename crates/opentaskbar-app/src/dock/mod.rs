@@ -38,7 +38,7 @@ use opentaskbar_core::settings::{
     StartButtonPlacement, SurfaceBackground,
 };
 use opentaskbar_shell::flyout_reposition::FlyoutKind;
-use opentaskbar_shell::tracker::{self, RunningWindow};
+use opentaskbar_shell::tracker::{self, RunningWindow, WindowSnapshot};
 // Tray-owner message ids/classifiers live with the flyout host in
 // `opentaskbar-ui`; re-exported so dock-internal `super::` paths keep working.
 pub(crate) use opentaskbar_ui::host::{

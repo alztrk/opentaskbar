@@ -2478,10 +2478,10 @@ pub fn run(mut settings: DockSettings) {
         // Awaited here: everything before this point ran while the worker was
         // enumerating. A dead worker (sender dropped) falls back to the
         // synchronous pass so startup still sees the live window set.
-        let initial_inventory = initial_snapshot_rx
+        let initial_inventory: WindowSnapshot = initial_snapshot_rx
             .recv()
-            .unwrap_or_else(|_| tracker::enumerate_windows());
-        let mut initial_running = initial_inventory.clone();
+            .unwrap_or_else(|_| tracker::enumerate_windows().into());
+        let mut initial_running = initial_inventory.to_vec();
         if settings.current_desktop_only {
             initial_running.retain(|window| tracker::is_on_current_desktop(window.hwnd));
         }
