@@ -23,6 +23,9 @@ pub fn usb_audio_diagnostic_match(
     if jabra_audio_profile(d.vid, d.pid).is_some() {
         return Some(("JabraAudio", jabra_audio_collection_match(d)));
     }
+    if audeze_audio_profile(d.vid, d.pid).is_some() {
+        return Some(("AudezeAudio", audeze_audio_collection_match(d)));
+    }
     None
 }
 
@@ -30,6 +33,7 @@ pub fn usb_audio_diagnostic_match(
 pub fn clear_usb_audio_state() {
     clear_sony_audio_state();
     clear_jabra_audio_state();
+    clear_audeze_audio_state();
 }
 
 /// Probes connected extended USB/HID/Serial headset families within one bounded budget.
@@ -46,4 +50,5 @@ pub fn probe_usb_audio_headsets_with_emit(
     probe_sony_audio_with_emit(devices, &budget, cancel, policy, emit);
     probe_jbl_audio_with_emit(devices, &budget, cancel, policy, emit);
     probe_jabra_audio_with_emit(devices, &budget, cancel, policy, emit);
+    probe_audeze_audio_with_emit(devices, &budget, cancel, policy, emit);
 }
