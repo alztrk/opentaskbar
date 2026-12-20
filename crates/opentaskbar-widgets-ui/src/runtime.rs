@@ -1311,10 +1311,7 @@ impl WidgetRuntime {
         // Requests started from here are scheduled polls, which may wait while offline.
         let _background = opentaskbar_platform::connectivity::background_scope(true);
         self.tick_timers(settings);
-        self.show_due_reminders(settings);
         let now = self.last_tick;
-        self.sync_lazy_subsystems(settings);
-
         let media_enabled = settings.is_widget_enabled("media");
         let need_media = media_enabled
             || (settings.is_widget_enabled(telemetry::SOCIAL_YOUTUBE_ID)
@@ -1322,6 +1319,29 @@ impl WidgetRuntime {
                     telemetry::SOCIAL_YOUTUBE_ID,
                     &settings.youtube_channel_id,
                 ));
+        // Keep `media_timeline` synchronized with async SMTC event updates even
+        // between 1 s poll ticks so `media_snapshot()` never observes an identity lag.
+        // Only this part must run on every tick (animation frames included); the
+        // housekeeping and provider blocks below are poll work.
+        if need_media {
+            self.sync_media_timeline();
+            self.drain_media_seek();
+        }
+
+        // `refresh_widgets` also runs on hover/click and animation ticks; those calls must
+        // not re-sample COM, registry, network and disk state, nor redo the settings-derived
+        // housekeeping. The 2 s widget timer still drives polling through `POLL_TTL`.
+        if self
+            .last_poll
+            .is_some_and(|t| now.duration_since(t) < POLL_TTL)
+        {
+            return;
+        }
+        self.last_poll = Some(now);
+
+        self.show_due_reminders(settings);
+        self.sync_lazy_subsystems(settings);
+
         let need_drives = settings.is_widget_enabled("storage");
         let need_keyboard = settings.is_widget_enabled("keyboard");
         self.poll_snapshot
@@ -1374,25 +1394,6 @@ impl WidgetRuntime {
             self.release_disabled_widget_state(settings);
         }
 
-        // Keep `media_timeline` synchronized with async SMTC event updates even
-        // between 1 s poll ticks so `media_snapshot()` never observes an identity lag.
-        if need_media {
-            self.sync_media_timeline();
-            self.drain_media_seek();
-        }
-
-        // `refresh_widgets` also runs on hover/click; those calls must not re-sample COM,
-        // registry, network and disk state. The 2 s widget timer still drives polling.
-        if self
-            .last_poll
-            .is_some_and(|t| now.duration_since(t) < POLL_TTL)
-        {
-            return;
-        }
-        self.last_poll = Some(now);
-        // Developer feeds poll every 5 min and settings reloads invoke `poll(settings, true)`
-        // directly; keeping the periodic check behind `POLL_TTL` avoids locking `FEEDS` on
-        // hover, click, and 4 Hz media ticks.
         super::developer::poll(settings, false);
         if settings.is_widget_enabled("quicknotes")
             || settings.is_widget_enabled("todo")
