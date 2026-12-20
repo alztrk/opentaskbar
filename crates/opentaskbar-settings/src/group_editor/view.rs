@@ -27,8 +27,6 @@ use plainui::components::text_input::TextInputState;
 use plainui::components::{Button, ButtonVariant};
 use plainui::style::Style;
 
-use crate::components::icon_glyph as glyph;
-
 use super::catalog::{self, Catalog, EditTarget};
 use super::layout::{self, Palette};
 use super::model::{EditorModel, Entry, NavMove, SelectionSummary};
@@ -1834,6 +1832,13 @@ fn input_style(palette: &Palette, height: f32, padding_y: f32) -> plainui::style
         .border_width(1.0)
         .border_color(hsla(palette.line).into())
         .text_color(hsla(palette.text).into())
+}
+
+fn glyph(code: &'static str, size: f32, color: u32) -> Div {
+    // The editor uses a compact line box for glyphs inside its fixed-size tiles.
+    crate::components::icon_glyph(code, size, color)
+        .line_height(px(size))
+        .flex_none()
 }
 
 /// The prototype's `:focus-visible` outline: 2 px accent, 2 px offset.
