@@ -163,10 +163,18 @@ fn format_collection(d: &HidDevice) -> String {
         ),
         HP_HYPERX_VID | KINGSTON_HYPERX_VID => probe(
             "HyperX",
-            wireless.and(check(
-                matches!(page, 0xFF00 | 0xFF13 | 0xFF90 | 0xFFC0),
-                (20..=65).contains(&d.input_len) && (20..=65).contains(&d.output_len),
-            )),
+            wireless.and(
+                crate::wireless_vendors_ext::hyperx_collection_match(
+                    d.vid,
+                    d.pid,
+                    d.usage_page,
+                    d.usage,
+                    d.input_len,
+                    d.output_len,
+                    d.feature_len,
+                )
+                .map(|_| "usage+length"),
+            ),
         ),
         0x1038 => {
             probe(
@@ -406,5 +414,42 @@ mod tests {
             ffc0_row.contains("SteelSeries=match(usage+length)"),
             "{ffc0_row}"
         );
+    }
+
+    #[test]
+    fn hyperx_diagnostics_matches_per_profile_collections() {
+        // Cloud III S (03F0:06BE): matches 01C0:0001, skips FF00:0001.
+        let mut d = receiver(0x01C0, 0, 64, 64);
+        d.vid = HP_HYPERX_VID;
+        d.pid = 0x06BE;
+        d.usage = 0x0001;
+        assert!(format_collection(&d).contains("HyperX=match(usage+length)"));
+        d.usage_page = 0xFF00;
+        assert!(format_collection(&d).contains("HyperX=skip(usage_page_or_usage)"));
+
+        // Cloud Alpha (03F0:098D): matches FF43:0202.
+        d.pid = 0x098D;
+        d.usage_page = 0xFF43;
+        d.usage = 0x0202;
+        d.input_len = 32;
+        d.output_len = 32;
+        assert!(format_collection(&d).contains("HyperX=match(usage+length)"));
+
+        // Cloud Flight (0951:16C4): matches FF53.
+        d.vid = KINGSTON_HYPERX_VID;
+        d.pid = 0x16C4;
+        d.usage_page = 0xFF53;
+        d.usage = 0x0001;
+        d.input_len = 20;
+        d.output_len = 20;
+        assert!(format_collection(&d).contains("HyperX=match(usage+length)"));
+
+        // Deferred Cloud Mini (03F0:089B): skipped by PID.
+        d.vid = HP_HYPERX_VID;
+        d.pid = 0x089B;
+        d.usage_page = 0xFF00;
+        d.input_len = 64;
+        d.output_len = 64;
+        assert!(format_collection(&d).contains("HyperX=skip(pid)"));
     }
 }

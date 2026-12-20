@@ -44,31 +44,43 @@ pub const KEYCHRON_VENDOR_USAGE_PAGE: u16 = 0xFFC1;
 // 1. HyperX verified 3-family protocols (HP 0x03F0 + Kingston 0x0951)
 // ---------------------------------------------------------------------------
 
-/// Exact per-PID HyperX battery protocols. Each variant owns its request bytes, reply echo
-/// and field offsets; a PID is never probed with another family's command.
+/// Exact per-PID HyperX battery protocols. Each variant owns its collection filter,
+/// request bytes, reply echo, and field offsets; a PID is never probed with another
+/// family's command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HyperXDeviceProtocol {
-    /// HP Cloud headsets on `66 89` (Stinger 2, Cloud Mini, II Core): level byte 4,
-    /// state byte 5 (`1` = charging).
+    /// Cloud III Wireless & Cloud II Core (`05B7`, `0C9D`, `0FCC`, `069F`): 62-byte `66 89`
+    /// -> level byte 4 (`0` = offline), charging byte 5 (`1`).
     HpCloudHeadset64,
-    /// HP Cloud III Wireless: `66 0D` answers `66 0D <level>`; charge state is the separate
-    /// `66 8A` query (answered as `66 8A`/`66 0C <state>`).
-    HpCloudIII,
-    /// HP Cloud II Wireless: `06 FF BB 02` level (byte 7), `06 FF BB 03` charge state (byte 4).
+    /// Cloud III S / Stinger 3 / Cloud MIX 2 (`02CC`, `06BE`, `03C6`, `0FAE`): `01C0:0001`
+    /// report `0x0C` (`0C 02 03 01 00 06`), level byte 6 (`>100` = off), optional BE mV bytes 7..9.
+    HpCloudIIIS,
+    /// HP Cloud II Wireless / Stinger 2 / Cloud Flight PS (`018B`, `0696`, `0D93`, `0C8C`):
+    /// `FF90:0303` `06 FF BB 01` link, `02` level (byte 7), `03` charge state (byte 4).
     HpCloudII,
-    /// Kingston Cloud II Wireless (`0x0951:0x1718`) and siblings: `21 FF 05`, level byte 7
-    /// (byte 3 fallback), charging byte 4.
+    /// Kingston Cloud II Wireless (`0951:1718`) & Cloud Flight S (`0951:16EA`):
+    /// 62-byte `06 00 02 ... BB 02/03` -> reply `0B _ BB <cmd>`, level byte 7, charging byte 4.
     KingstonCloud20,
-    /// Cloud Alpha Wireless (`0x03F0:0x098D`): `21 BB 0B` level (byte 3), `21 BB 0C`
-    /// charge state (byte 3).
+    /// Cloud Alpha Wireless (`03F0:098D`, `0951:1743`, `0951:1765`): `FF43:0202` `21 BB 03`
+    /// link (`r[3] == 01`), `21 BB 0B` level (byte 3), `21 BB 0C` charge state (byte 3).
     CloudAlpha,
-    /// Kingston Cloud Flight (`0x0951:0x16C4`): `21 FF 05` answers big-endian millivolts in
-    /// bytes 3..5, mapped through a Li-ion discharge curve.
+    /// Cloud Alpha 2 Wireless (`03F0:08BE`): `FF13:FF00` `52 01` link -> `53 01 LL`,
+    /// `50 02` battery -> `51 02 LL CC _ _ VV_lo VV_hi`.
+    CloudAlpha2,
+    /// Cloud Flight Wireless (`0951:16C4`, `1723`, `1749`, `03F0:0E90`): `FF53`/`FF00`
+    /// `21 FF 05` -> BE millivolts bytes 3..5 (`0x0D..=0x0F` discharging curve, `0x10..=0x11` & `r[4] < 20` charging).
     CloudFlightVoltage,
-    /// Pulsefire Haste 2 / Dart on `04 03`: level byte 4, state byte 5.
+    /// Cloud Flight 2 (`03F0:0AC1`): passive read-only listener on `FF90:FF00` (`FB 13`/`51 02`/`FB 09`/`FB 0A`).
+    CloudFlight2,
+    /// Instant Pair 3-in-1 receivers (`03F0:01BF`, `03F0:01C5`): `FFA0` read + `FF90` write
+    /// (`70 02` paired table + `50 (02 | slot<<6)` slot battery).
+    InstantPair,
+    /// Cloud Stinger Core / Cloud Core (`0951:170B`, `1713`, `173F`, `03F0:0A93`, `0B93`, `0A8E`):
+    /// `FF00:0001` Feature report `0xFF` link + battery voltage curves.
+    StingerCoreFeature,
+    /// Pulsefire Haste 2 / Dart mice on `04 03`: level byte 4, state byte 5.
     PulsefireMouse64,
-    /// Cloud III S (`02CC`/`06BE`) and Haste 2 (`0D97`/`0F98`): `50 02` answers
-    /// `51 02 <level> <charging>`.
+    /// Pulsefire Haste 2 (`0D97`, `0F98`) mice: `50 02` -> `51 02 <level> <charging>`.
     HpVendor50,
 }
 
@@ -101,37 +113,65 @@ const HEADSET: WirelessDeviceKind = WirelessDeviceKind::Headphones;
 const MOUSE: WirelessDeviceKind = WirelessDeviceKind::Mouse;
 
 pub const HYPERX_PROFILES: &[HyperXDeviceProfile] = &[
-    // Cloud III Wireless (HP)
+    // Cloud III Wireless & Cloud II Core (62B `66 89`, level @ r[4], charging @ r[5])
     hx(
         HP_HYPERX_VID,
         0x05B7,
         "HyperX Cloud III Wireless",
         HEADSET,
-        HyperXDeviceProtocol::HpCloudIII,
+        HyperXDeviceProtocol::HpCloudHeadset64,
     ),
     hx(
         HP_HYPERX_VID,
         0x0C9D,
         "HyperX Cloud III Wireless",
         HEADSET,
-        HyperXDeviceProtocol::HpCloudIII,
+        HyperXDeviceProtocol::HpCloudHeadset64,
     ),
-    // Cloud III S Wireless (HP)
+    hx(
+        HP_HYPERX_VID,
+        0x0FCC,
+        "HyperX Cloud III Wireless",
+        HEADSET,
+        HyperXDeviceProtocol::HpCloudHeadset64,
+    ),
+    hx(
+        HP_HYPERX_VID,
+        0x069F,
+        "HyperX Cloud II Core Wireless",
+        HEADSET,
+        HyperXDeviceProtocol::HpCloudHeadset64,
+    ),
+    // Cloud III S / Stinger 3 / Cloud MIX 2 (`01C0:0001` report `0x0C`)
     hx(
         HP_HYPERX_VID,
         0x02CC,
         "HyperX Cloud III S Wireless",
         HEADSET,
-        HyperXDeviceProtocol::HpVendor50,
+        HyperXDeviceProtocol::HpCloudIIIS,
     ),
     hx(
         HP_HYPERX_VID,
         0x06BE,
         "HyperX Cloud III S Wireless",
         HEADSET,
-        HyperXDeviceProtocol::HpVendor50,
+        HyperXDeviceProtocol::HpCloudIIIS,
     ),
-    // Cloud Alpha Wireless (HP / Kingston)
+    hx(
+        HP_HYPERX_VID,
+        0x03C6,
+        "HyperX Cloud Stinger 3 Wireless",
+        HEADSET,
+        HyperXDeviceProtocol::HpCloudIIIS,
+    ),
+    hx(
+        HP_HYPERX_VID,
+        0x0FAE,
+        "HyperX Cloud MIX 2",
+        HEADSET,
+        HyperXDeviceProtocol::HpCloudIIIS,
+    ),
+    // Cloud Alpha Wireless (`FF43:0202`, `21 BB 03/0B/0C`)
     hx(
         HP_HYPERX_VID,
         0x098D,
@@ -146,7 +186,22 @@ pub const HYPERX_PROFILES: &[HyperXDeviceProfile] = &[
         HEADSET,
         HyperXDeviceProtocol::CloudAlpha,
     ),
-    // Cloud II Wireless: HP (06 FF BB) vs Kingston (21 FF 05) are different protocols.
+    hx(
+        KINGSTON_HYPERX_VID,
+        0x1765,
+        "HyperX Cloud Alpha Wireless",
+        HEADSET,
+        HyperXDeviceProtocol::CloudAlpha,
+    ),
+    // Cloud Alpha 2 Wireless (`FF13:FF00`, `52 01` + `50 02`)
+    hx(
+        HP_HYPERX_VID,
+        0x08BE,
+        "HyperX Cloud Alpha 2 Wireless",
+        HEADSET,
+        HyperXDeviceProtocol::CloudAlpha2,
+    ),
+    // Cloud II Wireless HP / Stinger 2 / Cloud Flight PS (`FF90:0303`, `06 FF BB 01/02/03`)
     hx(
         HP_HYPERX_VID,
         0x018B,
@@ -157,10 +212,25 @@ pub const HYPERX_PROFILES: &[HyperXDeviceProfile] = &[
     hx(
         HP_HYPERX_VID,
         0x0696,
-        "HyperX Cloud II Core Wireless",
+        "HyperX Cloud II Wireless",
         HEADSET,
-        HyperXDeviceProtocol::HpCloudHeadset64,
+        HyperXDeviceProtocol::HpCloudII,
     ),
+    hx(
+        HP_HYPERX_VID,
+        0x0D93,
+        "HyperX Cloud Stinger 2 Wireless",
+        HEADSET,
+        HyperXDeviceProtocol::HpCloudII,
+    ),
+    hx(
+        HP_HYPERX_VID,
+        0x0C8C,
+        "HyperX Cloud Flight (PlayStation)",
+        HEADSET,
+        HyperXDeviceProtocol::HpCloudII,
+    ),
+    // Kingston Cloud II Wireless & Cloud Flight S (62B `06 00 02 ... BB 02/03` -> `0B .. BB`)
     hx(
         KINGSTON_HYPERX_VID,
         0x1718,
@@ -168,7 +238,14 @@ pub const HYPERX_PROFILES: &[HyperXDeviceProfile] = &[
         HEADSET,
         HyperXDeviceProtocol::KingstonCloud20,
     ),
-    // Cloud Flight (voltage) / Flight S / Stinger 2 / Stinger Core / Mini
+    hx(
+        KINGSTON_HYPERX_VID,
+        0x16EA,
+        "HyperX Cloud Flight S",
+        HEADSET,
+        HyperXDeviceProtocol::KingstonCloud20,
+    ),
+    // Cloud Flight Wireless (`FF53`/`FF00`, `21 FF 05` voltage/charging)
     hx(
         KINGSTON_HYPERX_VID,
         0x16C4,
@@ -178,31 +255,90 @@ pub const HYPERX_PROFILES: &[HyperXDeviceProfile] = &[
     ),
     hx(
         KINGSTON_HYPERX_VID,
-        0x16EA,
-        "HyperX Cloud Flight S",
+        0x1723,
+        "HyperX Cloud Flight Wireless",
         HEADSET,
-        HyperXDeviceProtocol::KingstonCloud20,
-    ),
-    hx(
-        HP_HYPERX_VID,
-        0x0D93,
-        "HyperX Cloud Stinger 2 Wireless",
-        HEADSET,
-        HyperXDeviceProtocol::HpCloudHeadset64,
-    ),
-    hx(
-        HP_HYPERX_VID,
-        0x089B,
-        "HyperX Cloud Mini Wireless",
-        HEADSET,
-        HyperXDeviceProtocol::HpCloudHeadset64,
+        HyperXDeviceProtocol::CloudFlightVoltage,
     ),
     hx(
         KINGSTON_HYPERX_VID,
-        0x1733,
+        0x1749,
+        "HyperX Cloud Flight Wireless",
+        HEADSET,
+        HyperXDeviceProtocol::CloudFlightVoltage,
+    ),
+    hx(
+        HP_HYPERX_VID,
+        0x0E90,
+        "HyperX Cloud Flight Wireless",
+        HEADSET,
+        HyperXDeviceProtocol::CloudFlightVoltage,
+    ),
+    // Cloud Flight 2 (passive read-only `FF90:FF00`)
+    hx(
+        HP_HYPERX_VID,
+        0x0AC1,
+        "HyperX Cloud Flight 2",
+        HEADSET,
+        HyperXDeviceProtocol::CloudFlight2,
+    ),
+    // Instant Pair 3-in-1 Receivers (`FFA0` read + `FF90` write)
+    hx(
+        HP_HYPERX_VID,
+        0x01BF,
+        "HyperX Instant Pair Receiver",
+        HEADSET,
+        HyperXDeviceProtocol::InstantPair,
+    ),
+    hx(
+        HP_HYPERX_VID,
+        0x01C5,
+        "HyperX Instant Pair Receiver",
+        HEADSET,
+        HyperXDeviceProtocol::InstantPair,
+    ),
+    // Cloud Stinger Core / Cloud Core (`FF00:0001` Feature Report `0xFF`)
+    hx(
+        KINGSTON_HYPERX_VID,
+        0x170B,
         "HyperX Cloud Stinger Core Wireless",
         HEADSET,
-        HyperXDeviceProtocol::KingstonCloud20,
+        HyperXDeviceProtocol::StingerCoreFeature,
+    ),
+    hx(
+        KINGSTON_HYPERX_VID,
+        0x1713,
+        "HyperX Cloud Stinger Core Wireless",
+        HEADSET,
+        HyperXDeviceProtocol::StingerCoreFeature,
+    ),
+    hx(
+        KINGSTON_HYPERX_VID,
+        0x173F,
+        "HyperX Cloud Core Wireless",
+        HEADSET,
+        HyperXDeviceProtocol::StingerCoreFeature,
+    ),
+    hx(
+        HP_HYPERX_VID,
+        0x0A93,
+        "HyperX Cloud Stinger Core Wireless",
+        HEADSET,
+        HyperXDeviceProtocol::StingerCoreFeature,
+    ),
+    hx(
+        HP_HYPERX_VID,
+        0x0B93,
+        "HyperX Cloud Stinger Core Wireless",
+        HEADSET,
+        HyperXDeviceProtocol::StingerCoreFeature,
+    ),
+    hx(
+        HP_HYPERX_VID,
+        0x0A8E,
+        "HyperX Cloud Stinger Core Wireless DTS",
+        HEADSET,
+        HyperXDeviceProtocol::StingerCoreFeature,
     ),
     // Pulsefire Haste 2 (50 02 receivers) / Haste 2 / Haste 2 Mini / Dart (04 03)
     hx(
@@ -256,38 +392,167 @@ pub fn hyperx_profile(vendor_id: u16, product_id: u16) -> Option<HyperXDevicePro
         .find(|p| p.vendor_id == vendor_id && p.product_id == product_id)
 }
 
+/// Checks whether a HID collection matches a listed HyperX profile's exact usage page,
+/// usage, and report lengths. Shared by `probe_hyperx` and `--dump-wireless-hid`.
+pub fn hyperx_collection_match(
+    vendor_id: u16,
+    product_id: u16,
+    usage_page: u16,
+    usage: u16,
+    input_len: u16,
+    output_len: u16,
+    feature_len: u16,
+) -> Result<HyperXDeviceProfile, &'static str> {
+    if !matches!(vendor_id, HP_HYPERX_VID | KINGSTON_HYPERX_VID) {
+        return Err("vid");
+    }
+    let Some(profile) = hyperx_profile(vendor_id, product_id) else {
+        return Err("pid");
+    };
+    let (page_ok, len_ok) = match profile.protocol {
+        HyperXDeviceProtocol::HpCloudIIIS => (
+            usage_page == 0x01C0 && usage == 0x0001,
+            (7..=65).contains(&input_len) && (64..=65).contains(&output_len),
+        ),
+        HyperXDeviceProtocol::HpCloudHeadset64 => (
+            usage_page >= 0xFF00,
+            (62..=65).contains(&input_len) && (62..=65).contains(&output_len),
+        ),
+        HyperXDeviceProtocol::HpCloudII => (
+            usage_page == 0xFF90 && usage == 0x0303,
+            (64..=65).contains(&input_len) && (64..=65).contains(&output_len),
+        ),
+        HyperXDeviceProtocol::KingstonCloud20 => {
+            let page_ok = if product_id == 0x16EA {
+                usage_page == 0xFF13 && usage == 0x0001
+            } else {
+                usage_page >= 0xFF00
+            };
+            (
+                page_ok,
+                (8..=65).contains(&input_len) && (62..=65).contains(&output_len),
+            )
+        }
+        HyperXDeviceProtocol::CloudAlpha => (
+            usage_page == 0xFF43 && usage == 0x0202,
+            (32..=65).contains(&input_len) && (32..=65).contains(&output_len),
+        ),
+        HyperXDeviceProtocol::CloudAlpha2 => (
+            usage_page == 0xFF13 && usage == 0xFF00,
+            (64..=65).contains(&input_len) && (64..=65).contains(&output_len),
+        ),
+        HyperXDeviceProtocol::CloudFlightVoltage => (
+            matches!(usage_page, 0xFF53 | 0xFF00),
+            (20..=65).contains(&input_len) && (20..=65).contains(&output_len),
+        ),
+        HyperXDeviceProtocol::CloudFlight2 => (
+            usage_page == 0xFF90 && usage == 0xFF00,
+            (64..=65).contains(&input_len),
+        ),
+        HyperXDeviceProtocol::InstantPair => match usage_page {
+            0xFFA0 => (true, input_len >= 27),
+            0xFF90 => (true, output_len >= 2),
+            _ => (false, false),
+        },
+        HyperXDeviceProtocol::StingerCoreFeature => {
+            (usage_page == 0xFF00 && usage == 0x0001, feature_len >= 20)
+        }
+        HyperXDeviceProtocol::PulsefireMouse64 | HyperXDeviceProtocol::HpVendor50 => (
+            matches!(usage_page, 0xFF00 | 0xFF13 | 0xFF90 | 0xFFC0),
+            (20..=65).contains(&input_len) && (20..=65).contains(&output_len),
+        ),
+    };
+    if !page_ok {
+        return Err("usage_page_or_usage");
+    }
+    if !len_ok {
+        return Err("report_length");
+    }
+    Ok(profile)
+}
+
+const KINGSTON_CLOUD2_BAT_CMD: [u8; 16] = [
+    0x06, 0x00, 0x02, 0x00, 0x9A, 0x00, 0x00, 0x68, 0x4A, 0x8E, 0x0A, 0x00, 0x00, 0x00, 0xBB, 0x02,
+];
+const KINGSTON_CLOUD2_CHG_CMD: [u8; 16] = [
+    0x06, 0x00, 0x02, 0x00, 0x9A, 0x00, 0x00, 0x68, 0x4A, 0x8E, 0x0A, 0x00, 0x00, 0x00, 0xBB, 0x03,
+];
+
+/// Feature Report `0xFF` link query for Stinger Core / Cloud Core headsets.
+pub const HYPERX_STINGER_CORE_LINK_CMD: [u8; 20] = [
+    0xFF, 0x07, 0x00, 0xFD, 0x04, 0x00, 0x00, 0x02, 0x82, 0x03, 0x05, 0x29, 0x0F, 0x00, 0x00, 0x03,
+    0x68, 0x10, 0x00, 0x00,
+];
+/// Feature Report `0xFF` battery query for Stinger Core / Cloud Core headsets.
+pub const HYPERX_STINGER_CORE_BATTERY_CMD: [u8; 12] = [
+    0xFF, 0x07, 0x00, 0xFD, 0x04, 0x0C, 0xF1, 0x02, 0x01, 0x04, 0xF0, 0x0C,
+];
+
 fn hyperx_level_command(protocol: HyperXDeviceProtocol) -> &'static [u8] {
     match protocol {
         HyperXDeviceProtocol::HpCloudHeadset64 => &[0x66, 0x89],
-        HyperXDeviceProtocol::HpCloudIII => &[0x66, 0x0D],
+        HyperXDeviceProtocol::HpCloudIIIS => &[0x0C, 0x02, 0x03, 0x01, 0x00, 0x06],
         HyperXDeviceProtocol::HpCloudII => &[0x06, 0xFF, 0xBB, 0x02],
-        HyperXDeviceProtocol::KingstonCloud20 | HyperXDeviceProtocol::CloudFlightVoltage => {
-            &[0x21, 0xFF, 0x05]
-        }
+        HyperXDeviceProtocol::KingstonCloud20 => &KINGSTON_CLOUD2_BAT_CMD,
         HyperXDeviceProtocol::CloudAlpha => &[0x21, 0xBB, 0x0B],
+        HyperXDeviceProtocol::CloudAlpha2 | HyperXDeviceProtocol::HpVendor50 => &[0x50, 0x02],
+        HyperXDeviceProtocol::CloudFlightVoltage => &[0x21, 0xFF, 0x05],
         HyperXDeviceProtocol::PulsefireMouse64 => &[0x04, 0x03],
-        HyperXDeviceProtocol::HpVendor50 => &[0x50, 0x02],
+        HyperXDeviceProtocol::InstantPair => &[0x70, 0x02],
+        HyperXDeviceProtocol::StingerCoreFeature => &HYPERX_STINGER_CORE_BATTERY_CMD,
+        HyperXDeviceProtocol::CloudFlight2 => &[],
+    }
+}
+
+fn hyperx_link_command(protocol: HyperXDeviceProtocol) -> Option<&'static [u8]> {
+    match protocol {
+        HyperXDeviceProtocol::HpCloudII => Some(&[0x06, 0xFF, 0xBB, 0x01]),
+        HyperXDeviceProtocol::CloudAlpha => Some(&[0x21, 0xBB, 0x03]),
+        HyperXDeviceProtocol::CloudAlpha2 => Some(&[0x52, 0x01]),
+        HyperXDeviceProtocol::StingerCoreFeature => Some(&HYPERX_STINGER_CORE_LINK_CMD),
+        _ => None,
     }
 }
 
 fn hyperx_charging_command(protocol: HyperXDeviceProtocol) -> Option<&'static [u8]> {
     match protocol {
-        HyperXDeviceProtocol::HpCloudIII => Some(&[0x66, 0x8A]),
         HyperXDeviceProtocol::HpCloudII => Some(&[0x06, 0xFF, 0xBB, 0x03]),
+        HyperXDeviceProtocol::KingstonCloud20 => Some(&KINGSTON_CLOUD2_CHG_CMD),
         HyperXDeviceProtocol::CloudAlpha => Some(&[0x21, 0xBB, 0x0C]),
         _ => None,
     }
 }
 
 fn hyperx_packet(command: &[u8], report_len: usize) -> Vec<u8> {
-    let len = report_len.clamp(20, 65);
+    let min_len = command.len().max(2);
+    let len = report_len.max(min_len).min(128);
     let mut packet = vec![0u8; len];
     packet[..command.len()].copy_from_slice(command);
     packet
 }
 
 pub fn build_hyperx_protocol_request(protocol: HyperXDeviceProtocol, report_len: usize) -> Vec<u8> {
-    hyperx_packet(hyperx_level_command(protocol), report_len)
+    let min_len = match protocol {
+        HyperXDeviceProtocol::HpCloudHeadset64 | HyperXDeviceProtocol::KingstonCloud20 => 62,
+        HyperXDeviceProtocol::HpCloudIIIS => 64,
+        HyperXDeviceProtocol::InstantPair => 2,
+        HyperXDeviceProtocol::CloudFlight2 => return Vec::new(),
+        _ => 20,
+    };
+    hyperx_packet(hyperx_level_command(protocol), report_len.max(min_len))
+}
+
+/// Optional link-state query for protocols that expose one (`HpCloudII`, `CloudAlpha`,
+/// `CloudAlpha2`, `StingerCoreFeature`).
+pub fn build_hyperx_link_request(
+    protocol: HyperXDeviceProtocol,
+    report_len: usize,
+) -> Option<Vec<u8>> {
+    let min_len = match protocol {
+        HyperXDeviceProtocol::StingerCoreFeature => 20,
+        _ => 20,
+    };
+    hyperx_link_command(protocol).map(|command| hyperx_packet(command, report_len.max(min_len)))
 }
 
 /// Separate charge-state query for the protocols that have one.
@@ -295,15 +560,86 @@ pub fn build_hyperx_charging_request(
     protocol: HyperXDeviceProtocol,
     report_len: usize,
 ) -> Option<Vec<u8>> {
-    hyperx_charging_command(protocol).map(|command| hyperx_packet(command, report_len))
+    let min_len = match protocol {
+        HyperXDeviceProtocol::KingstonCloud20 => 62,
+        _ => 20,
+    };
+    hyperx_charging_command(protocol).map(|command| hyperx_packet(command, report_len.max(min_len)))
+}
+
+/// Builds an Instant Pair (`01BF`/`01C5`) slot battery request: `[0x50, 0x02 | (slot << 6)]`.
+pub fn build_hyperx_instant_pair_slot_request(slot: u8, report_len: usize) -> Option<Vec<u8>> {
+    if !(1..=3).contains(&slot) {
+        return None;
+    }
+    Some(hyperx_packet(
+        &[0x50, 0x02 | (slot << 6)],
+        report_len.max(2),
+    ))
 }
 
 fn normalize_hyperx_protocol_framing(raw: &[u8]) -> &[u8] {
-    if raw.len() >= 6 && raw[0] == 0x00 && matches!(raw[1], 0x66 | 0x21 | 0x04 | 0x06 | 0x51) {
+    if raw.len() >= 4
+        && raw[0] == 0x00
+        && matches!(
+            raw[1],
+            0x66 | 0x21 | 0x04 | 0x06 | 0x0B | 0x0C | 0x0D | 0x51 | 0x53 | 0x71 | 0xFB | 0xFF
+        )
+    {
         &raw[1..]
     } else {
         raw
     }
+}
+
+pub fn is_valid_hyperx_link_reply(protocol: HyperXDeviceProtocol, raw: &[u8]) -> bool {
+    let payload = normalize_hyperx_protocol_framing(raw);
+    match protocol {
+        HyperXDeviceProtocol::HpCloudII => {
+            payload.len() >= 5 && payload[..4] == [0x06, 0xFF, 0xBB, 0x01]
+        }
+        HyperXDeviceProtocol::CloudAlpha => {
+            payload.len() >= 4 && payload[..3] == [0x21, 0xBB, 0x03]
+        }
+        HyperXDeviceProtocol::CloudAlpha2 => payload.len() >= 3 && payload[..2] == [0x53, 0x01],
+        HyperXDeviceProtocol::StingerCoreFeature => payload.len() >= 12 && payload[0] == 0xFF,
+        _ => false,
+    }
+}
+
+/// Returns `Some(true)` when linked/online, `Some(false)` when explicitly offline, `None`
+/// on an unrelated or malformed packet.
+pub fn parse_hyperx_link_reply(protocol: HyperXDeviceProtocol, raw: &[u8]) -> Option<bool> {
+    if !is_valid_hyperx_link_reply(protocol, raw) {
+        return None;
+    }
+    let payload = normalize_hyperx_protocol_framing(raw);
+    match protocol {
+        HyperXDeviceProtocol::HpCloudII => Some(payload[4] != 0),
+        HyperXDeviceProtocol::CloudAlpha => Some(payload[3] == 0x01),
+        HyperXDeviceProtocol::CloudAlpha2 => Some(payload[2] != 0),
+        HyperXDeviceProtocol::StingerCoreFeature => {
+            if is_hyperx_stinger_core_stale(payload) {
+                return None;
+            }
+            Some(payload[11] == 0x01)
+        }
+        _ => None,
+    }
+}
+
+/// PlayStation Stinger Core receivers (`1713`/`173F`/`0A93`/`0B93`/`0A8E`) may return a
+/// stale `[0xFF, 0x01, 0x00, ...]` feature report until the fresh status arrives.
+pub fn is_hyperx_stinger_core_stale(raw: &[u8]) -> bool {
+    let payload = normalize_hyperx_protocol_framing(raw);
+    payload.len() >= 3 && payload[0] == 0xFF && payload[1] == 0x01 && payload[2] == 0x00
+}
+
+pub fn is_hyperx_stinger_core_ps_retry_pid(vendor_id: u16, product_id: u16) -> bool {
+    matches!(
+        (vendor_id, product_id),
+        (KINGSTON_HYPERX_VID, 0x1713 | 0x173F) | (HP_HYPERX_VID, 0x0A93 | 0x0B93 | 0x0A8E)
+    )
 }
 
 pub fn is_valid_hyperx_protocol_reply(protocol: HyperXDeviceProtocol, raw: &[u8]) -> bool {
@@ -312,12 +648,14 @@ pub fn is_valid_hyperx_protocol_reply(protocol: HyperXDeviceProtocol, raw: &[u8]
         HyperXDeviceProtocol::HpCloudHeadset64 => {
             payload.len() >= 6 && payload[..2] == [0x66, 0x89]
         }
-        HyperXDeviceProtocol::HpCloudIII => payload.len() >= 3 && payload[..2] == [0x66, 0x0D],
+        HyperXDeviceProtocol::HpCloudIIIS => {
+            payload.len() >= 7 && payload[..6] == [0x0C, 0x02, 0x03, 0x01, 0x00, 0x06]
+        }
         HyperXDeviceProtocol::HpCloudII => {
             payload.len() >= 8 && payload[..4] == [0x06, 0xFF, 0xBB, 0x02]
         }
         HyperXDeviceProtocol::KingstonCloud20 => {
-            payload.len() >= 8 && payload[..3] == [0x21, 0xFF, 0x05]
+            payload.len() >= 8 && payload[0] == 0x0B && payload[2] == 0xBB && payload[3] == 0x02
         }
         HyperXDeviceProtocol::CloudFlightVoltage => {
             payload.len() >= 5 && payload[..3] == [0x21, 0xFF, 0x05]
@@ -325,21 +663,28 @@ pub fn is_valid_hyperx_protocol_reply(protocol: HyperXDeviceProtocol, raw: &[u8]
         HyperXDeviceProtocol::CloudAlpha => {
             payload.len() >= 4 && payload[..3] == [0x21, 0xBB, 0x0B]
         }
+        HyperXDeviceProtocol::CloudAlpha2 | HyperXDeviceProtocol::HpVendor50 => {
+            payload.len() >= 4 && payload[..2] == [0x51, 0x02]
+        }
         HyperXDeviceProtocol::PulsefireMouse64 => {
             payload.len() >= 6 && payload[..2] == [0x04, 0x03]
         }
-        HyperXDeviceProtocol::HpVendor50 => payload.len() >= 4 && payload[..2] == [0x51, 0x02],
+        HyperXDeviceProtocol::InstantPair => payload.len() >= 27 && payload[..2] == [0x71, 0x02],
+        HyperXDeviceProtocol::StingerCoreFeature => {
+            payload.len() >= 13 && payload[..3] == [0xFF, 0x12, 0x05]
+        }
+        HyperXDeviceProtocol::CloudFlight2 => parse_hyperx_flight2_event(raw).is_some(),
     }
 }
 
 pub fn is_valid_hyperx_charging_reply(protocol: HyperXDeviceProtocol, raw: &[u8]) -> bool {
     let payload = normalize_hyperx_protocol_framing(raw);
     match protocol {
-        HyperXDeviceProtocol::HpCloudIII => {
-            payload.len() >= 3 && payload[0] == 0x66 && matches!(payload[1], 0x8A | 0x0C)
-        }
         HyperXDeviceProtocol::HpCloudII => {
             payload.len() >= 5 && payload[..4] == [0x06, 0xFF, 0xBB, 0x03]
+        }
+        HyperXDeviceProtocol::KingstonCloud20 => {
+            payload.len() >= 5 && payload[0] == 0x0B && payload[2] == 0xBB && payload[3] == 0x03
         }
         HyperXDeviceProtocol::CloudAlpha => {
             payload.len() >= 4 && payload[..3] == [0x21, 0xBB, 0x0C]
@@ -355,18 +700,201 @@ pub fn parse_hyperx_charging_reply(protocol: HyperXDeviceProtocol, raw: &[u8]) -
     }
     let payload = normalize_hyperx_protocol_framing(raw);
     let state = match protocol {
-        HyperXDeviceProtocol::HpCloudIII => payload[2],
-        HyperXDeviceProtocol::HpCloudII => payload[4],
+        HyperXDeviceProtocol::HpCloudII | HyperXDeviceProtocol::KingstonCloud20 => payload[4],
         HyperXDeviceProtocol::CloudAlpha => payload[3],
         _ => return None,
     };
     (state <= 1).then_some(state == 1)
 }
 
-/// Li-ion discharge curve for the Cloud Flight's millivolt report.
+/// Unsolicited Cloud III S (`0x0D`) event frames observed on `01C0:0001`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HyperXCloudIIISPush {
+    Charging(bool),
+    Power(bool),
+}
+
+pub fn parse_hyperx_cloud3s_event(raw: &[u8]) -> Option<HyperXCloudIIISPush> {
+    let payload = normalize_hyperx_protocol_framing(raw);
+    if payload.len() < 6 || payload[..4] != [0x0D, 0x02, 0x03, 0x00] {
+        return None;
+    }
+    match payload[4] {
+        0x0A if payload[5] <= 1 => Some(HyperXCloudIIISPush::Charging(payload[5] == 1)),
+        0x0C if payload[5] <= 1 => Some(HyperXCloudIIISPush::Power(payload[5] != 0)),
+        _ => None,
+    }
+}
+
+/// Pushed reports observed passively on Cloud Flight 2 (`03F0:0AC1`, `FF90:FF00`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HyperXFlight2Event {
+    Battery(u8),
+    Charging(bool),
+    Power(bool),
+    Heartbeat,
+}
+
+pub fn parse_hyperx_flight2_event(raw: &[u8]) -> Option<HyperXFlight2Event> {
+    let payload = normalize_hyperx_protocol_framing(raw);
+    if payload.len() >= 4 && payload[0] == 0xFB && payload[1] == 0x13 && payload[3] <= 100 {
+        return Some(HyperXFlight2Event::Battery(payload[3]));
+    }
+    if payload.len() >= 3 && payload[0] == 0x51 && payload[1] == 0x02 && payload[2] <= 100 {
+        return Some(HyperXFlight2Event::Battery(payload[2]));
+    }
+    if payload.len() >= 3 && payload[0] == 0xFB && payload[1] == 0x09 && payload[2] <= 1 {
+        return Some(HyperXFlight2Event::Charging(payload[2] == 1));
+    }
+    if payload.len() >= 3 && payload[0] == 0xFB && payload[1] == 0x0A && payload[2] <= 1 {
+        return Some(HyperXFlight2Event::Power(payload[2] != 0));
+    }
+    if payload.len() >= 2 && payload[0] == 0x45 && payload[1] == 0x02 {
+        return Some(HyperXFlight2Event::Heartbeat);
+    }
+    None
+}
+
+/// One connected slot decoded from an Instant Pair 3-in-1 (`01BF`/`01C5`) `71 02` reply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InstantPairSlot {
+    pub slot: u8,
+    pub vendor_id: u16,
+    pub product_id: u16,
+}
+
+/// Parses the three 8-byte paired slots starting at byte 3 of a `71 02` Instant Pair table.
+pub fn parse_hyperx_instant_pair_table(raw: &[u8]) -> Option<Vec<InstantPairSlot>> {
+    let payload = normalize_hyperx_protocol_framing(raw);
+    if payload.len() < 27 || payload[..2] != [0x71, 0x02] {
+        return None;
+    }
+    let mut connected = Vec::new();
+    for index in 0..3u8 {
+        let base = 3 + usize::from(index) * 8;
+        let slot_bytes = &payload[base..base + 8];
+        if slot_bytes[1] == 1 {
+            connected.push(InstantPairSlot {
+                slot: index + 1,
+                vendor_id: u16::from_le_bytes([slot_bytes[2], slot_bytes[3]]),
+                product_id: u16::from_le_bytes([slot_bytes[4], slot_bytes[5]]),
+            });
+        }
+    }
+    Some(connected)
+}
+
+/// Parses an Instant Pair slot battery reply (`51 (02 | slot<<6) <level> <charging>`).
+pub fn parse_hyperx_instant_pair_slot_battery(slot: u8, raw: &[u8]) -> Option<(u8, bool)> {
+    if !(1..=3).contains(&slot) {
+        return None;
+    }
+    let payload = normalize_hyperx_protocol_framing(raw);
+    let expected = 0x02 | (slot << 6);
+    if payload.len() < 4 || payload[0] != 0x51 || payload[1] != expected {
+        return None;
+    }
+    let level = payload[2];
+    let state = payload[3];
+    if level > 100 || state > 2 {
+        return None;
+    }
+    Some((level, state == 1))
+}
+
+pub fn hyperx_instant_pair_child_info(
+    child_vid: u16,
+    child_pid: u16,
+) -> (&'static str, WirelessDeviceKind) {
+    match child_pid {
+        0x05BE => (
+            "HyperX Cloud III S Wireless",
+            WirelessDeviceKind::Headphones,
+        ),
+        0x0BC1 => ("HyperX Cloud Flight 2", WirelessDeviceKind::Headphones),
+        _ => hyperx_profile(child_vid, child_pid).map_or(
+            ("HyperX Instant Pair Device", WirelessDeviceKind::Headphones),
+            |p| (p.default_name, p.device_kind),
+        ),
+    }
+}
+
+/// Interpolates a descending 11-point (`100%..=0%` in 10% steps) millivolt table.
+fn interpolate_descending_10pct_curve(mv: u32, table: &[u32; 11]) -> u32 {
+    if mv >= table[0] {
+        return 100;
+    }
+    if mv <= table[10] {
+        return 0;
+    }
+    for (idx, pair) in table.windows(2).enumerate() {
+        let (hi_mv, lo_mv) = (pair[0], pair[1]);
+        if mv >= lo_mv && hi_mv > lo_mv {
+            let lo_pct = (9 - idx as u32) * 10;
+            let num = (mv - lo_mv) * 10;
+            let den = hi_mv - lo_mv;
+            return (lo_pct + (num + den / 2) / den).min(100);
+        }
+    }
+    0
+}
+
+/// Voltage curve for Cloud Stinger Core / Cloud Core Feature `0xFF` reports.
+pub fn hyperx_stinger_core_percent_from_mv(mv: u32, charging: bool) -> u32 {
+    const DISCHARGING: [u32; 11] = [
+        4121, 4042, 3954, 3905, 3838, 3785, 3763, 3738, 3700, 3651, 3517,
+    ];
+    const CHARGING: [u32; 11] = [
+        4130, 4090, 4050, 4000, 3967, 3946, 3930, 3916, 3871, 3831, 3400,
+    ];
+    interpolate_descending_10pct_curve(mv, if charging { &CHARGING } else { &DISCHARGING })
+}
+
+/// Minimum-interval + exponential-backoff gate for Cloud Stinger 2 (`03F0:0D93`) so frequent
+/// polling never destabilizes the dongle.
+#[derive(Clone, Debug)]
+pub struct Stinger2PollGate {
+    next_allowed: std::time::Instant,
+    consecutive_timeouts: u32,
+    pub last_reading: Option<BatteryReading>,
+}
+
+impl Stinger2PollGate {
+    pub const MIN_INTERVAL_SECS: u64 = 60;
+    pub const MAX_BACKOFF_SECS: u64 = 900;
+
+    pub fn new(now: std::time::Instant) -> Self {
+        Self {
+            next_allowed: now,
+            consecutive_timeouts: 0,
+            last_reading: None,
+        }
+    }
+
+    pub fn is_due(&self, now: std::time::Instant) -> bool {
+        now >= self.next_allowed
+    }
+
+    pub fn record_success(&mut self, now: std::time::Instant, reading: Option<BatteryReading>) {
+        self.consecutive_timeouts = 0;
+        self.next_allowed = now + std::time::Duration::from_secs(Self::MIN_INTERVAL_SECS);
+        self.last_reading = reading;
+    }
+
+    pub fn record_timeout(&mut self, now: std::time::Instant) {
+        let shift = self.consecutive_timeouts.min(4);
+        let delay = (Self::MIN_INTERVAL_SECS << shift).min(Self::MAX_BACKOFF_SECS);
+        self.consecutive_timeouts = self.consecutive_timeouts.saturating_add(1);
+        self.next_allowed = now + std::time::Duration::from_secs(delay);
+        self.last_reading = None;
+    }
+}
+
+/// Li-ion discharge curve for the Cloud Flight's millivolt report (`<=3350 mV -> 0%`,
+/// `>=4100 mV -> 100%`).
 pub fn hyperx_flight_percent_from_mv(mv: u32) -> u32 {
-    const CURVE: [(u32, u32); 10] = [
-        (3300, 0),
+    const CURVE: [(u32, u32); 9] = [
+        (3350, 0),
         (3500, 5),
         (3600, 10),
         (3700, 30),
@@ -374,8 +902,7 @@ pub fn hyperx_flight_percent_from_mv(mv: u32) -> u32 {
         (3800, 60),
         (3900, 75),
         (4000, 85),
-        (4100, 95),
-        (4150, 100),
+        (4100, 100),
     ];
     if mv <= CURVE[0].0 {
         return 0;
@@ -402,7 +929,15 @@ pub fn parse_hyperx_protocol(
     let reply = normalize_hyperx_protocol_framing(raw_reply);
     let mut voltage_mv = None;
     let (level, charging) = match protocol {
-        HyperXDeviceProtocol::HpCloudHeadset64 | HyperXDeviceProtocol::PulsefireMouse64 => {
+        HyperXDeviceProtocol::HpCloudHeadset64 => {
+            let level = reply[4];
+            let status = reply[5];
+            if level == 0 || level > 100 || status > 2 {
+                return None;
+            }
+            (u32::from(level), status == 1)
+        }
+        HyperXDeviceProtocol::PulsefireMouse64 => {
             let level = reply[4];
             let status = reply[5];
             if level > 100 || status > 2 {
@@ -414,22 +949,25 @@ pub fn parse_hyperx_protocol(
             }
             (u32::from(level), charging)
         }
-        HyperXDeviceProtocol::KingstonCloud20 => {
-            let level = if (1..=100).contains(&reply[7]) {
-                reply[7]
-            } else {
-                reply[3]
-            };
-            if level == 0 || level > 100 {
+        HyperXDeviceProtocol::HpCloudIIIS => {
+            let level = reply[6];
+            if level > 100 {
                 return None;
             }
-            (u32::from(level), reply[4] == 1)
+            if reply.len() >= 9 {
+                let mv = u32::from(u16::from_be_bytes([reply[7], reply[8]]));
+                if (2500..=4600).contains(&mv) {
+                    voltage_mv = Some(mv);
+                }
+            }
+            (u32::from(level), false)
         }
-        HyperXDeviceProtocol::HpCloudIII => {
-            if reply[2] > 100 {
+        HyperXDeviceProtocol::KingstonCloud20 => {
+            let level = reply[7];
+            if level > 100 {
                 return None;
             }
-            (u32::from(reply[2]), false)
+            (u32::from(level), false)
         }
         HyperXDeviceProtocol::HpCloudII => {
             if reply[7] > 100 {
@@ -443,18 +981,66 @@ pub fn parse_hyperx_protocol(
             }
             (u32::from(reply[3]), false)
         }
-        HyperXDeviceProtocol::CloudFlightVoltage => {
-            let mv = u32::from(u16::from_be_bytes([reply[3], reply[4]]));
-            if !(2800..=4600).contains(&mv) {
+        HyperXDeviceProtocol::CloudAlpha2 => {
+            let (level, state) = (reply[2], reply[3]);
+            if level > 100 || state > 2 {
                 return None;
             }
-            voltage_mv = Some(mv);
-            // The headset reports the charger-raised cell voltage (0x10xx / 0x11xx) while
-            // plugged in.
-            (
-                hyperx_flight_percent_from_mv(mv),
-                matches!(reply[3], 0x10 | 0x11),
-            )
+            if reply.len() >= 8 {
+                let mv = u32::from(u16::from_le_bytes([reply[6], reply[7]]));
+                if (2500..=4600).contains(&mv) {
+                    voltage_mv = Some(mv);
+                }
+            }
+            (u32::from(level), state == 1)
+        }
+        HyperXDeviceProtocol::CloudFlightVoltage => {
+            let mv = u32::from(u16::from_be_bytes([reply[3], reply[4]]));
+            if mv == 0 {
+                return None;
+            }
+            if matches!(reply[3], 0x10 | 0x11) && reply[4] < 20 {
+                let full = reply[3] == 0x11 && reply[4] >= 10;
+                let level = if full {
+                    100
+                } else {
+                    hyperx_flight_percent_from_mv(mv)
+                };
+                voltage_mv = Some(mv);
+                (level, true)
+            } else if matches!(reply[3], 0x0D..=0x0F) {
+                voltage_mv = Some(mv);
+                (hyperx_flight_percent_from_mv(mv), false)
+            } else {
+                return None;
+            }
+        }
+        HyperXDeviceProtocol::StingerCoreFeature => {
+            let state = reply[9];
+            let mv = u32::from(u16::from_le_bytes([reply[11], reply[12]]));
+            match state {
+                0x03 => {
+                    if !(2500..=4600).contains(&mv) {
+                        return None;
+                    }
+                    voltage_mv = Some(mv);
+                    (hyperx_stinger_core_percent_from_mv(mv, false), false)
+                }
+                0x05 => {
+                    if !(2500..=4600).contains(&mv) {
+                        return None;
+                    }
+                    voltage_mv = Some(mv);
+                    (hyperx_stinger_core_percent_from_mv(mv, true), true)
+                }
+                0x06 => {
+                    if (2500..=4600).contains(&mv) {
+                        voltage_mv = Some(mv);
+                    }
+                    (100, false)
+                }
+                _ => return None,
+            }
         }
         HyperXDeviceProtocol::HpVendor50 => {
             let (level, state) = (reply[2], reply[3]);
@@ -463,6 +1049,7 @@ pub fn parse_hyperx_protocol(
             }
             (u32::from(level), state == 1)
         }
+        HyperXDeviceProtocol::CloudFlight2 | HyperXDeviceProtocol::InstantPair => return None,
     };
     let clean_name = if name.trim().is_empty() {
         "HyperX Wireless"
