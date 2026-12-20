@@ -953,3 +953,129 @@ fn corsair_legacy_ffc5_critical_and_bragi_headset_report02_and_late_replies() {
     hs80_max.path = r"\\?\hid#vid_1b1c&pid_2a1a&mi_03#1".into();
     assert!(corsair_collection_match(&hs80_max).is_ok());
 }
+
+#[test]
+fn logitech_hidpp_headset_collections_and_adc_measurement() {
+    // Collections: FF43:0202 (20B) for G933/G533/G935/G733/G733 rev2/G PRO X/G735,
+    // 000C:0001 iface 3 (20B) for G535 (0AC4).
+    let mk_logi = |pid: u16, page: u16, usage: u16, len: u16, path: &str| HidDevice {
+        path: path.into(),
+        vid: 0x046D,
+        pid,
+        usage_page: page,
+        usage,
+        input_len: len,
+        output_len: len,
+        feature_len: 0,
+        product: String::new(),
+        serial: String::new(),
+        container: "L1".into(),
+        battery_caps: Vec::new(),
+    };
+    for pid in [0x0A5B, 0x0A66, 0x0A87, 0x0AB5, 0x0AFE, 0x0ABA, 0x0AD8] {
+        assert!(hidpp_matches(&mk_logi(
+            pid,
+            0xFF43,
+            0x0202,
+            20,
+            r"\\?\hid#vid_046d&mi_03#1"
+        )));
+        // Wrong usage or short 7B collection on FF43 must not match.
+        assert!(!hidpp_matches(&mk_logi(
+            pid,
+            0xFF43,
+            0x0001,
+            20,
+            r"\\?\hid#vid_046d&mi_03#1"
+        )));
+        assert!(!hidpp_matches(&mk_logi(
+            pid,
+            0xFF43,
+            0x0202,
+            7,
+            r"\\?\hid#vid_046d&mi_03#1"
+        )));
+    }
+    assert!(hidpp_matches(&mk_logi(
+        0x0AC4,
+        0x000C,
+        0x0001,
+        20,
+        r"\\?\hid#vid_046d&pid_0ac4&mi_03&col02#1"
+    )));
+    assert!(!hidpp_matches(&mk_logi(
+        0x0AC4,
+        0x000C,
+        0x0001,
+        20,
+        r"\\?\hid#vid_046d&pid_0ac4&mi_02&col01#1"
+    )));
+    // Unlisted Logitech PIDs (e.g. Centurion 0AF7 or generic media keys) never match FF43/000C.
+    assert!(!hidpp_matches(&mk_logi(
+        0x0AF7,
+        0xFF43,
+        0x0202,
+        20,
+        r"\\?\hid#vid_046d&pid_0af7&mi_03#1"
+    )));
+    assert!(!hidpp_matches(&mk_logi(
+        0xC547,
+        0x000C,
+        0x0001,
+        20,
+        r"\\?\hid#vid_046d&pid_c547&mi_03#1"
+    )));
+
+    // Spec vectors: G935 (0A87) 11 FF 08 0F 0E D8 01 ... -> 3800 mV => 50%; 3575 mV => 15%.
+    let mut adc = [0u8; 20];
+    adc[..7].copy_from_slice(&[0x11, 0xFF, 0x08, 0x0F, 0x0E, 0xD8, 0x01]);
+    let (pct, chg, mv) = hidpp_parse_adc(&adc, 0xFF, 0x08, 0x0A87).expect("G935 3800 mV");
+    assert_eq!((pct * 100.0).round() as i32, 50);
+    assert!(!chg);
+    assert_eq!(mv, 3800);
+
+    adc[4..6].copy_from_slice(&3575u16.to_be_bytes());
+    let (pct, chg, mv) = hidpp_parse_adc(&adc, 0xFF, 0x08, 0x0A87).expect("G935 3575 mV");
+    assert_eq!((pct * 100.0).round() as i32, 15);
+    assert!(!chg);
+    assert_eq!(mv, 3575);
+
+    // Charging (0x03) and full (0x07 -> 100%).
+    adc[4..6].copy_from_slice(&3950u16.to_be_bytes());
+    adc[6] = 0x03;
+    let (pct, chg, _) = hidpp_parse_adc(&adc, 0xFF, 0x08, 0x0A87).expect("G935 charging");
+    assert_eq!((pct * 100.0).round() as i32, 80);
+    assert!(chg);
+    adc[6] = 0x07;
+    let (pct, chg, _) = hidpp_parse_adc(&adc, 0xFF, 0x08, 0x0A87).expect("G935 full");
+    assert_eq!((pct * 100.0).round() as i32, 100);
+    assert!(!chg);
+
+    // Offline (0x00), error (0xFF), out-of-range mV, wrong echo, and short frame rejected.
+    adc[6] = 0x00;
+    assert!(hidpp_parse_adc(&adc, 0xFF, 0x08, 0x0A87).is_none());
+    adc[6] = 0xFF;
+    assert!(hidpp_parse_adc(&adc, 0xFF, 0x08, 0x0A87).is_none());
+    adc[6] = 0x01;
+    adc[4..6].copy_from_slice(&0u16.to_be_bytes());
+    assert!(hidpp_parse_adc(&adc, 0xFF, 0x08, 0x0A87).is_none());
+    adc[4..6].copy_from_slice(&3800u16.to_be_bytes());
+    assert!(hidpp_parse_adc(&adc, 0x01, 0x08, 0x0A87).is_none());
+    assert!(hidpp_parse_adc(&adc, 0xFF, 0x09, 0x0A87).is_none());
+    assert!(hidpp_parse_adc(&adc[..6], 0xFF, 0x08, 0x0A87).is_none());
+
+    // Curve boundary levels across all three ADC model groups.
+    assert_eq!(hidpp_adc_percent_from_mv(0x0A5B, 3150), 0);
+    assert_eq!(hidpp_adc_percent_from_mv(0x0AFE, 4100), 100);
+    assert_eq!(hidpp_adc_percent_from_mv(0x0A66, 3500), 0);
+    assert_eq!(hidpp_adc_percent_from_mv(0x0A66, 4050), 100);
+    assert_eq!(hidpp_adc_percent_from_mv(0x0AC4, 3400), 0);
+    assert_eq!(hidpp_adc_percent_from_mv(0x0ABA, 4186), 100);
+
+    // Root lookup request for feature 0x1F20.
+    let root = hidpp_root_request(0xFF, HIDPP_FEATURE_ADC_MEASUREMENT, 20);
+    assert_eq!(
+        &root[..6],
+        &[0x11, 0xFF, 0x00, HIDPP_SOFTWARE_ID, 0x1F, 0x20]
+    );
+}

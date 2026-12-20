@@ -467,4 +467,21 @@ mod tests {
         d.path = r"\\?\hid#vid_1b1c&pid_0a97&mi_04#1".into();
         assert!(format_collection(&d).contains("Corsair=match(bragi_headset+length)"));
     }
+
+    #[test]
+    fn logitech_hidpp_headset_diagnostics_matches_ff43_and_g535_iface3() {
+        let mut d = receiver(0xFF43, 0, 20, 20);
+        d.vid = 0x046D;
+        d.pid = 0x0A87;
+        d.usage = 0x0202;
+        assert!(format_collection(&d).contains("HID++=match(vendor_page+length)"));
+
+        d.pid = 0x0AC4;
+        d.usage_page = 0x000C;
+        d.usage = 0x0001;
+        d.path = r"\\?\hid#vid_046d&pid_0ac4&mi_03#1".into();
+        assert!(format_collection(&d).contains("HID++=match(vendor_page+length)"));
+        d.path = r"\\?\hid#vid_046d&pid_0ac4&mi_02#1".into();
+        assert!(format_collection(&d).contains("HID++=skip(usage_page_or_length)"));
+    }
 }

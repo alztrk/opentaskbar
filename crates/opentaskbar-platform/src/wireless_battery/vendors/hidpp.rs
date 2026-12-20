@@ -150,12 +150,133 @@ pub fn hidpp_parse_voltage(
     ))
 }
 
-// -- Razer ------------------------------------------------------------------
+pub fn hidpp_headset_default_name(pid: u16) -> Option<&'static str> {
+    match pid {
+        0x0A5B => Some("Logitech G933"),
+        0x0A66 => Some("Logitech G533"),
+        0x0A87 => Some("Logitech G935"),
+        0x0AB5 | 0x0AFE => Some("Logitech G733"),
+        0x0ABA => Some("Logitech G PRO X Wireless"),
+        0x0AC4 => Some("Logitech G535"),
+        0x0AD8 => Some("Logitech G735"),
+        _ => None,
+    }
+}
+
+pub fn hidpp_is_adc_headset(pid: u16) -> bool {
+    matches!(
+        pid,
+        0x0A5B | 0x0A66 | 0x0A87 | 0x0AB5 | 0x0AFE | 0x0ABA | 0x0AC4
+    )
+}
+
+pub fn hidpp_is_headset_pid(pid: u16) -> bool {
+    hidpp_headset_default_name(pid).is_some()
+}
+
+fn interpolate_mv_curve(mv: i32, curve: &[(i32, i32)]) -> i32 {
+    if mv <= curve[0].0 {
+        return curve[0].1;
+    }
+    for pair in curve.windows(2) {
+        let ((v0, p0), (v1, p1)) = (pair[0], pair[1]);
+        if mv <= v1 && v1 > v0 {
+            let num = (mv - v0) * (p1 - p0);
+            let den = v1 - v0;
+            return (p0 + (num + den / 2) / den).clamp(0, 100);
+        }
+    }
+    curve[curve.len() - 1].1
+}
+
+/// Converts a HID++ 2.0 `0x1F20` ADC Measurement reading (millivolts) into a battery
+/// percentage using the per-model piecewise linear curve.
+pub fn hidpp_adc_percent_from_mv(pid: u16, mv: i32) -> i32 {
+    // G933 / G935 / G733 rev2 exact 8-point calibration table.
+    const CURVE_G935: [(i32, i32); 8] = [
+        (3150, 0),
+        (3300, 5),
+        (3500, 10),
+        (3650, 20),
+        (3750, 40),
+        (3850, 60),
+        (3950, 80),
+        (4100, 100),
+    ];
+    // G533: 3500..4050 mV Li-Po curve.
+    const CURVE_G533: [(i32, i32); 4] = [(3500, 0), (3700, 20), (3900, 70), (4050, 100)];
+    // G535 / G733 / G PRO X: 3400..4186 mV Li-Po curve.
+    const CURVE_PRO_X: [(i32, i32); 4] = [(3400, 0), (3700, 20), (3950, 75), (4186, 100)];
+
+    match pid {
+        0x0A5B | 0x0A87 | 0x0AFE => interpolate_mv_curve(mv, &CURVE_G935),
+        0x0A66 => interpolate_mv_curve(mv, &CURVE_G533),
+        0x0AC4 | 0x0AB5 | 0x0ABA => interpolate_mv_curve(mv, &CURVE_PRO_X),
+        _ => estimate_percent_from_voltage_mv(mv),
+    }
+}
+
+/// Parses a HID++ 2.0 feature `0x1F20` (ADC Measurement) reply: bytes 4..6 = big-endian mV,
+/// byte 6 = status (`0x01` discharging, `0x03` charging, `0x07` full/charged, `0x00`/`0xFF`
+/// = headset off/asleep).
+pub fn hidpp_parse_adc(
+    reply: &[u8],
+    device_index: u8,
+    feature_index: u8,
+    pid: u16,
+) -> Option<(f32, bool, i32)> {
+    if reply.len() < 7
+        || !matches!(reply[0], HIDPP_SHORT_REPORT | HIDPP_LONG_REPORT)
+        || reply[1] != device_index
+        || reply[2] != feature_index
+    {
+        return None;
+    }
+    let mv = (i32::from(reply[4]) << 8) | i32::from(reply[5]);
+    match reply[6] {
+        0x01 => {
+            if !(2500..=4600).contains(&mv) {
+                return None;
+            }
+            Some((percent_01(hidpp_adc_percent_from_mv(pid, mv)), false, mv))
+        }
+        0x03 => {
+            if !(2500..=4600).contains(&mv) {
+                return None;
+            }
+            Some((percent_01(hidpp_adc_percent_from_mv(pid, mv)), true, mv))
+        }
+        0x07 => Some((percent_01(100), false, mv)),
+        _ => None,
+    }
+}
 
 pub fn hidpp_matches(device: &HidDevice) -> bool {
-    device.vid == 0x046D
-        && device.usage_page == 0xFF00
+    if device.vid != 0x046D {
+        return false;
+    }
+    if device.usage_page == 0xFF00
         && (matches!(device.input_len, 7 | 20) || matches!(device.output_len, 7 | 20))
+    {
+        return true;
+    }
+    // Gaming headsets expose HID++ long (20 B) reports on 0xFF43:0202 or (G535) 0x000C:0001 iface 3.
+    let long_20 = device.input_len == 20 || device.output_len == 20;
+    if !long_20 {
+        return false;
+    }
+    if matches!(
+        device.pid,
+        0x0A5B | 0x0A66 | 0x0A87 | 0x0AB5 | 0x0AFE | 0x0ABA | 0x0AD8
+    ) && device.usage_page == 0xFF43
+        && device.usage == 0x0202
+    {
+        return true;
+    }
+    device.pid == 0x0AC4
+        && device.usage_page == 0x000C
+        && device.usage == 0x0001
+        && hid_interface_number(&device.path) == Some(3)
 }
 
 pub fn hidpp_transact(
@@ -214,7 +335,7 @@ pub fn hidpp_query_feature<T>(
     response_len: usize,
     budget: &Budget,
     cancel: &AtomicBool,
-    parse: fn(&[u8], u8, u8) -> Option<T>,
+    parse: impl FnOnce(&[u8], u8, u8) -> Option<T>,
 ) -> Option<T> {
     let index = hidpp_resolve_feature(session, device_index, feature, report_len, budget, cancel)?;
     let request = hidpp_feature_request(device_index, index, function, &[0, 0, 0], report_len);
@@ -315,7 +436,13 @@ pub fn probe_logitech(devices: &[HidDevice], cancel: &AtomicBool) -> Vec<Wireles
         let Some(session) = HidSession::open(&device.path, false) else {
             continue;
         };
-        for device_index in [0xFFu8, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06] {
+        let is_headset = hidpp_is_headset_pid(device.pid);
+        let indices: &[u8] = if is_headset {
+            &[0xFF, 0x01]
+        } else {
+            &[0xFF, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06]
+        };
+        for &device_index in indices {
             if budget.expired(cancel) {
                 break;
             }
@@ -324,44 +451,66 @@ pub fn probe_logitech(devices: &[HidDevice], cancel: &AtomicBool) -> Vec<Wireles
                 continue;
             }
             let response_len = device.input_len.max(report_len as u16) as usize;
-            let level = hidpp_query_feature(
-                &session,
-                device_index,
-                HIDPP_FEATURE_UNIFIED_BATTERY,
-                0x01,
-                report_len,
-                response_len,
-                &budget,
-                cancel,
-                hidpp_parse_unified,
-            )
-            .or_else(|| {
+            let pid = device.pid;
+            let query_adc = || {
                 hidpp_query_feature(
                     &session,
                     device_index,
-                    HIDPP_FEATURE_BATTERY_STATUS,
+                    HIDPP_FEATURE_ADC_MEASUREMENT,
                     0x00,
                     report_len,
                     response_len,
                     &budget,
                     cancel,
-                    hidpp_parse_status,
-                )
-            })
-            .or_else(|| {
-                hidpp_query_feature(
-                    &session,
-                    device_index,
-                    HIDPP_FEATURE_BATTERY_VOLTAGE,
-                    0x00,
-                    report_len,
-                    response_len,
-                    &budget,
-                    cancel,
-                    hidpp_parse_voltage,
+                    |reply, dev_idx, feat_idx| hidpp_parse_adc(reply, dev_idx, feat_idx, pid),
                 )
                 .map(|(percent, is_charging, _)| (percent, is_charging))
-            });
+            };
+            let query_standard = || {
+                hidpp_query_feature(
+                    &session,
+                    device_index,
+                    HIDPP_FEATURE_UNIFIED_BATTERY,
+                    0x01,
+                    report_len,
+                    response_len,
+                    &budget,
+                    cancel,
+                    hidpp_parse_unified,
+                )
+                .or_else(|| {
+                    hidpp_query_feature(
+                        &session,
+                        device_index,
+                        HIDPP_FEATURE_BATTERY_STATUS,
+                        0x00,
+                        report_len,
+                        response_len,
+                        &budget,
+                        cancel,
+                        hidpp_parse_status,
+                    )
+                })
+                .or_else(|| {
+                    hidpp_query_feature(
+                        &session,
+                        device_index,
+                        HIDPP_FEATURE_BATTERY_VOLTAGE,
+                        0x00,
+                        report_len,
+                        response_len,
+                        &budget,
+                        cancel,
+                        hidpp_parse_voltage,
+                    )
+                    .map(|(percent, is_charging, _)| (percent, is_charging))
+                })
+            };
+            let level = if hidpp_is_adc_headset(pid) {
+                query_adc().or_else(query_standard)
+            } else {
+                query_standard().or_else(query_adc)
+            };
             if let Some((percent, is_charging)) = level {
                 // Marked seen only after a successful decode; keyed by receiver identity +
                 // slot so two paired devices behind one receiver stay distinct.
@@ -377,10 +526,12 @@ pub fn probe_logitech(devices: &[HidDevice], cancel: &AtomicBool) -> Vec<Wireles
                     cancel,
                 );
                 let name = paired_name.unwrap_or_else(|| {
-                    if device.product.trim().is_empty() {
-                        "Logitech Wireless".to_owned()
-                    } else {
+                    if !device.product.trim().is_empty() {
                         device.product.trim().to_owned()
+                    } else if let Some(default) = hidpp_headset_default_name(pid) {
+                        default.to_owned()
+                    } else {
+                        "Logitech Wireless".to_owned()
                     }
                 });
                 let id = format!("{}:{device_index:02X}", device.id("logitech"));

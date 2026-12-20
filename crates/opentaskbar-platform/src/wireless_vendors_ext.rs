@@ -2145,7 +2145,11 @@ pub fn classify_wireless_device_kind(
                 | 0x2A0C | 0x2A0F | 0x2A12 | 0x2A1A,
             ) => return WirelessDeviceKind::Headphones,
             // Logitech Headsets
-            (0x046D, 0x0A87 | 0x0A90 | 0x0AB5 | 0x0ABA | 0x0AC4 | 0x0AD0 | 0x0AF7 | 0x0AFE) => {
+            (
+                0x046D,
+                0x0A5B | 0x0A66 | 0x0A87 | 0x0A90 | 0x0AB5 | 0x0ABA | 0x0AC4 | 0x0AD0 | 0x0AD8
+                | 0x0AF7 | 0x0AFE,
+            ) => {
                 return WirelessDeviceKind::Headphones;
             }
             // Logitech Keyboards
