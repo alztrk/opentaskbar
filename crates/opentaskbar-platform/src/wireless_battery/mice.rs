@@ -3,7 +3,9 @@
 use super::*;
 use crate::wireless_vendors_ext::compx_default_model_name;
 mod catalog;
-use Profile::{C17, Dw, EG4, Ec, G83, JM, Mad, Nano, Star, Ulx, We60, We61};
+use Profile::{
+    A0, C17, Dw, EG4, Ec, G83, JM, Mad, NK, Nano, Press, Star, Ultimate, Ulx, We60, We61, Zero,
+};
 use Transport::{Cable, Unknown};
 use catalog::DEVICES;
 
@@ -15,6 +17,11 @@ enum Transport {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Profile {
+    NK,
+    Zero,
+    Ultimate,
+    Press,
+    A0,
     C17,
     JM,
     G83,
@@ -56,6 +63,10 @@ fn shape(d: &HidDevice, p: Profile, t: Transport) -> bool {
         d.feature_len,
     );
     match p {
+        NK | Zero => (page, u, i, o) == (0xff05, 1, 64, 64),
+        Ultimate => (page, u, i, o) == (if t == Cable { 0xffb2 } else { 0xffb3 }, 1, 64, 64),
+        Press => (page, u, i, o) == (0xffb2, 1, 64, 64),
+        A0 => (page, u, i, o) == (0xffa0, 2, 64, 64),
         C17 | JM => {
             (page, u, i, o) == (0xff02, 2, 17, 17)
                 && (p == JM
@@ -392,6 +403,7 @@ impl Window<'_> {
         let out = output.as_ref().unwrap_or(&s);
         self.left()?;
         match p {
+            NK | Zero | Ultimate | Press | A0 => nearlink::read(self, &s, p, t),
             C17 | JM => {
                 self.send(out, &build_compx_request(), key(d) == 0x373B_1278)?;
                 self.receive(&s, 17, 1000, |b| c17(b, p == JM))
@@ -498,5 +510,6 @@ pub(super) fn probe(
         }
     }
 }
+mod nearlink;
 #[cfg(test)]
 mod tests;
