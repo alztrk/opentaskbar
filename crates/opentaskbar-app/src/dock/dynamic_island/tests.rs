@@ -406,7 +406,6 @@ fn island_flyouts_and_menus_open_below_the_island() {
         include_str!("suspension.rs"),
         // Last: its unit tests would truncate the files after it.
         include_str!("card_kit.rs"),
-        include_str!("motion.rs"),
     );
     let code = src.split("#[cfg(test)]").next().unwrap_or(src);
     assert!(code.contains("open_widget_flyout_on_edge("));
@@ -2725,46 +2724,6 @@ fn day_drawer_shows_the_newest_notes_and_says_when_more_exist() {
     assert_eq!(texts, ["note 4", "note 3", "note 2"]);
     assert!(heading.ends_with("3/4"), "{heading}");
     let _ = std::fs::remove_file(path);
-}
-
-#[test]
-fn dock_markets_card_uses_the_markets_cache_while_the_island_lists_stocks() {
-    let settings = DockSettings::default();
-    let mut runtime = WidgetRuntime::default();
-    let inputs = detail_inputs(&settings, None);
-    let dock = build_dock_detail_model(&mut runtime, "markets", &inputs);
-    let island = build_detail_model(&mut runtime, "markets", &inputs);
-    let tickers = |model: &DetailModel| -> Vec<String> {
-        let rows = model.quotes.as_ref().expect("quote list");
-        rows.iter().map(|row| row.ticker.clone()).collect()
-    };
-    assert!(tickers(&dock).iter().any(|ticker| ticker == "BTC"));
-    assert!(tickers(&island).iter().all(|ticker| ticker != "BTC"));
-}
-
-#[test]
-fn dock_card_backdrop_matches_the_page_and_respects_reduced_motion() {
-    use crate::widgets::media_ambient::AmbientRenderMode;
-    if win32::forced_colors_enabled() {
-        return;
-    }
-    let mut settings = DockSettings {
-        animations_enabled: true,
-        focus_mode: false,
-        ..DockSettings::default()
-    };
-    let mut runtime = WidgetRuntime::default();
-    let moving = card_backdrop(&mut runtime, "clock", &settings, true, true);
-    assert!(moving.palette.is_some());
-    assert!(matches!(moving.scene, Some(AtmosphereScene::Clock { .. })));
-    assert!(matches!(moving.mode, AmbientRenderMode::Animated { .. }));
-    for (animations, os_animations) in [(true, false), (false, true)] {
-        settings.animations_enabled = animations;
-        let still = card_backdrop(&mut runtime, "clock", &settings, true, os_animations);
-        assert!(matches!(still.mode, AmbientRenderMode::Static { .. }));
-    }
-    let plain = card_backdrop(&mut runtime, "gitstatus", &settings, true, true);
-    assert!(plain.palette.is_none() && plain.scene.is_none());
 }
 
 // Relocated from the settings suite (exercises dock-side island

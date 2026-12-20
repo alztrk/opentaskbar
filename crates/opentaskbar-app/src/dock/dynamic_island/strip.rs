@@ -479,4 +479,31 @@ mod page_sync_tests {
             IslandChipExpandAction::Collapse
         );
     }
+
+    #[test]
+    fn layout_and_focus_sync_micro_benchmark() {
+        let ids: Vec<String> = (0..16).map(|i| format!("widget_{i}")).collect();
+        let widths: [f32; 16] = [
+            120.0, 148.0, 196.0, 112.0, 116.0, 120.0, 114.0, 156.0, 96.0, 136.0, 244.0, 84.0,
+            104.0, 140.0, 184.0, 216.0,
+        ];
+        let iters = 1_000_usize;
+        let start = std::time::Instant::now();
+        let mut last_pages = 0_usize;
+        let mut last_focus = None;
+        for _ in 0..iters {
+            let groups = pack_strip_pages(&widths, 540.0, 6.0);
+            last_pages = groups.len();
+            last_focus = widget_focus_position(&ids, &groups, "widget_10");
+            let header =
+                island_header_layout_for_height(540.0, 50.0, 246.0, last_pages, 1, true, true);
+            assert!(header.content_width() > 1.0);
+        }
+        let elapsed_us = start.elapsed().as_secs_f64() * 1_000_000.0 / iters as f64;
+        assert!(last_pages > 1);
+        assert!(last_focus.is_some());
+        eprintln!(
+            "DI-03 bench: pack_strip_pages+widget_focus_position+header_layout avg={elapsed_us:.2} us/iter ({iters} iters, 16 widgets)"
+        );
+    }
 }

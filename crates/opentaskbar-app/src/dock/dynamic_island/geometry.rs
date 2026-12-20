@@ -93,7 +93,6 @@ pub fn is_dev_analytics_widget(widget_id: &str) -> bool {
 /// Pinned header and content viewport from the constrained Notch reference.
 pub const NOTCH_STATS_HEADER_DIPS: f32 = 44.0;
 pub const NOTCH_STATS_EXPANDED_HEIGHT_DIPS: f32 = 226.0;
-pub const NOTCH_STATS_WHEEL_STEP_DIPS: f32 = 48.0;
 /// Compact top control bar height (pin + collapse chevron) while a unified card is expanded.
 pub const MEDIA_EXPANDED_HEADER_DIPS: f32 = 34.0;
 /// Bottom inset for the expanded detail card when page dots sit at the capsule bottom.

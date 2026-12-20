@@ -2615,9 +2615,7 @@ impl DockState {
     }
 
     /// Opens a widget flyout anchored on the dock item `rc`, opening away from
-    /// the dock edge. Catalog widgets show their maximized Dynamic Island card
-    /// 1:1 (`ui::flyout::island_card`); the system families listed in
-    /// `keeps_dock_flyout` keep the dock flyout, and World Clock and Currency have none.
+    /// the dock edge. Widgets marked `widget_opens_no_dock_popup` open nothing.
     pub(crate) fn open_widget_flyout_at(&mut self, id: &str, rc: DipRect) -> bool {
         if self.hover_flyout_open || dynamic_island::is_modal_flyout_active() {
             return false;
@@ -2625,9 +2623,6 @@ impl DockState {
         if crate::widgets::registry::widget_opens_no_dock_popup(id) {
             crate::ui::flyout::set_next_hover_anchor(None);
             return false;
-        }
-        if crate::ui::flyout::opens_island_card(id) {
-            return self.open_island_card_at(id, rc);
         }
         self.open_dock_widget_flyout_at(id, rc)
     }
@@ -2739,34 +2734,6 @@ impl DockState {
         };
         self.hover_flyout_open = false;
         result
-    }
-
-    /// Shows the 1:1 maximized island card of `id` above its dock chip. A card
-    /// control that asks for the full flyout opens it once the card closed.
-    pub(crate) fn open_island_card_at(&mut self, id: &str, rc: DipRect) -> bool {
-        let result = self.with_dock_popup_session(
-            id,
-            rc,
-            |_refresh_chip, refresh_all, ax, ay, edge, runtime, settings, hwnd, is_dark| {
-                crate::ui::flyout::show_island_card_popup(crate::ui::flyout::IslandCardRequest {
-                    widget_id: id,
-                    owner_hwnd: hwnd,
-                    is_dark,
-                    anchor_x_px: ax,
-                    anchor_y_px: ay,
-                    edge,
-                    runtime,
-                    settings,
-                    refresh_chips: refresh_all,
-                })
-            },
-        );
-        let mut changed = result.settings_changed;
-        if let crate::ui::flyout::IslandCardExit::OpenFlyout(target) = result.exit {
-            crate::ui::flyout::set_next_hover_anchor(None);
-            changed |= self.open_dock_widget_flyout_at(&target, rc);
-        }
-        changed
     }
 
     /// Opens the dock's own widget flyout anchored on the dock item `rc`, opening

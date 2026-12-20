@@ -1,11 +1,9 @@
 //! Window-independent core of the expanded Dynamic Island detail card.
 //!
-//! The island and the dock's 1:1 maximized card popup
-//! (`ui::flyout::island_card`) both collect the card content through
-//! [`build_detail_model`] and size it with [`expanded_detail_height`], so the
-//! two windows draw the same `IslandDetailRender` from the same data. Only the
-//! window-local interaction state (hover, press, scroll, selected clock day,
-//! note draft) is passed in by the caller.
+//! Collects card content through [`build_detail_model`] and sizes it with
+//! [`expanded_detail_height`] so layout, rendering, and hit testing share one
+//! snapshot. Only window-local interaction state (hover, press, scroll,
+//! selected clock day, note draft) is passed in by the caller.
 
 use std::fmt::Write as _;
 
@@ -101,26 +99,6 @@ pub(crate) fn expanded_detail_height(
             .unwrap_or_else(|| policy::island_height_dips(true)),
         None => policy::island_height_dips(true),
     }
-}
-
-/// Widgets whose expanded card draws its own header, so the compact chip is
-/// hidden above it (pure form of `DynamicIslandWindow::unified_detail_expanded`).
-pub(crate) fn detail_draws_own_header(widget_id: &str) -> bool {
-    let canonical = registry::canonical_widget_id(widget_id);
-    matches!(canonical, "media" | "clock" | "weather" | "prayer")
-        || widgets::island_quotes::is_quote_page(widget_id)
-        || widgets::LivePlatform::from_widget_id(widget_id).is_some()
-        || widgets::island_productivity::is_productivity_page(widget_id)
-        || is_dev_analytics_widget(widget_id)
-        || widgets::island_system::is_system_widget(canonical)
-}
-
-/// Pack 7 cards lay out every action; generic cards cap them at three.
-pub(crate) fn is_pack7_widget(widget_id: &str) -> bool {
-    matches!(
-        registry::canonical_widget_id(widget_id),
-        "email" | "todo" | "filedrop" | "keyboard" | "screenshot"
-    )
 }
 
 fn media_detail(runtime: &mut WidgetRuntime, inputs: &DetailInputs<'_>) -> IslandMediaDetail {
@@ -457,20 +435,6 @@ pub(crate) fn build_detail_model(
 ) -> DetailModel {
     let quotes = runtime.island_quotes(registry::canonical_widget_id(id), inputs.settings);
     build_model(runtime, id, inputs, quotes)
-}
-
-/// [`build_detail_model`] for the Dock's card popup. Markets is its own Dock widget with its
-/// own quotes, while the Island shows the stock list on that page.
-pub(crate) fn build_dock_detail_model(
-    runtime: &mut WidgetRuntime,
-    id: &str,
-    inputs: &DetailInputs<'_>,
-) -> DetailModel {
-    if registry::canonical_widget_id(id) == "markets" {
-        let quotes = runtime.dock_market_quotes(inputs.settings);
-        return build_model(runtime, id, inputs, Some(quotes));
-    }
-    build_detail_model(runtime, id, inputs)
 }
 
 fn build_model(
