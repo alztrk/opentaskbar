@@ -890,32 +890,40 @@ pub fn is_any_fullscreen_on_monitor(monitor: &MonitorInfo) -> bool {
 }
 
 /// How long one single-pass fullscreen walk answers every dock and the Dynamic
-/// Island on the UI thread.
-pub(crate) const FULLSCREEN_SCAN_CACHE_TTL: Duration = Duration::from_secs(1);
+/// Island on the UI thread when no window-set change invalidates it. Window
+/// create/show/hide/reorder and desktop switches bump
+/// [`opentaskbar_shell::window_events`], so this fallback only covers events
+/// the shell does not deliver.
+pub(crate) const FULLSCREEN_SCAN_FALLBACK_TTL: Duration = Duration::from_secs(5);
 
 /// The last single-pass fullscreen walk, shared by every caller on one thread.
 #[derive(Default)]
 pub struct FullscreenScanCache {
     taken: Option<Instant>,
     tops: FullscreenTops,
+    generation: u64,
 }
 
 impl FullscreenScanCache {
-    /// Returns the cached per-monitor tops, re-running `scan` when `force` is set
-    /// or the cached walk is older than [`FULLSCREEN_SCAN_CACHE_TTL`].
+    /// Returns the cached per-monitor tops, re-running `scan` when `force` is set,
+    /// the shell reported a window-set change (`generation`), or the cached walk
+    /// is older than [`FULLSCREEN_SCAN_FALLBACK_TTL`].
     pub fn tops_with(
         &mut self,
         now: Instant,
         force: bool,
+        generation: u64,
         scan: impl FnOnce() -> FullscreenTops,
     ) -> &[(usize, u32)] {
         let stale = force
+            || self.generation != generation
             || self.taken.is_none_or(|taken| {
-                now.saturating_duration_since(taken) >= FULLSCREEN_SCAN_CACHE_TTL
+                now.saturating_duration_since(taken) >= FULLSCREEN_SCAN_FALLBACK_TTL
             });
         if stale {
             self.tops = scan();
             self.taken = Some(now);
+            self.generation = generation;
         }
         &self.tops
     }
@@ -937,7 +945,12 @@ pub fn is_any_fullscreen_on_monitor_cached(monitor: &MonitorInfo, force_rescan: 
     let found_pid = FULLSCREEN_SCAN_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         fullscreen_pid_on_monitor(
-            cache.tops_with(Instant::now(), force_rescan, scan_fullscreen_tops),
+            cache.tops_with(
+                Instant::now(),
+                force_rescan,
+                opentaskbar_shell::window_events::generation(),
+                scan_fullscreen_tops,
+            ),
             monitor.handle,
         )
     });
@@ -1159,9 +1172,48 @@ pub fn is_screen_capture_overlay_active_foreground() -> bool {
     is_screen_capture_overlay_active(&monitor)
 }
 
+/// Rate floor of the z-order capture scan: a reorder storm must not turn every
+/// mouse move into a full enumeration.
+const CAPTURE_SCAN_MIN_INTERVAL: Duration = Duration::from_millis(250);
+/// Slow fallback for capture overlays that never emit the expected WinEvents.
+const CAPTURE_SCAN_FALLBACK_TTL: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Copy)]
+struct CaptureScanEntry {
+    at: Instant,
+    monitor: usize,
+    generation: u64,
+    found: bool,
+}
+
+/// Cached answer of the last z-order capture scan when it may still be reused.
+///
+/// The 250 ms floor is kept even when the shell reported a change, so event
+/// storms stay bounded exactly like the old fixed TTL; between events the
+/// answer is reused until the slow fallback expires.
+fn capture_scan_cached(
+    entry: Option<CaptureScanEntry>,
+    now: Instant,
+    monitor: usize,
+    generation: u64,
+) -> Option<bool> {
+    let entry = entry?;
+    if entry.monitor != monitor {
+        return None;
+    }
+    let age = now.saturating_duration_since(entry.at);
+    if age < CAPTURE_SCAN_MIN_INTERVAL {
+        return Some(entry.found);
+    }
+    if entry.generation == generation && age < CAPTURE_SCAN_FALLBACK_TTL {
+        return Some(entry.found);
+    }
+    None
+}
+
 thread_local! {
-    /// `(probe time, monitor handle, result)` of the last z-order capture scan.
-    static CAPTURE_SCAN_CACHE: std::cell::RefCell<Option<(std::time::Instant, usize, bool)>> =
+    /// Last z-order capture scan, keyed by monitor and shell change generation.
+    static CAPTURE_SCAN_CACHE: std::cell::RefCell<Option<CaptureScanEntry>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -1180,12 +1232,9 @@ pub fn capture_overlay_present(monitor: &MonitorInfo) -> bool {
         return false;
     }
     let now = std::time::Instant::now();
-    let cached = CAPTURE_SCAN_CACHE.with(|cache| {
-        cache.borrow().as_ref().and_then(|(at, handle, found)| {
-            (*handle == monitor.handle && at.elapsed() < std::time::Duration::from_millis(250))
-                .then_some(*found)
-        })
-    });
+    let generation = opentaskbar_shell::window_events::generation();
+    let cached = CAPTURE_SCAN_CACHE
+        .with(|cache| capture_scan_cached(*cache.borrow(), now, monitor.handle, generation));
     if let Some(found) = cached {
         return found;
     }
@@ -1303,7 +1352,12 @@ pub fn capture_overlay_present(monitor: &MonitorInfo) -> bool {
     }
     let found = scan.found;
     CAPTURE_SCAN_CACHE.with(|cache| {
-        *cache.borrow_mut() = Some((now, monitor.handle, found));
+        *cache.borrow_mut() = Some(CaptureScanEntry {
+            at: now,
+            monitor: monitor.handle,
+            generation,
+            found,
+        });
     });
     found
 }

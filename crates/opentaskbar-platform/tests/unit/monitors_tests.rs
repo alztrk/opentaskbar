@@ -352,29 +352,73 @@ fn single_pass_fullscreen_walk_matches_per_monitor_walks() {
 }
 
 #[test]
-fn fullscreen_scan_cache_is_shared_for_its_ttl_and_forced_rescans_bypass_it() {
+fn fullscreen_scan_cache_is_shared_until_generation_or_fallback_expires() {
     let mut cache = FullscreenScanCache::default();
     let mut scans = 0;
     let start = std::time::Instant::now();
-    let mut scan_at = |cache: &mut FullscreenScanCache, at, force, pid| {
+    let mut scan_at = |cache: &mut FullscreenScanCache, at, force, generation, pid| {
         cache
-            .tops_with(at, force, || {
+            .tops_with(at, force, generation, || {
                 scans += 1;
                 vec![(1, pid)]
             })
             .to_vec()
     };
-    assert_eq!(scan_at(&mut cache, start, false, 7), vec![(1, 7)]);
-    // Every other dock (and the island) inside the TTL reuses the same walk.
-    let inside = start + FULLSCREEN_SCAN_CACHE_TTL / 2;
-    assert_eq!(scan_at(&mut cache, inside, false, 8), vec![(1, 7)]);
+    assert_eq!(scan_at(&mut cache, start, false, 1, 7), vec![(1, 7)]);
+    // Every other dock (and the island) reuses the same walk while the shell is quiet.
+    let inside = start + FULLSCREEN_SCAN_FALLBACK_TTL / 2;
+    assert_eq!(scan_at(&mut cache, inside, false, 1, 8), vec![(1, 7)]);
+    // A window-set change reported by the shell refreshes on the next call.
+    assert_eq!(scan_at(&mut cache, inside, false, 2, 9), vec![(1, 9)]);
     // An explicit recheck refreshes immediately.
-    assert_eq!(scan_at(&mut cache, inside, true, 9), vec![(1, 9)]);
-    // An expired walk is refreshed.
-    let expired = inside + FULLSCREEN_SCAN_CACHE_TTL;
-    assert_eq!(scan_at(&mut cache, expired, false, 0), vec![(1, 0)]);
+    assert_eq!(scan_at(&mut cache, inside, true, 2, 10), vec![(1, 10)]);
+    // The fallback covers events the shell did not deliver.
+    let expired = inside + FULLSCREEN_SCAN_FALLBACK_TTL;
+    assert_eq!(scan_at(&mut cache, expired, false, 2, 0), vec![(1, 0)]);
     let _ = scan_at;
-    assert_eq!(scans, 3);
+    assert_eq!(scans, 4);
+}
+
+#[test]
+fn capture_scan_reuses_its_answer_between_shell_changes_and_rate_limits_storms() {
+    let start = std::time::Instant::now();
+    let entry = |at, generation| {
+        Some(CaptureScanEntry {
+            at,
+            monitor: 1,
+            generation,
+            found: true,
+        })
+    };
+    assert_eq!(capture_scan_cached(None, start, 1, 1), None);
+    // Within the rate floor even a changed window set reuses the answer.
+    assert_eq!(
+        capture_scan_cached(entry(start, 1), start + Duration::from_millis(100), 1, 2),
+        Some(true)
+    );
+    // A quiet shell keeps the answer until the slow fallback expires.
+    let quiet = start + CAPTURE_SCAN_MIN_INTERVAL;
+    assert_eq!(
+        capture_scan_cached(entry(start, 1), quiet, 1, 1),
+        Some(true)
+    );
+    assert_eq!(
+        capture_scan_cached(
+            entry(start, 1),
+            start + CAPTURE_SCAN_FALLBACK_TTL - Duration::from_millis(1),
+            1,
+            1
+        ),
+        Some(true)
+    );
+    assert_eq!(
+        capture_scan_cached(entry(start, 1), start + CAPTURE_SCAN_FALLBACK_TTL, 1, 1),
+        None
+    );
+    // A shell change past the floor scans again.
+    assert_eq!(capture_scan_cached(entry(start, 1), quiet, 1, 2), None);
+    // Another monitor never reuses the entry.
+    assert_eq!(capture_scan_cached(entry(start, 1), quiet, 2, 1), None);
 }
 
 #[test]
