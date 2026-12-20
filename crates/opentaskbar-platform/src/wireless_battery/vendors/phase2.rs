@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use crate::wireless_battery::vendors::*;
 
 pub mod eightbitdo;
+pub mod gamesir;
 pub mod keychron;
 
 // ---------------------------------------------------------------------------
@@ -148,6 +149,9 @@ pub(crate) fn probe_phase2_controllers(
     result.extend(eightbitdo::probe_eightbitdo(
         devices, cancel, policy, budget, seen,
     ));
+    result.extend(gamesir::probe_gamesir(
+        devices, cancel, policy, budget, seen,
+    ));
     result
 }
 
@@ -172,4 +176,5 @@ pub fn append_phase2_diagnostics(
 ) {
     keychron::format_diagnostics(device, probe);
     eightbitdo::format_diagnostics(device, probe);
+    gamesir::format_diagnostics(device, probe);
 }
