@@ -15,6 +15,7 @@ These rules apply to all automated contributors and all changes in this reposito
 - Incremental compilation is disabled in `.cargo/config.toml` (`build.incremental = false`) so one-shot agent builds, tests, checks and clippy runs never grow per-worktree `incremental/` caches. Do not override it with `CARGO_INCREMENTAL=1`.
 - Before removing your worktree, run `cargo clean` while no Cargo build is running so stale `build/` and `deps/` outputs are reclaimed (note: `cargo xtask target gc --yes` only removes `incremental/` caches, which are already disabled). Do not delete another agent's target or incremental cache.
 - Never create temporary files in the repository root. Use ignored directories such as `tmp/`, `.tmp/`, `build/`, `dist/`, `.cache/` or `logs/` as appropriate; follow existing repository conventions.
+- All agents and subagents must store reports, research findings, benchmark outputs, and diagnostic files produced during OpenTaskbar development under the main repository's `.reports/` directory. Do not create scattered report directories outside the repository.
 - Never discard unrelated changes, force-push shared branches, or use destructive cleanup commands. Remove only your own clean worktree after verifying its changes are integrated and cleanup is authorized.
 
 ## Branch, worktree and integration workflow
