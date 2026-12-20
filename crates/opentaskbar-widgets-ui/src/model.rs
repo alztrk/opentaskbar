@@ -958,59 +958,7 @@ impl WidgetRuntime {
     /// A dock's runtime: its own UI state over the process-wide telemetry caches.
     /// [`Self::with_settings`] keeps private caches for previews and tests.
     pub fn with_shared_telemetry(settings: &DockSettings) -> Self {
-        let shared = shared_telemetry();
-        let mut runtime = Self::with_settings(settings);
-        runtime.twitch = Arc::clone(&shared.twitch);
-        runtime.kick = Arc::clone(&shared.kick);
-        runtime.kick_live_update = Arc::clone(&shared.kick_live_update);
-        runtime.weather = Arc::clone(&shared.weather);
-        runtime.weather_extra = Arc::clone(&shared.weather_extra);
-        runtime.currency = Arc::clone(&shared.currency);
-        runtime.currency_pairs = Arc::clone(&shared.currency_pairs);
-        runtime.crypto = Arc::clone(&shared.crypto);
-        runtime.stock_market = Arc::clone(&shared.stock_market);
-        runtime.stock_market_extra = Arc::clone(&shared.stock_market_extra);
-        runtime.git_status = Arc::clone(&shared.git_status);
-        runtime.github_activity = Arc::clone(&shared.github_activity);
-        runtime.email_activity = Arc::clone(&shared.email_activity);
-        runtime.bt_battery = Arc::clone(&shared.bt_battery);
-        runtime.wb_generation = Arc::clone(&shared.wb_generation);
-        runtime.wb_queue = Arc::clone(&shared.wb_queue);
-        runtime.ai_usage = Arc::clone(&shared.ai_usage);
-        runtime.social = Arc::clone(&shared.social);
-        runtime.ai_full = Arc::clone(&shared.ai_full);
-        runtime.ai_full_in_flight = Arc::clone(&shared.ai_full_in_flight);
-        runtime.ai_full_retry_at = Arc::clone(&shared.ai_full_retry_at);
-        runtime.analytics = Arc::clone(&shared.analytics);
-        runtime.analytics_live_update = Arc::clone(&shared.analytics_live_update);
-        runtime.prayer = std::sync::LazyLock::new(|| {
-            Arc::clone(std::sync::LazyLock::force(&shared_telemetry().prayer))
-        });
-        runtime.prayer_extra = std::sync::LazyLock::new(|| {
-            Arc::clone(std::sync::LazyLock::force(&shared_telemetry().prayer_extra))
-        });
-        runtime.markets = std::sync::LazyLock::new(|| {
-            Arc::clone(std::sync::LazyLock::force(&shared_telemetry().markets))
-        });
-        runtime.brightness = Arc::clone(&shared.brightness);
-        runtime.last_brightness_poll = Arc::clone(&shared.last_brightness_poll);
-        runtime.last_wb_poll = Arc::clone(&shared.last_wb_poll);
-        runtime.system_info = Arc::clone(&shared.system_info);
-        runtime.system_info_loading = Arc::clone(&shared.system_info_loading);
-        runtime.stats = shared.stats.clone();
-        runtime.net_shared = Some(Arc::clone(&shared.net));
-        runtime.focus = shared.focus.clone();
-        runtime.focus.mark_process_shared();
-        runtime.sync_focus_mirrors();
-        runtime.awake = awake::AwakeController::with_shared_session(Arc::clone(&shared.awake));
-        let (timer_sync, timers) = TimerSync::with_shared(Arc::clone(&shared.timers));
-        runtime.timer_sync = timer_sync;
-        // Seed the mirrors from live shared state only; the first dock keeps its
-        // settings-derived countdown default until it advances the clock.
-        if let Some(timers) = timers {
-            runtime.apply_timers(timers);
-        }
-        runtime
+        Self::build(settings, Some(shared_telemetry()))
     }
 }
 
@@ -1027,10 +975,15 @@ mod shared_telemetry_tests {
         assert!(Arc::ptr_eq(&first.crypto, &second.crypto));
         assert!(Arc::ptr_eq(&first.wb_queue, &second.wb_queue));
         assert!(Arc::ptr_eq(&first.ai_usage, &second.ai_usage));
+        assert!(Arc::ptr_eq(&first.brightness, &second.brightness));
+        assert!(Arc::ptr_eq(&first.system_info, &second.system_info));
+        assert!(Arc::ptr_eq(&first.bt_battery, &second.bt_battery));
+        assert!(!first.night_light_on);
         // UI state and private runtimes stay independent.
         assert!(!Arc::ptr_eq(&first.stats_top, &second.stats_top));
         let private = WidgetRuntime::with_settings(&settings);
         assert!(!Arc::ptr_eq(&first.weather, &private.weather));
+        assert!(!Arc::ptr_eq(&first.brightness, &private.brightness));
     }
 }
 
@@ -1042,9 +995,30 @@ impl Default for WidgetRuntime {
 
 impl WidgetRuntime {
     pub fn with_settings(settings: &DockSettings) -> Self {
+        Self::build(settings, None)
+    }
+
+    /// Constructs either a shared-telemetry dock runtime (`Some(shared)`) or a
+    /// private preview/test runtime (`None`) without allocating throwaway `Arc`/`Mutex`
+    /// caches that `with_shared_telemetry` previously created and immediately dropped.
+    fn build(settings: &DockSettings, shared: Option<&SharedTelemetry>) -> Self {
         let countdown_default_secs = u64::from(settings.countdown_default_minutes()) * 60;
-        Self {
-            stats: telemetry::SystemStatsSampler::default(),
+        let (focus, awake, timer_sync, timers_seed) = if let Some(s) = shared {
+            let focus = s.focus.clone();
+            focus.mark_process_shared();
+            let awake = awake::AwakeController::with_shared_session(Arc::clone(&s.awake));
+            let (timer_sync, timers) = TimerSync::with_shared(Arc::clone(&s.timers));
+            (focus, awake, timer_sync, timers)
+        } else {
+            (
+                SharedFocusSession::default(),
+                awake::AwakeController::default(),
+                TimerSync::default(),
+                None,
+            )
+        };
+        let mut runtime = Self {
+            stats: shared.map_or_else(telemetry::SystemStatsSampler::default, |s| s.stats.clone()),
             net: telemetry::NetSpeedSampler::default(),
             cpu_pct: 0,
             ram_pct: 0,
@@ -1073,10 +1047,14 @@ impl WidgetRuntime {
             bt_width: 78.0,
             prayer_width: 152.0,
             brightness_width: brightness_width_dips(settings.brightness_show_percent()),
-            brightness: Arc::new(brightness::BrightnessController::new()),
+            brightness: shared.map_or_else(
+                || Arc::new(brightness::BrightnessController::new()),
+                |s| Arc::clone(&s.brightness),
+            ),
             brightness_live_update: Arc::new(Mutex::new(None)),
             brightness_wheel_remainder: 0,
-            last_brightness_poll: Arc::default(),
+            last_brightness_poll: shared
+                .map_or_else(Arc::default, |s| Arc::clone(&s.last_brightness_poll)),
             net_down_history: VecDeque::new(),
             net_up_history: VecDeque::new(),
             flyout_samples_widget: None,
@@ -1100,17 +1078,17 @@ impl WidgetRuntime {
             countdown_remaining_secs: countdown_default_secs,
             countdown_duration_draft: None,
             countdown_duration_invalid: false,
-            focus: SharedFocusSession::default(),
-            awake: awake::AwakeController::default(),
+            focus,
+            awake,
             focus_running: false,
             focus_preset_mins: 25,
             focus_remaining_secs: 25 * 60,
             focus_completed: 0,
-            twitch: Arc::new(Mutex::new(telemetry::TwitchCache::default())),
-            kick: Arc::new(Mutex::new(telemetry::KickCache::default())),
-            kick_live_update: Arc::new(Mutex::new(None)),
-            weather: Arc::new(Mutex::new(telemetry::WeatherCache::default())),
-            weather_extra: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            twitch: shared.map_or_else(Arc::default, |s| Arc::clone(&s.twitch)),
+            kick: shared.map_or_else(Arc::default, |s| Arc::clone(&s.kick)),
+            kick_live_update: shared.map_or_else(Arc::default, |s| Arc::clone(&s.kick_live_update)),
+            weather: shared.map_or_else(Arc::default, |s| Arc::clone(&s.weather)),
+            weather_extra: shared.map_or_else(Arc::default, |s| Arc::clone(&s.weather_extra)),
             weather_extra_retry: std::collections::HashMap::new(),
             weather_last_city: String::new(),
             weather_fail_count: 0,
@@ -1119,45 +1097,66 @@ impl WidgetRuntime {
             weather_route: None,
             weather_route_sampled: false,
             weather_retry_at: None,
-            currency: Arc::new(Mutex::new(telemetry::CurrencyCache::default())),
-            currency_pairs: Arc::new(Mutex::new(telemetry::CurrencyPairCaches::default())),
-            crypto: Arc::new(Mutex::new(telemetry::CryptoCache::default())),
+            currency: shared.map_or_else(Arc::default, |s| Arc::clone(&s.currency)),
+            currency_pairs: shared.map_or_else(Arc::default, |s| Arc::clone(&s.currency_pairs)),
+            crypto: shared.map_or_else(Arc::default, |s| Arc::clone(&s.crypto)),
             converter_amount: 100.0,
             converter_base: 0,
-            stock_market: Arc::new(Mutex::new(telemetry::StockMarketCache::default())),
-            stock_market_extra: Arc::new(Mutex::new(telemetry::StockMarketCaches::default())),
-            git_status: Arc::new(Mutex::new(telemetry::GitStatusCache::default())),
+            stock_market: shared.map_or_else(Arc::default, |s| Arc::clone(&s.stock_market)),
+            stock_market_extra: shared
+                .map_or_else(Arc::default, |s| Arc::clone(&s.stock_market_extra)),
+            git_status: shared.map_or_else(Arc::default, |s| Arc::clone(&s.git_status)),
             git_status_extra: Vec::new(),
-            github_activity: Arc::new(Mutex::new(telemetry::GitHubActivityCache::default())),
+            github_activity: shared.map_or_else(Arc::default, |s| Arc::clone(&s.github_activity)),
             github_activity_extra: Vec::new(),
             github_activity_alert_repository: None,
             github_activity_alert_account: None,
             github_activity_alert_credential_revision: None,
             github_activity_alert_review_count: None,
-            email_activity: Arc::new(Mutex::new(telemetry::EmailActivityCache::default())),
-            prayer: std::sync::LazyLock::new(Default::default),
-            prayer_extra: std::sync::LazyLock::new(Default::default),
+            email_activity: shared.map_or_else(Arc::default, |s| Arc::clone(&s.email_activity)),
+            prayer: if shared.is_some() {
+                std::sync::LazyLock::new(|| {
+                    Arc::clone(std::sync::LazyLock::force(&shared_telemetry().prayer))
+                })
+            } else {
+                std::sync::LazyLock::new(Default::default)
+            },
+            prayer_extra: if shared.is_some() {
+                std::sync::LazyLock::new(|| {
+                    Arc::clone(std::sync::LazyLock::force(&shared_telemetry().prayer_extra))
+                })
+            } else {
+                std::sync::LazyLock::new(Default::default)
+            },
             prayer_extra_retry: std::collections::HashMap::new(),
             prayer_live_update: std::sync::LazyLock::new(Default::default),
             prayer_last_key: None,
             pending_prayer_reminder: None,
             prayer_retry_at: None,
-            markets: std::sync::LazyLock::new(Default::default),
+            markets: if shared.is_some() {
+                std::sync::LazyLock::new(|| {
+                    Arc::clone(std::sync::LazyLock::force(&shared_telemetry().markets))
+                })
+            } else {
+                std::sync::LazyLock::new(Default::default)
+            },
             markets_live_update: std::sync::LazyLock::new(Default::default),
-            bt_battery: Arc::new(Mutex::new(telemetry::BluetoothBatteryCache::default())),
+            bt_battery: shared.map_or_else(Arc::default, |s| Arc::clone(&s.bt_battery)),
             bt_summary_pairs: Mutex::new(None),
-            wb_generation: Arc::new(AtomicU64::new(0)),
-            wb_queue: Arc::new(Mutex::new(WirelessRefreshQueue::default())),
-            last_wb_poll: Arc::default(),
+            wb_generation: shared.map_or_else(Arc::default, |s| Arc::clone(&s.wb_generation)),
+            wb_queue: shared.map_or_else(Arc::default, |s| Arc::clone(&s.wb_queue)),
+            last_wb_poll: shared.map_or_else(Arc::default, |s| Arc::clone(&s.last_wb_poll)),
             notified_low_bt: HashSet::new(),
-            net_shared: None,
-            ai_usage: Arc::new(Mutex::new(telemetry::AiUsageCache::default())),
-            social: Arc::new(Mutex::new(telemetry::SocialCache::default())),
-            ai_full: Arc::new(Mutex::new(HashMap::new())),
-            ai_full_in_flight: Arc::new(Mutex::new(AiFullFlightState::default())),
-            ai_full_retry_at: Arc::new(Mutex::new(HashMap::new())),
-            analytics: Arc::new(Mutex::new(telemetry::AnalyticsCache::default())),
-            analytics_live_update: Arc::new(Mutex::new(None)),
+            net_shared: shared.map(|s| Arc::clone(&s.net)),
+            ai_usage: shared.map_or_else(Arc::default, |s| Arc::clone(&s.ai_usage)),
+            social: shared.map_or_else(Arc::default, |s| Arc::clone(&s.social)),
+            ai_full: shared.map_or_else(Arc::default, |s| Arc::clone(&s.ai_full)),
+            ai_full_in_flight: shared
+                .map_or_else(Arc::default, |s| Arc::clone(&s.ai_full_in_flight)),
+            ai_full_retry_at: shared.map_or_else(Arc::default, |s| Arc::clone(&s.ai_full_retry_at)),
+            analytics: shared.map_or_else(Arc::default, |s| Arc::clone(&s.analytics)),
+            analytics_live_update: shared
+                .map_or_else(Arc::default, |s| Arc::clone(&s.analytics_live_update)),
             media_session: initial_media_session(),
             media_palette: Mutex::new(media_ambient::AmbientPaletteCache::default()),
             media_timeline: MediaTimeline::default(),
@@ -1169,13 +1168,16 @@ impl WidgetRuntime {
             poll_snapshot: WidgetPollSnapshot::default(),
             local_widget_store: Mutex::new(super::local_widgets::LocalWidgetStore::default()),
             reminders: super::reminders::ReminderService::default(),
-            system_info: Arc::new(Mutex::new(None)),
-            system_info_loading: Arc::new(AtomicBool::new(false)),
+            system_info: shared.map_or_else(Arc::default, |s| Arc::clone(&s.system_info)),
+            system_info_loading: shared
+                .map_or_else(Arc::default, |s| Arc::clone(&s.system_info_loading)),
             shutdown_timer: super::shutdown_timer::ShutdownTimer::default(),
             sticky_notes: super::sticky_notes::NoteService::default(),
             net_monitor: NetMonitorClient::default(),
             hover: WidgetHoverCoordinator::new(),
-            night_light_on: telemetry::read_night_light().unwrap_or(false),
+            // Read lazily by `tick()` only when `quicksettings` is enabled so startup
+            // never hits the registry for an unused widget.
+            night_light_on: false,
             wifi_on: false,
             bluetooth_on: false,
             radio_loading: true,
@@ -1200,8 +1202,17 @@ impl WidgetRuntime {
             worldclock_active_id: None,
             release_mask: None,
             release_fingerprint: None,
-            timer_sync: TimerSync::default(),
+            timer_sync,
+        };
+        if shared.is_some() {
+            runtime.sync_focus_mirrors();
+            // Seed the mirrors from live shared state only; the first dock keeps its
+            // settings-derived countdown default until it advances the clock.
+            if let Some(timers) = timers_seed {
+                runtime.apply_timers(timers);
+            }
         }
+        runtime
     }
 
     pub fn sync_countdown_default(&mut self, settings: &DockSettings) {
