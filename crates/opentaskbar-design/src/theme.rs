@@ -378,6 +378,8 @@ impl ThemeSnapshot {
     /// snapshot handed to GPUI/DComp consumers via `ThemeManager::materials`.
     /// Uses [`Self::brush`] so `DockBackgroundMode = None` is reflected here too.
     fn editor_tokens(&self) -> TokenMap {
+        #[cfg(test)]
+        test_counters::record_derivation();
         super::tokens::EDITOR_TOKENS
             .iter()
             .map(|token| (token.key.to_owned(), self.brush(token.key)))
@@ -1171,11 +1173,58 @@ impl ThemeState {
 }
 
 fn lock() -> std::sync::MutexGuard<'static, ThemeState> {
+    #[cfg(test)]
+    test_counters::record_lock();
     static STATE: std::sync::LazyLock<Mutex<ThemeState>> =
         std::sync::LazyLock::new(|| Mutex::new(ThemeState::default()));
     STATE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Test-only call counters used to prove the optimization workstreams.
+///
+/// Thread-local so parallel tests cannot pollute each other. Compiled only for
+/// tests: nothing here exists in a release build.
+#[cfg(test)]
+pub(crate) mod test_counters {
+    use std::cell::Cell;
+
+    thread_local! {
+        static LOCKS: Cell<usize> = const { Cell::new(0) };
+        static DERIVATIONS: Cell<usize> = const { Cell::new(0) };
+        static MATERIAL_CLONES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(crate) fn reset() {
+        LOCKS.with(|c| c.set(0));
+        DERIVATIONS.with(|c| c.set(0));
+        MATERIAL_CLONES.with(|c| c.set(0));
+    }
+
+    pub(crate) fn record_lock() {
+        LOCKS.with(|c| c.set(c.get() + 1));
+    }
+
+    pub(crate) fn record_derivation() {
+        DERIVATIONS.with(|c| c.set(c.get() + 1));
+    }
+
+    pub(crate) fn record_material_clone() {
+        MATERIAL_CLONES.with(|c| c.set(c.get() + 1));
+    }
+
+    pub(crate) fn locks() -> usize {
+        LOCKS.with(Cell::get)
+    }
+
+    pub(crate) fn derivations() -> usize {
+        DERIVATIONS.with(Cell::get)
+    }
+
+    pub(crate) fn material_clones() -> usize {
+        MATERIAL_CLONES.with(Cell::get)
+    }
 }
 
 fn subscribers() -> &'static Mutex<Vec<Sender<ThemeChangedEvent>>> {
@@ -1555,6 +1604,8 @@ impl ThemeManager {
 
     /// Materials produced for a surface by the latest rebuild.
     pub fn materials(kind: SurfaceKind) -> SurfaceMaterials {
+        #[cfg(test)]
+        test_counters::record_material_clone();
         let now = std::time::Instant::now();
         lock().presented(now, |from, to, t| {
             let from = from.generated.get(&kind).cloned().unwrap_or_default();

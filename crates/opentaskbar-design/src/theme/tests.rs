@@ -449,3 +449,26 @@ fn sync_from_settings_loads_all_built_in_themes_and_clears_back_to_default() {
     let restored = crate::active_palette(true);
     assert_eq!(restored, baseline);
 }
+
+#[test]
+fn theme_read_path_is_instrumented() {
+    let _guard = theme_test_guard();
+    sync_from_settings(&DockSettings::default());
+    test_counters::reset();
+    let _ = crate::active_palette(true);
+    assert!(test_counters::locks() > 0, "palette reads must be counted");
+    let _ = ThemeManager::materials(SurfaceKind::Dock);
+    assert!(
+        test_counters::material_clones() > 0,
+        "material reads must be counted"
+    );
+    test_counters::reset();
+    sync_from_settings(&DockSettings {
+        theme: AppTheme::Light,
+        ..DockSettings::default()
+    });
+    assert!(
+        test_counters::derivations() > 0,
+        "snapshot derivation must be counted"
+    );
+}

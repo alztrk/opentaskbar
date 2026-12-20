@@ -50,6 +50,35 @@ fn synthetic_thumb(top: (u8, u8, u8), bottom: (u8, u8, u8)) -> Arc<FlyoutIcon> {
     })
 }
 
+/// FNV-1a 64-bit: a dependency-free deterministic hash for golden comparisons.
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+fn render_hash(width: u32, height: u32, bgra: &[u8]) -> u64 {
+    fnv1a64(bgra) ^ ((u64::from(width) << 32) | u64::from(height))
+}
+
+/// Golden hashes recorded from the unmodified renderer at the baseline commit.
+/// A mismatch means a protected flyout pixel changed.
+const GOLDEN_HASHES: &[(&str, u64)] = &[
+    ("01-quicksettings-dark", 0xd54639329a266835),
+    ("01-quicksettings-light", 0x3e9068049081091b),
+    ("02-quicknetworkwifi-dark", 0x74ee4f939548235a),
+    ("02-quicknetworkwifi-expanded-dark", 0xedb5839d0ff3937f),
+    ("03-quicknetworkbt-dark", 0x039cfe6baa650e51),
+    ("04-audio-dark", 0x8742a89309118723),
+    ("05-clipboardhistory-dark", 0xe34bf0a99178429d),
+    ("05-clipboardhistory-preview-dark", 0x872e73e058c953d4),
+    ("06-filedrop-empty-dark", 0xfc524859f575855c),
+    ("06-filedrop-dark", 0xe8066f0313faf146),
+];
+
 fn render_and_maybe_dump(name: &str, spec: &FlyoutSpec, is_dark: bool) -> Result<(), String> {
     let dump_dir = std::env::var("OPENTASKBAR_DUMP_FLYOUTS_C")
         .ok()
@@ -62,6 +91,15 @@ fn render_and_maybe_dump(name: &str, spec: &FlyoutSpec, is_dark: bool) -> Result
     assert_ne!(h, 0);
     assert_eq!(bgra.len(), (w * h * 4) as usize);
     assert!(bgra.iter().any(|&b| b != 0), "blank surface for {name}");
+
+    let hash = render_hash(w, h, &bgra);
+    match GOLDEN_HASHES.iter().find(|(golden, _)| *golden == name) {
+        Some((_, expected)) => assert_eq!(
+            hash, *expected,
+            "golden render changed for {name}: protected flyout pixels differ"
+        ),
+        None => println!("GOLDEN {name} {hash:#018x}"),
+    }
 
     if let Some(dir) = dump_dir {
         let out_dir = PathBuf::from(dir);

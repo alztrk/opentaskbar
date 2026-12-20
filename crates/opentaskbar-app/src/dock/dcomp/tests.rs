@@ -672,3 +672,104 @@ fn count_chips_match_exact_measured_directwrite_width_and_equal_padding() {
         );
     }
 }
+
+/// Deterministic pixel hashes of representative dock chips.
+///
+/// The painter is protected: any change to its pixels must show up here. The
+/// expected values are recorded from the unmodified renderer at the baseline
+/// commit; update them only for an approved visual change.
+#[test]
+fn dock_chip_paint_golden_hashes() {
+    fn fnv1a64(bytes: &[u8]) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        hash
+    }
+
+    const GOLDEN: &[(&str, u64)] = &[
+        ("dev-pill-star", 0x95b222b4dee70d02),
+        ("pr-issues", 0xce80e6ec4a10cbf7),
+        ("audio", 0x24632d9820ddc07c),
+        ("twitch", 0x4f9a84e55b01aa60),
+    ];
+
+    let engine = DcompEngine::for_previews().expect("DcompEngine::for_previews");
+    let specs: [(&str, WidgetChipSpec, ChipChrome); 4] = [
+        (
+            "dev-pill-star",
+            WidgetChipSpec::IslandDevPill {
+                icon: crate::widgets::IslandDevIcon::Star,
+                primary: "728".to_owned(),
+                secondary: None,
+                secondary_icon: None,
+                secondary_positive: false,
+                primary_mono: false,
+                progress: None,
+                heatmap_strip: None,
+            },
+            ChipChrome::Bare,
+        ),
+        (
+            "pr-issues",
+            WidgetChipSpec::GitHubPrIssues {
+                prs: "10".to_owned(),
+                issues: "100".to_owned(),
+                available: true,
+                issues_muted: false,
+            },
+            ChipChrome::FrostedPill,
+        ),
+        (
+            "audio",
+            WidgetChipSpec::Audio {
+                volume: 67,
+                muted: false,
+            },
+            ChipChrome::Card,
+        ),
+        (
+            "twitch",
+            WidgetChipSpec::Twitch {
+                live_count: 0,
+                configured: true,
+                label: "10".to_owned(),
+                live: None,
+            },
+            ChipChrome::Glass,
+        ),
+    ];
+    for (name, spec, chrome) in specs {
+        let width = engine
+            .dock_count_chip_width(&spec)
+            .expect("chip width for golden render");
+        let image = engine
+            .paint_widget_chip_surface(
+                &spec,
+                width,
+                38.0,
+                2.0,
+                true,
+                WidgetInteraction::Idle,
+                None,
+                1.0,
+                chrome,
+                &opentaskbar_ui::chip_spec::ChipPaintData::Live,
+                |engine, width, height, paint| {
+                    engine.preview_pixels(width, height, &mut |dc| paint(dc))
+                },
+            )
+            .expect("paint chip for golden render");
+        let mut hash = fnv1a64(image.as_raw());
+        hash ^= (u64::from(image.width()) << 32) | u64::from(image.height());
+        match GOLDEN.iter().find(|(golden, _)| *golden == name) {
+            Some((_, expected)) => assert_eq!(
+                hash, *expected,
+                "golden chip render changed for {name}: protected pixels differ"
+            ),
+            None => println!("GOLDEN {name} {hash:#018x}"),
+        }
+    }
+}
