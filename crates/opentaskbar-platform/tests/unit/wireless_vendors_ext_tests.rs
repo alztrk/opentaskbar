@@ -536,14 +536,38 @@ fn glorious_mouse_and_gmmk_feature_reports_parse() {
     reply[6] = 0x82;
     assert!(parse_glorious_reply(&reply, GLORIOUS_VID_SINOWEALTH, 0x2016, "gl:1", "").is_none());
 
+    // GMMK 3 (320F:5088) requires GMMK/Glorious product string (Bug GL1); EVision / empty rejected
+    assert!(!is_glorious_keyboard(GLORIOUS_VID_GMMK, 0x5088, ""));
+    assert!(!is_glorious_keyboard(
+        GLORIOUS_VID_GMMK,
+        0x5088,
+        "ATK V75X 2.4G Dongle"
+    ));
+    assert!(!is_glorious_device(
+        GLORIOUS_VID_GMMK,
+        0x5088,
+        "ATK V75X 2.4G Dongle"
+    ));
+    assert!(is_glorious_keyboard(
+        GLORIOUS_VID_GMMK,
+        0x5088,
+        "Glorious GMMK 3 Wireless"
+    ));
+
     // GMMK Wireless keyboard reply
     let mut gmmk = vec![0u8; 65];
     gmmk[1] = 0x04;
     gmmk[2] = 0x02;
     gmmk[3] = 88;
     gmmk[4] = 0;
-    let kbd =
-        parse_glorious_reply(&gmmk, GLORIOUS_VID_GMMK, 0x5088, "gl:kbd", "").expect("GMMK 3 reply");
+    let kbd = parse_glorious_reply(
+        &gmmk,
+        GLORIOUS_VID_GMMK,
+        0x5088,
+        "gl:kbd",
+        "Glorious GMMK 3 Wireless",
+    )
+    .expect("GMMK 3 reply");
     assert_eq!(kbd.device_kind, WirelessDeviceKind::Keyboard);
     assert_eq!(kbd.source, BatterySource::Keyboard24gHid);
     assert_eq!(kbd.level, 88);
@@ -883,8 +907,12 @@ fn wlmouse_feature_reports_and_models_parse_cleanly() {
 
 #[test]
 fn nuphy_and_expanded_mouse_keyboard_support_work_cleanly() {
+    assert_eq!(nuphy_model_name(0x3245), "NuPhy Air75 V2");
     assert_eq!(nuphy_model_name(0x3246), "NuPhy Air75 V2");
-    assert_eq!(nuphy_model_name(0x3247), "NuPhy Halo75 V2");
+    assert_eq!(nuphy_model_name(0x32F5), "NuPhy Halo75 V2");
+    assert_eq!(nuphy_model_name(0x3247), "NuPhy Halo96 V2");
+    assert_eq!(nuphy_model_name(0x2620), "NuPhy Kick75 IO");
+    assert_eq!(nuphy_model_name(0xA011), "NuPhy WH80");
     assert_eq!(vendor_token_for_vid(NUPHY_VID), Some("nuphy"));
     assert_eq!(vendor_token_for_vid(PULSAR_VID), Some("pulsar"));
     assert_eq!(vendor_token_for_vid(LAMZU_VID_V2), Some("lamzu"));
@@ -895,10 +923,14 @@ fn nuphy_and_expanded_mouse_keyboard_support_work_cleanly() {
     assert_eq!(req.len(), 65);
     assert_eq!(&req[..7], &[0x00, 0x55, 0x05, 0x00, 0x21, 0x01, 0x20]);
 
+    // Bug K3: valid NuPhyIO reply includes echo [01, 20, 00, 00] and checksum at payload[3]
     let mut reply = vec![0u8; 65];
     reply[1] = 0xAA;
     reply[2] = 0x05;
+    reply[3] = 0x00;
+    reply[5..9].copy_from_slice(&[0x01, 0x20, 0x00, 0x00]);
     reply[9] = 0x80 | 0x49; // 73% (0x49) + charging bit
+    reply[4] = reply[5..65].iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
     assert!(is_valid_nuphy_reply(&reply));
     let parsed = parse_nuphy_reply(&reply, 0x3246, "np:1", "").expect("NuPhy Air75 V2");
     assert_eq!(parsed.name, "NuPhy Air75 V2");
@@ -907,10 +939,15 @@ fn nuphy_and_expanded_mouse_keyboard_support_work_cleanly() {
     assert_eq!(parsed.device_kind, WirelessDeviceKind::Keyboard);
     assert_eq!(parsed.source, BatterySource::Keyboard24gHid);
 
-    // Reject 0% non-charging and >100%.
+    // Reject bad checksum, missing echo, 0% non-charging, and >100%.
+    let mut bad_chk = reply.clone();
+    bad_chk[4] ^= 0x01;
+    assert!(!is_valid_nuphy_reply(&bad_chk));
     reply[9] = 0;
+    reply[4] = reply[5..65].iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
     assert!(parse_nuphy_reply(&reply, 0x3246, "np:1", "").is_none());
     reply[9] = 105;
+    reply[4] = reply[5..65].iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
     assert!(parse_nuphy_reply(&reply, 0x3246, "np:1", "").is_none());
 
     // Expanded VID/PID and name classification for mice & keyboards.

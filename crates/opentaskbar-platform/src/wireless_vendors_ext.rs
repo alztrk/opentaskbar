@@ -1086,20 +1086,30 @@ pub fn glorious_model_name(vid: u16, pid: u16) -> Option<&'static str> {
         (GLORIOUS_VID_PIXART, 0x823A) => Some("Glorious Model O- Wireless"),
         (GLORIOUS_VID_PIXART, 0x824A) => Some("Glorious Model I 2 Wireless"),
         (GLORIOUS_VID_GMMK, 0x5044 | 0x5046) => Some("Glorious GMMK PRO Wireless"),
-        (GLORIOUS_VID_GMMK, 0x5088 | 0x5092) => Some("Glorious GMMK 3 Wireless"),
+        // 0x5088 is shared with incompatible EVision keyboards (Bug GL1); only claim 0x5092 unconditionally.
+        (GLORIOUS_VID_GMMK, 0x5092) => Some("Glorious GMMK 3 Wireless"),
         _ => None,
     }
 }
 
 pub fn is_glorious_keyboard(vid: u16, pid: u16, product: &str) -> bool {
-    if vid == GLORIOUS_VID_GMMK && glorious_model_name(vid, pid).is_some() {
+    if vid != GLORIOUS_VID_GMMK {
+        return false;
+    }
+    if pid == 0x5088 {
+        let lower = product.to_ascii_lowercase();
+        return lower.contains("gmmk") || lower.contains("glorious");
+    }
+    if glorious_model_name(vid, pid).is_some() {
         return true;
     }
-    let lower = product.to_ascii_lowercase();
-    vid == GLORIOUS_VID_GMMK && lower.contains("gmmk")
+    product.to_ascii_lowercase().contains("gmmk")
 }
 
 pub fn is_glorious_device(vid: u16, pid: u16, product: &str) -> bool {
+    if vid == GLORIOUS_VID_GMMK && pid == 0x5088 {
+        return is_glorious_keyboard(vid, pid, product);
+    }
     if glorious_model_name(vid, pid).is_some() {
         return true;
     }
@@ -1756,10 +1766,11 @@ pub fn parse_wlmouse_reply(raw: &[u8], pid: u16, id: &str, name: &str) -> Option
 
 pub fn nuphy_model_name(pid: u16) -> &'static str {
     match pid {
-        0x3246 => "NuPhy Air75 V2",
-        0x3247 => "NuPhy Halo75 V2",
-        0x324A => "NuPhy Air Wireless Keyboard",
-        0xA011 => "NuPhyIO Wireless Keyboard",
+        0x3245 | 0x3246 => "NuPhy Air75 V2",
+        0x32F5 => "NuPhy Halo75 V2",
+        0x3247 => "NuPhy Halo96 V2",
+        0x2620 => "NuPhy Kick75 IO",
+        0x324A | 0xA011 => "NuPhy WH80",
         _ => "NuPhy Wireless Keyboard",
     }
 }
@@ -1779,16 +1790,29 @@ pub fn build_nuphy_request(report_len: usize) -> Vec<u8> {
 }
 
 fn nuphy_payload(raw: &[u8]) -> &[u8] {
-    if raw.len() >= 10 && raw[0] == 0x00 && raw[1] == 0xAA {
+    if raw.len() >= 65 && raw[0] == 0x00 && raw[1] == 0xAA {
         &raw[1..]
     } else {
         raw
     }
 }
 
+/// Validates a 64-byte NuPhyIO reply (Bug K3): requires header `AA 05 00`,
+/// checksum `payload[3] == sum(payload[4..64]) & 0xFF`, and echo `payload[4..8] == [01, 20, 00, 00]`.
 pub fn is_valid_nuphy_reply(raw: &[u8]) -> bool {
     let payload = nuphy_payload(raw);
-    payload.len() >= 9 && payload[0] == 0xAA && payload[1] == 0x05
+    if payload.len() < 64
+        || payload[0] != 0xAA
+        || payload[1] != 0x05
+        || payload[2] != 0x00
+        || payload[4..8] != [0x01, 0x20, 0x00, 0x00]
+    {
+        return false;
+    }
+    let expected = payload[4..64]
+        .iter()
+        .fold(0u8, |acc, &b| acc.wrapping_add(b));
+    payload[3] == expected
 }
 
 /// Parses a NuPhy `AA 05 ...` 64/65-byte battery reply.
@@ -2131,7 +2155,7 @@ pub fn classify_wireless_device_kind(
                 return WirelessDeviceKind::Gamepad;
             }
             // SteelSeries Apex Pro Wireless keyboards
-            (0x1038, 0x1624 | 0x1626 | 0x162C | 0x162E | 0x1630) => {
+            (0x1038, 0x1624 | 0x1626 | 0x162C | 0x162E | 0x1630 | 0x1632) => {
                 return WirelessDeviceKind::Keyboard;
             }
             // SteelSeries Aerox / Prime / Rival wireless mice
@@ -2184,12 +2208,12 @@ pub fn classify_wireless_device_kind(
                 0xC088 | 0xC08B | 0xC08D | 0xC094 | 0xC096 | 0xC09B | 0xC09C | 0xB023 | 0xB028
                 | 0xB034 | 0xB037,
             ) => return WirelessDeviceKind::Mouse,
-            // 2.4G keyboards (AULA, Weikav, Royal Kludge, Compx FA09, MonsGeek, Akko)
-            (0x258A, 0x010C | 0x013C | 0x0152 | 0x00B5)
-            | (0x3554, 0xFA09)
-            | (0x3151, 0x4011 | 0x4015) => return WirelessDeviceKind::Keyboard,
-            // Glorious GMMK keyboards vs mice
-            (GLORIOUS_VID_GMMK, 0x5044 | 0x5046 | 0x5088 | 0x5092) => {
+            // 2.4G keyboards (AULA, Weikav, Royal Kludge, MonsGeek, Akko; 3554:FA09 17B can be a CompX mouse)
+            (0x258A, 0x010C | 0x013C | 0x0152 | 0x00B5) | (0x3151, 0x4011 | 0x4015) => {
+                return WirelessDeviceKind::Keyboard;
+            }
+            // Glorious GMMK keyboards vs mice (320F:5088 requires GMMK/Glorious product string, Bug GL1)
+            (GLORIOUS_VID_GMMK, 0x5044 | 0x5046 | 0x5092) => {
                 return WirelessDeviceKind::Keyboard;
             }
             (GLORIOUS_VID_SINOWEALTH, 0x2011..=0x2022)

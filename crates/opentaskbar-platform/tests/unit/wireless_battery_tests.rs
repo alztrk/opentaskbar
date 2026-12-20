@@ -179,8 +179,10 @@ fn device_id_normalizes_serial_and_falls_back_to_path_hash() {
 fn wired_device_name_filter() {
     assert!(is_ignored_wired_device(""));
     assert!(is_ignored_wired_device("  Wraith W75 Keyboard  "));
-    assert!(is_ignored_wired_device("HyperX Cloud II Wired"));
     assert!(is_ignored_wired_device("Wraith W75 Wireless Headset"));
+    // Bug G1: USB-cabled wireless mice/keyboards often carry "Wired" while charging and must not be dropped.
+    assert!(!is_ignored_wired_device("Razer Viper V3 Pro Wired"));
+    assert!(!is_ignored_wired_device("ROG Azoth Wired"));
     assert!(!is_ignored_wired_device("Xbox Wireless Controller"));
     let wired = reading(
         "hid:2E3C:C368:1".into(),
