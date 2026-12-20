@@ -1656,9 +1656,9 @@ pub(crate) fn wireless_battery_header_rects(
         WirelessFlyoutView::Detail(_) => detail_hide_btn.left,
     };
     let bt_settings_btn = rect_i32(pad - s(3.0), top, pad + s(21.0), bot);
-    let back_w = (s(30.0)
+    let back_w = (s(46.0)
         + (estimate_button_label_width_dips(&panel.back_label, false) * dpi).round() as i32)
-        .clamp(s(76.0), (actions_left - pad - s(8.0)).max(s(76.0)));
+        .clamp(s(100.0), (actions_left - pad - s(8.0)).max(s(100.0)));
     let back_btn = rect_i32(pad - s(4.0), top, pad - s(4.0) + back_w, bot);
     WirelessHeaderRects {
         header_rect: rect_i32(pad, top, right, bot),

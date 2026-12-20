@@ -538,6 +538,50 @@ pub fn build_wireless_battery_flyout(
             undo_label: loc::t("WirelessBatteryUndo"),
         });
 
+    let mut chart_labels = localized_chart_labels();
+    if let WirelessFlyoutView::Detail(index) = view {
+        let device = &devices[index];
+        let (name, history, forecast, reason) = device
+            .earbuds
+            .as_ref()
+            .and_then(|parts| parts.get(session.selected_earbud_part))
+            .map_or(
+                (
+                    &device.accessible_name,
+                    &device.history,
+                    &device.forecast,
+                    &device.no_forecast_reason,
+                ),
+                |part| {
+                    (
+                        &part.accessible_name,
+                        &part.history,
+                        &part.forecast,
+                        &part.no_forecast_reason,
+                    )
+                },
+            );
+        let mut values = vec![chart_labels.chart_accessible_name.clone(), name.clone()];
+        for (label, level) in [
+            (&chart_labels.axis_start, history[0]),
+            (&chart_labels.axis_now, history[24]),
+            (
+                &chart_labels.axis_end,
+                forecast.as_ref().and_then(|points| points[24]),
+            ),
+        ] {
+            if let Some(pct) = level {
+                values.push(format!(
+                    "{label} {}",
+                    opentaskbar_ui::chip_spec::format_percent(u32::from(pct))
+                ));
+            }
+        }
+        if !reason.is_empty() {
+            values.push(reason.clone());
+        }
+        chart_labels.chart_accessible_name = values.join(", ");
+    }
     let panel = WirelessBatteryPanelSpec {
         header_title: loc::t("WirelessBatteryFlyoutTitle"),
         header_pill,
@@ -556,7 +600,7 @@ pub fn build_wireless_battery_flyout(
         settings_accessible_name: loc::t("WidgetSettings"),
         hide_accessible_name: loc::t("WirelessBatteryHideDevice"),
         toast,
-        chart_labels: localized_chart_labels(),
+        chart_labels,
         initial_hover_index: None,
     };
 

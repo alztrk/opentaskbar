@@ -675,8 +675,8 @@ impl FlyoutState<'_> {
                     if let Some(anim) = self.wireless_battery_anim.as_mut() {
                         let cur = anim.chart_hover_idx.unwrap_or(24);
                         let next = match key {
-                            VK_LEFT => cur.saturating_sub(2),
-                            VK_RIGHT => (cur + 2).min(48),
+                            VK_LEFT => cur.saturating_sub(1),
+                            VK_RIGHT => (cur + 1).min(48),
                             VK_HOME => 0,
                             VK_END => 48,
                             _ => cur,
