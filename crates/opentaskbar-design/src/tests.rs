@@ -50,6 +50,12 @@ fn remaining_quota_and_low_capacity_colors() {
 }
 
 #[test]
+fn selected_foreground_reuses_widget_blue() {
+    assert_eq!(super::DARK.selected_fg, super::DARK.widget_blue);
+    assert_eq!(super::LIGHT.selected_fg, super::LIGHT.widget_blue);
+}
+
+#[test]
 fn light_palette_meets_wcag_aa_contrast_on_neutral_surfaces() {
     use super::tokens::Rgba;
 

@@ -87,6 +87,11 @@ pub struct Palette {
     pub switch_off: Rgb,
 }
 
+/// One authored RGB for the selected foreground and the widget blue: the
+/// reference design uses the same blue for both, so they cannot drift apart.
+const DARK_WIDGET_BLUE: Rgb = (0xa2, 0xc0, 0xff);
+const LIGHT_WIDGET_BLUE: Rgb = (0x1d, 0x66, 0xd7);
+
 /// Unified neutral Carbon/Zinc + Aurora dark palette across Dock, Flyouts, Menus, and Settings.
 pub const DARK: Palette = Palette {
     canvas: (0x11, 0x11, 0x14),          // Neutral Zinc canvas #111114
@@ -102,10 +107,10 @@ pub const DARK: Palette = Palette {
     text_secondary: (0xa1, 0xa1, 0xaa),  // Zinc-400 #A1A1AA
     accent: (0x38, 0xbd, 0xf8),          // Aurora Sky #38BDF8
     widget_accent: (0x2d, 0xd4, 0xbf),   // Aurora Teal #2DD4BF
-    widget_blue: (0xa2, 0xc0, 0xff),     // WidgetBlue #A2C0FF
+    widget_blue: DARK_WIDGET_BLUE,       // WidgetBlue #A2C0FF
     selected_fill: (0x23, 0x33, 0x4d),   // Selected pill fill
     selected_stroke: (0x52, 0x6f, 0x9e), // Selected pill border
-    selected_fg: (0xa2, 0xc0, 0xff),     // Selected pill foreground
+    selected_fg: DARK_WIDGET_BLUE,       // Selected pill foreground
     success: (0x58, 0xd8, 0xb2),         // WidgetGreen #58D8B2
     warning: (0xfb, 0xbf, 0x24),         // WidgetWarning #FBBF24
     danger: (0xef, 0x44, 0x44),          // Danger #EF4444
@@ -129,10 +134,10 @@ pub const LIGHT: Palette = Palette {
     text_secondary: (0x52, 0x52, 0x5b),  // Zinc-600 #52525B (WCAG AA >= 7:1 on #FFFFFF/#FAFAFA)
     accent: (0x03, 0x69, 0xa1),          // Accent #0369A1
     widget_accent: (0x0d, 0x94, 0x88),   // Aurora Teal #0D9488
-    widget_blue: (0x1d, 0x66, 0xd7),     // WidgetBlue #1D66D7
+    widget_blue: LIGHT_WIDGET_BLUE,      // WidgetBlue #1D66D7
     selected_fill: (0xde, 0xea, 0xfc),   // Selected fill
     selected_stroke: (0x92, 0xb7, 0xf4), // Selected stroke
-    selected_fg: (0x1d, 0x66, 0xd7),     // Selected fg
+    selected_fg: LIGHT_WIDGET_BLUE,      // Selected fg
     success: (0x0d, 0x9e, 0x78),         // Green #0D9E78
     warning: (0xd9, 0x77, 0x06),         // Warning #D97706
     danger: (0xdc, 0x26, 0x26),          // Danger #DC2626

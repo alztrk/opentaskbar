@@ -20,6 +20,47 @@ fn dock_material_token_helpers_distinguish_defaults_from_overrides() {
 }
 
 #[test]
+fn exact_palette_roles_have_one_definition() {
+    for dark in [true, false] {
+        let map = default_palette(dark);
+        let p = crate::palette(dark);
+        for (key, rgb) in [
+            ("WidgetAccent", p.widget_accent),
+            ("WidgetWarning", p.warning),
+            ("WidgetBlue", p.widget_blue),
+            ("WidgetSelectedForeground", p.selected_fg),
+        ] {
+            assert_eq!(
+                map.get(key),
+                Some(&TokenValue::Solid(Rgba::from(rgb))),
+                "{key} must derive from the palette (dark={dark})"
+            );
+        }
+    }
+}
+
+#[test]
+fn reference_radius_tokens_come_from_radius_manager() {
+    let map = default_palette(true);
+    for (key, value) in crate::radius::NineKeys::REFERENCES {
+        assert_eq!(
+            map.get(key),
+            Some(&TokenValue::CornerRadius(CornerRadius::uniform(value))),
+            "{key} must come from NineKeys::REFERENCES"
+        );
+    }
+    assert_eq!(
+        map.get("DockSheenRadius"),
+        Some(&TokenValue::CornerRadius(CornerRadius {
+            top_left: crate::radius::RadiusManager::SHEEN_REFERENCE,
+            top_right: crate::radius::RadiusManager::SHEEN_REFERENCE,
+            bottom_right: 0,
+            bottom_left: 0,
+        }))
+    );
+}
+
+#[test]
 fn glass_solid_none_alpha_behaviour() {
     // Opacity is general: Solid honours it like Glass (255 at opacity 1.0).
     for (mode, expected_a) in [

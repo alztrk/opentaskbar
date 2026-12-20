@@ -9,6 +9,11 @@
 
 use super::tokens::{CornerRadius, TokenMap, TokenValue};
 
+/// Reference dock radius used when no theme pack supplies one.
+pub const REFERENCE_DOCK_RADIUS: i32 = 20;
+/// Reference sheen radius (top corners only) at [`REFERENCE_DOCK_RADIUS`].
+pub const REFERENCE_SHEEN_RADIUS: i32 = 19;
+
 /// The nine radii `RadiusManager.Keys` derives from the dock radius.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NineKeys {
@@ -39,7 +44,7 @@ impl NineKeys {
     /// Design-time radii at the reference dock radius (`Radii.xaml` defaults).
     pub const REFERENCES: [(&'static str, i32); 9] = [
         ("DockInnerRadius", 19),
-        ("DockRadius", 20),
+        ("DockRadius", REFERENCE_DOCK_RADIUS),
         ("ControlRadius", 12),
         ("PopupRadius", 12),
         ("WidgetRadius", 12),
@@ -106,8 +111,8 @@ impl Default for RadiusManager {
 }
 
 impl RadiusManager {
-    pub const DEFAULT_REFERENCE_DOCK_RADIUS: i32 = 20;
-    pub const SHEEN_REFERENCE: i32 = 19;
+    pub const DEFAULT_REFERENCE_DOCK_RADIUS: i32 = REFERENCE_DOCK_RADIUS;
+    pub const SHEEN_REFERENCE: i32 = REFERENCE_SHEEN_RADIUS;
 
     pub fn new() -> Self {
         Self::with_references(RadiusReferences::new())

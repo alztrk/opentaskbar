@@ -213,6 +213,23 @@ fn corner_radius_forms() {
 }
 
 #[test]
+fn interaction_overlay_alphas_keep_hover_below_pressed() {
+    for dark in [true, false] {
+        let hover = InteractionTokens::hover_overlay_alpha(dark);
+        let pressed = InteractionTokens::pressed_overlay_alpha(dark);
+        assert!(hover > 0 && hover < pressed, "dark={dark}");
+    }
+    assert!(
+        InteractionTokens::hover_overlay_alpha(true)
+            > InteractionTokens::hover_overlay_alpha(false)
+    );
+    assert!(
+        InteractionTokens::pressed_overlay_alpha(true)
+            > InteractionTokens::pressed_overlay_alpha(false)
+    );
+}
+
+#[test]
 fn layered_lookup_orders_packs_above_windows() {
     let mut base = TokenMap::new();
     base.insert(

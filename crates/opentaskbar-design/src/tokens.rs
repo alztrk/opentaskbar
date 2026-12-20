@@ -1,6 +1,23 @@
 //! Typed design token values shared by the Windows accent palette, theme packs and
 //! the widget-pack resolver. Mirrors the UI types (`Brush`, `Color`, `CornerRadius`,
 //! `Thickness`, `double`, `FontFamily`) used by `WidgetPack.Convert`.
+//!
+//! # Token layers
+//!
+//! - **Primitive values** live here (`Rgba`, `CornerRadius`, `Thickness`,
+//!   `Gradient`, `RadialGradient`) and in the crate-root [`crate::Palette`].
+//! - **Semantic roles** are the typed scales in this module: [`TypeRole`],
+//!   [`MotionTokens`], [`InteractionTokens`], [`ModalScrim`] and [`BrushSupport`].
+//!   [`crate::theme::SurfaceRole`] owns surface semantics.
+//! - **Component tokens** are registered by [`EDITOR_TOKENS`] and derived by
+//!   [`crate::radius::RadiusManager`]; both keep their existing key spellings.
+//! - **Surface-specific metrics** stay with their surface owner: Settings
+//!   spacing/control sizes in `opentaskbar-settings`, dock/flyout geometry in
+//!   `opentaskbar-ui`, and renderer capability in the native renderers.
+//!
+//! Resolution stays in [`crate::theme`] (one `ThemeSnapshot`, layered
+//! base < Windows < pack < overrides); this module defines values, not a second
+//! token store or resolver.
 
 use std::collections::BTreeMap;
 
@@ -178,6 +195,12 @@ impl Rgba {
     }
 }
 
+impl From<crate::Rgb> for Rgba {
+    fn from(rgb: crate::Rgb) -> Self {
+        Self::from_rgb(rgb.0, rgb.1, rgb.2)
+    }
+}
+
 /// Semantic typography roles shared across GPUI Settings, DirectComposition chips, and flyouts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TypeRole {
@@ -291,6 +314,39 @@ impl MotionTokens {
 
     pub const fn resolve_ms(base_ms: u32, reduced_motion: bool) -> u32 {
         if reduced_motion { 0 } else { base_ms }
+    }
+}
+
+/// Shared interaction-state constants (opacity/alpha policy).
+///
+/// Renderer-specific hover treatments stay with their renderer; these are the
+/// values the design-owned theme defaults already use.
+pub struct InteractionTokens;
+
+impl InteractionTokens {
+    /// Pressed surfaces are the hover overlay at this alpha multiplier.
+    pub const PRESSED_HOVER_ALPHA_SCALE: f64 = 1.5;
+    pub const HOVER_OVERLAY_ALPHA_DARK: u8 = 0x22;
+    pub const HOVER_OVERLAY_ALPHA_LIGHT: u8 = 0x18;
+    pub const PRESSED_OVERLAY_ALPHA_DARK: u8 = 0x38;
+    pub const PRESSED_OVERLAY_ALPHA_LIGHT: u8 = 0x2A;
+
+    /// Hover overlay alpha for the active light/dark mode.
+    pub const fn hover_overlay_alpha(dark: bool) -> u8 {
+        if dark {
+            Self::HOVER_OVERLAY_ALPHA_DARK
+        } else {
+            Self::HOVER_OVERLAY_ALPHA_LIGHT
+        }
+    }
+
+    /// Pressed overlay alpha for the active light/dark mode.
+    pub const fn pressed_overlay_alpha(dark: bool) -> u8 {
+        if dark {
+            Self::PRESSED_OVERLAY_ALPHA_DARK
+        } else {
+            Self::PRESSED_OVERLAY_ALPHA_LIGHT
+        }
     }
 }
 

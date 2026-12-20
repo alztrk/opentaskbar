@@ -43,14 +43,14 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use opentaskbar_core::settings::{AppTheme, DockSettings, SurfaceBackground};
 use serde_json::Value;
 
-use super::palette;
-use super::radius::RadiusManager;
+use super::radius::{NineKeys, RadiusManager};
 use super::tokens::{
-    CornerRadius, Gradient, Rgba, TokenKind, TokenMap, TokenValue, editor_token_kind,
-    resolve_motion_policy,
+    CornerRadius, Gradient, InteractionTokens, Rgba, TokenKind, TokenMap, TokenValue,
+    editor_token_kind, resolve_motion_policy,
 };
 use super::widget_pack::parse_brush;
 use super::windows_palette;
+use super::{Palette, palette};
 
 /// The four themed surfaces of the app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -602,7 +602,7 @@ pub fn clamp_opacity(opacity: f64) -> f64 {
 /// half again as strong as hover (`1.5x`, clamped to full alpha). Surface
 /// materials and chip-card overlays both use it, so an authored hover-only
 /// theme gets the same press depth everywhere.
-pub const PRESSED_HOVER_ALPHA_SCALE: f64 = 1.5;
+pub const PRESSED_HOVER_ALPHA_SCALE: f64 = InteractionTokens::PRESSED_HOVER_ALPHA_SCALE;
 
 /// Derives the pressed overlay from an authored hover colour.
 ///
@@ -730,90 +730,49 @@ pub(crate) fn default_palette(dark: bool) -> TokenMap {
     let put = |map: &mut TokenMap, key: &str, color: Rgba| {
         map.insert(key.to_owned(), TokenValue::Solid(color));
     };
-    put(
-        &mut map,
-        "AccentBrush",
-        Rgba::from_rgb(p.accent.0, p.accent.1, p.accent.2),
-    );
-    put(
-        &mut map,
-        "AccentText",
-        Rgba::from_rgb(p.text_primary.0, p.text_primary.1, p.text_primary.2),
-    );
-    put(
-        &mut map,
-        "TextPrimary",
-        Rgba::from_rgb(p.text_primary.0, p.text_primary.1, p.text_primary.2),
-    );
-    put(
-        &mut map,
-        "TextSecondary",
-        Rgba::from_rgb(p.text_secondary.0, p.text_secondary.1, p.text_secondary.2),
-    );
-    put(
-        &mut map,
-        "StrokeFocus",
-        Rgba::from_rgb(p.accent.0, p.accent.1, p.accent.2),
-    );
-    put(
-        &mut map,
-        "MenuStroke",
-        Rgba::from_rgb(p.border_rgb.0, p.border_rgb.1, p.border_rgb.2),
-    );
-    put(
-        &mut map,
-        "DockBorderMaterial",
-        Rgba::from_rgb(p.border_rgb.0, p.border_rgb.1, p.border_rgb.2),
-    );
-    put(
-        &mut map,
-        "DockHighlight",
-        Rgba::from_rgb(p.specular_top.0, p.specular_top.1, p.specular_top.2),
-    );
-    put(
-        &mut map,
-        "SettingsBackground",
-        Rgba::from_rgb(p.canvas.0, p.canvas.1, p.canvas.2),
-    );
-    put(
-        &mut map,
-        "SettingsSidebarOverlay",
-        Rgba::from_rgb(p.sidebar.0, p.sidebar.1, p.sidebar.2),
-    );
+    put(&mut map, "AccentBrush", Rgba::from(p.accent));
+    put(&mut map, "AccentText", Rgba::from(p.text_primary));
+    put(&mut map, "TextPrimary", Rgba::from(p.text_primary));
+    put(&mut map, "TextSecondary", Rgba::from(p.text_secondary));
+    put(&mut map, "StrokeFocus", Rgba::from(p.accent));
+    put(&mut map, "MenuStroke", Rgba::from(p.border_rgb));
+    put(&mut map, "DockBorderMaterial", Rgba::from(p.border_rgb));
+    put(&mut map, "DockHighlight", Rgba::from(p.specular_top));
+    put(&mut map, "SettingsBackground", Rgba::from(p.canvas));
+    put(&mut map, "SettingsSidebarOverlay", Rgba::from(p.sidebar));
     put(
         &mut map,
         "WidgetCardHover",
-        Rgba::from_rgb(p.hover.0, p.hover.1, p.hover.2).with_alpha(if dark { 0x22 } else { 0x18 }),
+        Rgba::from(p.hover).with_alpha(InteractionTokens::hover_overlay_alpha(dark)),
     );
     put(
         &mut map,
         "WidgetCardPressed",
-        Rgba::from_rgb(p.hover.0, p.hover.1, p.hover.2).with_alpha(if dark { 0x38 } else { 0x2A }),
+        Rgba::from(p.hover).with_alpha(InteractionTokens::pressed_overlay_alpha(dark)),
     );
     put(&mut map, "SurfaceHover", transparent_color());
-    let dock = Rgba::from_rgb(p.dock_pill.0, p.dock_pill.1, p.dock_pill.2);
     map.insert(
         "DockMaterial".to_owned(),
         TokenValue::Gradient(Gradient::vertical(
-            dock,
-            Rgba::from_rgb(p.canvas.0, p.canvas.1, p.canvas.2),
+            Rgba::from(p.dock_pill),
+            Rgba::from(p.canvas),
         )),
     );
     map.insert(
         "MenuMaterial".to_owned(),
         TokenValue::Gradient(Gradient::vertical(
-            Rgba::from_rgb(p.surface.0, p.surface.1, p.surface.2),
-            Rgba::from_rgb(p.elevated.0, p.elevated.1, p.elevated.2),
+            Rgba::from(p.surface),
+            Rgba::from(p.elevated),
         )),
     );
-    add_reference_editor_defaults(&mut map, dark);
+    add_reference_editor_defaults(&mut map, dark, p);
     map
 }
 
 /// Seeds every reference editor token from `Design/Palettes/{Dark,Light}.xaml` and
 /// `Design/Theme.xaml` so `ThemeManager::resolve()` always has a typed value,
 /// even before a pack or the theme editor overrides it.
-fn add_reference_editor_defaults(map: &mut TokenMap, dark: bool) {
+fn add_reference_editor_defaults(map: &mut TokenMap, dark: bool, p: Palette) {
     let solid = |map: &mut TokenMap, key: &str, hex: &str| {
         if let Some(color) = Rgba::from_hex(hex) {
             map.entry(key.to_owned())
@@ -836,25 +795,25 @@ fn add_reference_editor_defaults(map: &mut TokenMap, dark: bool) {
     solid(map, "SurfacePressed", color("#22FFFFFF", "#16000000"));
     map.entry("DockBackgroundMode".into())
         .or_insert(TokenValue::Mode("Glass".into()));
-    radius(map, "DockRadius", 20);
-    radius(map, "DockInnerRadius", 19);
-    radius(map, "ControlRadius", 12);
-    radius(map, "PopupRadius", 12);
-    radius(map, "WidgetRadius", 12);
-    radius(map, "DockWidgetRadius", 12);
-    radius(map, "DockWidgetActionRadius", 5);
-    radius(map, "WidgetFieldRadius", 7);
-    radius(map, "WidgetQuickActionRadius", 18);
+    // Radius references have one authority: `NineKeys::REFERENCES`. The
+    // theme layer only projects them into typed token values; the concentric
+    // formula and pack overrides stay in `RadiusManager`.
+    for (key, value) in NineKeys::REFERENCES {
+        radius(map, key, value);
+    }
 
     solid(map, "WidgetCard", "#00000000");
     solid(map, "WidgetCardStroke", "#00000000");
-    solid(map, "WidgetAccent", color("#FF2DD4BF", "#FF0D9488"));
+    // Exact palette duplicates stay derived: one authored RGB value.
+    map.entry("WidgetAccent".into())
+        .or_insert(TokenValue::Solid(Rgba::from(p.widget_accent)));
     solid(map, "DockWidgetSurface", color("#38252B34", "#AFFFFFFF"));
     solid(map, "MenuDivider", color("#FF323A48", "#FFE8E8E8"));
     solid(map, "SurfacePopup", color("#F7252B37", "#F7FFFFFF"));
     solid(map, "SettingsControl", color("#FF252B37", "#FFFFFFFF"));
     solid(map, "SettingsControlHover", color("#14FFFFFF", "#0D000000"));
-    solid(map, "WidgetWarning", color("#FFFBBF24", "#FFD97706"));
+    map.entry("WidgetWarning".into())
+        .or_insert(TokenValue::Solid(Rgba::from(p.warning)));
 
     let logo = if dark {
         ["#FF38BDF8", "#FF0284C7", "#FF0369A1"]
@@ -881,11 +840,11 @@ fn add_reference_editor_defaults(map: &mut TokenMap, dark: bool) {
             end: (1.0, 1.0),
         })
     });
-    add_editor_remainder_defaults(map, dark);
+    add_editor_remainder_defaults(map, dark, p);
 }
 
 /// Defaults for the advanced keys exposed in the reference editor's "Advanced" tab.
-fn add_editor_remainder_defaults(map: &mut TokenMap, dark: bool) {
+fn add_editor_remainder_defaults(map: &mut TokenMap, dark: bool, p: Palette) {
     let solid = |map: &mut TokenMap, key: &str, hex: &str| {
         if let Some(color) = Rgba::from_hex(hex) {
             map.entry(key.to_owned())
@@ -901,20 +860,18 @@ fn add_editor_remainder_defaults(map: &mut TokenMap, dark: bool) {
         color("#FFFFFFFF", "#E00F172A"),
     );
     solid(map, "SurfaceDanger", "#FFC43846");
-    solid(map, "WidgetBlue", color("#FFA2C0FF", "#FF1D66D7"));
+    map.entry("WidgetBlue".into())
+        .or_insert(TokenValue::Solid(Rgba::from(p.widget_blue)));
     solid(map, "WidgetIsland", color("#08FFFFFF", "#0A000000"));
     solid(map, "WidgetIslandStroke", color("#10FFFFFF", "#12000000"));
     solid(map, "WidgetSelectedFill", color("#335B92FF", "#262474E9"));
-    solid(
-        map,
-        "WidgetSelectedForeground",
-        color("#FFA2C0FF", "#FF1D66D7"),
-    );
+    map.entry("WidgetSelectedForeground".into())
+        .or_insert(TokenValue::Solid(Rgba::from(p.selected_fg)));
     solid(map, "WidgetSelectedStroke", color("#7891B8FF", "#702C74E9"));
     map.entry("DockSheenRadius".into())
         .or_insert(TokenValue::CornerRadius(CornerRadius {
-            top_left: 19,
-            top_right: 19,
+            top_left: RadiusManager::SHEEN_REFERENCE,
+            top_right: RadiusManager::SHEEN_REFERENCE,
             bottom_right: 0,
             bottom_left: 0,
         }));
