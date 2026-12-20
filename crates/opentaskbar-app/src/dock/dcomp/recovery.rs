@@ -67,8 +67,20 @@ thread_local! {
 }
 
 /// Records the dock window that should be woken when a fault is reported.
+///
+/// A different HWND means a rebuild replaced the window that owned any pending
+/// retry timer. That retry can never fire, so its pending state is dropped
+/// instead of suppressing the new dock's commits forever. The attempt history
+/// is kept, so recovery stays bounded.
 pub(crate) fn register_window(hwnd: usize) {
-    WINDOW.with(|slot| slot.set(hwnd as isize));
+    WINDOW.with(|slot| {
+        let previous = slot.get();
+        slot.set(hwnd as isize);
+        if previous != 0 && previous != hwnd as isize {
+            HEALTH.with(|health| health.set(Fault::Healthy));
+            BUDGET.with(|budget| budget.borrow_mut().pending = Fault::Healthy);
+        }
+    });
 }
 
 /// Reports a fault from a failed graphics call. Keeps the worst fault and
@@ -197,6 +209,12 @@ pub(crate) fn suppressed() -> bool {
     BUDGET.with(|budget| budget.borrow().pending >= Fault::RecreateTarget)
 }
 
+/// Drops a pending retry whose timer could not be armed. The attempt was
+/// already counted, so calling [`poll`] again stays bounded.
+pub(crate) fn retry_now() {
+    BUDGET.with(|budget| budget.borrow_mut().pending = Fault::Healthy);
+}
+
 /// A controlled fault for the opt-in diagnostic build
 /// (`OPENTASKBAR_FAULT_INJECT=device-lost-once` or `device-lost-repeat`).
 /// Never compiled into a production build and never a real driver reset.
@@ -303,6 +321,30 @@ mod tests {
         assert_eq!(poll(t0 + Duration::from_secs(8)), Action::Rebuild);
         report(Fault::DeviceLost);
         assert_eq!(poll(t0 + Duration::from_secs(20)), Action::GiveUp);
+    }
+
+    #[test]
+    fn a_new_dock_window_drops_a_pending_retry_but_keeps_the_budget() {
+        reset();
+        register_window(1);
+        let t0 = Instant::now();
+        report(Fault::DeviceLost);
+        assert_eq!(poll(t0), Action::Rebuild);
+        report(Fault::DeviceLost);
+        assert_eq!(
+            poll(t0 + Duration::from_millis(100)),
+            Action::Wait(Duration::from_millis(1_400))
+        );
+        assert!(suppressed());
+        // A rebuild replaced the window that owned the retry timer.
+        register_window(2);
+        assert!(
+            !suppressed(),
+            "the stale retry must not suppress the new dock"
+        );
+        assert_eq!(attempts(), 1, "attempt history stays bounded");
+        report(Fault::DeviceLost);
+        assert_eq!(poll(t0 + Duration::from_millis(1_600)), Action::Rebuild);
     }
 
     #[test]

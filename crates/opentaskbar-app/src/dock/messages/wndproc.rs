@@ -3307,6 +3307,22 @@ impl DockState {
     fn handle_graphics_fault(&mut self) {
         use crate::dock::dcomp::recovery::{self, Action};
 
+        if self.is_suspended() {
+            // A lock, RDP transition or display-off can lose the device while
+            // nothing draws. Do not spend the bounded recovery budget then:
+            // park a pending retry (re-armed on resume) and let the next
+            // failing commit re-report a fresh fault.
+            if recovery::suppressed() {
+                // SAFETY: killing this dock's own one-shot timer on its UI thread.
+                unsafe {
+                    let _ = KillTimer(self.hwnd as HWND, TIMER_GRAPHICS_RECOVERY);
+                }
+            } else {
+                let _ = recovery::take_fault();
+            }
+            return;
+        }
+
         let now = Instant::now();
         match recovery::poll(now) {
             Action::None => {}
@@ -3317,18 +3333,7 @@ impl DockState {
                     self.dcomp.generation,
                     recovery::attempts()
                 ));
-                self.cancel_genie(true);
-                if run::request_rebuild(run::RebuildReason::Graphics) || run::rebuild_pending() {
-                    // Leave this dock's message loop; run.rs recreates every
-                    // dock window in-process and keeps the taskbar replacement.
-                    // SAFETY: posts to this UI thread, whose loop handles the rebuild.
-                    unsafe { PostQuitMessage(0) };
-                } else {
-                    // A rebuild cannot be queued (shutdown in progress). Close
-                    // safely instead of staying suppressed forever.
-                    // SAFETY: posts to this dock's own window on its UI thread.
-                    unsafe { PostMessageW(self.hwnd as HWND, WM_CLOSE, 0, 0) };
-                }
+                self.rebuild_for_graphics_fault();
             }
             Action::Wait(delay) => {
                 // Park animation frames: nothing may touch the lost device
@@ -3339,7 +3344,18 @@ impl DockState {
                 // One-shot retry: no frames are drawn meanwhile, so the lost
                 // device is not touched in a busy loop.
                 // SAFETY: re-arming this dock's own one-shot timer on its UI thread.
-                unsafe { SetTimer(self.hwnd as HWND, TIMER_GRAPHICS_RECOVERY, backoff_ms, None) };
+                if unsafe { SetTimer(self.hwnd as HWND, TIMER_GRAPHICS_RECOVERY, backoff_ms, None) }
+                    == 0
+                {
+                    // Without the timer the pending fault would suppress every
+                    // later commit forever. Retry immediately instead; the
+                    // attempt was already counted, so recovery stays bounded.
+                    recovery::retry_now();
+                    opentaskbar_core::log::error(
+                        "GPU device lost: recovery timer could not be armed; retrying immediately.",
+                    );
+                    self.rebuild_for_graphics_fault();
+                }
             }
             Action::GiveUp => {
                 opentaskbar_core::log::error(
@@ -3350,6 +3366,20 @@ impl DockState {
                 // SAFETY: posts to this dock's own window on its UI thread.
                 unsafe { PostMessageW(self.hwnd as HWND, WM_CLOSE, 0, 0) };
             }
+        }
+    }
+
+    /// Leaves this dock's message loop for an in-process rebuild, or closes it
+    /// safely when a rebuild cannot be queued (shutdown in progress).
+    fn rebuild_for_graphics_fault(&mut self) {
+        self.cancel_genie(true);
+        if run::request_rebuild(run::RebuildReason::Graphics) || run::rebuild_pending() {
+            // run.rs recreates every dock window and keeps the taskbar replacement.
+            // SAFETY: posts to this UI thread, whose loop handles the rebuild.
+            unsafe { PostQuitMessage(0) };
+        } else {
+            // SAFETY: posts to this dock's own window on its UI thread.
+            unsafe { PostMessageW(self.hwnd as HWND, WM_CLOSE, 0, 0) };
         }
     }
 

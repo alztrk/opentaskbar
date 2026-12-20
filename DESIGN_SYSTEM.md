@@ -21,6 +21,8 @@ bug unless the change is deliberate and recorded here.
   loading are distinct; disabled also removes hover, focus and click handling.
 - **Theme tokens, never literals.** Every colour comes from `UiTheme`, the active
   palette or a resolved theme token so packs and the editor can retint a surface.
+  Known exceptions are data/identity colours (weather art, graph series) and
+  recorded debt; they are not a licence for new literals.
 - **Nothing is designed at one DPI or one locale.** All metrics are logical DIPs;
   layouts must survive 100-200% scaling, long translations and CJK text.
 
@@ -39,6 +41,8 @@ used as decoration instead of meaning.
 | Theme layers, snapshot, surface roles, transition engine | `crates/opentaskbar-design/src/theme.rs` |
 | Theme pack discovery, install, import/export | `crates/opentaskbar-design/src/theme_packs.rs` |
 | Dock radius derivation and reference radii | `crates/opentaskbar-design/src/radius.rs` |
+| Dock corner-style policy (`Capsule`/`Squircle`/`Subtle`/`Theme`) | `crates/opentaskbar-design/src/shell_style.rs` |
+| Widget pack token conversion | `crates/opentaskbar-design/src/widget_pack.rs` |
 | Font family, user font scale, DPI-aware text sizes | `crates/opentaskbar-design/src/fonts.rs` |
 | Icon family and glyph catalog | `crates/opentaskbar-design/src/icons.rs` |
 | Clear Crystal material engine | `crates/opentaskbar-design/src/spatial_glass.rs` |
@@ -62,6 +66,10 @@ The architecture is layered by responsibility, not by a second runtime store:
 | Semantic | `opentaskbar-design` | `TypeRole`, `MotionTokens`, `InteractionTokens`, `ModalScrim`, `SurfaceRole`, `BrushSupport` | Named meaning shared by every renderer. |
 | Component | `opentaskbar-design` + component crate | `EDITOR_TOKENS`, `RadiusManager`, Settings control metrics, PlainUI bridge | One owner per component family; renderers adapt, they do not redefine. |
 | Surface-specific | Renderer crate | DComp/D2D geometry, GPUI layout, native AppBar metrics | Low-level capability and geometry stay with the renderer. |
+
+Shared metrics used by more than one renderer (for example `SMALL_DOCK_SHELF_DIPS`,
+`small_dock_factor` and `widget_fit_scale`) live in `opentaskbar-design` and are
+re-exported by the renderers instead of being copied into each crate.
 
 Resolution has exactly one authority: `ThemeManager`/`ThemeSnapshot` in
 `opentaskbar-design`, with the layer order `base < Windows < pack < overrides`.
@@ -101,6 +109,10 @@ Rules:
 - Settings values use the 13 px reference scale; `fonts::scaled_size(base)` is for
   the few authored sizes that have no role yet and should migrate to a role when
   one matches.
+- Recorded debt (2026-12): several native surfaces still pass raw sizes that equal
+  a role's reference size (menu labels/hints 13/11, prompt 13, dock DComp
+  13/14/18). They predate the role migration and are tracked in the native-UI
+  inventory; do not add new ones.
 - Never localize by concatenating sentence fragments; use `loc::t_fmt` with named
   placeholders so translators control order and grammar.
 
@@ -193,6 +205,9 @@ current, preserved behaviour.
 ## 6. Iconography
 
 - Family: Segoe Fluent Icons (`opentaskbar_design::icons::icon_font_family()`).
+  On Windows 10, where that family is not installed, the same semantic icons
+  switch to the Segoe MDL2 Assets fallback table (`mdl2_glyph`); `glyph_for_icon`
+  is the only entry point that picks the matching table.
 - Sizes in DIP: 12 for tool buttons, close buttons and inline affordances; 16 for
   setting-row glyphs (inside a 28 DIP slot); 20 for widget-card glyphs (inside a
   26 DIP slot). 10-11 is reserved for dense chip metadata, 13-15 for dock preview
@@ -256,7 +271,9 @@ material follows its own surface role.
 
 Background modes are `Solid`, `Glass`, `None` and `TrueBlack` (OLED). A glass value
 is normalized by opacity at the boundary: Glass at full opacity is Solid, Glass at
-zero opacity is None (`background_for_opacity`).
+zero opacity is None (`background_for_opacity`). Theme packs can author only
+`Glass`, `Solid` and `None` for the dock background token (`widget_pack` mode
+tokens); `TrueBlack` is an OLED display mode applied by the app, not a pack value.
 
 - **Solid**: opaque canvas/sidebar with the configured opacity applied to the
   window surfaces; text and controls stay opaque.
@@ -373,9 +390,11 @@ a recorded gap, not an accepted design.
 - OLED/TrueBlack and user themes can invert polarity; derive "is dark" from the
   effective ink (`effective_is_dark`), not from the app theme flag.
 - Windows forced-colours (High Contrast) is not yet a separate palette: the app
-  follows its own theme tokens. Components must therefore keep contrast in the
-  chosen theme and must not hardcode colours that would survive a forced palette.
-  A dedicated forced-colours pass is tracked as separate work.
+  follows its own theme tokens. The native flyout does query the Windows forced
+  colours for its atmosphere surface (`win32::forced_window_colors`), so a forced
+  palette can reach that one surface; everywhere else components must keep
+  contrast in the chosen theme and must not hardcode colours that would survive a
+  forced palette. A dedicated forced-colours pass is tracked as separate work.
 
 ## 14. DPI and scaling
 
@@ -400,10 +419,13 @@ a recorded gap, not an accepted design.
 | --- | --- | --- |
 | `MotionTokens::HOVER_MS` | 120 ms | Hover/pressed colour transitions |
 | `MotionTokens::DIALOG_MS` | 220 ms | Dialog and save-bar enter |
+| `MotionTokens::THEME_MS` | 250 ms | Theme transition and themed surface cross-fade |
 | Save bar exit | 180 ms | Fade/slide out |
 | Search typing | 100 ms | Caret/text settle |
 | Search row stagger | 145 ms + 24 ms/index (max 5) | Result reveal |
 | Search item enter/leave | 175 / 125 ms | Card move/fade |
+
+The save-bar, search and card durations are surface-local values, not semantic tokens.
 
 Motion is opacity/transform only; never animate layout. `resolve_motion_policy`
 combines the in-app toggle, Focus Mode and the OS client-area animation setting;

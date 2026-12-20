@@ -262,7 +262,6 @@ impl DockState {
     }
 
     pub(crate) fn sync_slots(&mut self, animate_closes: bool) -> bool {
-        self.invalidate_structure();
         if self.drag.is_some() || self.stack_drag.is_some() || self.widget_drag.is_some() {
             return false;
         }
@@ -480,6 +479,10 @@ impl DockState {
         }
         self.finish_reflow(reflow);
         if changed {
+            // The slot set was replaced above: geometry consumed by hit
+            // testing may have moved. A length change already invalidated
+            // through `rebuild_visual_tree`.
+            self.invalidate_layout();
             // A window set / foreground change is a genuine shell change: request
             // one overlap rescan (still gated by the 1 s minimum interval).
             self.overlap_dirty = true;

@@ -86,8 +86,8 @@ impl DockState {
     fn replace_settings(&mut self, next: DockSettings) {
         if self.settings != next {
             self.cancel_genie(true);
+            self.invalidate_layout();
         }
-        self.invalidate_layout();
         let had_widgets = !self.renders_no_widgets();
         self.icon_animations = next.icon_animations.sanitized();
         self.settings = next;

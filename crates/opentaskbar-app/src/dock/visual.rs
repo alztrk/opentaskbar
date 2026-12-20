@@ -310,7 +310,7 @@ impl DockState {
                 live.mesh.hide_and_pause();
             }
         }
-        self.dcomp.commit();
+        self.dcomp.commit_if_dirty();
         unsafe {
             let hwnd = self.hwnd as HWND;
             let _ = KillTimer(hwnd, TIMER_POLL);
@@ -344,6 +344,11 @@ impl DockState {
         }
         self.overlap_dirty = true;
         self.invalidate_native_visibility();
+        // A GPU fault parked while suspended resumes its bounded retry now.
+        if crate::dock::dcomp::recovery::suppressed() {
+            // SAFETY: arming this dock's own one-shot timer on its UI thread.
+            unsafe { SetTimer(self.hwnd as HWND, TIMER_GRAPHICS_RECOVERY, 1, None) };
+        }
         self.sync_slots(false);
         self.sync_window_close_timer();
         let _ = self.refresh_widgets();
@@ -2653,9 +2658,14 @@ impl DockState {
                     (0xe8, 0x11, 0x23, 1.0),
                 )
             });
-        for sv in &mut self.slot_visuals {
-            sv.bound_dot_state = 255;
-            sv.badge_count = 0;
+        if !paint_only {
+            // A full sync reattaches the slot visuals, so their bound badge and
+            // dot state is stale. A paint-only theme frame keeps the same nodes;
+            // resetting there would rebuild every badge surface on every frame.
+            for sv in &mut self.slot_visuals {
+                sv.bound_dot_state = 255;
+                sv.badge_count = 0;
+            }
         }
         if paint_only {
             // These nodes are not reattached here, so rebind the recreated

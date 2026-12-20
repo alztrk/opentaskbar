@@ -1553,7 +1553,7 @@ impl DynamicIslandWindow {
         let h = self.height_dips();
         self.atmosphere.step(scene, w, h);
         self.render_atmosphere_frame(scene);
-        self.dcomp.commit();
+        self.dcomp.commit_if_dirty();
     }
 
     pub(crate) fn render_all(&mut self) {
