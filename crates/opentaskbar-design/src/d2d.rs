@@ -958,11 +958,11 @@ mod dc_renderer {
     /// Entry ceiling of the thread-local cover cache. The byte budget below is
     /// the primary bound; this only keeps thousands of tiny covers out of the map.
     const MAX_CACHED_COVERS: usize = 64;
-    /// Byte ceiling of the cover cache: generous enough that the visible rows of
-    /// an open music flyout never evict each other (the historic ceiling was 64
-    /// bitmaps with no byte bound at all), while a session of huge embedded art
-    /// cannot grow it without limit. Cleared entirely on flyout close.
-    const COVER_CACHE_LIMIT: usize = 32 * 1024 * 1024;
+    /// Byte ceiling of the cover cache: 12 MiB holds 12 full 512x512 (or 48 full
+    /// 256x256) album covers simultaneously so visible music flyout rows never
+    /// evict each other, while lowering peak transient cover RAM by 20 MiB from
+    /// the prior 32 MiB ceiling. Cleared entirely on flyout close.
+    const COVER_CACHE_LIMIT: usize = 12 * 1024 * 1024;
 
     /// Fast 64-bit content fingerprint for an icon BGRA buffer (`chunks_exact(8)`).
     fn bgra_content_hash(width: u32, height: u32, bgra: &[u8]) -> u64 {
