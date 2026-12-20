@@ -2430,6 +2430,13 @@ pub fn run(mut settings: DockSettings) {
         super::widget_overflow::clear();
         UPDATE_DOCK_READY.set(false);
         let startup_t0 = Instant::now();
+        // Queue the initial window enumeration on the persistent snapshot
+        // worker before the rest of startup: the result is plain data and is
+        // awaited only when slots are built, so the pass overlaps the settings
+        // loads, class setup and monitor migrations below instead of blocking
+        // the UI thread after them.
+        let (initial_snapshot_tx, initial_snapshot_rx) = std::sync::mpsc::channel();
+        tracker::enumerate_windows_async(initial_snapshot_tx);
         super::autohide::reset_hidden_dock_count();
         crate::platform::launcher_compat::set_enabled(settings.command_palette_compat_enabled);
         set_win_key_reveal_gate(&settings);
@@ -2468,7 +2475,12 @@ pub fn run(mut settings: DockSettings) {
         crate::platform::live_tray::start();
 
         let initial_pins = load_effective_pins(&settings);
-        let initial_inventory = tracker::enumerate_windows();
+        // Awaited here: everything before this point ran while the worker was
+        // enumerating. A dead worker (sender dropped) falls back to the
+        // synchronous pass so startup still sees the live window set.
+        let initial_inventory = initial_snapshot_rx
+            .recv()
+            .unwrap_or_else(|_| tracker::enumerate_windows());
         let mut initial_running = initial_inventory.clone();
         if settings.current_desktop_only {
             initial_running.retain(|window| tracker::is_on_current_desktop(window.hwnd));
