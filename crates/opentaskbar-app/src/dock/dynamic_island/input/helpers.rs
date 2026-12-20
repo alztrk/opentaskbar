@@ -70,14 +70,8 @@ impl DynamicIslandWindow {
             return 0;
         }
         let hz = self.refresh_hz.max(15);
-        let mut fps = self
-            .settings
-            .animation_fps
-            .map(|f| f.clamp(15, hz))
-            .unwrap_or(hz);
-        if self.settings.animation_fps_cap > 0 {
-            fps = fps.min(self.settings.animation_fps_cap as u32);
-        }
+        let capped = crate::dock::target_fps_for_hz(&self.settings, hz);
+        let fps = if capped == 0 { hz } else { capped };
         (1000 / fps.max(15)).max(4)
     }
 

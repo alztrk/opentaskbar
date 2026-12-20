@@ -356,6 +356,23 @@ pub fn ease_in_out(t: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// `f32` smoothstep ease-in-out curve shared by native animation paths.
+/// Clamps `t` to `0..=1`; `NaN` counts as the start (`0.0`).
+#[must_use]
+pub fn ease_in_out_f32(t: f32) -> f32 {
+    let t = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Shared cubic ease-out curve (`1 - (1 - t)^3`).
+/// Clamps `t` to `0..=1`; `NaN` counts as the start (`0.0`).
+#[must_use]
+pub fn cubic_ease_out(t: f32) -> f32 {
+    let t = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
+    let inv = 1.0 - t;
+    1.0 - inv * inv * inv
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MotionPolicy {
     Full,
