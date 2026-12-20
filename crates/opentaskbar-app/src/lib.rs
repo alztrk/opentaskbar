@@ -692,10 +692,7 @@ pub fn run() {
         opentaskbar_shell::taskbar::release_held_keys_for_shutdown();
         // `end_replacement` restores the native taskbar first and only then
         // publishes the verified clean-exit signal to the watchdog.
-        opentaskbar_shell::taskbar::end_replacement();
-        // The shutdown is only "clean" once the taskbar is back: clear the
-        // forensic marker written by `prepare_shutdown`.
-        let _ = std::fs::remove_file(opentaskbar_core::paths::journal_path(dock::SHUTDOWN_MARKER));
+        dock::end_replacement_for_shutdown();
         // Sweep again at shutdown: the background watcher may have applied
         // (or attempted) an update after the startup scan (issue #405).
         platform::update::cleanup_stray_empty_release_artifacts();

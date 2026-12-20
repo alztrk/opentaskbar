@@ -215,6 +215,17 @@ pub(crate) fn prepare_shutdown(reason: ShutdownReason) {
 /// Marks a shutdown that has not yet restored the native taskbar.
 pub const SHUTDOWN_MARKER: &str = "shutdown-in-progress.txt";
 
+/// Restores the native taskbar and clears the forensic marker only when no
+/// recovery is pending. A failed or unverified restore keeps the marker so the
+/// next start can report the unfinished shutdown. Idempotent: every shutdown
+/// path may call it, and only the first call does the restore work.
+pub(crate) fn end_replacement_for_shutdown() {
+    opentaskbar_shell::taskbar::end_replacement();
+    if !opentaskbar_shell::journal::has_pending() {
+        let _ = std::fs::remove_file(opentaskbar_core::paths::journal_path(SHUTDOWN_MARKER));
+    }
+}
+
 /// Monitor that owns the active Win tap: foreground window's monitor, falling
 /// back to the cursor's monitor when no foreground window exists.
 #[must_use]
@@ -2887,6 +2898,11 @@ pub fn run(mut settings: DockSettings) {
             // chords, wait for an in-flight one and release whatever it still
             // holds before the process can exit with Win/Ctrl/Alt down.
             opentaskbar_shell::taskbar::release_held_keys_for_shutdown();
+            // Restore Explorer before the remaining dock teardown (window
+            // destruction, GPU/DComp release, worker joins). Those steps are
+            // bounded by the shutdown deadline; the user's taskbar must not
+            // depend on them finishing first. Idempotent with the wndproc path.
+            end_replacement_for_shutdown();
             // The Settings UI is a separate `--settings` process; quitting the dock from the Exit
             // menu must close it as reference MainWindow.Window_Closed does with
             // SettingsWindow.CloseForShutdown(), otherwise its window stays on screen.
@@ -2991,6 +3007,7 @@ pub fn run(mut settings: DockSettings) {
             // Shutdown can arrive after take_rebuild and during teardown.
             // Complete the shutdown-only work that the rebuild path skipped.
             opentaskbar_shell::taskbar::release_held_keys_for_shutdown();
+            end_replacement_for_shutdown();
             settings_ui::close_spawned_settings_windows();
             stop_shutdown_monitors();
             if !restored_desktop {

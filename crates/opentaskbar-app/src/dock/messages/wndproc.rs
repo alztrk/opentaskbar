@@ -219,7 +219,7 @@ unsafe extern "system" fn dock_wnd_proc(
             crate::ui::flyout::dismiss_active_flyout();
             crate::ui::menu::dismiss_active_menu();
             crate::dock::run::prepare_shutdown(ShutdownReason::Update);
-            opentaskbar_shell::taskbar::end_replacement();
+            crate::dock::run::end_replacement_for_shutdown();
             unsafe { PostQuitMessage(0) };
             return 1;
         }
@@ -229,7 +229,7 @@ unsafe extern "system" fn dock_wnd_proc(
         crate::ui::flyout::dismiss_active_flyout();
         crate::ui::menu::dismiss_active_menu();
         crate::dock::run::prepare_shutdown(ShutdownReason::SystemShutdown);
-        opentaskbar_shell::taskbar::end_replacement();
+        crate::dock::run::end_replacement_for_shutdown();
         unsafe { PostQuitMessage(0) };
         return 0;
     }
@@ -239,7 +239,7 @@ unsafe extern "system" fn dock_wnd_proc(
         crate::ui::flyout::dismiss_active_flyout();
         crate::ui::menu::dismiss_active_menu();
         crate::dock::run::prepare_shutdown(ShutdownReason::WindowClose);
-        opentaskbar_shell::taskbar::end_replacement();
+        crate::dock::run::end_replacement_for_shutdown();
         unsafe { PostQuitMessage(0) };
         return 0;
     }
@@ -257,7 +257,7 @@ unsafe extern "system" fn dock_wnd_proc(
             crate::ui::flyout::dismiss_active_flyout();
             crate::ui::menu::dismiss_active_menu();
             crate::dock::run::prepare_shutdown(ShutdownReason::ExternalQuit);
-            opentaskbar_shell::taskbar::end_replacement();
+            crate::dock::run::end_replacement_for_shutdown();
             unsafe { PostQuitMessage(0) };
             return 1;
         }
@@ -2496,7 +2496,7 @@ impl DockState {
             ContextAction::RestoreTaskbar => {
                 crate::ui::flyout::dismiss_active_flyout();
                 crate::dock::run::prepare_shutdown(ShutdownReason::RestoreTaskbar);
-                opentaskbar_shell::taskbar::end_replacement();
+                crate::dock::run::end_replacement_for_shutdown();
                 opentaskbar_shell::taskbar::restore_from_journal();
                 unsafe { PostQuitMessage(0) };
             }
@@ -2504,7 +2504,7 @@ impl DockState {
                 crate::ui::flyout::dismiss_active_flyout();
                 crate::ui::menu::dismiss_active_menu();
                 crate::dock::run::prepare_shutdown(ShutdownReason::UserExit);
-                opentaskbar_shell::taskbar::end_replacement();
+                crate::dock::run::end_replacement_for_shutdown();
                 unsafe { PostQuitMessage(0) };
             }
             ContextAction::None => {}
