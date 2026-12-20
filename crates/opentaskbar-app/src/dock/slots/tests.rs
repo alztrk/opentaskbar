@@ -1,5 +1,6 @@
 #![allow(clippy::redundant_closure_for_method_calls)]
 use super::*;
+use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow};
 
 #[test]
 fn canonical_spec_keeps_launchable_paths_untouched() {
@@ -416,4 +417,245 @@ fn different_notification_ids_have_independent_pins() {
     assert_eq!(settings.user_pinned_background_apps, [first, second]);
     update_background_pin(&mut settings, first, false);
     assert_eq!(settings.user_pinned_background_apps, [second]);
+}
+
+/// Hidden STATIC owner for the accessible child BUTTON windows, mirroring the
+/// flyout accessibility tests: the pool manages real child windows, so its
+/// reuse and teardown behavior is proven against real HWNDs.
+struct TestOwner(usize);
+
+impl TestOwner {
+    fn new() -> Self {
+        let class = wide("STATIC");
+        // SAFETY: creates a plain top-level STATIC window on this test thread;
+        // the class string outlives the call and nothing is retained.
+        let owner = unsafe {
+            CreateWindowExW(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                0,
+                0,
+                0,
+                320,
+                200,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!owner.is_null(), "STATIC owner window");
+        Self(owner as usize)
+    }
+
+    fn hwnd(&self) -> HWND {
+        self.0 as HWND
+    }
+}
+
+impl Drop for TestOwner {
+    fn drop(&mut self) {
+        // SAFETY: the window was created on this thread and is no longer used.
+        unsafe {
+            DestroyWindow(self.0 as HWND);
+        }
+    }
+}
+
+const SLOT: DockAccessibleKind = DockAccessibleKind::Slot;
+const PIN: DockAccessibleKind = DockAccessibleKind::TrayPin;
+const RECT: ClientRect = (0, 0, 40, 32);
+
+fn seeded(owner: HWND, keys: &[&str]) -> DockAccessibleElements {
+    let mut accessible = DockAccessibleElements::default();
+    accessible.begin();
+    for key in keys {
+        accessible.want(owner, key, SLOT, key, RECT);
+    }
+    accessible.finish(owner, false);
+    accessible
+}
+
+fn wanted_keys(accessible: &DockAccessibleElements) -> Vec<&str> {
+    accessible
+        .pool
+        .items
+        .iter()
+        .map(|item| item.key.as_str())
+        .collect()
+}
+
+#[test]
+fn accessible_pool_reuses_the_child_of_an_unchanged_element() {
+    let owner = TestOwner::new();
+    let mut accessible = seeded(owner.hwnd(), &["app:a"]);
+    let token = accessible.pool.items[0].token;
+    let child = accessible.pool.items[0].hwnd;
+
+    for _ in 0..3 {
+        accessible.begin();
+        accessible.want(owner.hwnd(), "app:a", SLOT, "app:a", RECT);
+        accessible.finish(owner.hwnd(), false);
+    }
+
+    assert_eq!(
+        accessible.pool.items.len(),
+        1,
+        "same identity, same element"
+    );
+    assert_eq!(accessible.pool.items[0].token, token);
+    assert_eq!(
+        accessible.pool.items[0].hwnd, child,
+        "child window is reused"
+    );
+    assert_eq!(accessible.pool.by_kind[&SLOT]["app:a"], 0);
+    accessible.clear(owner.hwnd());
+}
+
+#[test]
+fn accessible_pool_applies_changed_name_and_geometry_in_place() {
+    let owner = TestOwner::new();
+    let mut accessible = seeded(owner.hwnd(), &["app:a"]);
+    let token = accessible.pool.items[0].token;
+
+    accessible.begin();
+    accessible.want(owner.hwnd(), "app:a", SLOT, "Renamed", (5, 6, 50, 44));
+    accessible.finish(owner.hwnd(), false);
+
+    assert_eq!(accessible.pool.items.len(), 1);
+    assert_eq!(accessible.pool.items[0].token, token);
+    assert_eq!(accessible.pool.items[0].name, "Renamed");
+    assert_eq!(accessible.pool.items[0].rect, (5, 6, 50, 44));
+    accessible.clear(owner.hwnd());
+}
+
+#[test]
+fn accessible_pool_indexes_kinds_separately_for_a_shared_key() {
+    let owner = TestOwner::new();
+    let mut accessible = DockAccessibleElements::default();
+    accessible.begin();
+    accessible.want(owner.hwnd(), "shared", SLOT, "Slot", RECT);
+    accessible.want(owner.hwnd(), "shared", PIN, "Pin", RECT);
+    accessible.finish(owner.hwnd(), false);
+    assert_eq!(accessible.pool.items.len(), 2);
+    assert_eq!(accessible.pool.by_kind[&SLOT]["shared"], 0);
+    assert_eq!(accessible.pool.by_kind[&PIN]["shared"], 1);
+
+    // The next frame visits them in the opposite order and must still resolve
+    // each kind to its own element instead of creating duplicates.
+    accessible.begin();
+    accessible.want(owner.hwnd(), "shared", PIN, "Pin", RECT);
+    accessible.want(owner.hwnd(), "shared", SLOT, "Slot", RECT);
+    accessible.finish(owner.hwnd(), false);
+    assert_eq!(accessible.pool.items.len(), 2);
+    assert_eq!(wanted_keys(&accessible), ["shared", "shared"]);
+    accessible.clear(owner.hwnd());
+}
+
+#[test]
+fn accessible_pool_reindexes_after_an_element_leaves() {
+    let owner = TestOwner::new();
+    let mut accessible = seeded(owner.hwnd(), &["app:a", "app:b", "app:c"]);
+    let token_b = accessible.pool.items[1].token;
+
+    accessible.begin();
+    accessible.want(owner.hwnd(), "app:a", SLOT, "app:a", RECT);
+    accessible.want(owner.hwnd(), "app:c", SLOT, "app:c", RECT);
+    accessible.finish(owner.hwnd(), true);
+
+    assert_eq!(wanted_keys(&accessible), ["app:a", "app:c"]);
+    assert_eq!(accessible.pool.by_kind[&SLOT]["app:a"], 0);
+    assert_eq!(accessible.pool.by_kind[&SLOT]["app:c"], 1);
+    assert!(!accessible.pool.by_kind[&SLOT].contains_key("app:b"));
+    assert!(
+        accessible.target(token_b).is_none(),
+        "removed token is gone"
+    );
+
+    // A later frame in another order resolves both survivors without creating
+    // a second child for either.
+    accessible.begin();
+    accessible.want(owner.hwnd(), "app:c", SLOT, "app:c", RECT);
+    accessible.want(owner.hwnd(), "app:a", SLOT, "app:a", RECT);
+    accessible.finish(owner.hwnd(), false);
+    assert_eq!(wanted_keys(&accessible).len(), 2);
+    assert_eq!(accessible.pool.items.len(), 2);
+    accessible.clear(owner.hwnd());
+}
+
+#[test]
+fn accessible_pool_repairs_a_stale_index_entry() {
+    let owner = TestOwner::new();
+    let mut accessible = seeded(owner.hwnd(), &["app:a", "app:b"]);
+    // Simulate a shifted entry: "app:b" claims the position of "app:a".
+    accessible
+        .pool
+        .by_kind
+        .get_mut(&SLOT)
+        .unwrap()
+        .insert("app:b".to_owned(), 0);
+
+    accessible.begin();
+    accessible.want(owner.hwnd(), "app:a", SLOT, "app:a", RECT);
+    accessible.want(owner.hwnd(), "app:b", SLOT, "app:b", RECT);
+    accessible.finish(owner.hwnd(), false);
+
+    assert_eq!(
+        accessible.pool.items.len(),
+        2,
+        "a stale index must not create a duplicate child"
+    );
+    assert_eq!(accessible.pool.by_kind[&SLOT]["app:b"], 1, "index repaired");
+    accessible.clear(owner.hwnd());
+}
+
+#[test]
+fn accessible_pool_never_reuses_a_token_of_a_destroyed_element() {
+    let owner = TestOwner::new();
+    let mut accessible = seeded(owner.hwnd(), &["app:a"]);
+    let old_token = accessible.pool.items[0].token;
+
+    accessible.begin();
+    accessible.finish(owner.hwnd(), false);
+    assert!(accessible.pool.items.is_empty());
+
+    accessible.want(owner.hwnd(), "app:a", SLOT, "app:a", RECT);
+    accessible.finish(owner.hwnd(), true);
+    assert_eq!(accessible.pool.items.len(), 1);
+    let new_token = accessible.pool.items[0].token;
+    assert!(new_token > old_token);
+    assert!(accessible.target(old_token).is_none());
+    assert!(accessible.target(new_token).is_some());
+    accessible.clear(owner.hwnd());
+}
+
+#[test]
+fn accessible_pool_tracks_visibility_for_invocation_and_focus() {
+    let owner = TestOwner::new();
+    let mut accessible = DockAccessibleElements::default();
+    accessible.begin();
+    accessible.want(owner.hwnd(), "x", PIN, "X", RECT);
+    accessible.finish(owner.hwnd(), false);
+    let token = accessible.pool.items[0].token;
+
+    assert!(
+        accessible.target(token).is_none(),
+        "hidden elements never invoke"
+    );
+    assert!(accessible.item_for_focus_token("tray-pin:x").is_none());
+
+    accessible.finish(owner.hwnd(), true);
+    assert!(accessible.target(token).is_some());
+    assert_eq!(
+        accessible
+            .item_for_focus_token("tray-pin:x")
+            .map(|item| item.token),
+        Some(token)
+    );
+
+    accessible.finish(owner.hwnd(), false);
+    assert!(accessible.target(token).is_none());
+    assert!(accessible.item_for_focus_token("tray-pin:x").is_none());
+    accessible.clear(owner.hwnd());
 }

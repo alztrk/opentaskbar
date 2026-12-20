@@ -2009,7 +2009,7 @@ pub fn ai_dual_percent_dips() -> f32 {
     opentaskbar_design::fonts::scaled_size(28.0)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ShellButton {
     Start,
     Search,

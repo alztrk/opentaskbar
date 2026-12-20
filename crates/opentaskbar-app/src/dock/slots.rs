@@ -2609,7 +2609,7 @@ type ClientRect = (i32, i32, i32, i32);
 
 /// What an accessible dock element activates. The pool key stored next to it
 /// is re-verified against live dock state when an invocation is handled.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum DockAccessibleKind {
     Slot,
     Shell(ShellButton),
@@ -2738,13 +2738,6 @@ fn destroy_child(owner: HWND, child: HWND) {
     drop(guard);
 }
 
-/// Bounded pool of child BUTTON windows mirroring the dock's visible content
-/// surfaces: app slots, folder stacks, widget chips, shell buttons, the
-/// background-apps group (pinned icons and overflow button) and the Recycle
-/// Bin. Elements are reused by stable identity key, never by position, and
-/// only touched when a value changed. Items that leave the visible set are
-/// destroyed, so the pool never exceeds the number of elements the dock can
-/// show at once.
 /// Stable cache key of a localized dock control name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum LocaleNameKey {
@@ -2753,9 +2746,16 @@ enum LocaleNameKey {
     RecycleBin,
 }
 
+/// Bounded pool of child BUTTON windows mirroring the dock's visible content
+/// surfaces: app slots, folder stacks, widget chips, shell buttons, the
+/// background-apps group (pinned icons and overflow button) and the Recycle
+/// Bin. Elements are reused by stable identity key, never by position, and
+/// only touched when a value changed. Items that leave the visible set are
+/// destroyed, so the pool never exceeds the number of elements the dock can
+/// show at once.
 #[derive(Debug, Default)]
 pub(crate) struct DockAccessibleElements {
-    items: Vec<AccessibleItem>,
+    pool: ElementPool,
     /// Localized names of the fixed controls and built-in widget chips, each
     /// with the language it was resolved for. Keys come from the dock's visual
     /// set, so the map stays bounded; a language switch replaces entries, and
@@ -2765,10 +2765,22 @@ pub(crate) struct DockAccessibleElements {
     /// Widget ids the locale cache was last synced with. A rebuilt widget
     /// strip drops cached widget names so removed chips cannot keep entries.
     widget_ids: Vec<&'static str>,
+}
+
+/// The pooled child windows plus the identity index that finds them. The index
+/// is the pool's only derived state: it gains one entry when an element is
+/// created and is rebuilt when elements are destroyed, so every entry always
+/// names a live item.
+#[derive(Debug, Default)]
+struct ElementPool {
+    items: Vec<AccessibleItem>,
+    /// `items` position per `(kind, key)` identity. A steady frame is one hash
+    /// lookup per element instead of a scan across the whole pool.
+    by_kind: HashMap<DockAccessibleKind, HashMap<String, usize>>,
     last_token: usize,
 }
 
-impl DockAccessibleElements {
+impl ElementPool {
     fn begin(&mut self) {
         for item in &mut self.items {
             item.wanted = false;
@@ -2783,38 +2795,99 @@ impl DockAccessibleElements {
         name: &str,
         rect: ClientRect,
     ) {
-        Self::want_in(
-            &mut self.items,
-            &mut self.last_token,
-            owner,
-            key,
-            kind,
-            name,
-            rect,
-        );
+        let indexed = self
+            .by_kind
+            .get(&kind)
+            .and_then(|keys| keys.get(key))
+            .copied()
+            .filter(|&index| {
+                self.items
+                    .get(index)
+                    .is_some_and(|item| item.kind == kind && item.key == key)
+            });
+        let index = if let Some(index) = indexed {
+            index
+        } else {
+            // A miss is either a new element or (defensively) a stale
+            // index; the scan settles both and repairs the index.
+            let Some(index) = self
+                .items
+                .iter()
+                .position(|item| item.kind == kind && item.key == key)
+            else {
+                self.last_token += 1;
+                if let Some(item) =
+                    AccessibleItem::create(owner, self.last_token, key, kind, name, rect)
+                {
+                    self.by_kind
+                        .entry(kind)
+                        .or_default()
+                        .insert(key.to_owned(), self.items.len());
+                    self.items.push(item);
+                }
+                return;
+            };
+            self.by_kind
+                .entry(kind)
+                .or_default()
+                .insert(key.to_owned(), index);
+            index
+        };
+        let item = &mut self.items[index];
+        item.wanted = true;
+        item.update(kind, name, rect);
     }
 
-    fn want_in(
-        items: &mut Vec<AccessibleItem>,
-        last_token: &mut usize,
+    fn finish(&mut self, owner: HWND, shown: bool) {
+        let before = self.items.len();
+        self.items.retain_mut(|item| {
+            if !item.wanted {
+                destroy_child(owner, item.hwnd as HWND);
+                return false;
+            }
+            item.apply_visible(shown);
+            true
+        });
+        if self.items.len() != before {
+            self.reindex();
+        }
+    }
+
+    /// Rebuilds the identity index after removals shifted item positions.
+    fn reindex(&mut self) {
+        self.by_kind.clear();
+        for (index, item) in self.items.iter().enumerate() {
+            self.by_kind
+                .entry(item.kind)
+                .or_default()
+                .entry(item.key.clone())
+                .or_insert(index);
+        }
+    }
+
+    /// Destroys every child window (pool teardown).
+    fn clear(&mut self, owner: HWND) {
+        for item in self.items.drain(..) {
+            destroy_child(owner, item.hwnd as HWND);
+        }
+        self.by_kind.clear();
+    }
+}
+
+impl DockAccessibleElements {
+    fn begin(&mut self) {
+        self.pool.begin();
+    }
+
+    fn want(
+        &mut self,
         owner: HWND,
         key: &str,
         kind: DockAccessibleKind,
         name: &str,
         rect: ClientRect,
     ) {
-        if let Some(item) = items
-            .iter_mut()
-            .find(|item| item.kind == kind && item.key == key)
-        {
-            item.wanted = true;
-            item.update(kind, name, rect);
-            return;
-        }
-        *last_token += 1;
-        if let Some(item) = AccessibleItem::create(owner, *last_token, key, kind, name, rect) {
-            items.push(item);
-        }
+        self.pool.want(owner, key, kind, name, rect);
     }
 
     /// Localized element name resolved through the per-language cache. Custom
@@ -2834,15 +2907,7 @@ impl DockAccessibleElements {
             && crate::widgets::custom_widgets::is_custom(id)
         {
             let name = crate::widgets::widget_name(id);
-            Self::want_in(
-                &mut self.items,
-                &mut self.last_token,
-                owner,
-                key,
-                kind,
-                &name,
-                rect,
-            );
+            self.pool.want(owner, key, kind, &name, rect);
             return;
         }
         let entry = self
@@ -2857,15 +2922,7 @@ impl DockAccessibleElements {
                 LocaleNameKey::RecycleBin => loc::t("RecycleBin"),
             };
         }
-        Self::want_in(
-            &mut self.items,
-            &mut self.last_token,
-            owner,
-            key,
-            kind,
-            &entry.1,
-            rect,
-        );
+        self.pool.want(owner, key, kind, &entry.1, rect);
     }
 
     /// Drops cached widget names when the widget strip was rebuilt.
@@ -2880,26 +2937,20 @@ impl DockAccessibleElements {
     }
 
     fn finish(&mut self, owner: HWND, shown: bool) {
-        self.items.retain_mut(|item| {
-            if !item.wanted {
-                destroy_child(owner, item.hwnd as HWND);
-                return false;
-            }
-            item.apply_visible(shown);
-            true
-        });
+        self.pool.finish(owner, shown);
     }
 
     /// Whether `hwnd` is one of the pooled child windows.
     pub(crate) fn owns_window(&self, hwnd: usize) -> bool {
-        self.items.iter().any(|item| item.hwnd == hwnd)
+        self.pool.items.iter().any(|item| item.hwnd == hwnd)
     }
 
     /// Kind and stable key of a pending invocation, only while its element is
     /// on screen. Tokens are never reused, so a queued click cannot cross to a
     /// recycled element.
     pub(crate) fn target(&self, token: usize) -> Option<(DockAccessibleKind, String)> {
-        self.items
+        self.pool
+            .items
             .iter()
             .find(|item| item.token == token && item.visible)
             .map(|item| (item.kind, item.key.clone()))
@@ -2911,6 +2962,7 @@ impl DockAccessibleElements {
     /// painted surface.
     fn item_for_focus_token(&self, key: &str) -> Option<&AccessibleItem> {
         if let Some(item) = self
+            .pool
             .items
             .iter()
             .find(|item| item.key == key && item.visible)
@@ -2919,12 +2971,13 @@ impl DockAccessibleElements {
         }
         if key == layout::TRAY_GROUP_TOKEN {
             return self
+                .pool
                 .items
                 .iter()
                 .find(|item| item.kind == DockAccessibleKind::TrayButton && item.visible);
         }
         let pin = key.strip_prefix("tray-pin:")?;
-        self.items.iter().find(|item| {
+        self.pool.items.iter().find(|item| {
             item.kind == DockAccessibleKind::TrayPin && item.key == pin && item.visible
         })
     }
@@ -2950,9 +3003,7 @@ impl DockAccessibleElements {
 
     /// Destroys every child window (dock teardown).
     pub(crate) fn clear(&mut self, owner: HWND) {
-        for item in self.items.drain(..) {
-            destroy_child(owner, item.hwnd as HWND);
-        }
+        self.pool.clear(owner);
     }
 }
 
