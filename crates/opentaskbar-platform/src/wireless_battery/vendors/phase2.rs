@@ -1,0 +1,169 @@
+//! Phase 2 wireless keyboard and controller protocol registry and shared helpers.
+//!
+//! Each vendor family lives in its own module under `vendors/phase2/` so shared files
+//! (`vendors.rs`, `probes.rs`, `diagnostics.rs`) stay minimal and conflict-free.
+
+#![allow(clippy::cast_lossless)]
+
+use std::collections::HashSet;
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
+
+use crate::wireless_battery::vendors::*;
+
+pub mod keychron;
+
+// ---------------------------------------------------------------------------
+// Shared Phase 2 utilities
+// ---------------------------------------------------------------------------
+
+pub(crate) fn path_interface_number(path: &str) -> Option<u8> {
+    let lower = path.to_ascii_lowercase();
+    let idx = lower.find("&mi_")?;
+    let hex = lower.get(idx + 4..idx + 6)?;
+    u8::from_str_radix(hex, 16).ok()
+}
+
+#[allow(dead_code)]
+pub(crate) fn path_matches_interface(path: &str, expected_mi: u8) -> bool {
+    match path_interface_number(path) {
+        Some(mi) => mi == expected_mi,
+        None => true,
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn path_has_xinput_ig(path: &str) -> bool {
+    path.to_ascii_lowercase().contains("&ig_")
+}
+
+/// Groups sibling HID collections belonging to the same physical USB device by normalizing
+/// the Windows HID device path (stripping interface `&mi_xx` / collection `&colxx` suffixes).
+#[allow(dead_code)]
+pub(crate) fn usb_device_group_key(device: &HidDevice) -> String {
+    if !device.container.is_empty() {
+        return format!(
+            "{:04X}:{:04X}:{}",
+            device.vid,
+            device.pid,
+            device.container.to_ascii_lowercase()
+        );
+    }
+    let lower = device.path.to_ascii_lowercase();
+    let parts: Vec<&str> = lower.split('#').collect();
+    if parts.len() >= 3 {
+        let inst = parts[2];
+        let trimmed = inst.rfind('&').map_or(inst, |idx| &inst[..idx]);
+        return format!("{:04X}:{:04X}:{trimmed}", device.vid, device.pid);
+    }
+    format!("{:04X}:{:04X}:{lower}", device.vid, device.pid)
+}
+
+pub(crate) fn sum8(bytes: &[u8]) -> u8 {
+    bytes.iter().fold(0u8, |acc, &b| acc.wrapping_add(b))
+}
+
+#[allow(dead_code)]
+pub(crate) fn crc16_modbus(bytes: &[u8]) -> u16 {
+    let mut crc = 0xFFFFu16;
+    for &b in bytes {
+        crc ^= u16::from(b);
+        for _ in 0..8 {
+            if (crc & 0x0001) != 0 {
+                crc = (crc >> 1) ^ 0xA001;
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+    crc
+}
+
+pub(crate) fn remaining_budget_ms(budget: &Budget, cap_ms: u32) -> u32 {
+    let rem = budget
+        .deadline
+        .saturating_duration_since(Instant::now())
+        .as_millis()
+        .min(u128::from(u32::MAX)) as u32;
+    rem.min(cap_ms)
+}
+
+#[allow(dead_code)]
+pub(crate) fn drain_session_input(session: &HidSession, buf_len: usize, max_frames: usize) {
+    if buf_len == 0 {
+        return;
+    }
+    let mut scratch = vec![0u8; buf_len];
+    for _ in 0..max_frames {
+        if session.read_report(&mut scratch, 50).is_none() {
+            break;
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn reading_unknown_charging(
+    id: String,
+    name: String,
+    source: BatterySource,
+    kind: WirelessDeviceKind,
+) -> WirelessReading {
+    let mut r = reading_with_meta(id, name, 0.0, true, true, source, kind, None);
+    r.level_01 = -1.0;
+    r
+}
+
+#[allow(dead_code)]
+pub(crate) fn sleep_capped(ms: u32, budget: &Budget, cancel: &AtomicBool) -> bool {
+    let wait = remaining_budget_ms(budget, ms);
+    if wait == 0 || cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    std::thread::sleep(Duration::from_millis(u64::from(wait)));
+    !budget.expired(cancel)
+}
+
+// ---------------------------------------------------------------------------
+// Dispatch entry points called from probes.rs and diagnostics.rs
+// ---------------------------------------------------------------------------
+
+/// Returns `true` when `device` belongs to a Phase 2 family that must not be probed by the
+/// generic CompX / Nordic mouse probe loop.
+pub fn is_phase2_reserved_collection(device: &HidDevice) -> bool {
+    keychron::is_keychron_reserved_device(device)
+}
+
+/// Probes Phase 2 controller families (called from `probe_gamepad_hid`).
+/// Respects `policy.listen_only` (only strictly passive controller protocols run when
+/// `listen_only` is enabled), `policy.is_vid_disabled`, `seen`, and `budget`.
+pub(crate) fn probe_phase2_controllers(
+    _devices: &[HidDevice],
+    _cancel: &AtomicBool,
+    _policy: &ProbePolicy,
+    _budget: &Budget,
+    _seen: &mut HashSet<String>,
+) -> Vec<WirelessReading> {
+    Vec::new()
+}
+
+/// Probes Phase 2 keyboard and multi-device families (called from `probe_keyboard_24g`).
+/// Each family checks descriptor presence first so absent families perform zero HID I/O.
+pub(crate) fn probe_phase2_keyboards(
+    devices: &[HidDevice],
+    cancel: &AtomicBool,
+    budget: &Budget,
+    seen: &mut HashSet<String>,
+) -> Vec<WirelessReading> {
+    let mut result = Vec::new();
+    result.extend(keychron::probe_keychron(devices, cancel, budget, seen));
+    result
+}
+
+/// Appends Phase 2 descriptor-filter diagnostic entries for `--dump-wireless-hid`, sharing
+/// the exact VID/PID, usage page, usage, interface, and length gates used at runtime.
+pub fn append_phase2_diagnostics(
+    device: &HidDevice,
+    probe: &mut dyn FnMut(&str, Result<&str, &str>),
+) {
+    keychron::format_diagnostics(device, probe);
+}
