@@ -1263,8 +1263,12 @@ fn wm_close_path_restores_taskbar_and_quits() {
         .expect("dock must handle shutdown before checking for reentrancy");
     let arm = &src[close..close + guard];
     assert!(arm.contains("dismiss_active_flyout()"));
-    assert!(arm.contains("taskbar::end_replacement()"));
+    assert!(arm.contains("end_replacement_for_shutdown()"));
     assert!(arm.contains("PostQuitMessage(0)"));
+    // The centralized helper must still be the real restore call, not a
+    // renamed no-op.
+    assert!(src.contains("pub(crate) fn end_replacement_for_shutdown()"));
+    assert!(src.contains("opentaskbar_shell::taskbar::end_replacement();"));
     assert!(src.contains("ContextAction::Exit =>"));
 }
 
