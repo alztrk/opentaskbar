@@ -306,6 +306,11 @@ pub const BY20_USAGE_PAGE: u16 = 0xFF02;
 pub const BY20_USAGE: u16 = 0x0002;
 pub const BY20_REPORT_LEN: usize = 20;
 const BY20_IDLE_GUARD_MS: u32 = 30_000;
+const K673_MODEL_SIGNATURE: [u8; 6] = [0x03, 0x00, 0x00, 0x00, 0x00, 0xBA];
+
+fn sum8(bytes: &[u8]) -> u8 {
+    bytes.iter().fold(0u8, |acc, &b| acc.wrapping_add(b))
+}
 
 #[repr(C)]
 struct LastInputInfo {
@@ -342,9 +347,14 @@ struct BackoffState {
 }
 
 static BY20_BACKOFF: OnceLock<Mutex<HashMap<String, BackoffState>>> = OnceLock::new();
+static K673_CONFIRMED_PATHS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
 fn by20_backoff() -> &'static Mutex<HashMap<String, BackoffState>> {
     BY20_BACKOFF.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn k673_confirmed_paths() -> &'static Mutex<HashSet<String>> {
+    K673_CONFIRMED_PATHS.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
 fn by20_backoff_duration(failures: u32) -> Duration {
@@ -369,8 +379,46 @@ pub fn build_by20_request(pkt: u8) -> [u8; BY20_REPORT_LEN] {
     req[0] = 0x13;
     req[1] = 0x4A;
     req[2] = pkt;
-    req[19] = req[..19].iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
+    req[19] = sum8(&req[..19]);
     req
+}
+
+/// Builds the 20-byte Redragon UCAL K673 PRO identify request (`13 05 01 00 ... 19`, wire §4.3).
+pub fn build_k673_identify_request() -> [u8; BY20_REPORT_LEN] {
+    let mut req = [0u8; BY20_REPORT_LEN];
+    req[0] = 0x13;
+    req[1] = 0x05;
+    req[2] = 0x01;
+    req[19] = sum8(&req[..19]);
+    req
+}
+
+/// Validates a 20-byte Redragon UCAL K673 PRO identify reply (`3554:FA09`, wire §4.3):
+/// `r.len == 20 && r[0..4] == [0x13, 0x05, 0x01, 0x00] && r[19] == sum8(r[0..19])`
+/// and model signature `r[5..11] == [0x03, 0x00, 0x00, 0x00, 0x00, 0xBA]`.
+pub fn is_k673_identify_reply(raw: &[u8]) -> bool {
+    raw.len() == BY20_REPORT_LEN
+        && raw[0..4] == [0x13, 0x05, 0x01, 0x00]
+        && raw[5..11] == K673_MODEL_SIGNATURE
+        && raw[19] == sum8(&raw[..19])
+}
+
+/// Parses a 20-byte passive Redragon UCAL K673 PRO battery notification (`3554:FA09`, wire §4.3):
+/// `r.len == 20 && r[0..6] == [0x13, 0x0A, 0x01, 0x00, 0x04, 0x05] && r[19] == sum8(r[0..19])`,
+/// `percent = r[6]` (`<= 100`), `charging = (r[7] & 0x10) != 0`.
+pub fn parse_k673_battery_push(raw: &[u8]) -> Option<(u8, bool)> {
+    if raw.len() != BY20_REPORT_LEN
+        || raw[0..6] != [0x13, 0x0A, 0x01, 0x00, 0x04, 0x05]
+        || raw[19] != sum8(&raw[..19])
+    {
+        return None;
+    }
+    let level = raw[6];
+    if level > 100 {
+        return None;
+    }
+    let charging = (raw[7] & 0x10) != 0;
+    Some((level, charging))
 }
 
 /// Parses a 20-byte BY battery reply (`13 4A ...`).
@@ -380,7 +428,7 @@ pub fn parse_by20_reply(raw: &[u8]) -> Option<(u8, bool)> {
     if raw.len() < BY20_REPORT_LEN || raw[0] != 0x13 || (raw[1] & 0x7F) != 0x4A {
         return None;
     }
-    let expected_chk = raw[..19].iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
+    let expected_chk = sum8(&raw[..19]);
     let mchose_zero_chk = raw[19] == 0x00 && raw[2] == 0x01 && raw[3] == 0x00;
     if raw[19] != expected_chk && !mchose_zero_chk {
         return None;
@@ -397,9 +445,12 @@ trait By20Io {
     fn transact_20(
         &mut self,
         req: &[u8; BY20_REPORT_LEN],
+        expected_cmd: u8,
         timeout_ms: u32,
         cancel: &AtomicBool,
     ) -> Option<Vec<u8>>;
+
+    fn read_report_20(&mut self, timeout_ms: u32) -> Option<Vec<u8>>;
 }
 
 struct HidBy20Io {
@@ -410,6 +461,7 @@ impl By20Io for HidBy20Io {
     fn transact_20(
         &mut self,
         req: &[u8; BY20_REPORT_LEN],
+        expected_cmd: u8,
         timeout_ms: u32,
         cancel: &AtomicBool,
     ) -> Option<Vec<u8>> {
@@ -418,11 +470,36 @@ impl By20Io for HidBy20Io {
             req,
             &mut resp,
             timeout_ms,
-            |pkt| pkt.len() >= BY20_REPORT_LEN && pkt[0] == 0x13 && (pkt[1] & 0x7F) == 0x4A,
+            |pkt| pkt.len() >= BY20_REPORT_LEN && pkt[0] == 0x13 && (pkt[1] & 0x7F) == expected_cmd,
             cancel,
         )?;
         Some(resp[..len].to_vec())
     }
+
+    fn read_report_20(&mut self, timeout_ms: u32) -> Option<Vec<u8>> {
+        let mut resp = [0u8; BY20_REPORT_LEN];
+        let len = self.session.read_report(&mut resp, timeout_ms)?;
+        Some(resp[..len].to_vec())
+    }
+}
+
+fn listen_k673_push<I: By20Io>(
+    io: &mut I,
+    budget: &Budget,
+    cancel: &AtomicBool,
+) -> Option<(u8, bool)> {
+    for _ in 0..4 {
+        if budget.expired(cancel) {
+            break;
+        }
+        let Some(pkt) = io.read_report_20(60) else {
+            break;
+        };
+        if let Some(val) = parse_k673_battery_push(&pkt) {
+            return Some(val);
+        }
+    }
+    None
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -433,17 +510,15 @@ fn probe_by20_with_io<F, I>(
     seen: &mut HashSet<String>,
     idle_ms: Option<u32>,
     backoff: &mut HashMap<String, BackoffState>,
+    k673_confirmed: &mut HashSet<String>,
     now: Instant,
     mut open_io: F,
 ) -> Vec<WirelessReading>
 where
-    F: FnMut(&HidDevice) -> Option<I>,
+    F: FnMut(&HidDevice, bool) -> Option<I>,
     I: By20Io,
 {
-    // Idle/sleep guard: suppress active BY requests while user is idle >= 30 s.
-    if idle_ms.is_some_and(|ms| ms >= BY20_IDLE_GUARD_MS) {
-        return Vec::new();
-    }
+    let user_idle = idle_ms.is_some_and(|ms| ms >= BY20_IDLE_GUARD_MS);
     let mut result = Vec::new();
     for device in devices {
         if budget.expired(cancel) {
@@ -453,12 +528,43 @@ where
             continue;
         }
         let path_key = device.path.to_ascii_lowercase();
+
+        // Confirmed Redragon UCAL K673 PRO (3554:FA09): listen passively for 13 0A 01 00 04 05
+        // notifications without sending active writes (safe even when user is idle).
+        if device.pid == BY20_FA09_PID && k673_confirmed.contains(&path_key) {
+            if let Some(mut io) = open_io(device, true)
+                && let Some((level, charging)) = listen_k673_push(&mut io, budget, cancel)
+            {
+                seen.insert(device.id("hid"));
+                let name = if device.product.trim().is_empty() {
+                    "Redragon UCAL K673 PRO".to_owned()
+                } else {
+                    device.product.trim().to_owned()
+                };
+                result.push(reading_with_meta(
+                    device.id("kbd24g"),
+                    name,
+                    percent_01(i32::from(level)),
+                    true,
+                    charging,
+                    BatterySource::Keyboard24gHid,
+                    WirelessDeviceKind::Keyboard,
+                    None,
+                ));
+            }
+            continue;
+        }
+
+        // Idle/sleep guard: suppress active BY / identify requests while user is idle >= 30 s.
+        if user_idle {
+            continue;
+        }
         if let Some(state) = backoff.get(&path_key)
             && now < state.next_allowed
         {
             continue;
         }
-        let Some(mut io) = open_io(device) else {
+        let Some(mut io) = open_io(device, false) else {
             continue;
         };
         let mut parsed = None;
@@ -467,7 +573,7 @@ where
                 break;
             }
             let req = build_by20_request(pkt_idx);
-            if let Some(reply) = io.transact_20(&req, 220, cancel)
+            if let Some(reply) = io.transact_20(&req, 0x4A, 220, cancel)
                 && let Some(val) = parse_by20_reply(&reply)
             {
                 parsed = Some(val);
@@ -492,22 +598,57 @@ where
                 WirelessDeviceKind::Keyboard,
                 None,
             ));
-        } else {
-            let failures = backoff
-                .get(&path_key)
-                .map_or(1, |s| s.failures.saturating_add(1));
-            let wait = by20_backoff_duration(failures);
-            if backoff.len() >= 64 && !backoff.contains_key(&path_key) {
-                backoff.clear();
-            }
-            backoff.insert(
-                path_key,
-                BackoffState {
-                    next_allowed: now + wait,
-                    failures,
-                },
-            );
+            continue;
         }
+
+        // On 3554:FA09, check Redragon UCAL K673 PRO identify (13 05 01 ... 19 -> signature
+        // [03, 00, 00, 00, 00, BA]); once identified, switch to passive 13 0A/05 listening.
+        if device.pid == BY20_FA09_PID && !budget.expired(cancel) {
+            let id_req = build_k673_identify_request();
+            if let Some(id_reply) = io.transact_20(&id_req, 0x05, 220, cancel)
+                && is_k673_identify_reply(&id_reply)
+            {
+                backoff.remove(&path_key);
+                if k673_confirmed.len() >= 64 {
+                    k673_confirmed.clear();
+                }
+                k673_confirmed.insert(path_key);
+                if let Some((level, charging)) = listen_k673_push(&mut io, budget, cancel) {
+                    seen.insert(device.id("hid"));
+                    let name = if device.product.trim().is_empty() {
+                        "Redragon UCAL K673 PRO".to_owned()
+                    } else {
+                        device.product.trim().to_owned()
+                    };
+                    result.push(reading_with_meta(
+                        device.id("kbd24g"),
+                        name,
+                        percent_01(i32::from(level)),
+                        true,
+                        charging,
+                        BatterySource::Keyboard24gHid,
+                        WirelessDeviceKind::Keyboard,
+                        None,
+                    ));
+                }
+                continue;
+            }
+        }
+
+        let failures = backoff
+            .get(&path_key)
+            .map_or(1, |s| s.failures.saturating_add(1));
+        let wait = by20_backoff_duration(failures);
+        if backoff.len() >= 64 && !backoff.contains_key(&path_key) {
+            backoff.clear();
+        }
+        backoff.insert(
+            path_key,
+            BackoffState {
+                next_allowed: now + wait,
+                failures,
+            },
+        );
     }
     result
 }
@@ -518,7 +659,10 @@ pub(crate) fn probe_by20_keyboards(
     budget: &Budget,
     seen: &mut HashSet<String>,
 ) -> Vec<WirelessReading> {
-    let mut guard = by20_backoff()
+    let mut backoff_guard = by20_backoff()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut k673_guard = k673_confirmed_paths()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     probe_by20_with_io(
@@ -527,9 +671,17 @@ pub(crate) fn probe_by20_keyboards(
         budget,
         seen,
         windows_user_idle_ms(),
-        &mut guard,
+        &mut backoff_guard,
+        &mut k673_guard,
         Instant::now(),
-        |d| HidSession::open(&d.path, false).map(|session| HidBy20Io { session }),
+        |d, read_only| {
+            let session = if read_only {
+                HidSession::open_read_only(&d.path)?
+            } else {
+                HidSession::open(&d.path, false)?
+            };
+            Some(HidBy20Io { session })
+        },
     )
 }
 
@@ -1276,19 +1428,30 @@ mod tests {
     // --- K1 tests ---
 
     struct MockBy20Io {
-        reply: Option<Vec<u8>>,
+        reply_4a: Option<Vec<u8>>,
+        reply_05: Option<Vec<u8>>,
+        pushes: VecDeque<Vec<u8>>,
         sent: usize,
     }
 
     impl By20Io for MockBy20Io {
         fn transact_20(
             &mut self,
-            _req: &[u8; BY20_REPORT_LEN],
+            req: &[u8; BY20_REPORT_LEN],
+            expected_cmd: u8,
             _timeout_ms: u32,
             _cancel: &AtomicBool,
         ) -> Option<Vec<u8>> {
             self.sent += 1;
-            self.reply.clone()
+            match (req[1], expected_cmd) {
+                (0x4A, 0x4A) => self.reply_4a.clone(),
+                (0x05, 0x05) => self.reply_05.clone(),
+                _ => None,
+            }
+        }
+
+        fn read_report_20(&mut self, _timeout_ms: u32) -> Option<Vec<u8>> {
+            self.pushes.pop_front()
         }
     }
 
@@ -1323,11 +1486,11 @@ mod tests {
         assert_eq!(parse_by20_reply(&bad_cmd), None);
         let mut zero = [0u8; 20];
         zero[..6].copy_from_slice(&[0x13, 0x4A, 0x01, 0x00, 0x02, 0x00]);
-        zero[19] = zero[..19].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+        zero[19] = sum8(&zero[..19]);
         assert_eq!(parse_by20_reply(&zero), None);
         let mut over = zero;
         over[5] = 101;
-        over[19] = over[..19].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+        over[19] = sum8(&over[..19]);
         assert_eq!(parse_by20_reply(&over), None);
         assert_eq!(parse_by20_reply(&rep[..19]), None);
 
@@ -1362,6 +1525,7 @@ mod tests {
         let budget = Budget::new(2000);
         let mut seen = HashSet::new();
         let mut backoff = HashMap::new();
+        let mut k673_paths = HashSet::new();
         let idle_res = probe_by20_with_io(
             std::slice::from_ref(&kb_20),
             &cancel,
@@ -1369,10 +1533,13 @@ mod tests {
             &mut seen,
             Some(30_000),
             &mut backoff,
+            &mut k673_paths,
             Instant::now(),
-            |_| {
+            |_, _| {
                 Some(MockBy20Io {
-                    reply: Some(rep.to_vec()),
+                    reply_4a: Some(rep.to_vec()),
+                    reply_05: None,
+                    pushes: VecDeque::new(),
                     sent: 0,
                 })
             },
@@ -1387,10 +1554,13 @@ mod tests {
             &mut seen,
             Some(5_000),
             &mut backoff,
+            &mut k673_paths,
             Instant::now(),
-            |_| {
+            |_, _| {
                 Some(MockBy20Io {
-                    reply: Some(rep.to_vec()),
+                    reply_4a: Some(rep.to_vec()),
+                    reply_05: None,
+                    pushes: VecDeque::new(),
                     sent: 0,
                 })
             },
@@ -1398,6 +1568,139 @@ mod tests {
         assert_eq!(active_res.len(), 1);
         assert_eq!(active_res[0].level_percent(), 73);
         assert!(active_res[0].is_charging);
+    }
+
+    #[test]
+    fn k1_redragon_k673_pro_identify_and_passive_push_wire_43() {
+        // Wire §4.3 identify request: 13 05 01 00 ... 19
+        let id_req = build_k673_identify_request();
+        assert_eq!(id_req[0..4], [0x13, 0x05, 0x01, 0x00]);
+        assert_eq!(id_req[19], 0x19);
+
+        // Identify reply with signature [03, 00, 00, 00, 00, BA]
+        let mut id_rep = [0u8; 20];
+        id_rep[0..4].copy_from_slice(&[0x13, 0x05, 0x01, 0x00]);
+        id_rep[5..11].copy_from_slice(&[0x03, 0x00, 0x00, 0x00, 0x00, 0xBA]);
+        id_rep[19] = sum8(&id_rep[..19]);
+        assert!(is_k673_identify_reply(&id_rep));
+
+        // Wrong checksum / wrong signature / short frame -> reject
+        let mut bad_id = id_rep;
+        bad_id[19] ^= 0x01;
+        assert!(!is_k673_identify_reply(&bad_id));
+        let mut wrong_sig = id_rep;
+        wrong_sig[10] = 0xBB;
+        wrong_sig[19] = sum8(&wrong_sig[..19]);
+        assert!(!is_k673_identify_reply(&wrong_sig));
+        assert!(!is_k673_identify_reply(&id_rep[..19]));
+
+        // Wire §4.3 worked test vector: 13 0A 01 00 04 05 62 10 00... 99 -> 98%, charging=true
+        let mut push_vec = [0u8; 20];
+        push_vec[0..8].copy_from_slice(&[0x13, 0x0A, 0x01, 0x00, 0x04, 0x05, 0x62, 0x10]);
+        push_vec[19] = 0x99;
+        assert_eq!(parse_k673_battery_push(&push_vec), Some((98, true)));
+
+        // Boundaries: 0% discharging, 100% full, 101% rejected, wrong echo/checksum/length rejected
+        let mut push_zero = [0u8; 20];
+        push_zero[0..8].copy_from_slice(&[0x13, 0x0A, 0x01, 0x00, 0x04, 0x05, 0x00, 0x00]);
+        push_zero[19] = sum8(&push_zero[..19]);
+        assert_eq!(parse_k673_battery_push(&push_zero), Some((0, false)));
+
+        let mut push_full = [0u8; 20];
+        push_full[0..8].copy_from_slice(&[0x13, 0x0A, 0x01, 0x00, 0x04, 0x05, 0x64, 0x00]);
+        push_full[19] = sum8(&push_full[..19]);
+        assert_eq!(parse_k673_battery_push(&push_full), Some((100, false)));
+
+        let mut push_over = push_full;
+        push_over[6] = 101;
+        push_over[19] = sum8(&push_over[..19]);
+        assert_eq!(parse_k673_battery_push(&push_over), None);
+
+        let mut bad_push_chk = push_vec;
+        bad_push_chk[19] ^= 0x01;
+        assert_eq!(parse_k673_battery_push(&bad_push_chk), None);
+
+        let mut bad_push_echo = push_vec;
+        bad_push_echo[5] = 0x06;
+        bad_push_echo[19] = sum8(&bad_push_echo[..19]);
+        assert_eq!(parse_k673_battery_push(&bad_push_echo), None);
+        assert_eq!(parse_k673_battery_push(&push_vec[..19]), None);
+
+        // End-to-end identify + passive listening (including read-only passive poll while idle)
+        let k673 = mock_dev(
+            BY20_VID,
+            BY20_FA09_PID,
+            0xFF02,
+            0x0002,
+            20,
+            20,
+            0,
+            r"\\?\hid#vid_3554&pid_fa09&mi_01#7&k673",
+            "",
+        );
+        let cancel = AtomicBool::new(false);
+        let budget = Budget::new(2000);
+        let mut backoff = HashMap::new();
+        let mut k673_paths = HashSet::new();
+
+        // Poll 1: 13 4A unanswered -> 13 05 identifies K673 PRO -> push yields 98% charging
+        let mut seen1 = HashSet::new();
+        let r1 = probe_by20_with_io(
+            std::slice::from_ref(&k673),
+            &cancel,
+            &budget,
+            &mut seen1,
+            Some(1_000),
+            &mut backoff,
+            &mut k673_paths,
+            Instant::now(),
+            |_, read_only| {
+                assert!(!read_only);
+                Some(MockBy20Io {
+                    reply_4a: None,
+                    reply_05: Some(id_rep.to_vec()),
+                    pushes: VecDeque::from([push_vec.to_vec()]),
+                    sent: 0,
+                })
+            },
+        );
+        assert_eq!(r1.len(), 1);
+        assert_eq!(r1[0].name, "Redragon UCAL K673 PRO");
+        assert_eq!(r1[0].level_percent(), 98);
+        assert!(r1[0].is_charging);
+        assert!(backoff.is_empty());
+        assert!(k673_paths.contains(&k673.path.to_ascii_lowercase()));
+
+        // Poll 2: already confirmed K673 PRO opens read-only and reads push even when idle >= 30 s
+        let mut push_75 = [0u8; 20];
+        push_75[0..8].copy_from_slice(&[0x13, 0x0A, 0x01, 0x00, 0x04, 0x05, 0x4B, 0x00]);
+        push_75[19] = sum8(&push_75[..19]);
+        let mut seen2 = HashSet::new();
+        let mut opened_ro = false;
+        let r2 = probe_by20_with_io(
+            std::slice::from_ref(&k673),
+            &cancel,
+            &budget,
+            &mut seen2,
+            Some(60_000),
+            &mut backoff,
+            &mut k673_paths,
+            Instant::now(),
+            |_, read_only| {
+                opened_ro = read_only;
+                Some(MockBy20Io {
+                    reply_4a: None,
+                    reply_05: None,
+                    pushes: VecDeque::from([push_75.to_vec()]),
+                    sent: 0,
+                })
+            },
+        );
+        assert!(opened_ro);
+        assert_eq!(r2.len(), 1);
+        assert_eq!(r2[0].level_percent(), 75);
+        assert!(!r2[0].is_charging);
+        assert!(backoff.is_empty());
     }
 
     // --- K2 tests ---
