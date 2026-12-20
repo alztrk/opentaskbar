@@ -2144,6 +2144,13 @@ pub fn classify_wireless_device_kind(
                 | 0x0A97 | 0x1B23 | 0x1B27 | 0x1B29 | 0x1B2A | 0x2A02 | 0x2A03 | 0x2A05 | 0x2A08
                 | 0x2A0C | 0x2A0F | 0x2A12 | 0x2A1A,
             ) => return WirelessDeviceKind::Headphones,
+            // Razer wireless headsets and earbuds (read-only audio families)
+            (
+                0x1532,
+                0x051C | 0x051E | 0x0528 | 0x052C | 0x0536 | 0x0565 | 0x0567 | 0x0568 | 0x056B
+                | 0x056C | 0x056E | 0x0574 | 0x0576 | 0x0577 | 0x0579 | 0x057A | 0x057C | 0x057D
+                | 0x0587 | 0x0588 | 0x0A4E | 0x0A55 | 0x0A5B | 0x0A64,
+            ) => return WirelessDeviceKind::Headphones,
             // Logitech Headsets
             (
                 0x046D,

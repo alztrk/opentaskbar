@@ -138,12 +138,20 @@ fn format_collection(d: &HidDevice) -> String {
                 .then_some("vendor_page+length")
                 .ok_or("usage_page_or_length"),
         ),
-        0x1532 => probe(
-            "Razer",
-            (d.feature_len >= 90)
-                .then_some("feature>=90")
-                .ok_or("feature_len<90"),
-        ),
+        0x1532 => {
+            probe(
+                "Razer",
+                (d.feature_len >= 90)
+                    .then_some("feature>=90")
+                    .ok_or("feature_len<90"),
+            );
+            if is_razer_audio_pid(d.pid) {
+                probe(
+                    "RazerAudio",
+                    razer_audio_collection_match(d).map(|_| "usage+length"),
+                );
+            }
+        }
         ASUS_VID => probe(
             "ASUS",
             wireless
@@ -483,5 +491,38 @@ mod tests {
         assert!(format_collection(&d).contains("HID++=match(vendor_page+length)"));
         d.path = r"\\?\hid#vid_046d&pid_0ac4&mi_02#1".into();
         assert!(format_collection(&d).contains("HID++=skip(usage_page_or_length)"));
+    }
+
+    #[test]
+    fn razer_audio_diagnostics_matches_listed_collections_and_redacts_product() {
+        let mut d = receiver(0xFF14, 0, 64, 64);
+        d.vid = RAZER_AUDIO_VID;
+        d.pid = 0x0565;
+        d.usage = 0x0001;
+        d.product = "Razer BlackShark V2 HyperSpeed".into();
+        let mtk_row = format_collection(&d);
+        assert!(
+            mtk_row.contains("RazerAudio=match(usage+length)"),
+            "{mtk_row}"
+        );
+        assert!(
+            mtk_row.contains("product_string=\"[redacted]\""),
+            "{mtk_row}"
+        );
+
+        // Feature Report 0x07 (057D) matches iface 0 FF82:0001, skips wrong interface.
+        d.pid = 0x057D;
+        d.usage_page = 0xFF82;
+        d.input_len = 0;
+        d.output_len = 0;
+        d.feature_len = 64;
+        d.path = r"\\?\hid#vid_1532&pid_057d&mi_00#1".into();
+        assert!(format_collection(&d).contains("RazerAudio=match(usage+length)"));
+        d.path = r"\\?\hid#vid_1532&pid_057d&mi_01#1".into();
+        assert!(format_collection(&d).contains("RazerAudio=skip(interface)"));
+
+        // Deferred PID (0552) is not matched by RazerAudio.
+        d.pid = 0x0552;
+        assert!(!format_collection(&d).contains("RazerAudio="));
     }
 }

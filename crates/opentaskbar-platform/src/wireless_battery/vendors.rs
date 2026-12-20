@@ -1,6 +1,7 @@
 use crate::wireless_battery::*;
 
 mod audio;
+mod audio_razer;
 mod bluetooth;
 mod constants;
 mod hidpp;
@@ -10,6 +11,7 @@ mod probes;
 mod razer;
 
 pub use self::audio::*;
+pub use self::audio_razer::*;
 pub use self::bluetooth::*;
 pub use self::constants::*;
 pub use self::hidpp::*;

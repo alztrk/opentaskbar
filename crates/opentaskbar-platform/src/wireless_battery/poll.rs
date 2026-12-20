@@ -851,7 +851,13 @@ pub fn run_probe(
             probe_standard_hid(devices, cancel, BatterySource::StandardHid, |_| true)
         }
         BatterySource::LogitechHidPlusPlus => probe_logitech(devices, cancel),
-        BatterySource::RazerHid => probe_razer(devices, cancel),
+        BatterySource::RazerHid => {
+            for reading in probe_razer(devices, cancel) {
+                emit(reading);
+            }
+            probe_razer_audio_with_emit(devices, cancel, emit);
+            Vec::new()
+        }
         BatterySource::SteelSeriesHid => probe_steelseries(devices, cancel),
         BatterySource::BluetoothGatt => probe_ble_gatt_with_hid(cancel, devices, emit),
         BatterySource::AsusRogHid
@@ -1002,6 +1008,7 @@ impl Drop for ProbeDone {
 /// Used when every source is disabled so nothing lingers in RAM or on screen.
 pub fn clear_retained_readings() {
     clear_ble_notify_state();
+    clear_razer_audio_state();
     lock_cache().clear();
     lock_tombstones().clear();
     *LAST_AGGREGATE
