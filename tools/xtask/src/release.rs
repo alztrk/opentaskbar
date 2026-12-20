@@ -247,6 +247,18 @@ fn build(options: &Options, tag: &str) -> Result<(), String> {
     let output = root.join("artifacts/release");
     std::fs::create_dir_all(&output).map_err(|error| error.to_string())?;
     let destination = output.join(format!("OpenTaskbar-{}.exe", options.arch));
+    let upx = root.join("tools/upx/upx.exe");
+    let packer = upx.is_file().then_some(upx.as_path());
+    let inputs = portable_cache::Inputs::read(&source, packer)?;
+    let stamp = root.join(format!("artifacts/portable-cache/{}.stamp", options.arch));
+    if inputs.current(&stamp, &destination)? {
+        validate(&destination, machine)?;
+        if source_commit(&root)? != commit {
+            return Err("source changed during portable build".to_owned());
+        }
+        println!("Portable executable is current: {}", destination.display());
+        return Ok(());
+    }
     let staging = output.join(format!(
         ".portable-{}-{}.tmp.exe",
         options.arch,
@@ -254,20 +266,25 @@ fn build(options: &Options, tag: &str) -> Result<(), String> {
     ));
     let result: Result<(), String> = (|| {
         std::fs::copy(&source, &staging).map_err(|error| error.to_string())?;
-        let upx = root.join("tools/upx/upx.exe");
-        if upx.is_file() {
+        if !inputs.source_matches(&staging)? {
+            return Err("portable source changed while copying".to_owned());
+        }
+        if let Some(upx) = packer {
             // UPX does not reliably accept Windows verbatim paths. Use the
             // staging directory as cwd and pass only the local file name.
             let payload = staging
                 .file_name()
                 .and_then(std::ffi::OsStr::to_str)
                 .ok_or("invalid UPX staging filename")?;
-            execute(&output, &upx, &["--best", payload])?;
-            execute(&output, &upx, &["-t", payload])?;
+            execute(&output, upx, &["--best", payload])?;
+            execute(&output, upx, &["-t", payload])?;
         } else {
             eprintln!("warning: UPX not found; skipping compression");
         }
         validate(&staging, machine)?;
+        if portable_cache::Inputs::read(&source, packer)? != inputs {
+            return Err("portable inputs changed during compression".to_owned());
+        }
         std::fs::rename(&staging, &destination).map_err(|error| error.to_string())?;
         Ok(())
     })();
@@ -275,6 +292,7 @@ fn build(options: &Options, tag: &str) -> Result<(), String> {
         let _ = std::fs::remove_file(&staging);
     }
     result?;
+    inputs.save(&stamp, &destination)?;
     if source_commit(&root)? != commit {
         return Err("source changed during portable build".to_owned());
     }
@@ -288,6 +306,7 @@ mod descriptors;
 mod doctor;
 pub(crate) mod installer;
 mod pipeline;
+mod portable_cache;
 mod store;
 mod workspace;
 
