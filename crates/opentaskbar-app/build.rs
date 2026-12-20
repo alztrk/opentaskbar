@@ -87,7 +87,14 @@ fn main() {
                 .replace('\\', "/"),
         );
         let rc_path = out_dir.join("opentaskbar.rc");
-        std::fs::write(&rc_path, rc).expect("write generated resource script");
+        let changed = match std::fs::read(&rc_path) {
+            Ok(previous) => previous != rc.as_bytes(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+            Err(error) => panic!("read generated resource script: {error}"),
+        };
+        if changed {
+            std::fs::write(&rc_path, rc).expect("write generated resource script");
+        }
         embed_resource::compile(rc_path.to_string_lossy().into_owned(), embed_resource::NONE)
             .manifest_optional()
             .unwrap();
