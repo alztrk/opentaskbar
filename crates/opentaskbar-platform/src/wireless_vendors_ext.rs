@@ -2194,8 +2194,13 @@ pub fn classify_wireless_device_kind(
             (
                 0x046D,
                 0x0A1F | 0x0A5B | 0x0A66 | 0x0A87 | 0x0A90 | 0x0AB5 | 0x0ABA | 0x0AC4 | 0x0AD0
-                | 0x0AD8 | 0x0AF7 | 0x0AFE | 0x0B18 | 0x0B19 | 0x0B21 | 0x0B2E | 0x0B35 | 0x0B39
-                | 0x0B45,
+                | 0x0AD8 | 0x0AF7 | 0x0AFE | 0x0B0B | 0x0B18 | 0x0B19 | 0x0B1C | 0x0B21 | 0x0B2E
+                | 0x0B35 | 0x0B39 | 0x0B45,
+            )
+            | (
+                0x9886,
+                0x0014 | 0x0015 | 0x0018 | 0x001D | 0x0026 | 0x002A | 0x002C | 0x002D | 0x0037
+                | 0x0038 | 0x0039 | 0x0043 | 0x0044 | 0x0045,
             ) => {
                 return WirelessDeviceKind::Headphones;
             }
@@ -2564,7 +2569,7 @@ pub fn classify_wireless_device_kind(
 /// `DockSettings::wireless_disabled_vendors()`.
 pub fn vendor_token_for_vid(vid: u16) -> Option<&'static str> {
     match vid {
-        0x046D => Some("logitech"),
+        0x046D | 0x9886 => Some("logitech"),
         0x1532 => Some("razer"),
         0x1038 => Some("steelseries"),
         0x0B05 => Some("asus"),

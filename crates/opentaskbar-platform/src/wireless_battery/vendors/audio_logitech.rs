@@ -206,6 +206,12 @@ pub fn logitech_headset_diagnostic_match(
             return Some(("LogitechG321", g321_collection_match(d)));
         }
     }
+    if astro_profile(d.vid, d.pid).is_some() {
+        return Some((
+            "LogitechAstro",
+            astro_collection_match(d).map(|_| "ff32:0074+64"),
+        ));
+    }
     None
 }
 
@@ -228,7 +234,10 @@ pub fn probe_logitech_headsets_with_emit(
     let has_g32x = devices
         .iter()
         .any(|d| d.vid == LOGITECH_VID && matches!(d.pid, LOGITECH_G325_PID | LOGITECH_G321_PID));
-    if !has_g735 && !has_g930 && !has_centurion && !has_g32x {
+    let has_astro = devices
+        .iter()
+        .any(|d| astro_profile(d.vid, d.pid).is_some());
+    if !has_g735 && !has_g930 && !has_centurion && !has_g32x && !has_astro {
         return;
     }
     let budget = Budget::new(1000);
@@ -243,6 +252,9 @@ pub fn probe_logitech_headsets_with_emit(
     }
     if has_g32x {
         probe_g325_g321(devices, &budget, cancel, emit);
+    }
+    if has_astro {
+        probe_astro(devices, &budget, cancel, emit);
     }
 }
 
