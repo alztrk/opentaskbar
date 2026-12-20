@@ -116,7 +116,7 @@ fn format_collection(d: &HidDevice) -> String {
     );
 
     if let Ok(p) = mouse.and(mice::profile(d).ok_or("shape")) {
-        probe("Mouse", Ok(&format!("{p:?}")));
+        probe("Mouse", Ok(p.label()));
     }
     // Other families are listed only for their vendor or product candidates.
     let page = d.usage_page;

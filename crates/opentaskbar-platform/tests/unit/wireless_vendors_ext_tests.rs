@@ -230,6 +230,7 @@ fn glorious_mouse_and_gmmk_feature_reports_parse() {
     assert_eq!(&req[..7], &[0x00, 0x00, 0x00, 0x02, 0x02, 0x00, 0x83]);
 
     let mut reply = vec![0u8; 65];
+    reply[1] = 0xA1;
     reply[3] = 0x02;
     reply[4] = 0x02;
     reply[6] = 0x83; // battery function echo
@@ -242,10 +243,10 @@ fn glorious_mouse_and_gmmk_feature_reports_parse() {
     assert!(parsed.charging);
     assert_eq!(parsed.device_kind, WirelessDeviceKind::Mouse);
 
-    // Asleep mouse (0xA1) and a reply to another function must be rejected.
-    reply[1] = 0xA1;
+    // Asleep mouse (0xA4) and a reply to another function must be rejected.
+    reply[1] = 0xA4;
     assert!(parse_glorious_reply(&reply, GLORIOUS_VID_SINOWEALTH, 0x2016, "gl:1", "").is_none());
-    reply[1] = 0x00;
+    reply[1] = 0xA1;
     reply[6] = 0x82;
     assert!(parse_glorious_reply(&reply, GLORIOUS_VID_SINOWEALTH, 0x2016, "gl:1", "").is_none());
 

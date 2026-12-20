@@ -44,6 +44,33 @@ pub(super) enum Profile {
     Dw,
 }
 
+impl Profile {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            C17 => "C17",
+            JM => "JM",
+            Nano | Mad => "Nano",
+            G83 => "G83",
+            EG4 => "EG4",
+            We60 => "Split-1960",
+            We61 => "Split-1961",
+            Ec => "Zowie-EC",
+            Dw => "Zowie-DW",
+            Star => "FM-Starlight",
+            Ulx => "FM-ULX",
+            NK => "NK",
+            Zero => "Zero",
+            Ultimate => "Ultimate",
+            A0 => "A0",
+            Press => "Press",
+            GWnew => "GWnew",
+            GWold => "GWold",
+            HX => "HX",
+            Lamzu | A83 | A5 => "A83",
+        }
+    }
+}
+
 fn key(d: &HidDevice) -> u32 {
     u32::from(d.vid) << 16 | u32::from(d.pid)
 }
@@ -173,9 +200,15 @@ fn we(b: &[u8], cmd: u8, strict: bool) -> Option<Power> {
     }
     level(b[6], b[7] != 0)
 }
+pub(crate) fn glorious_power(payload: &[u8]) -> Option<Power> {
+    if payload.len() < 8 || payload[0] != 0xa1 || payload[5] != 0x83 {
+        return None;
+    }
+    level(payload[7], payload[6] != 0)
+}
 fn feature(p: Profile, b: &[u8]) -> Option<Power> {
     match p {
-        G83 if b.len() >= 9 && b.starts_with(&[0, 0xa1]) && b[6] == 0x83 => level(b[8], b[7] != 0),
+        G83 => glorious_power(b.strip_prefix(&[0])?),
         EG4 if b.len() >= 20 && b.starts_with(&[0xa1, 1]) => level(b[16], false),
         _ => None,
     }
@@ -294,7 +327,15 @@ impl Window<'_> {
         if self.left()? <= ms {
             return None;
         }
-        std::thread::sleep(Duration::from_millis(u64::from(ms)));
+        let until = Instant::now() + Duration::from_millis(u64::from(ms));
+        while Instant::now() < until {
+            self.left()?;
+            std::thread::sleep(
+                until
+                    .saturating_duration_since(Instant::now())
+                    .min(Duration::from_millis(25)),
+            );
+        }
         self.left().map(|_| ())
     }
     fn send(&self, s: &HidSession, bytes: &[u8], control: bool) -> Option<()> {
@@ -426,6 +467,22 @@ impl Window<'_> {
         match p {
             NK | Zero | Ultimate | Press | A0 => nearlink::read(self, &s, p, t),
             C17 | JM => {
+                if key(d) == 0x260D_1175 {
+                    let mut identify = [0; 17];
+                    identify[0] = 8;
+                    identify[1] = 1;
+                    identify[5] = 8;
+                    identify[16] = 0x44;
+                    self.send(out, &identify, false)?;
+                    self.receive(&s, 17, 400, |b| {
+                        (b.len() == 17
+                            && b.starts_with(&[8, 1, 0])
+                            && b[5] == 8
+                            && b[10..13] == [10, 25, 0]
+                            && sum(b) == 0x55)
+                            .then_some(())
+                    })?;
+                }
                 if key(d) == 0x33E4_3854 {
                     feature00::identify(self, &s)?;
                 }
@@ -466,6 +523,25 @@ impl Window<'_> {
     }
 }
 
+// The receiver supplies the stable cache key when both transports are present.
+// Only merge a documented model pair with one physical endpoint on each side.
+// A shared dongle or two different serial numbers cannot establish identity.
+fn receiver_for<'a>(d: &'a HidDevice, all: &'a [HidDevice]) -> Option<&'a HidDevice> {
+    let (cable, rx) = match key(d) {
+        0x258A_2018 | 0x258A_2031 => (0x258A_2018, 0x258A_2031),
+        0x04A5_8005 | 0x04A5_8006 => (0x04A5_8005, 0x04A5_8006),
+        0x373B_108B | 0x373B_108C => (0x373B_108B, 0x373B_108C),
+        _ => return None,
+    };
+    let unique = |id| {
+        let mut hits = all.iter().filter(|b| key(b) == id && profile(b).is_some());
+        let first = hits.next()?;
+        hits.all(|b| same(first, b)).then_some(first)
+    };
+    let a = unique(cable)?;
+    let b = unique(rx)?;
+    (a.serial.is_empty() || b.serial.is_empty() || a.serial == b.serial).then_some(b)
+}
 fn share(remaining: Duration, count: u32) -> Duration {
     (remaining / count.max(1)).min(Duration::from_millis(900))
 }
@@ -481,6 +557,11 @@ pub(super) fn probe(
         let (_, t) = entry(d)?;
         if (d.vid == 0x33e4
             && (policy.has_disabled_token("gwolves") || policy.has_disabled_token("g-wolves")))
+            || (d.vid == 0x369b && policy.has_disabled_token("thunderobot"))
+            || (d.vid == 0x046a && policy.has_disabled_token("cherry"))
+            || (p == Press && policy.has_disabled_token("press"))
+            || (d.vid == 0x391d && policy.has_disabled_token("vgn"))
+            || (d.vid == 0x37b0 && policy.has_disabled_token("lamzu"))
             || (p == HX && policy.has_disabled_token("hitscan"))
             || (p == A5 && policy.has_disabled_token("mchose"))
             || (p == G83 && policy.has_disabled_token("glorious"))
@@ -520,17 +601,40 @@ pub(super) fn probe(
         if let Some((n, c)) = w.read(d, devices, p, t)
             && !budget.expired(cancel)
         {
-            let name = if d.product.trim().is_empty() {
-                compx_default_model_name(d.vid, d.pid).to_owned()
+            let receiver = receiver_for(d, devices);
+            let id = receiver.unwrap_or(d).id("compx");
+            if let Some(previous) = results.iter_mut().find(|r| r.id == id) {
+                if t == Cable {
+                    previous.level_01 = percent_01(i32::from(n));
+                    previous.is_charging = c || key(d) == 0x258A_2018;
+                }
+                continue;
+            }
+            let charging = c || receiver.is_some_and(|r| key(r) == 0x258A_2031);
+            let name = if key(d) == 0x260D_1175 {
+                "DAREU A950GM".to_owned()
+            } else if d.product.trim().is_empty() {
+                use crate::wireless_vendors_ext::{
+                    endgame_gear_model_name, finalmouse_model_name, glorious_model_name,
+                    zowie_model_name,
+                };
+                match p {
+                    We60 | We61 | EG4 => endgame_gear_model_name(d.pid),
+                    Ulx | Star => finalmouse_model_name(d.pid),
+                    Ec | Dw => zowie_model_name(d.vid, d.pid),
+                    G83 => glorious_model_name(d.vid, d.pid).unwrap_or("Glorious Wireless"),
+                    _ => compx_default_model_name(d.vid, d.pid),
+                }
+                .to_owned()
             } else {
                 d.product.clone()
             };
             results.push(reading_with_meta(
-                d.id("compx"),
+                id,
                 name,
                 percent_01(i32::from(n)),
                 true,
-                c,
+                charging,
                 BatterySource::CompxAtkVxe,
                 WirelessDeviceKind::Mouse,
                 None,

@@ -177,3 +177,60 @@ fn zowie_voltage_and_body() {
     }
     assert_eq!(zowie(&ec[..63], false, true), None);
 }
+
+#[test]
+fn only_unambiguous_pairs_share_receiver_identity() {
+    let mut rx = HidDevice {
+        vid: 0x258a,
+        pid: 0x2031,
+        path: "rx".into(),
+        usage_page: 0xffff,
+        usage: 0,
+        input_len: 0,
+        output_len: 0,
+        feature_len: 65,
+        serial: "same".into(),
+        container: "a".into(),
+        product: String::new(),
+        battery_caps: vec![],
+    };
+    let mut cable = rx.clone();
+    cable.pid = 0x2018;
+    cable.path = "usb".into();
+    cable.container = "b".into();
+    let pair = [rx.clone(), cable.clone()];
+    assert_eq!(receiver_for(&cable, &pair).map(key), Some(key(&rx)));
+    assert!(receiver_for(&cable, std::slice::from_ref(&cable)).is_none());
+    rx.container = "other".into();
+    rx.path = "other".into();
+    assert!(receiver_for(&cable, &[pair[0].clone(), rx.clone(), cable.clone()]).is_none());
+    rx.serial = "different".into();
+    assert!(receiver_for(&cable, &[rx, cable.clone()]).is_none());
+}
+
+#[test]
+fn split_reports_require_one_physical_sibling() {
+    let mut d = HidDevice {
+        vid: 0x04a5,
+        pid: 0x8008,
+        path: "out".into(),
+        usage_page: 0xff03,
+        usage: 0,
+        input_len: 0,
+        output_len: 16,
+        feature_len: 0,
+        serial: String::new(),
+        container: "a".into(),
+        product: String::new(),
+        battery_caps: vec![],
+    };
+    assert_eq!(profile(&d), Some(Dw));
+    let mut input = d.clone();
+    input.path = "in".into();
+    input.usage_page = 0xff04;
+    input.input_len = 16;
+    assert!(sibling(&d, std::slice::from_ref(&input), 0xff04, 16).is_some());
+    assert!(sibling(&d, &[input.clone(), input.clone()], 0xff04, 16).is_none());
+    d.container = "b".into();
+    assert!(sibling(&d, &[input], 0xff04, 16).is_none());
+}

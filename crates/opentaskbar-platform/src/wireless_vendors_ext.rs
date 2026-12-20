@@ -533,7 +533,7 @@ pub fn is_glorious_device(vid: u16, pid: u16, product: &str) -> bool {
 /// Glorious wireless battery function id.
 pub const GLORIOUS_FN_BATTERY: u8 = 0x83;
 /// First reply byte while the mouse is asleep / out of range.
-pub const GLORIOUS_ASLEEP: u8 = 0xA1;
+pub const GLORIOUS_ASLEEP: u8 = 0xA4;
 
 /// Builds the 64/65-byte Glorious battery query feature report:
 /// `[report 00] 00 00 02 02 00 83`.
@@ -563,22 +563,8 @@ pub fn parse_glorious_reply(
     if payload.len() < 9 {
         return None;
     }
-    // Mouse reply: payload[0] = awake state (`0xA1` asleep), payload[2..4] = `02 02`,
-    // payload[5] = function echo `0x83`, payload[6] = charging (0/1), payload[7] = percent.
-    let (level, charging) = if payload[2] == 0x02 && payload[3] == 0x02 {
-        if payload[0] == GLORIOUS_ASLEEP || payload[5] != GLORIOUS_FN_BATTERY {
-            return None;
-        }
-        let state = payload[6];
-        if state > 1 {
-            return None;
-        }
-        let level = payload[7];
-        let charging = state == 0x01;
-        if level > 100 || (level == 0 && !charging) {
-            return None;
-        }
-        (level, charging)
+    let (level, charging) = if !is_glorious_keyboard(vid, pid, name) {
+        crate::wireless_battery::glorious_power(payload)?
     } else if payload[0] == 0x04 && payload[1] == 0x02 {
         // Alternate GMMK Wireless 64-byte status reply: [0x04, 0x02, level, charging]
         let level = payload[2];
