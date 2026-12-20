@@ -200,9 +200,6 @@ jobs:
       - name: Debug build
         run: cargo build --workspace --timings
 
-      - name: i18n gate
-        run: cargo xtask gate i18n
-
       - name: Compiler cache statistics
         if: always() && github.event_name == 'workflow_dispatch' && inputs.compiler_cache
         run: sccache --show-stats
@@ -336,7 +333,8 @@ jobs:
           cargo xtask target status
           cargo xtask target clean --dry-run
       - run: cargo fmt --all -- --check
-      - run: cargo xtask gate policy
+      - name: Repository source gates
+        run: cargo xtask gate source
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
         if: needs.changes.outputs.dependencies == 'true'
         with:
