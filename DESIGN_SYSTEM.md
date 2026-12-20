@@ -34,12 +34,13 @@ used as decoration instead of meaning.
 | Concern | Code |
 | --- | --- |
 | Primitive palette (`Palette`, `DARK`/`LIGHT`) | `crates/opentaskbar-design/src/lib.rs` |
+| Typed token values, semantic type/motion/interaction scales | `crates/opentaskbar-design/src/tokens.rs` |
 | Windows accent/neutral palette layer | `crates/opentaskbar-design/src/windows_palette.rs` |
-| Semantic type roles, motion tokens | `crates/opentaskbar-design/src/tokens.rs` |
-| Font family, user font scale | `crates/opentaskbar-design/src/fonts.rs` |
-| Concentric radii | `crates/opentaskbar-design/src/radius.rs` |
-| Theme layers, snapshot, transition engine | `crates/opentaskbar-design/src/theme.rs` |
+| Theme layers, snapshot, surface roles, transition engine | `crates/opentaskbar-design/src/theme.rs` |
 | Theme pack discovery, install, import/export | `crates/opentaskbar-design/src/theme_packs.rs` |
+| Dock radius derivation and reference radii | `crates/opentaskbar-design/src/radius.rs` |
+| Font family, user font scale, DPI-aware text sizes | `crates/opentaskbar-design/src/fonts.rs` |
+| Icon family and glyph catalog | `crates/opentaskbar-design/src/icons.rs` |
 | Clear Crystal material engine | `crates/opentaskbar-design/src/spatial_glass.rs` |
 | Settings theme roles (`UiTheme`) | `crates/opentaskbar-settings/src/components.rs` |
 | Settings spacing/control metrics | `crates/opentaskbar-settings/src/components.rs` |
@@ -50,6 +51,22 @@ used as decoration instead of meaning.
 | Theme packs | `resources/themes/*` (all colour/radius tokens live in `widgets/pack.json`; `theme.json` is metadata) |
 | Brush model | `crates/opentaskbar-design/src/brush.rs` |
 | Dock render snapshot (initial setup and live rebuild) | `crates/opentaskbar-app/src/dock/visual.rs` |
+
+### 2.1 Token layers and ownership
+
+The architecture is layered by responsibility, not by a second runtime store:
+
+| Layer | Owner | Examples | Rule |
+| --- | --- | --- | --- |
+| Primitive | `opentaskbar-design` | `Rgba`, `CornerRadius`, `Thickness`, `Palette`, `DARK`/`LIGHT` | Raw values only; no surface or component meaning. |
+| Semantic | `opentaskbar-design` | `TypeRole`, `MotionTokens`, `InteractionTokens`, `ModalScrim`, `SurfaceRole`, `BrushSupport` | Named meaning shared by every renderer. |
+| Component | `opentaskbar-design` + component crate | `EDITOR_TOKENS`, `RadiusManager`, Settings control metrics, PlainUI bridge | One owner per component family; renderers adapt, they do not redefine. |
+| Surface-specific | Renderer crate | DComp/D2D geometry, GPUI layout, native AppBar metrics | Low-level capability and geometry stay with the renderer. |
+
+Resolution has exactly one authority: `ThemeManager`/`ThemeSnapshot` in
+`opentaskbar-design`, with the layer order `base < Windows < pack < overrides`.
+The Settings `UiTheme` and the PlainUI bridge are projections of that snapshot,
+not independent token stores.
 
 ## 3. Typography
 
@@ -77,7 +94,9 @@ Rules:
 - Read sizes through `fonts::scaled_role_size(role)`; the user font scale
   (9-24 px, stored in `fonts::font_size()`) multiplies every role.
 - Line height comes from the same role so scaled text never clips.
-- Weights are limited to 400 (body), 500 (control), 600 (titles). Do not invent
+- Weights in the semantic table are 400 (body), 500 (control) and 600 (titles).
+  Inter-Bold (700) is bundled and used by explicit bold surfaces such as widget
+  actions; it is not a new semantic `TypeRole` weight. Do not invent
   intermediate weights.
 - Settings values use the 13 px reference scale; `fonts::scaled_size(base)` is for
   the few authored sizes that have no role yet and should migrate to a role when
@@ -96,7 +115,7 @@ Settings uses a small optical spacing scale (`components::spacing`):
 | `MD` | 6 | Button groups |
 | `LG` | 8 | Between related controls, token grid |
 | `XL` | 12 | Row-to-control, section gaps |
-| `XXL` | 16 | Test-only; prefer `ROW_INSET` |
+| `XXL` | 16 | Test-only scale step; production 16 DIP rows use `ROW_INSET` |
 
 Fixed layout facts:
 
@@ -128,8 +147,15 @@ Settings constants:
 Dock and widget radii come from `RadiusManager`: nine reference radii derived from
 the user's dock radius (reference dock 20, inner 19, control 12, popup 12, widget 12,
 dock-widget 12, dock-widget action 5, widget field 7, widget quick action 18), with
-the dock radius clamped to 0..48. A theme pack may supply its own reference values;
-the concentric formula stays authoritative (see `radius.rs`).
+the dock radius clamped to 0..48. The reference table has one authority,
+`NineKeys::REFERENCES`; `theme.rs` projects those values into typed tokens instead
+of repeating the numbers. A theme pack may supply its own reference values; the
+concentric formula stays authoritative (see `radius.rs`).
+
+The three radius languages are deliberately separate: window chrome (8 on
+Windows 11, 0 on Windows 10), Settings surface/component radii (the table above),
+and dock/widget radii (`RadiusManager`). They serve different geometry and are
+not collapsed into one scale.
 
 Explicit user choices win over theme radius data: `Capsule` / `Squircle` /
 `Subtle` corner styles and an explicit `dock_corner_radius` bypass the theme-pack
@@ -179,7 +205,9 @@ current, preserved behaviour.
 
 ## 7. Stroke and separators
 
-- One DIP is the only hairline: borders, dividers, focus rings and control outlines.
+- One DIP is the default hairline for borders, dividers and control outlines.
+  Emphasized focus/selection rings may be 2 DIP where the control style asks for
+  them; the width is an explicit style choice, not a second hairline scale.
 - `theme.border` is the general border role. `DockBorderMaterial` deliberately does
   not repaint Settings chrome (`general_border_rgb`).
 - `theme.separator` is for internal dividers (card rows, list separators) and is
@@ -381,6 +409,11 @@ Motion is opacity/transform only; never animate layout. `resolve_motion_policy`
 combines the in-app toggle, Focus Mode and the OS client-area animation setting;
 under reduced motion durations collapse to zero and the final state is rendered
 immediately.
+
+`MotionTokens` is the semantic tween scale. The spring presets in
+`opentaskbar-ui::motion` (Snappy, Fluid, Gentle, TactilePress, DragFollow, Lift)
+are a separate physical model with their own tuning; they are not merged into
+these duration tokens.
 
 ## 16. Component checklist
 
