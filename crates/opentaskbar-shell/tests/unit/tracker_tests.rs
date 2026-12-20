@@ -403,6 +403,35 @@ fn virtual_desktop_manager_cache_releases_before_com_uninitialize() {
 }
 
 #[test]
+fn desktop_membership_cache_is_dropped_on_generation_or_presence_change() {
+    let now = Instant::now();
+    let entry = DesktopMembership {
+        generation: 3,
+        present: true,
+        at: now,
+        on_current: true,
+    };
+    assert!(desktop_membership_is_fresh(
+        &entry,
+        3,
+        true,
+        now + Duration::from_millis(1)
+    ));
+    assert!(
+        !desktop_membership_is_fresh(&entry, 4, true, now),
+        "a desktop switch invalidates every cached answer"
+    );
+    assert!(
+        !desktop_membership_is_fresh(&entry, 3, false, now),
+        "a window appearing/disappearing from the snapshot invalidates it"
+    );
+    assert!(
+        !desktop_membership_is_fresh(&entry, 3, true, now + DESKTOP_MEMBERSHIP_TTL),
+        "the TTL bounds a missed invalidation"
+    );
+}
+
+#[test]
 fn toggle_foreground_bridges_a_null_foreground_with_the_last_known_app() {
     assert_eq!(
         super::toggle_foreground(0x10, 0x20),

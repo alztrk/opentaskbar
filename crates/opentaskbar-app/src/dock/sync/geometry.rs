@@ -387,8 +387,13 @@ impl DockState {
             self.all_monitors.len(),
         );
         if self.settings.current_desktop_only {
-            self.running_windows
-                .retain(|window| tracker::is_on_current_desktop(window.hwnd));
+            let snapshot = &self.window_snapshot_previous;
+            self.running_windows.retain(|window| {
+                let in_snapshot = snapshot
+                    .iter()
+                    .any(|seen| seen.hwnd == window.hwnd && seen.pid == window.pid);
+                tracker::is_on_current_desktop_cached(window.hwnd, window.pid, in_snapshot)
+            });
         }
         if animate_closes {
             let aggregate = layout::aggregate_by_executable_path(&self.settings);

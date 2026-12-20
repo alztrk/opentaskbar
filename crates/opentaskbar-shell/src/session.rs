@@ -1308,6 +1308,9 @@ fn start_degraded_reconcile_for(reason: &str, token: u64) {
 
 const EVENT_OBJECT_CREATE: u32 = 0x8000;
 const EVENT_OBJECT_SHOW: u32 = 0x8002;
+const EVENT_OBJECT_HIDE: u32 = 0x8003;
+const EVENT_OBJECT_REORDER: u32 = 0x8004;
+const EVENT_SYSTEM_DESKTOPSWITCH: u32 = 0x0020;
 const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
 const WINEVENT_SKIPOWNPROCESS: u32 = 0x0002;
 
@@ -1477,11 +1480,27 @@ unsafe extern "system" fn on_shell_event(
     _thread: u32,
     _time: u32,
 ) {
+    if event == EVENT_SYSTEM_DESKTOPSWITCH {
+        // Window membership changes for every HWND on a desktop switch.
+        crate::tracker::invalidate_virtual_desktop_membership();
+        crate::window_events::note_change();
+        return;
+    }
+    if matches!(event, EVENT_OBJECT_HIDE | EVENT_OBJECT_REORDER) {
+        // Top-level visibility/z-order changed: window-set caches must refresh.
+        if object_id == 0 {
+            crate::window_events::note_change();
+        }
+        return;
+    }
     if object_id != 0
         || hwnd.is_null()
         || (event != EVENT_OBJECT_CREATE && event != EVENT_OBJECT_SHOW)
     {
         return;
+    }
+    if event == EVENT_OBJECT_SHOW {
+        crate::window_events::note_change();
     }
     let mut class_buffer = [0u16; 64];
     // SAFETY: bounded UTF-16 buffer on a live window from the OS hook.
@@ -1527,9 +1546,12 @@ fn is_shell_tray_class(class: &[u16]) -> bool {
 /// WinEvent ranges the shell watcher subscribes to. `EVENT_OBJECT_DESTROY`
 /// (`0x8001`) sits between CREATE and SHOW: one CREATE..SHOW range would wake
 /// this thread cross-process for every window destruction only to discard it.
-const SHELL_HOOK_EVENT_RANGES: [(u32, u32); 2] = [
+/// SHOW..REORDER covers show, hide and z-order changes, and the desktop-switch
+/// range invalidates virtual-desktop membership.
+const SHELL_HOOK_EVENT_RANGES: [(u32, u32); 3] = [
     (EVENT_OBJECT_CREATE, EVENT_OBJECT_CREATE),
-    (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
+    (EVENT_OBJECT_SHOW, EVENT_OBJECT_REORDER),
+    (EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH),
 ];
 
 /// Registers the OS hooks and publishes `HOOKS_INSTALLED` only when

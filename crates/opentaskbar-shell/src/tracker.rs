@@ -3,9 +3,11 @@
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)] // best-effort filesystem/registration cleanup
 #![allow(clippy::undocumented_unsafe_blocks)] // legacy Win32 wrappers; new unsafe blocks must carry SAFETY comments
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::mem::size_of;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::time::{Duration, Instant};
 
@@ -85,6 +87,87 @@ pub(crate) fn has_cached_virtual_desktop_manager() -> bool {
 /// if the COM manager is unavailable (older Windows / no COM), keep the window visible.
 pub fn is_on_current_desktop(hwnd: usize) -> bool {
     current_desktop_membership(hwnd).unwrap_or(true)
+}
+
+/// One memoized [`is_on_current_desktop`] answer.
+struct DesktopMembership {
+    generation: u64,
+    /// Whether the window was part of the worker snapshot when the answer was
+    /// stored; a flip of that state may mean it moved between desktops.
+    present: bool,
+    at: Instant,
+    on_current: bool,
+}
+
+/// Lifetime of one membership answer. Desktop switches and snapshot changes
+/// invalidate explicitly; the TTL only bounds a failed or missed query.
+const DESKTOP_MEMBERSHIP_TTL: Duration = Duration::from_secs(10);
+/// Upper bound on cached HWNDs so a long session cannot grow the map forever.
+const DESKTOP_MEMBERSHIP_CAPACITY: usize = 512;
+
+/// Bumped when the active virtual desktop changes, so every thread-local
+/// membership cache re-queries on next use.
+static DESKTOP_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+thread_local! {
+    static DESKTOP_MEMBERSHIP: RefCell<HashMap<(usize, u32), DesktopMembership>> =
+        RefCell::new(HashMap::new());
+}
+
+/// The user switched virtual desktops (`EVENT_SYSTEM_DESKTOPSWITCH`): answers
+/// cached for the previous desktop no longer describe the window set.
+pub fn invalidate_virtual_desktop_membership() {
+    DESKTOP_GENERATION.fetch_add(1, Ordering::Relaxed);
+}
+
+fn desktop_membership_is_fresh(
+    entry: &DesktopMembership,
+    generation: u64,
+    present: bool,
+    now: Instant,
+) -> bool {
+    entry.generation == generation
+        && entry.present == present
+        && now.saturating_duration_since(entry.at) < DESKTOP_MEMBERSHIP_TTL
+}
+
+/// [`is_on_current_desktop`] memoized per HWND for the calling thread.
+///
+/// `in_snapshot` states whether the latest worker enumeration contains the
+/// window. The worker snapshot is the only signal that the window set changed,
+/// so a flip of that state (a window appearing or disappearing) drops the
+/// cached answer: the window may have been moved between virtual desktops,
+/// which is otherwise only announced by [`invalidate_virtual_desktop_membership`].
+pub fn is_on_current_desktop_cached(hwnd: usize, pid: u32, in_snapshot: bool) -> bool {
+    let generation = DESKTOP_GENERATION.load(Ordering::Relaxed);
+    let now = Instant::now();
+    let key = (hwnd, pid);
+    let cached = DESKTOP_MEMBERSHIP.with(|cell| {
+        let map = cell.borrow();
+        map.get(&key)
+            .filter(|entry| desktop_membership_is_fresh(entry, generation, in_snapshot, now))
+            .map(|entry| entry.on_current)
+    });
+    if let Some(on_current) = cached {
+        return on_current;
+    }
+    let on_current = is_on_current_desktop(hwnd);
+    DESKTOP_MEMBERSHIP.with(|cell| {
+        let mut map = cell.borrow_mut();
+        if map.len() >= DESKTOP_MEMBERSHIP_CAPACITY {
+            map.clear();
+        }
+        map.insert(
+            key,
+            DesktopMembership {
+                generation,
+                present: in_snapshot,
+                at: now,
+                on_current,
+            },
+        );
+    });
+    on_current
 }
 
 /// Keep a failed desktop query distinct from a confirmed current desktop.
