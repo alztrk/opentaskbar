@@ -62,6 +62,112 @@ fn parse_shell_tray_data_rejects_bad_signature_and_truncated_buffers() {
 }
 
 #[test]
+fn native_packet_offsets_match_windows_bindings() {
+    use std::mem::{offset_of, size_of};
+    use windows_sys::Win32::UI::Shell::NOTIFYICONDATAW;
+
+    let layout = if size_of::<usize>() == 8 {
+        assert_eq!(size_of::<NOTIFYICONDATAW>(), 976);
+        TRAY_PACKET_64
+    } else {
+        assert_eq!(size_of::<NOTIFYICONDATAW>(), 956);
+        TRAY_PACKET_32
+    };
+    assert_eq!(layout.hwnd, 8 + offset_of!(NOTIFYICONDATAW, hWnd));
+    assert_eq!(layout.uid, 8 + offset_of!(NOTIFYICONDATAW, uID));
+    assert_eq!(layout.flags, 8 + offset_of!(NOTIFYICONDATAW, uFlags));
+    assert_eq!(
+        layout.callback,
+        8 + offset_of!(NOTIFYICONDATAW, uCallbackMessage)
+    );
+    assert_eq!(layout.icon, 8 + offset_of!(NOTIFYICONDATAW, hIcon));
+    assert_eq!(layout.tip, 8 + offset_of!(NOTIFYICONDATAW, szTip));
+    assert_eq!(layout.state, 8 + offset_of!(NOTIFYICONDATAW, dwState));
+    assert_eq!(
+        layout.state_mask,
+        8 + offset_of!(NOTIFYICONDATAW, dwStateMask)
+    );
+    assert_eq!(layout.version, 8 + offset_of!(NOTIFYICONDATAW, Anonymous));
+    assert_eq!(layout.guid, 8 + offset_of!(NOTIFYICONDATAW, guidItem));
+}
+
+#[test]
+fn parse_native_64_bit_packet_uses_aligned_fields() {
+    // Offsets are from the 64-bit NOTIFYICONDATAW layout, including the
+    // eight-byte shell header and alignment padding.
+    let mut packet = vec![0u8; 984];
+    packet[0..4].copy_from_slice(&SHELL_TRAY_SIGNATURE.to_le_bytes());
+    packet[4..8].copy_from_slice(&NIM_SETVERSION.to_le_bytes());
+    packet[8..12].copy_from_slice(&976u32.to_le_bytes());
+    packet[16..24].copy_from_slice(&0x1234_5678_u64.to_le_bytes());
+    packet[24..28].copy_from_slice(&7u32.to_le_bytes());
+    packet[28..32]
+        .copy_from_slice(&(NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_STATE | NIF_GUID).to_le_bytes());
+    packet[32..36].copy_from_slice(&0x8001u32.to_le_bytes());
+    packet[40..48].copy_from_slice(&0x8765_4321_u64.to_le_bytes());
+    packet[48..52].copy_from_slice(&[b'T', 0, b'S', 0]);
+    packet[304..308].copy_from_slice(&NIS_HIDDEN.to_le_bytes());
+    packet[308..312].copy_from_slice(&NIS_HIDDEN.to_le_bytes());
+    packet[824..828].copy_from_slice(&NOTIFYICON_VERSION_4.to_le_bytes());
+    packet[960..976].copy_from_slice(&[
+        0x24, 0x19, 0xED, 0xFB, 0x0E, 0x0F, 0xE6, 0x4A, 0x87, 0xD3, 0x24, 0x6D, 0xCD, 0x41, 0xEE,
+        0xE1,
+    ]);
+
+    let parsed = parse_shell_tray_data(&packet).expect("valid 64-bit packet");
+    assert_eq!(parsed.hwnd, 0x1234_5678);
+    assert_eq!(parsed.uid, 7);
+    assert_eq!(parsed.callback_message, Some(0x8001));
+    assert_eq!(parsed.tooltip.as_deref(), Some("TS"));
+    assert_eq!(parsed.hidden, Some(true));
+    assert_eq!(parsed.version, Some(4));
+    assert_eq!(
+        parsed.guid.as_deref(),
+        Some("fbed1924-0f0e-4ae6-87d3-246dcd41eee1")
+    );
+
+    packet[4..8].copy_from_slice(&NIM_ADD.to_le_bytes());
+    assert_eq!(
+        parse_shell_tray_data(&packet).and_then(|event| event.icon_handle),
+        Some(0x8765_4321)
+    );
+    assert!(parse_shell_tray_data(&packet[..983]).is_none());
+}
+
+#[test]
+fn overlapping_legacy_sizes_resolve_the_handle_alignment() {
+    let mut narrow = build_shell_tray_packet(PacketSpec {
+        message: NIM_ADD,
+        hwnd: 0x1234,
+        uid: 7,
+        flags: NIF_MESSAGE,
+        callback_message: 0x8001,
+        ..Default::default()
+    });
+    narrow[8..12].copy_from_slice(&952u32.to_le_bytes());
+    narrow.truncate(960);
+    let parsed = parse_shell_tray_data(&narrow).expect("valid 32-bit V3 packet");
+    assert_eq!(
+        (parsed.hwnd, parsed.uid, parsed.callback_message),
+        (0x1234, 7, Some(0x8001))
+    );
+
+    let mut wide = vec![0u8; 960];
+    wide[0..4].copy_from_slice(&SHELL_TRAY_SIGNATURE.to_le_bytes());
+    wide[8..12].copy_from_slice(&952u32.to_le_bytes());
+    wide[16..24].copy_from_slice(&0x1234u64.to_le_bytes());
+    wide[24..28].copy_from_slice(&7u32.to_le_bytes());
+    wide[28..32].copy_from_slice(&NIF_MESSAGE.to_le_bytes());
+    wide[32..36].copy_from_slice(&0x8001u32.to_le_bytes());
+    let parsed = parse_shell_tray_data(&wide).expect("valid 64-bit V2 packet");
+    assert_eq!(
+        (parsed.hwnd, parsed.uid, parsed.callback_message),
+        (0x1234, 7, Some(0x8001))
+    );
+    assert_eq!(parsed.guid, None);
+}
+
+#[test]
 fn parse_shell_tray_data_extracts_guid_tooltip_state_and_version() {
     let guid_bytes = [
         0x24, 0x19, 0xED, 0xFB, 0x0E, 0x0F, 0xE6, 0x4A, 0x87, 0xD3, 0x24, 0x6D, 0xCD, 0x41, 0xEE,

@@ -37,6 +37,11 @@ seviyeli istemciye ulaşabilir (UIPI).
 
 ### 1.2 `Shell_NotifyIcon` yaşam döngüsü
 
+- `SHELLTRAYDATA` içindeki `NOTIFYICONDATAW` alanlarının ofsetleri 32 ve 64 bit
+  düzenlerinde farklıdır. Ayrıştırıcı, bildirilen yapı boyutunu ve çakışan eski
+  boyutlarda pencere tanıtıcısının hizalamasını kullanır. Bildirilen boyutu
+  karşılamayan paketleri reddeder. Bu aktarım biçimi belgelenmemiş Windows
+  davranışına bağlıdır ve Windows sürümlerinde canlı olarak doğrulanmalıdır.
 - Vista+ için `cbSize = sizeof(NOTIFYICONDATA)`; `NIM_ADD`'den hemen sonra **`NIM_SETVERSION(NOTIFYICON_VERSION_4)`** çağrılmalıdır.
 - Kimlik: `hWnd + uID` (klasik) veya **`guidItem` + `NIF_GUID`** (Win7+ önerilen). GUID, exe yolu
   değişse bile tek kaydı korur; MSIX/güncelleme/taşıma sonrası "promoted" seçimi kaybolmaz.

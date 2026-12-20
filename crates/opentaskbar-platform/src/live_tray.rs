@@ -122,6 +122,50 @@ const NID_OFFSET_STATE_MASK: usize = 292;
 const NID_OFFSET_VERSION: usize = 808;
 const NID_OFFSET_GUID: usize = 944;
 
+#[derive(Clone, Copy)]
+struct TrayPacketLayout {
+    hwnd: usize,
+    uid: usize,
+    flags: usize,
+    callback: usize,
+    icon: usize,
+    tip: usize,
+    state: usize,
+    state_mask: usize,
+    version: usize,
+    guid: usize,
+    wide_handles: bool,
+}
+
+const TRAY_PACKET_32: TrayPacketLayout = TrayPacketLayout {
+    hwnd: NID_OFFSET_HWND,
+    uid: NID_OFFSET_UID,
+    flags: NID_OFFSET_FLAGS,
+    callback: NID_OFFSET_CALLBACK,
+    icon: NID_OFFSET_ICON,
+    tip: NID_OFFSET_TIP,
+    state: NID_OFFSET_STATE,
+    state_mask: NID_OFFSET_STATE_MASK,
+    version: NID_OFFSET_VERSION,
+    guid: NID_OFFSET_GUID,
+    wide_handles: false,
+};
+
+// The native 64-bit structure aligns HWND and HICON to eight bytes.
+const TRAY_PACKET_64: TrayPacketLayout = TrayPacketLayout {
+    hwnd: 16,
+    uid: 24,
+    flags: 28,
+    callback: 32,
+    icon: 40,
+    tip: 48,
+    state: 304,
+    state_mask: 308,
+    version: 824,
+    guid: 960,
+    wide_handles: true,
+};
+
 /// Canonical key for a live system tray icon.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum LiveTrayKey {
@@ -212,6 +256,34 @@ fn read_u32_le(bytes: &[u8], offset: usize) -> Option<u32> {
     Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
 
+fn packet_layout(bytes: &[u8], size: usize) -> Option<TrayPacketLayout> {
+    match size {
+        168 | 968 | 976 => Some(TRAY_PACKET_64),
+        152 | 936 | 956 => Some(TRAY_PACKET_32),
+        // The 64-bit V2 and 32-bit V3 sizes overlap. The 64-bit layout
+        // inserts padding before HWND, whose high word is zero or sign-extended.
+        952 if read_u32_le(bytes, 12) == Some(0)
+            && read_u32_le(bytes, 16).is_some_and(|low| low != 0)
+            && read_u32_le(bytes, 20).is_some_and(|high| high == 0 || high == u32::MAX) =>
+        {
+            Some(TRAY_PACKET_64)
+        }
+        952 => Some(TRAY_PACKET_32),
+        _ => None,
+    }
+}
+
+fn read_packet_handle(bytes: &[u8], offset: usize, wide_handles: bool) -> Option<usize> {
+    if wide_handles {
+        let slice = bytes.get(offset..offset + 8)?;
+        let raw = u64::from_le_bytes(slice.try_into().ok()?);
+        usize::try_from(raw).ok()
+    } else {
+        // Win32 handles are sign-extended across the WOW64 boundary.
+        Some(read_u32_le(bytes, offset)? as i32 as isize as usize)
+    }
+}
+
 fn read_u16_le(bytes: &[u8], offset: usize) -> Option<u16> {
     let slice = bytes.get(offset..offset + 2)?;
     Some(u16::from_le_bytes([slice[0], slice[1]]))
@@ -250,9 +322,8 @@ fn format_guid_bytes(bytes: &[u8]) -> Option<String> {
     ))
 }
 
-/// Pure parser for the 32-bit-handle wire format of `SHELLTRAYDATA` sent by
-/// `shell32!Shell_NotifyIconW`. Bounds-checks every field against both the
-/// incoming `cbData` slice and `nid.cbSize`.
+/// Parses the 32-bit and 64-bit layouts of the `SHELLTRAYDATA` notification
+/// packet. The declared structure must fit in the received buffer.
 #[must_use]
 pub fn parse_shell_tray_data(bytes: &[u8]) -> Option<ParsedTrayEvent> {
     if bytes.len() < SHELL_TRAY_MIN_BYTES {
@@ -264,51 +335,51 @@ pub fn parse_shell_tray_data(bytes: &[u8]) -> Option<ParsedTrayEvent> {
     }
     let message = read_u32_le(bytes, 4)?;
     let nid_cb_size = read_u32_le(bytes, NID_OFFSET_CBSIZE)? as usize;
-    let payload_end = bytes.len().min(8usize.saturating_add(nid_cb_size));
-    if payload_end < SHELL_TRAY_MIN_BYTES {
+    let payload_end = 8usize.checked_add(nid_cb_size)?;
+    if payload_end > bytes.len() || payload_end < SHELL_TRAY_MIN_BYTES {
         return None;
     }
     let bounded = &bytes[..payload_end];
+    let layout = packet_layout(bounded, nid_cb_size)?;
 
-    // Win32 handles are sign-extended 32-bit values in WOW64/wire structures.
-    let hwnd_raw = read_u32_le(bounded, NID_OFFSET_HWND)? as i32 as isize as usize;
-    let uid = read_u32_le(bounded, NID_OFFSET_UID)?;
-    let flags = read_u32_le(bounded, NID_OFFSET_FLAGS)?;
+    let hwnd_raw = read_packet_handle(bounded, layout.hwnd, layout.wide_handles)?;
+    let uid = read_u32_le(bounded, layout.uid)?;
+    let flags = read_u32_le(bounded, layout.flags)?;
 
     let callback_message = if flags & NIF_MESSAGE != 0 {
-        read_u32_le(bounded, NID_OFFSET_CALLBACK).filter(|&m| m != 0)
+        read_u32_le(bounded, layout.callback).filter(|&m| m != 0)
     } else {
         None
     };
 
-    let tooltip = if flags & NIF_TIP != 0 && bounded.len() > NID_OFFSET_TIP {
-        read_utf16_z(bounded, NID_OFFSET_TIP, NID_TIP_CHARS).map(|t| t.trim().to_owned())
+    let tooltip = if flags & NIF_TIP != 0 && bounded.len() > layout.tip {
+        read_utf16_z(bounded, layout.tip, NID_TIP_CHARS).map(|t| t.trim().to_owned())
     } else {
         None
     };
 
-    let hidden = if flags & NIF_STATE != 0 && bounded.len() >= NID_OFFSET_STATE_MASK + 4 {
-        let state = read_u32_le(bounded, NID_OFFSET_STATE)?;
-        let mask = read_u32_le(bounded, NID_OFFSET_STATE_MASK)?;
+    let hidden = if flags & NIF_STATE != 0 && bounded.len() >= layout.state_mask + 4 {
+        let state = read_u32_le(bounded, layout.state)?;
+        let mask = read_u32_le(bounded, layout.state_mask)?;
         (mask & NIS_HIDDEN != 0).then_some(state & NIS_HIDDEN != 0)
     } else {
         None
     };
 
-    let version = if message == NIM_SETVERSION && bounded.len() >= NID_OFFSET_VERSION + 4 {
-        read_u32_le(bounded, NID_OFFSET_VERSION)
+    let version = if message == NIM_SETVERSION && bounded.len() >= layout.version + 4 {
+        read_u32_le(bounded, layout.version)
     } else {
         None
     };
 
-    let guid = if flags & NIF_GUID != 0 && bounded.len() >= NID_OFFSET_GUID + 16 {
-        format_guid_bytes(&bounded[NID_OFFSET_GUID..NID_OFFSET_GUID + 16])
+    let guid = if flags & NIF_GUID != 0 && bounded.len() >= layout.guid + 16 {
+        format_guid_bytes(&bounded[layout.guid..layout.guid + 16])
     } else {
         None
     };
 
     let icon_handle = if flags & NIF_ICON != 0 && matches!(message, NIM_ADD | NIM_MODIFY) {
-        read_u32_le(bounded, NID_OFFSET_ICON).map(|handle| handle as i32 as isize as usize)
+        read_packet_handle(bounded, layout.icon, layout.wide_handles)
     } else {
         None
     };
