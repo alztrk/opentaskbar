@@ -218,10 +218,16 @@ fn format_collection(d: &HidDevice) -> String {
         );
     }
     if is_supported_gamepad_pid(d.vid, d.pid) {
-        probe(
-            "Gamepad",
-            check(page == 1 && matches!(d.usage, 4 | 5), d.input_len >= 16),
-        );
+        let matched = if is_nintendo_pid(d.vid, d.pid) {
+            if !is_nintendo_bluetooth(d) {
+                Err("usb_nintendo_skipped")
+            } else {
+                check(page == 1 && matches!(d.usage, 4 | 5), d.input_len >= 3)
+            }
+        } else {
+            check(page == 1 && matches!(d.usage, 4 | 5), d.input_len >= 16)
+        };
+        probe("Gamepad", matched);
     }
     row
 }
@@ -558,5 +564,22 @@ mod tests {
             bragi_row.contains("Corsair=skip(mouse_profile)"),
             "{bragi_row}"
         );
+    }
+
+    #[test]
+    fn nintendo_bt_pids_match_and_usb_skips() {
+        for pid in [0x2006, 0x2007, 0x2009] {
+            let mut bt = receiver(0x0001, 0, 49, 49);
+            bt.vid = 0x057E;
+            bt.pid = pid;
+            bt.usage = 0x0005;
+            bt.path = format!(
+                r"\\?\hid#{{00001124-0000-1000-8000-00805f9b34fb}}_vid&0002057e_pid&{pid:04x}#8&1"
+            );
+            assert!(format_collection(&bt).contains("Gamepad=match(usage+length)"));
+            let mut usb = bt.clone();
+            usb.path = format!(r"\\?\hid#vid_057e&pid_{pid:04x}#7&1");
+            assert!(format_collection(&usb).contains("Gamepad=skip(usb_nintendo_skipped)"));
+        }
     }
 }

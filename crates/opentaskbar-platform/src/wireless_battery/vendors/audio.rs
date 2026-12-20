@@ -883,6 +883,7 @@ pub fn probe_standard_hid(
         if !filter(device)
             || is_ignored_wired_product(&device.product)
             || is_playstation_bluetooth(device)
+            || is_nintendo_bluetooth(device)
         {
             continue;
         }
@@ -2176,36 +2177,6 @@ pub fn is_zero_padded(report: &[u8]) -> bool {
     report.iter().skip(1).all(|&b| b == 0)
 }
 
-/// Switch Pro full report `0x30`, byte 2 high nibble: bits 7..5 = capacity state
-/// (`4` full, `3` medium, `2` low, `1` critical, `0` empty; `5..=7` reserved → rejected),
-/// bit 4 = charging. Coarse states map to honest band values, empty stays 0%.
-pub fn parse_switch_pro(report: &[u8], id: &str, name: &str) -> Option<BatteryReading> {
-    if report.len() < 13 || report[0] != 0x30 || is_zero_padded(report) {
-        return None;
-    }
-    let raw = report[2];
-    let charging = raw & 0x10 != 0;
-    let level = match (raw >> 5) & 0x07 {
-        4 => 100,
-        3 => 60,
-        2 => 30,
-        1 => 10,
-        0 => 0,
-        _ => return None,
-    };
-    Some(BatteryReading::new(
-        id,
-        if name.trim().is_empty() {
-            "Nintendo Switch Pro"
-        } else {
-            name
-        },
-        level,
-        charging,
-        BatterySource::GamepadHid,
-    ))
-}
-
 pub fn parse_gamepad(
     vendor: u16,
     product: u16,
@@ -2218,7 +2189,9 @@ pub fn parse_gamepad(
         (SONY_VID, DS4_V1_PID | DS4_ALT_PID | DS4_V2_PID | DS4_DONGLE_PID) => {
             parse_dualshock4_for_pid(product, report, id, name)
         }
-        (0x057E, 0x2009) => parse_switch_pro(report, id, name),
+        (NINTENDO_VID, SWITCH_PRO_PID | JOYCON_L_PID | JOYCON_R_PID) => {
+            parse_nintendo_report(product, report, id, name)
+        }
         _ => None,
     }
 }

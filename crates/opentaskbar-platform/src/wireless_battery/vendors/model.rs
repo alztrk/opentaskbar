@@ -63,8 +63,7 @@ pub fn is_charging_cap(cap: &BatteryValueCap) -> bool {
 // -- Logitech HID++ ---------------------------------------------------------
 
 #[repr(C)]
-#[derive(Default)]
-
+#[derive(Clone, Copy, Default)]
 pub struct XInputGamepad {
     pub(crate) buttons: u16,
     pub(crate) left_trigger: u8,
@@ -104,57 +103,7 @@ pub fn get_proc(module: Handle, name: &str) -> Option<*const c_void> {
 }
 
 pub fn probe_xinput(cancel: &AtomicBool) -> Vec<WirelessReading> {
-    // LOAD_LIBRARY_SEARCH_SYSTEM32 (0x800): bare system DLL names only, so a
-    // planted xinput*.dll beside the exe can never be picked up instead.
-    let mut module =
-        unsafe { LoadLibraryExW(wide("xinput1_4.dll").as_ptr(), std::ptr::null_mut(), 0x800) };
-    if invalid(module) {
-        module =
-            unsafe { LoadLibraryExW(wide("xinput1_3.dll").as_ptr(), std::ptr::null_mut(), 0x800) };
-    }
-    if invalid(module) {
-        return Vec::new();
-    }
-    let (Some(state_proc), Some(battery_proc)) = (
-        get_proc(module, "XInputGetState"),
-        get_proc(module, "XInputGetBatteryInformation"),
-    ) else {
-        unsafe { FreeLibrary(module) };
-        return Vec::new();
-    };
-    let get_state: XInputGetStateFn = unsafe { std::mem::transmute_copy(&state_proc) };
-    let get_battery: XInputGetBatteryFn = unsafe { std::mem::transmute_copy(&battery_proc) };
-    let mut result = Vec::new();
-    for slot in 0..4u32 {
-        if cancel.load(Ordering::Relaxed) {
-            break;
-        }
-        let mut state = XInputState::default();
-        if unsafe { get_state(slot, &mut state) } != 0 {
-            continue;
-        }
-        let mut info = XInputBatteryInformation::default();
-        if unsafe { get_battery(slot, 0, &mut info) } != 0 {
-            continue;
-        }
-        // 0x02 = alkaline, 0x03 = NiMH; kablü (0x01) ve bilinmeyen (0xFF) atlanır.
-        if !matches!(info.battery_type, 0x02 | 0x03) {
-            continue;
-        }
-        let Some(level) = xinput_level_01(info.battery_level) else {
-            continue;
-        };
-        result.push(reading(
-            format!("xinput:slot:{slot}"),
-            format!("Xbox Wireless Controller ({})", slot + 1),
-            level,
-            true,
-            false,
-            BatterySource::XInput,
-        ));
-    }
-    unsafe { FreeLibrary(module) };
-    result
+    probe_xinput_wgi(cancel)
 }
 
 // ---------------------------------------------------------------------------

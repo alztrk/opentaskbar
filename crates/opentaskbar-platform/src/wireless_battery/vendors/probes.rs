@@ -1897,14 +1897,14 @@ pub fn default_gamepad_name(vid: u16, pid: u16) -> &'static str {
     if is_playstation_pid(vid, pid) {
         return playstation_default_name(pid);
     }
-    match (vid, pid) {
-        (0x057E, 0x2009) => "Switch Pro Controller",
-        _ => "Wireless Controller",
+    if is_nintendo_pid(vid, pid) {
+        return nintendo_default_name(pid);
     }
+    "Wireless Controller"
 }
 
 pub fn is_supported_gamepad_pid(vid: u16, pid: u16) -> bool {
-    is_playstation_pid(vid, pid) || matches!((vid, pid), (0x057E, 0x2009))
+    is_playstation_pid(vid, pid) || is_nintendo_pid(vid, pid)
 }
 
 pub fn probe_gamepad_hid(
@@ -1920,57 +1920,20 @@ pub fn probe_gamepad_hid(
     let mut result = probe_playstation_hid(devices, cancel, policy, &budget, &mut seen, |d| {
         HidSession::open_read_only(&d.path)
     });
-
-    for device in devices {
-        if budget.expired(cancel) {
-            break;
-        }
-        if is_playstation_pid(device.vid, device.pid)
-            || !is_supported_gamepad_pid(device.vid, device.pid)
-            || device.usage_page != 0x0001
-            || !matches!(device.usage, 0x0004 | 0x0005)
-            || device.input_len < 16
-            || policy.is_vid_disabled(device.vid, &device.product)
-            || seen.contains(&device.id("hid"))
-        {
-            continue;
-        }
-        // Strictly read-only HID access (safe even in listen_only mode).
-        let Some(session) = HidSession::open_read_only(&device.path) else {
-            continue;
-        };
-        let in_len = device.input_len as usize;
-        let id = device.id("gamepad");
-        let name = if device.product.trim().is_empty() {
-            default_gamepad_name(device.vid, device.pid).to_owned()
-        } else {
-            device.product.trim().to_owned()
-        };
-
-        let mut buffer = vec![0u8; in_len];
-        let parsed = session
-            .read_report(&mut buffer, 120)
-            .and_then(|bytes| parse_gamepad(device.vid, device.pid, &buffer[..bytes], &id, &name));
-
-        if let Some(parsed) = parsed {
-            seen.insert(device.id("hid"));
-            result.push(reading_with_meta(
-                parsed.id,
-                parsed.name,
-                percent_01(parsed.level),
-                parsed.connected,
-                parsed.charging,
-                BatterySource::GamepadHid,
-                WirelessDeviceKind::Gamepad,
-                None,
-            ));
-        }
-    }
+    result.extend(probe_nintendo_hid(
+        devices,
+        cancel,
+        policy,
+        &budget,
+        &mut seen,
+        |d| HidSession::open_read_only(&d.path),
+    ));
 
     let fallback = probe_standard_hid(devices, cancel, BatterySource::GamepadHid, |d| {
         d.usage_page == 0x0001
             && matches!(d.usage, 0x0004 | 0x0005)
             && !is_playstation_bluetooth(d)
+            && !is_nintendo_bluetooth(d)
             && !seen.contains(&d.id("hid"))
     });
     result.extend(fallback);

@@ -297,12 +297,12 @@ fn gamepad_vendor_reports() {
     let mut sw = vec![0u8; 13];
     sw[0] = 0x30;
     sw[1] = 0x81;
-    sw[2] = 0x70; // charging (0x10) + state 3 (medium)
+    sw[2] = 0x70; // charging (0x10) + state 3 -> 75% (NT1 0/25/50/75/100 scale)
     let r = parse_switch_pro(&sw, "sw", "Switch Pro").unwrap();
-    assert_eq!(r.level, 60);
+    assert_eq!(r.level, 75);
     assert!(r.charging);
-    sw[2] = 0x20; // state 1 = critical
-    assert_eq!(parse_switch_pro(&sw, "sw", "Switch Pro").unwrap().level, 10);
+    sw[2] = 0x20; // state 1 -> 25%
+    assert_eq!(parse_switch_pro(&sw, "sw", "Switch Pro").unwrap().level, 25);
     sw[2] = 0x00; // state 0 = empty, preserved as 0%
     assert_eq!(parse_switch_pro(&sw, "sw", "Switch Pro").unwrap().level, 0);
     sw[2] = 0xA0; // state 5 = reserved
