@@ -850,7 +850,13 @@ pub fn run_probe(
         BatterySource::StandardHid => {
             probe_standard_hid(devices, cancel, BatterySource::StandardHid, |_| true)
         }
-        BatterySource::LogitechHidPlusPlus => probe_logitech(devices, cancel),
+        BatterySource::LogitechHidPlusPlus => {
+            for reading in probe_logitech(devices, cancel) {
+                emit(reading);
+            }
+            probe_logitech_headsets_with_emit(devices, cancel, emit);
+            Vec::new()
+        }
         BatterySource::RazerHid => {
             let budget = Budget::new(1000);
             for reading in probe_razer_with_budget(devices, &budget, cancel) {

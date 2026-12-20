@@ -975,7 +975,7 @@ fn logitech_hidpp_headset_collections_and_adc_measurement() {
         container: "L1".into(),
         battery_caps: Vec::new(),
     };
-    for pid in [0x0A5B, 0x0A66, 0x0A87, 0x0AB5, 0x0AFE, 0x0ABA, 0x0AD8] {
+    for pid in [0x0A5B, 0x0A66, 0x0A87, 0x0AB5, 0x0AFE, 0x0ABA, 0x0AC4] {
         assert!(hidpp_matches(&mk_logi(
             pid,
             0xFF43,
@@ -999,6 +999,14 @@ fn logitech_hidpp_headset_collections_and_adc_measurement() {
             r"\\?\hid#vid_046d&mi_03#1"
         )));
     }
+    // G735 (0AD8) does NOT use classic HID++ on FF43:0202 (uses 271 B Report 0xF2 on FF03:0001).
+    assert!(!hidpp_matches(&mk_logi(
+        0x0AD8,
+        0xFF43,
+        0x0202,
+        20,
+        r"\\?\hid#vid_046d&pid_0ad8&mi_03#1"
+    )));
     assert!(hidpp_matches(&mk_logi(
         0x0AC4,
         0x000C,
@@ -1067,13 +1075,23 @@ fn logitech_hidpp_headset_collections_and_adc_measurement() {
     assert!(hidpp_parse_adc(&adc, 0xFF, 0x09, 0x0A87).is_none());
     assert!(hidpp_parse_adc(&adc[..6], 0xFF, 0x08, 0x0A87).is_none());
 
-    // Curve boundary levels across all three ADC model groups.
+    // Curve boundary levels & worked vectors across all four calibrated ADC model groups.
     assert_eq!(hidpp_adc_percent_from_mv(0x0A5B, 3150), 0);
     assert_eq!(hidpp_adc_percent_from_mv(0x0AFE, 4100), 100);
-    assert_eq!(hidpp_adc_percent_from_mv(0x0A66, 3500), 0);
-    assert_eq!(hidpp_adc_percent_from_mv(0x0A66, 4050), 100);
-    assert_eq!(hidpp_adc_percent_from_mv(0x0AC4, 3400), 0);
-    assert_eq!(hidpp_adc_percent_from_mv(0x0ABA, 4186), 100);
+    assert_eq!(hidpp_adc_percent_from_mv(0x0AB5, 3800), 50);
+    assert_eq!(hidpp_adc_percent_from_mv(0x0A66, 3330), 0);
+    assert_eq!(hidpp_adc_percent_from_mv(0x0A66, 3820), 40);
+    assert_eq!(hidpp_adc_percent_from_mv(0x0A66, 4200), 100);
+    assert_eq!(hidpp_adc_percent_from_mv(0x0AC4, 3310), 0);
+    assert_eq!(hidpp_adc_percent_from_mv(0x0AC4, 3791), 40);
+    assert_eq!(hidpp_adc_percent_from_mv(0x0AC4, 4175), 100);
+    assert_eq!(hidpp_adc_percent_from_mv(0x0ABA, 3320), 0);
+    assert_eq!(hidpp_adc_percent_from_mv(0x0ABA, 3990), 75);
+    assert_eq!(hidpp_adc_percent_from_mv(0x0ABA, 4150), 100);
+    // G533 below 3330 mV is treated as offline.
+    adc[4..6].copy_from_slice(&3329u16.to_be_bytes());
+    adc[6] = 0x01;
+    assert!(hidpp_parse_adc(&adc, 0xFF, 0x08, 0x0A66).is_none());
 
     // Root lookup request for feature 0x1F20.
     let root = hidpp_root_request(0xFF, HIDPP_FEATURE_ADC_MEASUREMENT, 20);
