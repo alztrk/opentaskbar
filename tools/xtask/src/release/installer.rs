@@ -640,6 +640,18 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     let wix = resolve_wix(&root, install)?;
     let output = root.join("artifacts/msi-rust");
     fs::create_dir_all(&output).map_err(|error| error.to_string())?;
+    let destination = output.join(super::msi_name(arch));
+    let stamp = root.join(format!("artifacts/msi-cache/{arch}.stamp"));
+    let inputs = super::msi_cache::Inputs::read(&commit, tag, arch, &payload, &wix, WIX_VERSION)?;
+    if let Some(inputs) = &inputs
+        && inputs.current(&stamp, &destination)?
+    {
+        if super::source_commit(&root)? != commit {
+            return Err("source changed during MSI validation".to_owned());
+        }
+        println!("MSI is current: {}", destination.display());
+        return Ok(());
+    }
     let staging = output.join(format!("transform-build-{arch}-{}", std::process::id()));
     fs::create_dir(&staging).map_err(|error| error.to_string())?;
     let result: Result<(), String> = (|| {
@@ -658,6 +670,14 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         ];
         let wxs = root.join("packaging/msi/OpenTaskbar.wxs");
         let loc_dir = root.join("packaging/msi/localization");
+        let extension = inputs
+            .as_ref()
+            .map_or(Ok("WixToolset.UI.wixext"), |inputs| {
+                inputs
+                    .extension
+                    .to_str()
+                    .ok_or("invalid WiX extension path")
+            })?;
         let build = |culture: &str, destination: &Path| {
             let loc_file = loc_dir.join(format!("{culture}.wxl"));
             if !loc_file.is_file() {
@@ -672,7 +692,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
                 "-arch",
                 arch.as_str(),
                 "-ext",
-                "WixToolset.UI.wixext",
+                extension,
             ];
             for definition in &definitions {
                 args.extend(["-d", definition.as_str()]);
@@ -737,8 +757,15 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         if super::source_commit(&root)? != commit {
             return Err("source changed during MSI build".to_owned());
         }
-        let destination = output.join(format!("{base}.msi"));
+        if super::msi_cache::Inputs::read(&commit, tag, arch, &payload, &wix, WIX_VERSION)?
+            != inputs
+        {
+            return Err("MSI inputs changed during build".to_owned());
+        }
         fs::rename(&msi, &destination).map_err(|error| error.to_string())?;
+        if let Some(inputs) = &inputs {
+            inputs.save(&stamp, &destination)?;
+        }
         Ok(())
     })();
     let cleanup = fs::remove_dir_all(&staging);
