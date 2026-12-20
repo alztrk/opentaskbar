@@ -642,7 +642,8 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     fs::create_dir_all(&output).map_err(|error| error.to_string())?;
     let destination = output.join(super::msi_name(arch));
     let stamp = root.join(format!("artifacts/msi-cache/{arch}.stamp"));
-    let inputs = super::msi_cache::Inputs::read(&commit, tag, arch, &payload, &wix, WIX_VERSION)?;
+    let inputs =
+        super::msi_cache::Inputs::read(&root, tag, arch, &payload, &wix, WIX_VERSION, &cultures)?;
     if let Some(inputs) = &inputs
         && inputs.current(&stamp, &destination)?
     {
@@ -757,7 +758,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         if super::source_commit(&root)? != commit {
             return Err("source changed during MSI build".to_owned());
         }
-        if super::msi_cache::Inputs::read(&commit, tag, arch, &payload, &wix, WIX_VERSION)?
+        if super::msi_cache::Inputs::read(&root, tag, arch, &payload, &wix, WIX_VERSION, &cultures)?
             != inputs
         {
             return Err("MSI inputs changed during build".to_owned());

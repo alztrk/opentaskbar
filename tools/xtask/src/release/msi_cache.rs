@@ -60,12 +60,13 @@ fn add_directory(hash: &mut Sha256, root: &Path) -> Result<(), String> {
 
 impl Inputs {
     pub(super) fn read(
-        commit: &str,
+        root: &Path,
         tag: &str,
         arch: &str,
         payload: &Path,
         wix: &Path,
         wix_version: &str,
+        cultures: &[String],
     ) -> Result<Option<Self>, String> {
         // Other WiX installations still build normally. Cache only the standard
         // .NET tool layout whose managed assemblies and UI extension we can hash.
@@ -96,8 +97,22 @@ impl Inputs {
             }
         };
         let mut hash = Sha256::new();
-        for value in ["msi-v1", commit, tag, arch, wix_version] {
+        for value in ["msi-v1", tag, arch, wix_version] {
             add_field(&mut hash, value.as_bytes());
+        }
+        let generator = std::env::current_exe().map_err(|error| error.to_string())?;
+        add_field(&mut hash, file_hash(&generator)?.as_bytes());
+        let mut sources = vec![
+            PathBuf::from("packaging/msi/OpenTaskbar.wxs"),
+            PathBuf::from("README.md"),
+            PathBuf::from("LICENSE"),
+        ];
+        for culture in cultures {
+            sources.push(Path::new("packaging/msi/localization").join(format!("{culture}.wxl")));
+        }
+        for source in sources {
+            add_field(&mut hash, source.as_os_str().as_encoded_bytes());
+            add_field(&mut hash, file_hash(&root.join(source))?.as_bytes());
         }
         add_field(&mut hash, file_hash(payload)?.as_bytes());
         add_field(&mut hash, file_hash(wix)?.as_bytes());

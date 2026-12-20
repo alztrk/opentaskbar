@@ -31,8 +31,9 @@ validation. The stamp is local build output and can be regenerated.
 
 MSI packaging can reuse an unsigned, previously validated installer from
 `artifacts/msi-rust`. The local stamp in `artifacts/msi-cache` covers the clean
-Git revision, tag, architecture, payload, WiX executable and managed tool files,
-UI extension files, and installed .NET runtime versions. The installer hash is
-checked on each reuse. Missing or changed inputs trigger a full build and ICE
+generator, tag, architecture, payload, installer sources and localization files,
+README, license, WiX executable and managed tool files, UI extension files,
+and installed .NET runtime versions. A clean Git checkout is still required.
+The installer hash is checked on each reuse. Missing or changed inputs trigger a full build and ICE
 validation. WiX installations outside the supported .NET tool layout still use
 the full build. Store MSIX packaging remains separate.
