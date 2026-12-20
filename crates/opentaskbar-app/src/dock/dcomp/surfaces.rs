@@ -944,7 +944,7 @@ impl DcompEngine {
         self.cached_text_format_with_mono(size, true, true, 1)
     }
 
-    fn cached_text_format_with_mono(
+    pub(crate) fn cached_text_format_with_mono(
         &self,
         size: f32,
         bold: bool,
@@ -956,13 +956,17 @@ impl DcompEngine {
             return Ok(cached.clone());
         }
         let family = if mono {
-            "Cascadia Mono".to_owned()
+            std::borrow::Cow::Borrowed("Cascadia Mono")
         } else {
-            design::fonts::dwrite_ui_family_for_weight(if bold { 600 } else { 500 })
+            std::borrow::Cow::Owned(design::fonts::dwrite_ui_family_for_weight(if bold {
+                600
+            } else {
+                500
+            }))
         };
         unsafe {
             let fmt = self.dwrite_factory.CreateTextFormat(
-                &HSTRING::from(family.as_str()),
+                &HSTRING::from(family.as_ref()),
                 None,
                 if bold {
                     DWRITE_FONT_WEIGHT_SEMI_BOLD

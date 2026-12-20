@@ -14,7 +14,6 @@ const NOTE_GLYPH: &str = "\u{E70B}";
 const CLIPBOARD_GLYPH: &str = "\u{E8C8}";
 const AWAKE_GLYPH: &str = "\u{EC32}";
 const CHECK_GLYPH: &str = "\u{E73E}";
-const MONO_FAMILY: &str = "Cascadia Mono";
 
 /// Theme colors shared by the compact capsules and expanded cards.
 struct Theme {
@@ -165,34 +164,14 @@ impl Painter<'_> {
         )
     }
 
-    /// Single-line monospace format for code-like clips.
-    unsafe fn mono_format(&self, size: f32) -> Result<IDWriteTextFormat> {
-        // SAFETY: plain DirectWrite factory calls on the engine's shared factory.
-        unsafe {
-            let fmt = self.engine.dwrite_factory.CreateTextFormat(
-                &HSTRING::from(MONO_FAMILY),
-                None,
-                DWRITE_FONT_WEIGHT_MEDIUM,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                design::fonts::scaled_size(size).min(size * 1.25),
-                &HSTRING::from(design::fonts::ui_locale().as_str()),
-            )?;
-            fmt.SetTextAlignment(
-                windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_LEADING,
-            )?;
-            fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-            fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            let trimming = DWRITE_TRIMMING {
-                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                delimiter: 0,
-                delimiterCount: 0,
-            };
-            if let Ok(sign) = self.engine.dwrite_factory.CreateEllipsisTrimmingSign(&fmt) {
-                let _ = fmt.SetTrimming(&raw const trimming, &sign);
-            }
-            Ok(fmt)
-        }
+    /// Single-line monospace format for code-like clips, reused from the engine cache.
+    fn mono_format(&self, size: f32) -> Result<IDWriteTextFormat> {
+        self.engine.cached_text_format_with_mono(
+            design::fonts::scaled_size(size).min(size * 1.25),
+            false,
+            true,
+            1,
+        )
     }
 
     /// Draws `text` inside `r` with tabular figures, trimmed with an ellipsis.
