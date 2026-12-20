@@ -26,6 +26,11 @@ pub fn usb_audio_diagnostic_match(
     if audeze_audio_profile(d.vid, d.pid).is_some() {
         return Some(("AudezeAudio", audeze_audio_collection_match(d)));
     }
+    if d.vid == TURTLE_BEACH_VID
+        && (turtle_beach_profile(d.vid, d.pid).is_some() || d.pid == TURTLE_BEACH_DEFERRED_600X_PID)
+    {
+        return Some(("TurtleBeachAudio", turtle_beach_collection_match(d)));
+    }
     None
 }
 
@@ -51,4 +56,5 @@ pub fn probe_usb_audio_headsets_with_emit(
     probe_jbl_audio_with_emit(devices, &budget, cancel, policy, emit);
     probe_jabra_audio_with_emit(devices, &budget, cancel, policy, emit);
     probe_audeze_audio_with_emit(devices, &budget, cancel, policy, emit);
+    probe_turtle_beach_audio_with_emit(devices, &budget, cancel, policy, emit);
 }

@@ -2190,6 +2190,10 @@ pub fn classify_wireless_device_kind(
                 | 0x056C | 0x056E | 0x0574 | 0x0576 | 0x0577 | 0x0579 | 0x057A | 0x057C | 0x057D
                 | 0x0587 | 0x0588 | 0x0A4E | 0x0A55 | 0x0A5B | 0x0A64,
             ) => return WirelessDeviceKind::Headphones,
+            // Turtle Beach RACE / CoAP wireless headsets (2232 deferred)
+            (0x10F5, 0x2250 | 0x2251 | 0x2253 | 0x225E | 0x2262 | 0x2285 | 0x229B | 0x229E) => {
+                return WirelessDeviceKind::Headphones;
+            }
             // Audeze Maxwell / Maxwell 2 wireless headsets
             (0x3329, 0x4B18 | 0x4B19 | 0x4B1A | 0x4B1E | 0x4B28 | 0x4B29) => {
                 return WirelessDeviceKind::Headphones;
@@ -2619,6 +2623,7 @@ pub fn vendor_token_for_vid(vid: u16) -> Option<&'static str> {
         0x0ECB => Some("jbl"),
         0x0B0E => Some("jabra"),
         0x3329 => Some("audeze"),
+        0x10F5 => Some("turtlebeach"),
         0x057E => Some("nintendo"),
         _ => None,
     }
