@@ -417,3 +417,66 @@ pub fn island_header_layout_for_height(
         chip_h,
     }
 }
+
+#[cfg(test)]
+mod page_sync_tests {
+    use super::*;
+
+    #[test]
+    fn empty_widget_list_produces_no_groups_or_focus() {
+        assert_eq!(paged_groups(0), Vec::<Vec<usize>>::new());
+        assert_eq!(pack_strip_pages(&[], 480.0, 6.0), Vec::<Vec<usize>>::new());
+        assert_eq!(widget_focus_position(&[], &[], "clock"), None);
+        assert_eq!(group_position(&[], 0), None);
+    }
+
+    #[test]
+    fn focus_tracks_widget_across_reorder_and_strip_paged_transitions() {
+        let ids = vec!["clock".to_owned(), "weather".to_owned(), "media".to_owned()];
+        let widths = [120.0, 140.0, 220.0];
+        let paged = paged_groups(ids.len());
+        let strip = pack_strip_pages(&widths, 300.0, 6.0);
+        assert_eq!(paged, vec![vec![0], vec![1], vec![2]]);
+        assert_eq!(strip, vec![vec![0, 1], vec![2]]);
+
+        // Switching Paged -> Strip preserves focused widget identity.
+        assert_eq!(widget_focus_position(&ids, &paged, "weather"), Some((1, 0)));
+        assert_eq!(widget_focus_position(&ids, &strip, "weather"), Some((0, 1)));
+        assert_eq!(widget_focus_position(&ids, &strip, "media"), Some((1, 0)));
+
+        // Reordering keeps focus following the same widget id.
+        let reordered = vec!["media".to_owned(), "clock".to_owned(), "weather".to_owned()];
+        let strip_reordered = pack_strip_pages(&[220.0, 120.0, 140.0], 300.0, 6.0);
+        assert_eq!(strip_reordered, vec![vec![0], vec![1, 2]]);
+        assert_eq!(
+            widget_focus_position(&reordered, &strip_reordered, "weather"),
+            Some((1, 1))
+        );
+    }
+
+    #[test]
+    fn removed_widget_falls_back_cleanly_without_out_of_bounds_page() {
+        let remaining = vec!["clock".to_owned(), "weather".to_owned()];
+        let groups = paged_groups(remaining.len());
+        assert_eq!(widget_focus_position(&remaining, &groups, "media"), None);
+        // Clamp matches `relayout()` fallback when the focused widget disappears.
+        let fallback_page = 2_usize.min(groups.len().saturating_sub(1));
+        assert_eq!(fallback_page, 1);
+    }
+
+    #[test]
+    fn chip_expand_action_transitions_compact_switch_and_collapse() {
+        assert_eq!(
+            island_chip_expand_action(false, 0, 1),
+            IslandChipExpandAction::ExpandSlot(1)
+        );
+        assert_eq!(
+            island_chip_expand_action(true, 1, 0),
+            IslandChipExpandAction::SwitchSlot(0)
+        );
+        assert_eq!(
+            island_chip_expand_action(true, 1, 1),
+            IslandChipExpandAction::Collapse
+        );
+    }
+}
