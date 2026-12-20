@@ -726,10 +726,24 @@ mod tests {
 
     #[test]
     fn wireless_animation_within_240fps_budget() {
-        let panel = sample_panel(true, WirelessFlyoutView::Grid);
+        let mut panel = sample_panel(true, WirelessFlyoutView::Grid);
+        panel.devices.resize(8, panel.devices[0].clone());
         let mut motion = WirelessBatteryMotion::open(&panel, true);
         let start = std::time::Instant::now();
-        for _ in 0..240 {
+        for frame in 0..240 {
+            if frame == 120 {
+                panel.view = WirelessFlyoutView::Detail(0);
+                motion.sync_spec(&panel, true);
+            }
+            if frame < 120 {
+                std::hint::black_box(crate::flyout::layout::wireless_battery_grid_layout(
+                    &panel, 100, 30, 652, 2.0,
+                ));
+            } else {
+                std::hint::black_box(crate::flyout::layout::wireless_battery_detail_rects(
+                    &panel, 100, 30, 652, 2.0,
+                ));
+            }
             std::hint::black_box(motion.step(1.0 / 240.0));
         }
         assert!(start.elapsed() < std::time::Duration::from_secs(1));

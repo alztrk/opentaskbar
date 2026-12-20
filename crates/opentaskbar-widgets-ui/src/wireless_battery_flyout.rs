@@ -18,7 +18,7 @@ use opentaskbar_widgets::wireless_history::{
     estimate_measured_discharge, group_wireless_devices, is_coarse_source_label,
 };
 
-use crate::{setting_i64, setting_string_list, setting_value};
+use crate::setting_value;
 
 /// Exact Layout B flyout width in DIPs.
 pub const WIRELESS_BATTERY_FLYOUT_WIDTH_DIPS: f32 = 356.0;
@@ -321,20 +321,15 @@ pub fn build_wireless_battery_flyout(
     settings: &DockSettings,
     session: &WirelessFlyoutSession,
 ) -> FlyoutSpec {
-    let ignored = setting_string_list(settings, "IgnoredWirelessDevices");
+    let ignored = &settings.ignored_wireless_devices;
     let kind_overrides = telemetry::parse_bluetooth_kind_overrides(
         setting_value(settings, "WirelessBatteryKindOverrides").as_ref(),
     );
-    let low_threshold = setting_i64(
-        settings,
-        "WirelessBatteryLowThreshold",
-        i64::from(settings.wireless_battery_low_threshold.max(0)),
-    )
-    .clamp(0, 100) as u8;
+    let low_threshold = settings.wireless_battery_low_threshold.clamp(0, 100) as u8;
 
     let visible_raw: Vec<BluetoothBatteryDevice> = raw_devices
         .iter()
-        .filter(|d| !crate::bt_is_ignored(&ignored, d))
+        .filter(|d| !crate::bt_is_ignored(ignored, d))
         .cloned()
         .collect();
     let grouped: Vec<GroupedWirelessDevice> = group_wireless_devices(&visible_raw);
@@ -1459,4 +1454,42 @@ pub fn sample_wireless_flyout_detail_earbuds(part_idx: usize) -> FlyoutSpec {
 #[must_use]
 pub fn sample_wireless_flyout_empty(all_hidden: bool) -> FlyoutSpec {
     wrap_sample_panel(Vec::new(), WirelessFlyoutView::Grid, 0, None, all_hidden)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wireless_panel_tracks_selection_and_hiding_without_polling() {
+        let rows = [BluetoothBatteryDevice::new(
+            "fixture".into(),
+            "Mouse".into(),
+            8,
+            BluetoothDeviceKind::Mouse,
+        )];
+        let history = WirelessBatteryHistoryStore::default();
+        let mut settings = DockSettings::default();
+        let session = WirelessFlyoutSession {
+            selected_device_key: Some(rows[0].id.clone()),
+            ..Default::default()
+        };
+        let spec =
+            build_wireless_battery_flyout(&rows, true, &history, 100_000, &settings, &session);
+        let FlyoutBlock::WirelessBatteryPanel(panel) = &spec.blocks[0] else {
+            panic!("missing panel")
+        };
+        assert!(panel.refreshing);
+        assert_eq!(panel.view, WirelessFlyoutView::Detail(0));
+        assert!(panel.devices[0].forecast.is_none());
+        assert!(panel.chart_labels.chart_accessible_name.contains("Mouse"));
+        settings.ignored_wireless_devices = member_ids_for_group_key(&rows, &panel.devices[0].key);
+        let spec =
+            build_wireless_battery_flyout(&rows, false, &history, 100_000, &settings, &session);
+        let FlyoutBlock::WirelessBatteryPanel(panel) = &spec.blocks[0] else {
+            panic!("missing panel")
+        };
+        assert_eq!(panel.view, WirelessFlyoutView::Grid);
+        assert!(panel.devices.is_empty() && panel.empty_action_is_restore);
+    }
 }
