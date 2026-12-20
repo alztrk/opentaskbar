@@ -2569,12 +2569,8 @@ impl WidgetRuntime {
             }
             // The compact Island dispatch supplies only an x coordinate. Dock clicks use the full rectangle.
             "awake" => self.handle_awake_click(rel_x_dips, 20.0, width_dips, 40.0, settings),
-            // Bluetooth Battery is flyout-free: the chip click opens native Bluetooth settings.
-            "bluetoothbattery" => {
-                launch("ms-settings:bluetooth");
-                DirectClickOutcome::Handled
-            }
-            "stopwatch"
+            "bluetoothbattery"
+            | "stopwatch"
             | "countdown"
             | "focus"
             | "clock"
@@ -2690,6 +2686,10 @@ impl WidgetRuntime {
             }
             "netspeed" => {
                 pins::launch("ms-settings:network".to_owned());
+                true
+            }
+            "bluetoothbattery" => {
+                pins::launch("ms-settings:bluetooth".to_owned());
                 true
             }
             "storage" => {
@@ -2934,11 +2934,11 @@ mod chip_behavior_tests {
     }
 
     #[test]
-    fn media_and_bluetooth_are_flyout_free_while_dayprogress_opens_flyout() {
+    fn media_is_flyout_free_while_wireless_and_dayprogress_open_flyout() {
         let mut runtime = WidgetRuntime::default();
         let mut settings = DockSettings::default();
         assert!(!widget_has_flyout("media"));
-        assert!(!widget_has_flyout("bluetoothbattery"));
+        assert!(widget_has_flyout("bluetoothbattery"));
         assert!(widget_has_flyout("dayprogress"));
         assert!(widget_has_flyout("weekprogress"));
         assert!(widget_has_flyout("monthprogress"));
@@ -2949,7 +2949,7 @@ mod chip_behavior_tests {
             runtime.handle_direct_click("media", 20.0, 244.0, &mut settings),
             DirectClickOutcome::Handled
         );
-        // Capture the URI without opening Windows Settings during tests.
+        // Wireless Battery now opens the Layout B flyout (Bluetooth settings moved to middle-click & flyout header).
         let launched = std::cell::RefCell::new(Vec::new());
         assert_eq!(
             runtime.handle_direct_click_with_launcher(
@@ -2959,9 +2959,9 @@ mod chip_behavior_tests {
                 &mut settings,
                 |uri| launched.borrow_mut().push(uri.to_owned()),
             ),
-            DirectClickOutcome::Handled
+            DirectClickOutcome::OpenFlyout
         );
-        assert_eq!(*launched.borrow(), vec!["ms-settings:bluetooth"]);
+        assert!(launched.borrow().is_empty());
         // The Claude chip opens its usage flyout unless "open Claude" is on.
         launched.borrow_mut().clear();
         let mut click_claude = |settings: &mut DockSettings| {

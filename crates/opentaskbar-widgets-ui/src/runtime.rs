@@ -232,7 +232,11 @@ pub fn run_wireless_refresh(
     if let Ok(mut guard) = cache.lock() {
         match snapshot {
             Ok(rows) => {
-                telemetry::apply_bluetooth_snapshot(&mut guard, generation, rows);
+                if telemetry::apply_bluetooth_snapshot(&mut guard, generation, rows) {
+                    let accepted = guard.devices.clone();
+                    drop(guard);
+                    crate::wireless_battery_flyout::record_wireless_history_rows(&accepted);
+                }
             }
             Err(_) => {
                 telemetry::apply_bluetooth_error(&mut guard, generation);
@@ -2946,6 +2950,7 @@ impl WidgetRuntime {
         let bt_cache = Arc::clone(&self.bt_battery);
         let queue = Arc::clone(&self.wb_queue);
         let generation = Arc::clone(&self.wb_generation);
+        let live_update = Arc::clone(&self.wb_live_update);
         let notify_data_ready = self.notify_data_ready_cb.clone();
         let spawned = std::thread::Builder::new()
             .name("opentaskbar-wb".to_owned())
@@ -2962,6 +2967,7 @@ impl WidgetRuntime {
                 loop {
                     let tag = generation.fetch_add(1, Ordering::AcqRel) + 1;
                     run_wireless_refresh(&cur_settings, cur_force || first_pass, &bt_cache, tag);
+                    notify_wireless_flyout(&live_update);
                     if let Some(callback) = &notify_data_ready {
                         callback();
                     }
@@ -2980,6 +2986,7 @@ impl WidgetRuntime {
                             q.in_flight = false;
                             guard.completed = true;
                             drop(q);
+                            notify_wireless_flyout(&live_update);
                             None
                         }
                     };

@@ -2775,6 +2775,9 @@ impl DockState {
         if self.hover_flyout_open || dynamic_island::is_modal_flyout_active() {
             return false;
         }
+        if crate::widgets::registry::canonical_widget_id(id) == "bluetoothbattery" {
+            self.trigger_wireless_charging_sheen();
+        }
         self.with_dock_popup_session(
             id,
             rc,
