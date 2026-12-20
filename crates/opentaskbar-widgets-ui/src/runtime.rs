@@ -1163,14 +1163,14 @@ impl WidgetRuntime {
         let show_gpu = settings.stats_meters & 16 != 0;
         let show_gpu_temp = settings.stats_meters & 32 != 0;
         (self.cpu_pct, self.ram_pct) = self.stats.sample();
-        self.stats_uptime = telemetry::system_uptime_string();
+        telemetry::update_system_uptime_string(&mut self.stats_uptime);
         self.sample_top_processes_async(now);
         if (show_gpu || show_gpu_temp)
-            && let Some((pct, temp)) = telemetry::sample_gpu_temp()
+            && let Some((pct, temp)) =
+                telemetry::sample_gpu_temp_and_engine(&mut self.gpu_engine_name)
         {
             self.gpu_pct = pct;
             self.gpu_temp_c = temp;
-            self.gpu_engine_name = telemetry::sample_gpu_engine_name().unwrap_or_default();
             self.stats.push_gpu_history(pct as f32 / 100.0);
             self.gpu_samples = self.gpu_samples.saturating_add(1);
             self.gpu_misses = 0;
@@ -1258,19 +1258,6 @@ impl WidgetRuntime {
         self.show_due_reminders(settings);
         let now = self.last_tick;
         self.sync_lazy_subsystems(settings);
-        super::developer::poll(settings, false);
-
-        if settings.is_widget_enabled("quicknotes")
-            || settings.is_widget_enabled("todo")
-            || settings.is_widget_enabled("filedrop")
-            || settings.is_widget_enabled("clipboardhistory")
-        {
-            if let Ok(mut store) = self.local_widget_store.lock() {
-                store.ensure_loaded();
-            }
-        } else if let Ok(mut store) = self.local_widget_store.lock() {
-            store.unload();
-        }
 
         let media_enabled = settings.is_widget_enabled("media");
         let need_media = media_enabled
@@ -1347,6 +1334,21 @@ impl WidgetRuntime {
             return;
         }
         self.last_poll = Some(now);
+        // Developer feeds poll every 5 min and settings reloads invoke `poll(settings, true)`
+        // directly; keeping the periodic check behind `POLL_TTL` avoids locking `FEEDS` on
+        // hover, click, and 4 Hz media ticks.
+        super::developer::poll(settings, false);
+        if settings.is_widget_enabled("quicknotes")
+            || settings.is_widget_enabled("todo")
+            || settings.is_widget_enabled("filedrop")
+            || settings.is_widget_enabled("clipboardhistory")
+        {
+            if let Ok(mut store) = self.local_widget_store.lock() {
+                store.ensure_loaded();
+            }
+        } else if let Ok(mut store) = self.local_widget_store.lock() {
+            store.unload();
+        }
         // Do not hand confirmed-offline automatic polls to workers. This keeps their caches and
         // retry state untouched, so the first online tick follows the normal scheduler. The
         // query is lazy because local-only ticks must not sample the routing table.
@@ -3197,6 +3199,22 @@ mod release_tests {
         assert!(runtime.bt_summary_pairs.lock().unwrap().is_none());
         assert!(runtime.notified_low_bt.is_empty());
         assert!(runtime.bt_battery.lock().unwrap().devices.is_empty());
+    }
+
+    #[test]
+    fn runtime_lazy_initializes_stats_uptime() {
+        let runtime = WidgetRuntime::with_settings(&DockSettings::default());
+        assert_eq!(runtime.stats_uptime, "");
+    }
+
+    #[test]
+    fn update_system_uptime_string_reuses_unchanged_buffer() {
+        let mut buf = String::new();
+        assert!(telemetry::update_system_uptime_string(&mut buf));
+        assert_ne!(buf, "");
+        let cap = buf.capacity();
+        assert!(!telemetry::update_system_uptime_string(&mut buf));
+        assert_eq!(buf.capacity(), cap);
     }
 
     #[test]

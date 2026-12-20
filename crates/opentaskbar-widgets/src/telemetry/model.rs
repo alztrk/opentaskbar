@@ -922,6 +922,15 @@ pub fn format_date_parts(year: i32, month: u32, day: u32, format: ClockDateForma
 static UPTIME_STRING_CACHE: Mutex<Option<(u64, String)>> = Mutex::new(None);
 
 pub fn system_uptime_string() -> String {
+    let mut out = String::new();
+    update_system_uptime_string(&mut out);
+    out
+}
+
+/// Updates `out` in place from the minute-granularity uptime cache, returning
+/// `true` only when `out` changed. Avoids a `String` allocation on 59 of 60
+/// one-second Stats polls.
+pub fn update_system_uptime_string(out: &mut String) -> bool {
     let uptime_minutes = unsafe { GetTickCount64() } / 60_000;
     let mut cache = UPTIME_STRING_CACHE
         .lock()
@@ -929,11 +938,19 @@ pub fn system_uptime_string() -> String {
     if let Some((cached_minutes, cached)) = cache.as_ref()
         && *cached_minutes == uptime_minutes
     {
-        return cached.clone();
+        if out.as_str() == cached.as_str() {
+            return false;
+        }
+        out.clone_from(cached);
+        return true;
     }
     let formatted = format_system_uptime(uptime_minutes);
-    *cache = Some((uptime_minutes, formatted.clone()));
-    formatted
+    let changed = out.as_str() != formatted.as_str();
+    if changed {
+        out.clone_from(&formatted);
+    }
+    *cache = Some((uptime_minutes, formatted));
+    changed
 }
 
 /// `d`/`h`/`m` labels for whole uptime minutes (`secs / 60`); mathematically identical to

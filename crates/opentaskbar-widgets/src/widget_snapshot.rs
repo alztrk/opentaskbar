@@ -23,7 +23,10 @@ fn fixed_ready(drives: &[DriveSpace]) -> Vec<DriveSpace> {
     drives
         .iter()
         .filter(|d| {
-            let root: Vec<u16> = format!("{}:\\\0", d.letter).encode_utf16().collect();
+            if !d.letter.is_ascii_alphabetic() {
+                return false;
+            }
+            let root = [d.letter as u16, u16::from(b':'), u16::from(b'\\'), 0];
             unsafe { GetDriveTypeW(root.as_ptr()) == DRIVE_FIXED }
         })
         .cloned()

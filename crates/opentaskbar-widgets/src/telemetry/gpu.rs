@@ -866,8 +866,28 @@ pub static GPU_SAMPLE_IN_FLIGHT: std::sync::atomic::AtomicBool =
 /// Returns the most recent cached sample immediately so dock startup and UI ticks never stall on
 /// performance-counter or driver queries; refreshes happen on a background thread at most every 2 s.
 pub fn sample_gpu_temp() -> Option<(u32, Option<u32>)> {
+    sample_gpu_temp_inner(None)
+}
+
+/// Same non-blocking sample as [`sample_gpu_temp`], while also syncing the
+/// cached busiest GPU engine name into `engine_out` under the same lock and
+/// without allocating when the string is unchanged.
+pub fn sample_gpu_temp_and_engine(engine_out: &mut String) -> Option<(u32, Option<u32>)> {
+    sample_gpu_temp_inner(Some(engine_out))
+}
+
+fn sample_gpu_temp_inner(engine_out: Option<&mut String>) -> Option<(u32, Option<u32>)> {
     let (cached, is_stale) = match GPU_SAMPLE.lock() {
-        Ok(g) => (g.0, g.1.is_none_or(|at| at.elapsed().as_secs() >= 2)),
+        Ok(g) => {
+            if let Some(out) = engine_out {
+                let next = g.2.as_deref().unwrap_or("");
+                if out.as_str() != next {
+                    out.clear();
+                    out.push_str(next);
+                }
+            }
+            (g.0, g.1.is_none_or(|at| at.elapsed().as_secs() >= 2))
+        }
         Err(_) => (None, false),
     };
     if is_stale && !GPU_SAMPLE_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {

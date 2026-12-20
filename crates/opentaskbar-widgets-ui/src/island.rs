@@ -3148,7 +3148,7 @@ impl WidgetRuntime {
             }
             ("stats", "refresh") => {
                 (self.cpu_pct, self.ram_pct) = self.stats.sample();
-                self.stats_uptime = telemetry::system_uptime_string();
+                telemetry::update_system_uptime_string(&mut self.stats_uptime);
                 self.invalidate_top_processes();
                 true
             }

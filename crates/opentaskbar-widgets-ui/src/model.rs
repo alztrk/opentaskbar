@@ -1048,7 +1048,7 @@ impl WidgetRuntime {
             net: telemetry::NetSpeedSampler::default(),
             cpu_pct: 0,
             ram_pct: 0,
-            stats_uptime: telemetry::system_uptime_string(),
+            stats_uptime: String::new(),
             stats_top: Arc::new(Mutex::new(Vec::new())),
             last_stats_top: None,
             stats_live_update: Arc::new(Mutex::new(None)),
