@@ -2106,7 +2106,9 @@ impl WidgetRuntime {
                             format_percent(dev.percent),
                             loc::t("WirelessBatteryStateCritical")
                         ),
-                        _ => format!("{} · {}", dev.name, format_percent(dev.percent)),
+                        opentaskbar_ui::chip_spec::WirelessChipState::Normal => {
+                            format!("{} · {}", dev.name, format_percent(dev.percent))
+                        }
                     })
                     .unwrap_or_else(|| loc::t("BluetoothBattery").to_owned())
             }

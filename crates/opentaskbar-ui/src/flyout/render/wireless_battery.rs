@@ -948,7 +948,7 @@ fn paint_device_card(
             (pad_l, pad_r, pad_t, pad_l, pad_r, pad_b - sf(31.0))
         };
         let col_gap = sf(6.0);
-        let n = parts.len().min(3).max(1);
+        let n = parts.len().clamp(1, 3);
         let col_w = ((buds_r - buds_l - col_gap * (n as f32 - 1.0)) / n as f32).max(sf(24.0));
         for (p_idx, part) in parts.iter().take(3).enumerate() {
             let x0 = buds_l + p_idx as f32 * (col_w + col_gap);

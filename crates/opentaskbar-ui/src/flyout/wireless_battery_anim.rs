@@ -379,13 +379,9 @@ impl WirelessBatteryMotion {
             changed |= aim_if_changed(&mut self.card_press[i], f32::from(card_down), animate);
             changed |= aim_if_changed(&mut self.card_hide_hover[i], f32::from(hide_vis), animate);
         }
-        for i in 0..WB_MAX_BUDS {
+        for (i, hover) in self.bud_hover.iter_mut().enumerate() {
             let id = WIRELESS_BATTERY_BUD_TAB_BASE + i as u32;
-            changed |= aim_if_changed(
-                &mut self.bud_hover[i],
-                f32::from(hovered_id == Some(id)),
-                animate,
-            );
+            changed |= aim_if_changed(hover, f32::from(hovered_id == Some(id)), animate);
         }
         let hdr_ids = [
             if matches!(self.view, WirelessFlyoutView::Detail(_)) {

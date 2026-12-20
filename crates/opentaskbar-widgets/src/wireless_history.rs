@@ -37,7 +37,7 @@ pub const DEVICE_RETENTION_SECS: u64 = 7 * 24 * 3_600;
 /// are unchanged (5 minutes), keeping history compact across 30 s polls.
 pub const MIN_STEADY_SAMPLE_INTERVAL_SECS: u64 = 5 * 60;
 /// Minimum interval between batched disk flushes while dirty (5 minutes).
-pub const FLUSH_INTERVAL: Duration = Duration::from_secs(5 * 60);
+pub const FLUSH_INTERVAL: Duration = Duration::from_mins(5);
 /// Elapsed time between consecutive samples treated as an off/disconnected gap
 /// (45 minutes). Buckets inside a gap stay empty (`None`) rather than bridged.
 pub const GAP_THRESHOLD_SECS: u64 = 45 * 60;
@@ -162,10 +162,10 @@ fn sha256_bytes(input: &[u8]) -> [u8; 32] {
     }
     padded.extend_from_slice(&bit_len.to_be_bytes());
 
-    for block in padded.chunks_exact(64) {
+    for block in padded.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
-        for (i, chunk) in block.chunks_exact(4).enumerate() {
-            w[i] = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        for (i, chunk) in block.as_chunks::<4>().0.iter().enumerate() {
+            w[i] = u32::from_be_bytes(*chunk);
         }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
@@ -753,13 +753,9 @@ pub fn looks_coarse_series(samples: &[BatterySample]) -> bool {
     }
     let all_mult_25 = samples.iter().all(|s| s.percent % 25 == 0);
     let all_mult_20 = samples.iter().all(|s| s.percent % 20 == 0);
-    if (all_mult_25 || all_mult_20)
+    (all_mult_25 || all_mult_20)
         && min_nonzero_delta.is_some_and(|d| d >= 20)
         && distinct_levels.len() <= 5
-    {
-        return true;
-    }
-    false
 }
 
 /// Computes remaining battery time and a 12-hour forecast strictly from measured
@@ -769,7 +765,7 @@ pub fn looks_coarse_series(samples: &[BatterySample]) -> bool {
 /// with a coarse or erratic level series, returns `ForecastOutcome::Unavailable`
 /// and produces no number or forecast line.
 #[must_use]
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::fn_params_excessive_bools)]
 pub fn estimate_measured_discharge(
     samples: &[BatterySample],
     now_unix: u64,
@@ -966,6 +962,7 @@ pub struct EarbudPartReading {
 /// earbud component readings (e.g. `bt:<MAC>#1`, `#2`, `#3`) grouped into one
 /// entry when present.
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct GroupedWirelessDevice {
     pub id: String,
     pub name: String,
@@ -1031,10 +1028,10 @@ fn earbud_part_from_id_slot(id: &str) -> Option<EarbudPartKind> {
 }
 
 fn base_group_key(device: &BluetoothBatteryDevice) -> Option<String> {
-    if let Some(bt) = canonical_bt_id(&device.id) {
-        if device.id.contains('#') || split_earbud_part_name(&device.name).is_some() {
-            return Some(bt.to_ascii_lowercase());
-        }
+    if let Some(bt) = canonical_bt_id(&device.id)
+        && (device.id.contains('#') || split_earbud_part_name(&device.name).is_some())
+    {
+        return Some(bt.to_ascii_lowercase());
     }
     if let Some((base_name, _)) = split_earbud_part_name(&device.name) {
         return Some(format!("name:{}", base_name.to_ascii_lowercase()));

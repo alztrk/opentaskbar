@@ -105,8 +105,8 @@ fn store_enforces_device_sample_and_age_bounds() {
         store.record_sample(&format!("bt:{i:012X}"), t0 + i * 10, 80, false, false);
     }
     assert_eq!(store.devices.len(), MAX_DEVICES);
-    assert!(store.samples_for("bt:000000000000").is_empty());
-    assert!(!store.samples_for(&format!("bt:{:012X}", 39)).is_empty());
+    assert_eq!(store.samples_for("bt:000000000000").len(), 0);
+    assert_ne!(store.samples_for(&format!("bt:{:012X}", 39)).len(), 0);
 
     // 250 samples on one device -> capped at MAX_SAMPLES_PER_DEVICE (192).
     let dev = "bt:AABBCCDDEEFF";
@@ -123,7 +123,7 @@ fn store_enforces_device_sample_and_age_bounds() {
 
     // Aging beyond SAMPLE_RETENTION_SECS prunes old points.
     store.prune_at(t0 + 1_000 + 250 * 400 + SAMPLE_RETENTION_SECS + 60);
-    assert!(store.samples_for(dev).is_empty());
+    assert_eq!(store.samples_for(dev).len(), 0);
 }
 
 #[test]
@@ -151,11 +151,8 @@ fn twelve_hour_buckets_preserve_off_gaps_without_interpolating() {
     assert_eq!(buckets[0], Some(94));
     assert_eq!(buckets[8], Some(90));
     // Mid-gap buckets (indices 9..16) must stay None!
-    for idx in 10..15 {
-        assert_eq!(
-            buckets[idx], None,
-            "bucket {idx} inside off gap must be None"
-        );
+    for (idx, value) in buckets.iter().enumerate().take(15).skip(10) {
+        assert_eq!(*value, None, "bucket {idx} inside off gap must be None");
     }
     assert_eq!(buckets[16], Some(89));
     assert_eq!(buckets[24], Some(84));
@@ -198,7 +195,7 @@ fn forecast_computes_accurate_remaining_time_from_steady_measured_discharge() {
             assert_eq!(forecast_25[10], Some(0));
             assert_eq!(forecast_25[11], None, "stops after hitting 0%");
         }
-        other => panic!("expected Ready forecast, got {other:?}"),
+        other @ ForecastOutcome::Unavailable(_) => panic!("expected Ready forecast, got {other:?}"),
     }
 }
 

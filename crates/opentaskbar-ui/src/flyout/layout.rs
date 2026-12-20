@@ -10,6 +10,7 @@ pub(crate) enum TargetSpace {
 }
 
 #[derive(Clone, Copy)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct HitTarget {
     pub(crate) id: u32,
     pub(crate) rect: RECT,
@@ -1793,6 +1794,7 @@ pub(crate) struct WirelessCardLayout {
 }
 
 #[must_use]
+#[allow(clippy::type_complexity)]
 pub(crate) fn wireless_battery_grid_layout(
     panel: &WirelessBatteryPanelSpec,
     body_top: i32,
@@ -3389,10 +3391,10 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                     }
                     WirelessFlyoutView::Detail(_) => {
                         let rects = wireless_battery_detail_rects(panel, y, pad, content_w, dpi);
-                        for i in 0..rects.bud_count {
+                        for (i, &tab) in rects.bud_tabs.iter().take(rects.bud_count).enumerate() {
                             targets.push(HitTarget::click(
                                 WIRELESS_BATTERY_BUD_TAB_BASE + i as u32,
-                                rects.bud_tabs[i],
+                                tab,
                             ));
                         }
                         targets.push(HitTarget::click(

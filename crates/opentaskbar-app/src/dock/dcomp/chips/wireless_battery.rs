@@ -16,10 +16,11 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_CUSTOM, D2D1_ELLIPSE,
-    D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2, D2D1_LINE_JOIN_ROUND,
-    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
-    ID2D1Factory, ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+    D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_CUSTOM, D2D1_DASH_STYLE_SOLID,
+    D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2, D2D1_LAYER_OPTIONS_NONE,
+    D2D1_LINE_JOIN_ROUND, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT,
+    D2D1_STROKE_STYLE_PROPERTIES, ID2D1Factory, ID2D1RenderTarget, ID2D1SolidColorBrush,
+    ID2D1StrokeStyle,
 };
 use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 use windows::core::{Interface, Result};
@@ -201,12 +202,12 @@ unsafe fn make_stroke(
         dashStyle: if dashes.is_some() {
             D2D1_DASH_STYLE_CUSTOM
         } else {
-            Default::default()
+            D2D1_DASH_STYLE_SOLID
         },
         ..Default::default()
     };
     let base: ID2D1Factory = engine.d2d_factory.cast().ok()?;
-    unsafe { base.CreateStrokeStyle(&props, dashes).ok() }
+    unsafe { base.CreateStrokeStyle(&raw const props, dashes).ok() }
 }
 
 /// Draws a non-colour semantic status badge (`△`, solid `!`, bolt, moon, `×`)
@@ -560,7 +561,7 @@ unsafe fn draw_horizontal_charge_sheen(
     unsafe {
         let clip_rc = rect(x, y, x + fill_w, y + h);
         dc.PushAxisAlignedClip(
-            &clip_rc,
+            &raw const clip_rc,
             windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
         );
         let stops = dc.CreateGradientStopCollection(
@@ -592,7 +593,7 @@ unsafe fn draw_horizontal_charge_sheen(
             None,
             &stops,
         )?;
-        dc.FillRectangle(&clip_rc, &brush);
+        dc.FillRectangle(&raw const clip_rc, &brush);
         dc.PopAxisAlignedClip();
     }
     Ok(())
@@ -655,12 +656,12 @@ unsafe fn draw_overflow_pill(
         ),
     };
     unsafe {
-        let bg_b = dc.CreateSolidColorBrush(&bg_c, None)?;
-        let bd_b = dc.CreateSolidColorBrush(&bd_c, None)?;
-        let fg_b = dc.CreateSolidColorBrush(&fg_c, None)?;
+        let bg_b = dc.CreateSolidColorBrush(&raw const bg_c, None)?;
+        let bd_b = dc.CreateSolidColorBrush(&raw const bd_c, None)?;
+        let fg_b = dc.CreateSolidColorBrush(&raw const fg_c, None)?;
         let rr = rrect(x, top, x + w, top + h, h * 0.5);
-        dc.FillRoundedRectangle(&rr, &bg_b);
-        dc.DrawRoundedRectangle(&rr, &bd_b, 1.0, None);
+        dc.FillRoundedRectangle(&raw const rr, &bg_b);
+        dc.DrawRoundedRectangle(&raw const rr, &bd_b, 1.0, None);
         let label = format!("+{overflow}");
         draw_text(&label, fmt, rect(x, top, x + w, top + h), &fg_b);
     }
@@ -670,6 +671,7 @@ unsafe fn draw_overflow_pill(
 /// Paints the Wireless & Bluetooth Batteries dock chip across all 6 appearances.
 /// `Classic` delegates directly to the exact pre-redesign rendering rules.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::type_complexity)]
 pub(crate) unsafe fn paint_wireless_battery_chip(
     engine: &DcompEngine,
     dc: &ID2D1RenderTarget,
@@ -1211,8 +1213,8 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
                     None,
                 )?;
                 let well_rr = rrect(x, well_t, x + well_sz, well_t + well_sz, 7.0);
-                dc.FillRoundedRectangle(&well_rr, &well_bg);
-                dc.DrawRoundedRectangle(&well_rr, &well_bd, 1.0, None);
+                dc.FillRoundedRectangle(&raw const well_rr, &well_bg);
+                dc.DrawRoundedRectangle(&raw const well_rr, &well_bd, 1.0, None);
                 let ico_col = if dev.state == WirelessChipState::Normal {
                     tones.tone
                 } else {
@@ -1533,7 +1535,7 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
                             maskTransform: Matrix3x2::identity(),
                             opacity: 1.0,
                             opacityBrush: std::mem::ManuallyDrop::new(None),
-                            layerOptions: Default::default(),
+                            layerOptions: D2D1_LAYER_OPTIONS_NONE,
                         },
                         &layer,
                     );
@@ -1609,7 +1611,7 @@ pub(crate) unsafe fn paint_wireless_battery_chip(
                         ),
                         _ => color_rgba(tones.tone.0, tones.tone.1, tones.tone.2, 0.34 * alpha),
                     };
-                    let bd_b = dc.CreateSolidColorBrush(&bd_col, None)?;
+                    let bd_b = dc.CreateSolidColorBrush(&raw const bd_col, None)?;
                     let sleep_dashes = [3.5_f32, 2.5];
                     let disc_dashes = [1.5_f32, 2.2];
                     let bd_style = match dev.state {
