@@ -1,7 +1,7 @@
 //! Phase 2 wireless keyboard and controller protocol registry and shared helpers.
 //!
-//! Each vendor family lives in its own module under endors/phase2/ so shared files
-//! (endors.rs, probes.rs, diagnostics.rs) stay minimal and conflict-free.
+//! Each vendor family lives in its own module under `vendors/phase2/` so shared files
+//! (`vendors.rs`, `probes.rs`, `diagnostics.rs`) stay minimal and conflict-free.
 
 #![allow(clippy::cast_lossless)]
 
@@ -10,7 +10,6 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use crate::wireless_battery::vendors::*;
-
 pub mod beitong;
 pub mod bigbigwon;
 pub mod eightbitdo;
@@ -19,6 +18,7 @@ pub mod gamesir;
 pub mod keychron;
 pub mod leadjoy;
 pub mod nvidia_shield;
+pub mod sonix;
 pub mod steam;
 
 // ---------------------------------------------------------------------------
@@ -122,6 +122,41 @@ pub(crate) fn reading_unknown_charging(
 }
 
 #[allow(dead_code)]
+pub(crate) fn user_idle_ms() -> Option<u32> {
+    #[repr(C)]
+    struct LastInputInfo {
+        cb_size: u32,
+        dw_time: u32,
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        #[allow(clashing_extern_declarations)]
+        fn GetLastInputInfo(plii: *mut LastInputInfo) -> i32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        #[allow(clashing_extern_declarations)]
+        fn GetTickCount() -> u32;
+    }
+    let mut info = LastInputInfo {
+        cb_size: std::mem::size_of::<LastInputInfo>() as u32,
+        dw_time: 0,
+    };
+    // SAFETY: `info` is stack-allocated with exact `cb_size` required by Win32 `GetLastInputInfo`.
+    if unsafe { GetLastInputInfo(&raw mut info) } == 0 {
+        return None;
+    }
+    // SAFETY: `GetTickCount` has no preconditions.
+    let now = unsafe { GetTickCount() };
+    Some(now.wrapping_sub(info.dw_time))
+}
+
+#[allow(dead_code)]
+pub(crate) fn is_user_idle_for_wake_guard() -> bool {
+    user_idle_ms().is_some_and(|ms| ms >= 30_000)
+}
+
+#[allow(dead_code)]
 pub(crate) fn sleep_capped(ms: u32, budget: &Budget, cancel: &AtomicBool) -> bool {
     let wait = remaining_budget_ms(budget, ms);
     if wait == 0 || cancel.load(std::sync::atomic::Ordering::Relaxed) {
@@ -139,6 +174,7 @@ pub(crate) fn sleep_capped(ms: u32, budget: &Budget, cancel: &AtomicBool) -> boo
 /// generic CompX / Nordic mouse probe loop.
 pub fn is_phase2_reserved_collection(device: &HidDevice) -> bool {
     keychron::is_keychron_reserved_device(device)
+        || sonix::is_sonix_reserved_device(device)
 }
 
 /// Probes Phase 2 controller families (called from `probe_gamepad_hid`).
@@ -189,6 +225,7 @@ pub(crate) fn probe_phase2_keyboards(
 ) -> Vec<WirelessReading> {
     let mut result = Vec::new();
     result.extend(keychron::probe_keychron(devices, cancel, budget, seen));
+    result.extend(sonix::probe_sonix(devices, cancel, budget, seen));
     result
 }
 
@@ -207,4 +244,5 @@ pub fn append_phase2_diagnostics(
     leadjoy::format_diagnostics(device, probe);
     nvidia_shield::format_diagnostics(device, probe);
     steam::format_diagnostics(device, probe);
+    sonix::format_diagnostics(device, probe);
 }
