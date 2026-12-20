@@ -172,10 +172,10 @@ fn store_watchdog_uses_packaged_side_by_side_binary_only() {
 #[test]
 fn heartbeat_thread_pulses_until_stopped() {
     let heartbeat = test_event("heartbeat", false);
-    let stop = Arc::new(AtomicBool::new(false));
+    let stop = HeartbeatStop::default();
     let thread = spawn_heartbeat(
         heartbeat.clone(),
-        Arc::clone(&stop),
+        stop.clone(),
         Duration::from_millis(20),
         None,
     )
@@ -187,7 +187,7 @@ fn heartbeat_thread_pulses_until_stopped() {
     );
     // Auto-reset: the C watchdog's timeout loop sees a fresh pulse each time.
     assert!(!is_signalled(&heartbeat), "pulse was consumed by the wait");
-    stop.store(true, Ordering::Relaxed);
+    stop.request();
     thread.join().expect("heartbeat thread must stop cleanly");
 
     thread::sleep(Duration::from_millis(80));
@@ -197,11 +197,11 @@ fn heartbeat_thread_pulses_until_stopped() {
 #[test]
 fn heartbeat_requires_a_fresh_ui_tick() {
     let heartbeat = test_event("ui-heartbeat", false);
-    let stop = Arc::new(AtomicBool::new(false));
+    let stop = HeartbeatStop::default();
     let ui_pulse = Arc::new(AtomicBool::new(false));
     let thread = spawn_heartbeat(
         heartbeat.clone(),
-        Arc::clone(&stop),
+        stop.clone(),
         Duration::from_millis(10),
         Some(Arc::clone(&ui_pulse)),
     )
@@ -210,8 +210,29 @@ fn heartbeat_requires_a_fresh_ui_tick() {
     ui_pulse.store(true, Ordering::Release);
     assert!(wait_signalled(&heartbeat, Duration::from_secs(5)));
     assert!(!wait_signalled(&heartbeat, Duration::from_millis(50)));
-    stop.store(true, Ordering::Relaxed);
+    stop.request();
     thread.join().expect("heartbeat thread must stop");
+}
+
+#[test]
+fn heartbeat_wakes_immediately_on_stop() {
+    let heartbeat = test_event("fast-stop-hb", false);
+    let stop = HeartbeatStop::default();
+    let thread = spawn_heartbeat(
+        heartbeat.clone(),
+        stop.clone(),
+        Duration::from_secs(10),
+        None,
+    )
+    .expect("heartbeat thread must spawn");
+    assert!(wait_signalled(&heartbeat, Duration::from_secs(5)));
+    let started = Instant::now();
+    stop.request();
+    thread.join().expect("heartbeat thread must stop quickly");
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "condvar stop must wake heartbeat without sleeping out the 10 s interval"
+    );
 }
 
 /// A briefly-lived real child (`ping -n 5` ≈ 4 s) used where a test needs a
@@ -242,10 +263,10 @@ fn exited_child() -> Child {
 fn clean_exit_stops_heartbeat_before_signalling() {
     let heartbeat = test_event("clean-hb", false);
     let clean_exit = test_event("clean-exit", true);
-    let stop = Arc::new(AtomicBool::new(false));
+    let stop = HeartbeatStop::default();
     let thread = spawn_heartbeat(
         heartbeat.clone(),
-        Arc::clone(&stop),
+        stop.clone(),
         Duration::from_millis(20),
         None,
     );
@@ -254,14 +275,14 @@ fn clean_exit_stops_heartbeat_before_signalling() {
         final_exit: test_event("stop-final", true),
         _heartbeat: heartbeat,
         ui_pulse: Arc::new(AtomicBool::new(true)),
-        stop: Arc::clone(&stop),
+        stop: stop.clone(),
         pulse_thread: thread,
         child: None,
     };
 
     assert!(!is_signalled(&clean_exit));
     assert!(stop_heartbeat_and_signal(&mut state));
-    assert!(stop.load(Ordering::Relaxed), "heartbeat stop flag set");
+    assert!(stop.is_stopped(), "heartbeat stop flag set");
     assert!(state.pulse_thread.is_none(), "thread joined and taken");
     assert!(is_signalled(&clean_exit), "clean-exit event signalled");
 }
@@ -273,10 +294,10 @@ fn clean_exit_signal_waits_for_verified_restore() {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let clean_exit = test_event("gate-clean", true);
     let heartbeat = test_event("gate-heartbeat", false);
-    let stop = Arc::new(AtomicBool::new(false));
+    let stop = HeartbeatStop::default();
     let pulse_thread = spawn_heartbeat(
         heartbeat.clone(),
-        Arc::clone(&stop),
+        stop.clone(),
         Duration::from_millis(20),
         None,
     );
@@ -329,7 +350,7 @@ fn final_exit_hands_recovery_to_the_watchdog_after_process_exit() {
         final_exit: final_exit.clone(),
         _heartbeat: test_event("final-heartbeat", false),
         ui_pulse: Arc::new(AtomicBool::new(true)),
-        stop: Arc::new(AtomicBool::new(false)),
+        stop: HeartbeatStop::default(),
         pulse_thread: None,
         child: None,
     });
@@ -357,19 +378,14 @@ fn dead_child_or_dead_pulse_is_not_armed() {
 
     // Running child + running pulse: live.
     let heartbeat = test_event("live-hb", false);
-    let stop = Arc::new(AtomicBool::new(false));
+    let stop = HeartbeatStop::default();
     let mut live = WatchdogState {
         clean_exit: test_event("live-clean", true),
         final_exit: test_event("live-final", true),
         _heartbeat: heartbeat.clone(),
         ui_pulse: Arc::new(AtomicBool::new(true)),
-        stop: Arc::clone(&stop),
-        pulse_thread: spawn_heartbeat(
-            heartbeat,
-            Arc::clone(&stop),
-            Duration::from_millis(20),
-            None,
-        ),
+        stop: stop.clone(),
+        pulse_thread: spawn_heartbeat(heartbeat, stop.clone(), Duration::from_millis(20), None),
         child: Some(live_child()),
     };
     assert!(watchdog_state_is_live(&mut live), "both halves running");
@@ -381,7 +397,7 @@ fn dead_child_or_dead_pulse_is_not_armed() {
         final_exit: test_event("deadpulse-final", true),
         _heartbeat: test_event("deadpulse-hb", false),
         ui_pulse: Arc::new(AtomicBool::new(true)),
-        stop: Arc::new(AtomicBool::new(false)),
+        stop: HeartbeatStop::default(),
         pulse_thread: Some(thread::spawn(|| {})),
         child: Some(live_child()),
     };
@@ -398,7 +414,7 @@ fn dead_child_or_dead_pulse_is_not_armed() {
     // Exited child + running pulse, installed in the real slot: not armed,
     // and discarding the stale slot leaves nothing armed behind.
     let heartbeat = test_event("deadchild-hb", false);
-    let stop = Arc::new(AtomicBool::new(false));
+    let stop = HeartbeatStop::default();
     {
         let mut slot = WATCHDOG
             .lock()
@@ -408,13 +424,8 @@ fn dead_child_or_dead_pulse_is_not_armed() {
             final_exit: test_event("deadchild-final", true),
             _heartbeat: heartbeat.clone(),
             ui_pulse: Arc::new(AtomicBool::new(true)),
-            stop: Arc::clone(&stop),
-            pulse_thread: spawn_heartbeat(
-                heartbeat,
-                Arc::clone(&stop),
-                Duration::from_millis(20),
-                None,
-            ),
+            stop: stop.clone(),
+            pulse_thread: spawn_heartbeat(heartbeat, stop.clone(), Duration::from_millis(20), None),
             child: Some(exited_child()),
         });
     }
@@ -453,7 +464,7 @@ fn heartbeat_loop_gives_up_on_a_broken_event_handle() {
         raw: std::ptr::null_mut(),
         _owner: Arc::new(EventOwner::new(std::ptr::null_mut())),
     };
-    let stop = Arc::new(AtomicBool::new(false));
+    let stop = HeartbeatStop::default();
     let thread = thread::spawn(move || {
         heartbeat_loop(broken, stop, Duration::from_millis(1), None);
     });

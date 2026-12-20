@@ -57,7 +57,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -137,12 +137,56 @@ impl EventHandle {
     }
 }
 
+/// Condvar-backed shutdown signal so `opentaskbar-heartbeat` wakes immediately
+/// instead of blocking clean exit inside `thread::sleep(HEARTBEAT_INTERVAL)`.
+#[derive(Clone, Default)]
+struct HeartbeatStop(Arc<(Mutex<bool>, Condvar)>);
+
+impl HeartbeatStop {
+    fn is_stopped(&self) -> bool {
+        *self
+            .0
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn request(&self) {
+        let mut stopped = self
+            .0
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *stopped = true;
+        drop(stopped);
+        self.0.1.notify_all();
+    }
+
+    /// Waits up to `interval`, returning `true` if stop was requested.
+    fn wait_timeout(&self, interval: Duration) -> bool {
+        let stopped = self
+            .0
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *stopped {
+            return true;
+        }
+        let (guard, _) = self
+            .0
+            .1
+            .wait_timeout(stopped, interval)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard
+    }
+}
+
 struct WatchdogState {
     clean_exit: EventHandle,
     final_exit: EventHandle,
     _heartbeat: EventHandle,
     ui_pulse: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
+    stop: HeartbeatStop,
     pulse_thread: Option<JoinHandle<()>>,
     /// The `OpenTaskbarWatchdog.exe` process. Kept (not dropped after spawn)
     /// so liveness can be checked with `try_wait`: a slot that merely holds
@@ -1086,17 +1130,19 @@ const HEARTBEAT_MAX_SIGNAL_FAILURES: u32 = 3;
 /// process spawn so the thread can be exercised directly in tests.
 fn heartbeat_loop(
     heartbeat: EventHandle,
-    stop: Arc<AtomicBool>,
+    stop: HeartbeatStop,
     interval: Duration,
     ui_pulse: Option<Arc<AtomicBool>>,
 ) {
     let mut failures = 0u32;
-    while !stop.load(Ordering::Relaxed) {
+    while !stop.is_stopped() {
         if ui_pulse
             .as_ref()
             .is_some_and(|pulse| !pulse.swap(false, Ordering::AcqRel))
         {
-            thread::sleep(interval);
+            if stop.wait_timeout(interval) {
+                break;
+            }
             continue;
         }
         if heartbeat.signal() {
@@ -1114,13 +1160,15 @@ fn heartbeat_loop(
                 break;
             }
         }
-        thread::sleep(interval);
+        if stop.wait_timeout(interval) {
+            break;
+        }
     }
 }
 
 fn spawn_heartbeat(
     heartbeat: EventHandle,
-    stop: Arc<AtomicBool>,
+    stop: HeartbeatStop,
     interval: Duration,
     ui_pulse: Option<Arc<AtomicBool>>,
 ) -> Option<JoinHandle<()>> {
@@ -1133,7 +1181,7 @@ fn spawn_heartbeat(
 /// Stops the heartbeat before signalling clean exit, so no pulse can keep a
 /// dock that has already restored Explorer's taskbar "alive".
 fn stop_heartbeat_and_signal(state: &mut WatchdogState) -> bool {
-    state.stop.store(true, Ordering::Relaxed);
+    state.stop.request();
     if let Some(thread) = state.pulse_thread.take() {
         let _ = thread.join();
     }
@@ -1164,7 +1212,7 @@ fn watchdog_state_is_live(state: &mut WatchdogState) -> bool {
 /// reaps the child if it is somehow still running (child alive but pulse
 /// dead). Event handles close when the state drops.
 fn discard_watchdog_state(state: &mut WatchdogState) {
-    state.stop.store(true, Ordering::Relaxed);
+    state.stop.request();
     if let Some(thread) = state.pulse_thread.take() {
         let _ = thread.join();
     }
@@ -1252,11 +1300,11 @@ pub fn arm() {
     drop(image);
     match spawned {
         Ok(child) => {
-            let stop = Arc::new(AtomicBool::new(false));
+            let stop = HeartbeatStop::default();
             let ui_pulse = Arc::new(AtomicBool::new(true));
             let Some(pulse_thread) = spawn_heartbeat(
                 heartbeat.clone(),
-                Arc::clone(&stop),
+                stop.clone(),
                 HEARTBEAT_INTERVAL,
                 Some(Arc::clone(&ui_pulse)),
             ) else {
