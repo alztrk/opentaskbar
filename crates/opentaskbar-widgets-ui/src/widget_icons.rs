@@ -25,6 +25,9 @@ use super::catalog_ops::setting_value;
 
 const MAX_ICON_DIMENSION: u32 = 256;
 const MAX_DECODE_CACHE: usize = 64;
+/// Byte ceiling for cached premultiplied BGRA widget icons (4 MiB holds 64 typical
+/// 128x128 icons or 16 full 256x256 icons, down from an unbounded 16 MiB worst case).
+const MAX_DECODE_CACHE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_ICON_CACHE: usize = 64;
 const MAX_MANIFEST_BYTES: u64 = 128 * 1024;
 
@@ -39,10 +42,74 @@ static ICON_CACHE: LazyLock<RwLock<HashMap<String, CachedIcon>>> =
 struct DecodedIcon {
     modified: SystemTime,
     pixels: Arc<(u32, u32, Vec<u8>)>,
+    bytes: usize,
+    last_used: u64,
 }
 
-static DECODE_CACHE: LazyLock<RwLock<HashMap<PathBuf, DecodedIcon>>> =
-    LazyLock::new(|| RwLock::new(HashMap::new()));
+#[derive(Default)]
+struct DecodeCache {
+    entries: HashMap<PathBuf, DecodedIcon>,
+    bytes: usize,
+    clock: u64,
+}
+
+impl DecodeCache {
+    fn get(&mut self, path: &Path, modified: SystemTime) -> Option<Arc<(u32, u32, Vec<u8>)>> {
+        self.clock = self.clock.wrapping_add(1);
+        let stamp = self.clock;
+        let entry = self.entries.get_mut(path)?;
+        if entry.modified != modified {
+            return None;
+        }
+        entry.last_used = stamp;
+        Some(Arc::clone(&entry.pixels))
+    }
+
+    fn insert(&mut self, path: PathBuf, modified: SystemTime, pixels: Arc<(u32, u32, Vec<u8>)>) {
+        let bytes = pixels.2.len();
+        if bytes > MAX_DECODE_CACHE_BYTES {
+            return;
+        }
+        if let Some(prev) = self.entries.remove(&path) {
+            self.bytes = self.bytes.saturating_sub(prev.bytes);
+        }
+        while self.entries.len() >= MAX_DECODE_CACHE
+            || self.bytes.saturating_add(bytes) > MAX_DECODE_CACHE_BYTES
+        {
+            let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(key, _)| key.clone())
+            else {
+                break;
+            };
+            if let Some(removed) = self.entries.remove(&oldest) {
+                self.bytes = self.bytes.saturating_sub(removed.bytes);
+            }
+        }
+        self.clock = self.clock.wrapping_add(1);
+        self.bytes = self.bytes.saturating_add(bytes);
+        self.entries.insert(
+            path,
+            DecodedIcon {
+                modified,
+                pixels,
+                bytes,
+                last_used: self.clock,
+            },
+        );
+    }
+
+    fn clear_and_shrink(&mut self) {
+        self.entries.clear();
+        self.entries.shrink_to_fit();
+        self.bytes = 0;
+    }
+}
+
+static DECODE_CACHE: LazyLock<RwLock<DecodeCache>> =
+    LazyLock::new(|| RwLock::new(DecodeCache::default()));
 
 /// Rejects ids that could escape their folder when used as a path component.
 pub fn safe_id(id: &str) -> Option<&str> {
@@ -223,11 +290,15 @@ pub fn resolve_widget_icon(id: &str, settings: &DockSettings, default: WidgetIco
     icon
 }
 
-/// Drops icon resolutions after a widget Reload / theme change. The decode cache stays:
-/// it is keyed by path + modification time and invalidates its own entries lazily.
+/// Drops icon resolutions and decoded PNG buffers after a widget Reload or theme change,
+/// reclaiming capacity so stale theme icon assets are not retained across switches.
 pub fn invalidate() {
     if let Ok(mut cache) = ICON_CACHE.write() {
         cache.clear();
+        cache.shrink_to_fit();
+    }
+    if let Ok(mut cache) = DECODE_CACHE.write() {
+        cache.clear_and_shrink();
     }
     if let Ok(mut fingerprint) = PACK_FINGERPRINT.write() {
         *fingerprint = None;
@@ -235,29 +306,19 @@ pub fn invalidate() {
 }
 
 /// Decodes a PNG into premultiplied BGRA32 pixels for Direct2D upload. Results
-/// are cached by path + modification time.
+/// are cached by path + modification time under a strict byte and entry budget.
 pub fn load_bgra(path: &Path) -> Option<Arc<(u32, u32, Vec<u8>)>> {
     let modified = fs::metadata(path).and_then(|m| m.modified()).ok()?;
-    if let Ok(cache) = DECODE_CACHE.read()
-        && let Some(cached) = cache.get(path)
-        && cached.modified == modified
+    if let Ok(mut cache) = DECODE_CACHE.write()
+        && let Some(pixels) = cache.get(path, modified)
     {
-        return Some(cached.pixels.clone());
+        return Some(pixels);
     }
 
     let image = decode_icon_rgba(path)?;
     let decoded = rgba_to_premultiplied_bgra(image);
     if let Ok(mut cache) = DECODE_CACHE.write() {
-        if cache.len() >= MAX_DECODE_CACHE {
-            cache.clear();
-        }
-        cache.insert(
-            path.to_path_buf(),
-            DecodedIcon {
-                modified,
-                pixels: decoded.clone(),
-            },
-        );
+        cache.insert(path.to_path_buf(), modified, decoded.clone());
     }
     Some(decoded)
 }

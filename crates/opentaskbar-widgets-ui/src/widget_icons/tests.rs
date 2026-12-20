@@ -155,7 +155,41 @@ fn invalidate_drops_cached_resolutions() {
             icon: WidgetIcon::Glyph(1),
         },
     );
+    let now = SystemTime::now();
+    DECODE_CACHE.write().unwrap().insert(
+        PathBuf::from("probe.png"),
+        now,
+        Arc::new((2, 2, vec![0; 16])),
+    );
     assert!(ICON_CACHE.read().unwrap().contains_key("probe"));
+    assert_eq!(DECODE_CACHE.read().unwrap().entries.len(), 1);
     invalidate();
     assert!(ICON_CACHE.read().unwrap().is_empty());
+    assert!(DECODE_CACHE.read().unwrap().entries.is_empty());
+    assert_eq!(DECODE_CACHE.read().unwrap().bytes, 0);
+}
+
+#[test]
+fn decode_cache_enforces_byte_budget_and_lru_eviction() {
+    let mut cache = DecodeCache::default();
+    let now = SystemTime::now();
+    let chunk = 1024 * 1024;
+    for i in 0..6 {
+        cache.insert(
+            PathBuf::from(format!("icon_{i}.png")),
+            now,
+            Arc::new((512, 512, vec![0u8; chunk])),
+        );
+        assert!(cache.bytes <= MAX_DECODE_CACHE_BYTES);
+    }
+    assert_eq!(cache.entries.len(), MAX_DECODE_CACHE_BYTES / chunk);
+    assert!(cache.get(Path::new("icon_0.png"), now).is_none());
+    assert!(cache.get(Path::new("icon_5.png"), now).is_some());
+    // Oversized single entry is not cached.
+    cache.insert(
+        PathBuf::from("huge.png"),
+        now,
+        Arc::new((1024, 1024, vec![0u8; MAX_DECODE_CACHE_BYTES + 1])),
+    );
+    assert!(cache.get(Path::new("huge.png"), now).is_none());
 }
