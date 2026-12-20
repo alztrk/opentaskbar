@@ -18,6 +18,7 @@ pub mod flydigi;
 pub mod gamesir;
 pub mod keychron;
 pub mod leadjoy;
+pub mod mchose;
 pub mod nvidia_shield;
 pub mod sonix;
 pub mod steam;
@@ -177,6 +178,7 @@ pub fn is_phase2_reserved_collection(device: &HidDevice) -> bool {
     keychron::is_keychron_reserved_device(device)
         || sonix::is_sonix_reserved_device(device)
         || aula::is_aula_reserved_device(device)
+        || mchose::is_mchose_kb_reserved_device(device)
 }
 
 /// Probes Phase 2 controller families (called from `probe_gamepad_hid`).
@@ -229,6 +231,7 @@ pub(crate) fn probe_phase2_keyboards(
     result.extend(keychron::probe_keychron(devices, cancel, budget, seen));
     result.extend(sonix::probe_sonix(devices, cancel, budget, seen));
     result.extend(aula::probe_aula(devices, cancel, budget, seen));
+    result.extend(mchose::probe_mchose_keyboards(devices, cancel, budget, seen));
     result
 }
 
@@ -249,4 +252,5 @@ pub fn append_phase2_diagnostics(
     steam::format_diagnostics(device, probe);
     sonix::format_diagnostics(device, probe);
     aula::format_diagnostics(device, probe);
+    mchose::format_diagnostics(device, probe);
 }
