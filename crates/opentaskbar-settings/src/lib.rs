@@ -302,6 +302,7 @@ pub fn run_settings_window() {
     opentaskbar_core::log::info("Settings: startup requested");
     let startup_deep_link = window_chrome::DeepLink::from_cli_args(std::env::args().skip(1));
     let forward = (!startup_deep_link.is_empty()).then_some(&startup_deep_link);
+    let forward_link = startup_deep_link;
     let Some(_instance_lock) = window_chrome::acquire_settings_instance(forward) else {
         opentaskbar_core::log::info("Settings: instance acquisition declined");
         return;
@@ -370,6 +371,17 @@ pub fn run_settings_window() {
             };
             let window_options =
                 settings_window_options(Some(WindowBounds::Windowed(bounds)), initial_transparent);
+            // Final cross-process gate: the normal owner and a fallback opener
+            // can both reach this point, but only one may create a window. The
+            // slot is held until `open_window` resolves, so the loser always
+            // observes the winner's window and forwards instead.
+            let Some(window_slot) = window_chrome::acquire_settings_window_slot(
+                (!forward_link.is_empty()).then_some(&forward_link),
+            ) else {
+                opentaskbar_core::log::info("Settings: window creation slot not acquired");
+                cx.quit();
+                return;
+            };
             let opened = cx.open_window(window_options, move |window, cx| {
                 let view = cx.new(|cx| {
                     SettingsView::new_with_recovery(
@@ -395,6 +407,9 @@ pub fn run_settings_window() {
             });
             cx.spawn(async move |cx| {
                 let result = opened.await;
+                // Keep the creation slot until the window exists (or creation
+                // failed); another opener must never race this decision.
+                drop(window_slot);
                 cx.update(|cx| match result {
                     Ok(_) => {
                         opentaskbar_core::log::info("Settings: window created");
