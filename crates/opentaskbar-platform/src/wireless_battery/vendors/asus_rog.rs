@@ -4,7 +4,10 @@ use crate::wireless_battery::vendors::*;
 pub const ASUS_OMNI_PID: u16 = 0x1ACE;
 pub const ASUS_SPEEDNOVA_PID: u16 = 0x1AD0;
 pub const ASUS_RAIKIRI_II_PID: u16 = 0x1C92;
+/// Battery-less Strix Scope RX TKL cable (`1A05` stays deferred; `196B` is Claymore II dongle).
 pub const ASUS_CLAYMORE_II_DEFERRED_PID: u16 = 0x1A05;
+pub const ASUS_CLAYMORE_II_DONGLE_PID: u16 = 0x196B;
+pub const ASUS_AZOTH_EXTREME_SE_CABLE_PID: u16 = 0x1CEF;
 
 /// Excluded ASUS headset PIDs (out of scope; handled separately).
 pub const ASUS_HEADSET_PIDS: &[u16] = &[
@@ -29,11 +32,19 @@ pub const ASUS_QUARTER_STEP_MOUSE_PIDS: &[u16] = &[
 /// (`echo + 5`) (Bug A3).
 pub const ASUS_FALCHION_KEYBOARD_PIDS: &[u16] = &[0x193C, 0x193E, 0x1B04, 0x1B06];
 
-/// Complete ASUS ROG keyboard PIDs using command `12 01` (Bug A2/A4).
+/// Complete ASUS ROG keyboard PIDs using command `12 01` (Bug A2/A4 + wire §3.3:
+/// adds `196B` Claymore II wireless dongle and `1CEF` Azoth Extreme SE cable).
 pub const ASUS_ROG_KEYBOARD_PIDS: &[u16] = &[
-    0x193C, 0x193E, 0x1A07, 0x1A83, 0x1A85, 0x1AAE, 0x1AB0, 0x1B04, 0x1B06, 0x1B3F, 0x1B42, 0x1B78,
-    0x1B7A, 0x1C10, 0x1C12, 0x1C24, 0x1C25, 0x1CEA, 0x1CF1,
+    0x193C, 0x193E, 0x196B, 0x1A07, 0x1A83, 0x1A85, 0x1AAE, 0x1AB0, 0x1B04, 0x1B06, 0x1B3F, 0x1B42,
+    0x1B78, 0x1B7A, 0x1C10, 0x1C12, 0x1C24, 0x1C25, 0x1CEA, 0x1CEF, 0x1CF1,
 ];
+
+/// OMNI-capable standalone keyboard dongles that also accept interface 2, `col02`, Report ID `0x02`.
+pub const ASUS_OMNI_CAPABLE_KEYBOARD_DONGLES: &[u16] =
+    &[0x1A85, 0x1B42, 0x1CF1, 0x1B06, 0x1AB0, 0x1B7A];
+
+/// Standalone ROG keyboards that expose `0xFF00:0x0001` on any USB interface.
+pub const ASUS_ANY_IFACE_KEYBOARDS: &[u16] = &[0x1A07, 0x1B04];
 
 /// Peripheral keyboard PIDs reported by OMNI / SpeedNova receivers in their `01 A0` pair list.
 pub const ASUS_OMNI_KEYBOARD_MODELS: &[(u16, &str)] = &[
@@ -99,19 +110,22 @@ pub fn is_asus_supported_pid(pid: u16) -> bool {
             || is_asus_rog_keyboard_pid(pid))
 }
 
-/// Required USB interface index for direct ASUS ROG peripherals (Bug A6).
+/// Required USB interface index for direct ASUS ROG peripherals (Bug A6 + wire §3.3):
+/// Direct ROG keyboards use interface `1` (except `1A07`/`1B04` on any interface and OMNI-capable
+/// dongles which also accept interface `2` `col02` Report ID `0x02`).
 pub fn asus_required_interface(pid: u16) -> u8 {
     match pid {
         0x18B4 => 1,
         0x18A0 | 0x1A24 => 2,
         0x1CD3 | 0x1CD5 => 3,
         ASUS_RAIKIRI_II_PID => 4,
+        _ if is_asus_rog_keyboard_pid(pid) => 1,
         _ => 0,
     }
 }
 
 /// Checks whether `device` matches a listed ASUS ROG peripheral collection (usage page, usage,
-/// interface index, and report lengths).
+/// interface index, and report lengths) per wire addendum §3.3.
 pub fn asus_device_query(device: &HidDevice) -> Option<AsusRogQuery> {
     if device.vid != ASUS_VID || !is_asus_supported_pid(device.pid) {
         return None;
@@ -127,7 +141,8 @@ pub fn asus_device_query(device: &HidDevice) -> Option<AsusRogQuery> {
             .then_some(AsusRogQuery::RaikiriController);
     }
 
-    // OMNI (1ACE) & SpeedNova 8K (1AD0) receivers.
+    // OMNI (1ACE) & SpeedNova 8K (1AD0) receivers: interface 2 collections only
+    // (`FF00:0001` col02 -> Keyboard Report ID 0x02, `FF01:0001` col03 -> Mouse Report ID 0x03).
     if is_asus_omni_receiver(device.pid) {
         let lower = device.path.to_ascii_lowercase();
         let mi = hid_interface_index(&device.path);
@@ -141,17 +156,30 @@ pub fn asus_device_query(device: &HidDevice) -> Option<AsusRogQuery> {
         {
             return Some(AsusRogQuery::Mouse { report_id: 0x03 });
         }
-        // SpeedNova 8K (1AD0) also supports direct mouse `12 07` on interface 0.
-        if device.pid == ASUS_SPEEDNOVA_PID
-            && mi.is_none_or(|m| m == 0)
-            && matches!(device.usage_page, 0xFF00 | 0xFF01)
+        return None;
+    }
+
+    // Direct ROG keyboards (`12 01`): UsagePage 0xFF00, Usage 0x0001, interface 1
+    // (any interface for 1A07/1B04; OMNI-capable standalone dongles also accept iface 2 col02 ID 0x02).
+    if is_asus_rog_keyboard_pid(device.pid) {
+        if device.usage_page != 0xFF00 || device.usage != 0x0001 {
+            return None;
+        }
+        let mi = hid_interface_index(&device.path);
+        let lower = device.path.to_ascii_lowercase();
+        if ASUS_OMNI_CAPABLE_KEYBOARD_DONGLES.contains(&device.pid)
+            && mi == Some(2)
+            && (lower.contains("&col02") || !lower.contains("&col"))
         {
-            return Some(AsusRogQuery::Mouse { report_id: 0x00 });
+            return Some(AsusRogQuery::Keyboard { report_id: 0x02 });
+        }
+        if ASUS_ANY_IFACE_KEYBOARDS.contains(&device.pid) || mi.is_none_or(|m| m == 1) {
+            return Some(AsusRogQuery::Keyboard { report_id: 0x00 });
         }
         return None;
     }
 
-    // Direct mice & keyboards: vendor usage page >= 0xFF00 and matching interface index.
+    // Direct mice (`12 07`): vendor usage page >= 0xFF00 and matching interface index.
     if device.usage_page < 0xFF00 {
         return None;
     }
@@ -159,11 +187,7 @@ pub fn asus_device_query(device: &HidDevice) -> Option<AsusRogQuery> {
     if hid_interface_index(&device.path).is_some_and(|mi| mi != req_mi) {
         return None;
     }
-    Some(if is_asus_rog_keyboard_pid(device.pid) {
-        AsusRogQuery::Keyboard { report_id: 0x00 }
-    } else {
-        AsusRogQuery::Mouse { report_id: 0x00 }
-    })
+    Some(AsusRogQuery::Mouse { report_id: 0x00 })
 }
 
 /// Checks whether a reply starts with ASUS's `FF AA` wake-up / busy error marker.
@@ -195,12 +219,14 @@ fn asus_echo_offset(query: AsusRogQuery, reply: &[u8]) -> Option<usize> {
     }
 }
 
-/// Parses an ASUS ROG reply using model-specific scaling and offsets:
-/// - Quarter-step mice (`×25`, raw `0..=4`, Bug A1)
-/// - Strix Carry `18B4` AA cells at `echo + 6` (`×25`, no charging, Bug A1)
-/// - Falchion keyboards (`193C/193E/1B04/1B06`) at `echo + 10` (byte 11 with report ID, Bug A3)
-/// - Standard mice (`echo + 4`) and keyboards (`echo + 5`)
-/// - ROG Raikiri II controller `B0 12 04` (`[5] = pct`, `[10] != 0` charging, Bug A5)
+/// Parses an ASUS ROG reply using model-specific scaling and wire addendum §3.3 offsets:
+/// - Direct & OMNI mice (`12 07`): `raw` at `r[o+4]` (OMNI `[5]`), charging at **`r[o+9] != 0`**
+///   (OMNI `[10] != 0`); quarter-step mice multiply `raw (0..=4) * 25`; Strix Carry `18B4` reads
+///   AA cells at `r[o+6]` with `charging = false`.
+/// - Direct & OMNI keyboards (`12 01`): `level` at `r[o+5]` (OMNI `[6]`) or `r[o+10]` (OMNI `[11]`)
+///   for Falchion (`193C/193E/1B04/1B06`); charging at **`r[o+8] == 1`** (direct) / **`r[9] != 0`**
+///   (OMNI report ID `0x02`).
+/// - ROG Raikiri II controller (`B0 12 04`): `percent = r[5]`, `charging = r[10] != 0`.
 pub fn parse_asus_rog_reply_for_pid(
     pid: u16,
     query: AsusRogQuery,
@@ -212,17 +238,19 @@ pub fn parse_asus_rog_reply_for_pid(
     let o = asus_echo_offset(query, reply)?;
     match query {
         AsusRogQuery::Mouse { .. } => {
+            if reply.len() < o + 10 {
+                return None;
+            }
             if pid == 0x18B4 {
-                // Strix Carry: AA cells, raw 0..=4 at echo+6, no charging flag.
-                let raw = *reply.get(o + 6)?;
+                // Strix Carry: AA cells, raw 1..=4 at echo+6, no charging flag.
+                let raw = reply[o + 6];
                 if raw == 0 || raw > 4 {
                     return None;
                 }
                 return Some((raw * 25, false));
             }
-            let raw = *reply.get(o + 4)?;
-            let charging = reply.get(o + 3).is_some_and(|&b| b != 0)
-                || reply.get(o + 9).is_some_and(|&b| b > 0);
+            let raw = reply[o + 4];
+            let charging = reply[o + 9] != 0;
             if is_asus_quarter_step_mouse_pid(pid) {
                 if raw > 4 || (raw == 0 && !charging) {
                     return None;
@@ -231,14 +259,18 @@ pub fn parse_asus_rog_reply_for_pid(
             }
             (raw <= 100 && (raw > 0 || charging)).then_some((raw, charging))
         }
-        AsusRogQuery::Keyboard { .. } => {
-            let level = if is_asus_falchion_pid(pid) {
-                *reply.get(o + 10)?
+        AsusRogQuery::Keyboard { report_id } => {
+            let level_at = if is_asus_falchion_pid(pid) { 10 } else { 5 };
+            let min_len = (o + 8).max(o + level_at) + 1;
+            if reply.len() < min_len {
+                return None;
+            }
+            let level = reply[o + level_at];
+            let charging = if report_id == 0x02 {
+                reply[o + 8] != 0
             } else {
-                *reply.get(o + 5)?
+                reply[o + 8] == 1
             };
-            let charging =
-                reply.get(o + 4).is_some_and(|&b| b != 0) || reply.get(o + 8).copied() == Some(1);
             (level <= 100 && (level > 0 || charging)).then_some((level, charging))
         }
         AsusRogQuery::RaikiriController => None,
@@ -314,9 +346,12 @@ impl AsusHidIo for HidSession {
     }
 }
 
-/// Sends one ASUS ROG query and retries once after 40 ms when the receiver replies with
-/// `FF AA` (wake-up settling, Bug A6). For ROG Raikiri II (`1C92`), reads up to 6 frames
-/// (`250 ms` each, bounded by budget).
+/// Sends one ASUS ROG query per wire addendum §3.3:
+/// - Up to 3 attempts, reading up to 8 frames per attempt (`6` on Raikiri II).
+/// - On mouse / OMNI mouse requests, an `FF AA` NAK waits `40 ms` and resends once (without
+///   consuming an attempt); a second `FF AA` means asleep/offline.
+/// - On keyboards, `FF AA` immediately means asleep/offline.
+/// - An all-zero body after report ID also means asleep/offline.
 pub(crate) fn asus_transact_with_retry<IO: AsusHidIo>(
     io: &IO,
     query: AsusRogQuery,
@@ -329,16 +364,19 @@ pub(crate) fn asus_transact_with_retry<IO: AsusHidIo>(
     let max_attempts = if query == AsusRogQuery::RaikiriController {
         1
     } else {
-        2
+        3
     };
     let max_reads = if query == AsusRogQuery::RaikiriController {
         6
     } else {
-        4
+        8
     };
+    let is_mouse = matches!(query, AsusRogQuery::Mouse { .. });
     let mut response = vec![0u8; in_len.max(64)];
+    let mut attempts = 0usize;
+    let mut nak_retried = false;
 
-    for attempt in 0..max_attempts {
+    while attempts < max_attempts {
         if budget.expired(cancel) {
             return None;
         }
@@ -346,6 +384,7 @@ pub(crate) fn asus_transact_with_retry<IO: AsusHidIo>(
             return None;
         }
         let mut saw_ff_aa = false;
+        let mut saw_all_zero = false;
         for _ in 0..max_reads {
             if budget.expired(cancel) {
                 return None;
@@ -361,12 +400,23 @@ pub(crate) fn asus_transact_with_retry<IO: AsusHidIo>(
                 saw_ff_aa = true;
                 break;
             }
+            if pkt.len() >= 2 && pkt[1..].iter().all(|&b| b == 0) {
+                saw_all_zero = true;
+                break;
+            }
         }
-        if saw_ff_aa && attempt + 1 < max_attempts && !budget.expired(cancel) {
-            io.wait_ms(40);
-            continue;
+        if saw_all_zero {
+            return None;
         }
-        break;
+        if saw_ff_aa {
+            if is_mouse && !nak_retried && !budget.expired(cancel) {
+                nak_retried = true;
+                io.wait_ms(40);
+                continue;
+            }
+            return None;
+        }
+        attempts += 1;
     }
     None
 }
@@ -445,9 +495,30 @@ pub fn probe_asus_rog_impl(
         if seen_ids.contains(&id) {
             continue;
         }
+        // On SpeedNova 8K (1AD0), query pair list FIRST: if 0x1C12 (Azoth 96 HE) is paired,
+        // read keyboard on FF00:0001 and skip mouse probing on that instance; otherwise skip
+        // keyboard probing unless a keyboard PID is present and probe mouse on FF01:0001.
+        let paired_info = if is_asus_omni_receiver(device.pid) {
+            let paired = omni_pairs
+                .entry(device.id("hid"))
+                .or_insert_with(|| asus_receiver_pair_list(devices, device, cancel));
+            if device.pid == ASUS_SPEEDNOVA_PID {
+                let has_azoth_96_he = paired.contains(&0x1C12);
+                if has_azoth_96_he && matches!(query, AsusRogQuery::Mouse { .. }) {
+                    continue;
+                }
+                if !has_azoth_96_he && matches!(query, AsusRogQuery::Keyboard { .. }) {
+                    continue;
+                }
+            }
+            asus_omni_paired_pid(query, paired)
+        } else {
+            None
+        };
         let Some(session) = HidSession::open(&device.path, false) else {
             continue;
         };
+        drain_input_reports(&session, (device.input_len as usize).max(64));
         let Some(reply) = asus_transact_with_retry(
             &session,
             query,
@@ -457,14 +528,6 @@ pub fn probe_asus_rog_impl(
             cancel,
         ) else {
             continue;
-        };
-        let paired_info = if is_asus_omni_receiver(device.pid) {
-            let paired = omni_pairs
-                .entry(device.id("hid"))
-                .or_insert_with(|| asus_receiver_pair_list(devices, device, cancel));
-            asus_omni_paired_pid(query, paired)
-        } else {
-            None
         };
         // Use the paired peripheral PID when on an OMNI/SpeedNova receiver so Falchion RX LP
         // (1B06) reads byte 11 even through OMNI (Bug A3).
@@ -565,30 +628,62 @@ mod tests {
 
     #[test]
     fn asus_quarter_step_and_strix_carry_spec_vectors() {
-        // Spec vector: Chakram 18E5 (x25): 00 12 07 00 00 03 ... -> 75%, charging=false.
-        let mut chakram = vec![0u8; 65];
-        chakram[..6].copy_from_slice(&[0x00, 0x12, 0x07, 0x00, 0x00, 0x03]);
+        // Wire spec vector 1: Direct scale-1 mouse (65B): 00 12 07 00 00 4B 00 00 00 00 01 -> 75%, chg=true
+        let mut s1 = vec![0u8; 65];
+        s1[..11].copy_from_slice(&[
+            0x00, 0x12, 0x07, 0x00, 0x00, 0x4B, 0x00, 0x00, 0x00, 0x00, 0x01,
+        ]);
         assert_eq!(
-            parse_asus_rog_reply_for_pid(0x18E5, AsusRogQuery::Mouse { report_id: 0 }, &chakram),
+            parse_asus_rog_reply_for_pid(0x1A94, AsusRogQuery::Mouse { report_id: 0 }, &s1),
+            Some((75, true))
+        );
+        // Wire spec correction: r[o+3] non-zero does NOT imply charging (only r[o+9] != 0)!
+        s1[4] = 0x01; // o+3
+        s1[10] = 0x00; // o+9
+        assert_eq!(
+            parse_asus_rog_reply_for_pid(0x1A94, AsusRogQuery::Mouse { report_id: 0 }, &s1),
             Some((75, false))
         );
-        // Charging at echo+3 (`chakram[4] = 1`) and full step 4 -> 100%, charging=true.
-        chakram[4] = 1;
-        chakram[5] = 4;
+
+        // Wire spec vector 2: Quarter-step mouse (64B stripped): 12 07 00 00 03 00 00 00 00 00 -> 75%, chg=false
+        let mut chakram_bare = vec![0u8; 64];
+        chakram_bare[..10]
+            .copy_from_slice(&[0x12, 0x07, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00]);
         assert_eq!(
-            parse_asus_rog_reply_for_pid(0x18E3, AsusRogQuery::Mouse { report_id: 0 }, &chakram),
+            parse_asus_rog_reply_for_pid(
+                0x18E5,
+                AsusRogQuery::Mouse { report_id: 0 },
+                &chakram_bare
+            ),
+            Some((75, false))
+        );
+        // Charging at r[o+9] (index 9 stripped) + step 4 -> 100%, charging=true.
+        chakram_bare[4] = 4;
+        chakram_bare[9] = 1;
+        assert_eq!(
+            parse_asus_rog_reply_for_pid(
+                0x18E3,
+                AsusRogQuery::Mouse { report_id: 0 },
+                &chakram_bare
+            ),
             Some((100, true))
         );
         // Raw > 4 rejected on quarter-step mouse.
-        chakram[5] = 5;
+        chakram_bare[4] = 5;
         assert_eq!(
-            parse_asus_rog_reply_for_pid(0x18E5, AsusRogQuery::Mouse { report_id: 0 }, &chakram),
+            parse_asus_rog_reply_for_pid(
+                0x18E5,
+                AsusRogQuery::Mouse { report_id: 0 },
+                &chakram_bare
+            ),
             None
         );
 
-        // Strix Carry 18B4: AA cells at echo+6 (index 7 when o=1), no charging flag, iface 1.
+        // Wire spec vector 3: Strix Carry 18B4 (65B): 00 12 07 00 00 00 00 02 00 00 00 -> 50%, chg=false
         let mut carry = vec![0u8; 65];
-        carry[..8].copy_from_slice(&[0x00, 0x12, 0x07, 0x00, 0x01, 0x01, 0x00, 0x02]);
+        carry[..11].copy_from_slice(&[
+            0x00, 0x12, 0x07, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
+        ]);
         assert_eq!(
             parse_asus_rog_reply_for_pid(0x18B4, AsusRogQuery::Mouse { report_id: 0 }, &carry),
             Some((50, false))
@@ -604,41 +699,105 @@ mod tests {
 
     #[test]
     fn asus_falchion_byte_11_cabled_unblock_and_non_iface0_routing() {
-        // Spec vector: Falchion RX 1B06 via OMNI: 02 12 01 00 00 00 08 00 00 00 00 4E -> 78%.
-        let mut falchion = vec![0u8; 64];
+        // Wire spec vector 4: Direct keyboard (65B): 00 12 01 00 00 00 50 00 00 01 -> 80%, chg=true
+        let mut kb = vec![0u8; 65];
+        kb[..10].copy_from_slice(&[0x00, 0x12, 0x01, 0x00, 0x00, 0x00, 0x50, 0x00, 0x00, 0x01]);
+        assert_eq!(
+            parse_asus_rog_reply_for_pid(0x1A83, AsusRogQuery::Keyboard { report_id: 0 }, &kb),
+            Some((80, true))
+        );
+        // Wire spec correction: r[o+4] non-zero does NOT imply charging; direct keyboard requires r[o+8] == 1!
+        kb[5] = 0x01; // o+4
+        kb[9] = 0x00; // o+8
+        assert_eq!(
+            parse_asus_rog_reply_for_pid(0x1A83, AsusRogQuery::Keyboard { report_id: 0 }, &kb),
+            Some((80, false))
+        );
+        kb[9] = 0x02; // direct keyboard requires exact == 1
+        assert_eq!(
+            parse_asus_rog_reply_for_pid(0x1A83, AsusRogQuery::Keyboard { report_id: 0 }, &kb),
+            Some((80, false))
+        );
+
+        // Wire spec vector 5: Direct Falchion 193E: 00 12 01 00 00 00 08 00 00 00 00 4E -> 78%, chg=false
+        let mut falchion = vec![0u8; 65];
         falchion[..12].copy_from_slice(&[
-            0x02, 0x12, 0x01, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x4E,
+            0x00, 0x12, 0x01, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x4E,
         ]);
+        assert_eq!(
+            parse_asus_rog_reply_for_pid(
+                0x193E,
+                AsusRogQuery::Keyboard { report_id: 0 },
+                &falchion
+            ),
+            Some((78, false))
+        );
+        // OMNI Falchion 1B06 (Report ID 0x02): level at [11], charging at [9] != 0
+        falchion[0] = 0x02;
+        falchion[9] = 0x01;
+        falchion[11] = 100;
         assert_eq!(
             parse_asus_rog_reply_for_pid(
                 0x1B06,
                 AsusRogQuery::Keyboard { report_id: 0x02 },
                 &falchion
             ),
-            Some((78, false))
-        );
-        // Standalone Falchion 193C (cabled) & 193E (receiver) read byte 11 with report ID 0.
-        falchion[0] = 0x00;
-        falchion[5] = 0x01; // charging at echo+4
-        falchion[11] = 100;
-        assert_eq!(
-            parse_asus_rog_reply_for_pid(
-                0x193C,
-                AsusRogQuery::Keyboard { report_id: 0 },
-                &falchion
-            ),
             Some((100, true))
         );
 
-        // Bug A2/A4: all standalone & cabled ROG keyboards get 12 01; cabled mice get 12 07.
+        // Wire spec vectors 6, 7, 8: OMNI pair list, mouse ([5]/[10]), keyboard ([6]/[9])
+        let mut pairs_rep = vec![0u8; 64];
+        pairs_rep[..13].copy_from_slice(&[
+            0x01, 0xA0, 0x00, 0x00, 0x00, 0x94, 0x1A, 0x00, 0x00, 0x85, 0x1A, 0x00, 0x00,
+        ]);
+        assert_eq!(parse_asus_omni_pair_list(&pairs_rep), vec![0x1A94, 0x1A85]);
+        let mut omni_mouse = vec![0u8; 64];
+        omni_mouse[..11].copy_from_slice(&[
+            0x03, 0x12, 0x07, 0x00, 0x00, 0x55, 0x00, 0x00, 0x00, 0x00, 0x01,
+        ]);
+        assert_eq!(
+            parse_asus_rog_reply_for_pid(
+                0x1A94,
+                AsusRogQuery::Mouse { report_id: 0x03 },
+                &omni_mouse
+            ),
+            Some((85, true))
+        );
+        let mut omni_kb = vec![0u8; 64];
+        omni_kb[..10]
+            .copy_from_slice(&[0x02, 0x12, 0x01, 0x00, 0x00, 0x00, 0x48, 0x00, 0x00, 0x01]);
+        assert_eq!(
+            parse_asus_rog_reply_for_pid(
+                0x1A85,
+                AsusRogQuery::Keyboard { report_id: 0x02 },
+                &omni_kb
+            ),
+            Some((72, true))
+        );
+
+        // Wire spec §3.3: Direct ROG keyboards live on interface 1 (1A07/1B04 any iface;
+        // OMNI-capable dongles also accept iface 2 col02 Report ID 0x02); adds 196B & 1CEF.
         for kb_pid in [
-            0x1A07, 0x1A83, 0x1AAE, 0x1AB0, 0x1B3F, 0x1C10, 0x1C24, 0x1CEA, 0x1CF1,
+            0x196B, 0x1A83, 0x1AAE, 0x1AB0, 0x1B3F, 0x1C10, 0x1C24, 0x1CEA, 0x1CEF, 0x1CF1,
         ] {
             assert_eq!(
-                asus_device_query(&make_asus(kb_pid, 0xFF00, 1, "&mi_00")),
+                asus_device_query(&make_asus(kb_pid, 0xFF00, 1, "&mi_01")),
                 Some(AsusRogQuery::Keyboard { report_id: 0 })
             );
+            assert!(asus_device_query(&make_asus(kb_pid, 0xFF00, 1, "&mi_00")).is_none());
         }
+        assert_eq!(
+            asus_device_query(&make_asus(0x1A07, 0xFF00, 1, "&mi_00")),
+            Some(AsusRogQuery::Keyboard { report_id: 0 })
+        );
+        assert_eq!(
+            asus_device_query(&make_asus(0x1B04, 0xFF00, 1, "&mi_02")),
+            Some(AsusRogQuery::Keyboard { report_id: 0 })
+        );
+        assert_eq!(
+            asus_device_query(&make_asus(0x1A85, 0xFF00, 1, "&mi_02&col02")),
+            Some(AsusRogQuery::Keyboard { report_id: 0x02 })
+        );
         for mouse_pid in [0x1A92, 0x1B16, 0x1B63, 0x1B67, 0x1C0C, 0x1C69, 0x1D4C] {
             assert_eq!(
                 asus_device_query(&make_asus(mouse_pid, 0xFF00, 1, "&mi_00")),
@@ -656,6 +815,10 @@ mod tests {
             Some(AsusRogQuery::Keyboard { report_id: 0x02 })
         );
         assert_eq!(
+            asus_device_query(&make_asus(0x1AD0, 0xFF01, 1, "&mi_02&col03")),
+            Some(AsusRogQuery::Mouse { report_id: 0x03 })
+        );
+        assert_eq!(
             asus_omni_paired_pid(AsusRogQuery::Keyboard { report_id: 0x02 }, &[0x1C12]),
             Some((0x1C12, "ROG Azoth 96 HE"))
         );
@@ -664,8 +827,8 @@ mod tests {
             Some((0x1C25, "ROG Azoth X"))
         );
 
-        // Deferred 1A05 (Claymore II) and headsets (e.g. 1CAC) are never matched.
-        assert!(asus_device_query(&make_asus(0x1A05, 0xFF00, 1, "&mi_00")).is_none());
+        // Deferred 1A05 (battery-less Scope RX TKL cable) and headsets (e.g. 1CAC) are never matched.
+        assert!(asus_device_query(&make_asus(0x1A05, 0xFF00, 1, "&mi_01")).is_none());
         assert!(asus_device_query(&make_asus(0x1CAC, 0xFF00, 1, "&mi_00")).is_none());
     }
 
@@ -696,7 +859,7 @@ mod tests {
         assert_eq!(parse_raikiri_ii_reply(&reply[..8]), None);
         assert_eq!(parse_raikiri_ii_reply(&req), None);
 
-        // FF AA error triggers one 40 ms wait and retry.
+        // Mouse FF AA error triggers one 40 ms wait and retry; keyboard FF AA stops immediately.
         let mut err_pkt = vec![0u8; 64];
         err_pkt[..3].copy_from_slice(&[0x03, 0xFF, 0xAA]);
         let mut ok_pkt = vec![0u8; 64];
@@ -713,5 +876,22 @@ mod tests {
         );
         assert_eq!(*io.writes.borrow(), 2);
         assert_eq!(*io.waits.borrow(), vec![40]);
+
+        let mut kb_err = vec![0u8; 64];
+        kb_err[..3].copy_from_slice(&[0x02, 0xFF, 0xAA]);
+        let kb_io = MockAsusIo::new(vec![kb_err]);
+        assert_eq!(
+            asus_transact_with_retry(
+                &kb_io,
+                AsusRogQuery::Keyboard { report_id: 0x02 },
+                64,
+                64,
+                &budget,
+                &cancel
+            ),
+            None
+        );
+        assert_eq!(*kb_io.writes.borrow(), 1);
+        assert!(kb_io.waits.borrow().is_empty());
     }
 }
