@@ -19,6 +19,7 @@ pub mod gamesir;
 pub mod keychron;
 pub mod leadjoy;
 pub mod nvidia_shield;
+pub mod steam;
 
 // ---------------------------------------------------------------------------
 // Shared Phase 2 utilities
@@ -172,6 +173,9 @@ pub(crate) fn probe_phase2_controllers(
     result.extend(nvidia_shield::probe_nvidia_shield(
         devices, cancel, policy, budget, seen,
     ));
+    result.extend(steam::probe_steam_2026(
+        devices, cancel, policy, budget, seen,
+    ));
     result
 }
 
@@ -202,4 +206,5 @@ pub fn append_phase2_diagnostics(
     bigbigwon::format_diagnostics(device, probe);
     leadjoy::format_diagnostics(device, probe);
     nvidia_shield::format_diagnostics(device, probe);
+    steam::format_diagnostics(device, probe);
 }
