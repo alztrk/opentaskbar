@@ -81,9 +81,12 @@ impl SettingsView {
                 loc::t("WirelessBatteryFilledCapsuleDescription"),
             ),
         ];
-        let handles = options
-            .each_ref()
-            .map(|(_, key, _, _)| self.switch_focus_handle(&(*key).into(), cx));
+        let active = self.settings.wireless_battery_appearance.resolved();
+        let handles = options.each_ref().map(|(choice, key, _, _)| {
+            self.switch_focus_handle(&(*key).into(), cx)
+                .tab_index(0)
+                .tab_stop(active == *choice)
+        });
         let targets = options.each_ref().map(|(choice, _, _, _)| *choice);
         let focus_targets = handles.clone();
         let select = Rc::new(cx.listener(move |this, index: &usize, window, cx| {
@@ -96,11 +99,11 @@ impl SettingsView {
             }
         }));
         let mut grid = div().w_full().flex().flex_col().gap(px(7.));
-        for (row_index, pair) in options.chunks_exact(2).enumerate() {
+        for (row_index, pair) in options.as_chunks::<2>().0.iter().enumerate() {
             let mut row = div().w_full().flex().gap(px(7.));
             for (column, (choice, key, title, description)) in pair.iter().enumerate() {
                 let index = row_index * 2 + column;
-                let selected = self.settings.wireless_battery_appearance.resolved() == *choice;
+                let selected = active == *choice;
                 let focus = handles[index].clone();
                 let click = select.clone();
                 let key_select = select.clone();
@@ -129,16 +132,20 @@ impl SettingsView {
                     .flex_col()
                     .child(
                         div()
-                            .text_size(px(12.))
-                            .line_height(px(15.))
+                            .w_full()
+                            .min_w_0()
+                            .text_size(px(fonts::scaled_size(12.0)))
+                            .line_height(px(fonts::scaled_size(15.0)))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgba(t.text_primary))
                             .child(title.clone()),
                     )
                     .child(
                         div()
-                            .text_size(px(11.))
-                            .line_height(px(14.))
+                            .w_full()
+                            .min_w_0()
+                            .text_size(px(fonts::scaled_size(11.0)))
+                            .line_height(px(fonts::scaled_size(14.0)))
                             .text_color(rgba(t.text_secondary))
                             .child(description.clone()),
                     );
@@ -157,6 +164,7 @@ impl SettingsView {
                     .child(
                         div()
                             .max_w_full()
+                            .min_w_0()
                             .rounded(px(7.))
                             .bg(rgba(t.surface_muted))
                             .overflow_hidden()
@@ -170,8 +178,6 @@ impl SettingsView {
                     div()
                         .id(*key)
                         .track_focus(&focus)
-                        .tab_index(0)
-                        .tab_stop(selected)
                         .flex_1()
                         .min_w_0()
                         .flex()
@@ -202,6 +208,7 @@ impl SettingsView {
                 .child(
                     div()
                         .w_full()
+                        .min_w_0()
                         .flex()
                         .items_center()
                         .gap(px(6.))
@@ -210,6 +217,15 @@ impl SettingsView {
                 )
                 .on_click(move |_, win, app| click(&index, win, app))
                 .on_key_down(move |event: &gpui::KeyDownEvent, win, app| {
+                    let modifiers = &event.keystroke.modifiers;
+                    if modifiers.control
+                        || modifiers.alt
+                        || modifiers.platform
+                        || modifiers.function
+                        || modifiers.shift
+                    {
+                        return;
+                    }
                     let next = match event.keystroke.key.as_str() {
                         "space" | "enter" => index,
                         "left" => (index + 5) % 6,
@@ -233,7 +249,9 @@ impl SettingsView {
                     info,
                     Some(focus),
                     Rc::new(move |action, _, win, app| match action {
-                        SemanticAction::Select | SemanticAction::Invoke => {
+                        SemanticAction::Select
+                        | SemanticAction::AddToSelection
+                        | SemanticAction::Invoke => {
                             invoke(&index, win, app);
                             Ok(())
                         }
@@ -246,6 +264,7 @@ impl SettingsView {
         let title = loc::t("WirelessBatteryAppearance");
         let mut info = AccessibilityInfo::for_role(SemanticRole::RadioGroup);
         info.name = Some(title.clone().into());
+        info.selection_required = true;
         let group = wrap_accessible(grid.into_any_element(), info, None);
         div()
             .w_full()

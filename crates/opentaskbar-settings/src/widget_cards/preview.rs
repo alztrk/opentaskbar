@@ -193,25 +193,36 @@ pub(crate) struct WidgetPreviews {
     original: DockSettings,
     expanded: DockSettings,
     dark: bool,
+    theme_generation: u64,
     scale: f32,
     fit: f32,
     chips: RefCell<HashMap<&'static str, Rc<PreviewChip>>>,
 }
 
 impl WidgetPreviews {
-    fn matches(&self, settings: &DockSettings, dark: bool, scale: f32) -> bool {
-        self.dark == dark && self.scale == scale && &self.original == settings
+    fn matches(
+        &self,
+        settings: &DockSettings,
+        dark: bool,
+        theme_generation: u64,
+        scale: f32,
+    ) -> bool {
+        self.dark == dark
+            && self.theme_generation == theme_generation
+            && self.scale == scale
+            && &self.original == settings
     }
 }
 
 impl SettingsView {
     pub(crate) fn sync_widget_previews(&mut self, gallery: bool, dark: bool, window: &mut Window) {
         let scale = window.scale_factor();
+        let theme_generation = opentaskbar_design::theme::ThemeManager::generation();
         if gallery
             && self
                 .widget_previews
                 .as_ref()
-                .is_some_and(|p| p.matches(&self.settings, dark, scale))
+                .is_some_and(|p| p.matches(&self.settings, dark, theme_generation, scale))
         {
             return;
         }
@@ -229,6 +240,7 @@ impl SettingsView {
                 original: self.settings.clone(),
                 expanded: expanded_settings(&self.settings),
                 dark,
+                theme_generation,
                 scale,
                 fit: opentaskbar_design::widget_fit_scale(
                     opentaskbar_ui::layout::size_profile(&self.settings).shelf,
@@ -558,13 +570,15 @@ fn with_preview_fixtures(
                 84,
                 WirelessChipState::Normal,
             ));
-            devices.push(BluetoothChipDevice::simple(
+            let mut earbuds = BluetoothChipDevice::simple(
                 "preview-bt",
                 loc::t("WirelessBatterySampleEarbuds"),
                 widgets::telemetry::BluetoothDeviceKind::Headphones,
                 76,
                 WirelessChipState::Normal,
-            ));
+            );
+            earbuds.is_earbuds = true;
+            devices.push(earbuds);
             devices.push(BluetoothChipDevice::simple(
                 "preview-keyboard",
                 loc::t("WirelessBatterySampleKeyboard"),
@@ -864,17 +878,22 @@ mod tests {
             original: settings.clone(),
             expanded: expanded_settings(&settings),
             dark: true,
+            theme_generation: 7,
             scale: 1.0,
             fit: 1.0,
             chips: RefCell::new(HashMap::new()),
         };
-        assert!(cache.matches(&settings, true, 1.0));
-        assert!(!cache.matches(&settings, false, 1.0));
-        assert!(!cache.matches(&settings, true, 1.5));
+        assert!(cache.matches(&settings, true, 7, 1.0));
+        assert!(!cache.matches(&settings, false, 7, 1.0));
+        assert!(!cache.matches(&settings, true, 8, 1.0));
+        assert!(!cache.matches(&settings, true, 7, 1.5));
         let runtime = preview_runtime(&settings);
         for choice in Look::ALL {
             settings.wireless_battery_appearance = choice;
-            assert_eq!(cache.matches(&settings, true, 1.0), choice == Look::Classic);
+            assert_eq!(
+                cache.matches(&settings, true, 7, 1.0),
+                choice == Look::Classic
+            );
             for dark in [false, true] {
                 let (spec, _) = preview_spec(
                     &runtime,
@@ -883,7 +902,7 @@ mod tests {
                     dark,
                 );
                 assert!(
-                    matches!(spec,WidgetChipSpec::Bluetooth{appearance,ref devices,..} if appearance==choice && !devices.is_empty())
+                    matches!(spec, WidgetChipSpec::Bluetooth { appearance, ref devices, .. } if appearance == choice && !devices.is_empty())
                 );
             }
         }
