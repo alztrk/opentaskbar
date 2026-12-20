@@ -3,8 +3,10 @@
 use super::*;
 use crate::wireless_vendors_ext::compx_default_model_name;
 mod catalog;
+mod feature00;
 use Profile::{
-    A0, C17, Dw, EG4, Ec, G83, JM, Mad, NK, Nano, Press, Star, Ultimate, Ulx, We60, We61, Zero,
+    A0, A5, A83, C17, Dw, EG4, Ec, G83, GWnew, GWold, HX, JM, Lamzu, Mad, NK, Nano, Press, Star,
+    Ultimate, Ulx, We60, We61, Zero,
 };
 use Transport::{Cable, Unknown};
 use catalog::DEVICES;
@@ -17,6 +19,12 @@ enum Transport {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Profile {
+    A83,
+    A5,
+    Lamzu,
+    HX,
+    GWnew,
+    GWold,
     NK,
     Zero,
     Ultimate,
@@ -63,6 +71,9 @@ fn shape(d: &HidDevice, p: Profile, t: Transport) -> bool {
         d.feature_len,
     );
     match p {
+        A83 | A5 => page == 0xffff && f == 65,
+        Lamzu => page == 0xffff && u == 0 && f == 65,
+        HX | GWnew | GWold => f == 65,
         NK | Zero => (page, u, i, o) == (0xff05, 1, 64, 64),
         Ultimate => (page, u, i, o) == (if t == Cable { 0xffb2 } else { 0xffb3 }, 1, 64, 64),
         Press => (page, u, i, o) == (0xffb2, 1, 64, 64),
@@ -90,6 +101,9 @@ fn shape(d: &HidDevice, p: Profile, t: Transport) -> bool {
 }
 pub(super) fn profile(d: &HidDevice) -> Option<Profile> {
     let (p, t) = entry(d)?;
+    if matches!(key(d), 0x33E4_3854 | 0x33E4_4219) && mi1(d) && shape(d, C17, t) {
+        return Some(C17);
+    }
     shape(d, p, t).then_some(p)
 }
 fn same(a: &HidDevice, b: &HidDevice) -> bool {
@@ -99,6 +113,7 @@ fn score(d: &HidDevice, p: Profile) -> u8 {
     match p {
         C17 | JM => u8::from(mi1(d)),
         Ulx | Star => u8::from(d.usage == 1),
+        A83 | A5 | Lamzu => u8::from(d.usage == 0) + u8::from(contains(&d.path, "&mi_02")),
         G83 => {
             u8::from(matches!(d.usage_page, 0xffa0 | 0xffff)) * 2
                 + u8::from(contains(&d.path, "&mi_02"))
@@ -107,6 +122,9 @@ fn score(d: &HidDevice, p: Profile) -> u8 {
     }
 }
 fn selected(d: &HidDevice, all: &[HidDevice], p: Profile, t: Transport) -> bool {
+    if p == GWnew && all.iter().any(|b| same(d, b) && profile(b) == Some(C17)) {
+        return false;
+    }
     !all.iter().any(|b| {
         !std::ptr::eq(b, d)
             && same(d, b)
@@ -358,6 +376,9 @@ impl Window<'_> {
     }
     fn read(&self, d: &HidDevice, all: &[HidDevice], p: Profile, t: Transport) -> Option<Power> {
         self.left()?;
+        if matches!(p, GWold | GWnew | A83 | A5 | Lamzu | HX) {
+            return feature00::read(self, &HidSession::open(&d.path, true)?, p, t);
+        }
         if matches!(p, G83 | EG4) {
             let s = HidSession::open(&d.path, true)?;
             let mut buf = vec![0; usize::from(d.feature_len)];
@@ -405,6 +426,9 @@ impl Window<'_> {
         match p {
             NK | Zero | Ultimate | Press | A0 => nearlink::read(self, &s, p, t),
             C17 | JM => {
+                if key(d) == 0x33E4_3854 {
+                    feature00::identify(self, &s)?;
+                }
                 self.send(out, &build_compx_request(), key(d) == 0x373B_1278)?;
                 self.receive(&s, 17, 1000, |b| c17(b, p == JM))
             }
@@ -455,7 +479,11 @@ pub(super) fn probe(
     let candidates = devices.iter().filter_map(|d| {
         let p = profile(d)?;
         let (_, t) = entry(d)?;
-        if (p == G83 && policy.has_disabled_token("glorious"))
+        if (d.vid == 0x33e4
+            && (policy.has_disabled_token("gwolves") || policy.has_disabled_token("g-wolves")))
+            || (p == HX && policy.has_disabled_token("hitscan"))
+            || (p == A5 && policy.has_disabled_token("mchose"))
+            || (p == G83 && policy.has_disabled_token("glorious"))
             || policy.is_vid_disabled(d.vid, &d.product)
             || is_ignored_wired(d.vid, d.pid, &d.product)
             || is_ignored_wired_product(&d.product)
