@@ -34,6 +34,163 @@ pub struct SsParsed {
     pub(crate) spare: Option<f32>,
 }
 
+/// Extracts the USB interface number from a Windows HID path (`&mi_XX`).
+pub fn hid_interface_number(path: &str) -> Option<u8> {
+    let lower = path.to_ascii_lowercase();
+    let after = lower.split_once("&mi_")?.1;
+    let hex = after.get(..2)?;
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u8::from_str_radix(hex, 16).ok()
+}
+
+/// Checks whether a HID collection matches a known SteelSeries protocol's usage and report
+/// length constraints. Shared by the live probe and `--dump-wireless-hid`.
+pub fn ss_collection_match(device: &HidDevice) -> Result<SsProtocol, &'static str> {
+    if device.vid != 0x1038 {
+        return Err("vid");
+    }
+    let Some(protocol) = ss_protocol_for_pid(device.pid) else {
+        return Err("pid");
+    };
+    if protocol == SsProtocol::NovaPro {
+        if device.usage_page != 0xFFC0 || device.usage != 0x0001 {
+            return Err("usage_page_or_usage");
+        }
+        if !(64..=65).contains(&device.input_len) || !(64..=65).contains(&device.output_len) {
+            return Err("report_length");
+        }
+        return Ok(protocol);
+    }
+    let page_ok = matches!(device.usage_page, 0xFFC0 | 0xFF00 | 0xFF02)
+        || (device.usage_page == 0xFF43
+            && protocol == SsProtocol::ArctisLegacy
+            && device.usage == 0x0202);
+    if !page_ok {
+        return Err("usage_page_or_usage");
+    }
+    if !(8..=65).contains(&device.input_len) || !(8..=65).contains(&device.output_len) {
+        return Err("report_length");
+    }
+    Ok(protocol)
+}
+
+/// Lower values are tried first when one physical SteelSeries device exposes multiple
+/// eligible collections.
+pub fn ss_collection_priority(protocol: SsProtocol, device: &HidDevice) -> u8 {
+    if protocol == SsProtocol::NovaPro {
+        return match (
+            device.feature_len >= 1024,
+            hid_interface_number(&device.path),
+        ) {
+            (true, Some(4)) => 0,
+            (true, _) => 1,
+            (false, Some(4)) => 2,
+            (false, Some(3)) => 3,
+            (false, _) => 4,
+        };
+    }
+    0
+}
+
+/// Filters and orders eligible SteelSeries HID collections, keeping distinct physical
+/// devices in enumeration order while sorting each device's collections by priority.
+pub fn ss_select_candidates(devices: &[HidDevice]) -> Vec<(&HidDevice, SsProtocol)> {
+    let mut group_order: HashMap<String, usize> = HashMap::new();
+    let mut selected: Vec<(usize, u8, &HidDevice, SsProtocol)> = Vec::new();
+    for device in devices {
+        let Ok(protocol) = ss_collection_match(device) else {
+            continue;
+        };
+        let key = device.id("hid");
+        let next_group = group_order.len();
+        let group = *group_order.entry(key).or_insert(next_group);
+        let priority = ss_collection_priority(protocol, device);
+        selected.push((group, priority, device, protocol));
+    }
+    selected.sort_by_key(|(group, priority, _, _)| (*group, *priority));
+    selected
+        .into_iter()
+        .map(|(_, _, device, protocol)| (device, protocol))
+        .collect()
+}
+
+/// Builds a [`WirelessReading`] from a decoded SteelSeries status reply. When the primary
+/// headset is switched off but a live spare battery sits in the base station, emits a
+/// non-stale disconnected row with `level_01 = -1.0` (unknown) and the live spare level.
+pub fn ss_reading_from_parsed(
+    device: &HidDevice,
+    protocol: SsProtocol,
+    parsed: &SsParsed,
+) -> Option<WirelessReading> {
+    if !parsed.connected && parsed.spare.is_none() {
+        return None;
+    }
+    let name = if device.product.trim().is_empty() {
+        ss_default_name(device.pid).to_owned()
+    } else {
+        device.product.trim().to_owned()
+    };
+    if parsed.connected {
+        Some(reading_with_meta(
+            device.id("steelseries"),
+            name,
+            parsed.level,
+            true,
+            parsed.charging,
+            BatterySource::SteelSeriesHid,
+            ss_device_kind(protocol),
+            parsed.spare,
+        ))
+    } else {
+        let mut item = reading_with_meta(
+            device.id("steelseries"),
+            name,
+            0.0,
+            false,
+            false,
+            BatterySource::SteelSeriesHid,
+            ss_device_kind(protocol),
+            parsed.spare,
+        );
+        item.level_01 = -1.0;
+        Some(item)
+    }
+}
+
+/// Runs a SteelSeries probe pass over pre-filtered/ordered candidates, marking a physical
+/// device seen as soon as any valid status reply arrives (even when the headset is off) so
+/// secondary collections are never re-probed unnecessarily.
+pub fn ss_probe_candidates(
+    candidates: &[(&HidDevice, SsProtocol)],
+    mut query_one: impl FnMut(&HidDevice, SsProtocol, usize) -> Option<SsParsed>,
+) -> Vec<WirelessReading> {
+    let mut result = Vec::new();
+    let mut seen = HashSet::new();
+    for (index, &(device, protocol)) in candidates.iter().enumerate() {
+        let hid_id = device.id("hid");
+        if seen.contains(&hid_id) {
+            continue;
+        }
+        let mut remaining_physical = HashSet::new();
+        for &(other, _) in &candidates[index..] {
+            let other_id = other.id("hid");
+            if !seen.contains(&other_id) {
+                remaining_physical.insert(other_id);
+            }
+        }
+        let Some(parsed) = query_one(device, protocol, remaining_physical.len().max(1)) else {
+            continue;
+        };
+        seen.insert(hid_id);
+        if let Some(reading) = ss_reading_from_parsed(device, protocol, &parsed) {
+            result.push(reading);
+        }
+    }
+    result
+}
+
 pub fn ss_protocol_for_pid(pid: u16) -> Option<SsProtocol> {
     match pid {
         0x12E0 | 0x12E2 | 0x12E5 | 0x12E6 => Some(SsProtocol::NovaPro),
@@ -226,14 +383,23 @@ pub fn ss_parse(protocol: SsProtocol, raw: &[u8]) -> Option<SsParsed> {
             let headset = i32::from(reply[6]);
             let spare = reply[7];
             let status = reply[15];
-            if headset > 8 || !matches!(status, 0x01 | 0x02 | 0x08) {
+            let connected = match status {
+                0x01 => false,
+                0x02 | 0x08 => true,
+                _ => return None,
+            };
+            if connected && headset > 8 {
                 return None;
             }
             Some(SsParsed {
-                level: ss_scale8(headset),
+                level: if connected { ss_scale8(headset) } else { 0.0 },
                 charging: status == 0x02,
-                connected: matches!(status, 0x02 | 0x08),
-                spare: (spare <= 8).then(|| ss_scale8(i32::from(spare))),
+                connected,
+                // On the Nova Pro base station, `0` means the spare charging bay is empty;
+                // valid spare levels are `1..=8`.
+                spare: (1..=8)
+                    .contains(&spare)
+                    .then(|| ss_scale8(i32::from(spare))),
             })
         }
         SsProtocol::Nova7 | SsProtocol::NovaDirect => {
@@ -496,45 +662,37 @@ pub fn probe_standard_hid(
 
 pub fn probe_steelseries(devices: &[HidDevice], cancel: &AtomicBool) -> Vec<WirelessReading> {
     let budget = Budget::new(1000);
-    let mut result = Vec::new();
-    let mut seen = HashSet::new();
-    for device in devices {
+    let candidates = ss_select_candidates(devices);
+    ss_probe_candidates(&candidates, |device, protocol, remaining_devices| {
         if budget.expired(cancel) {
-            break;
+            return None;
         }
-        // 0xFF43:0x0202 is the original (2017) Arctis 7 control collection.
-        if device.vid != 0x1038
-            || !matches!(device.usage_page, 0xFFC0 | 0xFF00 | 0xFF02 | 0xFF43)
-            || !(8..=65).contains(&device.input_len)
-            || !(8..=65).contains(&device.output_len)
-        {
-            continue;
-        }
-        let Some(protocol) = ss_protocol_for_pid(device.pid) else {
-            continue;
-        };
-        if device.usage_page == 0xFF43
-            && (protocol != SsProtocol::ArctisLegacy || device.usage != 0x0202)
-        {
-            continue;
-        }
-        if seen.contains(&device.id("hid")) {
-            continue;
-        }
-        let Some(session) = HidSession::open(&device.path, false) else {
-            continue;
-        };
+        let session = HidSession::open(&device.path, false)?;
         let out_len = device.output_len as usize;
         let in_len = (device.input_len as usize).max(8);
+        let (timeout_ms, max_reads) = if protocol == SsProtocol::NovaPro {
+            let slice = budget.remaining_ms() / (remaining_devices as u32).max(1);
+            (slice.clamp(250, 900).min(budget.remaining_ms()), 64usize)
+        } else {
+            (budget.remaining_ms().min(250), 4usize)
+        };
         let try_query = |prepend_zero: bool| {
+            if budget.expired(cancel) {
+                return None;
+            }
             drain_input_reports(&session, in_len);
             let request = ss_build_request(protocol, out_len, prepend_zero);
             let mut response = vec![0u8; in_len];
+            let effective_timeout = timeout_ms.min(budget.remaining_ms());
+            if effective_timeout < 40 {
+                return None;
+            }
             session
-                .transact(
+                .transact_bounded(
                     &request,
                     &mut response,
-                    250,
+                    effective_timeout,
+                    max_reads,
                     |packet| ss_valid_packet(protocol, packet),
                     cancel,
                 )
@@ -542,33 +700,12 @@ pub fn probe_steelseries(devices: &[HidDevice], cancel: &AtomicBool) -> Vec<Wire
         };
         // `00 B0` / `00 20` already lead with report id 0; the other commands are tried as a
         // numbered report first and with a leading report id 0 second.
-        let parsed = if ss_uses_report_id_zero(protocol) || protocol == SsProtocol::NovaPro {
+        if ss_uses_report_id_zero(protocol) || protocol == SsProtocol::NovaPro {
             try_query(false)
         } else {
             try_query(false).or_else(|| try_query(true))
-        };
-        let Some(parsed) = parsed else { continue };
-        if !parsed.connected {
-            continue;
         }
-        let name = if device.product.trim().is_empty() {
-            ss_default_name(device.pid).to_owned()
-        } else {
-            device.product.trim().to_owned()
-        };
-        seen.insert(device.id("hid"));
-        result.push(reading_with_meta(
-            device.id("steelseries"),
-            name,
-            parsed.level,
-            parsed.connected,
-            parsed.charging,
-            BatterySource::SteelSeriesHid,
-            ss_device_kind(protocol),
-            parsed.spare,
-        ));
-    }
-    result
+    })
 }
 
 // ---------------------------------------------------------------------------

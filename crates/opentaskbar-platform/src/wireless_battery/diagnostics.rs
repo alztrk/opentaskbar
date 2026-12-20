@@ -169,17 +169,9 @@ fn format_collection(d: &HidDevice) -> String {
             )),
         ),
         0x1038 => {
-            let protocol = ss_protocol_for_pid(d.pid);
-            let page_ok = matches!(page, 0xFFC0 | 0xFF00 | 0xFF02)
-                || (page == 0xFF43
-                    && protocol == Some(SsProtocol::ArctisLegacy)
-                    && d.usage == 0x0202);
             probe(
                 "SteelSeries",
-                protocol.ok_or("pid").and(check(
-                    page_ok,
-                    (8..=65).contains(&d.input_len) && (8..=65).contains(&d.output_len),
-                )),
+                ss_collection_match(d).map(|_| "usage+length"),
             );
         }
         NUPHY_VID => probe(
@@ -388,5 +380,31 @@ mod tests {
             assert!(row.contains("Gamepad=match(usage+length)"), "{row}");
             assert!(row.contains("product_string=\"[redacted]\""), "{row}");
         }
+    }
+
+    #[test]
+    fn steelseries_12e0_diagnostics_matches_ffc0_and_skips_ff00() {
+        let mut d = receiver(0xFF00, 64, 64, 64);
+        d.vid = 0x1038;
+        d.pid = 0x12E0;
+        d.usage = 0x0001;
+        d.product = "Arctis Nova Pro Wireless".into();
+        let ff00_row = format_collection(&d);
+        assert!(
+            ff00_row.contains("SteelSeries=skip(usage_page_or_usage)"),
+            "{ff00_row}"
+        );
+        assert!(
+            ff00_row.contains("product_string=\"[redacted]\""),
+            "{ff00_row}"
+        );
+
+        d.usage_page = 0xFFC0;
+        d.feature_len = 1024;
+        let ffc0_row = format_collection(&d);
+        assert!(
+            ffc0_row.contains("SteelSeries=match(usage+length)"),
+            "{ffc0_row}"
+        );
     }
 }

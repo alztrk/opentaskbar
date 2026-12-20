@@ -450,6 +450,12 @@ impl BatteryReading {
     pub(crate) fn is_live(&self) -> bool {
         self.connected && !self.stale
     }
+
+    /// `true` when a live base station / dock reports a fresh spare battery even if the
+    /// primary headset is switched off.
+    pub(crate) fn has_live_spare(&self) -> bool {
+        !self.stale && self.secondary_level.is_some()
+    }
 }
 
 /// HID interface descriptor (populated by the transport layer).
@@ -539,8 +545,12 @@ pub fn ws_g_prefer(candidate: &BatteryReading, existing: &BatteryReading) -> boo
     if candidate.connected != existing.connected {
         return candidate.connected;
     }
-    let c_valid = candidate.level >= 0 || candidate.level_override.is_some();
-    let e_valid = existing.level >= 0 || existing.level_override.is_some();
+    let c_valid = candidate.level >= 0
+        || candidate.level_override.is_some()
+        || candidate.secondary_level.is_some();
+    let e_valid = existing.level >= 0
+        || existing.level_override.is_some()
+        || existing.secondary_level.is_some();
     if c_valid != e_valid {
         return c_valid;
     }

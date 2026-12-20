@@ -260,3 +260,322 @@ fn steelseries_step_scaling_and_protocol_parsing() {
     assert!(parsed.connected && !parsed.charging);
     assert_eq!(parsed.spare, Some(0.5));
 }
+
+fn nova_pro_collection(
+    path: &str,
+    usage_page: u16,
+    usage: u16,
+    feature_len: u16,
+    input_len: u16,
+    output_len: u16,
+) -> HidDevice {
+    HidDevice {
+        path: path.to_owned(),
+        vid: 0x1038,
+        pid: 0x12E0,
+        usage_page,
+        usage,
+        input_len,
+        output_len,
+        feature_len,
+        product: "Arctis Nova Pro Wireless".to_owned(),
+        serial: "NOVAPRO123".to_owned(),
+        container: "11111111-2222-3333-4444-555555555555".to_owned(),
+        battery_caps: Vec::new(),
+    }
+}
+
+#[test]
+fn steelseries_12e0_frames_boundaries_and_empty_vs_full_spare() {
+    // Spec vector 1: online + spare (step 5 -> 62%, spare 7 -> 87%)
+    let mut online = vec![0u8; 64];
+    online[0] = 0x06;
+    online[1] = 0xB0;
+    online[6] = 5;
+    online[7] = 7;
+    online[15] = 0x08;
+    let parsed = ss_parse(SsProtocol::NovaPro, &online).expect("online + spare");
+    assert_eq!((parsed.level * 100.0).round() as i32, 62);
+    assert_eq!(parsed.spare.map(|s| (s * 100.0).round() as i32), Some(87));
+    assert!(parsed.connected && !parsed.charging);
+
+    // Spec vector 2: offline + empty spare slot (0 => None, never 0%)
+    let mut off_empty = vec![0u8; 64];
+    off_empty[0] = 0x06;
+    off_empty[1] = 0xB0;
+    off_empty[6] = 0;
+    off_empty[7] = 0;
+    off_empty[15] = 0x01;
+    let parsed = ss_parse(SsProtocol::NovaPro, &off_empty).expect("offline + empty bay");
+    assert!(!parsed.connected && !parsed.charging);
+    assert_eq!(parsed.spare, None, "empty spare slot must be None, not 0%");
+
+    // Spec vector 3: offline + full spare (step 8 -> 100%)
+    let mut off_full = off_empty.clone();
+    off_full[7] = 8;
+    let parsed = ss_parse(SsProtocol::NovaPro, &off_full).expect("offline + full spare");
+    assert!(!parsed.connected && !parsed.charging);
+    assert_eq!(parsed.spare, Some(1.0));
+
+    // Charging (status 0x02) + boundary levels: headset 0% (critical) & 100%, spare 1 (12%) & 9 (ignored)
+    let mut chg = online.clone();
+    chg[0] = 0x07;
+    chg[6] = 0;
+    chg[7] = 1;
+    chg[15] = 0x02;
+    let parsed = ss_parse(SsProtocol::NovaPro, &chg).expect("charging at 0% + spare step 1");
+    assert!(parsed.connected && parsed.charging);
+    assert_eq!((parsed.level * 100.0).round() as i32, 0);
+    assert_eq!(parsed.spare.map(|s| (s * 100.0).round() as i32), Some(12));
+
+    chg[6] = 8;
+    chg[7] = 9;
+    let parsed =
+        ss_parse(SsProtocol::NovaPro, &chg).expect("headset 100%, out-of-range spare ignored");
+    assert_eq!((parsed.level * 100.0).round() as i32, 100);
+    assert_eq!(parsed.spare, None);
+
+    // Out-of-range headset step while connected is rejected.
+    chg[6] = 9;
+    assert!(ss_parse(SsProtocol::NovaPro, &chg).is_none());
+
+    // Leading 0x00 Windows report-id framing still parses.
+    let mut framed = vec![0u8; 65];
+    framed[1..].copy_from_slice(&online);
+    let parsed = ss_parse(SsProtocol::NovaPro, &framed).expect("65-byte framed reply");
+    assert_eq!((parsed.level * 100.0).round() as i32, 62);
+
+    // Wrong echo, bad status, and short frame are rejected.
+    let mut bad_echo = online.clone();
+    bad_echo[1] = 0xB1;
+    assert!(ss_parse(SsProtocol::NovaPro, &bad_echo).is_none());
+    let mut bad_id = online.clone();
+    bad_id[0] = 0x05;
+    assert!(ss_parse(SsProtocol::NovaPro, &bad_id).is_none());
+    let mut bad_status = online.clone();
+    bad_status[15] = 0x04;
+    assert!(ss_parse(SsProtocol::NovaPro, &bad_status).is_none());
+    assert!(ss_parse(SsProtocol::NovaPro, &online[..15]).is_none());
+}
+
+#[test]
+fn steelseries_12e0_prefers_ffc0_in_both_enumeration_orders() {
+    let ff00 = nova_pro_collection(
+        r"\\?\hid#vid_1038&pid_12e0&mi_03&col01#1",
+        0xFF00,
+        0x0001,
+        64,
+        64,
+        64,
+    );
+    let ffc0_feat1024 = nova_pro_collection(
+        r"\\?\hid#vid_1038&pid_12e0&mi_04&col01#2",
+        0xFFC0,
+        0x0001,
+        1024,
+        64,
+        64,
+    );
+    let ffc0_mi03 = nova_pro_collection(
+        r"\\?\hid#vid_1038&pid_12e0&mi_03&col02#3",
+        0xFFC0,
+        0x0001,
+        64,
+        64,
+        64,
+    );
+
+    // Both FF00-first and FFC0-first select only FFC0:0001.
+    for pair in [
+        vec![ff00.clone(), ffc0_feat1024.clone()],
+        vec![ffc0_feat1024.clone(), ff00.clone()],
+    ] {
+        let selected = ss_select_candidates(&pair);
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].0.usage_page, 0xFFC0);
+        assert_eq!(selected[0].0.feature_len, 1024);
+    }
+
+    // Multiple FFC0 collections always put interface 4 / feature 1024 ahead of interface 3.
+    for pair in [
+        vec![ffc0_mi03.clone(), ffc0_feat1024.clone()],
+        vec![ffc0_feat1024.clone(), ffc0_mi03.clone()],
+    ] {
+        let selected = ss_select_candidates(&pair);
+        assert_eq!(selected.len(), 2);
+        assert_eq!(selected[0].0.feature_len, 1024);
+        assert_eq!(hid_interface_number(&selected[0].0.path), Some(4));
+        assert_eq!(hid_interface_number(&selected[1].0.path), Some(3));
+    }
+}
+
+#[test]
+fn steelseries_12e0_offline_headset_keeps_live_spare_and_skips_second_probe() {
+    let ffc0_mi04 = nova_pro_collection(
+        r"\\?\hid#vid_1038&pid_12e0&mi_04&col01#1",
+        0xFFC0,
+        0x0001,
+        1024,
+        64,
+        64,
+    );
+    let ffc0_mi03 = nova_pro_collection(
+        r"\\?\hid#vid_1038&pid_12e0&mi_03&col01#2",
+        0xFFC0,
+        0x0001,
+        64,
+        64,
+        64,
+    );
+    let devices = [ffc0_mi03, ffc0_mi04];
+    let candidates = ss_select_candidates(&devices);
+    assert_eq!(candidates.len(), 2);
+
+    // Headset switched off with live spare at 87%: emits live spare reading, probes only once.
+    let mut probe_calls = 0usize;
+    let readings = ss_probe_candidates(&candidates, |dev, protocol, _| {
+        probe_calls += 1;
+        assert_eq!(protocol, SsProtocol::NovaPro);
+        assert_eq!(dev.feature_len, 1024);
+        Some(SsParsed {
+            level: 0.0,
+            charging: false,
+            connected: false,
+            spare: Some(0.87),
+        })
+    });
+    assert_eq!(
+        probe_calls, 1,
+        "switched-off reply must not trigger a second probe"
+    );
+    assert_eq!(readings.len(), 1);
+    assert!(!readings[0].is_connected);
+    assert!(!readings[0].stale);
+    assert_eq!(readings[0].level_percent_opt(), None);
+    assert_eq!(readings[0].secondary_level, Some(0.87));
+
+    // Headset switched off with empty bay: emits nothing, still probes only once.
+    probe_calls = 0;
+    let empty_readings = ss_probe_candidates(&candidates, |_, _, _| {
+        probe_calls += 1;
+        Some(SsParsed {
+            level: 0.0,
+            charging: false,
+            connected: false,
+            spare: None,
+        })
+    });
+    assert_eq!(
+        probe_calls, 1,
+        "offline empty-bay reply must not trigger a second probe"
+    );
+    assert_eq!(empty_readings.len(), 0);
+
+    // Aggregator keeps the live spare battery fresh across polls even past 30 minutes while
+    // the headset remains switched off.
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let cache_path = std::env::temp_dir().join(format!(
+        "ot-wb-12e0-spare-{}-{unique}.json",
+        std::process::id()
+    ));
+    let now = Instant::now();
+    let wall0 = wall_clock_secs();
+    let mut online = BatteryReading::new(
+        &readings[0].id,
+        &readings[0].name,
+        62,
+        false,
+        BatterySource::SteelSeriesHid,
+    );
+    online.secondary_level = Some(50);
+    online.sampled_unix = Some(wall0);
+    let mut agg = WirelessBatteryAggregator::new(AggregatorSettings::default())
+        .with_cache_path(cache_path.clone());
+    let first = agg.merge_at(vec![online], now, wall0);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].secondary_level, Some(50));
+
+    let mut off_spare = to_battery_reading(&readings[0]);
+    off_spare.sampled_unix = Some(wall0 + 35 * 60);
+    let mut agg2 = WirelessBatteryAggregator::new(AggregatorSettings::default())
+        .with_cache_path(cache_path.clone());
+    let second = agg2.merge_at(vec![off_spare], now, wall0 + 35 * 60);
+    assert_eq!(second.len(), 1);
+    assert!(!second[0].connected);
+    assert!(!second[0].stale, "live dock spare must stay non-stale");
+    assert_eq!(second[0].level, -1, "off headset must stay unknown, not 0%");
+    assert_eq!(second[0].secondary_level, Some(87));
+    let _ = std::fs::remove_file(cache_path);
+}
+
+#[test]
+fn read_until_valid_skips_unrelated_packets_within_bounds() {
+    let cancel = AtomicBool::new(false);
+    let mut buf = [0u8; 64];
+    let mut count = 0usize;
+    let found = read_until_valid(
+        &mut buf,
+        500,
+        64,
+        |dst, _| {
+            count += 1;
+            dst.fill(0);
+            if count < 20 {
+                // Unrelated OLED / GG traffic.
+                dst[0] = 0x06;
+                dst[1] = 0x99;
+            } else {
+                dst[0] = 0x06;
+                dst[1] = 0xB0;
+                dst[6] = 6;
+                dst[7] = 5;
+                dst[15] = 0x08;
+            }
+            Some(64)
+        },
+        |pkt| ss_valid_packet(SsProtocol::NovaPro, pkt),
+        &cancel,
+    );
+    assert_eq!(found, Some(64));
+    assert_eq!(count, 20);
+
+    // Respects max_reads when only noise arrives.
+    let mut noise_reads = 0usize;
+    let missed = read_until_valid(
+        &mut buf,
+        500,
+        8,
+        |dst, _| {
+            noise_reads += 1;
+            dst[0] = 0x06;
+            dst[1] = 0x99;
+            Some(64)
+        },
+        |pkt| ss_valid_packet(SsProtocol::NovaPro, pkt),
+        &cancel,
+    );
+    assert_eq!(missed, None);
+    assert_eq!(noise_reads, 8);
+
+    // Stops immediately when cancelled.
+    cancel.store(true, Ordering::Relaxed);
+    let mut cancelled_reads = 0usize;
+    assert_eq!(
+        read_until_valid(
+            &mut buf,
+            500,
+            64,
+            |_, _| {
+                cancelled_reads += 1;
+                Some(64)
+            },
+            |_| true,
+            &cancel,
+        ),
+        None
+    );
+    assert_eq!(cancelled_reads, 0);
+}
