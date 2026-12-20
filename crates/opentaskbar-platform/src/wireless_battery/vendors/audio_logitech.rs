@@ -186,8 +186,13 @@ fn probe_g735(
 pub fn logitech_headset_diagnostic_match(
     d: &HidDevice,
 ) -> Option<(&'static str, Result<&'static str, &'static str>)> {
-    if d.vid == LOGITECH_VID && d.pid == LOGITECH_G735_PID {
-        return Some(("LogitechG735", g735_collection_match(d)));
+    if d.vid == LOGITECH_VID {
+        if d.pid == LOGITECH_G735_PID {
+            return Some(("LogitechG735", g735_collection_match(d)));
+        }
+        if d.pid == LOGITECH_G930_PID {
+            return Some(("LogitechG930", g930_collection_match(d)));
+        }
     }
     None
 }
@@ -202,11 +207,19 @@ pub fn probe_logitech_headsets_with_emit(
     let has_g735 = devices
         .iter()
         .any(|d| d.vid == LOGITECH_VID && d.pid == LOGITECH_G735_PID);
-    if !has_g735 {
+    let has_g930 = devices
+        .iter()
+        .any(|d| d.vid == LOGITECH_VID && d.pid == LOGITECH_G930_PID);
+    if !has_g735 && !has_g930 {
         return;
     }
     let budget = Budget::new(1000);
-    probe_g735(devices, &budget, cancel, emit);
+    if has_g735 {
+        probe_g735(devices, &budget, cancel, emit);
+    }
+    if has_g930 {
+        probe_g930(devices, &budget, cancel, emit);
+    }
 }
 
 #[cfg(test)]
