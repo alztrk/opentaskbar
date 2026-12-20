@@ -1273,6 +1273,62 @@ pub(super) fn build_dock_slots(
     slots
 }
 
+/// Digest of every input [`build_slot_list`] reads for one dock.
+///
+/// `sync_slots` rebuilds the whole slot vector on every poll. When this digest
+/// still matches the one recorded for the current `slots` and no slot animation
+/// is pending, the rebuild would reproduce the existing list exactly, so it is
+/// skipped and the retained allocations (and in-place badge/attention state)
+/// are kept instead.
+///
+/// Keep this in sync with `build_slot_list` and `collapse_app_groups`: every
+/// settings field they read must be folded in here, or a settings edit could
+/// leave the cached list stale. `slot_build_signature_tracks_every_build_input`
+/// covers the current set.
+pub(super) fn slot_build_signature(
+    pins: &[PinnedApp],
+    running: &[RunningWindow],
+    settings: &DockSettings,
+    running_only: bool,
+    widgets_only: bool,
+    animate_closes: bool,
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    pins.len().hash(&mut hash);
+    for pin in pins {
+        pin.name.hash(&mut hash);
+        pin.launch_path.hash(&mut hash);
+        pin.target_exe.hash(&mut hash);
+        pin.aumid.hash(&mut hash);
+        pin.icon_source.hash(&mut hash);
+    }
+    // Enumeration order matters: the group order follows it.
+    running.len().hash(&mut hash);
+    for window in running {
+        window.hwnd.hash(&mut hash);
+        window.pid.hash(&mut hash);
+        window.title.hash(&mut hash);
+        window.exe_path.hash(&mut hash);
+        window.aumid.hash(&mut hash);
+        window.is_foreground.hash(&mut hash);
+    }
+    layout::aggregate_by_executable_path(settings).hash(&mut hash);
+    effective_animations_enabled(settings.animations_enabled, settings.focus_mode).hash(&mut hash);
+    appear_duration(&settings.icon_animations.appear).hash(&mut hash);
+    vanish_duration(&settings.icon_animations.vanish).hash(&mut hash);
+    settings.app_groups.len().hash(&mut hash);
+    for group in &settings.app_groups {
+        group.id.hash(&mut hash);
+        group.name.hash(&mut hash);
+        group.executable_paths.hash(&mut hash);
+    }
+    running_only.hash(&mut hash);
+    widgets_only.hash(&mut hash);
+    animate_closes.hash(&mut hash);
+    hash.finish()
+}
+
 pub(super) fn monitor_widgets_only(
     settings: &DockSettings,
     monitor: Option<&str>,

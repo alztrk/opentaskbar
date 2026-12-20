@@ -312,6 +312,46 @@ impl DockState {
         }
     }
 
+    /// Purges cached `EVENT_SYSTEM_ALERT` counts for slots that became foreground or
+    /// closed, and resets icon retry backoff when a slot's identity improved.
+    fn sync_slot_alerts_and_icon_retries(&mut self) {
+        if let Ok(mut counts) = NOTIFICATION_COUNTS.lock() {
+            for slot in &self.slots {
+                if slot.is_foreground || slot.windows.is_empty() {
+                    let real_exe = slot_real_exe_path(slot, &self.pins, &self.running_windows);
+                    counts.retain(|(exe, _)| {
+                        !exe.eq_ignore_ascii_case(&slot.launch_path)
+                            && real_exe.is_none_or(|re| !exe.eq_ignore_ascii_case(re))
+                            && !slot
+                                .icon_candidates
+                                .iter()
+                                .any(|c| c.eq_ignore_ascii_case(exe))
+                    });
+                }
+            }
+        }
+        for slot in &self.slots {
+            if let Some(icon_key) = slot_icon_key(slot) {
+                let should_clear = self
+                    .icon_retries
+                    .get(icon_key.as_ref())
+                    .is_some_and(|retry| {
+                        let expected_sig = match self.icon_surfaces.get(icon_key.as_ref()) {
+                            Some(loaded) if loaded.upgrade_prefix_len > 0 => {
+                                &slot.icon_candidates
+                                    [..loaded.upgrade_prefix_len.min(slot.icon_candidates.len())]
+                            }
+                            _ => slot.icon_candidates.as_slice(),
+                        };
+                        retry.signature != expected_sig
+                    });
+                if should_clear {
+                    self.icon_retries.remove(icon_key.as_ref());
+                }
+            }
+        }
+    }
+
     pub(crate) fn sync_slots(&mut self, animate_closes: bool) -> bool {
         if self.drag.is_some() || self.stack_drag.is_some() || self.widget_drag.is_some() {
             return false;
@@ -434,136 +474,124 @@ impl DockState {
         // SAFETY: GetForegroundWindow only reads the current foreground HWND.
         let foreground = unsafe { GetForegroundWindow() } as usize;
         refresh_foreground_flags(&mut self.running_windows, foreground);
-        let mut next = build_dock_slots(
+        let running_only = light_strip_running_only(
+            &self.settings,
+            self.monitor.stable_id.as_deref(),
+            self.light_strip,
+        );
+        let widgets_only = monitor_widgets_only(
+            &self.settings,
+            self.monitor.stable_id.as_deref(),
+            self.is_secondary,
+        );
+        // The slot list is a fixpoint of the inputs digested below: with every
+        // input unchanged and no animation pending, rebuilding would reproduce
+        // `self.slots` exactly. Keep the existing list (its allocations and its
+        // in-place badge/attention updates) instead of re-deriving it.
+        let signature = slot_build_signature(
             &self.pins,
             &self.running_windows,
-            Some(&self.slots),
             &self.settings,
-            light_strip_running_only(
-                &self.settings,
-                self.monitor.stable_id.as_deref(),
-                self.light_strip,
-            ),
-            monitor_widgets_only(
-                &self.settings,
-                self.monitor.stable_id.as_deref(),
-                self.is_secondary,
-            ),
+            running_only,
+            widgets_only,
+            animate_closes,
         );
-        restore_recently_closed(&self.slots, &mut next, &self.recently_closed_keys, now);
-        // DComp close motion does not use the reference UI's client-area animation APIs, so the
-        // OS `SPI_GETCLIENTAREAANIMATION` flag must not veto it (it is frequently
-        // off in VMs / battery-saver even when the in-app toggle is on).
-        if animate_closes && self.animations_effective() {
-            keep_closing_slots(
-                &self.slots,
-                &mut next,
-                Instant::now(),
-                tracked_window_is_visible,
+        let reusable = self.slot_build_signature == Some(signature)
+            && self.slots.iter().all(|slot| {
+                slot.open_started.is_none()
+                    && slot.close_started.is_none()
+                    && slot.bounce_started.is_none()
+                    && slot.attention_started.is_none()
+            });
+        let mut changed = false;
+        if !reusable {
+            let mut next = build_dock_slots(
+                &self.pins,
+                &self.running_windows,
+                Some(&self.slots),
+                &self.settings,
+                running_only,
+                widgets_only,
             );
-        }
-        let len_changed = next.len() != self.slots.len();
-        let layout_changed = slot_layout_changed(&next, &self.slots);
-        // Detect indicator changes independently of structural changes: an earlier
-        // changed slot (or a changed length) must not short-circuit the animation wake.
-        let indicator_or_state_changed = next.iter().zip(&self.slots).any(|(a, b)| {
-            a.is_foreground != b.is_foreground
-                || a.windows.is_empty() != b.windows.is_empty()
-                || a.attention_lit() != b.attention_lit()
-        });
-        let changed = layout_changed || indicator_or_state_changed;
-        // Purge cached EVENT_SYSTEM_ALERT counts for any slot that became foreground or closed
-        // so stale counts cannot reappear on the next alert.
-        if let Ok(mut counts) = NOTIFICATION_COUNTS.lock() {
-            for slot in &next {
-                if slot.is_foreground || slot.windows.is_empty() {
-                    let real_exe = slot_real_exe_path(slot, &self.pins, &self.running_windows);
-                    counts.retain(|(exe, _)| {
-                        !exe.eq_ignore_ascii_case(&slot.launch_path)
-                            && real_exe.is_none_or(|re| !exe.eq_ignore_ascii_case(re))
-                            && !slot
-                                .icon_candidates
-                                .iter()
-                                .any(|c| c.eq_ignore_ascii_case(exe))
-                    });
-                }
+            restore_recently_closed(&self.slots, &mut next, &self.recently_closed_keys, now);
+            // DComp close motion does not use the reference UI's client-area animation APIs, so the
+            // OS `SPI_GETCLIENTAREAANIMATION` flag must not veto it (it is frequently
+            // off in VMs / battery-saver even when the in-app toggle is on).
+            if animate_closes && self.animations_effective() {
+                keep_closing_slots(
+                    &self.slots,
+                    &mut next,
+                    Instant::now(),
+                    tracked_window_is_visible,
+                );
+            }
+            let len_changed = next.len() != self.slots.len();
+            let layout_changed = slot_layout_changed(&next, &self.slots);
+            // Detect indicator changes independently of structural changes: an earlier
+            // changed slot (or a changed length) must not short-circuit the animation wake.
+            let indicator_or_state_changed = next.iter().zip(&self.slots).any(|(a, b)| {
+                a.is_foreground != b.is_foreground
+                    || a.windows.is_empty() != b.windows.is_empty()
+                    || a.attention_lit() != b.attention_lit()
+            });
+            changed = layout_changed || indicator_or_state_changed;
+            // The new layout is computed once; the displayed strip reflows into it
+            // (pinned slots leave at once, so their neighbours glide instead).
+            let reflow = if layout_changed {
+                self.reflow_snapshot()
+            } else {
+                None
+            };
+            self.slots = next;
+            self.slot_build_signature = Some(signature);
+            if len_changed
+                && let Some(signaled) = self.window_creation_signaled_at.take()
+                && self
+                    .slots
+                    .iter()
+                    .any(|slot| !slot.windows.is_empty() && slot.close_started.is_none())
+            {
+                // Creation to dock-state latency. DEBUG only (`OT_VERBOSE_LOG=1`) so
+                // the 100 ms target is measurable in a live session; one call per new
+                // window.
+                let elapsed_ms = opentaskbar_core::log::elapsed_ms(signaled);
+                opentaskbar_core::log::debug(format!(
+                    "dock.window_created elapsed_ms={elapsed_ms} slots={} windows={}",
+                    self.slots.len(),
+                    self.running_windows.len()
+                ));
+            }
+            if len_changed {
+                self.rebuild_visual_tree();
+                self.sync_window_bounds();
+            }
+            self.finish_reflow(reflow);
+            if changed {
+                // The slot set was replaced above: geometry consumed by hit
+                // testing may have moved. A length change already invalidated
+                // through `rebuild_visual_tree`.
+                self.invalidate_layout();
+                // A window set / foreground change is a genuine shell change: request
+                // one overlap rescan (still gated by the 1 s minimum interval).
+                self.overlap_dirty = true;
+                self.update_hovered_index_from_mouse();
+                self.sync_preview_hover();
+            }
+            if len_changed
+                || indicator_or_state_changed
+                || self.slots.iter().any(|slot| {
+                    slot.close_started.is_some()
+                        || slot.open_started.is_some()
+                        || slot.attention_started.is_some()
+                })
+            {
+                self.ensure_animation();
+            }
+            if animate_closes && (pruned_closed || len_changed) {
+                self.window_close_fast_until = Some(now + WINDOW_CLOSE_FAST_HOLD);
             }
         }
-        // Reset icon retry backoff immediately whenever a slot's identity or candidates improved.
-        for slot in &next {
-            if let Some(icon_key) = slot_icon_key(slot) {
-                let should_clear = self
-                    .icon_retries
-                    .get(icon_key.as_ref())
-                    .is_some_and(|retry| {
-                        let expected_sig = match self.icon_surfaces.get(icon_key.as_ref()) {
-                            Some(loaded) if loaded.upgrade_prefix_len > 0 => {
-                                &slot.icon_candidates
-                                    [..loaded.upgrade_prefix_len.min(slot.icon_candidates.len())]
-                            }
-                            _ => slot.icon_candidates.as_slice(),
-                        };
-                        retry.signature != expected_sig
-                    });
-                if should_clear {
-                    self.icon_retries.remove(icon_key.as_ref());
-                }
-            }
-        }
-        // The new layout is computed once; the displayed strip reflows into it
-        // (pinned slots leave at once, so their neighbours glide instead).
-        let reflow = if layout_changed {
-            self.reflow_snapshot()
-        } else {
-            None
-        };
-        self.slots = next;
-        if len_changed
-            && let Some(signaled) = self.window_creation_signaled_at.take()
-            && self
-                .slots
-                .iter()
-                .any(|slot| !slot.windows.is_empty() && slot.close_started.is_none())
-        {
-            // Creation to dock-state latency. DEBUG only (`OT_VERBOSE_LOG=1`) so
-            // the 100 ms target is measurable in a live session; one call per new
-            // window.
-            let elapsed_ms = opentaskbar_core::log::elapsed_ms(signaled);
-            opentaskbar_core::log::debug(format!(
-                "dock.window_created elapsed_ms={elapsed_ms} slots={} windows={}",
-                self.slots.len(),
-                self.running_windows.len()
-            ));
-        }
-        if len_changed {
-            self.rebuild_visual_tree();
-            self.sync_window_bounds();
-        }
-        self.finish_reflow(reflow);
-        if changed {
-            // The slot set was replaced above: geometry consumed by hit
-            // testing may have moved. A length change already invalidated
-            // through `rebuild_visual_tree`.
-            self.invalidate_layout();
-            // A window set / foreground change is a genuine shell change: request
-            // one overlap rescan (still gated by the 1 s minimum interval).
-            self.overlap_dirty = true;
-            self.update_hovered_index_from_mouse();
-            self.sync_preview_hover();
-        }
-        if len_changed
-            || indicator_or_state_changed
-            || self.slots.iter().any(|slot| {
-                slot.close_started.is_some()
-                    || slot.open_started.is_some()
-                    || slot.attention_started.is_some()
-            })
-        {
-            self.ensure_animation();
-        }
-        if animate_closes && (pruned_closed || len_changed) {
-            self.window_close_fast_until = Some(now + WINDOW_CLOSE_FAST_HOLD);
-        }
+        self.sync_slot_alerts_and_icon_retries();
         self.sync_window_close_timer();
         self.request_missing_icons();
         self.prune_icon_surfaces();

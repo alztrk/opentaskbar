@@ -1425,6 +1425,10 @@ pub struct DockState {
     pub(crate) window_hidden_since: HashMap<usize, Instant>,
     /// Group keys of recently pruned windows with their expiry.
     pub(crate) recently_closed_keys: Vec<(String, Instant)>,
+    /// Digest of the inputs `slots` was last built from (see
+    /// `slots::slot_build_signature`). `sync_slots` reuses the list while it
+    /// matches and no slot animation is pending; `None` forces the first build.
+    pub(crate) slot_build_signature: Option<u64>,
     /// Display power setting notification handle (`GUID_SESSION_DISPLAY_STATUS`).
     pub(crate) power_notify: HPOWERNOTIFY,
     /// True while the Windows session is locked (`WTS_SESSION_LOCK`).
@@ -2135,6 +2139,7 @@ impl DockState {
             window_close_fast_until: None,
             window_hidden_since: HashMap::new(),
             recently_closed_keys: Vec::new(),
+            slot_build_signature: None,
             power_notify: 0,
             volume_watcher: None,
             session_locked: session_suspension().0,

@@ -154,6 +154,258 @@ fn preview_order_survives_activation_zorder_changes() {
     assert_eq!(hwnds(&slots), [11, 22, 33, 44]);
 }
 
+fn test_pin(name: &str) -> PinnedApp {
+    PinnedApp {
+        name: name.to_owned(),
+        launch_path: format!(r"C:\Apps\{name}.exe"),
+        target_exe: Some(format!(r"C:\Apps\{name}.exe")),
+        aumid: None,
+        icon_source: format!(r"C:\Apps\{name}.exe"),
+    }
+}
+
+fn test_window(hwnd: usize, title: &str) -> RunningWindow {
+    RunningWindow {
+        hwnd,
+        pid: 4242,
+        title: title.to_owned(),
+        exe_path: r"C:\Apps\test.exe".to_owned(),
+        aumid: "testapp".to_owned(),
+        is_foreground: false,
+    }
+}
+
+#[test]
+fn slot_build_signature_tracks_every_build_input() {
+    let settings = DockSettings::default();
+    let pins = [test_pin("alpha")];
+    let running = [test_window(11, "A")];
+    let base = slot_build_signature(&pins, &running, &settings, false, false, true);
+    assert_eq!(
+        base,
+        slot_build_signature(&pins, &running, &settings, false, false, true)
+    );
+
+    let mut changed_pin = pins.clone();
+    changed_pin[0].name.push('x');
+    assert_ne!(
+        base,
+        slot_build_signature(&changed_pin, &running, &settings, false, false, true)
+    );
+    for field in 0..5 {
+        let mut pin = pins.clone();
+        match field {
+            0 => pin[0].launch_path.push('x'),
+            1 => pin[0].target_exe = Some(r"C:\Apps\other.exe".to_owned()),
+            2 => pin[0].aumid = Some("alpha.app".to_owned()),
+            3 => pin[0].icon_source.push('x'),
+            _ => pin[0].name.clear(),
+        }
+        assert_ne!(
+            base,
+            slot_build_signature(&pin, &running, &settings, false, false, true)
+        );
+    }
+
+    let mut window = running.clone();
+    window[0].hwnd += 1;
+    assert_ne!(
+        base,
+        slot_build_signature(&pins, &window, &settings, false, false, true)
+    );
+    window = running.clone();
+    window[0].pid += 1;
+    assert_ne!(
+        base,
+        slot_build_signature(&pins, &window, &settings, false, false, true)
+    );
+    window = running.clone();
+    window[0].title.push('!');
+    assert_ne!(
+        base,
+        slot_build_signature(&pins, &window, &settings, false, false, true)
+    );
+    window = running.clone();
+    window[0].exe_path.push('x');
+    assert_ne!(
+        base,
+        slot_build_signature(&pins, &window, &settings, false, false, true)
+    );
+    window = running.clone();
+    window[0].aumid.push('x');
+    assert_ne!(
+        base,
+        slot_build_signature(&pins, &window, &settings, false, false, true)
+    );
+    window = running.clone();
+    window[0].is_foreground = true;
+    assert_ne!(
+        base,
+        slot_build_signature(&pins, &window, &settings, false, false, true)
+    );
+
+    // Every settings field the slot builder reads is part of the digest.
+    let mut edited = settings.clone();
+    edited.animations_enabled = !edited.animations_enabled;
+    assert_ne!(
+        base,
+        slot_build_signature(&pins, &running, &edited, false, false, true)
+    );
+    let mut edited = settings.clone();
+    edited.focus_mode = !edited.focus_mode;
+    assert_ne!(
+        base,
+        slot_build_signature(&pins, &running, &edited, false, false, true)
+    );
+    let mut edited = settings.clone();
+    edited.icon_animations.appear.duration_ms += 1;
+    assert_ne!(
+        base,
+        slot_build_signature(&pins, &running, &edited, false, false, true)
+    );
+    let mut edited = settings.clone();
+    edited.icon_animations.vanish.duration_ms += 1;
+    assert_ne!(
+        base,
+        slot_build_signature(&pins, &running, &edited, false, false, true)
+    );
+    let mut edited = settings.clone();
+    edited
+        .app_groups
+        .push(opentaskbar_core::settings::DockAppGroup {
+            id: "group-1".to_owned(),
+            name: "Group".to_owned(),
+            executable_paths: vec![r"C:\Apps\alpha.exe".to_owned()],
+        });
+    assert_ne!(
+        base,
+        slot_build_signature(&pins, &running, &edited, false, false, true)
+    );
+    let mut edited = settings.clone();
+    edited.extra.insert(
+        "AggregateByExecutablePath".to_owned(),
+        serde_json::Value::Bool(false),
+    );
+    assert_ne!(
+        base,
+        slot_build_signature(&pins, &running, &edited, false, false, true)
+    );
+
+    assert_ne!(
+        base,
+        slot_build_signature(&pins, &running, &settings, true, false, true)
+    );
+    assert_ne!(
+        base,
+        slot_build_signature(&pins, &running, &settings, false, true, true)
+    );
+    assert_ne!(
+        base,
+        slot_build_signature(&pins, &running, &settings, false, false, false)
+    );
+}
+
+#[test]
+fn slot_list_rebuild_from_its_own_output_is_a_fixpoint() {
+    let settings = DockSettings::default();
+    let pins = [test_pin("alpha"), test_pin("beta")];
+    let running = [
+        RunningWindow {
+            hwnd: 11,
+            pid: 1,
+            title: "Alpha one".to_owned(),
+            exe_path: r"C:\Apps\alpha.exe".to_owned(),
+            aumid: "alpha".to_owned(),
+            is_foreground: true,
+        },
+        RunningWindow {
+            hwnd: 22,
+            pid: 2,
+            title: "Alpha two".to_owned(),
+            exe_path: r"C:\Apps\alpha.exe".to_owned(),
+            aumid: "alpha".to_owned(),
+            is_foreground: false,
+        },
+        RunningWindow {
+            hwnd: 33,
+            pid: 3,
+            title: "Other".to_owned(),
+            exe_path: r"C:\Apps\other.exe".to_owned(),
+            aumid: String::new(),
+            is_foreground: false,
+        },
+    ];
+    let first = build_slot_list(&pins, &running, None, &settings);
+    assert!(!first.is_empty());
+    let second = build_slot_list(&pins, &running, Some(&first), &settings);
+    assert_eq!(first.len(), second.len());
+    for (a, b) in first.iter().zip(&second) {
+        macro_rules! same {
+            ($($field:ident),* $(,)?) => {
+                $(assert_eq!(a.$field, b.$field, "field {}", stringify!($field));)*
+            };
+        }
+        same!(
+            key,
+            pinned,
+            label,
+            launch_path,
+            aumid,
+            icon_source,
+            icon_candidates,
+            rep_hwnd,
+            is_foreground,
+            scale,
+            scale_velocity,
+            slide_x,
+            slide_vel_x,
+            press_scale,
+            press_vel,
+            bounce_started,
+            bounce_kind,
+            open_started,
+            close_started,
+            open_duration,
+            close_duration,
+            indicator_presence,
+            indicator_presence_vel,
+            indicator_active,
+            indicator_active_vel,
+            attention_started,
+            attention_active,
+            attention_dimmed,
+            alert_badge,
+            badge,
+            group_index,
+            group_id,
+            secondary_icon_source,
+        );
+        let windows = |slot: &DockSlot| {
+            slot.windows
+                .iter()
+                .map(|w| (w.hwnd, w.pid, w.title.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(windows(a), windows(b), "field windows");
+        let members = |slot: &DockSlot| {
+            slot.group_members
+                .iter()
+                .map(|m| {
+                    (
+                        m.launch_path.clone(),
+                        m.aumid.clone(),
+                        m.icon_source.clone(),
+                        m.icon_candidates.clone(),
+                        m.rep_hwnd,
+                        m.label.clone(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(members(a), members(b), "field group_members");
+    }
+}
+
 #[test]
 fn different_notification_ids_have_independent_pins() {
     let mut settings = DockSettings::default();
