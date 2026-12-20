@@ -2602,7 +2602,7 @@ fn island_media_clicks_hit_the_button_that_is_drawn() {
         VK_MEDIA_NEXT_TRACK,
     ];
     for (width, height) in [(200.0, 30.0), (240.0, 38.0), (360.0, 44.0)] {
-        let spans = island_media_button_spans(width, height);
+        let spans = crate::widgets::media_chip_controls(width, height, true).buttons;
         for (zone, (span, command)) in spans.into_iter().zip(commands).enumerate() {
             assert!(span.0 < span.1 && span.1 <= width);
             for x in [span.0 + 0.5, (span.0 + span.1) * 0.5, span.1 - 0.5] {

@@ -325,7 +325,7 @@ impl HudMonitor {
             if let Some((pct, muted)) = sample.volume {
                 let value = (pct.min(100), muted);
                 if delta(&mut self.last_volume, value) {
-                    events.push(volume_event(value.0, value.1));
+                    events.push(volume_event(value.0, value.1, DEFAULT_DURATION_MS));
                 }
             }
         } else {
@@ -350,7 +350,7 @@ impl HudMonitor {
             if let Some(pct) = sample.brightness
                 && delta(&mut self.last_brightness, pct.min(100))
             {
-                events.push(brightness_event(pct.min(100)));
+                events.push(brightness_event(pct.min(100), DEFAULT_DURATION_MS));
             }
         } else {
             self.last_brightness = None;
@@ -652,7 +652,7 @@ fn pct_progress(pct: u8) -> Option<f32> {
     Some(f32::from(pct.min(100)) / 100.0)
 }
 
-fn volume_event(pct: u8, muted: bool) -> HudEvent {
+pub fn volume_event(pct: u8, muted: bool, duration_ms: u32) -> HudEvent {
     let (icon, title, progress) = if muted || pct == 0 {
         (
             ICON_VOLUME_MUTE,
@@ -674,11 +674,11 @@ fn volume_event(pct: u8, muted: bool) -> HudEvent {
         subtitle: opentaskbar_core::i18n::t_fmt("Percent", &[&pct.to_string()]),
         progress,
         accent_rgb: None,
-        duration_ms: DEFAULT_DURATION_MS,
+        duration_ms,
     }
 }
 
-fn brightness_event(pct: u8) -> HudEvent {
+pub fn brightness_event(pct: u8, duration_ms: u32) -> HudEvent {
     HudEvent {
         kind: HudKind::Brightness,
         icon: ICON_BRIGHTNESS,
@@ -686,7 +686,7 @@ fn brightness_event(pct: u8) -> HudEvent {
         subtitle: opentaskbar_core::i18n::t_fmt("Percent", &[&pct.to_string()]),
         progress: pct_progress(pct),
         accent_rgb: None,
-        duration_ms: DEFAULT_DURATION_MS,
+        duration_ms,
     }
 }
 

@@ -52,11 +52,9 @@ pub fn show_flyout_impl<'a>(
     // Size and clamp against the anchor monitor's *work area* (never behind the
     // taskbar) at that monitor's DPI, so multi-monitor flyouts are not scaled for
     // the dock's display when they open on another one.
-    let (screen, monitor_dpi) = monitor_work_area_at(anchor_center_x_px, anchor_bottom_y_px);
-    let dpi = monitor_dpi
-        .filter(|d| d.is_finite() && *d > 0.0)
-        .unwrap_or_else(|| win32::dpi_scale(owner_hwnd))
-        .max(0.5);
+    let (screen, dpi) = monitor_work_area_and_dpi(anchor_center_x_px, anchor_bottom_y_px, || {
+        win32::dpi_scale(owner_hwnd)
+    });
     let s = |v: f32| (v * dpi).round() as i32;
     let margin = s(10.0);
     let work_w = (screen.right - screen.left - 2 * margin).max(1);

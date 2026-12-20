@@ -67,7 +67,7 @@ use crate::ui::flyout::{
     FLYOUT_ANIMATIONS_ENABLED, FlyoutEdge, HOVER_LEAVE_GRACE, NEXT_HOVER_ANCHOR, OPEN_ANIM_MS,
     SLIDE_OFFSET_DIPS, TIMER_BACKGROUND_TICK, TIMER_BLUR_CLOSE, TIMER_DISMISS, TIMER_LIVE,
     WM_MOUSELEAVE, external_menu_at, flyout_anim_interval_ms, flyout_origin, has_background_tick,
-    monitor_work_area_at, mouse_buttons_mask, point_in_hover_safe_zone, record_closed,
+    monitor_work_area_and_dpi, mouse_buttons_mask, point_in_hover_safe_zone, record_closed,
     run_background_tick, should_suppress_reopen, slide_offset,
 };
 use crate::widgets::island_system::{SystemCard, SystemSlider};
@@ -381,11 +381,8 @@ pub fn show_island_card_popup(request: IslandCardRequest<'_>) -> IslandCardResul
     }
 
     // Monitor work area + DPI of the anchor, like the dock flyout.
-    let (screen, monitor_dpi) = monitor_work_area_at(anchor_x_px, anchor_y_px);
-    let dpi = monitor_dpi
-        .filter(|d| d.is_finite() && *d > 0.0)
-        .unwrap_or_else(|| win32::dpi_scale(owner_hwnd))
-        .max(0.5);
+    let (screen, dpi) =
+        monitor_work_area_and_dpi(anchor_x_px, anchor_y_px, || win32::dpi_scale(owner_hwnd));
     let margin_px = (10.0 * dpi).round() as i32;
     let work_w_dips = ((screen.right - screen.left - 2 * margin_px).max(1) as f32) / dpi;
     let width_dips = FIXED_WIDTH_DIPS.min(work_w_dips).max(200.0);

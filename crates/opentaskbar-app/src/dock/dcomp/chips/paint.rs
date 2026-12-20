@@ -1066,8 +1066,8 @@ impl DcompEngine {
             vertical_widget_summary(id, spec, is_dark);
         let has_figma_vertical_icon = matches!(&default_icon, WidgetIcon::Lucide { .. });
         let icon = crate::widgets::widget_icons::resolve_widget_icon(id, settings, default_icon);
-        let w_px = (width_dips * dpi).ceil().max(1.0) as u32;
-        let h_px = (height_dips * dpi).ceil().max(1.0) as u32;
+        let w_px = surface_px(width_dips, dpi);
+        let h_px = surface_px(height_dips, dpi);
         let card_style = ChipCardStyle::resolve_vertical(chrome);
         let primary_format = self.cached_text_format(
             design::fonts::scaled_size(vertical_primary_font_size(id)),
@@ -1327,8 +1327,8 @@ impl DcompEngine {
         } else {
             border_rgb
         };
-        let w_px = (width_dips * dpi).ceil().max(1.0) as u32;
-        let h_px = (height_dips * dpi).ceil().max(1.0) as u32;
+        let w_px = surface_px(width_dips, dpi);
+        let h_px = surface_px(height_dips, dpi);
         let live_active = spec.live_ambient().is_some();
         let sky = if live_active { None } else { spec.atmosphere() };
         let has_sky_chrome = matches!(
@@ -3599,17 +3599,22 @@ impl DcompEngine {
                         && (hint.timeline_status.is_ready() || hint.timeline_status.is_live());
                     let bottom_reserve = if has_timeline_row { 14.0_f32 } else { 0.0_f32 };
                     let top_band_h = (height_dips - bottom_reserve).max(16.0);
-                    let art_sz = if is_bare {
-                        26.0_f32.min(top_band_h - 4.0).max(18.0)
-                    } else {
-                        28.0_f32.min(top_band_h - 6.0).max(14.0)
-                    };
+                    // One geometry source for the album art and transport
+                    // buttons, shared with their hit-testing.
+                    let controls =
+                        crate::widgets::media_chip_controls(width_dips, top_band_h, is_bare);
+                    let art_sz = controls.art.1 - controls.art.0;
                     let art_y = if has_timeline_row {
                         ((top_band_h - art_sz) * 0.5).max(3.0)
                     } else {
                         cy - art_sz * 0.5
                     };
-                    let art_rect = rect(7.0, art_y, 7.0 + art_sz, art_y + art_sz);
+                    let art_rect = rect(
+                        controls.art.0,
+                        art_y,
+                        controls.art.1,
+                        art_y + art_sz,
+                    );
                     let art_rr = D2D1_ROUNDED_RECT { rect: art_rect, radiusX: 7.0, radiusY: 7.0 };
                     let decoded_cover = hint.cover_pixels.clone().or_else(|| {
                         hint.cover_path.as_ref().and_then(|path| {
@@ -3687,7 +3692,7 @@ impl DcompEngine {
                     }
 
 
-                    let info_l = 7.0 + art_sz + 8.0;
+                    let info_l = controls.art.1 + 8.0;
                     let bh = 26.0_f32.min(height_dips - 8.0).max(20.0);
                     let by = cy - bh * 0.5;
                     let accent_rgb = pal.widget_accent;
@@ -3723,8 +3728,7 @@ impl DcompEngine {
                             0.90,
                         )?;
                     } else {
-                        let controls_l =
-                            (width_dips - if is_bare { 98.0 } else { 88.0 }).max(info_l + 24.0);
+                        let controls_l = controls.buttons[0].0;
                         let text_r = controls_l - 6.0;
                         let mid = top_band_h * 0.50;
                         let show_artist = top_band_h >= 28.0 && !artist.is_empty();
@@ -3807,15 +3811,11 @@ impl DcompEngine {
                         // 3 sub-buttons: 0=Prev, 1=Play/Pause (dynamic glyph), 2=Next
                         let play_glyph = if hint.playing { "\u{E769}" } else { "\u{E768}" };
                         if is_bare {
-                            let side_sz = 26.0_f32.min(top_band_h - 2.0).max(18.0);
-                            let play_sz = 28.0_f32.min(top_band_h - 1.0).max(20.0);
-                            let gap = 5.0_f32;
-                            let total_w = side_sz + gap + play_sz + gap + side_sz;
-                            let x0 = (width_dips - total_w - 4.0).max(info_l + 24.0);
+                            let [prev, play, next] = controls.buttons;
                             let btns = [
-                                (x0, side_sz, "\u{E892}", false),
-                                (x0 + side_sz + gap, play_sz, play_glyph, true),
-                                (x0 + side_sz + gap + play_sz + gap, side_sz, "\u{E893}", false),
+                                (prev.0, prev.1 - prev.0, "\u{E892}", false),
+                                (play.0, play.1 - play.0, play_glyph, true),
+                                (next.0, next.1 - next.0, "\u{E893}", false),
                             ];
                             for (i, (bx, sz, glyph, is_play)) in btns.into_iter().enumerate() {
                                 let by_btn = ((top_band_h - sz) * 0.5).max(1.0);
@@ -3863,10 +3863,11 @@ impl DcompEngine {
                                 }
                             }
                         } else {
+                            let [prev, play, next] = controls.buttons;
                             let btns: [(f32, f32, &str, bool); 3] = [
-                                (controls_l, 25.0, "\u{E892}", false),
-                                (controls_l + 27.0, 27.0, play_glyph, true),
-                                (controls_l + 56.0, 25.0, "\u{E893}", false),
+                                (prev.0, prev.1 - prev.0, "\u{E892}", false),
+                                (play.0, play.1 - play.0, play_glyph, true),
+                                (next.0, next.1 - next.0, "\u{E893}", false),
                             ];
                             for (i, (bx, bw, glyph, has_base_bg)) in btns.iter().enumerate() {
                                 let control_h = bh.min(top_band_h.max(16.0));

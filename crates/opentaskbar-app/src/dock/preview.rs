@@ -950,13 +950,12 @@ impl PreviewPopup {
         set_dwm_u32(self.hwnd, DWMWA_BORDER_COLOR, gdi_rgb(pal.border_rgb));
         // Resolve the DPI of the monitor the cards will appear on *before* sizing
         // them: the popup HWND may still sit on another display from its last show.
-        let (work, monitor_dpi) =
-            crate::ui::flyout::monitor_work_area_at(anchor_center_x_px, anchor_bottom_y_px);
-        self.dpi = monitor_dpi
-            .filter(|d| d.is_finite() && *d > 0.0)
-            .unwrap_or_else(|| win32::dpi_scale(self.hwnd as usize))
-            .max(0.5);
-        let dpi = self.dpi;
+        let (work, dpi) = crate::ui::flyout::monitor_work_area_and_dpi(
+            anchor_center_x_px,
+            anchor_bottom_y_px,
+            || win32::dpi_scale(self.hwnd as usize),
+        );
+        self.dpi = dpi;
 
         let header_h = (HEADER_H_DIPS * dpi).round() as i32;
         let gap = (CARD_GAP_DIPS * dpi).round() as i32;

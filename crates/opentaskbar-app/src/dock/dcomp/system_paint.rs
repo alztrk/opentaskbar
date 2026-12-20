@@ -662,8 +662,8 @@ impl DcompEngine {
             &mut dyn FnMut(&ID2D1RenderTarget) -> Result<()>,
         ) -> Result<R>,
     ) -> Result<R> {
-        let w_px = (width_dips * dpi).ceil().max(1.0) as u32;
-        let h_px = (height_dips * dpi).ceil().max(1.0) as u32;
+        let w_px = surface_px(width_dips, dpi);
+        let h_px = surface_px(height_dips, dpi);
         let flex = (width_dips - self.system_pill_width(pill)).max(0.0);
         self.draw_chip_to(target, w_px, h_px, |dc| unsafe {
             let prev = set_dpi_transform(dc, dpi);

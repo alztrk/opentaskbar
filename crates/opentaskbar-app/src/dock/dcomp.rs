@@ -70,6 +70,11 @@ const CLIP_CACHE_MAX: usize = 256;
 
 /// Validated BGRA32 upload pitch: rejects `width * 4` overflow and buffer
 /// sizes that do not match the declared dimensions before calling D2D.
+/// Physical pixel size of a DIP length on a `dpi` surface: rounds up and never
+/// returns zero, so an empty surface is still a valid one-pixel target.
+pub(crate) fn surface_px(dips: f32, dpi: f32) -> u32 {
+    (dips * dpi).ceil().max(1.0) as u32
+}
 pub(crate) fn bgra_upload_pitch(width: u32, height: u32, buffer_len: usize) -> Option<u32> {
     let pitch = width.checked_mul(4)?;
     let needed = (pitch as usize).checked_mul(height as usize)?;

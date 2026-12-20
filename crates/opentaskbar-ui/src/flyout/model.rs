@@ -289,6 +289,18 @@ pub fn monitor_work_area_at(x: i32, y: i32) -> (RECT, Option<f32>) {
     }
 }
 
+/// [`monitor_work_area_at`] plus the DPI to lay out for: the monitor's own
+/// scale when it is known and sane, otherwise `fallback` (usually the owner
+/// window's DPI), never below 0.5.
+pub fn monitor_work_area_and_dpi(x: i32, y: i32, fallback: impl FnOnce() -> f32) -> (RECT, f32) {
+    let (work, monitor_dpi) = monitor_work_area_at(x, y);
+    let dpi = monitor_dpi
+        .filter(|d| d.is_finite() && *d > 0.0)
+        .unwrap_or_else(fallback)
+        .max(0.5);
+    (work, dpi)
+}
+
 /// Dock edge the flyout is anchored to. `Bottom` docks open upward, `Top` docks
 /// (Dynamic Island) open downward directly below the anchor, side docks sideways.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

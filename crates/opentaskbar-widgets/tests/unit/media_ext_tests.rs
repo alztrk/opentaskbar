@@ -645,6 +645,38 @@ fn media_timeline_row_layout_aligns_labels_and_handles_long_durations_across_wid
     }
 }
 
+#[test]
+fn media_controls_are_shared_by_painter_and_pointer_geometry() {
+    for (width, band, bare) in [
+        (200.0_f32, 38.0_f32, true),
+        (240.0, 44.0, true),
+        (360.0, 44.0, true),
+        (244.0, 42.0, false),
+        (120.0, 20.0, true),
+    ] {
+        let controls = crate::media_chip_controls(width, band, bare);
+        assert!(controls.art.0 >= 0.0 && controls.art.0 < controls.art.1);
+        assert_eq!(controls.art, crate::media_chip_art_span(band, bare));
+        let mut previous = controls.art.1;
+        for (left, right) in controls.buttons {
+            assert!(
+                left >= previous,
+                "controls must not overlap the art or each other"
+            );
+            assert!(right > left);
+            previous = right;
+        }
+        // Wide chips keep every control inside the chip; very narrow chips
+        // deliberately overflow to the right (clamped by the surface) rather
+        // than covering the artwork.
+        if width >= 160.0 {
+            assert!(previous <= width + 0.5);
+        } else {
+            assert!(controls.buttons[0].0 > controls.art.1);
+        }
+    }
+}
+
 // --- BUG-04: drag-owned timeline, seek coalescing, consistent thumb geometry ---
 
 /// Stamped SMTC snapshot for one bounded track (`epoch` is the timeline origin).

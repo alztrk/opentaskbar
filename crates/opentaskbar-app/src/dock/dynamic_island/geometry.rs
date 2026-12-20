@@ -684,14 +684,15 @@ pub fn island_overlay_layout(
     }
 }
 
-/// N6: the album-art square at the leading edge of a Media chip (`dcomp` draws it at
-/// `x = 7 DIP`, `min(28, h - 8)` DIP wide). A click there cycles the SMTC session.
+/// N6: the album-art square at the leading edge of a Media chip. A click
+/// there cycles the SMTC session. Uses the same art span as the chip painter,
+/// with a small ergonomic margin.
 pub fn media_album_art_hit(widget_id: &str, rel_x: f32, chip_h: f32) -> bool {
     if registry::canonical_widget_id(widget_id) != "media" {
         return false;
     }
-    let art = 28.0_f32.min(chip_h - 8.0).max(20.0);
-    (3.0..=art + 10.0).contains(&rel_x)
+    let art = crate::widgets::media_chip_art_span(chip_h, true);
+    (art.0 - 4.0..=art.1 + 5.0).contains(&rel_x)
 }
 
 /// Cycles the active SMTC media session off the UI thread (`cycle_media_session` joins a
@@ -2569,26 +2570,6 @@ pub fn island_weather_detail_layout(
     }
 }
 
-/// Horizontal spans of the Previous, Play/Pause and Next buttons the Island draws in its
-/// media chip (the bare branch of the chip painter). The Dock chip uses other offsets.
-pub(crate) fn island_media_button_spans(width: f32, chip_h: f32) -> [(f32, f32); 3] {
-    const GAP: f32 = 5.0;
-    let band_h = chip_h.max(16.0);
-    let art = 26.0_f32.min(band_h - 4.0).max(18.0);
-    let info_l = 7.0 + art + 8.0;
-    let side = 26.0_f32.min(band_h - 2.0).max(18.0);
-    let play = 28.0_f32.min(band_h - 1.0).max(20.0);
-    let total = side + GAP + play + GAP + side;
-    let prev = (width - total - 4.0).max(info_l + 24.0);
-    let play_l = prev + side + GAP;
-    let next = play_l + play + GAP;
-    [
-        (prev, prev + side),
-        (play_l, play_l + play),
-        (next, next + side),
-    ]
-}
-
 /// Media key the Island sends for a click at `rel_x`, `None` for the chip body.
 pub(crate) fn island_media_chip_command(
     rel_x: f32,
@@ -2612,7 +2593,8 @@ pub(crate) fn island_media_chip_command(
 pub fn chip_sub_zone(widget_id: &str, rel_x: f32, width: f32, chip_h: f32) -> Option<u8> {
     match registry::canonical_widget_id(widget_id) {
         "media" => {
-            let [prev, play, next] = island_media_button_spans(width, chip_h);
+            let [prev, play, next] =
+                crate::widgets::media_chip_controls(width, chip_h, true).buttons;
             // The gaps belong to the nearest button, so no click between two icons is lost.
             if rel_x < prev.0 {
                 None

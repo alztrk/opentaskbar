@@ -7,41 +7,13 @@ use crate::dock::dynamic_island::*;
 /// Builds a smooth Volume HUD event immediately for wheel and hardware-key adjustments
 /// without waiting for the 250-400 ms background service poll tick.
 pub(crate) fn make_volume_hud_event(pct: u8, muted: bool, settings: &DockSettings) -> HudEvent {
-    let pct = pct.min(100);
-    let (icon, title, progress) = if muted || pct == 0 {
-        ("\u{E74F}", loc::t("AudioMuted"), Some(0.0))
-    } else {
-        let icon = match pct {
-            0..=33 => "\u{E993}",
-            34..=66 => "\u{E994}",
-            _ => "\u{E995}",
-        };
-        (icon, loc::t("Volume"), Some(f32::from(pct) / 100.0))
-    };
-    HudEvent {
-        kind: crate::platform::hud_monitor::HudKind::Volume,
-        icon,
-        title,
-        subtitle: loc::t_fmt("Percent", &[&pct.to_string()]),
-        progress,
-        accent_rgb: None,
-        duration_ms: settings.hud_duration_ms(),
-    }
+    crate::platform::hud_monitor::volume_event(pct.min(100), muted, settings.hud_duration_ms())
 }
 
 /// Builds a smooth Brightness HUD event immediately for wheel adjustments without waiting
 /// for the background HUD poll tick.
 pub(crate) fn make_brightness_hud_event(pct: u8, settings: &DockSettings) -> HudEvent {
-    let pct = pct.min(100);
-    HudEvent {
-        kind: crate::platform::hud_monitor::HudKind::Brightness,
-        icon: "\u{E706}",
-        title: loc::t("QuickBrightness"),
-        subtitle: loc::t_fmt("Percent", &[&pct.to_string()]),
-        progress: Some(f32::from(pct) / 100.0),
-        accent_rgb: None,
-        duration_ms: settings.hud_duration_ms(),
-    }
+    crate::platform::hud_monitor::brightness_event(pct.min(100), settings.hud_duration_ms())
 }
 
 fn morph_pose(morph: &mut Option<(Instant, bool)>, now: Instant) -> (f32, f32, f32) {

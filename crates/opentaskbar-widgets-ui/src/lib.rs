@@ -153,7 +153,10 @@ pub use media_ext::{
     format_time as format_media_time, get_details as get_media_details, playing_glyph, seek_ratio,
     volume_from_wheel, volume_from_wheel_step,
 };
-pub use opentaskbar_widgets::{MediaTimelineRowLayout, media_timeline_row_layout};
+pub use opentaskbar_widgets::{
+    MediaChipControls, MediaTimelineRowLayout, media_chip_art_span, media_chip_controls,
+    media_timeline_row_layout,
+};
 pub use registry::{
     BLUETOOTH_MAX_TILES, SOCIAL_CHIP_CHROME_DIPS, STATS_MIN_COLUMN_DIPS, StatsColumnLayout,
     StatsRowLayout, WIDGET_ALIASES, WIDGET_CATEGORIES, WidgetDescriptor, active_widgets,

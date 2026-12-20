@@ -46,16 +46,20 @@ impl DcompEngine {
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             dc.BeginDraw();
             dc.Clear(None);
-            let result = paint(&dc);
-            let end = dc.EndDraw(None, None);
-            if let Err(ref err) = result {
-                self.note_failure(err);
-            }
-            if let Err(ref err) = end {
-                self.note_failure(err);
-            }
-            result?;
-            end?;
+            // Always EndDraw before propagating an error so the surface is not
+            // left locked; both failures are classified for recovery.
+            design::d2d::with_surface_draw(
+                || {
+                    paint(&dc).inspect_err(|err| {
+                        self.note_failure(err);
+                    })
+                },
+                || {
+                    dc.EndDraw(None, None).inspect_err(|err| {
+                        self.note_failure(err);
+                    })
+                },
+            )?;
             dc.SetTarget(None);
             props.bitmapOptions = D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
             let staging = dc.CreateBitmap(size, None, 0, &raw const props)?;
@@ -1067,8 +1071,8 @@ impl DcompEngine {
     ) -> Result<IDCompositionSurface> {
         let pal = design::active_palette(r.is_dark);
         let dpi = r.dpi.max(0.5);
-        let w_px = (r.width_dips * dpi).ceil().max(1.0) as u32;
-        let h_px = (r.height_dips * dpi).ceil().max(1.0) as u32;
+        let w_px = surface_px(r.width_dips, dpi);
+        let h_px = surface_px(r.height_dips, dpi);
         let ink = if r.is_dark {
             (0xff_u8, 0xff_u8, 0xff_u8)
         } else {
@@ -1302,8 +1306,8 @@ impl DcompEngine {
         let pal = design::active_palette(r.is_dark);
         let dpi = r.dpi.max(0.5);
         let layout = r.layout;
-        let w_px = (layout.width * dpi).ceil().max(1.0) as u32;
-        let h_px = (layout.height * dpi).ceil().max(1.0) as u32;
+        let w_px = surface_px(layout.width, dpi);
+        let h_px = surface_px(layout.height, dpi);
         let ink = if r.is_dark {
             (0xff_u8, 0xff_u8, 0xff_u8)
         } else {
@@ -1519,8 +1523,8 @@ impl DcompEngine {
         let (pl, pt, pr, pb) = layout.panel;
         let panel_w = (pr - pl).max(1.0);
         let panel_h = (pb - pt).max(1.0);
-        let w_px = (panel_w * dpi).ceil().max(1.0) as u32;
-        let h_px = (panel_h * dpi).ceil().max(1.0) as u32;
+        let w_px = surface_px(panel_w, dpi);
+        let h_px = surface_px(panel_h, dpi);
         let ink = if r.is_dark {
             (0xff_u8, 0xff_u8, 0xff_u8)
         } else {

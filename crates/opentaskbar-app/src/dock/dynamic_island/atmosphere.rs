@@ -25,6 +25,8 @@ use windows::Win32::Graphics::DirectComposition::IDCompositionSurface;
 use windows::core::Result;
 use windows_numerics::{Matrix3x2, Vector2};
 
+use crate::dock::dcomp::surface_px;
+
 // Scene types, moods, and palettes now live in `opentaskbar-ui` (shared with
 // the flyout layer); re-exported here so every `dynamic_island::*` path and
 // the engine code below keep resolving unchanged.
@@ -496,8 +498,8 @@ impl IslandAtmosphereState {
         let h = height_dips.max(1.0);
         let is_static = !scene.is_animated();
         let dpi = dpi.max(0.5);
-        let w_px = (w * dpi).ceil().max(1.0) as u32;
-        let h_px = (h * dpi).ceil().max(1.0) as u32;
+        let w_px = surface_px(w, dpi);
+        let h_px = surface_px(h, dpi);
         // Static prayer skies: on a key match the retained surface already holds the
         // exact pixels, so skip BeginDraw/EndDraw and every redundant D2D stroke. Only
         // a key miss (period change, resize, DPI or theme flip, device replacement) pays
