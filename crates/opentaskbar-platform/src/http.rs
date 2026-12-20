@@ -10,10 +10,12 @@
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
 #![allow(clippy::format_collect, clippy::semicolon_if_nothing_returned)]
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::mem::size_of;
 use std::net::{TcpStream, ToSocketAddrs};
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Networking::WinHttp::{
     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
@@ -31,7 +33,7 @@ use super::win32_helpers::wide;
 
 /// WinHTTP proxy mode. Different callers historically used different modes;
 /// keep the choice visible instead of hard-coding one in the core.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Proxy {
     Automatic,
     Default,
@@ -280,65 +282,254 @@ fn request_with_headers<F: FnMut(&[u8]) -> bool>(
     }
 }
 
-/// Session, connection and request handles of one request, closed on drop.
-struct RequestHandles {
-    session: *mut core::ffi::c_void,
-    connect: *mut core::ffi::c_void,
-    request: *mut core::ffi::c_void,
+/// How long an idle session/connection pair is kept for reuse. Long enough to
+/// cover the sequential requests one refresh makes, short enough that a proxy
+/// or route change is picked up by the next poll.
+const SESSION_IDLE_TTL: Duration = Duration::from_secs(90);
+/// Idle pairs kept per key; concurrent requests to one host need one each.
+const SESSION_MAX_IDLE_PER_KEY: usize = 2;
+/// Idle pairs kept across every key, bounding handles and their sockets.
+const SESSION_MAX_IDLE_TOTAL: usize = 16;
+
+/// Everything `WinHttpOpen`/`WinHttpConnect` are configured with for one
+/// request. Requests that share a key can reuse each other's handles.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct SessionKey {
+    agent: String,
+    proxy: Proxy,
+    timeouts: [u32; 4],
+    host: String,
+    port: u16,
 }
 
-impl Drop for RequestHandles {
+/// One keep-alive session and its connection to `host`, owned by the pool
+/// while idle and closed when evicted or expired.
+struct IdleSession {
+    session: *mut core::ffi::c_void,
+    connect: *mut core::ffi::c_void,
+    idle_since: Instant,
+}
+
+// SAFETY: WinHTTP handles are process-wide objects without thread affinity;
+// the pool mutex serializes access and a pair is leased to one request at a time.
+unsafe impl Send for IdleSession {}
+
+impl IdleSession {
+    /// Gives up ownership without closing the handles.
+    fn into_handles(self) -> (*mut core::ffi::c_void, *mut core::ffi::c_void) {
+        let this = std::mem::ManuallyDrop::new(self);
+        (this.session, this.connect)
+    }
+}
+
+impl Drop for IdleSession {
     fn drop(&mut self) {
-        // SAFETY: each non-null handle was opened by `open_request` and is closed once.
+        // SAFETY: both handles were opened by `open_connection` and are closed once here.
         unsafe {
-            for handle in [self.request, self.connect, self.session] {
-                if !handle.is_null() {
-                    WinHttpCloseHandle(handle);
-                }
+            if !self.connect.is_null() {
+                WinHttpCloseHandle(self.connect);
+            }
+            if !self.session.is_null() {
+                WinHttpCloseHandle(self.session);
             }
         }
     }
 }
 
-/// Opens a session, connection and request for `method` on `host`/`path`
-/// with `cfg`'s proxy, timeouts and headers.
-fn open_request(cfg: &HttpCfg, host: &str, path: &str, method: &str) -> Option<RequestHandles> {
-    if super::connectivity::blocks(host) {
-        return None;
+/// Bounded cache of idle WinHTTP sessions: WinHTTP keeps its connection pool
+/// and DNS/proxy state per session, so reusing one turns sequential requests to
+/// the same host into keep-alive requests instead of fresh TCP+TLS handshakes.
+struct SessionPool {
+    idle: Mutex<HashMap<SessionKey, Vec<IdleSession>>>,
+}
+
+impl SessionPool {
+    fn new() -> Self {
+        Self {
+            idle: Mutex::new(HashMap::new()),
+        }
     }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<SessionKey, Vec<IdleSession>>> {
+        self.idle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Leases an idle pair for `key`, dropping expired entries first.
+    fn take(&self, key: &SessionKey, now: Instant) -> Option<IdleSession> {
+        let mut idle = self.lock();
+        prune_sessions(&mut idle, now);
+        let entry = idle.get_mut(key)?.pop()?;
+        if idle.get(key).is_some_and(Vec::is_empty) {
+            idle.remove(key);
+        }
+        drop(idle);
+        Some(entry)
+    }
+
+    /// Returns a pair for reuse, or closes it when the pool is full.
+    fn put(
+        &self,
+        key: SessionKey,
+        session: *mut core::ffi::c_void,
+        connect: *mut core::ffi::c_void,
+        now: Instant,
+    ) {
+        let mut idle = self.lock();
+        let has_room = idle
+            .get(&key)
+            .is_none_or(|list| list.len() < SESSION_MAX_IDLE_PER_KEY);
+        if has_room {
+            idle.entry(key).or_default().push(IdleSession {
+                session,
+                connect,
+                idle_since: now,
+            });
+        } else {
+            drop(IdleSession {
+                session,
+                connect,
+                idle_since: now,
+            });
+        }
+        prune_sessions(&mut idle, now);
+        drop(idle);
+    }
+}
+
+/// Closes expired idle pairs and enforces the global cap, oldest first.
+fn prune_sessions(idle: &mut HashMap<SessionKey, Vec<IdleSession>>, now: Instant) {
+    idle.retain(|_, list| {
+        list.retain(|entry| now.saturating_duration_since(entry.idle_since) < SESSION_IDLE_TTL);
+        !list.is_empty()
+    });
+    let mut total: usize = idle.values().map(Vec::len).sum();
+    while total > SESSION_MAX_IDLE_TOTAL {
+        let oldest = idle
+            .iter()
+            .filter_map(|(key, list)| list.first().map(|entry| (entry.idle_since, key.clone())))
+            .min_by_key(|(idle_since, _)| *idle_since);
+        let Some((_, key)) = oldest else {
+            break;
+        };
+        if let Some(list) = idle.get_mut(&key) {
+            list.remove(0);
+            if list.is_empty() {
+                idle.remove(&key);
+            }
+        }
+        total -= 1;
+    }
+}
+
+fn session_pool() -> &'static SessionPool {
+    static POOL: OnceLock<SessionPool> = OnceLock::new();
+    POOL.get_or_init(SessionPool::new)
+}
+
+/// Opens one WinHTTP session and a connection handle to `host` with `cfg`'s
+/// agent, proxy mode and timeouts. No request is sent.
+fn open_connection(
+    cfg: &HttpCfg,
+    host: &str,
+) -> Option<(*mut core::ffi::c_void, *mut core::ffi::c_void)> {
     let agent = wide(&cfg.agent);
     let host_w = wide(host);
-    let path_w = wide(path);
-    let verb_w = wide(method);
     let proxy = if cfg.proxy == Proxy::Automatic {
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
     } else {
         WINHTTP_ACCESS_TYPE_DEFAULT_PROXY
     };
     let [resolve, connect_timeout, send, receive] = cfg.timeouts;
-    let mut handles = RequestHandles {
-        session: std::ptr::null_mut(),
-        connect: std::ptr::null_mut(),
-        request: std::ptr::null_mut(),
-    };
-    // SAFETY: every pointer passed is a NUL-terminated UTF-16 buffer that
-    // outlives the call; handles are owned by `handles` and closed on drop.
+    // SAFETY: both strings outlive the calls; the session is closed on every
+    // failure path and handed to the caller (or its pool) on success.
     unsafe {
-        handles.session = WinHttpOpen(agent.as_ptr(), proxy, std::ptr::null(), std::ptr::null(), 0);
-        if handles.session.is_null() {
+        let session = WinHttpOpen(agent.as_ptr(), proxy, std::ptr::null(), std::ptr::null(), 0);
+        if session.is_null() {
             return None;
         }
         WinHttpSetTimeouts(
-            handles.session,
+            session,
             resolve as i32,
             connect_timeout as i32,
             send as i32,
             receive as i32,
         );
-        handles.connect = WinHttpConnect(handles.session, host_w.as_ptr(), cfg.port, 0);
-        if handles.connect.is_null() {
+        let connect = WinHttpConnect(session, host_w.as_ptr(), cfg.port, 0);
+        if connect.is_null() {
+            WinHttpCloseHandle(session);
             return None;
         }
+        Some((session, connect))
+    }
+}
+
+/// Request handle plus the session/connection it was opened on. A request that
+/// was set up successfully returns its session and connection to the pool when
+/// it is dropped, so the next request to the same host reuses the connection.
+struct RequestHandles {
+    session: *mut core::ffi::c_void,
+    connect: *mut core::ffi::c_void,
+    request: *mut core::ffi::c_void,
+    key: SessionKey,
+    reusable: bool,
+}
+
+impl Drop for RequestHandles {
+    fn drop(&mut self) {
+        // SAFETY: each non-null handle was opened for this request and is
+        // closed or handed to the pool exactly once.
+        unsafe {
+            if !self.request.is_null() {
+                WinHttpCloseHandle(self.request);
+            }
+        }
+        if self.reusable && !self.session.is_null() && !self.connect.is_null() {
+            session_pool().put(self.key.clone(), self.session, self.connect, Instant::now());
+            return;
+        }
+        // SAFETY: failed requests close their own handles.
+        unsafe {
+            if !self.connect.is_null() {
+                WinHttpCloseHandle(self.connect);
+            }
+            if !self.session.is_null() {
+                WinHttpCloseHandle(self.session);
+            }
+        }
+    }
+}
+
+/// Opens (or reuses) a session and connection and opens a request for `method`
+/// on `host`/`path` with `cfg`'s proxy, timeouts and headers.
+fn open_request(cfg: &HttpCfg, host: &str, path: &str, method: &str) -> Option<RequestHandles> {
+    if super::connectivity::blocks(host) {
+        return None;
+    }
+    let path_w = wide(path);
+    let verb_w = wide(method);
+    let key = SessionKey {
+        agent: cfg.agent.clone(),
+        proxy: cfg.proxy,
+        timeouts: cfg.timeouts,
+        host: host.to_owned(),
+        port: cfg.port,
+    };
+    let (session, connect) = match session_pool().take(&key, Instant::now()) {
+        Some(idle) => idle.into_handles(),
+        None => open_connection(cfg, host)?,
+    };
+    let mut handles = RequestHandles {
+        session,
+        connect,
+        request: std::ptr::null_mut(),
+        key,
+        reusable: false,
+    };
+    // SAFETY: every pointer passed is a NUL-terminated UTF-16 buffer that
+    // outlives the call; handles are owned by `handles` and closed on drop.
+    unsafe {
         let flags = if cfg.secure { WINHTTP_FLAG_SECURE } else { 0 };
         handles.request = WinHttpOpenRequest(
             handles.connect,
@@ -391,6 +582,7 @@ fn open_request(cfg: &HttpCfg, host: &str, path: &str, method: &str) -> Option<R
             return None;
         }
     }
+    handles.reusable = true;
     Some(handles)
 }
 
