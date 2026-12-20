@@ -2190,6 +2190,8 @@ pub fn classify_wireless_device_kind(
                 | 0x056C | 0x056E | 0x0574 | 0x0576 | 0x0577 | 0x0579 | 0x057A | 0x057C | 0x057D
                 | 0x0587 | 0x0588 | 0x0A4E | 0x0A55 | 0x0A5B | 0x0A64,
             ) => return WirelessDeviceKind::Headphones,
+            // Sennheiser / EPOS wireless headsets
+            (0x1395, 0x009A | 0x0101 | 0x0303) => return WirelessDeviceKind::Headphones,
             // Poly / Plantronics BT600 & BT700 wireless headsets
             (0x047F, 0x02E6 | 0x02EE | 0x02F7) => return WirelessDeviceKind::Headphones,
             // Turtle Beach RACE / CoAP wireless headsets (2232 deferred)
@@ -2627,6 +2629,7 @@ pub fn vendor_token_for_vid(vid: u16) -> Option<&'static str> {
         0x3329 => Some("audeze"),
         0x10F5 => Some("turtlebeach"),
         0x047F => Some("poly"),
+        0x1395 => Some("sennheiser"),
         0x057E => Some("nintendo"),
         _ => None,
     }

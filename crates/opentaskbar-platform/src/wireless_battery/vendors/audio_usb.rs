@@ -34,6 +34,9 @@ pub fn usb_audio_diagnostic_match(
     if poly_audio_profile(d.vid, d.pid).is_some() {
         return Some(("PolyAudio", poly_audio_collection_match(d)));
     }
+    if sennheiser_audio_profile(d.vid, d.pid).is_some() {
+        return Some(("SennheiserAudio", sennheiser_audio_collection_match(d)));
+    }
     None
 }
 
@@ -61,4 +64,5 @@ pub fn probe_usb_audio_headsets_with_emit(
     probe_audeze_audio_with_emit(devices, &budget, cancel, policy, emit);
     probe_turtle_beach_audio_with_emit(devices, &budget, cancel, policy, emit);
     probe_poly_audio_with_emit(devices, &budget, cancel, policy, emit);
+    probe_sennheiser_audio_with_emit(devices, &budget, cancel, policy, emit);
 }
