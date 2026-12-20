@@ -1280,14 +1280,371 @@ pub fn is_asus_interface(d: &HidInterfaceDescriptor) -> bool {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 2. Corsair (VID 0x1B1C, Bragi 0xFF42 property 0x000F/0x0010, legacy 0xFFC2)
+// 2. Corsair (VID 0x1B1C, Bragi 0xFF42 property 0x000F/0x0010, legacy 0xFFC5)
 // ---------------------------------------------------------------------------------------------
 
 pub const CORSAIR_VID: u16 = 0x1B1C;
 pub const BRAGI_USAGE_PAGE: u16 = 0xFF42;
-pub const CORSAIR_LEGACY_USAGE_PAGE: u16 = 0xFFC2;
+pub const CORSAIR_LEGACY_USAGE_PAGE: u16 = 0xFFC5;
 pub const BRAGI_PROPERTY_LEVEL: u16 = 0x000F;
 pub const BRAGI_PROPERTY_STATUS: u16 = 0x0010;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CorsairHeadsetProtocol {
+    /// Legacy Void / Void Pro / Void Elite / HS70 (`0xFFC5:0x0001`, fallback `0xFF00`).
+    LegacyVoid,
+    /// Bragi Report-ID-`0x02` headsets on `0xFF42:0x0001`.
+    BragiHeadset {
+        routes: &'static [u8],
+        required_iface: Option<u8>,
+        wired: bool,
+        value_32bit: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CorsairHeadsetProfile {
+    pub pid: u16,
+    pub default_name: &'static str,
+    pub protocol: CorsairHeadsetProtocol,
+}
+
+const fn ch_legacy(pid: u16, default_name: &'static str) -> CorsairHeadsetProfile {
+    CorsairHeadsetProfile {
+        pid,
+        default_name,
+        protocol: CorsairHeadsetProtocol::LegacyVoid,
+    }
+}
+
+const fn ch_bragi(
+    pid: u16,
+    default_name: &'static str,
+    routes: &'static [u8],
+    required_iface: Option<u8>,
+    wired: bool,
+    value_32bit: bool,
+) -> CorsairHeadsetProfile {
+    CorsairHeadsetProfile {
+        pid,
+        default_name,
+        protocol: CorsairHeadsetProtocol::BragiHeadset {
+            routes,
+            required_iface,
+            wired,
+            value_32bit,
+        },
+    }
+}
+
+pub const CORSAIR_HEADSET_PROFILES: &[CorsairHeadsetProfile] = &[
+    // Legacy Void / Void Pro / Void Elite / HS70 (`0xFFC5:0x0001`, fallback `0xFF00`)
+    ch_legacy(0x0A14, "Corsair Void Wireless"),
+    ch_legacy(0x0A16, "Corsair Void Pro Wireless"),
+    ch_legacy(0x0A17, "Corsair Void Pro RGB Wireless"),
+    ch_legacy(0x0A1A, "Corsair Void Pro RGB Wireless SE"),
+    ch_legacy(0x0A1D, "Corsair Void RGB Wireless"),
+    ch_legacy(0x0A2B, "Corsair Void Pro Wireless"),
+    ch_legacy(0x0A38, "Corsair HS70 Wireless"),
+    ch_legacy(0x0A4F, "Corsair HS70 Pro Wireless"),
+    ch_legacy(0x0A51, "Corsair Void Elite Wireless"),
+    ch_legacy(0x0A52, "Corsair Void Elite Wireless"),
+    ch_legacy(0x0A55, "Corsair Void Elite Wireless"),
+    ch_legacy(0x0A56, "Corsair Void Elite RGB Wireless"),
+    ch_legacy(0x0A75, "Corsair HS70 Wireless"),
+    ch_legacy(0x1B23, "Corsair Void Wireless"),
+    ch_legacy(0x1B27, "Corsair Void Wireless"),
+    ch_legacy(0x1B29, "Corsair Void Wireless"),
+    ch_legacy(0x1B2A, "Corsair Void Wireless"),
+    // Bragi Report-ID-0x02 Headsets (`0xFF42:0x0001`)
+    ch_bragi(
+        0x0A3D,
+        "Corsair Virtuoso RGB Wireless SE",
+        &[0x08, 0x09],
+        None,
+        true,
+        false,
+    ),
+    ch_bragi(
+        0x0A3E,
+        "Corsair Virtuoso RGB Wireless SE",
+        &[0x09, 0x08],
+        None,
+        false,
+        false,
+    ),
+    ch_bragi(
+        0x0A3F,
+        "Corsair Virtuoso RGB Wireless SE",
+        &[0x08, 0x09],
+        None,
+        true,
+        false,
+    ),
+    ch_bragi(
+        0x0A40,
+        "Corsair Virtuoso RGB Wireless SE",
+        &[0x09, 0x08],
+        None,
+        false,
+        false,
+    ),
+    ch_bragi(
+        0x0A41,
+        "Corsair Virtuoso RGB Wireless",
+        &[0x08, 0x09],
+        None,
+        true,
+        true,
+    ),
+    ch_bragi(
+        0x0A42,
+        "Corsair Virtuoso RGB Wireless",
+        &[0x09, 0x08],
+        None,
+        false,
+        false,
+    ),
+    ch_bragi(
+        0x0A43,
+        "Corsair Virtuoso RGB Wireless",
+        &[0x08, 0x09],
+        None,
+        true,
+        true,
+    ),
+    ch_bragi(
+        0x0A44,
+        "Corsair Virtuoso RGB Wireless",
+        &[0x09, 0x08],
+        None,
+        false,
+        false,
+    ),
+    ch_bragi(
+        0x0A62,
+        "Corsair Virtuoso RGB Wireless XT",
+        &[0x08, 0x09],
+        None,
+        true,
+        true,
+    ),
+    ch_bragi(
+        0x0A64,
+        "Corsair Virtuoso RGB Wireless XT",
+        &[0x09, 0x08],
+        None,
+        false,
+        false,
+    ),
+    ch_bragi(
+        0x0A69,
+        "Corsair HS80 RGB Wireless",
+        &[0x08],
+        None,
+        true,
+        false,
+    ),
+    ch_bragi(
+        0x0A6A,
+        "Corsair HS80 RGB Wireless",
+        &[0x08],
+        None,
+        true,
+        false,
+    ),
+    ch_bragi(
+        0x0A6B,
+        "Corsair HS80 RGB Wireless",
+        &[0x09],
+        None,
+        false,
+        false,
+    ),
+    ch_bragi(
+        0x0A73,
+        "Corsair HS80 RGB Wireless",
+        &[0x09],
+        None,
+        false,
+        false,
+    ),
+    ch_bragi(
+        0x0A97,
+        "Corsair HS80 Max Wireless",
+        &[0x09],
+        Some(4),
+        false,
+        false,
+    ),
+    ch_bragi(
+        0x2A0F,
+        "Corsair HS80 Max Wireless",
+        &[0x09],
+        Some(4),
+        false,
+        false,
+    ),
+    ch_bragi(
+        0x2A02,
+        "Corsair Virtuoso Max Wireless",
+        &[0x09],
+        Some(4),
+        false,
+        false,
+    ),
+    ch_bragi(
+        0x2A03,
+        "Corsair Virtuoso Max Wireless",
+        &[0x09],
+        Some(4),
+        false,
+        false,
+    ),
+    ch_bragi(
+        0x2A08,
+        "Corsair Void v2 Wireless",
+        &[0x09],
+        Some(4),
+        false,
+        false,
+    ),
+    ch_bragi(
+        0x2A0C,
+        "Corsair HS80 Max Wireless",
+        &[0x09],
+        Some(3),
+        false,
+        false,
+    ),
+    ch_bragi(
+        0x2A1A,
+        "Corsair HS80 Max v2 Wireless",
+        &[0x09],
+        Some(3),
+        false,
+        false,
+    ),
+    ch_bragi(
+        0x2A12,
+        "Corsair Void Max Wireless v2",
+        &[0x09],
+        Some(3),
+        false,
+        false,
+    ),
+    ch_bragi(
+        0x2A05,
+        "Corsair Void Max Wireless v2",
+        &[0x09],
+        Some(3),
+        false,
+        false,
+    ),
+];
+
+pub fn corsair_headset_profile(pid: u16) -> Option<CorsairHeadsetProfile> {
+    CORSAIR_HEADSET_PROFILES
+        .iter()
+        .copied()
+        .find(|p| p.pid == pid)
+}
+
+/// Checks whether a HID collection matches a Corsair headset or Bragi peripheral rule.
+/// Shared by `probe_corsair` and `--dump-wireless-hid`.
+pub fn corsair_collection_match(device: &HidDevice) -> Result<&'static str, &'static str> {
+    if device.vid != CORSAIR_VID {
+        return Err("vid");
+    }
+    if let Some(profile) = corsair_headset_profile(device.pid) {
+        return match profile.protocol {
+            CorsairHeadsetProtocol::LegacyVoid => {
+                let page_ok = (device.usage_page == CORSAIR_LEGACY_USAGE_PAGE
+                    && device.usage == 0x0001)
+                    || device.usage_page == 0xFF00;
+                if !page_ok {
+                    return Err("usage_page_or_usage");
+                }
+                if device.input_len < 5 || device.output_len < 2 {
+                    return Err("report_length");
+                }
+                Ok(if device.usage_page == CORSAIR_LEGACY_USAGE_PAGE {
+                    "ffc5+length"
+                } else {
+                    "ff00_fallback+length"
+                })
+            }
+            CorsairHeadsetProtocol::BragiHeadset { required_iface, .. } => {
+                if device.usage_page != BRAGI_USAGE_PAGE || device.usage != 0x0001 {
+                    return Err("usage_page_or_usage");
+                }
+                if !matches!(device.input_len, 64 | 65) || !matches!(device.output_len, 64 | 65) {
+                    return Err("report_length");
+                }
+                if let Some(expected) = required_iface
+                    && let Some(actual) = hid_interface_number(&device.path)
+                    && actual != expected
+                {
+                    return Err("interface");
+                }
+                Ok("bragi_headset+length")
+            }
+        };
+    }
+    if device.usage_page != BRAGI_USAGE_PAGE {
+        return Err("usage_page_or_usage");
+    }
+    if !matches!(device.input_len, 64 | 65) || !matches!(device.output_len, 64 | 65) {
+        return Err("report_length");
+    }
+    Ok("usage+length")
+}
+
+/// Filters and orders Corsair HID collections: skips legacy `0xFF00` fallback whenever
+/// `0xFFC5:0x0001` exists on the same physical headset, and prefers non-zero interfaces for
+/// multi-interface Bragi headsets.
+pub fn corsair_select_candidates(devices: &[HidDevice]) -> Vec<&HidDevice> {
+    let has_ffc5: HashSet<String> = devices
+        .iter()
+        .filter(|d| {
+            d.vid == CORSAIR_VID
+                && d.usage_page == CORSAIR_LEGACY_USAGE_PAGE
+                && d.usage == 0x0001
+                && d.input_len >= 5
+                && d.output_len >= 2
+                && corsair_headset_profile(d.pid)
+                    .is_some_and(|p| matches!(p.protocol, CorsairHeadsetProtocol::LegacyVoid))
+        })
+        .map(|d| d.id("hid"))
+        .collect();
+
+    let mut group_order: HashMap<String, usize> = HashMap::new();
+    let mut selected: Vec<(usize, u8, &HidDevice)> = Vec::new();
+    for device in devices {
+        if is_ignored_wired_product(&device.product) || corsair_collection_match(device).is_err() {
+            continue;
+        }
+        let key = device.id("hid");
+        if device.usage_page == 0xFF00 && has_ffc5.contains(&key) {
+            continue;
+        }
+        let next_group = group_order.len();
+        let group = *group_order.entry(key).or_insert(next_group);
+        let priority = match corsair_headset_profile(device.pid).map(|p| p.protocol) {
+            Some(CorsairHeadsetProtocol::LegacyVoid) => {
+                u8::from(device.usage_page != CORSAIR_LEGACY_USAGE_PAGE)
+            }
+            Some(CorsairHeadsetProtocol::BragiHeadset {
+                required_iface: None,
+                ..
+            }) => u8::from(hid_interface_number(&device.path) == Some(0)),
+            _ => 0,
+        };
+        selected.push((group, priority, device));
+    }
+    selected.sort_by_key(|(group, priority, _)| (*group, *priority));
+    selected.into_iter().map(|(_, _, d)| d).collect()
+}
 
 pub fn build_bragi_request(endpoint: u8, property: u16, report_len: usize) -> Vec<u8> {
     let len = report_len.max(64);
@@ -1300,18 +1657,86 @@ pub fn build_bragi_request(endpoint: u8, property: u16, report_len: usize) -> Ve
     packet
 }
 
-/// Strips a leading report-id byte: `00`/`01`/`02` before a routed Bragi frame
-/// (`<route|channel> 02 <status>`), or `00` before a legacy `C9 64` / `64 00` block.
-pub fn corsair_framing(reply: &[u8]) -> &[u8] {
-    if reply.len() >= 7 {
-        let routed = matches!(reply[0], 0x00..=0x02)
-            && matches!(reply[1], 0x00 | 0x01 | 0x08 | 0x09)
-            && reply[2] == 0x02;
-        let legacy =
-            reply[0] == 0x00 && (reply[1] == 0xC9 || (reply[1] == 0x64 && reply[2] == 0x00));
-        if routed || legacy {
-            return &reply[1..];
+/// Bragi headset `GET` request carrying Report ID `0x02`:
+/// `[0x02, route, 0x02, prop_lo, ...]` for numbered 64-byte collections or
+/// `[0x00, 0x02, route, 0x02, prop_lo, ...]` for unnumbered 65-byte collections.
+pub fn build_bragi_headset_request(route: u8, property: u16, report_len: usize) -> Vec<u8> {
+    let len = report_len.max(64);
+    let mut packet = vec![0u8; len];
+    let offset = usize::from(len == 65);
+    packet[offset] = 0x02;
+    packet[offset + 1] = route;
+    packet[offset + 2] = 0x02;
+    packet[offset + 3] = (property & 0xFF) as u8;
+    packet[offset + 4] = (property >> 8) as u8;
+    packet
+}
+
+/// Strips a leading Windows `0x00` report-id byte from a 65-byte Bragi headset reply.
+pub fn corsair_bragi_headset_payload(reply: &[u8]) -> &[u8] {
+    if reply.len() >= 7 && reply[0] == 0x00 && reply[1] == 0x01 {
+        &reply[1..]
+    } else {
+        reply
+    }
+}
+
+/// Validates a Bragi headset `GET` reply: Report ID `0x01`, channel `route - 0x08`,
+/// command echo `0x02`, status `0x00` (`0x05`/`0x09` rejected).
+pub fn is_bragi_headset_reply(reply: &[u8], route: u8) -> bool {
+    let r = corsair_bragi_headset_payload(reply);
+    r.len() >= 6 && r[0] == 0x01 && r[1] == route.wrapping_sub(0x08) && r[2] == 0x02 && r[3] == 0x00
+}
+
+/// Extracts `(raw_value, reply_prefix_6)` from a validated Bragi headset reply.
+pub fn parse_bragi_headset_value(
+    reply: &[u8],
+    route: u8,
+    value_32bit: bool,
+) -> Option<(u32, [u8; 6])> {
+    if !is_bragi_headset_reply(reply, route) {
+        return None;
+    }
+    let r = corsair_bragi_headset_payload(reply);
+    let value = if value_32bit {
+        if r.len() < 8 {
+            return None;
         }
+        u32::from_le_bytes([r[4], r[5], r[6], r[7]])
+    } else {
+        u32::from(u16::from_le_bytes([r[4], r[5]]))
+    };
+    let prefix = [r[0], r[1], r[2], r[3], r[4], r[5]];
+    Some((value, prefix))
+}
+
+/// Late-reply guard for Bragi property `0x10` (charge status): replies do not echo the
+/// property id, so if bytes `0..6` match the immediately preceding `0x0F` level reply,
+/// skip it so a late `0..=3` tenths-of-a-percent packet is never misread as charge state.
+pub fn is_bragi_headset_charge_reply(
+    reply: &[u8],
+    route: u8,
+    previous_level_prefix: &[u8; 6],
+) -> bool {
+    if !is_bragi_headset_reply(reply, route) {
+        return false;
+    }
+    let r = corsair_bragi_headset_payload(reply);
+    &r[..6] != previous_level_prefix
+}
+
+/// Strips a leading report-id byte: `00`/`01`/`02` before a routed Bragi frame
+/// (`<route|channel> 02 <status>`), or `00` before a legacy `64 ...` block.
+pub fn corsair_framing(reply: &[u8]) -> &[u8] {
+    if reply.len() >= 6 && reply[0] == 0x00 && reply[1] == 0x64 {
+        return &reply[1..];
+    }
+    if reply.len() >= 7
+        && matches!(reply[0], 0x00..=0x02)
+        && matches!(reply[1], 0x00 | 0x01 | 0x08 | 0x09)
+        && reply[2] == 0x02
+    {
+        return &reply[1..];
     }
     reply
 }
@@ -1374,22 +1799,28 @@ pub fn parse_corsair_bragi_charging(reply: &[u8]) -> Option<bool> {
     bragi_charging_state(u16::from_le_bytes([r[3], r[4]]))
 }
 
-/// Legacy Void / HS-series status block answering `C9 64`.
+/// Legacy Void / HS70 status block answering `C9 64`: byte 0 == `0x64` (after optional
+/// leading `0x00`).
 pub fn is_corsair_legacy_reply(reply: &[u8]) -> bool {
     let r = corsair_framing(reply);
-    r.len() >= 5 && (r.starts_with(&[0x64, 0x00]) || r.starts_with(&[0xC9, 0x64]))
+    r.len() >= 5 && r[0] == 0x64
 }
 
-/// Legacy layout: `data[2] & 0x7F` = level (bit 7 is the mic-boom flag), `data[4]` = state
-/// (`0` offline → rejected, `1`/`2` on battery, `4`/`5` charging).
+/// Legacy Void / HS70 layout: `r[0] == 0x64`, `r[2] & 0x7F` = level (`<= 100`, bit 7 is
+/// mic-boom flag), `r[3] == 0xB1` (rejects disconnected link codes `49`/`51`/`52` and other
+/// non-`0xB1` replies), `r[4]` = state (`0` offline, `1`/`2`/`3` on battery / critical,
+/// `4`/`5` charging).
 pub fn parse_corsair_legacy(reply: &[u8], id: &str, name: &str) -> Option<BatteryReading> {
     if !is_corsair_legacy_reply(reply) {
         return None;
     }
     let r = corsair_framing(reply);
+    if r[3] != 0xB1 {
+        return None;
+    }
     let level = r[2] & 0x7f;
     let charging = matches!(r[4], 4 | 5);
-    if !matches!(r[4], 1 | 2 | 4 | 5) || level > 100 {
+    if !matches!(r[4], 1..=5) || level > 100 {
         return None;
     }
     Some(BatteryReading::new(
@@ -1406,9 +1837,11 @@ pub fn parse_corsair_legacy(reply: &[u8], id: &str, name: &str) -> Option<Batter
 }
 
 pub fn is_corsair_interface(d: &HidInterfaceDescriptor) -> bool {
-    d.vendor_id == CORSAIR_VID
-        && matches!(d.usage_page, BRAGI_USAGE_PAGE | CORSAIR_LEGACY_USAGE_PAGE)
-        && matches!(d.input_report_length, 64 | 65)
+    if d.vendor_id != CORSAIR_VID {
+        return false;
+    }
+    (d.usage_page == BRAGI_USAGE_PAGE && matches!(d.input_report_length, 64 | 65))
+        || (d.usage_page == CORSAIR_LEGACY_USAGE_PAGE && d.input_report_length >= 5)
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -316,11 +316,10 @@ impl ProbePolicy {
 }
 
 pub fn build_corsair_legacy_request(report_len: usize) -> Vec<u8> {
-    let len = report_len.max(64);
+    let len = report_len.max(2);
     let mut packet = vec![0u8; len];
-    let offset = usize::from(len == 65);
-    packet[offset] = 0xC9;
-    packet[offset + 1] = 0x64;
+    packet[0] = 0xC9;
+    packet[1] = 0x64;
     packet
 }
 
@@ -539,25 +538,154 @@ pub fn probe_corsair(
     let budget = Budget::new(950);
     let mut result = Vec::new();
     let mut seen_ids = HashSet::new();
-    for device in devices {
+    for device in corsair_select_candidates(devices) {
         if budget.expired(cancel) {
             break;
         }
-        if device.vid != CORSAIR_VID
-            || !matches!(
-                device.usage_page,
-                BRAGI_USAGE_PAGE | CORSAIR_LEGACY_USAGE_PAGE
-            )
-            || !matches!(device.input_len, 64 | 65)
-            || !matches!(device.output_len, 64 | 65)
-            || is_ignored_wired_product(&device.product)
-            || seen_ids.contains(&device.id("hid"))
-        {
+        let hid_id = device.id("hid");
+        if seen_ids.contains(&hid_id) {
             continue;
         }
         let Some(session) = HidSession::open(&device.path, false) else {
             continue;
         };
+        let id = device.id("corsair");
+
+        if let Some(profile) = corsair_headset_profile(device.pid) {
+            let name = if device.product.trim().is_empty() {
+                profile.default_name.to_owned()
+            } else {
+                device.product.trim().to_owned()
+            };
+            match profile.protocol {
+                CorsairHeadsetProtocol::LegacyVoid => {
+                    let out_len = (device.output_len as usize).max(2);
+                    let in_len = (device.input_len as usize).max(5);
+                    drain_input_reports(&session, in_len);
+                    let req = build_corsair_legacy_request(out_len);
+                    let mut resp = vec![0u8; in_len];
+                    let timeout = budget.remaining_ms().min(250);
+                    if timeout >= 40
+                        && let Some(read_len) = session.transact_bounded(
+                            &req,
+                            &mut resp,
+                            timeout,
+                            6,
+                            is_corsair_legacy_reply,
+                            cancel,
+                        )
+                    {
+                        seen_ids.insert(hid_id);
+                        if let Some(parsed) = parse_corsair_legacy(&resp[..read_len], &id, &name) {
+                            result.push(reading_with_meta(
+                                parsed.id,
+                                parsed.name,
+                                percent_01(parsed.level),
+                                parsed.connected,
+                                parsed.charging,
+                                BatterySource::CorsairHid,
+                                WirelessDeviceKind::Headphones,
+                                None,
+                            ));
+                        }
+                    }
+                }
+                CorsairHeadsetProtocol::BragiHeadset {
+                    routes,
+                    wired,
+                    value_32bit,
+                    ..
+                } => {
+                    let out_len = (device.output_len as usize).max(64);
+                    let in_len = (device.input_len as usize).max(64);
+                    for &route in routes {
+                        if budget.expired(cancel) {
+                            break;
+                        }
+                        drain_input_reports(&session, in_len);
+                        let level_req =
+                            build_bragi_headset_request(route, BRAGI_PROPERTY_LEVEL, out_len);
+                        let mut level_resp = vec![0u8; in_len];
+                        let timeout = budget.remaining_ms().min(450);
+                        if timeout < 40 {
+                            break;
+                        }
+                        let Some(level_len) = session.transact_bounded(
+                            &level_req,
+                            &mut level_resp,
+                            timeout,
+                            6,
+                            |pkt| is_bragi_headset_reply(pkt, route),
+                            cancel,
+                        ) else {
+                            continue;
+                        };
+                        let Some((raw_level, level_prefix)) =
+                            parse_bragi_headset_value(&level_resp[..level_len], route, value_32bit)
+                        else {
+                            continue;
+                        };
+                        let Some(level) =
+                            u16::try_from(raw_level).ok().and_then(bragi_level_percent)
+                        else {
+                            continue;
+                        };
+                        let charging = if !budget.expired(cancel) {
+                            let status_req =
+                                build_bragi_headset_request(route, BRAGI_PROPERTY_STATUS, out_len);
+                            let mut status_resp = vec![0u8; in_len];
+                            let status_timeout = budget.remaining_ms().min(450);
+                            if status_timeout >= 40 {
+                                session
+                                    .transact_bounded(
+                                        &status_req,
+                                        &mut status_resp,
+                                        status_timeout,
+                                        6,
+                                        |pkt| {
+                                            is_bragi_headset_charge_reply(pkt, route, &level_prefix)
+                                        },
+                                        cancel,
+                                    )
+                                    .and_then(|len| {
+                                        parse_bragi_headset_value(
+                                            &status_resp[..len],
+                                            route,
+                                            value_32bit,
+                                        )
+                                    })
+                                    .and_then(|(raw, _)| u16::try_from(raw).ok())
+                                    .and_then(bragi_charging_state)
+                                    .unwrap_or(false)
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        };
+                        seen_ids.insert(hid_id);
+                        // On a wireless receiver, raw 0 without charging means the headset is off.
+                        if !wired && raw_level == 0 && !charging {
+                            break;
+                        }
+                        result.push(reading_with_meta(
+                            id.clone(),
+                            name.clone(),
+                            percent_01(level as i32),
+                            true,
+                            charging,
+                            BatterySource::CorsairHid,
+                            WirelessDeviceKind::Headphones,
+                            None,
+                        ));
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+
+        // Unlisted Corsair Bragi peripherals (mice / keyboards) keep the existing exchange.
         let out_len = (device.output_len as usize).max(64);
         let in_len = (device.input_len as usize).max(64);
         let name = if device.product.trim().is_empty() {
@@ -565,7 +693,6 @@ pub fn probe_corsair(
         } else {
             device.product.trim().to_owned()
         };
-        let id = device.id("corsair");
         let kind = crate::wireless_vendors_ext::classify_wireless_device_kind(
             device.vid,
             device.pid,
@@ -573,67 +700,44 @@ pub fn probe_corsair(
             BatterySource::CorsairHid,
             &id,
         );
-
-        if device.usage_page == BRAGI_USAGE_PAGE {
-            // Slipstream sub-device (0x09) first, then the directly attached host (0x08).
-            for endpoint in [0x09u8, 0x08u8] {
-                if budget.expired(cancel) {
-                    break;
-                }
-                let Some(level) = bragi_get_property(
-                    &session,
-                    endpoint,
-                    BRAGI_PROPERTY_LEVEL,
-                    out_len,
-                    in_len,
-                    cancel,
-                )
-                .and_then(bragi_level_percent) else {
-                    continue;
-                };
-                let charging = bragi_get_property(
-                    &session,
-                    endpoint,
-                    BRAGI_PROPERTY_STATUS,
-                    out_len,
-                    in_len,
-                    cancel,
-                )
-                .and_then(bragi_charging_state)
-                .unwrap_or(false);
-                seen_ids.insert(device.id("hid"));
-                result.push(reading_with_meta(
-                    id.clone(),
-                    name.clone(),
-                    percent_01(level as i32),
-                    true,
-                    charging,
-                    BatterySource::CorsairHid,
-                    kind,
-                    None,
-                ));
+        // Slipstream sub-device (0x09) first, then the directly attached host (0x08).
+        for endpoint in [0x09u8, 0x08u8] {
+            if budget.expired(cancel) {
                 break;
             }
-        } else if device.usage_page == CORSAIR_LEGACY_USAGE_PAGE {
-            drain_input_reports(&session, in_len);
-            let req = build_corsair_legacy_request(out_len);
-            let mut resp = vec![0u8; in_len];
-            if let Some(read_len) =
-                session.transact(&req, &mut resp, 220, is_corsair_legacy_reply, cancel)
-                && let Some(parsed) = parse_corsair_legacy(&resp[..read_len], &id, &name)
-            {
-                seen_ids.insert(device.id("hid"));
-                result.push(reading_with_meta(
-                    parsed.id,
-                    parsed.name,
-                    percent_01(parsed.level),
-                    parsed.connected,
-                    parsed.charging,
-                    BatterySource::CorsairHid,
-                    WirelessDeviceKind::Headphones,
-                    None,
-                ));
-            }
+            let Some(level) = bragi_get_property(
+                &session,
+                endpoint,
+                BRAGI_PROPERTY_LEVEL,
+                out_len,
+                in_len,
+                cancel,
+            )
+            .and_then(bragi_level_percent) else {
+                continue;
+            };
+            let charging = bragi_get_property(
+                &session,
+                endpoint,
+                BRAGI_PROPERTY_STATUS,
+                out_len,
+                in_len,
+                cancel,
+            )
+            .and_then(bragi_charging_state)
+            .unwrap_or(false);
+            seen_ids.insert(hid_id);
+            result.push(reading_with_meta(
+                id.clone(),
+                name.clone(),
+                percent_01(level as i32),
+                true,
+                charging,
+                BatterySource::CorsairHid,
+                kind,
+                None,
+            ));
+            break;
         }
     }
     let fallback = probe_standard_hid(devices, cancel, BatterySource::CorsairHid, |d| {

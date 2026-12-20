@@ -782,3 +782,174 @@ fn steelseries_other_protocols_and_missing_pids() {
     );
     assert!(ss_parse(SsProtocol::Arctis9, &[0xAA, 0x01, 0, 0x80]).is_none());
 }
+
+#[test]
+fn corsair_legacy_ffc5_critical_and_bragi_headset_report02_and_late_replies() {
+    // Legacy Void (0A55): request is C9 64 padded to collection output_len (no 64B requirement).
+    assert_eq!(CORSAIR_LEGACY_USAGE_PAGE, 0xFFC5);
+    assert_eq!(build_corsair_legacy_request(2), vec![0xC9, 0x64]);
+    assert_eq!(&build_corsair_legacy_request(5)[..2], &[0xC9, 0x64]);
+
+    // Spec vector: 64 00 CE B1 04 -> 78% charging (mic boom bit 7 set).
+    let parsed = parse_corsair_legacy(&[0x64, 0x00, 0xCE, 0xB1, 0x04], "c:1", "Void")
+        .expect("Legacy Void spec vector");
+    assert_eq!(parsed.level, 78);
+    assert!(parsed.charging);
+    // Leading 0x00 Windows report-id byte stripped on 6-byte reply.
+    let framed = parse_corsair_legacy(&[0x00, 0x64, 0x00, 0xCE, 0xB1, 0x04], "c:1", "Void")
+        .expect("6-byte framed legacy Void");
+    assert_eq!(framed.level, 78);
+    assert!(framed.charging);
+    // Critical battery r[4] == 3 is valid discharging, boundary 0% and 100% accepted.
+    let crit = parse_corsair_legacy(&[0x64, 0x00, 0x00, 0xB1, 0x03], "c:1", "Void")
+        .expect("Legacy critical state r[4]==3");
+    assert_eq!(crit.level, 0);
+    assert!(!crit.charging);
+    let full = parse_corsair_legacy(&[0x64, 0x00, 100, 0xB1, 0x05], "c:1", "Void")
+        .expect("Legacy full charging");
+    assert_eq!(full.level, 100);
+    assert!(full.charging);
+    // Offline (r[4]==0), disconnected link codes (49/51/52), echoed C9 64, >100%, short frame rejected.
+    assert!(parse_corsair_legacy(&[0x64, 0x00, 50, 0xB1, 0x00], "c:1", "Void").is_none());
+    for link_code in [49u8, 51, 52, 0x00] {
+        assert!(
+            parse_corsair_legacy(&[0x64, 0x00, 0x00, link_code, 0x01], "c:1", "Void").is_none()
+        );
+    }
+    assert!(parse_corsair_legacy(&[0xC9, 0x64, 50, 0xB1, 0x01], "c:1", "Void").is_none());
+    assert!(parse_corsair_legacy(&[0x64, 0x00, 101, 0xB1, 0x01], "c:1", "Void").is_none());
+    assert!(parse_corsair_legacy(&[0x64, 0x00, 50, 0xB1], "c:1", "Void").is_none());
+
+    // Legacy collection selection: prefers FFC5:0001 (skips FF00 when FFC5 exists; falls back to FF00 otherwise).
+    let void_ffc5 = HidDevice {
+        path: r"\\?\hid#vid_1b1c&pid_0a55&mi_03#1".into(),
+        vid: CORSAIR_VID,
+        pid: 0x0A55,
+        usage_page: 0xFFC5,
+        usage: 0x0001,
+        input_len: 5,
+        output_len: 2,
+        feature_len: 0,
+        product: "Corsair Void Elite Wireless".into(),
+        serial: "VOID1".into(),
+        container: "C1".into(),
+        battery_caps: Vec::new(),
+    };
+    let void_ff00 = HidDevice {
+        path: r"\\?\hid#vid_1b1c&pid_0a55&mi_00#2".into(),
+        usage_page: 0xFF00,
+        ..void_ffc5.clone()
+    };
+    let pair = [void_ff00.clone(), void_ffc5];
+    let both = corsair_select_candidates(&pair);
+    assert_eq!(both.len(), 1);
+    assert_eq!(both[0].usage_page, 0xFFC5);
+    let single = [void_ff00];
+    let fallback_only = corsair_select_candidates(&single);
+    assert_eq!(fallback_only.len(), 1);
+    assert_eq!(fallback_only[0].usage_page, 0xFF00);
+
+    // Bragi headset (HS80 Max 0A97): Report ID 0x02 on 64B numbered and 65B unnumbered collections.
+    let req64 = build_bragi_headset_request(0x09, BRAGI_PROPERTY_LEVEL, 64);
+    assert_eq!(req64.len(), 64);
+    assert_eq!(&req64[..5], &[0x02, 0x09, 0x02, 0x0F, 0x00]);
+    let req65 = build_bragi_headset_request(0x09, BRAGI_PROPERTY_STATUS, 65);
+    assert_eq!(req65.len(), 65);
+    assert_eq!(&req65[..6], &[0x00, 0x02, 0x09, 0x02, 0x10, 0x00]);
+
+    // Spec vector: Rep 01 01 02 00 36 01 ... => 310 -> 31%; Charge Rep 01 01 02 00 01 00 => charging.
+    let mut rep = vec![0u8; 64];
+    rep[..6].copy_from_slice(&[0x01, 0x01, 0x02, 0x00, 0x36, 0x01]);
+    let (raw_level, level_prefix) =
+        parse_bragi_headset_value(&rep, 0x09, false).expect("HS80 Max level");
+    assert_eq!(raw_level, 310);
+    assert_eq!(bragi_level_percent(raw_level as u16), Some(31));
+    // Wrong route (0x08 expects channel 0x00), refused status (0x05/0x09), short frame rejected.
+    assert!(parse_bragi_headset_value(&rep, 0x08, false).is_none());
+    let mut refused = rep.clone();
+    refused[3] = 0x05;
+    assert!(parse_bragi_headset_value(&refused, 0x09, false).is_none());
+    refused[3] = 0x09;
+    assert!(parse_bragi_headset_value(&refused, 0x09, false).is_none());
+    assert!(parse_bragi_headset_value(&rep[..5], 0x09, false).is_none());
+
+    // 32-bit cable reply (Virtuoso XT 0A62 on route 0x08 -> channel 0x00).
+    let mut xt_rep = vec![0u8; 64];
+    xt_rep[..8].copy_from_slice(&[0x01, 0x00, 0x02, 0x00, 0xE8, 0x03, 0x00, 0x00]);
+    let (xt_raw, _) = parse_bragi_headset_value(&xt_rep, 0x08, true).expect("32-bit XT level");
+    assert_eq!(xt_raw, 1000);
+    assert_eq!(bragi_level_percent(xt_raw as u16), Some(100));
+
+    // Late-reply guard on property 0x10: duplicate of previous level reply (e.g. 0x0001 = 0.1%)
+    // must be skipped so it is not misread as charging=true (1).
+    let mut low_level_rep = vec![0u8; 64];
+    low_level_rep[..6].copy_from_slice(&[0x01, 0x01, 0x02, 0x00, 0x01, 0x00]);
+    let (_, low_prefix) =
+        parse_bragi_headset_value(&low_level_rep, 0x09, false).expect("0.1% level");
+    assert!(!is_bragi_headset_charge_reply(
+        &low_level_rep,
+        0x09,
+        &low_prefix
+    ));
+    let mut real_chg_rep = vec![0u8; 64];
+    real_chg_rep[..6].copy_from_slice(&[0x01, 0x01, 0x02, 0x00, 0x02, 0x00]);
+    assert!(is_bragi_headset_charge_reply(
+        &real_chg_rep,
+        0x09,
+        &low_prefix
+    ));
+    assert!(is_bragi_headset_charge_reply(
+        &low_level_rep,
+        0x09,
+        &level_prefix
+    ));
+
+    // End-to-end skip test via read_until_valid: late duplicate skipped, real charge reply wins.
+    let cancel = AtomicBool::new(false);
+    let mut read_buf = [0u8; 64];
+    let mut step = 0usize;
+    let len = read_until_valid(
+        &mut read_buf,
+        500,
+        6,
+        |dst, _| {
+            step += 1;
+            if step == 1 {
+                dst.copy_from_slice(&low_level_rep);
+            } else {
+                dst.copy_from_slice(&real_chg_rep);
+            }
+            Some(64)
+        },
+        |pkt| is_bragi_headset_charge_reply(pkt, 0x09, &low_prefix),
+        &cancel,
+    )
+    .expect("real charge reply after late level packet");
+    assert_eq!(step, 2);
+    let (chg_raw, _) = parse_bragi_headset_value(&read_buf[..len], 0x09, false).unwrap();
+    assert_eq!(bragi_charging_state(chg_raw as u16), Some(false));
+
+    // Interface filtering: HS80 Max (0A97) requires iface 4; HS80 Max v2 (2A1A) requires iface 3.
+    let mut hs80_max = HidDevice {
+        path: r"\\?\hid#vid_1b1c&pid_0a97&mi_03#1".into(),
+        vid: CORSAIR_VID,
+        pid: 0x0A97,
+        usage_page: 0xFF42,
+        usage: 0x0001,
+        input_len: 64,
+        output_len: 64,
+        feature_len: 0,
+        product: "Corsair HS80 Max Wireless".into(),
+        serial: String::new(),
+        container: "C2".into(),
+        battery_caps: Vec::new(),
+    };
+    assert_eq!(corsair_collection_match(&hs80_max), Err("interface"));
+    hs80_max.path = r"\\?\hid#vid_1b1c&pid_0a97&mi_04#1".into();
+    assert!(corsair_collection_match(&hs80_max).is_ok());
+
+    hs80_max.pid = 0x2A1A;
+    assert_eq!(corsair_collection_match(&hs80_max), Err("interface"));
+    hs80_max.path = r"\\?\hid#vid_1b1c&pid_2a1a&mi_03#1".into();
+    assert!(corsair_collection_match(&hs80_max).is_ok());
+}

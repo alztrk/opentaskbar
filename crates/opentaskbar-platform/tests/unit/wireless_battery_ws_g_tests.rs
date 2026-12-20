@@ -179,14 +179,17 @@ fn corsair_bragi_and_legacy() {
     status[3] = 2;
     assert_eq!(parse_corsair_bragi_charging(&status), Some(false));
     let mut legacy = vec![0u8; 64];
-    legacy[0] = 0xC9;
-    legacy[1] = 0x64;
+    legacy[0] = 0x64;
+    legacy[1] = 0x00;
     legacy[2] = 0x80 | 78; // bit 7 = mic boom flag, not battery
+    legacy[3] = 0xB1; // linked status byte
     legacy[4] = 0x01;
     let r = parse_corsair_legacy(&legacy, "corsair", "Void Elite").unwrap();
     assert_eq!(r.level, 78);
     assert!(!r.charging);
     assert!(is_corsair_interface(&desc(0x1B1C, 1, 0xFF42, 64)));
+    assert!(is_corsair_interface(&desc(0x1B1C, 0x0A55, 0xFFC5, 5)));
+    assert!(!is_corsair_interface(&desc(0x1B1C, 0x0A55, 0xFFC2, 64)));
 }
 
 #[test]

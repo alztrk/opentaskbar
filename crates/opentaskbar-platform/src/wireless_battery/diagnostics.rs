@@ -154,13 +154,7 @@ fn format_collection(d: &HidDevice) -> String {
                         .ok_or("pid_or_interface")
                 }),
         ),
-        CORSAIR_VID => probe(
-            "Corsair",
-            wireless.and(check(
-                matches!(page, BRAGI_USAGE_PAGE | CORSAIR_LEGACY_USAGE_PAGE),
-                io64,
-            )),
-        ),
+        CORSAIR_VID => probe("Corsair", wireless.and(corsair_collection_match(d))),
         HP_HYPERX_VID | KINGSTON_HYPERX_VID => probe(
             "HyperX",
             wireless.and(
@@ -451,5 +445,26 @@ mod tests {
         d.input_len = 64;
         d.output_len = 64;
         assert!(format_collection(&d).contains("HyperX=skip(pid)"));
+    }
+
+    #[test]
+    fn corsair_diagnostics_matches_ffc5_legacy_and_bragi_headset_interfaces() {
+        let mut d = receiver(0xFFC5, 0, 5, 2);
+        d.vid = CORSAIR_VID;
+        d.pid = 0x0A55;
+        d.usage = 0x0001;
+        assert!(format_collection(&d).contains("Corsair=match(ffc5+length)"));
+        d.usage_page = 0xFFC2;
+        assert!(format_collection(&d).contains("Corsair=skip(usage_page_or_usage)"));
+
+        d.pid = 0x0A97;
+        d.usage_page = 0xFF42;
+        d.usage = 0x0001;
+        d.input_len = 64;
+        d.output_len = 64;
+        d.path = r"\\?\hid#vid_1b1c&pid_0a97&mi_03#1".into();
+        assert!(format_collection(&d).contains("Corsair=skip(interface)"));
+        d.path = r"\\?\hid#vid_1b1c&pid_0a97&mi_04#1".into();
+        assert!(format_collection(&d).contains("Corsair=match(bragi_headset+length)"));
     }
 }
