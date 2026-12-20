@@ -1833,17 +1833,9 @@ impl DockState {
             }),
             std::sync::Arc::new(crate::dock::notify_widget_data_ready),
         );
-        // A dock without widgets leaves telemetry polling to the main dock.
-        if !super::visual::dock_renders_no_widgets_for_monitor(
-            light_strip,
-            is_secondary,
-            settings.secondary_widgets,
-            &settings,
-            &all_monitors,
-            &monitor.device_name,
-        ) {
-            widget_runtime.tick(&settings);
-        }
+        // Widget telemetry is polled once, by `refresh_widgets` right before the
+        // first frame is laid out; a dock without widgets leaves polling to the
+        // main dock. Ticking here as well would run the poll path twice.
         let dynamic_island = if !is_secondary {
             // SAFETY: the runtime is boxed (stable address), owned by this `DockState`
             // next to the manager, which is declared (and therefore dropped) first; both
