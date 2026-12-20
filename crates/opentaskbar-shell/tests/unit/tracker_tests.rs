@@ -496,3 +496,41 @@ fn aumid_memo_survives_a_transient_property_store_failure() {
     cache.end_pass();
     assert!(cache.window_ids.is_empty());
 }
+
+#[test]
+fn aumid_property_read_is_skipped_while_the_memo_is_fresh() {
+    let mut cache = SnapshotCache::new();
+    let pass = |cache: &mut SnapshotCache, pid: u32, property: Option<&str>| {
+        cache.begin_pass();
+        let aumid =
+            cache.resolve_window_aumid(1, pid, property.map(str::to_owned), "process".to_owned());
+        cache.end_pass();
+        aumid
+    };
+    assert_eq!(pass(&mut cache, 7, Some("App.Id")), "App.Id");
+
+    // The memo is usable on every pass inside the refresh bound...
+    let mut fresh_passes = 0;
+    loop {
+        cache.begin_pass();
+        let still_fresh = cache.window_aumid(1, 7).is_some();
+        // Keep the window alive in this pass, as the real pass does.
+        let _ = cache.resolve_window_aumid(1, 7, None, "process".to_owned());
+        cache.end_pass();
+        if !still_fresh {
+            break;
+        }
+        fresh_passes += 1;
+    }
+    // ...and expires exactly at the bound.
+    assert_eq!(fresh_passes, WINDOW_AUMID_REFRESH_PASSES as i32 - 1);
+
+    // A recycled handle never reuses the memo, and a new read starts a new bound.
+    cache.begin_pass();
+    assert_eq!(cache.window_aumid(1, 8), None);
+    cache.end_pass();
+    assert_eq!(pass(&mut cache, 7, Some("New.Id")), "New.Id");
+    cache.begin_pass();
+    assert_eq!(cache.window_aumid(1, 7), Some("New.Id"));
+    cache.end_pass();
+}

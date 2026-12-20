@@ -270,8 +270,17 @@ struct SnapshotCache {
 struct WindowIdEntry {
     pid: u32,
     aumid: String,
+    /// Pass in which the property store was last read successfully (0 = never).
+    /// A fresh entry lets later passes skip the COM read entirely.
+    property_read: u64,
     pass: u64,
 }
+
+/// Passes a successfully read window AUMID stays usable before the property
+/// store is queried again. At the ~750 ms snapshot cadence this is ~30 s: an
+/// in-place AUMID change is picked up within that bound, while an unchanged
+/// desktop skips nearly every property read.
+const WINDOW_AUMID_REFRESH_PASSES: u64 = 40;
 
 /// A fresh read wins; otherwise the remembered AUMID stands, as long as the
 /// window is still owned by the process it was read from.
@@ -283,6 +292,17 @@ fn merge_aumid(fresh: Option<String>, memo: Option<(u32, &str)>, live_pid: u32) 
 }
 
 impl SnapshotCache {
+    /// A window's AUMID while its property-store read is still fresh and the
+    /// handle is still owned by the same process. Callers use it to skip the
+    /// COM property read; a `None` means "read it now".
+    fn window_aumid(&self, hwnd: usize, pid: u32) -> Option<&str> {
+        let entry = self.window_ids.get(&hwnd)?;
+        (entry.pid == pid
+            && entry.property_read != 0
+            && self.pass.saturating_sub(entry.property_read) < WINDOW_AUMID_REFRESH_PASSES)
+            .then_some(entry.aumid.as_str())
+    }
+
     /// The AUMID of a window in this pass: its property store, else what an
     /// earlier pass resolved, else the hosting process's AUMID.
     fn resolve_window_aumid(
@@ -292,15 +312,19 @@ impl SnapshotCache {
         property: Option<String>,
         process: String,
     ) -> String {
-        let memo = self
-            .window_ids
-            .get(&hwnd)
-            .map(|entry| (entry.pid, entry.aumid.as_str()));
+        let previous = self.window_ids.get(&hwnd);
+        let memo = previous.map(|entry| (entry.pid, entry.aumid.as_str()));
+        let property_read = if property.is_some() {
+            self.pass
+        } else {
+            previous.map_or(0, |entry| entry.property_read)
+        };
         let aumid = merge_aumid(property, memo, pid).unwrap_or(process);
         if !aumid.is_empty() {
             let entry = WindowIdEntry {
                 pid,
                 aumid: aumid.clone(),
+                property_read,
                 pass: self.pass,
             };
             self.window_ids.insert(hwnd, entry);
@@ -639,7 +663,13 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         if pid == 0 || pid == ctx.self_pid {
             return 1;
         }
-        let property_id = ctx.has_com.then(|| window_aumid(hwnd)).flatten();
+        // Skip the COM property read while the memoized AUMID is fresh; the
+        // memo is re-read every WINDOW_AUMID_REFRESH_PASSES at the latest.
+        let property_id = if ctx.has_com && ctx.cache.window_aumid(hwnd as usize, pid).is_none() {
+            window_aumid(hwnd)
+        } else {
+            None
+        };
         let owner = cached_process_info(&mut *ctx.cache, pid, hwnd).unwrap_or_default();
         if is_shell_noise(&owner.exe_path) {
             return 1;
