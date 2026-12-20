@@ -625,22 +625,22 @@ const HIGH_VISIBILITY: &[&str] = &[
 /// each translated catalog (units, placeholders, format examples, product names).
 // Mirrored in `crates/opentaskbar-core/tests/i18n_parity.rs`; keep both in sync.
 const ENGLISH_IDENTICAL_BUDGET: [(&str, usize); 14] = [
-    // Includes 70 temporary wireless battery translations outside Turkish.
+    // Includes 76 temporary wireless battery translations outside Turkish.
     // Lower these exact counts when the localized strings land.
-    ("de-DE", 176),
-    ("es-ES", 154),
-    ("fr-FR", 182),
-    ("it-IT", 175),
-    ("ja-JP", 130),
-    ("ko-KR", 130),
-    ("nl-NL", 197),
-    ("pl-PL", 154),
-    ("pt-BR", 172),
-    ("ru-RU", 121),
+    ("de-DE", 182),
+    ("es-ES", 160),
+    ("fr-FR", 188),
+    ("it-IT", 181),
+    ("ja-JP", 136),
+    ("ko-KR", 136),
+    ("nl-NL", 203),
+    ("pl-PL", 160),
+    ("pt-BR", 178),
+    ("ru-RU", 127),
     ("tr-TR", 45),
-    ("uk-UA", 123),
-    ("zh-CN", 120),
-    ("zh-TW", 115),
+    ("uk-UA", 129),
+    ("zh-CN", 126),
+    ("zh-TW", 121),
 ];
 
 /// Nested catalog: category → key → value.
