@@ -995,6 +995,72 @@ mod imp {
         }};
     }
 
+    /// Generation tracking for one host: the shared device generation it was
+    /// built from and the generation whose refresh was already attempted.
+    /// Bounded - a failed refresh is not retried until the generation changes
+    /// again, while a later device replacement is never ignored.
+    pub(super) struct GenerationGuard {
+        generation: u64,
+        attempted: Option<u64>,
+    }
+
+    impl GenerationGuard {
+        pub(super) fn new(generation: u64) -> Self {
+            Self {
+                generation,
+                attempted: None,
+            }
+        }
+        pub(super) fn is_stale(&self, current: u64) -> bool {
+            self.generation != current
+        }
+        pub(super) fn needs_refresh(&self, current: u64) -> bool {
+            self.is_stale(current) && self.attempted != Some(current)
+        }
+        pub(super) fn mark_attempt(&mut self, current: u64) {
+            self.attempted = Some(current);
+        }
+        pub(super) fn mark_recovered(&mut self, current: u64) {
+            self.generation = current;
+            self.attempted = None;
+        }
+    }
+
+    /// Bounded retry spacing for a failed rebuild: never every frame, and
+    /// never permanent - a broken surface is retried with growing backoff.
+    pub(super) struct SurfaceRetry {
+        failures: u32,
+        wait: u32,
+    }
+
+    impl SurfaceRetry {
+        /// Frames waited after the first failure, multiplied by the failure count.
+        pub(super) const BACKOFF_FRAMES: u32 = 30;
+        const MAX_FAILURES: u32 = 5;
+
+        pub(super) fn new() -> Self {
+            Self {
+                failures: 0,
+                wait: 0,
+            }
+        }
+        /// Whether a rebuild may run now; consumes one frame of the backoff.
+        pub(super) fn ready(&mut self) -> bool {
+            if self.wait == 0 {
+                return true;
+            }
+            self.wait -= 1;
+            false
+        }
+        pub(super) fn on_failure(&mut self) {
+            self.failures = (self.failures + 1).min(Self::MAX_FAILURES);
+            self.wait = Self::BACKOFF_FRAMES * self.failures;
+        }
+        pub(super) fn on_success(&mut self) {
+            *self = Self::new();
+        }
+    }
+
     /// Live `Windows.UI.Composition` Clear Crystal glass host bound to one HWND.
     pub struct SpatialGlassHost {
         // Declared in reverse dependency order (leaves -> root -> target -> compositor)
@@ -1012,6 +1078,10 @@ mod imp {
         compositor: Compositor,
         _d2d_device: ID2D1Device,
         config: SpatialGlassConfig,
+        /// Shared device generation this host's graphics device belongs to.
+        generation: GenerationGuard,
+        /// Bounded retry state for a failed effect-brush rebuild.
+        brush_retry: SurfaceRetry,
         /// Effect-graph inputs of `config` when the graph was last built.
         effect_key: Option<super::EffectGraphKey>,
         brush_dirty: bool,
@@ -1164,6 +1234,8 @@ mod imp {
                 compositor,
                 _d2d_device: d2d_device,
                 config,
+                generation: GenerationGuard::new(super::graphics_generation()),
+                brush_retry: SurfaceRetry::new(),
                 effect_key: None,
                 brush_dirty: true,
                 last_dpi: 1.0,
@@ -1235,6 +1307,46 @@ mod imp {
                 self.last_light_intensity = 1.0;
                 let _ = self.point_light.SetIntensity(1.0);
                 self.dirty.set(true);
+            }
+        }
+
+        /// Moves the host onto the current shared graphics generation after the
+        /// device pair was replaced (GPU recovery). Only device-bound resources
+        /// are renewed: the composition graphics device and every drawing
+        /// surface. Compositor objects (visuals, brushes, effect graph) do not
+        /// belong to a D3D generation and are kept. Bounded to one attempt per
+        /// generation; the old surfaces are replaced by the next sync.
+        fn refresh_generation(&mut self) {
+            let current = super::graphics_generation();
+            if !self.generation.needs_refresh(current) {
+                return;
+            }
+            self.generation.mark_attempt(current);
+            let prepared = (|| -> WinResult<(ID2D1Device, CompositionGraphicsDevice)> {
+                let (_, d2d) = super::shared_d2d_resources()?;
+                let interop: ICompositorInterop = self.compositor.cast()?;
+                let gfx = unsafe { interop.CreateGraphicsDevice(&d2d)? };
+                Ok((d2d, gfx))
+            })();
+            match prepared {
+                Ok((d2d, gfx)) => {
+                    // The host's reference to the old device is dropped here; the
+                    // old drawing surfaces keep it alive until the next sync
+                    // replaces them, so nothing closed is still in use.
+                    let _old = std::mem::replace(&mut self.gfx_device, gfx);
+                    self._d2d_device = d2d;
+                    self.generation.mark_recovered(current);
+                    self.primary.invalidate_surfaces();
+                    if let Some(secondary) = &mut self.secondary {
+                        secondary.invalidate_surfaces();
+                    }
+                    opentaskbar_core::log::info(format!(
+                        "glass host refreshed for graphics generation {current}"
+                    ));
+                }
+                Err(error) => opentaskbar_core::log::warn(format!(
+                    "glass host generation refresh failed: {error}"
+                )),
             }
         }
 
@@ -1390,13 +1502,18 @@ mod imp {
             if !self.config.enabled {
                 return;
             }
+            self.refresh_generation();
             if self.brush_dirty {
+                if !self.brush_retry.ready() {
+                    return;
+                }
                 if let Err(error) = self.rebuild_glass_brush() {
-                    // Retried on the next config change rather than every frame.
-                    self.brush_dirty = false;
+                    // Kept dirty: retried after the bounded backoff, not suppressed.
+                    self.brush_retry.on_failure();
                     opentaskbar_core::log::warn(format!("glass brush rebuild failed: {error}"));
                     return;
                 }
+                self.brush_retry.on_success();
                 self.dirty.set(true);
             }
             self.primary
@@ -1554,6 +1671,8 @@ mod imp {
         /// Last successfully committed clip geometry (`w, h, radius, top_flush`).
         last_geom: Option<(u32, u32, u32, bool)>,
         surface_key: Option<SurfaceKey>,
+        /// Bounded retry state for a failed surface rebuild.
+        retry: SurfaceRetry,
         config: SpatialGlassConfig,
         closed: bool,
     }
@@ -1674,6 +1793,7 @@ mod imp {
                 last_geom: None,
                 last_layout: None,
                 surface_key: None,
+                retry: SurfaceRetry::new(),
                 config,
                 closed: false,
             })
@@ -1729,7 +1849,15 @@ mod imp {
                 || previous.pointer_light != config.pointer_light
             {
                 self.surface_key = None;
+                self.retry = SurfaceRetry::new();
             }
+        }
+
+        /// Forces the next sync to rebuild every drawing surface on the
+        /// (possibly new) composition graphics device.
+        fn invalidate_surfaces(&mut self) {
+            self.surface_key = None;
+            self.retry = SurfaceRetry::new();
         }
 
         fn bind(&self, effect: Option<&CompositionEffectBrush>) -> WinResult<()> {
@@ -1825,14 +1953,19 @@ mod imp {
             if self.apply_geometry(rw, rh, rr).is_err() {
                 return;
             }
-            if self.surface_key != Some(key) && (!animating || self.surface_key.is_none()) {
+            if self.surface_key != Some(key)
+                && (!animating || self.surface_key.is_none())
+                && self.retry.ready()
+            {
                 match self.rebuild_geometry_surfaces(compositor, gfx, rw, rh, rr, dpi) {
-                    Ok(()) => self.surface_key = Some(key),
-                    Err(error) => {
-                        // Keep the previous surfaces but do not retry this exact
-                        // geometry every frame; the next geometry or config
-                        // change retries (same policy as the effect brush).
+                    Ok(()) => {
                         self.surface_key = Some(key);
+                        self.retry.on_success();
+                    }
+                    Err(error) => {
+                        // Keep the previous surfaces and retry with backoff:
+                        // neither every frame nor suppressed forever.
+                        self.retry.on_failure();
                         opentaskbar_core::log::warn(format!(
                             "glass surface rebuild failed: {error}"
                         ));

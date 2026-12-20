@@ -262,6 +262,8 @@ impl DockState {
         let tray_rect = tray_span.map(to_pixels);
         let glass_animating = self.is_animating() || self.resize_drag.is_some();
         if let Some(glass) = &mut self.spatial_glass {
+            #[cfg(nui_counters)]
+            let material_started = std::time::Instant::now();
             glass.sync_rects(
                 apps_rect,
                 tray_rect,
@@ -269,6 +271,8 @@ impl DockState {
                 (hide_x_px, hide_y_px),
                 glass_animating,
             );
+            #[cfg(nui_counters)]
+            crate::dock::dcomp::counters::record_material_update(material_started.elapsed());
             // The hover light only moves composition properties (offset +
             // intensity); the sheen surface itself is never re-rasterized.
             self.glass_light.apply(glass);

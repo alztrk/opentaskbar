@@ -143,7 +143,87 @@ pub(crate) fn reset() {
 pub(crate) fn log_snapshot(stage: &str) {
     let counters = snapshot();
     opentaskbar_core::log::info(format!("NUI counters {stage}: {counters:?}"));
+    latency::log_material_latency();
 }
+
+/// Microsecond histogram of the dock's material update (glass sync), kept in
+/// the opt-in diagnostic build only. It answers "how long does one material
+/// update take" - not end-to-end input-to-present latency.
+#[cfg(any(test, nui_counters))]
+mod latency {
+    /// 1 µs buckets for 0..=4095 µs; the last bucket means ">= 4096 µs".
+    #[cfg(nui_counters)]
+    const BUCKETS: usize = 4097;
+
+    #[cfg(nui_counters)]
+    thread_local! {
+        static MATERIAL_US: std::cell::RefCell<[u32; BUCKETS]> =
+            const { std::cell::RefCell::new([0; BUCKETS]) };
+    }
+
+    #[cfg(nui_counters)]
+    pub(crate) fn record_material_update(elapsed: std::time::Duration) {
+        let us = (elapsed.as_micros().min((BUCKETS - 1) as u128)) as usize;
+        MATERIAL_US.with(|histogram| histogram.borrow_mut()[us] += 1);
+    }
+
+    /// Percentile in µs from a bucket histogram (`counts[us]` = occurrences).
+    fn percentiles(counts: &[u32], q: f64) -> usize {
+        let total: u64 = counts.iter().map(|&c| u64::from(c)).sum();
+        if total == 0 {
+            return 0;
+        }
+        let target = ((total as f64) * q).ceil().max(1.0) as u64;
+        let mut seen = 0u64;
+        for (us, &count) in counts.iter().enumerate() {
+            seen += u64::from(count);
+            if seen >= target {
+                return us;
+            }
+        }
+        counts.len().saturating_sub(1)
+    }
+
+    #[cfg(nui_counters)]
+    pub(super) fn log_material_latency() {
+        MATERIAL_US.with(|histogram| {
+            let histogram = histogram.borrow();
+            let total: u64 = histogram.iter().map(|&c| u64::from(c)).sum();
+            if total == 0 {
+                return;
+            }
+            let over_1ms: u64 = histogram[1000..].iter().map(|&c| u64::from(c)).sum();
+            opentaskbar_core::log::info(format!(
+                "NUI material latency us: n={total} p50={} p95={} p99={} max={} over_1ms={over_1ms}",
+                percentiles(&histogram[..], 0.50),
+                percentiles(&histogram[..], 0.95),
+                percentiles(&histogram[..], 0.99),
+                percentiles(&histogram[..], 1.0),
+            ));
+        });
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::percentiles;
+
+        #[test]
+        fn percentiles_follow_the_histogram() {
+            assert_eq!(percentiles(&[], 0.5), 0);
+            assert_eq!(percentiles(&[0, 0, 0], 0.99), 0, "empty histogram");
+            // 1 sample at 0 µs, 2 samples at 2 µs, 1 sample at 10 µs.
+            let counts = [1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1];
+            assert_eq!(percentiles(&counts, 0.25), 0);
+            assert_eq!(percentiles(&counts, 0.50), 2);
+            assert_eq!(percentiles(&counts, 0.75), 2);
+            assert_eq!(percentiles(&counts, 0.99), 10);
+            assert_eq!(percentiles(&counts, 1.0), 10);
+        }
+    }
+}
+
+#[cfg(nui_counters)]
+pub(crate) use latency::record_material_update;
 
 #[cfg(any(test, nui_counters))]
 mod tests {
