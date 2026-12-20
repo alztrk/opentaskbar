@@ -10,6 +10,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use crate::wireless_battery::vendors::*;
+pub mod akko_rongyuan;
 pub mod aula;
 pub mod beitong;
 pub mod bigbigwon;
@@ -181,6 +182,7 @@ pub fn is_phase2_reserved_collection(device: &HidDevice) -> bool {
         || aula::is_aula_reserved_device(device)
         || mchose::is_mchose_kb_reserved_device(device)
         || vgn_atk::is_vgn_atk_reserved_device(device)
+        || akko_rongyuan::is_akko_rongyuan_reserved_device(device)
 }
 
 /// Probes Phase 2 controller families (called from `probe_gamepad_hid`).
@@ -235,6 +237,7 @@ pub(crate) fn probe_phase2_keyboards(
     result.extend(aula::probe_aula(devices, cancel, budget, seen));
     result.extend(mchose::probe_mchose_keyboards(devices, cancel, budget, seen));
     result.extend(vgn_atk::probe_vgn_atk(devices, cancel, budget, seen));
+    result.extend(akko_rongyuan::probe_akko_rongyuan(devices, cancel, budget, seen));
     result
 }
 
@@ -257,4 +260,5 @@ pub fn append_phase2_diagnostics(
     aula::format_diagnostics(device, probe);
     mchose::format_diagnostics(device, probe);
     vgn_atk::format_diagnostics(device, probe);
+    akko_rongyuan::format_diagnostics(device, probe);
 }
