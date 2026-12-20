@@ -441,13 +441,16 @@ pub fn rank_processes_by_cpu<S: std::hash::BuildHasher>(
 }
 
 /// Display name of a process image: its file name without the `.exe` extension.
-pub fn process_name_from_path(path: &str) -> String {
+fn process_name_slice(path: &str) -> &str {
     path.rsplit(['\\', '/'])
         .next()
         .unwrap_or(path)
         .trim_end_matches(".exe")
         .trim_end_matches(".EXE")
-        .to_owned()
+}
+
+pub fn process_name_from_path(path: &str) -> String {
+    process_name_slice(path).to_owned()
 }
 
 /// Full image path of process `pid`, when this user may query it.
@@ -496,7 +499,7 @@ pub fn sample_processes() -> Vec<TopProcess> {
 pub fn sample_processes_with_gpu<S: std::hash::BuildHasher>(
     gpu: Option<&HashMap<u32, f32, S>>,
 ) -> Vec<TopProcess> {
-    let mut pids = vec![0u32; 1024];
+    let mut pids = [0u32; 1024];
     let mut needed = 0u32;
     if unsafe {
         EnumProcesses(
@@ -526,9 +529,17 @@ pub fn sample_processes_with_gpu<S: std::hash::BuildHasher>(
             let mut pmc: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
             pmc.cb = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
             let got_mem = GetProcessMemoryInfo(h, &mut pmc, pmc.cb) != 0;
+            if !got_mem {
+                let _ = CloseHandle(h);
+                continue;
+            }
             let mut len = path_buf.len() as u32;
             let got_name =
                 QueryFullProcessImageNameW(h, 0, path_buf.as_mut_ptr(), &mut len) != 0 && len > 0;
+            if !got_name {
+                let _ = CloseHandle(h);
+                continue;
+            }
             let zero = FILETIME {
                 dwLowDateTime: 0,
                 dwHighDateTime: 0,
@@ -541,21 +552,23 @@ pub fn sample_processes_with_gpu<S: std::hash::BuildHasher>(
                     0
                 };
             let _ = CloseHandle(h);
-            if got_mem && got_name {
-                let full = String::from_utf16_lossy(&path_buf[..len as usize]);
-                let name = process_name_from_path(&full);
-                if !name.is_empty() {
-                    let entry = merged.entry(name).or_insert((None, 0, 0, None));
-                    if entry.0.is_none() && !full.is_empty() {
-                        entry.0 = Some(full);
-                    }
-                    entry.1 += pmc.WorkingSetSize as u64;
-                    entry.2 = entry.2.saturating_add(cpu_time);
-                    entry.3 = match (entry.3, gpu_percent) {
-                        (Some(total), Some(share)) => Some((total + share).min(100.0)),
-                        (total, share) => total.or(share),
-                    };
+            let full = String::from_utf16_lossy(&path_buf[..len as usize]);
+            let name = process_name_slice(&full);
+            if !name.is_empty() {
+                let entry = if let Some(existing) = merged.get_mut(name) {
+                    existing
+                } else {
+                    merged.entry(name.to_owned()).or_insert((None, 0, 0, None))
+                };
+                if entry.0.is_none() && !full.is_empty() {
+                    entry.0 = Some(full);
                 }
+                entry.1 += pmc.WorkingSetSize as u64;
+                entry.2 = entry.2.saturating_add(cpu_time);
+                entry.3 = match (entry.3, gpu_percent) {
+                    (Some(total), Some(share)) => Some((total + share).min(100.0)),
+                    (total, share) => total.or(share),
+                };
             }
         }
     }
