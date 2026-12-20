@@ -1,7 +1,7 @@
 //! Phase 2 wireless keyboard and controller protocol registry and shared helpers.
 //!
-//! Each vendor family lives in its own module under `vendors/phase2/` so shared files
-//! (`vendors.rs`, `probes.rs`, `diagnostics.rs`) stay minimal and conflict-free.
+//! Each vendor family lives in its own module under endors/phase2/ so shared files
+//! (endors.rs, probes.rs, diagnostics.rs) stay minimal and conflict-free.
 
 #![allow(clippy::cast_lossless)]
 
@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use crate::wireless_battery::vendors::*;
 
+pub mod eightbitdo;
 pub mod keychron;
 
 // ---------------------------------------------------------------------------
@@ -137,13 +138,17 @@ pub fn is_phase2_reserved_collection(device: &HidDevice) -> bool {
 /// Respects `policy.listen_only` (only strictly passive controller protocols run when
 /// `listen_only` is enabled), `policy.is_vid_disabled`, `seen`, and `budget`.
 pub(crate) fn probe_phase2_controllers(
-    _devices: &[HidDevice],
-    _cancel: &AtomicBool,
-    _policy: &ProbePolicy,
-    _budget: &Budget,
-    _seen: &mut HashSet<String>,
+    devices: &[HidDevice],
+    cancel: &AtomicBool,
+    policy: &ProbePolicy,
+    budget: &Budget,
+    seen: &mut HashSet<String>,
 ) -> Vec<WirelessReading> {
-    Vec::new()
+    let mut result = Vec::new();
+    result.extend(eightbitdo::probe_eightbitdo(
+        devices, cancel, policy, budget, seen,
+    ));
+    result
 }
 
 /// Probes Phase 2 keyboard and multi-device families (called from `probe_keyboard_24g`).
@@ -166,4 +171,5 @@ pub fn append_phase2_diagnostics(
     probe: &mut dyn FnMut(&str, Result<&str, &str>),
 ) {
     keychron::format_diagnostics(device, probe);
+    eightbitdo::format_diagnostics(device, probe);
 }
