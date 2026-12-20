@@ -10,6 +10,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use crate::wireless_battery::vendors::*;
+pub mod aula;
 pub mod beitong;
 pub mod bigbigwon;
 pub mod eightbitdo;
@@ -175,6 +176,7 @@ pub(crate) fn sleep_capped(ms: u32, budget: &Budget, cancel: &AtomicBool) -> boo
 pub fn is_phase2_reserved_collection(device: &HidDevice) -> bool {
     keychron::is_keychron_reserved_device(device)
         || sonix::is_sonix_reserved_device(device)
+        || aula::is_aula_reserved_device(device)
 }
 
 /// Probes Phase 2 controller families (called from `probe_gamepad_hid`).
@@ -226,6 +228,7 @@ pub(crate) fn probe_phase2_keyboards(
     let mut result = Vec::new();
     result.extend(keychron::probe_keychron(devices, cancel, budget, seen));
     result.extend(sonix::probe_sonix(devices, cancel, budget, seen));
+    result.extend(aula::probe_aula(devices, cancel, budget, seen));
     result
 }
 
@@ -245,4 +248,5 @@ pub fn append_phase2_diagnostics(
     nvidia_shield::format_diagnostics(device, probe);
     steam::format_diagnostics(device, probe);
     sonix::format_diagnostics(device, probe);
+    aula::format_diagnostics(device, probe);
 }
