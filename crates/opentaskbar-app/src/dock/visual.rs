@@ -2276,40 +2276,24 @@ impl DockState {
         let bd_alpha = paint.bd_alpha;
         let user_bd = paint.user_bd;
         let pill_bg = paint.pill_bg;
-        // Redraw the existing pill surfaces in place when the geometry did not
-        // change; only a first build or a size change allocates new GPU
-        // surfaces. The paint code is identical in both paths (`PillPaint`).
-        let build_pill = |existing: Option<&PillNodes>| -> Option<PillNodes> {
-            let radius_px = radius * dpi;
-            let pill_h_px = pill_h * dpi;
-            let bg = (pill_bg.0, pill_bg.1, pill_bg.2, bg_alpha);
-            let border = (user_bd.0, user_bd.1, user_bd.2, bd_alpha);
-            let thickness = self.settings.dock_border_thickness.clamp(0.0, 8.0) as f32;
-            let flat = true_black
-                || snapshot.effective_background == SurfaceBackground::Solid
-                || self.settings.glass_rim_style == GlassRimStyle::None;
-            if let Some(existing) = existing
-                && self
-                    .dcomp
-                    .redraw_pill_nodes(
-                        existing, radius_px, pill_h_px, bg, border, dpi, thickness, flat,
-                    )
-                    .unwrap_or(false)
-            {
-                return None;
-            }
-            self.dcomp
-                .create_pill_nodes(radius_px, pill_h_px, bg, border, dpi, thickness, flat)
-                .ok()
+        let create_pill = || {
+            self.dcomp.create_pill_nodes(
+                radius * dpi,
+                pill_h * dpi,
+                (pill_bg.0, pill_bg.1, pill_bg.2, bg_alpha),
+                (user_bd.0, user_bd.1, user_bd.2, bd_alpha),
+                dpi,
+                self.settings.dock_border_thickness.clamp(0.0, 8.0) as f32,
+                true_black
+                    || snapshot.effective_background == SurfaceBackground::Solid
+                    || self.settings.glass_rim_style == GlassRimStyle::None,
+            )
         };
-        if let Some(pill) = build_pill(Some(&self.pill)) {
+        if let Ok(pill) = create_pill() {
             self.pill = pill;
         }
         self.pill_tray = if self.settings.dock_shell_style == DockShellStyle::SplitIslands {
-            match build_pill(self.pill_tray.as_ref()) {
-                Some(pill) => Some(pill),
-                None => self.pill_tray.take(),
-            }
+            create_pill().ok()
         } else {
             None
         };
@@ -2526,11 +2510,8 @@ impl DockState {
             sv.bound_dot_state = 255;
             sv.badge_count = 0;
         }
-        // The folder fallback is a fixed system icon: create its surface once
-        // instead of re-uploading it on every theme-transition frame.
-        if self.folder_fallback_surf.is_none()
-            && let Some(surf) = icon_cache::extract_default_folder_icon()
-                .and_then(|raw| self.dcomp.create_app_icon_surface(&raw).ok())
+        if let Some(surf) = icon_cache::extract_default_folder_icon()
+            .and_then(|raw| self.dcomp.create_app_icon_surface(&raw).ok())
         {
             self.folder_fallback_surf = Some(surf);
         }
