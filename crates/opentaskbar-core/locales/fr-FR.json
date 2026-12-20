@@ -1690,7 +1690,7 @@
     "WirelessBatteryDetailSleeping": "Appareil en veille",
     "WirelessBatteryEarbudCase": "Boîtier",
     "WirelessBatteryEarbudLeft": "Gauche",
-    "WirelessBatteryEarbudRight": "Droite",
+    "WirelessBatteryEarbudRight": "Droit",
     "WirelessBatteryEmptyState": "Aucun appareil connecté",
     "WirelessBatteryEtaDays": "~{0} j",
     "WirelessBatteryEtaDaysHours": "~{0} j {1} h",
