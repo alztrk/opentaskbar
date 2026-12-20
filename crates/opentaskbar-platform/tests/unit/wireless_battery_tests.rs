@@ -579,3 +579,206 @@ fn read_until_valid_skips_unrelated_packets_within_bounds() {
     );
     assert_eq!(cancelled_reads, 0);
 }
+
+#[test]
+fn steelseries_other_protocols_and_missing_pids() {
+    // Missing PIDs mapped to the right protocols; wrong Nova 3P/3X PIDs (2266/226A) removed.
+    assert_eq!(ss_protocol_for_pid(0x225D), Some(SsProtocol::NovaPro));
+    for pid in [0x2290, 0x2244, 0x2270] {
+        assert_eq!(ss_protocol_for_pid(pid), Some(SsProtocol::NovaProOmni));
+    }
+    for pid in [0x12F0, 0x12F2, 0x12F6] {
+        assert_eq!(ss_protocol_for_pid(pid), Some(SsProtocol::Nova4));
+    }
+    for pid in [0x2253, 0x2269, 0x226D] {
+        assert_eq!(ss_protocol_for_pid(pid), Some(SsProtocol::Nova5));
+    }
+    assert_eq!(ss_protocol_for_pid(0x2266), None);
+    assert_eq!(ss_protocol_for_pid(0x226A), None);
+    for pid in [0x230A, 0x2317] {
+        assert_eq!(ss_protocol_for_pid(pid), Some(SsProtocol::GameBuds));
+    }
+    for pid in [0x227A, 0x22A4] {
+        assert_eq!(ss_protocol_for_pid(pid), Some(SsProtocol::Nova7));
+    }
+    for pid in [
+        0x22A1, 0x229E, 0x22AD, 0x22A5, 0x22A9, 0x22A7, 0x2298, 0x22AB,
+    ] {
+        assert_eq!(ss_protocol_for_pid(pid), Some(SsProtocol::NovaDirect));
+    }
+    assert_eq!(ss_protocol_for_pid(0x1252), Some(SsProtocol::ArctisLegacy));
+    for pid in [0x12B3, 0x12B6, 0x12D5, 0x12D7] {
+        assert_eq!(ss_protocol_for_pid(pid), Some(SsProtocol::Arctis1));
+    }
+    assert_eq!(ss_protocol_for_pid(0x12C4), Some(SsProtocol::Arctis9));
+
+    // Nova Pro Omni / Elite (01 B0): 99 -> 100%, spare 0 -> None, spare 1..=100 direct %
+    assert_eq!(
+        &ss_build_request(SsProtocol::NovaProOmni, 64, false)[..2],
+        &[0x01, 0xB0]
+    );
+    let mut omni = vec![0u8; 64];
+    omni[0] = 0x01;
+    omni[1] = 0xB0;
+    omni[6] = 99;
+    omni[7] = 85;
+    omni[14] = 0x08;
+    omni[15] = 0x08;
+    let p = ss_parse(SsProtocol::NovaProOmni, &omni).expect("Nova Pro Omni online");
+    assert!(p.connected && !p.charging);
+    assert_eq!((p.level * 100.0).round() as i32, 100);
+    assert_eq!(p.spare.map(|s| (s * 100.0).round() as i32), Some(85));
+    omni[6] = 0;
+    omni[7] = 0;
+    omni[15] = 0x02;
+    let chg = ss_parse(SsProtocol::NovaProOmni, &omni).expect("Omni charging at 0% empty spare");
+    assert!(chg.connected && chg.charging);
+    assert_eq!((chg.level * 100.0).round() as i32, 0);
+    assert_eq!(chg.spare, None);
+    omni[15] = 0x01;
+    omni[7] = 100;
+    let off = ss_parse(SsProtocol::NovaProOmni, &omni).expect("Omni offline + full spare");
+    assert!(!off.connected);
+    assert_eq!(off.spare, Some(1.0));
+    assert!(ss_parse(SsProtocol::NovaProOmni, &omni[..15]).is_none());
+    omni[0] = 0x06;
+    assert!(ss_parse(SsProtocol::NovaProOmni, &omni).is_none());
+
+    // Nova 4 / 4X (00 B0): r[1]==03 online, r[2] 0..4, r[3] charging; cable 12F0 dedups with 12F2
+    let mut n4 = vec![0u8; 7];
+    n4[0] = 0xB0;
+    n4[1] = 0x03;
+    n4[2] = 4;
+    n4[3] = 0x01;
+    let p = ss_parse(SsProtocol::Nova4, &n4).expect("Nova 4 charging 100%");
+    assert!(p.connected && p.charging);
+    assert_eq!((p.level * 100.0).round() as i32, 100);
+    n4[1] = 0x01;
+    assert!(!ss_parse(SsProtocol::Nova4, &n4).unwrap().connected);
+    n4[1] = 0x03;
+    n4[2] = 5;
+    assert!(ss_parse(SsProtocol::Nova4, &n4).is_none());
+    assert!(ss_parse(SsProtocol::Nova4, &n4[..6]).is_none());
+    let mut cable = nova_pro_collection(r"\\?\hid#12f0&mi_03", 0xFFC0, 0x0001, 0, 64, 64);
+    cable.pid = 0x12F0;
+    let mut dongle = nova_pro_collection(r"\\?\hid#12f2&mi_03", 0xFFC0, 0x0001, 0, 64, 64);
+    dongle.pid = 0x12F2;
+    assert_eq!(ss_logical_id(&cable), ss_logical_id(&dongle));
+
+    // GameBuds / GameBuds X: L/R out of case when r[3]/r[4] == 0x03, primary = min(active)
+    let mut gb = vec![0u8; 7];
+    gb[0] = 0xB0;
+    gb[3] = 0x03;
+    gb[4] = 0x03;
+    gb[5] = 80;
+    gb[6] = 65;
+    let p = ss_parse(SsProtocol::GameBuds, &gb).expect("GameBuds both active");
+    assert!(p.connected && !p.charging);
+    assert_eq!((p.level * 100.0).round() as i32, 65);
+    gb[3] = 0x01; // left in case, right active
+    let p = ss_parse(SsProtocol::GameBuds, &gb).expect("GameBuds right only");
+    assert!(p.connected);
+    assert_eq!((p.level * 100.0).round() as i32, 65);
+    gb[4] = 0x01; // both in case -> offline
+    assert!(!ss_parse(SsProtocol::GameBuds, &gb).unwrap().connected);
+    gb[3] = 0x03;
+    gb[5] = 101;
+    assert!(ss_parse(SsProtocol::GameBuds, &gb).is_none());
+    assert!(ss_parse(SsProtocol::GameBuds, &gb[..6]).is_none());
+
+    // Nova 7 spec vector: B0 00 03 02 00 00 00 => connected=true, charging=true, 75%
+    let n7_vec = [0xB0, 0x00, 0x03, 0x02, 0x00, 0x00, 0x00];
+    let p = ss_parse(SsProtocol::Nova7, &n7_vec).expect("Nova 7 spec vector");
+    assert!(p.connected && p.charging);
+    assert_eq!((p.level * 100.0).round() as i32, 75);
+    // Boundary levels: 0 -> 0%, 4 -> 100%, 100 -> 100%, 101 -> None, r[3]=04 -> None, short -> None
+    assert_eq!(
+        (ss_parse(SsProtocol::Nova7, &[0xB0, 0, 0, 3, 0, 0, 0])
+            .unwrap()
+            .level
+            * 100.0)
+            .round() as i32,
+        0
+    );
+    assert_eq!(
+        (ss_parse(SsProtocol::Nova7, &[0xB0, 0, 4, 1, 0, 0, 0])
+            .unwrap()
+            .level
+            * 100.0)
+            .round() as i32,
+        100
+    );
+    assert!(ss_parse(SsProtocol::Nova7, &[0xB0, 0, 101, 3, 0, 0, 0]).is_none());
+    assert!(ss_parse(SsProtocol::Nova7, &[0xB0, 0, 3, 4, 0, 0, 0]).is_none());
+    assert!(ss_parse(SsProtocol::Nova7, &[0xB1, 0, 3, 2, 0, 0, 0]).is_none());
+    assert!(ss_parse(SsProtocol::Nova7, &[0xB0, 0, 3, 2, 0, 0]).is_none());
+
+    // Arctis 1 / 7P / 7X (06 12): r[2]==01 offline, r[3] %, r[4] charging
+    assert_eq!(
+        &ss_build_request(SsProtocol::Arctis1, 31, false)[..2],
+        &[0x06, 0x12]
+    );
+    let mut a1 = vec![0u8; 31];
+    a1[0] = 0x06;
+    a1[1] = 0x12;
+    a1[2] = 0x03;
+    a1[3] = 58;
+    a1[4] = 0x01;
+    let p = ss_parse(SsProtocol::Arctis1, &a1).expect("Arctis 1 charging");
+    assert!(p.connected && p.charging);
+    assert_eq!((p.level * 100.0).round() as i32, 58);
+    a1[2] = 0x01;
+    assert!(!ss_parse(SsProtocol::Arctis1, &a1).unwrap().connected);
+    a1[2] = 0x03;
+    a1[3] = 101;
+    assert!(ss_parse(SsProtocol::Arctis1, &a1).is_none());
+    // Wrong echo (06 18) and short frame rejected.
+    a1[1] = 0x18;
+    a1[3] = 50;
+    assert!(ss_parse(SsProtocol::Arctis1, &a1).is_none());
+    assert!(ss_parse(SsProtocol::Arctis1, &[0x06, 0x12, 0x03]).is_none());
+
+    // Arctis Pro Wireless (1290): 41 AA link, 40 AA raw headset 0..4, 42 AA raw spare 0/1..4
+    assert_eq!(
+        &ss_build_arctis_pro_request(0x41, 31, false)[..2],
+        &[0x41, 0xAA]
+    );
+    assert_eq!(
+        &ss_build_arctis_pro_request(0x40, 31, true)[..3],
+        &[0x00, 0x40, 0xAA]
+    );
+    assert_eq!(
+        &ss_build_arctis_pro_request(0x42, 31, false)[..2],
+        &[0x42, 0xAA]
+    );
+    assert_eq!(ss_arctis_pro_parse_link(&[0x04, 0x00], false), Some(true));
+    assert_eq!(ss_arctis_pro_parse_link(&[0x02, 0x00], false), Some(false));
+    assert_eq!(ss_arctis_pro_parse_link(&[0x00, 0x04], true), Some(true));
+    assert_eq!(ss_arctis_pro_parse_link(&[0x41, 0xAA], false), None);
+    assert_eq!(ss_arctis_pro_parse_headset(&[0x00], false), Some(0.0));
+    assert_eq!(ss_arctis_pro_parse_headset(&[0x03], false), Some(0.75));
+    assert_eq!(ss_arctis_pro_parse_headset(&[0x04], false), Some(1.0));
+    assert_eq!(ss_arctis_pro_parse_headset(&[0x05], false), None);
+    assert_eq!(ss_arctis_pro_parse_spare(&[0x00], false), Some(None));
+    assert_eq!(ss_arctis_pro_parse_spare(&[0x04], false), Some(Some(1.0)));
+    assert_eq!(ss_arctis_pro_parse_spare(&[0x05], false), None);
+
+    // Arctis 9 (12C2/12C4): spec vector 0xA0 clamps to 100%, 0x64 -> 0%, 0x50 clamps to 0%
+    assert_eq!(
+        (ss_parse(SsProtocol::Arctis9, &[0xAA, 0x01, 0, 0xA0, 0])
+            .unwrap()
+            .level
+            * 100.0)
+            .round() as i32,
+        100
+    );
+    assert_eq!(
+        (ss_parse(SsProtocol::Arctis9, &[0xAA, 0x01, 0, 0x64, 0])
+            .unwrap()
+            .level
+            * 100.0)
+            .round() as i32,
+        0
+    );
+    assert!(ss_parse(SsProtocol::Arctis9, &[0xAA, 0x01, 0, 0x80]).is_none());
+}

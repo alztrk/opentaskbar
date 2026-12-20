@@ -9,19 +9,28 @@ use crate::wireless_battery::vendors::*;
 pub enum SsProtocol {
     /// Nova Pro base station: report id `0x06`, `06 B0`; level is a 0..=8 step code.
     NovaPro,
-    /// Nova 7 / 7X / 7P / 3P / 3X (Gen 1): `00 B0`, reply `B0 <conn 03> <step 0..4> <charging>`.
+    /// Nova Pro Omni / Nova Elite: report id `0x01`, `01 B0`; 0..=99 (99 -> 100%) + spare 1..=100%.
+    NovaProOmni,
+    /// Nova 7 / 7X / 7P (Gen 1): `00 B0`, state in `r[3]` (`0` off, `1|2` charging, `3` discharging),
+    /// `r[2]` `0..=4` scaled by 25% (or direct `%` if `5..=100`).
     Nova7,
-    /// Nova 7 Gen 2 family (`0x2258`, `0x227E`): same frame, byte 2 is a direct percentage.
+    /// Nova 7 Gen 2 family: `00 B0`, state in `r[3]`, `r[2]` direct `0..=100%`.
     NovaDirect,
-    /// Nova 5 / 5X: `00 B0`, reply `B0 <offline 02> _ <percent> <charging>`.
+    /// Nova 4 / 4X (`12F0`, `12F2`, `12F6`): `00 B0`, `r[1] == 0x03` online, `r[2]` `0..=4` steps, `r[3]` charging.
+    Nova4,
+    /// Nova 5 / 5X / Nova 3P / Nova 3X: `00 B0`, reply `B0 <offline 02> _ <percent> <charging>`.
     Nova5,
+    /// Arctis GameBuds / GameBuds X: `00 B0`, `r[3]/r[4] == 0x03` out of case, `r[5]/r[6]` L/R `%`.
+    GameBuds,
     /// Arctis 7+ / 7P+ / 7X+ / 7+ Destiny: `00 B0`, reply `B0 <offline 01> <step 0..4> <charging>`.
     Arctis7Plus,
-    /// Arctis 1 / 7 (2017-2019): report id `0x06`, `06 18`, reply `06 18 <percent>`.
+    /// Arctis 7 (2017-2019) / Arctis Pro 2019: report id `0x06`, `06 18`, reply `06 18 <percent>`.
     ArctisLegacy,
-    /// Arctis 9: `00 20`, reply byte 3 = raw `0x64..=0x9A` level, byte 4 = charging.
+    /// Arctis 1 / 1 Xbox / 7P / 7X: report id `0x06`, `06 12`, `r[2] == 0x01` offline, `r[3]` `%`, `r[4]` charging.
+    Arctis1,
+    /// Arctis 9 (`12C2`, `12C4`): `00 20`, reply `AA <conn> _ <raw clamped 0x64..=0x9A> <charging>`.
     Arctis9,
-    /// Arctis Pro Wireless base: `40 AA`, reply `40 AA <headset 0..4> <spare 0..4>`.
+    /// Arctis Pro Wireless base (`1290`): 3-step `41 AA` link, `40 AA` headset (0..4), `42 AA` spare (1..4).
     ArctisPro,
     Mouse,
     Keyboard,
@@ -54,24 +63,58 @@ pub fn ss_collection_match(device: &HidDevice) -> Result<SsProtocol, &'static st
     let Some(protocol) = ss_protocol_for_pid(device.pid) else {
         return Err("pid");
     };
-    if protocol == SsProtocol::NovaPro {
-        if device.usage_page != 0xFFC0 || device.usage != 0x0001 {
-            return Err("usage_page_or_usage");
+    let io_64 = (64..=65).contains(&device.input_len) && (64..=65).contains(&device.output_len);
+    let io_31_65 = (31..=65).contains(&device.input_len) && (31..=65).contains(&device.output_len);
+    match protocol {
+        SsProtocol::NovaPro
+        | SsProtocol::NovaProOmni
+        | SsProtocol::Arctis7Plus
+        | SsProtocol::Nova4
+        | SsProtocol::Nova5
+        | SsProtocol::GameBuds
+        | SsProtocol::Nova7
+        | SsProtocol::NovaDirect => {
+            if device.usage_page != 0xFFC0 || device.usage != 0x0001 {
+                return Err("usage_page_or_usage");
+            }
+            if !io_64 {
+                return Err("report_length");
+            }
         }
-        if !(64..=65).contains(&device.input_len) || !(64..=65).contains(&device.output_len) {
-            return Err("report_length");
+        SsProtocol::ArctisLegacy | SsProtocol::Arctis1 => {
+            let page_ok = (device.usage_page == 0xFFC0 && device.usage == 0x0001)
+                || (device.usage_page == 0xFF43 && device.usage == 0x0202);
+            if !page_ok {
+                return Err("usage_page_or_usage");
+            }
+            if !io_31_65 {
+                return Err("report_length");
+            }
         }
-        return Ok(protocol);
-    }
-    let page_ok = matches!(device.usage_page, 0xFFC0 | 0xFF00 | 0xFF02)
-        || (device.usage_page == 0xFF43
-            && protocol == SsProtocol::ArctisLegacy
-            && device.usage == 0x0202);
-    if !page_ok {
-        return Err("usage_page_or_usage");
-    }
-    if !(8..=65).contains(&device.input_len) || !(8..=65).contains(&device.output_len) {
-        return Err("report_length");
+        SsProtocol::ArctisPro => {
+            if !matches!(device.usage_page, 0xFFC0 | 0xFF00) || device.usage != 0x0001 {
+                return Err("usage_page_or_usage");
+            }
+            if !io_31_65 {
+                return Err("report_length");
+            }
+        }
+        SsProtocol::Arctis9 => {
+            if !matches!(device.usage_page, 0xFFC0 | 0xFF00) || device.usage != 0x0001 {
+                return Err("usage_page_or_usage");
+            }
+            if !io_64 {
+                return Err("report_length");
+            }
+        }
+        SsProtocol::Mouse | SsProtocol::Keyboard => {
+            if !matches!(device.usage_page, 0xFFC0 | 0xFF00 | 0xFF02) {
+                return Err("usage_page_or_usage");
+            }
+            if !(8..=65).contains(&device.input_len) || !(8..=65).contains(&device.output_len) {
+                return Err("report_length");
+            }
+        }
     }
     Ok(protocol)
 }
@@ -79,19 +122,38 @@ pub fn ss_collection_match(device: &HidDevice) -> Result<SsProtocol, &'static st
 /// Lower values are tried first when one physical SteelSeries device exposes multiple
 /// eligible collections.
 pub fn ss_collection_priority(protocol: SsProtocol, device: &HidDevice) -> u8 {
-    if protocol == SsProtocol::NovaPro {
-        return match (
-            device.feature_len >= 1024,
-            hid_interface_number(&device.path),
-        ) {
+    let iface = hid_interface_number(&device.path);
+    match protocol {
+        SsProtocol::NovaPro => match (device.feature_len >= 1024, iface) {
             (true, Some(4)) => 0,
             (true, _) => 1,
             (false, Some(4)) => 2,
             (false, Some(3)) => 3,
             (false, _) => 4,
-        };
+        },
+        SsProtocol::NovaProOmni
+        | SsProtocol::Arctis7Plus
+        | SsProtocol::Nova4
+        | SsProtocol::Nova5
+        | SsProtocol::GameBuds
+        | SsProtocol::Nova7
+        | SsProtocol::NovaDirect => u8::from(iface != Some(3)),
+        SsProtocol::ArctisLegacy => u8::from(iface != Some(5)),
+        SsProtocol::Arctis1 => match iface {
+            Some(3) => 0,
+            Some(5) => 1,
+            _ => 2,
+        },
+        SsProtocol::ArctisPro | SsProtocol::Arctis9 => {
+            match (iface == Some(0), device.usage_page == 0xFFC0) {
+                (true, true) => 0,
+                (true, false) => 1,
+                (false, true) => 2,
+                (false, false) => 3,
+            }
+        }
+        SsProtocol::Mouse | SsProtocol::Keyboard => 0,
     }
-    0
 }
 
 /// Filters and orders eligible SteelSeries HID collections, keeping distinct physical
@@ -116,6 +178,16 @@ pub fn ss_select_candidates(devices: &[HidDevice]) -> Vec<(&HidDevice, SsProtoco
         .collect()
 }
 
+/// Stable logical id for a SteelSeries reading. Deduplicates Arctis Nova 4 USB-C cable
+/// (`12F0`) and 2.4 GHz dongle (`12F2`) onto one logical device identity.
+pub fn ss_logical_id(device: &HidDevice) -> String {
+    if matches!(device.pid, 0x12F0 | 0x12F2) {
+        "steelseries:1038:12F2:NOVA4".to_owned()
+    } else {
+        device.id("steelseries")
+    }
+}
+
 /// Builds a [`WirelessReading`] from a decoded SteelSeries status reply. When the primary
 /// headset is switched off but a live spare battery sits in the base station, emits a
 /// non-stale disconnected row with `level_01 = -1.0` (unknown) and the live spare level.
@@ -127,6 +199,7 @@ pub fn ss_reading_from_parsed(
     if !parsed.connected && parsed.spare.is_none() {
         return None;
     }
+    let id = ss_logical_id(device);
     let name = if device.product.trim().is_empty() {
         ss_default_name(device.pid).to_owned()
     } else {
@@ -134,7 +207,7 @@ pub fn ss_reading_from_parsed(
     };
     if parsed.connected {
         Some(reading_with_meta(
-            device.id("steelseries"),
+            id,
             name,
             parsed.level,
             true,
@@ -145,7 +218,7 @@ pub fn ss_reading_from_parsed(
         ))
     } else {
         let mut item = reading_with_meta(
-            device.id("steelseries"),
+            id,
             name,
             0.0,
             false,
@@ -193,15 +266,23 @@ pub fn ss_probe_candidates(
 
 pub fn ss_protocol_for_pid(pid: u16) -> Option<SsProtocol> {
     match pid {
-        0x12E0 | 0x12E2 | 0x12E5 | 0x12E6 => Some(SsProtocol::NovaPro),
-        0x2258 | 0x227E => Some(SsProtocol::NovaDirect),
-        0x2202 | 0x2204 | 0x2206 | 0x2208 | 0x220A | 0x223A | 0x225A | 0x2266 | 0x226A => {
+        0x12E0 | 0x12E2 | 0x12E5 | 0x12E6 | 0x225D => Some(SsProtocol::NovaPro),
+        0x2290 | 0x2244 | 0x2270 => Some(SsProtocol::NovaProOmni),
+        0x2258 | 0x227E | 0x22A1 | 0x229E | 0x22AD | 0x22A5 | 0x22A9 | 0x22A7 | 0x2298 | 0x22AB => {
+            Some(SsProtocol::NovaDirect)
+        }
+        0x2202 | 0x2204 | 0x2206 | 0x2208 | 0x220A | 0x223A | 0x225A | 0x227A | 0x22A4 => {
             Some(SsProtocol::Nova7)
         }
+        0x12F0 | 0x12F2 | 0x12F6 => Some(SsProtocol::Nova4),
         0x220E | 0x2212 | 0x2216 | 0x2236 => Some(SsProtocol::Arctis7Plus),
-        0x2232 | 0x2234 | 0x223E | 0x2240 | 0x2242 => Some(SsProtocol::Nova5),
-        0x12B3 | 0x12B6 | 0x1260 | 0x12AD | 0x12D5 | 0x12D7 => Some(SsProtocol::ArctisLegacy),
-        0x12C2 => Some(SsProtocol::Arctis9),
+        0x2232 | 0x2234 | 0x223E | 0x2240 | 0x2242 | 0x2253 | 0x2269 | 0x226D => {
+            Some(SsProtocol::Nova5)
+        }
+        0x230A | 0x2317 => Some(SsProtocol::GameBuds),
+        0x1260 | 0x12AD | 0x1252 => Some(SsProtocol::ArctisLegacy),
+        0x12B3 | 0x12B6 | 0x12D5 | 0x12D7 => Some(SsProtocol::Arctis1),
+        0x12C2 | 0x12C4 => Some(SsProtocol::Arctis9),
         0x1290 => Some(SsProtocol::ArctisPro),
         0x1624 | 0x1626 | 0x162C | 0x162E | 0x1630 => Some(SsProtocol::Keyboard),
         0x1838 | 0x183A | 0x1852 | 0x1854 | 0x1858 | 0x185A | 0x185E | 0x1860 | 0x1842 | 0x1848
@@ -212,17 +293,37 @@ pub fn ss_protocol_for_pid(pid: u16) -> Option<SsProtocol> {
 
 pub fn ss_default_name(pid: u16) -> &'static str {
     match pid {
-        0x12E0 | 0x12E2 | 0x12E5 | 0x12E6 => "Arctis Nova Pro Wireless",
-        0x2258 | 0x227E => "Arctis Nova 7 Wireless Gen 2",
-        0x2202 | 0x2204 | 0x2206 | 0x2208 | 0x220A | 0x223A | 0x225A => "Arctis Nova 7 Wireless",
-        0x2266 => "Arctis Nova 3P Wireless",
-        0x226A => "Arctis Nova 3X Wireless",
+        0x12E0 | 0x12E2 | 0x12E6 | 0x225D => "Arctis Nova Pro Wireless",
+        0x12E5 => "Arctis Nova Pro Wireless X",
+        0x2290 => "Arctis Nova Pro Omni",
+        0x2244 | 0x2270 => "Arctis Nova Elite",
+        0x2258 | 0x229E | 0x22AD | 0x22A5 => "Arctis Nova 7X Wireless Gen 2",
+        0x227E | 0x22A1 => "Arctis Nova 7 Wireless Gen 2",
+        0x22A9 => "Arctis Nova 7 Diablo IV Gen 2",
+        0x22A7 | 0x2298 => "Arctis Nova 7P Wireless Gen 2",
+        0x22AB => "Arctis Nova 7 WoW Edition Gen 2",
+        0x2202 | 0x2204 | 0x2208 | 0x225A => "Arctis Nova 7 Wireless",
+        0x2206 | 0x22A4 => "Arctis Nova 7X Wireless",
+        0x220A => "Arctis Nova 7P Wireless",
+        0x223A => "Arctis Nova 7 Diablo IV",
+        0x227A => "Arctis Nova 7 WoW Edition",
+        0x12F0 | 0x12F2 => "Arctis Nova 4 Wireless",
+        0x12F6 => "Arctis Nova 4X Wireless",
+        0x2269 => "Arctis Nova 3P Wireless",
+        0x226D => "Arctis Nova 3X Wireless",
         0x2232 | 0x2234 | 0x223E | 0x2240 | 0x2242 => "Arctis Nova 5 Wireless",
+        0x2253 => "Arctis Nova 5X Wireless",
+        0x230A => "Arctis GameBuds",
+        0x2317 => "Arctis GameBuds X",
         0x2236 => "Arctis 7+ Destiny Wireless",
-        0x12B3 | 0x12B6 => "Arctis 1 Wireless",
+        0x12B3 => "Arctis 1 Wireless",
+        0x12B6 => "Arctis 1 Wireless Xbox",
+        0x12D5 => "Arctis 7P Wireless",
+        0x12D7 => "Arctis 7X Wireless",
         0x220E | 0x2212 | 0x2216 => "Arctis 7+ Wireless",
-        0x1260 | 0x12AD | 0x12D5 | 0x12D7 => "Arctis 7 Wireless",
-        0x12C2 => "Arctis 9 Wireless",
+        0x1260 | 0x12AD => "Arctis 7 Wireless",
+        0x1252 => "Arctis Pro Wireless (2019)",
+        0x12C2 | 0x12C4 => "Arctis 9 Wireless",
         0x1290 => "Arctis Pro Wireless",
         0x1624 | 0x1626 => "Apex Pro Mini Wireless",
         0x162C | 0x162E | 0x1630 => "Apex Pro TKL Wireless",
@@ -242,11 +343,15 @@ pub fn ss_device_kind(protocol: SsProtocol) -> WirelessDeviceKind {
         SsProtocol::Mouse => WirelessDeviceKind::Mouse,
         SsProtocol::Keyboard => WirelessDeviceKind::Keyboard,
         SsProtocol::NovaPro
+        | SsProtocol::NovaProOmni
         | SsProtocol::Nova7
         | SsProtocol::NovaDirect
+        | SsProtocol::Nova4
         | SsProtocol::Nova5
+        | SsProtocol::GameBuds
         | SsProtocol::Arctis7Plus
         | SsProtocol::ArctisLegacy
+        | SsProtocol::Arctis1
         | SsProtocol::Arctis9
         | SsProtocol::ArctisPro => WirelessDeviceKind::Headphones,
     }
@@ -258,7 +363,9 @@ pub fn ss_uses_report_id_zero(protocol: SsProtocol) -> bool {
         protocol,
         SsProtocol::Nova7
             | SsProtocol::NovaDirect
+            | SsProtocol::Nova4
             | SsProtocol::Nova5
+            | SsProtocol::GameBuds
             | SsProtocol::Arctis7Plus
             | SsProtocol::Arctis9
     )
@@ -269,12 +376,14 @@ pub fn ss_echo(protocol: SsProtocol) -> Option<u8> {
     match protocol {
         SsProtocol::Nova7
         | SsProtocol::NovaDirect
+        | SsProtocol::Nova4
         | SsProtocol::Nova5
+        | SsProtocol::GameBuds
         | SsProtocol::Arctis7Plus => Some(0xB0),
-        SsProtocol::NovaPro => None,
-        SsProtocol::ArctisLegacy => Some(0x06),
+        SsProtocol::NovaPro | SsProtocol::NovaProOmni => None,
+        SsProtocol::ArctisLegacy | SsProtocol::Arctis1 => Some(0x06),
         SsProtocol::Arctis9 => Some(0xAA),
-        SsProtocol::ArctisPro => Some(0x40),
+        SsProtocol::ArctisPro => None,
         SsProtocol::Mouse | SsProtocol::Keyboard => Some(0xD2),
     }
 }
@@ -293,6 +402,13 @@ pub fn ss_payload(protocol: SsProtocol, raw: &[u8]) -> &[u8] {
             raw
         };
     }
+    if protocol == SsProtocol::NovaProOmni {
+        return if raw.len() >= 3 && raw[0] == 0 && raw[1] == 0x01 && raw[2] == 0xB0 {
+            &raw[1..]
+        } else {
+            raw
+        };
+    }
     if raw[0] == 0x00
         && (raw.len() == 65 || ss_echo(protocol).is_some_and(|e| raw.get(1) == Some(&e)))
     {
@@ -302,8 +418,52 @@ pub fn ss_payload(protocol: SsProtocol, raw: &[u8]) -> &[u8] {
     }
 }
 
+/// Builds one Arctis Pro Wireless (`1290`) command (`0x41` link, `0x40` headset, `0x42` spare).
+pub fn ss_build_arctis_pro_request(cmd: u8, report_len: usize, prepend_zero: bool) -> Vec<u8> {
+    let length = report_len.max(8);
+    let mut buffer = vec![0u8; length];
+    let offset = usize::from(prepend_zero);
+    buffer[offset] = cmd;
+    buffer[offset + 1] = 0xAA;
+    buffer
+}
+
+/// Strips the leading Windows report-id `0x00` byte on an Arctis Pro Wireless (`1290`) reply
+/// when `strip_zero` is set or a 65-byte unnumbered buffer was read.
+pub fn ss_arctis_pro_payload(raw: &[u8], strip_zero: bool) -> &[u8] {
+    if (strip_zero || raw.len() == 65) && raw.len() >= 2 && raw[0] == 0x00 {
+        &raw[1..]
+    } else {
+        raw
+    }
+}
+
+/// Parses Arctis Pro Wireless (`1290`) `41 AA` link reply: `0x02` offline, `0x04` online.
+pub fn ss_arctis_pro_parse_link(raw: &[u8], strip_zero: bool) -> Option<bool> {
+    match ss_arctis_pro_payload(raw, strip_zero).first().copied()? {
+        0x02 => Some(false),
+        0x04 => Some(true),
+        _ => None,
+    }
+}
+
+/// Parses Arctis Pro Wireless (`1290`) `40 AA` headset battery reply: raw `r[0]` in `0..=4`.
+pub fn ss_arctis_pro_parse_headset(raw: &[u8], strip_zero: bool) -> Option<f32> {
+    let step = ss_arctis_pro_payload(raw, strip_zero).first().copied()?;
+    (step <= 4).then(|| ss_scale4(i32::from(step)))
+}
+
+/// Parses Arctis Pro Wireless (`1290`) `42 AA` spare battery reply: `0` = empty, `1..=4` -> 25% steps.
+pub fn ss_arctis_pro_parse_spare(raw: &[u8], strip_zero: bool) -> Option<Option<f32>> {
+    match ss_arctis_pro_payload(raw, strip_zero).first().copied()? {
+        0 => Some(None),
+        step @ 1..=4 => Some(Some(ss_scale4(i32::from(step)))),
+        _ => None,
+    }
+}
+
 /// `prepend_zero` only applies to protocols whose first request byte is itself a report id
-/// (`06 18`, `40 AA`, `D2`): on devices without numbered reports Windows wants a leading 0.
+/// (`06 18`, `06 12`, `40 AA`, `D2`): on devices without numbered reports Windows wants a leading 0.
 pub fn ss_build_request(protocol: SsProtocol, report_len: usize, prepend_zero: bool) -> Vec<u8> {
     let length = report_len.max(8);
     let mut buffer = vec![0u8; length];
@@ -313,9 +473,15 @@ pub fn ss_build_request(protocol: SsProtocol, report_len: usize, prepend_zero: b
             buffer[0] = 0x06;
             buffer[1] = 0xB0;
         }
+        SsProtocol::NovaProOmni => {
+            buffer[0] = 0x01;
+            buffer[1] = 0xB0;
+        }
         SsProtocol::Nova7
         | SsProtocol::NovaDirect
+        | SsProtocol::Nova4
         | SsProtocol::Nova5
+        | SsProtocol::GameBuds
         | SsProtocol::Arctis7Plus => {
             buffer[0] = 0x00;
             buffer[1] = 0xB0;
@@ -327,6 +493,10 @@ pub fn ss_build_request(protocol: SsProtocol, report_len: usize, prepend_zero: b
         SsProtocol::ArctisLegacy => {
             buffer[offset] = 0x06;
             buffer[offset + 1] = 0x18;
+        }
+        SsProtocol::Arctis1 => {
+            buffer[offset] = 0x06;
+            buffer[offset + 1] = 0x12;
         }
         SsProtocol::ArctisPro => {
             buffer[offset] = 0x40;
@@ -343,24 +513,37 @@ pub fn ss_valid_packet(protocol: SsProtocol, raw: &[u8]) -> bool {
         SsProtocol::NovaPro => {
             payload.len() >= 16 && matches!(payload[0], 0x06 | 0x07) && payload[1] == 0xB0
         }
+        SsProtocol::NovaProOmni => payload.len() >= 16 && payload[0] == 0x01 && payload[1] == 0xB0,
         SsProtocol::Nova7 | SsProtocol::NovaDirect => {
-            payload.len() >= 4 && payload[0] == 0xB0 && payload[1] != 0x00
+            // Do not reject `r[1] == 0x00`; power/charge state is carried in `r[3]`.
+            payload.len() >= 7 && payload[0] == 0xB0 && payload[3] <= 0x03
+        }
+        SsProtocol::Nova4 => {
+            payload.len() >= 7 && payload[0] == 0xB0 && matches!(payload[1], 0x01..=0x03)
         }
         SsProtocol::Arctis7Plus => {
-            payload.len() >= 4 && payload[0] == 0xB0 && matches!(payload[1], 0x01..=0x03)
+            payload.len() >= 7 && payload[0] == 0xB0 && matches!(payload[1], 0x01..=0x03)
         }
         SsProtocol::Nova5 => {
-            payload.len() >= 5 && payload[0] == 0xB0 && matches!(payload[1], 0x01..=0x03)
+            payload.len() >= 7 && payload[0] == 0xB0 && matches!(payload[1], 0x01..=0x03)
         }
-        SsProtocol::ArctisLegacy => payload.len() >= 4 && payload[0] == 0x06 && payload[1] == 0x18,
+        SsProtocol::GameBuds => payload.len() >= 7 && payload[0] == 0xB0,
+        SsProtocol::ArctisLegacy => payload.len() >= 8 && payload[0] == 0x06 && payload[1] == 0x18,
+        SsProtocol::Arctis1 => {
+            payload.len() >= 4
+                && payload[0] == 0x06
+                && payload[1] == 0x12
+                && !(payload[2] == 0x00
+                    && payload[3] == 0x00
+                    && payload.get(4).copied().unwrap_or(0) == 0x00)
+        }
         SsProtocol::Arctis9 => {
             payload.len() >= 5
                 && payload[0] == 0xAA
                 && matches!(payload[1], 0x00 | 0x01)
-                && (payload[1] == 0x00 || (0x64..=0x9A).contains(&payload[3]))
                 && payload[4] <= 1
         }
-        SsProtocol::ArctisPro => payload.len() >= 4 && payload[0] == 0x40 && payload[1] == 0xAA,
+        SsProtocol::ArctisPro => !payload.is_empty() && payload[0] <= 4,
         SsProtocol::Mouse | SsProtocol::Keyboard => payload.len() >= 3 && payload[0] == 0xD2,
     }
 }
@@ -402,23 +585,73 @@ pub fn ss_parse(protocol: SsProtocol, raw: &[u8]) -> Option<SsParsed> {
                     .then(|| ss_scale8(i32::from(spare))),
             })
         }
+        SsProtocol::NovaProOmni => {
+            let connected = reply[14] == 0x08 && reply[15] != 0x01;
+            let raw_headset = i32::from(reply[6]);
+            if connected && raw_headset > 100 {
+                return None;
+            }
+            let level = if connected {
+                let clamped = raw_headset.min(99);
+                percent_01(if clamped == 99 { 100 } else { clamped })
+            } else {
+                0.0
+            };
+            let spare = reply[7];
+            Some(SsParsed {
+                level,
+                charging: connected && reply[15] == 0x02,
+                connected,
+                spare: (1..=100)
+                    .contains(&spare)
+                    .then(|| percent_01(i32::from(spare))),
+            })
+        }
         SsProtocol::Nova7 | SsProtocol::NovaDirect => {
+            let (connected, charging) = match reply[3] {
+                0x00 => (false, false),
+                0x01 | 0x02 => (true, true),
+                0x03 => (true, false),
+                _ => return None,
+            };
+            if !connected {
+                return Some(SsParsed {
+                    level: 0.0,
+                    charging: false,
+                    connected: false,
+                    spare: None,
+                });
+            }
             let raw_level = i32::from(reply[2]);
             let level = if protocol == SsProtocol::NovaDirect {
                 if raw_level > 100 {
                     return None;
                 }
                 percent_01(raw_level)
-            } else {
-                if raw_level > 4 {
-                    return None;
-                }
+            } else if raw_level <= 4 {
                 ss_scale4(raw_level)
+            } else if raw_level <= 100 {
+                percent_01(raw_level)
+            } else {
+                return None;
             };
             Some(SsParsed {
                 level,
-                charging: reply[3] == 0x01,
-                connected: reply[1] == 0x03,
+                charging,
+                connected: true,
+                spare: None,
+            })
+        }
+        SsProtocol::Nova4 => {
+            let connected = reply[1] == 0x03;
+            let step = i32::from(reply[2]);
+            if connected && step > 4 {
+                return None;
+            }
+            Some(SsParsed {
+                level: if connected { ss_scale4(step) } else { 0.0 },
+                charging: connected && reply[3] == 0x01,
+                connected,
                 spare: None,
             })
         }
@@ -429,12 +662,12 @@ pub fn ss_parse(protocol: SsProtocol, raw: &[u8]) -> Option<SsParsed> {
                 _ => return None,
             };
             let step = i32::from(reply[2]);
-            if step > 4 {
+            if connected && step > 4 {
                 return None;
             }
             Some(SsParsed {
-                level: ss_scale4(step),
-                charging: reply[3] == 0x01,
+                level: if connected { ss_scale4(step) } else { 0.0 },
+                charging: connected && reply[3] == 0x01,
                 connected,
                 spare: None,
             })
@@ -446,25 +679,80 @@ pub fn ss_parse(protocol: SsProtocol, raw: &[u8]) -> Option<SsParsed> {
                 _ => return None,
             };
             let level = i32::from(reply[3]);
+            if connected && level > 100 {
+                return None;
+            }
+            Some(SsParsed {
+                level: if connected { percent_01(level) } else { 0.0 },
+                charging: connected && reply[4] == 0x01,
+                connected,
+                spare: None,
+            })
+        }
+        SsProtocol::GameBuds => {
+            let left = (reply[3] == 0x03).then_some(reply[5]).filter(|&v| v <= 100);
+            let right = (reply[4] == 0x03).then_some(reply[6]).filter(|&v| v <= 100);
+            if (reply[3] == 0x03 && left.is_none()) || (reply[4] == 0x03 && right.is_none()) {
+                return None;
+            }
+            let min_level = match (left, right) {
+                (Some(l), Some(r)) => Some(l.min(r)),
+                (Some(l), None) => Some(l),
+                (None, Some(r)) => Some(r),
+                (None, None) => None,
+            };
+            match min_level {
+                Some(level) => Some(SsParsed {
+                    level: percent_01(i32::from(level)),
+                    charging: false,
+                    connected: true,
+                    spare: None,
+                }),
+                None => Some(SsParsed {
+                    level: 0.0,
+                    charging: false,
+                    connected: false,
+                    spare: None,
+                }),
+            }
+        }
+        SsProtocol::ArctisLegacy => {
+            let level = i32::from(reply[2]);
+            if level == 0 {
+                return Some(SsParsed {
+                    level: 0.0,
+                    charging: false,
+                    connected: false,
+                    spare: None,
+                });
+            }
             if level > 100 {
                 return None;
             }
             Some(SsParsed {
                 level: percent_01(level),
-                charging: reply[4] == 0x01,
-                connected,
+                charging: false,
+                connected: true,
                 spare: None,
             })
         }
-        SsProtocol::ArctisLegacy => {
-            let level = i32::from(reply[2]);
-            // Level 0 is what the dongle reports while the headset is off.
-            if level == 0 || level > 100 {
+        SsProtocol::Arctis1 => {
+            if reply[2] == 0x01 {
+                return Some(SsParsed {
+                    level: 0.0,
+                    charging: false,
+                    connected: false,
+                    spare: None,
+                });
+            }
+            let level = i32::from(reply[3]);
+            if level > 100 {
                 return None;
             }
+            let charging = reply.get(4).copied().unwrap_or(0) == 0x01;
             Some(SsParsed {
                 level: percent_01(level),
-                charging: false,
+                charging,
                 connected: true,
                 spare: None,
             })
@@ -478,10 +766,7 @@ pub fn ss_parse(protocol: SsProtocol, raw: &[u8]) -> Option<SsParsed> {
                     spare: None,
                 });
             }
-            let raw_level = i32::from(reply[3]);
-            if !(0x64..=0x9A).contains(&raw_level) {
-                return None;
-            }
+            let raw_level = i32::from(reply[3]).clamp(0x64, 0x9A);
             let percent = ((raw_level - 0x64) * 100 + (0x9A - 0x64) / 2) / (0x9A - 0x64);
             Some(SsParsed {
                 level: percent_01(percent.clamp(0, 100)),
@@ -491,17 +776,16 @@ pub fn ss_parse(protocol: SsProtocol, raw: &[u8]) -> Option<SsParsed> {
             })
         }
         SsProtocol::ArctisPro => {
-            let headset = i32::from(reply[2]);
+            let headset = i32::from(reply[0]);
             if headset > 4 {
                 return None;
             }
-            let spare = reply[3];
             Some(SsParsed {
                 // Step 0 is a genuine "critical" headset level, not a disconnect.
                 level: ss_scale4(headset),
                 charging: false,
                 connected: true,
-                spare: (spare <= 4).then(|| ss_scale4(i32::from(spare))),
+                spare: None,
             })
         }
         SsProtocol::Mouse | SsProtocol::Keyboard => {
@@ -670,12 +954,84 @@ pub fn probe_steelseries(devices: &[HidDevice], cancel: &AtomicBool) -> Vec<Wire
         let session = HidSession::open(&device.path, false)?;
         let out_len = device.output_len as usize;
         let in_len = (device.input_len as usize).max(8);
-        let (timeout_ms, max_reads) = if protocol == SsProtocol::NovaPro {
-            let slice = budget.remaining_ms() / (remaining_devices as u32).max(1);
-            (slice.clamp(250, 900).min(budget.remaining_ms()), 64usize)
-        } else {
-            (budget.remaining_ms().min(250), 4usize)
-        };
+
+        if protocol == SsProtocol::ArctisPro {
+            let per_step = budget.remaining_ms().min(220);
+            if per_step < 40 {
+                return None;
+            }
+            let try_link = |prepend_zero: bool| -> Option<(bool, bool)> {
+                if budget.expired(cancel) {
+                    return None;
+                }
+                drain_input_reports(&session, in_len);
+                let req = ss_build_arctis_pro_request(0x41, out_len, prepend_zero);
+                let mut resp = vec![0u8; in_len];
+                let len = session.transact(
+                    &req,
+                    &mut resp,
+                    per_step.min(budget.remaining_ms()),
+                    |pkt| ss_arctis_pro_parse_link(pkt, prepend_zero).is_some(),
+                    cancel,
+                )?;
+                ss_arctis_pro_parse_link(&resp[..len], prepend_zero).map(|on| (on, prepend_zero))
+            };
+            let (connected, prepend_zero) = try_link(false).or_else(|| try_link(true))?;
+            let level = if connected && !budget.expired(cancel) {
+                let req = ss_build_arctis_pro_request(0x40, out_len, prepend_zero);
+                let mut resp = vec![0u8; in_len];
+                session
+                    .transact(
+                        &req,
+                        &mut resp,
+                        per_step.min(budget.remaining_ms()),
+                        |pkt| ss_arctis_pro_parse_headset(pkt, prepend_zero).is_some(),
+                        cancel,
+                    )
+                    .and_then(|len| ss_arctis_pro_parse_headset(&resp[..len], prepend_zero))
+            } else {
+                None
+            };
+            let spare = if !budget.expired(cancel) {
+                let req = ss_build_arctis_pro_request(0x42, out_len, prepend_zero);
+                let mut resp = vec![0u8; in_len];
+                session
+                    .transact(
+                        &req,
+                        &mut resp,
+                        per_step.min(budget.remaining_ms()),
+                        |pkt| ss_arctis_pro_parse_spare(pkt, prepend_zero).is_some(),
+                        cancel,
+                    )
+                    .and_then(|len| ss_arctis_pro_parse_spare(&resp[..len], prepend_zero))
+                    .flatten()
+            } else {
+                None
+            };
+            if connected {
+                let level = level?;
+                return Some(SsParsed {
+                    level,
+                    charging: false,
+                    connected: true,
+                    spare,
+                });
+            }
+            return Some(SsParsed {
+                level: 0.0,
+                charging: false,
+                connected: false,
+                spare,
+            });
+        }
+
+        let (timeout_ms, max_reads) =
+            if matches!(protocol, SsProtocol::NovaPro | SsProtocol::NovaProOmni) {
+                let slice = budget.remaining_ms() / (remaining_devices as u32).max(1);
+                (slice.clamp(250, 900).min(budget.remaining_ms()), 64usize)
+            } else {
+                (budget.remaining_ms().min(250), 4usize)
+            };
         let try_query = |prepend_zero: bool| {
             if budget.expired(cancel) {
                 return None;
@@ -698,9 +1054,11 @@ pub fn probe_steelseries(devices: &[HidDevice], cancel: &AtomicBool) -> Vec<Wire
                 )
                 .and_then(|len| ss_parse(protocol, &response[..len]))
         };
-        // `00 B0` / `00 20` already lead with report id 0; the other commands are tried as a
-        // numbered report first and with a leading report id 0 second.
-        if ss_uses_report_id_zero(protocol) || protocol == SsProtocol::NovaPro {
+        // `00 B0` / `00 20` already lead with report id 0; `06 B0` / `01 B0` carry their own
+        // report id; the remaining commands are tried numbered first, then report-id-0 prefixed.
+        if ss_uses_report_id_zero(protocol)
+            || matches!(protocol, SsProtocol::NovaPro | SsProtocol::NovaProOmni)
+        {
             try_query(false)
         } else {
             try_query(false).or_else(|| try_query(true))

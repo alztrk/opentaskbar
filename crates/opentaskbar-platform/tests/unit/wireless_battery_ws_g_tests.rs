@@ -903,21 +903,27 @@ fn steelseries_nova7_direct_vs_discrete_and_nova5_offsets() {
 
     let mut frame = vec![0u8; 65];
     frame[1] = 0xB0;
-    frame[2] = 0x03; // connected
-    frame[3] = 2; // discrete step 2 of 4
-    frame[4] = 0x00;
+    frame[2] = 0x00; // r[1] == 0x00 must NOT be rejected
+    frame[3] = 2; // discrete step 2 of 4 -> 50%
+    frame[4] = 0x03; // r[3] == 0x03 discharging (online)
     let discrete = ss_parse(SsProtocol::Nova7, &frame).expect("Nova 7 discrete");
     assert!((discrete.level - 0.5).abs() < f32::EPSILON);
     assert!(discrete.connected && !discrete.charging);
+    // Gen 1 firmware reporting >4 in r[2] uses direct percent (5..=100%).
     frame[3] = 42;
-    assert!(
-        ss_parse(SsProtocol::Nova7, &frame).is_none(),
-        "42 is not a 0..4 step"
-    );
+    let direct_gen1 = ss_parse(SsProtocol::Nova7, &frame).expect("Nova 7 direct % > 4");
+    assert!((direct_gen1.level - 0.42).abs() < 1e-6);
     let direct = ss_parse(SsProtocol::NovaDirect, &frame).expect("Gen 2 direct %");
     assert!((direct.level - 0.42).abs() < 1e-6);
-    frame[2] = 0x01;
+    // r[3] == 0x00 is offline on Nova 7 / Gen 2.
+    frame[4] = 0x00;
     assert!(!ss_parse(SsProtocol::NovaDirect, &frame).unwrap().connected);
+    // r[3] == 0x02 is charging on Nova 7 (spec vector: B0 00 03 02 00 00 00 -> 75% charging).
+    frame[3] = 3;
+    frame[4] = 0x02;
+    let chg = ss_parse(SsProtocol::Nova7, &frame).expect("Nova 7 charging r[3]==02");
+    assert!((chg.level - 0.75).abs() < f32::EPSILON);
+    assert!(chg.connected && chg.charging);
 
     let mut arctis7p = vec![0u8; 65];
     arctis7p[1] = 0xB0;
@@ -960,9 +966,14 @@ fn steelseries_nova7_direct_vs_discrete_and_nova5_offsets() {
     assert!(parsed.connected && parsed.charging);
     arctis9[2] = 0x00; // offline
     assert!(!ss_parse(SsProtocol::Arctis9, &arctis9).unwrap().connected);
+    // Raw values outside 0x64..=0x9A clamp into 0..=100% instead of being rejected.
     arctis9[2] = 0x01;
     arctis9[4] = 0x50;
-    assert!(ss_parse(SsProtocol::Arctis9, &arctis9).is_none());
+    let low = ss_parse(SsProtocol::Arctis9, &arctis9).expect("Arctis 9 clamps below 0x64");
+    assert!((low.level - 0.0).abs() < f32::EPSILON);
+    arctis9[4] = 0xA0;
+    let high = ss_parse(SsProtocol::Arctis9, &arctis9).expect("Arctis 9 clamps above 0x9A");
+    assert!((high.level - 1.0).abs() < f32::EPSILON);
     arctis9[1] = 0x00; // missing 0xAA header must be rejected
     arctis9[4] = 0x9A;
     assert!(ss_parse(SsProtocol::Arctis9, &arctis9).is_none());
