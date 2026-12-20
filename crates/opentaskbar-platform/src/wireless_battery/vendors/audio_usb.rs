@@ -37,6 +37,11 @@ pub fn usb_audio_diagnostic_match(
     if sennheiser_audio_profile(d.vid, d.pid).is_some() {
         return Some(("SennheiserAudio", sennheiser_audio_collection_match(d)));
     }
+    if d.vid == ROCCAT_VID
+        && (is_roccat_audio_pid(d.vid, d.pid) || d.pid == ROCCAT_DEFERRED_ELO_71_PID)
+    {
+        return Some(("RoccatAudio", roccat_audio_collection_match(d)));
+    }
     None
 }
 
@@ -65,4 +70,5 @@ pub fn probe_usb_audio_headsets_with_emit(
     probe_turtle_beach_audio_with_emit(devices, &budget, cancel, policy, emit);
     probe_poly_audio_with_emit(devices, &budget, cancel, policy, emit);
     probe_sennheiser_audio_with_emit(devices, &budget, cancel, policy, emit);
+    probe_roccat_audio_with_emit(devices, &budget, cancel, policy, emit);
 }
