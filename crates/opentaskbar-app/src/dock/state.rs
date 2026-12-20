@@ -1414,10 +1414,12 @@ pub struct DockState {
     pub(crate) bin_press_vel: f32,
     /// Last applied scroll-chevron inset state so `square_inset_clip_corners` marks dirty only on change.
     pub(crate) last_scroll_clip_inset: (bool, bool),
-    /// Current `TIMER_WINDOW_CLOSE` interval in ms (`None` = disarmed, `Some(50)` = fast
+    /// Current close-watcher interval in ms (`None` = disarmed, `Some(50)` = fast
     /// transition/close-animation cadence, `Some(250)` = steady-state 4 Hz fallback cadence).
     pub(crate) window_close_timer_ms: Option<u32>,
-    /// Deadline until which `TIMER_WINDOW_CLOSE` stays at `WINDOW_CLOSE_FAST_MS`.
+    /// Coalesced timer deadlines for the periodic UI wake sources.
+    pub(crate) wakes: super::wake_scheduler::WakeScheduler,
+    /// Deadline until which the close watcher stays at `WINDOW_CLOSE_FAST_MS`.
     pub(crate) window_close_fast_until: Option<Instant>,
     /// When each living tracked window was first seen hidden.
     pub(crate) window_hidden_since: HashMap<usize, Instant>,
@@ -2138,6 +2140,7 @@ impl DockState {
             bin_press_vel: 0.0,
             last_scroll_clip_inset: (false, false),
             window_close_timer_ms: None,
+            wakes: super::wake_scheduler::WakeScheduler::default(),
             window_close_fast_until: None,
             window_hidden_since: HashMap::new(),
             recently_closed_keys: Vec::new(),

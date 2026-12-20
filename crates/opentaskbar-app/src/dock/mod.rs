@@ -166,6 +166,7 @@ mod slots;
 mod stacks;
 mod state;
 mod sync;
+mod wake_scheduler;
 pub(crate) mod widget_drag_ghost;
 mod widget_overflow;
 pub(crate) mod widget_transfer;
@@ -216,13 +217,12 @@ const TIMER_PREVIEW_SHOW: usize = 2;
 const TIMER_PREVIEW_HIDE: usize = 3;
 const TIMER_WIDGETS: usize = 4;
 const TIMER_PREVIEW_WATCH: usize = 5;
-const TIMER_WINDOW_CLOSE: usize = 6;
 const TASKBAR_START_RETRY_ATTEMPTS: u8 = 10;
 /// Fast close-watcher cadence while a close animation or recent window transition is active.
 const WINDOW_CLOSE_FAST_MS: u32 = 50;
 /// Steady-state fallback close-watcher cadence (4 Hz); `HSHELL_WINDOWDESTROYED` handles instant closes.
 const WINDOW_CLOSE_IDLE_MS: u32 = 250;
-/// Hold `TIMER_WINDOW_CLOSE` at `WINDOW_CLOSE_FAST_MS` briefly after a window transition settles.
+/// Hold the close watcher at `WINDOW_CLOSE_FAST_MS` briefly after a window transition settles.
 const WINDOW_CLOSE_FAST_HOLD: Duration = Duration::from_millis(600);
 /// How long a living but hidden window keeps its slot: one periodic
 /// reconciliation gap, so a flicker between two snapshots never reaches the
@@ -243,9 +243,6 @@ const TIMER_DRAG_MERGE: usize = 13;
 /// Runs the slow shell work once a live resize has stopped changing the size.
 const TIMER_SIZE_SETTLE: usize = 14;
 const SIZE_SETTLE_MS: u32 = 250;
-/// One-shot repaint of a seconds clock at the next wall-clock second; the
-/// general `TIMER_WIDGETS` refresh is too coarse (2 s) for a seconds display.
-const TIMER_CLOCK_SECOND: usize = 16;
 /// One-shot fullscreen recheck shortly after a fullscreen change notice: an exclusive
 /// fullscreen app finishes its display mode switch after it is activated.
 const TIMER_FULLSCREEN_RECHECK: usize = 17;
@@ -257,6 +254,9 @@ const TIMER_MOTION_SETTLE: usize = 19;
 /// One-shot retry after the graphics recovery backoff.
 const TIMER_GRAPHICS_RECOVERY: usize = 20;
 const TIMER_DRAG_HOVER: usize = 21;
+/// Single coalesced timer driving the periodic UI wake sources (see
+/// `wake_scheduler`): widget refresh, the close watcher and the seconds clock.
+const TIMER_SCHEDULER: usize = 22;
 
 /// `GUID_SESSION_DISPLAY_STATUS` (`{2B84C20E-AD23-4DDF-93DB-05FFBD7EFCA5}`).
 const GUID_SESSION_DISPLAY_STATUS: windows_sys::core::GUID =
@@ -445,7 +445,7 @@ unsafe extern "system" {
     fn WTSUnRegisterSessionNotification(hWnd: HWND) -> bool;
 }
 
-/// Chooses the `TIMER_WINDOW_CLOSE` cadence: off when suspended or no live windows,
+/// Chooses the close-watcher cadence: off when suspended or no live windows,
 /// 50 ms during close/open transitions (and briefly afterwards), 250 ms in steady state.
 #[allow(clippy::fn_params_excessive_bools)] // independent facts about one dock
 pub(crate) fn desired_window_close_timer_ms(

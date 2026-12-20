@@ -2768,7 +2768,6 @@ pub fn run(mut settings: DockSettings) {
                     unsafe {
                         set_window_long_ptr(hwnd, GWLP_USERDATA, ptr as isize);
                         SetTimer(hwnd, TIMER_POLL, 800, None);
-                        SetTimer(hwnd, TIMER_WIDGETS, 2000, None);
                         // Kick off the initial widget poll immediately instead of
                         // waiting 2 s for the first periodic timer tick.
                         let _ = PostMessageW(hwnd, WM_TIMER, TIMER_WIDGETS, 0);

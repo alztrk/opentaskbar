@@ -4,6 +4,7 @@
 #![allow(clippy::assigning_clones, clippy::redundant_closure_for_method_calls)]
 use crate::dock::flyouts::hide_dock_tooltip;
 use crate::dock::run::ShutdownReason;
+use crate::dock::wake_scheduler::WakeSource;
 use crate::dock::*;
 use windows_sys::Win32::System::Shutdown::{EWX_LOGOFF, ExitWindowsEx};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -1622,51 +1623,31 @@ unsafe extern "system" fn dock_wnd_proc(
             }
             0
         }
-        WM_TIMER if wparam == TIMER_WIDGETS => {
+        WM_TIMER if wparam == TIMER_SCHEDULER => {
             if state.is_suspended() {
                 return 0;
             }
-            state.arm_widgets_timer();
-            // Expired minimize snapshots hold full-window GPU textures; free them
-            // once their TTL passes instead of keeping them until the next capture.
-            state.evict_expired_genie_snapshots(Instant::now());
-            if dynamic_island::is_modal_flyout_active() {
-                if state.tick_and_repaint_live_chips() {
-                    state.update_visuals();
-                }
+            state.wakes.fired();
+            let due = state.wakes.take_due(Instant::now());
+            if due.contains(WakeSource::Widgets) {
+                state.tick_widgets();
+            }
+            if due.contains(WakeSource::WindowClose) {
+                state.tick_window_close();
+            }
+            if due.contains(WakeSource::ClockSecond) {
+                state.tick_clock_second();
+            }
+            state.arm_wake_timer();
+            0
+        }
+        WM_TIMER if wparam == TIMER_WIDGETS => {
+            // Posted for an immediate widget refresh (startup, fresh telemetry);
+            // the periodic timer is now the coalesced TIMER_SCHEDULER.
+            if state.is_suspended() {
                 return 0;
             }
-            if state.widget_drag.is_some_and(|d| d.active) {
-                return 0;
-            }
-            // A dock without widgets would only duplicate the main dock's toasts.
-            let alerts_changed = !state.renders_no_widgets() && state.check_ai_quota_resets();
-            // A widgets tick repaints chips on the UI thread; while an
-            // animation (scroll/magnification) is running, defer it to the
-            // next tick instead of dropping frames mid-gesture. While the
-            // dock is fully auto-hidden the timer slows down and the heavy
-            // telemetry refresh runs every 20 s: nothing on screen can
-            // change, and the reveal path refreshes immediately anyway.
-            // Cheap alert checks above still run every tick.
-            let fully_hidden = state.target_hidden && state.hide_motion.value >= 0.98;
-            let skip_heavy = if fully_hidden {
-                let now = Instant::now();
-                let last = *state.hidden_refresh_at.get_or_insert(now);
-                let due = crate::dock::visual::hidden_refresh_due(last, now);
-                if due {
-                    state.hidden_refresh_at = Some(now);
-                }
-                !due
-            } else {
-                state.hidden_refresh_at = None;
-                false
-            };
-            if !state.is_animating() && !skip_heavy && (state.refresh_widgets() || alerts_changed) {
-                state.update_visuals();
-            }
-            state.sync_clock_second_timer();
-            state.display_care_tick();
-            state.sync_widget_anim_timer();
+            state.tick_widgets();
             0
         }
         WM_TIMER if wparam == TIMER_FULLSCREEN_RECHECK => {
@@ -1675,17 +1656,6 @@ unsafe extern "system" fn dock_wnd_proc(
             if !state.is_suspended() {
                 state.recheck_fullscreen_now();
             }
-            0
-        }
-        WM_TIMER if wparam == TIMER_CLOCK_SECOND => {
-            if !state.is_suspended()
-                && !dynamic_island::is_modal_flyout_active()
-                && let Some(index) = state.seconds_clock_index()
-                && state.paint_dock_widget_chip(index)
-            {
-                state.update_visuals();
-            }
-            state.sync_clock_second_timer();
             0
         }
         WM_TIMER if wparam == TIMER_WIDGET_ANIM => {
@@ -1755,25 +1725,6 @@ unsafe extern "system" fn dock_wnd_proc(
             state.handle_window_creation_timer();
             0
         }
-        WM_TIMER if wparam == TIMER_WINDOW_CLOSE => {
-            if state.is_suspended() {
-                return 0;
-            }
-            if state.drag.is_none()
-                && state
-                    .slots
-                    .iter()
-                    .any(|slot| last_window_closed(slot, tracked_window_is_visible))
-            {
-                state.window_close_fast_until = Some(Instant::now() + WINDOW_CLOSE_FAST_HOLD);
-                if state.sync_slots(true) {
-                    state.update_visuals();
-                }
-            } else {
-                state.sync_window_close_timer();
-            }
-            0
-        }
         crate::dock::clipboard_history::WM_CLIPBOARDUPDATE => {
             state.capture_clipboard_history();
             0
@@ -1799,11 +1750,10 @@ unsafe extern "system" fn dock_wnd_proc(
             }
             unsafe {
                 KillTimer(hwnd, TIMER_POLL);
-                KillTimer(hwnd, TIMER_WINDOW_CLOSE);
+                KillTimer(hwnd, TIMER_SCHEDULER);
                 KillTimer(hwnd, TIMER_PREVIEW_SHOW);
                 KillTimer(hwnd, TIMER_PREVIEW_HIDE);
                 KillTimer(hwnd, TIMER_PREVIEW_WATCH);
-                KillTimer(hwnd, TIMER_WIDGETS);
                 KillTimer(hwnd, TIMER_WIDGET_ANIM);
                 KillTimer(hwnd, TIMER_REVEALED_GUARD);
                 KillTimer(hwnd, TIMER_HOVER_INTENT);
@@ -3545,6 +3495,81 @@ impl DockState {
             }
             self.advance_window_creation_follow_up();
         }
+    }
+
+    /// Widget refresh tick: shared by the coalesced timer and immediate posts.
+    fn tick_widgets(&mut self) {
+        self.arm_widgets_timer();
+        // Expired minimize snapshots hold full-window GPU textures; free them
+        // once their TTL passes instead of keeping them until the next capture.
+        self.evict_expired_genie_snapshots(Instant::now());
+        if dynamic_island::is_modal_flyout_active() {
+            if self.tick_and_repaint_live_chips() {
+                self.update_visuals();
+            }
+            return;
+        }
+        if self.widget_drag.is_some_and(|d| d.active) {
+            return;
+        }
+        // A dock without widgets would only duplicate the main dock's toasts.
+        let alerts_changed = !self.renders_no_widgets() && self.check_ai_quota_resets();
+        // A widgets tick repaints chips on the UI thread; while an
+        // animation (scroll/magnification) is running, defer it to the
+        // next tick instead of dropping frames mid-gesture. While the
+        // dock is fully auto-hidden the timer slows down and the heavy
+        // telemetry refresh runs every 20 s: nothing on screen can
+        // change, and the reveal path refreshes immediately anyway.
+        // Cheap alert checks above still run every tick.
+        let fully_hidden = self.target_hidden && self.hide_motion.value >= 0.98;
+        let skip_heavy = if fully_hidden {
+            let now = Instant::now();
+            let last = *self.hidden_refresh_at.get_or_insert(now);
+            let due = crate::dock::visual::hidden_refresh_due(last, now);
+            if due {
+                self.hidden_refresh_at = Some(now);
+            }
+            !due
+        } else {
+            self.hidden_refresh_at = None;
+            false
+        };
+        if !self.is_animating() && !skip_heavy && (self.refresh_widgets() || alerts_changed) {
+            self.update_visuals();
+        }
+        self.sync_clock_second_timer();
+        self.display_care_tick();
+        self.sync_widget_anim_timer();
+    }
+
+    /// Close watcher: detects windows that vanished between snapshots.
+    fn tick_window_close(&mut self) {
+        if self.drag.is_none()
+            && self
+                .slots
+                .iter()
+                .any(|slot| last_window_closed(slot, tracked_window_is_visible))
+        {
+            self.window_close_fast_until = Some(Instant::now() + WINDOW_CLOSE_FAST_HOLD);
+            if self.sync_slots(true) {
+                self.update_visuals();
+            }
+        }
+        // The coalesced timer is one-shot per deadline: re-register in both
+        // branches (the fast hold keeps the 50 ms cadence).
+        self.sync_window_close_timer();
+    }
+
+    /// Seconds clock: repaints the seconds chip at the wall-clock boundary.
+    fn tick_clock_second(&mut self) {
+        if !self.is_suspended()
+            && !dynamic_island::is_modal_flyout_active()
+            && let Some(index) = self.seconds_clock_index()
+            && self.paint_dock_widget_chip(index)
+        {
+            self.update_visuals();
+        }
+        self.sync_clock_second_timer();
     }
 
     pub(super) fn handle_tray_owner_message(&mut self, message: u32, wparam: usize, lparam: isize) {

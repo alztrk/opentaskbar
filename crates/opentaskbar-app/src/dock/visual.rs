@@ -121,9 +121,20 @@ impl DockState {
             u32::from(now.wSecond),
             u32::from(now.wMilliseconds),
         );
-        // SAFETY: re-arming (replacing) a timer of this window.
-        unsafe { SetTimer(self.hwnd as HWND, TIMER_WIDGETS, delay, None) };
+        self.wakes.set_at(
+            super::wake_scheduler::WakeSource::Widgets,
+            Instant::now() + Duration::from_millis(u64::from(delay)),
+        );
+        self.arm_wake_timer();
         self.widgets_timer_slow = !on_screen;
+    }
+
+    /// Arms the single coalesced UI timer at the earliest scheduled deadline.
+    pub(crate) fn arm_wake_timer(&mut self) {
+        if self.is_suspended() {
+            return;
+        }
+        self.wakes.arm(self.hwnd as HWND, TIMER_SCHEDULER);
     }
 
     pub(crate) fn spawn_vsync_thread(&self) {
@@ -233,7 +244,7 @@ impl DockState {
         self.session_locked || self.display_off
     }
 
-    /// Arms `TIMER_WINDOW_CLOSE` at 50 ms while a close animation or rapid window
+    /// Arms the close watcher at 50 ms while a close animation or rapid window
     /// transition is active, backs off to 250 ms (4 Hz) in steady state, and kills it
     /// when suspended or when no slot tracks live windows.
     pub(crate) fn sync_window_close_timer(&mut self) {
@@ -257,19 +268,24 @@ impl DockState {
             self.window_close_fast_until,
             now,
         );
-        if want == self.window_close_timer_ms {
+        if want == self.window_close_timer_ms
+            && want.is_none_or(|_| {
+                self.wakes
+                    .contains(super::wake_scheduler::WakeSource::WindowClose)
+            })
+        {
             return;
         }
-        unsafe {
-            match want {
-                Some(interval_ms) => {
-                    SetTimer(self.hwnd as HWND, TIMER_WINDOW_CLOSE, interval_ms, None);
-                }
-                None => {
-                    let _ = KillTimer(self.hwnd as HWND, TIMER_WINDOW_CLOSE);
-                }
-            }
+        match want {
+            Some(interval_ms) => self.wakes.set_at(
+                super::wake_scheduler::WakeSource::WindowClose,
+                now + Duration::from_millis(u64::from(interval_ms)),
+            ),
+            None => self
+                .wakes
+                .cancel(super::wake_scheduler::WakeSource::WindowClose),
         }
+        self.arm_wake_timer();
         self.window_close_timer_ms = want;
     }
 
@@ -322,15 +338,14 @@ impl DockState {
         unsafe {
             let hwnd = self.hwnd as HWND;
             let _ = KillTimer(hwnd, TIMER_POLL);
-            let _ = KillTimer(hwnd, TIMER_WINDOW_CLOSE);
-            let _ = KillTimer(hwnd, TIMER_WIDGETS);
             let _ = KillTimer(hwnd, TIMER_WIDGET_ANIM);
-            let _ = KillTimer(hwnd, TIMER_CLOCK_SECOND);
             let _ = KillTimer(hwnd, TIMER_REVEALED_GUARD);
             let _ = KillTimer(hwnd, TIMER_DRAG_MERGE);
             let _ = KillTimer(hwnd, TIMER_HIDE_DELAY);
             let _ = KillTimer(hwnd, TIMER_WINDOW_CREATION);
         }
+        self.wakes.cancel_all();
+        self.wakes.disarm(self.hwnd as HWND, TIMER_SCHEDULER);
         self.window_close_timer_ms = None;
         self.window_close_fast_until = None;
         self.stop_window_creation_follow_up();
@@ -1583,18 +1598,18 @@ impl DockState {
         self.widget_visuals.iter().position(|wv| wv.id == "clock")
     }
 
-    /// Arms `TIMER_CLOCK_SECOND` for just after the next wall-clock second, so
+    /// Arms the seconds clock for just after the next wall-clock second, so
     /// a seconds clock ticks in step with the system clock; disarms it when no
     /// seconds clock is shown or the dock is not visible.
-    pub(crate) fn sync_clock_second_timer(&self) {
-        let hwnd = self.hwnd as HWND;
+    pub(crate) fn sync_clock_second_timer(&mut self) {
+        let source = super::wake_scheduler::WakeSource::ClockSecond;
         if self.is_suspended()
             || self.target_hidden
             || self.fullscreen_on_own_monitor
             || self.seconds_clock_index().is_none()
         {
-            // SAFETY: killing a timer of this window; a missing timer is a no-op.
-            let _ = unsafe { KillTimer(hwnd, TIMER_CLOCK_SECOND) };
+            self.wakes.cancel(source);
+            self.arm_wake_timer();
             return;
         }
         // Measured on the clock the chip reads (`GetLocalTime`, which only moves
@@ -1606,8 +1621,11 @@ impl DockState {
         // SAFETY: GetLocalTime fills the SYSTEMTIME on the stack.
         unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&raw mut now) };
         let delay = clock_second_delay_ms(u32::from(now.wMilliseconds));
-        // SAFETY: re-arming (replacing) a timer of this window.
-        unsafe { SetTimer(hwnd, TIMER_CLOCK_SECOND, delay, None) };
+        self.wakes.set_at(
+            source,
+            Instant::now() + Duration::from_millis(u64::from(delay)),
+        );
+        self.arm_wake_timer();
     }
 
     /// Fires the opted-in toast and chip blink once when a watched 5-hour AI

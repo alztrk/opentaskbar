@@ -1092,7 +1092,7 @@ fn dock_timer_ids_are_unique() {
         TIMER_PREVIEW_HIDE,
         TIMER_WIDGETS,
         TIMER_PREVIEW_WATCH,
-        TIMER_WINDOW_CLOSE,
+        TIMER_SCHEDULER,
         TIMER_WIDGET_ANIM,
         TIMER_REVEALED_GUARD,
         TIMER_HOVER_INTENT,
@@ -1101,7 +1101,6 @@ fn dock_timer_ids_are_unique() {
         TIMER_DRAG_MERGE,
         TIMER_SIZE_SETTLE,
         TIMER_WINDOW_CREATION,
-        TIMER_CLOCK_SECOND,
         TIMER_FULLSCREEN_RECHECK,
     ];
     assert_eq!(
@@ -5255,8 +5254,8 @@ fn widget_less_docks_gate_telemetry_ticks_and_quota_alerts() {
         src.contains("if !self.renders_no_widgets() || self.overflow_runtime_settings.is_some() {")
     );
     assert!(src.contains("self.widget_runtime.tick(settings);"));
-    assert!(src.contains("!state.renders_no_widgets() && state.check_ai_quota_resets()"));
-    assert!(src.contains("state.evict_expired_genie_snapshots(Instant::now());"));
+    assert!(src.contains("!self.renders_no_widgets() && self.check_ai_quota_resets()"));
+    assert!(src.contains("self.evict_expired_genie_snapshots(Instant::now());"));
     assert!(src.contains("self.release_genie_snapshots_if_disabled();"));
 }
 
