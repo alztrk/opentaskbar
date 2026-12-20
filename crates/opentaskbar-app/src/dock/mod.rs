@@ -42,7 +42,7 @@ use opentaskbar_shell::tracker::{self, RunningWindow};
 // Tray-owner message ids/classifiers live with the flyout host in
 // `opentaskbar-ui`; re-exported so dock-internal `super::` paths keep working.
 pub(crate) use opentaskbar_ui::host::{
-    HSHELL_RUDEAPPACTIVATED_CODE, HSHELL_WINDOWACTIVATED_CODE, SHELLHOOK_MSG, TIMER_POLL,
+    HSHELL_RUDEAPPACTIVATED_CODE, HSHELL_WINDOWACTIVATED_CODE, SHELLHOOK_MSG, TIMER_SCHEDULER,
     TIMER_WINDOW_CREATION, WM_APP_ICONS, WM_APP_VSYNC, WM_APP_WINDOW_SNAPSHOT,
 };
 use windows::Win32::Graphics::DirectComposition::{
@@ -257,6 +257,9 @@ const TIMER_DRAG_HOVER: usize = 21;
 /// Single coalesced timer driving the periodic UI wake sources (see
 /// `wake_scheduler`): widget refresh, the close watcher and the seconds clock.
 const TIMER_SCHEDULER: usize = 22;
+/// Cadence of the dock poll (shell state, slots, tray) driven by the coalesced
+/// scheduler.
+pub(crate) const POLL_INTERVAL: Duration = Duration::from_millis(800);
 
 /// `GUID_SESSION_DISPLAY_STATUS` (`{2B84C20E-AD23-4DDF-93DB-05FFBD7EFCA5}`).
 const GUID_SESSION_DISPLAY_STATUS: windows_sys::core::GUID =
@@ -462,7 +465,7 @@ pub(crate) fn desired_window_close_timer_ms(
     if has_active_transition || fast_until.is_some_and(|deadline| now < deadline) {
         Some(WINDOW_CLOSE_FAST_MS)
     } else if fully_hidden {
-        // No close animation can be seen; `TIMER_POLL` still prunes closed windows.
+        // No close animation can be seen; the poll tick still prunes closed windows.
         None
     } else {
         Some(WINDOW_CLOSE_IDLE_MS)

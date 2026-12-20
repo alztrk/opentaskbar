@@ -337,7 +337,6 @@ impl DockState {
         self.dcomp.commit_if_dirty();
         unsafe {
             let hwnd = self.hwnd as HWND;
-            let _ = KillTimer(hwnd, TIMER_POLL);
             let _ = KillTimer(hwnd, TIMER_WIDGET_ANIM);
             let _ = KillTimer(hwnd, TIMER_REVEALED_GUARD);
             let _ = KillTimer(hwnd, TIMER_DRAG_MERGE);
@@ -358,9 +357,10 @@ impl DockState {
         // A display-off transition can invalidate the D3D device silently;
         // rebuild the Genie renderer so it does not stay half-dead.
         super::genie::reset_renderer(&self.settings);
-        unsafe {
-            SetTimer(self.hwnd as HWND, TIMER_POLL, 800, None);
-        }
+        self.wakes.set_at(
+            super::wake_scheduler::WakeSource::Poll,
+            Instant::now() + super::POLL_INTERVAL,
+        );
         self.arm_widgets_timer();
         if let Some(island) = &mut self.dynamic_island {
             island.set_suspended(false);

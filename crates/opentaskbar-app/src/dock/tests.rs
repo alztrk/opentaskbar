@@ -1063,7 +1063,7 @@ fn vsync_dropped_during_reentry_is_marked_and_cleared_once() {
 #[test]
 fn async_snapshot_and_widget_refresh_throttles_come_from_one_policy() {
     // The dock host consumes the layout policy; keep the budget constants
-    // below the 800 ms TIMER_POLL so no hot path can starve a snapshot.
+    // below the 800 ms poll tick so no hot path can starve a snapshot.
     assert!(layout::PERIODIC_WINDOW_SNAPSHOT_MAX_AGE <= Duration::from_millis(800));
     assert!(layout::WIDGET_REFRESH_MIN_INTERVAL >= Duration::from_millis(8));
     let now = Instant::now();
@@ -1087,7 +1087,6 @@ fn window_creation_follow_up_stays_bounded_and_faster_than_the_poll() {
 fn dock_timer_ids_are_unique() {
     use std::collections::HashSet;
     let ids = [
-        TIMER_POLL,
         TIMER_PREVIEW_SHOW,
         TIMER_PREVIEW_HIDE,
         TIMER_WIDGETS,

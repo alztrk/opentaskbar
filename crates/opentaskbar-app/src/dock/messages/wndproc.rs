@@ -4,7 +4,7 @@
 #![allow(clippy::assigning_clones, clippy::redundant_closure_for_method_calls)]
 use crate::dock::flyouts::hide_dock_tooltip;
 use crate::dock::run::ShutdownReason;
-use crate::dock::wake_scheduler::WakeSource;
+use crate::dock::wake_scheduler::{WakeBatch, WakeSource};
 use crate::dock::*;
 use windows_sys::Win32::System::Shutdown::{EWX_LOGOFF, ExitWindowsEx};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -1627,8 +1627,10 @@ unsafe extern "system" fn dock_wnd_proc(
             if state.is_suspended() {
                 return 0;
             }
-            state.wakes.fired();
             let due = state.wakes.take_due(Instant::now());
+            if due.contains(WakeSource::Poll) {
+                state.tick_poll();
+            }
             if due.contains(WakeSource::Widgets) {
                 state.tick_widgets();
             }
@@ -1684,43 +1686,6 @@ unsafe extern "system" fn dock_wnd_proc(
             state.sync_widget_anim_timer();
             0
         }
-        WM_TIMER if wparam == TIMER_POLL => {
-            if !state.is_secondary {
-                opentaskbar_shell::watchdog::heartbeat();
-            }
-            if state.is_suspended() {
-                return 0;
-            }
-            state.recover_shell_reservation();
-            if !state.is_secondary {
-                if state.taskbar_start_retries > 0 {
-                    state.retry_taskbar_start();
-                }
-                state.retry_display_change();
-                opentaskbar_shell::session::rearm_degraded_if_pending();
-                crate::dock::run::acknowledge_update_startup();
-                crate::recover_pending_shell_identity();
-                let _ = opentaskbar_shell::taskbar::ensure_hidden();
-            }
-            // Track the user's real target app for the Keyboard Layout widget.
-            state.note_external_foreground();
-            state.check_edit_focus();
-            state.reconcile_pointer_after_interaction();
-            // A missed mouse-leave must not leave the full headroom region in
-            // place: this cheap validation runs on the existing poll timer.
-            state.sync_input_region();
-            let slots_changed = state.sync_slots(true);
-            let tray_changed = state.sync_live_tray_icons();
-            state.request_tray_refresh_if_stale(Instant::now());
-            if !state.is_secondary {
-                settings_ui::sweep_exited_settings_children();
-            }
-            state.evaluate_auto_hide();
-            if slots_changed || tray_changed {
-                state.update_visuals();
-            }
-            0
-        }
         WM_TIMER if wparam == TIMER_WINDOW_CREATION => {
             state.handle_window_creation_timer();
             0
@@ -1749,7 +1714,6 @@ unsafe extern "system" fn dock_wnd_proc(
                 opentaskbar_widgets_ui::screen_time::flush_shared_screen_time();
             }
             unsafe {
-                KillTimer(hwnd, TIMER_POLL);
                 KillTimer(hwnd, TIMER_SCHEDULER);
                 KillTimer(hwnd, TIMER_PREVIEW_SHOW);
                 KillTimer(hwnd, TIMER_PREVIEW_HIDE);
@@ -1876,7 +1840,7 @@ impl DockState {
     }
 
     /// After a modal menu / picker closes, Explorer briefly reasserts its own
-    /// taskbar. Re-hide it from the primary dock just like `TIMER_POLL` does.
+    /// taskbar. Re-hide it from the primary dock just like the poll tick does.
     pub(crate) fn reassert_taskbar_hidden_after_modal(&self) {
         if !self.is_secondary {
             let _ = opentaskbar_shell::taskbar::ensure_hidden();
@@ -3497,6 +3461,43 @@ impl DockState {
         }
     }
 
+    /// Periodic shell poll: reservation recovery, slots, tray and input region.
+    fn tick_poll(&mut self) {
+        self.wakes
+            .set_at(WakeSource::Poll, Instant::now() + POLL_INTERVAL);
+        if !self.is_secondary {
+            opentaskbar_shell::watchdog::heartbeat();
+        }
+        self.recover_shell_reservation();
+        if !self.is_secondary {
+            if self.taskbar_start_retries > 0 {
+                self.retry_taskbar_start();
+            }
+            self.retry_display_change();
+            opentaskbar_shell::session::rearm_degraded_if_pending();
+            crate::dock::run::acknowledge_update_startup();
+            crate::recover_pending_shell_identity();
+            let _ = opentaskbar_shell::taskbar::ensure_hidden();
+        }
+        // Track the user's real target app for the Keyboard Layout widget.
+        self.note_external_foreground();
+        self.check_edit_focus();
+        self.reconcile_pointer_after_interaction();
+        // A missed mouse-leave must not leave the full headroom region in
+        // place: this cheap validation runs on the existing poll timer.
+        self.sync_input_region();
+        let slots_changed = self.sync_slots(true);
+        let tray_changed = self.sync_live_tray_icons();
+        self.request_tray_refresh_if_stale(Instant::now());
+        if !self.is_secondary {
+            settings_ui::sweep_exited_settings_children();
+        }
+        self.evaluate_auto_hide();
+        if slots_changed || tray_changed {
+            self.update_visuals();
+        }
+    }
+
     /// Widget refresh tick: shared by the coalesced timer and immediate posts.
     fn tick_widgets(&mut self) {
         self.arm_widgets_timer();
@@ -3589,13 +3590,27 @@ impl DockState {
             {
                 self.update_visuals();
             }
-            WM_TIMER if wparam == TIMER_POLL && !self.is_suspended() => {
-                let slots_changed = self.sync_slots(true);
-                let tray_changed = self.sync_live_tray_icons();
-                self.request_tray_refresh_if_stale(Instant::now());
-                if slots_changed || tray_changed {
-                    self.update_visuals();
+            WM_TIMER if wparam == TIMER_SCHEDULER && !self.is_suspended() => {
+                // The tray flyout nested loop only serves the poll source; other
+                // deadlines stay queued for the main loop.
+                let now = Instant::now();
+                let poll_only = WakeBatch::only(WakeSource::Poll);
+                if self
+                    .wakes
+                    .next_deadline(poll_only)
+                    .is_some_and(|deadline| deadline <= now)
+                {
+                    self.wakes.take_due_allowing(now, poll_only);
+                    let slots_changed = self.sync_slots(true);
+                    let tray_changed = self.sync_live_tray_icons();
+                    self.request_tray_refresh_if_stale(Instant::now());
+                    if slots_changed || tray_changed {
+                        self.update_visuals();
+                    }
+                    self.wakes.set_at(WakeSource::Poll, now + POLL_INTERVAL);
                 }
+                self.wakes
+                    .arm_allowing(self.hwnd as HWND, TIMER_SCHEDULER, poll_only);
             }
             _ if message == SHELLHOOK_MSG.load(Ordering::Relaxed) => {
                 self.handle_shell_hook(wparam, lparam as usize);

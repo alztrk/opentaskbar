@@ -20,6 +20,7 @@ pub(crate) enum WakeSource {
     Widgets,
     WindowClose,
     ClockSecond,
+    Poll,
 }
 
 impl WakeSource {
@@ -28,6 +29,7 @@ impl WakeSource {
             Self::Widgets => 1 << 0,
             Self::WindowClose => 1 << 1,
             Self::ClockSecond => 1 << 2,
+            Self::Poll => 1 << 3,
         }
     }
 
@@ -36,7 +38,7 @@ impl WakeSource {
     const fn slack(self) -> Duration {
         match self {
             Self::Widgets => Duration::from_millis(250),
-            Self::WindowClose => Duration::from_millis(50),
+            Self::WindowClose | Self::Poll => Duration::from_millis(50),
             Self::ClockSecond => Duration::ZERO,
         }
     }
@@ -44,7 +46,7 @@ impl WakeSource {
     /// How late the OS may run this deadline to batch it with other timers.
     const fn tolerance(self) -> Tolerance {
         match self {
-            Self::Widgets => Tolerance::Background,
+            Self::Widgets | Self::Poll => Tolerance::Background,
             Self::WindowClose | Self::ClockSecond => Tolerance::Exact,
         }
     }
@@ -56,6 +58,18 @@ pub(crate) struct WakeBatch(u8);
 
 impl WakeBatch {
     pub(crate) fn contains(self, source: WakeSource) -> bool {
+        self.0 & source.bit() != 0
+    }
+
+    pub(crate) const fn all() -> Self {
+        Self(u8::MAX)
+    }
+
+    pub(crate) const fn only(source: WakeSource) -> Self {
+        Self(source.bit())
+    }
+
+    const fn allows(self, source: WakeSource) -> bool {
         self.0 & source.bit() != 0
     }
 
@@ -96,12 +110,10 @@ pub(crate) struct ArmPlan {
 }
 
 /// Deadline list for one window: at most one entry per source, ascending by
-/// deadline. Tiny (3 entries today), so a sorted `Vec` beats a heap.
+/// deadline. Tiny (4 entries today), so a sorted `Vec` beats a heap.
 #[derive(Default)]
 pub(crate) struct WakeScheduler {
     entries: Vec<Wake>,
-    /// Deadline the OS timer currently holds, to avoid restarting its countdown.
-    armed_for: Option<Instant>,
 }
 
 impl WakeScheduler {
@@ -126,22 +138,27 @@ impl WakeScheduler {
         self.entries.iter().any(|wake| wake.source == source)
     }
 
-    /// The OS timer delivered: its countdown is spent even though it auto-repeats.
-    pub(crate) fn fired(&mut self) {
-        self.armed_for = None;
-    }
-
     /// Removes and returns the sources due now: the earliest always (it is why
     /// the timer fired), later ones only within their own slack.
     pub(crate) fn take_due(&mut self, now: Instant) -> WakeBatch {
+        self.take_due_allowing(now, WakeBatch::all())
+    }
+
+    /// Like [`Self::take_due`], but only sources in `allowed` are taken; the
+    /// others keep their deadlines for the main loop (tray flyout nested loop).
+    pub(crate) fn take_due_allowing(&mut self, now: Instant, allowed: WakeBatch) -> WakeBatch {
         let mut batch = WakeBatch::default();
-        if self.entries.is_empty() {
+        let Some(index) = self
+            .entries
+            .iter()
+            .position(|wake| allowed.allows(wake.source))
+        else {
             return batch;
-        }
-        let earliest = self.entries.remove(0);
+        };
+        let earliest = self.entries.remove(index);
         batch.insert(earliest.source);
         self.entries.retain(|wake| {
-            if wake.deadline <= now + wake.source.slack() {
+            if allowed.allows(wake.source) && wake.deadline <= now + wake.source.slack() {
                 batch.insert(wake.source);
                 false
             } else {
@@ -151,9 +168,20 @@ impl WakeScheduler {
         batch
     }
 
+    /// Earliest deadline among `allowed` sources.
+    pub(crate) fn next_deadline(&self, allowed: WakeBatch) -> Option<Instant> {
+        self.entries
+            .iter()
+            .find(|wake| allowed.allows(wake.source))
+            .map(|wake| wake.deadline)
+    }
+
     /// Pure arm decision so the clamping and tolerance rules are unit-testable.
-    pub(crate) fn arm_plan(&self, now: Instant) -> Option<ArmPlan> {
-        let next = self.entries.first()?;
+    pub(crate) fn arm_plan(&self, now: Instant, allowed: WakeBatch) -> Option<ArmPlan> {
+        let next = self
+            .entries
+            .iter()
+            .find(|wake| allowed.allows(wake.source))?;
         let delay_ms = next
             .deadline
             .saturating_duration_since(now)
@@ -167,31 +195,33 @@ impl WakeScheduler {
 
     /// Arms the window's timer at the earliest deadline, or kills it when empty.
     pub(crate) fn arm(&mut self, hwnd: HWND, timer_id: usize) {
-        let Some(plan) = self.arm_plan(Instant::now()) else {
-            if self.armed_for.take().is_some() {
+        self.arm_allowing(hwnd, timer_id, WakeBatch::all());
+    }
+
+    /// Arms the timer at the earliest deadline among `allowed` sources. Used by
+    /// the tray flyout nested loop, which only serves the poll source; other
+    /// deadlines stay queued for the main loop.
+    pub(crate) fn arm_allowing(&mut self, hwnd: HWND, timer_id: usize, allowed: WakeBatch) {
+        let now = Instant::now();
+        let Some(plan) = self.arm_plan(now, allowed) else {
+            if self.entries.is_empty() {
                 // SAFETY: stopping this window's own scheduler timer.
                 unsafe { KillTimer(hwnd, timer_id) };
             }
             return;
         };
-        let deadline = self.entries[0].deadline;
-        if self.armed_for == Some(deadline) {
-            return;
-        }
         // SAFETY: arming this window's own timer; the id is owned by the dock.
-        let armed = unsafe {
+        unsafe {
             if plan.tolerance_ms == 0 {
-                SetTimer(hwnd, timer_id, plan.delay_ms, None)
+                SetTimer(hwnd, timer_id, plan.delay_ms, None);
             } else {
-                SetCoalescableTimer(hwnd, timer_id, plan.delay_ms, None, plan.tolerance_ms)
+                SetCoalescableTimer(hwnd, timer_id, plan.delay_ms, None, plan.tolerance_ms);
             }
-        } != 0;
-        self.armed_for = armed.then_some(deadline);
+        }
     }
 
     /// Stops the timer without dropping the deadlines (suspension, teardown).
     pub(crate) fn disarm(&mut self, hwnd: HWND, timer_id: usize) {
-        self.armed_for = None;
         // SAFETY: stopping this window's own scheduler timer; a missing timer is a no-op.
         unsafe {
             KillTimer(hwnd, timer_id);
@@ -202,11 +232,6 @@ impl WakeScheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn at(ms: u64) -> Instant {
-        Instant::now() + Duration::from_millis(ms)
-    }
-
     #[test]
     fn due_batch_takes_the_earliest_and_close_sources_only() {
         let now = Instant::now();
@@ -243,11 +268,16 @@ mod tests {
         wakes.set_at(WakeSource::Widgets, now + Duration::from_millis(500));
         wakes.set_at(WakeSource::Widgets, now + Duration::from_millis(50));
         assert_eq!(wakes.entries.len(), 1);
-        assert_eq!(wakes.arm_plan(now).map(|plan| plan.delay_ms), Some(50));
+        assert_eq!(
+            wakes
+                .arm_plan(now, WakeBatch::all())
+                .map(|plan| plan.delay_ms),
+            Some(50)
+        );
 
         wakes.cancel(WakeSource::Widgets);
         assert!(!wakes.contains(WakeSource::Widgets));
-        assert_eq!(wakes.arm_plan(now), None);
+        assert_eq!(wakes.arm_plan(now, WakeBatch::all()), None);
     }
 
     #[test]
@@ -258,23 +288,28 @@ mod tests {
             WakeSource::Widgets,
             now.checked_sub(Duration::from_millis(5)).unwrap_or(now),
         );
-        let plan = wakes.arm_plan(now).unwrap();
+        let plan = wakes.arm_plan(now, WakeBatch::all()).unwrap();
         assert_eq!(plan.delay_ms, 1);
         assert_eq!(plan.tolerance_ms, Tolerance::BACKGROUND_MS);
 
         wakes.cancel(WakeSource::Widgets);
         wakes.set_at(WakeSource::ClockSecond, now + Duration::from_millis(30));
-        let plan = wakes.arm_plan(now).unwrap();
+        let plan = wakes.arm_plan(now, WakeBatch::all()).unwrap();
         assert_eq!(plan.delay_ms, 30);
         assert_eq!(plan.tolerance_ms, 0);
     }
 
     #[test]
-    fn firing_clears_the_armed_deadline() {
+    fn filtered_batch_leaves_other_sources_queued() {
+        let now = Instant::now();
         let mut wakes = WakeScheduler::default();
-        wakes.set_at(WakeSource::Widgets, at(100));
-        wakes.armed_for = wakes.entries.first().map(|wake| wake.deadline);
-        wakes.fired();
-        assert_eq!(wakes.armed_for, None);
+        wakes.set_at(WakeSource::Widgets, now);
+        wakes.set_at(WakeSource::Poll, now + Duration::from_millis(20));
+
+        let batch = wakes.take_due_allowing(now, WakeBatch::only(WakeSource::Poll));
+        assert!(batch.contains(WakeSource::Poll));
+        assert!(!batch.contains(WakeSource::Widgets));
+        assert!(wakes.contains(WakeSource::Widgets));
+        assert!(!wakes.contains(WakeSource::Poll));
     }
 }

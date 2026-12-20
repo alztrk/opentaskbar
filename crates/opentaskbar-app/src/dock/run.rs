@@ -2761,13 +2761,17 @@ pub fn run(mut settings: DockSettings) {
                     if !is_main {
                         super::widget_overflow::register_target(&state.monitor);
                     }
+                    state.wakes.set_at(
+                        super::wake_scheduler::WakeSource::Poll,
+                        std::time::Instant::now() + super::POLL_INTERVAL,
+                    );
+                    state.arm_wake_timer();
                     let ptr = Box::into_raw(Box::new(state));
                     // Retain the original allocation pointer for panic recovery.
                     // DockState::drop unregisters it before the box is released.
                     super::genie::register_live_show_desktop_state(ptr);
                     unsafe {
                         set_window_long_ptr(hwnd, GWLP_USERDATA, ptr as isize);
-                        SetTimer(hwnd, TIMER_POLL, 800, None);
                         // Kick off the initial widget poll immediately instead of
                         // waiting 2 s for the first periodic timer tick.
                         let _ = PostMessageW(hwnd, WM_TIMER, TIMER_WIDGETS, 0);
