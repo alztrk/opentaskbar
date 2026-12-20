@@ -238,8 +238,9 @@ fn logitech_unified_and_voltage_parsing() {
     reply[5] = 0x02;
     assert_eq!(hidpp_parse_unified(&reply, 0xFF, 3), Some((0.20, true)));
     assert_eq!(estimate_percent_from_voltage_mv(3500), 0);
-    assert_eq!(estimate_percent_from_voltage_mv(4180), 100);
-    assert!((estimate_percent_from_voltage_mv(3700) - 20).abs() <= 1);
+    assert_eq!(estimate_percent_from_voltage_mv(4186), 100);
+    assert_eq!(estimate_percent_from_voltage_mv(4180), 99);
+    assert_eq!(estimate_percent_from_voltage_mv(3700), 16);
 }
 
 #[test]
