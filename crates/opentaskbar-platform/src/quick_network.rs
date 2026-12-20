@@ -663,27 +663,6 @@ pub fn disconnect_wifi() -> bool {
     disconnected
 }
 
-/// Device property key struct for `SetupDiGetDevicePropertyW`.
-#[repr(C)]
-struct DevPropKey {
-    fmtid: windows_sys::core::GUID,
-    pid: u32,
-}
-
-#[link(name = "setupapi")]
-unsafe extern "system" {
-    fn SetupDiGetDevicePropertyW(
-        device_info_set: isize,
-        device_info_data: *const windows_sys::Win32::Devices::DeviceAndDriverInstallation::SP_DEVINFO_DATA,
-        property_key: *const DevPropKey,
-        property_type: *mut u32,
-        property_buffer: *mut u8,
-        property_buffer_size: u32,
-        required_size: *mut u32,
-        flags: u32,
-    ) -> i32;
-}
-
 /// `DEVPROP_TYPE_BOOLEAN` discriminator value.
 const DEVPROP_TYPE_BOOLEAN: u32 = 17;
 
@@ -695,9 +674,10 @@ fn device_is_connected(
     set: isize,
     data: &windows_sys::Win32::Devices::DeviceAndDriverInstallation::SP_DEVINFO_DATA,
 ) -> bool {
+    use crate::wireless_battery::{DevPropKey, Guid, SetupDiGetDevicePropertyW, SpDevinfoData};
     // DEVPKEY_Device_IsConnected = { 83da6326-97a6-4088-9453-a1923f573b29 }, 15.
     let key = DevPropKey {
-        fmtid: windows_sys::core::GUID {
+        fmtid: Guid {
             data1: 0x83da_6326,
             data2: 0x97a6,
             data3: 0x4088,
@@ -705,15 +685,26 @@ fn device_is_connected(
         },
         pid: 15,
     };
+    let devinfo = SpDevinfoData {
+        cb_size: data.cbSize,
+        class_guid: Guid {
+            data1: data.ClassGuid.data1,
+            data2: data.ClassGuid.data2,
+            data3: data.ClassGuid.data3,
+            data4: data.ClassGuid.data4,
+        },
+        dev_inst: data.DevInst,
+        reserved: data.Reserved,
+    };
     let mut prop_type: u32 = 0;
     let mut buf = [0u8; 1];
     let mut required: u32 = 0;
-    // SAFETY: `set` and `data` are live handles from SetupAPI; `buf` is a
+    // SAFETY: `set` and `devinfo` mirror the live SetupAPI handles; `buf` is a
     // 1-byte out buffer large enough for a boolean property value.
     let ok = unsafe {
         SetupDiGetDevicePropertyW(
             set,
-            data,
+            &raw const devinfo,
             &raw const key,
             &raw mut prop_type,
             buf.as_mut_ptr(),
