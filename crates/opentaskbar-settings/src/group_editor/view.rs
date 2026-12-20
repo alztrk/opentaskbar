@@ -24,6 +24,8 @@ use opentaskbar_core::i18n as loc;
 use opentaskbar_core::settings::{self, AppGroupEditorArgs, AppTheme};
 use opentaskbar_design::fonts;
 use plainui::components::text_input::TextInputState;
+use plainui::components::{Button, ButtonVariant};
+use plainui::style::Style;
 
 use super::catalog::{self, Catalog, EditTarget};
 use super::layout::{self, Palette};
@@ -759,7 +761,7 @@ impl EditorView {
         handle.is_focused(window) && window.shows_focus_visible()
     }
 
-    /// A focusable button shell: Space/Enter activate, focus-visible ring.
+    /// Keep the editor's focus order while PlainUI owns button interaction.
     #[allow(clippy::too_many_arguments)]
     fn button_shell(
         &self,
@@ -770,33 +772,31 @@ impl EditorView {
         window: &Window,
         cx: &mut Context<Self>,
         activate: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + Clone + 'static,
-    ) -> gpui::Stateful<Div> {
+    ) -> Button {
         let palette = self.config.palette;
         let ring = enabled && self.ring_visible(handle, window);
         let on_key = activate.clone();
-        div()
-            .id(id)
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .rounded(px(radius))
-            .when(enabled, |shell| {
-                shell
-                    .track_focus(handle)
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, window, cx| activate(this, window, cx)))
-                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                        if matches!(event.keystroke.key.as_str(), "space" | "enter") {
-                            on_key(this, window, cx);
-                            cx.stop_propagation();
-                        }
-                    }))
+        let button = Button::with_id(id, "")
+            .variant(ButtonVariant::Ghost)
+            .disabled(!enabled)
+            .style(Style::new().rounded(radius).px(0.0).py(0.0))
+            .customize(move |shell| {
+                shell.relative().flex_none().when(ring, |shell| {
+                    shell.child(focus_ring(radius, palette.accent))
+                })
             })
-            .when(ring, |shell| {
-                shell.child(focus_ring(radius, palette.accent))
-            })
+            .on_click(cx.listener(move |this, _, window, cx| activate(this, window, cx)))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if enabled && matches!(event.keystroke.key.as_str(), "space" | "enter") {
+                    on_key(this, window, cx);
+                    cx.stop_propagation();
+                }
+            }));
+        if enabled {
+            button.focus_handle(handle.clone())
+        } else {
+            button
+        }
     }
 
     fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -816,10 +816,11 @@ impl EditorView {
                 cx,
                 |this, _, cx| this.cancel(cx),
             )
-            .size(px(36.0))
-            .hover(move |style| style.bg(rgba(palette.hover)))
-            .tooltip(tooltip(loc::t("Close"), palette))
-            .child(glyph(GLYPH_CLOSE, 15.0, palette.text));
+            .style(Style::new().w(36.0).h(36.0).rounded(10.0).px(0.0).py(0.0))
+            .hover_style(Style::new().bg(hsla(palette.hover).into()))
+            .accessible_label(loc::t("Close"))
+            .tooltip(loc::t("Close"))
+            .content(glyph(GLYPH_CLOSE, 15.0, palette.text));
         div()
             .flex()
             .items_center()
@@ -992,20 +993,36 @@ impl EditorView {
                 cx,
                 |this, _, cx| this.toggle_sort(cx),
             )
-            .h(px(42.0))
-            .px(px(13.0))
-            .gap(px(9.0))
-            .bg(rgba(palette.tool_bg))
-            .border_1()
-            .border_color(rgba(palette.line))
-            .font_weight(FontWeight::MEDIUM)
-            .when(loaded, |sort| {
-                sort.hover(move |style| style.bg(rgba(palette.hover)))
-            })
-            .when(!loaded, |sort| sort.text_color(rgba(palette.muted)))
-            .tooltip(tooltip(loc::t("AppGroupEditorSortTooltip"), palette))
-            .child(glyph(GLYPH_SORT, 16.0, palette.text))
-            .child(label);
+            .style(
+                Style::new()
+                    .h(42.0)
+                    .px(13.0)
+                    .py(0.0)
+                    .rounded(10.0)
+                    .bg(hsla(palette.tool_bg).into())
+                    .border_width(1.0)
+                    .border_color(hsla(palette.line).into()),
+            )
+            .hover_style(
+                Style::new().bg(hsla(if loaded {
+                    palette.hover
+                } else {
+                    palette.tool_bg
+                })
+                .into()),
+            )
+            .tooltip(loc::t("AppGroupEditorSortTooltip"))
+            .accessible_label(label.clone())
+            .content(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(9.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgba(if loaded { palette.text } else { palette.muted }))
+                    .child(glyph(GLYPH_SORT, 16.0, palette.text))
+                    .child(label),
+            );
         div()
             .mx(px(layout::PAD))
             .mt(px(16.0))
@@ -1471,21 +1488,39 @@ impl EditorView {
                 cx,
                 Self::submit,
             )
-            .px(px(18.0))
-            .min_h(px(39.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .when(can_submit, |primary| {
-                primary
-                    .bg(rgba(palette.accent))
-                    .text_color(rgba(palette.on_accent))
-                    .hover(move |style| style.bg(brighten(palette.accent, 1.09)))
-            })
-            .when(!can_submit, |primary| {
-                primary
-                    .bg(rgba(palette.disabled_bg))
-                    .text_color(rgba(palette.disabled_fg))
-            })
-            .child(primary_label);
+            .style(
+                Style::new()
+                    .px(18.0)
+                    .py(0.0)
+                    .h_auto()
+                    .min_h(39.0)
+                    .rounded(10.0)
+                    .bg(hsla(if can_submit {
+                        palette.accent
+                    } else {
+                        palette.disabled_bg
+                    })
+                    .into()),
+            )
+            .accessible_label(primary_label.clone())
+            .hover_style(
+                Style::new().bg(if can_submit {
+                    brighten(palette.accent, 1.09)
+                } else {
+                    hsla(palette.disabled_bg)
+                }
+                .into()),
+            )
+            .content(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgba(if can_submit {
+                        palette.on_accent
+                    } else {
+                        palette.disabled_fg
+                    }))
+                    .child(primary_label),
+            );
         let cancel = self
             .button_shell(
                 "cancel",
@@ -1496,14 +1531,25 @@ impl EditorView {
                 cx,
                 |this, _, cx| this.cancel(cx),
             )
-            .px(px(18.0))
-            .min_h(px(39.0))
-            .border_1()
-            .border_color(rgba(palette.line))
-            .bg(rgba(palette.action_bg))
-            .font_weight(FontWeight::MEDIUM)
-            .hover(move |style| style.bg(rgba(palette.hover)))
-            .child(loc::t("Cancel"));
+            .style(
+                Style::new()
+                    .px(18.0)
+                    .py(0.0)
+                    .h_auto()
+                    .min_h(39.0)
+                    .rounded(10.0)
+                    .border_width(1.0)
+                    .border_color(hsla(palette.line).into())
+                    .bg(hsla(palette.action_bg).into()),
+            )
+            .hover_style(Style::new().bg(hsla(palette.hover).into()))
+            .accessible_label(loc::t("Cancel"))
+            .content(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgba(palette.text))
+                    .child(loc::t("Cancel")),
+            );
         let delete = self.is_edit().then(|| {
             self.button_shell(
                 "delete",
@@ -1514,10 +1560,11 @@ impl EditorView {
                 cx,
                 Self::request_delete,
             )
-            .size(px(36.0))
-            .hover(move |style| style.bg(rgba(palette.hover)))
-            .tooltip(tooltip(loc::t("AppGroupEditorDelete"), palette))
-            .child(glyph(GLYPH_DELETE, 15.0, palette.danger))
+            .style(Style::new().w(36.0).h(36.0).rounded(10.0).px(0.0).py(0.0))
+            .hover_style(Style::new().bg(hsla(palette.hover).into()))
+            .accessible_label(loc::t("AppGroupEditorDelete"))
+            .tooltip(loc::t("AppGroupEditorDelete"))
+            .content(glyph(GLYPH_DELETE, 15.0, palette.danger))
         });
         div()
             .flex()
@@ -1554,14 +1601,25 @@ impl EditorView {
                 cx,
                 Self::close_delete_confirm,
             )
-            .px(px(18.0))
-            .min_h(px(39.0))
-            .border_1()
-            .border_color(rgba(palette.line))
-            .bg(rgba(palette.action_bg))
-            .font_weight(FontWeight::MEDIUM)
-            .hover(move |style| style.bg(rgba(palette.hover)))
-            .child(loc::t("Cancel"));
+            .style(
+                Style::new()
+                    .px(18.0)
+                    .py(0.0)
+                    .h_auto()
+                    .min_h(39.0)
+                    .rounded(10.0)
+                    .border_width(1.0)
+                    .border_color(hsla(palette.line).into())
+                    .bg(hsla(palette.action_bg).into()),
+            )
+            .hover_style(Style::new().bg(hsla(palette.hover).into()))
+            .accessible_label(loc::t("Cancel"))
+            .content(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgba(palette.text))
+                    .child(loc::t("Cancel")),
+            );
         let delete = self
             .button_shell(
                 "confirm-delete",
@@ -1572,14 +1630,24 @@ impl EditorView {
                 cx,
                 |this, _, cx| this.confirm_delete(cx),
             )
-            .px(px(18.0))
-            .min_h(px(39.0))
-            .border_1()
-            .border_color(rgba(palette.danger))
-            .text_color(rgba(palette.danger))
-            .font_weight(FontWeight::SEMIBOLD)
-            .hover(move |style| style.bg(rgba(palette.hover)))
-            .child(loc::t("AppGroupEditorDelete"));
+            .style(
+                Style::new()
+                    .px(18.0)
+                    .py(0.0)
+                    .h_auto()
+                    .min_h(39.0)
+                    .rounded(10.0)
+                    .border_width(1.0)
+                    .border_color(hsla(palette.danger).into()),
+            )
+            .hover_style(Style::new().bg(hsla(palette.hover).into()))
+            .accessible_label(loc::t("AppGroupEditorDelete"))
+            .content(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgba(palette.danger))
+                    .child(loc::t("AppGroupEditorDelete")),
+            );
         div()
             .id("confirm")
             .absolute()

@@ -178,6 +178,33 @@ fn renders_the_prototype_layout_and_adapts_to_short_areas(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn sort_button_supports_keyboard_and_empty_form_skips_submit(cx: &mut TestAppContext) {
+    let settings = settings_with_media();
+    let path = temp_settings("sort-keyboard", &settings);
+    let (view, cx) = open(cx, config(path.clone(), None, true), &settings, true);
+
+    cx.simulate_keystrokes("tab tab space");
+    assert!(read(cx, &view, |view| view
+        .model
+        .as_ref()
+        .unwrap()
+        .sort_descending()));
+    cx.simulate_keystrokes("enter");
+    assert!(!read(cx, &view, |view| view
+        .model
+        .as_ref()
+        .unwrap()
+        .sort_descending()));
+
+    cx.simulate_keystrokes("tab tab");
+    let primary_focused =
+        cx.update(|window, app| view.read(app).handles.primary.is_focused(window));
+    assert!(!primary_focused);
+    assert!(!read(cx, &view, |view| view.closed));
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[gpui::test]
 fn create_flow_names_selects_with_the_keyboard_and_saves(cx: &mut TestAppContext) {
     let settings = settings_with_media();
     let path = temp_settings("create", &settings);
