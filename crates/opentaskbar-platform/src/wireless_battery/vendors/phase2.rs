@@ -18,6 +18,7 @@ pub mod flydigi;
 pub mod gamesir;
 pub mod keychron;
 pub mod leadjoy;
+pub mod nvidia_shield;
 
 // ---------------------------------------------------------------------------
 // Shared Phase 2 utilities
@@ -168,6 +169,9 @@ pub(crate) fn probe_phase2_controllers(
     result.extend(leadjoy::probe_leadjoy(
         devices, cancel, policy, budget, seen,
     ));
+    result.extend(nvidia_shield::probe_nvidia_shield(
+        devices, cancel, policy, budget, seen,
+    ));
     result
 }
 
@@ -197,4 +201,5 @@ pub fn append_phase2_diagnostics(
     beitong::format_diagnostics(device, probe);
     bigbigwon::format_diagnostics(device, probe);
     leadjoy::format_diagnostics(device, probe);
+    nvidia_shield::format_diagnostics(device, probe);
 }
