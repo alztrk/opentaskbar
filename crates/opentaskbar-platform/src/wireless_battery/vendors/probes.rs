@@ -887,29 +887,31 @@ pub(crate) fn wlmouse_shape(device: &HidDevice) -> Result<(), &'static str> {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum CompxShape {
     Compx17,
-    Atk1k,
+
     Nordic64,
 }
 
 pub(crate) fn compx_shape(device: &HidDevice) -> Result<CompxShape, &'static str> {
     use crate::wireless_vendors_ext::{KEYCHRON_VENDOR_USAGE_PAGE, KEYCHRON_VID};
 
+    if mice::reserved(device) {
+        return Err("profile");
+    }
     if !is_compx_vendor(device.vid) {
         return Err("vid");
     }
+    // Only preserve the existing WLMouse fallback outside the exact catalog.
+    if device.vid != crate::wireless_vendors_ext::WLMOUSE_VID {
+        return Err("pid");
+    }
     if device.usage_page == 0xFF02
+        && device.usage == 2
         && usize::from(device.input_len) == COMPX_REPORT_LEN
         && usize::from(device.output_len) == COMPX_REPORT_LEN
     {
         return Ok(CompxShape::Compx17);
     }
-    if device.vid == 0x373B && device.pid == 0x10F0 && device.usage_page == 0xFF10 {
-        return if device.feature_len >= 9 && device.input_len >= 10 {
-            Ok(CompxShape::Atk1k)
-        } else {
-            Err("atk1k_feature_or_input_len")
-        };
-    }
+
     if !(matches!(device.usage_page, 0xFF02 | 0xFF00)
         || (device.vid == KEYCHRON_VID && device.usage_page == KEYCHRON_VENDOR_USAGE_PAGE))
     {
@@ -928,17 +930,8 @@ pub fn probe_compx_and_mice(
     policy: &ProbePolicy,
 ) -> Vec<WirelessReading> {
     use crate::wireless_vendors_ext::{
-        ENDGAME_GEAR_FEATURE_USAGE_PAGE, ENDGAME_GEAR_INPUT_USAGE_PAGE, ENDGAME_GEAR_VID,
-        FINALMOUSE_VID, NUPHY_VID, ZowieProtocol, build_endgame_gear_feature_request,
-        build_endgame_gear_request, build_finalmouse_request, build_glorious_request,
-        build_wlmouse_request, build_zowie_dw_feature_request, build_zowie_ec_cw_request,
-        build_zowie_request, compx_default_model_name, endgame_gear_model_name,
-        finalmouse_model_name, is_endgame_gear_input_frame, is_glorious_device,
-        is_glorious_keyboard, is_keychron_keyboard, is_valid_endgame_gear_reply,
-        is_valid_finalmouse_reply, is_valid_zowie_reply, parse_endgame_gear_battery_input,
-        parse_endgame_gear_link_input, parse_endgame_gear_reply, parse_finalmouse_reply,
-        parse_glorious_reply, parse_wlmouse_reply, parse_zowie_reply, zowie_model_name,
-        zowie_protocol,
+        NUPHY_VID, build_wlmouse_request, compx_default_model_name, is_glorious_keyboard,
+        is_keychron_keyboard, parse_wlmouse_reply,
     };
 
     if !policy.allows_source(BatterySource::CompxAtkVxe) {
@@ -948,63 +941,7 @@ pub fn probe_compx_and_mice(
     let mut result = Vec::new();
     let mut seen = HashSet::new();
 
-    // Endgame Gear XM2we family: the command is a feature report `08` on the FF02:0002
-    // collection, the answer an input report `09` on the FF01 collection of the same device.
-    for device in devices.iter().filter(|d| {
-        d.vid == ENDGAME_GEAR_VID
-            && d.usage_page == ENDGAME_GEAR_FEATURE_USAGE_PAGE
-            && d.usage == 0x0002
-            && d.feature_len >= 17
-    }) {
-        if budget.expired(cancel)
-            || seen.contains(&device.id("hid"))
-            || policy.is_vid_disabled(device.vid, &device.product)
-        {
-            continue;
-        }
-        let feat_len = device.feature_len as usize;
-        // 0x03 = radio link state; only a linked mouse has a meaningful battery answer.
-        let linked = paired_feature_exchange(
-            devices,
-            device,
-            &build_endgame_gear_feature_request(0x03, feat_len),
-            Some(ENDGAME_GEAR_INPUT_USAGE_PAGE),
-            |pkt| is_endgame_gear_input_frame(pkt, 0x03),
-            cancel,
-        )
-        .and_then(|frame| parse_endgame_gear_link_input(&frame));
-        if linked != Some(true) {
-            continue;
-        }
-        let name = if device.product.trim().is_empty() {
-            endgame_gear_model_name(device.pid).to_owned()
-        } else {
-            device.product.trim().to_owned()
-        };
-        let id = device.id("compx");
-        if let Some(parsed) = paired_feature_exchange(
-            devices,
-            device,
-            &build_endgame_gear_feature_request(0x04, feat_len),
-            Some(ENDGAME_GEAR_INPUT_USAGE_PAGE),
-            |pkt| is_endgame_gear_input_frame(pkt, 0x04),
-            cancel,
-        )
-        .and_then(|frame| parse_endgame_gear_battery_input(&frame, device.pid, &id, &name))
-        {
-            seen.insert(device.id("hid"));
-            result.push(reading_with_meta(
-                parsed.id,
-                parsed.name,
-                percent_01(parsed.level),
-                parsed.connected,
-                parsed.charging,
-                BatterySource::CompxAtkVxe,
-                WirelessDeviceKind::Mouse,
-                None,
-            ));
-        }
-    }
+    mice::probe(devices, policy, &budget, cancel, &mut result);
 
     let preferred = |d: &&HidDevice| {
         d.usage_page == 0xFFFF && d.usage == 0 && d.feature_len == 65 && wlmouse_shape(d).is_ok()
@@ -1072,171 +1009,6 @@ pub fn probe_compx_and_mice(
             }
         }
 
-        // 1. Glorious wireless mice: battery function 0x83 over a 64/65-byte feature report.
-        if is_glorious_device(device.vid, device.pid, &device.product)
-            && matches!(device.usage_page, 0xFF00..=0xFF02)
-            && device.feature_len >= 64
-        {
-            let Some(session) = HidSession::open(&device.path, true) else {
-                continue;
-            };
-            let feat_len = (device.feature_len as usize).max(65);
-            let req = build_glorious_request(feat_len);
-            if session.set_feature(&req) {
-                unsafe { Sleep(20) };
-                let mut resp = vec![0u8; feat_len];
-                if session.get_feature(&mut resp)
-                    && let Some(parsed) =
-                        parse_glorious_reply(&resp, device.vid, device.pid, &id, &device.product)
-                {
-                    seen.insert(device.id("hid"));
-                    result.push(reading_with_meta(
-                        parsed.id,
-                        parsed.name,
-                        percent_01(parsed.level),
-                        parsed.connected,
-                        parsed.charging,
-                        parsed.source,
-                        parsed.device_kind,
-                        None,
-                    ));
-                }
-            }
-            continue;
-        }
-
-        // 2. Endgame Gear single-collection models (OP1we, XM2w 4k, OP1w 4k).
-        if device.vid == ENDGAME_GEAR_VID
-            && matches!(device.usage_page, 0xFF00 | 0xFF02 | 0xFFA0)
-            && (matches!(device.input_len, 17 | 64 | 65)
-                && matches!(device.output_len, 17 | 64 | 65))
-        {
-            let Some(session) = HidSession::open(&device.path, false) else {
-                continue;
-            };
-            let out_len = device.output_len as usize;
-            let in_len = (device.input_len as usize).max(17);
-            let name = if device.product.trim().is_empty() {
-                endgame_gear_model_name(device.pid).to_owned()
-            } else {
-                device.product.trim().to_owned()
-            };
-            let req = build_endgame_gear_request(out_len);
-            let mut resp = vec![0u8; in_len];
-            let parsed = session
-                .transact(&req, &mut resp, 220, is_valid_endgame_gear_reply, cancel)
-                .and_then(|n| parse_endgame_gear_reply(&resp[..n], device.pid, &id, &name));
-            if let Some(parsed) = parsed {
-                seen.insert(device.id("hid"));
-                result.push(reading_with_meta(
-                    parsed.id,
-                    parsed.name,
-                    percent_01(parsed.level),
-                    parsed.connected,
-                    parsed.charging,
-                    BatterySource::CompxAtkVxe,
-                    WirelessDeviceKind::Mouse,
-                    None,
-                ));
-            }
-            continue;
-        }
-
-        // 3. Finalmouse (0x361D: UltralightX receiver `04` command -> `05` answer).
-        if device.vid == FINALMOUSE_VID
-            && matches!(device.usage_page, 0xFF00..=0xFF02)
-            && matches!(device.input_len, 64 | 65)
-            && matches!(device.output_len, 64 | 65)
-        {
-            let Some(session) = HidSession::open(&device.path, false) else {
-                continue;
-            };
-            let out_len = (device.output_len as usize).max(64);
-            let in_len = (device.input_len as usize).max(64);
-            let name = if device.product.trim().is_empty() {
-                finalmouse_model_name(device.pid).to_owned()
-            } else {
-                device.product.trim().to_owned()
-            };
-            drain_input_reports(&session, in_len);
-            let req = build_finalmouse_request(out_len);
-            let mut resp = vec![0u8; in_len];
-            if let Some(bytes) =
-                session.transact(&req, &mut resp, 220, is_valid_finalmouse_reply, cancel)
-                && let Some(parsed) = parse_finalmouse_reply(&resp[..bytes], device.pid, &id, &name)
-            {
-                seen.insert(device.id("hid"));
-                result.push(reading_with_meta(
-                    parsed.id,
-                    parsed.name,
-                    percent_01(parsed.level),
-                    parsed.connected,
-                    parsed.charging,
-                    BatterySource::CompxAtkVxe,
-                    WirelessDeviceKind::Mouse,
-                    None,
-                ));
-            }
-            continue;
-        }
-
-        // 4. ZOWIE / BenQ (0x3057, 0x1EA7 and the documented 0x04A5 receivers).
-        if let Some(protocol) = zowie_protocol(device.vid, device.pid, &device.product)
-            && matches!(device.usage_page, 0xFF00 | 0xFF01 | 0xFF02 | 0xFFA0)
-        {
-            let name = if device.product.trim().is_empty() {
-                zowie_model_name(device.vid, device.pid).to_owned()
-            } else {
-                device.product.trim().to_owned()
-            };
-            let reply = match protocol {
-                ZowieProtocol::U2Dw if device.feature_len >= 3 => paired_feature_exchange(
-                    devices,
-                    device,
-                    &build_zowie_dw_feature_request(device.feature_len as usize),
-                    None,
-                    is_valid_zowie_reply,
-                    cancel,
-                ),
-                ZowieProtocol::EcCw | ZowieProtocol::Legacy
-                    if matches!(device.input_len, 64 | 65)
-                        && matches!(device.output_len, 64 | 65) =>
-                {
-                    HidSession::open(&device.path, false).and_then(|session| {
-                        let out_len = (device.output_len as usize).max(64);
-                        let in_len = (device.input_len as usize).max(64);
-                        drain_input_reports(&session, in_len);
-                        let req = if protocol == ZowieProtocol::EcCw {
-                            build_zowie_ec_cw_request(out_len)
-                        } else {
-                            build_zowie_request(out_len)
-                        };
-                        let mut resp = vec![0u8; in_len];
-                        session
-                            .transact(&req, &mut resp, 220, is_valid_zowie_reply, cancel)
-                            .map(|bytes| resp[..bytes].to_vec())
-                    })
-                }
-                _ => None,
-            };
-            if let Some(reply) = reply
-                && let Some(parsed) = parse_zowie_reply(&reply, device.vid, device.pid, &id, &name)
-            {
-                seen.insert(device.id("hid"));
-                result.push(reading_with_meta(
-                    parsed.id,
-                    parsed.name,
-                    percent_01(parsed.level),
-                    parsed.connected,
-                    parsed.charging,
-                    BatterySource::CompxAtkVxe,
-                    WirelessDeviceKind::Mouse,
-                    None,
-                ));
-            }
-            continue;
-        }
-
         // 5. All COMPX_VENDORS (ATK / VXE / VGN / MCHOSE / Scyrox / WLMouse / Lamzu / Ninjutso / Ajazz / Attack Shark / Darmoshark / Zaopin / Incott / Keychron / Dareu / Rapoo)
         let Ok(shape) = compx_shape(device) else {
             continue;
@@ -1262,30 +1034,6 @@ pub fn probe_compx_and_mice(
                     cancel,
                 )
                 .and_then(|bytes| parse_compx17(&resp[..bytes], &id, &name))
-        } else if shape == CompxShape::Atk1k {
-            let feat_len = (device.feature_len as usize).max(9);
-            let sent = session.set_feature(&build_atk1k_feature_request(feat_len, true))
-                || session.set_feature(&build_atk1k_feature_request(feat_len, false));
-            if sent {
-                let in_len = (device.input_len as usize).max(65);
-                let mut resp = vec![0u8; in_len];
-                let mut found = None;
-                for _ in 0..4 {
-                    if budget.expired(cancel) {
-                        break;
-                    }
-                    let Some(bytes) = session.read_report(&mut resp, 250) else {
-                        break;
-                    };
-                    if let Some(reading) = parse_atk1k(&resp[..bytes], &id, &name) {
-                        found = Some(reading);
-                        break;
-                    }
-                }
-                found
-            } else {
-                None
-            }
         } else {
             let out_len = (device.output_len as usize).max(64);
             let in_len = (device.input_len as usize).max(64);

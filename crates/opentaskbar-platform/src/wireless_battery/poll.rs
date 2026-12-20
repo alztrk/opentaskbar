@@ -374,6 +374,10 @@ impl HidSession {
         Some(Self { handle })
     }
 
+    pub(super) fn flush_mouse_input(&self) -> Option<()> {
+        // SAFETY: the session owns a live HID handle for this entire call.
+        (unsafe { HidD_FlushQueue(self.handle.raw()) } != 0).then_some(())
+    }
     pub(crate) fn get_feature(&self, buffer: &mut [u8]) -> bool {
         (unsafe { HidD_GetFeature(self.handle.raw(), buffer.as_mut_ptr(), buffer.len() as u32) })
             != 0

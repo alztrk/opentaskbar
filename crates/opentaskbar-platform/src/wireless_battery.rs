@@ -37,6 +37,7 @@ use crate::win32_helpers::wide;
 mod aggregate;
 mod diagnostics;
 mod helpers;
+mod mice;
 mod model;
 mod poll;
 mod vendors;

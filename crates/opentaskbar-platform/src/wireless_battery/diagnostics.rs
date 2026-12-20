@@ -2,9 +2,8 @@
 use super::poll::enumerate_collection_metadata;
 use super::*;
 use crate::wireless_vendors_ext::{
-    ENDGAME_GEAR_FEATURE_USAGE_PAGE, ENDGAME_GEAR_VID, FINALMOUSE_VID, HP_HYPERX_VID,
-    KINGSTON_HYPERX_VID, NUPHY_VID, ZowieProtocol, compx_default_model_name, is_glorious_device,
-    is_glorious_keyboard, is_keychron_keyboard, zowie_protocol,
+    HP_HYPERX_VID, KINGSTON_HYPERX_VID, NUPHY_VID, compx_default_model_name, is_glorious_keyboard,
+    is_keychron_keyboard,
 };
 
 /// Schedule one best-effort HID dump. UI callers should poll with `try_recv`.
@@ -111,11 +110,14 @@ fn format_collection(d: &HidDevice) -> String {
         "Compx",
         mouse.and(compx_shape(d)).map(|shape| match shape {
             CompxShape::Compx17 => "compx17",
-            CompxShape::Atk1k => "atk1k",
+
             CompxShape::Nordic64 => "nordic64",
         }),
     );
 
+    if let Ok(p) = mouse.and(mice::profile(d).ok_or("shape")) {
+        probe("Mouse", Ok(&format!("{p:?}")));
+    }
     // Other families are listed only for their vendor or product candidates.
     let page = d.usage_page;
     let io64 = matches!(d.input_len, 64 | 65) && matches!(d.output_len, 64 | 65);
@@ -180,26 +182,6 @@ fn format_collection(d: &HidDevice) -> String {
                 )),
             );
         }
-        ENDGAME_GEAR_VID => {
-            probe(
-                "EndgameFeature",
-                check(
-                    page == ENDGAME_GEAR_FEATURE_USAGE_PAGE && d.usage == 2,
-                    d.feature_len >= 17,
-                ),
-            );
-            probe(
-                "Endgame",
-                mouse.and(check(
-                    matches!(page, 0xFF00 | 0xFF02 | 0xFFA0),
-                    matches!(d.input_len, 17 | 64 | 65) && matches!(d.output_len, 17 | 64 | 65),
-                )),
-            );
-        }
-        FINALMOUSE_VID => probe(
-            "Finalmouse",
-            mouse.and(check(matches!(page, 0xFF00..=0xFF02), io64)),
-        ),
         NUPHY_VID => probe(
             "NuPhy",
             (!ignored)
@@ -209,23 +191,13 @@ fn format_collection(d: &HidDevice) -> String {
         ),
         _ => {}
     }
-    if glorious_keyboard || is_glorious_device(d.vid, d.pid, &d.product) {
+    if glorious_keyboard {
         probe(
             "Glorious",
             (!ignored)
                 .then_some(())
                 .ok_or("wired")
                 .and(check(matches!(page, 0xFF00..=0xFF02), d.feature_len >= 64)),
-        );
-    }
-    if let Some(protocol) = zowie_protocol(d.vid, d.pid, &d.product) {
-        let lengths = match protocol {
-            ZowieProtocol::U2Dw => d.feature_len >= 3,
-            ZowieProtocol::EcCw | ZowieProtocol::Legacy => io64,
-        };
-        probe(
-            "Zowie",
-            mouse.and(check(matches!(page, 0xFF00..=0xFF02 | 0xFFA0), lengths)),
         );
     }
     if let Some((required, length)) = profile {
@@ -355,14 +327,16 @@ mod tests {
 
     #[test]
     fn vendor_and_keyboard_routing() {
-        let mut d = receiver(0xFF10, 9, 10, 0);
+        let mut d = receiver(0xFF10, 9, 11, 0);
+        d.usage = 1;
         d.vid = 0x373B;
         d.pid = 0x10F0;
-        assert!(format_collection(&d).contains("WLMouse=skip(vid) Compx=match(atk1k)"));
+        assert!(format_collection(&d).contains("Mouse=match(Nano)"));
         d.input_len = 9;
-        assert!(format_collection(&d).contains("Compx=skip(atk1k_feature_or_input_len)"));
+        assert!(format_collection(&d).contains("Compx=skip(profile)"));
         d.vid = 0x3554;
         d.pid = 0xFA09;
+        d.usage = 2;
         d.usage_page = 0xFF02;
         d.input_len = 17;
         d.output_len = 17;
