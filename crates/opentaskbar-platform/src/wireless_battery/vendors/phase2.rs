@@ -30,6 +30,7 @@ pub mod leadjoy;
 pub mod lofree;
 pub mod machenike;
 pub mod mchose;
+pub mod msi;
 pub mod nvidia_shield;
 pub mod pmokey;
 pub mod rapoo;
@@ -215,6 +216,7 @@ pub fn is_phase2_reserved_collection(device: &HidDevice) -> bool {
         || machenike::is_machenike_reserved_device(device)
         || endorfy::is_endorfy_reserved_device(device)
         || alienware::is_alienware_reserved_device(device)
+        || msi::is_msi_reserved_device(device)
 }
 
 /// Probes Phase 2 controller families (called from `probe_gamepad_hid`).
@@ -286,6 +288,7 @@ pub(crate) fn probe_phase2_keyboards(
     result.extend(machenike::probe_machenike(devices, cancel, budget, seen));
     result.extend(endorfy::probe_endorfy(devices, cancel, budget, seen));
     result.extend(alienware::probe_alienware(devices, cancel, budget, seen));
+    result.extend(msi::probe_msi(devices, cancel, budget, seen));
     result
 }
 
@@ -325,4 +328,5 @@ pub fn append_phase2_diagnostics(
     machenike::format_diagnostics(device, probe);
     endorfy::format_diagnostics(device, probe);
     alienware::format_diagnostics(device, probe);
+    msi::format_diagnostics(device, probe);
 }
