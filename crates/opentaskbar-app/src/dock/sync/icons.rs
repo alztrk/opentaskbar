@@ -189,10 +189,15 @@ impl DockState {
             return;
         }
         let pins = self.unobserved_tray_pins();
+        let running_set = if pins.is_empty() {
+            0
+        } else {
+            running_set_signature(&self.running_windows)
+        };
         let inputs = TrayValidationInputs {
             observer_running: crate::platform::live_tray::is_running(),
             taskbar_generation: crate::platform::live_tray::taskbar_generation(),
-            running_set: running_set_signature(&self.running_windows),
+            running_set,
             unobserved_pins: &pins,
             pin_owner_gone: self.tray_pin_owner_gone,
         };
@@ -202,6 +207,9 @@ impl DockState {
     }
 
     fn unobserved_tray_pins(&self) -> Vec<String> {
+        if self.settings.user_pinned_background_apps.is_empty() {
+            return Vec::new();
+        }
         let observed = crate::platform::live_tray::observed_pin_keys();
         self.settings
             .user_pinned_background_apps
@@ -244,6 +252,21 @@ impl DockState {
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
+        }
+        // Avoid locking `live_tray::store()` and cloning every icon and observed
+        // pin key every 800 ms on idle docks that have no pinned background apps.
+        if self.settings.user_pinned_background_apps.is_empty() {
+            self.tray_pin_owner_gone = false;
+            if self.active_tray_pins.is_empty() && self.tray_live_labels.is_empty() {
+                return false;
+            }
+            self.active_tray_pins.clear();
+            self.tray_live_labels.clear();
+            self.hovered_tray_pin = None;
+            self.tooltip_cache = None;
+            self.rebuild_visual_tree();
+            self.sync_window_bounds();
+            return true;
         }
         let icons = crate::platform::live_tray::cached_snapshot();
         let observed = crate::platform::live_tray::observed_pin_keys();

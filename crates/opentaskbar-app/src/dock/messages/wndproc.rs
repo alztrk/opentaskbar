@@ -1639,7 +1639,9 @@ unsafe extern "system" fn dock_wnd_proc(
             let slots_changed = state.sync_slots(true);
             let tray_changed = state.sync_live_tray_icons();
             state.request_tray_refresh_if_stale(Instant::now());
-            settings_ui::sweep_exited_settings_children();
+            if !state.is_secondary {
+                settings_ui::sweep_exited_settings_children();
+            }
             state.evaluate_auto_hide();
             if slots_changed || tray_changed {
                 state.update_visuals();
