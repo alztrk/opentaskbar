@@ -351,7 +351,7 @@ impl DockState {
         let urgent_snapshot = self.window_snapshot_dirty || pruned_closed;
         if !self.window_snapshot_in_flight
             && (urgent_snapshot
-                || layout::window_snapshot_due(self.last_window_snapshot, false, now))
+                || layout::window_snapshot_reconcile_due(self.last_window_snapshot, now))
         {
             let show_desktop_refresh = self.show_desktop_snapshot_pending.is_some()
                 && self.show_desktop_snapshot_force_refresh;

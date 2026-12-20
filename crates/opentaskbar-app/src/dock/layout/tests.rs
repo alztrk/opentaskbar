@@ -2522,6 +2522,19 @@ fn urgent_window_snapshots_force_a_fresh_pass() {
     );
     // A shared pass must stay well inside one poll interval.
     assert!(PERIODIC_WINDOW_SNAPSHOT_MAX_AGE < WINDOW_SNAPSHOT_MIN_INTERVAL);
+
+    // The periodic safety net is slow; events request urgent passes instead.
+    let now = Instant::now();
+    assert!(window_snapshot_reconcile_due(None, now));
+    assert!(!window_snapshot_reconcile_due(
+        Some(now - Duration::from_millis(800)),
+        now
+    ));
+    assert!(window_snapshot_reconcile_due(
+        Some(now - PERIODIC_WINDOW_SNAPSHOT_RECONCILE),
+        now
+    ));
+    assert!(PERIODIC_WINDOW_SNAPSHOT_RECONCILE >= WINDOW_SNAPSHOT_MIN_INTERVAL * 2);
 }
 
 #[test]

@@ -307,6 +307,19 @@ pub fn window_snapshot_due(last: Option<Instant>, in_flight: bool, now: Instant)
 /// reuse one `EnumWindows` + PropertyStore pass instead of each paying for it.
 pub const PERIODIC_WINDOW_SNAPSHOT_MAX_AGE: Duration = Duration::from_millis(250);
 
+/// Cadence of the periodic window-inventory reconciliation when no shell event
+/// marked the inventory dirty. Creation, destruction, activation and caption
+/// changes request a pass immediately; this is only the safety net for changes
+/// without a notification (UWP hosting, DWM cloak, in-place AUMID). It is
+/// deliberately larger than [`WINDOW_SNAPSHOT_MIN_INTERVAL`], which still spaces
+/// urgent requests through the in-flight gate.
+pub const PERIODIC_WINDOW_SNAPSHOT_RECONCILE: Duration = Duration::from_secs(2);
+
+/// Whether the periodic safety-net pass is due. Urgent passes do not use this.
+pub fn window_snapshot_reconcile_due(last: Option<Instant>, now: Instant) -> bool {
+    last.is_none_or(|at| now.saturating_duration_since(at) >= PERIODIC_WINDOW_SNAPSHOT_RECONCILE)
+}
+
 /// `max_age` for a window snapshot request: urgent scans (window creation or
 /// activation follow-ups, a pruned closed window) always force a fresh pass.
 pub fn window_snapshot_max_age(urgent: bool) -> Option<Duration> {

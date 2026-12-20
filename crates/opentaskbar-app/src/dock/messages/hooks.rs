@@ -355,6 +355,13 @@ impl DockState {
             HSHELL_REDRAW_CODE => {
                 self.relay_attention_event(event, target_hwnd);
                 self.dim_attention_between_flashes(target_hwnd);
+                // The shell redraws a taskbar button when its caption changes,
+                // so this is the title-change notification. Mark the inventory
+                // dirty; the next poll consumes it. Without this, titles would
+                // only refresh on the 2 s reconciliation pass.
+                if !self.is_suspended() {
+                    self.window_snapshot_dirty = true;
+                }
             }
             _ => {}
         }
