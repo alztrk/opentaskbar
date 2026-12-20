@@ -251,6 +251,8 @@ const FULLSCREEN_RECHECK_MS: u32 = 300;
 /// One-shot settle of a native auto-hide flight: finalizes the slide at its
 /// target, re-applies the native HWND state and leaves 0 timers behind.
 const TIMER_MOTION_SETTLE: usize = 19;
+/// One-shot retry after the graphics recovery backoff.
+const TIMER_GRAPHICS_RECOVERY: usize = 20;
 
 /// `GUID_SESSION_DISPLAY_STATUS` (`{2B84C20E-AD23-4DDF-93DB-05FFBD7EFCA5}`).
 const GUID_SESSION_DISPLAY_STATUS: windows_sys::core::GUID =
@@ -307,6 +309,9 @@ const WM_APP_DOCK_ESCAPE: u32 = WM_APP + 0x26;
 /// snapshotted at keydown): the dock on that monitor toggles Start through
 /// the button path, so keyboard opens never take Explorer's centering path.
 const WM_APP_WINKEY_START_TOGGLE: u32 = WM_APP + 0x30;
+/// GPU fault reported by a failed graphics call: the dock classifies it and
+/// either rebuilds, backs off or shuts down safely.
+const WM_APP_GRAPHICS_FAULT: u32 = WM_APP + 0x3A;
 const WM_APP_TRAY_ACTIVATE: u32 = WM_APP + 0x2E;
 /// Rebuild theme-dependent surfaces outside the synchronous Windows broadcast.
 const WM_APP_SYSTEM_THEME_CHANGED: u32 = WM_APP + 0x2F;

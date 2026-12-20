@@ -185,7 +185,13 @@ impl DcompEngine {
         draw_fn: impl FnOnce(&ID2D1DeviceContext, f32, f32) -> Result<()>,
     ) -> Result<()> {
         let mut offset = POINT::default();
-        let dc: ID2D1DeviceContext = unsafe { surface.BeginDraw(None, &mut offset)? };
+        let dc: ID2D1DeviceContext = match unsafe { surface.BeginDraw(None, &mut offset) } {
+            Ok(dc) => dc,
+            Err(error) => {
+                self.note_failure(&error);
+                return Err(error);
+            }
+        };
         unsafe {
             dc.SetDpi(96.0, 96.0);
             dc.SetTextAntialiasMode(
@@ -203,6 +209,7 @@ impl DcompEngine {
         let end_res = unsafe { surface.EndDraw() };
         record(Counter::SurfaceRepainted);
         if let Err(ref err) = end_res {
+            self.note_failure(err);
             opentaskbar_core::log::error(format!(
                 "DirectComposition EndDraw failed ({w}x{h}): {err}"
             ));

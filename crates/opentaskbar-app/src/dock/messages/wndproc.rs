@@ -1164,6 +1164,10 @@ unsafe extern "system" fn dock_wnd_proc(
             state.flush_deferred_settings_reload();
             0
         }
+        WM_APP_GRAPHICS_FAULT => {
+            state.handle_graphics_fault();
+            0
+        }
         WM_APP_WHEEL_ROUTE => {
             // Coordinate-only wheel route: hit-test on this UI thread against
             // the dock's own rects (never from the low-level hook).
@@ -1372,6 +1376,13 @@ unsafe extern "system" fn dock_wnd_proc(
         }
         WM_TIMER if wparam == TIMER_SIZE_SETTLE => {
             state.settle_live_resize();
+            0
+        }
+        WM_TIMER if wparam == TIMER_GRAPHICS_RECOVERY => {
+            unsafe {
+                let _ = KillTimer(hwnd, TIMER_GRAPHICS_RECOVERY);
+            }
+            state.handle_graphics_fault();
             0
         }
         WM_TIMER if wparam == TIMER_DRAG_MERGE => {
@@ -3285,6 +3296,59 @@ impl DockState {
             if !self.draw_frame(if had_genie { None } else { prepared }) {
                 // Preserve the immediate retry only when the native update failed.
                 self.sync_input_region();
+            }
+        }
+    }
+
+    /// Bounded reaction to a reported GPU fault: rebuild the dock windows once,
+    /// back off, or shut down safely. Recovery state lives in
+    /// [`crate::dock::dcomp::recovery`]; this method only performs the chosen
+    /// action on the UI thread.
+    fn handle_graphics_fault(&mut self) {
+        use crate::dock::dcomp::recovery::{self, Action};
+
+        let now = Instant::now();
+        match recovery::poll(now) {
+            Action::None => {}
+            Action::Rebuild => {
+                let current = design::spatial_glass::graphics_generation();
+                opentaskbar_core::log::warn(format!(
+                    "GPU device lost (engine generation {}, current {current}, attempt {}): rebuilding dock windows.",
+                    self.dcomp.generation,
+                    recovery::attempts()
+                ));
+                self.cancel_genie(true);
+                if run::request_rebuild(run::RebuildReason::Graphics) || run::rebuild_pending() {
+                    // Leave this dock's message loop; run.rs recreates every
+                    // dock window in-process and keeps the taskbar replacement.
+                    // SAFETY: posts to this UI thread, whose loop handles the rebuild.
+                    unsafe { PostQuitMessage(0) };
+                } else {
+                    // A rebuild cannot be queued (shutdown in progress). Close
+                    // safely instead of staying suppressed forever.
+                    // SAFETY: posts to this dock's own window on its UI thread.
+                    unsafe { PostMessageW(self.hwnd as HWND, WM_CLOSE, 0, 0) };
+                }
+            }
+            Action::Wait(delay) => {
+                // Park animation frames: nothing may touch the lost device
+                // until the retry fires.
+                self.set_animating(false);
+                let backoff_ms =
+                    u32::try_from(delay.as_millis().clamp(1, 60_000)).unwrap_or(60_000);
+                // One-shot retry: no frames are drawn meanwhile, so the lost
+                // device is not touched in a busy loop.
+                // SAFETY: re-arming this dock's own one-shot timer on its UI thread.
+                unsafe { SetTimer(self.hwnd as HWND, TIMER_GRAPHICS_RECOVERY, backoff_ms, None) };
+            }
+            Action::GiveUp => {
+                opentaskbar_core::log::error(
+                    "GPU device lost: recovery attempts exhausted; shutting down to restore the taskbar.",
+                );
+                // A normal close restores the native taskbar and exits; the
+                // watchdog can relaunch the app afterwards.
+                // SAFETY: posts to this dock's own window on its UI thread.
+                unsafe { PostMessageW(self.hwnd as HWND, WM_CLOSE, 0, 0) };
             }
         }
     }

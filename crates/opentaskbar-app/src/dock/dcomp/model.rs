@@ -544,6 +544,10 @@ pub struct DcompEngine {
     /// Cached round-cap/round-join stroke style, immutable for D2D factory lifetime.
     pub(crate) round_stroke: ID2D1StrokeStyle,
     pub(crate) dcomp_device: IDCompositionDevice,
+    /// Shared graphics generation this engine was created from. A mismatch
+    /// with `design::spatial_glass::graphics_generation()` means every GPU
+    /// object here belongs to a replaced device.
+    pub(crate) generation: u64,
     pub(crate) _target: Option<IDCompositionTarget>,
     pub root: IDCompositionVisual,
 }

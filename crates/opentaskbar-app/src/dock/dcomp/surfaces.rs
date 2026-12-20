@@ -48,6 +48,12 @@ impl DcompEngine {
             dc.Clear(None);
             let result = paint(&dc);
             let end = dc.EndDraw(None, None);
+            if let Err(ref err) = result {
+                self.note_failure(err);
+            }
+            if let Err(ref err) = end {
+                self.note_failure(err);
+            }
             result?;
             end?;
             dc.SetTarget(None);
@@ -191,6 +197,7 @@ impl DcompEngine {
             tnum_typo,
             round_stroke,
             dcomp_device,
+            generation: design::spatial_glass::graphics_generation(),
             _target: target,
             root,
         })
@@ -544,9 +551,47 @@ impl DcompEngine {
         !self.dirty.get()
     }
     pub fn commit(&self) {
-        let failed = unsafe { self.dcomp_device.Commit().is_err() };
+        if recovery::suppressed() {
+            // Keep the frame dirty so it is committed after recovery; do not
+            // touch a device whose recovery is already in progress.
+            self.dirty.set(true);
+            return;
+        }
+        if self.generation != design::spatial_glass::graphics_generation() {
+            // The shared device was replaced: every GPU object owned by this
+            // engine belongs to an obsolete generation and must not be used.
+            self.dirty.set(true);
+            recovery::report(recovery::Fault::DeviceLost);
+            return;
+        }
+        let injected = recovery::injected_fault();
+        if injected != recovery::Fault::Healthy {
+            // Diagnostic build only (`OPENTASKBAR_FAULT_INJECT`): exercises
+            // the recovery path without a real driver reset.
+            record(Counter::DcompCommit);
+            self.dirty.set(true);
+            recovery::report(injected);
+            return;
+        }
+        let error = unsafe { self.dcomp_device.Commit() }.err();
         record(Counter::DcompCommit);
-        self.dirty.set(failed);
+        match error {
+            Some(error) => {
+                // Keep the dirty flag so the next frame retries, but classify
+                // the failure: a lost device must not retry forever.
+                self.dirty.set(true);
+                self.note_failure(&error);
+            }
+            None => self.dirty.set(false),
+        }
+    }
+
+    /// Classifies a failed graphics call and reports it to the dock. The
+    /// device's removed reason is read only after a call already failed.
+    pub(crate) fn note_failure(&self, error: &windows::core::Error) {
+        // SAFETY: the device is owned by this engine and used on its UI thread.
+        let device_removed = unsafe { self._d3d_device.GetDeviceRemovedReason() }.is_err();
+        recovery::report(recovery::classify_failure(error.code(), device_removed));
     }
 
     /// Detaches the visual tree from its HWND target and commits, so DWM drops the

@@ -1529,6 +1529,9 @@ impl DockState {
         set_win_key_reveal_gate(&settings);
         sync_replace_volume_osd(&settings);
         let dcomp = DcompEngine::new(hwnd)?;
+        // Graphics faults reported by any engine on this UI thread wake this
+        // dock, which owns the bounded recovery decision.
+        crate::dock::dcomp::recovery::register_window(hwnd);
         super::genie::update_renderer(&settings);
         // One effective profile for the whole window: the per-monitor height
         // (Fill/Pixels/Percent) must drive the initial surfaces exactly like a

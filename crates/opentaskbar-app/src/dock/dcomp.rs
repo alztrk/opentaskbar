@@ -132,6 +132,7 @@ mod glass;
 mod ink;
 mod live_card;
 mod model;
+pub(crate) mod recovery;
 mod surfaces;
 mod system_paint;
 mod text;

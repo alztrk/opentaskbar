@@ -407,6 +407,9 @@ mod imp {
     }
 
     static RENDERING_RESOURCES: OnceLock<Mutex<Option<RenderingResources>>> = OnceLock::new();
+    /// Bumped whenever the shared device pair is replaced, so engines and
+    /// caches built from an older device can be identified as stale.
+    static GRAPHICS_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
     fn create_d3d11_device() -> WinResult<ID3D11Device> {
         let levels = [
@@ -431,22 +434,40 @@ mod imp {
         device.ok_or_else(|| windows::Win32::Foundation::E_FAIL.into())
     }
 
-    /// Returns the D3D11 device shared with the process-wide D2D resources.
-    /// Exposed for DirectComposition surfaces that need the same device generation.
-    pub fn shared_d3d11_device() -> WinResult<ID3D11Device> {
-        // Ensure the shared generation exists before reading its D3D device.
-        shared_d2d_resources()?;
-        let slot = RENDERING_RESOURCES.get_or_init(|| Mutex::new(None));
-        let guard = slot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    /// Validates the shared device pair and recreates both when the device was
+    /// removed (or never created). The caller's guard stays held across
+    /// creation so concurrent hosts cannot publish two generations.
+    fn ensure_rendering_resources(guard: &mut Option<RenderingResources>) -> WinResult<()> {
         if let Some(resources) = guard.as_ref()
             && unsafe { resources.d3d.GetDeviceRemovedReason() }.is_ok()
         {
-            return Ok(resources.d3d.clone());
+            return Ok(());
         }
-        drop(guard);
-        create_d3d11_device()
+        // Keep the D3D and D2D devices from the same generation. A new host must
+        // never inherit the removed device from a previous graphics session.
+        *guard = None;
+        let d3d = create_d3d11_device()?;
+        let factory: ID2D1Factory1 =
+            unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, None)? };
+        let dxgi_device: IDXGIDevice = d3d.cast()?;
+        let d2d = unsafe { factory.CreateDevice(&dxgi_device)? };
+        *guard = Some(RenderingResources { d2d, factory, d3d });
+        GRAPHICS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        Ok(())
+    }
+
+    /// Returns the D3D11 device shared with the process-wide D2D resources.
+    /// Exposed for DirectComposition surfaces that need the same device generation.
+    pub fn shared_d3d11_device() -> WinResult<ID3D11Device> {
+        let slot = RENDERING_RESOURCES.get_or_init(|| Mutex::new(None));
+        let mut guard = slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        ensure_rendering_resources(&mut guard)?;
+        guard
+            .as_ref()
+            .map(|resources| resources.d3d.clone())
+            .ok_or_else(|| windows::Win32::Foundation::E_FAIL.into())
     }
 
     /// Returns the process-wide multithreaded Direct2D factory and device.
@@ -457,27 +478,18 @@ mod imp {
         let resource_slot = RENDERING_RESOURCES.get_or_init(|| Mutex::new(None));
         let mut resource_guard = resource_slot
             .lock()
-            .map_err(|_| windows::Win32::Foundation::E_FAIL)?;
-        if let Some(resources) = resource_guard.as_ref()
-            && unsafe { resources.d3d.GetDeviceRemovedReason() }.is_ok()
-        {
-            return Ok((resources.factory.clone(), resources.d2d.clone()));
-        }
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        ensure_rendering_resources(&mut resource_guard)?;
+        let resources = resource_guard
+            .as_ref()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
+        Ok((resources.factory.clone(), resources.d2d.clone()))
+    }
 
-        // Keep the D3D and D2D devices from the same generation. A new host must
-        // never inherit the removed device from a previous graphics session.
-        *resource_guard = None;
-        let d3d = create_d3d11_device()?;
-        let factory: ID2D1Factory1 =
-            unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, None)? };
-        let dxgi_device: IDXGIDevice = d3d.cast()?;
-        let d2d = unsafe { factory.CreateDevice(&dxgi_device)? };
-        *resource_guard = Some(RenderingResources {
-            d3d,
-            factory: factory.clone(),
-            d2d: d2d.clone(),
-        });
-        Ok((factory, d2d))
+    /// Current shared graphics generation. It changes only when the device
+    /// pair is recreated, so an engine can detect that its device is stale.
+    pub fn graphics_generation() -> u64 {
+        GRAPHICS_GENERATION.load(std::sync::atomic::Ordering::Acquire)
     }
 
     fn ensure_dispatcher_queue() -> WinResult<()> {
@@ -2706,7 +2718,8 @@ mod imp {
 pub use imp::{DCompForeground, SpatialGlassHost, configure_host_backdrop_window};
 #[cfg(windows)]
 pub use imp::{
-    release_shared_resources, release_thread_resources, shared_d2d_resources, shared_d3d11_device,
+    graphics_generation, release_shared_resources, release_thread_resources, shared_d2d_resources,
+    shared_d3d11_device,
 };
 
 #[cfg(test)]

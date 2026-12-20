@@ -157,6 +157,11 @@ impl DockState {
 
     /// Returns whether the window input region is current after the commit.
     pub(crate) fn draw_frame(&mut self, prepared: Option<sync::FrameGeometry>) -> bool {
+        if crate::dock::dcomp::recovery::suppressed() {
+            // A graphics fault is waiting for its backed-off retry: submitting
+            // more work would only hammer the lost device.
+            return false;
+        }
         crate::dock::widget_transfer::set_surface_bounds(
             self.hwnd,
             self.visible_pill_screen_rect(),
