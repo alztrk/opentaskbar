@@ -2190,6 +2190,9 @@ pub fn classify_wireless_device_kind(
                 | 0x056C | 0x056E | 0x0574 | 0x0576 | 0x0577 | 0x0579 | 0x057A | 0x057C | 0x057D
                 | 0x0587 | 0x0588 | 0x0A4E | 0x0A55 | 0x0A5B | 0x0A64,
             ) => return WirelessDeviceKind::Headphones,
+            // ATK & VGN wireless headsets (10D6 dongles deferred)
+            (0x373B, 0x107C | 0x11CA | 0x11CB | 0x1203 | 0x1204 | 0x1262 | 0x12D4 | 0x12D6)
+            | (0x372E, 0x10BB) => return WirelessDeviceKind::Headphones,
             // MCHOSE wireless headsets
             (0x0D8C, 0x0343)
             | (0x291D, 0x385D)

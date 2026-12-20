@@ -48,6 +48,11 @@ pub fn usb_audio_diagnostic_match(
     if mchose_audio_profile(d.vid, d.pid).is_some() {
         return Some(("MchoseAudio", mchose_audio_collection_match(d)));
     }
+    if atk_audio_profile(d.vid, d.pid).is_some()
+        || (d.vid == ACTIONS_DEFERRED_VID && matches!(d.pid, 0x0016 | 0xB011))
+    {
+        return Some(("AtkAudio", atk_audio_collection_match(d)));
+    }
     None
 }
 
@@ -69,7 +74,7 @@ pub fn probe_usb_audio_headsets_with_emit(
     if !policy.multi_brand_enabled || cancel.load(Ordering::Relaxed) {
         return;
     }
-    let budget = Budget::new(950);
+    let budget = Budget::new(1050);
     probe_sony_audio_with_emit(devices, &budget, cancel, policy, emit);
     probe_jbl_audio_with_emit(devices, &budget, cancel, policy, emit);
     probe_jabra_audio_with_emit(devices, &budget, cancel, policy, emit);
@@ -80,4 +85,5 @@ pub fn probe_usb_audio_headsets_with_emit(
     probe_roccat_audio_with_emit(devices, &budget, cancel, policy, emit);
     probe_asus_audio_with_emit(devices, &budget, cancel, policy, emit);
     probe_mchose_audio_with_emit(devices, &budget, cancel, policy, emit);
+    probe_atk_audio_with_emit(devices, &budget, cancel, policy, emit);
 }
