@@ -1064,10 +1064,9 @@ fn vsync_dropped_during_reentry_is_marked_and_cleared_once() {
 fn async_snapshot_and_widget_refresh_throttles_come_from_one_policy() {
     // The dock host consumes the layout policy; keep the budget constants
     // below the 800 ms TIMER_POLL so no hot path can starve a snapshot.
-    assert!(layout::WINDOW_SNAPSHOT_MIN_INTERVAL <= Duration::from_millis(800));
+    assert!(layout::PERIODIC_WINDOW_SNAPSHOT_MAX_AGE <= Duration::from_millis(800));
     assert!(layout::WIDGET_REFRESH_MIN_INTERVAL >= Duration::from_millis(8));
     let now = Instant::now();
-    assert!(!layout::window_snapshot_due(Some(now), true, now));
     assert!(layout::widget_refresh_due(None, now));
 }
 
@@ -1078,7 +1077,7 @@ fn window_creation_follow_up_stays_bounded_and_faster_than_the_poll() {
     // target or the UWP settle window, and the chain must always end.
     let delays = layout::WINDOW_CREATION_FOLLOW_UP_DELAYS;
     assert!(delays[0] <= Duration::from_millis(50));
-    assert!(delays[0] < layout::WINDOW_SNAPSHOT_MIN_INTERVAL);
+    assert!(delays[0] < Duration::from_millis(750));
     assert!(delays.windows(2).all(|w| w[0] < w[1]));
     assert_eq!(layout::creation_follow_up_delay(delays.len()), None);
     assert_eq!(TIMER_WINDOW_CREATION, 15);
@@ -5289,16 +5288,20 @@ fn flicker_reconcile(
 
 #[test]
 fn hidden_window_grace_defers_prune_and_stops_flicker_churn() {
-    assert_eq!(WINDOW_HIDDEN_GRACE, layout::WINDOW_SNAPSHOT_MIN_INTERVAL);
+    assert_eq!(
+        WINDOW_HIDDEN_GRACE,
+        layout::PERIODIC_WINDOW_SNAPSHOT_RECONCILE
+    );
     let start = Instant::now();
     let after = |ms| start + Duration::from_millis(ms);
     let leaves =
         |alive, visible, since, now| hidden_window_should_leave(alive, visible, since, now);
     assert!(leaves(false, true, None, start));
     assert!(!leaves(true, false, None, start));
+    let grace_ms = WINDOW_HIDDEN_GRACE.as_millis() as u64;
     assert!(!leaves(true, false, Some(start), after(300)));
-    assert!(!leaves(true, false, Some(start), after(700)));
-    assert!(leaves(true, false, Some(start), after(750)));
+    assert!(!leaves(true, false, Some(start), after(grace_ms - 50)));
+    assert!(leaves(true, false, Some(start), after(grace_ms)));
     assert!(!leaves(true, true, Some(start), after(900)));
 
     let mut windows = vec![flicker_window(1, r"C:\Apps\One.exe")];

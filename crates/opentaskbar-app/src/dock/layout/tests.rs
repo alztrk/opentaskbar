@@ -1431,18 +1431,6 @@ fn vsync_repost_is_single_shot() {
 #[test]
 fn window_snapshot_and_widget_refresh_are_throttled() {
     let now = Instant::now();
-    assert!(window_snapshot_due(None, false, now));
-    assert!(!window_snapshot_due(None, true, now));
-    assert!(!window_snapshot_due(
-        Some(now - Duration::from_millis(100)),
-        false,
-        now
-    ));
-    assert!(window_snapshot_due(
-        Some(now - WINDOW_SNAPSHOT_MIN_INTERVAL),
-        false,
-        now
-    ));
     assert!(widget_refresh_due(None, now));
     assert!(!widget_refresh_due(
         Some(now - Duration::from_millis(20)),
@@ -1464,7 +1452,7 @@ fn creation_event_arms_a_bounded_follow_up_chain() {
     let first = chain.arm(false).expect("creation must arm a follow-up");
     assert!(chain.is_active());
     assert!(first <= Duration::from_millis(100));
-    assert!(first < WINDOW_SNAPSHOT_MIN_INTERVAL);
+    assert!(first < Duration::from_millis(750));
 
     // The sequence terminates: each completion yields the next delay, then None.
     let mut delays = vec![first];
@@ -1558,13 +1546,18 @@ fn suspended_dock_arms_no_creation_follow_up() {
 }
 
 #[test]
-fn creation_follow_up_bypasses_poll_throttle_but_poll_keeps_it() {
-    // Event-driven follow-ups request scans explicitly; only the periodic poll
-    // must respect the 750 ms window snapshot throttle.
+fn creation_follow_up_requests_scans_explicitly() {
+    // Event-driven follow-ups request scans explicitly; the periodic path is
+    // the only one that waits for the reconciliation deadline.
     let now = Instant::now();
-    let fresh = Some(now - Duration::from_millis(10));
-    assert!(!window_snapshot_due(fresh, false, now));
-    assert!(!window_snapshot_due(Some(now), true, now));
+    assert!(!window_snapshot_reconcile_due(
+        Some(now - Duration::from_millis(10)),
+        now
+    ));
+    assert!(window_snapshot_reconcile_due(
+        Some(now - PERIODIC_WINDOW_SNAPSHOT_RECONCILE),
+        now
+    ));
 }
 
 #[test]
@@ -2521,7 +2514,7 @@ fn urgent_window_snapshots_force_a_fresh_pass() {
         Some(PERIODIC_WINDOW_SNAPSHOT_MAX_AGE)
     );
     // A shared pass must stay well inside one poll interval.
-    assert!(PERIODIC_WINDOW_SNAPSHOT_MAX_AGE < WINDOW_SNAPSHOT_MIN_INTERVAL);
+    assert!(PERIODIC_WINDOW_SNAPSHOT_MAX_AGE < Duration::from_millis(800));
 
     // The periodic safety net is slow; events request urgent passes instead.
     let now = Instant::now();
@@ -2534,7 +2527,6 @@ fn urgent_window_snapshots_force_a_fresh_pass() {
         Some(now - PERIODIC_WINDOW_SNAPSHOT_RECONCILE),
         now
     ));
-    assert!(PERIODIC_WINDOW_SNAPSHOT_RECONCILE >= WINDOW_SNAPSHOT_MIN_INTERVAL * 2);
 }
 
 #[test]

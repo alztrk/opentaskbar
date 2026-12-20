@@ -293,15 +293,6 @@ pub fn vsync_repost_allowed(already_reposted: bool) -> bool {
     !already_reposted
 }
 
-/// Minimum age of a cross-process window snapshot. `sync_slots` runs on the
-/// 800 ms TIMER_POLL; it reuses the last snapshot between due deadlines and
-/// never performs `EnumWindows + OpenProcess` directly on the UI thread.
-pub const WINDOW_SNAPSHOT_MIN_INTERVAL: Duration = Duration::from_millis(750);
-pub fn window_snapshot_due(last: Option<Instant>, in_flight: bool, now: Instant) -> bool {
-    !in_flight
-        && last.is_none_or(|at| now.saturating_duration_since(at) >= WINDOW_SNAPSHOT_MIN_INTERVAL)
-}
-
 /// How old a shared enumeration pass a *periodic* snapshot may accept. Docks on
 /// several monitors poll on independent 800 ms timers; within this window they
 /// reuse one `EnumWindows` + PropertyStore pass instead of each paying for it.
@@ -310,9 +301,8 @@ pub const PERIODIC_WINDOW_SNAPSHOT_MAX_AGE: Duration = Duration::from_millis(250
 /// Cadence of the periodic window-inventory reconciliation when no shell event
 /// marked the inventory dirty. Creation, destruction, activation and caption
 /// changes request a pass immediately; this is only the safety net for changes
-/// without a notification (UWP hosting, DWM cloak, in-place AUMID). It is
-/// deliberately larger than [`WINDOW_SNAPSHOT_MIN_INTERVAL`], which still spaces
-/// urgent requests through the in-flight gate.
+/// without a notification (UWP hosting, DWM cloak, in-place AUMID). The in-flight
+/// gate still coalesces urgent requests.
 pub const PERIODIC_WINDOW_SNAPSHOT_RECONCILE: Duration = Duration::from_secs(2);
 
 /// Whether the periodic safety-net pass is due. Urgent passes do not use this.
