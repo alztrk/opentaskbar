@@ -460,10 +460,8 @@ fn theme_read_path_is_instrumented() {
 
 #[test]
 fn override_json_keys_are_canonicalized() {
-    let map: serde_json::Map<String, Value> = serde_json::from_str(
-        r##"{"accentbrush":"#FF112233","AccentBrush":"#FF445566"}"##,
-    )
-    .unwrap();
+    let map: serde_json::Map<String, Value> =
+        serde_json::from_str(r##"{"accentbrush":"#FF112233","AccentBrush":"#FF445566"}"##).unwrap();
     let tokens = token_overrides_from_json(&map);
     assert_eq!(
         tokens.get("AccentBrush"),
@@ -506,7 +504,11 @@ fn pack_cache_follows_file_changes() {
 
     // Atomic replace: write a sibling then rename over the live file.
     let staged = dir.join("widgets").join("pack.json.tmp");
-    std::fs::write(&staged, r##"{"dark":{"AccentBrush":"#FF778899","WidgetAccent":"#FF000000"}}"##).expect("stage");
+    std::fs::write(
+        &staged,
+        r##"{"dark":{"AccentBrush":"#FF778899","WidgetAccent":"#FF000000"}}"##,
+    )
+    .expect("stage");
     std::fs::rename(&staged, dir.join("widgets").join("pack.json")).expect("replace");
     assert_eq!(
         brush(&pack_tokens_cached(&root, "demo", AppTheme::Dark)),

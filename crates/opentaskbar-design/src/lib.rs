@@ -199,7 +199,9 @@ fn active_palette_in(reader: &theme::ThemeReader<'_>, is_dark: bool) -> Palette 
     // Authored layers only: the stock base/Windows values must not shadow an
     // explicit role token, and layer precedence beats alias order.
     let custom = |keys: &[&str]| -> Option<tokens::Rgba> {
-        reader.custom(keys).and_then(|value| theme::token_rgba(&value))
+        reader
+            .custom(keys)
+            .and_then(|value| theme::token_rgba(&value))
     };
     // Ink, accent and border roles cannot render an explicit transparent
     // value, so alpha 0 is treated as unset there.
@@ -221,8 +223,8 @@ fn active_palette_in(reader: &theme::ThemeReader<'_>, is_dark: bool) -> Palette 
     }
     // General popup surface. Settings control and menu fills have their own
     // roles and must not bleed into every popup.
-    if let Some(c) = custom(theme::SurfaceRole::Popup.surface_keys())
-        .map(|color| blend_over(color, p.canvas))
+    if let Some(c) =
+        custom(theme::SurfaceRole::Popup.surface_keys()).map(|color| blend_over(color, p.canvas))
     {
         p.surface = c;
     }

@@ -797,7 +797,10 @@ fn default_folder_icon_is_extracted_once_and_cached() {
     let first = extract_default_folder_icon();
     let second = extract_default_folder_icon();
     assert!(first.is_some(), "imageres.dll folder icon must extract");
-    assert_eq!(first.map(|icon| icon.pixels), second.map(|icon| icon.pixels));
+    assert_eq!(
+        first.map(|icon| icon.pixels),
+        second.map(|icon| icon.pixels)
+    );
     assert_eq!(
         FOLDER_ICON_EXTRACTIONS.load(Ordering::Relaxed),
         1,

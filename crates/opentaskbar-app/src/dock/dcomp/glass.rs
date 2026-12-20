@@ -213,13 +213,7 @@ impl PillPaint {
         }
     }
 
-    fn paint_cap(
-        self,
-        dc: &ID2D1DeviceContext,
-        w: f32,
-        height: f32,
-        is_left: bool,
-    ) -> Result<()> {
+    fn paint_cap(self, dc: &ID2D1DeviceContext, w: f32, height: f32, is_left: bool) -> Result<()> {
         unsafe {
             let bg_brush = linear_grad_brush(
                 dc,
@@ -234,7 +228,10 @@ impl PillPaint {
                 (0.0, (height * 0.62).max(self.specular_w + 1.0)),
                 &[
                     (0.0, color_rgba(0xff, 0xff, 0xff, self.specular_alpha)),
-                    (0.55, color_rgba(0xff, 0xff, 0xff, self.specular_alpha * 0.36)),
+                    (
+                        0.55,
+                        color_rgba(0xff, 0xff, 0xff, self.specular_alpha * 0.36),
+                    ),
                     (1.0, color_rgba(0xff, 0xff, 0xff, 0.0)),
                 ],
             )?;
@@ -441,9 +438,8 @@ impl DcompEngine {
         let left_surf = self.draw_surface(paint.cap_w, paint.height_px, |dc, w, fh| {
             paint.paint_cap(dc, w, fh, true)
         })?;
-        let center_surf = self.draw_surface(1, paint.height_px, |dc, _w, fh| {
-            paint.paint_center(dc, fh)
-        })?;
+        let center_surf =
+            self.draw_surface(1, paint.height_px, |dc, _w, fh| paint.paint_center(dc, fh))?;
         let right_surf = self.draw_surface(paint.cap_w, paint.height_px, |dc, w, fh| {
             paint.paint_cap(dc, w, fh, false)
         })?;

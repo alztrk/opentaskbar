@@ -36,8 +36,8 @@
 
 use std::borrow::Borrow;
 use std::collections::BTreeMap;
-use std::sync::Mutex;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use opentaskbar_core::settings::{AppTheme, DockSettings, SurfaceBackground};
@@ -2130,11 +2130,7 @@ fn report_pack_error(message: String) {
 /// Resolved widget tokens for one pack, reusing the last parse when the id,
 /// variant and both file stamps are unchanged. The caller owns `root` so this
 /// stays testable without the real user profile.
-fn pack_tokens_cached(
-    root: &std::path::Path,
-    id: &str,
-    effective: AppTheme,
-) -> TokenMap {
+fn pack_tokens_cached(root: &std::path::Path, id: &str, effective: AppTheme) -> TokenMap {
     let dir = root.join(id);
     let manifest = file_stamp(&dir.join(crate::theme_packs::MANIFEST_FILE_NAME));
     let widgets = file_stamp(

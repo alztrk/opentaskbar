@@ -106,11 +106,13 @@ pub fn brush_to_json_with_positions(spec: &BrushSpec, positions: Option<&[f64]>)
             let mut object = serde_json::Map::new();
             object.insert(
                 "stops".to_owned(),
-                json!(gradient
-                    .stops
-                    .iter()
-                    .map(|color| color.hex())
-                    .collect::<Vec<_>>()),
+                json!(
+                    gradient
+                        .stops
+                        .iter()
+                        .map(|color| color.hex())
+                        .collect::<Vec<_>>()
+                ),
             );
             object.insert(
                 "angle".to_owned(),
@@ -198,7 +200,11 @@ mod tests {
             panic!("expected gradient")
         };
         assert_eq!(
-            gradient.stops.iter().map(|stop| stop.position).collect::<Vec<_>>(),
+            gradient
+                .stops
+                .iter()
+                .map(|stop| stop.position)
+                .collect::<Vec<_>>(),
             vec![0.0, 0.2, 1.0]
         );
     }

@@ -137,7 +137,12 @@ fn preview_swatches_match_live_resolution_for_every_bundled_pack() {
                 ..DockSettings::default()
             });
             let cases = [
-                ("surface", detail.surface, ["DockMaterial"].as_slice(), false),
+                (
+                    "surface",
+                    detail.surface,
+                    ["DockMaterial"].as_slice(),
+                    false,
+                ),
                 (
                     "card",
                     detail.card,

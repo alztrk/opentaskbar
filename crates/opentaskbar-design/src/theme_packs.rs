@@ -612,9 +612,7 @@ fn validate_theme(directory: &Path) -> Result<(), String> {
         if merged_len("dark") > crate::widget_pack::MAX_TOKENS
             || merged_len("light") > crate::widget_pack::MAX_TOKENS
         {
-            return Err(
-                "ErrorThemeInvalid: merged widget tokens exceed the 256 limit".to_string(),
-            );
+            return Err("ErrorThemeInvalid: merged widget tokens exceed the 256 limit".to_string());
         }
     }
     Ok(())
