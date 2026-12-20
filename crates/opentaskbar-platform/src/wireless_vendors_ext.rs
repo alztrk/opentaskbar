@@ -2110,6 +2110,13 @@ pub fn classify_wireless_device_kind(
             return profile.device_kind;
         }
         match (vid, pid) {
+            // Razer wireless & USB-cabled wireless keyboards (Bug R5)
+            (
+                0x1532,
+                0x0258 | 0x025A | 0x025C | 0x0271 | 0x027B | 0x0290 | 0x0292 | 0x0296 | 0x0298
+                | 0x02B9 | 0x02BA | 0x02C2 | 0x02C4 | 0x02C9 | 0x02CC | 0x02CD | 0x02D2 | 0x02D4
+                | 0x02D5 | 0x02D7,
+            ) => return WirelessDeviceKind::Keyboard,
             // Sony DualSense / DualShock 4 & Nintendo Switch Pro / Joy-Con
             (0x054C, 0x0CE6 | 0x0DF2 | 0x05C4 | 0x05C5 | 0x09CC | 0x0BA0)
             | (0x057E, 0x2009 | 0x2006 | 0x2007) => {
