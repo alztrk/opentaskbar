@@ -8,13 +8,13 @@
 //! (`social_youtube_api_key`) and are never logged or persisted to `settings.json`.
 //! Zero network traffic runs until the widget is enabled and configured.
 
-use opentaskbar_platform::connectivity::SpawnInherited as _;
 use std::fmt::Write as _;
 
 use serde_json::Value;
 
 use crate::telemetry::{
-    Arc, Duration, Instant, Mutex, has_dpapi_secret, loc, read_dpapi_secret, winhttp_json,
+    Arc, Duration, Instant, Mutex, has_dpapi_secret, loc, read_dpapi_secret, spawn_named,
+    winhttp_json,
 };
 
 pub const SOCIAL_YOUTUBE_ID: &str = "social_youtube";
@@ -703,9 +703,9 @@ pub fn refresh_youtube_with_notify(
     let cache_ref = Arc::clone(cache);
     let mut on_complete = on_complete;
     let notify_cb = on_complete.take();
-    let spawned = std::thread::Builder::new()
-        .name("otb-social-youtube".to_owned())
-        .spawn_inherited(move || {
+    let spawned = spawn_named(
+        "otb-social-youtube".to_owned(),
+        Box::new(move || {
             let result = match read_dpapi_secret(SOCIAL_YOUTUBE_SECRET_KEY) {
                 Some(key) => fetch_youtube_stats(&target, &key),
                 None => Err(SocialError::ApiKeyRequired),
@@ -722,8 +722,9 @@ pub fn refresh_youtube_with_notify(
             if let Some(cb) = notify_cb {
                 cb();
             }
-        })
-        .is_ok();
+        }),
+    )
+    .is_ok();
     if !spawned && let Ok(mut guard) = cache.lock() {
         apply_refresh_result(
             &mut guard.youtube,
@@ -1042,9 +1043,9 @@ pub fn refresh_social_follower(
     let target = handle.trim().to_owned();
     let cache_ref = Arc::clone(cache);
     let thread_name = format!("otb-{}", platform.widget_id());
-    let spawned = std::thread::Builder::new()
-        .name(thread_name)
-        .spawn_inherited(move || {
+    let spawned = spawn_named(
+        thread_name,
+        Box::new(move || {
             let result = match platform {
                 SocialFollowerPlatform::Twitch => fetch_social_twitch_followers(&target),
                 SocialFollowerPlatform::Kick => fetch_social_kick_followers(&target),
@@ -1070,8 +1071,9 @@ pub fn refresh_social_follower(
                 };
                 apply_follower_result(slot, generation, result, Instant::now());
             }
-        })
-        .is_ok();
+        }),
+    )
+    .is_ok();
     if !spawned && let Ok(mut guard) = cache.lock() {
         let slot = match platform {
             SocialFollowerPlatform::Twitch => &mut guard.twitch,

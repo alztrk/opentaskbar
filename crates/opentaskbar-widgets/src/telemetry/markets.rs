@@ -11,7 +11,6 @@
 //! and exponential backoff.
 
 use crate::telemetry::*;
-use opentaskbar_platform::connectivity::SpawnInherited as _;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
@@ -741,9 +740,9 @@ where
     };
 
     let worker_cache = Arc::clone(cache);
-    let spawned = std::thread::Builder::new()
-        .name("opentaskbar-markets".to_owned())
-        .spawn_inherited(move || {
+    let spawned = spawn_named(
+        "opentaskbar-markets".to_owned(),
+        Box::new(move || {
             let headers = [("Accept", "application/json")];
             let mut rate_limited = false;
             let mut retry_after: Option<u32> = None;
@@ -800,8 +799,9 @@ where
                 );
             }
             on_complete();
-        })
-        .is_ok();
+        }),
+    )
+    .is_ok();
 
     if !spawned
         && let Ok(mut guard) = cache.lock()

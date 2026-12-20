@@ -1,5 +1,4 @@
 use crate::telemetry::*;
-use opentaskbar_platform::connectivity::SpawnInherited as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, OnceLock};
 
@@ -173,9 +172,9 @@ pub fn refresh_currency_batch(
 
     let path = ecb_batch_path(&codes);
     let worker_claimed = claimed.clone();
-    let spawned = std::thread::Builder::new()
-        .name("opentaskbar-currency".to_owned())
-        .spawn_inherited(move || {
+    let spawned = spawn_named(
+        "opentaskbar-currency".to_owned(),
+        Box::new(move || {
             let ecb_fetched = winhttp_get_catalog(ECB_HOST, &path, &[("Accept", "text/csv")])
                 .ok_or_else(|| "ECB request failed".to_owned())
                 .and_then(|(status, body)| {
@@ -249,8 +248,9 @@ pub fn refresh_currency_batch(
                 };
                 complete_currency_fetch(&cache, generation, &base, &quote, result, done_at);
             }
-        })
-        .is_ok();
+        }),
+    )
+    .is_ok();
 
     if !spawned {
         for (base, quote, generation, cache) in claimed {

@@ -111,6 +111,7 @@ mod stock_market;
 mod storage_cleanup;
 mod twitch;
 mod weather;
+mod worker_pool;
 mod worldclock;
 
 pub use self::ai::*;

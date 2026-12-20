@@ -4,7 +4,6 @@
 //! and are never written to `settings.json` or diagnostic logs. No outbound request is sent
 //! until the corresponding widget is enabled AND configured.
 
-use opentaskbar_platform::connectivity::SpawnInherited as _;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -13,7 +12,7 @@ use opentaskbar_core::i18n as loc;
 use opentaskbar_core::settings::DockSettings;
 use serde_json::Value;
 
-use super::{has_dpapi_secret, read_dpapi_secret, secret_file_path, winhttp_json};
+use super::{has_dpapi_secret, read_dpapi_secret, secret_file_path, spawn_named, winhttp_json};
 
 /// Automatic background poll cadence for configured analytics widgets (5 minutes).
 pub const ANALYTICS_POLL_INTERVAL: Duration = Duration::from_mins(5);
@@ -874,9 +873,9 @@ where
     }
     let shared = Arc::clone(cache);
     let settings = settings.clone();
-    let spawned = std::thread::Builder::new()
-        .name(format!("otb-analytics-range-{id}"))
-        .spawn_inherited(move || {
+    let spawned = spawn_named(
+        format!("otb-analytics-range-{id}"),
+        Box::new(move || {
             let result = fetch_analytics_period(id, period, &settings);
             let finished = Instant::now();
             {
@@ -907,7 +906,8 @@ where
                 }
             }
             on_complete();
-        });
+        }),
+    );
     if spawned.is_err() {
         if let Some(entry) = cache
             .lock()
@@ -1145,9 +1145,9 @@ where
 
     let cache_clone = Arc::clone(cache);
     let settings_clone = settings.clone();
-    let spawned = std::thread::Builder::new()
-        .name(format!("otb-analytics-{id}"))
-        .spawn_inherited(move || {
+    let spawned = spawn_named(
+        format!("otb-analytics-{id}"),
+        Box::new(move || {
             let mut flight = AnalyticsFlightGuard {
                 cache: Arc::clone(&cache_clone),
                 id,
@@ -1195,8 +1195,9 @@ where
                 drop(guard);
             }
             on_complete();
-        })
-        .is_ok();
+        }),
+    )
+    .is_ok();
 
     if !spawned {
         let mut guard = cache

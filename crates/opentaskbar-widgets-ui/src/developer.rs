@@ -1,5 +1,4 @@
 //! Developer widget polling and presentation shared by all dock monitors.
-use opentaskbar_platform::connectivity::SpawnInherited as _;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -217,10 +216,11 @@ pub fn poll(settings: &DockSettings, reloaded: bool) {
         let widgets = feed.widgets.clone();
         let account = feed.account.clone();
         let repositories = feed.repositories.clone();
-        if std::thread::Builder::new()
-            .name("developer-widgets".to_owned())
-            .spawn_inherited(move || refresh(group, generation, &widgets, &account, &repositories))
-            .is_err()
+        if telemetry::spawn_named(
+            "developer-widgets".to_owned(),
+            Box::new(move || refresh(group, generation, &widgets, &account, &repositories)),
+        )
+        .is_err()
         {
             feed.busy = false;
             feed.next_poll = Some(now + POLL_INTERVAL);

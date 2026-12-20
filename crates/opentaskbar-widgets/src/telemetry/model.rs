@@ -3,7 +3,6 @@
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
 #![allow(clippy::map_unwrap_or)]
 use crate::telemetry::*;
-use opentaskbar_platform::connectivity::SpawnInherited as _;
 
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub const SPARKLINE_CAPACITY: usize = 60;
@@ -14,12 +13,14 @@ pub const HTTP_MAX_BODY_BYTES: usize = 1024 * 1024;
 pub const HTTP_TIMEOUTS_FAST: (i32, i32, i32, i32) = (4_000, 4_000, 5_000, 6_000);
 pub const HTTP_TIMEOUTS_AI: (i32, i32, i32, i32) = (15_000, 15_000, 15_000, 15_000);
 
-/// Spawns `work` on a named thread, discarding the join handle (fire-and-forget workers).
+/// Submits `work` to the shared worker pool, keeping the caller's background
+/// marking (fire-and-forget workers).
+///
+/// The per-job `name` is only used by callers that inject their own spawner in
+/// tests: pooled threads share a fixed name, and the pool bounds how many run.
 pub fn spawn_named(name: String, work: Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()> {
-    std::thread::Builder::new()
-        .name(name)
-        .spawn_inherited(work)
-        .map(|_| ())
+    let _ = name;
+    worker_pool::submit(Box::new(opentaskbar_platform::connectivity::inherit(work)))
 }
 
 /// Seconds since the Unix epoch (0 if the system clock predates the epoch).
@@ -126,9 +127,9 @@ pub(crate) fn ensure_catalog_worker<S, V, F, A>(
     F: FnOnce() -> Option<V> + Send + 'static,
     A: FnOnce(&'static Mutex<S>, V) -> bool + Send + 'static,
 {
-    let _ = std::thread::Builder::new()
-        .name(thread_name.to_owned())
-        .spawn_inherited(move || {
+    let _ = spawn_named(
+        thread_name.to_owned(),
+        Box::new(move || {
             let applied = fetch().is_some_and(|value| apply(lock, value));
             if !applied {
                 let mut guard = lock
@@ -136,7 +137,8 @@ pub(crate) fn ensure_catalog_worker<S, V, F, A>(
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 *guard.catalog_status_mut() = SymbolCatalogStatus::Failed;
             }
-        });
+        }),
+    );
 }
 /// `LOCALE_IFIRSTDAYOFWEEK`: 0 = Monday .. 6 = Sunday.
 pub const LOCALE_IFIRSTDAYOFWEEK: u32 = 0x0000_100C;
