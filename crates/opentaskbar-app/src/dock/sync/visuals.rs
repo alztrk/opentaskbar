@@ -698,7 +698,7 @@ impl DockState {
         let theme_generation = design::theme::ThemeManager::generation();
         if design::theme::ThemeManager::theme_transition_active() {
             if self.widget_anim_gate_open() {
-                self.rebuild_theme_surfaces();
+                self.repaint_theme_surfaces();
                 moving = true;
             }
         } else if self.widget_anim_gate_open()

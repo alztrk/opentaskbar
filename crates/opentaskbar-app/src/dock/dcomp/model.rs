@@ -462,6 +462,12 @@ pub struct PillNodes {
     pub center: VisualNode,
     pub right: VisualNode,
     pub cap_w_px: f32,
+    /// Pixel height of the current pieces; a repaint reuses the surfaces while
+    /// the size still matches.
+    pub(crate) height_px: u32,
+    /// Surfaces behind the three pieces (left, center, right), kept so a theme
+    /// repaint can redraw in place instead of allocating new GPU textures.
+    pub(crate) surfaces: [IDCompositionSurface; 3],
 }
 
 impl PillNodes {

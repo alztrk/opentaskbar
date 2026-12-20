@@ -1155,17 +1155,17 @@ pub struct DockState {
     pub(crate) spatial_glass: Option<design::spatial_glass::SpatialGlassHost>,
     pub(crate) pill: PillNodes,
     pub pill_tray: Option<PillNodes>,
-    pub(crate) icon_bubble: Option<IDCompositionSurface>,
-    pub(crate) active_tile: Option<IDCompositionSurface>,
+    pub(crate) icon_bubble: Option<OwnedSurface>,
+    pub(crate) active_tile: Option<OwnedSurface>,
     /// Amber tile behind an icon whose app asks for attention (any indicator style).
-    pub(crate) attention_tile: Option<IDCompositionSurface>,
+    pub(crate) attention_tile: Option<OwnedSurface>,
     pub(crate) shell_bgs: [VisualNode; 3],
     pub(crate) shell_icons: [VisualNode; 3],
     /// Actual device-pixel edge of the bound shell glyph surfaces (Start,
     /// Search, Task View, and tray chevron), including bubble scaling when active.
     pub(crate) shell_glyph_surf_px: u32,
-    pub(crate) shell_bg_hover: IDCompositionSurface,
-    pub(crate) shell_bg_press: IDCompositionSurface,
+    pub(crate) shell_bg_hover: OwnedSurface,
+    pub(crate) shell_bg_press: OwnedSurface,
     pub(crate) divider: VisualNode,
     pub(crate) scroll_container: VisualNode,
     pub(crate) scroll_clip: IDCompositionRectangleClip,
@@ -1178,10 +1178,10 @@ pub struct DockState {
     pub(crate) keyboard_focus_surface: Option<KeyboardFocusSurface>,
     pub(crate) scroll_prev_node: VisualNode,
     pub(crate) scroll_next_node: VisualNode,
-    pub(crate) scroll_prev_surf: IDCompositionSurface,
-    pub(crate) scroll_prev_hover_surf: IDCompositionSurface,
-    pub(crate) scroll_next_surf: IDCompositionSurface,
-    pub(crate) scroll_next_hover_surf: IDCompositionSurface,
+    pub(crate) scroll_prev_surf: OwnedSurface,
+    pub(crate) scroll_prev_hover_surf: OwnedSurface,
+    pub(crate) scroll_next_surf: OwnedSurface,
+    pub(crate) scroll_next_hover_surf: OwnedSurface,
     pub(crate) widget_divider: VisualNode,
     pub(crate) tray_bg: VisualNode,
     pub(crate) tray_node: VisualNode,
@@ -1195,6 +1195,9 @@ pub struct DockState {
     pub(crate) bin_fading: bool,
     pub(crate) bin_empty_surf: IDCompositionSurface,
     pub(crate) bin_full_surf: IDCompositionSurface,
+    /// Inputs of the current Recycle Bin surfaces; icon extraction and paint
+    /// are skipped while this matches.
+    pub(crate) bin_paint_key: Option<(u32, u32, bool)>,
     pub(crate) bin_empty_surf_px: f32,
     pub(crate) bin_full_surf_px: f32,
     pub(crate) bin_is_full: bool,
@@ -1208,6 +1211,8 @@ pub struct DockState {
     pub(crate) pending_folder_snapshots: FolderSnapshotQueue,
     /// `imageres.dll,-3` folder icon used until a stack's own icon resolves.
     pub(crate) folder_fallback_surf: Option<IDCompositionSurface>,
+    /// Inputs of `folder_fallback_surf`; re-extracted only when they change.
+    pub(crate) folder_fallback_key: Option<(u32, u32)>,
     pub(crate) hovered_stack: Option<usize>,
     pub(crate) pressed_stack: Option<usize>,
     /// Pointer x while over the folder stacks (in-place magnification only).
@@ -1254,9 +1259,9 @@ pub struct DockState {
     /// A snapshot was already in flight when Show Desktop was clicked, so one
     /// follow-up worker pass is required before using the result.
     pub(crate) show_desktop_snapshot_force_refresh: bool,
-    pub(crate) dot_active: IDCompositionSurface,
-    pub(crate) dot_attention: IDCompositionSurface,
-    pub(crate) badge_dot_surf: IDCompositionSurface,
+    pub(crate) dot_active: OwnedSurface,
+    pub(crate) dot_attention: OwnedSurface,
+    pub(crate) badge_dot_surf: OwnedSurface,
     pub(crate) icon_surfaces: HashMap<String, LoadedIconSurface>,
     pub(crate) next_icon_surface_gen: u64,
     pub(crate) icon_retries: HashMap<String, IconRetryState>,
@@ -1590,22 +1595,30 @@ impl DockState {
 
         let shell_px = (base * dpi).ceil() as u32;
         let shell_accent = design::active_palette(is_dark).accent;
-        let shell_bg_hover = dcomp.create_shell_pill_surface(
+        let shell_bg_hover = OwnedSurface::new(
+            dcomp.create_shell_pill_surface(
+                shell_px,
+                10.0 * layout::small_dock_factor(pill_h) * dpi,
+                hover_rgb,
+                is_dark,
+                false,
+                shell_accent,
+            )?,
             shell_px,
-            10.0 * layout::small_dock_factor(pill_h) * dpi,
-            hover_rgb,
-            is_dark,
-            false,
-            shell_accent,
-        )?;
-        let shell_bg_press = dcomp.create_shell_pill_surface(
             shell_px,
-            10.0 * layout::small_dock_factor(pill_h) * dpi,
-            press_rgb,
-            is_dark,
-            true,
-            shell_accent,
-        )?;
+        );
+        let shell_bg_press = OwnedSurface::new(
+            dcomp.create_shell_pill_surface(
+                shell_px,
+                10.0 * layout::small_dock_factor(pill_h) * dpi,
+                press_rgb,
+                is_dark,
+                true,
+                shell_accent,
+            )?,
+            shell_px,
+            shell_px,
+        );
         let shell_bgs = [
             dcomp.create_node()?,
             dcomp.create_node()?,
@@ -1653,54 +1666,70 @@ impl DockState {
         keyboard_focus_pill_node.hide();
         let se_w_px = (SCROLL_EDGE_W_DIPS * dpi).ceil() as u32;
         let se_h_px = (pill_h * dpi).ceil() as u32;
-        let scroll_prev_surf = dcomp.create_scroll_edge_surface(
-            true,
+        let scroll_prev_surf = OwnedSurface::new(
+            dcomp.create_scroll_edge_surface(
+                true,
+                se_w_px,
+                se_h_px,
+                radius * dpi,
+                pill_rgb,
+                settings.dock_shell_style != DockShellStyle::Bare
+                    && dock_background != SurfaceBackground::None,
+                is_dark,
+                false,
+                dpi,
+            )?,
             se_w_px,
             se_h_px,
-            radius * dpi,
-            pill_rgb,
-            settings.dock_shell_style != DockShellStyle::Bare
-                && dock_background != SurfaceBackground::None,
-            is_dark,
-            false,
-            dpi,
-        )?;
-        let scroll_prev_hover_surf = dcomp.create_scroll_edge_surface(
-            true,
+        );
+        let scroll_prev_hover_surf = OwnedSurface::new(
+            dcomp.create_scroll_edge_surface(
+                true,
+                se_w_px,
+                se_h_px,
+                radius * dpi,
+                pill_rgb,
+                settings.dock_shell_style != DockShellStyle::Bare
+                    && dock_background != SurfaceBackground::None,
+                is_dark,
+                true,
+                dpi,
+            )?,
             se_w_px,
             se_h_px,
-            radius * dpi,
-            pill_rgb,
-            settings.dock_shell_style != DockShellStyle::Bare
-                && dock_background != SurfaceBackground::None,
-            is_dark,
-            true,
-            dpi,
-        )?;
-        let scroll_next_surf = dcomp.create_scroll_edge_surface(
-            false,
+        );
+        let scroll_next_surf = OwnedSurface::new(
+            dcomp.create_scroll_edge_surface(
+                false,
+                se_w_px,
+                se_h_px,
+                radius * dpi,
+                pill_rgb,
+                settings.dock_shell_style != DockShellStyle::Bare
+                    && dock_background != SurfaceBackground::None,
+                is_dark,
+                false,
+                dpi,
+            )?,
             se_w_px,
             se_h_px,
-            radius * dpi,
-            pill_rgb,
-            settings.dock_shell_style != DockShellStyle::Bare
-                && dock_background != SurfaceBackground::None,
-            is_dark,
-            false,
-            dpi,
-        )?;
-        let scroll_next_hover_surf = dcomp.create_scroll_edge_surface(
-            false,
+        );
+        let scroll_next_hover_surf = OwnedSurface::new(
+            dcomp.create_scroll_edge_surface(
+                false,
+                se_w_px,
+                se_h_px,
+                radius * dpi,
+                pill_rgb,
+                settings.dock_shell_style != DockShellStyle::Bare
+                    && dock_background != SurfaceBackground::None,
+                is_dark,
+                true,
+                dpi,
+            )?,
             se_w_px,
             se_h_px,
-            radius * dpi,
-            pill_rgb,
-            settings.dock_shell_style != DockShellStyle::Bare
-                && dock_background != SurfaceBackground::None,
-            is_dark,
-            true,
-            dpi,
-        )?;
+        );
         let scroll_prev_node = dcomp.create_node()?;
         scroll_prev_node.set_content(Some(&scroll_prev_surf));
         scroll_prev_node.hide();
@@ -1779,25 +1808,33 @@ impl DockState {
         );
 
         let dot_h_px = (3.5 * dpi).ceil() as u32;
-        let dot_active = dcomp.create_rounded_rect_surface(
-            (16.0 * dpi).ceil() as u32,
+        let dot_w_px = (16.0 * dpi).ceil() as u32;
+        let dot_active = OwnedSurface::new(
+            dcomp.create_rounded_rect_surface(dot_w_px, dot_h_px, 1.75 * dpi, dot_act_rgb)?,
+            dot_w_px,
             dot_h_px,
-            1.75 * dpi,
-            dot_act_rgb,
-        )?;
-        let dot_attention = dcomp.create_rounded_rect_surface(
-            (16.0 * dpi).ceil() as u32,
+        );
+        let dot_attention = OwnedSurface::new(
+            dcomp.create_rounded_rect_surface(
+                dot_w_px,
+                dot_h_px,
+                1.75 * dpi,
+                (ATTENTION_AMBER.0, ATTENTION_AMBER.1, ATTENTION_AMBER.2, 1.0),
+            )?,
+            dot_w_px,
             dot_h_px,
-            1.75 * dpi,
-            (ATTENTION_AMBER.0, ATTENTION_AMBER.1, ATTENTION_AMBER.2, 1.0),
-        )?;
+        );
         let badge_dot_px = (10.0 * dpi).ceil().max(6.0) as u32;
-        let badge_dot_surf = dcomp.create_rounded_rect_surface(
+        let badge_dot_surf = OwnedSurface::new(
+            dcomp.create_rounded_rect_surface(
+                badge_dot_px,
+                badge_dot_px,
+                badge_dot_px as f32 * 0.5,
+                (0xe8, 0x11, 0x23, 1.0),
+            )?,
             badge_dot_px,
             badge_dot_px,
-            badge_dot_px as f32 * 0.5,
-            (0xe8, 0x11, 0x23, 1.0),
-        )?;
+        );
 
         let drag_ghost = dcomp.create_node()?;
         drag_ghost.hide();
@@ -1908,6 +1945,7 @@ impl DockState {
             bin_fading: false,
             bin_empty_surf,
             bin_full_surf,
+            bin_paint_key: Some((bin_target_px, glyph_px, is_dark)),
             bin_empty_surf_px,
             bin_full_surf_px,
             bin_is_full,
@@ -1924,6 +1962,7 @@ impl DockState {
             folder_snapshots: FolderSnapshotCache::default(),
             pending_folder_snapshots: Arc::new(Mutex::new(Vec::new())),
             folder_fallback_surf,
+            folder_fallback_key: Some((dpi.to_bits(), profile.icon.to_bits())),
             hovered_stack: None,
             pressed_stack: None,
             stack_hover_x: None,

@@ -808,3 +808,61 @@ fn repeated_property_writes_are_deduplicated() {
     counters::reset();
     assert_eq!(counters::snapshot(), counters::Counters::default());
 }
+
+/// A theme repaint must reuse the pill surfaces while their pixel size is
+/// unchanged and recreate them only when the interpolated radius crosses a
+/// device pixel.
+#[test]
+fn pill_repaint_reuses_surfaces_until_geometry_changes() {
+    let engine = DcompEngine::for_previews().expect("DcompEngine::for_previews");
+    let mut pill = engine
+        .create_pill_nodes(
+            12.0,
+            40.0,
+            (20, 20, 20, 1.0),
+            (255, 255, 255, 0.2),
+            1.0,
+            1.0,
+            false,
+        )
+        .expect("pill nodes");
+    let before = [
+        pill.surfaces[0].as_raw(),
+        pill.surfaces[1].as_raw(),
+        pill.surfaces[2].as_raw(),
+    ];
+    assert!(!engine.repaint_pill_nodes(
+        &mut pill,
+        12.0,
+        40.0,
+        (30, 30, 30, 1.0),
+        (255, 255, 255, 0.2),
+        1.0,
+        1.0,
+        false
+    ));
+    assert_eq!(
+        [
+            pill.surfaces[0].as_raw(),
+            pill.surfaces[1].as_raw(),
+            pill.surfaces[2].as_raw(),
+        ],
+        before,
+        "same-size repaint must keep the surfaces"
+    );
+    assert!(engine.repaint_pill_nodes(
+        &mut pill,
+        13.0,
+        40.0,
+        (30, 30, 30, 1.0),
+        (255, 255, 255, 0.2),
+        1.0,
+        1.0,
+        false
+    ));
+    assert_ne!(
+        pill.surfaces[0].as_raw(),
+        before[0],
+        "a cap radius change must recreate the cap surface"
+    );
+}

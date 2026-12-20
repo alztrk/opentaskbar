@@ -2263,6 +2263,8 @@ impl DockState {
 
 impl Drop for DockState {
     fn drop(&mut self) {
+        #[cfg(nui_counters)]
+        crate::dock::dcomp::counters::log_snapshot("dock-shutdown");
         crate::dock::genie::unregister_live_show_desktop_state(self);
         self.finish_show_desktop_for_shutdown();
         crate::dock::genie::clear_show_desktop_restore_state(

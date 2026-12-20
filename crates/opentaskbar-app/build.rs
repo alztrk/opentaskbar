@@ -7,6 +7,16 @@ use std::path::PathBuf;
 
 fn main() {
     println!("cargo:rerun-if-env-changed=OPENTASKBAR_RELEASE_TAG");
+    // Opt-in runtime diagnostic counters (`OPENTASKBAR_NUI_COUNTERS=1`).
+    // A custom cfg keeps the default build free of the recording path without
+    // opening a packaging-channel feature switch.
+    println!("cargo:rerun-if-env-changed=OPENTASKBAR_NUI_COUNTERS");
+    println!("cargo:rustc-check-cfg=cfg(nui_counters)");
+    if env::var_os("OPENTASKBAR_NUI_COUNTERS")
+        .is_some_and(|value| !value.is_empty() && value != "0")
+    {
+        println!("cargo:rustc-cfg=nui_counters");
+    }
     let tag = env::var("OPENTASKBAR_RELEASE_TAG")
         .unwrap_or_else(|_| format!("v{}", env!("CARGO_PKG_VERSION")));
     let version = tag.strip_prefix('v').unwrap_or(&tag);

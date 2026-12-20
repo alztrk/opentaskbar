@@ -353,8 +353,31 @@ impl DcompEngine {
         hovered: bool,
         dpi: f32,
     ) -> Result<IDCompositionSurface> {
+        self.draw_surface(width_px, height_px, |dc, w, h| {
+            self.paint_scroll_edge(
+                dc, w, h, is_left, radius_px, pill_rgb, show_scrim, is_dark, hovered, dpi,
+            )
+        })
+    }
+
+    /// Draws one scroll-edge scrim + chevron into any compatible surface.
+    #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
+    pub(crate) fn paint_scroll_edge(
+        &self,
+        dc: &ID2D1DeviceContext,
+        w: f32,
+        h: f32,
+        is_left: bool,
+        radius_px: f32,
+        pill_rgb: Rgb,
+        show_scrim: bool,
+        is_dark: bool,
+        hovered: bool,
+        dpi: f32,
+    ) -> Result<()> {
         let pal = design::active_palette(is_dark);
-        self.draw_surface(width_px, height_px, |dc, w, h| unsafe {
+        // SAFETY: the caller supplies a live D2D device context for this surface.
+        unsafe {
             if show_scrim {
                 let (start_x, end_x) = if is_left { (0.0, w) } else { (w, 0.0) };
                 let grad = linear_grad_brush(
@@ -433,8 +456,8 @@ impl DcompEngine {
                 ink,
                 if hovered { 1.0 } else { 0.88 },
             )?;
-            Ok(())
-        })
+        }
+        Ok(())
     }
 
     pub fn add_child(&self, parent: &IDCompositionVisual, child: &VisualNode) {
@@ -4574,5 +4597,69 @@ impl DcompEngine {
             dc.SetTransform(&prev);
             Ok(())
         })
+    }
+}
+
+/// A DirectComposition surface owned by a long-lived dock visual.
+///
+/// Keeps the pixel size it was created with so a theme repaint can redraw the
+/// same texture in place instead of allocating a new GPU surface. Recreation
+/// only happens when the size really changed (DPI, pill height, geometry), or
+/// when the caller replaces the surface explicitly.
+#[derive(Clone)]
+pub(crate) struct OwnedSurface {
+    surface: IDCompositionSurface,
+    width: u32,
+    height: u32,
+}
+
+impl OwnedSurface {
+    pub(crate) fn new(surface: IDCompositionSurface, width: u32, height: u32) -> Self {
+        Self {
+            surface,
+            width: width.max(1),
+            height: height.max(1),
+        }
+    }
+
+    /// Repaints on the compatible surface, or recreates it when the pixel size
+    /// changed. Returns whether the surface object was replaced. A failed
+    /// recreation keeps the previous surface (stale but valid) and is logged.
+    pub(crate) fn update(
+        &mut self,
+        engine: &DcompEngine,
+        width: u32,
+        height: u32,
+        draw: impl FnOnce(&ID2D1DeviceContext, f32, f32) -> Result<()>,
+    ) -> bool {
+        let (w, h) = (width.max(1), height.max(1));
+        if (w, h) == (self.width, self.height) {
+            if let Err(error) = engine.repaint_surface(&self.surface, w, h, draw) {
+                opentaskbar_core::log::warn(format!("Surface repaint failed ({w}x{h}): {error}"));
+            }
+            return false;
+        }
+        match engine.draw_surface(w, h, draw) {
+            Ok(surface) => {
+                self.surface = surface;
+                self.width = w;
+                self.height = h;
+                true
+            }
+            Err(error) => {
+                opentaskbar_core::log::warn(format!(
+                    "Surface recreation failed ({w}x{h}): {error}"
+                ));
+                false
+            }
+        }
+    }
+}
+
+impl std::ops::Deref for OwnedSurface {
+    type Target = IDCompositionSurface;
+
+    fn deref(&self) -> &Self::Target {
+        &self.surface
     }
 }

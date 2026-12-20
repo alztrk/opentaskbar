@@ -1,9 +1,10 @@
 //! Low-cost native UI counters.
 //!
 //! Always compiled so call sites stay readable, but the recording path exists
-//! only for tests. The production build calls an empty inline function that
-//! the optimizer removes; there is no thread-local, allocation or logging on
-//! the hot path.
+//! only for tests or the opt-in runtime diagnostic build
+//! (`OPENTASKBAR_NUI_COUNTERS=1` at build time). The production build calls an
+//! empty inline function that the optimizer removes; there is no thread-local,
+//! allocation or logging on the hot path.
 
 /// One measured native UI event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,7 +29,7 @@ pub(crate) enum Counter {
 }
 
 /// Aggregated counters for one UI thread.
-#[cfg(test)]
+#[cfg(any(test, nui_counters))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Counters {
     pub(crate) visual_tree_rebuilds: u64,
@@ -50,7 +51,7 @@ pub(crate) struct Counters {
     pub(crate) theme_surface_rebuilds: u64,
 }
 
-#[cfg(test)]
+#[cfg(any(test, nui_counters))]
 mod recording {
     use super::{Counter, Counters};
     use std::cell::Cell;
@@ -107,21 +108,22 @@ mod recording {
         COUNTERS.with(Cell::get)
     }
 
+    #[cfg(test)]
     pub(super) fn reset() {
         COUNTERS.with(|cell| cell.set(Counters::default()));
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, nui_counters))]
 pub(crate) fn record(counter: Counter) {
     recording::record(counter);
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, nui_counters)))]
 #[inline(always)]
 pub(crate) fn record(_counter: Counter) {}
 
-#[cfg(test)]
+#[cfg(any(test, nui_counters))]
 pub(crate) fn snapshot() -> Counters {
     recording::snapshot()
 }
@@ -131,7 +133,15 @@ pub(crate) fn reset() {
     recording::reset();
 }
 
-#[cfg(test)]
+/// Writes one counter line through the existing bounded logger. Compiled only
+/// into the opt-in runtime diagnostic build.
+#[cfg(nui_counters)]
+pub(crate) fn log_snapshot(stage: &str) {
+    let counters = snapshot();
+    opentaskbar_core::log::info(format!("NUI counters {stage}: {counters:?}"));
+}
+
+#[cfg(any(test, nui_counters))]
 mod tests {
     use super::*;
 

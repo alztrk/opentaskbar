@@ -2196,10 +2196,25 @@ impl DockState {
     }
 
     pub(crate) fn rebuild_theme_surfaces(&mut self) {
+        self.sync_theme_surfaces(false);
+    }
+
+    /// Repaint-only variant for a running theme transition: the topology and
+    /// bindings are unchanged, so only surface content is refreshed.
+    pub(crate) fn repaint_theme_surfaces(&mut self) {
+        self.sync_theme_surfaces(true);
+    }
+
+    fn sync_theme_surfaces(&mut self, paint_only: bool) {
         crate::dock::dcomp::counters::record(
             crate::dock::dcomp::counters::Counter::ThemeSurfaceRebuild,
         );
-        self.clear_edit_visuals();
+        if !paint_only {
+            // Edit chrome holds its own nodes; repainting a theme frame must
+            // not detach them. The final full sync recreates them with the new
+            // palette if edit mode is still active.
+            self.clear_edit_visuals();
+        }
         let dpi = self.dpi;
         let is_dark = self.is_dark;
         let base = self.size_profile().cell;
@@ -2283,27 +2298,67 @@ impl DockState {
         let bd_alpha = paint.bd_alpha;
         let user_bd = paint.user_bd;
         let pill_bg = paint.pill_bg;
+        let pill_bg = (pill_bg.0, pill_bg.1, pill_bg.2, bg_alpha);
+        let pill_border = (user_bd.0, user_bd.1, user_bd.2, bd_alpha);
+        let pill_flat = true_black
+            || snapshot.effective_background == SurfaceBackground::Solid
+            || self.settings.glass_rim_style == GlassRimStyle::None;
+        let pill_radius_px = radius * dpi;
+        let pill_h_px = pill_h * dpi;
+        let pill_bw = self.settings.dock_border_thickness.clamp(0.0, 8.0) as f32;
+        let split = self.settings.dock_shell_style == DockShellStyle::SplitIslands;
         let create_pill = || {
             self.dcomp.create_pill_nodes(
-                radius * dpi,
-                pill_h * dpi,
-                (pill_bg.0, pill_bg.1, pill_bg.2, bg_alpha),
-                (user_bd.0, user_bd.1, user_bd.2, bd_alpha),
+                pill_radius_px,
+                pill_h_px,
+                pill_bg,
+                pill_border,
                 dpi,
-                self.settings.dock_border_thickness.clamp(0.0, 8.0) as f32,
-                true_black
-                    || snapshot.effective_background == SurfaceBackground::Solid
-                    || self.settings.glass_rim_style == GlassRimStyle::None,
+                pill_bw,
+                pill_flat,
             )
         };
-        if let Ok(pill) = create_pill() {
-            self.pill = pill;
-        }
-        self.pill_tray = if self.settings.dock_shell_style == DockShellStyle::SplitIslands {
-            create_pill().ok()
+        if paint_only {
+            // Reuse the attached pill nodes: a theme transition must not
+            // replace topology. Sizes only change when the interpolated radius
+            // crosses a device pixel; that repaint is local to the pill.
+            self.dcomp.repaint_pill_nodes(
+                &mut self.pill,
+                pill_radius_px,
+                pill_h_px,
+                pill_bg,
+                pill_border,
+                dpi,
+                pill_bw,
+                pill_flat,
+            );
+            match (&mut self.pill_tray, split) {
+                (Some(tray), true) => {
+                    self.dcomp.repaint_pill_nodes(
+                        tray,
+                        pill_radius_px,
+                        pill_h_px,
+                        pill_bg,
+                        pill_border,
+                        dpi,
+                        pill_bw,
+                        pill_flat,
+                    );
+                }
+                (None, false) => {}
+                // The split-island topology changed mid-transition: fall back
+                // to the full path once instead of leaving stale nodes.
+                _ => {
+                    self.sync_theme_surfaces(false);
+                    return;
+                }
+            }
         } else {
-            None
-        };
+            if let Ok(pill) = create_pill() {
+                self.pill = pill;
+            }
+            self.pill_tray = if split { create_pill().ok() } else { None };
+        }
         let bubble_px = (icon_container_size_dips_with(self.size_profile()) * dpi).ceil() as u32;
         let bubble_radius = match self.settings.dock_corner_style {
             DockCornerStyle::Capsule
@@ -2316,66 +2371,122 @@ impl DockState {
             DockCornerStyle::Subtle => 7.0 * dpi,
             DockCornerStyle::Theme | DockCornerStyle::Unknown => 10.0 * dpi,
         };
-        self.icon_bubble = match self.settings.icon_container_style {
-            IconContainerStyle::None => None,
-            style => self
-                .dcomp
-                .create_icon_bubble_surface(
-                    bubble_px,
-                    bubble_radius,
-                    pill_rgb,
-                    self.settings.icon_container_opacity as f32,
-                    style == IconContainerStyle::FrostedBubble,
-                )
-                .ok(),
-        };
-        for sv in &mut self.slot_visuals {
-            sv.bound_secondary_source = String::new();
-            for cell in &mut sv.mosaic_cells {
-                cell.bound_source = String::new();
+        match self.settings.icon_container_style {
+            IconContainerStyle::None => self.icon_bubble = None,
+            style => {
+                let opacity = self.settings.icon_container_opacity as f32;
+                let frosted = style == IconContainerStyle::FrostedBubble;
+                match &mut self.icon_bubble {
+                    Some(bubble) => {
+                        bubble.update(&self.dcomp, bubble_px, bubble_px, |dc, w, h| {
+                            self.dcomp.paint_icon_bubble(
+                                dc,
+                                w,
+                                h,
+                                bubble_radius,
+                                pill_rgb,
+                                opacity,
+                                frosted,
+                            )
+                        });
+                    }
+                    None => {
+                        if let Ok(surface) = self.dcomp.create_icon_bubble_surface(
+                            bubble_px,
+                            bubble_radius,
+                            pill_rgb,
+                            opacity,
+                            frosted,
+                        ) {
+                            self.icon_bubble =
+                                Some(OwnedSurface::new(surface, bubble_px, bubble_px));
+                        }
+                    }
+                }
             }
         }
-        self.active_tile = (self.settings.active_indicator_style == ActiveIndicatorStyle::Tile)
-            .then(|| {
-                self.dcomp.create_rounded_rect_surface(
+        if !paint_only {
+            for sv in &mut self.slot_visuals {
+                sv.bound_secondary_source = String::new();
+                for cell in &mut sv.mosaic_cells {
+                    cell.bound_source = String::new();
+                }
+            }
+        }
+        if self.settings.active_indicator_style == ActiveIndicatorStyle::Tile {
+            match &mut self.active_tile {
+                Some(tile) => {
+                    tile.update(&self.dcomp, bubble_px, bubble_px, |dc, w, h| {
+                        self.dcomp
+                            .paint_rounded_rect(dc, w, h, bubble_radius, rgba(accent, 0.25))
+                    });
+                }
+                None => {
+                    if let Ok(surface) = self.dcomp.create_rounded_rect_surface(
+                        bubble_px,
+                        bubble_px,
+                        bubble_radius,
+                        rgba(accent, 0.25),
+                    ) {
+                        self.active_tile = Some(OwnedSurface::new(surface, bubble_px, bubble_px));
+                    }
+                }
+            }
+        } else {
+            self.active_tile = None;
+        }
+        match &mut self.attention_tile {
+            Some(tile) => {
+                tile.update(&self.dcomp, bubble_px, bubble_px, |dc, w, h| {
+                    self.dcomp.paint_rounded_rect(
+                        dc,
+                        w,
+                        h,
+                        bubble_radius,
+                        rgba(ATTENTION_AMBER, ATTENTION_TILE_ALPHA),
+                    )
+                });
+            }
+            None => {
+                if let Ok(surface) = self.dcomp.create_rounded_rect_surface(
                     bubble_px,
                     bubble_px,
                     bubble_radius,
-                    rgba(accent, 0.25),
-                )
-            })
-            .and_then(Result::ok);
-        self.attention_tile = self
-            .dcomp
-            .create_rounded_rect_surface(
-                bubble_px,
-                bubble_px,
-                bubble_radius,
-                rgba(ATTENTION_AMBER, ATTENTION_TILE_ALPHA),
-            )
-            .ok();
+                    rgba(ATTENTION_AMBER, ATTENTION_TILE_ALPHA),
+                ) {
+                    self.attention_tile = Some(OwnedSurface::new(surface, bubble_px, bubble_px));
+                }
+            }
+        }
         let shell_px = (base * dpi).ceil() as u32;
         let shell_accent = design::active_palette(is_dark).accent;
-        if let Ok(s) = self.dcomp.create_shell_pill_surface(
-            shell_px,
-            10.0 * layout::small_dock_factor(pill_h) * dpi,
-            hover_rgb,
-            is_dark,
-            false,
-            shell_accent,
-        ) {
-            self.shell_bg_hover = s;
-        }
-        if let Ok(s) = self.dcomp.create_shell_pill_surface(
-            shell_px,
-            10.0 * layout::small_dock_factor(pill_h) * dpi,
-            press_rgb,
-            is_dark,
-            true,
-            shell_accent,
-        ) {
-            self.shell_bg_press = s;
-        }
+        let shell_radius = 10.0 * layout::small_dock_factor(pill_h) * dpi;
+        self.shell_bg_hover
+            .update(&self.dcomp, shell_px, shell_px, |dc, w, h| {
+                self.dcomp.paint_shell_pill(
+                    dc,
+                    w,
+                    h,
+                    shell_radius,
+                    hover_rgb,
+                    is_dark,
+                    false,
+                    shell_accent,
+                )
+            });
+        self.shell_bg_press
+            .update(&self.dcomp, shell_px, shell_px, |dc, w, h| {
+                self.dcomp.paint_shell_pill(
+                    dc,
+                    w,
+                    h,
+                    shell_radius,
+                    press_rgb,
+                    is_dark,
+                    true,
+                    shell_accent,
+                )
+            });
         let glyph_px = shell_glyph_surface_px(base, pill_h, dpi, self.icon_bubble.is_some());
         self.shell_glyph_surf_px = glyph_px;
         for (idx, glyph) in [ShellGlyph::Start, ShellGlyph::Search, ShellGlyph::TaskView]
@@ -2401,58 +2512,67 @@ impl DockState {
         }
         let se_w_px = (SCROLL_EDGE_W_DIPS * dpi).ceil() as u32;
         let se_h_px = (pill_h * dpi).ceil() as u32;
-        if let Ok(s) = self.dcomp.create_scroll_edge_surface(
-            true,
-            se_w_px,
-            se_h_px,
-            radius * dpi,
-            pill_rgb,
-            dock_background != SurfaceBackground::None,
-            is_dark,
-            false,
-            dpi,
-        ) {
-            self.scroll_prev_surf = s;
-        }
-        if let Ok(s) = self.dcomp.create_scroll_edge_surface(
-            true,
-            se_w_px,
-            se_h_px,
-            radius * dpi,
-            pill_rgb,
-            dock_background != SurfaceBackground::None,
-            is_dark,
-            true,
-            dpi,
-        ) {
-            self.scroll_prev_hover_surf = s;
-        }
-        if let Ok(s) = self.dcomp.create_scroll_edge_surface(
-            false,
-            se_w_px,
-            se_h_px,
-            radius * dpi,
-            pill_rgb,
-            dock_background != SurfaceBackground::None,
-            is_dark,
-            false,
-            dpi,
-        ) {
-            self.scroll_next_surf = s;
-        }
-        if let Ok(s) = self.dcomp.create_scroll_edge_surface(
-            false,
-            se_w_px,
-            se_h_px,
-            radius * dpi,
-            pill_rgb,
-            dock_background != SurfaceBackground::None,
-            is_dark,
-            true,
-            dpi,
-        ) {
-            self.scroll_next_hover_surf = s;
-        }
+        let scroll_scrim = dock_background != SurfaceBackground::None;
+        self.scroll_prev_surf
+            .update(&self.dcomp, se_w_px, se_h_px, |dc, w, h| {
+                self.dcomp.paint_scroll_edge(
+                    dc,
+                    w,
+                    h,
+                    true,
+                    radius * dpi,
+                    pill_rgb,
+                    scroll_scrim,
+                    is_dark,
+                    false,
+                    dpi,
+                )
+            });
+        self.scroll_prev_hover_surf
+            .update(&self.dcomp, se_w_px, se_h_px, |dc, w, h| {
+                self.dcomp.paint_scroll_edge(
+                    dc,
+                    w,
+                    h,
+                    true,
+                    radius * dpi,
+                    pill_rgb,
+                    scroll_scrim,
+                    is_dark,
+                    true,
+                    dpi,
+                )
+            });
+        self.scroll_next_surf
+            .update(&self.dcomp, se_w_px, se_h_px, |dc, w, h| {
+                self.dcomp.paint_scroll_edge(
+                    dc,
+                    w,
+                    h,
+                    false,
+                    radius * dpi,
+                    pill_rgb,
+                    scroll_scrim,
+                    is_dark,
+                    false,
+                    dpi,
+                )
+            });
+        self.scroll_next_hover_surf
+            .update(&self.dcomp, se_w_px, se_h_px, |dc, w, h| {
+                self.dcomp.paint_scroll_edge(
+                    dc,
+                    w,
+                    h,
+                    false,
+                    radius * dpi,
+                    pill_rgb,
+                    scroll_scrim,
+                    is_dark,
+                    true,
+                    dpi,
+                )
+            });
         if let Ok(s) =
             self.dcomp
                 .create_shell_glyph_surface(ShellGlyph::TrayChevron, glyph_px, is_dark)
@@ -2460,25 +2580,32 @@ impl DockState {
             self.tray_node.set_content(Some(&s));
         }
         let bin_target_px = super::state::recycle_bin_surface_px(self.size_profile().icon, dpi);
-        if let Ok((empty, empty_px)) = super::state::create_recycle_bin_surface(
-            &self.dcomp,
-            false,
-            bin_target_px,
-            glyph_px,
-            is_dark,
-        ) {
-            self.bin_empty_surf = empty;
-            self.bin_empty_surf_px = empty_px;
-        }
-        if let Ok((full, full_px)) = super::state::create_recycle_bin_surface(
-            &self.dcomp,
-            true,
-            bin_target_px,
-            glyph_px,
-            is_dark,
-        ) {
-            self.bin_full_surf = full;
-            self.bin_full_surf_px = full_px;
+        let bin_key = (bin_target_px, glyph_px, is_dark);
+        if self.bin_paint_key != Some(bin_key) {
+            // Extraction + downscale + paint are skipped entirely while the
+            // inputs match; a theme fade only changes colours when the pill
+            // tone flips, which is part of the key.
+            if let Ok((empty, empty_px)) = super::state::create_recycle_bin_surface(
+                &self.dcomp,
+                false,
+                bin_target_px,
+                glyph_px,
+                is_dark,
+            ) {
+                self.bin_empty_surf = empty;
+                self.bin_empty_surf_px = empty_px;
+                if let Ok((full, full_px)) = super::state::create_recycle_bin_surface(
+                    &self.dcomp,
+                    true,
+                    bin_target_px,
+                    glyph_px,
+                    is_dark,
+                ) {
+                    self.bin_full_surf = full;
+                    self.bin_full_surf_px = full_px;
+                    self.bin_paint_key = Some(bin_key);
+                }
+            }
         }
         self.bin_node.set_content(Some(if self.bin_is_full {
             &self.bin_full_surf
@@ -2488,49 +2615,79 @@ impl DockState {
         let (_, dot_max, dot_height, dot_radius) =
             indicator_dimensions(self.settings.active_indicator_style);
         let dot_h_px = (dot_height * dpi).ceil() as u32;
-        if let Ok(s) = self.dcomp.create_rounded_rect_surface(
-            (dot_max * dpi).ceil() as u32,
-            dot_h_px,
-            dot_radius * dpi,
-            dot_act_rgb,
-        ) {
-            self.dot_active = s;
-        }
-        if let Ok(s) = self.dcomp.create_rounded_rect_surface(
-            (dot_max * dpi).ceil() as u32,
-            dot_h_px,
-            dot_radius * dpi,
-            rgba(ATTENTION_AMBER, 1.0),
-        ) {
-            self.dot_attention = s;
-        }
+        let dot_w_px = (dot_max * dpi).ceil() as u32;
+        self.dot_active
+            .update(&self.dcomp, dot_w_px, dot_h_px, |dc, w, h| {
+                self.dcomp
+                    .paint_rounded_rect(dc, w, h, dot_radius * dpi, dot_act_rgb)
+            });
+        self.dot_attention
+            .update(&self.dcomp, dot_w_px, dot_h_px, |dc, w, h| {
+                self.dcomp.paint_rounded_rect(
+                    dc,
+                    w,
+                    h,
+                    dot_radius * dpi,
+                    rgba(ATTENTION_AMBER, 1.0),
+                )
+            });
         let badge_dot_px = (10.0 * dpi).ceil().max(6.0) as u32;
-        if let Ok(s) = self.dcomp.create_rounded_rect_surface(
-            badge_dot_px,
-            badge_dot_px,
-            badge_dot_px as f32 * 0.5,
-            (0xe8, 0x11, 0x23, 1.0),
-        ) {
-            self.badge_dot_surf = s;
-        }
+        self.badge_dot_surf
+            .update(&self.dcomp, badge_dot_px, badge_dot_px, |dc, w, h| {
+                self.dcomp.paint_rounded_rect(
+                    dc,
+                    w,
+                    h,
+                    badge_dot_px as f32 * 0.5,
+                    (0xe8, 0x11, 0x23, 1.0),
+                )
+            });
         for sv in &mut self.slot_visuals {
             sv.bound_dot_state = 255;
             sv.badge_count = 0;
         }
-        if let Some(surf) = icon_cache::extract_default_folder_icon()
-            .and_then(|raw| self.dcomp.create_app_icon_surface(&raw).ok())
-        {
-            self.folder_fallback_surf = Some(surf);
+        if paint_only {
+            // These nodes are not reattached here, so rebind the recreated
+            // surfaces directly instead of running the whole tree sync.
+            let bubble = self.icon_bubble.clone();
+            let active = self.active_tile.clone();
+            let attention = self.attention_tile.clone();
+            for sv in &mut self.slot_visuals {
+                if let (Some(node), Some(surface)) = (&sv.bg, &bubble) {
+                    node.set_content(Some(surface));
+                }
+                if let (Some(node), Some(surface)) = (&sv.active_tile, &active) {
+                    node.set_content(Some(surface));
+                }
+                if let (Some(node), Some(surface)) = (&sv.attention_tile, &attention) {
+                    node.set_content(Some(surface));
+                }
+            }
         }
-        for sv in &mut self.stack_visuals {
-            sv.bound_source.clear();
-            sv.bound_has_icon = false;
-            sv.bound_surface_gen = 0;
+        let folder_key = (dpi.to_bits(), self.size_profile().icon.to_bits());
+        if self.folder_fallback_surf.is_none() || self.folder_fallback_key != Some(folder_key) {
+            // The fallback folder icon is pure artwork: it does not depend on
+            // the theme, so a fade must not re-extract it from imageres.dll.
+            if let Some(surf) = icon_cache::extract_default_folder_icon()
+                .and_then(|raw| self.dcomp.create_app_icon_surface(&raw).ok())
+            {
+                self.folder_fallback_surf = Some(surf);
+                self.folder_fallback_key = Some(folder_key);
+            }
+        }
+        if !paint_only {
+            for sv in &mut self.stack_visuals {
+                sv.bound_source.clear();
+                sv.bound_has_icon = false;
+                sv.bound_surface_gen = 0;
+            }
         }
         // Glyph halos follow the (possibly just-changed) pill tone; entries
         // whose halo flips get a fresh generation so visuals rebind above.
         self.refresh_icon_backdrops();
-        self.rebuild_visual_tree();
+        if !paint_only {
+            self.rebuild_visual_tree();
+        }
     }
 
     /// Requests the disk save + full DComp rebuild on the idle `WM_APP_SETTINGS_RELOAD`
