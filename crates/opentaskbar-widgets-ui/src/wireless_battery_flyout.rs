@@ -522,7 +522,7 @@ pub fn build_wireless_battery_flyout(
     let empty_action_label = if all_hidden {
         loc::t("WirelessBatteryRestoreAction")
     } else {
-        loc::t("Refresh")
+        loc::t("WirelessBatteryRefresh")
     };
 
     let toast = session
@@ -591,8 +591,8 @@ pub fn build_wireless_battery_flyout(
         empty_action_is_restore: all_hidden,
         empty_bt_settings_label: loc::t("QuickBluetoothSettings"),
         bt_settings_accessible_name: loc::t("QuickBluetoothSettings"),
-        refresh_accessible_name: loc::t("Refresh"),
-        settings_accessible_name: loc::t("WidgetSettings"),
+        refresh_accessible_name: loc::t("WirelessBatteryRefresh"),
+        settings_accessible_name: loc::t("DeveloperConfigure"),
         hide_accessible_name: loc::t("WirelessBatteryHideDevice"),
         toast,
         chart_labels,
@@ -1385,13 +1385,13 @@ fn wrap_sample_panel(
         empty_action_label: if all_hidden {
             loc::t("WirelessBatteryRestoreAction")
         } else {
-            loc::t("Refresh")
+            loc::t("WirelessBatteryRefresh")
         },
         empty_action_is_restore: all_hidden,
         empty_bt_settings_label: loc::t("QuickBluetoothSettings"),
         bt_settings_accessible_name: loc::t("QuickBluetoothSettings"),
-        refresh_accessible_name: loc::t("Refresh"),
-        settings_accessible_name: loc::t("WidgetSettings"),
+        refresh_accessible_name: loc::t("WirelessBatteryRefresh"),
+        settings_accessible_name: loc::t("DeveloperConfigure"),
         hide_accessible_name: loc::t("WirelessBatteryHideDevice"),
         toast: None,
         chart_labels: localized_chart_labels(),

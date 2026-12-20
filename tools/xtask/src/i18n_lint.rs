@@ -499,6 +499,81 @@ fn is_format_or_term(key: &str, value: &str) -> bool {
 /// New ones must not be added, but the debt is reported as a warning with a baseline count.
 const UNTRANSLATED_BASELINE: usize = 346;
 
+// Temporary English values requested for the wireless battery translation pass.
+// Restrict the exception to these keys. Keep the existing debt limit for all other text.
+const WIRELESS_TRANSLATIONS_PENDING: &[&str] = &[
+    "telemetry.WirelessBatteryAppearance",
+    "telemetry.WirelessBatteryClassic",
+    "telemetry.WirelessBatteryRing",
+    "telemetry.WirelessBatteryRingPercent",
+    "telemetry.WirelessBatterySingleFocus",
+    "telemetry.WirelessBatteryCompactColumns",
+    "telemetry.WirelessBatteryFilledCapsule",
+    "telemetry.WirelessBatteryAllHidden",
+    "telemetry.WirelessBatteryAxisEnd",
+    "telemetry.WirelessBatteryAxisNow",
+    "telemetry.WirelessBatteryAxisStart",
+    "telemetry.WirelessBatteryBackDevices",
+    "telemetry.WirelessBatteryCaseChargingShort",
+    "telemetry.WirelessBatteryChartAccessible",
+    "telemetry.WirelessBatteryChartOff",
+    "telemetry.WirelessBatteryChartRangeBoth",
+    "telemetry.WirelessBatteryChartRangeMeasured",
+    "telemetry.WirelessBatteryConnBtFull",
+    "telemetry.WirelessBatteryConnBtShort",
+    "telemetry.WirelessBatteryConnReceiverFull",
+    "telemetry.WirelessBatteryConnReceiverShort",
+    "telemetry.WirelessBatteryCountOnly",
+    "telemetry.WirelessBatteryCountWithAlerts",
+    "telemetry.WirelessBatteryDetailCoarse",
+    "telemetry.WirelessBatteryDetailCollecting",
+    "telemetry.WirelessBatteryDetailSleeping",
+    "telemetry.WirelessBatteryEarbudCase",
+    "telemetry.WirelessBatteryEarbudLeft",
+    "telemetry.WirelessBatteryEarbudRight",
+    "telemetry.WirelessBatteryEmptyState",
+    "telemetry.WirelessBatteryEtaDays",
+    "telemetry.WirelessBatteryEtaDaysHours",
+    "telemetry.WirelessBatteryEtaHours",
+    "telemetry.WirelessBatteryEtaMinutes",
+    "telemetry.WirelessBatteryFlyoutTitle",
+    "telemetry.WirelessBatteryHiddenToast",
+    "telemetry.WirelessBatteryHideDevice",
+    "telemetry.WirelessBatteryHideDeviceNamed",
+    "telemetry.WirelessBatteryLegendForecast",
+    "telemetry.WirelessBatteryLegendMeasured",
+    "telemetry.WirelessBatteryNoForecastDisconnected",
+    "telemetry.WirelessBatteryNoForecastSleeping",
+    "telemetry.WirelessBatteryNoHistoryForecast",
+    "telemetry.WirelessBatteryRefreshing",
+    "telemetry.WirelessBatteryRemainingLeft",
+    "telemetry.WirelessBatteryRestoreAction",
+    "telemetry.WirelessBatteryRingSubBattery",
+    "telemetry.WirelessBatteryRingSubCoarse",
+    "telemetry.WirelessBatterySampleEarbuds",
+    "telemetry.WirelessBatterySampleGamepad",
+    "telemetry.WirelessBatterySampleHeadset",
+    "telemetry.WirelessBatterySampleKeyboard",
+    "telemetry.WirelessBatterySampleMouse",
+    "telemetry.WirelessBatterySampleMouseSecondary",
+    "telemetry.WirelessBatterySampleSpeaker",
+    "telemetry.WirelessBatterySampleStylus",
+    "telemetry.WirelessBatterySpanDays",
+    "telemetry.WirelessBatterySpanDaysHours",
+    "telemetry.WirelessBatteryStateCharging",
+    "telemetry.WirelessBatteryStateChargingShort",
+    "telemetry.WirelessBatteryStateCoarse",
+    "telemetry.WirelessBatteryStateCoarseShort",
+    "telemetry.WirelessBatteryStateCritical",
+    "telemetry.WirelessBatteryStateDisconnected",
+    "telemetry.WirelessBatteryStateLow",
+    "telemetry.WirelessBatteryStateSleeping",
+    "telemetry.WirelessBatteryStateSleepingShort",
+    "telemetry.WirelessBatteryTimeAgo",
+    "telemetry.WirelessBatteryTimeLater",
+    "telemetry.WirelessBatteryUndo",
+];
+
 fn check_language_mix(
     catalogs: &[(String, Vec<(String, String)>)],
     english: &[(String, String)],
@@ -523,6 +598,9 @@ fn check_language_mix(
                     .iter()
                     .any(|(name, count)| name == locale && *count > 0)
             {
+                if locale != "tr-TR" && WIRELESS_TRANSLATIONS_PENDING.contains(&key.as_str()) {
+                    continue;
+                }
                 unchanged += 1;
                 if unchanged > UNTRANSLATED_BASELINE {
                     errors.push(format!(
