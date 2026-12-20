@@ -45,6 +45,9 @@ pub fn usb_audio_diagnostic_match(
     if asus_audio_profile(d.vid, d.pid).is_some() {
         return Some(("AsusAudio", asus_audio_collection_match(d)));
     }
+    if mchose_audio_profile(d.vid, d.pid).is_some() {
+        return Some(("MchoseAudio", mchose_audio_collection_match(d)));
+    }
     None
 }
 
@@ -76,4 +79,5 @@ pub fn probe_usb_audio_headsets_with_emit(
     probe_sennheiser_audio_with_emit(devices, &budget, cancel, policy, emit);
     probe_roccat_audio_with_emit(devices, &budget, cancel, policy, emit);
     probe_asus_audio_with_emit(devices, &budget, cancel, policy, emit);
+    probe_mchose_audio_with_emit(devices, &budget, cancel, policy, emit);
 }
