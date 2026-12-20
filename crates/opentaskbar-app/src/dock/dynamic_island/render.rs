@@ -1599,7 +1599,9 @@ impl DynamicIslandWindow {
         if self.slide_anim.is_none() && !self.is_dragging {
             self.slide_offset_px = -(self.current_page as f32) * self.viewport_width_px();
         }
-        self.render_chrome();
+        // One header layout serves the chrome and the page strip of this render.
+        let header = self.header_layout();
+        self.render_chrome(&header);
         self.sync_media_ambient();
         match presentation {
             Presentation::Full => {
@@ -1607,7 +1609,7 @@ impl DynamicIslandWindow {
                     self.viewport_node.hide();
                 } else {
                     self.viewport_node.set_transform(1.0, 1.0, 0.0, 0.0);
-                    self.render_pages(true);
+                    self.render_pages(true, &header);
                 }
                 self.render_details();
             }
@@ -1623,14 +1625,14 @@ impl DynamicIslandWindow {
 }
 
 impl DynamicIslandWindow {
-    pub(crate) fn render_chrome(&mut self) -> bool {
+    pub(crate) fn render_chrome(&mut self, header: &IslandHeaderLayout) -> bool {
         let dpi = self.dpi();
-        let header = self.header_layout();
         let animating = self.slide_anim.is_some() || self.is_dragging;
         let dividers: Vec<f32> = if animating || self.layout_mode() != DynamicIslandLayout::Strip {
             Vec::new()
         } else {
-            let rects = self.group_chip_rects(self.current_page, &header);
+            let mut rects = Vec::new();
+            self.group_chip_rects_into(self.current_page, header, &mut rects);
             rects
                 .windows(2)
                 .map(|pair| {
@@ -1727,7 +1729,7 @@ impl DynamicIslandWindow {
             fill_rgb,
             top_flush: self.top_flush(),
             radius_dips: self.corner_radius_dips(),
-            layout: &header,
+            layout: header,
             current_page: self.current_page,
             expanded: self.island.expanded,
             hovered_btn: self.hovered_btn,
@@ -1756,14 +1758,30 @@ impl DynamicIslandWindow {
         }
     }
 
-    /// Resting chip rects (island DIPs, no slide offset) of one page.
-    pub(crate) fn group_chip_rects(
+    /// Writes the resting chip rects (island DIPs, no slide offset) of one page
+    /// into `rects`, reusing its capacity across pages and renders.
+    pub(crate) fn group_chip_rects_into(
         &self,
         page: usize,
         header: &IslandHeaderLayout,
-    ) -> Vec<(usize, DipRect)> {
+        rects: &mut Vec<(usize, DipRect)>,
+    ) {
+        self.group_chip_rects_into_with_gap(page, header, self.strip_gap_dips(), rects);
+    }
+
+    /// [`group_chip_rects_into`](Self::group_chip_rects_into) with the strip
+    /// gap resolved once by the caller (it is identical for every page, but
+    /// resolving it scans the widget density settings).
+    pub(crate) fn group_chip_rects_into_with_gap(
+        &self,
+        page: usize,
+        header: &IslandHeaderLayout,
+        gap: f32,
+        rects: &mut Vec<(usize, DipRect)>,
+    ) {
+        rects.clear();
         let Some(group) = self.groups.get(page) else {
-            return Vec::new();
+            return;
         };
         let vp_w = header.content_width();
         if group.len() == 1
@@ -1773,7 +1791,7 @@ impl DynamicIslandWindow {
                 .get(idx)
                 .is_some_and(|id| matches!(registry::canonical_widget_id(id), "media" | "weather"))
         {
-            return vec![(
+            rects.push((
                 idx,
                 (
                     header.content_left,
@@ -1781,36 +1799,42 @@ impl DynamicIslandWindow {
                     header.content_right,
                     header.chip_top + header.chip_h,
                 ),
-            )];
+            ));
+            return;
         }
-        let gap = self.strip_gap_dips();
         let content_w = group_content_width(&self.chip_widths, group, gap);
         let mut x = header.content_left + ((vp_w - content_w) * 0.5).max(0.0);
         let top = header.chip_top;
-        group
-            .iter()
-            .map(|idx| {
-                let w = self
-                    .chip_widths
-                    .get(*idx)
-                    .copied()
-                    .map_or(96.0, sanitize_width)
-                    .min(vp_w);
-                let rect = (x, top, x + w, top + header.chip_h);
-                x += w + gap;
-                (*idx, rect)
-            })
-            .collect()
+        for &idx in group {
+            let w = self
+                .chip_widths
+                .get(idx)
+                .copied()
+                .map_or(96.0, sanitize_width)
+                .min(vp_w);
+            rects.push((idx, (x, top, x + w, top + header.chip_h)));
+            x += w + gap;
+        }
+    }
+
+    /// Resting chip rects (island DIPs, no slide offset) of one page.
+    pub(crate) fn group_chip_rects(
+        &self,
+        page: usize,
+        header: &IslandHeaderLayout,
+    ) -> Vec<(usize, DipRect)> {
+        let mut rects = Vec::new();
+        self.group_chip_rects_into(page, header, &mut rects);
+        rects
     }
 
     /// Positions every page and (re)draws the visible ones. `redraw == false` only
     /// draws pages that were never drawn (adjacent pages entering a slide).
-    pub(crate) fn render_pages(&mut self, redraw: bool) -> bool {
+    pub(crate) fn render_pages(&mut self, redraw: bool, header: &IslandHeaderLayout) -> bool {
         if is_modal_flyout_active() {
             return false;
         }
         let dpi = self.dpi();
-        let header = self.header_layout();
         let vp_w_px = header.content_width() * dpi;
         let animating = self.slide_anim.is_some() || self.is_dragging;
         let border_rgb = self
@@ -1836,12 +1860,15 @@ impl DynamicIslandWindow {
             });
         let mut dirty = false;
         let mut key = String::with_capacity(256);
+        let mut rects = Vec::new();
+        // The gap is page-independent: resolve the density scan once per render.
+        let gap = self.strip_gap_dips();
         for page in 0..self.groups.len() {
-            let rects = self.group_chip_rects(page, &header);
+            self.group_chip_rects_into_with_gap(page, header, gap, &mut rects);
             let near =
                 page == self.current_page || (animating && page.abs_diff(self.current_page) <= 1);
             let page_base_px = (page as f32) * vp_w_px;
-            for (idx, (l, t, r, b)) in rects {
+            for &(idx, (l, t, r, b)) in &rects {
                 if idx >= self.page_nodes.len() {
                     continue;
                 }
