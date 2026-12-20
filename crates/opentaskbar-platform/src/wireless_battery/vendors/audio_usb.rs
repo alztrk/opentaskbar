@@ -68,6 +68,9 @@ pub fn usb_audio_diagnostic_match(
     if misc_usb1_audio_profile(d.vid, d.pid).is_some() {
         return Some(("MiscUsb1Audio", misc_usb1_collection_match(d)));
     }
+    if misc_usb2_audio_profile(d.vid, d.pid).is_some() {
+        return Some(("MiscUsb2Audio", misc_usb2_collection_match(d)));
+    }
     None
 }
 
@@ -79,6 +82,7 @@ pub fn clear_usb_audio_state() {
     clear_asus_audio_state();
     clear_xhm_audio_state();
     clear_misc_usb1_state();
+    clear_misc_usb2_state();
 }
 
 /// Probes connected extended USB/HID/Serial headset families within one bounded budget.
@@ -105,4 +109,5 @@ pub fn probe_usb_audio_headsets_with_emit(
     probe_atk_audio_with_emit(devices, &budget, cancel, policy, emit);
     probe_xhm_audio_with_emit(devices, &budget, cancel, policy, emit);
     probe_misc_usb1_audio_with_emit(devices, &budget, cancel, policy, emit);
+    probe_misc_usb2_audio_with_emit(devices, &budget, cancel, policy, emit);
 }

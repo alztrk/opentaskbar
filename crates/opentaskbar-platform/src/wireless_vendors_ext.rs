@@ -2190,6 +2190,10 @@ pub fn classify_wireless_device_kind(
                 | 0x056C | 0x056E | 0x0574 | 0x0576 | 0x0577 | 0x0579 | 0x057A | 0x057C | 0x057D
                 | 0x0587 | 0x0588 | 0x0A4E | 0x0A55 | 0x0A5B | 0x0A64,
             ) => return WirelessDeviceKind::Headphones,
+            // AULA A7Pro, Akko Verge S9 Ultra, DARKRIM SHADOW, Lenovo VoIP headsets
+            (0x38A6, 0x0001) | (0x36EB, 0x0087 | 0x1087) | (0x3654, 0x6901) | (0x17EF, 0xA07D) => {
+                return WirelessDeviceKind::Headphones;
+            }
             // ENDORFY, Alienware, Fractal, FIFINE, MAONO wireless audio devices
             (0x3738, 0x0072)
             | (0x413C, 0xA515)
@@ -2666,6 +2670,10 @@ pub fn vendor_token_for_vid(vid: u16) -> Option<&'static str> {
         0x36BC => Some("fractal"),
         0x3142 => Some("fifine"),
         0x352F => Some("maono"),
+        0x38A6 => Some("aula"),
+        0x36EB => Some("akko"),
+        0x3654 => Some("darkrim"),
+        0x17EF => Some("lenovo"),
         0x057E => Some("nintendo"),
         _ => None,
     }
