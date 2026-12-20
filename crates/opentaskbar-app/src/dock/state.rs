@@ -1178,12 +1178,17 @@ pub struct DockState {
     pub(crate) attention_tile: Option<OwnedSurface>,
     pub(crate) shell_bgs: [VisualNode; 3],
     pub(crate) shell_icons: [VisualNode; 3],
+    /// Long-lived glyph surfaces behind `shell_icons`, repainted in place on a
+    /// theme change instead of being reallocated per frame.
+    pub(crate) shell_icon_surfs: [OwnedSurface; 3],
     /// Actual device-pixel edge of the bound shell glyph surfaces (Start,
     /// Search, Task View, and tray chevron), including bubble scaling when active.
     pub(crate) shell_glyph_surf_px: u32,
     pub(crate) shell_bg_hover: OwnedSurface,
     pub(crate) shell_bg_press: OwnedSurface,
     pub(crate) divider: VisualNode,
+    /// Surface shared by `divider` and `widget_divider`, repainted in place.
+    pub(crate) divider_surf: OwnedSurface,
     pub(crate) scroll_container: VisualNode,
     pub(crate) scroll_clip: IDCompositionRectangleClip,
     pub(crate) keyboard_focus_scroll_node: VisualNode,
@@ -1207,6 +1212,8 @@ pub struct DockState {
     pub(crate) widget_divider: VisualNode,
     pub(crate) tray_bg: VisualNode,
     pub(crate) tray_node: VisualNode,
+    /// Surface behind `tray_node`, repainted in place on a theme change.
+    pub(crate) tray_surf: OwnedSurface,
     pub(crate) tray_pin_visuals: Vec<TrayPinVisual>,
     /// Backdrop shown only when the shell style puts icons in bubbles.
     pub(crate) bin_bg: VisualNode,
@@ -1650,32 +1657,44 @@ impl DockState {
             dcomp.create_node()?,
         ];
         let glyph_px = shell_glyph_surface_px(base, pill_h, dpi, false);
-        let shell_icon =
-            |glyph: ShellGlyph, kind: ShellButton| -> windows::core::Result<VisualNode> {
-                let node = dcomp.create_node()?;
-                let surface = dcomp.create_tinted_shell_glyph_surface(
+        let shell_icon = |glyph: ShellGlyph,
+                          kind: ShellButton|
+         -> windows::core::Result<(VisualNode, OwnedSurface)> {
+            let node = dcomp.create_node()?;
+            let surface = OwnedSurface::new(
+                dcomp.create_tinted_shell_glyph_surface(
                     glyph,
                     glyph_px,
                     is_dark,
                     shell_button_color(&settings, kind),
-                )?;
-                node.set_content(Some(&surface));
-                Ok(node)
-            };
-        let shell_icons = [
+                )?,
+                glyph_px,
+                glyph_px,
+            );
+            node.set_content(Some(&surface));
+            Ok((node, surface))
+        };
+        let [
+            (start_node, start_surf),
+            (search_node, search_surf),
+            (taskview_node, taskview_surf),
+        ] = [
             shell_icon(ShellGlyph::Start, ShellButton::Start)?,
             shell_icon(ShellGlyph::Search, ShellButton::Search)?,
             shell_icon(ShellGlyph::TaskView, ShellButton::TaskView)?,
         ];
+        let shell_icons = [start_node, search_node, taskview_node];
+        let shell_icon_surfs = [start_surf, search_surf, taskview_surf];
 
-        let div_surf = dcomp.create_rounded_rect_surface(
-            (1.5 * dpi).ceil() as u32,
-            (layout::divider_height_dips(pill_h) * dpi).ceil() as u32,
-            0.75 * dpi,
-            div_rgb,
-        )?;
+        let div_w_px = (1.5 * dpi).ceil() as u32;
+        let div_h_px = (layout::divider_height_dips(pill_h) * dpi).ceil() as u32;
+        let divider_surf = OwnedSurface::new(
+            dcomp.create_rounded_rect_surface(div_w_px, div_h_px, 0.75 * dpi, div_rgb)?,
+            div_w_px,
+            div_h_px,
+        );
         let divider = dcomp.create_node()?;
-        divider.set_content(Some(&div_surf));
+        divider.set_content(Some(&divider_surf));
         let scroll_container = dcomp.create_node()?;
         let scroll_clip = dcomp.create_rect_clip()?;
         scroll_container.set_clip(&scroll_clip);
@@ -1762,13 +1781,16 @@ impl DockState {
         scroll_next_node.set_content(Some(&scroll_next_surf));
         scroll_next_node.hide();
         let widget_divider = dcomp.create_node()?;
-        widget_divider.set_content(Some(&div_surf));
+        widget_divider.set_content(Some(&divider_surf));
 
         let tray_bg = dcomp.create_node()?;
         tray_bg.hide();
         let tray_node = dcomp.create_node()?;
-        let tray_surf =
-            dcomp.create_shell_glyph_surface(ShellGlyph::TrayChevron, glyph_px, is_dark)?;
+        let tray_surf = OwnedSurface::new(
+            dcomp.create_shell_glyph_surface(ShellGlyph::TrayChevron, glyph_px, is_dark)?,
+            glyph_px,
+            glyph_px,
+        );
         tray_node.set_content(Some(&tray_surf));
 
         let bin_bg = dcomp.create_node()?;
@@ -1944,10 +1966,12 @@ impl DockState {
             attention_tile: None,
             shell_bgs,
             shell_icons,
+            shell_icon_surfs,
             shell_glyph_surf_px: glyph_px,
             shell_bg_hover,
             shell_bg_press,
             divider,
+            divider_surf,
             scroll_container,
             scroll_clip,
             keyboard_focus_scroll_node,
@@ -1967,6 +1991,7 @@ impl DockState {
             widget_divider,
             tray_bg,
             tray_node,
+            tray_surf,
             tray_pin_visuals: Vec::new(),
             bin_bg,
             bin_node,

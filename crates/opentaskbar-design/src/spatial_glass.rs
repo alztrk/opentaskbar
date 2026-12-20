@@ -67,6 +67,33 @@ fn glass_body_weights(config: SpatialGlassConfig, transparency_enabled: bool) ->
     (1.0 - tint, tint)
 }
 
+/// The part of the glass configuration baked into the effect graph. A change
+/// here needs a new `CompositionEffectFactory`; the tint and point-light
+/// colours are paint-only and are updated on the existing brushes instead.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct EffectGraphKey {
+    blur_sigma: u32,
+    saturation: u32,
+    readability: u32,
+    is_dark: bool,
+    tint_has_rgb: bool,
+    body_weights: (u32, u32),
+}
+
+#[cfg(any(windows, test))]
+fn effect_graph_key(config: SpatialGlassConfig, transparency_enabled: bool) -> EffectGraphKey {
+    let (c2, c3) = glass_body_weights(config, transparency_enabled);
+    EffectGraphKey {
+        blur_sigma: config.blur_sigma.to_bits(),
+        saturation: config.saturation.to_bits(),
+        readability: config.readability.to_bits(),
+        is_dark: config.is_dark,
+        tint_has_rgb: config.tint_rgb.is_some(),
+        body_weights: (c2.to_bits(), c3.to_bits()),
+    }
+}
+
 /// Arithmetic-composite weights `(c1, c2, c3, c4)` that reshape the blurred backdrop,
 /// fed to both inputs, as `c1*x*x + (c2 + c3)*x + c4` per channel so it cannot wash out the
 /// glass text. Dark glass uses `x - k*x*x`: slope 1 at black, so dark and mid wallpaper tones
@@ -178,6 +205,44 @@ fn dark_glass_keeps_its_smoked_tint_with_system_transparency_off() {
             false,
         )
         .enabled
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn only_graph_inputs_invalidate_the_glass_effect() {
+    let base = SpatialGlassConfig::default_glass(true, 0.4);
+    let tinted = base.with_theme_tint(Some((10, 20, 30)), Some((200, 100, 50)));
+    let retinted = base.with_theme_tint(Some((40, 50, 60)), Some((10, 20, 30)));
+    assert_eq!(
+        effect_graph_key(tinted, true),
+        effect_graph_key(retinted, true),
+        "tint and rim colour values are paint-only"
+    );
+    assert_ne!(
+        effect_graph_key(base, true),
+        effect_graph_key(tinted, true),
+        "introducing a tint changes the composite weights"
+    );
+    let mut alpha = tinted;
+    alpha.tint_alpha += 0.01;
+    assert_ne!(
+        effect_graph_key(tinted, true),
+        effect_graph_key(alpha, true)
+    );
+    let mut blur = tinted;
+    blur.blur_sigma += 1.0;
+    assert_ne!(effect_graph_key(tinted, true), effect_graph_key(blur, true));
+    let mut light = tinted;
+    light.is_dark = false;
+    assert_ne!(
+        effect_graph_key(tinted, true),
+        effect_graph_key(light, true)
+    );
+    assert_ne!(
+        effect_graph_key(tinted, true),
+        effect_graph_key(tinted, false),
+        "system transparency changes the composite weights"
     );
 }
 
@@ -567,6 +632,16 @@ mod imp {
         (mix(rgb.0), mix(rgb.1), mix(rgb.2))
     }
 
+    fn tint_color(config: SpatialGlassConfig) -> Color {
+        if let Some((r, g, b)) = config.tint_rgb {
+            ui_color(255, r, g, b)
+        } else if config.is_dark {
+            ui_color(255, 18, 22, 30)
+        } else {
+            ui_color(255, 246, 248, 252)
+        }
+    }
+
     fn point_light_color(config: SpatialGlassConfig) -> Color {
         if !config.pointer_light {
             return ui_color(0, 0, 0, 0);
@@ -937,6 +1012,8 @@ mod imp {
         compositor: Compositor,
         _d2d_device: ID2D1Device,
         config: SpatialGlassConfig,
+        /// Effect-graph inputs of `config` when the graph was last built.
+        effect_key: Option<super::EffectGraphKey>,
         brush_dirty: bool,
         last_dpi: f32,
         /// Last successfully committed root slide offset (`&self` setter → `Cell`).
@@ -1087,6 +1164,7 @@ mod imp {
                 compositor,
                 _d2d_device: d2d_device,
                 config,
+                effect_key: None,
                 brush_dirty: true,
                 last_dpi: 1.0,
                 last_root_offset: Cell::new(None),
@@ -1125,8 +1203,23 @@ mod imp {
             if self.config == config {
                 return;
             }
+            let graph_key = super::effect_graph_key(
+                config,
+                crate::windows_palette::system_transparency_enabled(),
+            );
+            let graph_changed = self.effect_key != Some(graph_key);
+            self.effect_key = Some(graph_key);
             self.config = config;
-            self.brush_dirty = true;
+            if graph_changed {
+                self.brush_dirty = true;
+            } else {
+                // Only paint inputs (tint / rim colour) changed: update the
+                // existing brushes instead of rebuilding the effect graph.
+                if let Some(brush) = &self.tint_brush {
+                    let _ = brush.SetColor(tint_color(config));
+                }
+                let _ = self.point_light.SetColor(point_light_color(config));
+            }
             self.dirty.set(true);
             let _ = self.root.SetIsVisible(config.enabled);
             self.primary.apply_config(config);
@@ -1325,13 +1418,7 @@ mod imp {
 
         fn rebuild_glass_brush(&mut self) -> WinResult<()> {
             let p = self.config;
-            let tint_rgb = if let Some((r, g, b)) = p.tint_rgb {
-                ui_color(255, r, g, b)
-            } else if p.is_dark {
-                ui_color(255, 18, 22, 30)
-            } else {
-                ui_color(255, 246, 248, 252)
-            };
+            let tint_rgb = tint_color(p);
             let tint_brush: CompositionColorBrush =
                 self.compositor.CreateColorBrushWithColor(tint_rgb)?;
             let tint_brush_guard = {
@@ -1738,13 +1825,19 @@ mod imp {
             if self.apply_geometry(rw, rh, rr).is_err() {
                 return;
             }
-            if self.surface_key != Some(key)
-                && (!animating || self.surface_key.is_none())
-                && self
-                    .rebuild_geometry_surfaces(compositor, gfx, rw, rh, rr, dpi)
-                    .is_ok()
-            {
-                self.surface_key = Some(key);
+            if self.surface_key != Some(key) && (!animating || self.surface_key.is_none()) {
+                match self.rebuild_geometry_surfaces(compositor, gfx, rw, rh, rr, dpi) {
+                    Ok(()) => self.surface_key = Some(key),
+                    Err(error) => {
+                        // Keep the previous surfaces but do not retry this exact
+                        // geometry every frame; the next geometry or config
+                        // change retries (same policy as the effect brush).
+                        self.surface_key = Some(key);
+                        opentaskbar_core::log::warn(format!(
+                            "glass surface rebuild failed: {error}"
+                        ));
+                    }
+                }
             }
         }
 

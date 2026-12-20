@@ -636,9 +636,25 @@ impl DcompEngine {
         is_dark: bool,
         tint: Option<design::tokens::Rgba>,
     ) -> Result<IDCompositionSurface> {
-        let pal = design::active_palette(is_dark);
+        self.draw_surface(size_px, size_px, |dc, w, h| {
+            self.paint_shell_glyph(dc, w, h, kind, is_dark, tint)
+        })
+    }
 
-        self.draw_surface(size_px, size_px, |dc, w, h| unsafe {
+    /// Draws a shell glyph into any compatible square surface.
+    pub(crate) fn paint_shell_glyph(
+        &self,
+        dc: &ID2D1DeviceContext,
+        w: f32,
+        h: f32,
+        kind: ShellGlyph,
+        is_dark: bool,
+        tint: Option<design::tokens::Rgba>,
+    ) -> Result<()> {
+        let pal = design::active_palette(is_dark);
+        // The surface is square; the layout helper takes its pixel size.
+        let size_px = w.round().max(1.0) as u32;
+        unsafe {
             if kind == ShellGlyph::Start {
                 // 4-pane Start glyph with diagonal sky-to-azure gradient, snapped
                 // to whole device pixels so every straight pane edge renders crisp.
@@ -753,7 +769,7 @@ impl DcompEngine {
                 alpha,
             )?;
             Ok(())
-        })
+        }
     }
 
     /// Pure artwork surface for an extracted icon: no disc, no halo baked in.

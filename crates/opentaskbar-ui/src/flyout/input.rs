@@ -1048,7 +1048,9 @@ impl FlyoutState<'_> {
             );
         }
         if let Some(ref mut glass) = self.spatial_glass {
-            glass.sync_rect(
+            // During a height animation the capsule is resized every frame; rebuild
+            // the glass surfaces only on the final frame (the dock does the same).
+            glass.sync_rect_quantized(
                 0.0,
                 0.0,
                 width_px as f32,
@@ -1057,6 +1059,7 @@ impl FlyoutState<'_> {
                 self.dpi,
                 0.0,
                 0.0,
+                self.height_anim.is_some(),
             );
         }
     }

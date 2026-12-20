@@ -2508,26 +2508,28 @@ impl DockState {
             });
         let glyph_px = shell_glyph_surface_px(base, pill_h, dpi, self.icon_bubble.is_some());
         self.shell_glyph_surf_px = glyph_px;
-        for (idx, glyph) in [ShellGlyph::Start, ShellGlyph::Search, ShellGlyph::TaskView]
-            .into_iter()
-            .enumerate()
         {
-            let tint = shell_button_color(&self.settings, ShellButton::ALL[idx]);
-            if let Ok(s) = self
-                .dcomp
-                .create_tinted_shell_glyph_surface(glyph, glyph_px, is_dark, tint)
+            // Repaint the long-lived glyph/divider surfaces in place: a theme
+            // fade changes only colours, so no GPU surface needs reallocating.
+            let dcomp = &self.dcomp;
+            for (idx, glyph) in [ShellGlyph::Start, ShellGlyph::Search, ShellGlyph::TaskView]
+                .into_iter()
+                .enumerate()
             {
-                self.shell_icons[idx].set_content(Some(&s));
+                let tint = shell_button_color(&self.settings, ShellButton::ALL[idx]);
+                self.shell_icon_surfs[idx].update(dcomp, glyph_px, glyph_px, |dc, w, h| {
+                    dcomp.paint_shell_glyph(dc, w, h, glyph, is_dark, tint)
+                });
+                self.shell_icons[idx].set_content(Some(&self.shell_icon_surfs[idx]));
             }
-        }
-        if let Ok(s) = self.dcomp.create_rounded_rect_surface(
-            (1.5 * dpi).ceil() as u32,
-            (layout::divider_height_dips(pill_h) * dpi).ceil() as u32,
-            0.75 * dpi,
-            div_rgb,
-        ) {
-            self.divider.set_content(Some(&s));
-            self.widget_divider.set_content(Some(&s));
+            self.divider_surf.update(
+                dcomp,
+                (1.5 * dpi).ceil() as u32,
+                (layout::divider_height_dips(pill_h) * dpi).ceil() as u32,
+                |dc, w, h| dcomp.paint_rounded_rect(dc, w, h, 0.75 * dpi, div_rgb),
+            );
+            self.divider.set_content(Some(&self.divider_surf));
+            self.widget_divider.set_content(Some(&self.divider_surf));
         }
         let se_w_px = (SCROLL_EDGE_W_DIPS * dpi).ceil() as u32;
         let se_h_px = (pill_h * dpi).ceil() as u32;
@@ -2592,11 +2594,13 @@ impl DockState {
                     dpi,
                 )
             });
-        if let Ok(s) =
-            self.dcomp
-                .create_shell_glyph_surface(ShellGlyph::TrayChevron, glyph_px, is_dark)
         {
-            self.tray_node.set_content(Some(&s));
+            let dcomp = &self.dcomp;
+            self.tray_surf
+                .update(dcomp, glyph_px, glyph_px, |dc, w, h| {
+                    dcomp.paint_shell_glyph(dc, w, h, ShellGlyph::TrayChevron, is_dark, None)
+                });
+            self.tray_node.set_content(Some(&self.tray_surf));
         }
         let bin_target_px = super::state::recycle_bin_surface_px(self.size_profile().icon, dpi);
         let bin_key = (bin_target_px, glyph_px, is_dark);
