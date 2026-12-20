@@ -243,15 +243,19 @@ pub fn tooltip_settings_key(settings: &DockSettings) -> String {
     )
 }
 
-/// Cached top-process row: display name, real executable icon, working-set bytes,
-/// and the process's share of total machine CPU (%) between the last two sweeps
-/// (`None` on the first sweep, for newly started processes, and near-zero shares).
-pub type TopProcessRow = (
-    String,
-    Option<opentaskbar_ui::flyout::FlyoutIcon>,
-    u64,
-    Option<f32>,
-);
+/// Cached top-process row for the System Indicators table.
+#[derive(Clone, Debug, Default)]
+pub struct TopProcessRow {
+    pub name: String,
+    pub icon: Option<opentaskbar_ui::flyout::FlyoutIcon>,
+    pub bytes: u64,
+    /// Share of total machine CPU (%) between the last two sweeps (`None` on
+    /// the first sweep, for newly started processes, and near-zero shares).
+    pub cpu_percent: Option<f32>,
+    /// GPU utilization (%) from the last GPU sweep; `None` when the machine
+    /// exposes no GPU Engine counter.
+    pub gpu_percent: Option<f32>,
+}
 
 /// Cached busiest-process row: display name, real executable icon, share of total CPU (%).
 pub type TopCpuRow = (String, Option<opentaskbar_ui::flyout::FlyoutIcon>, f32);
@@ -266,6 +270,7 @@ pub type CpuTimeBaseline = (Instant, HashMap<String, u64>);
 pub enum StatsProcessSort {
     Name,
     Cpu,
+    Gpu,
     #[default]
     Memory,
 }

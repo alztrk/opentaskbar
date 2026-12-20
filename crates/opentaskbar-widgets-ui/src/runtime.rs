@@ -2817,7 +2817,10 @@ impl WidgetRuntime {
             .spawn(move || {
                 let _flight = BoolFlightGuard { in_flight };
                 let sampled_at = Instant::now();
-                let mut processes = telemetry::sample_processes();
+                // Its own PDH query, so the 1 Hz GPU meter keeps its baseline;
+                // the query primes on first use (one short wait, background thread only).
+                let gpu = telemetry::sample_gpu_per_process();
+                let mut processes = telemetry::sample_processes_with_gpu(gpu.as_ref());
                 let icon = |process: &telemetry::TopProcess| {
                     process.exe_path.as_deref().and_then(|exe| {
                         opentaskbar_platform::icon_cache::extract_process_icon_cached(exe).map(
@@ -2864,14 +2867,37 @@ impl WidgetRuntime {
                         (process.name.clone(), icon(process), percent)
                     })
                     .collect::<Vec<_>>();
-                // Stored rows are the union of the heaviest (memory) and
-                // busiest (CPU) processes so the flyout table can sort by
-                // either column without a resample; the spec picks the top 8
+                // Same ranking for the GPU column; idle processes are left out
+                // so the union stays bounded by the actually busy ones.
+                let mut gpu_ranked: Vec<(usize, f32)> = processes
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, process)| {
+                        process
+                            .gpu_percent
+                            .filter(|percent| *percent > 0.0)
+                            .map(|percent| (index, percent))
+                    })
+                    .collect();
+                gpu_ranked.sort_unstable_by(|a, b| {
+                    b.1.total_cmp(&a.1)
+                        .then_with(|| processes[a.0].name.cmp(&processes[b.0].name))
+                });
+                // Stored rows are the union of the heaviest (memory), busiest
+                // (CPU) and busiest-GPU processes so the flyout table can sort
+                // by any column without a resample; the spec picks the top 8
                 // for the active sort. Icons are extracted only for these.
-                let top = process_row_indices(processes.len(), &ranked)
-                    .map(|(index, percent)| {
+                let top = process_row_indices(processes.len(), &ranked, &gpu_ranked)
+                    .into_iter()
+                    .map(|(index, cpu_percent)| {
                         let process = &processes[index];
-                        (process.name.clone(), icon(process), process.bytes, percent)
+                        TopProcessRow {
+                            name: process.name.clone(),
+                            icon: icon(process),
+                            bytes: process.bytes,
+                            cpu_percent,
+                            gpu_percent: process.gpu_percent,
+                        }
                     })
                     .collect();
                 if let Ok(mut guard) = shared.lock() {
@@ -2920,23 +2946,32 @@ impl WidgetRuntime {
     }
 }
 
+/// Union of the heaviest (memory order is the identity order of `processes`),
+/// busiest-CPU and busiest-GPU processes as `(index, CPU percent)` pairs. The
+/// GPU percent is read from the process itself when the row is built.
 fn process_row_indices(
     count: usize,
-    ranked: &[(usize, f32)],
-) -> impl Iterator<Item = (usize, Option<f32>)> {
+    cpu_ranked: &[(usize, f32)],
+    gpu_ranked: &[(usize, f32)],
+) -> Vec<(usize, Option<f32>)> {
     const LIMIT: usize = 8;
-    let mut memory = [None; LIMIT];
-    for &(index, percent) in ranked {
-        if index < LIMIT {
-            memory[index] = Some(percent);
+    let cpu_percent = |index: usize| {
+        cpu_ranked
+            .iter()
+            .find(|(ranked, _)| *ranked == index)
+            .map(|&(_, percent)| percent)
+    };
+    let mut seen = HashSet::with_capacity(LIMIT * 3);
+    let mut rows = Vec::with_capacity(LIMIT * 3);
+    for index in (0..count.min(LIMIT))
+        .chain(cpu_ranked.iter().take(LIMIT).map(|&(index, _)| index))
+        .chain(gpu_ranked.iter().take(LIMIT).map(|&(index, _)| index))
+    {
+        if index < count && seen.insert(index) {
+            rows.push((index, cpu_percent(index)));
         }
     }
-    memory.into_iter().take(count).enumerate().chain(
-        ranked
-            .iter()
-            .take(LIMIT)
-            .filter_map(|&(index, percent)| (index >= LIMIT).then_some((index, Some(percent)))),
-    )
+    rows
 }
 
 #[cfg(test)]
@@ -2944,8 +2979,8 @@ mod release_tests {
     use super::*;
 
     #[test]
-    fn process_rows_include_both_rankings_without_duplicates() {
-        let ranked = [
+    fn process_rows_include_every_ranking_without_duplicates() {
+        let cpu = [
             (9, 90.),
             (0, 80.),
             (8, 70.),
@@ -2957,12 +2992,16 @@ mod release_tests {
             (6, 10.),
             (10, 5.),
         ];
-        let rows: Vec<_> = process_row_indices(11, &ranked).collect();
-        assert_eq!(rows.len(), 10);
+        let gpu = [(12, 95.), (9, 40.)];
+        let rows = process_row_indices(13, &cpu, &gpu);
+        assert_eq!(rows.len(), 11);
         assert_eq!(rows[6], (6, Some(10.)));
         assert_eq!(rows[7], (7, None));
-        assert_eq!(&rows[8..], &[(9, Some(90.)), (8, Some(70.))]);
-        assert_eq!(process_row_indices(2, &[]).count(), 2);
+        assert_eq!(&rows[8..10], &[(9, Some(90.)), (8, Some(70.))]);
+        // The GPU-busiest process is kept even though it is outside both
+        // other rankings, and the GPU-only duplicate of CPU-ranked 9 is not.
+        assert_eq!(rows[10], (12, None));
+        assert_eq!(process_row_indices(2, &[], &[]).len(), 2);
     }
 
     /// Runtime with the three cache-bearing widgets enabled and their caches seeded the way a
@@ -2985,7 +3024,11 @@ mod release_tests {
             *cached = Some((7, vec![("Mouse".to_owned(), 55)]));
         }
         if let Ok(mut top) = runtime.stats_top.lock() {
-            top.push(("OpenTaskBar".to_owned(), None, 1024, None));
+            top.push(TopProcessRow {
+                name: "OpenTaskBar".to_owned(),
+                bytes: 1024,
+                ..TopProcessRow::default()
+            });
         }
         runtime.cpu_pct = 42;
         runtime.net_down_history.push_back(1234);
@@ -3169,10 +3212,11 @@ mod release_tests {
             Some((Instant::now(), HashMap::from([("busy".into(), 42)])));
         settings.set_widget_enabled("stats", false);
         runtime.release_disabled_widget_state(&settings);
-        pending
-            .lock()
-            .unwrap()
-            .push(("late".into(), None, 128, None));
+        pending.lock().unwrap().push(TopProcessRow {
+            name: "late".into(),
+            bytes: 128,
+            ..TopProcessRow::default()
+        });
         assert_eq!(runtime.stats_top.lock().unwrap().len(), 0);
         assert_eq!(runtime.stats_top_cpu.lock().unwrap().len(), 0);
         assert!(runtime.stats_cpu_baseline.lock().unwrap().is_none());

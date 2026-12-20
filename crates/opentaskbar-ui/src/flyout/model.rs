@@ -654,19 +654,21 @@ pub struct FlyoutIcon {
 }
 
 /// One row of a [`FlyoutBlock::ProcessTable`]: process icon + name, CPU share
-/// of total machine CPU when known, and formatted working-set size.
+/// of total machine CPU when known, GPU share when the GPU counter provided
+/// one, and formatted working-set size.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProcessTableRow {
     pub icon: Option<FlyoutIcon>,
     pub label: String,
     pub cpu: Option<String>,
+    pub gpu: Option<String>,
     pub memory: String,
     /// Proportional load in `0.0..=1.0` drawn as a tinted bar behind the
     /// rightmost (memory) value cell.
     pub share: Option<f32>,
     /// Segoe Fluent Icons code point drawn when `icon` is `None`.
     pub fallback_glyph: Option<u16>,
-    /// Optional color override for the middle (CPU) column text.
+    /// Optional color override for the CPU column text.
     pub col1_color: Option<Rgb>,
     /// Optional color override for the rightmost (memory) column text.
     pub col2_color: Option<Rgb>,
@@ -699,14 +701,16 @@ pub struct TrafficColumn {
 pub enum ProcessTableSort {
     Name,
     Cpu,
+    Gpu,
     #[default]
     Memory,
 }
 
 /// Column widths (DIPs) shared by `ProcessTable` paint and hit-testing so the
 /// clickable headers always line up with the drawn columns.
-pub const PROCESS_TABLE_CPU_WIDTH_DIPS: f32 = 78.0;
-pub const PROCESS_TABLE_MEMORY_WIDTH_DIPS: f32 = 87.0;
+pub const PROCESS_TABLE_CPU_WIDTH_DIPS: f32 = 64.0;
+pub const PROCESS_TABLE_GPU_WIDTH_DIPS: f32 = 52.0;
+pub const PROCESS_TABLE_MEMORY_WIDTH_DIPS: f32 = 80.0;
 pub const PROCESS_TABLE_HEADER_HEIGHT_DIPS: f32 = 36.0;
 pub const PROCESS_TABLE_ROW_HEIGHT_DIPS: f32 = 44.0;
 
@@ -1552,15 +1556,18 @@ pub enum FlyoutBlock {
         value: String,
     },
     /// Task Manager-style sortable process table: a clickable column header
-    /// (Name / CPU / Memory) over icon rows. The caller owns the sort state
-    /// and passes rows already in display order; `sorted` only drives the
-    /// header arrow affordance.
+    /// (Name / CPU / GPU / Memory) over icon rows. The caller owns the sort
+    /// state and passes rows already in display order; `sorted` only drives
+    /// the header arrow affordance. `gpu_header: None` hides the GPU column
+    /// when the machine exposes no GPU counter.
     ProcessTable {
         name_header_id: u32,
         cpu_header_id: u32,
+        gpu_header_id: u32,
         memory_header_id: u32,
         name_header: String,
         cpu_header: String,
+        gpu_header: Option<String>,
         memory_header: String,
         sorted: ProcessTableSort,
         ascending: bool,

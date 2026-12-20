@@ -149,6 +149,7 @@ fn process(name: &str, cpu_time: u64) -> TopProcess {
         exe_path: None,
         bytes: 0,
         cpu_time,
+        gpu_percent: None,
     }
 }
 

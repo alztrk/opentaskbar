@@ -399,6 +399,9 @@ pub struct TopProcess {
     pub bytes: u64,
     /// Total kernel + user CPU time of every merged process, in 100 ns units.
     pub cpu_time: u64,
+    /// GPU utilization percent summed over the merged processes and capped at
+    /// 100; `None` when GPU sampling was unavailable for this sweep.
+    pub gpu_percent: Option<f32>,
 }
 
 /// Processes ranked by CPU share between two [`sample_processes`] snapshots:
@@ -482,6 +485,17 @@ pub fn identify_traffic_process(pid: u32) -> AppIdentity {
 /// Every queryable real process, merged by executable name, with its memory and
 /// cumulative CPU time.
 pub fn sample_processes() -> Vec<TopProcess> {
+    sample_processes_with_gpu(None::<&HashMap<u32, f32>>)
+}
+
+/// [`sample_processes`] with per-process GPU utilization: `gpu` maps process
+/// IDs to percent, as returned by [`crate::telemetry::sample_gpu_per_process`]. Names that own
+/// several processes sum their shares (capped at 100); a process missing from
+/// the map counts as zero while the map itself exists, and every entry stays
+/// `None` when GPU sampling failed entirely.
+pub fn sample_processes_with_gpu<S: std::hash::BuildHasher>(
+    gpu: Option<&HashMap<u32, f32, S>>,
+) -> Vec<TopProcess> {
     let mut pids = vec![0u32; 1024];
     let mut needed = 0u32;
     if unsafe {
@@ -496,13 +510,14 @@ pub fn sample_processes() -> Vec<TopProcess> {
     }
     let count = (needed as usize / size_of::<u32>()).min(pids.len());
     // Merge helpers as we enumerate them so duplicate paths are dropped immediately.
-    let mut merged: HashMap<String, (Option<String>, u64, u64)> = HashMap::new();
+    let mut merged: HashMap<String, (Option<String>, u64, u64, Option<f32>)> = HashMap::new();
     let mut path_buf = [0u16; 260];
     let filetime = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
     for &pid in &pids[..count] {
         if pid <= 4 {
             continue;
         }
+        let gpu_percent = gpu.map(|gpu| gpu.get(&pid).copied().unwrap_or(0.0));
         unsafe {
             let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, 0, pid);
             if h.is_null() {
@@ -530,24 +545,31 @@ pub fn sample_processes() -> Vec<TopProcess> {
                 let full = String::from_utf16_lossy(&path_buf[..len as usize]);
                 let name = process_name_from_path(&full);
                 if !name.is_empty() {
-                    let entry = merged.entry(name).or_insert((None, 0, 0));
+                    let entry = merged.entry(name).or_insert((None, 0, 0, None));
                     if entry.0.is_none() && !full.is_empty() {
                         entry.0 = Some(full);
                     }
                     entry.1 += pmc.WorkingSetSize as u64;
                     entry.2 = entry.2.saturating_add(cpu_time);
+                    entry.3 = match (entry.3, gpu_percent) {
+                        (Some(total), Some(share)) => Some((total + share).min(100.0)),
+                        (total, share) => total.or(share),
+                    };
                 }
             }
         }
     }
     merged
         .into_iter()
-        .map(|(name, (exe_path, bytes, cpu_time))| TopProcess {
-            name,
-            exe_path,
-            bytes,
-            cpu_time,
-        })
+        .map(
+            |(name, (exe_path, bytes, cpu_time, gpu_percent))| TopProcess {
+                name,
+                exe_path,
+                bytes,
+                cpu_time,
+                gpu_percent,
+            },
+        )
         .collect()
 }
 

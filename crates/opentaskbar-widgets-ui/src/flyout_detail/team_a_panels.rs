@@ -20,6 +20,7 @@ pub const STATS_ACTION_PAUSE: u32 = 1;
 pub const STATS_SORT_CPU: u32 = 10;
 pub const STATS_SORT_MEMORY: u32 = 11;
 pub const STATS_SORT_NAME: u32 = 12;
+pub const STATS_SORT_GPU: u32 = 13;
 pub const STATS_TAB_CPU: u32 = 20;
 pub const STATS_TAB_GPU: u32 = 21;
 pub const STATS_TAB_RAM: u32 = 22;
@@ -79,7 +80,7 @@ impl StatsFlyoutSession {
 
     /// Toggles bidirectional column sorting matching the gallery table rules:
     /// clicking an already-descending column flips to ascending; clicking Name
-    /// for the first time starts ascending while CPU and Memory start descending.
+    /// for the first time starts ascending while CPU, GPU and Memory start descending.
     pub fn toggle_sort(&mut self, next: StatsProcessSort) {
         if self.sort == next {
             self.sort_ascending = !self.sort_ascending;
@@ -94,6 +95,17 @@ impl StatsFlyoutSession {
         self.active_tab = tab;
         self.frozen_samples = None;
     }
+}
+
+/// One process-table percentage cell (`12,4%` / `%12,4` per locale).
+fn format_percent_cell(percent: f32) -> String {
+    loc::t_fmt(
+        "Percent",
+        &[&format_trimmed_decimal(
+            f64::from(percent.clamp(0.0, 100.0)),
+            1,
+        )],
+    )
 }
 
 /// Formats a decimal number with up to `max_decimals` fractional digits,
@@ -188,6 +200,11 @@ pub fn handle_stats_flyout_event(
         }
         LiveEvent::Click(STATS_SORT_MEMORY) => {
             session.toggle_sort(StatsProcessSort::Memory);
+            runtime.stats_process_sort = session.sort;
+            LiveOutcome::Update(runtime.build_stats_spec_with_session(session, settings, is_dark))
+        }
+        LiveEvent::Click(STATS_SORT_GPU) => {
+            session.toggle_sort(StatsProcessSort::Gpu);
             runtime.stats_process_sort = session.sort;
             LiveOutcome::Update(runtime.build_stats_spec_with_session(session, settings, is_dark))
         }
@@ -361,25 +378,40 @@ impl WidgetRuntime {
             let ascending = session.sort_ascending;
             sorted_top.sort_by(|a, b| {
                 let ord = match session.sort {
-                    StatsProcessSort::Name => a.0.to_lowercase().cmp(&b.0.to_lowercase()),
-                    StatsProcessSort::Cpu => a.3.unwrap_or(0.0).total_cmp(&b.3.unwrap_or(0.0)),
-                    StatsProcessSort::Memory => a.2.cmp(&b.2),
+                    StatsProcessSort::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+                    StatsProcessSort::Cpu => a
+                        .cpu_percent
+                        .unwrap_or(0.0)
+                        .total_cmp(&b.cpu_percent.unwrap_or(0.0)),
+                    StatsProcessSort::Gpu => a
+                        .gpu_percent
+                        .unwrap_or(0.0)
+                        .total_cmp(&b.gpu_percent.unwrap_or(0.0)),
+                    StatsProcessSort::Memory => a.bytes.cmp(&b.bytes),
                 };
                 let directed = if ascending { ord } else { ord.reverse() };
-                directed.then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+                directed.then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
             });
-            let max_bytes = sorted_top.iter().map(|row| row.2).max().unwrap_or(1).max(1);
+            let max_bytes = sorted_top
+                .iter()
+                .map(|row| row.bytes)
+                .max()
+                .unwrap_or(1)
+                .max(1);
             blocks.push(FlyoutBlock::Spacer(16.0));
             blocks.push(FlyoutBlock::ProcessTable {
                 name_header_id: STATS_SORT_NAME,
                 cpu_header_id: STATS_SORT_CPU,
+                gpu_header_id: STATS_SORT_GPU,
                 memory_header_id: STATS_SORT_MEMORY,
                 name_header: loc::t("StatsProcessColumn"),
                 cpu_header: loc::t("StatsCpuShort"),
+                gpu_header: gpu_visible.then(|| loc::t("StatsGpuShort")),
                 memory_header: loc::t("Memory"),
                 sorted: match session.sort {
                     StatsProcessSort::Name => ProcessTableSort::Name,
                     StatsProcessSort::Cpu => ProcessTableSort::Cpu,
+                    StatsProcessSort::Gpu => ProcessTableSort::Gpu,
                     StatsProcessSort::Memory => ProcessTableSort::Memory,
                 },
                 ascending,
@@ -387,20 +419,16 @@ impl WidgetRuntime {
                 rows: sorted_top
                     .into_iter()
                     .take(7)
-                    .map(|(name, icon, bytes, cpu_percent)| ProcessTableRow {
-                        icon,
-                        label: name,
-                        cpu: cpu_percent.map(|percent| {
-                            loc::t_fmt(
-                                "Percent",
-                                &[&format_trimmed_decimal(
-                                    f64::from(percent.clamp(0.0, 100.0)),
-                                    1,
-                                )],
-                            )
-                        }),
-                        memory: format_cleanup_bytes(bytes),
-                        share: Some((bytes as f32 / max_bytes as f32).clamp(0.0, 1.0)),
+                    .map(|row| ProcessTableRow {
+                        icon: row.icon,
+                        label: row.name,
+                        cpu: row.cpu_percent.map(format_percent_cell),
+                        gpu: row
+                            .gpu_percent
+                            .filter(|_| gpu_visible)
+                            .map(format_percent_cell),
+                        memory: format_cleanup_bytes(row.bytes),
+                        share: Some((row.bytes as f32 / max_bytes as f32).clamp(0.0, 1.0)),
                         fallback_glyph: Some(0xE943),
                         col1_color: None,
                         col2_color: None,
@@ -1003,8 +1031,20 @@ mod tests {
             runtime.stats.ram_history.push(0.52);
         }
         if let Ok(mut top) = runtime.stats_top.lock() {
-            top.push(("alpha".to_owned(), None, 1_000_000_000, Some(1.4)));
-            top.push(("beta".to_owned(), None, 5_000_000_000, Some(3.2)));
+            top.push(TopProcessRow {
+                name: "alpha".to_owned(),
+                bytes: 1_000_000_000,
+                cpu_percent: Some(1.4),
+                gpu_percent: Some(0.0),
+                ..TopProcessRow::default()
+            });
+            top.push(TopProcessRow {
+                name: "beta".to_owned(),
+                bytes: 5_000_000_000,
+                cpu_percent: Some(3.2),
+                gpu_percent: Some(12.5),
+                ..TopProcessRow::default()
+            });
         }
         let settings = DockSettings::default();
         let mut session = StatsFlyoutSession::new(false, StatsProcessSort::Memory);
@@ -1260,39 +1300,25 @@ mod tests {
             ));
         }
         let mut icons = process_icons::review_icons(7);
+        let review_rows = [
+            ("Browser", 7_480_000_000u64, 1.4f32, 31.2f32),
+            ("Code Editor", 5_160_000_000, 3.2, 4.8),
+            ("Analyzer", 4_650_000_000, 2.8, 0.0),
+            ("Language Server", 2_190_000_000, 0.6, 0.4),
+            ("Game Client", 1_060_000_000, 0.0, 62.7),
+            ("Chat App", 946_000_000, 1.1, 2.6),
+            ("Music Player", 384_000_000, 0.5, 0.0),
+        ];
         if let Ok(mut top) = runtime.stats_top.lock() {
-            top.push(("Browser".to_owned(), icons.next(), 7_480_000_000, Some(1.4)));
-            top.push((
-                "Code Editor".to_owned(),
-                icons.next(),
-                5_160_000_000,
-                Some(3.2),
-            ));
-            top.push((
-                "Analyzer".to_owned(),
-                icons.next(),
-                4_650_000_000,
-                Some(2.8),
-            ));
-            top.push((
-                "Language Server".to_owned(),
-                icons.next(),
-                2_190_000_000,
-                Some(0.6),
-            ));
-            top.push((
-                "Game Client".to_owned(),
-                icons.next(),
-                1_060_000_000,
-                Some(0.0),
-            ));
-            top.push(("Chat App".to_owned(), icons.next(), 946_000_000, Some(1.1)));
-            top.push((
-                "Music Player".to_owned(),
-                icons.next(),
-                384_000_000,
-                Some(0.5),
-            ));
+            for (name, bytes, cpu, gpu) in review_rows {
+                top.push(TopProcessRow {
+                    name: name.to_owned(),
+                    icon: icons.next(),
+                    bytes,
+                    cpu_percent: Some(cpu),
+                    gpu_percent: Some(gpu),
+                });
+            }
         }
 
         let mut stats_session = StatsFlyoutSession::new(false, StatsProcessSort::Memory);

@@ -2141,14 +2141,21 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
             FlyoutBlock::ProcessTable {
                 name_header_id,
                 cpu_header_id,
+                gpu_header_id,
                 memory_header_id,
+                gpu_header,
                 rows,
                 ..
             } => {
                 let header_h = s(PROCESS_TABLE_HEADER_HEIGHT_DIPS);
                 let cpu_w = s(PROCESS_TABLE_CPU_WIDTH_DIPS);
+                let gpu_w = if gpu_header.is_some() {
+                    s(PROCESS_TABLE_GPU_WIDTH_DIPS)
+                } else {
+                    0
+                };
                 let mem_w = s(PROCESS_TABLE_MEMORY_WIDTH_DIPS);
-                let name_w = (content_w - cpu_w - mem_w).max(s(40.0));
+                let name_w = (content_w - cpu_w - gpu_w - mem_w).max(s(40.0));
                 // One wide Name target covers the icon/gutter area too.
                 targets.push(HitTarget::click(
                     *name_header_id,
@@ -2158,12 +2165,23 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                     *cpu_header_id,
                     rect_i32(pad + name_w, y, pad + name_w + cpu_w, y + header_h),
                 ));
+                if gpu_header.is_some() {
+                    targets.push(HitTarget::click(
+                        *gpu_header_id,
+                        rect_i32(
+                            pad + name_w + cpu_w,
+                            y,
+                            pad + name_w + cpu_w + gpu_w,
+                            y + header_h,
+                        ),
+                    ));
+                }
                 targets.push(HitTarget::click(
                     *memory_header_id,
                     rect_i32(
-                        pad + name_w + cpu_w,
+                        pad + name_w + cpu_w + gpu_w,
                         y,
-                        pad + name_w + cpu_w + mem_w,
+                        pad + name_w + cpu_w + gpu_w + mem_w,
                         y + header_h,
                     ),
                 ));

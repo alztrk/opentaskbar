@@ -2648,9 +2648,11 @@ impl FlyoutState<'_> {
                     FlyoutBlock::ProcessTable {
                         name_header_id,
                         cpu_header_id,
+                        gpu_header_id,
                         memory_header_id,
                         name_header,
                         cpu_header,
+                        gpu_header,
                         memory_header,
                         sorted,
                         ascending,
@@ -2659,9 +2661,15 @@ impl FlyoutState<'_> {
                     } => {
                         let header_h = sf(PROCESS_TABLE_HEADER_HEIGHT_DIPS);
                         let cpu_w = sf(PROCESS_TABLE_CPU_WIDTH_DIPS);
+                        let gpu_w = if gpu_header.is_some() {
+                            sf(PROCESS_TABLE_GPU_WIDTH_DIPS)
+                        } else {
+                            0.0
+                        };
                         let mem_w = sf(PROCESS_TABLE_MEMORY_WIDTH_DIPS);
                         let mem_left_f = pad_f + content_wf - mem_w;
-                        let cpu_left_f = mem_left_f - cpu_w;
+                        let gpu_left_f = mem_left_f - gpu_w;
+                        let cpu_left_f = gpu_left_f - cpu_w;
                         let accent_rgb =
                             system_ink.unwrap_or_else(|| table_accent_opt.unwrap_or(pal.success));
                         let active_col = d2d_rgba(accent_rgb, 1.0);
@@ -2766,12 +2774,23 @@ impl FlyoutState<'_> {
                         draw_sort_header(
                             d2d,
                             cpu_header,
-                            d2d_rect(cpu_left_f, yf, mem_left_f - sf(4.0), yf + header_h),
+                            d2d_rect(cpu_left_f, yf, gpu_left_f - sf(4.0), yf + header_h),
                             TextAlign::Right,
                             *sorted == ProcessTableSort::Cpu,
                             hovered_id == Some(*cpu_header_id)
                                 || focused_id == Some(*cpu_header_id),
                         );
+                        if let Some(gpu_header) = gpu_header {
+                            draw_sort_header(
+                                d2d,
+                                gpu_header,
+                                d2d_rect(gpu_left_f, yf, mem_left_f - sf(4.0), yf + header_h),
+                                TextAlign::Right,
+                                *sorted == ProcessTableSort::Gpu,
+                                hovered_id == Some(*gpu_header_id)
+                                    || focused_id == Some(*gpu_header_id),
+                            );
+                        }
                         draw_sort_header(
                             d2d,
                             memory_header,
@@ -2849,11 +2868,24 @@ impl FlyoutState<'_> {
                                     .unwrap_or(text_fg);
                                 d2d.draw_text(
                                     cpu,
-                                    d2d_rect(cpu_left_f, cy, mem_left_f - sf(4.0), cy + row_h),
+                                    d2d_rect(cpu_left_f, cy, gpu_left_f - sf(4.0), cy + row_h),
                                     sf(13.16),
                                     DWRITE_FONT_WEIGHT_NORMAL,
                                     TextAlign::Right,
                                     col1_fg,
+                                    true,
+                                );
+                            }
+                            if gpu_header.is_some()
+                                && let Some(gpu) = &row.gpu
+                            {
+                                d2d.draw_text(
+                                    gpu,
+                                    d2d_rect(gpu_left_f, cy, mem_left_f - sf(4.0), cy + row_h),
+                                    sf(13.16),
+                                    DWRITE_FONT_WEIGHT_NORMAL,
+                                    TextAlign::Right,
+                                    text_fg,
                                     true,
                                 );
                             }

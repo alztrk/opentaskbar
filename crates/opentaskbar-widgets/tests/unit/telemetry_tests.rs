@@ -229,6 +229,46 @@ fn gpu_engine_name_is_extracted_from_pdh_instance() {
 }
 
 #[test]
+fn gpu_pid_is_extracted_from_pdh_instance() {
+    assert_eq!(
+        gpu_instance_pid("pid_1234_luid_0x00000000_0x0000F3A1_phys_0_eng_0_engtype_3D"),
+        Some(1234)
+    );
+    assert_eq!(gpu_instance_pid("pid__luid_0x0_eng_0_engtype_3D"), None);
+    assert_eq!(gpu_instance_pid("luid_0x0_0x1_eng_0_engtype_3D"), None);
+    assert_eq!(gpu_instance_pid("pid_x_luid_0x0_eng_0_engtype_3D"), None);
+}
+
+#[test]
+fn gpu_per_process_sums_engines_and_caps_at_one_hundred() {
+    let items = vec![
+        (
+            "pid_10_luid_0x0_0x1_phys_0_eng_0_engtype_3D".to_owned(),
+            12.5,
+        ),
+        (
+            "pid_10_luid_0x0_0x1_phys_0_eng_1_engtype_Copy".to_owned(),
+            3.5,
+        ),
+        (
+            "pid_11_luid_0x0_0x1_phys_0_eng_0_engtype_3D".to_owned(),
+            70.0,
+        ),
+        (
+            "pid_11_luid_0x0_0x1_phys_0_eng_1_engtype_Copy".to_owned(),
+            70.0,
+        ),
+        // Malformed or non-finite instances never contribute.
+        ("pid_12_idle".to_owned(), f64::NAN),
+        ("not-a-process".to_owned(), 9.0),
+    ];
+    let per_process = gpu_per_process(&items);
+    assert_eq!(per_process.get(&10), Some(&16.0));
+    assert_eq!(per_process.get(&11), Some(&100.0));
+    assert!(!per_process.contains_key(&12));
+}
+
+#[test]
 fn reverse_geocode_payload_yields_geo_match() {
     let body = r#"{"city":"İstanbul","principalSubdivision":"İstanbul","countryName":"Turkey","countryCode":"TR","latitude":41.0,"longitude":29.0}"#;
     let geo = parse_reverse_geocode(body, 41.008, 28.978).expect("city must parse");

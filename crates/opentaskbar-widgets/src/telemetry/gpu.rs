@@ -101,6 +101,38 @@ pub fn gpu_engine_name(instance: &str) -> Option<&str> {
     (!engine.is_empty() && engine.len() <= 64).then_some(engine)
 }
 
+/// Process ID from a PDH GPU Engine instance name such as
+/// `pid_1234_luid_0x00000000_0x0000F3A1_phys_0_eng_0_engtype_3D`.
+pub fn gpu_instance_pid(instance: &str) -> Option<u32> {
+    instance
+        .strip_prefix("pid_")?
+        .split('_')
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// Per-process GPU utilization (percent, `0..=100`) from raw GPU Engine
+/// counter items `(instance name, value)`.
+///
+/// A process usually owns one instance per engine (3D, Copy, Video Decode...)
+/// and engine work runs concurrently, so the instances are summed and capped
+/// at 100 like Task Manager's single per-process figure.
+pub fn gpu_per_process(items: &[(String, f64)]) -> HashMap<u32, f32> {
+    let mut per_pid: HashMap<u32, f32> = HashMap::new();
+    for (instance, value) in items {
+        if !value.is_finite() {
+            continue;
+        }
+        let Some(pid) = gpu_instance_pid(instance) else {
+            continue;
+        };
+        let load = per_pid.entry(pid).or_insert(0.0);
+        *load = (*load + *value as f32).min(100.0);
+    }
+    per_pid
+}
+
 /// One long-lived PDH query. Rate counters need a time delta, so the query is never recreated.
 pub struct PdhGpu {
     pub(crate) query: isize,
@@ -140,9 +172,9 @@ impl PdhGpu {
         }
     }
 
-    /// Collects one sample and returns the busiest engine load in percent (`0..=100`) together
-    /// with the engine kind that produced it (e.g. `"3D"`; the localized `GpuEngine` label when unknown).
-    pub(crate) fn read_max(&mut self) -> Option<(f64, String)> {
+    /// Collects the wildcard counter array into `(instance name, value)` pairs,
+    /// skipping instances PDH reports as "no data" / "not validated".
+    fn collect_items(&mut self) -> Option<Vec<(String, f64)>> {
         unsafe {
             if PdhCollectQueryData(self.query) != 0 {
                 return None;
@@ -169,70 +201,83 @@ impl PdhGpu {
                     self.buffer.as_mut_ptr().cast(),
                 );
             }
+            if status != 0 || count == 0 {
+                return None;
+            }
+            let capacity = (self.buffer.len() * size_of::<u64>()) / size_of::<PdhFmtItemW>();
+            let items = std::slice::from_raw_parts(
+                self.buffer.as_ptr().cast::<PdhFmtItemW>(),
+                (count as usize).min(capacity),
+            );
+            Some(
+                items
+                    .iter()
+                    .filter(|item| item.value.status <= 1 && item.value.value.is_finite())
+                    .map(|item| (pdh_wide_string(item.name), item.value.value.max(0.0)))
+                    .collect(),
+            )
+        }
+    }
 
-            let mut found = false;
-            let mut best = 0.0f64;
-            let mut best_engine = String::new();
-            if status == 0 && count > 0 {
-                let capacity = (self.buffer.len() * size_of::<u64>()) / size_of::<PdhFmtItemW>();
-                let items = std::slice::from_raw_parts(
-                    self.buffer.as_ptr().cast::<PdhFmtItemW>(),
-                    (count as usize).min(capacity),
-                );
-                // Keyed by luid+engine (one GPU engine node) with its engine label alongside.
-                let mut by_engine: HashMap<String, (f64, String)> = HashMap::new();
-                for item in items {
-                    // Status > 1 means "no data" / "not validated": skip that instance.
-                    if item.value.status > 1 || !item.value.value.is_finite() {
-                        continue;
-                    }
-                    let value = item.value.value.max(0.0);
-                    found = true;
-                    let name = pdh_wide_string(item.name);
-                    let engine = gpu_engine_name(&name);
-                    // `>=` keeps an engine label even for an idle (0%) GPU, as the old flyout did.
-                    if value >= best {
-                        best = value;
-                        best_engine = engine.map_or_else(|| loc::t("GpuEngine"), str::to_owned);
-                    }
-                    if let (Some(key), Some(engine)) = (gpu_engine_key(&name), engine) {
-                        let entry = by_engine.entry(key).or_insert((0.0, engine.to_owned()));
-                        entry.0 += value;
-                    }
+    /// Collects one sample and returns the busiest engine load in percent (`0..=100`) together
+    /// with the engine kind that produced it (e.g. `"3D"`; the localized `GpuEngine` label when unknown).
+    pub(crate) fn read_max(&mut self) -> Option<(f64, String)> {
+        let items = self.collect_items();
+        let mut best = 0.0f64;
+        let mut best_engine = String::new();
+        if let Some(items) = &items {
+            // Keyed by luid+engine (one GPU engine node) with its engine label alongside.
+            let mut by_engine: HashMap<String, (f64, String)> = HashMap::new();
+            for (name, value) in items {
+                let engine = gpu_engine_name(name);
+                // `>=` keeps an engine label even for an idle (0%) GPU, as the old flyout did.
+                if *value >= best {
+                    best = *value;
+                    best_engine = engine.map_or_else(|| loc::t("GpuEngine"), str::to_owned);
                 }
-                // reference reports the busiest engine of the busiest GPU: sum per engine node, then max.
-                if let Some((_, (value, engine))) = by_engine
-                    .into_iter()
-                    .max_by(|a, b| (a.1).0.total_cmp(&(b.1).0))
-                    && value > best
-                {
-                    best = value;
-                    best_engine = engine;
+                if let (Some(key), Some(engine)) = (gpu_engine_key(name), engine) {
+                    let entry = by_engine.entry(key).or_insert((0.0, engine.to_owned()));
+                    entry.0 += *value;
                 }
             }
+            // reference reports the busiest engine of the busiest GPU: sum per engine node, then max.
+            if let Some((_, (value, engine))) = by_engine
+                .into_iter()
+                .max_by(|a, b| (a.1).0.total_cmp(&(b.1).0))
+                && value > best
+            {
+                best = value;
+                best_engine = engine;
+            }
+        }
 
-            // A few systems expose only a single (non-wildcard) counter instance.
-            if !found {
-                let mut formatted = PdhFmtValue {
-                    status: 0,
-                    value: 0.0,
-                };
-                if PdhGetFormattedCounterValue(
+        // A few systems expose only a single (non-wildcard) counter instance.
+        if items.as_ref().is_none_or(Vec::is_empty) {
+            let mut formatted = PdhFmtValue {
+                status: 0,
+                value: 0.0,
+            };
+            // SAFETY: `formatted` is a live out parameter and the query is open.
+            let ok = unsafe {
+                PdhGetFormattedCounterValue(
                     self.counter,
                     PDH_FMT_DOUBLE,
                     std::ptr::null_mut(),
                     &mut formatted,
-                ) == 0
-                    && formatted.status <= 1
-                    && formatted.value.is_finite()
-                {
-                    found = true;
-                    best = formatted.value.max(0.0);
-                    best_engine = loc::t("GpuEngine");
-                }
+                )
+            } == 0;
+            if !ok || formatted.status > 1 || !formatted.value.is_finite() {
+                return None;
             }
-            found.then_some((best, best_engine))
+            best = formatted.value.max(0.0);
+            best_engine = loc::t("GpuEngine");
         }
+        Some((best, best_engine))
+    }
+
+    /// One per-process sample: GPU utilization percent by process ID.
+    pub(crate) fn read_per_process(&mut self) -> Option<HashMap<u32, f32>> {
+        self.collect_items().map(|items| gpu_per_process(&items))
     }
 }
 
@@ -271,6 +316,27 @@ pub fn sample_gpu_pdh() -> Option<(f32, String)> {
     drop(guard);
     let ratio = (best.0 / 100.0) as f32;
     ratio.is_finite().then(|| (ratio.clamp(0.0, 1.0), best.1))
+}
+
+pub static GPU_PROCESS_QUERY: OnceLock<Mutex<Option<PdhGpu>>> = OnceLock::new();
+
+/// Per-process GPU utilization (percent by process ID) from the GPU Engine counter.
+///
+/// Uses its own long-lived PDH query so the 1 Hz GPU meter keeps its rate
+/// baseline. Call it from background sweep threads only: a brand-new query is
+/// primed with one short wait, exactly like [`sample_gpu_pdh`].
+pub fn sample_gpu_per_process() -> Option<HashMap<u32, f32>> {
+    let slot = GPU_PROCESS_QUERY.get_or_init(|| Mutex::new(PdhGpu::new()));
+    let mut guard = slot.try_lock().ok()?;
+    let query = guard.as_mut()?;
+    if !query.primed {
+        let _ = query.read_per_process();
+        query.primed = true;
+        std::thread::sleep(GPU_PRIME_INTERVAL);
+    }
+    let sample = query.read_per_process();
+    drop(guard);
+    sample
 }
 
 /// Engine kind of the busiest GPU engine from the latest background PDH sample

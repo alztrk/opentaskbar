@@ -424,11 +424,27 @@ fn live_stats_tick_keeps_the_cached_top_process_list() {
 fn stats_flyout_top_processes_show_cpu_share_next_to_memory() {
     let runtime = WidgetRuntime::default();
     if let Ok(mut top) = runtime.stats_top.lock() {
-        top.push(("worker".to_owned(), None, 5_450_000_000, Some(12.4)));
+        top.push(TopProcessRow {
+            name: "worker".to_owned(),
+            bytes: 5_450_000_000,
+            cpu_percent: Some(12.4),
+            gpu_percent: Some(31.5),
+            ..TopProcessRow::default()
+        });
         // Small measured values still get a fractional digit.
-        top.push(("idle".to_owned(), None, 1_000_000, Some(0.2)));
+        top.push(TopProcessRow {
+            name: "idle".to_owned(),
+            bytes: 1_000_000,
+            cpu_percent: Some(0.2),
+            gpu_percent: Some(0.0),
+            ..TopProcessRow::default()
+        });
         // First-sweep rows have no previous baseline to diff against.
-        top.push(("fresh".to_owned(), None, 2_000_000, None));
+        top.push(TopProcessRow {
+            name: "fresh".to_owned(),
+            bytes: 2_000_000,
+            ..TopProcessRow::default()
+        });
     }
     let spec = runtime.build_stats_spec(&DockSettings::default(), true);
     let table = spec.blocks.iter().find_map(|block| match block {
@@ -458,6 +474,8 @@ fn stats_flyout_top_processes_show_cpu_share_next_to_memory() {
         .find(|row| row.label == "fresh")
         .expect("fresh row present");
     assert_eq!(fresh.cpu, None, "missing CPU share hidden: {fresh:?}");
+    // Without a validated GPU meter the GPU column stays hidden.
+    assert_eq!(busy.gpu, None, "GPU share hidden without GPU meter");
 
     // Sorting by memory (default) puts the heaviest process first; switching
     // to the CPU column reorders by CPU share instead.
@@ -476,6 +494,41 @@ fn stats_flyout_top_processes_show_cpu_share_next_to_memory() {
             _ => None,
         })
         .expect("process table present");
+    assert_eq!(rows.first().map(|row| row.label.as_str()), Some("worker"));
+
+    // With a validated GPU meter the column appears and sorts by GPU share.
+    runtime.gpu_samples = 4;
+    runtime.gpu_misses = 0;
+    runtime.stats_process_sort = StatsProcessSort::Gpu;
+    let spec = runtime.build_stats_spec(&DockSettings::default(), true);
+    let (rows, gpu_header) = spec
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            FlyoutBlock::ProcessTable {
+                rows,
+                sorted,
+                gpu_header,
+                ..
+            } => {
+                assert_eq!(*sorted, flyout::ProcessTableSort::Gpu);
+                Some((rows, gpu_header.clone()))
+            }
+            _ => None,
+        })
+        .expect("process table present");
+    assert_eq!(
+        gpu_header.as_deref(),
+        Some(loc::t("StatsGpuShort").as_str())
+    );
+    let busy = rows
+        .iter()
+        .find(|row| row.label == "worker")
+        .expect("worker row present");
+    assert_eq!(
+        busy.gpu.as_deref(),
+        Some(loc::t_fmt("Percent", &[&telemetry::culture_number(31.5, 1)]).as_str())
+    );
     assert_eq!(rows.first().map(|row| row.label.as_str()), Some("worker"));
 }
 
