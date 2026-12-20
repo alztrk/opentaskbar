@@ -605,13 +605,34 @@ impl SettingsView {
                 };
             return Some(radial_brush_to_json(gradient, &stops));
         }
-        Some(brush_to_json(&build_brush(
-            self.brush_mode,
-            self.brush_hsv,
-            self.brush_alpha,
-            self.brush_angle,
-            &self.brush_stops,
-        )))
+        // The picker edits colours per stop index; when the stop count is
+        // unchanged the authored positions still line up and are carried
+        // through. Adding/removing a stop drops them (even spacing).
+        let positions: Option<Vec<f64>> = match current {
+            Some(opentaskbar_design::tokens::TokenValue::Gradient(gradient))
+                if self.brush_mode == BrushMode::Gradient
+                    && gradient.stops.len() == self.brush_stops.len() =>
+            {
+                Some(
+                    gradient
+                        .stops
+                        .iter()
+                        .map(|stop| stop.position * 100.0)
+                        .collect(),
+                )
+            }
+            _ => None,
+        };
+        Some(crate::theme_editor::brush_to_json_with_positions(
+            &build_brush(
+                self.brush_mode,
+                self.brush_hsv,
+                self.brush_alpha,
+                self.brush_angle,
+                &self.brush_stops,
+            ),
+            positions.as_deref(),
+        ))
     }
 
     pub(crate) fn edit_border_color(&mut self, surface: usize, cx: &mut Context<Self>) {
