@@ -1550,29 +1550,11 @@ impl SettingsView {
         control: impl IntoElement,
         layout: SettingRowLayout,
     ) -> AnyElement {
-        let description = match description {
-            Some(description) => Some(description),
-            None => id
-                .and_then(setting_description_key)
-                .map(|key| SharedString::from(loc::t(key))),
-        };
-        let highlighted = id.is_some_and(|id| self.highlight_row.as_deref() == Some(id));
-        let anchor = if highlighted {
-            self.scroll_anchor.clone()
-        } else {
-            None
-        };
-        crate::components::build_setting_row(
-            t,
-            id.map(SharedString::from),
-            anchor,
-            highlighted,
-            icon,
-            title,
-            description,
-            control,
-            layout,
-        )
+        let icon = icon.map(|glyph| {
+            crate::components::icon_glyph(glyph, crate::components::SETTING_ICON_GLYPH, t.accent)
+                .into_any_element()
+        });
+        self.setting_row_with_icon(id, t, icon, None, title, description, control, layout)
     }
 
     /// Same as [`Self::setting_row`], placing a custom vector/element icon inside the
@@ -1582,7 +1564,7 @@ impl SettingsView {
         &self,
         id: Option<&'static str>,
         t: &UiTheme,
-        icon: AnyElement,
+        icon: impl Into<Option<AnyElement>>,
         icon_tooltip: Option<(SharedString, String)>,
         title: impl Into<SharedString>,
         description: Option<SharedString>,
@@ -1606,7 +1588,7 @@ impl SettingsView {
             id.map(SharedString::from),
             anchor,
             highlighted,
-            Some(icon),
+            icon.into(),
             icon_tooltip,
             title,
             description,
