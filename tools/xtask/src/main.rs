@@ -39,7 +39,7 @@ use std::process::ExitCode;
 /// Anchored to the crate manifest so gates work from any working directory.
 fn repo_root() -> PathBuf {
     // std::fs::canonicalize returns a Windows verbatim path (\\\\?\\).
-    // Legacy tools such as UPX and Windows Installer need ordinary DOS paths.
+    // Legacy tools such as Windows Installer need ordinary DOS paths.
     dunce::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .expect("repository root must exist")
 }

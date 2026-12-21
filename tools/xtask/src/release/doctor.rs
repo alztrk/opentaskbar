@@ -35,10 +35,6 @@ pub(super) fn run() -> Result<(), String> {
         crate::git::resolve().map(crate::git::Git::description),
         &mut failures,
     );
-    println!(
-        "UPX (optional): {}",
-        root.join("tools/upx/upx.exe").is_file()
-    );
     if !cfg!(windows) {
         return Err("Windows is required for release production".to_owned());
     }

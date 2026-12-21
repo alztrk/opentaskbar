@@ -34,11 +34,11 @@ runs the executable's icon-worker smoke test. The batch never installs an MSI.
 Readiness reports tracked approval blockers and can fail independently of
 packaging checks. Run the individual gates when only a subset applies.
 
-Portable release builds still run Cargo's freshness check. The UPX step reuses
-an existing executable only when the source executable, UPX executable and
-packed output match the hashes in `artifacts/portable-cache/<arch>.stamp`.
-Changed or missing inputs and corrupt outputs cause a new compression and
-validation. The stamp is local build output and can be regenerated.
+Portable release builds still run Cargo's freshness check. The portable
+executable is reused only when the source executable matches the hashes in
+`artifacts/portable-cache/<arch>.stamp`. Changed or missing inputs and corrupt
+outputs cause a new copy and validation. The stamp is local build output and
+can be regenerated.
 
 MSI packaging can reuse an unsigned, previously validated installer from
 `artifacts/msi-rust`. The local stamp in `artifacts/msi-cache` covers the clean

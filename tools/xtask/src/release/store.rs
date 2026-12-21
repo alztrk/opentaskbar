@@ -1,9 +1,8 @@
 //! Microsoft Store packaging. No local signing or certificate purchase required.
 //!
-//! Store builds are compiled separately from portable builds with `--features store`,
-//! are never compressed with UPX, and stage the architecture-matched
-//! `OpenTaskbarWatchdog.exe` side-by-side in the MSIX package root so Microsoft
-//! Store signs both executables.
+//! Store builds are compiled separately from portable builds with `--features store`
+//! and stage the architecture-matched `OpenTaskbarWatchdog.exe` side-by-side in
+//! the MSIX package root so Microsoft Store signs both executables.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -22,7 +21,6 @@ struct MsixPlan {
     version: String,
     package_name: String,
     cargo_args: Vec<String>,
-    use_upx: bool,
     staged_files: Vec<&'static str>,
 }
 
@@ -48,7 +46,6 @@ fn plan_for(arch: &str, base_version: &str) -> MsixPlan {
         version,
         package_name,
         cargo_args,
-        use_upx: false,
         staged_files: vec![
             "OpenTaskBar.exe",
             "OpenTaskbarWatchdog.exe",
@@ -136,9 +133,6 @@ fn stage_package(
     watchdog_exe: &Path,
     plan: &MsixPlan,
 ) -> Result<(), String> {
-    if plan.use_upx {
-        return Err("MSIX Store builds must never use UPX compression".to_owned());
-    }
     fs::copy(app_exe, staging.join("OpenTaskBar.exe")).map_err(|e| e.to_string())?;
     fs::copy(watchdog_exe, staging.join("OpenTaskbarWatchdog.exe")).map_err(|e| e.to_string())?;
     // Store-flavoured README (no GitHub install instructions in the package)
@@ -231,7 +225,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     }
     println!("cargo {}", plan.cargo_args.join(" "));
     println!(
-        "Compile OpenTaskbarWatchdog.exe ({}) for MSIX side-by-side staging (UPX disabled)",
+        "Compile OpenTaskbarWatchdog.exe ({}) for MSIX side-by-side staging (uncompressed)",
         plan.target
     );
     println!("Unsigned Store MSIX: {}", plan.package_name);
@@ -454,7 +448,7 @@ mod tests {
     }
 
     #[test]
-    fn msix_plan_uses_store_feature_stages_watchdog_and_skips_upx() {
+    fn msix_plan_uses_store_feature_and_stages_watchdog() {
         for (arch, expected_target, expected_machine) in [
             ("x64", "x86_64-pc-windows-msvc", 0x8664),
             ("x86", "i686-pc-windows-msvc", 0x014c),
@@ -462,7 +456,6 @@ mod tests {
             let plan = plan_for(arch, "0.3.5");
             assert_eq!(plan.target, expected_target);
             assert_eq!(plan.machine, expected_machine);
-            assert!(!plan.use_upx, "Store MSIX must never run UPX");
             assert!(
                 plan.cargo_args
                     .windows(2)
