@@ -2,7 +2,7 @@ use super::*;
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, WNDCLASSW, WS_CAPTION,
-    WS_OVERLAPPEDWINDOW, WS_POPUP,
+    WS_CHILD, WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
 use windows_sys::core::PCWSTR;
 use windows_sys::w;
@@ -27,6 +27,30 @@ impl HiddenWindow {
                 200,
                 100,
                 std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!hwnd.is_null());
+        Self(hwnd)
+    }
+
+    /// A hidden child of `parent`, used to model the descendants of an
+    /// application frame without a real hosted app.
+    fn child(parent: HWND) -> Self {
+        // SAFETY: STATIC child of a live fixture window; never shown.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                w!("STATIC"),
+                w!("child"),
+                WS_CHILD,
+                0,
+                0,
+                50,
+                20,
+                parent,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
                 std::ptr::null(),
@@ -740,4 +764,151 @@ fn shell_noise_matching_stays_unicode_aware_without_allocating() {
     assert!(is_shell_noise(r"C:\Wîndows\System32\SearchHost.exe"));
     assert!(is_shell_noise(r"C:\Windows\System32\SearchHost.exe"));
     assert!(!is_shell_noise(r"C:\Windows\System32\explorer.exe"));
+}
+fn frame_entry(children: &[(bool, u32, usize)]) -> FrameHostEntry {
+    FrameHostEntry {
+        frame_pid: 7,
+        has_com: true,
+        window_id: Some("Hosted.App".to_owned()),
+        children: children
+            .iter()
+            .map(|&(is_core, pid, hwnd)| FrameChild { is_core, pid, hwnd })
+            .collect(),
+        info: ProcessInfo {
+            exe_path: r"C:\hosted.exe".to_owned(),
+            aumid: "Hosted.App".to_owned(),
+        },
+        pass: 1,
+    }
+}
+
+#[test]
+fn frame_host_reuse_requires_the_same_frame_identity() {
+    let entry = frame_entry(&[(true, 10, 100)]);
+    assert!(frame_host_is_reusable(
+        &entry,
+        7,
+        true,
+        Some("Hosted.App"),
+        |child| if child == 100 { 10 } else { 0 },
+        || 100,
+    ));
+    // A different owner, COM availability or window AUMID can change the
+    // ranking, so none of them may reuse the resolved result.
+    for (pid, com, id) in [
+        (8, true, Some("Hosted.App")),
+        (7, false, Some("Hosted.App")),
+        (7, true, None),
+        (7, true, Some("Other.App")),
+    ] {
+        assert!(!frame_host_is_reusable(
+            &entry,
+            pid,
+            com,
+            id,
+            |_| unreachable!("identity mismatch must not query children"),
+            || unreachable!("identity mismatch must not query the CoreWindow"),
+        ));
+    }
+}
+
+#[test]
+fn frame_host_reuse_rejects_a_child_that_vanished_or_changed_owner() {
+    let entry = frame_entry(&[(true, 10, 100), (false, 11, 101)]);
+    let frame = |child| if child == 100 { 10 } else { 0 };
+    assert!(!frame_host_is_reusable(
+        &entry,
+        7,
+        true,
+        Some("Hosted.App"),
+        frame,
+        || 100
+    ));
+    let recycled = |child| if child == 100 { 10 } else { 12 };
+    assert!(!frame_host_is_reusable(
+        &entry,
+        7,
+        true,
+        Some("Hosted.App"),
+        recycled,
+        || 100
+    ));
+}
+
+#[test]
+fn frame_host_reuse_rejects_a_replaced_core_window() {
+    let entry = frame_entry(&[(true, 10, 100)]);
+    let alive = |_| 10;
+    let id = Some("Hosted.App");
+    assert!(frame_host_is_reusable(&entry, 7, true, id, alive, || 100));
+    // The frame now hosts a new CoreWindow: the cached app is stale.
+    assert!(!frame_host_is_reusable(&entry, 7, true, id, alive, || 200));
+    // The cached CoreWindow is gone entirely.
+    assert!(!frame_host_is_reusable(&entry, 7, true, id, alive, || 0));
+
+    // Without a cached CoreWindow, a newly appearing one invalidates too.
+    let classic = frame_entry(&[(false, 11, 101)]);
+    assert!(frame_host_is_reusable(&classic, 7, true, id, |_| 11, || 0));
+    assert!(!frame_host_is_reusable(
+        &classic,
+        7,
+        true,
+        id,
+        |_| 11,
+        || 200
+    ));
+}
+
+#[test]
+fn frame_host_cache_reuses_a_resolved_child_until_it_disappears() {
+    let frame = HiddenWindow::new(0, w!("Frame"));
+    let child = HiddenWindow::child(frame.0);
+    let pid = std::process::id();
+    let mut cache = SnapshotCache::new();
+    cache.begin_pass();
+    cache.store_frame_host(
+        frame.0 as usize,
+        FrameHostEntry {
+            frame_pid: pid,
+            has_com: false,
+            window_id: None,
+            children: vec![FrameChild {
+                is_core: false,
+                pid,
+                hwnd: child.0 as usize,
+            }],
+            info: ProcessInfo {
+                exe_path: r"C:\hosted.exe".to_owned(),
+                aumid: "Hosted.App".to_owned(),
+            },
+            pass: 0,
+        },
+    );
+    assert_eq!(
+        cache
+            .reusable_frame_host(frame.0 as usize, pid, false, None)
+            .expect("live child must validate the cached app")
+            .aumid,
+        "Hosted.App"
+    );
+    // A destroyed child no longer identifies the cached hosted app.
+    drop(child);
+    assert!(
+        cache
+            .reusable_frame_host(frame.0 as usize, pid, false, None)
+            .is_none()
+    );
+}
+
+#[test]
+fn frame_host_cache_entries_expire_with_the_pass() {
+    let mut cache = SnapshotCache::new();
+    cache.begin_pass();
+    cache.store_frame_host(0x10, frame_entry(&[]));
+    cache.end_pass();
+    assert_eq!(cache.frames.len(), 1);
+    // The frame was not observed in the next pass: nothing may answer for it.
+    cache.begin_pass();
+    cache.end_pass();
+    assert!(cache.frames.is_empty());
 }

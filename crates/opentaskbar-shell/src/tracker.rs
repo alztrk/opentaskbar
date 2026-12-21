@@ -27,11 +27,11 @@ use windows_sys::Win32::System::Threading::{
     TerminateProcess,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, EnumWindows, GA_ROOTOWNER, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetAncestor,
-    GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextLengthW,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW,
-    SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindowAsync, WM_CLOSE, WS_EX_APPWINDOW,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_SYSMENU,
+    EnumChildWindows, EnumWindows, FindWindowExW, GA_ROOTOWNER, GW_OWNER, GWL_EXSTYLE, GWL_STYLE,
+    GetAncestor, GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongPtrW,
+    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
+    IsWindowVisible, PostMessageW, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
+    WM_CLOSE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_SYSMENU,
 };
 use windows_sys::core::BOOL;
 
@@ -279,7 +279,7 @@ fn process_aumid(handle: HANDLE) -> String {
     String::from_utf16_lossy(chars)
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 struct ProcessInfo {
     exe_path: String,
     aumid: String,
@@ -356,6 +356,8 @@ struct SnapshotCache {
     entries: HashMap<u32, PidCacheEntry>,
     /// Last resolved window AUMIDs, so a failed property read keeps identity.
     window_ids: HashMap<usize, WindowIdEntry>,
+    /// Hosted-app facts per application frame, validated before reuse.
+    frames: HashMap<usize, FrameHostEntry>,
 }
 
 /// Passes a window's property-store AUMID is trusted before it is read again.
@@ -468,6 +470,7 @@ impl SnapshotCache {
             tick: 0,
             entries: HashMap::new(),
             window_ids: HashMap::new(),
+            frames: HashMap::new(),
         }
     }
 
@@ -481,6 +484,7 @@ impl SnapshotCache {
         let pass = self.pass;
         self.entries.retain(|_, entry| entry.last_pass == pass);
         self.window_ids.retain(|_, entry| entry.pass == pass);
+        self.frames.retain(|_, entry| entry.pass == pass);
     }
 
     /// Cached facts for `pid`. `anchor_alive` must be `true` only when the
@@ -543,6 +547,49 @@ impl SnapshotCache {
     #[cfg(test)]
     fn pid_count(&self) -> usize {
         self.entries.len()
+    }
+
+    /// The hosted app remembered for `frame`, if the children it was derived
+    /// from still exist under the same owners.
+    fn reusable_frame_host(
+        &mut self,
+        frame: usize,
+        frame_pid: u32,
+        has_com: bool,
+        window_id: Option<&str>,
+    ) -> Option<ProcessInfo> {
+        let pass = self.pass;
+        let entry = self.frames.get_mut(&frame)?;
+        let reusable = frame_host_is_reusable(
+            entry,
+            frame_pid,
+            has_com,
+            window_id,
+            |child| window_pid(child as HWND),
+            || {
+                let class = opentaskbar_core::wide(CORE_WINDOW_CLASS);
+                // SAFETY: `frame` is a live top-level window from EnumWindows and
+                // `class` is a NUL-terminated buffer alive for the call.
+                unsafe {
+                    FindWindowExW(
+                        frame as HWND,
+                        std::ptr::null_mut(),
+                        class.as_ptr(),
+                        std::ptr::null(),
+                    ) as usize
+                }
+            },
+        );
+        if !reusable {
+            return None;
+        }
+        entry.pass = pass;
+        Some(entry.info.clone())
+    }
+
+    fn store_frame_host(&mut self, frame: usize, mut entry: FrameHostEntry) {
+        entry.pass = self.pass;
+        self.frames.insert(frame, entry);
     }
 }
 
@@ -616,6 +663,71 @@ fn window_has_class(hwnd: HWND, expected: &str) -> bool {
             .eq(expected.encode_utf16())
 }
 
+const CORE_WINDOW_CLASS: &str = "Windows.UI.Core.CoreWindow";
+
+/// One descendant window observed under an application frame and the process
+/// that owned it when the frame's hosted app was resolved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FrameChild {
+    is_core: bool,
+    pid: u32,
+    hwnd: usize,
+}
+
+/// A hosted app resolved for an application frame in an earlier pass.
+///
+/// A frame can start hosting another app without its own HWND changing, so the
+/// frame handle alone is not a key: the entry is reused only while every child
+/// it was derived from still exists with the same owner and the frame's first
+/// `CoreWindow` is unchanged.
+struct FrameHostEntry {
+    frame_pid: u32,
+    has_com: bool,
+    window_id: Option<String>,
+    children: Vec<FrameChild>,
+    info: ProcessInfo,
+    /// Enumeration pass that last observed this frame.
+    pass: u64,
+}
+
+/// Whether a resolved frame-hosting entry still describes the live children.
+///
+/// `child_owner` returns the current owner PID of a child handle (0 once it is
+/// destroyed) and `first_core_window` the frame's first direct `CoreWindow`
+/// child. Both are injected so the decision is testable without real windows.
+fn frame_host_is_reusable(
+    entry: &FrameHostEntry,
+    frame_pid: u32,
+    has_com: bool,
+    window_id: Option<&str>,
+    mut child_owner: impl FnMut(usize) -> u32,
+    mut first_core_window: impl FnMut() -> usize,
+) -> bool {
+    if entry.frame_pid != frame_pid
+        || entry.has_com != has_com
+        || entry.window_id.as_deref() != window_id
+    {
+        return false;
+    }
+    // Unresolved frames are never remembered, so every entry has children.
+    if !entry
+        .children
+        .iter()
+        .all(|child| child_owner(child.hwnd) == child.pid)
+    {
+        return false;
+    }
+    let core = first_core_window();
+    if core == 0 {
+        entry.children.iter().all(|child| !child.is_core)
+    } else {
+        entry
+            .children
+            .iter()
+            .any(|child| child.is_core && child.hwnd == core)
+    }
+}
+
 fn hosted_process_info(
     hwnd: HWND,
     frame_pid: u32,
@@ -623,9 +735,12 @@ fn hosted_process_info(
     window_id: Option<&str>,
     cache: &mut SnapshotCache,
 ) -> Option<ProcessInfo> {
+    if let Some(info) = cache.reusable_frame_host(hwnd as usize, frame_pid, has_com, window_id) {
+        return Some(info);
+    }
     struct Children {
         frame_pid: u32,
-        entries: Vec<(bool, u32, HWND)>,
+        entries: Vec<FrameChild>,
     }
 
     unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -635,11 +750,11 @@ fn hosted_process_info(
             let mut pid = 0;
             GetWindowThreadProcessId(hwnd, &mut pid);
             if pid != 0 && pid != children.frame_pid {
-                children.entries.push((
-                    window_has_class(hwnd, "Windows.UI.Core.CoreWindow"),
+                children.entries.push(FrameChild {
+                    is_core: window_has_class(hwnd, CORE_WINDOW_CLASS),
                     pid,
-                    hwnd,
-                ));
+                    hwnd: hwnd as usize,
+                });
             }
         }
         1
@@ -657,17 +772,18 @@ fn hosted_process_info(
             std::ptr::from_mut(&mut children) as LPARAM,
         );
     }
-    children.entries.sort_by_key(|&(is_core, _, _)| !is_core);
+    children.entries.sort_by_key(|child| !child.is_core);
     let mut seen = std::collections::HashSet::new();
     let mut best = None;
-    for (is_core, pid, child_hwnd) in children.entries {
-        if !seen.insert(pid) {
+    for child in &children.entries {
+        if !seen.insert(child.pid) {
             continue;
         }
-        let mut info = cached_process_info(cache, pid, child_hwnd).unwrap_or_default();
+        let mut info =
+            cached_process_info(cache, child.pid, child.hwnd as HWND).unwrap_or_default();
         if info.aumid.is_empty()
             && has_com
-            && let Some(child_id) = window_aumid(child_hwnd)
+            && let Some(child_id) = window_aumid(child.hwnd as HWND)
         {
             info.aumid = child_id;
         }
@@ -676,12 +792,26 @@ fn hosted_process_info(
             continue;
         }
         let matches_window = window_id.is_some_and(|id| id.eq_ignore_ascii_case(&info.aumid));
-        let rank = (matches_window, has_aumid, is_core);
+        let rank = (matches_window, has_aumid, child.is_core);
         if best.as_ref().is_none_or(|(previous, _)| rank > *previous) {
             best = Some((rank, info));
         }
     }
-    best.map(|(_, info)| info)
+    let info = best.map(|(_, info)| info);
+    if let Some(resolved) = &info {
+        cache.store_frame_host(
+            hwnd as usize,
+            FrameHostEntry {
+                frame_pid,
+                has_com,
+                window_id: window_id.map(str::to_owned),
+                children: children.entries,
+                info: resolved.clone(),
+                pass: 0,
+            },
+        );
+    }
+    info
 }
 
 /// Resolve a single foreground event without enumerating windows or reading
