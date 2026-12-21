@@ -18,6 +18,7 @@ use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 use super::WM_APP_VSYNC;
+use super::state::AnimSignal;
 
 /// Upper bound for joining the producer after the last dock unregisters.
 /// The producer's longest uninterruptible wait is one `DwmFlush`; every other
@@ -39,7 +40,7 @@ const VSYNC_STACK_SIZE: usize = 256 * 1024;
 /// One dock window served by the shared producer.
 struct VsyncTarget {
     hwnd: usize,
-    anim_signal: Arc<(Mutex<bool>, Condvar)>,
+    anim_signal: Arc<AnimSignal>,
     tick_pending: Arc<AtomicBool>,
     target_fps: Arc<AtomicU32>,
     shutdown: Arc<AtomicBool>,
@@ -52,7 +53,7 @@ struct VsyncTarget {
 impl VsyncTarget {
     fn new(
         hwnd: usize,
-        anim_signal: Arc<(Mutex<bool>, Condvar)>,
+        anim_signal: Arc<AnimSignal>,
         tick_pending: Arc<AtomicBool>,
         target_fps: Arc<AtomicU32>,
         shutdown: Arc<AtomicBool>,
@@ -70,8 +71,7 @@ impl VsyncTarget {
     }
 
     fn is_active(&self) -> bool {
-        let (lock, _) = &*self.anim_signal;
-        *lock.lock().unwrap_or_else(PoisonError::into_inner)
+        self.anim_signal.active()
     }
 
     /// Posts at most one tick for this target and moves its deadline forward.
@@ -349,7 +349,7 @@ fn scheduler_slot() -> MutexGuard<'static, Option<Arc<VsyncScheduler>>> {
 /// the producer thread on the first registration.
 pub(crate) fn register(
     hwnd: usize,
-    anim_signal: Arc<(Mutex<bool>, Condvar)>,
+    anim_signal: Arc<AnimSignal>,
     tick_pending: Arc<AtomicBool>,
     target_fps: Arc<AtomicU32>,
     shutdown: Arc<AtomicBool>,
@@ -405,8 +405,10 @@ impl Drop for VsyncRegistration {
 mod tests {
     use super::*;
 
-    fn signal(active: bool) -> Arc<(Mutex<bool>, Condvar)> {
-        Arc::new((Mutex::new(active), Condvar::new()))
+    fn signal(active: bool) -> Arc<AnimSignal> {
+        let signal = Arc::new(AnimSignal::new());
+        signal.set_active(active);
+        signal
     }
 
     fn target(hwnd: usize, active: bool, fps: u32) -> VsyncTarget {

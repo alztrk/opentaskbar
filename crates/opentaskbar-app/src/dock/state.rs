@@ -1101,6 +1101,33 @@ pub(crate) fn set_session_suspension(session_locked: bool, display_off: bool) {
     SESSION_SUSPENSION.with(|state| state.set((session_locked, display_off)));
 }
 
+/// Run/park flag shared by the shared VSync producer and the dock's UI thread.
+///
+/// `active` is the same run flag the producer used to guard with a
+/// `(Mutex<bool>, Condvar)`; an atomic keeps the per-frame check and the UI
+/// thread's update lock-free. The shared producer parks on its own condvar,
+/// which the dock wakes through its `VsyncRegistration`.
+pub(crate) struct AnimSignal {
+    active: AtomicBool,
+}
+
+impl AnimSignal {
+    pub(crate) fn new() -> Self {
+        Self {
+            active: AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn active(&self) -> bool {
+        self.active.load(Ordering::Acquire)
+    }
+
+    /// Sets the run/park flag. The producer is woken through its registration.
+    pub(crate) fn set_active(&self, active: bool) {
+        self.active.store(active, Ordering::Release);
+    }
+}
+
 pub struct DockState {
     pub(crate) content_order_cache: RefCell<layout::ContentOrderCache>,
     pub(crate) tray_order_cache: RefCell<Option<(Vec<String>, bool)>>,
@@ -1537,8 +1564,13 @@ pub struct DockState {
     /// here. Per dock, because every dock owns its own surfaces while
     /// `ThemeManager` is process-global.
     pub(crate) theme_painted_generation: Option<u64>,
+    /// Theme status sampled once at the start of the current VSync frame.
+    /// Theme mutations only happen on this thread, so every query inside the
+    /// frame can share the sample instead of re-locking the global manager;
+    /// `None` outside a frame reads the manager directly.
+    pub(crate) frame_theme_status: Option<design::theme::ThemeStatus>,
     pub(crate) last_window_rect: Option<(i32, i32, i32, i32)>,
-    pub(crate) anim_signal: Arc<(Mutex<bool>, Condvar)>,
+    pub(crate) anim_signal: Arc<AnimSignal>,
     pub(crate) tick_pending: Arc<AtomicBool>,
     pub(crate) shutdown: Arc<AtomicBool>,
     pub(crate) target_fps: Arc<AtomicU32>,
@@ -1903,7 +1935,7 @@ impl DockState {
             let _ = PostMessageW(hwnd as HWND, WM_APP_PREVIEW_LEAVE, 0, 0);
         });
 
-        let anim_signal = Arc::new((Mutex::new(false), Condvar::new()));
+        let anim_signal = Arc::new(AnimSignal::new());
         let tick_pending = Arc::new(AtomicBool::new(false));
         let shutdown = Arc::new(AtomicBool::new(false));
 
@@ -2201,6 +2233,7 @@ impl DockState {
             dock_frame_due: false,
             last_frame: None,
             theme_painted_generation: None,
+            frame_theme_status: None,
             last_window_rect: Some(initial_rect),
             anim_signal,
             tick_pending,

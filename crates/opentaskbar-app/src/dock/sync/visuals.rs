@@ -27,13 +27,11 @@ impl DockState {
             // Motion off: a pending theme transition cannot present frames.
             // Abort it and repaint the target once so no surface keeps the old
             // snapshot, then record the generation so no frame keeps waking.
-            let theme_generation = design::theme::ThemeManager::generation();
-            if design::theme::ThemeManager::theme_transition_exists()
-                || self.theme_painted_generation != Some(theme_generation)
-            {
+            let theme = self.theme_status();
+            if theme.transition_exists || self.theme_painted_generation != Some(theme.generation) {
                 design::theme::ThemeManager::finish_theme_transition();
                 self.rebuild_theme_surfaces();
-                self.theme_painted_generation = Some(theme_generation);
+                self.theme_painted_generation = Some(theme.generation);
             }
             // Applies the last pointer move; every drag channel jumps.
             self.step_drag_physics(0.0, now);
@@ -693,12 +691,14 @@ impl DockState {
         // final rebuild at progress 1.0 (deferred until it is visible again if
         // its animation gate was closed). The global transition is never cleared
         // from one dock's gate: it expires by time and other docks keep theirs.
-        let theme_generation = design::theme::ThemeManager::generation();
+        // The rebuild cost is bounded to the transition window and only paid on
+        // theme changes; it has not been measured.
+        let theme = self.theme_status();
         match theme_frame_action(
-            design::theme::ThemeManager::theme_transition_active(),
+            theme.transition_active,
             self.widget_anim_gate_open(),
             self.theme_painted_generation,
-            theme_generation,
+            theme.generation,
         ) {
             ThemeFrameAction::Paint => {
                 self.repaint_theme_surfaces();
@@ -706,7 +706,7 @@ impl DockState {
             }
             ThemeFrameAction::Rebuild => {
                 self.rebuild_theme_surfaces();
-                self.theme_painted_generation = Some(theme_generation);
+                self.theme_painted_generation = Some(theme.generation);
             }
             ThemeFrameAction::Deferred | ThemeFrameAction::Settled => {}
         }

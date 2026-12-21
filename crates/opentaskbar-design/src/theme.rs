@@ -1219,6 +1219,22 @@ fn notify(state: &ThemeState, surface: Option<SurfaceKind>) {
     subs.retain(|tx| tx.send(event.clone()).is_ok());
 }
 
+/// Coherent answers to the theme questions consumers ask within one frame.
+///
+/// Reading them together takes the global theme lock once instead of once per
+/// query; each field equals what [`ThemeManager::generation`],
+/// [`ThemeManager::theme_transition_active`] and
+/// [`ThemeManager::theme_transition_exists`] would return individually.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThemeStatus {
+    /// Generation of the last applied theme change.
+    pub generation: u64,
+    /// A transition is running (its eased progress is still below 1.0).
+    pub transition_active: bool,
+    /// A transition record exists, running or already expired.
+    pub transition_exists: bool,
+}
+
 /// Theme manager with four independent surface styles and layered overrides.
 pub struct ThemeManager;
 
@@ -1263,6 +1279,22 @@ impl ThemeManager {
     /// a final repaint.
     pub fn theme_transition_exists() -> bool {
         lock().transition.is_some()
+    }
+
+    /// Generation and transition state read together under one lock.
+    ///
+    /// Per-frame consumers need several of these facts at once; one snapshot
+    /// keeps them coherent and replaces a lock per query.
+    pub fn status() -> ThemeStatus {
+        let now = std::time::Instant::now();
+        let state = lock();
+        ThemeStatus {
+            generation: state.generation,
+            transition_active: state
+                .transition_progress(now)
+                .is_some_and(|progress| progress < 1.0),
+            transition_exists: state.transition.is_some(),
+        }
     }
 
     /// Aborts a running transition immediately, leaving the target snapshot

@@ -500,6 +500,29 @@ fn theme_read_path_is_instrumented() {
 }
 
 #[test]
+fn theme_status_reads_every_fact_under_one_lock() {
+    let _guard = theme_test_guard();
+    ThemeManager::apply(AppTheme::Dark, None);
+    test_counters::reset();
+    let status = ThemeManager::status();
+    assert_eq!(
+        test_counters::locks(),
+        1,
+        "status must resolve generation and transition state from one locked snapshot"
+    );
+    // The combined read must answer exactly what the individual queries answer.
+    assert_eq!(status.generation, ThemeManager::generation());
+    assert_eq!(
+        status.transition_active,
+        ThemeManager::theme_transition_active()
+    );
+    assert_eq!(
+        status.transition_exists,
+        ThemeManager::theme_transition_exists()
+    );
+}
+
+#[test]
 fn override_json_keys_are_canonicalized() {
     let map: serde_json::Map<String, Value> =
         serde_json::from_str(r##"{"accentbrush":"#FF112233","AccentBrush":"#FF445566"}"##).unwrap();

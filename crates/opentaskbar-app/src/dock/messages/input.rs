@@ -2283,18 +2283,13 @@ impl Drop for DockState {
             }
             self.power_notify = 0;
         }
-        let (lock, cvar) = &*self.anim_signal;
-        // Serialize shutdown with the VSync producer's HWND post: the producer
-        // checks `shutdown` while holding this same mutex, so no message can be
-        // posted to an HWND that is already being destroyed.
-        let mut guard = lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.shutdown.store(true, Ordering::Relaxed);
-        // Wake the condvar during teardown even if its mutex was poisoned.
-        *guard = true;
-        drop(guard);
-        cvar.notify_all();
+        // Tell the VSync producer to exit and release it from its wait. The
+        // shared producer re-checks `shutdown` after every wake, and its
+        // registration also wakes it on unregister.
+        self.shutdown.store(true, Ordering::Release);
+        if let Some(registration) = &self.vsync_registration {
+            registration.wake();
+        }
     }
 }
 

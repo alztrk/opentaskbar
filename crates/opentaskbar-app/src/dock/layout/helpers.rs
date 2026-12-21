@@ -155,6 +155,20 @@ pub fn vsync_tick_allowed(effective: bool, moving: bool) -> bool {
     effective && moving
 }
 
+/// Whether the theme still wants a frame from this dock: a running transition
+/// it can show, or a generation whose final snapshot it has not painted yet.
+///
+/// `status` is the frame's theme status (see `ThemeManager::status`): passing a
+/// cached sample yields the same answer as re-locking the manager for each
+/// query, because theme mutations only happen on the dock's UI thread.
+pub fn theme_frame_wanted(
+    gate_open: bool,
+    status: opentaskbar_design::theme::ThemeStatus,
+    painted_generation: Option<u64>,
+) -> bool {
+    gate_open && (status.transition_active || painted_generation != Some(status.generation))
+}
+
 /// Rate limit for animation wake-ups: repeated calls within a single frame would
 /// otherwise post a fresh `WM_APP_VSYNC` on every high-polling-rate mouse event.
 pub fn animation_request_due(last_request: Option<Instant>, now: Instant) -> bool {
@@ -630,4 +644,48 @@ pub fn add_stack_folder(folders: &mut Vec<String>, folder: &str) -> bool {
     }
     folders.push(trimmed.to_owned());
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opentaskbar_design::theme::ThemeStatus;
+
+    fn status(generation: u64, transition_active: bool) -> ThemeStatus {
+        ThemeStatus {
+            generation,
+            transition_active,
+            transition_exists: transition_active,
+        }
+    }
+
+    /// The cached per-frame status must decide exactly like the individual
+    /// locked queries it replaces (`theme_transition_active` + `generation`).
+    #[test]
+    fn theme_frame_wanted_agrees_with_the_individual_theme_queries() {
+        for gate in [false, true] {
+            for theme in [status(7, true), status(7, false), status(8, false)] {
+                for painted in [None, Some(6), Some(7), Some(8)] {
+                    let locked =
+                        gate && (theme.transition_active || painted != Some(theme.generation));
+                    assert_eq!(
+                        theme_frame_wanted(gate, theme, painted),
+                        locked,
+                        "gate={gate} theme={theme:?} painted={painted:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn theme_frame_wanted_keeps_a_fade_and_owes_the_final_repaint() {
+        // A running fade keeps frames even when the generation is painted.
+        assert!(theme_frame_wanted(true, status(7, true), Some(7)));
+        // An expired transition still owes exactly one final repaint.
+        assert!(theme_frame_wanted(true, status(7, false), Some(6)));
+        assert!(!theme_frame_wanted(true, status(7, false), Some(7)));
+        // A hidden dock defers the repaint instead of dropping it.
+        assert!(!theme_frame_wanted(false, status(7, true), None));
+    }
 }

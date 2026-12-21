@@ -3320,6 +3320,15 @@ fn genie_only_ticks_skip_the_dock_after_its_resting_frame() {
 
 impl DockState {
     fn handle_dock_vsync(&mut self) {
+        // One theme sample per frame: theme mutations only happen on this
+        // thread, and DockWndProcGuard rejects nested frames for one window, so
+        // every query the frame makes can share it.
+        self.frame_theme_status = Some(design::theme::ThemeManager::status());
+        self.run_dock_frame();
+        self.frame_theme_status = None;
+    }
+
+    fn run_dock_frame(&mut self) {
         VSYNC_REPOST_PENDING.with(|pending| pending.set(false));
         self.tick_pending.store(false, Ordering::Release);
         if self.is_suspended() {

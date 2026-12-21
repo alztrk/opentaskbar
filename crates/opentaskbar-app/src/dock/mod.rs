@@ -28,7 +28,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use opentaskbar_core::i18n as loc;
@@ -116,9 +116,9 @@ use self::layout::{
     keyboard_next_index, launch_bounce_dips, magnification_expands_dock, restore_hop_dips,
     revealed_guard_should_hide, section_width, shell_gap, show_search_button,
     show_task_view_button, slot_gap, start_menu_hide_fallback, step_scalar_spring,
-    step_shell_spring, use_hover_icon, vsync_tick_allowed, wheel_scroll_step, wheel_to_axis_delta,
-    widget_gap, win_key_modifier_pressed, win_key_reveal_allowed, win_key_reveal_enabled,
-    win_tap_decide,
+    step_shell_spring, theme_frame_wanted, use_hover_icon, vsync_tick_allowed, wheel_scroll_step,
+    wheel_to_axis_delta, widget_gap, win_key_modifier_pressed, win_key_reveal_allowed,
+    win_key_reveal_enabled, win_tap_decide,
 };
 use self::preview::{PreviewItem, PreviewPopup};
 use self::show_desktop::ShowDesktopCorner;

@@ -164,22 +164,15 @@ impl DockState {
     }
 
     pub(crate) fn is_animating(&self) -> bool {
-        let (lock, _) = &*self.anim_signal;
-        *lock.lock().unwrap_or_else(|e| e.into_inner())
+        self.anim_signal.active()
     }
 
     pub(crate) fn set_animating(&self, active: bool) {
-        let (lock, cvar) = &*self.anim_signal;
-        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        if *guard != active {
-            *guard = active;
-            drop(guard);
-            if active {
-                cvar.notify_one();
-                if let Some(registration) = &self.vsync_registration {
-                    registration.wake();
-                }
-            }
+        self.anim_signal.set_active(active);
+        if active && let Some(registration) = &self.vsync_registration {
+            // The shared producer parks on its own condvar when no dock is
+            // animating; the per-dock signal cannot unpark it.
+            registration.wake();
         }
     }
 
@@ -400,6 +393,14 @@ impl DockState {
         self.has_cheap_motion(now) || self.has_fisheye_motion(now)
     }
 
+    /// Theme status for the current VSync frame, or a fresh single locked
+    /// read outside a frame. Theme mutations only happen on this thread, so a
+    /// frame-wide sample answers every query the frame makes identically.
+    pub(crate) fn theme_status(&self) -> design::theme::ThemeStatus {
+        self.frame_theme_status
+            .unwrap_or_else(design::theme::ThemeManager::status)
+    }
+
     /// Paints the final theme snapshot once the dock is visible again.
     ///
     /// A theme change while the dock was hidden defers its final repaint (see
@@ -412,9 +413,7 @@ impl DockState {
         if !self.widget_anim_gate_open() {
             return;
         }
-        if design::theme::ThemeManager::theme_transition_active()
-            || self.theme_painted_generation != Some(design::theme::ThemeManager::generation())
-        {
+        if theme_frame_wanted(true, self.theme_status(), self.theme_painted_generation) {
             self.ensure_animation();
         }
     }
@@ -425,10 +424,11 @@ impl DockState {
         // A running theme transition needs frames only while this dock can show
         // them; an expired one needs exactly one final repaint (deferred while
         // the dock is hidden).
-        if self.widget_anim_gate_open()
-            && (design::theme::ThemeManager::theme_transition_active()
-                || self.theme_painted_generation != Some(design::theme::ThemeManager::generation()))
-        {
+        if theme_frame_wanted(
+            self.widget_anim_gate_open(),
+            self.theme_status(),
+            self.theme_painted_generation,
+        ) {
             return true;
         }
         if self.edit.moving() || self.edit.tray_slide != 0.0 || self.edit.tray_velocity != 0.0 {
