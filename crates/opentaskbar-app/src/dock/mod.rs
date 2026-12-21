@@ -460,8 +460,8 @@ const WTS_SESSION_UNLOCK: u32 = 8;
 
 #[link(name = "wtsapi32")]
 unsafe extern "system" {
-    fn WTSRegisterSessionNotification(hWnd: HWND, dwFlags: u32) -> bool;
-    fn WTSUnRegisterSessionNotification(hWnd: HWND) -> bool;
+    fn WTSRegisterSessionNotification(hWnd: HWND, dwFlags: u32) -> i32;
+    fn WTSUnRegisterSessionNotification(hWnd: HWND) -> i32;
 }
 
 /// Chooses the close-watcher cadence: off when suspended or no live windows,

@@ -3417,8 +3417,8 @@ impl WidgetRuntime {
                         )
                     })
                 };
-                // Rank once using indices into the memory-sorted sample. The first
-                // eight rows also need CPU details even if outside the busiest eight.
+                // Rank once using indices into the memory-sorted sample; every
+                // process keeps its CPU share for the scrollable table.
                 processes.sort_by_key(|p| std::cmp::Reverse(p.bytes));
                 let ranked = baseline.lock().map_or_else(
                     |_| Vec::new(),
@@ -3468,21 +3468,24 @@ impl WidgetRuntime {
                     b.1.total_cmp(&a.1)
                         .then_with(|| processes[a.0].name.cmp(&processes[b.0].name))
                 });
-                // Stored rows are the union of the heaviest (memory), busiest
-                // (CPU) and busiest-GPU processes so the flyout table can sort
-                // by any column without a resample; the spec picks the top 8
-                // for the active sort. Icons are extracted only for these.
-                let top = process_row_indices(processes.len(), &ranked, &gpu_ranked)
-                    .into_iter()
-                    .map(|(index, cpu_percent)| {
-                        let process = &processes[index];
-                        TopProcessRow {
-                            name: process.name.clone(),
-                            icon: icon(process),
-                            bytes: process.bytes,
-                            cpu_percent,
-                            gpu_percent: process.gpu_percent,
-                        }
+                // Every process is kept so the flyout table can scroll through
+                // the full list like Task Manager. Icons stay bounded to the
+                // union of the three rankings because the icon cache is small.
+                let cpu_percent: HashMap<usize, f32> = ranked.iter().copied().collect();
+                let icon_rows: HashSet<usize> =
+                    process_row_indices(processes.len(), &ranked, &gpu_ranked)
+                        .into_iter()
+                        .map(|(index, _)| index)
+                        .collect();
+                let top = processes
+                    .iter()
+                    .enumerate()
+                    .map(|(index, process)| TopProcessRow {
+                        name: process.name.clone(),
+                        icon: icon_rows.contains(&index).then(|| icon(process)).flatten(),
+                        bytes: process.bytes,
+                        cpu_percent: cpu_percent.get(&index).copied(),
+                        gpu_percent: process.gpu_percent,
                     })
                     .collect();
                 if let Ok(mut guard) = shared.lock() {

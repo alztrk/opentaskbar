@@ -415,6 +415,33 @@ fn tooltip_cache_invalidates_on_settings_change() {
 }
 
 #[test]
+fn stats_flyout_lists_every_process_row() {
+    let runtime = WidgetRuntime::default();
+    if let Ok(mut top) = runtime.stats_top.lock() {
+        for i in 0..20u64 {
+            top.push(TopProcessRow {
+                name: format!("process-{i}"),
+                bytes: (20 - i) * 1_000_000,
+                cpu_percent: Some(i as f32),
+                ..TopProcessRow::default()
+            });
+        }
+    }
+    let spec = runtime.build_stats_spec(&DockSettings::default(), true);
+    let rows = spec
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            FlyoutBlock::ProcessTable { rows, .. } => Some(rows),
+            _ => None,
+        })
+        .expect("process table present");
+    // The table keeps every process; the flyout renderer caps the visible
+    // window and scrolls the rows internally.
+    assert_eq!(rows.len(), 20);
+}
+
+#[test]
 fn live_stats_tick_keeps_the_cached_top_process_list() {
     let mut runtime = WidgetRuntime::default();
     let settings = DockSettings::default();

@@ -16,6 +16,10 @@ use opentaskbar_ui::flyout::{
 /// Shared logical width (DIP) matching the 3-column HTML design gallery card width.
 pub const TEAM_A_FLYOUT_WIDTH_DIPS: f32 = 380.0;
 
+/// Width (DIP) of the System Indicators flyout. Slightly wider than the shared
+/// Team A width so process names and the metric tabs keep readable room.
+pub const STATS_FLYOUT_WIDTH_DIPS: f32 = 420.0;
+
 // ---- System Indicators click IDs ----
 pub const STATS_ACTION_PAUSE: u32 = 1;
 pub const STATS_SORT_CPU: u32 = 10;
@@ -419,7 +423,6 @@ impl WidgetRuntime {
                 accent: Some(tones.mint),
                 rows: sorted_top
                     .into_iter()
-                    .take(7)
                     .map(|row| ProcessTableRow {
                         icon: row.icon,
                         label: row.name,
@@ -442,7 +445,7 @@ impl WidgetRuntime {
             atmosphere: None,
             title: Cow::Borrowed(""),
             subtitle: None,
-            width_dips: TEAM_A_FLYOUT_WIDTH_DIPS,
+            width_dips: STATS_FLYOUT_WIDTH_DIPS,
             blocks,
         }
     }
@@ -1171,6 +1174,7 @@ mod tests {
         let runtime = WidgetRuntime::default();
         let session = StatsFlyoutSession::default();
         let spec = runtime.build_stats_spec_with_session(&session, &DockSettings::default(), true);
+        assert_eq!(spec.width_dips, STATS_FLYOUT_WIDTH_DIPS);
         let tabs = spec.blocks.iter().find_map(|b| match b {
             FlyoutBlock::MetricTabs(tabs) => Some(tabs),
             _ => None,

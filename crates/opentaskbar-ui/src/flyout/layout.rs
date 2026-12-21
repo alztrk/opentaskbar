@@ -1302,6 +1302,63 @@ pub fn image_strip_bounds(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> Option<
     None
 }
 
+fn process_table_visible_rows(total: usize) -> i32 {
+    total.min(PROCESS_TABLE_MAX_VISIBLE_ROWS) as i32
+}
+
+/// Fixed header plus the internally scrolling row window of the first
+/// `ProcessTable`, in content coordinates. Wheel input and paint share it so
+/// the scrollable area never covers the whole flyout.
+#[derive(Clone, Copy)]
+pub struct ProcessTableBounds {
+    /// Row window below the fixed header.
+    pub viewport: RECT,
+    /// Height of every process row.
+    pub content_h_px: i32,
+    /// Height of the visible row window.
+    pub visible_h_px: i32,
+}
+
+impl ProcessTableBounds {
+    #[must_use]
+    pub fn max_scroll_px(&self) -> i32 {
+        (self.content_h_px - self.visible_h_px).max(0)
+    }
+}
+
+#[must_use]
+pub fn process_table_bounds(
+    spec: &FlyoutSpec,
+    width_px: i32,
+    dpi: f32,
+) -> Option<ProcessTableBounds> {
+    let s = |v: f32| (v * dpi).round() as i32;
+    let pad = s(flyout_pad_dips(spec));
+    let content_w = (width_px - pad - pad).max(s(120.0));
+    let mut y = flyout_content_top(spec, dpi);
+    for block in &spec.blocks {
+        if let FlyoutBlock::ProcessTable { rows, .. } = block {
+            if rows.is_empty() {
+                return None;
+            }
+            let row_h = s(PROCESS_TABLE_ROW_HEIGHT_DIPS);
+            let visible_h = row_h * process_table_visible_rows(rows.len());
+            return Some(ProcessTableBounds {
+                viewport: rect_i32(
+                    pad,
+                    y + s(PROCESS_TABLE_HEADER_HEIGHT_DIPS),
+                    pad + content_w,
+                    y + s(PROCESS_TABLE_HEADER_HEIGHT_DIPS) + visible_h,
+                ),
+                content_h_px: row_h * rows.len() as i32,
+                visible_h_px: visible_h,
+            });
+        }
+        y += block_height_px_for_width(block, dpi, content_w);
+    }
+    None
+}
+
 /// Vertical advance (physical px) of one `FlyoutBlock` in both `layout_flyout` and `paint`.
 /// Keeping layout and viewport culling on a single helper ensures culled rows stay pixel-exact.
 #[must_use]
@@ -2182,7 +2239,7 @@ pub fn block_height_px_for_width(block: &FlyoutBlock, dpi: f32, content_w: i32) 
         FlyoutBlock::GlyphStatRow { .. } => s(30.0),
         FlyoutBlock::ProcessTable { rows, .. } => {
             s(PROCESS_TABLE_HEADER_HEIGHT_DIPS)
-                + s(PROCESS_TABLE_ROW_HEIGHT_DIPS) * rows.len() as i32
+                + s(PROCESS_TABLE_ROW_HEIGHT_DIPS) * process_table_visible_rows(rows.len())
                 - if rows.is_empty() { 0 } else { s(9.0) }
         }
         FlyoutBlock::GlyphActionRow { subtitle, .. } => {
@@ -2831,7 +2888,8 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                         y + header_h,
                     ),
                 ));
-                y += header_h + s(PROCESS_TABLE_ROW_HEIGHT_DIPS) * rows.len() as i32
+                y += header_h
+                    + s(PROCESS_TABLE_ROW_HEIGHT_DIPS) * process_table_visible_rows(rows.len())
                     - if rows.is_empty() { 0 } else { s(9.0) };
             }
             FlyoutBlock::GlyphActionRow { id, subtitle, .. } => {

@@ -267,6 +267,16 @@ pub fn next_strip_scroll_x(
     next.clamp(0, max_scroll)
 }
 
+/// Computes the next vertical offset of the internally scrolling
+/// `ProcessTable` body given wheel `delta` (negative scrolls down).
+#[must_use]
+pub fn next_process_scroll_y(current: i32, max_scroll: i32, delta: i16, step_px: i32) -> i32 {
+    if max_scroll <= 0 {
+        return 0;
+    }
+    (current - (i32::from(delta) * step_px) / 120).clamp(0, max_scroll)
+}
+
 /// Pure geometry test: whether client-space point `pt` sits over any
 /// `FlyoutBlock::InteractiveAreaPlot` graph area so live ticks pause while
 /// the pointer inspects historical samples.
@@ -976,6 +986,8 @@ impl FlyoutState<'_> {
             .map_or((None, 0), |(vp, w)| (Some(vp), w));
         self.strip_viewport = strip_vp;
         self.strip_content_w_px = strip_w;
+        self.process_bounds = process_table_bounds(&self.spec, width_px, self.dpi);
+        self.process_scroll_y = self.process_scroll_y.clamp(0, self.max_process_scroll());
         self.targets = targets;
         self.keyboard_index = keyboard_index;
         if let Some(panel) = power_mode_panel(&self.spec) {
@@ -1584,6 +1596,11 @@ impl FlyoutState<'_> {
         self.strip_viewport.map_or(0, |vp| {
             (self.strip_content_w_px - (vp.right - vp.left)).max(0)
         })
+    }
+
+    pub(crate) fn max_process_scroll(&self) -> i32 {
+        self.process_bounds
+            .map_or(0, |bounds| bounds.max_scroll_px())
     }
 
     pub(crate) fn hit_at(&self, x: i32, y: i32) -> Option<HitTarget> {
@@ -2372,6 +2389,27 @@ pub unsafe extern "system" fn flyout_wnd_proc(
                     }
                     return 0;
                 }
+            }
+            // The process table scrolls its own row window; the rest of the
+            // flyout must not move under it.
+            if let Some(bounds) = state.process_bounds
+                && bounds.max_scroll_px() > 0
+                && pt_in_rect(&bounds.viewport, pt.x, pt.y + state.scroll_at(pt.y))
+            {
+                let step = (PROCESS_TABLE_ROW_HEIGHT_DIPS * state.dpi).round() as i32 * 3;
+                let next = next_process_scroll_y(
+                    state.process_scroll_y,
+                    bounds.max_scroll_px(),
+                    delta,
+                    step,
+                );
+                if next != state.process_scroll_y {
+                    state.process_scroll_y = next;
+                    unsafe {
+                        InvalidateRect(hwnd, std::ptr::null(), 0);
+                    }
+                }
+                return 0;
             }
             let max_s = state.max_scroll();
             if max_s > 0 {

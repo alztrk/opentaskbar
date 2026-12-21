@@ -1767,6 +1767,8 @@ pub struct DockState {
     pub(crate) slot_build_signature: Option<u64>,
     /// Display power setting notification handle (`GUID_SESSION_DISPLAY_STATUS`).
     pub(crate) power_notify: HPOWERNOTIFY,
+    /// True when `WTSRegisterSessionNotification` succeeded for this dock.
+    pub(crate) session_notifications_registered: bool,
     /// True while the Windows session is locked (`WTS_SESSION_LOCK`).
     pub(crate) session_locked: bool,
     /// True while the monitor display is powered off (`GUID_SESSION_DISPLAY_STATUS == 0`).
@@ -2555,6 +2557,7 @@ impl DockState {
             recently_closed_keys: Vec::new(),
             slot_build_signature: None,
             power_notify: 0,
+            session_notifications_registered: false,
             volume_watcher: None,
             power_mode_watcher: None,
             session_locked: session_suspension().0,
