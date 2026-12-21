@@ -149,11 +149,7 @@ pub const fn mdl2_glyph(icon: AppIcon) -> &'static str {
 /// the system collection runs once instead of on every menu/chip format creation.
 pub fn fluent_font_installed() -> bool {
     static INSTALLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *INSTALLED.get_or_init(|| {
-        super::fonts::installed_fonts()
-            .iter()
-            .any(|name| name.eq_ignore_ascii_case("Segoe Fluent Icons"))
-    })
+    *INSTALLED.get_or_init(|| super::fonts::font_family_installed("Segoe Fluent Icons"))
 }
 
 /// Font family to use for shell glyphs on this machine.

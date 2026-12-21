@@ -74,6 +74,21 @@ fn installed_fonts_contains_system_face() {
 }
 
 #[test]
+fn family_membership_agrees_with_the_full_installed_list() {
+    let list = installed_fonts();
+    for family in list.iter().take(8) {
+        assert!(
+            font_family_installed(family),
+            "membership probe missed {family:?}"
+        );
+        let canonical = installed_family(family).expect("canonical name for an installed family");
+        assert!(canonical.eq_ignore_ascii_case(family));
+    }
+    assert!(!font_family_installed("OpenTaskbar Missing Family"));
+    assert_eq!(installed_family("OpenTaskbar Missing Family"), None);
+}
+
+#[test]
 fn dwrite_ui_family_for_weight_resolves_installed_legacy_inter_families() {
     let regular = dwrite_ui_family_for_weight(400);
     assert_eq!(regular, dwrite_ui_family());

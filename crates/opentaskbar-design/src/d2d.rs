@@ -168,7 +168,14 @@ mod dc_renderer {
 
     static NEXT_TARGET_GEN: AtomicU64 = AtomicU64::new(1);
 
-    type FormatKey = (bool, u16, u16, u8, &'static str, &'static str);
+    type FormatKey = (
+        bool,
+        u16,
+        u16,
+        u8,
+        std::borrow::Cow<'static, str>,
+        &'static str,
+    );
 
     fn wide_text<'a>(text: &str, scratch: &'a mut [u16]) -> std::borrow::Cow<'a, [u16]> {
         // UTF-8 byte length bounds the number of UTF-16 code units.
@@ -304,9 +311,9 @@ mod dc_renderer {
             } else {
                 fonts::scaled_size(size_px).max(9.0)
             };
-            let family = match family_override {
-                Some(family) => family,
-                None if fluent => icons::icon_font_family(),
+            let family: std::borrow::Cow<'static, str> = match family_override {
+                Some(family) => std::borrow::Cow::Borrowed(family),
+                None if fluent => std::borrow::Cow::Borrowed(icons::icon_font_family()),
                 None => fonts::resolved_family(weight.0 as u16),
             };
             let locale = if fluent {
@@ -319,7 +326,7 @@ mod dc_renderer {
                 (eff_size * 2.0).round() as u16,
                 weight.0 as u16,
                 align.code(),
-                family,
+                family.clone(),
                 locale,
             );
             if let Some(fmt) = self.formats.get_mut(&key) {
@@ -329,7 +336,7 @@ mod dc_renderer {
                 let fmt = self
                     .dwrite
                     .CreateTextFormat(
-                        &HSTRING::from(family),
+                        &HSTRING::from(family.as_ref()),
                         None,
                         weight,
                         DWRITE_FONT_STYLE_NORMAL,
