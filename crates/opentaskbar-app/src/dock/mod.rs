@@ -255,10 +255,7 @@ const FULLSCREEN_RECHECK_MS: u32 = 300;
 const TIMER_MOTION_SETTLE: usize = 19;
 /// One-shot retry after the graphics recovery backoff.
 const TIMER_GRAPHICS_RECOVERY: usize = 20;
-const TIMER_DRAG_HOVER: usize = 21;
-/// Single coalesced timer driving the periodic UI wake sources (see
-/// `wake_scheduler`): widget refresh, the close watcher and the seconds clock.
-const TIMER_SCHEDULER: usize = 22;
+const TIMER_DRAG_HOVER: usize = 22;
 /// Cadence of the dock poll (shell state, slots, tray) driven by the coalesced
 /// scheduler.
 pub(crate) const POLL_INTERVAL: Duration = Duration::from_millis(800);
