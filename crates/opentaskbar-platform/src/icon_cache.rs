@@ -783,7 +783,7 @@ fn is_shell_spec(spec: &str) -> bool {
 
 fn fingerprint(spec: &str) -> Option<u64> {
     if is_shell_spec(spec) {
-        return Some(0);
+        return Some(shell_spec_fingerprint(spec));
     }
     let (path, idx) = split_icon_location(spec);
     let meta = fs::metadata(path).ok()?;
@@ -799,6 +799,56 @@ fn fingerprint(spec: &str) -> Option<u64> {
         (meta.len(), modified_nanos(&meta))
     };
     Some(combine_fingerprint(len, modified, idx))
+}
+
+fn hash_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+/// Identity fingerprint for specs with no file to stat. A packaged AUMID
+/// resolves to its registered package entries, whose versioned full name and
+/// install root change on every install/update; the manifest mtime also covers
+/// in-place updates. Specs with no resolvable package identity keep `0`, the
+/// pre-existing last resort of accepting any cached entry.
+fn shell_spec_fingerprint(spec: &str) -> u64 {
+    let Some(family) = apps_folder_id(spec)
+        .and_then(|aumid| aumid.split_once('!'))
+        .map(|(family, _)| family)
+    else {
+        return 0;
+    };
+    let entries: Vec<(String, PathBuf, u64)> = registered_package_entries(family)
+        .into_iter()
+        .map(|(full_name, root)| {
+            let manifest_mtime = fs::metadata(root.join("AppxManifest.xml"))
+                .ok()
+                .map_or(0, |meta| modified_nanos(&meta));
+            (full_name, root, manifest_mtime)
+        })
+        .collect();
+    package_identity_fingerprint(entries.iter().map(|(full_name, root, manifest_mtime)| {
+        (full_name.as_str(), root.as_path(), *manifest_mtime)
+    }))
+}
+
+/// Folds versioned package identities into one fingerprint; an empty identity
+/// set keeps the permissive `0`.
+fn package_identity_fingerprint<'a>(
+    entries: impl Iterator<Item = (&'a str, &'a Path, u64)>,
+) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325;
+    let mut any = false;
+    for (full_name, root, manifest_mtime) in entries {
+        any = true;
+        hash = hash_bytes(hash, full_name.as_bytes());
+        hash = hash_bytes(hash, root.as_os_str().to_string_lossy().as_bytes());
+        hash ^= combine_fingerprint(0, manifest_mtime, 0);
+    }
+    if any { hash } else { 0 }
 }
 
 #[cfg(test)]
