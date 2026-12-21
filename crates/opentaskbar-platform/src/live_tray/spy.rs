@@ -327,27 +327,58 @@ pub fn unsubscribe_updates(hwnd: usize) {
     }
 }
 
+/// Drops only the subscriptions whose posted message failed to reach them.
+///
+/// A subscription re-registered with a different message while the post was in
+/// flight is kept: its entry no longer matches the attempted `(hwnd, message)`.
+pub(super) fn retain_delivered(
+    targets: &mut std::collections::HashMap<usize, u32>,
+    stale: &[(usize, u32)],
+) {
+    for &(hwnd, message) in stale {
+        if targets.get(&hwnd) == Some(&message) {
+            targets.remove(&hwnd);
+        }
+    }
+}
+
 fn notify_updates() {
     let Some(targets) = UPDATE_TARGETS.get() else {
         return;
     };
-    targets
+    // Copy the subscriptions out under the lock and post after unlocking: the
+    // same lock is held by dock startup/shutdown, and neither the process query
+    // nor `PostMessageW` may extend our hold on it.
+    let snapshot: Vec<(usize, u32)> = targets
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .retain(|hwnd, message| {
-            let mut pid = 0;
-            // SAFETY: Validate the owning process before posting to the subscribed window.
-            unsafe {
-                GetWindowThreadProcessId(*hwnd as HWND, &raw mut pid);
-                pid == std::process::id()
-                    && windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
-                        *hwnd as HWND,
-                        *message,
-                        0,
-                        0,
-                    ) != 0
-            }
-        });
+        .iter()
+        .map(|(&hwnd, &message)| (hwnd, message))
+        .collect();
+    let mut stale = Vec::new();
+    for (hwnd, message) in snapshot {
+        let mut pid = 0;
+        // SAFETY: Validate the owning process before posting to the subscribed window.
+        let delivered = unsafe {
+            GetWindowThreadProcessId(hwnd as HWND, &raw mut pid);
+            pid == std::process::id()
+                && windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    hwnd as HWND,
+                    message,
+                    0,
+                    0,
+                ) != 0
+        };
+        if !delivered {
+            stale.push((hwnd, message));
+        }
+    }
+    if !stale.is_empty() {
+        retain_delivered(
+            &mut targets.lock().unwrap_or_else(PoisonError::into_inner),
+            &stale,
+        );
+    }
 }
 
 static TASKBAR_GENERATION: AtomicUsize = AtomicUsize::new(0);

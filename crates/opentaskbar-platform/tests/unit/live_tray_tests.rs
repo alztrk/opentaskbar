@@ -707,3 +707,13 @@ fn a_registration_replaced_after_the_check_survives_pruning() {
     assert_eq!(icons.len(), 1);
     assert_eq!(icons[0].pid, 5678);
 }
+
+#[test]
+fn failed_update_posts_prune_only_the_attempted_subscription() {
+    // hwnd 1 failed with its current message, hwnd 2 failed but was
+    // re-subscribed with a newer message while the post was in flight, hwnd 3
+    // delivered, and hwnd 4 was never registered.
+    let mut targets = std::collections::HashMap::from([(1usize, 10u32), (2, 20), (3, 30)]);
+    spy::retain_delivered(&mut targets, &[(1, 10), (2, 21), (4, 40)]);
+    assert_eq!(targets, std::collections::HashMap::from([(2, 20), (3, 30)]));
+}
