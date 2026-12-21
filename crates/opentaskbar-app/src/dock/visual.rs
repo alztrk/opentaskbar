@@ -2204,6 +2204,53 @@ impl DockRenderSnapshot {
     }
 }
 
+/// How one theme sync presents the shared design snapshot.
+///
+/// A running transition only interpolates material colours, so its frames
+/// repaint the surfaces whose paint inputs interpolate and leave everything
+/// else in place. The settled snapshot takes the full path once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ThemeSyncMode {
+    /// One frame of a running transition: paint existing surfaces only.
+    TransitionFrame,
+    /// Final snapshot: rebuild every theme-dependent surface and the tree.
+    FullRebuild,
+}
+
+impl ThemeSyncMode {
+    pub(crate) fn for_frame(paint_only: bool) -> Self {
+        if paint_only {
+            Self::TransitionFrame
+        } else {
+            Self::FullRebuild
+        }
+    }
+
+    /// Artwork keyed off settled settings and sizes (tray chevron, attention
+    /// and badge tiles) cannot change while a transition runs: a theme change
+    /// reaches this path through a settings reload that already repainted it.
+    pub(crate) fn repaints_static_artwork(self) -> bool {
+        self == Self::FullRebuild
+    }
+
+    /// Edit chrome holds its own nodes; a transition frame must not detach
+    /// them. The final full sync recreates them with the new palette.
+    pub(crate) fn detaches_edit_chrome(self) -> bool {
+        self == Self::FullRebuild
+    }
+
+    /// Cached slot/stack surface bindings stay valid across a transition frame;
+    /// a full sync rebinds them after reattaching the tree.
+    pub(crate) fn resets_bindings(self) -> bool {
+        self == Self::FullRebuild
+    }
+
+    /// Only the settled snapshot reconciles the visual tree.
+    pub(crate) fn rebuilds_tree(self) -> bool {
+        self == Self::FullRebuild
+    }
+}
+
 impl DockState {
     /// Dock background after OLED care triggers (see `effective_dock_background`).
     pub(crate) fn effective_background(&self) -> SurfaceBackground {
@@ -2278,10 +2325,13 @@ impl DockState {
     }
 
     fn sync_theme_surfaces(&mut self, paint_only: bool) {
-        crate::dock::dcomp::counters::record(
-            crate::dock::dcomp::counters::Counter::ThemeSurfaceRebuild,
-        );
-        if !paint_only {
+        let mode = ThemeSyncMode::for_frame(paint_only);
+        crate::dock::dcomp::counters::record(if paint_only {
+            crate::dock::dcomp::counters::Counter::ThemeSurfacePaint
+        } else {
+            crate::dock::dcomp::counters::Counter::ThemeSurfaceRebuild
+        });
+        if mode.detaches_edit_chrome() {
             // Edit chrome holds its own nodes; repainting a theme frame must
             // not detach them. The final full sync recreates them with the new
             // palette if edit mode is still active.
@@ -2476,7 +2526,7 @@ impl DockState {
                 }
             }
         }
-        if !paint_only {
+        if mode.resets_bindings() {
             for sv in &mut self.slot_visuals {
                 sv.bound_secondary_source = String::new();
                 for cell in &mut sv.mosaic_cells {
@@ -2506,8 +2556,8 @@ impl DockState {
         } else {
             self.active_tile = None;
         }
-        match &mut self.attention_tile {
-            Some(tile) => {
+        if let Some(tile) = &mut self.attention_tile {
+            if mode.repaints_static_artwork() {
                 tile.update(&self.dcomp, bubble_px, bubble_px, |dc, w, h| {
                     self.dcomp.paint_rounded_rect(
                         dc,
@@ -2518,16 +2568,13 @@ impl DockState {
                     )
                 });
             }
-            None => {
-                if let Ok(surface) = self.dcomp.create_rounded_rect_surface(
-                    bubble_px,
-                    bubble_px,
-                    bubble_radius,
-                    rgba(ATTENTION_AMBER, ATTENTION_TILE_ALPHA),
-                ) {
-                    self.attention_tile = Some(OwnedSurface::new(surface, bubble_px, bubble_px));
-                }
-            }
+        } else if let Ok(surface) = self.dcomp.create_rounded_rect_surface(
+            bubble_px,
+            bubble_px,
+            bubble_radius,
+            rgba(ATTENTION_AMBER, ATTENTION_TILE_ALPHA),
+        ) {
+            self.attention_tile = Some(OwnedSurface::new(surface, bubble_px, bubble_px));
         }
         let shell_px = (base * dpi).ceil() as u32;
         let shell_accent = design::active_palette(is_dark).accent;
@@ -2648,11 +2695,13 @@ impl DockState {
             });
         {
             let dcomp = &self.dcomp;
-            self.tray_surf
-                .update(dcomp, glyph_px, glyph_px, |dc, w, h| {
-                    dcomp.paint_shell_glyph(dc, w, h, ShellGlyph::TrayChevron, is_dark, None)
-                });
-            self.tray_node.set_content(Some(&self.tray_surf));
+            if mode.repaints_static_artwork() {
+                self.tray_surf
+                    .update(dcomp, glyph_px, glyph_px, |dc, w, h| {
+                        dcomp.paint_shell_glyph(dc, w, h, ShellGlyph::TrayChevron, is_dark, None)
+                    });
+                self.tray_node.set_content(Some(&self.tray_surf));
+            }
         }
         let bin_target_px = super::state::recycle_bin_surface_px(self.size_profile().icon, dpi);
         let bin_key = (bin_target_px, glyph_px, is_dark);
@@ -2696,28 +2745,32 @@ impl DockState {
                 self.dcomp
                     .paint_rounded_rect(dc, w, h, dot_radius * dpi, dot_act_rgb)
             });
-        self.dot_attention
-            .update(&self.dcomp, dot_w_px, dot_h_px, |dc, w, h| {
-                self.dcomp.paint_rounded_rect(
-                    dc,
-                    w,
-                    h,
-                    dot_radius * dpi,
-                    rgba(ATTENTION_AMBER, 1.0),
-                )
-            });
+        if mode.repaints_static_artwork() {
+            self.dot_attention
+                .update(&self.dcomp, dot_w_px, dot_h_px, |dc, w, h| {
+                    self.dcomp.paint_rounded_rect(
+                        dc,
+                        w,
+                        h,
+                        dot_radius * dpi,
+                        rgba(ATTENTION_AMBER, 1.0),
+                    )
+                });
+        }
         let badge_dot_px = (10.0 * dpi).ceil().max(6.0) as u32;
-        self.badge_dot_surf
-            .update(&self.dcomp, badge_dot_px, badge_dot_px, |dc, w, h| {
-                self.dcomp.paint_rounded_rect(
-                    dc,
-                    w,
-                    h,
-                    badge_dot_px as f32 * 0.5,
-                    (0xe8, 0x11, 0x23, 1.0),
-                )
-            });
-        if !paint_only {
+        if mode.repaints_static_artwork() {
+            self.badge_dot_surf
+                .update(&self.dcomp, badge_dot_px, badge_dot_px, |dc, w, h| {
+                    self.dcomp.paint_rounded_rect(
+                        dc,
+                        w,
+                        h,
+                        badge_dot_px as f32 * 0.5,
+                        (0xe8, 0x11, 0x23, 1.0),
+                    )
+                });
+        }
+        if mode.resets_bindings() {
             // A full sync reattaches the slot visuals, so their bound badge and
             // dot state is stale. A paint-only theme frame keeps the same nodes;
             // resetting there would rebuild every badge surface on every frame.
@@ -2755,7 +2808,7 @@ impl DockState {
                 self.folder_fallback_key = Some(folder_key);
             }
         }
-        if !paint_only {
+        if mode.resets_bindings() {
             for sv in &mut self.stack_visuals {
                 sv.bound_source.clear();
                 sv.bound_has_icon = false;
@@ -2765,7 +2818,7 @@ impl DockState {
         // Glyph halos follow the (possibly just-changed) pill tone; entries
         // whose halo flips get a fresh generation so visuals rebind above.
         self.refresh_icon_backdrops();
-        if !paint_only {
+        if mode.rebuilds_tree() {
             self.rebuild_visual_tree();
         }
     }

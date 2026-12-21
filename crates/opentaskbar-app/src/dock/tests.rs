@@ -6114,3 +6114,78 @@ fn hidden_dock_polls_slower_and_reveal_reschedules_immediately() {
         Some(1)
     );
 }
+
+/// A running theme transition paints every frame and never rebuilds; the
+/// rebuild happens exactly once on the first presented frame after progress
+/// reaches 1.0, guarded by the painted generation.
+#[test]
+fn theme_transition_paints_every_frame_and_rebuilds_once() {
+    use crate::dock::sync::{ThemeFrameAction, theme_frame_action};
+
+    let generation = 7;
+    for painted in [None, Some(generation - 1)] {
+        for _ in 0..30 {
+            assert_eq!(
+                theme_frame_action(true, true, painted, generation),
+                ThemeFrameAction::Paint,
+                "an animated frame must paint existing surfaces, never rebuild"
+            );
+        }
+    }
+    assert_eq!(
+        theme_frame_action(false, true, None, generation),
+        ThemeFrameAction::Rebuild,
+        "the settled snapshot needs one full rebuild"
+    );
+    assert_eq!(
+        theme_frame_action(false, true, Some(generation), generation),
+        ThemeFrameAction::Settled,
+        "the painted generation suppresses a second rebuild"
+    );
+    assert_eq!(
+        theme_frame_action(false, true, Some(generation), generation + 1),
+        ThemeFrameAction::Rebuild,
+        "a later theme change rebuilds once more"
+    );
+    for active in [true, false] {
+        assert_eq!(
+            theme_frame_action(active, false, None, generation),
+            ThemeFrameAction::Deferred,
+            "a hidden dock defers paint and rebuild alike"
+        );
+    }
+}
+
+/// A transition frame only repaints: it must not detach edit chrome, reset
+/// bindings or reconcile the visual tree, and it leaves artwork that cannot
+/// change during the fade untouched. The settled frame does all of it.
+#[test]
+fn theme_transition_frames_do_not_touch_topology() {
+    use crate::dock::visual::ThemeSyncMode;
+
+    let frame = ThemeSyncMode::for_frame(true);
+    assert_eq!(frame, ThemeSyncMode::TransitionFrame);
+    assert!(
+        !frame.rebuilds_tree(),
+        "a fade must paint existing surfaces instead of reconciling the tree"
+    );
+    assert!(
+        !frame.detaches_edit_chrome(),
+        "edit chrome holds its own nodes and must survive a fade frame"
+    );
+    assert!(
+        !frame.resets_bindings(),
+        "cached slot/stack bindings stay valid across a fade"
+    );
+    assert!(
+        !frame.repaints_static_artwork(),
+        "artwork keyed off settled settings cannot change during a fade"
+    );
+
+    let settled = ThemeSyncMode::for_frame(false);
+    assert_eq!(settled, ThemeSyncMode::FullRebuild);
+    assert!(settled.rebuilds_tree());
+    assert!(settled.detaches_edit_chrome());
+    assert!(settled.resets_bindings());
+    assert!(settled.repaints_static_artwork());
+}

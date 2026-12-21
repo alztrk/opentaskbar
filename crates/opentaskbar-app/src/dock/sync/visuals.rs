@@ -693,19 +693,22 @@ impl DockState {
         // final rebuild at progress 1.0 (deferred until it is visible again if
         // its animation gate was closed). The global transition is never cleared
         // from one dock's gate: it expires by time and other docks keep theirs.
-        // The rebuild cost is bounded to the transition window and only paid on
-        // theme changes; it has not been measured.
         let theme_generation = design::theme::ThemeManager::generation();
-        if design::theme::ThemeManager::theme_transition_active() {
-            if self.widget_anim_gate_open() {
+        match theme_frame_action(
+            design::theme::ThemeManager::theme_transition_active(),
+            self.widget_anim_gate_open(),
+            self.theme_painted_generation,
+            theme_generation,
+        ) {
+            ThemeFrameAction::Paint => {
                 self.repaint_theme_surfaces();
                 moving = true;
             }
-        } else if self.widget_anim_gate_open()
-            && self.theme_painted_generation != Some(theme_generation)
-        {
-            self.rebuild_theme_surfaces();
-            self.theme_painted_generation = Some(theme_generation);
+            ThemeFrameAction::Rebuild => {
+                self.rebuild_theme_surfaces();
+                self.theme_painted_generation = Some(theme_generation);
+            }
+            ThemeFrameAction::Deferred | ThemeFrameAction::Settled => {}
         }
         self.frame_scratch.hover = hover;
         // Scale and scroll can change the live cells, but the growth limit
@@ -1357,5 +1360,45 @@ impl DockState {
         self.fallback_surfaces
             .insert(ch, (generation, created.clone()));
         Some(created)
+    }
+}
+
+/// Theme work for one dock frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ThemeFrameAction {
+    /// The dock cannot present frames right now; leave the transition for later.
+    Deferred,
+    /// A transition is running: repaint the existing surfaces with the
+    /// interpolated snapshot. Topology is never rebuilt here.
+    Paint,
+    /// The transition settled and this generation was not painted yet: the one
+    /// full rebuild that snaps every surface to the final snapshot.
+    Rebuild,
+    /// The settled snapshot is already on screen.
+    Settled,
+}
+
+/// Decides the theme work for one frame.
+///
+/// While a transition runs every frame only repaints. The full rebuild happens
+/// exactly once, on the first presented frame after progress reaches 1.0, and
+/// the painted generation makes it idempotent: a hidden dock defers it, and a
+/// later theme change (new generation) rebuilds once more.
+pub(crate) fn theme_frame_action(
+    transition_active: bool,
+    gate_open: bool,
+    painted_generation: Option<u64>,
+    generation: u64,
+) -> ThemeFrameAction {
+    if !gate_open {
+        return ThemeFrameAction::Deferred;
+    }
+    if transition_active {
+        return ThemeFrameAction::Paint;
+    }
+    if painted_generation == Some(generation) {
+        ThemeFrameAction::Settled
+    } else {
+        ThemeFrameAction::Rebuild
     }
 }

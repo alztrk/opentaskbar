@@ -26,6 +26,9 @@ pub(crate) enum Counter {
     DcompCommit,
     FrameRequested,
     FrameTick,
+    /// A transition frame that repainted existing surfaces in place.
+    ThemeSurfacePaint,
+    /// A full theme surface sync (topology + all theme-dependent surfaces).
     ThemeSurfaceRebuild,
 }
 
@@ -50,6 +53,7 @@ pub(crate) struct Counters {
     pub(crate) dcomp_commits: u64,
     pub(crate) frames_requested: u64,
     pub(crate) frame_ticks: u64,
+    pub(crate) theme_surface_paints: u64,
     pub(crate) theme_surface_rebuilds: u64,
 }
 
@@ -77,6 +81,7 @@ mod recording {
             dcomp_commits: 0,
             frames_requested: 0,
             frame_ticks: 0,
+            theme_surface_paints: 0,
             theme_surface_rebuilds: 0,
         }) };
     }
@@ -102,6 +107,7 @@ mod recording {
                 Counter::DcompCommit => value.dcomp_commits += 1,
                 Counter::FrameRequested => value.frames_requested += 1,
                 Counter::FrameTick => value.frame_ticks += 1,
+                Counter::ThemeSurfacePaint => value.theme_surface_paints += 1,
                 Counter::ThemeSurfaceRebuild => value.theme_surface_rebuilds += 1,
             }
             cell.set(value);

@@ -867,6 +867,37 @@ fn pill_repaint_reuses_surfaces_until_geometry_changes() {
     );
 }
 
+/// Theme frames repaint existing surfaces: the same pixel size must reuse the
+/// GPU surface, and only a real size change allocates a new one.
+#[test]
+fn owned_surface_repaint_reuses_the_surface_until_the_size_changes() {
+    let engine = DcompEngine::for_previews().expect("DcompEngine::for_previews");
+    let mut slot = None;
+    assert!(
+        OwnedSurface::draw_into(&mut slot, &engine, 8, 8, |_dc| Ok(())).expect("first paint"),
+        "the first paint allocates the surface"
+    );
+    let first = slot.as_ref().expect("surface").surface().as_raw();
+    assert!(
+        !OwnedSurface::draw_into(&mut slot, &engine, 8, 8, |_dc| Ok(())).expect("repaint"),
+        "a same-size repaint must not allocate"
+    );
+    assert_eq!(
+        slot.as_ref().expect("surface").surface().as_raw(),
+        first,
+        "the repaint reuses the same GPU surface"
+    );
+    assert!(
+        OwnedSurface::draw_into(&mut slot, &engine, 12, 8, |_dc| Ok(())).expect("resize"),
+        "a size change allocates once"
+    );
+    assert_ne!(
+        slot.as_ref().expect("surface").surface().as_raw(),
+        first,
+        "the resized surface is a new GPU surface"
+    );
+}
+
 #[test]
 fn attached_children_reconcile_only_the_delta() {
     let engine = DcompEngine::for_previews().expect("DcompEngine::for_previews");
