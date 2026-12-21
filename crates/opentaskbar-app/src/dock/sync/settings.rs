@@ -801,7 +801,7 @@ impl DockState {
     /// Capture physical geometry only when verbose logging is explicitly enabled.
     /// Called on shell transitions, never from the render or polling path.
     pub(crate) fn log_monitor_geometry(&self, phase: &str) {
-        if std::env::var_os("OT_VERBOSE_LOG").is_none_or(|value| value != "1") {
+        if !opentaskbar_core::log::debug_enabled() {
             return;
         }
         use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
