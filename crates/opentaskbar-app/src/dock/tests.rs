@@ -6068,3 +6068,29 @@ fn hit_test_key_tracks_layout_and_structure_only() {
         "a topology change is also a geometry change"
     );
 }
+
+#[test]
+fn hidden_dock_polls_slower_and_reveal_reschedules_immediately() {
+    assert_eq!(poll_interval(false), POLL_INTERVAL);
+    assert_eq!(poll_interval(true), POLL_INTERVAL_HIDDEN);
+    // The hidden cadence must actually save wakes, not just rename the interval.
+    assert!(POLL_INTERVAL_HIDDEN >= POLL_INTERVAL * 2);
+
+    // While hidden the poll sits far in the future; revealing pulls it to now
+    // so the dock never shows stale shell or tray state.
+    let now = Instant::now();
+    let mut wakes = wake_scheduler::WakeScheduler::default();
+    wakes.set_at(wake_scheduler::WakeSource::Poll, now + poll_interval(true));
+    assert!(
+        wakes
+            .arm_plan(now, wake_scheduler::WakeBatch::all())
+            .is_some_and(|plan| plan.delay_ms >= 1_000)
+    );
+    wakes.set_at(wake_scheduler::WakeSource::Poll, now);
+    assert_eq!(
+        wakes
+            .arm_plan(now, wake_scheduler::WakeBatch::all())
+            .map(|plan| plan.delay_ms),
+        Some(1)
+    );
+}

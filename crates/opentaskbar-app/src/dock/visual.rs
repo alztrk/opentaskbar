@@ -289,7 +289,7 @@ impl DockState {
         super::genie::reset_renderer(&self.settings);
         self.wakes.set_at(
             super::wake_scheduler::WakeSource::Poll,
-            Instant::now() + super::POLL_INTERVAL,
+            Instant::now() + super::poll_interval(self.target_hidden),
         );
         self.arm_widgets_timer();
         if let Some(island) = &mut self.dynamic_island {

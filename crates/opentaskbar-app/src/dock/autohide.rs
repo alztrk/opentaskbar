@@ -1169,6 +1169,14 @@ impl DockState {
         self.target_hidden = hidden;
         if hidden {
             self.clear_keyboard_navigation(false);
+        } else {
+            // The poll runs at the slow hidden cadence; catch up immediately on
+            // reveal so shell and tray state are fresh when the dock shows.
+            self.wakes.set_at(
+                super::wake_scheduler::WakeSource::Poll,
+                std::time::Instant::now(),
+            );
+            self.arm_wake_timer();
         }
         // Native visibility is reconciled by `evaluate_auto_hide_inner`, which
         // every caller invokes immediately after this setter. Keeping the sync

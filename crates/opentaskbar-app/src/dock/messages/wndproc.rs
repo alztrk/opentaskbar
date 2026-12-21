@@ -3474,8 +3474,10 @@ impl DockState {
 
     /// Periodic shell poll: reservation recovery, slots, tray and input region.
     fn tick_poll(&mut self) {
-        self.wakes
-            .set_at(WakeSource::Poll, Instant::now() + POLL_INTERVAL);
+        self.wakes.set_at(
+            WakeSource::Poll,
+            Instant::now() + poll_interval(self.target_hidden),
+        );
         if !self.is_secondary {
             opentaskbar_shell::watchdog::heartbeat();
         }
@@ -3618,7 +3620,8 @@ impl DockState {
                     if slots_changed || tray_changed {
                         self.update_visuals();
                     }
-                    self.wakes.set_at(WakeSource::Poll, now + POLL_INTERVAL);
+                    self.wakes
+                        .set_at(WakeSource::Poll, now + poll_interval(self.target_hidden));
                 }
                 self.wakes
                     .arm_allowing(self.hwnd as HWND, TIMER_SCHEDULER, poll_only);

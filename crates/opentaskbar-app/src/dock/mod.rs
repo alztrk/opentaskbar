@@ -259,6 +259,20 @@ const TIMER_DRAG_HOVER: usize = 22;
 /// Cadence of the dock poll (shell state, slots, tray) driven by the coalesced
 /// scheduler.
 pub(crate) const POLL_INTERVAL: Duration = Duration::from_millis(800);
+/// Poll cadence while the dock is fully hidden. Nothing on the dock is on
+/// screen, and shell changes arrive as events, so the periodic poll may lag;
+/// revealing reschedules an immediate poll (`set_target_hidden`). Kept short
+/// enough that the watchdog heartbeat gap stays well under its 4 s timeout.
+pub(crate) const POLL_INTERVAL_HIDDEN: Duration = Duration::from_secs(2);
+
+/// Poll cadence for the given visibility.
+pub(crate) fn poll_interval(hidden: bool) -> Duration {
+    if hidden {
+        POLL_INTERVAL_HIDDEN
+    } else {
+        POLL_INTERVAL
+    }
+}
 
 /// `GUID_SESSION_DISPLAY_STATUS` (`{2B84C20E-AD23-4DDF-93DB-05FFBD7EFCA5}`).
 const GUID_SESSION_DISPLAY_STATUS: windows_sys::core::GUID =

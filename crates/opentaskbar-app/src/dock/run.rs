@@ -2779,7 +2779,7 @@ pub fn run(mut settings: DockSettings) {
                     }
                     state.wakes.set_at(
                         super::wake_scheduler::WakeSource::Poll,
-                        std::time::Instant::now() + super::POLL_INTERVAL,
+                        std::time::Instant::now() + super::poll_interval(state.target_hidden),
                     );
                     state.arm_wake_timer();
                     let ptr = Box::into_raw(Box::new(state));
