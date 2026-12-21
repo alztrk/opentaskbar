@@ -110,7 +110,7 @@ const GOLDEN: &[Fingerprint] = &[
         "04-audio-dark",
         0x7d27_150e_8eae_aa07,
         (570, 810),
-        &[(16, 16, 16)],
+        &[(1, 1, 1)],
     ),
     (
         "05-clipboardhistory-dark",
