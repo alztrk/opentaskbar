@@ -604,17 +604,31 @@ mod escape_policy_tests {
 /// `reassert_taskbar_hidden_after_modal` (context-menu close) and the tail of
 /// `reload_settings_live` (rebuild settled).
 pub(crate) fn maybe_trim_working_set() {
-    // Hold the guard across the trim so concurrent dock UI threads cannot trim twice.
-    let mut last = LAST_WORKING_SET_TRIM
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let now = Instant::now();
-    if !working_set_trim_due(*last, now) {
-        return;
+    trim_working_set_throttled(
+        &LAST_WORKING_SET_TRIM,
+        Instant::now(),
+        win32::trim_working_set,
+    );
+}
+
+/// Stamps `last_trim` under its lock, then runs `trim` after unlocking. The
+/// interval, not the guard, prevents churn: a concurrent caller sees the stamp
+/// and coalesces, while the UI thread is never blocked behind another trim.
+fn trim_working_set_throttled(
+    last_trim: &Mutex<Option<Instant>>,
+    now: Instant,
+    trim: impl FnOnce(),
+) {
+    {
+        let mut last = last_trim
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !working_set_trim_due(*last, now) {
+            return;
+        }
+        *last = Some(now);
     }
-    *last = Some(now);
-    win32::trim_working_set();
-    drop(last);
+    trim();
 }
 
 /// `CF_HDROP` is placed on the clipboard by Explorer's OLE file drag. Used by

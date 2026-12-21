@@ -4662,6 +4662,26 @@ fn working_set_trim_is_throttled_to_one_per_interval() {
 }
 
 #[test]
+fn working_set_trim_stamps_first_and_runs_outside_the_lock() {
+    let last = Mutex::new(None);
+    let now = Instant::now();
+    let mut trims = 0;
+    let mut ran_unlocked = false;
+    trim_working_set_throttled(&last, now, || {
+        trims += 1;
+        ran_unlocked = last.try_lock().is_ok();
+    });
+    assert_eq!(trims, 1);
+    assert!(ran_unlocked, "the trim must not hold the throttle lock");
+    // The stamp happened before the trim, so a request inside the interval is
+    // coalesced even while the first trim is still running.
+    trim_working_set_throttled(&last, now + WORKING_SET_TRIM_INTERVAL / 2, || trims += 1);
+    assert_eq!(trims, 1);
+    trim_working_set_throttled(&last, now + WORKING_SET_TRIM_INTERVAL, || trims += 1);
+    assert_eq!(trims, 2);
+}
+
+#[test]
 fn same_app_windows_group_under_one_slot_by_default() {
     use opentaskbar_core::settings::DockSettings;
 
