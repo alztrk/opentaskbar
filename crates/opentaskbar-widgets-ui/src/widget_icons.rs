@@ -47,7 +47,6 @@ static ICON_CACHE: LazyLock<RwLock<HashMap<String, CachedIcon>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
 struct DecodedIcon {
-    modified: SystemTime,
     pixels: Arc<(u32, u32, Vec<u8>)>,
     bytes: usize,
     last_used: u64,
@@ -61,18 +60,15 @@ struct DecodeCache {
 }
 
 impl DecodeCache {
-    fn get(&mut self, path: &Path, modified: SystemTime) -> Option<Arc<(u32, u32, Vec<u8>)>> {
+    fn get(&mut self, path: &Path) -> Option<Arc<(u32, u32, Vec<u8>)>> {
         self.clock = self.clock.wrapping_add(1);
         let stamp = self.clock;
         let entry = self.entries.get_mut(path)?;
-        if entry.modified != modified {
-            return None;
-        }
         entry.last_used = stamp;
         Some(Arc::clone(&entry.pixels))
     }
 
-    fn insert(&mut self, path: PathBuf, modified: SystemTime, pixels: Arc<(u32, u32, Vec<u8>)>) {
+    fn insert(&mut self, path: PathBuf, pixels: Arc<(u32, u32, Vec<u8>)>) {
         let bytes = pixels.2.len();
         if bytes > MAX_DECODE_CACHE_BYTES {
             return;
@@ -100,7 +96,6 @@ impl DecodeCache {
         self.entries.insert(
             path,
             DecodedIcon {
-                modified,
                 pixels,
                 bytes,
                 last_used: self.clock,
@@ -333,11 +328,12 @@ pub fn invalidate() {
 }
 
 /// Decodes a PNG into premultiplied BGRA32 pixels for Direct2D upload. Results
-/// are cached by path + modification time under a strict byte and entry budget.
+/// are cached by path under a strict byte and entry budget. A cache hit does no
+/// filesystem work: [`invalidate`] (widget Reload / theme change) is the only
+/// invalidation point, so a repaint never stats the asset.
 pub fn load_bgra(path: &Path) -> Option<Arc<(u32, u32, Vec<u8>)>> {
-    let modified = fs::metadata(path).and_then(|m| m.modified()).ok()?;
     if let Ok(mut cache) = DECODE_CACHE.write()
-        && let Some(pixels) = cache.get(path, modified)
+        && let Some(pixels) = cache.get(path)
     {
         return Some(pixels);
     }
@@ -345,7 +341,7 @@ pub fn load_bgra(path: &Path) -> Option<Arc<(u32, u32, Vec<u8>)>> {
     let image = decode_icon_rgba(path)?;
     let decoded = rgba_to_premultiplied_bgra(image);
     if let Ok(mut cache) = DECODE_CACHE.write() {
-        cache.insert(path.to_path_buf(), modified, decoded.clone());
+        cache.insert(path.to_path_buf(), decoded.clone());
     }
     Some(decoded)
 }

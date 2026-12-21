@@ -158,12 +158,10 @@ fn invalidate_drops_cached_resolutions() {
             icon: WidgetIcon::Glyph(1),
         },
     );
-    let now = SystemTime::now();
-    DECODE_CACHE.write().unwrap().insert(
-        PathBuf::from("probe.png"),
-        now,
-        Arc::new((2, 2, vec![0; 16])),
-    );
+    DECODE_CACHE
+        .write()
+        .unwrap()
+        .insert(PathBuf::from("probe.png"), Arc::new((2, 2, vec![0; 16])));
     assert!(ICON_CACHE.read().unwrap().contains_key("probe"));
     assert_eq!(DECODE_CACHE.read().unwrap().entries.len(), 1);
     invalidate();
@@ -222,38 +220,46 @@ fn cache_entry_matches_every_input_and_rejects_each_change() {
 #[test]
 fn decode_cache_enforces_byte_budget_and_lru_eviction() {
     let mut cache = DecodeCache::default();
-    let now = SystemTime::now();
     let chunk = 1024 * 1024;
     for i in 0..6 {
         cache.insert(
             PathBuf::from(format!("icon_{i}.png")),
-            now,
             Arc::new((512, 512, vec![0u8; chunk])),
         );
         assert!(cache.bytes <= MAX_DECODE_CACHE_BYTES);
     }
     assert_eq!(cache.entries.len(), MAX_DECODE_CACHE_BYTES / chunk);
-    assert!(cache.get(Path::new("icon_0.png"), now).is_none());
-    assert!(cache.get(Path::new("icon_5.png"), now).is_some());
+    assert!(cache.get(Path::new("icon_0.png")).is_none());
+    assert!(cache.get(Path::new("icon_5.png")).is_some());
     // Oversized single entry is not cached.
     cache.insert(
         PathBuf::from("huge.png"),
-        now,
         Arc::new((1024, 1024, vec![0u8; MAX_DECODE_CACHE_BYTES + 1])),
     );
-    assert!(cache.get(Path::new("huge.png"), now).is_none());
+    assert!(cache.get(Path::new("huge.png")).is_none());
+}
+
+#[test]
+fn decode_cache_hits_do_not_depend_on_a_fresh_stat() {
+    let mut cache = DecodeCache::default();
+    let pixels = Arc::new((2, 2, vec![7; 16]));
+    cache.insert(PathBuf::from("icon.png"), Arc::clone(&pixels));
+    // The paint path must get the same buffer back without touching the disk;
+    // only `invalidate()` (Reload / theme change) drops it.
+    let hit = cache.get(Path::new("icon.png")).expect("cached hit");
+    assert!(Arc::ptr_eq(&hit, &pixels));
+    cache.clear_and_shrink();
+    assert!(cache.get(Path::new("icon.png")).is_none());
 }
 
 #[test]
 fn decode_cache_holds_typical_theme_pack_with_zero_evictions() {
     let mut cache = DecodeCache::default();
-    let now = SystemTime::now();
     // 40 typical 128x128 BGRA icons = 2.5 MiB, well inside the 4 MiB budget.
     let icon_bytes = 128 * 128 * 4;
     for i in 0..40 {
         cache.insert(
             PathBuf::from(format!("theme_icon_{i}.png")),
-            now,
             Arc::new((128, 128, vec![0u8; icon_bytes])),
         );
     }
@@ -262,7 +268,7 @@ fn decode_cache_holds_typical_theme_pack_with_zero_evictions() {
     let mut hits = 0usize;
     for i in 0..40 {
         if cache
-            .get(Path::new(&format!("theme_icon_{i}.png")), now)
+            .get(Path::new(&format!("theme_icon_{i}.png")))
             .is_some()
         {
             hits += 1;

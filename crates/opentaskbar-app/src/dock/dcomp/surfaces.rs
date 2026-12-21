@@ -198,6 +198,7 @@ impl DcompEngine {
             chip_text_layouts: RefCell::default(),
             tooltip_layouts: RefCell::default(),
             tnum_typo,
+            widget_icon_bitmaps: RefCell::default(),
             round_stroke,
             dcomp_device,
             generation: design::spatial_glass::graphics_generation(),

@@ -583,6 +583,111 @@ pub(crate) fn clear_shared_text_caches() {
     let _ = with_chip_text_widths(TextCache::clear);
 }
 
+/// Bound on GPU bitmaps retained for widget icon artwork.
+const WIDGET_ICON_BITMAP_CACHE_ENTRIES: usize = 64;
+const WIDGET_ICON_BITMAP_CACHE_BYTES: usize = 8 * 1024 * 1024;
+
+struct WidgetIconBitmapEntry {
+    stamp: u64,
+    /// Kept so neither the decoded buffer's address nor its pixels can be
+    /// recycled while the bitmap that was uploaded from them is cached.
+    icon: Arc<(u32, u32, Vec<u8>)>,
+    bitmap: ID2D1Bitmap,
+}
+
+/// Uploaded widget-icon bitmaps keyed by the shared decoded buffer.
+///
+/// A repaint of an unchanged asset icon (media covers, theme icon chips) used
+/// to create a fresh `ID2D1Bitmap` and re-upload its pixels every time. The
+/// entry keeps the decoded `Arc` and the render target that created the
+/// bitmap, so an address can never be reused by different pixels or a
+/// different target: any target change clears the cache.
+#[derive(Default)]
+pub(crate) struct WidgetIconBitmapCache {
+    target: Option<ID2D1RenderTarget>,
+    entries: HashMap<(usize, u32, u32), WidgetIconBitmapEntry>,
+    bytes: usize,
+    clock: u64,
+}
+
+impl WidgetIconBitmapCache {
+    /// Returns `icon` uploaded on `dc`, reusing the previous upload when the
+    /// same buffer is drawn again on the same target.
+    pub(crate) fn bitmap(
+        &mut self,
+        dc: &ID2D1RenderTarget,
+        icon: &Arc<(u32, u32, Vec<u8>)>,
+    ) -> Option<ID2D1Bitmap> {
+        if self
+            .target
+            .as_ref()
+            .is_none_or(|target| target.as_raw() != dc.as_raw())
+        {
+            self.entries.clear();
+            self.bytes = 0;
+            self.target = Some(dc.clone());
+        }
+        let (width, height, pixels) = &**icon;
+        let key = (Arc::as_ptr(icon) as usize, *width, *height);
+        self.clock = self.clock.wrapping_add(1);
+        if let Some(entry) = self.entries.get_mut(&key) {
+            entry.stamp = self.clock;
+            return Some(entry.bitmap.clone());
+        }
+        let props = windows::Win32::Graphics::Direct2D::D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+        };
+        let pitch = bgra_upload_pitch(*width, *height, pixels.len())?;
+        // SAFETY: `pitch` validates the buffer length for these dimensions and
+        // `dc` is live for the duration of the caller's paint.
+        let bitmap = unsafe {
+            dc.CreateBitmap(
+                D2D_SIZE_U {
+                    width: *width,
+                    height: *height,
+                },
+                Some(pixels.as_ptr().cast()),
+                pitch,
+                &raw const props,
+            )
+        }
+        .ok()?;
+        let bytes = pixels.len();
+        if bytes <= WIDGET_ICON_BITMAP_CACHE_BYTES {
+            while self.entries.len() >= WIDGET_ICON_BITMAP_CACHE_ENTRIES
+                || self.bytes.saturating_add(bytes) > WIDGET_ICON_BITMAP_CACHE_BYTES
+            {
+                let Some(oldest) = self
+                    .entries
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.stamp)
+                    .map(|(key, _)| *key)
+                else {
+                    break;
+                };
+                if let Some(removed) = self.entries.remove(&oldest) {
+                    self.bytes = self.bytes.saturating_sub(removed.icon.2.len());
+                }
+            }
+            self.bytes = self.bytes.saturating_add(bytes);
+            self.entries.insert(
+                key,
+                WidgetIconBitmapEntry {
+                    stamp: self.clock,
+                    icon: Arc::clone(icon),
+                    bitmap: bitmap.clone(),
+                },
+            );
+        }
+        Some(bitmap)
+    }
+}
+
 pub struct DcompEngine {
     pub(crate) dirty: Rc<Cell<bool>>,
     pub(crate) root_alpha: Cell<Option<f32>>,
@@ -601,6 +706,8 @@ pub struct DcompEngine {
     pub(crate) tooltip_layouts: RefCell<TextCache<String, IDWriteTextLayout, 8>>,
     /// Cached OpenType `tnum` (tabular lining figures) typography, immutable for factory lifetime.
     pub(crate) tnum_typo: windows::Win32::Graphics::DirectWrite::IDWriteTypography,
+    /// Uploaded widget-icon bitmaps shared across chip repaints.
+    pub(crate) widget_icon_bitmaps: RefCell<WidgetIconBitmapCache>,
     /// Cached round-cap/round-join stroke style, immutable for D2D factory lifetime.
     pub(crate) round_stroke: ID2D1StrokeStyle,
     pub(crate) dcomp_device: IDCompositionDevice,

@@ -3554,22 +3554,12 @@ impl DcompEngine {
                     });
                     let mut drew_cover = false;
                     if let Some(decoded) = decoded_cover {
-                        let (bw, bh, pixels) = &*decoded;
-                        let props = windows::Win32::Graphics::Direct2D::D2D1_BITMAP_PROPERTIES {
-                            pixelFormat: D2D1_PIXEL_FORMAT {
-                                format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                            },
-                            dpiX: 96.0,
-                            dpiY: 96.0,
-                        };
-                        if let Some(pitch) = bgra_upload_pitch(*bw, *bh, pixels.len())
-                            && let Ok(bitmap) = dc.CreateBitmap(
-                                D2D_SIZE_U { width: *bw, height: *bh },
-                                Some(pixels.as_ptr().cast()),
-                                pitch,
-                                &raw const props,
-                            )
+                        // Same cover repainted (media tick / wave): reuse the
+                        // uploaded texture instead of re-uploading the pixels.
+                        if let Some(bitmap) = self
+                            .widget_icon_bitmaps
+                            .borrow_mut()
+                            .bitmap(dc, &decoded)
                         {
                             let mask: windows::Win32::Graphics::Direct2D::ID2D1Geometry = self
                                 .d2d_factory
