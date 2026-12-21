@@ -56,10 +56,13 @@ unsafe extern "system" {
     pub fn PdhCloseQuery(query: isize) -> u32;
 }
 
-/// Copies a PDH-owned NUL-terminated wide string (`szName`) into a Rust `String`.
-pub(crate) unsafe fn pdh_wide_string(text: *const u16) -> String {
+/// Copies a PDH-owned NUL-terminated wide string (`szName`) into `out`,
+/// reusing its capacity: instance names are stable across samples, so after
+/// the first pass this performs no allocation.
+pub(crate) unsafe fn pdh_wide_into(text: *const u16, out: &mut String) {
+    out.clear();
     if text.is_null() {
-        return String::new();
+        return;
     }
     // SAFETY: PDH supplies a valid NUL-terminated wide string for each formatted item.
     unsafe {
@@ -67,15 +70,15 @@ pub(crate) unsafe fn pdh_wide_string(text: *const u16) -> String {
         while len < 1024 && *text.add(len) != 0 {
             len += 1;
         }
-        String::from_utf16_lossy(std::slice::from_raw_parts(text, len))
+        out.extend(
+            char::decode_utf16(std::slice::from_raw_parts(text, len).iter().copied())
+                .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)),
+        );
     }
 }
 
-/// Group key for one GPU engine node, e.g. `0x00000000_0x0000F3A1_phys_0|3D`.
-///
-/// PDH instance names look like
-/// `pid_1234_luid_0x00000000_0x0000F3A1_phys_0_eng_0_engtype_3D`.
-pub fn gpu_engine_key(instance: &str) -> Option<String> {
+/// The `(luid, engine)` parts of a PDH GPU instance name, without allocating.
+fn gpu_engine_parts(instance: &str) -> Option<(&str, &str)> {
     const LUID: &str = "_luid_";
     const ENGINE: &str = "_engtype_";
     let luid_at = instance.find(LUID)? + LUID.len();
@@ -88,7 +91,15 @@ pub fn gpu_engine_key(instance: &str) -> Option<String> {
     if luid.is_empty() || luid.len() > 96 || engine.is_empty() || engine.len() > 64 {
         return None;
     }
-    Some(format!("{luid}|{engine}"))
+    Some((luid, engine))
+}
+
+/// Group key for one GPU engine node, e.g. `0x00000000_0x0000F3A1_phys_0|3D`.
+///
+/// PDH instance names look like
+/// `pid_1234_luid_0x00000000_0x0000F3A1_phys_0_eng_0_engtype_3D`.
+pub fn gpu_engine_key(instance: &str) -> Option<String> {
+    gpu_engine_parts(instance).map(|(luid, engine)| format!("{luid}|{engine}"))
 }
 
 /// Engine kind (e.g. `"3D"`, `"Video Decode"`) from a PDH instance name such as
@@ -141,6 +152,9 @@ pub struct PdhGpu {
     pub(crate) buffer: Vec<u64>,
     /// Whether the rate counter already holds a baseline collection.
     pub(crate) primed: bool,
+    /// Reused `(instance name, value)` buffer: PDH instance names are stable
+    /// across samples, so keeping the strings removes the per-sample churn.
+    pub(crate) items: Vec<(String, f64)>,
 }
 
 /// Wait between a new query's baseline collection and its first rated sample.
@@ -168,13 +182,14 @@ impl PdhGpu {
                 counter,
                 buffer: vec![0u64; 512],
                 primed: false,
+                items: Vec::new(),
             })
         }
     }
 
-    /// Collects the wildcard counter array into `(instance name, value)` pairs,
-    /// skipping instances PDH reports as "no data" / "not validated".
-    fn collect_items(&mut self) -> Option<Vec<(String, f64)>> {
+    /// Collects the wildcard counter array into the reused `(instance name, value)`
+    /// pairs, skipping instances PDH reports as "no data" / "not validated".
+    fn collect_items(&mut self) -> Option<&[(String, f64)]> {
         unsafe {
             if PdhCollectQueryData(self.query) != 0 {
                 return None;
@@ -209,50 +224,53 @@ impl PdhGpu {
                 self.buffer.as_ptr().cast::<PdhFmtItemW>(),
                 (count as usize).min(capacity),
             );
-            Some(
-                items
-                    .iter()
-                    .filter(|item| item.value.status <= 1 && item.value.value.is_finite())
-                    .map(|item| (pdh_wide_string(item.name), item.value.value.max(0.0)))
-                    .collect(),
-            )
+            let mut kept = 0;
+            for item in items
+                .iter()
+                .filter(|item| item.value.status <= 1 && item.value.value.is_finite())
+            {
+                if kept == self.items.len() {
+                    self.items.push((String::new(), 0.0));
+                }
+                let (name, value) = &mut self.items[kept];
+                pdh_wide_into(item.name, name);
+                *value = item.value.value.max(0.0);
+                kept += 1;
+            }
+            self.items.truncate(kept);
+            Some(&self.items)
         }
     }
 
     /// Collects one sample and returns the busiest engine load in percent (`0..=100`) together
     /// with the engine kind that produced it (e.g. `"3D"`; the localized `GpuEngine` label when unknown).
     pub(crate) fn read_max(&mut self) -> Option<(f64, String)> {
-        let items = self.collect_items();
         let mut best = 0.0f64;
         let mut best_engine = String::new();
-        if let Some(items) = &items {
-            // Keyed by luid+engine (one GPU engine node) with its engine label alongside.
-            let mut by_engine: HashMap<String, (f64, String)> = HashMap::new();
+        let mut has_items = false;
+        if let Some(items) = self.collect_items() {
+            has_items = !items.is_empty();
+            let mut best_label = None;
             for (name, value) in items {
                 let engine = gpu_engine_name(name);
                 // `>=` keeps an engine label even for an idle (0%) GPU, as the old flyout did.
                 if *value >= best {
                     best = *value;
-                    best_engine = engine.map_or_else(|| loc::t("GpuEngine"), str::to_owned);
-                }
-                if let (Some(key), Some(engine)) = (gpu_engine_key(name), engine) {
-                    let entry = by_engine.entry(key).or_insert((0.0, engine.to_owned()));
-                    entry.0 += *value;
+                    best_label = engine;
                 }
             }
+            best_engine = best_label.map_or_else(|| loc::t("GpuEngine"), str::to_owned);
             // reference reports the busiest engine of the busiest GPU: sum per engine node, then max.
-            if let Some((_, (value, engine))) = by_engine
-                .into_iter()
-                .max_by(|a, b| (a.1).0.total_cmp(&(b.1).0))
+            if let Some((value, engine)) = busiest_engine_node(items)
                 && value > best
             {
                 best = value;
-                best_engine = engine;
+                engine.clone_into(&mut best_engine);
             }
         }
 
         // A few systems expose only a single (non-wildcard) counter instance.
-        if items.as_ref().is_none_or(Vec::is_empty) {
+        if !has_items {
             let mut formatted = PdhFmtValue {
                 status: 0,
                 value: 0.0,
@@ -277,8 +295,37 @@ impl PdhGpu {
 
     /// One per-process sample: GPU utilization percent by process ID.
     pub(crate) fn read_per_process(&mut self) -> Option<HashMap<u32, f32>> {
-        self.collect_items().map(|items| gpu_per_process(&items))
+        self.collect_items().map(gpu_per_process)
     }
+}
+
+/// Sums GPU load per engine node (`luid` + engine) and returns the busiest
+/// node's total with its engine label. Allocation-free: nodes are few, so
+/// pairwise sums over the instance list are cheaper than a per-sample map.
+fn busiest_engine_node(items: &[(String, f64)]) -> Option<(f64, &str)> {
+    let mut best_sum = 0.0f64;
+    let mut best_engine = None;
+    for (index, (name, _)) in items.iter().enumerate() {
+        let Some((luid, engine)) = gpu_engine_parts(name) else {
+            continue;
+        };
+        if items[..index]
+            .iter()
+            .any(|(earlier, _)| gpu_engine_parts(earlier) == Some((luid, engine)))
+        {
+            continue;
+        }
+        let sum: f64 = items
+            .iter()
+            .filter(|(other, _)| gpu_engine_parts(other) == Some((luid, engine)))
+            .map(|(_, value)| value)
+            .sum();
+        if sum > best_sum {
+            best_sum = sum;
+            best_engine = Some(engine);
+        }
+    }
+    best_engine.map(|engine| (best_sum, engine))
 }
 
 impl Drop for PdhGpu {
@@ -923,3 +970,63 @@ fn sample_gpu_temp_inner(engine_out: Option<&mut String>) -> Option<(u32, Option
 // ============================================================================================
 // Weather forecast & media seek (`weather_forecast` / `media_seek(secs)`).
 // ============================================================================================
+
+#[cfg(test)]
+mod engine_node_tests {
+    use super::*;
+
+    fn item(name: &str, value: f64) -> (String, f64) {
+        (name.to_owned(), value)
+    }
+
+    #[test]
+    fn busiest_engine_node_sums_instances_per_node() {
+        let items = vec![
+            item("pid_1_luid_0xA_phys_0_eng_0_engtype_3D", 10.0),
+            item("pid_2_luid_0xA_phys_0_eng_0_engtype_3D", 15.0),
+            item("pid_1_luid_0xA_phys_0_eng_1_engtype_Copy", 20.0),
+        ];
+        assert_eq!(busiest_engine_node(&items), Some((25.0, "3D")));
+    }
+
+    #[test]
+    fn busiest_engine_node_ignores_non_gpu_instances() {
+        let items = vec![
+            item("_Total", 99.0),
+            item("pid_1_luid_0xB_phys_0_eng_0_engtype_VideoDecode", 5.0),
+        ];
+        assert_eq!(busiest_engine_node(&items), Some((5.0, "VideoDecode")));
+        assert_eq!(busiest_engine_node(&[]), None);
+    }
+
+    #[test]
+    fn pdh_wide_into_reuses_the_existing_capacity() {
+        let wide: Vec<u16> = "pid_1_luid_0xA_engtype_3D"
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        let mut out = String::new();
+        // SAFETY: `wide` is NUL-terminated and outlives the call.
+        unsafe { pdh_wide_into(wide.as_ptr(), &mut out) };
+        let ptr = out.as_ptr();
+        let capacity = out.capacity();
+        assert_eq!(out, "pid_1_luid_0xA_engtype_3D");
+        // SAFETY: same buffer, second pass must write in place.
+        unsafe { pdh_wide_into(wide.as_ptr(), &mut out) };
+        assert_eq!(out.as_ptr(), ptr);
+        assert_eq!(out.capacity(), capacity);
+        assert_eq!(out, "pid_1_luid_0xA_engtype_3D");
+    }
+
+    #[test]
+    fn pdh_wide_into_handles_null_and_invalid_utf16() {
+        let mut out = String::from("stale");
+        // SAFETY: a null pointer is explicitly allowed.
+        unsafe { pdh_wide_into(std::ptr::null(), &mut out) };
+        assert_eq!(out, "");
+        let wide = [0x0041u16, 0xD800, 0x0042, 0];
+        // SAFETY: NUL-terminated buffer with one lone surrogate.
+        unsafe { pdh_wide_into(wide.as_ptr(), &mut out) };
+        assert_eq!(out, "A\u{FFFD}B");
+    }
+}
