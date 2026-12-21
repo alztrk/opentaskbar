@@ -2740,6 +2740,7 @@ impl DcompEngine {
                     place,
                     condition,
                     today_range,
+                    style,
                     ..
                 } => {
                     if !*available {
@@ -2768,7 +2769,38 @@ impl DcompEngine {
                         .unwrap_or('\u{E753}');
                         let mut glyph_buf = [0; 4];
                         let glyph: &str = glyph.encode_utf8(&mut glyph_buf);
-                        if !*icon_only && chrome == ChipChrome::Bare && width_dips >= 180.0 {
+                        if let Some(style_data) = style.as_deref()
+                            && !style_data.appearance.is_original()
+                        {
+                            super::weather::paint_weather_styled_chip(
+                                dc,
+                                style_data,
+                                *kind,
+                                glyph,
+                                temp,
+                                place,
+                                condition,
+                                width_dips,
+                                height_dips,
+                                dark_sky,
+                                &p_brush,
+                                &s_brush,
+                                &tr_brush,
+                                &fmt_15_b_l,
+                                &fmt_13_b_l,
+                                &fmt_11_b_l,
+                                &fmt_11_l,
+                                &fmt_10_b_l,
+                                &fmt_10_l,
+                                &fmt_10_b_c,
+                                &fmt_10_c,
+                                &fmt_9_l,
+                                &draw_glyph,
+                                &draw_vdiv,
+                                &measure_text_w,
+                                &draw_text,
+                            )?;
+                        } else if !*icon_only && chrome == ChipChrome::Bare && width_dips >= 180.0 {
                             // Minimized Dynamic Island single-row layout: colored icon + bold temp
                             // + single-line city/condition on the left, Hi/Lo range right-aligned.
                             draw_glyph(
@@ -5903,6 +5935,7 @@ fn dock_weather_width_accommodates_localized_labels_and_temperature_range() {
         place: "苏州".into(),
         condition: "局部多云".into(),
         today_range: Some("12°C / -3°C".into()),
+        style: None,
     };
     let measure = |text: &str, _size: f32, _bold: bool| match text {
         "6°C" => 32.0,

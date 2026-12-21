@@ -189,19 +189,36 @@ pub(crate) struct WidgetPreviews {
     original: DockSettings,
     expanded: DockSettings,
     dark: bool,
+    theme_generation: u64,
     scale: f32,
     fit: f32,
     chips: RefCell<HashMap<&'static str, Rc<PreviewChip>>>,
 }
 
+impl WidgetPreviews {
+    fn matches(
+        &self,
+        settings: &DockSettings,
+        dark: bool,
+        theme_generation: u64,
+        scale: f32,
+    ) -> bool {
+        self.dark == dark
+            && self.theme_generation == theme_generation
+            && self.scale == scale
+            && &self.original == settings
+    }
+}
+
 impl SettingsView {
     pub(crate) fn sync_widget_previews(&mut self, gallery: bool, dark: bool, window: &mut Window) {
         let scale = window.scale_factor();
+        let theme_generation = opentaskbar_design::theme::ThemeManager::generation();
         if gallery
             && self
                 .widget_previews
                 .as_ref()
-                .is_some_and(|p| p.dark == dark && p.scale == scale && p.original == self.settings)
+                .is_some_and(|p| p.matches(&self.settings, dark, theme_generation, scale))
         {
             return;
         }
@@ -219,6 +236,7 @@ impl SettingsView {
                 original: self.settings.clone(),
                 expanded: expanded_settings(&self.settings),
                 dark,
+                theme_generation,
                 scale,
                 fit: opentaskbar_design::widget_fit_scale(
                     opentaskbar_ui::layout::size_profile(&self.settings).shelf,
@@ -229,31 +247,68 @@ impl SettingsView {
     }
 
     pub(crate) fn render_widget_preview(&self, id: &'static str) -> AnyElement {
+        self.render_chip_preview(id, id, None)
+    }
+
+    pub(super) fn render_weather_appearance_preview(
+        &self,
+        cache_key: &'static str,
+        appearance: opentaskbar_core::settings::WeatherAppearance,
+    ) -> AnyElement {
+        self.render_chip_preview("weather", cache_key, Some(appearance))
+    }
+
+    fn render_chip_preview(
+        &self,
+        id: &'static str,
+        cache_key: &'static str,
+        weather_appearance: Option<opentaskbar_core::settings::WeatherAppearance>,
+    ) -> AnyElement {
         let Some(previews) = self.widget_previews.clone() else {
             return div().into_any_element();
         };
         let chip = previews
             .chips
             .borrow_mut()
-            .entry(id)
+            .entry(cache_key)
             .or_insert_with(|| {
-                let settings = &previews.expanded;
-                let profile = opentaskbar_ui::layout::size_profile(settings);
-                let (spec, data) = preview_spec(&self.widget_runtime, id, settings, previews.dark);
-                let base = self
-                    .widget_runtime
-                    .widget_width_dips_for_density(id, settings, 1.0);
-                let width = preview_width_for_spec(&spec, base, settings, 1.0);
+                let mut chip_settings = previews.expanded.clone();
+                if let Some(choice) = weather_appearance {
+                    chip_settings.weather_appearance = choice;
+                }
+                let profile = opentaskbar_ui::layout::size_profile(&chip_settings);
+                let (mut spec, data) =
+                    preview_spec(&self.widget_runtime, id, &chip_settings, previews.dark);
+                if weather_appearance.is_some()
+                    && let WidgetChipSpec::Weather {
+                        style: Some(style_data),
+                        ..
+                    } = &mut spec
+                {
+                    style_data.mini = true;
+                }
+                let base =
+                    self.widget_runtime
+                        .widget_width_dips_for_density(id, &chip_settings, 1.0);
+                let width = preview_width_for_spec(&spec, base, &chip_settings, 1.0);
                 Rc::new(PreviewChip {
                     spec,
                     data,
                     width,
-                    height: profile.cell / previews.fit,
+                    height: if weather_appearance.is_some() {
+                        38.0
+                    } else {
+                        profile.cell / previews.fit
+                    },
                     image: OnceCell::new(),
                 })
             })
             .clone();
-        let fit = previews.fit;
+        let fit = if weather_appearance.is_some() {
+            0.78
+        } else {
+            previews.fit
+        };
         let width = chip.width * fit;
         let height = chip.height * fit;
         gpui::canvas(
@@ -484,15 +539,26 @@ fn with_preview_fixtures(
             place,
             condition,
             today_range,
+            style,
             ..
         } if !*available => {
+            let unit = widgets::weather_unit(settings);
             *available = true;
             *icon_color = pal.warning;
             *kind = opentaskbar_widgets_ui::WeatherKind::Clear;
-            "22°".clone_into(temp);
+            *temp = widgets::telemetry::format_temperature(22.0, unit);
             "Ankara".clone_into(place);
             *condition = loc::t("WeatherClear");
-            *today_range = Some("18° / 24°".to_owned());
+            *today_range = Some(match unit {
+                opentaskbar_core::settings::TemperatureUnit::Fahrenheit => "75° / 57°".to_owned(),
+                _ => "24° / 14°".to_owned(),
+            });
+            *style = opentaskbar_widgets_ui::weather_style::sample_weather_style_data(
+                settings.weather_appearance,
+                settings.weather_detail_mode,
+                unit,
+                false,
+            );
         }
         WidgetChipSpec::BatteryLiquid {
             present,
@@ -1032,6 +1098,7 @@ mod tests {
             place: "苏州".into(),
             condition: "局部地区多云".into(),
             today_range: None,
+            style: None,
         };
         let density = opentaskbar_core::settings::widget_density_for(&settings, "weather");
         let width = preview_width_for_spec(&spec, 196.0, &settings, density);
@@ -1165,6 +1232,61 @@ mod tests {
                     (width - expected_w).abs() < f32::EPSILON,
                     "{id} {mode:?} preview width: {width}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn weather_preview_cache_tracks_appearance_detail_unit_theme_and_scale() {
+        use opentaskbar_core::settings::{TemperatureUnit, WeatherAppearance, WeatherDetailMode};
+
+        let mut settings = DockSettings::default();
+        let cache = WidgetPreviews {
+            original: settings.clone(),
+            expanded: expanded_settings(&settings),
+            dark: true,
+            theme_generation: 7,
+            scale: 1.0,
+            fit: 1.0,
+            chips: RefCell::new(HashMap::new()),
+        };
+        assert!(cache.matches(&settings, true, 7, 1.0));
+        assert!(!cache.matches(&settings, false, 7, 1.0));
+        assert!(!cache.matches(&settings, true, 8, 1.0));
+        assert!(!cache.matches(&settings, true, 7, 1.5));
+
+        let runtime = preview_runtime(&settings);
+        for appearance in WeatherAppearance::ALL {
+            settings.weather_appearance = appearance;
+            assert_eq!(
+                cache.matches(&settings, true, 7, 1.0),
+                appearance == WeatherAppearance::Original
+            );
+            for detail in WeatherDetailMode::ALL {
+                settings.weather_detail_mode = detail;
+                settings.weather_unit = TemperatureUnit::Fahrenheit;
+                let (spec, _) =
+                    preview_spec(&runtime, "weather", &expanded_settings(&settings), true);
+                match spec {
+                    WidgetChipSpec::Weather {
+                        available,
+                        temp,
+                        style,
+                        ..
+                    } => {
+                        assert!(available);
+                        assert!(temp.ends_with("°F"), "expected Fahrenheit temp, got {temp}");
+                        if appearance.is_original() {
+                            assert!(style.is_none());
+                        } else {
+                            let s = style.expect("styled preview fixture");
+                            assert_eq!(s.appearance, appearance);
+                            assert_eq!(s.detail, detail);
+                            assert_eq!(s.hourly.len(), 3);
+                        }
+                    }
+                    other => panic!("expected Weather chip spec, got {other:?}"),
+                }
             }
         }
     }

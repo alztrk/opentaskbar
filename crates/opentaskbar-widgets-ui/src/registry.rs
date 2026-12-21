@@ -1255,6 +1255,10 @@ pub fn weather_icon_only(settings: &DockSettings) -> bool {
 
 /// Resolve the icon-only switch independently of the shared widget density.
 pub fn weather_width_dips_for(settings: &DockSettings) -> f32 {
+    let appearance = settings.weather_appearance.resolved();
+    if !appearance.is_original() {
+        return opentaskbar_ui::weather_style::weather_styled_base_width(appearance, false);
+    }
     if weather_icon_only(settings) {
         90.0
     } else {
@@ -1295,6 +1299,11 @@ pub fn weather_width_for_content(
     else {
         return base_width;
     };
+    if let Some(styled_width) =
+        opentaskbar_ui::weather_style::weather_styled_width_dips(spec, base_width, &measure)
+    {
+        return styled_width;
+    }
     if !available {
         return base_width
             .max(36.0 + measure(condition, scaled_role_size(TypeRole::ChipSecondary), false));

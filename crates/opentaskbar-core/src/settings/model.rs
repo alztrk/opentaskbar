@@ -1462,6 +1462,10 @@ pub struct DockSettings {
     pub wireless_device_aliases: BTreeMap<String, String>,
     pub wireless_battery_listen_only: bool,
     pub weather_unit: TemperatureUnit,
+    #[serde(default)]
+    pub weather_appearance: WeatherAppearance,
+    #[serde(default)]
+    pub weather_detail_mode: WeatherDetailMode,
     pub mirror_main_dock: bool,
     /// Pins and their order are retained by physical display identity when docks are independent.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -1703,6 +1707,8 @@ impl Default for DockSettings {
             wireless_device_aliases: BTreeMap::new(),
             wireless_battery_listen_only: false,
             weather_unit: TemperatureUnit::Celsius,
+            weather_appearance: WeatherAppearance::Original,
+            weather_detail_mode: WeatherDetailMode::City,
             mirror_main_dock: true,
             monitor_dock_pins: BTreeMap::new(),
             monitor_dock_profiles: BTreeMap::new(),

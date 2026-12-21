@@ -390,6 +390,8 @@ pub enum WidgetChipSpec {
         place: String,
         condition: String,
         today_range: Option<String>,
+        /// Present only for opt-in redesigned appearances; `None` keeps the original chip intact.
+        style: Option<Box<crate::weather_style::WeatherChipStyleData>>,
     },
     /// ECB reference exchange rate with its quote pair and optional publication change.
     Currency {

@@ -13,6 +13,7 @@ mod github_activity;
 mod helpers;
 mod preview;
 mod stock_market;
+mod weather_appearance;
 
 pub use self::ai_drawer::*;
 pub use self::analytics_drawer::*;
@@ -25,3 +26,4 @@ pub use self::github_activity::*;
 pub use self::helpers::*;
 pub use self::preview::*;
 pub use self::stock_market::*;
+pub use self::weather_appearance::*;
