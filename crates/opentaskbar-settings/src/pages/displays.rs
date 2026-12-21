@@ -1973,6 +1973,61 @@ impl SettingsView {
                         opacity_control,
                         SettingRowLayout::Inline,
                     ));
+                    let mut effective = self.settings.clone();
+                    effective.focus_mode = false;
+                    let global_active: Vec<_> = widgets::active_widgets(&effective)
+                        .into_iter()
+                        .map(|widget| widget.id)
+                        .collect();
+                    effective.apply_monitor_dock_profile(&sel_device);
+                    let active = widgets::active_widgets(&effective);
+                    for widget in widgets::catalog_widgets().filter(|widget| {
+                        active.iter().any(|item| item.id == widget.id)
+                            || global_active.contains(&widget.id)
+                            || self.settings.installed_widgets.iter().any(|id| {
+                                opentaskbar_core::dynamic_island::same_widget_id(id, widget.id)
+                            })
+                    }) {
+                        let id = widget.id;
+                        let checked = active.iter().any(|item| item.id == id);
+                        let device = sel_device.clone();
+                        let control = self.bool_switch_with_state(
+                            format!("display-widget-{id}"),
+                            t,
+                            true,
+                            BoolSwitchBinding::Custom {
+                                checked,
+                                on_toggle: Rc::new(move |this, _win, cx| {
+                                    let mut scoped = this.settings.clone();
+                                    scoped.apply_monitor_dock_profile(&device);
+                                    scoped.focus_mode = false;
+                                    let mut selected: Vec<String> =
+                                        widgets::active_widgets(&scoped)
+                                            .into_iter()
+                                            .map(|item| item.id.to_owned())
+                                            .collect();
+                                    if checked {
+                                        selected.retain(|item| item != id);
+                                    } else {
+                                        selected.push(id.to_owned());
+                                    }
+                                    this.settings.monitor_dock_profile_mut(&device).widgets =
+                                        Some(selected);
+                                    this.auto_save(cx);
+                                }),
+                            },
+                            cx,
+                        );
+                        selected_rows.push(self.setting_row(
+                            None,
+                            t,
+                            None,
+                            widgets::widget_name(id),
+                            None,
+                            control,
+                            SettingRowLayout::Inline,
+                        ));
+                    }
                 }
             }
             let scale_pct = (self.settings.display_dock_scale(&sel_device) * 100.0).round() as i32;
