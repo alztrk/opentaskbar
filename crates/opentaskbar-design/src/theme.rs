@@ -38,7 +38,7 @@ use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 
 use opentaskbar_core::settings::{AppTheme, DockSettings, SurfaceBackground};
 use serde_json::Value;
@@ -1203,8 +1203,48 @@ pub fn read<R>(f: impl FnOnce(&ThemeReader<'_>) -> R) -> R {
     }
 }
 
-fn subscribers() -> &'static Mutex<Vec<Sender<ThemeChangedEvent>>> {
-    static SUBSCRIBERS: Mutex<Vec<Sender<ThemeChangedEvent>>> = Mutex::new(Vec::new());
+/// One subscriber's coalescing mailbox: only the latest event is kept and a
+/// single wake token announces it, so a slow consumer cannot grow memory.
+struct Subscriber {
+    latest: Arc<Mutex<Option<ThemeChangedEvent>>>,
+    wake: SyncSender<()>,
+}
+
+/// Receiving end of [`ThemeManager::subscribe`]. Events coalesce: after a slow
+/// consumer wakes up it sees the latest state, not every intermediate one.
+pub struct ThemeEvents {
+    latest: Arc<Mutex<Option<ThemeChangedEvent>>>,
+    wake: Receiver<()>,
+}
+
+impl ThemeEvents {
+    fn take_latest(&self) -> Option<ThemeChangedEvent> {
+        self.latest
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+    }
+
+    /// The latest pending event, if any.
+    pub fn try_recv(&self) -> Option<ThemeChangedEvent> {
+        while self.wake.try_recv().is_ok() {}
+        self.take_latest()
+    }
+
+    /// Blocks until an event is pending and returns the latest one; `None`
+    /// once every sender is gone.
+    pub fn recv(&self) -> Option<ThemeChangedEvent> {
+        loop {
+            self.wake.recv().ok()?;
+            if let Some(event) = self.take_latest() {
+                return Some(event);
+            }
+        }
+    }
+}
+
+fn subscribers() -> &'static Mutex<Vec<Subscriber>> {
+    static SUBSCRIBERS: Mutex<Vec<Subscriber>> = Mutex::new(Vec::new());
     &SUBSCRIBERS
 }
 
@@ -1216,7 +1256,14 @@ fn notify(state: &ThemeState, surface: Option<SurfaceKind>) {
         generation: state.generation,
     };
     let mut subs = subscribers().lock().unwrap_or_else(|p| p.into_inner());
-    subs.retain(|tx| tx.send(event.clone()).is_ok());
+    subs.retain(|sub| {
+        *sub.latest
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(event.clone());
+        // A full wake channel already has a token pending, which covers this
+        // event too; only a dropped receiver prunes the subscriber.
+        !matches!(sub.wake.try_send(()), Err(TrySendError::Disconnected(())))
+    });
 }
 
 /// Coherent answers to the theme questions consumers ask within one frame.
@@ -1240,13 +1287,21 @@ pub struct ThemeManager;
 
 impl ThemeManager {
     /// Subscribes to rebuilt-theme notifications; dropped receivers are pruned automatically.
-    pub fn subscribe() -> Receiver<ThemeChangedEvent> {
-        let (tx, rx) = mpsc::channel();
+    /// Each subscriber keeps only the latest pending event.
+    pub fn subscribe() -> ThemeEvents {
+        let latest = Arc::new(Mutex::new(None));
+        let (wake, receiver) = mpsc::sync_channel(1);
         subscribers()
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .push(tx);
-        rx
+            .push(Subscriber {
+                latest: Arc::clone(&latest),
+                wake,
+            });
+        ThemeEvents {
+            latest,
+            wake: receiver,
+        }
     }
 
     pub fn effective_theme() -> AppTheme {

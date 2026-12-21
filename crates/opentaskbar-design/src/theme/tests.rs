@@ -166,10 +166,23 @@ fn live_preview_emits_events_and_settings_opacity_is_clamped() {
         ThemeManager::get_surface(SurfaceKind::Menu).background,
         SurfaceBackground::Solid
     );
-    assert!(rx.try_recv().is_ok());
+    assert!(rx.try_recv().is_some());
     assert!(ThemeManager::set_surface_opacity(f64::NAN).is_err());
     assert!(ThemeManager::set_settings_opacity(0.2).is_err());
     assert!(ThemeManager::set_border(SurfaceKind::Widget, 13.0, None).is_err());
+}
+
+#[test]
+fn theme_events_coalesce_to_the_latest_generation() {
+    let _guard = theme_test_guard();
+    ThemeManager::apply(AppTheme::Dark, None);
+    let rx = ThemeManager::subscribe();
+    assert!(ThemeManager::set_surface(SurfaceKind::Menu, SurfaceBackground::Glass, 0.7).is_ok());
+    assert!(ThemeManager::set_surface(SurfaceKind::Menu, SurfaceBackground::Solid, 0.8).is_ok());
+    let latest = rx.try_recv().expect("a pending event");
+    assert_eq!(latest.generation, ThemeManager::generation());
+    assert_eq!(latest.surface, Some(SurfaceKind::Menu));
+    assert!(rx.try_recv().is_none(), "older events were coalesced away");
 }
 
 #[test]
