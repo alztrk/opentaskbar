@@ -2096,7 +2096,9 @@ version = "0.3.6-stable"
 dependencies = [
  "serde",
  "serde_json",
+ "unicode-bidi",
  "unicode-normalization",
+ "unicode-segmentation",
  "windows-sys",
 ]
 

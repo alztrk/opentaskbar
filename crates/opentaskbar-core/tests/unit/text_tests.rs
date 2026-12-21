@@ -106,4 +106,13 @@ fn grapheme_segmentation_handles_indic_conjuncts_zwj_and_flags() {
         strip_unsafe_bidi_controls("a\u{202E}b\u{200E}c\u{200F}d\u{061C}"),
         "ab\u{200E}c\u{200F}d\u{061C}"
     );
+    // Strict UAX #29 (Unicode 18.0.0) vs editing tailoring separation:
+    // Devanagari ka + virama + ssa is standard GB9c (1 cluster in both).
+    assert_eq!(grapheme_boundaries_standard(ksha), vec![0, ksha.len()]);
+    // Tamil/Sinhala linkers (U+0BCD/U+0DCA) are outside standard InCB=Linker,
+    // so standard splits before the second consonant while editing tailoring keeps 1 cluster.
+    assert!(grapheme_boundaries_standard(ta_conj).len() > 2);
+    assert_eq!(grapheme_boundaries(ta_conj), vec![0, ta_conj.len()]);
+    assert!(grapheme_boundaries_standard(si_zwj).len() > 2);
+    assert_eq!(grapheme_boundaries(si_zwj), vec![0, si_zwj.len()]);
 }

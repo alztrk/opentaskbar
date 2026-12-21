@@ -297,47 +297,19 @@ const RTL_SCRIPTS: &[&str] = &[
     "adlm", "arab", "hebr", "mand", "nkoo", "rohg", "samr", "syrc", "thaa", "yezi",
 ];
 
-/// Strong LTR letter excluding combining non-spacing marks (`Other_Alphabetic` NSM).
+/// Strong LTR character per Unicode `Bidi_Class == L` (`unicode-bidi`, Unicode 16.0.0).
+#[inline]
 fn is_ltr_strong(ch: char) -> bool {
-    ch.is_alphabetic()
-        && !matches!(
-            ch as u32,
-            0x0345 | 0x0591..=0x05C7 | 0x0610..=0x061A | 0x064B..=0x065F | 0x0670
-        )
+    matches!(unicode_bidi::bidi_class(ch), unicode_bidi::BidiClass::L)
 }
 
-/// Strong right-to-left characters from scripts supported by DirectWrite/Unicode.
+/// Strong RTL character per Unicode `Bidi_Class == R | AL` (`unicode-bidi`, Unicode 16.0.0).
+#[inline]
 fn is_rtl_strong(ch: char) -> bool {
-    let code = ch as u32;
     matches!(
-        code,
-        0x05BE | 0x05C0 | 0x05C3 | 0x05C6 | 0x05F3 | 0x05F4 // Hebrew strong punct
-            | 0x0860..=0x086F // Syriac Supplement
-            | 0x10A00..=0x10A5F // Kharoshthi
-    ) || (ch.is_alphabetic()
-        && matches!(
-            code,
-            0x0590..=0x05FF // Hebrew
-            | 0x0600..=0x06FF // Arabic
-            | 0x0700..=0x074F // Syriac
-            | 0x0750..=0x077F // Arabic Supplement
-            | 0x0780..=0x07BF // Thaana
-            | 0x07C0..=0x07FF // NKo
-            | 0x0800..=0x083F // Samaritan
-            | 0x0840..=0x085F // Mandaic
-            | 0x0870..=0x089F // Arabic Extended-B
-            | 0x08A0..=0x08FF // Arabic Extended-A
-            | 0xFB1D..=0xFDFF // Hebrew/Arabic presentation forms
-            | 0xFE70..=0xFEFF // Arabic presentation forms-B
-            | 0x10840..=0x1085F // Imperial Aramaic
-            | 0x10900..=0x1091F // Phoenician
-            | 0x10A60..=0x10A7F // Old South Arabian
-            | 0x10D00..=0x10D3F // Hanifi Rohingya
-            | 0x10E80..=0x10EBF // Yezidi
-            | 0x10F70..=0x10FAF // Old Uyghur
-            | 0x1E900..=0x1E95F // Adlam
-            | 0x1EE00..=0x1EEFF // Arabic Mathematical Alphabetic Symbols
-        ))
+        unicode_bidi::bidi_class(ch),
+        unicode_bidi::BidiClass::R | unicode_bidi::BidiClass::AL
+    )
 }
 
 /// Single atomic word packing `(locale_index: u8) | ((is_rtl: u8) << 8)` so
