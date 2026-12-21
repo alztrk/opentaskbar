@@ -1,5 +1,5 @@
-//! Unsigned multilingual MSI installer (base `en-US` plus 13 embedded
-//! language transforms in `_Storages`) using pinned WiX.
+//! Unsigned multilingual MSI installer (base `en-US` plus one embedded
+//! language transform per WiX localization file) using pinned WiX.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -573,23 +573,27 @@ fn license_rtf(text: &str) -> String {
     format!("{{\\rtf1\\ansi\\deff0{{\\fonttbl{{\\f0 Calibri;}}}}\\f0\\fs20 {escaped}}}")
 }
 
-pub(super) fn cultures(root: &Path) -> Result<Vec<String>, String> {
+/// Installer cultures are the WiX localization files, independently of the
+/// in-app catalogs: the app can ship a language WiX has no culture for
+/// (Cantonese is installed as `zh-HK`), and one app language can have several
+/// installer scripts (Serbian Cyrillic and Latin).
+pub(crate) fn cultures(root: &Path) -> Result<Vec<String>, String> {
     let mut names = Vec::new();
-    for entry in fs::read_dir(root.join("crates/opentaskbar-core/locales"))
-        .map_err(|error| error.to_string())?
+    for entry in
+        fs::read_dir(root.join("packaging/msi/localization")).map_err(|error| error.to_string())?
     {
         let path = entry.map_err(|error| error.to_string())?.path();
-        if path.extension().and_then(|value| value.to_str()) == Some("json") {
+        if path.extension().and_then(|value| value.to_str()) == Some("wxl") {
             let name = path
                 .file_stem()
                 .and_then(|value| value.to_str())
-                .ok_or("invalid locale filename")?;
+                .ok_or("invalid WiX localization filename")?;
             names.push(name.to_owned());
         }
     }
     names.sort();
-    if names.len() != 15 || !names.iter().any(|name| name == "en-US") {
-        return Err("expected 15 locale catalogs including en-US".to_owned());
+    if !names.iter().any(|name| name == "en-US") {
+        return Err("the WiX localization set must include en-US".to_owned());
     }
     Ok(names)
 }
@@ -621,9 +625,12 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     let (version, channel) = crate::version::parse_tag(tag).ok_or("invalid release tag")?;
     let options = super::parse(&build_args)?;
     let arch = &options.arch;
+    let root = crate::repo_root();
+    let cultures = cultures(&root)?;
     println!(
-        "Unsigned multilingual MSI: {} (13 embedded transforms)",
-        super::msi_name(arch)
+        "Unsigned multilingual MSI: {} ({} embedded transforms)",
+        super::msi_name(arch),
+        cultures.len().saturating_sub(1)
     );
     if options.dry_run {
         return Ok(());
@@ -632,9 +639,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         return Err("MSI packaging requires Windows".to_owned());
     }
     crate::version::run(Some(tag)).map_err(|errors| errors.join("\n"))?;
-    let root = crate::repo_root();
     let commit = super::source_commit(&root)?;
-    let cultures = cultures(&root)?;
     let payload = root.join(format!("artifacts/release/OpenTaskbar-{arch}.exe"));
     super::validate(&payload, if arch == "x64" { 0x8664 } else { 0x014c })?;
     let wix = resolve_wix(&root, install)?;

@@ -18,8 +18,31 @@
 use opentaskbar_core::i18n;
 
 const LANGS: &[&str] = &[
-    "de-DE", "en-US", "es-ES", "fr-FR", "it-IT", "ja-JP", "ko-KR", "nl-NL", "pl-PL", "pt-BR",
-    "ru-RU", "tr-TR", "uk-UA", "zh-CN", "zh-TW",
+    "ar",
+    "bg-BG",
+    "de-DE",
+    "en-US",
+    "es-ES",
+    "fr-FR",
+    "hi-IN",
+    "id-ID",
+    "it-IT",
+    "ja-JP",
+    "ko-KR",
+    "nl-NL",
+    "pl-PL",
+    "pt-BR",
+    "ru-RU",
+    "si-LK",
+    "sr-Cyrl-RS",
+    "sr-Latn-RS",
+    "sv-SE",
+    "ta-LK",
+    "tr-TR",
+    "uk-UA",
+    "yue-Hant-HK",
+    "zh-CN",
+    "zh-TW",
 ];
 
 const AI_KEYS: &[&str] = &[
@@ -153,7 +176,7 @@ fn every_new_feature_label_exists_in_every_locale() {
 fn formatted_labels_keep_their_placeholders_replaceable() {
     for tag in LANGS {
         let formatted = i18n::tr(tag, "PrayerRemaining").replace("{0}", "15");
-        // All 15 tags are valid, so the localized template must be substituted.
+        // Every listed tag is valid, so the localized template must be substituted.
         assert!(formatted.contains("15"), "{tag}: {formatted}");
         assert!(!formatted.contains("{0}"), "{tag}: {formatted}");
     }

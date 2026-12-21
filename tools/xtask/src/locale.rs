@@ -1,4 +1,4 @@
-//! Locale key-parity gate over the 15 embedded Rust catalogs.
+//! Locale key-parity gate over the 25 embedded Rust catalogs.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -8,10 +8,43 @@ use serde_json::Value;
 
 use crate::repo_root;
 
-const LANGS: [&str; 15] = [
-    "de-DE", "en-US", "es-ES", "fr-FR", "it-IT", "ja-JP", "ko-KR", "nl-NL", "pl-PL", "pt-BR",
-    "ru-RU", "tr-TR", "uk-UA", "zh-CN", "zh-TW",
+const LANGS: [&str; 25] = [
+    "ar",
+    "bg-BG",
+    "de-DE",
+    "en-US",
+    "es-ES",
+    "fr-FR",
+    "hi-IN",
+    "id-ID",
+    "it-IT",
+    "ja-JP",
+    "ko-KR",
+    "nl-NL",
+    "pl-PL",
+    "pt-BR",
+    "ru-RU",
+    "si-LK",
+    "sr-Cyrl-RS",
+    "sr-Latn-RS",
+    "sv-SE",
+    "ta-LK",
+    "tr-TR",
+    "uk-UA",
+    "yue-Hant-HK",
+    "zh-CN",
+    "zh-TW",
 ];
+
+/// Number of embedded UI catalogs the localization gate validates.
+pub(crate) fn language_count() -> usize {
+    LANGS.len()
+}
+
+/// App catalogs whose platform resource tag differs from the in-app BCP 47 tag.
+/// Cantonese is only offered by the app; Windows and the Store declare Hong
+/// Kong Traditional Chinese (`zh-HK`) instead of the non-platform `yue` tag.
+const MSIX_ALIASES: &[(&str, &str)] = &[("yue-Hant-HK", "zh-hk")];
 const REQUIRED: &[&str] = &[
     "HudNumLockOn",
     "HudNumLockOff",
@@ -624,7 +657,7 @@ const HIGH_VISIBILITY: &[&str] = &[
 /// Bounded legacy debt: en-US-identical values that are still acceptable in
 /// each translated catalog (units, placeholders, format examples, product names).
 // Mirrored in `crates/opentaskbar-core/tests/i18n_parity.rs`; keep both in sync.
-const ENGLISH_IDENTICAL_BUDGET: [(&str, usize); 14] = [
+const ENGLISH_IDENTICAL_BUDGET: [(&str, usize); 24] = [
     // The month/day weekday pattern matches en-US where only the abbreviation is shown.
     ("de-DE", 107),
     ("es-ES", 84),
@@ -640,6 +673,16 @@ const ENGLISH_IDENTICAL_BUDGET: [(&str, usize); 14] = [
     ("uk-UA", 53),
     ("zh-CN", 50),
     ("zh-TW", 45),
+    ("ar", 71),
+    ("bg-BG", 103),
+    ("hi-IN", 72),
+    ("id-ID", 120),
+    ("si-LK", 104),
+    ("sr-Cyrl-RS", 63),
+    ("sr-Latn-RS", 77),
+    ("sv-SE", 130),
+    ("ta-LK", 72),
+    ("yue-Hant-HK", 75),
 ];
 
 /// Nested catalog: category → key → value.
@@ -876,13 +919,34 @@ fn validate_msix_languages(root: &Path) -> Result<(), String> {
             embedded.insert(name.to_ascii_lowercase());
         }
     }
-    let expected = LANGS
+    let expected = {
+        let mut expected = BTreeSet::new();
+        for language in LANGS {
+            let tag = MSIX_ALIASES
+                .iter()
+                .find(|(catalog, _)| catalog.eq_ignore_ascii_case(language))
+                .map_or(language, |(_, platform)| *platform);
+            if !expected.insert(tag.to_ascii_lowercase()) {
+                return Err(format!("MSIX language mapped twice: {tag}"));
+            }
+        }
+        expected
+    };
+    let embedded_declared = embedded
         .iter()
-        .map(|language| language.to_ascii_lowercase())
+        .map(|tag| {
+            MSIX_ALIASES
+                .iter()
+                .find(|(catalog, _)| catalog.eq_ignore_ascii_case(tag))
+                .map_or_else(
+                    || tag.clone(),
+                    |(_, platform)| platform.to_ascii_lowercase(),
+                )
+        })
         .collect::<BTreeSet<_>>();
-    if declared != expected || embedded != expected {
+    if declared != expected || embedded_declared != expected {
         return Err(format!(
-            "MSIX and embedded locale mismatch: declared={declared:?}, embedded={embedded:?}"
+            "MSIX and embedded locale mismatch: declared={declared:?}, embedded={embedded:?}, expected={expected:?}"
         ));
     }
     Ok(())
@@ -949,6 +1013,9 @@ pub fn run() -> Result<String, Vec<String>> {
             if let (Some(value), Some(english)) =
                 (catalog_get(catalog, &path), catalog_get(rust_en, &path))
                 && value == english
+                // A value made only of placeholders and separators ("{0} · {1}")
+                // has no translatable text; only real words must differ.
+                && english.chars().any(char::is_alphabetic)
             {
                 failures.push(format!(
                     "{lang} high-visibility key {key} regressed to the en-US text"

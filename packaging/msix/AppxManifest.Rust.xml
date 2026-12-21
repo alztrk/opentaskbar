@@ -25,12 +25,17 @@
     <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
   </Dependencies>
 
-  <!-- All 15 catalogs shipped by crates/opentaskbar-core/locales. -->
+  <!-- Every catalog shipped by crates/opentaskbar-core/locales. Cantonese
+       (yue-Hant-HK) is declared as zh-HK, the Windows-supported resource tag. -->
   <Resources>
+    <Resource Language="ar" />
+    <Resource Language="bg-bg" />
     <Resource Language="de-de" />
     <Resource Language="en-us" />
     <Resource Language="es-es" />
     <Resource Language="fr-fr" />
+    <Resource Language="hi-in" />
+    <Resource Language="id-id" />
     <Resource Language="it-it" />
     <Resource Language="ja-jp" />
     <Resource Language="ko-kr" />
@@ -38,8 +43,14 @@
     <Resource Language="pl-pl" />
     <Resource Language="pt-br" />
     <Resource Language="ru-ru" />
+    <Resource Language="si-lk" />
+    <Resource Language="sr-cyrl-rs" />
+    <Resource Language="sr-latn-rs" />
+    <Resource Language="sv-se" />
+    <Resource Language="ta-lk" />
     <Resource Language="tr-tr" />
     <Resource Language="uk-ua" />
+    <Resource Language="zh-hk" />
     <Resource Language="zh-cn" />
     <Resource Language="zh-tw" />
   </Resources>

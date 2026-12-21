@@ -383,9 +383,12 @@ pub fn run(
             .map(str::trim)
             .filter(|v| !v.is_empty())
             .collect();
-        if lang_list.len() != 15 {
+        let expected_languages = crate::release::installer::cultures(&crate::repo_root())
+            .map_err(|error| vec![error])?
+            .len();
+        if lang_list.len() != expected_languages {
             return Err(vec![format!(
-                "MSI {} PID_TEMPLATE lists {} languages ({template}); expected 15.",
+                "MSI {} PID_TEMPLATE lists {} languages ({template}); expected {expected_languages}.",
                 msi.display(),
                 lang_list.len()
             )]);
@@ -631,6 +634,10 @@ mod tests {
                 path.display()
             );
         }
-        assert_eq!(files, 15, "expected 15 MSI localization files");
+        // The original 15 cultures must not disappear; new languages only add files.
+        assert!(
+            files >= 15,
+            "expected at least 15 MSI localization files, found {files}"
+        );
     }
 }

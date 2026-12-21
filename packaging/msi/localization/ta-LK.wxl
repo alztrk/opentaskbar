@@ -1,0 +1,7 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<WixLocalization xmlns="http://wixtoolset.org/schemas/v4/wxl" Culture="ta-LK">
+  <String Id="ProductLanguage" Value="2121" />
+  <String Id="DowngradeError" Value="OpenTaskbar இன் புதிய பதிப்பு ஏற்கனவே நிறுவப்பட்டுள்ளது." />
+  <String Id="PerUserOnlyError" Value="OpenTaskbar தற்போதைய பயனருக்கு மட்டுமே நிறுவப்படும். ALLUSERS விருப்பத்தை நீக்கி நிறுவியை மீண்டும் இயக்கவும்." />
+  <String Id="LaunchAfterInstall" Value="OpenTaskbar ஐ இயக்கு" />
+</WixLocalization>

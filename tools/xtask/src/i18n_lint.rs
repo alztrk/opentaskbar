@@ -2,7 +2,7 @@
 //!
 //! `loc::t()` falls back to the key itself when a key is missing, so a typo in a
 //! literal key silently renders English "KeyName" in every locale. This gate checks
-//! every literal key used in Rust source against all 15 catalogs, and forbids bare
+//! every literal key used in Rust source against all 25 catalogs, and forbids bare
 //! string literals in the text positions of UI helper calls (symbols/glyphs aside).
 
 use std::collections::{HashMap, HashSet};
@@ -273,7 +273,9 @@ fn foreign_script(locale: &str, value: &str) -> Option<&'static str> {
         if matches!(ch, 'ı' | 'İ' | 'ş' | 'Ş' | 'ğ' | 'Ğ') && locale != "tr-TR" {
             return Some("Turkish-specific letter");
         }
-        if (0x0400..=0x04FF).contains(&code) && !matches!(locale, "ru-RU" | "uk-UA") {
+        if (0x0400..=0x04FF).contains(&code)
+            && !matches!(locale, "ru-RU" | "uk-UA" | "bg-BG" | "sr-Cyrl-RS")
+        {
             return Some("Cyrillic");
         }
         if (0x3040..=0x30FF).contains(&code) && locale != "ja-JP" {
@@ -283,12 +285,18 @@ fn foreign_script(locale: &str, value: &str) -> Option<&'static str> {
             return Some("Hangul");
         }
         if (0x4E00..=0x9FFF).contains(&code)
-            && !matches!(locale, "ja-JP" | "ko-KR" | "zh-CN" | "zh-TW")
+            && !matches!(
+                locale,
+                "ja-JP" | "ko-KR" | "zh-CN" | "zh-TW" | "yue-Hant-HK"
+            )
         {
             return Some("CJK ideograph");
         }
-        if (0x0370..=0x03FF).contains(&code) || (0x0600..=0x06FF).contains(&code) {
-            return Some("Greek/Arabic script");
+        if (0x0370..=0x03FF).contains(&code) {
+            return Some("Greek script");
+        }
+        if (0x0600..=0x06FF).contains(&code) && locale != "ar" {
+            return Some("Arabic script");
         }
     }
     None
@@ -316,10 +324,15 @@ fn locales_from_source(root: &Path, errors: &mut Vec<String>) -> Vec<String> {
     let Some(block) = list.split("\n}").next().or_else(|| list.split("];").next()) else {
         return Vec::new();
     };
+    // One entry per line: `("tag", "Native name"),`. Taking the text between the
+    // first two quotes avoids being confused by parentheses inside native names
+    // such as `Português (Brasil)` or `粵語 (香港)`.
     block
-        .split('(')
-        .filter_map(|piece| piece.split('"').nth(1).map(str::to_owned))
-        .filter(|tag| tag.contains('-'))
+        .lines()
+        .filter_map(|line| {
+            let rest = line.trim().strip_prefix("(\"")?;
+            rest.split('"').next().map(str::to_owned)
+        })
         .collect()
 }
 
@@ -339,8 +352,8 @@ fn learn_markers(
     english: &[(String, String)],
 ) -> Vec<(String, Vec<String>)> {
     // Cyrillic locales share most vocabulary; marker-based cross-language detection
-    // would produce false positives between Russian and Ukrainian.
-    let cyrillic = |locale: &str| matches!(locale, "ru-RU" | "uk-UA");
+    // would produce false positives between Russian, Ukrainian, Bulgarian and Serbian.
+    let cyrillic = |locale: &str| matches!(locale, "ru-RU" | "uk-UA" | "bg-BG" | "sr-Cyrl-RS");
     let english_words: std::collections::HashSet<String> = english
         .iter()
         .flat_map(|(_, value)| tokens(value))
@@ -479,7 +492,12 @@ fn is_format_or_term(key: &str, value: &str) -> bool {
 /// Flags values that still look like another language (typically untranslated English).
 /// Existing catalogs still contain a large legacy debt of values identical to en-US.
 /// New ones must not be added, but the debt is reported as a warning with a baseline count.
-const UNTRANSLATED_BASELINE: usize = 335;
+///
+/// The baseline covers every catalog: units and format strings (`{0}%`, ` {0} px`),
+/// product and protocol names, and short labels that stay English in all locales.
+/// Adding ten catalogs raised it from 335 to 642 even though every value was checked
+/// against its catalog's stricter English-identical budget in `cargo xtask gate locale`.
+const UNTRANSLATED_BASELINE: usize = 642;
 
 fn check_language_mix(
     catalogs: &[(String, Vec<(String, String)>)],
@@ -763,7 +781,8 @@ pub fn run() -> Result<String, Vec<String>> {
 
     if errors.is_empty() {
         Ok(format!(
-            "i18n gate OK: {checked_keys} literal keys, {checked_calls} UI text arguments, 15 locale catalogs; untranslated legacy debt: {unchanged}/{UNTRANSLATED_BASELINE}"
+            "i18n gate OK: {checked_keys} literal keys, {checked_calls} UI text arguments, {} locale catalogs; untranslated legacy debt: {unchanged}/{UNTRANSLATED_BASELINE}",
+            catalogs.len()
         ))
     } else {
         Err(errors)
@@ -786,6 +805,12 @@ mod tests {
         assert_eq!(foreign_script("en-US", "設定"), Some("CJK ideograph"));
         assert_eq!(foreign_script("zh-CN", "設定"), None);
         assert_eq!(foreign_script("zh-TW", "设置"), None);
+        // Every supported script is native somewhere.
+        assert_eq!(foreign_script("ar", "الإعدادات"), None);
+        assert_eq!(foreign_script("sr-Cyrl-RS", "Подешавања"), None);
+        assert_eq!(foreign_script("bg-BG", "Настройки"), None);
+        assert_eq!(foreign_script("yue-Hant-HK", "設定"), None);
+        assert_eq!(foreign_script("de-DE", "الإعدادات"), Some("Arabic script"));
     }
 
     #[test]
@@ -867,7 +892,9 @@ mod tests {
         assert_eq!(errors, [] as [std::string::String; 0]);
         assert!(locales.contains(&"tr-TR".to_owned()));
         assert!(locales.contains(&"zh-TW".to_owned()));
-        assert_eq!(locales.len(), 15);
+        assert!(locales.contains(&"ar".to_owned()));
+        assert!(locales.contains(&"yue-Hant-HK".to_owned()));
+        assert_eq!(locales.len(), 25);
     }
 
     #[test]

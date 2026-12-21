@@ -250,7 +250,7 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
         "technicalArtifactsNote": "Retained as a CI artifact (90-day retention), not published as release assets. The package-manager descriptors are deterministically regenerable from checksums.txt and the tag via `cargo xtask release manifests --tag <tag>`.",
         "rustPort": {
             "manifest": "Cargo.toml", "crateVersion": env!("CARGO_PKG_VERSION"),
-            "locales": 15, "keyParity": true,
+            "locales": crate::locale::language_count(), "keyParity": true,
             "watchdog": { "embedded": true, "architectureValidatedBy": "crates/opentaskbar-shell/build.rs",
                 "runtimeExtraction": "shared app-data directory for crash recovery" }
         },

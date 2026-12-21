@@ -1,4 +1,4 @@
-//! §C3 locale-contract tests: all 15 embedded catalogs must expose exactly the
+//! §C3 locale-contract tests: all 25 embedded catalogs must expose exactly the
 //! same key set, including the new feature keys consumed by the Rust port.
 //! This is the CI-visible half of the key-parity
 //! check; `cargo xtask gate locale` performs the same check over source JSON
@@ -19,8 +19,31 @@
 use opentaskbar_core::i18n::{self, DEFAULT_LANGUAGE};
 
 const LANGS: &[&str] = &[
-    "de-DE", "en-US", "es-ES", "fr-FR", "it-IT", "ja-JP", "ko-KR", "nl-NL", "pl-PL", "pt-BR",
-    "ru-RU", "tr-TR", "uk-UA", "zh-CN", "zh-TW",
+    "ar",
+    "bg-BG",
+    "de-DE",
+    "en-US",
+    "es-ES",
+    "fr-FR",
+    "hi-IN",
+    "id-ID",
+    "it-IT",
+    "ja-JP",
+    "ko-KR",
+    "nl-NL",
+    "pl-PL",
+    "pt-BR",
+    "ru-RU",
+    "si-LK",
+    "sr-Cyrl-RS",
+    "sr-Latn-RS",
+    "sv-SE",
+    "ta-LK",
+    "tr-TR",
+    "uk-UA",
+    "yue-Hant-HK",
+    "zh-CN",
+    "zh-TW",
 ];
 
 const C3_NEW_KEYS: &[&str] = &[
@@ -425,8 +448,8 @@ const C3_NEW_KEYS: &[&str] = &[
 ];
 
 #[test]
-fn fifteen_languages_are_supported() {
-    assert_eq!(LANGS.len(), 15);
+fn every_catalog_is_supported() {
+    assert_eq!(LANGS.len(), 25);
     for tag in LANGS {
         assert!(i18n::is_supported(tag), "{tag} is not supported");
         assert!(i18n::key_count(tag) > 0, "{tag} has an empty catalog");
@@ -623,6 +646,16 @@ const ENGLISH_IDENTICAL_BUDGET: &[(&str, usize)] = &[
     ("uk-UA", 53),
     ("zh-CN", 50),
     ("zh-TW", 45),
+    ("ar", 71),
+    ("bg-BG", 103),
+    ("hi-IN", 72),
+    ("id-ID", 120),
+    ("si-LK", 104),
+    ("sr-Cyrl-RS", 63),
+    ("sr-Latn-RS", 77),
+    ("sv-SE", 130),
+    ("ta-LK", 72),
+    ("yue-Hant-HK", 75),
 ];
 
 #[test]
@@ -632,9 +665,14 @@ fn high_visibility_labels_stay_translated_in_every_language() {
             continue;
         }
         for key in TRANSLATED_EVERYWHERE {
+            let english = i18n::tr(DEFAULT_LANGUAGE, key);
+            // Format-only values such as "{0} · {1}" have no text to translate.
+            if !english.chars().any(char::is_alphabetic) {
+                continue;
+            }
             assert_ne!(
                 i18n::tr(tag, key),
-                i18n::tr(DEFAULT_LANGUAGE, key),
+                english,
                 "{tag}/{key} regressed to the en-US text",
             );
         }

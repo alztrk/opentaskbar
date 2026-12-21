@@ -1,8 +1,8 @@
 use super::*;
 
 #[test]
-fn all_fifteen_catalogs_are_embedded() {
-    assert_eq!(LANGUAGES.len(), 15);
+fn all_catalogs_are_embedded() {
+    assert_eq!(LANGUAGES.len(), 25);
     for (tag, _) in LANGUAGES {
         assert!(is_supported(tag), "{tag} missing");
         assert!(!tr(tag, "Settings").is_empty(), "{tag} has no Settings key");
@@ -10,8 +10,8 @@ fn all_fifteen_catalogs_are_embedded() {
 }
 
 #[test]
-fn taiwan_uses_a_traditional_chinese_catalog_and_windows_language_id() {
-    let _guard = LanguageGuard;
+fn taiwan_keeps_traditional_mandarin_and_hong_kong_uses_cantonese() {
+    let _guard = LanguageGuard::new();
     assert!(is_supported("zh-TW"));
     assert_eq!(display_name("zh-TW"), "中文(台灣)");
     assert_eq!(tr("zh-TW", "Settings"), "設定");
@@ -20,11 +20,91 @@ fn taiwan_uses_a_traditional_chinese_catalog_and_windows_language_id() {
     assert_eq!(language(), "zh-TW");
     assert_eq!(t("Settings"), "設定");
     assert_eq!(language_for_langid(0x0404), "zh-TW");
-    assert_eq!(language_for_langid(0x0c04), "zh-TW");
-    assert_eq!(language_for_langid(0x1404), "zh-TW");
+    assert_eq!(language_for_langid(0x0c04), "yue-Hant-HK");
+    assert_eq!(language_for_langid(0x1404), "yue-Hant-HK");
     assert_eq!(language_for_langid(0x0804), "zh-CN");
     assert_eq!(language_for_langid(0x1004), "zh-CN");
     assert_eq!(language_for_langid(0x0004), "zh-CN");
+}
+
+#[test]
+fn regional_and_script_variants_reuse_the_right_catalog() {
+    for (requested, expected) in [
+        ("ar-EG", "ar"),
+        ("ar-SA", "ar"),
+        ("ar-LY", "ar"),
+        ("ar-TN", "ar"),
+        ("en-GB", "en-US"),
+        ("en-CA", "en-US"),
+        ("en-SG", "en-US"),
+        ("en-IN", "en-US"),
+        ("es-MX", "es-ES"),
+        ("es-AR", "es-ES"),
+        ("es-CO", "es-ES"),
+        ("es-CR", "es-ES"),
+        ("pt-PT", "pt-BR"),
+        ("de-AT", "de-DE"),
+        ("fr-CA", "fr-FR"),
+        ("zh-SG", "zh-CN"),
+        ("zh-Hans", "zh-CN"),
+        ("zh-Hant", "zh-TW"),
+        ("zh-HK", "yue-Hant-HK"),
+        ("yue-Hant-HK", "yue-Hant-HK"),
+        ("ta-IN", "ta-LK"),
+        ("ta-LK", "ta-LK"),
+        ("sr-RS", "sr-Cyrl-RS"),
+        ("sr-Cyrl-RS", "sr-Cyrl-RS"),
+        ("sr-Latn-RS", "sr-Latn-RS"),
+        ("hi", "hi-IN"),
+        ("sv", "sv-SE"),
+        ("bg", "bg-BG"),
+        ("si", "si-LK"),
+        ("id", "id-ID"),
+        ("de_AT", "de-DE"),
+    ] {
+        assert!(is_supported(requested), "{requested} is not supported");
+        assert_eq!(
+            display_name(requested),
+            display_name(expected),
+            "{requested}"
+        );
+        assert_eq!(keys(requested), keys(expected), "{requested} catalog");
+    }
+    assert!(!is_supported("xx-YY"));
+    assert_eq!(key_count("xx-YY"), 0);
+}
+
+#[test]
+fn direction_follows_locale_script_and_text() {
+    assert_eq!(direction_for("ar"), Direction::Rtl);
+    assert_eq!(direction_for("ar-EG"), Direction::Rtl);
+    assert_eq!(direction_for("he-IL"), Direction::Rtl);
+    assert_eq!(direction_for("fa-IR"), Direction::Rtl);
+    assert_eq!(direction_for("ur-PK"), Direction::Rtl);
+    assert_eq!(direction_for("az-Arab"), Direction::Rtl);
+    assert_eq!(direction_for("en-US"), Direction::Ltr);
+    assert_eq!(direction_for("sr-Latn-RS"), Direction::Ltr);
+    assert_eq!(direction_for("zh-TW"), Direction::Ltr);
+    assert_eq!(direction_for("hi-IN"), Direction::Ltr);
+    assert!(Direction::Rtl.is_rtl());
+    assert!(!Direction::Rtl.start_is_left());
+    assert!(Direction::Ltr.start_is_left());
+    assert_eq!(Direction::for_text("مرحبا OpenTaskbar"), Direction::Rtl);
+    assert_eq!(Direction::for_text("OpenTaskbar مرحبا"), Direction::Ltr);
+    assert_eq!(Direction::for_text("1234 !?"), Direction::Ltr);
+    assert_eq!(Direction::for_text("\u{200F}1234"), Direction::Rtl);
+    assert_eq!(Direction::for_text("\u{200E}مرحبا"), Direction::Ltr);
+}
+
+#[test]
+fn switching_language_updates_the_cached_direction() {
+    let _guard = LanguageGuard::new();
+    assert!(set_language("ar-EG"));
+    assert_eq!(language(), "ar");
+    assert_eq!(direction(), Direction::Rtl);
+    assert!(set_language("en-GB"));
+    assert_eq!(language(), "en-US");
+    assert_eq!(direction(), Direction::Ltr);
 }
 
 #[test]
@@ -48,9 +128,21 @@ fn fallback_goes_to_english_for_a_missing_key() {
     assert_eq!(tr("tr-TR", "Settings"), "Ayarlar");
 }
 
-/// Restores the default language even when an assertion fails, so a language-mutating
-/// test cannot leak state into other tests running in the same process.
-struct LanguageGuard;
+/// Serializes tests that mutate the process-wide active language, and restores
+/// the default even when an assertion fails.
+struct LanguageGuard(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+impl LanguageGuard {
+    fn new() -> Self {
+        static LANGUAGE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        Self(
+            LANGUAGE_LOCK
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+}
+
 impl Drop for LanguageGuard {
     fn drop(&mut self) {
         let _ = set_language(DEFAULT_LANGUAGE);
@@ -83,8 +175,18 @@ fn substitution_does_not_rescan_inserted_arguments() {
 }
 
 #[test]
+fn rtl_formatting_isolates_arguments_but_ltr_does_not() {
+    let rtl = t_fmt_culture("ar", "StockMarketSourceTime", &["12:30", "NASDAQ"]);
+    assert!(rtl.contains("\u{2068}12:30\u{2069}"), "{rtl}");
+    assert!(rtl.contains("\u{2068}NASDAQ\u{2069}"), "{rtl}");
+    let ltr = t_fmt_culture("en-US", "StockMarketSourceTime", &["12:30", "NASDAQ"]);
+    assert!(!ltr.contains('\u{2068}'), "{ltr}");
+    assert!(ltr.contains("12:30") && ltr.contains("NASDAQ"), "{ltr}");
+}
+
+#[test]
 fn set_language_normalizes_and_rejects_unknown_tags() {
-    let _guard = LanguageGuard;
+    let _guard = LanguageGuard::new();
     assert!(set_language("TR-tr"));
     assert_eq!(language(), "tr-TR");
     assert!(!set_language("xx-YY"));

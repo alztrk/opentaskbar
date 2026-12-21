@@ -1,9 +1,10 @@
 # OpenTaskbar MSI authoring
 
 `OpenTaskbar.wxs` is built with WiX 5.0.2 as an unsigned, multilingual per-user
-installer. `cargo xtask release msi` builds the English base package, creates 13
-language transforms, embeds them in `_Storages`, and updates the summary language
-template. `cargo xtask gate msi` re-validates the finished package.
+installer. `cargo xtask release msi` builds the English base package, creates one
+language transform per file in `localization/`, embeds them in `_Storages`, and
+updates the summary language template. `cargo xtask gate msi` re-validates the
+finished package.
 
 ## Design invariants
 
@@ -71,7 +72,7 @@ cargo xtask gate msi --msi-path artifacts/msi-rust/OpenTaskbar-x64.msi --archite
 ```
 
 The gate runs `wix msi validate` without `-sice` suppression, checks the
-`Upgrade` and `InstallExecuteSequence` tables, verifies the 15-language
+`Upgrade` and `InstallExecuteSequence` tables, verifies the language
 inventory, and performs a silent install/uninstall into a custom folder.
 Because WiX refuses to open a package whose summary lists multiple languages
 (WIX0309), the ICE step validates a temporary copy whose template is reduced to
