@@ -852,7 +852,11 @@ pub fn loopback_get(authority: &str, path: &str) -> Option<String> {
     if !head.starts_with("HTTP/1.") || !head.lines().next()?.contains(" 200 ") {
         return None;
     }
-    Some(String::from_utf8_lossy(&body[split + 4..]).into_owned())
+    let payload = body.split_off(split + 4);
+    Some(match String::from_utf8(payload) {
+        Ok(text) => text,
+        Err(error) => String::from_utf8_lossy(error.as_bytes()).into_owned(),
+    })
 }
 
 #[cfg(test)]
