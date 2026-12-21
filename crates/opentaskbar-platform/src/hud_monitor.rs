@@ -15,7 +15,8 @@
 //!   right after a kind is switched on.
 //! - Expensive probes are throttled: brightness (DDC/CI) keeps a fast 2.5 s cadence only
 //!   for a short window after a change and backs off to 30 s otherwise (60 s back-off on
-//!   monitors that do not answer); network interfaces are polled every 2 s.
+//!   monitors that do not answer); network interfaces are probed on `NotifyIpInterfaceChange`
+//!   events with a 30 s safety-net poll (2 s while notifications are unavailable).
 //!
 //! The flags come from the typed `DockSettings::hud_*_enabled` accessors through
 //! [`HudFlags::from_settings`]; callers that already have flags use
@@ -46,6 +47,8 @@ const BRIGHTNESS_ACTIVE_HOLD: Duration = Duration::from_secs(30);
 const BRIGHTNESS_FAILURE_BACKOFF: Duration = Duration::from_secs(60);
 /// `GetIfTable2` allocates a table per call; keep it off the hot path.
 const NETWORK_POLL_INTERVAL: Duration = Duration::from_millis(2000);
+/// Safety-net network poll while interface-change notifications are registered.
+const NETWORK_FALLBACK_INTERVAL: Duration = Duration::from_secs(30);
 /// Events produced in one tick are shown one after another; anything beyond this is dropped.
 const MAX_PENDING_EVENTS: usize = 4;
 /// Upper bound on tracked Bluetooth device keys.
@@ -201,6 +204,10 @@ pub struct HudMonitor {
     /// Generation of the last brightness probe result consumed by this monitor.
     brightness_seen_generation: u32,
     last_network_poll: Option<Instant>,
+    /// Whether IP Helper interface-change notifications drive the network probe.
+    network_notified: bool,
+    /// Last interface-change counter consumed by this monitor.
+    network_change_seen: u32,
     /// Generation of the last network probe result consumed by this monitor.
     network_seen_generation: u32,
     pending: VecDeque<HudEvent>,
@@ -281,12 +288,22 @@ impl HudMonitor {
             if self.last_network_poll.is_none() {
                 // Fresh baseline: never consume a cached sample from before (re-)enabling.
                 self.network_seen_generation = probe::network_generation();
+                self.network_change_seen = probe::change_count();
+                self.network_notified = probe::register();
             }
             // Consume a finished probe first: a lock + clone, never `GetIfTable2` on this thread.
             if let Some(result) = probe::take_network(&mut self.network_seen_generation) {
                 sample.network = result;
             }
-            if is_due(self.last_network_poll, NETWORK_POLL_INTERVAL, now) {
+            let changes = probe::change_count();
+            let changed = changes != self.network_change_seen;
+            self.network_change_seen = changes;
+            let interval = if self.network_notified {
+                NETWORK_FALLBACK_INTERVAL
+            } else {
+                NETWORK_POLL_INTERVAL
+            };
+            if changed || is_due(self.last_network_poll, interval, now) {
                 self.last_network_poll = Some(now);
                 probe::request_network();
             }
@@ -482,12 +499,18 @@ impl HudMonitor {
 /// probe can only delay a network sample by the one probe already in flight;
 /// both results are consumed on the next HUD tick anyway.
 mod probe {
+    use std::ffi::c_void;
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
     use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
     use std::time::Duration;
 
     use opentaskbar_core::threads::join_with_deadline;
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE, NotifyIpInterfaceChange,
+    };
+    use windows_sys::Win32::Networking::WinSock::AF_UNSPEC;
 
     use super::NetworkSample;
 
@@ -708,6 +731,47 @@ mod probe {
     /// Generation of the newest finished network probe.
     pub(super) fn network_generation() -> u32 {
         NETWORK_GENERATION.load(Ordering::Acquire)
+    }
+
+    /// Interface-change notifications since start. The system callback only bumps
+    /// this; the UI thread turns it into a probe request.
+    static CHANGES: AtomicU32 = AtomicU32::new(0);
+
+    /// Registers `NotifyIpInterfaceChange` once per process. Returns whether the
+    /// notifications are active; `false` keeps the fixed-interval polling fallback.
+    /// The registration lives for the process lifetime (one handle, never cancelled):
+    /// the callback only touches statics, so there is nothing to unregister.
+    pub(super) fn register() -> bool {
+        static REGISTERED: OnceLock<bool> = OnceLock::new();
+        *REGISTERED.get_or_init(|| {
+            let mut handle: HANDLE = std::ptr::null_mut();
+            // SAFETY: static callback with no captured state; `handle` is a valid out slot.
+            unsafe {
+                NotifyIpInterfaceChange(
+                    AF_UNSPEC,
+                    Some(interface_changed),
+                    std::ptr::null(),
+                    false,
+                    &mut handle,
+                ) == 0
+                    && !handle.is_null()
+            }
+        })
+    }
+
+    /// Number of interface-change notifications seen so far.
+    pub(super) fn change_count() -> u32 {
+        CHANGES.load(Ordering::Acquire)
+    }
+
+    /// `NotifyIpInterfaceChange` callback, run on a system thread: record the change
+    /// only (no allocation, no locks, no probe).
+    unsafe extern "system" fn interface_changed(
+        _context: *const c_void,
+        _row: *const MIB_IPINTERFACE_ROW,
+        _kind: MIB_NOTIFICATION_TYPE,
+    ) {
+        CHANGES.fetch_add(1, Ordering::AcqRel);
     }
 
     /// Returns the newest finished network probe when `seen` is stale.
