@@ -322,19 +322,24 @@ jobs:
           key: linux-xtask
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Native release and target CLI regression checks
+        shell: bash
         run: |
           cargo test --locked -p opentaskbar-xtask release::
           cargo test --locked -p opentaskbar-xtask target_dir::
-          cargo xtask release --help
-          cargo xtask release all --dry-run
-          cargo xtask release all --tag "$(cargo xtask release tag)" --dry-run
-          cargo xtask release clean --dry-run
-          cargo xtask target --help
-          cargo xtask target status
-          cargo xtask target clean --dry-run
+          # Build once so every direct invocation uses the current source and dependencies.
+          cargo build --locked -p opentaskbar-xtask
+          xtask=./artifacts/cargo/debug/opentaskbar-xtask
+          "$xtask" release --help
+          "$xtask" release all --dry-run
+          tag="$("$xtask" release tag)"
+          "$xtask" release all --tag "$tag" --dry-run
+          "$xtask" release clean --dry-run
+          "$xtask" target --help
+          "$xtask" target status
+          "$xtask" target clean --dry-run
       - run: cargo fmt --all -- --check
       - name: Repository source gates
-        run: cargo xtask gate source
+        run: ./artifacts/cargo/debug/opentaskbar-xtask gate source
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
         if: needs.changes.outputs.dependencies == 'true'
         with:
