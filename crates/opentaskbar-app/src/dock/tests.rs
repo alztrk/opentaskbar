@@ -2379,6 +2379,60 @@ fn settings_reload_syncs_widget_and_stack_visuals_before_sizing() {
     assert!(sync < resize && resize < bounds);
 }
 
+/// WIDGET-02/ALLOC-06: one refresh builds each widget's chip spec once and
+/// hands it to both the measured-width and the paint pass.
+#[test]
+fn widget_refresh_builds_each_chip_spec_once() {
+    let code = dock_production_sources();
+    let refresh = code.find("fn refresh_widgets(").expect("refresh");
+    let body = &code[refresh..];
+    let body = &body[..body.find("\n    fn ").unwrap_or(body.len())];
+    let pass = body
+        .find("let specs = self.chip_spec_pass();")
+        .expect("the refresh builds one spec pass");
+    let widths = body
+        .find("self.measured_widget_widths_with(Some(&specs))")
+        .expect("the width pass reuses the specs");
+    let paint = body
+        .find("self.paint_dock_widget_chip_with_spec(index, spec)")
+        .expect("the paint pass reuses the specs");
+    assert!(pass < widths && widths < paint);
+    assert_eq!(
+        body.matches("self.chip_spec_pass()").count(),
+        1,
+        "a refresh must not build a second spec pass"
+    );
+    assert!(
+        !body[pass..].contains("self.measured_widget_widths()"),
+        "the main refresh path must not measure through a second spec build"
+    );
+}
+
+/// WIDGET-02/ALLOC-06: the pass materializes every widget exactly once, and a
+/// later pass reflects a changed telemetry input instead of replaying a cache.
+#[test]
+fn chip_spec_pass_materializes_each_widget_once_and_tracks_inputs() {
+    let runtime = WidgetRuntime::default();
+    let settings = DockSettings::default();
+    let ids = ["clock", "weather", "stats"];
+    let mut built = Vec::new();
+    let first = visual::chip_specs_for_pass(ids, |id| {
+        built.push(id);
+        runtime.chip_spec(id, &settings, true)
+    });
+    assert_eq!(built, ids, "each widget is materialized exactly once");
+    assert_eq!(first.len(), ids.len());
+
+    runtime.weather.lock().expect("weather cache").temp_c = "42".to_owned();
+    let second =
+        visual::chip_specs_for_pass(["weather"], |id| runtime.chip_spec(id, &settings, true));
+    assert_ne!(
+        format!("{:?}", first[1]),
+        format!("{:?}", second[0]),
+        "a changed input must reach the next pass, not a stale cached spec"
+    );
+}
+
 #[test]
 fn scroll_chevrons_inset_the_content_clip_only_while_shown() {
     assert_eq!(scroll_chevron_insets(false, false), (0.0, 0.0));

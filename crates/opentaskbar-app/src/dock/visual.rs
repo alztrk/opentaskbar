@@ -1131,6 +1131,22 @@ impl DockState {
     /// Draws widget `index` if its content, size or interaction changed since
     /// its last surface. Returns `true` when it was redrawn.
     pub(crate) fn paint_dock_widget_chip(&mut self, index: usize) -> bool {
+        let Some(id) = self.widget_visuals.get(index).map(|wv| wv.id) else {
+            return false;
+        };
+        let spec = self
+            .widget_runtime
+            .chip_spec(id, &self.settings, self.is_dark);
+        self.paint_dock_widget_chip_with_spec(index, &spec)
+    }
+
+    /// [`Self::paint_dock_widget_chip`] with the chip spec already built by the
+    /// refresh pass, so measurement and painting share one spec per widget.
+    fn paint_dock_widget_chip_with_spec(
+        &mut self,
+        index: usize,
+        spec: &dcomp::WidgetChipSpec,
+    ) -> bool {
         let widget_h = self.size_profile().cell;
         let vertical = layout::is_vertical(effective_edge(&self.settings));
         let fit = self.widget_fit_scale();
@@ -1146,9 +1162,6 @@ impl DockState {
         } else {
             WidgetInteraction::Idle
         };
-        let spec = self
-            .widget_runtime
-            .chip_spec(id, &self.settings, self.is_dark);
         let mut mesh_changed = false;
         let width_dips = wv.width_dips;
         let visible = self.widget_anim_gate_open();
@@ -1189,7 +1202,7 @@ impl DockState {
         let redrawn = paint.repaint(
             &self.dcomp,
             &mut self.widget_visuals[index],
-            &spec,
+            spec,
             interaction,
             &mut self.widget_key_scratch,
         );
@@ -1285,51 +1298,58 @@ impl DockState {
 
     /// Live chip width before any ShrinkPriority overflow compaction.
     pub(crate) fn widget_full_width_for(&self, id: &str) -> f32 {
+        self.widget_full_width_for_spec(id, None)
+    }
+
+    /// [`Self::widget_full_width_for`] reusing an already-built chip spec. The
+    /// refresh pass measures and paints from one spec per widget; callers
+    /// without a spec (overflow routing, a widget-set rebuild) fall back to
+    /// building it here, only for the widgets whose width actually reads it.
+    fn widget_full_width_for_spec(&self, id: &str, spec: Option<&dcomp::WidgetChipSpec>) -> f32 {
         let width = self.widget_runtime.widget_width_dips_for_density(
             id,
             &self.settings,
             self.effective.widget_density(id),
         );
+        let measured_with_spec = |measure: &dyn Fn(&dcomp::WidgetChipSpec) -> f32| -> f32 {
+            match spec {
+                Some(spec) => measure(spec),
+                None => measure(
+                    &self
+                        .widget_runtime
+                        .chip_spec(id, &self.settings, self.is_dark),
+                ),
+            }
+        };
         let width = if widgets::LivePlatform::from_widget_id(id).is_some() {
-            let spec = self
-                .widget_runtime
-                .chip_spec(id, &self.settings, self.is_dark);
-            self.dcomp
-                .live_pill_width(&spec)
-                .map(|measured| (measured * self.effective.widget_density(id)).max(160.0))
-                .or_else(|| self.dcomp.dock_count_chip_width(&spec))
-                .unwrap_or(width)
+            measured_with_spec(&|spec| {
+                self.dcomp
+                    .live_pill_width(spec)
+                    .map(|measured| (measured * self.effective.widget_density(id)).max(160.0))
+                    .or_else(|| self.dcomp.dock_count_chip_width(spec))
+                    .unwrap_or(width)
+            })
         } else if id == "clock" {
-            self.clock_min_width_dips().unwrap_or(width)
+            measured_with_spec(&|spec| self.dcomp.dock_clock_min_width(spec).unwrap_or(width))
         } else if id == "weather" {
-            let spec = self
-                .widget_runtime
-                .chip_spec(id, &self.settings, self.is_dark);
-            self.dcomp.dock_weather_width(&spec, width)
+            measured_with_spec(&|spec| self.dcomp.dock_weather_width(spec, width))
         } else if matches!(
             widgets::registry::canonical_widget_id(id),
             "currency" | "crypto" | "stockmarket"
         ) {
-            let spec = self
-                .widget_runtime
-                .chip_spec(id, &self.settings, self.is_dark);
-            self.dcomp.dock_finance_width(&spec, width)
+            measured_with_spec(&|spec| self.dcomp.dock_finance_width(spec, width))
         } else if widgets::registry::canonical_widget_id(id) == "awake" {
             // Size the chip to its measured label so the switch trails the
             // text at the standard gap instead of the descriptor width,
             // which reserved room for the longest translation.
-            let spec = self
-                .widget_runtime
-                .chip_spec(id, &self.settings, self.is_dark);
-            self.dcomp
-                .dock_awake_width(&spec, width, self.size_profile().cell)
+            measured_with_spec(&|spec| {
+                self.dcomp
+                    .dock_awake_width(spec, width, self.size_profile().cell)
+            })
         } else if opentaskbar_ui::chip_spec::is_content_sized_count_widget(
             widgets::registry::canonical_widget_id(id),
         ) {
-            let spec = self
-                .widget_runtime
-                .chip_spec(id, &self.settings, self.is_dark);
-            self.dcomp.dock_count_chip_width(&spec).unwrap_or(width)
+            measured_with_spec(&|spec| self.dcomp.dock_count_chip_width(spec).unwrap_or(width))
         } else {
             width
         };
@@ -1341,6 +1361,11 @@ impl DockState {
             .widget_runtime
             .chip_spec("clock", &self.settings, self.is_dark);
         self.dcomp.dock_clock_min_width(&spec)
+    }
+
+    fn clock_min_width_from(&self, specs: &[dcomp::WidgetChipSpec]) -> Option<f32> {
+        let index = self.widget_visuals.iter().position(|wv| wv.id == "clock")?;
+        self.dcomp.dock_clock_min_width(specs.get(index)?)
     }
 
     /// Visible pill thickness for this monitor.
@@ -1366,15 +1391,35 @@ impl DockState {
     /// bias), before the dock falls back to scroll chevrons. Reuse the same
     /// text measurements to size the surfaces and detect reflow.
     pub(crate) fn measured_widget_widths(&mut self) -> Vec<(&'static str, f32)> {
+        self.measured_widget_widths_with(None)
+    }
+
+    /// One chip spec per widget for the current refresh pass. The width, paint
+    /// and awake passes all read from this instead of rebuilding the same spec
+    /// from unchanged runtime state.
+    fn chip_spec_pass(&self) -> Vec<dcomp::WidgetChipSpec> {
+        chip_specs_for_pass(self.widget_visuals.iter().map(|wv| wv.id), |id| {
+            self.widget_runtime
+                .chip_spec(id, &self.settings, self.is_dark)
+        })
+    }
+
+    fn measured_widget_widths_with(
+        &mut self,
+        specs: Option<&[dcomp::WidgetChipSpec]>,
+    ) -> Vec<(&'static str, f32)> {
         let vertical = layout::is_vertical(effective_edge(&self.settings));
         let mut full: Vec<_> = self
             .widget_visuals
             .iter()
-            .map(|wv| {
+            .enumerate()
+            .map(|(index, wv)| {
                 (
                     wv.id,
                     if vertical {
                         60.0
+                    } else if let Some(spec) = specs.and_then(|specs| specs.get(index)) {
+                        self.widget_full_width_for_spec(wv.id, Some(spec))
                     } else {
                         self.widget_full_width_for(wv.id)
                     },
@@ -1407,7 +1452,10 @@ impl DockState {
             }
             let shrinkable = widget_shrink_candidates(&self.settings, &full);
             let clock_min_width = if shrinkable.iter().any(|(id, _)| *id == "clock") {
-                self.clock_min_width_dips().unwrap_or(0.0)
+                match specs {
+                    Some(specs) => self.clock_min_width_from(specs).unwrap_or(0.0),
+                    None => self.clock_min_width_dips().unwrap_or(0.0),
+                }
             } else {
                 0.0
             };
@@ -1680,7 +1728,17 @@ impl DockState {
         let spec = self
             .widget_runtime
             .chip_spec(id, &self.settings, self.is_dark);
-        let Some(next_state) = opentaskbar_ui::chip_spec::AwakeVisualState::from_spec(&spec) else {
+        self.sync_awake_transition_with_spec(index, live_w, &spec)
+    }
+
+    /// [`Self::sync_awake_transition`] with the chip spec already built.
+    fn sync_awake_transition_with_spec(
+        &mut self,
+        index: usize,
+        live_w: f32,
+        spec: &dcomp::WidgetChipSpec,
+    ) -> (bool, bool) {
+        let Some(next_state) = opentaskbar_ui::chip_spec::AwakeVisualState::from_spec(spec) else {
             return (false, false);
         };
         let animate = self.awake_motion_enabled();
@@ -1775,7 +1833,10 @@ impl DockState {
             }
             return changed;
         }
-        let live_widths = self.measured_widget_widths();
+        // One spec per widget serves the measured-width, awake and paint passes
+        // below; each pass used to rebuild the same spec from unchanged state.
+        let specs = self.chip_spec_pass();
+        let live_widths = self.measured_widget_widths_with(Some(&specs));
         let mut changed = false;
         let mut width_changed = false;
         let mut awake_animating = false;
@@ -1795,9 +1856,13 @@ impl DockState {
             None
         };
         for (index, (id, live_w)) in live_widths.into_iter().enumerate() {
+            let spec = specs.get(index);
             let is_awake = widgets::registry::canonical_widget_id(id) == "awake";
             if is_awake {
-                let (animating, needs_bounds) = self.sync_awake_transition(index, live_w);
+                let (animating, needs_bounds) = match spec {
+                    Some(spec) => self.sync_awake_transition_with_spec(index, live_w, spec),
+                    None => self.sync_awake_transition(index, live_w),
+                };
                 awake_animating |= animating;
                 width_changed |= needs_bounds;
             } else {
@@ -1808,7 +1873,10 @@ impl DockState {
                     width_changed = true;
                 }
             }
-            changed |= self.paint_dock_widget_chip(index);
+            changed |= match spec {
+                Some(spec) => self.paint_dock_widget_chip_with_spec(index, spec),
+                None => self.paint_dock_widget_chip(index),
+            };
         }
         if width_changed || structure_changed {
             self.sync_window_bounds();
@@ -1834,6 +1902,16 @@ impl DockState {
         self.last_widget_refresh = Some(now);
         self.refresh_widgets()
     }
+}
+
+/// Materializes every widget's chip spec once, in widget order, for one
+/// refresh pass. Width measurement, Keep Awake transitions and painting then
+/// consume the stored specs instead of rebuilding them from unchanged state.
+pub(super) fn chip_specs_for_pass<'a>(
+    ids: impl IntoIterator<Item = &'a str>,
+    spec_for: impl FnMut(&'a str) -> dcomp::WidgetChipSpec,
+) -> Vec<dcomp::WidgetChipSpec> {
+    ids.into_iter().map(spec_for).collect()
 }
 
 /// Cadence of `TIMER_WIDGET_ANIM` for media and live pills.
