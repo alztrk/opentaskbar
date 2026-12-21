@@ -625,13 +625,14 @@ const HIGH_VISIBILITY: &[&str] = &[
 /// each translated catalog (units, placeholders, format examples, product names).
 // Mirrored in `crates/opentaskbar-core/tests/i18n_parity.rs`; keep both in sync.
 const ENGLISH_IDENTICAL_BUDGET: [(&str, usize); 14] = [
-    ("de-DE", 108),
+    // PowerModeTooltipFormat uses the same placeholders and separator across locales.
+    ("de-DE", 109),
     ("es-ES", 86),
-    ("fr-FR", 114),
-    ("it-IT", 107),
+    ("fr-FR", 115),
+    ("it-IT", 108),
     ("ja-JP", 62),
     ("ko-KR", 62),
-    ("nl-NL", 129),
+    ("nl-NL", 130),
     ("pl-PL", 86),
     ("pt-BR", 104),
     ("ru-RU", 53),

@@ -607,13 +607,14 @@ const TRANSLATED_EVERYWHERE: &[&str] = &[
 /// the count and fails the gate; adding a real translation only lowers it.
 // Mirrored in `tools/xtask/src/locale.rs`; keep both in sync.
 const ENGLISH_IDENTICAL_BUDGET: &[(&str, usize)] = &[
-    ("de-DE", 108),
+    // PowerModeTooltipFormat uses the same placeholders and separator across locales.
+    ("de-DE", 109),
     ("es-ES", 86),
-    ("fr-FR", 114),
-    ("it-IT", 107),
+    ("fr-FR", 115),
+    ("it-IT", 108),
     ("ja-JP", 62),
     ("ko-KR", 62),
-    ("nl-NL", 129),
+    ("nl-NL", 130),
     ("pl-PL", 86),
     ("pt-BR", 104),
     ("ru-RU", 53),
