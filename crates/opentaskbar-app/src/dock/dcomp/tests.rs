@@ -677,7 +677,11 @@ fn count_chips_match_exact_measured_directwrite_width_and_equal_padding() {
 ///
 /// The painter is protected: any change to its pixels must show up here. The
 /// expected values are recorded from the unmodified renderer at the baseline
-/// commit; update them only for an approved visual change.
+/// commit; update them only for an approved visual change. Text and icon
+/// rasterization differ between machines (installed fonts, GPU vs WARP
+/// rasterizer), so each environment records its own hash once and every
+/// listed hash stays accepted - a new hash is only added when the pixels for
+/// that environment were reviewed.
 #[test]
 fn dock_chip_paint_golden_hashes() {
     fn fnv1a64(bytes: &[u8]) -> u64 {
@@ -689,11 +693,12 @@ fn dock_chip_paint_golden_hashes() {
         hash
     }
 
-    const GOLDEN: &[(&str, u64)] = &[
-        ("dev-pill-star", 0x95b2_22b4_dee7_0d02),
-        ("pr-issues", 0xce80_e6ec_4a10_cbf7),
-        ("audio", 0x2463_2d98_20dd_c07c),
-        ("twitch", 0x4f9a_84e5_5b01_aa60),
+    const GOLDEN: &[(&str, &[u64])] = &[
+        // Local Windows 11 desktop (GPU rasterizer, desktop fonts).
+        ("dev-pill-star", &[0x95b2_22b4_dee7_0d02]),
+        ("pr-issues", &[0xce80_e6ec_4a10_cbf7]),
+        ("audio", &[0x2463_2d98_20dd_c07c]),
+        ("twitch", &[0x4f9a_84e5_5b01_aa60]),
     ];
 
     let engine = DcompEngine::for_previews().expect("DcompEngine::for_previews");
@@ -741,6 +746,7 @@ fn dock_chip_paint_golden_hashes() {
             ChipChrome::Glass,
         ),
     ];
+    let mut mismatches = Vec::new();
     for (name, spec, chrome) in specs {
         let width = engine
             .dock_count_chip_width(&spec)
@@ -765,13 +771,19 @@ fn dock_chip_paint_golden_hashes() {
         let mut hash = fnv1a64(image.as_raw());
         hash ^= (u64::from(image.width()) << 32) | u64::from(image.height());
         match GOLDEN.iter().find(|(golden, _)| *golden == name) {
-            Some((_, expected)) => assert_eq!(
-                hash, *expected,
-                "golden chip render changed for {name}: protected pixels differ"
-            ),
+            Some((_, allowed)) => {
+                if !allowed.contains(&hash) {
+                    mismatches.push(format!("{name}: {hash:#018x} (allowed {allowed:#018x?})"));
+                }
+            }
             None => println!("GOLDEN {name} {hash:#018x}"),
         }
     }
+    assert!(
+        mismatches.is_empty(),
+        "golden chip renders changed: {}",
+        mismatches.join(", ")
+    );
 }
 
 /// Steady state is property-silent: writing the same matrix, opacity, content
