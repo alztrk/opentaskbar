@@ -268,9 +268,25 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     let watchdog_build = output.join(format!(".watchdog-{}-{pid}", plan.arch));
     fs::create_dir(&staging).map_err(|error| error.to_string())?;
     let destination = output.join(&plan.package_name);
+    let stamp = root.join(format!("artifacts/msix-cache/{}.stamp", plan.arch));
     let temporary = output.join(format!(".msix-{}-{pid}.tmp.msix", plan.arch));
     let result: Result<(), String> = (|| {
         let watchdog_exe = compile_watchdog(&root, &watchdog_build, plan.target, plan.machine)?;
+        let inputs = super::msix_cache::Inputs::read(
+            &root,
+            &plan.arch,
+            &plan.version,
+            &app_exe,
+            &watchdog_exe,
+            &tool,
+        )?;
+        if inputs.current(&stamp, &destination)? {
+            if super::source_commit(&root)? != commit {
+                return Err("source changed during MSIX validation".to_owned());
+            }
+            println!("MSIX is current: {}", destination.display());
+            return Ok(());
+        }
         stage_package(&root, &staging, &app_exe, &watchdog_exe, &plan)?;
         super::execute(
             &root,
@@ -287,7 +303,19 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         if super::source_commit(&root)? != commit {
             return Err("source changed during MSIX build".to_owned());
         }
+        if super::msix_cache::Inputs::read(
+            &root,
+            &plan.arch,
+            &plan.version,
+            &app_exe,
+            &watchdog_exe,
+            &tool,
+        )? != inputs
+        {
+            return Err("MSIX inputs changed during build".to_owned());
+        }
         fs::rename(&temporary, &destination).map_err(|error| error.to_string())?;
+        inputs.save(&stamp, &destination)?;
         Ok(())
     })();
     let cleanup_staging = fs::remove_dir_all(&staging);

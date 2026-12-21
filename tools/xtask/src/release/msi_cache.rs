@@ -1,61 +1,20 @@
 //! Cache only MSI files produced and validated with the same inputs and WiX toolchain.
 
-use std::fs;
-use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sha2::{Digest, Sha256};
 
 use super::archive::file_hash;
+use super::artifact_cache::{self, add_directory, add_field};
+
+#[cfg(test)]
+use std::fs;
 
 #[derive(PartialEq, Eq)]
 pub(super) struct Inputs {
     key: String,
     pub(super) extension: PathBuf,
-}
-
-fn add_field(hash: &mut Sha256, value: &[u8]) {
-    hash.update((value.len() as u64).to_le_bytes());
-    hash.update(value);
-}
-
-fn collect_files(root: &Path, directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
-    for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
-        let entry = entry.map_err(|error| error.to_string())?;
-        let kind = entry.file_type().map_err(|error| error.to_string())?;
-        if kind.is_dir() {
-            collect_files(root, &entry.path(), files)?;
-        } else if kind.is_file() {
-            files.push(
-                entry
-                    .path()
-                    .strip_prefix(root)
-                    .map_err(|error| error.to_string())?
-                    .to_owned(),
-            );
-            if files.len() > 2048 {
-                return Err("WiX toolchain contains too many files to fingerprint".to_owned());
-            }
-        } else {
-            return Err("WiX toolchain contains an unsupported file type".to_owned());
-        }
-    }
-    Ok(())
-}
-
-fn add_directory(hash: &mut Sha256, root: &Path) -> Result<(), String> {
-    let mut files = Vec::new();
-    collect_files(root, root, &mut files)?;
-    if files.is_empty() {
-        return Err("WiX toolchain directory is empty".to_owned());
-    }
-    files.sort();
-    for relative in files {
-        add_field(hash, relative.as_os_str().as_encoded_bytes());
-        add_field(hash, file_hash(&root.join(relative))?.as_bytes());
-    }
-    Ok(())
 }
 
 impl Inputs {
@@ -119,43 +78,16 @@ impl Inputs {
         add_field(&mut hash, &runtimes.stdout);
         add_directory(&mut hash, &distribution)?;
         add_directory(&mut hash, &extension_dir)?;
-        use std::fmt::Write as _;
-        let mut key = String::with_capacity(64);
-        for byte in hash.finalize() {
-            write!(&mut key, "{byte:02x}").map_err(|error| error.to_string())?;
-        }
+        let key = artifact_cache::key(hash)?;
         Ok(Some(Self { key, extension }))
     }
 
     pub(super) fn current(&self, stamp: &Path, output: &Path) -> Result<bool, String> {
-        let file = match fs::File::open(stamp) {
-            Ok(file) => file,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(format!("cannot read MSI cache stamp: {error}")),
-        };
-        if !output.is_file() {
-            return Ok(false);
-        }
-        let mut content = Vec::new();
-        file.take(138)
-            .read_to_end(&mut content)
-            .map_err(|error| format!("cannot read MSI cache stamp: {error}"))?;
-        Ok(content == format!("msi-v1\n{}\n{}\n", self.key, file_hash(output)?).as_bytes())
+        artifact_cache::current("msi-v1", &self.key, stamp, output)
     }
 
     pub(super) fn save(&self, stamp: &Path, output: &Path) -> Result<(), String> {
-        let parent = stamp.parent().ok_or("MSI cache stamp has no parent")?;
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        let content = format!("msi-v1\n{}\n{}\n", self.key, file_hash(output)?);
-        let temporary = stamp.with_extension("tmp");
-        fs::write(&temporary, content).map_err(|error| error.to_string())?;
-        if let Err(error) = fs::rename(&temporary, stamp) {
-            let cleanup = fs::remove_file(&temporary);
-            return Err(format!(
-                "cannot promote MSI cache stamp: {error}; cleanup: {cleanup:?}"
-            ));
-        }
-        Ok(())
+        artifact_cache::save("msi-v1", &self.key, stamp, output)
     }
 }
 

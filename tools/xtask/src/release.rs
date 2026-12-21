@@ -301,11 +301,13 @@ fn build(options: &Options, tag: &str) -> Result<(), String> {
 }
 
 mod archive;
+mod artifact_cache;
 mod cli;
 mod descriptors;
 mod doctor;
 pub(crate) mod installer;
 mod msi_cache;
+mod msix_cache;
 mod pipeline;
 mod portable_cache;
 mod store;
