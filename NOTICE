@@ -748,7 +748,6 @@ Rust dependencies (name version — license)
     Copyright (c) 2014 Mathijs van de Nes
 - zlib-rs 0.6.9 — Zlib
 - zmij 1.0.23 — MIT
-- zopfli 0.8.4 — Apache-2.0
 - zune-core 0.5.3 — MIT OR Apache-2.0 OR Zlib
     Copyright (c) zune-image developers
 - zune-inflate 0.2.54 — MIT OR Apache-2.0 OR Zlib
