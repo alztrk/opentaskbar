@@ -4,7 +4,7 @@ use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::Path;
 
-use super::archive::file_hash;
+use super::artifact_cache::file_hash;
 
 #[derive(PartialEq, Eq)]
 pub(super) struct Inputs {

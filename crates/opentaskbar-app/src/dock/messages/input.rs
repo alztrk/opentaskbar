@@ -111,7 +111,8 @@ pub(crate) fn drag_reorder_target_centers(
 impl DockState {
     pub(crate) fn handle_mouse_move(&mut self, mx: f32, my: f32) {
         let axis = layout::axis_for_edge(effective_edge(&self.settings));
-        let main = axis.main_coordinate(mx, my);
+        let phys_main = axis.main_coordinate(mx, my);
+        let main = self.logical_main_coordinate(axis, mx, my);
         let cleared_keyboard_nav = self.clear_keyboard_navigation(true);
         self.pointer_over_content = self.hit_test_dips(mx, my);
         if cleared_keyboard_nav {
@@ -246,7 +247,8 @@ impl DockState {
         }
 
         if let Some(scrub) = self.media_scrub {
-            self.widget_runtime.update_media_drag(scrub.ratio_at(main));
+            self.widget_runtime
+                .update_media_drag(scrub.ratio_at(phys_main));
             self.refresh_widgets();
             self.update_visuals();
             return;
@@ -620,7 +622,8 @@ impl DockState {
         if self.slots.is_empty() {
             return None;
         }
-        let main = layout::axis_for_edge(effective_edge(&self.settings)).main_coordinate(mx, my);
+        let axis = layout::axis_for_edge(effective_edge(&self.settings));
+        let main = self.logical_main_coordinate(axis, mx, my);
         app_slot_from_point(self.hit_test_dips(mx, my), self.slot_index_at(main))
     }
 
@@ -834,7 +837,7 @@ impl DockState {
             return;
         }
         let axis = layout::axis_for_edge(effective_edge(&self.settings));
-        let main = axis.main_coordinate(mx, my);
+        let main = self.logical_main_coordinate(axis, mx, my);
         if let Some(edge) = self.hit_resize_edge(mx, my) {
             let mut pt = POINT { x: 0, y: 0 };
             unsafe {
@@ -910,7 +913,9 @@ impl DockState {
             .copied()
         {
             let (main_start, main_end) = axis.main_span(rc);
-            if wid == "media" && self.begin_media_scrub(rc, mx, my) {
+            if wid == "media"
+                && self.begin_media_scrub(axis.phys_rect(self.live_pill_main_span(), rc), mx, my)
+            {
                 return;
             }
             self.pressed_widget = Some(wid);
@@ -1181,11 +1186,13 @@ impl DockState {
         {
             return;
         }
-        let main = layout::axis_for_edge(effective_edge(&self.settings)).main_coordinate(mx, my);
+        let axis = layout::axis_for_edge(effective_edge(&self.settings));
+        let phys_main = axis.main_coordinate(mx, my);
+        let main = self.logical_main_coordinate(axis, mx, my);
         if let Some(scrub) = self.media_scrub.take() {
             self.release_capture(CAP_LEFT);
             self.widget_runtime
-                .finish_media_drag(Some(scrub.ratio_at(main)));
+                .finish_media_drag(Some(scrub.ratio_at(phys_main)));
             self.refresh_widgets();
             self.update_visuals();
             return;
@@ -1640,7 +1647,8 @@ impl DockState {
         if self.pressed_middle_tray_pin.is_some() {
             return;
         }
-        let main = layout::axis_for_edge(effective_edge(&self.settings)).main_coordinate(mx, my);
+        let axis = layout::axis_for_edge(effective_edge(&self.settings));
+        let main = self.logical_main_coordinate(axis, mx, my);
         if has_scroll_overflow(self.live_scroll_metrics().max_scroll) {
             self.scroll_pan = Some((main, self.scroll_offset, false));
         }
@@ -1751,7 +1759,12 @@ impl DockState {
             return None;
         }
         let sm = self.live_scroll_metrics();
-        let main = layout::axis_for_edge(effective_edge(&self.settings)).main_coordinate(mx, my);
+        let main = self.logical_main_coordinate(axis, mx, my);
+        let (mx, my) = if layout::rtl_horizontal(axis) {
+            (main, my)
+        } else {
+            (mx, my)
+        };
         if main < sm.vp_left || main > sm.vp_right {
             return None;
         }
@@ -2022,8 +2035,12 @@ impl DockState {
         if scrollable {
             self.last_dock_scroll_at = Some(now);
             let step = wheel_scroll_step(self.size_profile().cell, self.slot_gap());
-            let signed =
+            let axis = layout::axis_for_edge(effective_edge(&self.settings));
+            let mut signed =
                 wheel_to_axis_delta(delta, horizontal, effective_edge(&self.settings), step);
+            if horizontal && layout::rtl_horizontal(axis) {
+                signed = -signed;
+            }
             let base = if (self.scroll_offset - self.scroll_target).abs() > 1.0
                 && signed.signum() == (self.scroll_target - self.scroll_offset).signum()
             {
@@ -2037,7 +2054,8 @@ impl DockState {
             self.wake_visuals();
             return;
         }
-        let main = layout::axis_for_edge(effective_edge(&self.settings)).main_coordinate(mx, my);
+        let axis = layout::axis_for_edge(effective_edge(&self.settings));
+        let main = self.logical_main_coordinate(axis, mx, my);
         let over_slot = self.hovered_idx.or_else(|| self.slot_index_at(main));
         if !horizontal
             && let Some(idx) = over_slot
@@ -2128,8 +2146,14 @@ impl DockState {
     /// Two-finger pan: scroll the dock content along its main axis. The content
     /// follows the fingers (direct manipulation), matching the mouse scroll-pan.
     fn handle_touch_pan(&mut self, dx: f32, dy: f32) {
-        let vertical = layout::is_vertical(effective_edge(&self.settings));
-        let delta = if vertical { dy } else { dx };
+        let axis = layout::axis_for_edge(effective_edge(&self.settings));
+        let delta = if axis == layout::DockAxis::Vertical {
+            dy
+        } else if layout::rtl_horizontal(axis) {
+            -dx
+        } else {
+            dx
+        };
         let max_scroll = self.live_scroll_metrics().max_scroll;
         if max_scroll > 0.5 {
             self.scroll_target = (self.scroll_target - delta).clamp(0.0, max_scroll);
@@ -2140,8 +2164,14 @@ impl DockState {
     /// Flick inertia: project the release velocity into a bounded scroll target
     /// and let the existing VSync easing animate toward it.
     fn handle_touch_flick(&mut self, velocity_x: f32, velocity_y: f32) {
-        let vertical = layout::is_vertical(effective_edge(&self.settings));
-        let velocity = if vertical { velocity_y } else { velocity_x };
+        let axis = layout::axis_for_edge(effective_edge(&self.settings));
+        let velocity = if axis == layout::DockAxis::Vertical {
+            velocity_y
+        } else if layout::rtl_horizontal(axis) {
+            -velocity_x
+        } else {
+            velocity_x
+        };
         if velocity.abs() < FLICK_MIN_VELOCITY {
             return;
         }
@@ -2210,7 +2240,7 @@ impl DockState {
             return;
         };
         let Some(pin_target) = slot_pin_target(&slot, pins::chrome_pin_target) else {
-            tray::show_action_error(self.hwnd, &loc::t("ErrorPinAppUnavailable"));
+            tray::show_action_error(self.hwnd, loc::t(loc::Key::ErrorPinAppUnavailable));
             return;
         };
         self.set_dock_pin(idx, &pin_target, !slot.pinned);

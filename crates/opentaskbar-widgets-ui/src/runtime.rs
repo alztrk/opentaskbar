@@ -567,7 +567,7 @@ impl WidgetRuntime {
         self.apply_timers(snapshot);
         if countdown_finished {
             play_break_chime();
-            let _ = toast::show_info_toast(&loc::t("CountdownFinished"));
+            let _ = toast::show_info_toast(loc::t(loc::Key::CountdownFinished));
         }
         // Shared focus/break session: crossing a phase boundary plays the Asterisk chime.
         if settings.is_widget_enabled("focus") || self.focus.snapshot().running {
@@ -1212,7 +1212,7 @@ impl WidgetRuntime {
                         let name = if dev.is_live() {
                             dev.name.clone()
                         } else {
-                            loc::t_fmt("WirelessBatteryStale", &[&dev.name])
+                            loc::t(loc::Key::WirelessBatteryStale.arg(&dev.name))
                         };
                         (name, dev.percent.min(100) as u8)
                     })
@@ -2111,9 +2111,9 @@ impl WidgetRuntime {
                     }
                     if dev.percent <= threshold {
                         if self.notified_low_bt.insert(dev.id.clone()) {
-                            let msg = loc::t_fmt(
-                                "WirelessBatteryLowToast",
-                                &[&dev.name, &dev.percent.to_string()],
+                            let msg = loc::t(
+                                loc::Key::WirelessBatteryLowToast
+                                    .args(&[&dev.name, &dev.percent.to_string()]),
                             );
                             let _ = toast::show_info_toast(&msg);
                         }

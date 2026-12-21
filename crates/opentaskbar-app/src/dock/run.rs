@@ -2368,6 +2368,16 @@ pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
         .name("otb-monitors".to_owned())
         .spawn(win32::enumerate_display_monitors)
         .ok();
+    // Warm the process-wide Direct3D/Direct2D device in parallel with monitor
+    // enumeration and the rest of startup: its first creation is the single
+    // most expensive step of the first frame. Both paths meet at the same
+    // mutex-guarded OnceLock, so exactly one device generation is published.
+    let _graphics_warm = std::thread::Builder::new()
+        .name("otb-graphics-warm".to_owned())
+        .spawn(|| {
+            let _ = design::spatial_glass::shared_d3d11_device();
+            let _ = design::spatial_glass::shared_d2d_resources();
+        });
     let _com_guard = DockUiComGuard::init();
     // Overlapped enumeration result; a failed worker falls back to enumerating
     // here so startup still gets the same monitor snapshot.
@@ -2430,17 +2440,8 @@ pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
             })
             .ok();
 
-    // Warm the process-wide Direct3D/Direct2D device on a background thread:
-    // its first creation is the single most expensive step of the first frame
-    // (measured 177-263 ms), and it overlaps with pin resolution and window
-    // creation here. Both paths meet at the same mutex-guarded OnceLock, so
-    // whichever runs first publishes exactly one device generation.
-    let _graphics_warm = std::thread::Builder::new()
-        .name("otb-graphics-warm".to_owned())
-        .spawn(|| {
-            let _ = design::spatial_glass::shared_d3d11_device();
-            let _ = design::spatial_glass::shared_d2d_resources();
-        });
+    // The graphics warm thread was already started at the top of `run`; the
+    // device creation there overlaps with everything above.
 
     loop {
         super::widget_overflow::clear();
@@ -2782,15 +2783,12 @@ pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
                             ));
                         })
                         .ok();
-                    }
-                    state.sync_power_mode_watcher();
-                    if is_main {
                         state.sync_standalone_appbar(main_desired_total_px);
                         if settings.is_widget_enabled("stats") {
                             state.widget_runtime.ensure_system_info_async();
                         }
-                        crate::dock::tray::warm_tray_snapshot_cache();
                     }
+                    state.sync_power_mode_watcher();
                     state.sync_window_close_timer();
                     super::widget_transfer::register_surface(
                         super::widget_transfer::WidgetTransferSurface::Dock,
@@ -2895,10 +2893,10 @@ pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
             );
         }
 
-        // No working-set trim here: emptying it right after startup only forces
-        // the hooks and first interactions to fault the same pages back in.
-        // `maybe_trim_working_set` still reclaims transient pages after popups,
-        // context menus and settled rebuilds.
+        // Post-startup housekeeping (working-set trim, tray snapshot warm) runs
+        // on the first poll tick so it never delays the first interactive turn
+        // of the message loop.
+
         DOCK_HWNDS.with(|list| {
             let mut guard = list.borrow_mut();
             guard.clear();

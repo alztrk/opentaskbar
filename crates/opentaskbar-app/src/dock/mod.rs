@@ -291,6 +291,9 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_MBUTTONDOWN: u32 = 0x0207;
 const WM_MOUSEHWHEEL: u32 = 0x020E;
 const WM_APP_PREVIEW_LEAVE: u32 = WM_APP + 3;
+/// Posted once after the dock's first frame so optional startup windows
+/// (Dynamic Island, hidden preview popup) are built off the first-frame path.
+const WM_APP_STARTUP_DEFERRED: u32 = WM_APP + 0x3C;
 const WM_APP_WINKEY_REVEAL: u32 = WM_APP + 4;
 /// Idle-side settings reload: keeps disk I/O and the full DComp rebuild out of
 /// the hover/mouse/timer hot path.

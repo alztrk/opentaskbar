@@ -1527,7 +1527,7 @@ fn every_search_entry_maps_to_real_target_row() {
     }
 
     let prev_lang = loc::language();
-    for lang in ["en-US", "tr-TR"] {
+    for lang in ["en-US", "tr-TR", "ar"] {
         assert!(loc::set_language(lang), "must switch to {lang}");
         let entries = SettingsSearchCatalog::load().items();
         assert!(!entries.is_empty(), "search catalog must not be empty");

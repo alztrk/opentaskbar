@@ -265,6 +265,7 @@ pub(crate) struct EditorView {
     shared: Arc<WorkerShared>,
     name_input: Entity<TextInputState>,
     search_input: Entity<TextInputState>,
+    input_direction: plainui::text::text_engine::ParagraphDirection,
     handles: Handles,
     grid_scroll: ScrollHandle,
     columns: usize,
@@ -287,11 +288,16 @@ impl EditorView {
         let name_input = {
             let on_change = view.clone();
             let on_submit = view.clone();
+            let paragraph_dir =
+                plainui::text::text_engine::ParagraphDirection::from_style_direction(
+                    crate::render::style_direction(),
+                );
             cx.new(|cx| {
                 let mut input = TextInputState::new(cx)
-                    .placeholder(loc::t("AppGroupEditorNamePlaceholder"))
+                    .placeholder(loc::t(loc::Key::AppGroupEditorNamePlaceholder))
                     .character_limit(opentaskbar_core::settings::GROUP_NAME_MAX_CHARS)
-                    .accessible_label(loc::t("AppGroupEditorNameLabel"))
+                    .accessible_label(loc::t(loc::Key::AppGroupEditorNameLabel))
+                    .paragraph_direction(paragraph_dir)
                     .style(input_style(&palette, 48.0, 13.0))
                     .on_change(move |value, _, app| {
                         let _ = on_change.update(app, |this, cx| {
@@ -309,28 +315,16 @@ impl EditorView {
                 input
             })
         };
-        let search_input = {
-            let on_change = view.clone();
-            let on_submit = view;
-            cx.new(|cx| {
-                TextInputState::new(cx)
-                    .placeholder(loc::t("AppGroupEditorSearchLabel"))
-                    .accessible_label(loc::t("AppGroupEditorSearchLabel"))
-                    .style(input_style(&palette, 42.0, 10.0).pl(40.0))
-                    .on_change(move |value, _, app| {
-                        let _ = on_change.update(app, |this, cx| {
-                            if let Some(model) = this.model.as_mut() {
-                                model.set_query(value);
-                            }
-                            this.scroll_grid_to_top();
-                            cx.notify();
-                        });
-                    })
-                    .on_submit(move |_, window, app| {
-                        let _ = on_submit.update(app, |this, cx| this.submit(window, cx));
-                    })
-            })
-        };
+        let style_dir = crate::render::style_direction();
+        let paragraph_dir =
+            plainui::text::text_engine::ParagraphDirection::from_style_direction(style_dir);
+        let search_input = Self::build_search_input(
+            &palette,
+            style_dir,
+            loc::t(loc::Key::AppGroupEditorSearchLabel).to_owned(),
+            String::new(),
+            cx,
+        );
         let _ = window;
         Self {
             config,
@@ -339,6 +333,7 @@ impl EditorView {
             shared: Arc::new(WorkerShared::default()),
             name_input,
             search_input,
+            input_direction: paragraph_dir,
             handles: Handles {
                 close: cx.focus_handle(),
                 sort: cx.focus_handle(),
@@ -475,7 +470,9 @@ impl EditorView {
         }
         let count = model.search_placeholder_count().to_string();
         self.search_input.update(cx, |input, cx| {
-            if input.set_placeholder(loc::t_fmt("AppGroupEditorSearchPlaceholder", &[&count])) {
+            if input.set_placeholder(loc::t(
+                loc::Key::AppGroupEditorSearchPlaceholder.arg(&count),
+            )) {
                 cx.notify();
             }
         });
@@ -550,7 +547,7 @@ impl EditorView {
                     ));
                     view.saving = false;
                     view.confirming_delete = false;
-                    view.error = Some(loc::t("AppGroupEditorSaveError").into());
+                    view.error = Some(loc::t(loc::Key::AppGroupEditorSaveError).into());
                     cx.notify();
                 }
             });
@@ -636,9 +633,10 @@ impl EditorView {
         if keystroke.modifiers.control || keystroke.modifiers.alt {
             return;
         }
+        let rtl = opentaskbar_core::i18n::direction().is_rtl();
         let direction = match keystroke.key.as_str() {
-            "left" => Some(NavMove::Left),
-            "right" => Some(NavMove::Right),
+            "left" => Some(if rtl { NavMove::Right } else { NavMove::Left }),
+            "right" => Some(if rtl { NavMove::Left } else { NavMove::Right }),
             "up" => Some(NavMove::Up),
             "down" => Some(NavMove::Down),
             "home" => Some(NavMove::Home),
@@ -801,9 +799,9 @@ impl EditorView {
     fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let palette = self.config.palette;
         let title = if self.is_edit() {
-            loc::t("AppGroupEditorEditTitle")
+            loc::t(loc::Key::AppGroupEditorEditTitle)
         } else {
-            loc::t("AppGroupEditorCreateTitle")
+            loc::t(loc::Key::AppGroupEditorCreateTitle)
         };
         let close = self
             .button_shell(
@@ -817,8 +815,8 @@ impl EditorView {
             )
             .style(Style::new().w(36.0).h(36.0).rounded(10.0).px(0.0).py(0.0))
             .hover_style(Style::new().bg(hsla(palette.hover).into()))
-            .accessible_label(loc::t("Close"))
-            .tooltip(loc::t("Close"))
+            .accessible_label(loc::t(loc::Key::Close))
+            .tooltip(loc::t(loc::Key::Close))
             .content(glyph(GLYPH_CLOSE, 15.0, palette.text));
         div()
             .flex()
@@ -897,7 +895,10 @@ impl EditorView {
                 spread_radius: px(0.0),
                 inset: false,
             }])
-            .tooltip(tooltip(loc::t("AppGroupEditorPreviewLabel"), palette))
+            .tooltip(tooltip(
+                loc::t(loc::Key::AppGroupEditorPreviewLabel),
+                palette,
+            ))
             .child(inner)
             .into_any_element()
     }
@@ -911,6 +912,7 @@ impl EditorView {
     ) -> Div {
         let palette = self.config.palette;
         let focused = input.focus_handle(cx).contains_focused(window, cx);
+        let rtl = opentaskbar_core::i18n::direction().is_rtl();
         div()
             .relative()
             .w_full()
@@ -919,7 +921,8 @@ impl EditorView {
                 field.child(
                     div()
                         .absolute()
-                        .left(px(14.0))
+                        .when(rtl, |el| el.right(px(14.0)))
+                        .when(!rtl, |el| el.left(px(14.0)))
                         .top_0()
                         .bottom_0()
                         .flex()
@@ -943,9 +946,11 @@ impl EditorView {
     }
 
     fn render_identity(&self, window: &Window, cx: &App) -> AnyElement {
+        let rtl = opentaskbar_core::i18n::direction().is_rtl();
         div()
             .mx(px(layout::PAD))
             .flex()
+            .when(rtl, gpui::Styled::flex_row_reverse)
             .items_end()
             .gap(px(14.0))
             .child(self.render_preview())
@@ -958,7 +963,7 @@ impl EditorView {
                     .child(
                         div()
                             .font_weight(FontWeight::MEDIUM)
-                            .child(loc::t("AppGroupEditorNameLabel")),
+                            .child(loc::t(loc::Key::AppGroupEditorNameLabel)),
                     )
                     .child(div().mt(px(7.0)).child(self.render_input(
                         &self.name_input,
@@ -977,9 +982,9 @@ impl EditorView {
             .as_ref()
             .is_some_and(EditorModel::sort_descending);
         let label = if descending {
-            loc::t("AppGroupEditorSortDescending")
+            loc::t(loc::Key::AppGroupEditorSortDescending)
         } else {
-            loc::t("AppGroupEditorSortAscending")
+            loc::t(loc::Key::AppGroupEditorSortAscending)
         };
         let loaded = self.model.is_some();
         let sort = self
@@ -1010,8 +1015,8 @@ impl EditorView {
                 })
                 .into()),
             )
-            .tooltip(loc::t("AppGroupEditorSortTooltip"))
-            .accessible_label(label.clone())
+            .tooltip(loc::t(loc::Key::AppGroupEditorSortTooltip))
+            .accessible_label(label)
             .content(
                 div()
                     .flex()
@@ -1122,7 +1127,7 @@ impl EditorView {
                     .line_height(px(14.0))
                     .line_clamp(1)
                     .text_color(rgba(palette.muted))
-                    .child(loc::t_fmt("AppGroupEditorInOtherGroup", &[owner])),
+                    .child(loc::t(loc::Key::AppGroupEditorInOtherGroup.arg(owner))),
             );
         }
         if selectable {
@@ -1156,10 +1161,12 @@ impl EditorView {
             }
         }
         if selected {
+            let rtl = opentaskbar_ui::direction::direction().is_rtl();
             let badge = div()
                 .absolute()
                 .top(px(6.0))
-                .right(px(6.0))
+                .when(!rtl, |d| d.right(px(6.0)))
+                .when(rtl, |d| d.left(px(6.0)))
                 .size(px(18.0))
                 .rounded_full()
                 .bg(rgba(palette.accent))
@@ -1215,11 +1222,11 @@ impl EditorView {
                     .collect();
                 let member_count = member_entries.len();
                 let member_heading = if member_count == 0 {
-                    loc::t("AppGroupEditorNoneSelected")
+                    loc::t(loc::Key::AppGroupEditorNoneSelected).to_owned()
                 } else if member_count == 1 {
-                    loc::t("AppGroupEditorOneSelected")
+                    loc::t(loc::Key::AppGroupEditorOneSelected).to_owned()
                 } else {
-                    loc::t_fmt("AppGroupEditorSelectedCount", &[&member_count.to_string()])
+                    loc::t(loc::Key::AppGroupEditorSelectedCount.arg(&member_count.to_string()))
                 };
                 let member_tiles = self.render_tile_rows(
                     member_entries
@@ -1259,7 +1266,7 @@ impl EditorView {
                         .pb(px(18.0))
                         .text_center()
                         .text_color(rgba(palette.muted))
-                        .child(loc::t("AppGroupEditorNoResults"))
+                        .child(loc::t(loc::Key::AppGroupEditorNoResults))
                         .into_any_element()
                 } else {
                     div()
@@ -1303,7 +1310,7 @@ impl EditorView {
                                     .text_size(px(13.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgba(palette.text))
-                                    .child(loc::t("AppGroupEditorAppsLabel")),
+                                    .child(loc::t(loc::Key::AppGroupEditorAppsLabel)),
                             )
                             .child(catalog_body),
                     )
@@ -1335,7 +1342,12 @@ impl EditorView {
                     .absolute()
                     .top(px(4.0))
                     .bottom(px(4.0))
-                    .right(px(1.0))
+                    .when(!opentaskbar_ui::direction::direction().is_rtl(), |d| {
+                        d.right(px(1.0))
+                    })
+                    .when(opentaskbar_ui::direction::direction().is_rtl(), |d| {
+                        d.left(px(1.0))
+                    })
                     .child(
                         plainui::components::Scrollbar::vertical(
                             SharedString::from("grid-scrollbar"),
@@ -1378,8 +1390,10 @@ impl EditorView {
                         },
                     )
                 });
+                let rtl = opentaskbar_core::i18n::direction().is_rtl();
                 div()
                     .flex()
+                    .when(rtl, gpui::Styled::flex_row_reverse)
                     .flex_none()
                     .gap(px(layout::TILE_GAP))
                     .children(tiles)
@@ -1429,7 +1443,7 @@ impl EditorView {
                     .text_size(px(12.5))
                     .text_color(rgba(palette.muted))
                     .pb(px(4.0))
-                    .child(loc::t("AppGroupEditorLoading")),
+                    .child(loc::t(loc::Key::AppGroupEditorLoading)),
             )
             .child(skeleton_row(0))
             .child(skeleton_row(1));
@@ -1452,11 +1466,13 @@ impl EditorView {
         let palette = self.config.palette;
         let selected = self.model.as_ref().map_or(0, EditorModel::selected_count);
         let summary_text = match self.model.as_ref().map(EditorModel::selection_summary) {
-            Some(SelectionSummary::One) => loc::t("AppGroupEditorOneSelected"),
+            Some(SelectionSummary::One) => loc::t(loc::Key::AppGroupEditorOneSelected).to_owned(),
             Some(SelectionSummary::Many(count)) => {
-                loc::t_fmt("AppGroupEditorSelectedCount", &[&count.to_string()])
+                loc::t(loc::Key::AppGroupEditorSelectedCount.arg(&count.to_string()))
             }
-            Some(SelectionSummary::None) | None => loc::t("AppGroupEditorNoneSelected"),
+            Some(SelectionSummary::None) | None => {
+                loc::t(loc::Key::AppGroupEditorNoneSelected).to_owned()
+            }
         };
         let summary = div()
             .text_size(px(13.2))
@@ -1473,9 +1489,9 @@ impl EditorView {
             .child(summary_text);
         let can_submit = self.can_submit();
         let primary_label = if self.is_edit() {
-            loc::t("Save")
+            loc::t(loc::Key::Save)
         } else {
-            loc::t("AppGroupEditorCreate")
+            loc::t(loc::Key::AppGroupEditorCreate)
         };
         let primary = self
             .button_shell(
@@ -1501,7 +1517,7 @@ impl EditorView {
                     })
                     .into()),
             )
-            .accessible_label(primary_label.clone())
+            .accessible_label(primary_label)
             .hover_style(
                 Style::new().bg(if can_submit {
                     brighten(palette.accent, 1.09)
@@ -1542,12 +1558,12 @@ impl EditorView {
                     .bg(hsla(palette.action_bg).into()),
             )
             .hover_style(Style::new().bg(hsla(palette.hover).into()))
-            .accessible_label(loc::t("Cancel"))
+            .accessible_label(loc::t(loc::Key::Cancel))
             .content(
                 div()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rgba(palette.text))
-                    .child(loc::t("Cancel")),
+                    .child(loc::t(loc::Key::Cancel)),
             );
         let delete = self.is_edit().then(|| {
             self.button_shell(
@@ -1561,8 +1577,8 @@ impl EditorView {
             )
             .style(Style::new().w(36.0).h(36.0).rounded(10.0).px(0.0).py(0.0))
             .hover_style(Style::new().bg(hsla(palette.hover).into()))
-            .accessible_label(loc::t("AppGroupEditorDelete"))
-            .tooltip(loc::t("AppGroupEditorDelete"))
+            .accessible_label(loc::t(loc::Key::AppGroupEditorDelete))
+            .tooltip(loc::t(loc::Key::AppGroupEditorDelete))
             .content(glyph(GLYPH_DELETE, 15.0, palette.danger))
         });
         div()
@@ -1612,12 +1628,12 @@ impl EditorView {
                     .bg(hsla(palette.action_bg).into()),
             )
             .hover_style(Style::new().bg(hsla(palette.hover).into()))
-            .accessible_label(loc::t("Cancel"))
+            .accessible_label(loc::t(loc::Key::Cancel))
             .content(
                 div()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rgba(palette.text))
-                    .child(loc::t("Cancel")),
+                    .child(loc::t(loc::Key::Cancel)),
             );
         let delete = self
             .button_shell(
@@ -1640,12 +1656,12 @@ impl EditorView {
                     .border_color(hsla(palette.danger).into()),
             )
             .hover_style(Style::new().bg(hsla(palette.hover).into()))
-            .accessible_label(loc::t("AppGroupEditorDelete"))
+            .accessible_label(loc::t(loc::Key::AppGroupEditorDelete))
             .content(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgba(palette.danger))
-                    .child(loc::t("AppGroupEditorDelete")),
+                    .child(loc::t(loc::Key::AppGroupEditorDelete)),
             );
         div()
             .id("confirm")
@@ -1676,10 +1692,9 @@ impl EditorView {
                             .gap(px(12.0))
                             .child(glyph(GLYPH_DELETE, 20.0, palette.danger))
                             .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(loc::t_fmt("AppGroupEditorDeleteConfirm", &[&name])),
+                                div().flex_1().min_w_0().child(loc::t(
+                                    loc::Key::AppGroupEditorDeleteConfirm.arg(&name),
+                                )),
                             ),
                     )
                     .child(
@@ -1697,6 +1712,88 @@ impl EditorView {
 
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        plainui::style::with_direction(crate::render::style_direction(), || {
+            self.render_directed(window, cx)
+        })
+    }
+}
+
+impl EditorView {
+    fn build_search_input(
+        palette: &Palette,
+        style_dir: plainui::style::StyleDirection,
+        placeholder: String,
+        value: String,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextInputState> {
+        let on_change = cx.entity().downgrade();
+        let on_submit = on_change.clone();
+        let rtl = matches!(style_dir, plainui::style::StyleDirection::Rtl);
+        let paragraph_dir =
+            plainui::text::text_engine::ParagraphDirection::from_style_direction(style_dir);
+        let style = input_style(palette, 42.0, 10.0);
+        cx.new(|cx| {
+            let mut input = TextInputState::new(cx)
+                .placeholder(placeholder)
+                .accessible_label(loc::t(loc::Key::AppGroupEditorSearchLabel))
+                .paragraph_direction(paragraph_dir)
+                // The leading search glyph is pinned to the inline start
+                // edge, so the text needs its inset on that same side.
+                .style(if rtl { style.pr(40.0) } else { style.pl(40.0) })
+                .on_change(move |value, _, app| {
+                    let _ = on_change.update(app, |this, cx| {
+                        if let Some(model) = this.model.as_mut() {
+                            model.set_query(value);
+                        }
+                        this.scroll_grid_to_top();
+                        cx.notify();
+                    });
+                })
+                .on_submit(move |_, window, app| {
+                    let _ = on_submit.update(app, |this, cx| this.submit(window, cx));
+                });
+            if !value.is_empty() {
+                let _ = input.set_value(value);
+            }
+            input
+        })
+    }
+
+    fn sync_input_direction(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let style_dir = crate::render::style_direction();
+        let paragraph_dir =
+            plainui::text::text_engine::ParagraphDirection::from_style_direction(style_dir);
+        if self.input_direction == paragraph_dir {
+            return;
+        }
+        self.input_direction = paragraph_dir;
+        self.name_input.update(cx, |input, cx| {
+            input.set_paragraph_direction(paragraph_dir);
+            cx.notify();
+        });
+        // `TextInputState` has no in-place style setter, so rebuild the search
+        // input when direction flips so its start-edge icon inset moves sides.
+        let was_focused = self
+            .search_input
+            .focus_handle(cx)
+            .contains_focused(window, cx);
+        let value = self.search_input.read(cx).value().to_owned();
+        let placeholder = match self.model.as_ref() {
+            Some(model) => {
+                let count = model.search_placeholder_count().to_string();
+                loc::t(loc::Key::AppGroupEditorSearchPlaceholder.arg(&count))
+            }
+            None => loc::t(loc::Key::AppGroupEditorSearchLabel).to_owned(),
+        };
+        let palette = self.config.palette;
+        self.search_input = Self::build_search_input(&palette, style_dir, placeholder, value, cx);
+        if was_focused {
+            self.search_input.focus_handle(cx).focus(window, cx);
+        }
+    }
+
+    fn render_directed(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_input_direction(window, cx);
         let palette = self.config.palette;
         let viewport = window.viewport_size();
         let area_width = f32::from(viewport.width);

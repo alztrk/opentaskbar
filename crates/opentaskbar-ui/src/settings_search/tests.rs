@@ -72,7 +72,7 @@ fn all_terms_must_match() {
     let entries = fixture();
     let hits = search(&entries, "dock bottom");
     assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].title, loc::t("DockAlignment"));
+    assert_eq!(hits[0].title, loc::t(loc::Key::DockAlignment));
     assert_eq!(search(&entries, "bottom effects").len(), 0);
 }
 
@@ -244,7 +244,7 @@ fn new_runtime_rows_are_searchable() {
         .iter()
         .find(|entry| entry.row_id == "WheelVolume")
         .expect("WheelVolume entry");
-    assert_eq!(wheel.title, loc::t("WheelVolume"));
+    assert_eq!(wheel.title, loc::t(loc::Key::WheelVolume));
     assert!(matches!(wheel.page, SettingsPage::Widgets));
     assert_eq!(wheel.expand_widget, Some("audio"));
     let hits = search(&catalog, "ara");

@@ -94,8 +94,21 @@ pub(crate) fn run(all: bool, args: &[String]) -> Result<String, Vec<String>> {
     let mut passed = Vec::new();
     let mut failures = Vec::new();
     record("locale", crate::locale::run(), &mut passed, &mut failures);
-    record("i18n", crate::i18n_lint::run(), &mut passed, &mut failures);
-    record("policy", crate::policy::run(), &mut passed, &mut failures);
+    let mut source_errors = Vec::new();
+    let sources = crate::sources::policy_sources(&crate::repo_root(), &mut source_errors);
+    record(
+        "i18n",
+        crate::i18n_lint::run_with_policy_sources(Some(&sources)),
+        &mut passed,
+        &mut failures,
+    );
+    record(
+        "policy",
+        crate::policy::run_with_sources(&sources, source_errors),
+        &mut passed,
+        &mut failures,
+    );
+    drop(sources);
     if all {
         record(
             "version",

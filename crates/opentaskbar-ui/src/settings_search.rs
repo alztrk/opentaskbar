@@ -105,7 +105,7 @@ impl SettingsPage {
     }
 
     pub fn title(self) -> String {
-        loc::t(self.entry().1)
+        loc::t(self.entry().1).to_owned()
     }
 
     pub fn icon(self) -> opentaskbar_design::icons::AppIcon {
@@ -117,7 +117,7 @@ impl SettingsPage {
     }
 
     pub fn description(self) -> String {
-        loc::t(self.entry().3)
+        loc::t(self.entry().3).to_owned()
     }
 }
 
@@ -150,8 +150,8 @@ impl SettingsSearchEntry {
     ) -> Self {
         Self {
             page,
-            title: loc::t(title_key),
-            section: loc::t(section_key),
+            title: loc::t(title_key).to_owned(),
+            section: loc::t(section_key).to_owned(),
             keywords,
             widget_filter: None,
             expand_widget: None,
@@ -168,8 +168,8 @@ impl SettingsSearchEntry {
     ) -> Self {
         Self {
             page: SettingsPage::Widgets,
-            title: loc::t(title_key),
-            section: loc::t(section_key),
+            title: loc::t(title_key).to_owned(),
+            section: loc::t(section_key).to_owned(),
             keywords,
             widget_filter: Some("All"),
             expand_widget: Some(widget_id),

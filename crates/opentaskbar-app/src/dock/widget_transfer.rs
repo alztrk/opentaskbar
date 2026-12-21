@@ -287,7 +287,11 @@ impl DockState {
             return None;
         }
         let axis = layout::axis_for_edge(super::effective_edge(&self.settings));
-        let main = axis.main_coordinate(point.x as f32 / self.dpi, point.y as f32 / self.dpi);
+        let (pill_left, _, pill_w, _) = self.live_pill_geometry();
+        let main = axis.phys_main_x(
+            (pill_left, pill_left + pill_w),
+            axis.main_coordinate(point.x as f32 / self.dpi, point.y as f32 / self.dpi),
+        );
         SESSION.with_borrow_mut(|session| {
             let active = session.as_mut()?;
             let target = active.target.as_mut()?;

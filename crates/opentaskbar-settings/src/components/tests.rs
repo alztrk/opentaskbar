@@ -170,7 +170,10 @@ fn search_debounce_settles_before_reusing_the_filter() {
 #[test]
 fn no_results_uses_the_shared_search_no_results_key() {
     let message = no_results_message();
-    assert_eq!(&message[..], super::loc::t("SearchNoResults"));
+    assert_eq!(
+        &message[..],
+        super::loc::t(super::loc::Key::SearchNoResults)
+    );
     assert_ne!(message.len(), 0);
 }
 
@@ -538,7 +541,7 @@ fn text_segments_follow_arrow_keys(cx: &mut gpui::TestAppContext) {
                 "Scope",
                 self.focus.clone(),
                 self.selected,
-                [("first", "One".into()), ("second", "Two".into())],
+                [("first", "One"), ("second", "Two")],
                 move |index, win, app| select(&index, win, app),
             )
         }

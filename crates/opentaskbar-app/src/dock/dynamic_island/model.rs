@@ -288,9 +288,9 @@ impl DynamicIslandManager {
                 let title = if ev.lead_minutes == 0 {
                     name
                 } else {
-                    loc::t_fmt(
-                        "PrayerReminderTitleLead",
-                        &[&name, &ev.lead_minutes.to_string()],
+                    loc::t(
+                        loc::Key::PrayerReminderTitleLead
+                            .args(&[&name, &ev.lead_minutes.to_string()]),
                     )
                 };
                 let time = crate::widgets::telemetry::format_prayer_time(
@@ -302,7 +302,7 @@ impl DynamicIslandManager {
                 self.push_notification(IslandNotification {
                     prayer_reminder: true,
                     id: (1u64 << 63) | ev.event_utc_sec.unsigned_abs(),
-                    app_name: loc::t("WidgetPrayer"),
+                    app_name: loc::t(loc::Key::WidgetPrayer).to_owned(),
                     title,
                     body,
                     timestamp_unix: start.unsigned_abs(),

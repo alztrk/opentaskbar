@@ -259,7 +259,8 @@ impl PdhGpu {
                     best_label = engine;
                 }
             }
-            best_engine = best_label.map_or_else(|| loc::t("GpuEngine"), str::to_owned);
+            best_engine =
+                best_label.map_or_else(|| loc::t(loc::Key::GpuEngine).to_owned(), str::to_owned);
             // reference reports the busiest engine of the busiest GPU: sum per engine node, then max.
             if let Some((value, engine)) = busiest_engine_node(items)
                 && value > best
@@ -288,7 +289,7 @@ impl PdhGpu {
                 return None;
             }
             best = formatted.value.max(0.0);
-            best_engine = loc::t("GpuEngine");
+            loc::t(loc::Key::GpuEngine).clone_into(&mut best_engine);
         }
         Some((best, best_engine))
     }

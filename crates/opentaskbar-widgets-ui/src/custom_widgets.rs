@@ -76,6 +76,7 @@ use opentaskbar_design::widget_pack::parse_json_lenient;
 use opentaskbar_platform::{pins, toast};
 use opentaskbar_ui::chip_spec::WidgetIcon;
 use opentaskbar_ui::flyout::{BarTone, FlyoutBlock, FlyoutSpec};
+use std::borrow::Cow;
 
 use super::catalog_ops::setting_value;
 use super::registry::{HardwareNeed, ShrinkPriority, WIDGET_CATEGORIES, WidgetDescriptor};
@@ -954,7 +955,7 @@ pub fn display_name(id: &str) -> String {
                         .chars()
                         .all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '-')
                     {
-                        loc::t(&s.name)
+                        loc::t(&s.name).to_owned()
                     } else {
                         s.name.clone()
                     }
@@ -1055,7 +1056,7 @@ fn ensure_child_with_stderr_spawner(
     spawn_stderr: impl FnOnce(&str, std::process::ChildStderr) -> std::io::Result<()>,
 ) -> Result<(), String> {
     if user_widgets_untrusted() {
-        return Err(loc::t("SystemDataUnavailable"));
+        return Err(loc::t(loc::Key::SystemDataUnavailable).to_owned());
     }
     if let Some(child) = state.child.as_mut()
         && child.try_wait().ok().flatten().is_none()
@@ -1105,7 +1106,7 @@ fn ensure_child_with_stderr_spawner(
         .and_then(|child| child.stdin.take())
         .ok_or_else(|| {
             terminate(state);
-            loc::t("CustomWidgetStdinUnavailable")
+            loc::t(loc::Key::CustomWidgetStdinUnavailable)
         })?;
     let stdout = state
         .child
@@ -1113,7 +1114,7 @@ fn ensure_child_with_stderr_spawner(
         .and_then(|child| child.stdout.take())
         .ok_or_else(|| {
             terminate(state);
-            loc::t("CustomWidgetStdoutUnavailable")
+            loc::t(loc::Key::CustomWidgetStdoutUnavailable)
         })?;
     if let Some(stderr) = state.child.as_mut().and_then(|child| child.stderr.take())
         && let Err(error) = spawn_stderr(id, stderr)
@@ -1302,10 +1303,10 @@ fn read_reply_line(stdout: &mut BufReader<ChildStdout>) -> Result<String, String
         .read_until(b'\n', &mut bytes)
         .map_err(|e| e.to_string())?;
     if read == 0 {
-        return Err(loc::t("CustomWidgetStdoutClosed"));
+        return Err(loc::t(loc::Key::CustomWidgetStdoutClosed).to_owned());
     }
     if !bytes.ends_with(b"\n") {
-        return Err(loc::t("CustomWidgetReplyTooLong"));
+        return Err(loc::t(loc::Key::CustomWidgetReplyTooLong).to_owned());
     }
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
@@ -1327,7 +1328,7 @@ fn request(
     let mut line = command.clone();
     let object = line
         .as_object_mut()
-        .ok_or_else(|| loc::t("CustomWidgetCommandNotObject"))?;
+        .ok_or_else(|| loc::t(loc::Key::CustomWidgetCommandNotObject))?;
     object.insert("protocol".to_owned(), Value::from(PROTOCOL_VERSION));
     object.insert("seq".to_owned(), Value::from(seq));
 
@@ -1336,12 +1337,12 @@ fn request(
         let mut state = sidecar
             .state
             .lock()
-            .map_err(|_| loc::t("CustomWidgetLockPoisoned"))?;
+            .map_err(|_| loc::t(loc::Key::CustomWidgetLockPoisoned))?;
         ensure_child(id, spec, &mut state)?;
         state
             .pipes
             .take()
-            .ok_or_else(|| loc::t("CustomWidgetBusy"))?
+            .ok_or_else(|| loc::t(loc::Key::CustomWidgetBusy))?
     };
 
     let result = (|| -> Result<Value, String> {
@@ -1393,7 +1394,7 @@ fn request(
                 break;
             }
         }
-        Err(loc::t("CustomWidgetNoReply"))
+        Err(loc::t(loc::Key::CustomWidgetNoReply).to_owned())
     })();
 
     if result.is_err()
@@ -1436,7 +1437,7 @@ fn expire_request(sidecar: &Sidecar, token: u64, generation: u64, kind: RequestK
         && let Ok(mut snapshot) = sidecar.snapshot.write()
         && sidecar.generation.load(Ordering::Acquire) == next_generation
     {
-        snapshot.error = Some(loc::t("CustomWidgetPollTimeout"));
+        snapshot.error = Some(loc::t(loc::Key::CustomWidgetPollTimeout).to_owned());
     }
 }
 
@@ -1736,10 +1737,10 @@ fn block_from_value(value: &Value) -> Option<FlyoutBlock> {
     let text = |key: &str| str_field(value, key);
     match kind {
         "stat" => Some(FlyoutBlock::StatRow {
-            label: text("label"),
+            label: Cow::Owned(text("label")),
             value: text("value"),
         }),
-        "note" => Some(FlyoutBlock::Note(text("text"))),
+        "note" => Some(FlyoutBlock::Note(Cow::Owned(text("text")))),
         "hero" => Some(FlyoutBlock::Hero {
             value: text("value"),
             caption: opt_str_field(value, "caption"),
@@ -1846,7 +1847,7 @@ fn block_from_value(value: &Value) -> Option<FlyoutBlock> {
             };
             Some(FlyoutBlock::TextInput {
                 id: u32_field(value, "id"),
-                label: text("label"),
+                label: Cow::Owned(text("label")),
                 value: text("value"),
                 numeric: bool_field(value, "numeric"),
                 password: false,
@@ -1869,7 +1870,7 @@ fn flyout_from_value(value: &Value) -> Option<FlyoutSpec> {
         .collect();
     Some(FlyoutSpec {
         atmosphere: None,
-        title: str_field(flyout, "title"),
+        title: Cow::Owned(str_field(flyout, "title")),
         subtitle: opt_str_field(flyout, "subtitle"),
         width_dips: num_field(flyout, "width", 280.0).clamp(180.0, 640.0) as f32,
         blocks,
@@ -2057,10 +2058,12 @@ pub fn flyout(id: &str) -> Option<FlyoutSpec> {
     if unavailable {
         Some(FlyoutSpec {
             atmosphere: None,
-            title: super::widget_name(id),
+            title: Cow::Owned(super::widget_name(id)),
             subtitle: None,
             width_dips: 280.0,
-            blocks: vec![FlyoutBlock::Note(loc::t("SystemDataUnavailable"))],
+            blocks: vec![FlyoutBlock::Note(Cow::Borrowed(loc::t(
+                loc::Key::SystemDataUnavailable,
+            )))],
         })
     } else {
         current
@@ -2076,8 +2079,8 @@ pub fn details(id: &str) -> Vec<(String, String)> {
         |s| {
             if s.error.is_some() {
                 vec![(
-                    loc::t("WidgetDetailStatus"),
-                    loc::t("SystemDataUnavailable"),
+                    loc::t(loc::Key::WidgetDetailStatus).to_owned(),
+                    loc::t(loc::Key::SystemDataUnavailable).to_owned(),
                 )]
             } else if !s.details.is_empty() {
                 s.details.clone()
@@ -2095,7 +2098,7 @@ pub fn error(id: &str) -> Option<String> {
         .ok()?
         .error
         .as_ref()
-        .map(|_| loc::t("SystemDataUnavailable"))
+        .map(|_| loc::t(loc::Key::SystemDataUnavailable).to_owned())
 }
 
 pub fn icon_for(chip: &CustomChip, id: &str, settings: &DockSettings) -> WidgetIcon {

@@ -342,9 +342,9 @@ pub(crate) fn settings_transition_offset(direction: f32, progress: f32) -> f32 {
 /// Display label for a widget filter/category value stored in `widget_filter`.
 pub fn category_label(category: &str) -> String {
     match category {
-        "All" => loc::t("WidgetCategoryAll"),
-        "Active" => loc::t("Active"),
-        other => loc::t(widgets::category_i18n_key(other)),
+        "All" => loc::t(loc::Key::WidgetCategoryAll).to_owned(),
+        "Active" => loc::t(loc::Key::Active).to_owned(),
+        other => loc::t(widgets::category_i18n_key(other)).to_owned(),
     }
 }
 
@@ -671,14 +671,14 @@ pub fn fit_settings_size(work: Option<gpui::Size<gpui::Pixels>>) -> gpui::Size<g
 pub fn localize_theme_error(error: &str) -> String {
     let trimmed = error.trim();
     if trimmed == "ErrorThemeMissing" || trimmed.starts_with("ErrorThemeMissing:") {
-        loc::t("ErrorThemeMissing")
+        loc::t(loc::Key::ErrorThemeMissing).to_owned()
     } else if trimmed == "ErrorThemeInstall" || trimmed.starts_with("ErrorThemeInstall:") {
-        loc::t("ErrorThemeInstall")
+        loc::t(loc::Key::ErrorThemeInstall).to_owned()
     } else if trimmed == "ErrorThemeInvalid"
         || trimmed.starts_with("ErrorThemeInvalid:")
         || trimmed.starts_with("Built-in theme ")
     {
-        loc::t("ErrorThemeInvalid")
+        loc::t(loc::Key::ErrorThemeInvalid).to_owned()
     } else {
         trimmed.to_owned()
     }
@@ -977,6 +977,7 @@ pub(crate) struct PlainInputSpec {
     pub(crate) placeholder: String,
     pub(crate) password: bool,
     pub(crate) theme: plainui::theme::Theme,
+    pub(crate) paragraph_direction: plainui::text::text_engine::ParagraphDirection,
 }
 
 impl PlainInputSpec {
@@ -984,11 +985,13 @@ impl PlainInputSpec {
         placeholder: &str,
         password: bool,
         theme: plainui::theme::Theme,
+        paragraph_direction: plainui::text::text_engine::ParagraphDirection,
     ) -> PlainInputSpec {
         PlainInputSpec {
             placeholder: placeholder.to_owned(),
             password,
             theme,
+            paragraph_direction,
         }
     }
 }
@@ -1330,11 +1333,11 @@ pub(crate) fn widget_placement_choices(
     monitors: &[win32::MonitorInfo],
     friendly_names: &HashMap<String, String>,
 ) -> Vec<(Option<String>, String)> {
-    let dock = loc::t("DynamicIslandDock");
-    let island = loc::t("DynamicIslandTitle");
-    let all_displays = loc::t("DynamicIslandAllDisplays");
+    let dock = loc::t(loc::Key::DynamicIslandDock);
+    let island = loc::t(loc::Key::DynamicIslandTitle);
+    let all_displays = loc::t(loc::Key::DynamicIslandAllDisplays);
     let both = format!("{dock} + {island}");
-    let mut choices = vec![(None, dock.clone())];
+    let mut choices = vec![(None, dock.to_owned())];
     for (index, mon) in monitors.iter().enumerate() {
         choices.push((
             Some(format!(
@@ -1499,7 +1502,7 @@ pub(crate) fn widget_placement_scope_label(
         .collect::<Vec<_>>();
     let scope = labels.join(", ");
     Some(if excluded {
-        format!("{} - {scope}", loc::t("DynamicIslandAllDisplays"))
+        format!("{} - {scope}", loc::t(loc::Key::DynamicIslandAllDisplays))
     } else {
         scope
     })
@@ -1517,12 +1520,12 @@ pub(crate) fn widget_placement_target(display: Option<&str>) -> WidgetPlacementT
 /// Labels for the first stage of the two-step widget location picker.
 pub(crate) fn widget_placement_surface_label(surface: WidgetPlacementSurface) -> String {
     match surface {
-        WidgetPlacementSurface::Dock => loc::t("DynamicIslandDock"),
-        WidgetPlacementSurface::DynamicIsland => loc::t("DynamicIslandTitle"),
+        WidgetPlacementSurface::Dock => loc::t(loc::Key::DynamicIslandDock).to_owned(),
+        WidgetPlacementSurface::DynamicIsland => loc::t(loc::Key::DynamicIslandTitle).to_owned(),
         WidgetPlacementSurface::Both => format!(
             "{} + {}",
-            loc::t("DynamicIslandDock"),
-            loc::t("DynamicIslandTitle")
+            loc::t(loc::Key::DynamicIslandDock),
+            loc::t(loc::Key::DynamicIslandTitle)
         ),
     }
 }
@@ -1535,7 +1538,7 @@ pub(crate) fn widget_placement_display_choices(
     friendly_names: &HashMap<String, String>,
     current: Option<&str>,
 ) -> Vec<(Option<String>, String)> {
-    let mut choices = vec![(None, loc::t("DynamicIslandAllDisplays"))];
+    let mut choices = vec![(None, loc::t(loc::Key::DynamicIslandAllDisplays).to_owned())];
     choices.extend(monitors.iter().enumerate().map(|(index, monitor)| {
         (
             Some(monitor.settings_id().to_owned()),
@@ -1557,7 +1560,7 @@ pub(crate) fn widget_placement_display_choices(
         format!(
             "{} ({})",
             current,
-            loc::t("DynamicIslandDisplayDisconnected")
+            loc::t(loc::Key::DynamicIslandDisplayDisconnected)
         ),
     ));
     choices
@@ -1568,27 +1571,30 @@ pub(crate) fn unavailable_widget_placement_label(current: &str) -> String {
     let (scope, device) = if let Some((prefix, device)) = current.split_once(':')
         && prefix.eq_ignore_ascii_case("dock")
     {
-        (loc::t("DynamicIslandDock"), device)
+        (loc::t(loc::Key::DynamicIslandDock).to_owned(), device)
     } else if let Some((prefix, device)) = current.split_once(':')
         && prefix.eq_ignore_ascii_case("both")
     {
         (
             format!(
                 "{} + {}",
-                loc::t("DynamicIslandDock"),
-                loc::t("DynamicIslandTitle")
+                loc::t(loc::Key::DynamicIslandDock),
+                loc::t(loc::Key::DynamicIslandTitle)
             ),
             device,
         )
     } else {
-        (loc::t("DynamicIslandTitle"), current)
+        (loc::t(loc::Key::DynamicIslandTitle).to_owned(), current)
     };
     if device.starts_with("monitor-") {
-        format!("{scope} — {}", loc::t("DynamicIslandDisplayDisconnected"))
+        format!(
+            "{scope} — {}",
+            loc::t(loc::Key::DynamicIslandDisplayDisconnected)
+        )
     } else {
         format!(
             "{scope} — {device} ({})",
-            loc::t("DynamicIslandDisplayDisconnected")
+            loc::t(loc::Key::DynamicIslandDisplayDisconnected)
         )
     }
 }
@@ -1763,19 +1769,19 @@ mod deep_link_tests {
     fn theme_error_mapper_localizes_coded_and_prefixed_errors() {
         assert_eq!(
             localize_theme_error("ErrorThemeMissing"),
-            loc::t("ErrorThemeMissing")
+            loc::t(loc::Key::ErrorThemeMissing)
         );
         assert_eq!(
             localize_theme_error("ErrorThemeInvalid: too many files"),
-            loc::t("ErrorThemeInvalid")
+            loc::t(loc::Key::ErrorThemeInvalid)
         );
         assert_eq!(
             localize_theme_error("ErrorThemeInstall: access denied"),
-            loc::t("ErrorThemeInstall")
+            loc::t(loc::Key::ErrorThemeInstall)
         );
         assert_eq!(
             localize_theme_error("Built-in theme 'nord' cannot be overwritten."),
-            loc::t("ErrorThemeInvalid")
+            loc::t(loc::Key::ErrorThemeInvalid)
         );
     }
 }
@@ -1821,14 +1827,11 @@ impl SettingsView {
         let provider_name = widgets::telemetry::ai_provider_meta(wid)
             .map_or(wid, |meta| meta.name)
             .to_owned();
-        let title = loc::t("AiUsageLocalConsentTitle");
-        let message = loc::t_fmt(
-            "AiUsageLocalConsentMessage",
-            &[
-                &provider_name,
-                widgets::telemetry::ai_local_credential_source_hint(wid),
-            ],
-        );
+        let title = loc::t(loc::Key::AiUsageLocalConsentTitle.arg(&provider_name));
+        let message = loc::t(loc::Key::AiUsageLocalConsentMessage.args(&[
+            &provider_name,
+            widgets::telemetry::ai_local_credential_source_hint(wid),
+        ]));
         run_modal_then(
             cx,
             move || opentaskbar_ui::prompt::confirm_ai_local_consent(&title, &message),

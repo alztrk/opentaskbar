@@ -67,14 +67,17 @@ pub(crate) fn widget_settings_menu_label(widget_id: &str) -> String {
         let widget_label = if localized.is_empty() || localized == desc.name_key {
             desc.name
         } else {
-            localized.as_str()
+            localized
         };
-        format!("{widget_label} — {}", opentaskbar_core::i18n::t("Settings"))
+        format!(
+            "{widget_label} — {}",
+            opentaskbar_core::i18n::t(opentaskbar_core::i18n::Key::Settings)
+        )
     } else {
         format!(
             "{} — {}",
-            opentaskbar_core::i18n::t("Widgets"),
-            opentaskbar_core::i18n::t("Settings")
+            opentaskbar_core::i18n::t(opentaskbar_core::i18n::Key::Widgets),
+            opentaskbar_core::i18n::t(opentaskbar_core::i18n::Key::Settings)
         )
     }
 }

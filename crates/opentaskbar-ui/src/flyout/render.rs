@@ -101,6 +101,7 @@ pub struct FlyoutState<'a> {
     pub(crate) dragging_slider: Option<(u32, RECT, bool)>,
     /// In-place C2 `TextInput` editor: `(id, buffer)`.
     pub(crate) editing: Option<(u32, String)>,
+    pub(crate) pending_surrogate: Option<u16>,
     pub(crate) keyboard_index: Option<usize>,
     pub(crate) keyboard_navigation: bool,
     pub(crate) tracking: bool,

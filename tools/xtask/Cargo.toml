@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 dunce = "1"
 roxmltree.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 toml = "1"
@@ -21,3 +22,6 @@ zip.workspace = true
 [target.'cfg(windows)'.dependencies]
 cc.workspace = true
 winreg.workspace = true
+
+[build-dependencies]
+sha2.workspace = true

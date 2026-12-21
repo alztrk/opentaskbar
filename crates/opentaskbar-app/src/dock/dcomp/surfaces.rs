@@ -1083,7 +1083,7 @@ impl DcompEngine {
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
                 size,
-                &HSTRING::from(design::fonts::ui_locale().as_str()),
+                &HSTRING::from(locale),
             )?;
             let al = match align {
                 1 => windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -1091,6 +1091,11 @@ impl DcompEngine {
                 _ => DWRITE_TEXT_ALIGNMENT_CENTER,
             };
             fmt.SetTextAlignment(al)?;
+            fmt.SetReadingDirection(if opentaskbar_core::i18n::direction_for(locale).is_rtl() {
+                windows::Win32::Graphics::DirectWrite::DWRITE_READING_DIRECTION_RIGHT_TO_LEFT
+            } else {
+                windows::Win32::Graphics::DirectWrite::DWRITE_READING_DIRECTION_LEFT_TO_RIGHT
+            })?;
             fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
             fmt.SetWordWrapping(
                 windows::Win32::Graphics::DirectWrite::DWRITE_WORD_WRAPPING_NO_WRAP,
@@ -4183,11 +4188,11 @@ impl DcompEngine {
                         let badge_rc = opentaskbar_design::d2d::d2d_rect((hdr_r - badge_w).max(hdr_l + 24.0), hdr_t + 1.0, hdr_r, hdr_t + hdr_h - 1.0);
                         let (bg_rgb, fg_rgb) = if dev.meta_positive {
                             (pal.success, pal.success)
-                        } else if dev.meta == opentaskbar_core::i18n::t("GitHubActivityWorkflowFailed")
+                        } else if dev.meta == opentaskbar_core::i18n::t(opentaskbar_core::i18n::Key::GitHubActivityWorkflowFailed)
                         {
                             (pal.danger, pal.danger)
                         } else if dev.meta
-                            == opentaskbar_core::i18n::t("GitHubActivityWorkflowRunning")
+                            == opentaskbar_core::i18n::t(opentaskbar_core::i18n::Key::GitHubActivityWorkflowRunning)
                         {
                             (pal.warning, pal.warning)
                         } else {
@@ -4230,7 +4235,7 @@ impl DcompEngine {
                         ink.2,
                         if r.is_dark { 0.11 } else { 0.08 },
                     );
-                    let empty_label = opentaskbar_core::i18n::t("GitHubActivityColumnEmpty");
+                    let empty_label = opentaskbar_core::i18n::t(opentaskbar_core::i18n::Key::GitHubActivityColumnEmpty);
 
                     let mut btn_idx = 1usize;
                     for (col, col_geo) in columns.iter().zip(&geo.columns) {
@@ -4257,7 +4262,12 @@ impl DcompEngine {
                         draw_text(&count_text, &fmt_gh_count, count_rc, &p_brush);
 
                         if col.items.is_empty() {
-                            draw_text(&empty_label, &fmt_gh_row, local(col_geo.empty_rect), &s_brush);
+                            draw_text(
+                                empty_label,
+                                &fmt_gh_row,
+                                local(col_geo.empty_rect),
+                                &s_brush,
+                            );
                         } else {
                             for (item, &item_rect) in col.items.iter().zip(&col_geo.item_rects) {
                                 let row_rc = local(item_rect);
@@ -4290,7 +4300,7 @@ impl DcompEngine {
                             .spec
                             .actions
                             .first()
-                            .map_or((r.open_full_label, false), |a| (a.label.as_str(), a.primary));
+                            .map_or((r.open_full_label, false), |a| (a.label.as_ref(), a.primary));
                         draw_action_button(0, local(refresh_rect), label, primary)?;
                     }
                     if let Some(&open_rect) = layout.buttons.get(btn_idx) {
@@ -4781,7 +4791,7 @@ impl DcompEngine {
             let links = r.spec.dev.as_ref().map_or(0, |dev| dev.body.github_links().count());
             for (idx, rect) in layout.buttons.iter().enumerate().skip(links) {
                 let (label, primary) = match r.spec.actions.get(idx - links) {
-                    Some(action) => (action.label.as_str(), action.primary),
+                    Some(action) => (action.label.as_ref(), action.primary),
                     None => (r.open_full_label, false),
                 };
                 draw_action_button(idx, local(*rect), label, primary)?;

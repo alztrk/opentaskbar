@@ -1022,7 +1022,7 @@ pub fn widget_name(id: &str) -> String {
     if super::custom_widgets::is_custom(id) {
         return super::custom_widgets::display_name(id);
     }
-    descriptor_for(id).map_or_else(|| id.to_owned(), |w| loc::t(w.name_key))
+    descriptor_for(id).map_or_else(|| id.to_owned(), |w| loc::t(w.name_key).to_owned())
 }
 
 /// Single source of truth for widgets that open a popup flyout via direct

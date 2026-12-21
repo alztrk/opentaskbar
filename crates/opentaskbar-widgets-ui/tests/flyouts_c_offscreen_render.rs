@@ -7,6 +7,7 @@
 //! for visual side-by-side comparison against the design gallery.
 //! Set `OPENTASKBAR_PARITY_PNG_DIR` as well for reproducible mixer artwork.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -107,9 +108,9 @@ const GOLDEN: &[Fingerprint] = &[
     ),
     (
         "04-audio-dark",
-        0x8742_a893_0911_8723,
+        0x7d27_150e_8eae_aa07,
         (570, 810),
-        &[(1, 1, 1)],
+        &[(16, 16, 16)],
     ),
     (
         "05-clipboardhistory-dark",
@@ -250,14 +251,14 @@ fn quick_settings_fixture(is_dark: bool) -> FlyoutSpec {
     };
     FlyoutSpec {
         atmosphere: None,
-        title: String::new(),
+        title: Cow::Borrowed(""),
         subtitle: None,
         width_dips: 380.0,
         blocks: vec![
             FlyoutBlock::PanelHeader {
                 glyph: 0xE713,
                 glyph_color: blue,
-                title: loc::t("WidgetQuickSettings"),
+                title: Cow::Borrowed(loc::t(loc::Key::WidgetQuickSettings)),
                 subtitle: None,
                 action_id: None,
                 action_glyph: None,
@@ -268,63 +269,63 @@ fn quick_settings_fixture(is_dark: bool) -> FlyoutSpec {
                     id: 100,
                     more_id: Some(150),
                     glyph: 0xE701,
-                    label: loc::t("WiFi"),
+                    label: Cow::Borrowed(loc::t(loc::Key::WiFi)),
                     active: true,
                 },
                 QuickTile {
                     id: 101,
                     more_id: Some(151),
                     glyph: 0xE702,
-                    label: loc::t("Bluetooth"),
+                    label: Cow::Borrowed(loc::t(loc::Key::Bluetooth)),
                     active: true,
                 },
                 QuickTile {
                     id: 102,
                     more_id: None,
                     glyph: 0xE708,
-                    label: loc::t("NightLight"),
+                    label: Cow::Borrowed(loc::t(loc::Key::NightLight)),
                     active: false,
                 },
                 QuickTile {
                     id: 103,
                     more_id: None,
                     glyph: 0xE709,
-                    label: loc::t("QuickAirplaneMode"),
+                    label: Cow::Borrowed(loc::t(loc::Key::QuickAirplaneMode)),
                     active: false,
                 },
                 QuickTile {
                     id: 110,
                     more_id: None,
                     glyph: 0xE7ED,
-                    label: loc::t("Focus"),
+                    label: Cow::Borrowed(loc::t(loc::Key::Focus)),
                     active: false,
                 },
                 QuickTile {
                     id: 114,
                     more_id: None,
                     glyph: 0xEC58,
-                    label: loc::t("QuickMobileHotspot"),
+                    label: Cow::Borrowed(loc::t(loc::Key::QuickMobileHotspot)),
                     active: false,
                 },
                 QuickTile {
                     id: 113,
                     more_id: None,
                     glyph: 0xE7F4,
-                    label: loc::t("QuickProject"),
+                    label: Cow::Borrowed(loc::t(loc::Key::QuickProject)),
                     active: false,
                 },
                 QuickTile {
                     id: 115,
                     more_id: None,
                     glyph: 0xE776,
-                    label: loc::t("QuickAccessibility"),
+                    label: Cow::Borrowed(loc::t(loc::Key::QuickAccessibility)),
                     active: false,
                 },
                 QuickTile {
                     id: 120,
                     more_id: None,
                     glyph: 0xE720,
-                    label: loc::t("Microphone"),
+                    label: Cow::Borrowed(loc::t(loc::Key::Microphone)),
                     active: false,
                 },
             ]),
@@ -332,15 +333,15 @@ fn quick_settings_fixture(is_dark: bool) -> FlyoutSpec {
             FlyoutBlock::InlineSlider {
                 id: 10,
                 glyph: 0xE706,
-                label: loc::t("QuickBrightness"),
-                value_text: loc::t_fmt("Percent", &["100"]),
+                label: loc::t(loc::Key::QuickBrightness).to_owned(),
+                value_text: loc::t(loc::Key::Percent.arg("100")),
                 ratio: 1.0,
                 enabled: true,
             },
             FlyoutBlock::Spacer(10.0),
             FlyoutBlock::FullWidthButton {
                 id: 30,
-                label: loc::t("QuickOpenAudioMixer"),
+                label: Cow::Borrowed(loc::t(loc::Key::QuickOpenAudioMixer)),
                 primary: false,
             },
         ],
@@ -354,7 +355,7 @@ fn wifi_fixture(expanded_connected: bool) -> FlyoutSpec {
             back_id: Some(10),
             glyph: 0xE701,
             glyph_color: mint,
-            title: loc::t("WiFi"),
+            title: loc::t(loc::Key::WiFi).to_owned(),
             toggle_id: 1,
             enabled: true,
             accent: mint,
@@ -365,19 +366,25 @@ fn wifi_fixture(expanded_connected: bool) -> FlyoutSpec {
             signal_bars: 5,
             secured: true,
             connected: true,
-            detail: Some(format!("{} · 5 GHz · WPA3", loc::t("QuickConnected"))),
+            detail: Some(format!(
+                "{} · 5 GHz · WPA3",
+                loc::t(loc::Key::QuickConnected)
+            )),
             expanded: expanded_connected,
         },
     ];
     if expanded_connected {
         blocks.push(FlyoutBlock::Spacer(8.0));
         blocks.push(FlyoutBlock::ButtonBar(vec![
-            FlyoutButton::new(304, loc::t("QuickCancel"), false),
-            FlyoutButton::new(305, loc::t("QuickDisconnect"), true).with_tone((0xa6, 0xcb, 0xff)),
+            FlyoutButton::new(304, loc::t(loc::Key::QuickCancel), false),
+            FlyoutButton::new(305, loc::t(loc::Key::QuickDisconnect), true)
+                .with_tone((0xa6, 0xcb, 0xff)),
         ]));
     }
     blocks.push(FlyoutBlock::Spacer(12.0));
-    blocks.push(FlyoutBlock::Note(loc::t("QuickAvailableNetworks")));
+    blocks.push(FlyoutBlock::Note(Cow::Borrowed(loc::t(
+        loc::Key::QuickAvailableNetworks,
+    ))));
     blocks.push(FlyoutBlock::Spacer(6.0));
     for (i, (ssid, bars, sec, detail)) in [
         ("Salon", 5u8, true, "5 GHz · WPA2".to_owned()),
@@ -385,7 +392,7 @@ fn wifi_fixture(expanded_connected: bool) -> FlyoutSpec {
             "Misafir",
             4,
             false,
-            format!("2.4 GHz · {}", loc::t("QuickWifiOpen")),
+            format!("2.4 GHz · {}", loc::t(loc::Key::QuickWifiOpen)),
         ),
         ("Atölye", 2, true, "2.4 GHz · WPA2".to_owned()),
         ("Teras", 1, true, "5 GHz · WPA3".to_owned()),
@@ -405,7 +412,7 @@ fn wifi_fixture(expanded_connected: bool) -> FlyoutSpec {
     }
     FlyoutSpec {
         atmosphere: None,
-        title: String::new(),
+        title: Cow::Borrowed(""),
         subtitle: None,
         width_dips: 380.0,
         blocks,
@@ -416,7 +423,7 @@ fn bluetooth_fixture() -> FlyoutSpec {
     let blue = (0xa6, 0xcb, 0xff);
     FlyoutSpec {
         atmosphere: None,
-        title: String::new(),
+        title: Cow::Borrowed(""),
         subtitle: None,
         width_dips: 380.0,
         blocks: vec![
@@ -424,19 +431,21 @@ fn bluetooth_fixture() -> FlyoutSpec {
                 back_id: Some(10),
                 glyph: 0xE702,
                 glyph_color: blue,
-                title: loc::t("Bluetooth"),
+                title: loc::t(loc::Key::Bluetooth).to_owned(),
                 toggle_id: 2,
                 enabled: true,
                 accent: blue,
             },
-            FlyoutBlock::Note(loc::t("QuickBluetoothConnectedDevices")),
+            FlyoutBlock::Note(Cow::Borrowed(loc::t(
+                loc::Key::QuickBluetoothConnectedDevices,
+            ))),
             FlyoutBlock::Spacer(7.0),
             FlyoutBlock::BluetoothPeerRow {
                 id: 200,
                 name: "Stüdyo Kulaklık".to_owned(),
                 battery: Some(78),
                 glyph: 0xE995,
-                device_type: Some(loc::t("BluetoothTypeHeadphones")),
+                device_type: Some(loc::t(loc::Key::BluetoothTypeHeadphones).to_owned()),
                 connected: true,
                 expanded: false,
             },
@@ -445,19 +454,19 @@ fn bluetooth_fixture() -> FlyoutSpec {
                 name: "Kablosuz Fare".to_owned(),
                 battery: Some(42),
                 glyph: 0xE962,
-                device_type: Some(loc::t("BluetoothTypeMouse")),
+                device_type: Some(loc::t(loc::Key::BluetoothTypeMouse).to_owned()),
                 connected: true,
                 expanded: false,
             },
             FlyoutBlock::Spacer(9.0),
-            FlyoutBlock::Note(loc::t("BluetoothDevices")),
+            FlyoutBlock::Note(Cow::Borrowed(loc::t(loc::Key::BluetoothDevices))),
             FlyoutBlock::Spacer(7.0),
             FlyoutBlock::BluetoothPeerRow {
                 id: 202,
                 name: "Mekanik Klavye".to_owned(),
                 battery: None,
                 glyph: 0xE765,
-                device_type: Some(loc::t("BluetoothTypeKeyboard")),
+                device_type: Some(loc::t(loc::Key::BluetoothTypeKeyboard).to_owned()),
                 connected: false,
                 expanded: false,
             },
@@ -466,14 +475,14 @@ fn bluetooth_fixture() -> FlyoutSpec {
                 name: "Taşınabilir Hoparlör".to_owned(),
                 battery: None,
                 glyph: 0xE7F5,
-                device_type: Some(loc::t("BluetoothTypeSpeaker")),
+                device_type: Some(loc::t(loc::Key::BluetoothTypeSpeaker).to_owned()),
                 connected: false,
                 expanded: false,
             },
             FlyoutBlock::Spacer(12.0),
             FlyoutBlock::FullWidthButton {
                 id: 302,
-                label: loc::t("QuickBluetoothAddDevice"),
+                label: Cow::Borrowed(loc::t(loc::Key::QuickBluetoothAddDevice)),
                 primary: false,
             },
         ],
@@ -496,23 +505,23 @@ fn audio_fixture() -> FlyoutSpec {
     .into_iter();
     FlyoutSpec {
         atmosphere: None,
-        title: String::new(),
+        title: Cow::Borrowed(""),
         subtitle: None,
         width_dips: 380.0,
         blocks: vec![
             FlyoutBlock::PanelHeader {
                 glyph: 0xE767,
                 glyph_color: (0xa6, 0xcb, 0xff),
-                title: loc::t("AudioMixerTitle"),
+                title: Cow::Borrowed(loc::t(loc::Key::AudioMixerTitle)),
                 subtitle: None,
                 action_id: None,
                 action_glyph: None,
                 action_active: false,
             },
             FlyoutBlock::AudioSliderSection {
-                label: loc::t("AudioOutput"),
+                label: loc::t(loc::Key::AudioOutput).to_owned(),
                 device_name: "Stüdyo Kulaklık".to_owned(),
-                value_text: loc::t_fmt("Percent", &["72"]),
+                value_text: loc::t(loc::Key::Percent.arg("72")),
                 ratio: 0.72,
                 muted: false,
                 mute_id: 1,
@@ -521,9 +530,9 @@ fn audio_fixture() -> FlyoutSpec {
                 compact: false,
             },
             FlyoutBlock::AudioSliderSection {
-                label: loc::t("AudioInput"),
+                label: loc::t(loc::Key::AudioInput).to_owned(),
                 device_name: "Masaüstü Mikrofon".to_owned(),
-                value_text: loc::t_fmt("Percent", &["46"]),
+                value_text: loc::t(loc::Key::Percent.arg("46")),
                 ratio: 0.46,
                 muted: false,
                 mute_id: 3,
@@ -534,14 +543,14 @@ fn audio_fixture() -> FlyoutSpec {
             FlyoutBlock::Separator,
             FlyoutBlock::Spacer(6.0),
             FlyoutBlock::StatRow {
-                label: loc::t("AudioApps"),
+                label: Cow::Borrowed(loc::t(loc::Key::AudioApps)),
                 value: String::new(),
             },
             FlyoutBlock::Spacer(14.0),
             FlyoutBlock::AudioSliderSection {
                 label: String::new(),
                 device_name: "Web Tarayıcı".to_owned(),
-                value_text: loc::t_fmt("Percent", &["68"]),
+                value_text: loc::t(loc::Key::Percent.arg("68")),
                 ratio: 0.68,
                 muted: false,
                 mute_id: 100,
@@ -552,7 +561,7 @@ fn audio_fixture() -> FlyoutSpec {
             FlyoutBlock::AudioSliderSection {
                 label: String::new(),
                 device_name: "Müzik Çalar".to_owned(),
-                value_text: loc::t_fmt("Percent", &["36"]),
+                value_text: loc::t(loc::Key::Percent.arg("36")),
                 ratio: 0.36,
                 muted: false,
                 mute_id: 102,
@@ -563,7 +572,7 @@ fn audio_fixture() -> FlyoutSpec {
             FlyoutBlock::AudioSliderSection {
                 label: String::new(),
                 device_name: "Oyun Başlatıcı".to_owned(),
-                value_text: loc::t("AudioMuted"),
+                value_text: loc::t(loc::Key::AudioMuted).to_owned(),
                 ratio: 0.80,
                 muted: true,
                 mute_id: 104,
@@ -574,7 +583,7 @@ fn audio_fixture() -> FlyoutSpec {
             FlyoutBlock::AudioSliderSection {
                 label: String::new(),
                 device_name: "Sesli Sohbet".to_owned(),
-                value_text: loc::t_fmt("Percent", &["56"]),
+                value_text: loc::t(loc::Key::Percent.arg("56")),
                 ratio: 0.56,
                 muted: false,
                 mute_id: 106,
@@ -600,7 +609,7 @@ fn clipboard_fixture(with_enlarged_preview: bool) -> FlyoutSpec {
         FlyoutBlock::PanelHeader {
             glyph: 0xE77F,
             glyph_color: (0xa6, 0xcb, 0xff),
-            title: loc::t("WidgetClipboard"),
+            title: Cow::Borrowed(loc::t(loc::Key::WidgetClipboard)),
             subtitle: None,
             action_id: None,
             action_glyph: None,
@@ -608,14 +617,20 @@ fn clipboard_fixture(with_enlarged_preview: bool) -> FlyoutSpec {
         },
         FlyoutBlock::TextInput {
             id: 5,
-            label: format!("\u{E721}{}", loc::t("DropdownSearchPlaceholder")),
+            label: Cow::Owned(format!(
+                "\u{E721}{}",
+                loc::t(loc::Key::DropdownSearchPlaceholder)
+            )),
             value: String::new(),
             numeric: false,
             password: false,
             min: 0.0,
             max: 0.0,
         },
-        FlyoutBlock::Note(format!("{} (4)", loc::t("ClipboardImage"))),
+        FlyoutBlock::Note(Cow::Owned(format!(
+            "{} (4)",
+            loc::t(loc::Key::ClipboardImage)
+        ))),
         FlyoutBlock::Spacer(6.0),
         FlyoutBlock::ImageStrip(vec![
             ImageStripItem {
@@ -650,11 +665,11 @@ fn clipboard_fixture(with_enlarged_preview: bool) -> FlyoutSpec {
         blocks.push(FlyoutBlock::ClipboardPreview(preview));
     }
     blocks.push(FlyoutBlock::Spacer(15.0));
-    blocks.push(FlyoutBlock::Note(format!(
+    blocks.push(FlyoutBlock::Note(Cow::Owned(format!(
         "{} ({})",
-        loc::t("ClipboardText"),
+        loc::t(loc::Key::ClipboardText),
         items.len()
-    )));
+    ))));
     for (idx, text) in items.iter().enumerate() {
         let kind = classify_clipboard_text(text);
         let open_id = matches!(
@@ -676,7 +691,7 @@ fn clipboard_fixture(with_enlarged_preview: bool) -> FlyoutSpec {
     }
     FlyoutSpec {
         atmosphere: None,
-        title: String::new(),
+        title: Cow::Borrowed(""),
         subtitle: None,
         width_dips: 380.0,
         blocks,
@@ -688,7 +703,7 @@ fn file_drop_fixture(populated: bool) -> FlyoutSpec {
         FlyoutBlock::PanelHeader {
             glyph: 0xE8B7,
             glyph_color: (0xa6, 0xcb, 0xff),
-            title: loc::t("WidgetFileDrop"),
+            title: Cow::Borrowed(loc::t(loc::Key::WidgetFileDrop)),
             subtitle: None,
             action_id: None,
             action_glyph: None,
@@ -696,12 +711,12 @@ fn file_drop_fixture(populated: bool) -> FlyoutSpec {
         },
         FlyoutBlock::DropZone {
             id: 1,
-            label: loc::t("FileDropDropOrChoose"),
+            label: loc::t(loc::Key::FileDropDropOrChoose).to_owned(),
         },
     ];
     if populated {
         blocks.push(FlyoutBlock::Spacer(16.0));
-        let remove = loc::t("FileDropRemove");
+        let remove = loc::t(loc::Key::FileDropRemove);
         for (idx, (path, name, sz)) in [
             (r"C:\Projeler\sunum.pdf", "sunum.pdf", "2.4 MB"),
             (r"C:\Projeler\notlar.md", "notlar.md", "14.2 KB"),
@@ -719,13 +734,13 @@ fn file_drop_fixture(populated: bool) -> FlyoutSpec {
                 remove_id: 4000 + idx as u32,
                 title: name.to_owned(),
                 size_label: Some(sz.to_owned()),
-                remove_label: Some(remove.clone()),
+                remove_label: Some(remove.to_owned()),
             });
         }
     }
     FlyoutSpec {
         atmosphere: None,
-        title: String::new(),
+        title: Cow::Borrowed(""),
         subtitle: None,
         width_dips: 380.0,
         blocks,

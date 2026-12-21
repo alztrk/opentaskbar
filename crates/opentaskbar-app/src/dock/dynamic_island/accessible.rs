@@ -62,19 +62,20 @@ pub(crate) enum AccessibleName {
 }
 
 impl AccessibleName {
-    fn text(self) -> String {
+    fn text(self) -> std::borrow::Cow<'static, str> {
+        use std::borrow::Cow;
         match self {
-            Self::Expand => loc::t("DynamicIslandExpand"),
-            Self::Collapse => loc::t("DynamicIslandCollapse"),
-            Self::Pin => loc::t("DynamicIslandPin"),
-            Self::Previous => loc::t("MediaPrevious"),
-            Self::Next => loc::t("MediaNext"),
+            Self::Expand => Cow::Borrowed(loc::t(loc::Key::DynamicIslandExpand)),
+            Self::Collapse => Cow::Borrowed(loc::t(loc::Key::DynamicIslandCollapse)),
+            Self::Pin => Cow::Borrowed(loc::t(loc::Key::DynamicIslandPin)),
+            Self::Previous => Cow::Borrowed(loc::t(loc::Key::MediaPrevious)),
+            Self::Next => Cow::Borrowed(loc::t(loc::Key::MediaNext)),
             Self::Page { index, count } => {
                 let page = (index + 1).to_string();
                 let pages = count.to_string();
-                loc::t_fmt("WindowPickerPage", &[&page, &pages])
+                Cow::Owned(loc::t(loc::Key::WindowPickerPage.args(&[&page, &pages])))
             }
-            Self::Dismiss => loc::t("Close"),
+            Self::Dismiss => Cow::Borrowed(loc::t(loc::Key::Close)),
         }
     }
 }
@@ -104,6 +105,7 @@ struct Item {
     token: usize,
     target: AccessibleTarget,
     name: AccessibleName,
+    locale_gen: u32,
     checked: Option<bool>,
     rect: (i32, i32, i32, i32),
     hwnd: usize,
@@ -151,6 +153,7 @@ impl Item {
             token: element.token,
             target: element.target,
             name: element.name,
+            locale_gen: loc::locale_generation(),
             checked: None,
             rect: element.rect,
             hwnd: child as usize,
@@ -168,8 +171,10 @@ impl Item {
 
     fn update(&mut self, element: &AccessibleElement) {
         self.target = element.target;
-        if self.name != element.name {
+        let locale_gen = loc::locale_generation();
+        if self.name != element.name || self.locale_gen != locale_gen {
             self.name = element.name;
+            self.locale_gen = locale_gen;
             let text = wide(&self.name.text());
             // SAFETY: `self.hwnd` is a live child of this thread's island window and
             // `text` is NUL-terminated for the duration of the call.
