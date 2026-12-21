@@ -1921,6 +1921,19 @@ fn ticks_within_the_poll_ttl_do_not_recompute_settings_derived_widths() {
 }
 
 #[test]
+fn hidden_dock_pauses_only_decorative_remote_sources() {
+    use crate::WidgetRuntime;
+    // Connectivity and the hidden flag decide independently; both must allow the fetch.
+    assert!(WidgetRuntime::decorative_fetch_allowed(true, false));
+    assert!(!WidgetRuntime::decorative_fetch_allowed(true, true));
+    assert!(!WidgetRuntime::decorative_fetch_allowed(false, false));
+    assert!(!WidgetRuntime::decorative_fetch_allowed(false, true));
+    // The pause is off until the dock reports itself hidden.
+    let runtime = WidgetRuntime::default();
+    assert!(!runtime.remote_fetch_paused);
+}
+
+#[test]
 fn app_groups_flyout_renders_group_headers_member_rows_and_icons() {
     let groups = vec![
         DockAppGroup {

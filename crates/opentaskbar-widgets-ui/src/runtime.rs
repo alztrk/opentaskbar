@@ -645,6 +645,11 @@ impl WidgetRuntime {
         }))
     }
 
+    /// Pauses decorative remote polling while the dock is completely hidden.
+    pub fn set_remote_fetch_paused(&mut self, paused: bool) {
+        self.remote_fetch_paused = paused;
+    }
+
     /// Lazily instantiates or drops optional subsystems based on `settings`, keeping idle RAM
     /// and background thread count at zero while disabled.
     pub fn sync_lazy_subsystems(&mut self, settings: &DockSettings) {
@@ -1436,6 +1441,13 @@ impl WidgetRuntime {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Whether a decorative remote source may fetch: connectivity allows it and the dock is
+    /// not completely hidden.
+    #[must_use]
+    pub(crate) fn decorative_fetch_allowed(remote_allowed: bool, hidden: bool) -> bool {
+        remote_allowed && !hidden
+    }
+
     pub fn tick(&mut self, settings: &DockSettings) {
         // Requests started from here are scheduled polls, which may wait while offline.
         let _background = opentaskbar_platform::connectivity::background_scope(true);
@@ -1555,6 +1567,12 @@ impl WidgetRuntime {
                 && *remote_fetch_allowed
                     .get_or_init(|| !opentaskbar_platform::connectivity::is_offline())
         };
+        // A completely hidden dock skips sources with no alert semantics: nothing is on
+        // screen, and the reveal path refreshes immediately. Alert-bearing sources keep
+        // polling so their notifications stay timely.
+        let remote_fetch_paused = self.remote_fetch_paused;
+        let allow_decorative_fetch =
+            || Self::decorative_fetch_allowed(allow_remote_fetch(), remote_fetch_paused);
         // Single cached read of the expensive chip inputs. Every renderer below (including the
         // 144 Hz animation path) reads this snapshot instead of touching the disk / locale APIs.
         if due.contains(PollSource::Sensors) {
@@ -1644,7 +1662,7 @@ impl WidgetRuntime {
                 self.weather_fail_count = 0;
             }
             let can_fetch = self.weather_retry_at.is_none_or(|at| now >= at);
-            if can_fetch && allow_remote_fetch() {
+            if can_fetch && allow_decorative_fetch() {
                 let had_data = self.weather.lock().is_ok_and(|g| !g.temp_c.is_empty());
                 telemetry::refresh_weather(
                     &self.weather,
@@ -1682,7 +1700,7 @@ impl WidgetRuntime {
                         .weather_extra_retry
                         .get(&key)
                         .is_none_or(|at| now >= *at);
-                    if due && allow_remote_fetch() {
+                    if due && allow_decorative_fetch() {
                         let cache = self.weather_cache_for_city(settings, &city);
                         let had_data = cache.lock().is_ok_and(|g| !g.temp_c.is_empty());
                         let mut fails = self.weather_extra_fails.remove(&key).unwrap_or(0);
@@ -1710,13 +1728,13 @@ impl WidgetRuntime {
         }
         if due.contains(PollSource::Feeds)
             && settings.is_widget_enabled("currency")
-            && allow_remote_fetch()
+            && allow_decorative_fetch()
         {
             self.refresh_currency_pairs(settings, false);
         }
         if due.contains(PollSource::Feeds) && settings.is_widget_enabled("crypto") {
             let force = self.take_day_change_request();
-            if force || allow_remote_fetch() {
+            if force || allow_decorative_fetch() {
                 // A forced fetch answers a card the user opened.
                 let _scope = opentaskbar_platform::connectivity::background_scope(!force);
                 telemetry::refresh_crypto(
@@ -1734,7 +1752,7 @@ impl WidgetRuntime {
         if due.contains(PollSource::Feeds)
             && (settings.is_widget_enabled("stockmarket")
                 || super::stock_market::island_stock_list_enabled(settings))
-            && allow_remote_fetch()
+            && allow_decorative_fetch()
         {
             self.refresh_stock_market_symbols(settings, false);
         }
@@ -1956,7 +1974,7 @@ impl WidgetRuntime {
         }
         if due.contains(PollSource::Feeds)
             && settings.is_widget_enabled("markets")
-            && allow_remote_fetch()
+            && allow_decorative_fetch()
         {
             let symbols = settings.markets_symbols();
             telemetry::request_markets_refresh(

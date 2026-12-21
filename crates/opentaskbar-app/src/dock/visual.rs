@@ -1850,6 +1850,10 @@ impl DockState {
                 .overflow_runtime_settings
                 .as_ref()
                 .map_or(&self.settings, |(_, settings)| settings);
+            // While nothing of the dock is on screen, decorative network polls wait; the
+            // reveal path refreshes widgets immediately, so nothing stale is ever shown.
+            let fully_hidden = self.target_hidden && self.hide_motion.value >= 0.98;
+            self.widget_runtime.set_remote_fetch_paused(fully_hidden);
             self.widget_runtime.tick(settings);
         }
         // The islands share this runtime: they only re-render what changed.

@@ -571,6 +571,9 @@ pub struct WidgetRuntime {
     pub(crate) poll_deadlines: crate::poll_deadlines::PollDeadlines,
     /// One-shot: the next tick runs every poll group regardless of deadlines.
     pub(crate) force_poll: bool,
+    /// Set while the dock is completely hidden: decorative remote sources pause, the
+    /// reveal path polls immediately.
+    pub(crate) remote_fetch_paused: bool,
     pub last_night_light_check: Option<Instant>,
     pub tooltip_text: Option<TooltipTextCache>,
     /// 5 s TTL cache for `ai_provider_detected` so Dynamic Island detail frames never
@@ -1304,6 +1307,7 @@ impl WidgetRuntime {
             defer_remote_fetch: false,
             poll_deadlines: crate::poll_deadlines::PollDeadlines::default(),
             force_poll: false,
+            remote_fetch_paused: false,
             last_night_light_check: None,
             tooltip_text: None,
             ai_detected_cache: std::cell::RefCell::new(HashMap::new()),
