@@ -738,6 +738,9 @@ pub fn run() {
         opentaskbar_widgets::telemetry::shutdown_media_worker(std::time::Duration::from_millis(
             500,
         ));
+        // Refuse new telemetry jobs, drain the queue and let the pool's workers
+        // exit (bounded: a worker still blocked in a fetch is detached).
+        opentaskbar_widgets::telemetry::shutdown_worker_pool(std::time::Duration::from_millis(250));
         // Bounded, idempotent teardown of the shared on-demand worker pool.
         // A worker still blocked in a job is detached at the deadline.
         if !opentaskbar_core::threads::shutdown_shared(std::time::Duration::from_millis(250)) {

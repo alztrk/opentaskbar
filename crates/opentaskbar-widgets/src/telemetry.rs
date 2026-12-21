@@ -145,6 +145,7 @@ pub use self::stock_market::*;
 pub use self::storage_cleanup::*;
 pub use self::twitch::*;
 pub use self::weather::*;
+pub use self::worker_pool::shutdown as shutdown_worker_pool;
 pub use self::worldclock::*;
 
 #[cfg(test)]
