@@ -505,7 +505,7 @@ fn response_location(handles: &RequestHandles) -> Option<String> {
             std::ptr::null_mut(),
         )
     };
-    if found == 0 || size as usize > text.len() * size_of::<u16>() || size % 2 != 0 {
+    if found == 0 || size as usize > text.len() * size_of::<u16>() || !size.is_multiple_of(2) {
         return None;
     }
     let units = &text[..size as usize / size_of::<u16>()];

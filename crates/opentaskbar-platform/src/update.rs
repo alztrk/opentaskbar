@@ -2071,8 +2071,8 @@ fn http_get_detailed(
             }
             let location = location.as_deref().ok_or("Missing update redirect")?;
             let next = transport::redirect_url(location).ok_or("Invalid update redirect")?;
-            host = next.host.to_owned();
-            path = next.path.to_owned();
+            next.host.clone_into(&mut host);
+            next.path.clone_into(&mut path);
             continue;
         }
         if exceeded {
