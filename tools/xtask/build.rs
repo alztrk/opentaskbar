@@ -35,7 +35,7 @@ const MSIX: &[&str] = &[
     "src/release/msix_cache.rs",
 ];
 
-const ARCHIVE_SOURCE: &str = "src/release/archive.rs";
+const ARCHIVE: &[&str] = &["src/release/archive.rs", "src/release/descriptors.rs"];
 const ARTIFACT_CACHE_SOURCE: &str = "src/release/artifact_cache.rs";
 
 fn add_field(hash: &mut Sha256, value: &[u8]) {
@@ -84,7 +84,7 @@ fn fingerprint(
         if contains_path(SOURCE_GATES, source)
             || contains_path(MSI, source)
             || contains_path(MSIX, source)
-            || Path::new(ARCHIVE_SOURCE) == source
+            || contains_path(ARCHIVE, source)
         {
             continue;
         }
@@ -100,12 +100,9 @@ fn fingerprint(
 
 fn archive_fingerprint(directory: &Path, context: &Sha256) -> Result<String, Box<dyn Error>> {
     // Include any new local helpers used to create or verify ZIP entries.
-    fingerprint(
-        directory,
-        context,
-        &[],
-        &[ARCHIVE_SOURCE, ARTIFACT_CACHE_SOURCE],
-    )
+    let mut files = ARCHIVE.to_vec();
+    files.push(ARTIFACT_CACHE_SOURCE);
+    fingerprint(directory, context, &[], &files)
 }
 
 #[cfg(not(test))]
@@ -190,7 +187,8 @@ mod tests {
             .chain(SOURCE_GATES)
             .chain(MSI)
             .chain(MSIX)
-            .chain([&ARCHIVE_SOURCE, &ARTIFACT_CACHE_SOURCE])
+            .chain(ARCHIVE)
+            .chain([&ARTIFACT_CACHE_SOURCE])
         {
             let path = directory.join(name);
             std::fs::create_dir_all(path.parent().expect("parent")).expect("input directory");
@@ -210,16 +208,21 @@ mod tests {
         assert_eq!(msi[0], msix[0]);
         assert_ne!(msi[1], msix[1]);
         assert_eq!(msi[2], msix[2]);
-        std::fs::write(directory.join(ARCHIVE_SOURCE), "changed ZIP").expect("ZIP");
+        std::fs::write(directory.join(ARCHIVE[0]), "changed ZIP").expect("ZIP");
         let archive = fingerprints(&directory, &context);
         assert_eq!(msix[0], archive[0]);
         assert_eq!(msix[1], archive[1]);
         assert_ne!(msix[2], archive[2]);
+        std::fs::write(directory.join(ARCHIVE[1]), "changed descriptors").expect("descriptors");
+        let descriptors = fingerprints(&directory, &context);
+        assert_eq!(archive[0], descriptors[0]);
+        assert_eq!(archive[1], descriptors[1]);
+        assert_ne!(archive[2], descriptors[2]);
         std::fs::write(directory.join("src/new_module.rs"), "new shared input").expect("module");
         let shared = fingerprints(&directory, &context);
-        assert_ne!(archive[0], shared[0]);
-        assert_ne!(archive[1], shared[1]);
-        assert_eq!(archive[2], shared[2]);
+        assert_ne!(descriptors[0], shared[0]);
+        assert_ne!(descriptors[1], shared[1]);
+        assert_eq!(descriptors[2], shared[2]);
         std::fs::write(directory.join(ARTIFACT_CACHE_SOURCE), "changed hashing").expect("hashing");
         let hashing = fingerprints(&directory, &context);
         for index in 0..3 {

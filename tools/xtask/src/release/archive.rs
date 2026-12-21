@@ -311,9 +311,10 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
         &output.join("release-notes.md"),
         &notes(&changelog, &tag, version),
     )?;
-    verify(output)?;
     if crate::flag(args, "complete") {
-        super::descriptors::generate(output, &tag)?;
+        super::descriptors::generate_complete(output, &tag)?;
+    } else {
+        verify(output)?;
     }
     if super::source_commit(&root)? != commit {
         return Err("source changed during packaging".to_owned());

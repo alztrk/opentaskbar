@@ -112,14 +112,20 @@ pub(super) fn verify_expected(output: &Path, tag: &str) -> Result<(), String> {
 }
 
 pub(super) fn generate(output: &Path, tag: &str) -> Result<(), String> {
-    // Full verification when the complete bundle is present (CI packaging);
-    // checksums-only when regenerating descriptors after the technical
-    // artifact expired, where only a published checksums.txt is available.
     if output.join("release-manifest.json").is_file() {
-        super::archive::verify(output)?;
-    } else {
-        super::archive::verify_checksums_only(output)?;
+        return generate_complete(output, tag);
     }
+    // Published checksums can regenerate descriptors after the technical artifact expires.
+    super::archive::verify_checksums_only(output)?;
+    write_descriptors(output, tag)
+}
+
+pub(super) fn generate_complete(output: &Path, tag: &str) -> Result<(), String> {
+    super::archive::verify(output)?;
+    write_descriptors(output, tag)
+}
+
+fn write_descriptors(output: &Path, tag: &str) -> Result<(), String> {
     for (name, content) in render(output, tag)? {
         let path = output.join(name);
         let temp = path.with_extension(format!("{}.tmp", std::process::id()));
@@ -179,6 +185,23 @@ pub(super) fn validate_command(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn complete_generation_requires_a_verified_manifest() {
+        let stage = super::super::workspace::Stage::new(&std::env::temp_dir(), "descriptor-verify")
+            .expect("test directory");
+        let output = stage.path();
+        fs::write(
+            output.join("checksums.txt"),
+            format!("{} *payload.exe\n", "a".repeat(64)),
+        )
+        .expect("checksums");
+        assert!(generate_complete(output, "v1.2.3-stable").is_err());
+        assert!(!output.join(super::super::WINGET_VERSION_FILE).exists());
+        fs::write(output.join("release-manifest.json"), "{}").expect("manifest");
+        assert!(generate_complete(output, "v1.2.3-stable").is_err());
+        assert!(!output.join(super::super::WINGET_VERSION_FILE).exists());
+    }
 
     #[test]
     fn renders_required_descriptors_and_detects_changes() {
