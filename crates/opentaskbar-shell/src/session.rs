@@ -1343,6 +1343,9 @@ static HOOK_INSTALL_PENDING: AtomicBool = AtomicBool::new(false);
 static SHELL_HOOK_RUNNING: AtomicBool = AtomicBool::new(false);
 /// Thread id of the WinEvent pump, so shutdown can post `WM_QUIT` to it.
 static SHELL_HOOK_THREAD: AtomicU32 = AtomicU32::new(0);
+/// Join handle of the WinEvent pump. Kept so real shutdown can confirm the
+/// thread exited instead of only waiting for its running flag.
+static SHELL_HOOK_JOIN: Mutex<Option<thread::JoinHandle<()>>> = Mutex::new(None);
 /// Set by `uninstall_shell_hooks` so a concurrent install stops before entering `GetMessageW`.
 static HOOK_STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
 
@@ -1678,13 +1681,22 @@ fn spawn_shell_hook_thread_once() -> bool {
             }
             uninstall_win_event_hook();
         });
-    if let Err(err) = spawned {
-        log::warn(format!(
-            "Shell-event hook thread could not be started: {err}"
-        ));
-        HOOK_INSTALL_PENDING.store(false, Ordering::Release);
-        SHELL_HOOK_RUNNING.store(false, Ordering::Release);
-        return false;
+    match spawned {
+        Ok(handle) => {
+            if let Ok(mut slot) = SHELL_HOOK_JOIN.lock() {
+                // A previous pump already exited; dropping its finished handle
+                // detaches nothing.
+                *slot = Some(handle);
+            }
+        }
+        Err(err) => {
+            log::warn(format!(
+                "Shell-event hook thread could not be started: {err}"
+            ));
+            HOOK_INSTALL_PENDING.store(false, Ordering::Release);
+            SHELL_HOOK_RUNNING.store(false, Ordering::Release);
+            return false;
+        }
     }
     true
 }
@@ -1783,6 +1795,26 @@ pub(crate) fn shutdown_shell_hooks() {
     let deadline = std::time::Instant::now() + Duration::from_millis(SHELL_HOOK_STOP_TIMEOUT_MS);
     while SHELL_HOOK_RUNNING.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(WORKER_SLEEP_SLICE_MS));
+    }
+    join_shell_hook_thread(SHELL_HOOK_RUNNING.load(Ordering::Acquire));
+}
+
+/// Joins the pump thread once its running flag cleared. `SHELL_HOOK_RUNNING`
+/// is cleared inside the thread's last drop, so the join only confirms exit
+/// and returns promptly; if the thread is still running at the deadline the
+/// handle is dropped exactly like before instead of blocking shutdown past
+/// `SHELL_HOOK_STOP_TIMEOUT_MS`.
+fn join_shell_hook_thread(still_running: bool) {
+    let handle = SHELL_HOOK_JOIN.lock().ok().and_then(|mut slot| slot.take());
+    let Some(handle) = handle else {
+        return;
+    };
+    if still_running {
+        log::warn("Shell-event hook thread did not stop within the shutdown deadline; detaching.");
+        return;
+    }
+    if handle.join().is_err() {
+        log::warn("Shell-event hook thread panicked before exit.");
     }
 }
 

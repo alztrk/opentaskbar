@@ -169,6 +169,24 @@ fn ensure_shell_hooks_installed_retries_boundedly_and_stays_retryable_on_failure
 }
 
 #[test]
+fn shutdown_joins_the_shell_event_pump() {
+    let _serial = serial();
+    // Leave no pump from an earlier test.
+    shutdown_shell_hooks();
+    // The pump exits right after start, so shutdown's bounded wait observes a
+    // finished thread and must join it instead of leaving the handle behind.
+    FORCE_HOOK_FAILURE.store(true, Ordering::SeqCst);
+    assert!(spawn_shell_hook_thread_once());
+    shutdown_shell_hooks();
+    FORCE_HOOK_FAILURE.store(false, Ordering::SeqCst);
+    assert!(!SHELL_HOOK_RUNNING.load(Ordering::Acquire));
+    assert!(
+        SHELL_HOOK_JOIN.lock().is_ok_and(|slot| slot.is_none()),
+        "shutdown must consume the pump's join handle"
+    );
+}
+
+#[test]
 fn end_replacement_session_preserves_hook_registration_for_next_begin() {
     let _serial = serial();
     CALLBACK_CALLS.store(0, std::sync::atomic::Ordering::SeqCst);
