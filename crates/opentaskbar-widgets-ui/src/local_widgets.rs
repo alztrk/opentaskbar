@@ -90,10 +90,30 @@ impl LocalWidgetStore {
     }
 
     pub fn ensure_loaded(&mut self) {
+        if let Some(outcome) = self.prepare_load() {
+            self.publish_load(outcome);
+        }
+    }
+
+    /// Reads the store from disk when it has not been loaded yet.
+    ///
+    /// The dock keeps this store behind one mutex; returning the parsed
+    /// outcome lets the caller publish it under that mutex
+    /// ([`Self::publish_load`]) instead of holding it across the file read.
+    pub fn prepare_load(&self) -> Option<io::Result<LocalWidgetData>> {
+        if !matches!(self.state, StoreState::NotLoaded) {
+            return None;
+        }
+        Some(load_from(&self.path))
+    }
+
+    /// Publishes a [`Self::prepare_load`] outcome if no writer loaded the
+    /// store while the read ran: a newer state always wins.
+    pub fn publish_load(&mut self, outcome: io::Result<LocalWidgetData>) {
         if !matches!(self.state, StoreState::NotLoaded) {
             return;
         }
-        match load_from(&self.path) {
+        match outcome {
             Ok(data) => self.state = StoreState::Ready(data),
             Err(error) => {
                 log_store_failure("load", &error);

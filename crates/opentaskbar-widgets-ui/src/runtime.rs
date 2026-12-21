@@ -1502,9 +1502,7 @@ impl WidgetRuntime {
                 || settings.is_widget_enabled("filedrop")
                 || settings.is_widget_enabled("clipboardhistory")
             {
-                if let Ok(mut store) = self.local_widget_store.lock() {
-                    store.ensure_loaded();
-                }
+                self.load_local_widget_store();
             } else if let Ok(mut store) = self.local_widget_store.lock() {
                 store.unload();
             }
@@ -2696,9 +2694,23 @@ impl WidgetRuntime {
         if matches!(
             canonical_id,
             "quicknotes" | "todo" | "filedrop" | "clipboardhistory"
-        ) && let Ok(mut store) = self.local_widget_store.lock()
+        ) {
+            self.load_local_widget_store();
+        }
+    }
+
+    /// Loads the local widget store without holding its mutex across the disk
+    /// read: the file is parsed first, then published under a short lock.
+    pub(crate) fn load_local_widget_store(&self) {
+        let pending = self
+            .local_widget_store
+            .lock()
+            .ok()
+            .and_then(|store| store.prepare_load());
+        if let Some(outcome) = pending
+            && let Ok(mut store) = self.local_widget_store.lock()
         {
-            store.ensure_loaded();
+            store.publish_load(outcome);
         }
     }
 
