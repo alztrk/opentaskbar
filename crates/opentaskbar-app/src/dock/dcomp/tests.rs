@@ -693,19 +693,46 @@ fn dock_chip_paint_golden_hashes() {
         hash
     }
 
-    const GOLDEN: &[(&str, &[u64])] = &[
-        // Local Windows 11 desktop (GPU rasterizer, desktop fonts), then the
-        // GitHub Actions windows-latest runner (software rasterizer, runner fonts).
-        (
-            "dev-pill-star",
-            &[0x95b2_22b4_dee7_0d02, 0xbcb4_ea67_f043_1a7f],
-        ),
-        ("pr-issues", &[0xce80_e6ec_4a10_cbf7, 0xce2f_8acf_017f_b4d0]),
-        ("audio", &[0x2463_2d98_20dd_c07c, 0x3b82_54bf_fc1e_5592]),
-        ("twitch", &[0x4f9a_84e5_5b01_aa60, 0x705d_45d6_8a93_c409]),
+    const GOLDEN: &[(&str, u64)] = &[
+        ("dev-pill-star", 0x95b2_22b4_dee7_0d02),
+        ("pr-issues", 0xce80_e6ec_4a10_cbf7),
+        ("audio", 0x2463_2d98_20dd_c07c),
+        ("twitch", 0x4f9a_84e5_5b01_aa60),
     ];
 
     let engine = DcompEngine::for_previews().expect("DcompEngine::for_previews");
+    // Pin the text environment: register the bundled Inter faces for this
+    // process so glyph rasterization does not depend on which fonts the
+    // machine happens to have installed.
+    opentaskbar_design::fonts::ensure_inter_fonts();
+    // Temporary diagnostics: hash sub-regions and quantized variants so one CI
+    // run shows which parts of the image are environment-dependent.
+    fn probe(image: &image::RgbaImage, name: &str) {
+        fn region(image: &image::RgbaImage, x0: u32, y0: u32, x1: u32, y1: u32, quant: u8) -> u64 {
+            let mut hash = 0xcbf2_9ce4_8422_2325u64;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    for c in image.get_pixel(x, y).0 {
+                        hash ^= u64::from(c >> quant);
+                        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                    }
+                }
+            }
+            hash
+        }
+        let (w, h) = (image.width(), image.height());
+        let band = (h / 6).max(1);
+        println!(
+            "PROBE {name} w={w} h={h} full={:#018x} q4={:#018x} q2={:#018x} top={:#018x} bottom={:#018x} mid={:#018x} mid_q4={:#018x}",
+            region(image, 0, 0, w, h, 0),
+            region(image, 0, 0, w, h, 4),
+            region(image, 0, 0, w, h, 2),
+            region(image, 0, 0, w, band, 0),
+            region(image, 0, h - band, w, h, 0),
+            region(image, 0, band, w, h - band, 0),
+            region(image, 0, band, w, h - band, 4),
+        );
+    }
     let specs: [(&str, WidgetChipSpec, ChipChrome); 4] = [
         (
             "dev-pill-star",
@@ -774,10 +801,11 @@ fn dock_chip_paint_golden_hashes() {
             .expect("paint chip for golden render");
         let mut hash = fnv1a64(image.as_raw());
         hash ^= (u64::from(image.width()) << 32) | u64::from(image.height());
+        probe(&image, name);
         match GOLDEN.iter().find(|(golden, _)| *golden == name) {
-            Some((_, allowed)) => {
-                if !allowed.contains(&hash) {
-                    mismatches.push(format!("{name}: {hash:#018x} (allowed {allowed:#018x?})"));
+            Some((_, expected)) => {
+                if hash != *expected {
+                    mismatches.push(format!("{name}: {hash:#018x} (expected {expected:#018x})"));
                 }
             }
             None => println!("GOLDEN {name} {hash:#018x}"),

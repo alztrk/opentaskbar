@@ -83,6 +83,10 @@ fn render_and_maybe_dump(name: &str, spec: &FlyoutSpec, is_dark: bool) -> Result
     let dump_dir = std::env::var("OPENTASKBAR_DUMP_FLYOUTS_C")
         .ok()
         .filter(|dir| !dir.trim().is_empty());
+    // Pin the text environment: register the bundled Inter faces for this
+    // process so glyph rasterization does not depend on which fonts the
+    // machine happens to have installed.
+    opentaskbar_design::fonts::ensure_inter_fonts();
     let dpi = if dump_dir.is_some() { 1.0 } else { 1.5 };
     let Some((w, h, bgra)) = render_flyout_spec_bgra(spec, is_dark, dpi) else {
         return Err(format!("offscreen D2D render failed for {name}"));
@@ -96,12 +100,14 @@ fn render_and_maybe_dump(name: &str, spec: &FlyoutSpec, is_dark: bool) -> Result
     // different DPI for review PNGs, so only assert outside dump mode.
     if dump_dir.is_none() {
         let hash = render_hash(w, h, &bgra);
-        match GOLDEN_HASHES.iter().find(|(golden, _)| *golden == name) {
-            Some((_, expected)) => assert_eq!(
+        // Printed for every fixture: on a failing run the log then lists all
+        // actual hashes, not just the first mismatch.
+        println!("GOLDEN {name} {hash:#018x}");
+        if let Some((_, expected)) = GOLDEN_HASHES.iter().find(|(golden, _)| *golden == name) {
+            assert_eq!(
                 hash, *expected,
                 "golden render changed for {name}: protected flyout pixels differ"
-            ),
-            None => println!("GOLDEN {name} {hash:#018x}"),
+            );
         }
     }
 
