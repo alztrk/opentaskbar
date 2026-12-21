@@ -122,6 +122,10 @@ debug = false
 [profile.dev.package.opentaskbar-xtask]
 opt-level = 2
 
+# Release validation hashes SDK and package files in development builds.
+[profile.dev.package.sha2]
+opt-level = 3
+
 [profile.debugging]
 inherits = "dev"
 debug = true
