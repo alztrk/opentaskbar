@@ -229,7 +229,7 @@ pub(crate) fn fluent_glyph_format(
     // SAFETY: the engine owns the live DirectWrite factory and text formats.
     unsafe {
         let key = font_size.to_bits();
-        let cached = engine.glyph_formats.borrow_mut().get_mut(&key).cloned();
+        let cached = with_glyph_formats(|formats| formats.get_mut(&key).cloned());
         let fmt = if let Some(cached) = cached {
             cached
         } else {
@@ -244,7 +244,7 @@ pub(crate) fn fluent_glyph_format(
             )?;
             fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
             fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-            engine.glyph_formats.borrow_mut().insert(key, fmt.clone());
+            with_glyph_formats(|formats| formats.insert(key, fmt.clone()));
             fmt
         };
         Ok(fmt)

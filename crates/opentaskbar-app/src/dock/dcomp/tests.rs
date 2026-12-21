@@ -1032,3 +1032,29 @@ fn tooltip_height_and_surface_share_one_shaped_layout() {
         "drawing must reuse the measured layout"
     );
 }
+
+#[test]
+fn engines_on_one_thread_share_text_formats_and_widths() {
+    let a = DcompEngine::for_previews().expect("engine a");
+    let b = DcompEngine::for_previews().expect("engine b");
+    let fa = a.cached_text_format(11.0, true, 1).expect("format a");
+    let fb = b.cached_text_format(11.0, true, 1).expect("format b");
+    assert_eq!(
+        fa.as_raw(),
+        fb.as_raw(),
+        "engines must share one format object"
+    );
+
+    let wa = a
+        .measure_cached_chip_text("100%", 11.0, true, 38.0)
+        .expect("width a");
+    let wb = b
+        .measure_cached_chip_text("100%", 11.0, true, 38.0)
+        .expect("width b");
+    assert_eq!(wa, wb);
+
+    // Clearing formats from one engine resets the shared caches for all engines.
+    a.clear_text_format_cache();
+    let fc = b.cached_text_format(11.0, true, 1).expect("format c");
+    assert_ne!(fa.as_raw(), fc.as_raw());
+}

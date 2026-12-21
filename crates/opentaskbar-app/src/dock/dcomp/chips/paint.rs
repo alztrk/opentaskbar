@@ -804,13 +804,15 @@ impl DcompEngine {
             mono,
             height.max(16.0).round() as u16,
         );
-        if let Some(width) = self
-            .chip_text_widths
-            .borrow_mut()
-            .get_mut(&bucket_key)
-            .and_then(|bucket| bucket.get_mut(text))
+        if let Some(width) = with_chip_text_widths(|cache| {
+            cache
+                .get_mut(&bucket_key)
+                .and_then(|bucket| bucket.get_mut(text))
+                .copied()
+        })
+        .flatten()
         {
-            return Some(*width);
+            return Some(width);
         }
         let fmt = if mono {
             self.cached_mono_text_format(size).ok()?
@@ -823,14 +825,15 @@ impl DcompEngine {
         if text.len() > 256 {
             return Some(width);
         }
-        let mut cache = self.chip_text_widths.borrow_mut();
-        if let Some(bucket) = cache.get_mut(&bucket_key) {
-            bucket.insert(text.to_owned(), width);
-        } else {
-            let mut bucket = opentaskbar_design::fonts::TextCache::default();
-            bucket.insert(text.to_owned(), width);
-            cache.insert(bucket_key, bucket);
-        }
+        let _ = with_chip_text_widths(|cache| {
+            if let Some(bucket) = cache.get_mut(&bucket_key) {
+                bucket.insert(text.to_owned(), width);
+            } else {
+                let mut bucket = opentaskbar_design::fonts::TextCache::default();
+                bucket.insert(text.to_owned(), width);
+                cache.insert(bucket_key, bucket);
+            }
+        });
         Some(width)
     }
 

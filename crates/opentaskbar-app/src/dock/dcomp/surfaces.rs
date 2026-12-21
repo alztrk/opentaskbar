@@ -189,15 +189,12 @@ impl DcompEngine {
             root_alpha: Cell::new(None),
             root_x: Cell::new(None),
             root_y: Cell::new(None),
-            glyph_formats: RefCell::default(),
             _d3d_device: d3d_device,
             d2d_factory,
             _d2d_device: d2d_device,
             dwrite_factory,
             tooltip_format,
             fallback_format,
-            text_formats: RefCell::default(),
-            chip_text_widths: RefCell::default(),
             chip_text_layouts: RefCell::default(),
             tooltip_layouts: RefCell::default(),
             tnum_typo,
@@ -640,9 +637,7 @@ impl DcompEngine {
     /// Drops every cached chip/island text format so `ui_font_family`, `ui_font_size` and
     /// `InterfaceFont` changes apply on the next redraw instead of after a restart.
     pub fn clear_text_format_cache(&self) {
-        self.glyph_formats.borrow_mut().clear();
-        self.chip_text_widths.borrow_mut().clear();
-        self.text_formats.borrow_mut().clear();
+        clear_shared_text_caches();
         self.chip_text_layouts.borrow_mut().clear();
         self.tooltip_layouts.borrow_mut().clear();
         // The tooltip and fallback formats are created once per engine, so a
@@ -969,9 +964,10 @@ impl DcompEngine {
         mono: bool,
         align: u8,
     ) -> Result<IDWriteTextFormat> {
-        let key = ((size * 2.0) as u16, bold, mono, align);
-        if let Some(cached) = self.text_formats.borrow_mut().get_mut(&key) {
-            return Ok(cached.clone());
+        let locale = opentaskbar_core::i18n::language();
+        let key = ((size * 2.0) as u16, bold, mono, align, locale);
+        if let Some(cached) = with_text_formats(|cache| cache.get_mut(&key).cloned()) {
+            return Ok(cached);
         }
         let family = if mono {
             std::borrow::Cow::Borrowed("Cascadia Mono")
@@ -1015,7 +1011,7 @@ impl DcompEngine {
             if let Ok(ellipsis) = self.dwrite_factory.CreateEllipsisTrimmingSign(&fmt) {
                 let _ = fmt.SetTrimming(&trim, &ellipsis);
             }
-            self.text_formats.borrow_mut().insert(key, fmt.clone());
+            with_text_formats(|cache| cache.insert(key, fmt.clone()));
             Ok(fmt)
         }
     }

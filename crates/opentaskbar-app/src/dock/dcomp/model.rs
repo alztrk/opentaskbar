@@ -536,24 +536,64 @@ pub(crate) struct FormatLayouts {
 /// before measuring or drawing, so one layout serves both and survives repaints.
 pub(crate) type ChipTextLayoutCache = TextCache<usize, FormatLayouts, 32>;
 
+/// Chip text-format cache key: `(size_half_pt, bold, mono, align, locale)`.
+/// The locale is part of the key so switching language never reuses a format
+/// created with another language's reading direction or font shaping.
+pub(crate) type TextFormatKey = (u16, bool, bool, u8, &'static str);
+
+thread_local! {
+    // Immutable DirectWrite text formats shared by every engine on this thread.
+    // `IDWriteTextFormat` is documented as possibly not thread-safe and COM
+    // objects are apartment-bound, so cross-thread sharing would need
+    // marshalling; every dock, island, flyout and Alt-Tab engine lives on the UI
+    // thread and shares these instead of creating a copy per engine.
+    pub(crate) static TEXT_FORMATS: RefCell<TextCache<TextFormatKey, IDWriteTextFormat, 128>> =
+        RefCell::default();
+    // Fluent icon glyph formats keyed by `font_size.to_bits()`; same thread affinity.
+    pub(crate) static GLYPH_FORMATS: RefCell<TextCache<u32, IDWriteTextFormat, 128>> =
+        RefCell::default();
+}
+
+/// Process-wide chip text widths. Pure metrics keyed by format properties and
+/// text, so every engine (and monitor) shares one measured result.
+static CHIP_TEXT_WIDTHS: std::sync::LazyLock<std::sync::Mutex<ChipTextWidthCache>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(TextCache::default()));
+
+pub(crate) fn with_text_formats<R>(
+    f: impl FnOnce(&mut TextCache<TextFormatKey, IDWriteTextFormat, 128>) -> R,
+) -> R {
+    TEXT_FORMATS.with_borrow_mut(f)
+}
+
+pub(crate) fn with_glyph_formats<R>(
+    f: impl FnOnce(&mut TextCache<u32, IDWriteTextFormat, 128>) -> R,
+) -> R {
+    GLYPH_FORMATS.with_borrow_mut(f)
+}
+
+pub(crate) fn with_chip_text_widths<R>(f: impl FnOnce(&mut ChipTextWidthCache) -> R) -> Option<R> {
+    CHIP_TEXT_WIDTHS.lock().ok().map(|mut cache| f(&mut cache))
+}
+
+/// Drops every shared text format and measured width, e.g. after a font or
+/// language change. Per-engine layout caches are cleared by their engine.
+pub(crate) fn clear_shared_text_caches() {
+    with_glyph_formats(TextCache::clear);
+    with_text_formats(TextCache::clear);
+    let _ = with_chip_text_widths(TextCache::clear);
+}
+
 pub struct DcompEngine {
     pub(crate) dirty: Rc<Cell<bool>>,
     pub(crate) root_alpha: Cell<Option<f32>>,
     pub(crate) root_x: Cell<Option<f32>>,
     pub(crate) root_y: Cell<Option<f32>>,
-    pub(crate) glyph_formats: RefCell<TextCache<u32, IDWriteTextFormat, 128>>,
     pub(crate) _d3d_device: ID3D11Device,
     pub(crate) d2d_factory: ID2D1Factory1,
     pub(crate) _d2d_device: ID2D1Device,
     pub(crate) dwrite_factory: IDWriteFactory,
     pub(crate) tooltip_format: IDWriteTextFormat,
     pub(crate) fallback_format: IDWriteTextFormat,
-    /// Chip typography is a fixed set; creating 21 formats on every chip redraw cost ~300+
-    /// COM object constructions/sec during the 15 Hz battery animation.
-    pub(crate) text_formats: RefCell<TextCache<(u16, bool, bool, u8), IDWriteTextFormat, 128>>,
-    /// Cached DirectWrite chip text widths keyed by `(size_half_pt, bold, mono, height_px)` then text.
-    /// Cleared whenever UI font settings change (`clear_text_format_cache`).
-    pub(crate) chip_text_widths: RefCell<ChipTextWidthCache>,
     /// Cached DirectWrite layouts keyed by format identity then text. Cleared with the
     /// formats so a font/size/locale change can never reuse a stale layout.
     pub(crate) chip_text_layouts: RefCell<ChipTextLayoutCache>,
