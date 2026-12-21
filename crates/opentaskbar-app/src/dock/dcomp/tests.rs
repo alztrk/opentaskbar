@@ -694,11 +694,12 @@ fn dock_chip_paint_golden_hashes() {
     }
 
     const GOLDEN: &[(&str, &[u64])] = &[
-        // Local Windows 11 desktop (GPU rasterizer, desktop fonts).
-        ("dev-pill-star", &[0x95b2_22b4_dee7_0d02]),
-        ("pr-issues", &[0xce80_e6ec_4a10_cbf7]),
-        ("audio", &[0x2463_2d98_20dd_c07c]),
-        ("twitch", &[0x4f9a_84e5_5b01_aa60]),
+        // Local Windows 11 desktop (GPU rasterizer, desktop fonts), then the
+        // GitHub Actions windows-latest runner (software rasterizer, runner fonts).
+        ("dev-pill-star", &[0x95b2_22b4_dee7_0d02, 0xbcb4_ea67_f043_1a7f]),
+        ("pr-issues", &[0xce80_e6ec_4a10_cbf7, 0xce2f_8acf_017f_b4d0]),
+        ("audio", &[0x2463_2d98_20dd_c07c, 0x3b82_54bf_fc1e_5592]),
+        ("twitch", &[0x4f9a_84e5_5b01_aa60, 0x705d_45d6_8a93_c409]),
     ];
 
     let engine = DcompEngine::for_previews().expect("DcompEngine::for_previews");
