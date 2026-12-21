@@ -3712,7 +3712,8 @@ impl DcompEngine {
                                 &s_brush,
                             );
                             if row.bar_width > 4.0 {
-                                draw_bar(
+                                // Media timeline stays left-to-right per Fluent/Material RTL rules.
+                                draw_bar_ltr(
                                     dc,
                                     row.bar_left,
                                     row.bar_top,

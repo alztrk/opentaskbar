@@ -244,9 +244,12 @@ impl DockState {
 
         let pill_rect = frame.rect();
         let (main_start, main_end) = axis.main_span(pill_rect);
+        let pill_span = (main_start, main_end);
+        let rtl_horiz = layout::rtl_horizontal(axis);
         let (cross_start, cross_end) = axis.cross_span(pill_rect);
         let (apps_span, tray_span) = self.shell_island_spans(&sm, pill_rect, frame.apps_w, content);
         let to_pixels = |(start, end): (f32, f32)| {
+            let (start, end) = axis.phys_main_span(pill_span, start, end);
             let rect = axis.rect(start, cross_start, end, cross_end);
             let x_px = (rect.0 * dpi).round();
             let y_px = (rect.1 * dpi).round();
@@ -327,6 +330,7 @@ impl DockState {
             }
             // Single source of truth with hit testing and Start anchoring.
             let main_start = self.shell_center_in_cells(kind, &sm, content) - base * 0.5;
+            let main_start = axis.phys_x_from_width(pill_span, main_start, base);
             let (box_x, box_y, _, _) = axis.rect(
                 main_start,
                 shell_cross_start,
@@ -433,12 +437,9 @@ impl DockState {
                 );
             } else {
                 let cross = pill_top + (pill_h - layout::divider_height_dips(pill_thickness)) * 0.5;
-                self.divider.set_transform(
-                    1.0,
-                    1.0,
-                    (div_main * dpi).round(),
-                    (cross * dpi).round(),
-                );
+                let div_x = axis.phys_x_from_width(pill_span, div_main, 1.5);
+                self.divider
+                    .set_transform(1.0, 1.0, (div_x * dpi).round(), (cross * dpi).round());
             }
         }
 
@@ -457,10 +458,12 @@ impl DockState {
                 .max(clip_main_start);
         let clip_cross_start = cross_start + clip_inset_px / dpi;
         let clip_cross_end = (cross_end - clip_inset_px / dpi).max(clip_cross_start);
+        let (phys_clip_start, phys_clip_end) =
+            axis.phys_main_span(pill_span, clip_main_start, clip_main_end);
         let pill_clip = axis.rect(
-            clip_main_start,
+            phys_clip_start,
             clip_cross_start,
-            clip_main_end,
+            phys_clip_end,
             clip_cross_end,
         );
         let clip_left_px = (pill_clip.0 * dpi).round();
@@ -483,7 +486,7 @@ impl DockState {
         let scroll_clip_rect = if vertical {
             axis.rect(clip_main_start, 0.0, clip_main_end, win_w)
         } else {
-            axis.rect(clip_main_start, 0.0, clip_main_end, pill_top + pill_h)
+            axis.rect(phys_clip_start, 0.0, phys_clip_end, pill_top + pill_h)
         };
         DcompEngine::update_rounded_clip_rect(
             &self.scroll_clip,
@@ -497,9 +500,14 @@ impl DockState {
         // Horizontal clips square the inset side. Side docks already use the
         // pill's top and bottom capsule ends as their main-axis scroll bands.
         let inset_pair = (chevron_left_dips > 0.0, chevron_right_dips > 0.0);
-        if !vertical && (inset_pair.0 || inset_pair.1) {
-            square_inset_clip_corners(&self.pill_scroll_clip, inset_pair.0, inset_pair.1);
-            square_inset_clip_corners(&self.scroll_clip, inset_pair.0, inset_pair.1);
+        let phys_inset_pair = if rtl_horiz {
+            (inset_pair.1, inset_pair.0)
+        } else {
+            inset_pair
+        };
+        if !vertical && (phys_inset_pair.0 || phys_inset_pair.1) {
+            square_inset_clip_corners(&self.pill_scroll_clip, phys_inset_pair.0, phys_inset_pair.1);
+            square_inset_clip_corners(&self.scroll_clip, phys_inset_pair.0, phys_inset_pair.1);
         }
         if inset_pair != self.last_scroll_clip_inset {
             self.last_scroll_clip_inset = inset_pair;
@@ -697,7 +705,11 @@ impl DockState {
                 let (base_cx, base_cy) = if vertical {
                     axis.point(icon_main_center, icon_cross_center)
                 } else {
-                    (slot_center + slide_x + bounce_dx, icon_cross_center)
+                    (
+                        axis.phys_main_x(pill_span, slot_center + slide_x)
+                            + if rtl_horiz { -bounce_dx } else { bounce_dx },
+                        icon_cross_center,
+                    )
                 };
                 let pri_cx = base_cx;
                 let pri_cy = base_cy;
@@ -735,6 +747,8 @@ impl DockState {
                             icon_main_center - height * 0.28,
                             icon_cross_center + bounce_direction(edge) * width * 0.28,
                         )
+                    } else if rtl_horiz {
+                        (ix + width * 0.22, iy + height * 0.22)
                     } else {
                         (ix + width * 0.78, iy + height * 0.22)
                     };
@@ -992,8 +1006,9 @@ impl DockState {
                             center_px,
                         );
                     } else {
-                        let dx_px = (slot_center + slide_x + indicator_shift) * dpi
-                            - dot_surf_w_px * 0.5 * dot_scale;
+                        let dot_x =
+                            axis.phys_main_x(pill_span, slot_center + slide_x + indicator_shift);
+                        let dx_px = dot_x * dpi - dot_surf_w_px * 0.5 * dot_scale;
                         let dy_px = (dot_top + indicator_height * 0.5 * small) * dpi
                             - dot_surf_h_px * 0.5 * dot_scale;
                         self.slot_visuals[idx].dot.set_rect_and_opacity(
@@ -1063,8 +1078,11 @@ impl DockState {
                                     (center.1 * dpi - badge_px * dpi * 0.5).round(),
                                 );
                             } else {
-                                let bx = slot_center + slide_x + bounce_dx + width * 0.5
-                                    - badge_px * 0.6;
+                                let bx = if rtl_horiz {
+                                    ix + badge_px * 0.6 - badge_px
+                                } else {
+                                    pri_cx + width * 0.5 - badge_px * 0.6
+                                };
                                 let by = iy - 4.0 * small;
                                 badge.set_transform(
                                     small,
@@ -1120,7 +1138,11 @@ impl DockState {
                                 (center.1 * dpi - badge_px * dpi * 0.5).round(),
                             );
                         } else {
-                            let bx = slot_center + slide_x + bounce_dx + width * 0.5 - 7.0 * small;
+                            let bx = if rtl_horiz {
+                                ix - 7.0 * small
+                            } else {
+                                pri_cx + width * 0.5 - 7.0 * small
+                            };
                             let by = iy - 2.0 * small;
                             badge.set_transform(
                                 small,
@@ -1147,8 +1169,11 @@ impl DockState {
                                 (center.1 * dpi - badge_px * dpi * 0.5).round(),
                             );
                         } else {
-                            let bx =
-                                slot_center + slide_x + bounce_dx + width * 0.5 - badge_px * 0.6;
+                            let bx = if rtl_horiz {
+                                ix + badge_px * 0.6 - badge_px
+                            } else {
+                                pri_cx + width * 0.5 - badge_px * 0.6
+                            };
                             let by = iy - 4.0 * small;
                             badge.set_transform(
                                 small,
@@ -1242,11 +1267,14 @@ impl DockState {
             let wv = &mut self.widget_visuals[orig_idx];
             let (main_start, main_end) = axis.main_span(rect);
             let (cross_start, cross_end) = axis.cross_span(rect);
-            let rect = axis.rect(
-                main_start + wv.slide_x,
-                cross_start,
-                main_end + wv.slide_x,
-                cross_end,
+            let rect = axis.phys_rect(
+                pill_span,
+                axis.rect(
+                    main_start + wv.slide_x,
+                    cross_start,
+                    main_end + wv.slide_x,
+                    cross_end,
+                ),
             );
             let (wx, widget_top, right, bottom) = rect;
             let widget_width = right - wx;
@@ -1296,7 +1324,7 @@ impl DockState {
                     axis,
                     effective_edge(&self.settings),
                     rect,
-                    pose.center,
+                    axis.phys_main_x(pill_span, pose.center),
                     pose.lift,
                     &sm,
                 );
@@ -1398,7 +1426,8 @@ impl DockState {
 
             if let Some(tray_rect) = self.tray_button_rect_in(content, pill_rect) {
                 let (tray_main_start, tray_main_end) = axis.main_span(tray_rect);
-                let tray_main_center = (tray_main_start + tray_main_end) * 0.5;
+                let tray_main_center =
+                    axis.phys_main_x(pill_span, (tray_main_start + tray_main_end) * 0.5);
                 let tray_cross_center = if vertical {
                     pill_cross_center
                 } else {
@@ -1506,7 +1535,7 @@ impl DockState {
                     self.widget_divider.set_transform(
                         1.0,
                         1.0,
-                        (wdiv_x * dpi).round(),
+                        (axis.phys_x_from_width(pill_span, wdiv_x, 1.5) * dpi).round(),
                         (div_y * dpi).round(),
                     );
                 }
@@ -1542,7 +1571,7 @@ impl DockState {
                 self.widget_divider.set_transform(
                     1.0,
                     1.0,
-                    (main * dpi).round(),
+                    (axis.phys_x_from_width(pill_span, main, 1.5) * dpi).round(),
                     (y * dpi).round(),
                 );
             }
@@ -1554,7 +1583,13 @@ impl DockState {
         if sm.can_scroll_left {
             self.scroll_prev_node
                 .set_content(Some(if self.hovered_scroll == Some(false) {
-                    &self.scroll_prev_hover_surf
+                    if rtl_horiz {
+                        &self.scroll_next_hover_surf
+                    } else {
+                        &self.scroll_prev_hover_surf
+                    }
+                } else if rtl_horiz {
+                    &self.scroll_next_surf
                 } else {
                     &self.scroll_prev_surf
                 }));
@@ -1572,10 +1607,15 @@ impl DockState {
                     center,
                 );
             } else {
+                let x = if rtl_horiz {
+                    axis.phys_x_from_width(pill_span, sm.vp_left, SCROLL_EDGE_W_DIPS)
+                } else {
+                    sm.vp_left
+                };
                 self.scroll_prev_node.set_transform(
                     1.0,
                     1.0,
-                    (sm.vp_left * dpi).floor(),
+                    (x * dpi).floor(),
                     (pill_top * dpi).round(),
                 );
             }
@@ -1585,7 +1625,13 @@ impl DockState {
         if sm.can_scroll_right {
             self.scroll_next_node
                 .set_content(Some(if self.hovered_scroll == Some(true) {
-                    &self.scroll_next_hover_surf
+                    if rtl_horiz {
+                        &self.scroll_prev_hover_surf
+                    } else {
+                        &self.scroll_next_hover_surf
+                    }
+                } else if rtl_horiz {
+                    &self.scroll_prev_surf
                 } else {
                     &self.scroll_next_surf
                 }));
@@ -1603,10 +1649,19 @@ impl DockState {
                     center,
                 );
             } else {
+                let x = if rtl_horiz {
+                    axis.phys_x_from_width(
+                        pill_span,
+                        sm.vp_right - SCROLL_EDGE_W_DIPS,
+                        SCROLL_EDGE_W_DIPS,
+                    )
+                } else {
+                    sm.vp_right - SCROLL_EDGE_W_DIPS
+                };
                 self.scroll_next_node.set_transform(
                     1.0,
                     1.0,
-                    ((sm.vp_right - SCROLL_EDGE_W_DIPS) * dpi).round(),
+                    (x * dpi).round(),
                     (pill_top * dpi).round(),
                 );
             }
@@ -1683,8 +1738,9 @@ impl DockState {
                     .clamp(sm.vp_left, (sm.vp_right - ghost_dim).max(sm.vp_left));
                 axis.point(main, pill_cross_center - ghost_dim * 0.5)
             } else {
+                let phys_center = axis.phys_main_x(pill_span, pose.center);
                 let x =
-                    (pose.center - ghost_dim * 0.5).clamp(4.0, (win_w - ghost_dim - 4.0).max(4.0));
+                    (phys_center - ghost_dim * 0.5).clamp(4.0, (win_w - ghost_dim - 4.0).max(4.0));
                 let bottom = rest_bottom + (raised_bottom - rest_bottom) * ghost_lift;
                 (x, bottom - ghost_dim)
             };
@@ -1741,10 +1797,11 @@ impl DockState {
                 self.drag_ghost
                     .set_transform(s, s, ghost_x * dpi, ghost_y * dpi);
             } else {
+                let phys_cx = axis.phys_main_x(pill_span, drag_cx);
                 self.drag_ghost.set_transform(
                     s,
                     s,
-                    (drag_cx - dim * glyph_scale * 0.5) * dpi,
+                    (phys_cx - dim * glyph_scale * 0.5) * dpi,
                     (icon_base_bottom - dim - 4.0 * ghost_lift + dim * (1.0 - glyph_scale) * 0.5)
                         * dpi,
                 );
@@ -1789,7 +1846,13 @@ impl DockState {
         {
             None
         } else if let Some((text, center)) = self.edit.tooltip() {
-            Some((Cow::Owned(text), center, pill_top - 8.0))
+            // `edit.tooltip()` reads mirrored physical hit rects; invert back
+            // once so the shared `phys_main_x` below lands cleanly on it.
+            Some((
+                Cow::Owned(text),
+                axis.phys_main_x(pill_span, center),
+                pill_top - 8.0,
+            ))
         } else if let Some(is_next) = self.hovered_scroll {
             let cx = if is_next {
                 sm.vp_right - SCROLL_EDGE_W_DIPS * 0.5
@@ -1909,6 +1972,7 @@ impl DockState {
         };
 
         if let Some((text, center_x, bottom_y)) = tooltip_info {
+            let center_x = axis.phys_main_x(pill_span, center_x);
             let anchor = if vertical {
                 // The main axis is vertical: `center_x` is the hovered item's Y center.
                 TooltipAnchor::Vertical {
@@ -2297,7 +2361,10 @@ impl DockState {
                 return None;
             }
         }
-        Some(axis.main_coordinate(pt.x as f32 / self.dpi, pt.y as f32 / self.dpi))
+        Some(axis.phys_main_x(
+            self.live_pill_main_span(),
+            axis.main_coordinate(pt.x as f32 / self.dpi, pt.y as f32 / self.dpi),
+        ))
     }
 
     pub(crate) fn hide_tooltip_for_flyout(&mut self) {

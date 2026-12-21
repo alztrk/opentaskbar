@@ -11,6 +11,35 @@
 
 pub use opentaskbar_core::i18n::{Direction, direction, direction_for};
 
+/// Semantic direction policy for horizontal sliders and linear progress bars.
+///
+/// Per Microsoft Fluent Design and Material Design RTL guidelines, scalar
+/// controls (volume, brightness, opacity, generic progress) follow the active
+/// UI reading direction, while media playback seek timelines stay universally
+/// left-to-right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum SliderDirectionPolicy {
+    /// Mirrors in RTL (fill grows from inline-start / right edge).
+    #[default]
+    LocaleInline,
+    /// Always left-to-right regardless of active locale (media seek timelines).
+    AlwaysLtr,
+}
+
+impl SliderDirectionPolicy {
+    /// Returns `true` when this control should mirror for the given direction.
+    #[inline]
+    pub const fn should_mirror_for(self, dir: Direction) -> bool {
+        matches!(self, Self::LocaleInline) && dir.is_rtl()
+    }
+
+    /// Returns `true` when this control should mirror for the active direction.
+    #[inline]
+    pub fn should_mirror(self) -> bool {
+        self.should_mirror_for(direction())
+    }
+}
+
 /// Picks `ltr` or `rtl` for `direction`.
 pub const fn pick<T: Copy>(direction: Direction, ltr: T, rtl: T) -> T {
     if direction.is_rtl() { rtl } else { ltr }
@@ -173,5 +202,13 @@ mod tests {
         assert_eq!(mirrored("\u{E70D}"), "\u{E70D}");
         assert_eq!(mirrored("\u{E768}"), "\u{E768}");
         assert_eq!(mirrored("\u{E721}"), "\u{E721}");
+    }
+
+    #[test]
+    fn slider_direction_policy_separates_scalar_and_media_timeline() {
+        assert!(!SliderDirectionPolicy::LocaleInline.should_mirror_for(Direction::Ltr));
+        assert!(SliderDirectionPolicy::LocaleInline.should_mirror_for(Direction::Rtl));
+        assert!(!SliderDirectionPolicy::AlwaysLtr.should_mirror_for(Direction::Ltr));
+        assert!(!SliderDirectionPolicy::AlwaysLtr.should_mirror_for(Direction::Rtl));
     }
 }

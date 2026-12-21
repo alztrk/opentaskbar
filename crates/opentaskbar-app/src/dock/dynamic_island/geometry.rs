@@ -1357,9 +1357,14 @@ pub fn island_pack7_detail_layout(
 
     match detail {
         IslandPack7Detail::Email(email) => {
+            let dir = opentaskbar_ui::direction::direction();
+            let mi = |l: f32, r: f32| {
+                opentaskbar_ui::direction::mirror_span(dir, inner_l, inner_r, l, r)
+            };
             if email.signed_out {
-                // Setup card: 38x38 icon box at left + text + primary button aligned under text.
-                let icon_rect = (inner_l, body_t + 4.0, inner_l + 38.0, body_t + 42.0);
+                // Setup card: 38x38 icon box at inline-start + text + primary button aligned under text.
+                let (il, ir) = mi(inner_l, inner_l + 38.0);
+                let icon_rect = (il, body_t + 4.0, ir, body_t + 42.0);
                 let text_l = (inner_l + 50.0).min(inner_r - 20.0);
                 let btn_t = (body_t + 54.0).min(inner_b - 30.0).max(body_t + 26.0);
                 // Too narrow for a button aligned under the text: span the whole card.
@@ -1371,12 +1376,8 @@ pub fn island_pack7_detail_layout(
                     let natural = email.setup_button.chars().count() as f32 * 7.2 + 28.0;
                     (text_l, natural.clamp(MIN_SETUP_BTN_W, beside_icon))
                 };
-                let btn = (
-                    btn_l,
-                    btn_t,
-                    (btn_l + btn_w).min(inner_r),
-                    (btn_t + 30.0).min(inner_b),
-                );
+                let (bl, br) = mi(btn_l, (btn_l + btn_w).min(inner_r));
+                let btn = (bl, btn_t, br, (btn_t + 30.0).min(inner_b));
                 extra.push(icon_rect);
                 buttons.push(btn);
             } else {
@@ -1398,13 +1399,10 @@ pub fn island_pack7_detail_layout(
                 let inbox_w = 84.0_f32;
                 let refresh_l = (inner_r - refresh_w).max(inner_l + 80.0);
                 let inbox_l = (refresh_l - 6.0 - inbox_w).max(inner_l + 40.0);
-                buttons.push((
-                    inbox_l,
-                    btn_y,
-                    (inbox_l + inbox_w).min(refresh_l - 4.0),
-                    btn_y + btn_h,
-                ));
-                buttons.push((refresh_l, btn_y, inner_r, btn_y + btn_h));
+                let (inl, inr) = mi(inbox_l, (inbox_l + inbox_w).min(refresh_l - 4.0));
+                let (rfl, rfr) = mi(refresh_l, inner_r);
+                buttons.push((inl, btn_y, inr, btn_y + btn_h));
+                buttons.push((rfl, btn_y, rfr, btn_y + btn_h));
             }
         }
         IslandPack7Detail::Todo(todo) => {
@@ -1426,14 +1424,16 @@ pub fn island_pack7_detail_layout(
             buttons.push(compose_rect);
         }
         IslandPack7Detail::FileDrop(fd) => {
-            // Header clear button on right of header
+            // Header clear button at inline-end of header
             let clear_w = 62.0_f32;
-            buttons.push((
-                (inner_r - clear_w).max(inner_l + 60.0),
-                header.1,
+            let (cl, cr) = opentaskbar_ui::direction::mirror_span(
+                opentaskbar_ui::direction::direction(),
+                inner_l,
                 inner_r,
-                header.3,
-            ));
+                (inner_r - clear_w).max(inner_l + 60.0),
+                inner_r,
+            );
+            buttons.push((cl, header.1, cr, header.3));
             // Dashed drop zone at top of body
             let drop_h = 42.0_f32;
             let drop_rect = (
@@ -1655,11 +1655,14 @@ pub fn island_github_columns_geometry(
     let body_t = inner_t + 20.0 + 8.0;
     let body_b = (footer_top - 10.0).max(body_t + 40.0);
     let col_count = columns.len().clamp(1, 3);
-    let col_boxes = crate::dock::dynamic_island::card_kit::split(
+    let mut col_boxes = crate::dock::dynamic_island::card_kit::split(
         (inner_l, body_t, inner_r, body_b),
         col_count,
         GITHUB_COLUMNS_GAP_DIPS,
     );
+    if opentaskbar_ui::direction::direction().is_rtl() {
+        col_boxes.reverse();
+    }
     let mut out = Vec::with_capacity(col_count);
     for (col, &box_rect) in columns.iter().take(col_count).zip(&col_boxes) {
         let pad_x = 8.0;

@@ -805,8 +805,10 @@ impl DockState {
             return true;
         };
         let axis = layout::axis_for_edge(effective_edge(&self.settings));
+        let (pill_left, _, pill_w, _) = self.live_pill_geometry();
         let (l, r) = axis.main_span(rect);
-        let main = axis.main_coordinate(x, y);
+        let (l, r) = axis.phys_main_span((pill_left, pill_left + pill_w), l, r);
+        let main = self.logical_main_coordinate(axis, x, y);
         let grab_offset_x = main - (l + r) * 0.5;
         match item {
             ContentItem::Widget(from_index) => {
@@ -1178,18 +1180,35 @@ struct Badge {
 }
 
 impl Badge {
+    #[cfg(test)]
     fn new(rect: DipRect, edge: DockEdge, overhang: f32, scale: f32, dpi: f32) -> Self {
+        Self::new_for_dir(rect, edge, overhang, scale, dpi, false)
+    }
+
+    fn new_for_dir(
+        rect: DipRect,
+        edge: DockEdge,
+        overhang: f32,
+        scale: f32,
+        dpi: f32,
+        rtl_horizontal: bool,
+    ) -> Self {
         let axis = layout::axis_for_edge(edge);
         let (main_start, main_end) = axis.main_span(rect);
         let (cross_start, cross_end) = axis.cross_span(rect);
         let inward = layout::bounce_direction(edge);
         let inward_edge = if inward < 0.0 { cross_start } else { cross_end };
         let hover_only = overhang < BADGE_MIN_OVERHANG;
-        // Seat the remove badge tightly inside the top-right corner of its own card
-        // so it never clips the dock edge or overlaps widget text (e.g. percentages).
+        // Seat the remove badge tightly inside the top-right (LTR) or top-left
+        // (RTL) corner of its own card so it never clips the dock edge or
+        // overlaps widget text (e.g. percentages).
         let radius = BADGE_RADIUS * 0.85 * scale;
         let inset = radius + 1.0;
-        let main = (main_end - inset).max(main_start + radius);
+        let main = if rtl_horizontal && axis == layout::DockAxis::Horizontal {
+            (main_start + inset).min(main_end - radius)
+        } else {
+            (main_end - inset).max(main_start + radius)
+        };
         let cross = inward_edge - inward * inset;
         let (cx, cy) = axis.point(main, cross);
         // Snap the surface origin just once. Hit testing uses this same center.

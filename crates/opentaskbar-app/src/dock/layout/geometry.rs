@@ -366,6 +366,51 @@ impl DockAxis {
             Self::Vertical => (rect.0, rect.2),
         }
     }
+
+    /// Involution mapping logical main <-> physical main across `container`
+    /// (`(start, end)`) for horizontal RTL docks.
+    #[inline]
+    pub(crate) fn phys_main_x(self, container: (f32, f32), x: f32) -> f32 {
+        mirror_main_x(self, container, x)
+    }
+
+    /// Involution mapping a logical main-axis span `[l, r]` <-> physical span
+    /// across `container` (`(start, end)`) for horizontal RTL docks.
+    #[inline]
+    pub(crate) fn phys_main_span(self, container: (f32, f32), l: f32, r: f32) -> (f32, f32) {
+        mirror_main_span(self, container, l, r)
+    }
+
+    /// Involution mapping a logical client `DipRect` <-> physical `DipRect`
+    /// across `container` (`(start, end)`) for horizontal RTL docks.
+    #[inline]
+    pub(crate) fn phys_rect(
+        self,
+        container: (f32, f32),
+        rect: crate::dock::DipRect,
+    ) -> crate::dock::DipRect {
+        if rtl_horizontal(self) {
+            (
+                container.0 + container.1 - rect.2,
+                rect.1,
+                container.0 + container.1 - rect.0,
+                rect.3,
+            )
+        } else {
+            rect
+        }
+    }
+
+    /// Mirrors a horizontal item starting at logical `x` with width `w` across
+    /// `container`, returning its physical left edge (no-op for LTR/vertical).
+    #[inline]
+    pub(crate) fn phys_x_from_width(self, container: (f32, f32), x: f32, w: f32) -> f32 {
+        if rtl_horizontal(self) {
+            container.0 + container.1 - (x + w)
+        } else {
+            x
+        }
+    }
 }
 
 pub fn axis_for_edge(edge: DockEdge) -> DockAxis {
@@ -373,6 +418,74 @@ pub fn axis_for_edge(edge: DockEdge) -> DockAxis {
         DockEdge::Bottom | DockEdge::Unknown => DockAxis::Horizontal,
         DockEdge::Left | DockEdge::Right => DockAxis::Vertical,
     }
+}
+
+/// True when the dock lays out horizontally in a right-to-left UI locale.
+/// Vertical docks and physical screen edges are intentionally excluded.
+#[inline]
+pub(crate) fn rtl_horizontal(axis: DockAxis) -> bool {
+    axis == DockAxis::Horizontal && opentaskbar_ui::direction::direction().is_rtl()
+}
+
+/// Pure involution mapping logical main <-> physical main across `span`
+/// (`(start, end)`) for a given `direction` on horizontal docks only.
+#[inline]
+pub(crate) fn mirror_main_x_for(
+    axis: DockAxis,
+    direction: opentaskbar_ui::direction::Direction,
+    span: (f32, f32),
+    x: f32,
+) -> f32 {
+    if axis == DockAxis::Horizontal && direction.is_rtl() {
+        span.0 + span.1 - x
+    } else {
+        x
+    }
+}
+
+/// Involution mapping logical main <-> physical main across `span` (`(start, end)`)
+/// for horizontal RTL docks. Returns `x` unchanged in LTR and on vertical docks.
+#[inline]
+pub(crate) fn mirror_main_x(axis: DockAxis, span: (f32, f32), x: f32) -> f32 {
+    mirror_main_x_for(axis, opentaskbar_ui::direction::direction(), span, x)
+}
+
+/// Pure involution mapping a logical main-axis span `[x0, x1]` <-> physical
+/// `[p0, p1]` across `container` (`(start, end)`) for a given `direction`.
+#[inline]
+pub(crate) fn mirror_main_span_for(
+    axis: DockAxis,
+    direction: opentaskbar_ui::direction::Direction,
+    container: (f32, f32),
+    x0: f32,
+    x1: f32,
+) -> (f32, f32) {
+    if axis == DockAxis::Horizontal && direction.is_rtl() {
+        (
+            container.0 + container.1 - x1,
+            container.0 + container.1 - x0,
+        )
+    } else {
+        (x0, x1)
+    }
+}
+
+/// Involution mapping a logical main-axis span `[x0, x1]` <-> physical `[p0, p1]`
+/// across `container` (`(start, end)`) for horizontal RTL docks.
+#[inline]
+pub(crate) fn mirror_main_span(
+    axis: DockAxis,
+    container: (f32, f32),
+    x0: f32,
+    x1: f32,
+) -> (f32, f32) {
+    mirror_main_span_for(
+        axis,
+        opentaskbar_ui::direction::direction(),
+        container,
+        x0,
+        x1,
+    )
 }
 
 pub fn is_vertical(edge: DockEdge) -> bool {
@@ -782,5 +895,62 @@ pub fn appbar_position_flags(edge: DockEdge) -> u32 {
         DockEdge::Left => 0x0040,
         DockEdge::Right => 0x0042,
         DockEdge::Bottom | DockEdge::Unknown => 3,
+    }
+}
+
+#[cfg(test)]
+mod dock_axis_rtl_tests {
+    use super::*;
+    use opentaskbar_ui::direction::Direction;
+
+    #[test]
+    fn horizontal_rtl_involution_round_trips_points_and_spans() {
+        let span = (100.0, 900.0);
+        let p = 140.0;
+        let mirrored = mirror_main_x_for(DockAxis::Horizontal, Direction::Rtl, span, p);
+        assert_eq!(mirrored, 860.0);
+        assert_eq!(
+            mirror_main_x_for(DockAxis::Horizontal, Direction::Rtl, span, mirrored),
+            p
+        );
+        let cell = (120.0, 168.0);
+        let m_cell =
+            mirror_main_span_for(DockAxis::Horizontal, Direction::Rtl, span, cell.0, cell.1);
+        assert_eq!(m_cell, (832.0, 880.0));
+        assert_eq!(
+            mirror_main_span_for(
+                DockAxis::Horizontal,
+                Direction::Rtl,
+                span,
+                m_cell.0,
+                m_cell.1
+            ),
+            cell
+        );
+    }
+
+    #[test]
+    fn ltr_and_vertical_axes_stay_unmirrored() {
+        let span = (-1920.0, -920.0);
+        assert_eq!(
+            mirror_main_x_for(DockAxis::Horizontal, Direction::Ltr, span, -1800.0),
+            -1800.0
+        );
+        assert_eq!(
+            mirror_main_x_for(DockAxis::Vertical, Direction::Rtl, span, -1800.0),
+            -1800.0
+        );
+        assert_eq!(
+            mirror_main_span_for(DockAxis::Vertical, Direction::Rtl, span, -1800.0, -1750.0),
+            (-1800.0, -1750.0)
+        );
+        // Negative multi-monitor horizontal coordinates mirror cleanly around their span.
+        let neg_m =
+            mirror_main_span_for(DockAxis::Horizontal, Direction::Rtl, span, -1800.0, -1750.0);
+        assert_eq!(neg_m, (-1090.0, -1040.0));
+        assert_eq!(
+            mirror_main_span_for(DockAxis::Horizontal, Direction::Rtl, span, neg_m.0, neg_m.1),
+            (-1800.0, -1750.0)
+        );
     }
 }

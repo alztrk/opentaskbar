@@ -4663,7 +4663,7 @@ impl FlyoutState<'_> {
                             muted_fg,
                             true,
                         );
-                        draw_slider_track(
+                        draw_slider_track_with_policy(
                             d2d,
                             pad_f,
                             content_wf,
@@ -4676,6 +4676,7 @@ impl FlyoutState<'_> {
                             accent,
                             thumb_core,
                             thumb_halo,
+                            crate::direction::SliderDirectionPolicy::AlwaysLtr,
                         );
                         y += s(44.0);
                     }

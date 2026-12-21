@@ -323,10 +323,21 @@ impl FlyoutState<'_> {
         }
     }
 
-    /// Pointer x → slider ratio using the same thumb inset as the painter.
+    /// Pointer x → slider ratio using the same thumb inset and direction policy as the painter.
     fn slider_ratio(&self, x: i32, rect: RECT) -> f32 {
+        let is_seek = self.dragging_slider.is_some_and(|(_, _, seek)| seek);
+        let policy = if is_seek {
+            crate::direction::SliderDirectionPolicy::AlwaysLtr
+        } else {
+            crate::direction::SliderDirectionPolicy::LocaleInline
+        };
         let width = (rect.right - rect.left).max(1) as f32;
-        slider_ratio_at((x - rect.left) as f32, width, self.slider_hit_radius_px())
+        slider_ratio_at_with_policy(
+            (x - rect.left) as f32,
+            width,
+            self.slider_hit_radius_px(),
+            policy,
+        )
     }
 
     fn step_hover_animation(&mut self, now: Instant, snap: bool) {

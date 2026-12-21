@@ -2949,6 +2949,7 @@ impl DockState {
             .show_tray_button
             .then(|| self.tray_button_rect_in(cells, pill))
             .flatten();
+        let pill_span = axis.main_span(pill);
         let mut pool = self.accessible.borrow_mut();
         pool.sync_widget_ids(self.widget_visuals.iter().map(|widget| widget.id));
         pool.begin();
@@ -2974,7 +2975,8 @@ impl DockState {
                     };
                     // Same artwork band the pointer must hit.
                     let (band_start, band_end) = self.app_icon_hit_band(slot, pill);
-                    let rect = axis.rect(start, band_start, end, band_end);
+                    let rect =
+                        axis.phys_rect(pill_span, axis.rect(start, band_start, end, band_end));
                     pool.want(
                         hwnd,
                         &slot.key,
@@ -3002,7 +3004,10 @@ impl DockState {
                         stack.label.as_str()
                     };
                     let (stack_cross_start, stack_cross_end) = axis.cross_span(cell.rect);
-                    let rect = axis.rect(start, stack_cross_start, end, stack_cross_end);
+                    let rect = axis.phys_rect(
+                        pill_span,
+                        axis.rect(start, stack_cross_start, end, stack_cross_end),
+                    );
                     pool.want(
                         hwnd,
                         &stack.order_token,
@@ -3021,7 +3026,10 @@ impl DockState {
                         continue;
                     }
                     let (widget_cross_start, widget_cross_end) = axis.cross_span(cell.rect);
-                    let rect = axis.rect(start, widget_cross_start, end, widget_cross_end);
+                    let rect = axis.phys_rect(
+                        pill_span,
+                        axis.rect(start, widget_cross_start, end, widget_cross_end),
+                    );
                     pool.want_localized(
                         hwnd,
                         &widget.order_token,
@@ -3044,7 +3052,7 @@ impl DockState {
                 continue;
             }
             // Full pill cross span, exactly like `hit_shell_button`.
-            let rect = axis.rect(start, cross_start, end, cross_end);
+            let rect = axis.phys_rect(pill_span, axis.rect(start, cross_start, end, cross_end));
             pool.want(
                 hwnd,
                 shell_accessible_key(kind),
@@ -3066,7 +3074,10 @@ impl DockState {
                     LocaleNameKey::TrayButton,
                     language,
                     client_px_rect(
-                        axis.rect(start, button_cross_start, end, button_cross_end),
+                        axis.phys_rect(
+                            pill_span,
+                            axis.rect(start, button_cross_start, end, button_cross_end),
+                        ),
                         dpi,
                     ),
                 );
@@ -3097,7 +3108,13 @@ impl DockState {
                     pin_key,
                     DockAccessibleKind::TrayPin,
                     &label,
-                    client_px_rect(axis.rect(start, pin_cross_start, end, pin_cross_end), dpi),
+                    client_px_rect(
+                        axis.phys_rect(
+                            pill_span,
+                            axis.rect(start, pin_cross_start, end, pin_cross_end),
+                        ),
+                        dpi,
+                    ),
                 );
             }
         }
@@ -3116,7 +3133,13 @@ impl DockState {
                     DockAccessibleKind::RecycleBin,
                     LocaleNameKey::RecycleBin,
                     language,
-                    client_px_rect(axis.rect(start, bin_cross_start, end, bin_cross_end), dpi),
+                    client_px_rect(
+                        axis.phys_rect(
+                            pill_span,
+                            axis.rect(start, bin_cross_start, end, bin_cross_end),
+                        ),
+                        dpi,
+                    ),
                 );
             }
         }

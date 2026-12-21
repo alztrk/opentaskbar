@@ -144,8 +144,24 @@ pub fn keyboard_target_action(
             return None;
         }
         let delta = match key {
-            VK_LEFT | VK_DOWN => -0.05,
-            VK_RIGHT | VK_UP => 0.05,
+            VK_DOWN => -0.05,
+            VK_UP => 0.05,
+            VK_LEFT => {
+                if target.is_seek {
+                    -0.05
+                } else {
+                    crate::direction::horizontal_step(crate::direction::direction(), true) as f32
+                        * 0.05
+                }
+            }
+            VK_RIGHT => {
+                if target.is_seek {
+                    0.05
+                } else {
+                    crate::direction::horizontal_step(crate::direction::direction(), false) as f32
+                        * 0.05
+                }
+            }
             _ => return None,
         };
         let ratio = if target.is_seek {
@@ -399,7 +415,42 @@ pub fn draw_slider_track(
     thumb_core: D2D1_COLOR_F,
     thumb_halo: D2D1_COLOR_F,
 ) {
-    let dir = crate::direction::direction();
+    draw_slider_track_with_policy(
+        d2d,
+        left,
+        width,
+        mid_y,
+        ratio,
+        hot_t,
+        dpi,
+        track_col,
+        fill_col,
+        ring_col,
+        thumb_core,
+        thumb_halo,
+        crate::direction::SliderDirectionPolicy::LocaleInline,
+    );
+}
+
+/// Policy-aware variant of [`draw_slider_track`] so media seek timelines can
+/// stay `AlwaysLtr` while scalar controls follow `LocaleInline`.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_slider_track_with_policy(
+    d2d: &DcD2d,
+    left: f32,
+    width: f32,
+    mid_y: f32,
+    ratio: f32,
+    hot_t: f32,
+    dpi: f32,
+    track_col: D2D1_COLOR_F,
+    fill_col: D2D1_COLOR_F,
+    ring_col: D2D1_COLOR_F,
+    thumb_core: D2D1_COLOR_F,
+    thumb_halo: D2D1_COLOR_F,
+    policy: crate::direction::SliderDirectionPolicy,
+) {
+    let mirror = policy.should_mirror();
     let sf = |v: f32| v * dpi;
     let tr_h = sf(5.0).max(4.0);
     let tr_r = tr_h * 0.5;
@@ -413,7 +464,7 @@ pub fn draw_slider_track(
     );
     let fill_w = width * ratio.clamp(0.0, 1.0);
     if fill_w > sf(2.0) {
-        let (fl, fr) = if dir.is_rtl() {
+        let (fl, fr) = if mirror {
             (left + width - fill_w, left + width)
         } else {
             (left, left + fill_w)
@@ -427,7 +478,7 @@ pub fn draw_slider_track(
     };
     let thumb = thumb_geometry(ratio, width, thumb_radius_px(hot_t, dpi));
     let thumb_r = thumb.radius;
-    let thumb_x = if dir.is_rtl() {
+    let thumb_x = if mirror {
         left + width - thumb.center
     } else {
         left + thumb.center
@@ -488,13 +539,27 @@ pub fn thumb_geometry(ratio: f32, width: f32, radius: f32) -> ThumbGeometry {
 /// Pointer x (physical pixels, relative to the track) → ratio in `0.0..=1.0`, derived from the
 /// same thumb inset the painter uses. Shared with the island timeline bar,
 /// whose DIP-space twin is the identical formula.
-pub fn slider_ratio_at(x: f32, width: f32, radius: f32) -> f32 {
+pub fn slider_ratio_at_with_policy(
+    x: f32,
+    width: f32,
+    radius: f32,
+    policy: crate::direction::SliderDirectionPolicy,
+) -> f32 {
     let raw = opentaskbar_widgets::media_ext::island_slider_ratio_at(x, width, radius);
-    if crate::direction::direction().is_rtl() {
+    if policy.should_mirror() {
         1.0 - raw
     } else {
         raw
     }
+}
+
+pub fn slider_ratio_at(x: f32, width: f32, radius: f32) -> f32 {
+    slider_ratio_at_with_policy(
+        x,
+        width,
+        radius,
+        crate::direction::SliderDirectionPolicy::LocaleInline,
+    )
 }
 
 /// Physical resting thumb radius used for slider hit-testing (see [`thumb_geometry`]).

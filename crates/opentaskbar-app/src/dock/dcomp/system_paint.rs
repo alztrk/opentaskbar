@@ -270,27 +270,33 @@ impl DcompEngine {
                         ink.text(&audio.device_label, 12.0, false, 1, caption, muted, 0.92)?;
                     }
                     if let Some(&drop) = layout.buttons.first() {
+                        let md = |l: f32, r: f32| {
+                            opentaskbar_ui::direction::mirror_span(dir, drop.0, drop.2, l, r)
+                        };
                         ink.button(drop, 10.0, false, hovered(0), pressed(0))?;
                         ink.outline(drop, 10.0, pal.border_rgb, 0.8)?;
+                        let (sl, sr) = md(drop.0 + 10.0, drop.0 + 28.0);
                         ink.glyph(
                             speaker_glyph(audio.volume, audio.muted),
-                            (drop.0 + 10.0, drop.1, drop.0 + 28.0, drop.3),
+                            (sl, drop.1, sr, drop.3),
                             15.0,
                             fg,
                             0.92,
                         )?;
+                        let (tl, tr) = md(drop.0 + 36.0, drop.2 - 32.0);
                         ink.text(
                             &audio.device,
                             13.0,
                             false,
                             1,
-                            (drop.0 + 36.0, drop.1, drop.2 - 32.0, drop.3),
+                            (tl, drop.1, tr, drop.3),
                             fg,
                             0.98,
                         )?;
+                        let (cl, cr) = md(drop.2 - 28.0, drop.2 - 10.0);
                         ink.glyph(
                             glyph::CHEVRON_DOWN,
-                            (drop.2 - 28.0, drop.1, drop.2 - 10.0, drop.3),
+                            (cl, drop.1, cr, drop.3),
                             11.0,
                             muted,
                             0.9,

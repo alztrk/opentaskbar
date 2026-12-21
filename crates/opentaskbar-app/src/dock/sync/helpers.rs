@@ -68,8 +68,10 @@ impl DockState {
                 self.tray_pin_visuals[index].label.clone_from(label);
             }
             let visual = &self.tray_pin_visuals[index];
-            let pin_rect =
-                tray_pin_rect_for_axis(axis, tray, cell, self.widget_gap(), count, index);
+            let pin_rect = axis.phys_rect(
+                axis.main_span(pill),
+                tray_pin_rect_for_axis(axis, tray, cell, self.widget_gap(), count, index),
+            );
             let (main_start, main_end) = axis.main_span(pin_rect);
             let main_center = (main_start + main_end) * 0.5;
             let cross_center = if axis == layout::DockAxis::Vertical {
@@ -203,8 +205,11 @@ impl DockState {
                 .stack_removal_pose(&visual.path)
                 .unwrap_or((1.0, 1.0));
             let (main_start, main_end) = axis.main_span(rect);
-            let main_start = main_start + visual.slide_x;
-            let main_end = main_end + visual.slide_x;
+            let (main_start, main_end) = axis.phys_main_span(
+                axis.main_span(pill),
+                main_start + visual.slide_x,
+                main_end + visual.slide_x,
+            );
             let main_center = (main_start + main_end) * 0.5;
             let (bg_x, bg_y) = axis.point(main_center - base * 0.5, cross_center - base * 0.5);
             let box_x_px = (bg_x * dpi).round();
@@ -306,7 +311,7 @@ impl DockState {
             axis.point(main_center - width * 0.5, cross_center - height * 0.5)
         } else {
             let (_, icon_base_bottom, _) = app_icon_vertical_metrics(pill.1, pill_h, profile.icon);
-            let main_start = cell.0;
+            let main_start = axis.phys_x_from_width(axis.main_span(pill), cell.0, profile.cell);
             (
                 main_start + (profile.cell - width) * 0.5 + main_bounce,
                 icon_base_bottom - lift + cross_bounce + press_dip + dim * pose.sink - height,
@@ -351,6 +356,8 @@ impl DockState {
             };
             if let Some(surface) = surface {
                 let (cell_main_start, cell_main_end) = axis.main_span(cell);
+                let (cell_main_start, cell_main_end) =
+                    axis.phys_main_span(axis.main_span(pill), cell_main_start, cell_main_end);
                 let (cell_cross_start, cell_cross_end) = axis.cross_span(cell);
                 let centre = axis.point(
                     (cell_main_start + cell_main_end) * 0.5,

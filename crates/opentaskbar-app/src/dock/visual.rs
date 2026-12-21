@@ -1279,8 +1279,15 @@ impl DockState {
         let dock_scale =
             (self.settings.display_dock_scale(self.monitor.settings_id()) as f32).max(0.1);
         let grab = self.widget_drag.map_or(0.0, |drag| drag.grab_offset_x);
+        let grab_offset_dips = if vertical {
+            (0.0, grab)
+        } else if layout::rtl_horizontal(layout::DockAxis::Horizontal) {
+            (-grab, 0.0)
+        } else {
+            (grab, 0.0)
+        };
         Some(WidgetGhostFrame {
-            grab_offset_dips: if vertical { (0.0, grab) } else { (grab, 0.0) },
+            grab_offset_dips,
             widget_id: crate::widgets::registry::canonical_widget_id(widget.id).to_owned(),
             content: WidgetGhostContent::Chip {
                 spec: self
@@ -1331,6 +1338,8 @@ impl DockState {
             raw_dpi: (self.monitor.dpi_scale / dock_scale).max(0.1),
             grab_offset_dips: if vertical {
                 (0.0, grab_offset_x)
+            } else if layout::rtl_horizontal(layout::DockAxis::Horizontal) {
+                (-grab_offset_x, 0.0)
             } else {
                 (grab_offset_x, 0.0)
             },
