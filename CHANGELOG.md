@@ -26,6 +26,13 @@ gated against it by `cargo xtask gate version`.
 - Improve AppBar monitor geometry and use a bounded, process-scoped placement fallback for newly launched windows when the Shell ignores the monitor hint.
 - Align the secondary Dock's bottom reservation with the painted pill and report per-monitor maximized frames and DPI separately from Dock scaling.
 
+### Performance
+
+- Cut idle CPU use by about a third: mean idle CPU -37.7 % and p95 -50.2 % over a 15-minute idle window, by coalescing polls, parking workers and reusing handles across the dock, shell, widgets and platform layers.
+- Reduced idle disk I/O (read bytes -45 %, write bytes -97 %), page faults (-73 %) and peak thread/handle counts.
+- Screen Time, widget flyouts and the Dynamic Island reuse cached layout, text and icon work instead of redoing it per frame.
+- The dock starts faster (ready -30 % in warm runs) and peaks with less private memory.
+
 ## 0.3.6-stable
 
 ### Widgets and flyouts
