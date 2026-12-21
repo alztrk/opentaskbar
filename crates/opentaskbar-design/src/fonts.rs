@@ -76,6 +76,12 @@ pub(crate) fn font_family_installed(name: &str) -> bool {
 /// Runs `f` against the DirectWrite system font collection, balancing COM
 /// initialization for the calling thread.
 fn with_system_collection<R>(f: impl FnOnce(&IDWriteFontCollection) -> R) -> Option<R> {
+    // The bundled Inter faces must be registered before the collection is
+    // first queried: the resolved UI family is cached for the process, so a
+    // process that renders before `apply_settings` ran (tests, tools) would
+    // otherwise pin a system fallback for its whole lifetime.
+    #[cfg(any(test, feature = "testing"))]
+    ensure_inter_fonts();
     unsafe {
         let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let initialized = hr.is_ok() || hr.0 == 0x8001_0106u32 as i32; // RPC_E_CHANGED_MODE

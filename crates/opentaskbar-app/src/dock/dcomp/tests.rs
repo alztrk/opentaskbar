@@ -700,11 +700,12 @@ fn dock_chip_paint_golden_hashes() {
         ("twitch", 0x4f9a_84e5_5b01_aa60),
     ];
 
-    let engine = DcompEngine::for_previews().expect("DcompEngine::for_previews");
-    // Pin the text environment: register the bundled Inter faces for this
-    // process so glyph rasterization does not depend on which fonts the
-    // machine happens to have installed.
+    // Pin the text environment before the engine creates its shared
+    // DirectWrite factory: register the bundled Inter faces for this process
+    // so glyph rasterization does not depend on which fonts the machine
+    // happens to have installed.
     opentaskbar_design::fonts::ensure_inter_fonts();
+    let engine = DcompEngine::for_previews().expect("DcompEngine::for_previews");
     // Temporary diagnostics: hash sub-regions and quantized variants so one CI
     // run shows which parts of the image are environment-dependent.
     fn probe(image: &image::RgbaImage, name: &str) {

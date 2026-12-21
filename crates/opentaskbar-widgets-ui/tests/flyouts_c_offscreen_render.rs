@@ -80,13 +80,14 @@ const GOLDEN_HASHES: &[(&str, u64)] = &[
 ];
 
 fn render_and_maybe_dump(name: &str, spec: &FlyoutSpec, is_dark: bool) -> Result<(), String> {
+    // Pin the text environment before the first render creates the shared
+    // DirectWrite factory: register the bundled Inter faces for this process
+    // so glyph rasterization does not depend on which fonts the machine
+    // happens to have installed.
+    opentaskbar_design::fonts::ensure_inter_fonts();
     let dump_dir = std::env::var("OPENTASKBAR_DUMP_FLYOUTS_C")
         .ok()
         .filter(|dir| !dir.trim().is_empty());
-    // Pin the text environment: register the bundled Inter faces for this
-    // process so glyph rasterization does not depend on which fonts the
-    // machine happens to have installed.
-    opentaskbar_design::fonts::ensure_inter_fonts();
     let dpi = if dump_dir.is_some() { 1.0 } else { 1.5 };
     let Some((w, h, bgra)) = render_flyout_spec_bgra(spec, is_dark, dpi) else {
         return Err(format!("offscreen D2D render failed for {name}"));
