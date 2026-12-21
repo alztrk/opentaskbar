@@ -1517,6 +1517,9 @@ pub struct DockState {
     pub(crate) last_mouse_move: Option<(f32, f32)>,
     /// `WM_APP_SETTINGS_RELOAD` is posted once; the idle message performs the save + reload.
     pub(crate) settings_reload_pending: bool,
+    /// A cross-process settings broadcast is queued behind `WM_APP_SETTINGS_RELOAD`;
+    /// bursts of broadcasts (one per dock window, palette messages) coalesce into one reload.
+    pub(crate) settings_broadcast_pending: bool,
     /// A live resize is in progress; `TIMER_SIZE_SETTLE` finishes it.
     pub(crate) size_settle_pending: bool,
     /// Mouse-over effects: the hovered icon's, plus any still playing out.
@@ -2273,6 +2276,7 @@ impl DockState {
             last_start_menu_open: false,
             last_mouse_move: None,
             settings_reload_pending: false,
+            settings_broadcast_pending: false,
             size_settle_pending: false,
             hover_effects: Vec::new(),
             widget_anim_parked: false,

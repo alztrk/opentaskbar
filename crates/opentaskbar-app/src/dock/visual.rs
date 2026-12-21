@@ -2965,10 +2965,11 @@ impl DockState {
     }
 
     /// Idle half of the deferred reload. The flyout already mutated `self.settings`
-    /// in memory, so persist that change before re-reading it from disk.
-    pub(crate) fn flush_deferred_settings_reload(&mut self) {
+    /// in memory, so persist that change before re-reading it from disk. Returns
+    /// whether a full reload ran, so a coalesced broadcast can reuse it.
+    pub(crate) fn flush_deferred_settings_reload(&mut self) -> bool {
         if !layout::take_deferred_reload(&mut self.settings_reload_pending) {
-            return;
+            return false;
         }
         let commit = self.commit_widget_removal();
         if commit == edit_mode::RemovalCommit::AlreadySaved {
@@ -2978,7 +2979,7 @@ impl DockState {
                     PostMessageW(HWND_BROADCAST, self.reload_msg, self.hwnd, 0);
                 }
             }
-            return;
+            return false;
         }
         let removed = commit == edit_mode::RemovalCommit::SettingsMutated;
         if let Err(error) = self.save_settings_change(&settings::settings_path()) {
@@ -2990,6 +2991,7 @@ impl DockState {
             }
         }
         self.reload_settings_live();
+        true
     }
 
     pub(crate) fn sync_keyboard_focus_visual(&mut self, cells: &[layout::PlacedCell], dpi: f32) {

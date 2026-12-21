@@ -506,7 +506,14 @@ unsafe extern "system" fn dock_wnd_proc(
 
     if msg != 0 && msg == state.reload_msg {
         if wparam != state.hwnd {
-            state.reload_settings_live();
+            // A save broadcasts once per dock window and palette notifications can
+            // add more; coalesce them into one idle reload instead of rebuilding
+            // every surface per message.
+            if layout::claim_deferred_reload(&mut state.settings_broadcast_pending)
+                && unsafe { PostMessageW(hwnd, WM_APP_SETTINGS_RELOAD, 0, 0) } == 0
+            {
+                state.settings_broadcast_pending = false;
+            }
         }
         return 0;
     }
@@ -610,7 +617,16 @@ unsafe extern "system" fn dock_wnd_proc(
         WM_APP_SYSTEM_THEME_CHANGED => {
             // Posted only when polarity or the Windows palette actually changed.
             crate::ui::flyout::dismiss_active_flyout();
-            state.reload_settings_live();
+            // Several WM_SETTINGCHANGE notifications can queue this message
+            // before the first reload applies; re-check so duplicates are no-ops.
+            let dark = resolve_is_dark(state.settings.theme);
+            if state.is_dark != dark
+                || opentaskbar_design::theme::windows_palette_differs(
+                    &opentaskbar_design::windows_palette::read_for(dark),
+                )
+            {
+                state.reload_settings_live();
+            }
             0
         }
         WM_APP_STARTUP_DEFERRED => {
@@ -1267,7 +1283,10 @@ unsafe extern "system" fn dock_wnd_proc(
         }
         WM_APP_SETTINGS_RELOAD => {
             // Idle half: save + reload only once per coalesced request.
-            state.flush_deferred_settings_reload();
+            let reloaded = state.flush_deferred_settings_reload();
+            if layout::take_deferred_reload(&mut state.settings_broadcast_pending) && !reloaded {
+                state.reload_settings_live();
+            }
             0
         }
         WM_APP_GRAPHICS_FAULT => {

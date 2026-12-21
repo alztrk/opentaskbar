@@ -6444,3 +6444,16 @@ fn icon_request_settled_matches_the_request_loop_skip_conditions() {
         }
     }
 }
+
+/// Bursts of settings broadcasts coalesce into one idle reload: only the
+/// first claim posts the message and only one take consumes the flag.
+#[test]
+fn deferred_reload_requests_coalesce_into_one_message() {
+    let mut pending = false;
+    assert!(layout::claim_deferred_reload(&mut pending));
+    assert!(!layout::claim_deferred_reload(&mut pending));
+    assert!(!layout::claim_deferred_reload(&mut pending));
+    assert!(layout::take_deferred_reload(&mut pending));
+    assert!(!layout::take_deferred_reload(&mut pending));
+    assert!(layout::claim_deferred_reload(&mut pending));
+}
