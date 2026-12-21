@@ -220,6 +220,9 @@ pub const SHUTDOWN_MARKER: &str = "shutdown-in-progress.txt";
 /// next start can report the unfinished shutdown. Idempotent: every shutdown
 /// path may call it, and only the first call does the restore work.
 pub(crate) fn end_replacement_for_shutdown() {
+    // A prepared-but-unused watchdog image holds file handles; release them
+    // with the session that requested them.
+    opentaskbar_shell::watchdog::cancel_preparation();
     opentaskbar_shell::taskbar::end_replacement();
     if !opentaskbar_shell::journal::has_pending() {
         let _ = std::fs::remove_file(opentaskbar_core::paths::journal_path(SHUTDOWN_MARKER));

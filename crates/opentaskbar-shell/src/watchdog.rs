@@ -1222,6 +1222,201 @@ fn discard_watchdog_state(state: &mut WatchdogState) {
     }
 }
 
+/// Startup preparation of the watchdog image.
+///
+/// `begin_replacement` may only hide the native taskbar after `arm()` succeeded
+/// (fail closed), and `arm()` used to materialize and verify
+/// `OpenTaskbarWatchdog.exe` on that critical path. Materialization, byte
+/// verification and the trusted-ancestry checks do not depend on a replacement
+/// session, so they run on a worker as soon as the replacement decision is
+/// known; `arm()` then only creates the events, spawns the child and starts the
+/// pulse.
+///
+/// The prepared image keeps its handles (deny write/delete on the executable,
+/// deny delete on every verified ancestor) until the child exists. Holding them
+/// across the gap is what keeps "verified image" and "spawned child" TOCTOU-free
+/// even though the two steps are now seconds apart.
+struct Preparation {
+    shared: Arc<PreparationShared>,
+}
+
+struct PreparationShared {
+    slot: Mutex<PreparationSlot>,
+    /// Notified whenever `slot.phase` leaves `Preparing`.
+    settled: Condvar,
+}
+
+struct PreparationSlot {
+    phase: PreparationPhase,
+    /// Bumped by `cancel`; a worker whose generation is stale discards its
+    /// result instead of publishing it after shutdown.
+    generation: u64,
+}
+
+enum PreparationPhase {
+    Idle,
+    Preparing,
+    Ready(WatchdogImage),
+    Failed,
+}
+
+impl Preparation {
+    fn new() -> Self {
+        Self {
+            shared: Arc::new(PreparationShared {
+                slot: Mutex::new(PreparationSlot {
+                    phase: PreparationPhase::Idle,
+                    generation: 0,
+                }),
+                settled: Condvar::new(),
+            }),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, PreparationSlot> {
+        self.shared
+            .slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Starts the worker unless an image is already prepared, a preparation is
+    /// already running, or the last attempt failed. Single-flight: repeated
+    /// calls (second monitor, re-arm, another thread) never duplicate the work.
+    fn start(&self, work: impl FnOnce() -> Option<WatchdogImage> + Send + 'static) {
+        let generation = {
+            let mut slot = self.lock();
+            match slot.phase {
+                PreparationPhase::Idle => {
+                    slot.phase = PreparationPhase::Preparing;
+                    slot.generation
+                }
+                _ => return,
+            }
+        };
+        let shared = Arc::clone(&self.shared);
+        let spawned = thread::Builder::new()
+            .name("opentaskbar-watchdog-prep".into())
+            .spawn(move || {
+                // A panicking worker must not strand the phase at `Preparing`:
+                // every later `take` would wait for a result that never comes.
+                let prepared =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or(None);
+                let mut slot = shared
+                    .slot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                slot.phase = if slot.generation == generation {
+                    match prepared {
+                        Some(image) => PreparationPhase::Ready(image),
+                        None => PreparationPhase::Failed,
+                    }
+                } else {
+                    // Cancelled while preparing: the image is dropped here.
+                    PreparationPhase::Idle
+                };
+                drop(slot);
+                shared.settled.notify_all();
+            });
+        if let Err(error) = spawned {
+            log::warn(format!(
+                "Could not start the watchdog preparation worker ({error}); \
+                 arming will prepare the image synchronously."
+            ));
+            let mut slot = self.lock();
+            if slot.generation == generation {
+                slot.phase = PreparationPhase::Idle;
+            }
+            drop(slot);
+            self.shared.settled.notify_all();
+        }
+    }
+
+    /// Takes the prepared image, first joining an in-flight preparation
+    /// instead of duplicating it. `None` when nothing was prepared, the
+    /// preparation failed or it was cancelled; the caller then falls back to
+    /// the synchronous path.
+    fn take(&self) -> Option<WatchdogImage> {
+        let mut slot = self.lock();
+        loop {
+            match std::mem::replace(&mut slot.phase, PreparationPhase::Idle) {
+                PreparationPhase::Preparing => {
+                    slot.phase = PreparationPhase::Preparing;
+                    slot = self
+                        .shared
+                        .settled
+                        .wait(slot)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                }
+                PreparationPhase::Ready(image) => return Some(image),
+                PreparationPhase::Failed | PreparationPhase::Idle => return None,
+            }
+        }
+    }
+
+    /// Drops a prepared image and makes an in-flight worker discard its
+    /// result. Called on shutdown so no verified-image handle outlives the
+    /// session that needed it.
+    fn cancel(&self) {
+        let mut slot = self.lock();
+        slot.generation = slot.generation.wrapping_add(1);
+        if matches!(
+            &slot.phase,
+            PreparationPhase::Ready(_) | PreparationPhase::Failed
+        ) {
+            slot.phase = PreparationPhase::Idle;
+        }
+        drop(slot);
+        self.shared.settled.notify_all();
+    }
+
+    #[cfg(test)]
+    fn wait_settled(&self) {
+        let mut slot = self.lock();
+        while matches!(&slot.phase, PreparationPhase::Preparing) {
+            slot = self
+                .shared
+                .settled
+                .wait(slot)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        drop(slot);
+    }
+}
+
+/// Process-wide watchdog preparation; lazily initialized because
+/// `Preparation` owns a heap allocation and cannot be built in a const.
+static PREPARATION: OnceLock<Preparation> = OnceLock::new();
+
+fn preparation() -> &'static Preparation {
+    PREPARATION.get_or_init(Preparation::new)
+}
+
+/// Starts materializing and verifying the watchdog image on a worker.
+///
+/// Call once the taskbar-replacement decision is known. `arm()` joins this
+/// work, so the fail-closed gate before hiding the native taskbar waits as
+/// little as possible. Repeated calls are no-ops while a preparation is
+/// running or complete.
+pub fn prepare() {
+    preparation().start(ensure_watchdog_exe);
+}
+
+/// Releases a prepared watchdog image on shutdown. A worker that is still
+/// preparing discards its result when it finishes.
+pub fn cancel_preparation() {
+    if let Some(preparation) = PREPARATION.get() {
+        preparation.cancel();
+    }
+}
+
+/// Joins an in-flight preparation and takes its image. `None` when nothing was
+/// prepared (or it failed/was cancelled): `arm` then prepares synchronously
+/// exactly as before.
+fn take_prepared_image() -> Option<WatchdogImage> {
+    PREPARATION.get()?.take()
+}
+
 /// Arms the watchdog and starts the heartbeat pulse. Idempotent.
 pub fn arm() {
     // A new replacement session starts unverified even when a previous session
@@ -1246,7 +1441,11 @@ pub fn arm() {
             discard_watchdog_state(state);
         }
     }
-    let Some(image) = ensure_watchdog_exe() else {
+    // Join an in-flight startup preparation instead of repeating its work;
+    // fall back to preparing synchronously when none was started (or it
+    // failed/cancelled). The preparation worker never takes the watchdog slot
+    // lock, so waiting here cannot deadlock.
+    let Some(image) = take_prepared_image().or_else(ensure_watchdog_exe) else {
         #[cfg(not(feature = "store"))]
         log::warn("Failed to materialize native OpenTaskbarWatchdog.exe.");
         return;

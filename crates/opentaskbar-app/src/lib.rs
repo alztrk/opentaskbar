@@ -637,6 +637,13 @@ pub fn run() {
         // and before the watchdog is armed so a slow answer cannot look like a
         // hung dock.
         taskbar_consent::resolve_at_startup(&mut settings);
+        // Materialize and verify the watchdog image on a worker now that the
+        // replacement decision is known. `begin_replacement` stays the
+        // fail-closed arming point, but its gate no longer pays for the image
+        // preparation. A declined consent starts no preparation at all.
+        if taskbar_consent::replacement_enabled() {
+            opentaskbar_shell::watchdog::prepare();
+        }
         platform::startup_registration::sync_on_startup(false, false);
         apply_native_flyout_reposition(&settings);
         // UNCLOAKED Start flyout: pin it above the dock Start button. If the
