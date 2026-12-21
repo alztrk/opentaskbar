@@ -81,3 +81,61 @@ fn shared_refresh_samples_a_stale_input_once() {
     snap.refresh_shared_for(true, false, later + Duration::from_millis(200));
     assert_eq!(snap.sampled_at(), Some(later));
 }
+
+#[test]
+fn request_drive_scan_coalesces_while_a_scan_is_queued_or_running() {
+    let in_flight = AtomicBool::new(false);
+    let sends = std::cell::Cell::new(0);
+    let send = || {
+        sends.set(sends.get() + 1);
+        true
+    };
+    assert!(request_drive_scan_with(&in_flight, send));
+    assert!(!request_drive_scan_with(&in_flight, send));
+    assert_eq!(sends.get(), 1, "one scan serves every request meanwhile");
+    in_flight.store(false, Ordering::Release);
+    assert!(request_drive_scan_with(&in_flight, send));
+    assert_eq!(sends.get(), 2);
+}
+
+#[test]
+fn failed_drive_scan_spawn_releases_the_slot_for_a_retry() {
+    let in_flight = AtomicBool::new(false);
+    assert!(request_drive_scan_with(&in_flight, || false));
+    assert!(
+        !in_flight.load(Ordering::Acquire),
+        "a failed send must leave the slot free for the next tick"
+    );
+    assert!(request_drive_scan_with(&in_flight, || true));
+    assert!(in_flight.load(Ordering::Acquire));
+}
+
+#[test]
+fn published_drive_listing_replaces_the_snapshot_once_per_generation() {
+    let now = Instant::now();
+    let mut snap = WidgetPollSnapshot::with_samples(Vec::new(), "EN".to_owned(), now);
+    let space = |letter: char, total: f64| DriveSpace {
+        letter,
+        free_gb: total / 2.0,
+        total_gb: total,
+    };
+    let sample = DriveSample {
+        drives: vec![space('C', 500.0), space('D', 1000.0)],
+        fixed_ready: vec![space('C', 500.0)],
+        generation: 7,
+    };
+    assert!(snap.apply_drive_sample(&sample));
+    assert_eq!(snap.drives.len(), 2);
+    // The worker's fixed+ready filter is authoritative; it is not recomputed here.
+    assert_eq!(snap.fixed_drives().len(), 1);
+
+    // The same generation is not copied again.
+    let mut updated = sample.clone();
+    updated.drives[0].free_gb = 1.0;
+    assert!(!snap.apply_drive_sample(&updated));
+    assert_eq!(snap.drives[0].free_gb, 250.0);
+
+    updated.generation = 8;
+    assert!(snap.apply_drive_sample(&updated));
+    assert_eq!(snap.drives[0].free_gb, 1.0);
+}
