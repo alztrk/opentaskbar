@@ -2355,7 +2355,13 @@ impl Drop for DockUiComGuard {
     }
 }
 
-pub fn run(mut settings: DockSettings) {
+/// Runs the dock on the startup snapshot.
+///
+/// `settings` is the running copy (possibly consent-updated); `startup` is the
+/// untouched snapshot loaded from disk, used as the merge baseline and for the
+/// unreadable flag, so the startup path never re-reads `settings.json` just to
+/// recover the same values.
+pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
     let _com_guard = DockUiComGuard::init();
     let mut all_monitors = win32::enumerate_display_monitors();
     // Migrate from the already-loaded snapshot: the settings file is only read
@@ -2394,15 +2400,13 @@ pub fn run(mut settings: DockSettings) {
     let shellhook_msg = unsafe { RegisterWindowMessageW(wide("SHELLHOOK").as_ptr()) };
     SHELLHOOK_MSG.store(shellhook_msg, Ordering::Relaxed);
 
-    // The snapshot `run` was started with is the dock's merge baseline until the first
-    // write; reconcile it with the file once so startup writes never clobber a newer edit.
+    // The startup snapshot is the dock's merge baseline until the first write. It came
+    // from `settings.json` moments ago, so re-reading the file here would only repeat
+    // the same parse; the save path still re-reads under the lock before merging.
     // A rejected file keeps the dock on its defaults and flags writes as blocked, so the
     // recoverable original is never replaced; a later readable reload clears the flag.
-    // One load serves both: `load_with_recovery` already parsed the file (or recorded
-    // why it was rejected), so there is no second read.
-    let startup_load = settings::load_with_recovery(&settings::settings_path());
-    let mut settings_unreadable = startup_load.unreadable;
-    let mut settings_baseline = startup_load.settings;
+    let mut settings_unreadable = startup.unreadable;
+    let mut settings_baseline = startup.settings;
     // Omit WS_EX_NOACTIVATE so WM_MOUSEACTIVATE can selectively return
     // MA_ACTIVATE when clicking an app icon over an open Windows Start/Search
     // flyout (natively light-dismissing it and granting SetForegroundWindow

@@ -628,8 +628,10 @@ pub fn run() {
         }
 
         let settings_path = opentaskbar_core::paths::settings_path();
-        let loaded = opentaskbar_core::settings::load_with_recovery(&settings_path);
-        let mut settings = loaded.settings;
+        let startup = opentaskbar_core::settings::load_with_recovery(&settings_path);
+        // The dock keeps the untouched startup snapshot as its merge baseline:
+        // the consent answer below may change (and persist) the running copy.
+        let mut settings = startup.settings.clone();
         opentaskbar_core::i18n::init(Some(&settings.language));
         design::fonts::apply_settings(&settings);
         apply_startup_context(&settings);
@@ -692,7 +694,7 @@ pub fn run() {
         // showing an Action Center toast otherwise.
         platform::update::start_background_watcher();
         opentaskbar_core::log::info("Starting OpenTaskBar hybrid dock.");
-        let panicked = std::panic::catch_unwind(|| dock::run(settings)).is_err();
+        let panicked = std::panic::catch_unwind(|| dock::run(settings, startup)).is_err();
         opentaskbar_core::log::info("Dock stopped; running final shutdown cleanup.");
         // Idempotent backstop for the panic path, where `dock::run` teardown
         // may not have completed: never leave an injected modifier held.
