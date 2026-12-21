@@ -408,6 +408,55 @@ fn slot_list_rebuild_from_its_own_output_is_a_fixpoint() {
 }
 
 #[test]
+fn stable_preview_order_matches_map_reference() {
+    fn win(hwnd: usize) -> RunningWindow {
+        RunningWindow {
+            hwnd,
+            pid: 1,
+            title: String::new(),
+            exe_path: r"C:\Apps\test.exe".to_owned(),
+            aumid: "testapp".to_owned(),
+            is_foreground: false,
+        }
+    }
+    // The original map-based implementation, kept as the behavioral reference.
+    fn reference<'w>(list: &[&'w RunningWindow], old: &DockSlot) -> Vec<&'w RunningWindow> {
+        let mut ordered = list.to_vec();
+        if ordered.len() < 2 || old.windows.len() < 2 {
+            return ordered;
+        }
+        let previous_pos: HashMap<usize, usize> = old
+            .windows
+            .iter()
+            .enumerate()
+            .map(|(pos, item)| (item.hwnd, pos))
+            .collect();
+        ordered.sort_by_key(|w| previous_pos.get(&w.hwnd).copied().unwrap_or(usize::MAX));
+        ordered
+    }
+
+    let settings = DockSettings::default();
+    let first: Vec<RunningWindow> = [11, 22, 33].into_iter().map(win).collect();
+    let slots = build_slot_list(&[], &first, None, &settings);
+    let old = slots
+        .iter()
+        .find(|s| !s.windows.is_empty())
+        .expect("running slot");
+
+    // Empty, single-window (fast path), and reordered/new-window mixtures.
+    for hwnds in [&[][..], &[22][..], &[44, 22, 11, 33][..], &[33, 44, 11][..]] {
+        let windows: Vec<RunningWindow> = hwnds.iter().copied().map(win).collect();
+        let list: Vec<&RunningWindow> = windows.iter().collect();
+        let ordered: Vec<usize> = stable_preview_order(&list, old)
+            .iter()
+            .map(|w| w.hwnd)
+            .collect();
+        let expected: Vec<usize> = reference(&list, old).iter().map(|w| w.hwnd).collect();
+        assert_eq!(ordered, expected, "input {hwnds:?}");
+    }
+}
+
+#[test]
 fn different_notification_ids_have_independent_pins() {
     let mut settings = DockSettings::default();
     let first = r"path:c:\apps\tray.exe|7";

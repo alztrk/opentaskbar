@@ -1357,20 +1357,23 @@ pub(super) fn light_strip_running_only(
 /// enumeration source) promotes the foreground window to the front. Windows
 /// already present in the previous slot snapshot keep that relative order;
 /// genuinely new windows append at the end in enumeration order.
-fn stable_preview_order<'w>(list: &[&'w RunningWindow], old: &DockSlot) -> Vec<&'w RunningWindow> {
-    let mut ordered: Vec<&RunningWindow> = list.to_vec();
-    if ordered.len() < 2 || old.windows.len() < 2 {
-        return ordered;
+fn stable_preview_order<'a, 'w>(
+    list: &'a [&'w RunningWindow],
+    old: &DockSlot,
+) -> Cow<'a, [&'w RunningWindow]> {
+    if list.len() < 2 || old.windows.len() < 2 {
+        return Cow::Borrowed(list);
     }
-    let previous_pos: HashMap<usize, usize> = old
-        .windows
-        .iter()
-        .enumerate()
-        .map(|(pos, item)| (item.hwnd, pos))
-        .collect();
-    // Stable sort: equal keys (new windows) keep enumeration order.
-    ordered.sort_by_key(|win| previous_pos.get(&win.hwnd).copied().unwrap_or(usize::MAX));
-    ordered
+    let mut ordered: Vec<&RunningWindow> = list.to_vec();
+    // Stable sort: equal keys (new windows) keep enumeration order. Window
+    // groups are small, so a linear position lookup avoids a per-poll map.
+    ordered.sort_by_key(|win| {
+        old.windows
+            .iter()
+            .position(|item| item.hwnd == win.hwnd)
+            .unwrap_or(usize::MAX)
+    });
+    Cow::Owned(ordered)
 }
 
 pub(super) fn build_slot_list(
