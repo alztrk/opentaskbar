@@ -2727,25 +2727,14 @@ pub fn run(mut settings: DockSettings) {
                     state.power_notify = power_notify;
                     state.log_monitor_geometry("startup");
                     state.shell_hook_registered = is_main;
-                    if is_main {
-                        state.volume_watcher = crate::platform::volume_watch::VolumeWatcher::start(
-                            hwnd_val as isize,
-                            WM_APP_VOLUME_CHANGED,
-                            WM_APP_AUDIO_ENDPOINT_CHANGED,
-                        )
-                        .inspect_err(|err| {
-                            opentaskbar_core::log::warn(format!(
-                                "Volume change notifications unavailable: {err}"
-                            ));
-                        })
-                        .ok();
-                    }
+                    // The Core Audio volume watcher costs tens of milliseconds
+                    // to activate; it is started on the first poll tick instead
+                    // (see the `TIMER_POLL` handler).
                     if is_main {
                         state.sync_standalone_appbar(main_desired_total_px);
                         if settings.is_widget_enabled("stats") {
                             state.widget_runtime.ensure_system_info_async();
                         }
-                        crate::dock::tray::warm_tray_snapshot_cache();
                     }
                     state.sync_window_close_timer();
                     super::widget_transfer::register_surface(
@@ -2835,7 +2824,9 @@ pub fn run(mut settings: DockSettings) {
             );
         }
 
-        win32::trim_working_set();
+        // Post-startup housekeeping (working-set trim, tray snapshot warm) runs
+        // on the first poll tick so it never delays the first interactive turn
+        // of the message loop.
 
         DOCK_HWNDS.with(|list| {
             let mut guard = list.borrow_mut();

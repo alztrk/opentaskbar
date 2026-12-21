@@ -14,6 +14,15 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 const PBT_APMRESUMESUSPEND: u32 = 0x0007;
 const PBT_APMRESUMEAUTOMATIC: u32 = 0x0012;
 
+/// One-shot post-startup housekeeping (working-set trim, tray snapshot warm)
+/// runs on the first poll tick instead of delaying the message loop.
+static STARTUP_HOUSEKEEPING_PENDING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
+/// The Core Audio volume watcher is started once, by the main dock only, on
+/// its first poll tick (see the `TIMER_POLL` handler).
+static STARTUP_VOLUME_PENDING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
+
 /// # Safety
 /// The arguments must be the original power broadcast parameters.
 unsafe fn display_power_change(event: u32, lparam: LPARAM) -> Option<bool> {
@@ -1728,6 +1737,29 @@ unsafe extern "system" fn dock_wnd_proc(
             }
             if state.is_suspended() {
                 return 0;
+            }
+            if STARTUP_HOUSEKEEPING_PENDING.swap(false, std::sync::atomic::Ordering::AcqRel) {
+                win32::trim_working_set();
+                tray::warm_tray_snapshot_cache();
+            }
+            // The watcher is process-wide and lives on the main dock, so only
+            // that dock may consume the attempt (a secondary dock's poll can
+            // run first when several docks share the UI thread).
+            if !state.is_secondary
+                && STARTUP_VOLUME_PENDING.swap(false, std::sync::atomic::Ordering::AcqRel)
+                && state.volume_watcher.is_none()
+            {
+                state.volume_watcher = crate::platform::volume_watch::VolumeWatcher::start(
+                    state.hwnd as isize,
+                    WM_APP_VOLUME_CHANGED,
+                    WM_APP_AUDIO_ENDPOINT_CHANGED,
+                )
+                .inspect_err(|err| {
+                    opentaskbar_core::log::warn(format!(
+                        "Volume change notifications unavailable: {err}"
+                    ));
+                })
+                .ok();
             }
             state.recover_shell_reservation();
             if !state.is_secondary {
