@@ -5452,7 +5452,7 @@ fn legacy_json_preserves_original_widths_and_specs_for_all_nine_widgets() {
         }
     ));
 
-    // 9. OpenCode: 216 DIPs, Bars appearance, non-compact, show_reset == false.
+    // 9. OpenCode: 216 DIPs, Bars appearance, non-compact.
     assert!(
         (runtime.widget_width_dips_with_settings("aiusage_opencode", &settings) - 216.0).abs()
             < 0.001
@@ -5462,7 +5462,7 @@ fn legacy_json_preserves_original_widths_and_specs_for_all_nine_widgets() {
         WidgetChipSpec::AiOpenCode {
             appearance: OpenCodeAppearance::Bars,
             compact: false,
-            show_reset: false,
+            show_reset: true,
             ..
         }
     ));

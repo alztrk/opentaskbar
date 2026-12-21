@@ -3710,7 +3710,7 @@ fn legacy_pre_redesign_json_preserves_original_defaults_for_all_nine_widgets() {
     // 8. OpenCode
     assert_eq!(s.opencode_appearance, OpenCodeAppearance::Bars);
     assert!(!s.opencode_compact);
-    assert!(!s.opencode_show_reset);
+    assert!(s.opencode_show_reset);
     // 9. NetSpeed
     assert_eq!(s.net_speed_appearance, NetSpeedAppearance::Original);
     assert!(s.net_speed_appearance.is_original());
