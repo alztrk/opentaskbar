@@ -7,6 +7,143 @@ use crate::dock::dcomp::ink::Ink;
 use crate::dock::dcomp::*;
 use opentaskbar_ui::motion::Curve;
 
+// Engine-independent DirectWrite objects and the DirectComposition device,
+// shared by every engine built on one thread. A dock per monitor, the Dynamic
+// Island and preview engines all live on the UI thread, so a thread-local
+// cache dedupes the per-monitor device stack without crossing COM apartments.
+// Keys cover every input that shapes the cached objects, so a font, scale,
+// language or graphics-generation change rebuilds them instead of reusing
+// stale state. HWND targets, visuals and the WinRT `Compositor` stay per
+// engine: they are bound to one window, not duplicated work.
+thread_local! {
+    static SHARED_TEXT: RefCell<Option<SharedText>> = const { RefCell::new(None) };
+    static SHARED_DCOMP: RefCell<Option<(u64, IDCompositionDevice)>> = const { RefCell::new(None) };
+}
+
+/// DirectWrite objects that only depend on the UI font, locale and language
+/// direction, never on the engine's device or window.
+#[derive(Clone)]
+struct SharedText {
+    key: TextKey,
+    factory: IDWriteFactory,
+    tooltip: IDWriteTextFormat,
+    fallback: IDWriteTextFormat,
+    tnum: windows::Win32::Graphics::DirectWrite::IDWriteTypography,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct TextKey {
+    family: String,
+    locale: String,
+    tooltip_size: u32,
+    fallback_size: u32,
+    rtl: bool,
+}
+
+fn shared_text() -> Result<SharedText> {
+    shared_text_for(TextKey {
+        family: design::fonts::dwrite_ui_family_for_weight(500),
+        locale: design::fonts::ui_locale(),
+        tooltip_size: design::fonts::scaled_size(12.0).to_bits(),
+        fallback_size: design::fonts::scaled_size(18.0).to_bits(),
+        rtl: opentaskbar_core::i18n::direction().is_rtl(),
+    })
+}
+
+fn shared_text_for(key: TextKey) -> Result<SharedText> {
+    SHARED_TEXT.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if let Some(shared) = slot.as_ref()
+            && shared.key == key
+        {
+            return Ok(shared.clone());
+        }
+        let created = create_shared_text(&key)?;
+        *slot = Some(created.clone());
+        Ok(created)
+    })
+}
+
+fn create_shared_text(key: &TextKey) -> Result<SharedText> {
+    let factory: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+    let font_name = HSTRING::from(key.family.as_str());
+    let locale = HSTRING::from(key.locale.as_str());
+    let reading = if key.rtl {
+        windows::Win32::Graphics::DirectWrite::DWRITE_READING_DIRECTION_RIGHT_TO_LEFT
+    } else {
+        windows::Win32::Graphics::DirectWrite::DWRITE_READING_DIRECTION_LEFT_TO_RIGHT
+    };
+    // SAFETY: the factory is alive for the returned formats and typography;
+    // all objects are created and configured on this thread.
+    unsafe {
+        let tooltip = factory.CreateTextFormat(
+            &font_name,
+            None,
+            DWRITE_FONT_WEIGHT_MEDIUM,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            f32::from_bits(key.tooltip_size),
+            &locale,
+        )?;
+        tooltip.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+        tooltip.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        tooltip.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        tooltip.SetReadingDirection(reading)?;
+        let trim = DWRITE_TRIMMING {
+            granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+            delimiter: 0,
+            delimiterCount: 0,
+        };
+        if let Ok(ellipsis) = factory.CreateEllipsisTrimmingSign(&tooltip) {
+            let _ = tooltip.SetTrimming(&trim, &ellipsis);
+        }
+        let fallback = factory.CreateTextFormat(
+            &font_name,
+            None,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            f32::from_bits(key.fallback_size),
+            &locale,
+        )?;
+        fallback.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+        fallback.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        fallback.SetReadingDirection(reading)?;
+        let tnum = factory.CreateTypography()?;
+        let _ = tnum.AddFontFeature(windows::Win32::Graphics::DirectWrite::DWRITE_FONT_FEATURE {
+            nameTag: windows::Win32::Graphics::DirectWrite::DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
+            parameter: 1,
+        });
+        Ok(SharedText {
+            key: key.clone(),
+            factory,
+            tooltip,
+            fallback,
+            tnum,
+        })
+    }
+}
+
+/// One DirectComposition device per thread and graphics generation. A device
+/// can serve many HWND targets, so a second monitor no longer creates another
+/// one; a recreated D3D/D2D device bumps the generation and invalidates it.
+fn shared_dcomp_device(d2d_device: &ID2D1Device) -> Result<IDCompositionDevice> {
+    let generation = design::spatial_glass::graphics_generation();
+    SHARED_DCOMP.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if let Some((cached_generation, device)) = slot.as_ref()
+            && *cached_generation == generation
+        {
+            return Ok(device.clone());
+        }
+        // SAFETY: the D2D device outlives the DirectComposition device's use on
+        // this thread, and the caller holds the same graphics generation.
+        let device: IDCompositionDevice = unsafe { DCompositionCreateDevice2(d2d_device)? };
+        *slot = Some((generation, device.clone()));
+        Ok(device)
+    })
+}
+
 impl DcompEngine {
     /// Read back a static chip only when a settings tile first becomes visible.
     pub(crate) fn preview_pixels(
@@ -103,59 +240,14 @@ impl DcompEngine {
         // fail with D2DERR_WRONG_FACTORY.
         let (d2d_factory, d2d_device) = design::spatial_glass::shared_d2d_resources()?;
 
-        let dwrite_factory: IDWriteFactory =
-            unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
-        let font_name = HSTRING::from(design::fonts::dwrite_ui_family_for_weight(500).as_str());
-        let locale = HSTRING::from(design::fonts::ui_locale().as_str());
-        let tooltip_format = unsafe {
-            let fmt = dwrite_factory.CreateTextFormat(
-                &font_name,
-                None,
-                DWRITE_FONT_WEIGHT_MEDIUM,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                design::fonts::scaled_size(12.0),
-                &locale,
-            )?;
-            fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
-            fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-            fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            let trim = DWRITE_TRIMMING {
-                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                delimiter: 0,
-                delimiterCount: 0,
-            };
-            if let Ok(ellipsis) = dwrite_factory.CreateEllipsisTrimmingSign(&fmt) {
-                let _ = fmt.SetTrimming(&trim, &ellipsis);
-            }
-            fmt
-        };
-        let fallback_format = unsafe {
-            let fmt = dwrite_factory.CreateTextFormat(
-                &font_name,
-                None,
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                design::fonts::scaled_size(18.0),
-                &locale,
-            )?;
-            fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
-            fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-            fmt
-        };
-
-        // OpenType `tnum` (tabular lining figures) cached once per engine instance.
-        let tnum_typo = unsafe {
-            let typo = dwrite_factory.CreateTypography()?;
-            let _ = typo
-                .AddFontFeature(windows::Win32::Graphics::DirectWrite::DWRITE_FONT_FEATURE {
-                nameTag:
-                    windows::Win32::Graphics::DirectWrite::DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
-                parameter: 1,
-            });
-            typo
-        };
+        // One DirectWrite factory, tooltip/fallback format pair and tabular
+        // numerals shared by every engine on this thread; the key rebuilds them
+        // when the UI font, scale or language direction changes.
+        let shared = shared_text()?;
+        let dwrite_factory = shared.factory.clone();
+        let tooltip_format = shared.tooltip.clone();
+        let fallback_format = shared.fallback.clone();
+        let tnum_typo = shared.tnum.clone();
         let stroke_props = D2D1_STROKE_STYLE_PROPERTIES1 {
             startCap: D2D1_CAP_STYLE_ROUND,
             endCap: D2D1_CAP_STYLE_ROUND,
@@ -166,7 +258,7 @@ impl DcompEngine {
         let round_stroke: ID2D1StrokeStyle =
             unsafe { d2d_factory.CreateStrokeStyle(&stroke_props, None)?.into() };
 
-        let dcomp_device: IDCompositionDevice = unsafe { DCompositionCreateDevice2(&d2d_device)? };
+        let dcomp_device = shared_dcomp_device(&d2d_device)?;
         let target = hwnd
             .map(|hwnd| {
                 // SAFETY: Only a live dock window supplies a handle. Previews have no HWND target.
@@ -641,9 +733,9 @@ impl DcompEngine {
         clear_shared_text_caches();
         self.chip_text_layouts.borrow_mut().clear();
         self.tooltip_layouts.borrow_mut().clear();
-        // The tooltip and fallback formats are created once per engine, so a
-        // runtime language switch must refresh their base direction here
-        // instead of leaving them shaped for the previous language.
+        // The tooltip and fallback formats are shared per thread, so a runtime
+        // language switch refreshes the base direction of the one object every
+        // engine sees instead of leaving them shaped for the previous language.
         let reading = if opentaskbar_core::i18n::direction().is_rtl() {
             windows::Win32::Graphics::DirectWrite::DWRITE_READING_DIRECTION_RIGHT_TO_LEFT
         } else {
@@ -4940,4 +5032,33 @@ impl AttachedChildren {
 /// Identity of an attached visual: clones share the same COM object.
 fn same_node(a: &VisualNode, b: &VisualNode) -> bool {
     a.visual.as_raw() == b.visual.as_raw()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_text_objects_are_reused_per_key_and_rebuilt_on_change() {
+        let key = TextKey {
+            family: "Segoe UI".to_owned(),
+            locale: "en-us".to_owned(),
+            tooltip_size: 12.0f32.to_bits(),
+            fallback_size: 18.0f32.to_bits(),
+            rtl: false,
+        };
+        let first = shared_text_for(key.clone()).expect("DirectWrite resources");
+        let second = shared_text_for(key.clone()).expect("DirectWrite resources");
+        assert_eq!(
+            first.tooltip.as_raw(),
+            second.tooltip.as_raw(),
+            "an unchanged key must reuse the same shared format"
+        );
+        assert_eq!(first.factory.as_raw(), second.factory.as_raw());
+
+        // Any shaping input (here the language direction) invalidates the cache.
+        let changed = shared_text_for(TextKey { rtl: true, ..key }).expect("DirectWrite resources");
+        assert_ne!(first.tooltip.as_raw(), changed.tooltip.as_raw());
+        assert_ne!(first.fallback.as_raw(), changed.fallback.as_raw());
+    }
 }
