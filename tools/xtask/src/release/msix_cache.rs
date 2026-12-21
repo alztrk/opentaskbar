@@ -18,7 +18,7 @@ impl Inputs {
         app: &Path,
         watchdog: &Path,
         makeappx: &Path,
-    ) -> Result<Self, String> {
+    ) -> Result<Option<Self>, String> {
         let mut hash = Sha256::default();
         for value in ["msix-v1", arch, version] {
             add_field(&mut hash, value.as_bytes());
@@ -39,8 +39,11 @@ impl Inputs {
         add_directory(&mut hash, &root.join("packaging/msix/Assets"))?;
         // MakeAppx loads SDK DLLs and localized resources from its directory.
         let sdk = makeappx.parent().ok_or("MakeAppx has no SDK directory")?;
-        add_directory(&mut hash, sdk)?;
-        Ok(Self(artifact_cache::key(hash)?))
+        if let Err(error) = add_directory(&mut hash, sdk) {
+            eprintln!("warning: cannot fingerprint MakeAppx SDK; MSIX cache disabled: {error}");
+            return Ok(None);
+        }
+        Ok(Some(Self(artifact_cache::key(hash)?)))
     }
 
     pub(super) fn current(&self, stamp: &Path, output: &Path) -> Result<bool, String> {
@@ -90,6 +93,7 @@ mod tests {
                 &sdk.join("makeappx.exe"),
             )
             .expect("fingerprint")
+            .expect("cacheable SDK")
         };
         let original = read("x64", "1.0.0.0");
         assert!(original != read("x86", "1.0.0.0"));
@@ -110,5 +114,17 @@ mod tests {
             fs::write(root.join(path), b"original").expect("restore fixture");
         }
         assert!(original == read("x64", "1.0.0.0"));
+        assert!(
+            Inputs::read(
+                root,
+                "x64",
+                "1.0.0.0",
+                &root.join("app.exe"),
+                &root.join("watchdog.exe"),
+                &root.join("missing/makeappx.exe"),
+            )
+            .expect("optional SDK fingerprint")
+            .is_none()
+        );
     }
 }

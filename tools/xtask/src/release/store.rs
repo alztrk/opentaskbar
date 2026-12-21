@@ -280,7 +280,9 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
             &watchdog_exe,
             &tool,
         )?;
-        if inputs.current(&stamp, &destination)? {
+        if let Some(inputs) = &inputs
+            && inputs.current(&stamp, &destination)?
+        {
             if super::source_commit(&root)? != commit {
                 return Err("source changed during MSIX validation".to_owned());
             }
@@ -303,19 +305,24 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         if super::source_commit(&root)? != commit {
             return Err("source changed during MSIX build".to_owned());
         }
-        if super::msix_cache::Inputs::read(
-            &root,
-            &plan.arch,
-            &plan.version,
-            &app_exe,
-            &watchdog_exe,
-            &tool,
-        )? != inputs
+        if let Some(inputs) = &inputs
+            && super::msix_cache::Inputs::read(
+                &root,
+                &plan.arch,
+                &plan.version,
+                &app_exe,
+                &watchdog_exe,
+                &tool,
+            )?
+            .as_ref()
+                != Some(inputs)
         {
             return Err("MSIX inputs changed during build".to_owned());
         }
         fs::rename(&temporary, &destination).map_err(|error| error.to_string())?;
-        inputs.save(&stamp, &destination)?;
+        if let Some(inputs) = &inputs {
+            inputs.save(&stamp, &destination)?;
+        }
         Ok(())
     })();
     let cleanup_staging = fs::remove_dir_all(&staging);
