@@ -163,6 +163,34 @@ fn local_widget_store_publishes_only_after_persistent_write() {
 }
 
 #[test]
+fn note_draft_save_debounces_on_idle_and_bounds_continuous_typing() {
+    use std::time::{Duration, Instant};
+
+    let t0 = Instant::now();
+    let mut save = NoteDraftSave::default();
+    assert!(!save.due(t0), "nothing pending");
+
+    save.mark_dirty(t0);
+    assert!(
+        !save.due(t0 + NoteDraftSave::IDLE / 2),
+        "a change right before the tick keeps the draft pending"
+    );
+    assert!(
+        save.due(t0 + NoteDraftSave::IDLE),
+        "an idle pause persists the draft"
+    );
+
+    // Continuous typing keeps pushing the idle check out, but the maximum
+    // delay still forces a periodic save so a long edit is never unbounded.
+    save.mark_dirty(t0 + Duration::from_millis(900));
+    assert!(!save.due(t0 + Duration::from_millis(1_100)));
+    assert!(save.due(t0 + NoteDraftSave::MAX_DELAY));
+
+    save.saved();
+    assert!(!save.due(t0 + NoteDraftSave::MAX_DELAY * 2));
+}
+
+#[test]
 fn quick_notes_chip_reads_the_saved_count_and_latest_title() {
     use crate::{WidgetChipSpec, WidgetRuntime, island_productivity::ProductivityChip};
     let path = temp_store_path();

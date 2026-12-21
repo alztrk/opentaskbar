@@ -1216,6 +1216,10 @@ impl WidgetRuntime {
                         blocks: vec![FlyoutBlock::Note(loc::t("LocalWidgetDataError"))],
                     }
                 };
+                // The draft was persisted once per second while editing; the
+                // debounce writes on a pause instead, with a bounded maximum
+                // delay and a forced flush when the flyout closes.
+                let mut draft_save = local_widgets::NoteDraftSave::default();
                 show_live!("quicknotes", init.clone(), |ev| match ev {
                     LiveEvent::TextChange { id, text } => {
                         match id {
@@ -1238,6 +1242,7 @@ impl WidgetRuntime {
                             }
                             _ => {}
                         }
+                        draft_save.mark_dirty(std::time::Instant::now());
                         LiveOutcome::Update(if let Ok(store) = self.local_widget_store.lock() {
                             local_widgets::quick_notes_spec(&store, &view, is_dark)
                         } else {
@@ -1245,6 +1250,32 @@ impl WidgetRuntime {
                         })
                     }
                     LiveEvent::Update => {
+                        if view.dirty && draft_save.due(std::time::Instant::now()) {
+                            let saved = self
+                                .local_widget_store
+                                .lock()
+                                .map_err(|_| {
+                                    std::io::Error::other("local widget data lock poisoned")
+                                })
+                                .and_then(|mut store| {
+                                    local_widgets::persist_note_draft(&mut store, &view)
+                                });
+                            match saved {
+                                Ok(()) => draft_save.saved(),
+                                Err(error) => {
+                                    view.message_key = Some(local_widgets::error_key(&error));
+                                }
+                            }
+                        }
+                        LiveOutcome::Update(if let Ok(store) = self.local_widget_store.lock() {
+                            local_widgets::quick_notes_spec(&store, &view, is_dark)
+                        } else {
+                            init.clone()
+                        })
+                    }
+                    LiveEvent::Closing => {
+                        // Never lose the last keystrokes: flush the pending
+                        // draft when the flyout closes or loses focus.
                         if view.dirty {
                             let saved = self
                                 .local_widget_store
@@ -1255,15 +1286,14 @@ impl WidgetRuntime {
                                 .and_then(|mut store| {
                                     local_widgets::persist_note_draft(&mut store, &view)
                                 });
-                            if let Err(error) = saved {
-                                view.message_key = Some(local_widgets::error_key(&error));
+                            match saved {
+                                Ok(()) => draft_save.saved(),
+                                Err(error) => {
+                                    view.message_key = Some(local_widgets::error_key(&error));
+                                }
                             }
                         }
-                        LiveOutcome::Update(if let Ok(store) = self.local_widget_store.lock() {
-                            local_widgets::quick_notes_spec(&store, &view, is_dark)
-                        } else {
-                            init.clone()
-                        })
+                        LiveOutcome::Unchanged
                     }
                     LiveEvent::Click(local_widgets::NOTE_NEW_ID) => {
                         if view.dirty {
@@ -1301,8 +1331,11 @@ impl WidgetRuntime {
                             .and_then(|mut store| {
                                 local_widgets::persist_note_draft(&mut store, &view)
                             });
-                        if let Err(error) = saved {
-                            view.message_key = Some(local_widgets::error_key(&error));
+                        match saved {
+                            Ok(()) => draft_save.saved(),
+                            Err(error) => {
+                                view.message_key = Some(local_widgets::error_key(&error));
+                            }
                         }
                         LiveOutcome::Update(if let Ok(store) = self.local_widget_store.lock() {
                             local_widgets::quick_notes_spec(&store, &view, is_dark)
@@ -1356,6 +1389,7 @@ impl WidgetRuntime {
                                     view.confirm_discard = false;
                                     view.confirm_delete_id = None;
                                     view.message_key = None;
+                                    draft_save.saved();
                                 }
                                 Err(error) => {
                                     view.message_key = Some(local_widgets::error_key(&error));
@@ -1407,6 +1441,7 @@ impl WidgetRuntime {
                                 view.confirm_discard = false;
                                 view.confirm_delete_id = None;
                                 view.message_key = None;
+                                draft_save.saved();
                             }
                             Err(error) => view.message_key = Some(local_widgets::error_key(&error)),
                         }
@@ -1504,6 +1539,7 @@ impl WidgetRuntime {
                         );
                         match result {
                             Ok(()) => {
+                                draft_save.saved();
                                 view = local_widgets::QuickNotesView::default();
                                 if let Ok(store) = self.local_widget_store.lock()
                                     && let Some(note_id) = local_widgets::default_note_id(&store)
@@ -1550,6 +1586,7 @@ impl WidgetRuntime {
                             });
                         match result {
                             Ok(()) => {
+                                draft_save.saved();
                                 let selected_id = view.selected_id;
                                 view = local_widgets::QuickNotesView::default();
                                 if let Some(selected_id) = selected_id

@@ -420,6 +420,11 @@ pub fn show_flyout_impl<'a>(
         }
     }
 
+    // A teardown that bypassed `begin_close` (owner destroyed the flyout) must
+    // still let live handlers flush pending state before the callback is dropped.
+    if !state.closing {
+        state.dispatch_live(LiveEvent::Closing);
+    }
     let selected = state.selected;
     if let Some(hook) = state.hook.take() {
         unsafe {

@@ -755,11 +755,16 @@ impl FlyoutState<'_> {
 
     pub(crate) fn dispatch_live(&mut self, event: LiveEvent) -> bool {
         let is_tick = matches!(event, LiveEvent::Update);
+        let is_closing = matches!(event, LiveEvent::Closing);
         let outcome = if let Some(cb) = self.on_live.as_deref_mut() {
             cb(event)
         } else {
             return false;
         };
+        if is_closing {
+            // A closing flush must never re-apply or reopen content.
+            return true;
+        }
         if matches!(outcome, LiveOutcome::KeepOpen) {
             return true;
         }
@@ -1048,6 +1053,9 @@ impl FlyoutState<'_> {
         self.height_anim = None;
         self.close_from = self.opacity;
         self.closing = true;
+        // Last chance for a live handler to flush pending state (an unsaved
+        // note draft) before the timers and the callback are torn down.
+        self.dispatch_live(LiveEvent::Closing);
         self.cancel_tray_click();
         self.sync_dismiss_timer();
         unsafe {

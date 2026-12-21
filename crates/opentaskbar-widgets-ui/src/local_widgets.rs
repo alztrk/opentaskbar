@@ -1,5 +1,6 @@
 use std::io;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use opentaskbar_core::i18n as loc;
 use opentaskbar_core::local_widget_data::{
@@ -243,6 +244,52 @@ impl QuickNotesView {
             self.editor_text != saved
         });
         self.message_key = None;
+    }
+}
+
+/// Debounces persistence of the Quick Note draft while the user types.
+///
+/// The live flyout ticks once a second; persisting on every tick rewrites the
+/// whole widget data file (read-modify-write plus fsync) even when the text has
+/// not changed since the previous tick. A tick now saves only when the text has
+/// been idle for [`Self::IDLE`], and at least every [`Self::MAX_DELAY`] during
+/// continuous typing. Closing the flyout or committing the editor forces a save,
+/// so the worst-case loss stays bounded by one tick (a crash while typing).
+#[derive(Debug, Default)]
+pub struct NoteDraftSave {
+    dirty_since: Option<Instant>,
+    last_change: Option<Instant>,
+}
+
+impl NoteDraftSave {
+    pub const IDLE: Duration = Duration::from_millis(500);
+    /// Upper bound between saves while typing never pauses. Kept small: a
+    /// crash can lose at most this much text (the old per-tick save lost 1 s),
+    /// while a normal close flushes the draft and loses nothing.
+    pub const MAX_DELAY: Duration = Duration::from_secs(2);
+
+    /// Records an editor change that has not been persisted yet.
+    pub fn mark_dirty(&mut self, now: Instant) {
+        self.dirty_since.get_or_insert(now);
+        self.last_change = Some(now);
+    }
+
+    /// Whether a tick at `now` should persist the pending draft.
+    #[must_use]
+    pub fn due(&self, now: Instant) -> bool {
+        let Some(since) = self.dirty_since else {
+            return false;
+        };
+        now.duration_since(since) >= Self::MAX_DELAY
+            || self
+                .last_change
+                .is_some_and(|change| now.duration_since(change) >= Self::IDLE)
+    }
+
+    /// Marks the pending draft as persisted (or confirmed already saved).
+    pub fn saved(&mut self) {
+        self.dirty_since = None;
+        self.last_change = None;
     }
 }
 

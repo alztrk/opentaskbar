@@ -1111,6 +1111,10 @@ pub enum LiveEvent {
     /// Periodic WM_TIMER tick for widgets with time-varying state . The
     /// callback answers with `LiveOutcome::Update(spec)` from `live_spec()`.
     Update,
+    /// The flyout is closing (dismiss, click outside, Escape, owner teardown).
+    /// Handlers flush pending state such as an unsaved draft; the answer is
+    /// ignored because the content is going away.
+    Closing,
     /// Once-a-second background tick, sent only to callbacks that opted in with
     /// [`FlyoutOptions::with_background_events`]: the owner refreshes what its
     /// own timers would while the modal flyout runs. The flyout content stays
