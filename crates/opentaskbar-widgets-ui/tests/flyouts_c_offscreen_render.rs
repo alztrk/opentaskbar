@@ -187,10 +187,8 @@ fn check_golden(name: &str, width: u32, height: u32, bgra: &[u8]) -> Result<(), 
         ));
     }
     let actual = dominant_colors(bgra);
-    let quantized: Vec<(u8, u8, u8)> = expected_colors
-        .iter()
-        .map(|c| (c.0 >> 4, c.1 >> 4, c.2 >> 4))
-        .collect();
+    // Already quantized to 4 bits per channel when recorded.
+    let quantized: Vec<(u8, u8, u8)> = expected_colors.to_vec();
     let missing: Vec<_> = quantized
         .iter()
         .filter(|c| !actual.iter().any(|(a, share)| a == *c && *share >= 30))
