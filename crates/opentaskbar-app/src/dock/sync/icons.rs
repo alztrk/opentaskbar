@@ -5,7 +5,9 @@ use crate::dock::worker_queue::IdleExitQueue;
 use crate::dock::*;
 
 /// Longest a dock goes without validating tray registrations when nothing asks for it.
-const TRAY_VALIDATION_BACKOFF: Duration = Duration::from_secs(30);
+/// Tray changes arrive as events; this only covers what they cannot report, and a
+/// validation is identity-only work (no artwork decode), so two minutes is cheap.
+const TRAY_VALIDATION_BACKOFF: Duration = Duration::from_secs(120);
 
 /// What the last tray validation of a dock saw.
 #[derive(Default)]
@@ -802,7 +804,7 @@ mod tests {
 
     #[test]
     fn tray_validation_runs_on_generation_change_or_backoff_but_not_steady_state() {
-        assert_eq!(TRAY_VALIDATION_BACKOFF, Duration::from_secs(30));
+        assert_eq!(TRAY_VALIDATION_BACKOFF, Duration::from_secs(120));
         let start = Instant::now();
         let pins = vec![r"path:c:\apps\tray.exe".to_owned()];
         let state = TrayValidationState {
@@ -818,7 +820,7 @@ mod tests {
             unobserved_pins: &pins,
             pin_owner_gone: false,
         };
-        for tick in 0..37 {
+        for tick in 0..150 {
             let now = start + Duration::from_millis(800) * tick;
             assert!(!tray_validation_due(&state, &steady(), now), "tick {tick}");
         }
