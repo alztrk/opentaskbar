@@ -315,9 +315,10 @@ fn scan_wifi_wlanapi() -> Vec<WifiNetwork> {
     use std::collections::HashMap;
     use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HANDLE};
     use windows_sys::Win32::NetworkManagement::WiFi::{
-        WLAN_AVAILABLE_NETWORK_CONNECTED,
+        WLAN_AVAILABLE_NETWORK, WLAN_AVAILABLE_NETWORK_CONNECTED,
         WLAN_AVAILABLE_NETWORK_INCLUDE_ALL_MANUAL_HIDDEN_PROFILES, WLAN_AVAILABLE_NETWORK_LIST,
-        WLAN_INTERFACE_INFO_LIST, WlanEnumInterfaces, WlanGetAvailableNetworkList, WlanOpenHandle,
+        WLAN_INTERFACE_INFO, WLAN_INTERFACE_INFO_LIST, WlanEnumInterfaces,
+        WlanGetAvailableNetworkList, WlanOpenHandle,
     };
 
     let mut negotiated_version: u32 = 0;
@@ -348,7 +349,11 @@ fn scan_wifi_wlanapi() -> Vec<WifiNetwork> {
     // `InterfaceInfo` is a flexible array of `dwNumberOfItems` elements.
     let iface_slice = unsafe {
         let count = (*ifaces.0).dwNumberOfItems as usize;
-        std::slice::from_raw_parts((*ifaces.0).InterfaceInfo.as_ptr(), count)
+        if count == 0 || count > isize::MAX as usize / size_of::<WLAN_INTERFACE_INFO>() {
+            return Vec::new();
+        }
+        let first = (&raw const (*ifaces.0).InterfaceInfo).cast::<WLAN_INTERFACE_INFO>();
+        std::slice::from_raw_parts(first, count)
     };
 
     let mut rows: Vec<WifiNetwork> = Vec::new();
@@ -375,7 +380,11 @@ fn scan_wifi_wlanapi() -> Vec<WifiNetwork> {
         // `Network` is a flexible array of `dwNumberOfItems` elements.
         let networks = unsafe {
             let count = (*list.0).dwNumberOfItems as usize;
-            std::slice::from_raw_parts((*list.0).Network.as_ptr(), count)
+            if count == 0 || count > isize::MAX as usize / size_of::<WLAN_AVAILABLE_NETWORK>() {
+                continue;
+            }
+            let first = (&raw const (*list.0).Network).cast::<WLAN_AVAILABLE_NETWORK>();
+            std::slice::from_raw_parts(first, count)
         };
 
         for network in networks {
