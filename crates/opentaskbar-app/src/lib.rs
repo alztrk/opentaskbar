@@ -547,7 +547,7 @@ pub fn run() {
                         );
                         opentaskbar_core::settings::AppGroupEditorArgs::default()
                     });
-            ui::settings::run_app_group_editor(editor_args);
+            ui::settings::run_app_group_editor(editor_args, settings);
             return;
         }
         if args.iter().any(|a| {
@@ -561,8 +561,10 @@ pub fn run() {
                 let bt = std::backtrace::Backtrace::force_capture();
                 opentaskbar_core::log::error(format!("SETTINGS PANIC: {info}\n{bt}"));
             }));
-            let settings =
-                opentaskbar_core::settings::load_from(&opentaskbar_core::paths::settings_path());
+            let startup = opentaskbar_core::settings::load_with_recovery(
+                &opentaskbar_core::paths::settings_path(),
+            );
+            let settings = startup.settings;
             opentaskbar_core::i18n::init(Some(&settings.language));
             design::fonts::apply_settings(&settings);
             apply_startup_context(&settings);
@@ -572,7 +574,7 @@ pub fn run() {
                 std::sync::Arc::new(crate::dock::post_genie_window_action),
                 std::sync::Arc::new(crate::dock::notify_widget_data_ready),
             );
-            ui::settings::run_settings_window();
+            ui::settings::run_settings_window(settings, startup.unreadable);
             return;
         }
     }

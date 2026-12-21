@@ -21,7 +21,7 @@ use gpui::{
     rgba,
 };
 use opentaskbar_core::i18n as loc;
-use opentaskbar_core::settings::{self, AppGroupEditorArgs, AppTheme};
+use opentaskbar_core::settings::{self, AppGroupEditorArgs, AppTheme, DockSettings};
 use opentaskbar_design::fonts;
 use plainui::components::text_input::TextInputState;
 use plainui::components::{Button, ButtonVariant};
@@ -52,13 +52,12 @@ const GLYPH_DELETE: &str = "\u{E74D}";
 
 /// Opens the editor and runs until it closes. Returns immediately when an
 /// editor is already open (that one is focused) or the edited group is gone.
-pub fn run_app_group_editor(args: AppGroupEditorArgs) {
+/// Opens the editor with the settings snapshot the process already loaded.
+pub fn run_app_group_editor(args: AppGroupEditorArgs, snapshot: DockSettings) {
     let Some(_instance) = acquire_instance() else {
         opentaskbar_core::log::info("App group editor: focused the open editor");
         return;
     };
-    let path = settings::settings_path();
-    let snapshot = settings::load_with_recovery(&path).settings;
     let Ok(target) = catalog::edit_target(&snapshot, &args) else {
         opentaskbar_core::log::warn(format!(
             "App group editor: group '{}' no longer exists",

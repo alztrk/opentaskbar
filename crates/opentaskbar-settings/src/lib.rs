@@ -294,7 +294,14 @@ fn settings_window_options_for(
     }
 }
 
-pub fn run_settings_window() {
+/// Opens the Settings window on the snapshot the process already loaded.
+///
+/// The entry point reads `settings.json` once for i18n, fonts and startup
+/// context; re-loading it here would repeat the same read and parse.
+pub fn run_settings_window(
+    initial: DockSettings,
+    settings_unreadable: Option<settings::UnreadableSettings>,
+) {
     let _teardown_guard = SettingsTeardownGuard;
     // Single-instance Settings even for external launches: a second `--settings` process
     // forwards any deep link and focuses the existing window before exiting. The lock lives
@@ -307,16 +314,14 @@ pub fn run_settings_window() {
         opentaskbar_core::log::info("Settings: instance acquisition declined");
         return;
     };
-    let mut startup = settings::load_with_recovery(&settings::settings_path());
     // Migrate the loaded snapshot first: only legacy bindings take the write
     // lock and re-read the file.
+    let mut loaded = initial;
     opentaskbar_platform::monitors::migrate_reloaded_monitor_bindings(
         &settings::settings_path(),
-        &mut startup.settings,
+        &mut loaded,
         &opentaskbar_platform::monitors::enumerate_display_monitors(),
     );
-    let loaded = startup.settings;
-    let settings_unreadable = startup.unreadable;
     let initial_is_dark = match loaded.theme {
         AppTheme::Dark => true,
         AppTheme::Light => false,
