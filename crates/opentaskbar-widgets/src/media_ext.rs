@@ -1154,6 +1154,27 @@ pub fn set_app_volume(session_id: &str, pct: u32) -> bool {
     diagnostics::set_app_volume(session_id, (pct.min(100) as f32) / 100.0)
 }
 
+/// Applies a slider ratio to one cached session row: writes the volume through
+/// the row's stable session id and, on success, keeps the cached row in sync so
+/// a spec rebuilt during a drag shows the value that was just set. `write` is
+/// injected for tests; production passes [`set_app_volume`].
+pub fn apply_app_volume(
+    session: &mut AudioAppSession,
+    ratio: f32,
+    write: impl FnOnce(&str, u32) -> bool,
+) -> bool {
+    let pct = if ratio.is_finite() {
+        (ratio.clamp(0.0, 1.0) * 100.0).round() as u32
+    } else {
+        0
+    };
+    let written = write(&session.session_id, pct);
+    if written {
+        session.volume = pct;
+    }
+    written
+}
+
 /// Mutes / unmutes one app session.
 pub fn set_app_mute(session_id: &str, muted: bool) -> bool {
     diagnostics::set_app_mute(session_id, muted)

@@ -1148,3 +1148,37 @@ fn slider_paint_and_hit_test_round_trip_over_the_same_range() {
     assert!((island_slider_thumb_x(0.7, 8.0, 5.5) - 4.0).abs() < 1e-6);
     assert!(island_slider_thumb_x(f32::NAN, f32::NAN, 5.5).is_finite());
 }
+
+#[test]
+fn app_slider_write_keeps_the_cached_row_in_sync_only_on_success() {
+    let mut session = AudioAppSession {
+        session_id: "42:app".to_owned(),
+        app_name: "App".to_owned(),
+        exe_path: None,
+        volume: 10,
+        muted: false,
+        icon_glyph: 0,
+    };
+    let mut written = None;
+    assert!(apply_app_volume(&mut session, 0.374, |id, pct| {
+        written = Some((id.to_owned(), pct));
+        true
+    }));
+    assert_eq!(written, Some(("42:app".to_owned(), 37)));
+    assert_eq!(session.volume, 37);
+
+    // A failed write leaves the row at the last known value.
+    assert!(!apply_app_volume(&mut session, 0.9, |_, _| false));
+    assert_eq!(session.volume, 37);
+
+    // Out-of-range and non-finite ratios clamp exactly like the slider range.
+    let mut seen = Vec::new();
+    for ratio in [-0.5, 1.5, f32::NAN] {
+        let _ = apply_app_volume(&mut session, ratio, |_, pct| {
+            seen.push(pct);
+            true
+        });
+    }
+    assert_eq!(seen, vec![0, 100, 0]);
+    assert_eq!(session.volume, 0);
+}

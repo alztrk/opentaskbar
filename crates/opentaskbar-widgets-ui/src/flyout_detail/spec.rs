@@ -1316,6 +1316,17 @@ impl WidgetRuntime {
         is_dark: bool,
         picker: Option<bool>,
     ) -> FlyoutSpec {
+        self.build_audio_mixer_spec_with_sessions(is_dark, picker, &media_ext::list_app_sessions())
+    }
+
+    /// Builds the mixer from an already enumerated session list so a slider
+    /// drag can repaint without walking every audio endpoint and session.
+    pub fn build_audio_mixer_spec_with_sessions(
+        &self,
+        is_dark: bool,
+        picker: Option<bool>,
+        sessions: &[media_ext::AudioAppSession],
+    ) -> FlyoutSpec {
         let tones = gallery_tones(is_dark);
         let (out_vol, out_muted) = get_audio_state();
         let out_name =
@@ -1396,7 +1407,6 @@ impl WidgetRuntime {
         }
         // Per-app rows are deduplicated in `diagnostics` and rendered as compact single-line
         // mixer rows with real process icons under the Applications heading.
-        let sessions = media_ext::list_app_sessions();
         if !sessions.is_empty() {
             blocks.push(FlyoutBlock::Separator);
             blocks.push(FlyoutBlock::Spacer(6.0));

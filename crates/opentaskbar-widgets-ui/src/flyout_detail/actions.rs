@@ -2925,7 +2925,13 @@ impl WidgetRuntime {
                 let update = flyout::LiveUpdateHandle::new();
                 flyout::set_next_live_update_handle(Some(update.clone()));
                 load_mixer_icons(update);
-                let init = self.build_audio_mixer_spec(is_dark);
+                // Session rows drive both the rendered mixer and the slider
+                // writes. A drag reuses this list (patching the dragged row),
+                // and only a release, a panel refresh or an explicit
+                // notification re-enumerates, so moving a slider never walks
+                // every audio endpoint and session.
+                let mut sessions = media_ext::list_app_sessions();
+                let init = self.build_audio_mixer_spec_with_sessions(is_dark, None, &sessions);
                 let audio_options = options.with_wheel_any_slider(0.05).with_background_events();
                 flyout::show_flyout_live_with_options(
                     "audio",
@@ -2936,130 +2942,144 @@ impl WidgetRuntime {
                     init,
                     border,
                     audio_options,
-                    |ev| match ev {
-                        LiveEvent::Update => LiveOutcome::Update(
-                            self.build_audio_mixer_spec_with_picker(is_dark, picker),
-                        ),
-                        LiveEvent::Background => {
-                            self.background_refresh(background_id, settings, is_dark, refresh_all);
-                            LiveOutcome::Unchanged
+                    |ev| {
+                        macro_rules! mixer {
+                            () => {
+                                self.build_audio_mixer_spec_with_sessions(
+                                    is_dark, picker, &sessions,
+                                )
+                            };
                         }
-                        LiveEvent::Click(1) => {
-                            toggle_audio_mute();
-                            (self.audio_vol, self.audio_muted) = get_audio_state();
-                            LiveOutcome::Update(
-                                self.build_audio_mixer_spec_with_picker(is_dark, picker),
-                            )
+                        macro_rules! refresh_mixer {
+                            () => {{
+                                sessions = media_ext::list_app_sessions();
+                                LiveOutcome::Update(mixer!())
+                            }};
                         }
-                        LiveEvent::Slider { id: 2, ratio } => {
-                            set_audio_volume((ratio * 100.0).round() as u32);
-                            (self.audio_vol, self.audio_muted) = get_audio_state();
-                            LiveOutcome::Update(
-                                self.build_audio_mixer_spec_with_picker(is_dark, picker),
-                            )
-                        }
-                        LiveEvent::SliderEnd { id: 2 } => {
-                            play_volume_feedback();
-                            LiveOutcome::Update(
-                                self.build_audio_mixer_spec_with_picker(is_dark, picker),
-                            )
-                        }
-                        LiveEvent::Click(3) => {
-                            telemetry::toggle_mic_mute();
-                            LiveOutcome::Update(
-                                self.build_audio_mixer_spec_with_picker(is_dark, picker),
-                            )
-                        }
-                        LiveEvent::Slider { id: 4, ratio } => {
-                            telemetry::set_mic_volume((ratio * 100.0).round() as u32);
-                            LiveOutcome::Update(
-                                self.build_audio_mixer_spec_with_picker(is_dark, picker),
-                            )
-                        }
-                        LiveEvent::Wheel { id, step, delta } => {
-                            if id == 2 {
-                                let (volume, _) = get_audio_state();
-                                if let Some(next) = opentaskbar_ui::flyout::wheel_next_ratio(
-                                    volume as f32 / 100.0,
-                                    step,
-                                    delta,
-                                ) {
-                                    set_audio_volume((next * 100.0).round() as u32);
-                                    (self.audio_vol, self.audio_muted) = get_audio_state();
-                                }
-                            } else if id == 4 {
-                                if let Some((volume, _)) = telemetry::get_mic_state()
-                                    && let Some(next) = opentaskbar_ui::flyout::wheel_next_ratio(
+                        match ev {
+                            LiveEvent::Update => refresh_mixer!(),
+                            LiveEvent::Background => {
+                                self.background_refresh(
+                                    background_id,
+                                    settings,
+                                    is_dark,
+                                    refresh_all,
+                                );
+                                LiveOutcome::Unchanged
+                            }
+                            LiveEvent::Click(1) => {
+                                toggle_audio_mute();
+                                (self.audio_vol, self.audio_muted) = get_audio_state();
+                                LiveOutcome::Update(mixer!())
+                            }
+                            LiveEvent::Slider { id: 2, ratio } => {
+                                set_audio_volume((ratio * 100.0).round() as u32);
+                                (self.audio_vol, self.audio_muted) = get_audio_state();
+                                LiveOutcome::Update(mixer!())
+                            }
+                            LiveEvent::SliderEnd { id: 2 } => {
+                                play_volume_feedback();
+                                refresh_mixer!()
+                            }
+                            LiveEvent::Click(3) => {
+                                telemetry::toggle_mic_mute();
+                                LiveOutcome::Update(mixer!())
+                            }
+                            LiveEvent::Slider { id: 4, ratio } => {
+                                telemetry::set_mic_volume((ratio * 100.0).round() as u32);
+                                LiveOutcome::Update(mixer!())
+                            }
+                            LiveEvent::Wheel { id, step, delta } => {
+                                if id == 2 {
+                                    let (volume, _) = get_audio_state();
+                                    if let Some(next) = opentaskbar_ui::flyout::wheel_next_ratio(
                                         volume as f32 / 100.0,
                                         step,
                                         delta,
-                                    )
-                                {
-                                    telemetry::set_mic_volume((next * 100.0).round() as u32);
+                                    ) {
+                                        set_audio_volume((next * 100.0).round() as u32);
+                                        (self.audio_vol, self.audio_muted) = get_audio_state();
+                                    }
+                                } else if id == 4 {
+                                    if let Some((volume, _)) = telemetry::get_mic_state()
+                                        && let Some(next) = opentaskbar_ui::flyout::wheel_next_ratio(
+                                            volume as f32 / 100.0,
+                                            step,
+                                            delta,
+                                        )
+                                    {
+                                        telemetry::set_mic_volume((next * 100.0).round() as u32);
+                                    }
+                                } else if is_app_slider(id, 101..200) {
+                                    let idx = ((id - 101) / 2) as usize;
+                                    if let Some(session) = sessions.get_mut(idx)
+                                        && let Some(next) = opentaskbar_ui::flyout::wheel_next_ratio(
+                                            session.volume as f32 / 100.0,
+                                            step,
+                                            delta,
+                                        )
+                                    {
+                                        let _ = media_ext::apply_app_volume(
+                                            session,
+                                            next,
+                                            media_ext::set_app_volume,
+                                        );
+                                    }
                                 }
-                            } else if is_app_slider(id, 101..200) {
+                                refresh_mixer!()
+                            }
+                            LiveEvent::Click(id @ (6 | 7)) => {
+                                let input = id == 7;
+                                picker = if picker == Some(input) {
+                                    None
+                                } else {
+                                    Some(input)
+                                };
+                                LiveOutcome::Update(mixer!())
+                            }
+                            LiveEvent::Click(5) => {
+                                pins::launch("ms-settings:sound".to_owned());
+                                LiveOutcome::Close
+                            }
+                            // Per-app mixers from diagnostics (ids 100..199).
+                            LiveEvent::Click(id) if (100..200).contains(&id) && id % 2 == 0 => {
+                                toggle_app_mute(((id - 100) / 2) as usize);
+                                refresh_mixer!()
+                            }
+                            LiveEvent::Slider { id, ratio } if is_app_slider(id, 101..200) => {
                                 let idx = ((id - 101) / 2) as usize;
-                                if let Some(session) = media_ext::list_app_sessions().get(idx)
-                                    && let Some(next) = opentaskbar_ui::flyout::wheel_next_ratio(
-                                        session.volume as f32 / 100.0,
-                                        step,
-                                        delta,
-                                    )
-                                {
-                                    set_app_vol(idx, next);
+                                if let Some(session) = sessions.get_mut(idx) {
+                                    let _ = media_ext::apply_app_volume(
+                                        session,
+                                        ratio,
+                                        media_ext::set_app_volume,
+                                    );
                                 }
+                                LiveOutcome::Update(mixer!())
                             }
-                            LiveOutcome::Update(
-                                self.build_audio_mixer_spec_with_picker(is_dark, picker),
-                            )
-                        }
-                        LiveEvent::Click(id @ (6 | 7)) => {
-                            let input = id == 7;
-                            picker = if picker == Some(input) {
-                                None
-                            } else {
-                                Some(input)
-                            };
-                            LiveOutcome::Update(
-                                self.build_audio_mixer_spec_with_picker(is_dark, picker),
-                            )
-                        }
-                        LiveEvent::Click(5) => {
-                            pins::launch("ms-settings:sound".to_owned());
-                            LiveOutcome::Close
-                        }
-                        // Per-app mixers from diagnostics (ids 100..199).
-                        LiveEvent::Click(id) if (100..200).contains(&id) && id % 2 == 0 => {
-                            toggle_app_mute(((id - 100) / 2) as usize);
-                            LiveOutcome::Update(
-                                self.build_audio_mixer_spec_with_picker(is_dark, picker),
-                            )
-                        }
-                        LiveEvent::Slider { id, ratio } if is_app_slider(id, 101..200) => {
-                            set_app_vol(((id - 101) / 2) as usize, ratio);
-                            LiveOutcome::Update(
-                                self.build_audio_mixer_spec_with_picker(is_dark, picker),
-                            )
-                        }
-                        LiveEvent::SliderEnd { id } if id == 4 || is_app_slider(id, 101..200) => {
-                            LiveOutcome::KeepOpen
-                        }
-                        // C4 `platform::core_audio::set_default_device` — output (200..=299) & input (300..=399).
-                        LiveEvent::Click(id @ 200..=399) => {
-                            let (devices, base) = if id < 300 {
-                                (audio_output_devices(), 200)
-                            } else {
-                                (audio_input_devices(), 300)
-                            };
-                            if let Some((device_id, _)) = devices.get((id - base) as usize) {
-                                opentaskbar_platform::core_audio::set_default_device(device_id);
+                            LiveEvent::SliderEnd { id }
+                                if id == 4 || is_app_slider(id, 101..200) =>
+                            {
+                                // Re-read the mixer once the drag is over so the
+                                // rows settle on the exact written values.
+                                sessions = media_ext::list_app_sessions();
+                                LiveOutcome::KeepOpen
                             }
-                            picker = None;
-                            LiveOutcome::Update(
-                                self.build_audio_mixer_spec_with_picker(is_dark, picker),
-                            )
+                            // C4 `platform::core_audio::set_default_device` — output (200..=299) & input (300..=399).
+                            LiveEvent::Click(id @ 200..=399) => {
+                                let (devices, base) = if id < 300 {
+                                    (audio_output_devices(), 200)
+                                } else {
+                                    (audio_input_devices(), 300)
+                                };
+                                if let Some((device_id, _)) = devices.get((id - base) as usize) {
+                                    opentaskbar_platform::core_audio::set_default_device(device_id);
+                                }
+                                picker = None;
+                                refresh_mixer!()
+                            }
+                            _ => LiveOutcome::Close,
                         }
-                        _ => LiveOutcome::Close,
                     },
                 );
                 (self.audio_vol, self.audio_muted) = get_audio_state();

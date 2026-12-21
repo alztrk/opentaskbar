@@ -5447,3 +5447,48 @@ fn tooltip_reuses_the_shared_ai_detection_memo() {
     assert!(connected.contains(&loc::t("AiUsageAccountConnected")));
     assert!(signed_out.contains(&loc::t("AiUsageStatusSignIn")));
 }
+
+#[test]
+fn audio_mixer_spec_renders_the_passed_sessions_without_re_enumerating() {
+    let runtime = WidgetRuntime::default();
+    let session = |id: &str, name: &str, volume: u32, muted: bool| {
+        opentaskbar_widgets::media_ext::AudioAppSession {
+            session_id: id.to_owned(),
+            app_name: name.to_owned(),
+            exe_path: None,
+            volume,
+            muted,
+            icon_glyph: 0,
+        }
+    };
+    let sessions = [
+        session("42:alpha", "Alpha", 37, false),
+        session("43:beta", "Beta", 80, true),
+    ];
+    let spec = runtime.build_audio_mixer_spec_with_sessions(true, None, &sessions);
+    let rows: Vec<(u32, f32, bool, String)> = spec
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            opentaskbar_ui::flyout::FlyoutBlock::AudioSliderSection {
+                slider_id,
+                ratio,
+                muted,
+                device_name,
+                ..
+            } if *slider_id >= 101 => Some((*slider_id, *ratio, *muted, device_name.clone())),
+            _ => None,
+        })
+        .collect();
+    // The supplied snapshot drives the rows: the drag path must not need a
+    // fresh WASAPI walk to repaint the values it just wrote.
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].0, 101);
+    assert!((rows[0].1 - 0.37).abs() < 1e-6);
+    assert!(!rows[0].2);
+    assert_eq!(rows[0].3, "Alpha");
+    assert_eq!(rows[1].0, 103);
+    assert!((rows[1].1 - 0.8).abs() < 1e-6);
+    assert!(rows[1].2);
+    assert_eq!(rows[1].3, "Beta");
+}
