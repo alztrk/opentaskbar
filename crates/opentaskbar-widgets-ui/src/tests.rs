@@ -3740,7 +3740,7 @@ fn social_youtube_widget_builds_chip_island_detail_and_flyout_from_cached_stats(
 }
 
 #[test]
-fn battery_wave_timer_wakes_once_per_phase_step() {
+fn battery_wave_timer_wakes_at_most_every_other_phase_step() {
     let settings = {
         let mut settings = DockSettings::default();
         settings.set_widget_enabled("battery", true);
@@ -3749,29 +3749,31 @@ fn battery_wave_timer_wakes_once_per_phase_step() {
     let phase = |ms: u64| {
         battery_wave_phase_with_os(&settings, true, true, Duration::from_millis(ms), true)
     };
-    // Just past a boundary: one full step plus the 2 ms guard.
-    assert_eq!(battery_wave_next_tick_ms(Duration::from_millis(0)), 69);
+    // Just past a wake boundary: two phase steps plus the 2 ms guard.
+    assert_eq!(battery_wave_next_tick_ms(Duration::from_millis(0)), 136);
+    // One phase step later the next wake boundary is still ahead.
     assert_eq!(battery_wave_next_tick_ms(Duration::from_millis(67)), 69);
     // Mid-step: only the remainder of the step.
     assert_eq!(battery_wave_next_tick_ms(Duration::from_millis(100)), 36);
     // The last step is shortened by the 1600 ms cycle wrap.
     assert_eq!(battery_wave_next_tick_ms(Duration::from_millis(1590)), 12);
-    assert_eq!(battery_wave_next_tick_ms(Duration::from_millis(1600)), 69);
-    // Every wake lands on a new phase, and no phase change is ever skipped.
+    assert_eq!(battery_wave_next_tick_ms(Duration::from_millis(1600)), 136);
+    // Every wake changes the phase, and a 5 s span costs at most ~7.5 wakes/s.
     let mut elapsed = 0_u64;
+    let mut wakes = 0;
     while elapsed < 5_000 {
         let delay = u64::from(battery_wave_next_tick_ms(Duration::from_millis(elapsed)));
-        assert!((3..=69).contains(&delay), "delay {delay} at {elapsed}");
+        assert!((3..=136).contains(&delay), "delay {delay} at {elapsed}");
         let next = elapsed + delay;
         assert_ne!(
             phase(elapsed),
             phase(next),
             "wake at {next} repeats a phase"
         );
-        // The phase is constant between the wake-ups (the 2 ms guard aside).
-        assert_eq!(phase(elapsed), phase(next - 3));
         elapsed = next;
+        wakes += 1;
     }
+    assert!(wakes <= 38, "{wakes} wakes in 5 s");
 }
 
 #[test]
