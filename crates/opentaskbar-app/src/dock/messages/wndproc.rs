@@ -1801,7 +1801,10 @@ unsafe extern "system" fn dock_wnd_proc(
                 KillTimer(hwnd, TIMER_HOTKEY_CAPTURE);
                 KillTimer(hwnd, TIMER_DRAG_MERGE);
                 KillTimer(hwnd, TIMER_WINDOW_CREATION);
-                WTSUnRegisterSessionNotification(hwnd);
+                if state.session_notifications_registered {
+                    let _ = WTSUnRegisterSessionNotification(hwnd);
+                    state.session_notifications_registered = false;
+                }
                 if state.power_notify != 0 {
                     let _ = UnregisterPowerSettingNotification(state.power_notify);
                     state.power_notify = 0;

@@ -2614,9 +2614,16 @@ pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
             // The window stays hidden until `DockState::new` committed the first
             // DirectComposition frame (see the success arm below), so startup
             // never displays an empty redirection-bitmap-less window.
+            let session_notifications_registered =
+                unsafe { WTSRegisterSessionNotification(hwnd, 0) != 0 };
+            if !session_notifications_registered {
+                let error = std::io::Error::last_os_error();
+                opentaskbar_core::log::warn(format!(
+                    "Could not register dock session notifications: {error}"
+                ));
+            }
             let power_notify = unsafe {
                 DragAcceptFiles(hwnd, 1);
-                let _ = WTSRegisterSessionNotification(hwnd, 0);
                 if reload_msg != 0 {
                     ChangeWindowMessageFilterEx(
                         hwnd,
@@ -2769,6 +2776,7 @@ pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
                         }
                     }
                     state.power_notify = power_notify;
+                    state.session_notifications_registered = session_notifications_registered;
                     state.log_monitor_geometry("startup");
                     state.shell_hook_registered = is_main;
                     if is_main {
@@ -2843,7 +2851,9 @@ pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
                         "Failed to initialize DirectComposition on monitor {mon_handle}: {err}",
                     ));
                     unsafe {
-                        WTSUnRegisterSessionNotification(hwnd);
+                        if session_notifications_registered {
+                            let _ = WTSUnRegisterSessionNotification(hwnd);
+                        }
                         if power_notify != 0 {
                             let _ = UnregisterPowerSettingNotification(power_notify);
                         }
@@ -3059,7 +3069,10 @@ pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
                     let _ = DeregisterShellHookWindow(hwnd);
                     (*ptr).shell_hook_registered = false;
                 }
-                WTSUnRegisterSessionNotification(hwnd);
+                if (*ptr).session_notifications_registered {
+                    let _ = WTSUnRegisterSessionNotification(hwnd);
+                    (*ptr).session_notifications_registered = false;
+                }
                 // User data is cleared before DestroyWindow, so WM_DESTROY can
                 // no longer reach DockState: release the accessible children
                 // while the dock and its state still exist.
