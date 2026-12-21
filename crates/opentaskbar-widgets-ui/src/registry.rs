@@ -1352,6 +1352,72 @@ pub fn netspeed_width_dips(compact: bool) -> f32 {
     if compact { 88.0 } else { 156.0 }
 }
 
+/// Dynamic Net Speed chip width for a specific appearance, compact mode, and icon toggle.
+#[must_use]
+pub fn netspeed_width_dips_for(
+    appearance: opentaskbar_core::settings::NetSpeedAppearance,
+    compact: bool,
+    show_icon: bool,
+) -> f32 {
+    use opentaskbar_core::settings::NetSpeedAppearance as Look;
+    let icon_extra = if show_icon { 18.0 } else { 0.0 };
+    let base = match appearance.resolved() {
+        Look::Stacked | Look::Unknown => {
+            if compact {
+                88.0
+            } else {
+                96.0
+            }
+        }
+        Look::Horizontal => {
+            if compact {
+                144.0
+            } else {
+                160.0
+            }
+        }
+        Look::DirectionBars => {
+            if compact {
+                140.0
+            } else {
+                156.0
+            }
+        }
+        Look::CompactColumns => {
+            if compact {
+                90.0
+            } else {
+                102.0
+            }
+        }
+        Look::FilledCapsule => {
+            if compact {
+                148.0
+            } else {
+                168.0
+            }
+        }
+        Look::SingleFocus => {
+            if compact {
+                134.0
+            } else {
+                150.0
+            }
+        }
+    };
+    base + icon_extra
+}
+
+/// Dynamic Net Speed chip width resolved from the user's current settings.
+#[must_use]
+pub fn netspeed_width_dips_for_settings(settings: &DockSettings) -> f32 {
+    netspeed_width_dips_for(
+        settings.net_speed_appearance,
+        netspeed_compact(settings),
+        settings.net_speed_show_icon,
+    )
+}
+
 /// Dynamic Brightness chip width (`136` with warm bar + percentage readout, `48` icon-only sun pill).
 #[must_use]
 pub fn brightness_width_dips(show_percent: bool) -> f32 {

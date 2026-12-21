@@ -998,7 +998,10 @@ impl WidgetRuntime {
                 WidgetChipSpec::SystemStats { columns }
             }
             "netspeed" => {
-                let down = network_speed_text(self.net.rx_bps);
+                let unit = settings.net_speed_unit.resolved();
+                let decimals = settings.net_speed_show_decimals;
+                let down = network_speed_text_with(self.net.rx_bps, unit, decimals);
+                let up = network_speed_text_with(self.net.tx_bps, unit, decimals);
                 let peak = self
                     .net_down_history
                     .iter()
@@ -1017,12 +1020,28 @@ impl WidgetRuntime {
                     .iter()
                     .map(|&v| (v as f32 / peak).clamp(0.0, 1.0))
                     .collect();
+                let down_ratio = down_history
+                    .last()
+                    .copied()
+                    .or_else(|| self.net.rx_bps.map(|v| (v as f32 / peak).clamp(0.0, 1.0)))
+                    .unwrap_or(0.0);
+                let up_ratio = up_history
+                    .last()
+                    .copied()
+                    .or_else(|| self.net.tx_bps.map(|v| (v as f32 / peak).clamp(0.0, 1.0)))
+                    .unwrap_or(0.0);
+                let down_dominant = self.net.rx_bps.unwrap_or(0) >= self.net.tx_bps.unwrap_or(0);
                 WidgetChipSpec::NetSpeed {
                     down,
-                    up: network_speed_text(self.net.tx_bps),
+                    up,
                     down_history,
                     up_history,
                     compact: netspeed_compact(settings),
+                    appearance: settings.net_speed_appearance.resolved(),
+                    show_icon: settings.net_speed_show_icon,
+                    down_ratio,
+                    up_ratio,
+                    down_dominant,
                 }
             }
             "battery" => {
@@ -1983,8 +2002,16 @@ impl WidgetRuntime {
                 .join("  |  "),
             "netspeed" => format!(
                 "↓ {} · ↑ {}",
-                network_speed_text(self.net.rx_bps),
-                network_speed_text(self.net.tx_bps)
+                network_speed_text_with(
+                    self.net.rx_bps,
+                    settings.net_speed_unit,
+                    settings.net_speed_show_decimals
+                ),
+                network_speed_text_with(
+                    self.net.tx_bps,
+                    settings.net_speed_unit,
+                    settings.net_speed_show_decimals
+                )
             ),
             "battery" => {
                 let b = sample_battery();

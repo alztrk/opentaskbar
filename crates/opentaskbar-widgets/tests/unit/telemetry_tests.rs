@@ -952,3 +952,21 @@ fn ai_refresh_records_roundtrip_filters_invalid_entries() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn format_speed_with_supports_bytes_bits_and_decimal_toggle() {
+    // Bytes (default)
+    assert_eq!(format_speed_with(0, false, true), "0 B/s");
+    assert_eq!(format_speed_with(512, false, true), "512 B/s");
+    assert_eq!(format_speed_with(4096, false, true), "4 KB/s");
+    assert_eq!(format_speed_with(13_002_342, false, true), "12.4 MB/s");
+    assert_eq!(format_speed_with(13_002_342, false, false), "12 MB/s");
+    assert_eq!(format_speed(13_002_342), "12.4 MB/s");
+
+    // Bits
+    assert_eq!(format_speed_with(0, true, true), "0 bps");
+    assert_eq!(format_speed_with(100, true, true), "800 bps");
+    assert_eq!(format_speed_with(1_000, true, true), "8 Kbps");
+    assert_eq!(format_speed_with(13_002_342, true, true), "104.0 Mbps");
+    assert_eq!(format_speed_with(13_002_342, true, false), "104 Mbps");
+}

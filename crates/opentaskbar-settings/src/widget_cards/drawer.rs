@@ -726,42 +726,7 @@ impl SettingsView {
                     ),
                 ]
             }
-            "netspeed" => vec![
-                self.setting_row(
-                    Some("NetSpeedCompactMode"),
-                    t,
-                    Some("\u{E8A9}"),
-                    loc::t("NetSpeedCompactMode"),
-                    None,
-                    self.bool_switch(
-                        "sw-netspeed-compact",
-                        t,
-                        BoolSwitchBinding::Extra {
-                            key: "NetSpeedCompactMode".into(),
-                            default: false,
-                        },
-                        cx,
-                    ),
-                    SettingRowLayout::Inline,
-                ),
-                self.setting_row(
-                    Some("NetSpeedPerAppUsage"),
-                    t,
-                    Some("\u{E7FC}"),
-                    loc::t("NetSpeedPerAppUsage"),
-                    None,
-                    self.bool_switch(
-                        "sw-netspeed-per-app",
-                        t,
-                        BoolSwitchBinding::Extra {
-                            key: "NetSpeedPerAppUsage".into(),
-                            default: false,
-                        },
-                        cx,
-                    ),
-                    SettingRowLayout::Inline,
-                ),
-            ],
+            "netspeed" => self.render_netspeed_drawer(t, cx),
             "storage" => vec![self.setting_row(
                 Some("StorageCompactMode"),
                 t,

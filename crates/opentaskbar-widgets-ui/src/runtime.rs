@@ -1366,8 +1366,7 @@ impl WidgetRuntime {
         let prayer_hours = setting_bool(settings, telemetry::PRAYER_COUNTDOWN_HOURS_SETTING, false);
         self.prayer_width = prayer_width_dips_for(prayer_compact, prayer_hours);
         self.brightness_width = brightness_width_dips(settings.brightness_show_percent());
-        let netspeed_is_compact = netspeed_compact(settings);
-        self.netspeed_width = netspeed_width_dips(netspeed_is_compact);
+        self.netspeed_width = netspeed_width_dips_for_settings(settings);
         let storage_primary_only = setting_bool(settings, "StorageCompactMode", false);
         let storage_density_compact =
             opentaskbar_core::settings::resolve_widget_density(settings, "storage")
@@ -1467,7 +1466,9 @@ impl WidgetRuntime {
         }
         if settings.is_widget_enabled("netspeed") && self.flyout_samples_widget != Some("netspeed")
         {
-            self.sample_net_speed();
+            self.sample_net_speed_with_interval(Duration::from_secs(
+                settings.net_speed_poll_interval_seconds(),
+            ));
             self.net_monitor.sync(
                 now,
                 setting_bool(settings, NET_SPEED_PER_APP_SETTING, false),
@@ -2037,7 +2038,7 @@ impl WidgetRuntime {
                     setting_bool(settings, telemetry::PRAYER_COUNTDOWN_HOURS_SETTING, false);
                 prayer_width_dips_for(compact, hours)
             }
-            "netspeed" => netspeed_width_dips(netspeed_compact(settings)),
+            "netspeed" => netspeed_width_dips_for_settings(settings),
             "brightness" => brightness_width_dips(settings.brightness_show_percent()),
             "dayprogress" | "weekprogress" | "monthprogress" | "yearprogress" => {
                 period_progress_width_dips(settings.period_progress_chip_mode(canonical))
@@ -2876,13 +2877,18 @@ impl WidgetRuntime {
     /// from the widget tick, and from the open NetSpeed flyout while that tick
     /// is paused behind it.
     pub fn sample_net_speed(&mut self) {
+        self.sample_net_speed_with_interval(Duration::from_secs(1));
+    }
+
+    /// Samples adapter throughput at most once per `min_interval` into the NetSpeed history.
+    pub fn sample_net_speed_with_interval(&mut self, min_interval: Duration) {
         let sample = if let Some(shared) = self.net_shared.clone() {
-            // Two docks read one sampler: the adapter is sampled at most once per second
+            // Two docks read one sampler: the adapter is sampled at most once per interval
             // and every dock mirrors the same reading.
             let mut guard = shared
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let sample = guard.sample_shared(Duration::from_secs(1));
+            let sample = guard.sample_shared(min_interval);
             self.net.rx_bps = guard.rx_bps;
             self.net.tx_bps = guard.tx_bps;
             self.net.session_rx = guard.session_rx;
@@ -2891,7 +2897,7 @@ impl WidgetRuntime {
             drop(guard);
             sample
         } else {
-            self.net.sample()
+            self.net.sample_with_interval(min_interval)
         };
         self.net_session_since = match (self.net.session_rx, self.net_session_since) {
             (None, _) => None,

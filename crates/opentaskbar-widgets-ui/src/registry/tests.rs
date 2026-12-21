@@ -245,6 +245,30 @@ fn netspeed_compact_uses_one_decision_for_switch_and_density() {
 }
 
 #[test]
+fn netspeed_width_dips_for_covers_all_six_appearances_and_icon_toggle() {
+    use opentaskbar_core::settings::NetSpeedAppearance as Look;
+    for appearance in Look::ALL {
+        let without_icon = netspeed_width_dips_for(appearance, false, false);
+        let with_icon = netspeed_width_dips_for(appearance, false, true);
+        let compact = netspeed_width_dips_for(appearance, true, false);
+        assert!(with_icon > without_icon, "{appearance:?}");
+        assert!(without_icon >= compact, "{appearance:?}");
+        assert!(compact >= 80.0, "{appearance:?}");
+    }
+    let mut settings = DockSettings::default();
+    assert_eq!(
+        netspeed_width_dips_for_settings(&settings),
+        netspeed_width_dips_for(Look::Stacked, false, true)
+    );
+    settings.net_speed_appearance = Look::FilledCapsule;
+    settings.net_speed_show_icon = false;
+    assert_eq!(
+        netspeed_width_dips_for_settings(&settings),
+        netspeed_width_dips_for(Look::FilledCapsule, false, false)
+    );
+}
+
+#[test]
 fn social_chip_widths_stay_compact_and_within_bounds() {
     assert_eq!(
         widget_descriptor("social_youtube").unwrap().width_dips,

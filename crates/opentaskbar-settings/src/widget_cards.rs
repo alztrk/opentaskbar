@@ -11,6 +11,7 @@ mod email;
 mod git_status;
 mod github_activity;
 mod helpers;
+mod net_speed;
 mod preview;
 mod stock_market;
 
@@ -23,5 +24,6 @@ pub use self::email::*;
 pub use self::git_status::*;
 pub use self::github_activity::*;
 pub use self::helpers::*;
+pub use self::net_speed::*;
 pub use self::preview::*;
 pub use self::stock_market::*;

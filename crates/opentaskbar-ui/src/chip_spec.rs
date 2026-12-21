@@ -467,7 +467,7 @@ pub enum WidgetChipSpec {
     },
     /// Calm monochrome System Stats columns (`CPU | RAM | GPU | GPU °C`) with 2px bottom hairline bars.
     SystemStats { columns: Vec<SystemStatColumn> },
-    /// Frameless live-updating dual-channel sparkline + tabular download/upload speed rows.
+    /// Network speed chip with 6 selectable visual appearances.
     NetSpeed {
         down: String,
         up: String,
@@ -475,6 +475,16 @@ pub enum WidgetChipSpec {
         up_history: Vec<f32>,
         /// Graph-free compact view, independent of the density scale.
         compact: bool,
+        /// Selected visual appearance (stacked, horizontal, direction bars, compact columns, filled capsule, single focus).
+        appearance: opentaskbar_core::settings::NetSpeedAppearance,
+        /// Whether to render the leading connection icon.
+        show_icon: bool,
+        /// Relative download activity ratio (`0.0..=1.0`) derived from existing history.
+        down_ratio: f32,
+        /// Relative upload activity ratio (`0.0..=1.0`) derived from existing history.
+        up_ratio: f32,
+        /// True when download speed is greater than or equal to upload speed.
+        down_dominant: bool,
     },
     /// `BatteryWidget.cs`: full-card horizontal liquid fill gradient + shadowed white `%` + bolt
     BatteryLiquid {

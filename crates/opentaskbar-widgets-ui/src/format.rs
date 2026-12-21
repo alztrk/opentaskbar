@@ -54,6 +54,18 @@ pub fn network_speed_text(value: Option<u64>) -> String {
     value.map_or_else(|| loc::t("SystemDataUnavailable"), telemetry::format_speed)
 }
 
+pub fn network_speed_text_with(
+    value: Option<u64>,
+    unit: opentaskbar_core::settings::NetSpeedUnit,
+    decimals: bool,
+) -> String {
+    let bits = unit.resolved() == opentaskbar_core::settings::NetSpeedUnit::Bits;
+    value.map_or_else(
+        || loc::t("SystemDataUnavailable"),
+        |bps| telemetry::format_speed_with(bps, bits, decimals),
+    )
+}
+
 pub fn network_total_text(value: Option<u64>, current_sample: bool) -> String {
     if current_sample {
         value.map_or_else(|| loc::t("SystemDataUnavailable"), telemetry::format_bytes)

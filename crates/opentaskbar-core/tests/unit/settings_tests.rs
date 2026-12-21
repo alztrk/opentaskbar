@@ -3171,3 +3171,75 @@ fn overflow_targets_respect_explicit_modes_and_legacy_settings() {
         .insert("secondary_light_strip".into(), serde_json::json!(false));
     assert!(settings.monitor_accepts_widget_overflow("screen"));
 }
+
+#[test]
+fn net_speed_settings_default_round_trip_and_fallback() {
+    let defaults = DockSettings::default();
+    assert_eq!(defaults.net_speed_appearance, NetSpeedAppearance::Stacked);
+    assert_eq!(defaults.net_speed_unit, NetSpeedUnit::Bytes);
+    assert_eq!(defaults.net_speed_poll_seconds, 1);
+    assert_eq!(defaults.net_speed_poll_interval_seconds(), 1);
+    assert!(defaults.net_speed_show_icon);
+    assert!(defaults.net_speed_show_decimals);
+
+    for appearance in NetSpeedAppearance::ALL {
+        assert_eq!(appearance.resolved(), appearance);
+        assert_eq!(
+            NetSpeedAppearance::parse(appearance.as_str()),
+            Some(appearance)
+        );
+        assert!(!appearance.label_key().is_empty());
+        assert!(!appearance.desc_key().is_empty());
+    }
+    assert_eq!(
+        NetSpeedAppearance::Unknown.resolved(),
+        NetSpeedAppearance::Stacked
+    );
+    assert_eq!(NetSpeedUnit::Unknown.resolved(), NetSpeedUnit::Bytes);
+
+    let mut settings = DockSettings {
+        net_speed_appearance: NetSpeedAppearance::SingleFocus,
+        net_speed_unit: NetSpeedUnit::Bits,
+        net_speed_poll_seconds: 5,
+        net_speed_show_icon: false,
+        net_speed_show_decimals: false,
+        ..DockSettings::default()
+    };
+    assert_eq!(settings.net_speed_poll_interval_seconds(), 5);
+    let raw = serde_json::to_string(&settings).unwrap();
+    let restored: DockSettings = serde_json::from_str(&raw).unwrap();
+    assert_eq!(
+        restored.net_speed_appearance,
+        NetSpeedAppearance::SingleFocus
+    );
+    assert_eq!(restored.net_speed_unit, NetSpeedUnit::Bits);
+    assert_eq!(restored.net_speed_poll_seconds, 5);
+    assert!(!restored.net_speed_show_icon);
+    assert!(!restored.net_speed_show_decimals);
+
+    // Unknown and alias spellings deserialize safely without breaking older/newer configs.
+    let from_alias: DockSettings = serde_json::from_str(
+        r#"{"NetSpeedAppearance":"direction-bars","NetSpeedUnit":"bits","NetSpeedPollSeconds":3}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        from_alias.net_speed_appearance,
+        NetSpeedAppearance::DirectionBars
+    );
+    assert_eq!(from_alias.net_speed_unit, NetSpeedUnit::Bits);
+    assert_eq!(from_alias.net_speed_poll_interval_seconds(), 3);
+
+    let from_unknown: DockSettings = serde_json::from_str(
+        r#"{"NetSpeedAppearance":"future-mode","NetSpeedUnit":"future-unit","NetSpeedPollSeconds":0}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        from_unknown.net_speed_appearance.resolved(),
+        NetSpeedAppearance::Stacked
+    );
+    assert_eq!(from_unknown.net_speed_unit.resolved(), NetSpeedUnit::Bytes);
+    assert_eq!(from_unknown.net_speed_poll_interval_seconds(), 1);
+
+    settings.net_speed_poll_seconds = 99;
+    assert_eq!(settings.net_speed_poll_interval_seconds(), 5);
+}

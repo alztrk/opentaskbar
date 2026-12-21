@@ -45,6 +45,11 @@ impl NetSpeedSampler {
         self.apply_sample(read_total_net_bytes(), now)
     }
 
+    /// Samples at most once per `min_interval`, reusing cached readings between intervals.
+    pub fn sample_with_interval(&mut self, min_interval: Duration) -> Option<(u64, u64)> {
+        self.sample_shared(min_interval)
+    }
+
     pub(crate) fn apply_sample(
         &mut self,
         sample: Option<(u64, u64, String)>,
@@ -171,8 +176,33 @@ pub fn read_total_net_bytes() -> Option<(u64, u64, String)> {
 }
 
 pub fn format_speed(bps: u64) -> String {
-    if bps >= 1_048_576 {
-        format!("{:.1} MB/s", bps as f64 / 1_048_576.0)
+    format_speed_with(bps, false, true)
+}
+
+/// Formats a byte-per-second throughput reading using either bytes (`B/s`, `KB/s`, `MB/s`)
+/// or bits (`bps`, `Kbps`, `Mbps`), optionally showing a decimal digit for megabyte/megabit values.
+pub fn format_speed_with(bps: u64, bits: bool, decimals: bool) -> String {
+    if bits {
+        let bits_per_sec = bps.saturating_mul(8);
+        if bits_per_sec >= 1_000_000 {
+            let mbps = bits_per_sec as f64 / 1_000_000.0;
+            if decimals {
+                format!("{mbps:.1} Mbps")
+            } else {
+                format!("{} Mbps", mbps.round() as u64)
+            }
+        } else if bits_per_sec >= 1_000 {
+            format!("{} Kbps", bits_per_sec / 1_000)
+        } else {
+            format!("{bits_per_sec} bps")
+        }
+    } else if bps >= 1_048_576 {
+        let mb_per_sec = bps as f64 / 1_048_576.0;
+        if decimals {
+            format!("{mb_per_sec:.1} MB/s")
+        } else {
+            format!("{} MB/s", mb_per_sec.round() as u64)
+        }
     } else if bps >= 1024 {
         format!("{} KB/s", bps / 1024)
     } else {

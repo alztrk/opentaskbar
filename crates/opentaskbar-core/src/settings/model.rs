@@ -251,6 +251,174 @@ pub enum TemperatureUnit {
     Unknown,
 }
 
+/// Dock chip visual appearance for the Network Speed widget.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum NetSpeedAppearance {
+    /// Two stacked rows for download and upload speeds (default).
+    #[default]
+    #[serde(alias = "stacked", alias = "default")]
+    Stacked,
+    /// Single-line horizontal download and upload flow separated by a divider.
+    #[serde(alias = "horizontal")]
+    Horizontal,
+    /// Download and upload values paired with 2 px activity hairlines.
+    #[serde(
+        alias = "bars",
+        alias = "direction-bars",
+        alias = "direction_bars",
+        alias = "directionbars"
+    )]
+    DirectionBars,
+    /// Vertical level columns paired with compact numeric readouts.
+    #[serde(
+        alias = "columns",
+        alias = "compact-columns",
+        alias = "compact_columns",
+        alias = "compactcolumns"
+    )]
+    CompactColumns,
+    /// Dual capsules filled horizontally in proportion to throughput.
+    #[serde(
+        alias = "capsule",
+        alias = "filled-capsule",
+        alias = "filled_capsule",
+        alias = "filledcapsule"
+    )]
+    FilledCapsule,
+    /// Dominant direction focus with progress bar and secondary speed badge.
+    #[serde(
+        alias = "focus",
+        alias = "single-focus",
+        alias = "single_focus",
+        alias = "singlefocus"
+    )]
+    SingleFocus,
+    /// Unrecognised value written by another build; behaves as [`Self::Stacked`].
+    #[serde(other)]
+    Unknown,
+}
+
+impl NetSpeedAppearance {
+    /// Ordered user-selectable appearances shown in the Settings drawer picker.
+    pub const ALL: [Self; 6] = [
+        Self::Stacked,
+        Self::Horizontal,
+        Self::DirectionBars,
+        Self::CompactColumns,
+        Self::FilledCapsule,
+        Self::SingleFocus,
+    ];
+
+    /// Resolves `Unknown` to [`Self::Stacked`].
+    #[must_use]
+    pub const fn resolved(self) -> Self {
+        match self {
+            Self::Unknown => Self::Stacked,
+            other => other,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self.resolved() {
+            Self::Stacked | Self::Unknown => "stacked",
+            Self::Horizontal => "horizontal",
+            Self::DirectionBars => "bars",
+            Self::CompactColumns => "columns",
+            Self::FilledCapsule => "capsule",
+            Self::SingleFocus => "focus",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "stacked" | "default" => Some(Self::Stacked),
+            "horizontal" => Some(Self::Horizontal),
+            "bars" | "direction-bars" | "direction_bars" | "directionbars" => {
+                Some(Self::DirectionBars)
+            }
+            "columns" | "compact-columns" | "compact_columns" | "compactcolumns" => {
+                Some(Self::CompactColumns)
+            }
+            "capsule" | "filled-capsule" | "filled_capsule" | "filledcapsule" => {
+                Some(Self::FilledCapsule)
+            }
+            "focus" | "single-focus" | "single_focus" | "singlefocus" => Some(Self::SingleFocus),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn label_key(self) -> &'static str {
+        match self.resolved() {
+            Self::Stacked | Self::Unknown => "NetSpeedAppearanceStacked",
+            Self::Horizontal => "NetSpeedAppearanceHorizontal",
+            Self::DirectionBars => "NetSpeedAppearanceDirectionBars",
+            Self::CompactColumns => "NetSpeedAppearanceCompactColumns",
+            Self::FilledCapsule => "NetSpeedAppearanceFilledCapsule",
+            Self::SingleFocus => "NetSpeedAppearanceSingleFocus",
+        }
+    }
+
+    #[must_use]
+    pub const fn desc_key(self) -> &'static str {
+        match self.resolved() {
+            Self::Stacked | Self::Unknown => "NetSpeedAppearanceStackedDesc",
+            Self::Horizontal => "NetSpeedAppearanceHorizontalDesc",
+            Self::DirectionBars => "NetSpeedAppearanceDirectionBarsDesc",
+            Self::CompactColumns => "NetSpeedAppearanceCompactColumnsDesc",
+            Self::FilledCapsule => "NetSpeedAppearanceFilledCapsuleDesc",
+            Self::SingleFocus => "NetSpeedAppearanceSingleFocusDesc",
+        }
+    }
+}
+
+/// Speed display unit for the Network Speed widget.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum NetSpeedUnit {
+    /// Bytes per second (`B/s`, `KB/s`, `MB/s`).
+    #[default]
+    #[serde(alias = "bytes", alias = "default")]
+    Bytes,
+    /// Bits per second (`bps`, `Kbps`, `Mbps`).
+    #[serde(alias = "bits", alias = "mbps")]
+    Bits,
+    /// Unrecognised value written by another build; behaves as [`Self::Bytes`].
+    #[serde(other)]
+    Unknown,
+}
+
+impl NetSpeedUnit {
+    /// Ordered user-selectable units shown in the Settings dropdown.
+    pub const ALL: [Self; 2] = [Self::Bytes, Self::Bits];
+
+    /// Resolves `Unknown` to [`Self::Bytes`].
+    #[must_use]
+    pub const fn resolved(self) -> Self {
+        match self {
+            Self::Unknown => Self::Bytes,
+            other => other,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self.resolved() {
+            Self::Bytes | Self::Unknown => "bytes",
+            Self::Bits => "bits",
+        }
+    }
+
+    #[must_use]
+    pub const fn label_key(self) -> &'static str {
+        match self.resolved() {
+            Self::Bytes | Self::Unknown => "NetSpeedUnitBytes",
+            Self::Bits => "NetSpeedUnitBits",
+        }
+    }
+}
+
 /// Dock chip and Dynamic Island display mode for Period Progress widgets (`dayprogress`,
 /// `weekprogress`, `monthprogress`, `yearprogress`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1461,6 +1629,16 @@ pub struct DockSettings {
     #[serde(deserialize_with = "deserialize_null_default")]
     pub wireless_device_aliases: BTreeMap<String, String>,
     pub wireless_battery_listen_only: bool,
+    #[serde(default)]
+    pub net_speed_appearance: NetSpeedAppearance,
+    #[serde(default)]
+    pub net_speed_unit: NetSpeedUnit,
+    #[serde(default = "default_net_speed_poll_seconds")]
+    pub net_speed_poll_seconds: i32,
+    #[serde(default = "default_true")]
+    pub net_speed_show_icon: bool,
+    #[serde(default = "default_true")]
+    pub net_speed_show_decimals: bool,
     pub weather_unit: TemperatureUnit,
     pub mirror_main_dock: bool,
     /// Pins and their order are retained by physical display identity when docks are independent.
@@ -1702,6 +1880,11 @@ impl Default for DockSettings {
             ignored_wireless_devices: Vec::new(),
             wireless_device_aliases: BTreeMap::new(),
             wireless_battery_listen_only: false,
+            net_speed_appearance: NetSpeedAppearance::Stacked,
+            net_speed_unit: NetSpeedUnit::Bytes,
+            net_speed_poll_seconds: default_net_speed_poll_seconds(),
+            net_speed_show_icon: true,
+            net_speed_show_decimals: true,
             weather_unit: TemperatureUnit::Celsius,
             mirror_main_dock: true,
             monitor_dock_pins: BTreeMap::new(),
@@ -1752,6 +1935,18 @@ impl DockSettings {
     pub const fn record_taskbar_replacement_answer(&mut self, accepted: bool) {
         self.taskbar_replacement_consented = true;
         self.replace_windows_taskbar = accepted;
+    }
+
+    /// Validated polling interval in seconds (`1..=5`, default `1`) for the Network Speed widget.
+    #[must_use]
+    pub const fn net_speed_poll_interval_seconds(&self) -> u64 {
+        match self.net_speed_poll_seconds {
+            2 => 2,
+            3 => 3,
+            5 => 5,
+            secs if secs > 5 => 5,
+            _ => 1,
+        }
     }
 }
 

@@ -77,7 +77,12 @@ fn preview_width_for_spec(
         WidgetChipSpec::SystemStats { columns } => {
             widgets::stats_width_dips(columns.len().clamp(1, 4) as u8)
         }
-        WidgetChipSpec::NetSpeed { compact, .. } => widgets::netspeed_width_dips(*compact),
+        WidgetChipSpec::NetSpeed {
+            appearance,
+            compact,
+            show_icon,
+            ..
+        } => widgets::netspeed_width_dips_for(*appearance, *compact, *show_icon),
         WidgetChipSpec::Storage { drives } => widgets::storage_width_dips_for(
             drives.len(),
             widgets::setting_bool(settings, "StorageCompactMode", false),
@@ -189,19 +194,36 @@ pub(crate) struct WidgetPreviews {
     original: DockSettings,
     expanded: DockSettings,
     dark: bool,
+    theme_generation: u64,
     scale: f32,
     fit: f32,
     chips: RefCell<HashMap<&'static str, Rc<PreviewChip>>>,
 }
 
+impl WidgetPreviews {
+    fn matches(
+        &self,
+        settings: &DockSettings,
+        dark: bool,
+        theme_generation: u64,
+        scale: f32,
+    ) -> bool {
+        self.dark == dark
+            && self.theme_generation == theme_generation
+            && self.scale == scale
+            && &self.original == settings
+    }
+}
+
 impl SettingsView {
     pub(crate) fn sync_widget_previews(&mut self, gallery: bool, dark: bool, window: &mut Window) {
         let scale = window.scale_factor();
+        let theme_generation = opentaskbar_design::theme::ThemeManager::generation();
         if gallery
             && self
                 .widget_previews
                 .as_ref()
-                .is_some_and(|p| p.dark == dark && p.scale == scale && p.original == self.settings)
+                .is_some_and(|p| p.matches(&self.settings, dark, theme_generation, scale))
         {
             return;
         }
@@ -219,6 +241,7 @@ impl SettingsView {
                 original: self.settings.clone(),
                 expanded: expanded_settings(&self.settings),
                 dark,
+                theme_generation,
                 scale,
                 fit: opentaskbar_design::widget_fit_scale(
                     opentaskbar_ui::layout::size_profile(&self.settings).shelf,
@@ -229,17 +252,51 @@ impl SettingsView {
     }
 
     pub(crate) fn render_widget_preview(&self, id: &'static str) -> AnyElement {
+        self.render_chip_preview(id, id, None)
+    }
+
+    pub(crate) fn render_netspeed_appearance_preview(
+        &self,
+        appearance: opentaskbar_core::settings::NetSpeedAppearance,
+        key: &'static str,
+    ) -> AnyElement {
+        self.render_chip_preview("netspeed", key, Some(appearance))
+    }
+
+    fn render_chip_preview(
+        &self,
+        id: &'static str,
+        cache_key: &'static str,
+        netspeed_appearance: Option<opentaskbar_core::settings::NetSpeedAppearance>,
+    ) -> AnyElement {
         let Some(previews) = self.widget_previews.clone() else {
             return div().into_any_element();
         };
         let chip = previews
             .chips
             .borrow_mut()
-            .entry(id)
+            .entry(cache_key)
             .or_insert_with(|| {
                 let settings = &previews.expanded;
                 let profile = opentaskbar_ui::layout::size_profile(settings);
-                let (spec, data) = preview_spec(&self.widget_runtime, id, settings, previews.dark);
+                let (mut spec, data) =
+                    preview_spec(&self.widget_runtime, id, settings, previews.dark);
+                if let (
+                    Some(choice),
+                    WidgetChipSpec::NetSpeed {
+                        appearance,
+                        show_icon,
+                        ..
+                    },
+                ) = (netspeed_appearance, &mut spec)
+                {
+                    use opentaskbar_core::settings::NetSpeedAppearance as Look;
+                    *appearance = choice;
+                    // Match the prototype's mini-card density: keep icon on Stacked/SingleFocus
+                    // when enabled, hide it on wider 2-column mini cards so they fit crisply.
+                    *show_icon = settings.net_speed_show_icon
+                        && matches!(choice.resolved(), Look::Stacked | Look::SingleFocus);
+                }
                 let base = self
                     .widget_runtime
                     .widget_width_dips_for_density(id, settings, 1.0);
@@ -253,7 +310,11 @@ impl SettingsView {
                 })
             })
             .clone();
-        let fit = previews.fit;
+        let fit = if netspeed_appearance.is_some() {
+            0.78
+        } else {
+            previews.fit
+        };
         let width = chip.width * fit;
         let height = chip.height * fit;
         gpui::canvas(
@@ -571,6 +632,9 @@ fn with_preview_fixtures(
             up,
             down_history,
             up_history,
+            down_ratio,
+            up_ratio,
+            down_dominant,
             ..
         } if net_preview_needs_fixture(
             down,
@@ -578,10 +642,24 @@ fn with_preview_fixtures(
             down_history.is_empty() || up_history.is_empty(),
         ) =>
         {
-            "12.4 MB/s".clone_into(down);
-            "2.1 MB/s".clone_into(up);
-            *down_history = vec![0.25, 0.6, 0.45, 0.8, 0.5, 0.9, 0.7, 0.55];
-            *up_history = vec![0.2, 0.3, 0.5, 0.25, 0.4, 0.6, 0.3, 0.45];
+            // Sample rates matching the approved prototype: 12.4 MB/s down, 3.2 MB/s up.
+            const SAMPLE_DOWN_BPS: u64 = 13_002_342;
+            const SAMPLE_UP_BPS: u64 = 3_355_443;
+            *down = widgets::network_speed_text_with(
+                Some(SAMPLE_DOWN_BPS),
+                settings.net_speed_unit,
+                settings.net_speed_show_decimals,
+            );
+            *up = widgets::network_speed_text_with(
+                Some(SAMPLE_UP_BPS),
+                settings.net_speed_unit,
+                settings.net_speed_show_decimals,
+            );
+            *down_history = vec![0.25, 0.6, 0.45, 0.8, 0.5, 0.9, 0.7, 0.76];
+            *up_history = vec![0.2, 0.3, 0.5, 0.25, 0.4, 0.6, 0.3, 0.34];
+            *down_ratio = 0.76;
+            *up_ratio = 0.34;
+            *down_dominant = true;
         }
         WidgetChipSpec::AiDual { rows, .. } => {
             for (index, (_, used, color, reset)) in rows.iter_mut().enumerate() {
@@ -1167,5 +1245,59 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn netspeed_preview_cache_and_fixtures_track_appearance_unit_decimals_and_icon() {
+        use opentaskbar_core::settings::{NetSpeedAppearance as Look, NetSpeedUnit};
+        let mut settings = DockSettings::default();
+        let cache = WidgetPreviews {
+            original: settings.clone(),
+            expanded: expanded_settings(&settings),
+            dark: true,
+            theme_generation: 3,
+            scale: 1.0,
+            fit: 1.0,
+            chips: RefCell::new(HashMap::new()),
+        };
+        assert!(cache.matches(&settings, true, 3, 1.0));
+        assert!(!cache.matches(&settings, false, 3, 1.0));
+        assert!(!cache.matches(&settings, true, 4, 1.0));
+        assert!(!cache.matches(&settings, true, 3, 1.5));
+
+        let runtime = preview_runtime(&settings);
+        for choice in Look::ALL {
+            settings.net_speed_appearance = choice;
+            assert_eq!(
+                cache.matches(&settings, true, 3, 1.0),
+                choice == Look::Stacked
+            );
+            let (spec, _) = preview_spec(&runtime, "netspeed", &expanded_settings(&settings), true);
+            assert!(matches!(
+                spec,
+                WidgetChipSpec::NetSpeed {
+                    appearance,
+                    ref down,
+                    ref up,
+                    show_icon: true,
+                    down_dominant: true,
+                    ..
+                } if appearance == choice && down.ends_with("MB/s") && up.ends_with("MB/s")
+            ));
+        }
+
+        settings.net_speed_unit = NetSpeedUnit::Bits;
+        settings.net_speed_show_decimals = false;
+        settings.net_speed_show_icon = false;
+        let (spec, _) = preview_spec(&runtime, "netspeed", &expanded_settings(&settings), true);
+        assert!(matches!(
+            spec,
+            WidgetChipSpec::NetSpeed {
+                ref down,
+                ref up,
+                show_icon: false,
+                ..
+            } if down.ends_with("Mbps") && !down.contains('.') && up.ends_with("Mbps") && !up.contains('.')
+        ));
     }
 }

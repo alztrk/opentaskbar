@@ -162,7 +162,14 @@ fn reset_widget_settings(s: &mut DockSettings, editor: WidgetEditor) {
         }
         "screentime" => &[opentaskbar_core::settings::DockSettings::SCREEN_TIME_TRACKING_SETTING],
         "storage" => &["StorageCompactMode"],
-        "netspeed" => &["NetSpeedCompactMode", "NetSpeedPerAppUsage"],
+        "netspeed" => {
+            s.net_speed_appearance = defaults.net_speed_appearance;
+            s.net_speed_unit = defaults.net_speed_unit;
+            s.net_speed_poll_seconds = defaults.net_speed_poll_seconds;
+            s.net_speed_show_icon = defaults.net_speed_show_icon;
+            s.net_speed_show_decimals = defaults.net_speed_show_decimals;
+            &["NetSpeedCompactMode", "NetSpeedPerAppUsage"]
+        }
         "audio" => &[
             widgets::AUDIO_WHEEL_VOLUME_SETTING,
             widgets::VOLUME_WHEEL_STEP_SETTING,
@@ -773,5 +780,26 @@ mod tests {
     fn backdrop_click_yields_to_open_dropdown_before_dismissing_editor() {
         assert!(!should_dismiss_widget_panel_on_backdrop_click(true));
         assert!(should_dismiss_widget_panel_on_backdrop_click(false));
+    }
+
+    #[test]
+    fn reset_restores_netspeed_appearance_and_options_to_defaults() {
+        use opentaskbar_core::settings::{NetSpeedAppearance, NetSpeedUnit};
+        let mut settings = DockSettings::default();
+        settings.set_widget_enabled("netspeed", true);
+        let expected = settings.clone();
+        settings.net_speed_appearance = NetSpeedAppearance::FilledCapsule;
+        settings.net_speed_unit = NetSpeedUnit::Bits;
+        settings.net_speed_poll_seconds = 5;
+        settings.net_speed_show_icon = false;
+        settings.net_speed_show_decimals = false;
+        settings
+            .extra
+            .insert("NetSpeedCompactMode".into(), serde_json::Value::Bool(true));
+        settings
+            .extra
+            .insert("NetSpeedPerAppUsage".into(), serde_json::Value::Bool(true));
+        reset_widget_settings(&mut settings, WidgetEditor::Widget("netspeed"));
+        assert_eq!(settings, expected);
     }
 }
