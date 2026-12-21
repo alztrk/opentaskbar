@@ -584,7 +584,10 @@ pub struct WidgetRuntime {
     /// never repeats `GetLocaleInfoW` queries at VSync frequency.
     pub keyboard_layouts_cache: Option<KeyboardLayoutsCache>,
     /// Lazy N6 Synced Lyrics cache (`None` unless `media_lyrics_enabled` is true).
-    pub lyrics: Option<Box<lyrics::LyricsCache>>,
+    pub lyrics: Option<Arc<Mutex<lyrics::LyricsCache>>>,
+    /// Process-wide lyrics cache when this runtime belongs to a dock; private previews
+    /// and tests keep their own.
+    pub(crate) shared_lyrics: Option<Arc<Mutex<lyrics::LyricsCache>>>,
     /// Active pinned city ID for the offline World Clock chip/flyout.
     pub worldclock_active_id: Option<String>,
     /// Enable-bitmask of the release-managed widgets seen by the last release pass (`None`
@@ -931,6 +934,8 @@ struct SharedTelemetry {
     ai_full_retry_at: Arc<Mutex<HashMap<String, Instant>>>,
     analytics: Arc<Mutex<telemetry::AnalyticsCache>>,
     analytics_live_update: Arc<Mutex<Option<flyout::LiveUpdateHandle>>>,
+    /// Synced-lyrics cache shared by every dock, so one track is fetched once per process.
+    lyrics: Arc<Mutex<lyrics::LyricsCache>>,
     prayer: std::sync::LazyLock<Arc<Mutex<telemetry::PrayerRuntime>>>,
     prayer_extra: std::sync::LazyLock<Arc<Mutex<PrayerExtraRuntimes>>>,
     markets: std::sync::LazyLock<Arc<Mutex<telemetry::MarketsCache>>>,
@@ -980,6 +985,7 @@ fn shared_telemetry() -> &'static SharedTelemetry {
         ai_full_retry_at: Arc::default(),
         analytics: Arc::default(),
         analytics_live_update: Arc::default(),
+        lyrics: Arc::default(),
         prayer: std::sync::LazyLock::new(|| {
             Arc::new(Mutex::new(telemetry::PrayerRuntime::default()))
         }),
@@ -1047,6 +1053,26 @@ mod shared_telemetry_tests {
         assert!(!Arc::ptr_eq(&first.poll_snapshot, &private.poll_snapshot));
         assert!(!Arc::ptr_eq(&first.weather, &private.weather));
         assert!(!Arc::ptr_eq(&first.brightness, &private.brightness));
+    }
+
+    #[test]
+    fn lyrics_are_shared_between_docks_once_enabled() {
+        let mut lyrics_settings = DockSettings::default();
+        lyrics_settings.set_media_lyrics_enabled(true);
+        let mut shared_a = WidgetRuntime::with_shared_telemetry(&lyrics_settings);
+        let mut shared_b = WidgetRuntime::with_shared_telemetry(&lyrics_settings);
+        shared_a.sync_lazy_subsystems(&lyrics_settings);
+        shared_b.sync_lazy_subsystems(&lyrics_settings);
+        assert!(Arc::ptr_eq(
+            shared_a.lyrics.as_ref().expect("shared lyrics"),
+            shared_b.lyrics.as_ref().expect("shared lyrics")
+        ));
+        let mut private = WidgetRuntime::with_settings(&lyrics_settings);
+        private.sync_lazy_subsystems(&lyrics_settings);
+        assert!(!Arc::ptr_eq(
+            shared_a.lyrics.as_ref().expect("shared lyrics"),
+            private.lyrics.as_ref().expect("private lyrics")
+        ));
     }
 }
 
@@ -1284,6 +1310,7 @@ impl WidgetRuntime {
             audio_detail_cache: None,
             keyboard_layouts_cache: None,
             lyrics: None,
+            shared_lyrics: shared.map(|s| Arc::clone(&s.lyrics)),
             worldclock_active_id: None,
             release_mask: None,
             release_fingerprint: None,

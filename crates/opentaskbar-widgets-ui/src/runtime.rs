@@ -637,14 +637,22 @@ impl WidgetRuntime {
         usize::from(self.lyrics.is_some())
     }
 
+    /// The lyrics cache: the process-wide one for dock runtimes, a private one for previews.
+    fn ensure_lyrics(&mut self) -> Arc<Mutex<lyrics::LyricsCache>> {
+        let shared = self.shared_lyrics.clone();
+        Arc::clone(self.lyrics.get_or_insert_with(|| {
+            shared.unwrap_or_else(|| Arc::new(Mutex::new(lyrics::LyricsCache::new())))
+        }))
+    }
+
     /// Lazily instantiates or drops optional subsystems based on `settings`, keeping idle RAM
     /// and background thread count at zero while disabled.
     pub fn sync_lazy_subsystems(&mut self, settings: &DockSettings) {
         if settings.media_lyrics_enabled() {
-            let _ = self
-                .lyrics
-                .get_or_insert_with(|| Box::new(lyrics::LyricsCache::new()));
-        } else if let Some(mut cache) = self.lyrics.take() {
+            let _ = self.ensure_lyrics();
+        } else if let Some(cache) = self.lyrics.take()
+            && let Ok(mut cache) = cache.lock()
+        {
             cache.clear();
         }
         if !settings.is_widget_enabled("media") {
@@ -1100,7 +1108,9 @@ impl WidgetRuntime {
     /// Current synced lyric line at the active media timeline position, if enabled and cached.
     pub fn current_lyric_line(&mut self, settings: &DockSettings) -> Option<String> {
         if !settings.media_lyrics_enabled() {
-            if let Some(mut cache) = self.lyrics.take() {
+            if let Some(cache) = self.lyrics.take()
+                && let Ok(mut cache) = cache.lock()
+            {
                 cache.clear();
             }
             return None;
@@ -1116,13 +1126,14 @@ impl WidgetRuntime {
         };
         let dur_f64 = snap.effective_duration_secs_f64();
         let duration_secs = (dur_f64 > 0.0).then_some(dur_f64.round() as u64);
-        let cache = self
-            .lyrics
-            .get_or_insert_with(|| Box::new(lyrics::LyricsCache::new()));
+        let cache = self.ensure_lyrics();
+        let mut cache = cache.lock().ok()?;
         let synced = cache.poll_for_track(true, &snap.title, &snap.artist, duration_secs)?;
-        synced
+        let line = synced
             .line_at_secs(pos_secs)
-            .map(|(_, line)| line.text.clone())
+            .map(|(_, line)| line.text.clone());
+        drop(cache);
+        line
     }
 
     /// Cached `(device_name, percent)` pairs for Dynamic Island Bluetooth HUDs. Retained
