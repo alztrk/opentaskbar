@@ -2597,12 +2597,9 @@ pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
             }
             // Show without activating so startup never steals focus from the
             // user's active window now that activation is gated in WM_MOUSEACTIVATE.
-            unsafe {
-                windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
-                    hwnd,
-                    windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE,
-                );
-            }
+            // The window stays hidden until `DockState::new` committed the first
+            // DirectComposition frame (see the success arm below), so startup
+            // never displays an empty redirection-bitmap-less window.
             let power_notify = unsafe {
                 DragAcceptFiles(hwnd, 1);
                 let _ = WTSRegisterSessionNotification(hwnd, 0);
@@ -2648,6 +2645,20 @@ pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
             ) {
                 Ok(mut state) => {
                     main_created |= is_main;
+                    // `DockState::new` committed the first frame: reveal the
+                    // window now (never before) so no empty frame is shown.
+                    // SW_SHOWNOACTIVATE keeps focus on the user's active window.
+                    // Re-seed the native-visibility cache from the now-visible
+                    // HWND and reconcile, so a dock that must start hidden
+                    // (auto-hide, fullscreen) hides again immediately.
+                    unsafe {
+                        windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
+                            hwnd,
+                            windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE,
+                        );
+                    }
+                    state.invalidate_native_visibility();
+                    state.sync_window_input_and_visibility();
                     // Modern Explorer desktop drags use OLE IDataObject instead of
                     // WM_DROPFILES. Keep legacy DragAcceptFiles only as fallback.
                     if external_drop::register(hwnd_val) {
