@@ -60,9 +60,8 @@ fn check_flags(root: &Path, errors: &mut Vec<String>) -> Result<(), Vec<String>>
     Ok(())
 }
 
-/// Production code logs through `opentaskbar_core::log`; `println!` is only valid
-/// for cargo directives in build scripts. Paths come from the shared `paths` contract.
-fn check_source_rules(root: &Path, errors: &mut Vec<String>) {
+/// Read each source once for the policy checks in this invocation.
+fn policy_sources(root: &Path, errors: &mut Vec<String>) -> Vec<(PathBuf, String)> {
     let mut files = Vec::new();
     for crate_name in [
         "opentaskbar-core",
@@ -76,10 +75,22 @@ fn check_source_rules(root: &Path, errors: &mut Vec<String>) {
             &mut files,
         );
     }
-    for file in files {
-        let Ok(text) = fs::read_to_string(&file) else {
-            continue;
-        };
+    files
+        .into_iter()
+        .filter_map(|file| match fs::read_to_string(&file) {
+            Ok(text) => Some((file, text)),
+            Err(error) => {
+                errors.push(format!("cannot read {}: {error}", file.display()));
+                None
+            }
+        })
+        .collect()
+}
+
+/// Production code logs through `opentaskbar_core::log`; `println!` is only valid
+/// for cargo directives in build scripts. Paths come from the shared `paths` contract.
+fn check_source_rules(sources: &[(PathBuf, String)], errors: &mut Vec<String>) {
+    for (file, text) in sources {
         let display = file.display();
         if file.file_name().is_some_and(|name| name == "build.rs") {
             continue;
@@ -233,27 +244,11 @@ const PARITY_CFG_FEATURE_FILES: &[&str] = &[
     "crates/opentaskbar-app/src/dock/run.rs",
 ];
 
-fn production_rust_files(root: &Path) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    for crate_name in [
-        "opentaskbar-core",
-        "opentaskbar-shell",
-        "opentaskbar-platform",
-        "opentaskbar-widgets",
-        "opentaskbar-app",
-    ] {
-        rust_files(
-            &root.join("crates").join(crate_name).join("src"),
-            &mut files,
-        );
-    }
-    files.retain(|path| {
-        !path
-            .to_string_lossy()
-            .replace('\\', "/")
-            .contains("/tests/")
-    });
-    files
+fn is_production_source(path: &Path) -> bool {
+    !path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .contains("/tests/")
 }
 
 fn relative_slash(root: &Path, path: &Path) -> String {
@@ -323,7 +318,11 @@ fn baseline_count(baseline: &[(&str, usize)], relative: &str) -> usize {
 /// new sites inside already-allowlisted files (baseline counts above).
 /// Existing lifecycle gates and tracked PENDING_APPROVAL blockers are
 /// reported in the summary, never treated as approved.
-fn check_feature_parity(root: &Path, errors: &mut Vec<String>) -> (usize, usize) {
+fn check_feature_parity(
+    root: &Path,
+    sources: &[(PathBuf, String)],
+    errors: &mut Vec<String>,
+) -> (usize, usize) {
     let mut lifecycle = 0usize;
     let mut pending = 0usize;
     let mut per_file_lifecycle: std::collections::HashMap<String, usize> =
@@ -332,11 +331,11 @@ fn check_feature_parity(root: &Path, errors: &mut Vec<String>) -> (usize, usize)
         std::collections::HashMap::new();
     let mut per_file_runtime: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
-    for file in production_rust_files(root) {
-        let Ok(text) = std::fs::read_to_string(&file) else {
-            continue;
-        };
-        let relative = relative_slash(root, &file);
+    for (file, text) in sources
+        .iter()
+        .filter(|(file, _)| is_production_source(file))
+    {
+        let relative = relative_slash(root, file);
         for (index, line) in text.lines().enumerate() {
             let trimmed = line.trim();
             if trimmed.starts_with("//") {
@@ -449,7 +448,7 @@ const UNDOCUMENTED_MARKERS: &[&str] = &[
 /// updater and elevated-helper isolation, literal external-process spawns,
 /// privacy-policy coverage, and license artifacts. Passing this gate says
 /// nothing about feature parity (and vice versa).
-fn check_store_compliance(root: &Path, errors: &mut Vec<String>) {
+fn check_store_compliance(root: &Path, sources: &[(PathBuf, String)], errors: &mut Vec<String>) {
     // Manifest capability/extension inventory.
     let manifest_path = root.join("packaging/msix/AppxManifest.Rust.xml");
     match std::fs::read_to_string(&manifest_path) {
@@ -558,11 +557,11 @@ fn check_store_compliance(root: &Path, errors: &mut Vec<String>) {
     }
 
     // Undocumented-API and elevated-helper inventories.
-    for file in production_rust_files(root) {
-        let Ok(text) = std::fs::read_to_string(&file) else {
-            continue;
-        };
-        let relative = relative_slash(root, &file);
+    for (file, text) in sources
+        .iter()
+        .filter(|(file, _)| is_production_source(file))
+    {
+        let relative = relative_slash(root, file);
         let mentions_undocumented = UNDOCUMENTED_MARKERS.iter().any(|m| text.contains(m));
         if mentions_undocumented && !UNDOCUMENTED_API_INVENTORY_FILES.contains(&relative.as_str()) {
             errors.push(format!(
@@ -676,10 +675,12 @@ pub fn run() -> Result<String, Vec<String>> {
     let root = repo_root();
     let mut errors = Vec::new();
     check_flags(&root, &mut errors)?;
-    check_source_rules(&root, &mut errors);
+    let sources = policy_sources(&root, &mut errors);
+    check_source_rules(&sources, &mut errors);
     check_store_tray_isolation(&root, &mut errors)?;
-    let (lifecycle_gates, pending_approval_gates) = check_feature_parity(&root, &mut errors);
-    check_store_compliance(&root, &mut errors);
+    let (lifecycle_gates, pending_approval_gates) =
+        check_feature_parity(&root, &sources, &mut errors);
+    check_store_compliance(&root, &sources, &mut errors);
     if errors.is_empty() {
         Ok(format!(
             "Policy gate OK: flag assets, logging, path contract and Store tray isolation; \
@@ -689,5 +690,39 @@ pub fn run() -> Result<String, Vec<String>> {
         ))
     } else {
         Err(errors)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn captured_sources_are_checked_and_test_directories_are_excluded_from_parity() {
+        let root = Path::new("repository");
+        let sources = vec![
+            (
+                root.join("crates/opentaskbar-core/src/lib.rs"),
+                "println!(\"unexpected\");\n#[cfg(feature = \"store\")]".to_owned(),
+            ),
+            (
+                root.join("crates/opentaskbar-core/src/tests/example.rs"),
+                "#[cfg(feature = \"store\")]".to_owned(),
+            ),
+        ];
+        let mut errors = Vec::new();
+        check_source_rules(&sources, &mut errors);
+        check_feature_parity(root, &sources, &mut errors);
+        assert_eq!(errors.len(), 2);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("use opentaskbar_core::log"))
+        );
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("new `store` cfg divergence"))
+        );
     }
 }
