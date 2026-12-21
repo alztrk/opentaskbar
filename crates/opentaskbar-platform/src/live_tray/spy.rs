@@ -18,6 +18,7 @@
 //! those primitives confined to this file.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -39,10 +40,28 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::{
-    LiveTrayIcon, LiveTrayStore, SHELL_TRAY_MIN_BYTES, TrayValidationCandidate,
-    parse_shell_tray_data, process_image_path, validated_visible_icons,
+    LiveTrayIcon, LiveTrayKey, LiveTrayStore, MAX_LIVE_TRAY_ICONS, NIM_DELETE, ParsedTrayEvent,
+    SHELL_TRAY_MIN_BYTES, TrayValidationCandidate, parse_shell_tray_data, process_image_path,
+    tray_icon_may_have_changed, validated_visible_icons,
 };
 use crate::win32_helpers::wide;
+
+thread_local! {
+    /// Last successfully decoded `HICON` per tray identity, so a repeated
+    /// `NIM_MODIFY` neither decodes the same artwork again nor churns the
+    /// dock surface that already shows it.
+    static LAST_DECODED_HANDLES: RefCell<HashMap<LiveTrayKey, usize>> =
+        RefCell::new(HashMap::new());
+}
+
+fn tray_event_identity(event: &ParsedTrayEvent) -> LiveTrayKey {
+    event
+        .guid
+        .as_ref()
+        .map_or(LiveTrayKey::HwndUid(event.hwnd, event.uid), |guid| {
+            LiveTrayKey::Guid(guid.clone())
+        })
+}
 
 #[path = "cache.rs"]
 mod cache;
@@ -535,6 +554,13 @@ unsafe extern "system" fn spy_wnd_proc(
                     // list OpenTaskbar's own duplicate icons.
                     if pid != std::process::id() && (pid != 0 || event.guid.is_some()) {
                         let exe_path = process_image_path(pid);
+                        let identity = tray_event_identity(&event);
+                        if event.message == NIM_DELETE {
+                            // A later registration may reuse the handle number.
+                            LAST_DECODED_HANDLES.with(|slot| {
+                                slot.borrow_mut().remove(&identity);
+                            });
+                        }
                         // The sender is still inside Shell_NotifyIcon. Read the icon
                         // while its borrowed handle is valid; retain only owned pixels.
                         event.image = event.icon_handle.and_then(|handle| {
@@ -545,7 +571,25 @@ unsafe extern "system" fn spy_wnd_proc(
                                     pixels: std::sync::Arc::from([0; 4]),
                                 })
                             } else {
-                                crate::icon_cache::tray_hicon_to_bgra(handle as _)
+                                let repeated = LAST_DECODED_HANDLES.with(|slot| {
+                                    let last = slot.borrow().get(&identity).copied();
+                                    !tray_icon_may_have_changed(event.message, handle, last)
+                                });
+                                if repeated {
+                                    // Same handle as the last decode: the artwork
+                                    // cannot have changed, so skip the GDI decode
+                                    // and the surface update that would follow.
+                                    return None;
+                                }
+                                let image = crate::icon_cache::tray_hicon_to_bgra(handle as _)?;
+                                LAST_DECODED_HANDLES.with(|slot| {
+                                    let mut handles = slot.borrow_mut();
+                                    if handles.len() >= MAX_LIVE_TRAY_ICONS {
+                                        handles.clear();
+                                    }
+                                    handles.insert(identity, handle);
+                                });
+                                Some(image)
                             }
                         });
                         observed_event = Some((event, pid, exe_path));

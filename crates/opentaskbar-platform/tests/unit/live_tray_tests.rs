@@ -717,3 +717,12 @@ fn failed_update_posts_prune_only_the_attempted_subscription() {
     spy::retain_delivered(&mut targets, &[(1, 10), (2, 21), (4, 40)]);
     assert_eq!(targets, std::collections::HashMap::from([(2, 20), (3, 30)]));
 }
+
+#[test]
+fn a_repeated_modify_with_the_same_hicon_cannot_change_artwork() {
+    assert!(!tray_icon_may_have_changed(NIM_MODIFY, 42, Some(42)));
+    assert!(tray_icon_may_have_changed(NIM_MODIFY, 43, Some(42)));
+    assert!(tray_icon_may_have_changed(NIM_MODIFY, 42, None));
+    // An add always starts a new registration, even with a recycled handle.
+    assert!(tray_icon_may_have_changed(NIM_ADD, 42, Some(42)));
+}
