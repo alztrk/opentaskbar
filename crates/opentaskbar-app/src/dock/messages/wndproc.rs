@@ -1034,6 +1034,10 @@ unsafe extern "system" fn dock_wnd_proc(
             state.evaluate_auto_hide();
             0
         }
+        WM_APP_STARTUP_DEFERRED => {
+            state.apply_deferred_startup();
+            0
+        }
         WM_APP_WINKEY_REVEAL => {
             if state.is_suspended() {
                 return 0;

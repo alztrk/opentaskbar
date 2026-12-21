@@ -1843,8 +1843,10 @@ impl DockState {
             // next to the manager, which is declared (and therefore dropped) first; both
             // live on this UI thread.
             let shared = unsafe { dynamic_island::SharedRuntime::new(&mut widget_runtime) };
-            let mut mgr = dynamic_island::DynamicIslandManager::new(shared);
-            mgr.apply(&settings, &all_monitors, is_dark);
+            let mgr = dynamic_island::DynamicIslandManager::new(shared);
+            // The island is a separate window that the dock's first frame does
+            // not need: `apply_deferred_startup` applies it once the dock has
+            // committed and the message loop runs.
             sync_island_alert_forwarding(&settings);
             sync_radio_state_monitor(&settings);
             Some(mgr)
@@ -1893,9 +1895,9 @@ impl DockState {
         let tooltip_node = dcomp.create_node()?;
         tooltip_node.hide();
 
-        let preview = PreviewPopup::new(hwnd, move || unsafe {
-            let _ = PostMessageW(hwnd as HWND, WM_APP_PREVIEW_LEAVE, 0, 0);
-        });
+        // Created by `apply_deferred_startup` after the dock's first frame: the
+        // popup is hidden until the first OLE drag hover.
+        let preview: Option<Rc<RefCell<PreviewPopup>>> = None;
 
         let anim_signal = Arc::new((Mutex::new(false), Condvar::new()));
         let tick_pending = Arc::new(AtomicBool::new(false));
@@ -2216,7 +2218,27 @@ impl DockState {
         state.request_missing_icons();
         state.update_visuals();
         state.spawn_vsync_thread();
+        // Optional windows (Dynamic Island, preview popup) are built after the
+        // first frame has been committed and the message loop runs.
+        unsafe {
+            let _ = PostMessageW(hwnd as HWND, WM_APP_STARTUP_DEFERRED, 0, 0);
+        }
         Ok(state)
+    }
+
+    /// Builds the optional windows that are not needed for the dock's first
+    /// frame: the Dynamic Island window(s) and the hidden preview popup.
+    /// Runs once from the posted `WM_APP_STARTUP_DEFERRED` message.
+    pub(crate) fn apply_deferred_startup(&mut self) {
+        if let Some(island) = self.dynamic_island.as_mut() {
+            island.apply(&self.settings, &self.all_monitors, self.is_dark);
+        }
+        if self.preview.is_none() {
+            let hwnd = self.hwnd;
+            self.preview = PreviewPopup::new(hwnd, move || unsafe {
+                let _ = PostMessageW(hwnd as HWND, WM_APP_PREVIEW_LEAVE, 0, 0);
+            });
+        }
     }
 
     /// Invalidates any cached hit-test frame. Call after changing state that
