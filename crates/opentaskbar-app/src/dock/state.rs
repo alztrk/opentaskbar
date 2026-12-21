@@ -1619,9 +1619,9 @@ impl DockState {
         // surface so the constructor creates the final materials once instead
         // of letting the first rebuild replace what it just drew.
         let (oled_low_battery, oled_night_light) = super::visual::sample_oled_state(&settings);
-        // Theme pack, Windows accent and editor overrides must be live before the
-        // first surface is drawn so startup matches a later live reload.
-        crate::design::theme::sync_from_settings(&settings);
+        // The theme snapshot (pack, Windows accent, editor overrides) is synced
+        // once at process startup (`lib.rs`) and again on every settings reload
+        // before a rebuild; the first surface here reads that live snapshot.
         let is_dark = resolve_is_dark(settings.theme);
         set_win_key_reveal_gate(&settings);
         sync_replace_volume_osd(&settings);

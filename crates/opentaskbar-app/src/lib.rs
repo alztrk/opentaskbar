@@ -370,9 +370,9 @@ pub(crate) fn apply_native_flyout_reposition(settings: &opentaskbar_core::settin
 /// Shared startup wiring for the Settings process and the dock process.
 #[cfg(windows)]
 fn apply_startup_context(settings: &opentaskbar_core::settings::DockSettings) {
-    // A bundled-theme refresh rewrites the built-in packs on disk; the sync
-    // below must run afterwards so the selected pack picks up the new tokens.
-    let _ = platform::theme_packs::install_bundled();
+    // The selected theme pack is installed (or refreshed) on demand inside the
+    // sync, so only a built-in selection touches the themes folder here. The
+    // Settings process installs the full bundled set separately for its gallery.
     crate::design::theme::sync_from_settings(settings);
 }
 
@@ -567,6 +567,10 @@ pub fn run() {
             let settings = startup.settings;
             opentaskbar_core::i18n::init(Some(&settings.language));
             design::fonts::apply_settings(&settings);
+            // The theme gallery lists every bundled pack, so the Settings
+            // process keeps the full install; the dock installs only its
+            // selected pack on demand.
+            let _ = platform::theme_packs::install_bundled();
             apply_startup_context(&settings);
             preview_renderer::install();
             opentaskbar_settings::install_preview_host_callbacks(
