@@ -23,7 +23,15 @@ pub struct NetSpeedSampler {
     pub session_tx: Option<u64>,
     pub adapter_name: String,
     pub(crate) session_incomplete: bool,
+    /// Bumped on every real adapter read, so readers can tell a fresh sample from a
+    /// throttled (cached) one and record history once per measurement.
+    pub sample_generation: u64,
 }
+
+/// Absorbs timer jitter: a tick arriving a few milliseconds before the interval
+/// boundary still reads the adapter instead of skipping a whole interval. Rates
+/// always divide by the real elapsed time, so this never skews the reading.
+const SAMPLE_INTERVAL_SLACK: Duration = Duration::from_millis(150);
 
 impl NetSpeedSampler {
     pub fn sample(&mut self) -> Option<(u64, u64)> {
@@ -34,15 +42,22 @@ impl NetSpeedSampler {
     /// last readings. Two dock runtimes sharing one sampler therefore read the
     /// adapter once per interval instead of once per dock tick.
     pub fn sample_shared(&mut self, min_interval: Duration) -> Option<(u64, u64)> {
-        let now = Instant::now();
-        if self
-            .last_attempt
-            .is_some_and(|at| now.duration_since(at) < min_interval)
-        {
+        self.sample_throttled(min_interval, Instant::now(), read_total_net_bytes)
+    }
+
+    pub(crate) fn sample_throttled(
+        &mut self,
+        min_interval: Duration,
+        now: Instant,
+        read: impl FnOnce() -> Option<(u64, u64, String)>,
+    ) -> Option<(u64, u64)> {
+        if self.last_attempt.is_some_and(|at| {
+            now.saturating_duration_since(at) + SAMPLE_INTERVAL_SLACK < min_interval
+        }) {
             return self.rx_bps.zip(self.tx_bps);
         }
         self.last_attempt = Some(now);
-        self.apply_sample(read_total_net_bytes(), now)
+        self.apply_sample(read(), now)
     }
 
     /// Samples at most once per `min_interval`, reusing cached readings between intervals.
@@ -55,6 +70,7 @@ impl NetSpeedSampler {
         sample: Option<(u64, u64, String)>,
         now: Instant,
     ) -> Option<(u64, u64)> {
+        self.sample_generation = self.sample_generation.wrapping_add(1);
         let Some((rx, tx, adapter)) = sample else {
             self.rx_bps = None;
             self.tx_bps = None;

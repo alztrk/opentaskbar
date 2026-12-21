@@ -1937,14 +1937,14 @@ impl DockSettings {
         self.replace_windows_taskbar = accepted;
     }
 
-    /// Validated polling interval in seconds (`1..=5`, default `1`) for the Network Speed widget.
+    /// Validated polling interval in seconds (`1`, `2`, `3` or `5`; default `1`) for the
+    /// Network Speed widget. Hand-edited values snap to the nearest slower option.
     #[must_use]
     pub const fn net_speed_poll_interval_seconds(&self) -> u64 {
         match self.net_speed_poll_seconds {
             2 => 2,
             3 => 3,
-            5 => 5,
-            secs if secs > 5 => 5,
+            secs if secs >= 4 => 5,
             _ => 1,
         }
     }

@@ -354,6 +354,9 @@ pub struct WidgetRuntime {
     /// Rolling 10-sample throughput history (bytes/sec) for the NetSpeed sparkline chip.
     pub net_down_history: VecDeque<u64>,
     pub net_up_history: VecDeque<u64>,
+    /// Sampler generation last recorded into the history, so throttled ticks that
+    /// reuse a cached reading do not append duplicate points.
+    pub net_history_generation: u64,
     /// While a widget flyout runs, the widget whose flyout samples its own
     /// readings on each live tick; the background tick leaves that sampling out.
     pub flyout_samples_widget: Option<&'static str>,
@@ -1091,6 +1094,7 @@ impl WidgetRuntime {
             last_brightness_poll: Arc::default(),
             net_down_history: VecDeque::new(),
             net_up_history: VecDeque::new(),
+            net_history_generation: 0,
             flyout_samples_widget: None,
             dock_card_widget: None,
             dock_card_day_change_pending: false,

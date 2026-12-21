@@ -3242,4 +3242,8 @@ fn net_speed_settings_default_round_trip_and_fallback() {
 
     settings.net_speed_poll_seconds = 99;
     assert_eq!(settings.net_speed_poll_interval_seconds(), 5);
+    settings.net_speed_poll_seconds = 4;
+    assert_eq!(settings.net_speed_poll_interval_seconds(), 5);
+    settings.net_speed_poll_seconds = -3;
+    assert_eq!(settings.net_speed_poll_interval_seconds(), 1);
 }

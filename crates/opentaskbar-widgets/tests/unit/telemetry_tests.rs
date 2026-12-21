@@ -130,6 +130,93 @@ fn network_sampler_distinguishes_unavailable_zero_recovery_and_reset() {
     assert_eq!(sampler.session_rx, None);
 }
 
+fn no_adapter_read() -> Option<(u64, u64, String)> {
+    panic!("a throttled tick must not read adapter counters")
+}
+
+#[test]
+fn network_sampler_throttles_to_poll_interval_and_divides_by_real_elapsed_time() {
+    let reading = |rx: u64, tx: u64| move || Some((rx, tx, "adapter".to_owned()));
+    for secs in [1_u64, 2, 3, 5] {
+        let interval = Duration::from_secs(secs);
+        let start = Instant::now();
+        let mut sampler = NetSpeedSampler::default();
+        assert_eq!(
+            sampler.sample_throttled(interval, start, reading(1_000, 500)),
+            None
+        );
+        let first = sampler.sample_generation;
+        if secs > 1 {
+            let mid = start + Duration::from_millis(secs * 1_000 - 500);
+            assert_eq!(
+                sampler.sample_throttled(interval, mid, no_adapter_read),
+                None
+            );
+            assert_eq!(sampler.sample_generation, first);
+        }
+        // Same throughput at every interval: the byte delta grows with the real elapsed time.
+        let rate = sampler.sample_throttled(
+            interval,
+            start + interval,
+            reading(1_000 + 3_000_000 * secs, 500 + 250_000 * secs),
+        );
+        assert_eq!(rate, Some((3_000_000, 250_000)), "{secs} s");
+        assert_eq!(sampler.sample_generation, first + 1);
+        let cached = start + interval + Duration::from_millis(400);
+        assert_eq!(
+            sampler.sample_throttled(interval, cached, no_adapter_read),
+            Some((3_000_000, 250_000))
+        );
+        assert_eq!(sampler.sample_generation, first + 1);
+    }
+}
+
+#[test]
+fn network_sampler_absorbs_early_timer_ticks_without_skewing_rate() {
+    let interval = Duration::from_secs(1);
+    let start = Instant::now();
+    let mut sampler = NetSpeedSampler::default();
+    sampler.sample_throttled(interval, start, || Some((0, 0, "a".to_owned())));
+    // An extra refresh well inside the interval stays cached.
+    assert_eq!(
+        sampler.sample_throttled(
+            interval,
+            start + Duration::from_millis(800),
+            no_adapter_read
+        ),
+        None
+    );
+    // A 1 s timer firing early still reads, and the rate divides by the real 0.875 s.
+    assert_eq!(
+        sampler.sample_throttled(interval, start + Duration::from_millis(875), || {
+            Some((875, 1_750, "a".to_owned()))
+        }),
+        Some((1_000, 2_000))
+    );
+}
+
+#[test]
+fn network_sampler_rebaselines_when_adapter_counters_reset() {
+    let interval = Duration::from_secs(2);
+    let start = Instant::now();
+    let mut sampler = NetSpeedSampler::default();
+    sampler.sample_throttled(interval, start, || Some((5_000, 5_000, "wifi".to_owned())));
+    // Switching to an adapter with smaller counters never yields a wrapped/huge rate.
+    assert_eq!(
+        sampler.sample_throttled(interval, start + interval, || {
+            Some((100, 100, "ethernet".to_owned()))
+        }),
+        None
+    );
+    assert_eq!(sampler.adapter_name, "ethernet");
+    assert_eq!(
+        sampler.sample_throttled(interval, start + interval * 2, || {
+            Some((4_100, 2_100, "ethernet".to_owned()))
+        }),
+        Some((2_000, 1_000))
+    );
+}
+
 fn bt_row(id: &str, percent: u32) -> BluetoothBatteryDevice {
     BluetoothBatteryDevice::new(
         id.to_owned(),

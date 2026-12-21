@@ -2894,21 +2894,35 @@ impl WidgetRuntime {
             self.net.session_rx = guard.session_rx;
             self.net.session_tx = guard.session_tx;
             self.net.adapter_name.clone_from(&guard.adapter_name);
+            self.net.sample_generation = guard.sample_generation;
             drop(guard);
             sample
         } else {
             self.net.sample_with_interval(min_interval)
         };
+        let generation = self.net.sample_generation;
         self.net_session_since = match (self.net.session_rx, self.net_session_since) {
             (None, _) => None,
             (Some(_), None) => Some(telemetry::local_minutes_of_day()),
             (Some(_), since) => since,
         };
+        self.record_net_history(sample, generation);
+    }
+
+    /// Appends one history point per real adapter measurement. Ticks between
+    /// measurements (2/3/5 s polling, extra refreshes, a second dock reading the
+    /// shared sampler) reuse the cached rate and must not repeat it in the graph.
+    pub(crate) fn record_net_history(&mut self, sample: Option<(u64, u64)>, generation: u64) {
         let Some((rx, tx)) = sample else {
             self.net_down_history.clear();
             self.net_up_history.clear();
+            self.net_history_generation = generation;
             return;
         };
+        if generation == self.net_history_generation && !self.net_down_history.is_empty() {
+            return;
+        }
+        self.net_history_generation = generation;
         if self.net_down_history.len() >= 10 {
             self.net_down_history.pop_front();
         }
@@ -3424,6 +3438,29 @@ mod release_tests {
         assert!(runtime.stats_cpu_baseline.lock().unwrap().is_none());
         assert_eq!(runtime.cpu_pct, 0);
         assert_eq!(runtime.stats.cpu_history.as_vec(), [] as [f32; 0]);
+    }
+
+    #[test]
+    fn netspeed_history_records_one_point_per_real_measurement() {
+        let mut runtime = WidgetRuntime::default();
+        // Throttled ticks (2/3/5 s polling or a second dock) repeat the same generation.
+        for _ in 0..3 {
+            runtime.record_net_history(Some((100, 10)), 1);
+        }
+        assert_eq!(runtime.net_down_history, VecDeque::from([100]));
+        runtime.record_net_history(Some((300, 30)), 2);
+        assert_eq!(runtime.net_down_history, VecDeque::from([100, 300]));
+        assert_eq!(runtime.net_up_history, VecDeque::from([10, 30]));
+        runtime.record_net_history(None, 3);
+        assert!(runtime.net_down_history.is_empty());
+        assert!(runtime.net_up_history.is_empty());
+        runtime.record_net_history(Some((50, 5)), 4);
+        assert_eq!(runtime.net_down_history, VecDeque::from([50]));
+        // A released history refills from the current cached reading.
+        runtime.net_down_history.clear();
+        runtime.net_up_history.clear();
+        runtime.record_net_history(Some((50, 5)), 4);
+        assert_eq!(runtime.net_up_history, VecDeque::from([5]));
     }
 
     #[test]
