@@ -722,8 +722,9 @@ fn dock_chip_paint_golden_hashes() {
         }
         let (w, h) = (image.width(), image.height());
         let band = (h / 6).max(1);
+        let corner = (16.min(w), 8.min(h));
         println!(
-            "PROBE {name} w={w} h={h} full={:#018x} q4={:#018x} q2={:#018x} top={:#018x} bottom={:#018x} mid={:#018x} mid_q4={:#018x}",
+            "PROBE {name} w={w} h={h} full={:#018x} q4={:#018x} q2={:#018x} top={:#018x} bottom={:#018x} mid={:#018x} mid_q4={:#018x} tl={:#018x} tr={:#018x} bl={:#018x} br={:#018x}",
             region(image, 0, 0, w, h, 0),
             region(image, 0, 0, w, h, 4),
             region(image, 0, 0, w, h, 2),
@@ -731,6 +732,10 @@ fn dock_chip_paint_golden_hashes() {
             region(image, 0, h - band, w, h, 0),
             region(image, 0, band, w, h - band, 0),
             region(image, 0, band, w, h - band, 4),
+            region(image, 0, 0, corner.0, corner.1, 4),
+            region(image, w - corner.0, 0, w, corner.1, 4),
+            region(image, 0, h - corner.1, corner.0, h, 4),
+            region(image, w - corner.0, h - corner.1, w, h, 4),
         );
     }
     let specs: [(&str, WidgetChipSpec, ChipChrome); 4] = [
@@ -779,9 +784,13 @@ fn dock_chip_paint_golden_hashes() {
     ];
     let mut mismatches = Vec::new();
     for (name, spec, chrome) in specs {
-        let width = engine
+        let measured = engine
             .dock_count_chip_width(&spec)
             .expect("chip width for golden render");
+        // Temporary experiment: a fixed width makes the probe regions
+        // comparable across machines with different text metrics.
+        println!("PROBE {name} measured_w={measured:.1}");
+        let width = 140.0;
         let image = engine
             .paint_widget_chip_surface(
                 &spec,
