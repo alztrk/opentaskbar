@@ -2351,7 +2351,7 @@ impl DockState {
                 });
             }
         }
-        icon_cache::resolve_first_valid(candidates, icon_cache::ICON_PX).map(flyout_icon_from_tuple)
+        icon_cache::resolve_first_valid(candidates, icon_cache::ICON_PX).map(flyout_icon_from_raw)
     }
 
     /// Group flyout: the group name and app count as the flyout header, a

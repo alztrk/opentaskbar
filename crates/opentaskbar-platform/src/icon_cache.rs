@@ -2737,8 +2737,9 @@ fn get_class_long_ptr(hwnd: HWND, index: GET_CLASS_LONG_INDEX) -> usize {
 
 /// Extracts an application icon directly from a live top-level HWND via bounded
 /// `SendMessageTimeoutW(WM_GETICON)` and `GetClassLongPtrW(GCLP_HICON / GCLP_HICONSM)`.
-/// Rejects 0-alpha blank icons and normalizes to `size x size`.
-pub fn extract_hwnd_icon_bgra(hwnd: isize, size: u32) -> Option<(u32, u32, Vec<u8>)> {
+/// Rejects 0-alpha blank icons and normalizes to `size x size`. The returned
+/// [`RawIcon`] shares its pixel buffer with the caller instead of copying it.
+pub fn extract_hwnd_icon_bgra(hwnd: isize, size: u32) -> Option<RawIcon> {
     if hwnd == 0 || size == 0 || size > MAX_DIM {
         return None;
     }
@@ -2761,7 +2762,7 @@ pub fn extract_hwnd_icon_bgra(hwnd: isize, size: u32) -> Option<(u32, u32, Vec<u
                 let hicon = result as HICON;
                 if let Some(icon) = hicon_to_bgra(hicon).and_then(|r| normalize_to_square(r, size))
                 {
-                    return Some(raw_to_tuple(icon));
+                    return Some(icon);
                 }
             }
         }
@@ -2771,7 +2772,7 @@ pub fn extract_hwnd_icon_bgra(hwnd: isize, size: u32) -> Option<(u32, u32, Vec<u
                 let hicon = result as HICON;
                 if let Some(icon) = hicon_to_bgra(hicon).and_then(|r| normalize_to_square(r, size))
                 {
-                    return Some(raw_to_tuple(icon));
+                    return Some(icon);
                 }
             }
         }
@@ -2818,8 +2819,9 @@ fn fetch_generic_shell_icon(dummy_name: &str, attributes: u32, size: u32) -> Opt
 }
 
 /// Returns an instant, extension-cached generic icon using `SHGFI_USEFILEATTRIBUTES`
-/// (zero disk reads, zero OneDrive hydration).
-pub fn instant_generic_icon_for_path(path: &Path, is_dir: bool) -> Option<(u32, u32, Vec<u8>)> {
+/// (zero disk reads, zero OneDrive hydration). The cached buffer is shared with
+/// the caller through [`RawIcon`], not copied.
+pub fn instant_generic_icon_for_path(path: &Path, is_dir: bool) -> Option<RawIcon> {
     let key = generic_extension_key(path, is_dir);
     let cached = generic_icon_cache()
         .read()
@@ -2827,7 +2829,7 @@ pub fn instant_generic_icon_for_path(path: &Path, is_dir: bool) -> Option<(u32, 
         .get(&key)
         .cloned();
     if let Some(cached) = cached {
-        return Some(raw_to_tuple(cached));
+        return Some(cached);
     }
 
     let extracted = if is_dir {
@@ -2847,7 +2849,7 @@ pub fn instant_generic_icon_for_path(path: &Path, is_dir: bool) -> Option<(u32, 
         let mut guard = lock_bounded_cache_write(generic_icon_cache());
         guard.insert(key, extracted.clone());
     }
-    Some(raw_to_tuple(extracted))
+    Some(extracted)
 }
 
 // ============================================================================================
@@ -3197,14 +3199,14 @@ fn resolve_single_with_worker(worker: &mut WorkerLease, spec: &str, size: u32) -
 }
 
 /// Resolves the first candidate spec that yields a valid visible icon at `size x size`.
-pub fn resolve_first_valid(specs: &[String], size: u32) -> Option<(u32, u32, Vec<u8>)> {
+pub fn resolve_first_valid(specs: &[String], size: u32) -> Option<RawIcon> {
     if specs.is_empty() || size == 0 || size > MAX_DIM {
         return None;
     }
     let mut worker = WorkerLease::new();
     for spec in specs {
         if let Some(icon) = resolve_single_with_worker(&mut worker, spec, size) {
-            return Some(raw_to_tuple(icon));
+            return Some(icon);
         }
     }
     None
@@ -3251,15 +3253,8 @@ pub fn resolve_batch_with_fallback(
         let (path_str, _) = split_icon_location(trimmed);
         let path = Path::new(path_str);
         let is_dir = path.is_dir();
-        if let Some((w, h, pixels)) = instant_generic_icon_for_path(path, is_dir)
-            && let Some(normalized) = normalize_to_square(
-                RawIcon {
-                    width: w,
-                    height: h,
-                    pixels: Arc::from(pixels),
-                },
-                size,
-            )
+        if let Some(icon) = instant_generic_icon_for_path(path, is_dir)
+            && let Some(normalized) = normalize_to_square(icon, size)
         {
             result.insert(spec.clone(), raw_to_tuple(normalized));
         }

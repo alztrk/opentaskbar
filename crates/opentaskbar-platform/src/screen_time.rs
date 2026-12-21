@@ -326,13 +326,9 @@ pub fn cached_app_icon(exe_path: &str, icon_spec: Option<&str>) -> Option<RawIco
 #[must_use]
 pub fn extract_app_icon_cached(exe_path: &str, icon_spec: Option<&str>) -> Option<RawIcon> {
     if let Some(spec) = icon_spec
-        && let Some((w, h, pixels)) = icon_cache::resolve_first_valid(&[spec.to_owned()], 32)
+        && let Some(icon) = icon_cache::resolve_first_valid(&[spec.to_owned()], 32)
     {
-        return Some(RawIcon {
-            width: w,
-            height: h,
-            pixels: pixels.into(),
-        });
+        return Some(icon);
     }
     icon_cache::extract_process_icon_cached(exe_path)
 }

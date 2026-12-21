@@ -667,11 +667,6 @@ impl DockState {
                             }
                             icon_cache::instant_generic_icon_for_path(path, false)
                         })
-                    })
-                    .map(|(width, height, pixels)| RawIcon {
-                        width,
-                        height,
-                        pixels: Arc::from(pixels),
                     });
                     results.push(IconLoadResult {
                         key: req.key,

@@ -637,16 +637,14 @@ fn oticon09_invalidates_legacy_magics_and_rejects_zero_alpha_payloads() {
 #[test]
 fn instant_generic_icon_for_path_returns_visible_icons_without_touching_disk() {
     let fake_dir = Path::new(r"Z:\NonExistent\OneDriveCloudOnly\Folder");
-    let (dw, dh, dpixels) =
-        instant_generic_icon_for_path(fake_dir, true).expect("generic folder icon");
-    assert_eq!((dw, dh), (ICON_PX, ICON_PX));
-    assert!(has_visible_pixels(&dpixels, dw, dh));
+    let folder = instant_generic_icon_for_path(fake_dir, true).expect("generic folder icon");
+    assert_eq!((folder.width, folder.height), (ICON_PX, ICON_PX));
+    assert!(has_visible_pixels(&folder.pixels, folder.width, folder.height));
 
     let fake_file = Path::new(r"Z:\NonExistent\OneDriveCloudOnly\document.txt");
-    let (fw, fh, fpixels) =
-        instant_generic_icon_for_path(fake_file, false).expect("generic txt icon");
-    assert_eq!((fw, fh), (ICON_PX, ICON_PX));
-    assert!(has_visible_pixels(&fpixels, fw, fh));
+    let file = instant_generic_icon_for_path(fake_file, false).expect("generic txt icon");
+    assert_eq!((file.width, file.height), (ICON_PX, ICON_PX));
+    assert!(has_visible_pixels(&file.pixels, file.width, file.height));
 }
 
 #[test]

@@ -297,6 +297,14 @@ pub fn flyout_icon_from_tuple((width, height, bgra): (u32, u32, Vec<u8>)) -> Fly
     }
 }
 
+pub fn flyout_icon_from_raw(raw: RawIcon) -> FlyoutIcon {
+    FlyoutIcon {
+        width: raw.width,
+        height: raw.height,
+        bgra: raw.pixels,
+    }
+}
+
 pub fn build_stack_flyout_spec(
     label: &str,
     path: &str,
@@ -332,7 +340,7 @@ pub fn build_stack_flyout_spec(
                             Path::new(&entry.path),
                             entry.is_dir,
                         )
-                        .map(flyout_icon_from_tuple)
+                        .map(flyout_icon_from_raw)
                     });
                 blocks.push(FlyoutBlock::ActionRow {
                     id: row_ids.id_for(&entry.path),
