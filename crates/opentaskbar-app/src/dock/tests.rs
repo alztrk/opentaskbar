@@ -4667,7 +4667,7 @@ fn native_dock_visibility_and_corner_policies_cover_all_lifecycle_modes() {
 }
 
 #[test]
-fn window_close_timer_backs_off_to_250ms_when_idle_and_runs_50ms_during_transitions() {
+fn window_close_timer_backs_off_to_one_second_when_idle_and_runs_50ms_during_transitions() {
     let now = Instant::now();
     let want = |suspended, live, transition, fast_until| {
         desired_window_close_timer_ms(suspended, false, live, transition, fast_until, now)
