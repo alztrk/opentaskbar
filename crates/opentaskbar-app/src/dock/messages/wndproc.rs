@@ -1367,6 +1367,9 @@ unsafe extern "system" fn dock_wnd_proc(
                     ("dpi_y", ((wparam >> 16) & 0xffff).to_string()),
                 ],
             );
+            // Per-monitor taskbars are recreated when the topology or DPI
+            // changes; cached Explorer tray handles must not survive it.
+            opentaskbar_shell::native_tray::invalidate_discovery_cache();
             if msg != windows_sys::Win32::UI::WindowsAndMessaging::WM_DPICHANGED {
                 state.widget_runtime.on_display_change(&state.settings);
             }
@@ -1431,6 +1434,14 @@ unsafe extern "system" fn dock_wnd_proc(
         }
         WM_WTSSESSION_CHANGE => {
             let event = wparam as u32;
+            if matches!(
+                event,
+                WTS_SESSION_LOGOFF | WTS_SESSION_LOCK | WTS_SESSION_UNLOCK
+            ) {
+                // A logoff/logon or secure-desktop transition can restart the
+                // shell; cached tray handles are only valid within one session.
+                opentaskbar_shell::native_tray::invalidate_discovery_cache();
+            }
             if matches!(event, WTS_SESSION_LOGOFF | WTS_SESSION_LOCK) {
                 // A keyup lost across the secure desktop can leave a synthetic
                 // modifier held down; release before the session is suspended.

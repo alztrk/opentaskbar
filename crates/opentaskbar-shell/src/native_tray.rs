@@ -9,14 +9,16 @@
 //! this module only *finds and leases* windows, it never creates one.
 #![allow(clippy::borrow_as_ptr)] // windows-rs out-params intentionally take `&mut`/`&` receivers
 
+use std::sync::Mutex;
+
 use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromWindow,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, GetClassNameW, GetShellWindow, GetWindowRect,
-    GetWindowThreadProcessId, IsWindow, IsWindowVisible,
+    FindWindowExW, GetClassNameW, GetShellWindow, GetWindowRect, GetWindowThreadProcessId,
+    IsWindow, IsWindowVisible,
 };
 
 const TRAY_WINDOW_CLASS: &str = "Shell_TrayWnd";
@@ -79,14 +81,28 @@ impl TaskbarLease {
     /// HWND was recycled (possibly reused by another window of the same shell
     /// process, which a PID check alone cannot tell apart) or destroyed, so
     /// callers must discard it and re-discover the taskbar.
-    pub fn is_valid(&self) -> bool {
+    ///
+    /// `expected_class` narrows the accepted class (`None` accepts any real
+    /// Explorer tray class) without a second `GetClassNameW` call.
+    fn is_valid_for_class(&self, expected_class: Option<&str>) -> bool {
         if self.hwnd == 0 || self.pid == 0 || self.pid == std::process::id() {
             return false;
         }
         let hwnd = self.hwnd as HWND;
         // SAFETY: HWND came from an earlier validated enumeration.
         let alive = unsafe { IsWindow(hwnd) != 0 && process_id(hwnd) == self.pid };
-        alive && is_shell_owned(self.pid, shell_process_id()) && is_tray_class(&class_name(hwnd))
+        if !alive || !is_shell_owned(self.pid, shell_process_id()) {
+            return false;
+        }
+        let class = class_name(hwnd);
+        match expected_class {
+            Some(expected) => class.eq_ignore_ascii_case(expected),
+            None => is_tray_class(&class),
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.is_valid_for_class(None)
     }
 
     /// Like [`Self::is_valid`], but additionally requires the *primary* tray
@@ -94,7 +110,7 @@ impl TaskbarLease {
     /// a recycled HWND that now hosts any other window must fail here even
     /// when the new window belongs to the same Explorer process.
     pub fn is_valid_primary(&self) -> bool {
-        self.is_valid() && class_name(self.hwnd as HWND).eq_ignore_ascii_case(TRAY_WINDOW_CLASS)
+        self.is_valid_for_class(Some(TRAY_WINDOW_CLASS))
     }
 
     pub fn capture(hwnd: HWND) -> Option<Self> {
@@ -441,6 +457,13 @@ pub fn primary_content(lease: &TaskbarLease, reveal: u32) -> Option<u32> {
 
 /// Explorer's primary taskbar, skipping any `Shell_TrayWnd` the shell does not own.
 pub fn find() -> Option<TaskbarLease> {
+    let mut cache = discovery_cache();
+    cache
+        .primary
+        .resolve_one(TaskbarLease::is_valid_primary, discover_primary)
+}
+
+fn discover_primary() -> Option<TaskbarLease> {
     let class = wide(TRAY_WINDOW_CLASS);
     let mut candidate: HWND = std::ptr::null_mut();
     // SAFETY: top-level window iteration with null-terminated class name.
@@ -492,25 +515,123 @@ pub fn for_window(owner: usize) -> Option<TaskbarLease> {
 /// Re-validated secondary taskbars; primary tray visibility alone is not enough
 /// to confirm that Explorer's full taskbar is back after a restart.
 pub fn find_secondary_leases() -> Vec<TaskbarLease> {
-    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> i32 {
-        // SAFETY: `lparam` points at a Vec alive for the synchronous enumeration.
-        unsafe {
-            let output = &mut *(lparam as *mut Vec<TaskbarLease>);
-            if class_name(hwnd).eq_ignore_ascii_case(SECONDARY_TRAY_WINDOW_CLASS)
-                && let Some(lease) = TaskbarLease::capture(hwnd)
-            {
-                output.push(lease);
+    let mut cache = discovery_cache();
+    cache
+        .secondary
+        .resolve(TaskbarLease::is_valid, discover_secondary_leases)
+}
+
+/// Enumerates only windows of the secondary-tray class instead of walking every
+/// top-level window and reading each class name. Explorer recreates these
+/// windows on shell restart and display changes, so the caller re-validates
+/// cached results and retries an empty discovery.
+fn discover_secondary_leases() -> Vec<TaskbarLease> {
+    let class = wide(SECONDARY_TRAY_WINDOW_CLASS);
+    let mut leases = Vec::new();
+    let mut candidate: HWND = std::ptr::null_mut();
+    // SAFETY: top-level window iteration with null-terminated class name.
+    unsafe {
+        loop {
+            candidate = FindWindowExW(
+                std::ptr::null_mut(),
+                candidate,
+                class.as_ptr(),
+                std::ptr::null(),
+            );
+            if candidate.is_null() {
+                return leases;
             }
-            1
+            if let Some(lease) = TaskbarLease::capture(candidate) {
+                leases.push(lease);
+            }
         }
     }
+}
 
-    let mut leases = Vec::new();
-    // SAFETY: synchronous Win32 enumeration; the Vec outlives the callback.
-    unsafe {
-        EnumWindows(Some(visit), std::ptr::from_mut(&mut leases) as LPARAM);
+/// Revalidated discovery results reused across calls.
+///
+/// A cached entry is never trusted blindly: every one is re-validated before
+/// reuse, and one stale entry forces a fresh discovery. An empty result is
+/// never cached, so a lookup during an Explorer restart retries instead of
+/// reporting "no trays" for the rest of the process lifetime. Kept generic so
+/// reuse and invalidation are unit-testable without a live shell.
+#[derive(Debug)]
+struct ValidatedCache<T> {
+    entries: Vec<T>,
+}
+
+impl<T> Default for ValidatedCache<T> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
     }
-    leases
+}
+
+impl<T: Clone> ValidatedCache<T> {
+    fn resolve(
+        &mut self,
+        validate: impl Fn(&T) -> bool,
+        discover: impl FnOnce() -> Vec<T>,
+    ) -> Vec<T> {
+        if self.entries.is_empty() || !self.entries.iter().all(validate) {
+            self.entries = discover();
+        }
+        self.entries.clone()
+    }
+
+    /// Single-entry variant for the primary tray: same reuse contract without
+    /// a one-element `Vec` allocation on every lookup.
+    fn resolve_one(
+        &mut self,
+        validate: impl Fn(&T) -> bool,
+        discover: impl FnOnce() -> Option<T>,
+    ) -> Option<T> {
+        if let Some(entry) = self.entries.first()
+            && validate(entry)
+        {
+            return Some(entry.clone());
+        }
+        self.entries.clear();
+        let found = discover()?;
+        self.entries.push(found.clone());
+        Some(found)
+    }
+
+    fn invalidate(&mut self) {
+        self.entries.clear();
+    }
+}
+
+#[derive(Debug)]
+struct DiscoveryCache {
+    primary: ValidatedCache<TaskbarLease>,
+    secondary: ValidatedCache<TaskbarLease>,
+}
+
+static DISCOVERY_CACHE: Mutex<DiscoveryCache> = Mutex::new(DiscoveryCache {
+    primary: ValidatedCache {
+        entries: Vec::new(),
+    },
+    secondary: ValidatedCache {
+        entries: Vec::new(),
+    },
+});
+
+fn discovery_cache() -> std::sync::MutexGuard<'static, DiscoveryCache> {
+    DISCOVERY_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Drops cached tray discovery so the next lookup observes the current shell
+/// instead of leases from a previous Explorer instance. Call on taskbar
+/// restart / Explorer recovery, display changes and session changes; the
+/// on-use validation remains the safety net for missed invalidation.
+pub fn invalidate_discovery_cache() {
+    let mut cache = discovery_cache();
+    cache.primary.invalidate();
+    cache.secondary.invalidate();
 }
 
 #[cfg(test)]

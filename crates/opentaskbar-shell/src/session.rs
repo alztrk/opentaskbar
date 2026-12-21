@@ -968,6 +968,9 @@ fn reconcile_after_taskbar_created_for(token: u64) -> bool {
         return false;
     }
     let _ = clear_cached_taskbar_identity();
+    // A new Explorer instance means every cached tray HWND may belong to the
+    // previous shell; drop them before the reconcile passes below.
+    native_tray::invalidate_discovery_cache();
     taskbar::clear_appbar_registration();
     let mut succeeded = false;
     for _ in 0..RECONCILE_PASS_COUNT {
@@ -1412,6 +1415,10 @@ fn on_shell_tray_change() {
     if !replacement_active() || runtime().config.dock_hwnd == 0 {
         return;
     }
+    // Any shell tray create/show may be a restarted Explorer or a new
+    // per-monitor taskbar: drop cached discovery before re-reading it. Per-use
+    // validation remains the safety net for events this best-effort hook misses.
+    native_tray::invalidate_discovery_cache();
     let Some(tray) = native_tray::try_acquire() else {
         start_degraded_reconcile("ShellChange");
         return;
