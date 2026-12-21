@@ -977,7 +977,8 @@ pub fn run() -> Result<String, Vec<String>> {
     // The Rust catalog key count is not pinned to a literal: deriving it from
     // en-US keeps adding a locale key a one-file change, while the key-set
     // equality checks below still catch drift between languages.
-    let rust_key_count = catalog_paths(rust_en).len();
+    let english_paths = catalog_paths(rust_en);
+    let rust_key_count = english_paths.len();
     if rust_key_count == 0 {
         failures.push("Rust en-US catalog is empty".to_owned());
     }
@@ -988,15 +989,11 @@ pub fn run() -> Result<String, Vec<String>> {
         let Some(catalog) = rust.get(lang) else {
             continue;
         };
-        let paths: Vec<String> = catalog_paths(catalog)
-            .into_iter()
+        let paths = catalog_paths(catalog);
+        if !paths
+            .iter()
             .map(|(path, _)| path)
-            .collect();
-        if paths
-            != catalog_paths(rust_en)
-                .into_iter()
-                .map(|(path, _)| path)
-                .collect::<Vec<_>>()
+            .eq(english_paths.iter().map(|(path, _)| path))
         {
             failures.push(format!("Rust key set differs for {lang}"));
         }
@@ -1022,9 +1019,9 @@ pub fn run() -> Result<String, Vec<String>> {
                 ));
             }
         }
-        let identical = catalog_paths(rust_en)
-            .into_iter()
-            .filter(|(path, english)| catalog_get(catalog, path) == Some(english))
+        let identical = english_paths
+            .iter()
+            .filter(|(path, english)| catalog_get(catalog, path) == Some(*english))
             .count();
         let Some((_, budget)) = ENGLISH_IDENTICAL_BUDGET
             .iter()
