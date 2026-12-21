@@ -394,17 +394,36 @@ fn learn_markers(
         .collect()
 }
 
-fn marker_counts<'a>(value: &str, markers: &'a [(String, Vec<String>)]) -> Vec<(&'a str, usize)> {
+fn index_markers(markers: &[(String, Vec<String>)]) -> HashMap<&str, Vec<usize>> {
+    let mut index: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (locale, (_, words)) in markers.iter().enumerate() {
+        for word in words {
+            index.entry(word).or_default().push(locale);
+        }
+    }
+    index
+}
+
+fn marker_counts<'a>(
+    value: &str,
+    markers: &'a [(String, Vec<String>)],
+    index: &HashMap<&str, Vec<usize>>,
+) -> Vec<(&'a str, usize)> {
     let value_tokens = tokens(value);
+    let mut counts = vec![0; markers.len()];
+    for (position, token) in value_tokens.iter().enumerate() {
+        if let Some(locales) = index.get(token.as_str())
+            && !value_tokens[..position].contains(token)
+        {
+            for &locale in locales {
+                counts[locale] += 1;
+            }
+        }
+    }
     markers
         .iter()
-        .filter_map(|(locale, words)| {
-            let count = words
-                .iter()
-                .filter(|word| value_tokens.iter().any(|token| token == *word))
-                .count();
-            (count > 0).then_some((locale.as_str(), count))
-        })
+        .zip(counts)
+        .filter_map(|((locale, _), count)| (count > 0).then_some((locale.as_str(), count)))
         .collect()
 }
 
@@ -506,6 +525,7 @@ fn check_language_mix(
     markers: &[(String, Vec<String>)],
     errors: &mut Vec<String>,
 ) -> usize {
+    let marker_index = index_markers(markers);
     let english: HashMap<&str, &str> = english
         .iter()
         .map(|(key, value)| (key.as_str(), value.as_str()))
@@ -523,7 +543,7 @@ fn check_language_mix(
             // locale's distinctive markers. Format strings and product names are allowed.
             if english.get(key.as_str()).is_some_and(|en| value == en)
                 && !is_format_or_term(key, value)
-                && !marker_counts(value, markers)
+                && !marker_counts(value, markers, &marker_index)
                     .iter()
                     .any(|(name, count)| name == locale && *count > 0)
             {
@@ -617,7 +637,7 @@ fn check_language_mix(
             ) {
                 continue;
             }
-            let counts = marker_counts(value, markers);
+            let counts = marker_counts(value, markers, &marker_index);
             let own = counts
                 .iter()
                 .find(|(name, _)| name == locale)
@@ -851,10 +871,31 @@ mod tests {
         let markers = learn_markers(&[("tr-TR".to_owned(), turkish)], &english);
         assert!(markers[0].1.contains(&"ayarlar".to_owned()));
         assert!(
-            marker_counts("Ayarlar ve hava durumu", &markers)
+            marker_counts("Ayarlar ve hava durumu", &markers, &index_markers(&markers))
                 .iter()
                 .any(|(locale, _)| *locale == "tr-TR")
         );
+    }
+
+    #[test]
+    fn marker_counts_preserve_locale_order_and_ignore_repeated_tokens() {
+        let markers = vec![
+            (
+                "tr-TR".to_owned(),
+                vec![
+                    "ayarlar".to_owned(),
+                    "ayarlar".to_owned(),
+                    "hava".to_owned(),
+                ],
+            ),
+            ("other".to_owned(), vec!["hava".to_owned()]),
+        ];
+        let index = index_markers(&markers);
+        assert_eq!(
+            marker_counts("Ayarlar ayarlar hava", &markers, &index),
+            [("tr-TR", 3), ("other", 1)]
+        );
+        assert_eq!(marker_counts("unmatched", &markers, &index), []);
     }
 
     #[test]
