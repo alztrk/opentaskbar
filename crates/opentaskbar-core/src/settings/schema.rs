@@ -1330,9 +1330,41 @@ pub fn backup_manifest_version_supported(manifest: Option<&[u8]>) -> bool {
 }
 
 pub fn read_to_string_with_retry(path: &Path) -> io::Result<String> {
-    if let Ok(metadata) = fs::metadata(path)
-        && metadata.len() > MAX_SETTINGS_FILE_BYTES
+    #[cfg(windows)]
     {
+        const BACKOFF_MS: [u64; 5] = [10, 20, 40, 80, 160];
+        for delay_ms in BACKOFF_MS {
+            match read_capped_to_string(path) {
+                Ok(raw) => return Ok(raw),
+                Err(err) if settings_read_is_transient(&err) => {
+                    std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
+    read_capped_to_string(path)
+}
+
+/// Sharing-violation errors a scanner, indexer or concurrent writer can cause
+/// for a moment; a retry is worthwhile. Anything else is reported immediately.
+#[cfg(windows)]
+fn settings_read_is_transient(err: &io::Error) -> bool {
+    err.kind() == io::ErrorKind::PermissionDenied || matches!(err.raw_os_error(), Some(5 | 32 | 33))
+}
+
+/// Reads a settings-sized file without a separate size check: at most
+/// `MAX_SETTINGS_FILE_BYTES + 1` bytes are pulled in, so a pathological file is
+/// rejected without being fully materialized (the previous pre-stat cost one
+/// extra syscall per read and could still race a growing file).
+fn read_capped_to_string(path: &Path) -> io::Result<String> {
+    use std::io::Read;
+
+    let file = fs::File::open(path)?;
+    let mut raw = Vec::new();
+    file.take(MAX_SETTINGS_FILE_BYTES + 1)
+        .read_to_end(&mut raw)?;
+    if raw.len() as u64 > MAX_SETTINGS_FILE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
@@ -1341,27 +1373,8 @@ pub fn read_to_string_with_retry(path: &Path) -> io::Result<String> {
             ),
         ));
     }
-    #[cfg(windows)]
-    {
-        const BACKOFF_MS: [u64; 5] = [10, 20, 40, 80, 160];
-        for delay_ms in BACKOFF_MS {
-            match fs::read_to_string(path) {
-                Ok(raw) => return Ok(raw),
-                Err(err)
-                    if err.kind() == io::ErrorKind::PermissionDenied
-                        || matches!(err.raw_os_error(), Some(5 | 32 | 33)) =>
-                {
-                    std::thread::sleep(std::time::Duration::from_millis(delay_ms));
-                }
-                Err(err) => return Err(err),
-            }
-        }
-        fs::read_to_string(path)
-    }
-    #[cfg(not(windows))]
-    {
-        fs::read_to_string(path)
-    }
+    String::from_utf8(raw)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.utf8_error()))
 }
 
 /// Loads and validates settings from `path`, retrying transient Windows sharing violations.

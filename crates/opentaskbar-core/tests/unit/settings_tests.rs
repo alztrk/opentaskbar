@@ -3169,3 +3169,23 @@ fn overflow_targets_respect_explicit_modes_and_legacy_settings() {
         .insert("secondary_light_strip".into(), serde_json::json!(false));
     assert!(settings.monitor_accepts_widget_overflow("screen"));
 }
+
+#[test]
+fn settings_read_cap_rejects_oversized_file_without_a_pre_stat() {
+    let dir = temp_dir("cfg-read-cap");
+    let path = dir.join("settings.json");
+    fs::write(&path, vec![b' '; MAX_SETTINGS_FILE_BYTES as usize + 1]).unwrap();
+    let err = read_to_string_with_retry(&path).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    assert!(err.to_string().contains("read cap"), "{err}");
+
+    // Exactly at the cap is still readable; a normal document round-trips.
+    fs::write(&path, vec![b' '; MAX_SETTINGS_FILE_BYTES as usize]).unwrap();
+    assert_eq!(
+        read_to_string_with_retry(&path).unwrap().len() as u64,
+        MAX_SETTINGS_FILE_BYTES
+    );
+    fs::write(&path, "{}").unwrap();
+    assert_eq!(read_to_string_with_retry(&path).unwrap(), "{}");
+    let _ = fs::remove_dir_all(&dir);
+}
