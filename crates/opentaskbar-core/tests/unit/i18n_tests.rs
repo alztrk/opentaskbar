@@ -389,6 +389,9 @@ fn contract_keys_resolve_in_every_catalog() {
 #[test]
 fn catalogs_have_no_cp437_mojibake() {
     for (tag, source) in CATALOG_SOURCES {
+        let source =
+            miniz_oxide::inflate::decompress_to_vec_zlib(source).expect("catalog inflates");
+        let source = String::from_utf8(source).expect("catalog is UTF-8");
         assert!(
             !source
                 .chars()

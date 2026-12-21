@@ -1,7 +1,8 @@
 //! Embedded UI localization catalogs (25 languages, `LanguageCatalog` parity).
 //!
 //! The JSON files live in `crates/opentaskbar-core/locales` and are compiled into
-//! the binary, so no loose resource files are needed at runtime. Lookup order
+//! the binary (deflated by `build.rs`, inflated lazily for the one active locale),
+//! so no loose resource files are needed at runtime. Lookup order
 //! mirrors `LanguageCatalog.Get`: exact culture, a locale alias (script or
 //! region variants that share one catalog), other cultures with the same
 //! two-letter language code, then `en-US`, then the key itself. Product names,
@@ -25,8 +26,8 @@ macro_rules! languages {
         /// BCP 47 tag and native display name, in the order shown by the language picker.
         pub const LANGUAGES: &[(&str, &str)] = &[$(($tag, $name)),+];
 
-        const CATALOG_SOURCES: &[(&str, &str)] =
-            &[$(($tag, include_str!(concat!("../locales/", $tag, ".json")))),+];
+        const CATALOG_SOURCES: &[(&str, &[u8])] =
+            &[$(($tag, include_bytes!(concat!(env!("OUT_DIR"), "/", $tag, ".json.deflate")))),+];
     };
 }
 
@@ -240,7 +241,17 @@ fn catalog_for(culture: &str) -> Option<Arc<Catalog>> {
     let (_, source) = CATALOG_SOURCES
         .iter()
         .find(|(candidate, _)| *candidate == tag)?;
-    let parsed: Catalog = match serde_json::from_str(source) {
+    let source = match miniz_oxide::inflate::decompress_to_vec_zlib(source) {
+        Ok(source) => source,
+        Err(error) => {
+            // A broken catalog must never take down the dock; callers fall back to en-US.
+            if tag == DEFAULT_LANGUAGE {
+                eprintln!("localization: invalid en-US catalog: {error}");
+            }
+            return None;
+        }
+    };
+    let parsed: Catalog = match serde_json::from_slice(&source) {
         Ok(catalog) => catalog,
         Err(error) => {
             // A broken catalog must never take down the dock; callers fall back to en-US.

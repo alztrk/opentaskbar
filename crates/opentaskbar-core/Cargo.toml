@@ -11,9 +11,13 @@ publish = false
 workspace = true
 
 [dependencies]
+miniz_oxide.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 unicode-normalization.workspace = true
+
+[build-dependencies]
+miniz_oxide.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
