@@ -1130,6 +1130,10 @@ impl WidgetRuntime {
                     } else {
                         None
                     },
+                    style: settings.media_chip_style(),
+                    title_width: settings.media_title_width(),
+                    adaptive_bg_enabled: settings.media_adaptive_background_enabled(),
+                    color_intensity: settings.media_color_intensity(),
                 });
                 let title = if has_media {
                     snap.title
@@ -2428,20 +2432,20 @@ impl WidgetRuntime {
         match canonical_widget_id(id) {
             "media" => {
                 let has_media = !self.media_snapshot().title.is_empty();
-                let command = if !has_media {
-                    (rel_x_dips >= (width_dips - 38.0).max(0.0)).then_some(VK_MEDIA_PLAY_PAUSE)
-                } else {
-                    let controls_l = (width_dips - 88.0).max(0.0);
-                    if rel_x_dips >= controls_l && rel_x_dips < controls_l + 26.0 {
-                        Some(VK_MEDIA_PREV_TRACK)
-                    } else if rel_x_dips >= controls_l + 27.0 && rel_x_dips < controls_l + 55.0 {
-                        Some(VK_MEDIA_PLAY_PAUSE)
-                    } else if rel_x_dips >= controls_l + 56.0 && rel_x_dips < controls_l + 82.0 {
-                        Some(VK_MEDIA_NEXT_TRACK)
-                    } else {
-                        None
+                let command = opentaskbar_ui::media_style::media_hit_button(
+                    settings.media_chip_style(),
+                    width_dips,
+                    40.0,
+                    has_media,
+                    rel_x_dips,
+                )
+                .map(|(_, action)| match action {
+                    opentaskbar_ui::media_style::MediaButtonAction::Prev => VK_MEDIA_PREV_TRACK,
+                    opentaskbar_ui::media_style::MediaButtonAction::PlayPause => {
+                        VK_MEDIA_PLAY_PAUSE
                     }
-                };
+                    opentaskbar_ui::media_style::MediaButtonAction::Next => VK_MEDIA_NEXT_TRACK,
+                });
                 match command {
                     Some(vk) => {
                         self.dispatch_media_command(vk);

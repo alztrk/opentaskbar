@@ -138,6 +138,7 @@ fn reset_widget_settings(s: &mut DockSettings, editor: WidgetEditor) {
         }
         "media" => {
             s.reset_media_ambient_settings();
+            s.reset_media_style_settings();
             &[
                 "MediaWaveformEnabled",
                 "MediaLyricsEnabled",
@@ -773,5 +774,18 @@ mod tests {
     fn backdrop_click_yields_to_open_dropdown_before_dismissing_editor() {
         assert!(!should_dismiss_widget_panel_on_backdrop_click(true));
         assert!(should_dismiss_widget_panel_on_backdrop_click(false));
+    }
+
+    #[test]
+    fn reset_media_widget_restores_style_and_title_width_to_original_defaults() {
+        use opentaskbar_core::settings::{MediaChipStyle, MediaTitleWidth};
+        let mut settings = DockSettings::default();
+        settings.set_widget_enabled("media", true);
+        let expected = settings.clone();
+        settings.set_media_chip_style(MediaChipStyle::CoverRing);
+        settings.set_media_title_width(MediaTitleWidth::Wide);
+        settings.set_media_color_intensity(65);
+        reset_widget_settings(&mut settings, WidgetEditor::Widget("media"));
+        assert_eq!(settings, expected);
     }
 }

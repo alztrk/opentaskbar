@@ -1045,6 +1045,20 @@ pub fn catalog(
         ),
         (
             "media",
+            "MediaAppearance",
+            "WidgetMedia",
+            "",
+            "media appearance style layout cover controls ring capsule progress",
+        ),
+        (
+            "media",
+            "MediaTitleWidth",
+            "WidgetMedia",
+            "",
+            "media title width narrow standard wide long track name",
+        ),
+        (
+            "media",
             "MediaAdaptiveBackground",
             "WidgetMedia",
             "",

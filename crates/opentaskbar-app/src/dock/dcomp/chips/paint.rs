@@ -3732,6 +3732,34 @@ impl DcompEngine {
                             draw_card(border_rgb)?;
                         }
                     }
+                    if !is_bare
+                        && hint.style != opentaskbar_core::settings::MediaChipStyle::Original
+                    {
+                        self.paint_media_custom_style(
+                            dc,
+                            &super::media_styles::MediaStylePaintParams {
+                                title,
+                                artist,
+                                position_text,
+                                duration_text,
+                                progress: *progress,
+                                hint: &hint,
+                                width_dips,
+                                height_dips,
+                                card_radius: card_style.radius(height_dips),
+                                is_dark,
+                                active_sub,
+                                pal: &pal,
+                                fmt_11_b_l: &fmt_11_b_l,
+                                fmt_10_l: &fmt_10_l,
+                                fmt_9_l: &fmt_9_l,
+                                tnum_typo: &tnum_typo,
+                                p_brush: &p_brush,
+                                s_brush: &s_brush,
+                            },
+                        )?;
+                        return Ok(());
+                    }
                     let has_timeline_row = !is_bare
                         && hint.has_media
                         && (hint.timeline_status.is_ready() || hint.timeline_status.is_live());

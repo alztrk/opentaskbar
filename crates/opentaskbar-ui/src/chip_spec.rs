@@ -221,6 +221,14 @@ pub struct MediaChipHint {
     pub adaptive_backdrop_active: bool,
     /// Accent RGB derived from album artwork when adaptive background is enabled.
     pub ambient_accent: Option<Rgb>,
+    /// Visual style selected for the Media taskbar chip (`Original` by default).
+    pub style: opentaskbar_core::settings::MediaChipStyle,
+    /// Title width preset for text-bearing styles.
+    pub title_width: opentaskbar_core::settings::MediaTitleWidth,
+    /// Whether adaptive album-art tinting is enabled for static surface washes.
+    pub adaptive_bg_enabled: bool,
+    /// Normalized color intensity (`0..=100`) used by static surface washes.
+    pub color_intensity: u32,
 }
 
 pub static CHIP_FOCUS_IS_BREAK: AtomicBool = AtomicBool::new(false);
@@ -857,7 +865,7 @@ impl WidgetChipSpec {
                 let hint = chip_media_hint();
                 let _ = write!(
                     out,
-                    "Media|{title}|{artist}|{position_text}|{duration_text}|m={}:{}:{}:{:?}:{}:{}:{}:{:?}",
+                    "Media|{title}|{artist}|{position_text}|{duration_text}|m={}:{}:{}:{:?}:{}:{}:{}:{:?}:{}:{}:{}:{}",
                     hint.playing,
                     (hint.progress.clamp(0.0, 1.0) * 200.0).round() as u32,
                     hint.has_media,
@@ -866,6 +874,10 @@ impl WidgetChipSpec {
                     hint.cover_path.as_deref().unwrap_or(""),
                     hint.adaptive_backdrop_active,
                     hint.ambient_accent,
+                    hint.style.as_str(),
+                    hint.title_width.as_str(),
+                    hint.adaptive_bg_enabled,
+                    hint.color_intensity,
                 );
             }
             Self::Prayer { period, .. } => {
@@ -2367,5 +2379,52 @@ mod count_chip_layout_tests {
         .count_chip_width_with(synthetic_measure)
         .unwrap();
         assert!(w_0 < w_50 && w_50 < w_100);
+    }
+
+    #[test]
+    fn media_cache_key_invalidates_on_style_width_and_adaptive_changes() {
+        use opentaskbar_core::settings::{MediaChipStyle, MediaTitleWidth};
+        let spec = WidgetChipSpec::Media {
+            title: "Track".into(),
+            artist: "Artist".into(),
+            position_text: "1:00".into(),
+            duration_text: "3:00".into(),
+            progress: 0.33,
+        };
+        let key_for = |hint: MediaChipHint| {
+            set_chip_media_hint(hint);
+            let mut out = String::new();
+            spec.append_cache_key(&mut out);
+            out
+        };
+        let base = MediaChipHint {
+            has_media: true,
+            playing: true,
+            progress: 0.33,
+            style: MediaChipStyle::Original,
+            title_width: MediaTitleWidth::Standard,
+            adaptive_bg_enabled: true,
+            color_intensity: 100,
+            ..Default::default()
+        };
+        let k_orig = key_for(base.clone());
+        let k_ring = key_for(MediaChipHint {
+            style: MediaChipStyle::CoverRing,
+            ..base.clone()
+        });
+        let k_wide = key_for(MediaChipHint {
+            style: MediaChipStyle::CoverRing,
+            title_width: MediaTitleWidth::Wide,
+            ..base.clone()
+        });
+        let k_intensity = key_for(MediaChipHint {
+            style: MediaChipStyle::CoverRing,
+            title_width: MediaTitleWidth::Wide,
+            color_intensity: 35,
+            ..base
+        });
+        assert_ne!(k_orig, k_ring);
+        assert_ne!(k_ring, k_wide);
+        assert_ne!(k_wide, k_intensity);
     }
 }

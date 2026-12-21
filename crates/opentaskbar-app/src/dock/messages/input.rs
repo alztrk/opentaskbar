@@ -500,18 +500,16 @@ impl DockState {
                 let w = ((rc.2 - rc.0) / fit).max(1.0);
                 match id {
                     "media" => {
-                        let controls_l = w - 88.0;
-                        if rel_x < controls_l {
-                            None
-                        } else if rel_x < controls_l + 26.0 {
-                            Some(0)
-                        } else if rel_x < controls_l + 56.0 {
-                            Some(1)
-                        } else if rel_x < controls_l + 82.0 {
-                            Some(2)
-                        } else {
-                            Some(3)
-                        }
+                        let h = ((rc.3 - rc.1) / fit).max(1.0);
+                        let has_media = !self.widget_runtime.media_snapshot().title.is_empty();
+                        opentaskbar_ui::media_style::media_hit_button(
+                            self.settings.media_chip_style(),
+                            w,
+                            h,
+                            has_media,
+                            rel_x,
+                        )
+                        .map(|(sub, _)| sub)
                     }
                     // Wi-Fi and Bluetooth (each with a picker chevron), Night light and the
                     // Control Center chevron (`5`).
@@ -1398,7 +1396,15 @@ impl DockState {
                 let rel_x = (mx - rc.0) / fit;
                 let width = ((rc.2 - rc.0) / fit).max(1.0);
                 // N6: the Media chip's album art cycles between SMTC sessions.
-                if dynamic_island::media_album_art_hit(wid, rel_x, (rc.3 - rc.1) / fit) {
+                if wid == "media"
+                    && opentaskbar_ui::media_style::media_art_hit(
+                        self.settings.media_chip_style(),
+                        width,
+                        (rc.3 - rc.1) / fit,
+                        !self.widget_runtime.media_snapshot().title.is_empty(),
+                        rel_x,
+                    )
+                {
                     dynamic_island::cycle_media_session_async();
                     self.refresh_widgets_throttled();
                     self.update_visuals();
@@ -1764,6 +1770,11 @@ impl DockState {
 
     /// Starts a seek drag when a press lands on the Media chip's timeline row of a seekable item.
     fn begin_media_scrub(&mut self, rc: (f32, f32, f32, f32), mx: f32, my: f32) -> bool {
+        if !opentaskbar_ui::media_style::media_supports_timeline_scrub(
+            self.settings.media_chip_style(),
+        ) {
+            return false;
+        }
         let axis = layout::axis_for_edge(effective_edge(&self.settings));
         if axis == layout::DockAxis::Vertical {
             return false;

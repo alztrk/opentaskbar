@@ -798,7 +798,8 @@ impl SettingsView {
                     as f32;
                 let intensity_ratio = intensity as f32 / 100.0;
 
-                vec![
+                let mut rows = self.render_media_appearance_controls(t, cx);
+                rows.extend([
                     self.setting_row(
                         Some("MediaAdaptiveBackground"),
                         t,
@@ -1112,12 +1113,14 @@ impl SettingsView {
                             ButtonVariant::Secondary,
                             cx.listener(|this, _, _, cx| {
                                 this.settings.reset_media_ambient_settings();
+                                this.settings.reset_media_style_settings();
                                 this.auto_save(cx);
                             }),
                         ),
                         SettingRowLayout::Inline,
                     ),
-                ]
+                ]);
+                rows
             }
             "audio" => vec![
                 self.setting_row(
