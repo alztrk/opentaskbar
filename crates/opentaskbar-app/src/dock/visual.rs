@@ -1830,6 +1830,13 @@ impl DockState {
         self.refresh_widgets_inner(false)
     }
 
+    /// Animation-timer variant: repaints chips from the current state but leaves the
+    /// heavy telemetry poll to the widget timer, so a 4 Hz media-progress tick cannot
+    /// double the poll rate.
+    pub(crate) fn refresh_widgets_animation(&mut self) -> bool {
+        self.refresh_widgets_inner(false)
+    }
+
     fn refresh_widgets_inner(&mut self, poll: bool) -> bool {
         if dynamic_island::is_modal_flyout_active() {
             return false;
@@ -1854,7 +1861,11 @@ impl DockState {
             // reveal path refreshes widgets immediately, so nothing stale is ever shown.
             let fully_hidden = self.target_hidden && self.hide_motion.value >= 0.98;
             self.widget_runtime.set_remote_fetch_paused(fully_hidden);
-            self.widget_runtime.tick(settings);
+            if poll {
+                self.widget_runtime.tick(settings);
+            } else {
+                self.widget_runtime.tick_animation(settings);
+            }
         }
         // The islands share this runtime: they only re-render what changed.
         if let Some(island) = &mut self.dynamic_island {

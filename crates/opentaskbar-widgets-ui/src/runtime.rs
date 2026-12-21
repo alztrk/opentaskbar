@@ -1447,6 +1447,17 @@ impl WidgetRuntime {
     }
 
     pub fn tick(&mut self, settings: &DockSettings) {
+        self.tick_inner(settings, true);
+    }
+
+    /// Animation-frame variant of [`Self::tick`]: advances timers, chip widths and the
+    /// media timeline, but never runs the heavy telemetry poll. Animation ticks (media
+    /// progress, hover, the battery wave) must not shorten the poll interval.
+    pub fn tick_animation(&mut self, settings: &DockSettings) {
+        self.tick_inner(settings, false);
+    }
+
+    fn tick_inner(&mut self, settings: &DockSettings, heavy: bool) {
         // Requests started from here are scheduled polls, which may wait while offline.
         let _background = opentaskbar_platform::connectivity::background_scope(true);
         self.tick_timers(settings);
@@ -1473,7 +1484,11 @@ impl WidgetRuntime {
         // group below runs only when its own deadline passed, and the dock arms one
         // widget timer for the earliest deadline instead of a fixed 2 s tick.
         self.sync_poll_deadlines(now);
-        let due = if std::mem::take(&mut self.force_poll) {
+        let due = if !heavy {
+            // Animation frames repaint from current state; the heavy poll stays on
+            // the widget timer.
+            PollDue::default()
+        } else if std::mem::take(&mut self.force_poll) {
             PollDue::all()
         } else {
             self.poll_deadlines.due(now)

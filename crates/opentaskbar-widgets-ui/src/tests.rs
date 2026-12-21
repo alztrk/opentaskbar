@@ -1921,6 +1921,20 @@ fn ticks_within_the_poll_ttl_do_not_recompute_settings_derived_widths() {
 }
 
 #[test]
+fn animation_ticks_do_not_advance_the_heavy_poll() {
+    let mut runtime = WidgetRuntime::default();
+    let settings = DockSettings::default();
+    runtime.poll_now();
+    runtime.tick_animation(&settings);
+    assert!(
+        runtime.force_poll,
+        "an animation tick must not consume the forced heavy poll"
+    );
+    runtime.tick(&settings);
+    assert!(!runtime.force_poll, "the widget tick still polls");
+}
+
+#[test]
 fn hidden_dock_pauses_only_decorative_remote_sources() {
     use crate::WidgetRuntime;
     // Connectivity and the hidden flag decide independently; both must allow the fetch.

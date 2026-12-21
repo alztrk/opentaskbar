@@ -1697,7 +1697,7 @@ unsafe extern "system" fn dock_wnd_proc(
             if state.widget_anim_gate_open()
                 && state.widget_anim_wanted()
                 && !state.is_animating()
-                && state.refresh_widgets()
+                && state.refresh_widgets_animation()
             {
                 state.update_visuals();
             }
