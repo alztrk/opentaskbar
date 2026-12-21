@@ -3284,6 +3284,71 @@ fn executable_path_normalization_preserves_extended_path_semantics() {
 }
 
 #[test]
+fn executable_path_normalization_matches_string_building_reference() {
+    // The previous always-allocating implementation, kept as the reference.
+    fn reference(path: &str) -> String {
+        let trimmed = path.trim();
+        let path = if trimmed.is_ascii() {
+            trimmed.to_ascii_lowercase()
+        } else {
+            trimmed.to_lowercase()
+        };
+        let extended_unc = path
+            .strip_prefix(r"\\?\unc\")
+            .or_else(|| path.strip_prefix(r"\??\unc\"));
+        if let Some(rest) = extended_unc {
+            return if extended_path_segments_are_normalizable(rest) {
+                format!(r"\\{rest}")
+            } else {
+                path
+            };
+        }
+        if let Some(rest) = path
+            .strip_prefix(r"\\?\")
+            .or_else(|| path.strip_prefix(r"\??\"))
+        {
+            let is_drive_path =
+                rest.as_bytes().get(1) == Some(&b':') && rest.as_bytes().get(2) == Some(&b'\\');
+            return if is_drive_path && extended_path_segments_are_normalizable(rest) {
+                rest.trim_end_matches('\\').to_owned()
+            } else {
+                path
+            };
+        }
+        path.replace('/', "\\").trim_end_matches('\\').to_owned()
+    }
+
+    for case in [
+        r"C:\Apps\Contoso.exe",
+        r"\\?\C:\Apps\Contoso.exe",
+        r"\??\C:\Apps\Contoso.exe",
+        r"\\?\UNC\server\share\Contoso.exe",
+        r"\??\UNC\server\share\Contoso.exe",
+        r"\\server\share\Contoso.exe",
+        r"C:\Apps.\Contoso.exe",
+        r"\\?\C:\Apps.\Contoso.exe",
+        r"C:/Apps/Contoso.exe",
+        r"C:\Apps\Contoso.exe\\",
+        r"  C:\Apps\Contoso.exe  ",
+        r"C:\Games\Ðrαҡønÿεɭ.exe",
+        r"C:\Apps\İstanbul.exe",
+        "",
+        "   ",
+    ] {
+        assert_eq!(
+            normalized_exe_path(case).as_ref(),
+            reference(case).as_str(),
+            "case {case:?}"
+        );
+    }
+    // The already-normal form is borrowed instead of copied.
+    assert!(matches!(
+        normalized_exe_path(r"c:\apps\contoso.exe"),
+        std::borrow::Cow::Borrowed(r"c:\apps\contoso.exe")
+    ));
+}
+
+#[test]
 fn pinned_app_with_path_prefix_and_aumid_differences_stays_on_one_icon() {
     let app_exe = r"C:\Program Files\Contoso\App.exe";
     let app_pin = PinnedApp {

@@ -343,21 +343,34 @@ pub fn is_frame_host_exe(path: &str) -> bool {
     file.eq_ignore_ascii_case("ApplicationFrameHost.exe")
 }
 
-pub fn normalized_exe_path(path: &str) -> String {
+pub fn normalized_exe_path(path: &str) -> Cow<'_, str> {
     let trimmed = path.trim();
-    let path = if trimmed.is_ascii() {
-        trimmed.to_ascii_lowercase()
+    // Fast path: already lowercase, separator-normalized and unprefixed, so
+    // every step below would be the identity.
+    if !trimmed.chars().any(char::is_uppercase)
+        && !trimmed.contains('/')
+        && !trimmed.ends_with('\\')
+        && !trimmed.starts_with(r"\\?\")
+        && !trimmed.starts_with(r"\??\")
+    {
+        return Cow::Borrowed(trimmed);
+    }
+    let lowered: Cow<'_, str> = if !trimmed.chars().any(char::is_uppercase) {
+        Cow::Borrowed(trimmed)
+    } else if trimmed.is_ascii() {
+        Cow::Owned(trimmed.to_ascii_lowercase())
     } else {
-        trimmed.to_lowercase()
+        Cow::Owned(trimmed.to_lowercase())
     };
+    let path = lowered.as_ref();
     let extended_unc = path
         .strip_prefix(r"\\?\unc\")
         .or_else(|| path.strip_prefix(r"\??\unc\"));
     if let Some(rest) = extended_unc {
         return if extended_path_segments_are_normalizable(rest) {
-            format!(r"\\{rest}")
+            Cow::Owned(format!(r"\\{rest}"))
         } else {
-            path
+            lowered
         };
     }
     if let Some(rest) = path
@@ -367,12 +380,23 @@ pub fn normalized_exe_path(path: &str) -> String {
         let is_drive_path =
             rest.as_bytes().get(1) == Some(&b':') && rest.as_bytes().get(2) == Some(&b'\\');
         return if is_drive_path && extended_path_segments_are_normalizable(rest) {
-            rest.trim_end_matches('\\').to_owned()
+            Cow::Owned(rest.trim_end_matches('\\').to_owned())
         } else {
-            path
+            lowered
         };
     }
-    path.replace('/', "\\").trim_end_matches('\\').to_owned()
+    match lowered {
+        Cow::Borrowed(path) if !path.contains('/') && !path.ends_with('\\') => Cow::Borrowed(path),
+        lowered => {
+            let mut normalized = lowered.into_owned();
+            if normalized.contains('/') {
+                normalized = normalized.replace('/', "\\");
+            }
+            let len = normalized.trim_end_matches('\\').len();
+            normalized.truncate(len);
+            Cow::Owned(normalized)
+        }
+    }
 }
 
 pub fn extended_path_segments_are_normalizable(path: &str) -> bool {
@@ -676,8 +700,9 @@ fn is_chromium_browser_exe(exe: &str) -> bool {
 /// Returns `true` when `aumid` identifies a Chromium-installed PWA
 /// (e.g. `Vivaldi._crx_<id>`, `Chrome._crx_<id>`, `MSEdge._crx_<id>`).
 fn is_chromium_pwa_aumid(aumid: &str) -> bool {
-    let lower = aumid.trim().to_ascii_lowercase();
-    lower.contains("._crx_") || lower.starts_with("crx_")
+    let bytes = aumid.trim().as_bytes();
+    (bytes.len() >= 4 && bytes[..4].eq_ignore_ascii_case(b"crx_"))
+        || bytes.windows(6).any(|w| w.eq_ignore_ascii_case(b"._crx_"))
 }
 
 /// Whether a browser executable pin (`own_aumid`) is allowed to absorb a window
@@ -714,7 +739,11 @@ pub fn running_group_key(win: &RunningWindow, aggregate_by_exe: bool) -> String 
             || is_chromium_browser_exe(&exe)
             || is_chromium_pwa_aumid(aumid))
     {
-        format!("aumid:{}", aumid.to_ascii_lowercase())
+        // Build the key directly instead of lowercasing into a temporary.
+        let mut key = String::with_capacity(6 + aumid.len());
+        key.push_str("aumid:");
+        key.extend(aumid.chars().map(|c| c.to_ascii_lowercase()));
+        key
     } else if frame_host || exe.is_empty() {
         // Unattached ApplicationFrameHost window or elevated/restricted window
         // without an AUMID or readable image path: isolate by HWND so distinct
