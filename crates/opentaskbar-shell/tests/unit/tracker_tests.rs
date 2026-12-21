@@ -130,9 +130,17 @@ fn background_app_lookup_skips_utility_windows_and_finds_a_hidden_app_window() {
     let _qt_tray = HiddenWindow::with_style(0, WS_CAPTION, w!("QTrayIconMessageWindow"));
     let _steam_vgui = steam_vgui_frame();
     assert_eq!(find_app_window(pid), None);
+    // The batched pass sees the same empty answer in one enumeration.
+    assert_eq!(find_app_windows(&[pid]), [0]);
+    assert_eq!(find_app_windows(&[u32::MAX]), [0]);
+    assert_eq!(find_app_windows(&[]), Vec::<usize>::new());
 
     let app = HiddenWindow::new(0, w!("Application window"));
     assert_eq!(find_app_window(pid), Some(app.0 as usize));
+    // One batched pass resolves every requested pid; duplicates agree.
+    let expected = app.0 as usize;
+    assert_eq!(find_app_windows(&[pid, pid]), [expected, expected]);
+    assert_eq!(find_app_windows(&[u32::MAX, pid]), [0, expected]);
 }
 
 #[test]

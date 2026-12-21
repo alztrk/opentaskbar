@@ -1095,23 +1095,29 @@ fn attach_hwnd_fallbacks_with_snapshot(
     windows: &[RunningWindow],
     processes: &mut RunningProcessMap,
 ) {
-    let mut preferred = Vec::with_capacity(apps.len());
     for app in apps.iter_mut() {
         if app.pid == 0 {
             let (pid, _) = processes.resolve_live_pid(&app.exe_path);
             app.pid = pid;
         }
-        if app.hwnd != 0 {
-            preferred.push(0);
-            continue;
-        }
-        preferred.push(if app.pid == 0 {
-            0
-        } else {
-            tracker::find_app_window(app.pid).unwrap_or(0)
-        });
     }
+    let preferred = preferred_app_hwnds(apps);
     apply_hwnd_fallback(apps, windows, &preferred);
+}
+
+/// Pure-lookup wrapper: resolve every row that still lacks an HWND with one
+/// shared enumeration instead of a full window walk per row. Entries that are
+/// already resolved (or have no process) stay zero.
+fn preferred_app_hwnds(apps: &[BackgroundApp]) -> Vec<usize> {
+    let pids: Vec<u32> = apps
+        .iter()
+        .map(|app| if app.hwnd == 0 { app.pid } else { 0 })
+        .collect();
+    let resolved = tracker::find_app_windows(&pids);
+    pids.iter()
+        .zip(resolved)
+        .map(|(&pid, hwnd)| if pid == 0 { 0 } else { hwnd })
+        .collect()
 }
 
 /// Pure: removes stale non-running rows (`pid == 0`) and deduplicates identical
@@ -1478,16 +1484,7 @@ fn enumerate_background_apps_unfiltered(processes: &mut RunningProcessMap) -> Ve
         Vec::new()
     } else {
         let mut apps = build_background_apps_from_live(live, &app_windows, resolve_stable_app_name);
-        let preferred: Vec<usize> = apps
-            .iter()
-            .map(|app| {
-                if app.hwnd != 0 || app.pid == 0 {
-                    0
-                } else {
-                    tracker::find_app_window(app.pid).unwrap_or(0)
-                }
-            })
-            .collect();
+        let preferred = preferred_app_hwnds(&apps);
         apply_hwnd_fallback(&mut apps, &windows, &preferred);
         apps
     };

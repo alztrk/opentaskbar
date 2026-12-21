@@ -1293,9 +1293,26 @@ const STEAM_VGUI_HELPER_CLASS: &str = "vguiPopupWindow";
 
 /// Finds a visible or hidden application window for an already verified process.
 pub fn find_app_window(pid: u32) -> Option<usize> {
-    struct Search {
-        pid: u32,
-        hwnd: Option<usize>,
+    find_app_windows(std::slice::from_ref(&pid))
+        .first()
+        .copied()
+        .filter(|&hwnd| hwnd != 0)
+}
+
+/// Resolves several already verified processes in one enumeration pass instead
+/// of one full `EnumWindows` walk per process.
+///
+/// Each entry matches what [`find_app_window`] returns for that pid alone: the
+/// first visible eligible window, else the first hidden frame window with a
+/// system menu. Unknown pids resolve to `0`.
+pub fn find_app_windows(pids: &[u32]) -> Vec<usize> {
+    if pids.is_empty() {
+        return Vec::new();
+    }
+    struct Search<'a> {
+        wanted: &'a [u32],
+        visible: HashMap<u32, usize>,
+        hidden: HashMap<u32, usize>,
     }
 
     unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -1304,7 +1321,7 @@ pub fn find_app_window(pid: u32) -> Option<usize> {
             let search = &mut *(lparam as *mut Search);
             let mut owner_pid = 0;
             GetWindowThreadProcessId(hwnd, &mut owner_pid);
-            if owner_pid != search.pid
+            if !search.wanted.contains(&owner_pid)
                 || GetWindowTextLengthW(hwnd) == 0
                 || !has_app_window_style(hwnd)
                 || is_cloaked(hwnd)
@@ -1312,26 +1329,38 @@ pub fn find_app_window(pid: u32) -> Option<usize> {
                 return 1;
             }
             if IsWindowVisible(hwnd) != 0 {
-                search.hwnd = Some(hwnd as usize);
-                return 0;
-            }
-            // Hidden fallback: only real frame windows. Framework helper windows
-            // (Qt's `QTrayIconMessageWindow`, GDI+ hook windows, Steam's VGUI
-            // popups) are titled and ownerless too, but showing one surfaces a
-            // blank frame.
-            if GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & WS_SYSMENU != 0
+                // Keep the first visible window: `find_app_window` stops there.
+                search.visible.entry(owner_pid).or_insert(hwnd as usize);
+            } else if GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & WS_SYSMENU != 0
                 && !window_has_class(hwnd, STEAM_VGUI_HELPER_CLASS)
             {
-                search.hwnd.get_or_insert(hwnd as usize);
+                // Hidden fallback: only real frame windows. Framework helper
+                // windows (Qt's `QTrayIconMessageWindow`, GDI+ hook windows,
+                // Steam's VGUI popups) are titled and ownerless too, but
+                // showing one surfaces a blank frame.
+                search.hidden.entry(owner_pid).or_insert(hwnd as usize);
             }
             1
         }
     }
 
-    let mut search = Search { pid, hwnd: None };
+    let mut search = Search {
+        wanted: pids,
+        visible: HashMap::new(),
+        hidden: HashMap::new(),
+    };
     // SAFETY: The local Search outlives every synchronous callback.
     unsafe { EnumWindows(Some(visit), std::ptr::from_mut(&mut search) as LPARAM) };
-    search.hwnd
+    pids.iter()
+        .map(|pid| {
+            search
+                .visible
+                .get(pid)
+                .or_else(|| search.hidden.get(pid))
+                .copied()
+                .unwrap_or(0)
+        })
+        .collect()
 }
 
 const SHELL_FLYOUT_EXES: [&str; 5] = [
