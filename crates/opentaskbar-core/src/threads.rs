@@ -340,14 +340,11 @@ impl WorkerPool {
             std::mem::take(&mut state.handles)
         };
         handles.into_iter().fold(true, |joined, handle| {
-            if handle.is_finished() {
-                // A panic inside a job is already contained by the worker; a
-                // join error here only means the worker's last job panicked.
-                let _joined = handle.join();
-                joined
-            } else {
-                false
-            }
+            // The worker decremented `workers` before its thread finished, so an
+            // immediate `is_finished` check races its exit (observed on slower
+            // CI runners). Wait for the handle with whatever deadline is left.
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            join_with_deadline(handle, remaining) && joined
         })
     }
 }
