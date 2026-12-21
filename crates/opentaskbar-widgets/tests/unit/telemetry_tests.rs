@@ -92,7 +92,7 @@ fn bluetooth_summary_revision_only_tracks_visible_fields() {
 fn network_sampler_distinguishes_unavailable_zero_recovery_and_reset() {
     let mut sampler = NetSpeedSampler::default();
     let start = Instant::now();
-    let reading = |rx, tx| Some((rx, tx, "adapter".to_owned()));
+    let reading = |rx, tx| Some(NetCountersReading::single(rx, tx, "adapter"));
 
     assert_eq!(sampler.apply_sample(None, start), None);
     assert_eq!(sampler.apply_sample(reading(1000, 500), start), None);
@@ -130,13 +130,13 @@ fn network_sampler_distinguishes_unavailable_zero_recovery_and_reset() {
     assert_eq!(sampler.session_rx, None);
 }
 
-fn no_adapter_read() -> Option<(u64, u64, String)> {
+fn no_adapter_read() -> Option<NetCountersReading> {
     panic!("a throttled tick must not read adapter counters")
 }
 
 #[test]
 fn network_sampler_throttles_to_poll_interval_and_divides_by_real_elapsed_time() {
-    let reading = |rx: u64, tx: u64| move || Some((rx, tx, "adapter".to_owned()));
+    let reading = |rx: u64, tx: u64| move || Some(NetCountersReading::single(rx, tx, "adapter"));
     for secs in [1_u64, 2, 3, 5] {
         let interval = Duration::from_secs(secs);
         let start = Instant::now();
@@ -176,7 +176,9 @@ fn network_sampler_absorbs_early_timer_ticks_without_skewing_rate() {
     let interval = Duration::from_secs(1);
     let start = Instant::now();
     let mut sampler = NetSpeedSampler::default();
-    sampler.sample_throttled(interval, start, || Some((0, 0, "a".to_owned())));
+    sampler.sample_throttled(interval, start, || {
+        Some(NetCountersReading::single(0, 0, "a"))
+    });
     // An extra refresh well inside the interval stays cached.
     assert_eq!(
         sampler.sample_throttled(
@@ -189,7 +191,7 @@ fn network_sampler_absorbs_early_timer_ticks_without_skewing_rate() {
     // A 1 s timer firing early still reads, and the rate divides by the real 0.875 s.
     assert_eq!(
         sampler.sample_throttled(interval, start + Duration::from_millis(875), || {
-            Some((875, 1_750, "a".to_owned()))
+            Some(NetCountersReading::single(875, 1_750, "a"))
         }),
         Some((1_000, 2_000))
     );
@@ -200,21 +202,165 @@ fn network_sampler_rebaselines_when_adapter_counters_reset() {
     let interval = Duration::from_secs(2);
     let start = Instant::now();
     let mut sampler = NetSpeedSampler::default();
-    sampler.sample_throttled(interval, start, || Some((5_000, 5_000, "wifi".to_owned())));
-    // Switching to an adapter with smaller counters never yields a wrapped/huge rate.
+    sampler.sample_throttled(interval, start, || {
+        Some(NetCountersReading::single(5_000, 5_000, "wifi"))
+    });
+    // Counter reset on the same LUID never yields a wrapped/huge rate.
     assert_eq!(
         sampler.sample_throttled(interval, start + interval, || {
-            Some((100, 100, "ethernet".to_owned()))
+            Some(NetCountersReading::single(100, 100, "wifi"))
         }),
         None
     );
-    assert_eq!(sampler.adapter_name, "ethernet");
+    assert_eq!(sampler.adapter_name, "wifi");
     assert_eq!(
         sampler.sample_throttled(interval, start + interval * 2, || {
-            Some((4_100, 2_100, "ethernet".to_owned()))
+            Some(NetCountersReading::single(4_100, 2_100, "wifi"))
         }),
         Some((2_000, 1_000))
     );
+}
+
+#[test]
+fn network_sampler_ignores_lifetime_bytes_when_high_counter_adapter_joins_or_switches() {
+    let start = Instant::now();
+    let mut sampler = NetSpeedSampler::default();
+
+    // Baseline on Wi-Fi (LUID 1).
+    let wifi_only = |rx, tx| {
+        Some(NetCountersReading {
+            interfaces: vec![NetInterfaceCounters { luid: 1, rx, tx }],
+            adapter: "Wi-Fi".to_owned(),
+        })
+    };
+    assert_eq!(sampler.apply_sample(wifi_only(10_000, 5_000), start), None);
+
+    // High-counter Ethernet (LUID 2, 50 GB lifetime rx / 10 GB lifetime tx) comes up
+    // alongside Wi-Fi. Only Wi-Fi's delta (+2000 rx, +1000 tx over 2 s) is counted;
+    // Ethernet's lifetime bytes establish a baseline without spiking rate or session total.
+    let both = NetCountersReading {
+        interfaces: vec![
+            NetInterfaceCounters {
+                luid: 1,
+                rx: 12_000,
+                tx: 6_000,
+            },
+            NetInterfaceCounters {
+                luid: 2,
+                rx: 50_000_000_000,
+                tx: 10_000_000_000,
+            },
+        ],
+        adapter: "Ethernet".to_owned(),
+    };
+    assert_eq!(
+        sampler.apply_sample(Some(both), start + Duration::from_secs(2)),
+        Some((1_000, 500))
+    );
+    assert_eq!(sampler.session_rx, Some(2_000));
+    assert_eq!(sampler.session_tx, Some(1_000));
+
+    // Next tick: both LUIDs contribute their real deltas.
+    let both_next = NetCountersReading {
+        interfaces: vec![
+            NetInterfaceCounters {
+                luid: 1,
+                rx: 13_000,
+                tx: 6_500,
+            },
+            NetInterfaceCounters {
+                luid: 2,
+                rx: 50_000_003_000,
+                tx: 10_000_001_500,
+            },
+        ],
+        adapter: "Ethernet".to_owned(),
+    };
+    assert_eq!(
+        sampler.apply_sample(Some(both_next), start + Duration::from_secs(4)),
+        Some((2_000, 1_000))
+    );
+    assert_eq!(sampler.session_rx, Some(6_000));
+    assert_eq!(sampler.session_tx, Some(3_000));
+
+    // Complete switch to a brand-new high-counter VPN/USB NIC (LUID 3, 80 GB lifetime):
+    // re-baselines cleanly with None (no spike, session total preserved), then counts delta.
+    let usb_only = |rx, tx| {
+        Some(NetCountersReading {
+            interfaces: vec![NetInterfaceCounters { luid: 3, rx, tx }],
+            adapter: "USB Ethernet".to_owned(),
+        })
+    };
+    assert_eq!(
+        sampler.apply_sample(
+            usb_only(80_000_000_000, 20_000_000_000),
+            start + Duration::from_secs(6)
+        ),
+        None
+    );
+    assert_eq!(sampler.adapter_name, "USB Ethernet");
+    assert_eq!(sampler.session_rx, Some(6_000));
+    assert_eq!(
+        sampler.apply_sample(
+            usb_only(80_000_004_000, 20_000_002_000),
+            start + Duration::from_secs(8)
+        ),
+        Some((2_000, 1_000))
+    );
+    assert_eq!(sampler.session_rx, Some(10_000));
+    assert_eq!(sampler.session_tx, Some(5_000));
+}
+
+#[test]
+fn network_sampler_shared_across_docks_reads_once_per_interval() {
+    let shared = Arc::new(Mutex::new(NetSpeedSampler::default()));
+    let interval = Duration::from_secs(3);
+    let start = Instant::now();
+    let mut reads = 0usize;
+
+    // Dock A establishes baseline.
+    {
+        let mut guard = shared.lock().unwrap();
+        let res = guard.sample_throttled(interval, start, || {
+            reads += 1;
+            Some(NetCountersReading::single(1_000, 500, "Wi-Fi"))
+        });
+        assert_eq!(res, None);
+        assert_eq!(guard.sample_generation, 1);
+    }
+    // Dock B ticks 100 ms later: reuses cache without querying OS.
+    {
+        let mut guard = shared.lock().unwrap();
+        let res = guard.sample_throttled(
+            interval,
+            start + Duration::from_millis(100),
+            no_adapter_read,
+        );
+        assert_eq!(res, None);
+        assert_eq!(guard.sample_generation, 1);
+    }
+    // Dock A ticks at 3 s: reads once, computes rate.
+    {
+        let mut guard = shared.lock().unwrap();
+        let res = guard.sample_throttled(interval, start + interval, || {
+            reads += 1;
+            Some(NetCountersReading::single(10_000, 3_500, "Wi-Fi"))
+        });
+        assert_eq!(res, Some((3_000, 1_000)));
+        assert_eq!(guard.sample_generation, 2);
+    }
+    // Dock B ticks 250 ms later: receives same cached reading and same generation.
+    {
+        let mut guard = shared.lock().unwrap();
+        let res = guard.sample_throttled(
+            interval,
+            start + interval + Duration::from_millis(250),
+            no_adapter_read,
+        );
+        assert_eq!(res, Some((3_000, 1_000)));
+        assert_eq!(guard.sample_generation, 2);
+    }
+    assert_eq!(reads, 2);
 }
 
 fn bt_row(id: &str, percent: u32) -> BluetoothBatteryDevice {

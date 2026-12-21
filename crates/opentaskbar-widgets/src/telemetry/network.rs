@@ -10,10 +10,37 @@ pub enum MediaCommand {
 
 // --- Network Speed ---
 
+/// One adapter's cumulative octet counters, keyed by its stable `InterfaceLuid`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NetInterfaceCounters {
+    pub luid: u64,
+    pub rx: u64,
+    pub tx: u64,
+}
+
+/// A single `GetIfTable2` pass: the counted interfaces and the busiest adapter's alias.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NetCountersReading {
+    pub interfaces: Vec<NetInterfaceCounters>,
+    pub adapter: String,
+}
+
+impl NetCountersReading {
+    /// Single-interface reading (LUID 0), handy for tests and simple callers.
+    #[must_use]
+    pub fn single(rx: u64, tx: u64, adapter: impl Into<String>) -> Self {
+        Self {
+            interfaces: vec![NetInterfaceCounters { luid: 0, rx, tx }],
+            adapter: adapter.into(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct NetSpeedSampler {
-    pub(crate) prev_rx: u64,
-    pub(crate) prev_tx: u64,
+    /// Previous counters per interface; a speed is the sum of per-LUID deltas, so an
+    /// adapter appearing, disappearing or resetting never injects its lifetime total.
+    pub(crate) prev: Vec<NetInterfaceCounters>,
     pub(crate) prev_at: Option<Instant>,
     /// Last time a real adapter read was attempted (shared-cache throttle).
     last_attempt: Option<Instant>,
@@ -35,21 +62,21 @@ const SAMPLE_INTERVAL_SLACK: Duration = Duration::from_millis(150);
 
 impl NetSpeedSampler {
     pub fn sample(&mut self) -> Option<(u64, u64)> {
-        self.apply_sample(read_total_net_bytes(), Instant::now())
+        self.apply_sample(read_net_counters(), Instant::now())
     }
 
     /// Samples at most once per `min_interval`; repeated calls in between reuse the
     /// last readings. Two dock runtimes sharing one sampler therefore read the
     /// adapter once per interval instead of once per dock tick.
     pub fn sample_shared(&mut self, min_interval: Duration) -> Option<(u64, u64)> {
-        self.sample_throttled(min_interval, Instant::now(), read_total_net_bytes)
+        self.sample_throttled(min_interval, Instant::now(), read_net_counters)
     }
 
     pub(crate) fn sample_throttled(
         &mut self,
         min_interval: Duration,
         now: Instant,
-        read: impl FnOnce() -> Option<(u64, u64, String)>,
+        read: impl FnOnce() -> Option<NetCountersReading>,
     ) -> Option<(u64, u64)> {
         if self.last_attempt.is_some_and(|at| {
             now.saturating_duration_since(at) + SAMPLE_INTERVAL_SLACK < min_interval
@@ -67,45 +94,63 @@ impl NetSpeedSampler {
 
     pub(crate) fn apply_sample(
         &mut self,
-        sample: Option<(u64, u64, String)>,
+        sample: Option<NetCountersReading>,
         now: Instant,
     ) -> Option<(u64, u64)> {
         self.sample_generation = self.sample_generation.wrapping_add(1);
-        let Some((rx, tx, adapter)) = sample else {
+        let Some(NetCountersReading {
+            interfaces,
+            adapter,
+        }) = sample
+        else {
+            // Keep the per-LUID baseline: the next real read measures across the gap.
             self.rx_bps = None;
             self.tx_bps = None;
             self.adapter_name.clear();
             return None;
         };
         self.adapter_name = adapter;
-        let result = if let Some(prev) = self.prev_at
-            && rx >= self.prev_rx
-            && tx >= self.prev_tx
-        {
-            let dt = now.duration_since(prev).as_secs_f64().max(0.2);
-            let drx = rx - self.prev_rx;
-            let dtx = tx - self.prev_tx;
-            let current = ((drx as f64 / dt) as u64, (dtx as f64 / dt) as u64);
-            if !self.session_incomplete {
-                self.session_rx = Some(self.session_rx.unwrap_or(0).saturating_add(drx));
-                self.session_tx = Some(self.session_tx.unwrap_or(0).saturating_add(dtx));
+        let result = self.prev_at.and_then(|prev_at| {
+            // Only interfaces seen last time with non-decreasing counters contribute.
+            // New interfaces start a baseline; reset ones re-baseline without a delta.
+            let mut drx = 0u64;
+            let mut dtx = 0u64;
+            let mut matched = false;
+            let mut counter_reset = false;
+            for cur in &interfaces {
+                if let Some(old) = self.prev.iter().find(|old| old.luid == cur.luid) {
+                    if cur.rx >= old.rx && cur.tx >= old.tx {
+                        matched = true;
+                        drx = drx.saturating_add(cur.rx - old.rx);
+                        dtx = dtx.saturating_add(cur.tx - old.tx);
+                    } else {
+                        counter_reset = true;
+                    }
+                }
             }
-            Some(current)
-        } else {
-            if self.prev_at.is_some() {
+            if counter_reset {
                 self.session_incomplete = true;
                 self.session_rx = None;
                 self.session_tx = None;
             }
-            None
-        };
-        (self.prev_rx, self.prev_tx, self.prev_at) = (rx, tx, Some(now));
+            matched.then(|| {
+                let dt = now.duration_since(prev_at).as_secs_f64().max(0.2);
+                if !self.session_incomplete {
+                    self.session_rx = Some(self.session_rx.unwrap_or(0).saturating_add(drx));
+                    self.session_tx = Some(self.session_tx.unwrap_or(0).saturating_add(dtx));
+                }
+                ((drx as f64 / dt) as u64, (dtx as f64 / dt) as u64)
+            })
+        });
+        self.prev = interfaces;
+        self.prev_at = Some(now);
         (self.rx_bps, self.tx_bps) = result.map_or((None, None), |(rx, tx)| (Some(rx), Some(tx)));
         result
     }
 }
 
-pub fn read_total_net_bytes() -> Option<(u64, u64, String)> {
+/// Reads per-LUID cumulative octet counters in a single `GetIfTable2` call.
+pub fn read_net_counters() -> Option<NetCountersReading> {
     let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
     unsafe {
         if GetIfTable2(&mut table) != 0 || table.is_null() {
@@ -133,17 +178,13 @@ pub fn read_total_net_bytes() -> Option<(u64, u64, String)> {
         // Prefer physical hardware, non-filter interfaces so WFP/NDIS filter layers do not
         // double-count every packet. Fall back to non-filter non-loopback interfaces when a
         // VM/VPN-only host has no hardware NIC marked `HardwareInterface`.
-        let mut hw_rx = 0u64;
-        let mut hw_tx = 0u64;
+        let mut hw_ifaces = Vec::new();
         let mut hw_best_traffic = 0u64;
         let mut hw_best_name = String::new();
-        let mut hw_count = 0usize;
 
-        let mut fb_rx = 0u64;
-        let mut fb_tx = 0u64;
+        let mut fb_ifaces = Vec::new();
         let mut fb_best_traffic = 0u64;
         let mut fb_best_name = String::new();
-        let mut fb_count = 0usize;
 
         for r in rows {
             if r.OperStatus != IfOperStatusUp || r.Type == 24 || r.Type == 131 {
@@ -155,11 +196,14 @@ pub fn read_total_net_bytes() -> Option<(u64, u64, String)> {
             if is_filter {
                 continue;
             }
+            let entry = NetInterfaceCounters {
+                luid: r.InterfaceLuid.Value,
+                rx: r.InOctets,
+                tx: r.OutOctets,
+            };
             let total = r.InOctets.saturating_add(r.OutOctets);
             if is_hardware {
-                hw_count += 1;
-                hw_rx = hw_rx.saturating_add(r.InOctets);
-                hw_tx = hw_tx.saturating_add(r.OutOctets);
+                hw_ifaces.push(entry);
                 if total >= hw_best_traffic {
                     hw_best_traffic = total;
                     let alias = alias_of(r);
@@ -168,9 +212,7 @@ pub fn read_total_net_bytes() -> Option<(u64, u64, String)> {
                     }
                 }
             } else {
-                fb_count += 1;
-                fb_rx = fb_rx.saturating_add(r.InOctets);
-                fb_tx = fb_tx.saturating_add(r.OutOctets);
+                fb_ifaces.push(entry);
                 if total >= fb_best_traffic {
                     fb_best_traffic = total;
                     let alias = alias_of(r);
@@ -181,14 +223,29 @@ pub fn read_total_net_bytes() -> Option<(u64, u64, String)> {
             }
         }
         FreeMibTable(table.cast());
-        if hw_count > 0 {
-            Some((hw_rx, hw_tx, hw_best_name))
-        } else if fb_count > 0 {
-            Some((fb_rx, fb_tx, fb_best_name))
+        if !hw_ifaces.is_empty() {
+            Some(NetCountersReading {
+                interfaces: hw_ifaces,
+                adapter: hw_best_name,
+            })
+        } else if !fb_ifaces.is_empty() {
+            Some(NetCountersReading {
+                interfaces: fb_ifaces,
+                adapter: fb_best_name,
+            })
         } else {
             None
         }
     }
+}
+
+/// Sums the counted interfaces' totals (kept for callers that only need aggregate bytes).
+pub fn read_total_net_bytes() -> Option<(u64, u64, String)> {
+    let reading = read_net_counters()?;
+    let (rx, tx) = reading.interfaces.iter().fold((0u64, 0u64), |(rx, tx), i| {
+        (rx.saturating_add(i.rx), tx.saturating_add(i.tx))
+    });
+    Some((rx, tx, reading.adapter))
 }
 
 pub fn format_speed(bps: u64) -> String {
