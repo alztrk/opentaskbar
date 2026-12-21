@@ -179,6 +179,7 @@ impl NetSpeedSampler {
         };
         let result = guard.apply_worker_sample(totals, at, now);
         mirror_fields(self, &guard);
+        drop(guard);
         result
     }
 
