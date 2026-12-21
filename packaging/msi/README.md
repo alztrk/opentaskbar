@@ -6,6 +6,11 @@ language transform per file in `localization/`, embeds them in `_Storages`, and
 updates the summary language template. `cargo xtask gate msi` re-validates the
 finished package.
 
+The language builds and transforms run with up to four workers after the base
+package is built. Each transform uses its own intermediate directory because
+WiX exports fixed-name files while reading MSI databases. All workers finish
+before the base package is validated and the transforms are embedded.
+
 The package uses UTF-8 (code page 65001) for the base and all language
 transforms so localized strings remain representable in the same database.
 WiX UI strings use the requested culture when the WiX extension supplies it.
