@@ -204,7 +204,7 @@ Supported cultures: `ar`, `bg-BG`, `de-DE`, `en-US`, `es-ES`, `fr-FR`, `hi-IN`, 
 `it-IT`, `ja-JP`, `ko-KR`, `nl-NL`, `pl-PL`, `pt-BR`, `ru-RU`, `si-LK`, `sr-Cyrl-RS`,
 `sr-Latn-RS`, `sv-SE`, `ta-LK`, `tr-TR`, `uk-UA`, `yue-Hant-HK`, `zh-CN`, `zh-TW`. Each catalog
 is a BCP 47 culture tag with stable JSON keys; the 25 catalogs are embedded from
-`crates/opentaskbar-core/locales/*.json` (1968 keys each) through `opentaskbar_core::i18n`
+`crates/opentaskbar-core/locales/*.json` (1979 keys each) through `opentaskbar_core::i18n`
 (`t`, `tr`, `t_fmt`, `keys`, `key_count`). Lookup order: exact culture → alias → same
 two-letter language → `en-US` → the key name itself. A missing key returns the key name and is
 not a build error.
@@ -213,7 +213,7 @@ not a build error.
 
 | Family | Location | Keys per catalog |
 | :--- | :--- | :--- |
-| Rust UI catalogs | `crates/opentaskbar-core/locales/*.json` | **1968** |
+| Rust UI catalogs | `crates/opentaskbar-core/locales/*.json` | **1979** |
 
 All 25 catalogs must have identical key sets. The catalogs carry the full feature key set
 (Dynamic Island, calendar/fonts, widget features, UI localization, window picker/magnification,
