@@ -1819,6 +1819,18 @@ impl DockState {
     }
 
     pub(crate) fn refresh_widgets(&mut self) -> bool {
+        self.refresh_widgets_inner(true)
+    }
+
+    /// Hover/click repaint: rebuilds chips and strip geometry but leaves
+    /// telemetry polling to the `TIMER_WIDGETS` timer. Interaction paths run at
+    /// the 120 ms throttle, so repeating the whole poll there multiplied its
+    /// cost; nothing a hover or click changes needs a fresh poll.
+    pub(crate) fn refresh_widgets_interaction(&mut self) -> bool {
+        self.refresh_widgets_inner(false)
+    }
+
+    fn refresh_widgets_inner(&mut self, poll: bool) -> bool {
         if dynamic_island::is_modal_flyout_active() {
             return false;
         }
@@ -1831,7 +1843,9 @@ impl DockState {
         }
         let structure_changed = !ordering && self.sync_widget_visuals();
         // A dock without widgets leaves telemetry polling to the main dock.
-        if self.polls_widget_telemetry() {
+        // A dock without widgets leaves telemetry polling to the main dock, and an
+        // interaction repaint leaves it to the `TIMER_WIDGETS` timer.
+        if poll && self.polls_widget_telemetry() {
             let settings = self
                 .overflow_runtime_settings
                 .as_ref()
@@ -1916,7 +1930,7 @@ impl DockState {
             return false;
         }
         self.last_widget_refresh = Some(now);
-        self.refresh_widgets()
+        self.refresh_widgets_interaction()
     }
 }
 

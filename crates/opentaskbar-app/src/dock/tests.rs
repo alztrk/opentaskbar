@@ -2362,7 +2362,7 @@ fn settings_reload_syncs_widget_and_stack_visuals_before_sizing() {
         !body.contains("self.scroll_offset = 0.0"),
         "reload must preserve & clamp scroll position instead of snapping back to 0"
     );
-    let refresh = code.find("fn refresh_widgets(").expect("refresh");
+    let refresh = code.find("fn refresh_widgets_inner(").expect("refresh");
     let refresh_body = &code[refresh..];
     let refresh_body =
         &refresh_body[..refresh_body.find("\n    fn ").unwrap_or(refresh_body.len())];
@@ -2384,7 +2384,7 @@ fn settings_reload_syncs_widget_and_stack_visuals_before_sizing() {
 #[test]
 fn widget_refresh_builds_each_chip_spec_once() {
     let code = dock_production_sources();
-    let refresh = code.find("fn refresh_widgets(").expect("refresh");
+    let refresh = code.find("fn refresh_widgets_inner(").expect("refresh");
     let body = &code[refresh..];
     let body = &body[..body.find("\n    fn ").unwrap_or(body.len())];
     let pass = body
@@ -5523,12 +5523,39 @@ fn settings_reload_resets_session_max_scale_to_uncapped() {
 #[test]
 fn widget_less_docks_gate_telemetry_ticks_and_quota_alerts() {
     let src = dock_production_sources();
-    assert!(src.contains("if self.polls_widget_telemetry() {"));
+    assert!(src.contains("if poll && self.polls_widget_telemetry() {"));
     assert!(src.contains("!self.renders_no_widgets() || self.overflow_runtime_settings.is_some()"));
     assert!(src.contains("self.widget_runtime.tick(settings);"));
     assert!(src.contains("!self.renders_no_widgets() && self.check_ai_quota_resets()"));
     assert!(src.contains("self.evict_expired_genie_snapshots(Instant::now());"));
     assert!(src.contains("self.release_genie_snapshots_if_disabled();"));
+}
+
+#[test]
+fn interaction_widget_refresh_repaints_without_polling_telemetry() {
+    // WIDGET-14: hover/click requests are coalesced by the 120 ms throttle, so
+    // they must only rebuild chips and geometry; `TIMER_WIDGETS` keeps driving
+    // the telemetry poll.
+    let src = include_str!("visual.rs");
+    let throttled = src
+        .split("pub(crate) fn refresh_widgets_throttled")
+        .nth(1)
+        .expect("throttled refresh exists");
+    assert!(throttled.contains("self.refresh_widgets_interaction()"));
+    let interaction = src
+        .split("pub(crate) fn refresh_widgets_interaction")
+        .nth(1)
+        .and_then(|rest| rest.split("fn refresh_widgets_inner").next())
+        .expect("interaction refresh exists");
+    assert!(interaction.contains("self.refresh_widgets_inner(false)"));
+    let inner = src
+        .split("fn refresh_widgets_inner")
+        .nth(1)
+        .expect("shared refresh exists");
+    assert!(
+        inner.contains("if poll && self.polls_widget_telemetry()"),
+        "the telemetry poll must be conditional on the refresh origin"
+    );
 }
 
 fn flicker_window(hwnd: usize, exe: &str) -> RunningWindow {
