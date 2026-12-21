@@ -3,8 +3,8 @@ use std::path::PathBuf;
 
 use opentaskbar_core::i18n as loc;
 use opentaskbar_core::local_widget_data::{
-    ClipboardEntryContent, ClipboardHistoryEntry, LocalWidgetData, QuickNote, QuickNoteDraft,
-    TodoTask, load_from, update_from,
+    ClipboardEntryContent, ClipboardHistoryEntry, DataFileStamp, LocalWidgetData, QuickNote,
+    QuickNoteDraft, TodoTask, load_with_stamp, update_from,
 };
 
 use opentaskbar_ui::flyout::{BarTone, ClipboardItemKind, FlyoutBlock, FlyoutButton, FlyoutSpec};
@@ -61,7 +61,12 @@ pub const CLIPBOARD_ACTION_STRIDE: u32 = 1_000;
 enum StoreState {
     #[default]
     NotLoaded,
-    Ready(LocalWidgetData),
+    // Boxed so the enum stays small next to the unit variants (clippy::large_enum_variant);
+    // the store holds exactly one of these for the process lifetime.
+    Ready {
+        data: Box<LocalWidgetData>,
+        stamp: Option<DataFileStamp>,
+    },
     Failed,
 }
 
@@ -100,21 +105,26 @@ impl LocalWidgetStore {
     /// The dock keeps this store behind one mutex; returning the parsed
     /// outcome lets the caller publish it under that mutex
     /// ([`Self::publish_load`]) instead of holding it across the file read.
-    pub fn prepare_load(&self) -> Option<io::Result<LocalWidgetData>> {
+    pub fn prepare_load(&self) -> Option<io::Result<(LocalWidgetData, Option<DataFileStamp>)>> {
         if !matches!(self.state, StoreState::NotLoaded) {
             return None;
         }
-        Some(load_from(&self.path))
+        Some(load_with_stamp(&self.path))
     }
 
     /// Publishes a [`Self::prepare_load`] outcome if no writer loaded the
     /// store while the read ran: a newer state always wins.
-    pub fn publish_load(&mut self, outcome: io::Result<LocalWidgetData>) {
+    pub fn publish_load(&mut self, outcome: io::Result<(LocalWidgetData, Option<DataFileStamp>)>) {
         if !matches!(self.state, StoreState::NotLoaded) {
             return;
         }
         match outcome {
-            Ok(data) => self.state = StoreState::Ready(data),
+            Ok((data, stamp)) => {
+                self.state = StoreState::Ready {
+                    data: Box::new(data),
+                    stamp,
+                };
+            }
             Err(error) => {
                 log_store_failure("load", &error);
                 self.state = StoreState::Failed;
@@ -133,7 +143,7 @@ impl LocalWidgetStore {
 
     pub fn data(&self) -> Option<&LocalWidgetData> {
         match &self.state {
-            StoreState::Ready(data) => Some(data),
+            StoreState::Ready { data, .. } => Some(data.as_ref()),
             StoreState::NotLoaded | StoreState::Failed => None,
         }
     }
@@ -146,33 +156,39 @@ impl LocalWidgetStore {
         &mut self,
         update: impl FnOnce(&mut LocalWidgetData) -> io::Result<T>,
     ) -> io::Result<T> {
-        if matches!(self.state, StoreState::Failed) {
-            return Err(io::Error::other("local widget data is unavailable"));
-        }
+        let Self { path, state } = self;
         // Load-modify-save under the core cross-process write lock
         // (`update_from`): a snapshot held in memory must never overwrite a
-        // record another window persisted after it was loaded. The closure
-        // hands back the persisted copy so the in-memory state is published
-        // only after the write succeeds.
+        // record another window persisted after it was loaded. The edit is
+        // applied to the cached snapshot, which is only published as-is after
+        // the write succeeded; a failed edit or save restores it from disk.
         let edit_failed = std::cell::Cell::new(false);
-        let outcome = update_from(&self.path, |data| match update(data) {
-            Ok(result) => Ok((result, data.clone())),
-            Err(error) => {
-                edit_failed.set(true);
-                Err(error)
-            }
-        });
-        let (result, persisted) = match outcome {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                if !edit_failed.get() {
-                    log_store_failure("save", &error);
+        let outcome = match state {
+            StoreState::Failed => return Err(io::Error::other("local widget data is unavailable")),
+            StoreState::Ready { data, stamp } => update_from(path, data.as_mut(), stamp, |data| {
+                update(data).inspect_err(|_| edit_failed.set(true))
+            }),
+            StoreState::NotLoaded => {
+                let mut data = LocalWidgetData::default();
+                let mut stamp = None;
+                let outcome = update_from(path, &mut data, &mut stamp, |data| {
+                    update(data).inspect_err(|_| edit_failed.set(true))
+                });
+                if outcome.is_ok() {
+                    *state = StoreState::Ready {
+                        data: Box::new(data),
+                        stamp,
+                    };
                 }
-                return Err(error);
+                outcome
             }
         };
-        self.state = StoreState::Ready(persisted);
-        Ok(result)
+        if let Err(error) = &outcome
+            && !edit_failed.get()
+        {
+            log_store_failure("save", error);
+        }
+        outcome
     }
 }
 

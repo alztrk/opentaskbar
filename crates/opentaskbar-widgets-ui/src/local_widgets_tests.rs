@@ -1,4 +1,5 @@
 use super::*;
+use opentaskbar_core::local_widget_data::load_from;
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
 
