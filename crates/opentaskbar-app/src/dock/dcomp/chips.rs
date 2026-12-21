@@ -4,6 +4,7 @@ mod geometry;
 mod ghost;
 mod helpers;
 mod net_speed;
+mod opencode;
 mod paint;
 mod productivity;
 mod text;

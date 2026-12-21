@@ -608,47 +608,7 @@ impl WidgetRuntime {
                     }
                 }
                 "aiusage_opencode" => {
-                    let order_labels = match ring {
-                        AiUsageRing::Weekly => ["7d", "30d", "5h"],
-                        AiUsageRing::Session | AiUsageRing::Highest | AiUsageRing::Unknown => {
-                            ["5h", "7d", "30d"]
-                        }
-                    };
-                    let mut cols: Vec<(String, String, Option<f32>, Rgb, String)> = order_labels
-                        .into_iter()
-                        .map(|lbl| {
-                            if let Some(w) = snap.windows.iter().find(|w| w.label == lbl) {
-                                let col = bar_accent(w.used);
-                                (
-                                    lbl.to_owned(),
-                                    format_percent(
-                                        (opentaskbar_design::remaining_quota_ratio(w.used) * 100.0)
-                                            .round() as u32,
-                                    ),
-                                    Some(w.used),
-                                    col,
-                                    w.reset_text.clone(),
-                                )
-                            } else {
-                                (
-                                    lbl.to_owned(),
-                                    "—".to_owned(),
-                                    None,
-                                    pal.text_secondary,
-                                    "—".to_owned(),
-                                )
-                            }
-                        })
-                        .collect();
-                    if ring == AiUsageRing::Highest {
-                        cols.sort_by(|a, b| match (a.2, b.2) {
-                            (Some(a), Some(b)) => b.total_cmp(&a),
-                            (Some(_), None) => std::cmp::Ordering::Less,
-                            (None, Some(_)) => std::cmp::Ordering::Greater,
-                            (None, None) => std::cmp::Ordering::Equal,
-                        });
-                    }
-                    WidgetChipSpec::AiOpenCode { columns: cols }
+                    crate::opencode::build_opencode_chip_spec(&snap, settings, &pal)
                 }
                 "aiusage_copilot" => {
                     let brand = ai_provider_color_for_theme("aiusage_copilot", is_dark);
