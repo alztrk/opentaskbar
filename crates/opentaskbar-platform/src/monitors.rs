@@ -1566,20 +1566,26 @@ pub fn migrate_monitor_bindings(settings: &mut DockSettings, monitors: &[Monitor
 
 /// Persist migration only against a readable configuration, so a failed
 /// identity query or an unreadable file cannot erase saved preferences.
-pub fn migrate_saved_monitor_bindings(path: &std::path::Path, monitors: &[MonitorInfo]) {
+/// Returns whether the file was rewritten.
+pub fn migrate_saved_monitor_bindings(path: &std::path::Path, monitors: &[MonitorInfo]) -> bool {
     let result = opentaskbar_core::settings::update_settings(path, |latest| {
         let Ok(mut settings) = latest else {
             return Ok(None);
         };
         Ok(migrate_monitor_bindings(&mut settings, monitors).then_some(settings))
     });
-    if let Err(error) = result {
-        opentaskbar_core::log::warn(format!("Could not migrate monitor bindings: {error}"));
+    match result {
+        Ok(written) => written.is_some(),
+        Err(error) => {
+            opentaskbar_core::log::warn(format!("Could not migrate monitor bindings: {error}"));
+            false
+        }
     }
 }
 
 /// Only acquire the settings write lock if this already-loaded snapshot has
 /// migratable references. The persistence step still re-reads under the lock.
+/// Returns whether the file was rewritten, so callers only reload when it was.
 pub fn migrate_reloaded_monitor_bindings(
     path: &std::path::Path,
     loaded: &mut DockSettings,
@@ -1588,8 +1594,7 @@ pub fn migrate_reloaded_monitor_bindings(
     if !migrate_monitor_bindings(loaded, monitors) {
         return false;
     }
-    migrate_saved_monitor_bindings(path, monitors);
-    true
+    migrate_saved_monitor_bindings(path, monitors)
 }
 
 /// Resolves the index of the user's chosen main dock monitor in `all_monitors`.

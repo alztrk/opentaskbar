@@ -307,11 +307,14 @@ pub fn run_settings_window() {
         opentaskbar_core::log::info("Settings: instance acquisition declined");
         return;
     };
-    opentaskbar_platform::monitors::migrate_saved_monitor_bindings(
+    let mut startup = settings::load_with_recovery(&settings::settings_path());
+    // Migrate the loaded snapshot first: only legacy bindings take the write
+    // lock and re-read the file.
+    opentaskbar_platform::monitors::migrate_reloaded_monitor_bindings(
         &settings::settings_path(),
+        &mut startup.settings,
         &opentaskbar_platform::monitors::enumerate_display_monitors(),
     );
-    let startup = settings::load_with_recovery(&settings::settings_path());
     let loaded = startup.settings;
     let settings_unreadable = startup.unreadable;
     let initial_is_dark = match loaded.theme {

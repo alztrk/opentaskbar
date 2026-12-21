@@ -2364,14 +2364,13 @@ impl Drop for DockUiComGuard {
 pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
     let _com_guard = DockUiComGuard::init();
     let mut all_monitors = win32::enumerate_display_monitors();
-    // Migrate from the already-loaded snapshot: the settings file is only read
-    // (and locked) again when there was actually something to migrate.
+    // Migrate the in-memory snapshot first: only a snapshot that actually holds
+    // legacy bindings takes the write lock and re-reads the file.
     monitors::migrate_reloaded_monitor_bindings(
         &settings::settings_path(),
         &mut settings,
         &all_monitors,
     );
-    monitors::migrate_monitor_bindings(&mut settings, &all_monitors);
 
     let class_name = wide("OpenTaskBarDock");
     let hinstance = unsafe { GetModuleHandleW(std::ptr::null()) };
@@ -3087,10 +3086,17 @@ pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
                 "Display enumeration incomplete during rebuild; keeping the last monitor snapshot.",
             );
         }
-        monitors::migrate_saved_monitor_bindings(&settings::settings_path(), &all_monitors);
         // Refresh the rejection flag with the rebuild's reload: re-applying the
         // startup value would mark a file repaired since then unreadable again.
-        let reloaded = settings::load_with_recovery(&settings::settings_path());
+        let mut reloaded = settings::load_with_recovery(&settings::settings_path());
+        if monitors::migrate_reloaded_monitor_bindings(
+            &settings::settings_path(),
+            &mut reloaded.settings,
+            &all_monitors,
+        ) {
+            // Migration rewrote the file under the lock; use the persisted snapshot.
+            reloaded = settings::load_with_recovery(&settings::settings_path());
+        }
         settings = reloaded.settings;
         settings_unreadable = reloaded.unreadable;
         settings_baseline = settings.clone();

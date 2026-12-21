@@ -512,6 +512,45 @@ fn desktop_and_shell_classes_classify_as_desktop_or_empty() {
 }
 
 #[test]
+fn saved_monitor_migration_reports_only_real_rewrites() -> std::io::Result<()> {
+    let dir = std::env::temp_dir().join(format!(
+        "opentaskbar-monitors-saved-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    let path = dir.join("settings.json");
+    let mut monitor = monitor_from_raw(1, r"\\.\DISPLAY1".into(), (0, 0, 1920, 1080), 96, true);
+    monitor.stable_id = Some("monitor-aabb".into());
+
+    let legacy = DockSettings {
+        target_display: Some(monitor.device_name.clone()),
+        ..DockSettings::default()
+    };
+    opentaskbar_core::settings::save_to(&path, &legacy)?;
+    assert!(migrate_saved_monitor_bindings(
+        &path,
+        std::slice::from_ref(&monitor)
+    ));
+    assert_eq!(
+        opentaskbar_core::settings::try_load_from(&path)?
+            .target_display
+            .as_deref(),
+        Some("monitor-aabb")
+    );
+    // Already migrated: the call reads but reports no rewrite.
+    assert!(!migrate_saved_monitor_bindings(
+        &path,
+        std::slice::from_ref(&monitor)
+    ));
+
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
 fn click_through_transparent_overlays_do_not_trigger_capture_passthrough() {
     let mon = MonitorInfo {
         handle: 1,
