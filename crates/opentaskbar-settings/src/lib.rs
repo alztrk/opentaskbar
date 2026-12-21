@@ -344,6 +344,16 @@ pub fn run_settings_window() {
             return;
         }
     };
+    // Thread inventory of the Settings process (THREAD-13):
+    // - this thread runs GPUI's foreground executor and the window message loop;
+    // - GPUI's background executor owns no pool of its own on Windows: runnables
+    //   go to the process-wide OS thread pool (`TrySubmitThreadpoolCallback`) and
+    //   delays to thread-pool timers, so the worker count is OS-managed and not
+    //   configurable from the application;
+    // - the Windows platform starts one `VSyncProvider` thread for frame pacing;
+    // - `cx.spawn` here and in the views are tasks on those executors, not new OS
+    //   threads; dedicated-session and realtime-audio threads are only created by
+    //   `spawn_dedicated`/`Priority::RealtimeAudio`, which Settings does not use.
     gpui::Application::with_platform(std::rc::Rc::new(platform))
         .with_assets(fonts::EmbeddedAssets)
         .run(move |cx: &mut App| {
