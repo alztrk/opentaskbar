@@ -1815,17 +1815,17 @@ fn lazy_subsystems_stay_unallocated_until_enabled_and_drop_when_disabled() {
     let mut settings = DockSettings::default();
     assert_eq!(runtime.lazy_subsystems_allocated(), 0);
     // Each tick stands for a due poll: the runtime syncs lazy subsystems once
-    // per `POLL_TTL`, not on every animation frame.
-    runtime.last_poll = None;
+    // per deadline, not on every animation frame.
+    runtime.poll_now();
     runtime.tick(&settings);
     assert_eq!(runtime.lazy_subsystems_allocated(), 0);
 
     settings.set_media_lyrics_enabled(true);
-    runtime.last_poll = None;
+    runtime.poll_now();
     runtime.tick(&settings);
     assert_eq!(runtime.lazy_subsystems_allocated(), 1);
     settings.set_media_lyrics_enabled(false);
-    runtime.last_poll = None;
+    runtime.poll_now();
     runtime.tick(&settings);
     assert_eq!(runtime.lazy_subsystems_allocated(), 0);
 }

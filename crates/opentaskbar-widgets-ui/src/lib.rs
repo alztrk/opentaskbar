@@ -194,6 +194,7 @@ pub mod island_system;
 mod live_card;
 mod model;
 mod net_monitor_client;
+mod poll_deadlines;
 mod runtime;
 pub use runtime::ChipSpecSource;
 mod stock_market;

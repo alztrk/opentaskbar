@@ -467,6 +467,7 @@ impl DockState {
             self.scroll_target = clamped_scroll;
         }
         // Settings reload is a deliberate full rebuild, not a hot-path wake-up.
+        self.widget_runtime.poll_now();
         let _ = self.refresh_widgets();
         self.evaluate_auto_hide();
         self.update_visuals();

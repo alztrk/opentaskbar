@@ -3513,7 +3513,6 @@ impl DockState {
 
     /// Widget refresh tick: shared by the coalesced timer and immediate posts.
     fn tick_widgets(&mut self) {
-        self.arm_widgets_timer();
         // Expired minimize snapshots hold full-window GPU textures; free them
         // once their TTL passes instead of keeping them until the next capture.
         self.evict_expired_genie_snapshots(Instant::now());
@@ -3521,9 +3520,11 @@ impl DockState {
             if self.tick_and_repaint_live_chips() {
                 self.update_visuals();
             }
+            self.arm_widgets_timer(false);
             return;
         }
         if self.widget_drag.is_some_and(|d| d.active) {
+            self.arm_widgets_timer(false);
             return;
         }
         // A dock without widgets would only duplicate the main dock's toasts.
@@ -3538,6 +3539,10 @@ impl DockState {
         // islands keep ticking; the reveal path refreshes immediately.
         // Cheap alert checks above still run every tick.
         let fully_hidden = self.target_hidden && self.hide_motion.value >= 0.98;
+        // Only a refresh that actually ticked the widget runtime leaves a
+        // deadline list current enough to pull the timer earlier; every other
+        // path re-arms at the base cadence.
+        let mut deadlines_fresh = false;
         if fully_hidden {
             let now = Instant::now();
             let last = *self.hidden_refresh_at.get_or_insert(now);
@@ -3547,10 +3552,14 @@ impl DockState {
             }
         } else {
             self.hidden_refresh_at = None;
-            if !self.is_animating() && (self.refresh_widgets() || alerts_changed) {
-                self.update_visuals();
+            if !self.is_animating() {
+                if self.refresh_widgets() || alerts_changed {
+                    self.update_visuals();
+                }
+                deadlines_fresh = self.polls_widget_telemetry();
             }
         }
+        self.arm_widgets_timer(deadlines_fresh);
         self.sync_clock_second_timer();
         self.display_care_tick();
         self.sync_widget_anim_timer();

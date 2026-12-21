@@ -549,11 +549,14 @@ pub struct WidgetRuntime {
     /// Fractional seconds carried between ticks: a 16 ms animation tick must not consume
     /// the 1 s delta that the 2 s widget timer is about to deliver.
     pub tick_debt_secs: f64,
-    /// Sensor polling is capped at 1 Hz; hover/click refreshes only rebuild chip specs.
-    pub last_poll: Option<Instant>,
     /// Set for the hidden dock's refresh: provider schedules still advance, but no
     /// remote fetch is started until the dock is visible again.
     pub defer_remote_fetch: bool,
+    /// Per-source telemetry deadlines: which poll groups are due in a tick and when
+    /// the dock's widget timer should wake next.
+    pub(crate) poll_deadlines: crate::poll_deadlines::PollDeadlines,
+    /// One-shot: the next tick runs every poll group regardless of deadlines.
+    pub(crate) force_poll: bool,
     pub last_night_light_check: Option<Instant>,
     pub tooltip_text: Option<TooltipTextCache>,
     /// 5 s TTL cache for `ai_provider_detected` so Dynamic Island detail frames never
@@ -1257,8 +1260,9 @@ impl WidgetRuntime {
             keyboard_target_hwnd: None,
             last_tick: Instant::now(),
             tick_debt_secs: 0.0,
-            last_poll: None,
             defer_remote_fetch: false,
+            poll_deadlines: crate::poll_deadlines::PollDeadlines::default(),
+            force_poll: false,
             last_night_light_check: None,
             tooltip_text: None,
             ai_detected_cache: HashMap::new(),

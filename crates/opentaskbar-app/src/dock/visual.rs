@@ -94,7 +94,7 @@ impl DockState {
     /// animation timer resumes, instead of waiting for the 2 s widget tick.
     pub(crate) fn resume_widgets_if_unparked(&mut self) {
         if self.widgets_timer_slow && self.widget_anim_gate_open() {
-            self.arm_widgets_timer();
+            self.arm_widgets_timer(false);
             self.sync_clock_second_timer();
         }
         if !self.widget_anim_parked
@@ -111,15 +111,29 @@ impl DockState {
 
     /// (Re-)arms `TIMER_WIDGETS` for the current visibility. Visible deadlines are absolute,
     /// so re-arming on a posted data-ready tick does not move them.
-    pub(crate) fn arm_widgets_timer(&mut self) {
+    ///
+    /// `deadlines_fresh` is true only when the widget runtime was ticked in this pass; its
+    /// per-source deadlines may then pull the timer earlier than the base cadence. The base
+    /// cadence stays a cap because housekeeping (snapshot eviction, quota resets, display
+    /// care, seconds-clock sync) rides on this timer, and a hidden dock never consults poll
+    /// deadlines: its telemetry cadence is the hidden period.
+    pub(crate) fn arm_widgets_timer(&mut self, deadlines_fresh: bool) {
         let on_screen = self.widget_anim_gate_open();
         let mut now = windows_sys::Win32::Foundation::SYSTEMTIME::default();
         // SAFETY: GetLocalTime fills the SYSTEMTIME on the stack.
         unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&raw mut now) };
-        let delay = widgets_timer_delay_ms(
+        let poll_deadline_ms = if deadlines_fresh && on_screen && self.polls_widget_telemetry() {
+            self.widget_runtime
+                .next_poll_delay(Instant::now())
+                .map(|delay| u32::try_from(delay.as_millis()).unwrap_or(u32::MAX))
+        } else {
+            None
+        };
+        let delay = widgets_timer_next_delay_ms(
             on_screen,
             u32::from(now.wSecond),
             u32::from(now.wMilliseconds),
+            poll_deadline_ms,
         );
         self.wakes.set_at(
             super::wake_scheduler::WakeSource::Widgets,
@@ -291,7 +305,7 @@ impl DockState {
             super::wake_scheduler::WakeSource::Poll,
             Instant::now() + super::poll_interval(self.target_hidden),
         );
-        self.arm_widgets_timer();
+        self.arm_widgets_timer(false);
         if let Some(island) = &mut self.dynamic_island {
             island.set_suspended(false);
         }
@@ -1692,6 +1706,12 @@ impl DockState {
         )
     }
 
+    /// Whether this dock drives widget telemetry: it renders widgets, or an overflow
+    /// flyout handed it runtime settings. Mirrors the condition in `refresh_widgets`.
+    pub(crate) fn polls_widget_telemetry(&self) -> bool {
+        !self.renders_no_widgets() || self.overflow_runtime_settings.is_some()
+    }
+
     /// Whether the Keep Awake chip may animate its width and content.
     /// Respects in-app animation toggle, Focus Mode, and OS reduced-motion settings.
     pub(crate) fn awake_motion_enabled(&self) -> bool {
@@ -1815,7 +1835,7 @@ impl DockState {
         }
         let structure_changed = !ordering && self.sync_widget_visuals();
         // A dock without widgets leaves telemetry polling to the main dock.
-        if !self.renders_no_widgets() || self.overflow_runtime_settings.is_some() {
+        if self.polls_widget_telemetry() {
             let settings = self
                 .overflow_runtime_settings
                 .as_ref()
@@ -2998,6 +3018,38 @@ pub(crate) const fn widgets_timer_delay_ms(on_screen: bool, second: u32, ms: u32
         to_next_second + 1000
     } else {
         to_next_second
+    }
+}
+
+/// A deadline must beat the base cadence by this much before it moves the timer: the
+/// few-millisecond lead of a freshly polled source must not break the even-second phase
+/// shared with the seconds clock.
+const POLL_DEADLINE_SLACK_MS: u32 = 100;
+
+/// Delay until the next `TIMER_WIDGETS` tick, pulled earlier by the earliest widget poll
+/// deadline when there is one. The base cadence stays a cap (housekeeping rides this
+/// timer) and a hidden dock ignores poll deadlines so its telemetry cadence stays the
+/// hidden period.
+#[must_use]
+pub(crate) const fn widgets_timer_next_delay_ms(
+    on_screen: bool,
+    second: u32,
+    ms: u32,
+    poll_deadline_ms: Option<u32>,
+) -> u32 {
+    let base = widgets_timer_delay_ms(on_screen, second, ms);
+    match poll_deadline_ms {
+        Some(deadline) if on_screen => {
+            // A deadline in the current millisecond still gets one millisecond: a zero
+            // delay would make the re-armed timer spin.
+            let deadline = if deadline == 0 { 1 } else { deadline };
+            if deadline < base.saturating_sub(POLL_DEADLINE_SLACK_MS) {
+                deadline
+            } else {
+                base
+            }
+        }
+        _ => base,
     }
 }
 

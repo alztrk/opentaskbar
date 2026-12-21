@@ -4564,6 +4564,33 @@ fn visible_widget_ticks_land_on_even_seconds_with_the_clock() {
 }
 
 #[test]
+fn widget_timer_follows_the_earliest_poll_deadline_but_keeps_the_base_cadence() {
+    use super::visual::{
+        WIDGETS_HIDDEN_PERIOD_MS, widgets_timer_delay_ms, widgets_timer_next_delay_ms,
+    };
+    let base = widgets_timer_delay_ms(true, 0, 30);
+    // No deadline, or one beyond the base cadence: the aligned 2 s tick is kept.
+    assert_eq!(widgets_timer_next_delay_ms(true, 0, 30, None), base);
+    assert_eq!(
+        widgets_timer_next_delay_ms(true, 0, 30, Some(base + 5000)),
+        base
+    );
+    // A nearer deadline pulls the wake-up in; a zero delay becomes 1 ms.
+    assert_eq!(widgets_timer_next_delay_ms(true, 0, 30, Some(250)), 250);
+    assert_eq!(widgets_timer_next_delay_ms(true, 0, 30, Some(0)), 1);
+    // A deadline within the slack of the base cadence keeps the shared phase.
+    assert_eq!(
+        widgets_timer_next_delay_ms(true, 0, 30, Some(base - 50)),
+        base
+    );
+    // A hidden dock keeps its 10 s period regardless of poll deadlines.
+    assert_eq!(
+        widgets_timer_next_delay_ms(false, 0, 30, Some(250)),
+        WIDGETS_HIDDEN_PERIOD_MS
+    );
+}
+
+#[test]
 fn hidden_docks_keep_a_twenty_second_refresh() {
     use super::visual::hidden_refresh_due;
     let start = Instant::now();
@@ -5338,9 +5365,8 @@ fn settings_reload_resets_session_max_scale_to_uncapped() {
 #[test]
 fn widget_less_docks_gate_telemetry_ticks_and_quota_alerts() {
     let src = dock_production_sources();
-    assert!(
-        src.contains("if !self.renders_no_widgets() || self.overflow_runtime_settings.is_some() {")
-    );
+    assert!(src.contains("if self.polls_widget_telemetry() {"));
+    assert!(src.contains("!self.renders_no_widgets() || self.overflow_runtime_settings.is_some()"));
     assert!(src.contains("self.widget_runtime.tick(settings);"));
     assert!(src.contains("!self.renders_no_widgets() && self.check_ai_quota_resets()"));
     assert!(src.contains("self.evict_expired_genie_snapshots(Instant::now());"));

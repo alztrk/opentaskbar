@@ -11,6 +11,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::SystemTime;
 
+use crate::poll_deadlines::{PollDue, PollSource};
 use crate::*;
 
 /// Builds the current chip spec of a widget id (see
@@ -285,6 +286,23 @@ const REL_SOCIAL_TWITCH: u64 = 1 << 28;
 const REL_SOCIAL_KICK: u64 = 1 << 29;
 const REL_SOCIAL_INSTAGRAM: u64 = 1 << 30;
 const REL_SOCIAL_X: u64 = 1 << 31;
+
+/// Cadence of the live telemetry groups (sensors, feeds): the dock's visible widget
+/// timer period. The 1 s `POLL_TTL` remains the floor for hover/click/animation
+/// refreshes, which never poll more often than this.
+const LIVE_POLL_TTL: Duration = Duration::from_secs(2);
+/// Media session fallback poll. SMTC events update the session asynchronously and the
+/// media timeline is synchronized on every tick regardless.
+const MEDIA_POLL_TTL: Duration = Duration::from_secs(2);
+/// While a media session plays, the session poll keeps its 1 s cadence.
+const MEDIA_PLAYING_POLL_TTL: Duration = Duration::from_secs(1);
+/// Night-light and radio state read by the quick settings flyout.
+const QUICK_SETTINGS_POLL_TTL: Duration = Duration::from_secs(2);
+/// DDC/CI brightness probes are slow on external monitors and back off on failure.
+const BRIGHTNESS_POLL_TTL: Duration = Duration::from_secs(30);
+/// Wireless battery change-event check; the device poll itself backs off to
+/// `wireless_poll_secs` internally.
+const BLUETOOTH_EVENT_POLL_TTL: Duration = Duration::from_secs(2);
 
 impl WidgetRuntime {
     /// Monotonic seconds on the media timeline clock.
@@ -1307,6 +1325,83 @@ impl WidgetRuntime {
             .release_unused(need_drives, need_keyboard);
     }
 
+    /// Delay until the earliest poll deadline, for the dock's widget timer. Returns
+    /// `None` when every deadline already passed (the current tick handles those)
+    /// or when nothing is scheduled.
+    pub fn next_poll_delay(&self, now: Instant) -> Option<Duration> {
+        self.poll_deadlines.next_delay(now)
+    }
+
+    /// Marks every poll source due for the next tick. A settings reload is a
+    /// deliberate full rebuild and must not wait for a source's deadline (a retry
+    /// deadline would otherwise skip the block that reconciles with the new settings).
+    pub fn poll_now(&mut self) {
+        self.force_poll = true;
+    }
+
+    /// Deadline of one source, computed from the current retry state so a cleared
+    /// retry (settings reload, connectivity recovery) is never delayed by a stale
+    /// deadline.
+    fn next_poll_deadline(&self, source: PollSource, now: Instant) -> Instant {
+        match source {
+            PollSource::Sensors | PollSource::Feeds => now + LIVE_POLL_TTL,
+            PollSource::Media => now + self.media_poll_ttl(),
+            PollSource::QuickSettings => now + QUICK_SETTINGS_POLL_TTL,
+            PollSource::Brightness => now + BRIGHTNESS_POLL_TTL,
+            PollSource::Bluetooth => now + BLUETOOTH_EVENT_POLL_TTL,
+            PollSource::Weather => self
+                .weather_retry_at
+                .into_iter()
+                .chain(self.weather_extra_retry.values().copied())
+                .min()
+                .unwrap_or(now),
+            PollSource::Prayer => {
+                let mut at = self.prayer_retry_at.unwrap_or(now);
+                if let Some(secs) = telemetry::now_unix_sec() {
+                    at = at.min(now + Duration::from_secs((60 - secs % 60) as u64));
+                }
+                if let Some(extra) = self.prayer_extra_retry.values().min() {
+                    at = at.min(*extra);
+                }
+                at
+            }
+        }
+    }
+
+    /// Re-arms the state-dependent sources before deciding what is due.
+    fn sync_poll_deadlines(&mut self, now: Instant) {
+        for source in [
+            PollSource::Weather,
+            PollSource::Prayer,
+            PollSource::Bluetooth,
+        ] {
+            let at = self.next_poll_deadline(source, now);
+            self.poll_deadlines.note(source, at);
+        }
+    }
+
+    /// Re-arms every source that ran in this tick.
+    fn advance_poll_deadlines(&mut self, due: PollDue, now: Instant) {
+        for source in PollSource::ALL {
+            if due.contains(source) {
+                let at = self.next_poll_deadline(source, now);
+                self.poll_deadlines.note(source, at);
+            }
+        }
+    }
+
+    fn media_poll_ttl(&self) -> Duration {
+        let playing = self
+            .media_session
+            .lock()
+            .is_ok_and(|session| session.playing && !session.title.is_empty());
+        if playing {
+            MEDIA_PLAYING_POLL_TTL
+        } else {
+            MEDIA_POLL_TTL
+        }
+    }
+
     pub fn tick(&mut self, settings: &DockSettings) {
         // Requests started from here are scheduled polls, which may wait while offline.
         let _background = opentaskbar_platform::connectivity::background_scope(true);
@@ -1328,16 +1423,18 @@ impl WidgetRuntime {
             self.drain_media_seek();
         }
 
-        // `refresh_widgets` also runs on hover/click and animation ticks; those calls must
-        // not re-sample COM, registry, network and disk state, nor redo the settings-derived
-        // housekeeping. The 2 s widget timer still drives polling through `POLL_TTL`.
-        if self
-            .last_poll
-            .is_some_and(|t| now.duration_since(t) < POLL_TTL)
-        {
+        // `refresh_widgets` also runs on hover/click and animation ticks; each poll
+        // group below runs only when its own deadline passed, and the dock arms one
+        // widget timer for the earliest deadline instead of a fixed 2 s tick.
+        self.sync_poll_deadlines(now);
+        let due = if std::mem::take(&mut self.force_poll) {
+            PollDue::all()
+        } else {
+            self.poll_deadlines.due(now)
+        };
+        if !due.any() {
             return;
         }
-        self.last_poll = Some(now);
 
         self.show_due_reminders(settings);
         self.sync_lazy_subsystems(settings);
@@ -1360,7 +1457,7 @@ impl WidgetRuntime {
             media_ext::release_audio_meter_cache();
         }
 
-        // Keep dynamic settings-driven chip widths current even between 1 Hz sensor polls.
+        // Keep dynamic settings-driven chip widths current even between sensor poll ticks.
         self.clock_width = clock_width_dips(settings);
         self.weather_width = weather_width_dips_for(settings);
         let prayer_compact = setting_bool(settings, "PrayerCompactMode", false)
@@ -1394,17 +1491,21 @@ impl WidgetRuntime {
             self.release_disabled_widget_state(settings);
         }
 
-        super::developer::poll(settings, false);
-        if settings.is_widget_enabled("quicknotes")
-            || settings.is_widget_enabled("todo")
-            || settings.is_widget_enabled("filedrop")
-            || settings.is_widget_enabled("clipboardhistory")
-        {
-            if let Ok(mut store) = self.local_widget_store.lock() {
-                store.ensure_loaded();
+        // Developer feeds poll every 5 min; keeping the periodic check on the Feeds
+        // deadline avoids locking `FEEDS` on hover, click, and animation ticks.
+        if due.contains(PollSource::Feeds) {
+            super::developer::poll(settings, false);
+            if settings.is_widget_enabled("quicknotes")
+                || settings.is_widget_enabled("todo")
+                || settings.is_widget_enabled("filedrop")
+                || settings.is_widget_enabled("clipboardhistory")
+            {
+                if let Ok(mut store) = self.local_widget_store.lock() {
+                    store.ensure_loaded();
+                }
+            } else if let Ok(mut store) = self.local_widget_store.lock() {
+                store.unload();
             }
-        } else if let Ok(mut store) = self.local_widget_store.lock() {
-            store.unload();
         }
         // Do not hand confirmed-offline automatic polls to workers. This keeps their caches and
         // retry state untouched, so the first online tick follows the normal scheduler. The
@@ -1419,31 +1520,40 @@ impl WidgetRuntime {
         };
         // Single cached read of the expensive chip inputs. Every renderer below (including the
         // 144 Hz animation path) reads this snapshot instead of touching the disk / locale APIs.
-        self.refresh_poll_snapshot(need_drives, need_keyboard, now);
-        self.storage_width = storage_width_dips_for(
-            self.poll_snapshot.fixed_drives().len(),
-            storage_primary_only,
-            storage_density_compact,
-        );
+        if due.contains(PollSource::Sensors) {
+            self.refresh_poll_snapshot(need_drives, need_keyboard, now);
+            self.storage_width = storage_width_dips_for(
+                self.poll_snapshot.fixed_drives().len(),
+                storage_primary_only,
+                storage_density_compact,
+            );
+        }
 
-        // User widgets are polled on the same 1 Hz gate; each sidecar applies its
+        // User widgets are polled on the Feeds deadline; each sidecar applies its
         // own `pollSeconds` throttle and does its I/O on a worker thread.
         for widget in registry::catalog_widgets() {
-            if custom_widgets::is_custom(widget.id) && settings.is_widget_enabled(widget.id) {
+            if due.contains(PollSource::Feeds)
+                && custom_widgets::is_custom(widget.id)
+                && settings.is_widget_enabled(widget.id)
+            {
                 custom_widgets::poll_widget(widget.id, settings);
             }
         }
 
-        if settings.is_widget_enabled("stats") && self.flyout_samples_widget != Some("stats") {
+        if due.contains(PollSource::Sensors)
+            && settings.is_widget_enabled("stats")
+            && self.flyout_samples_widget != Some("stats")
+        {
             self.sample_stats(settings, now);
         }
-        if settings.is_widget_enabled("audio")
-            || settings.is_widget_enabled("media")
-            || settings.is_widget_enabled("quicksettings")
+        if due.contains(PollSource::Sensors)
+            && (settings.is_widget_enabled("audio")
+                || settings.is_widget_enabled("media")
+                || settings.is_widget_enabled("quicksettings"))
         {
             (self.audio_vol, self.audio_muted) = get_audio_state();
         }
-        if settings.is_widget_enabled("brightness") {
+        if due.contains(PollSource::Brightness) && settings.is_widget_enabled("brightness") {
             let mut last_poll = self
                 .last_brightness_poll
                 .lock()
@@ -1455,10 +1565,10 @@ impl WidgetRuntime {
                     .refresh_async(false, Some(self.brightness_live_notify_cb()));
             }
         }
-        if settings.is_widget_enabled("screentime") {
+        if due.contains(PollSource::Sensors) && settings.is_widget_enabled("screentime") {
             self.tick_screen_time(settings, now);
         }
-        if need_media {
+        if due.contains(PollSource::Media) && need_media {
             telemetry::refresh_media_session(&self.media_session, false);
             let playing = self.sync_media_timeline();
             if !playing {
@@ -1468,7 +1578,9 @@ impl WidgetRuntime {
                 let _ = self.current_lyric_line(settings);
             }
         }
-        if settings.is_widget_enabled("netspeed") && self.flyout_samples_widget != Some("netspeed")
+        if due.contains(PollSource::Sensors)
+            && settings.is_widget_enabled("netspeed")
+            && self.flyout_samples_widget != Some("netspeed")
         {
             self.sample_net_speed();
             self.net_monitor.sync(
@@ -1476,7 +1588,7 @@ impl WidgetRuntime {
                 setting_bool(settings, NET_SPEED_PER_APP_SETTING, false),
             );
         }
-        if settings.is_widget_enabled("weather") {
+        if due.contains(PollSource::Weather) && settings.is_widget_enabled("weather") {
             if self.weather_fail_count > 0 || !self.weather_extra_fails.is_empty() {
                 self.note_weather_connectivity(
                     opentaskbar_platform::connectivity::reachability(),
@@ -1546,15 +1658,21 @@ impl WidgetRuntime {
                 }
             }
         }
-        if settings.is_widget_enabled("twitch") && allow_remote_fetch() {
+        if due.contains(PollSource::Feeds)
+            && settings.is_widget_enabled("twitch")
+            && allow_remote_fetch()
+        {
             // `refresh_twitch` is a no-op while unconfigured, cooling down, or inside the
             // three-minute interval, so an idle enabled widget performs no network at all.
             telemetry::refresh_twitch(&self.twitch, &twitch_channels(settings), false);
         }
-        if settings.is_widget_enabled("currency") && allow_remote_fetch() {
+        if due.contains(PollSource::Feeds)
+            && settings.is_widget_enabled("currency")
+            && allow_remote_fetch()
+        {
             self.refresh_currency_pairs(settings, false);
         }
-        if settings.is_widget_enabled("crypto") {
+        if due.contains(PollSource::Feeds) && settings.is_widget_enabled("crypto") {
             let force = self.take_day_change_request();
             if force || allow_remote_fetch() {
                 // A forced fetch answers a card the user opened.
@@ -1571,20 +1689,27 @@ impl WidgetRuntime {
                 );
             }
         }
-        if (settings.is_widget_enabled("stockmarket")
-            || super::stock_market::island_stock_list_enabled(settings))
+        if due.contains(PollSource::Feeds)
+            && (settings.is_widget_enabled("stockmarket")
+                || super::stock_market::island_stock_list_enabled(settings))
             && allow_remote_fetch()
         {
             self.refresh_stock_market_symbols(settings, false);
         }
-        if settings.is_widget_enabled("gitstatus") {
+        if due.contains(PollSource::Feeds) && settings.is_widget_enabled("gitstatus") {
             self.poll_git_status(settings, false);
         }
-        if settings.is_widget_enabled("githubactivity") && allow_remote_fetch() {
+        if due.contains(PollSource::Feeds)
+            && settings.is_widget_enabled("githubactivity")
+            && allow_remote_fetch()
+        {
             self.poll_github_activity(settings, false);
             self.poll_github_activity_review_alerts(settings);
         }
-        if settings.is_widget_enabled("email") && allow_remote_fetch() {
+        if due.contains(PollSource::Feeds)
+            && settings.is_widget_enabled("email")
+            && allow_remote_fetch()
+        {
             telemetry::refresh_email_activity(
                 &self.email_activity,
                 &settings.email_client_id(),
@@ -1594,7 +1719,10 @@ impl WidgetRuntime {
                 false,
             );
         }
-        if settings.is_widget_enabled("kick") && allow_remote_fetch() {
+        if due.contains(PollSource::Feeds)
+            && settings.is_widget_enabled("kick")
+            && allow_remote_fetch()
+        {
             // `refresh_kick_with_notify` is a no-op while unconfigured, cooling down, or
             // inside the three-minute interval, so an idle enabled widget performs no network.
             let live_slot = Arc::clone(&self.kick_live_update);
@@ -1611,7 +1739,8 @@ impl WidgetRuntime {
                 }),
             );
         }
-        if let Some(key) = self.prayer_key(settings)
+        if due.contains(PollSource::Prayer)
+            && let Some(key) = self.prayer_key(settings)
             && let Some(now_sec) = telemetry::now_unix_sec()
         {
             let key_fingerprint = key.fingerprint();
@@ -1704,7 +1833,8 @@ impl WidgetRuntime {
             }
         }
         // Extra prayer locations: each polls its own runtime, failures stay local.
-        if settings.is_widget_enabled("prayer")
+        if due.contains(PollSource::Prayer)
+            && settings.is_widget_enabled("prayer")
             && let Some(now_sec) = telemetry::now_unix_sec()
         {
             let extras = settings.prayer_extra_locations();
@@ -1764,7 +1894,10 @@ impl WidgetRuntime {
                     .retain(|key, _| wanted.contains(key));
             }
         }
-        if self.prayer_last_key.is_some() && settings.prayer_location().is_none() {
+        if due.contains(PollSource::Prayer)
+            && self.prayer_last_key.is_some()
+            && settings.prayer_location().is_none()
+        {
             let mut guard = self
                 .prayer
                 .lock()
@@ -1775,7 +1908,10 @@ impl WidgetRuntime {
             self.prayer_last_key = None;
             self.pending_prayer_reminder = None;
         }
-        if settings.is_widget_enabled("markets") && allow_remote_fetch() {
+        if due.contains(PollSource::Feeds)
+            && settings.is_widget_enabled("markets")
+            && allow_remote_fetch()
+        {
             let symbols = settings.markets_symbols();
             telemetry::request_markets_refresh(
                 &self.markets,
@@ -1784,7 +1920,7 @@ impl WidgetRuntime {
                 &self.markets_live_update,
             );
         }
-        if settings.is_widget_enabled("bluetoothbattery") {
+        if due.contains(PollSource::Bluetooth) && settings.is_widget_enabled("bluetoothbattery") {
             // Wireless HID/GATT probes can take up to PROVIDER_TIMEOUT (1.2 s), so keep polling
             // strictly off the UI thread. This tick is the single refresh clock: the worker
             // always performs a real poll (the platform aggregate reuse window is bypassed).
@@ -1851,7 +1987,8 @@ impl WidgetRuntime {
                 }
             }
         }
-        if settings.is_widget_enabled("quicksettings")
+        if due.contains(PollSource::QuickSettings)
+            && settings.is_widget_enabled("quicksettings")
             && self
                 .last_night_light_check
                 .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(2))
@@ -1877,14 +2014,19 @@ impl WidgetRuntime {
             }
             self.radio_loading = false;
         }
-        if settings.is_widget_enabled("battery") {
-            let b = sample_battery();
-            self.battery_charging = b.has_battery && b.charging;
-        } else {
-            self.battery_charging = false;
+        if due.contains(PollSource::Sensors) {
+            if settings.is_widget_enabled("battery") {
+                let b = sample_battery();
+                self.battery_charging = b.has_battery && b.charging;
+            } else {
+                self.battery_charging = false;
+            }
         }
         for ai in telemetry::AI_PROVIDERS {
-            if settings.is_widget_enabled(ai.id) && allow_remote_fetch() {
+            if due.contains(PollSource::Feeds)
+                && settings.is_widget_enabled(ai.id)
+                && allow_remote_fetch()
+            {
                 telemetry::refresh_ai_provider(&self.ai_usage, ai.id, false);
                 if !self.has_ai_full_detail(ai.id) && self.ai_full_retry_due(ai.id) {
                     self.refresh_ai_full(ai.id);
@@ -1892,11 +2034,17 @@ impl WidgetRuntime {
             }
         }
         for provider in telemetry::ANALYTICS_PROVIDERS {
-            if settings.is_widget_enabled(provider.id) && allow_remote_fetch() {
+            if due.contains(PollSource::Feeds)
+                && settings.is_widget_enabled(provider.id)
+                && allow_remote_fetch()
+            {
                 self.refresh_analytics_provider(provider.id, settings, false);
             }
         }
-        if settings.is_widget_enabled(telemetry::SOCIAL_YOUTUBE_ID) && allow_remote_fetch() {
+        if due.contains(PollSource::Feeds)
+            && settings.is_widget_enabled(telemetry::SOCIAL_YOUTUBE_ID)
+            && allow_remote_fetch()
+        {
             telemetry::refresh_youtube(&self.social, &settings.youtube_channel_id, false);
         }
         for (platform, handle) in [
@@ -1917,10 +2065,14 @@ impl WidgetRuntime {
                 settings.social_x_handle.as_str(),
             ),
         ] {
-            if settings.is_widget_enabled(platform.widget_id()) && allow_remote_fetch() {
+            if due.contains(PollSource::Feeds)
+                && settings.is_widget_enabled(platform.widget_id())
+                && allow_remote_fetch()
+            {
                 telemetry::refresh_social_follower(&self.social, platform, handle, false);
             }
         }
+        self.advance_poll_deadlines(due, now);
     }
 
     /// A dock tick while the dock is fully hidden: timers, reminders, provider
@@ -3313,6 +3465,9 @@ mod release_tests {
             .insert("old".into(), Arc::default());
         runtime.weather_extra_retry.insert("old".into(), deadline);
         runtime.prayer_extra_retry.insert("old".into(), deadline);
+        // Removing extra locations is a settings reload: it forces one full poll
+        // instead of waiting for the 30 min weather retry deadline.
+        runtime.poll_now();
         runtime.tick(&settings);
         assert_eq!(runtime.weather_extra.lock().unwrap().len(), 0);
         assert_eq!(runtime.prayer_extra.lock().unwrap().len(), 0);

@@ -13,7 +13,9 @@ use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
 
 use super::telemetry::{DriveSpace, active_keyboard_code, sample_drives};
 
-/// Sensor polling cadence shared with `WidgetRuntime::last_poll`.
+/// Floor between event-driven refresh calls (hover, click, animation frames) that
+/// share [`WidgetPollSnapshot`]; the periodic widget tick runs on its own per-source
+/// deadlines.
 pub const POLL_TTL: Duration = Duration::from_secs(1);
 
 /// `StorageWidget`: `DriveType.Fixed && IsReady`. Filtering happens once per snapshot, never
