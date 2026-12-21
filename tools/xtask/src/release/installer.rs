@@ -600,6 +600,50 @@ pub(crate) fn cultures(root: &Path) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
+fn build_localizations(
+    cultures: &[&str],
+    workers: usize,
+    build: impl Fn(&str) -> Result<(PathBuf, PathBuf), String> + Sync,
+) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+    let chunk_size = cultures.len().div_ceil(workers.clamp(1, 4)).max(1);
+    // Join every worker before validation or staging cleanup, even on failure.
+    std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        let mut failure = None;
+        for chunk in cultures.chunks(chunk_size) {
+            let build = &build;
+            match std::thread::Builder::new().spawn_scoped(scope, move || {
+                chunk
+                    .iter()
+                    .map(|culture| build(culture))
+                    .collect::<Result<Vec<_>, _>>()
+            }) {
+                Ok(handle) => handles.push(handle),
+                Err(error) => {
+                    failure = Some(format!("cannot start MSI localization worker: {error}"));
+                    break;
+                }
+            }
+        }
+        let mut files = Vec::new();
+        for handle in handles {
+            match handle.join() {
+                Ok(Ok(mut completed)) => files.append(&mut completed),
+                Ok(Err(error)) => {
+                    failure.get_or_insert(error);
+                }
+                Err(_) => {
+                    failure.get_or_insert_with(|| "MSI localization worker failed".to_owned());
+                }
+            }
+        }
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(files),
+        }
+    })
+}
+
 pub(super) fn run(args: &[String]) -> Result<(), String> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         println!(
@@ -729,75 +773,35 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         let translations: Vec<_> = cultures
             .iter()
             .filter(|name| name.as_str() != "en-US")
+            .map(String::as_str)
             .collect();
-        let workers = std::thread::available_parallelism()
-            .map_or(1, usize::from)
-            .min(4);
-        let chunk_size = translations.len().div_ceil(workers).max(1);
+        let workers = std::thread::available_parallelism().map_or(1, usize::from);
         // Each culture has distinct output files and reads the completed base MSI.
-        // Join every worker before validation or staging cleanup, even on failure.
-        let localized_files = std::thread::scope(|scope| -> Result<_, String> {
-            let mut handles = Vec::new();
-            let mut failure = None;
-            for chunk in translations.chunks(chunk_size) {
-                let build = &build;
-                let root = &root;
-                let wix = &wix;
-                let staging = &staging;
-                let base = &base;
-                match std::thread::Builder::new().spawn_scoped(scope, move || {
-                    let mut files = Vec::new();
-                    for culture in chunk {
-                        let localized = staging.join(format!("{culture}.msi"));
-                        let transform = staging.join(format!("{base}-{culture}.mst"));
-                        // WiX exports fixed names such as _ForceCodepage.idt into
-                        // its intermediate folder during a transform.
-                        let intermediate = staging.join(format!("transform-{culture}"));
-                        fs::create_dir(&intermediate).map_err(|error| error.to_string())?;
-                        build(culture, &localized)?;
-                        super::execute(
-                            root,
-                            wix,
-                            &[
-                                "msi",
-                                "transform",
-                                msi_path,
-                                localized.to_str().ok_or("invalid localized MSI path")?,
-                                "-out",
-                                transform.to_str().ok_or("invalid transform path")?,
-                                "-intermediateFolder",
-                                intermediate.to_str().ok_or("invalid intermediate path")?,
-                                "-t",
-                                "language",
-                            ],
-                        )?;
-                        files.push((localized, transform));
-                    }
-                    Ok::<_, String>(files)
-                }) {
-                    Ok(handle) => handles.push(handle),
-                    Err(error) => {
-                        failure = Some(format!("cannot start MSI localization worker: {error}"));
-                        break;
-                    }
-                }
-            }
-            let mut files = Vec::new();
-            for handle in handles {
-                match handle.join() {
-                    Ok(Ok(mut completed)) => files.append(&mut completed),
-                    Ok(Err(error)) => {
-                        failure.get_or_insert(error);
-                    }
-                    Err(_) => {
-                        failure.get_or_insert_with(|| "MSI localization worker failed".to_owned());
-                    }
-                }
-            }
-            match failure {
-                Some(error) => Err(error),
-                None => Ok(files),
-            }
+        let localized_files = build_localizations(&translations, workers, |culture| {
+            let localized = staging.join(format!("{culture}.msi"));
+            let transform = staging.join(format!("{base}-{culture}.mst"));
+            // WiX exports fixed names such as _ForceCodepage.idt into
+            // its intermediate folder during a transform.
+            let intermediate = staging.join(format!("transform-{culture}"));
+            fs::create_dir(&intermediate).map_err(|error| error.to_string())?;
+            build(culture, &localized)?;
+            super::execute(
+                &root,
+                &wix,
+                &[
+                    "msi",
+                    "transform",
+                    msi_path,
+                    localized.to_str().ok_or("invalid localized MSI path")?,
+                    "-out",
+                    transform.to_str().ok_or("invalid transform path")?,
+                    "-intermediateFolder",
+                    intermediate.to_str().ok_or("invalid intermediate path")?,
+                    "-t",
+                    "language",
+                ],
+            )?;
+            Ok((localized, transform))
         })?;
         let mut embedded_transforms: Vec<(String, PathBuf)> = Vec::new();
         for (localized, transform) in localized_files {
@@ -844,6 +848,49 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn localization_workers_preserve_culture_order() {
+        let cultures = ["de-DE", "fr-FR", "ja-JP", "zh-CN"];
+        let files = build_localizations(&cultures, 2, |culture| {
+            Ok((PathBuf::from(culture), PathBuf::from(culture)))
+        })
+        .expect("localizations");
+        assert_eq!(
+            files
+                .iter()
+                .map(|(path, _)| path.as_path())
+                .collect::<Vec<_>>(),
+            cultures.map(Path::new)
+        );
+        assert_eq!(
+            build_localizations(&[], 0, |_| unreachable!()).expect("empty"),
+            Vec::new()
+        );
+    }
+
+    #[test]
+    fn localization_failure_waits_for_other_workers() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let completed = AtomicUsize::new(0);
+        let result = build_localizations(&["de-DE", "fr-FR"], 2, |culture| {
+            completed.fetch_add(1, Ordering::SeqCst);
+            if culture == "de-DE" {
+                Err("translation failed".to_owned())
+            } else {
+                Ok((PathBuf::from(culture), PathBuf::from(culture)))
+            }
+        });
+        assert_eq!(result, Err("translation failed".to_owned()));
+        assert_eq!(completed.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn localization_worker_panic_is_reported() {
+        let result = build_localizations(&["de-DE"], 1, |_| panic!("worker failed"));
+        assert_eq!(result, Err("MSI localization worker failed".to_owned()));
+    }
 
     #[test]
     fn escapes_rtf_control_characters() {
