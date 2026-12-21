@@ -233,13 +233,6 @@ pub(crate) fn settings_transition_ms(reduced_motion: bool) -> u32 {
 /// Duration of the centered settings-search enter/exit transition (ms).
 pub(crate) const SEARCH_ANIMATION_MS: u32 = 210;
 
-/// Cubic ease-out curve (`1 - (1 - t)^3`) for smooth search field motion.
-#[must_use]
-pub(crate) fn ease_out_cubic(t: f32) -> f32 {
-    let inv = 1.0 - t.clamp(0.0, 1.0);
-    1.0 - inv * inv * inv
-}
-
 /// View-owned transition clock for the settings search field moving between its
 /// rest position at the top (`0.0`) and the centered content overlay (`1.0`).
 ///
@@ -285,7 +278,7 @@ impl SearchTransition {
             return (target, false);
         }
         let t = elapsed.as_secs_f32() / duration.as_secs_f32();
-        let eased = ease_out_cubic(t);
+        let eased = opentaskbar_design::tokens::cubic_ease_out(t);
         let progress = self.from + (target - self.from) * eased;
         (progress.clamp(0.0, 1.0), true)
     }
