@@ -1108,11 +1108,13 @@ pub fn import_packaged_pins() -> Vec<PinnedApp> {
 /// that no longer exists on disk. Windows 11 still leaves the legacy
 /// `.lnk` in `User Pinned\TaskBar` after a Store app is unpinned or updated,
 /// but the live pin lives only in the Taskband Favorites blob (imported via
-/// [`import_packaged_pins`] with the *current* install roots). A stale
-/// `.lnk` therefore surfaces as a ghost pin that cannot launch and whose
-/// icon cannot resolve, so it is dropped here.
+/// [`import_packaged_pins`] with the *current* install roots). Whether a
+/// `WindowsApps` path exists cannot be decided by a stat from a non-elevated
+/// process (its ACLs hide the files), so this uses the same "cannot tell means
+/// keep" policy as the cache: a pin is only dropped when its target is outside
+/// `WindowsApps` and missing.
 fn is_stale_packaged_pin(pin: &PinnedApp) -> bool {
-    is_stale_packaged_pin_with(pin, |path| Path::new(path).exists())
+    is_stale_packaged_pin_with(pin, target_still_valid)
 }
 
 fn is_stale_packaged_pin_with(pin: &PinnedApp, exists: impl Fn(&str) -> bool) -> bool {
@@ -1138,9 +1140,15 @@ fn is_stale_packaged_pin_with(pin: &PinnedApp, exists: impl Fn(&str) -> bool) ->
 
 const PIN_CACHE_SCHEMA: u32 = 1;
 const PIN_CACHE_MAX_ENTRIES: usize = 512;
+/// Upper bound on the cache file read; a larger file is treated as corrupt.
+const PIN_CACHE_MAX_BYTES: u64 = 4 * 1024 * 1024;
 /// Bounds staleness when neither the shortcut nor the language changes but the
 /// app behind it does (for example a packaged app update keeps the `.lnk`).
 const PIN_CACHE_MAX_AGE_SECS: u64 = 30 * 24 * 60 * 60;
+/// A pin whose enrichment fell back (no executable, no AUMID) may be a
+/// transient COM failure or an app that was just reinstalled, so it is retried
+/// far sooner than a complete entry while still being reused within a session.
+const PIN_CACHE_FALLBACK_MAX_AGE_SECS: u64 = 60 * 60;
 
 fn pin_cache_path() -> PathBuf {
     opentaskbar_core::paths::rust_cache_dir().join("pin-cache.json")
@@ -1197,9 +1205,32 @@ struct PinCache {
     dirty: bool,
 }
 
+/// Whether an entry may still be reused at `now`. A timestamp in the future
+/// (the system clock moved back) counts as expired instead of as age zero, so
+/// a clock change can never extend an entry's lifetime; the next resolution
+/// rewrites it with the current time. Fallback entries (no target and no
+/// AUMID) expire much sooner because they may only reflect a transient
+/// failure or an app that has since been installed.
+fn entry_fresh(entry: &PinCacheEntry, now: u64) -> bool {
+    let max_age = if entry.target_exe.is_none() && entry.aumid.is_none() {
+        PIN_CACHE_FALLBACK_MAX_AGE_SECS
+    } else {
+        PIN_CACHE_MAX_AGE_SECS
+    };
+    entry.resolved_at <= now && now - entry.resolved_at < max_age
+}
+
 impl PinCache {
     fn load(path: &Path) -> Self {
         let mut cache = Self::default();
+        let Ok(meta) = fs::metadata(path) else {
+            return cache;
+        };
+        if meta.len() > PIN_CACHE_MAX_BYTES {
+            // Oversized: treat it as corrupt, resolve live and rewrite on save.
+            cache.dirty = true;
+            return cache;
+        }
         let Ok(bytes) = fs::read(path) else {
             return cache;
         };
@@ -1213,11 +1244,17 @@ impl PinCache {
             return cache;
         }
         for entry in file.entries {
-            if entry.schema == PIN_CACHE_SCHEMA {
-                cache
-                    .entries
-                    .insert(entry.launch_path.to_lowercase(), entry);
+            if entry.schema != PIN_CACHE_SCHEMA
+                || entry.launch_path.is_empty()
+                || cache.entries.len() >= PIN_CACHE_MAX_ENTRIES
+            {
+                // Dropped entries are rewritten on save so they do not linger.
+                cache.dirty = true;
+                continue;
             }
+            cache
+                .entries
+                .insert(entry.launch_path.to_lowercase(), entry);
         }
         cache
     }
@@ -1237,7 +1274,7 @@ impl PinCache {
             && entry.lnk_len == meta.len()
             && entry.lnk_mtime_ns == file_mtime_ns(meta)
             && entry.launch_path.eq_ignore_ascii_case(launch_path)
-            && now_unix().saturating_sub(entry.resolved_at) < PIN_CACHE_MAX_AGE_SECS
+            && entry_fresh(entry, now_unix())
             && entry.target_exe.as_deref().is_none_or(target_still_valid))
         .then_some(entry)
     }
@@ -1274,21 +1311,39 @@ impl PinCache {
             if self.entries.get(&key) != Some(&entry) {
                 self.dirty = true;
             }
-            if self.entries.len() >= PIN_CACHE_MAX_ENTRIES {
-                self.entries.clear();
-            }
+            self.evict_for_insert(&key);
             self.entries.insert(key, entry);
         }
         pin
+    }
+
+    /// Makes room for one more entry without discarding the whole cache: the
+    /// oldest resolved entry goes first, so entries for shortcuts that no
+    /// longer exist age out naturally.
+    fn evict_for_insert(&mut self, incoming: &str) {
+        if self.entries.len() < PIN_CACHE_MAX_ENTRIES || self.entries.contains_key(incoming) {
+            return;
+        }
+        if let Some(oldest) = self
+            .entries
+            .iter()
+            .min_by_key(|(_, entry)| entry.resolved_at)
+            .map(|(key, _)| key.clone())
+        {
+            self.entries.remove(&oldest);
+        }
     }
 
     fn save(&mut self, path: &Path) {
         if !self.dirty {
             return;
         }
+        let mut entries: Vec<PinCacheEntry> = self.entries.values().cloned().collect();
+        // Stable order keeps rewrites byte-identical when nothing changed.
+        entries.sort_by(|a, b| a.launch_path.cmp(&b.launch_path));
         let Ok(json) = serde_json::to_vec(&PinCacheFile {
             schema: PIN_CACHE_SCHEMA,
-            entries: self.entries.values().cloned().collect(),
+            entries,
         }) else {
             return;
         };

@@ -556,3 +556,97 @@ fn pin_cache_rejects_entries_whose_target_disappeared() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+fn test_cache_entry(target_exe: Option<&str>, aumid: Option<&str>) -> PinCacheEntry {
+    PinCacheEntry {
+        schema: PIN_CACHE_SCHEMA,
+        launch_path: r"C:\App.lnk".to_owned(),
+        lnk_len: 1,
+        lnk_mtime_ns: 1,
+        language: "en-US".to_owned(),
+        resolved_at: 1_000,
+        name: "App".to_owned(),
+        target_exe: target_exe.map(str::to_owned),
+        aumid: aumid.map(str::to_owned),
+        icon_source: String::new(),
+    }
+}
+
+#[test]
+fn pin_cache_fallback_entries_expire_sooner_and_future_stamps_never_count_as_fresh() {
+    let complete = test_cache_entry(Some(r"C:\App.exe"), None);
+    let fallback = test_cache_entry(None, None);
+    let now = complete.resolved_at;
+    // A complete entry lives for the full TTL.
+    assert!(entry_fresh(&complete, now));
+    assert!(entry_fresh(&complete, now + PIN_CACHE_MAX_AGE_SECS - 1));
+    assert!(!entry_fresh(&complete, now + PIN_CACHE_MAX_AGE_SECS));
+    // A fallback (nothing resolved) is retried after an hour.
+    assert!(entry_fresh(
+        &fallback,
+        now + PIN_CACHE_FALLBACK_MAX_AGE_SECS - 1
+    ));
+    assert!(!entry_fresh(
+        &fallback,
+        now + PIN_CACHE_FALLBACK_MAX_AGE_SECS
+    ));
+    // A future timestamp (clock moved back) is expired, not age zero.
+    assert!(!entry_fresh(&complete, now - 1));
+}
+
+#[test]
+fn pin_cache_evicts_the_oldest_entry_instead_of_clearing() {
+    let mut cache = PinCache::default();
+    for index in 0..PIN_CACHE_MAX_ENTRIES {
+        let mut entry = test_cache_entry(Some(r"C:\App.exe"), None);
+        entry.launch_path = format!(r"C:\pin-{index:04}.lnk");
+        entry.resolved_at = 1_000 + index as u64;
+        cache
+            .entries
+            .insert(entry.launch_path.to_lowercase(), entry);
+    }
+    cache.evict_for_insert(r"c:\new.lnk");
+    assert_eq!(cache.entries.len(), PIN_CACHE_MAX_ENTRIES - 1);
+    assert!(!cache.entries.contains_key(r"c:\pin-0000.lnk"));
+    assert!(cache.entries.contains_key(r"c:\pin-0001.lnk"));
+    // Inserting an existing key never evicts.
+    let existing = cache.entries.keys().next().unwrap().clone();
+    cache.evict_for_insert(&existing);
+    assert_eq!(cache.entries.len(), PIN_CACHE_MAX_ENTRIES - 1);
+}
+
+#[test]
+fn pin_cache_load_bounds_file_size_and_entry_count() {
+    let root = std::env::temp_dir().join(format!("otb-pin-cache-bounds-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("pin-cache.json");
+
+    // An oversized file is rejected without being deserialized.
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len(PIN_CACHE_MAX_BYTES + 1).unwrap();
+    drop(file);
+    let cache = PinCache::load(&path);
+    assert!(cache.entries.is_empty());
+    assert!(cache.dirty);
+
+    // More entries than the cap are truncated, with the excess scheduled for
+    // rewrite.
+    let entries: Vec<PinCacheEntry> = (0..PIN_CACHE_MAX_ENTRIES + 5)
+        .map(|index| {
+            let mut entry = test_cache_entry(Some(r"C:\App.exe"), None);
+            entry.launch_path = format!(r"C:\pin-{index}.lnk");
+            entry
+        })
+        .collect();
+    let json = serde_json::to_vec(&PinCacheFile {
+        schema: PIN_CACHE_SCHEMA,
+        entries,
+    })
+    .unwrap();
+    std::fs::write(&path, json).unwrap();
+    let cache = PinCache::load(&path);
+    assert_eq!(cache.entries.len(), PIN_CACHE_MAX_ENTRIES);
+    assert!(cache.dirty);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
