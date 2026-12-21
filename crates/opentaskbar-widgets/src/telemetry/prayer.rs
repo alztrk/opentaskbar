@@ -991,14 +991,25 @@ pub enum PrayerStore {
 }
 
 impl PrayerRuntime {
+    /// Reads the matching two-day pair from disk without touching a runtime, so a
+    /// caller can do the file I/O before taking the runtime lock.
+    #[must_use]
+    pub fn read_disk_cache(store: PrayerStore, key: &PrayerRefreshKey) -> Option<PrayerCache> {
+        match store {
+            PrayerStore::PerLocation => load_prayer_cache_for(&key.country, &key.city, key.method),
+            PrayerStore::Legacy => load_prayer_cache(&key.country, &key.city, key.method),
+        }
+    }
+
+    /// Publishes a cache read by [`Self::read_disk_cache`], dropping any prior error.
+    pub fn apply_disk_cache(&mut self, cache: Option<PrayerCache>) {
+        self.cache = cache;
+        self.error = None;
+    }
+
     /// Loads the matching two-day pair from disk for a selection (startup consumption).
     pub fn load_from_disk(&mut self, key: &PrayerRefreshKey) {
-        self.cache = if self.store == PrayerStore::PerLocation {
-            load_prayer_cache_for(&key.country, &key.city, key.method)
-        } else {
-            load_prayer_cache(&key.country, &key.city, key.method)
-        };
-        self.error = None;
+        self.apply_disk_cache(Self::read_disk_cache(self.store, key));
     }
 
     /// `true` when a manual refresh request is accepted: cooldown elapsed and not already

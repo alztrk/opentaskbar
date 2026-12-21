@@ -2571,6 +2571,19 @@ fn weather_and_prayer_instance_chips_read_their_own_location() {
 }
 
 #[test]
+fn extra_prayer_runtimes_are_created_once_per_selection_fingerprint() {
+    let runtime = WidgetRuntime::default();
+    let key = telemetry::PrayerRefreshKey::new("DE", "Berlin", None);
+    let first = runtime.prayer_extra_runtime(&key);
+    let second = runtime.prayer_extra_runtime(&key);
+    assert!(Arc::ptr_eq(&first, &second));
+    let other =
+        runtime.prayer_extra_runtime(&telemetry::PrayerRefreshKey::new("TR", "Ankara", None));
+    assert!(!Arc::ptr_eq(&first, &other));
+    assert_eq!(runtime.prayer_extra.lock().unwrap().len(), 2);
+}
+
+#[test]
 fn currency_click_opens_single_pair_flyout() {
     let mut runtime = WidgetRuntime::default();
     let mut settings = DockSettings::default();

@@ -1751,13 +1751,17 @@ impl WidgetRuntime {
                 // selection, reload the matching disk cache and re-arm the reminders.
                 self.prayer_last_key = Some(key_fingerprint);
                 self.pending_prayer_reminder = None;
+                // Read the cache before taking the mutex: the worker commits through
+                // the same lock, so a cold disk read must not hold it.
+                let cached =
+                    telemetry::PrayerRuntime::read_disk_cache(telemetry::PrayerStore::Legacy, &key);
                 let mut guard = self
                     .prayer
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
                 guard.generation = guard.generation.wrapping_add(1);
                 guard.release();
-                guard.load_from_disk(&key);
+                guard.apply_disk_cache(cached);
                 self.prayer_retry_at = None;
                 guard.reset_reminder_baseline();
             }
@@ -2413,19 +2417,27 @@ impl WidgetRuntime {
         key: &telemetry::PrayerRefreshKey,
     ) -> Arc<Mutex<telemetry::PrayerRuntime>> {
         let fingerprint = key.fingerprint();
-        let mut map = self
+        let existing = self
             .prayer_extra
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        map.entry(fingerprint)
-            .or_insert_with(|| {
-                let mut runtime = telemetry::PrayerRuntime {
-                    store: telemetry::PrayerStore::PerLocation,
-                    ..telemetry::PrayerRuntime::default()
-                };
-                runtime.load_from_disk(key);
-                Arc::new(Mutex::new(runtime))
-            })
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&fingerprint)
+            .cloned();
+        if let Some(runtime) = existing {
+            return runtime;
+        }
+        // Load the per-location cache before taking the map lock: every prayer
+        // chip shares this lock and must not wait on file I/O.
+        let mut runtime = telemetry::PrayerRuntime {
+            store: telemetry::PrayerStore::PerLocation,
+            ..telemetry::PrayerRuntime::default()
+        };
+        runtime.load_from_disk(key);
+        self.prayer_extra
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .entry(fingerprint)
+            .or_insert_with(|| Arc::new(Mutex::new(runtime)))
             .clone()
     }
 
