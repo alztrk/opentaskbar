@@ -844,6 +844,9 @@ pub struct TrayPinVisual {
     /// Silhouette-halo child of `icon`, behind `glyph`.
     pub(crate) backdrop: VisualNode,
     pub(crate) source: String,
+    /// `tray::live_pin_surface_key` for `source`, refreshed only when the pin
+    /// changes: the per-frame lookup must not format a key every frame.
+    pub(crate) live_key: String,
     pub(crate) has_icon: bool,
     pub(crate) bound_surface_gen: u64,
     pub(crate) label: String,

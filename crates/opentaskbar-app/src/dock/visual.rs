@@ -877,6 +877,7 @@ impl DockState {
                 glyph,
                 backdrop,
                 source: String::new(),
+                live_key: String::new(),
                 has_icon: false,
                 bound_surface_gen: 0,
                 label: String::new(),

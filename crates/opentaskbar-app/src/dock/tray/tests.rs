@@ -333,6 +333,23 @@ fn app_row_id_decoding_recovers_row_and_action_without_collisions() {
 }
 
 #[test]
+fn live_pin_surface_key_reuses_the_buffer_and_matches_the_formatted_key() {
+    let mut key = String::new();
+    live_pin_surface_key_into(r"C:\Apps\Mouse.exe", &mut key);
+    assert_eq!(key, live_pin_surface_key(r"C:\Apps\Mouse.exe"));
+    assert_eq!(key, r"tray-live:C:\Apps\Mouse.exe");
+    let capacity = key.capacity();
+    // Same-length pin: the cached key is rewritten in place, no new allocation.
+    live_pin_surface_key_into(r"C:\Apps\Keyboard", &mut key);
+    assert_eq!(key, live_pin_surface_key(r"C:\Apps\Keyboard"));
+    assert_eq!(
+        key.capacity(),
+        capacity,
+        "reused buffer must not reallocate"
+    );
+}
+
+#[test]
 fn hwnd_fallback_selects_a_window_owned_by_the_icon_process() {
     let windows = vec![
         window(r"C:\Apps\Helper.exe", 77, 11),

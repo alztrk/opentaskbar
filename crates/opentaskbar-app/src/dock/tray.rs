@@ -2035,7 +2035,19 @@ pub(crate) fn fallback_active_pins(pins: &[String]) -> Vec<String> {
 }
 
 pub(crate) fn live_pin_surface_key(pin: &str) -> String {
-    format!("tray-live:{pin}")
+    let mut key = String::new();
+    live_pin_surface_key_into(pin, &mut key);
+    key
+}
+
+/// Same key, written into an existing buffer so per-frame callers can keep it
+/// across frames instead of formatting (and allocating) a new `String` each time.
+pub(crate) fn live_pin_surface_key_into(pin: &str, out: &mut String) {
+    const PREFIX: &str = "tray-live:";
+    out.clear();
+    out.reserve(PREFIX.len() + pin.len());
+    out.push_str(PREFIX);
+    out.push_str(pin);
 }
 
 fn match_pinned_app<'a>(apps: &'a [BackgroundApp], pin_key: &str) -> Option<&'a BackgroundApp> {

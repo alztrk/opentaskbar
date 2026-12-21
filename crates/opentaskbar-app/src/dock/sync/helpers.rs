@@ -22,10 +22,20 @@ impl DockState {
             let Some(path) = self.active_tray_pins.get(index) else {
                 break;
             };
-            let live_key = tray::live_pin_surface_key(path);
+            // Cache the live surface key on the pin itself: building it here was
+            // one `String` per pin per frame, and pins change far less often.
+            {
+                let visual = &mut self.tray_pin_visuals[index];
+                if visual.source != *path {
+                    visual.source.clear();
+                    visual.source.push_str(path);
+                    tray::live_pin_surface_key_into(path, &mut visual.live_key);
+                }
+            }
+            let live_key = self.tray_pin_visuals[index].live_key.as_str();
             let loaded = self
                 .icon_surfaces
-                .get(&live_key)
+                .get(live_key)
                 .or_else(|| self.icon_surfaces.get(path));
             let has_icon = loaded.is_some();
             let surface_gen = loaded.map_or(0, |entry| entry.generation);
