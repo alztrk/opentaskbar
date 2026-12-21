@@ -39,6 +39,24 @@ pub fn wireless_poll_secs(settings: &DockSettings) -> u64 {
     .clamp(15, 300) as u64
 }
 
+/// Which wireless refresh the poll clock allows now, as `Some(force)`.
+///
+/// A pending device-change / GATT notification is served first (a forced poll
+/// bypasses the aggregate reuse window) so one probe satisfies both the event
+/// and the periodic fallback instead of polling twice back to back.
+pub fn wireless_poll_action(
+    elapsed: Option<Duration>,
+    poll_secs: u64,
+    event_pending: bool,
+) -> Option<bool> {
+    if event_pending {
+        return Some(true);
+    }
+    elapsed
+        .is_none_or(|e| e >= Duration::from_secs(poll_secs))
+        .then_some(false)
+}
+
 /// Delay before the next weather attempt for one city. With a reading the refresher's
 /// 30-minute cadence applies; without one the retries space out from 2 to 4 minutes, so a
 /// connection that comes back unnoticed never leaves the chip empty for long.
@@ -1934,18 +1952,12 @@ impl WidgetRuntime {
                 .last_wb_poll
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let periodic_due =
-                last_poll.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(poll_secs));
-            let event_due = last_poll
-                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(2))
+            let elapsed = last_poll.map(|t| now.saturating_duration_since(t));
+            // A pending device/GATT notification is only consumed once it can act
+            // (the 2 s floor keeps notification bursts from probing continuously).
+            let event_pending = elapsed.is_none_or(|e| e >= Duration::from_secs(2))
                 && wireless_battery::take_bluetooth_change_pending();
-            let refresh = if periodic_due {
-                Some(false)
-            } else if event_due {
-                Some(true)
-            } else {
-                None
-            };
+            let refresh = wireless_poll_action(elapsed, poll_secs, event_pending);
             if refresh.is_some() {
                 *last_poll = Some(now);
             }
@@ -3103,8 +3115,12 @@ impl WidgetRuntime {
 
     /// Manual "Refresh": always performs a fresh poll. If a poll is already running, the
     /// forced request is queued and that same worker polls again when it finishes (no
-    /// second thread).
+    /// second thread). The periodic clock restarts here so a device-change poll is not
+    /// followed by the fallback poll moments later.
     pub fn refresh_bluetooth_devices_forced(&self, settings: &DockSettings) {
+        if let Ok(mut last) = self.last_wb_poll.lock() {
+            *last = Some(Instant::now());
+        }
         self.spawn_wireless_refresh(settings, true);
     }
 

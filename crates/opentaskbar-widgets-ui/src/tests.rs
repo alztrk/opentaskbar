@@ -777,6 +777,32 @@ fn wireless_poll_cadence_uses_the_validated_range() {
 }
 
 #[test]
+fn wireless_poll_action_serves_an_event_before_the_periodic_fallback() {
+    let interval = 30u64;
+    // First tick: no clock yet, so the fallback polls even without an event.
+    assert_eq!(wireless_poll_action(None, interval, false), Some(false));
+    // A pending device/GATT notification polls immediately (forced) and satisfies
+    // the periodic deadline too, so the fixed timer does not probe again.
+    assert_eq!(
+        wireless_poll_action(Some(Duration::from_secs(31)), interval, true),
+        Some(true)
+    );
+    assert_eq!(
+        wireless_poll_action(Some(Duration::from_secs(3)), interval, true),
+        Some(true)
+    );
+    // No event: only the configured interval triggers the fallback poll.
+    assert_eq!(
+        wireless_poll_action(Some(Duration::from_secs(29)), interval, false),
+        None
+    );
+    assert_eq!(
+        wireless_poll_action(Some(Duration::from_secs(30)), interval, false),
+        Some(false)
+    );
+}
+
+#[test]
 fn gpu_thermal_hysteresis_uses_five_entries_and_two_exits() {
     let mut runtime = WidgetRuntime::default();
     assert_eq!(thermal_band(69), 0);
