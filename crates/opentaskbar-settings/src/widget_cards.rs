@@ -15,6 +15,7 @@ mod media_style_picker;
 mod preview;
 mod resource_pickers;
 mod stock_market;
+mod weather_appearance;
 
 pub use self::ai_drawer::*;
 pub use self::analytics_drawer::*;
@@ -28,3 +29,4 @@ pub use self::helpers::*;
 pub use self::media_style_picker::*;
 pub use self::preview::*;
 pub use self::stock_market::*;
+pub use self::weather_appearance::*;

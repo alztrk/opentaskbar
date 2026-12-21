@@ -710,23 +710,32 @@ impl WidgetRuntime {
             }
             "clock" => clock_chip_spec(settings),
             "weather" => {
-                // Only the flyout needs the forecast vectors and hourly labels.
+                // Opt-in styled appearances read cached metrics already fetched for the flyout.
                 let cache = self.weather_cache_for_widget(raw_id, settings);
-                let (available, loading, kind, city, condition, formatted_temp, formatted_range) =
-                    cache
-                        .lock()
-                        .map(|snap| {
-                            (
-                                !snap.temp_c.is_empty(),
-                                snap.loading,
-                                snap.kind,
-                                snap.city.clone(),
-                                snap.condition.clone(),
-                                weather_temperature(&snap, settings),
-                                weather_range(&snap, settings),
-                            )
-                        })
-                        .unwrap_or_default();
+                let (
+                    available,
+                    loading,
+                    kind,
+                    city,
+                    condition,
+                    formatted_temp,
+                    formatted_range,
+                    style,
+                ) = cache
+                    .lock()
+                    .map(|snap| {
+                        (
+                            !snap.temp_c.is_empty(),
+                            snap.loading,
+                            snap.kind,
+                            snap.city.clone(),
+                            snap.condition.clone(),
+                            weather_temperature(&snap, settings),
+                            weather_range(&snap, settings),
+                            crate::weather_style::build_weather_style_data(&snap, settings),
+                        )
+                    })
+                    .unwrap_or_default();
                 let place = if city.is_empty() {
                     settings.weather_city_for_widget(raw_id).unwrap_or_default()
                 } else {
@@ -754,6 +763,7 @@ impl WidgetRuntime {
                     place,
                     condition,
                     today_range: (!formatted_range.is_empty()).then_some(formatted_range),
+                    style,
                 }
             }
             "currency" => {

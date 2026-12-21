@@ -111,6 +111,8 @@ fn reset_widget_settings(s: &mut DockSettings, editor: WidgetEditor) {
             s.weather_city = defaults.weather_city;
             s.weather_place = defaults.weather_place;
             s.weather_unit = defaults.weather_unit;
+            s.weather_appearance = defaults.weather_appearance;
+            s.weather_detail_mode = defaults.weather_detail_mode;
             &["WeatherCompactMode"]
         }
         "prayer" => {
@@ -830,5 +832,28 @@ mod tests {
         settings.set_media_color_intensity(65);
         reset_widget_settings(&mut settings, WidgetEditor::Widget("media"));
         assert_eq!(settings, expected);
+    }
+
+    #[test]
+    fn weather_reset_restores_appearance_and_detail_mode() {
+        use opentaskbar_core::settings::{WeatherAppearance, WeatherDetailMode};
+
+        let mut settings = DockSettings {
+            weather_appearance: WeatherAppearance::Hourly,
+            weather_detail_mode: WeatherDetailMode::PrecipWind,
+            weather_unit: opentaskbar_core::settings::TemperatureUnit::Fahrenheit,
+            ..DockSettings::default()
+        };
+        settings
+            .extra
+            .insert("WeatherCompactMode".into(), serde_json::Value::Bool(true));
+        reset_widget_settings(&mut settings, WidgetEditor::Widget("weather"));
+        assert_eq!(settings.weather_appearance, WeatherAppearance::Original);
+        assert_eq!(settings.weather_detail_mode, WeatherDetailMode::City);
+        assert_eq!(
+            settings.weather_unit,
+            opentaskbar_core::settings::TemperatureUnit::Celsius
+        );
+        assert!(!settings.extra.contains_key("WeatherCompactMode"));
     }
 }

@@ -3273,3 +3273,62 @@ fn resource_widget_appearances_default_original_preserve_legacy_json_and_round_t
     assert_eq!(reloaded.storage_capacity_unit, StorageCapacityUnit::GbOnly);
     assert!(!reloaded.storage_alert_colors);
 }
+
+#[test]
+fn weather_appearance_and_detail_mode_default_round_trip_and_legacy_json() {
+    let defaults = DockSettings::default();
+    assert_eq!(defaults.weather_appearance, WeatherAppearance::Original);
+    assert_eq!(defaults.weather_detail_mode, WeatherDetailMode::City);
+    assert!(defaults.weather_appearance.is_original());
+
+    // Legacy JSON without the new keys deserializes to Original + City and keeps WeatherCompactMode.
+    let legacy: DockSettings = serde_json::from_str(
+        r#"{"WeatherCity":"Ankara, Turkey","WeatherUnit":"Fahrenheit","WeatherCompactMode":true}"#,
+    )
+    .unwrap();
+    assert_eq!(legacy.weather_appearance, WeatherAppearance::Original);
+    assert_eq!(legacy.weather_detail_mode, WeatherDetailMode::City);
+    assert_eq!(legacy.weather_unit, TemperatureUnit::Fahrenheit);
+    assert_eq!(
+        legacy
+            .extra
+            .get("WeatherCompactMode")
+            .and_then(Value::as_bool),
+        Some(true)
+    );
+
+    // Unknown values from a future build deserialize to Unknown and resolve to defaults.
+    let future: DockSettings =
+        serde_json::from_str(r#"{"WeatherAppearance":"Hologram","WeatherDetailMode":"Barometer"}"#)
+            .unwrap();
+    assert_eq!(future.weather_appearance, WeatherAppearance::Unknown);
+    assert_eq!(
+        future.weather_appearance.resolved(),
+        WeatherAppearance::Original
+    );
+    assert_eq!(future.weather_detail_mode, WeatherDetailMode::Unknown);
+    assert_eq!(
+        future.weather_detail_mode.resolved(),
+        WeatherDetailMode::City
+    );
+
+    // Every appearance and detail mode round-trips through JSON and parse/as_str.
+    for appearance in WeatherAppearance::ALL {
+        assert_eq!(
+            WeatherAppearance::parse(appearance.as_str()),
+            Some(appearance)
+        );
+        for detail in WeatherDetailMode::ALL {
+            assert_eq!(WeatherDetailMode::parse(detail.as_str()), Some(detail));
+            let s = DockSettings {
+                weather_appearance: appearance,
+                weather_detail_mode: detail,
+                ..DockSettings::default()
+            };
+            let json = serde_json::to_string(&s).unwrap();
+            let decoded: DockSettings = serde_json::from_str(&json).unwrap();
+            assert_eq!(decoded.weather_appearance, appearance);
+            assert_eq!(decoded.weather_detail_mode, detail);
+        }
+    }
+}

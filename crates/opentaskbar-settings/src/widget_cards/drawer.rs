@@ -520,7 +520,11 @@ impl SettingsView {
                 ),
             ],
             "weather" => {
-                let mut weather_rows = self.render_weather_picker(t, cx);
+                let mut weather_rows = vec![
+                    self.weather_appearance_picker(t, cx),
+                    self.weather_detail_mode_row(t, cx),
+                ];
+                weather_rows.extend(self.render_weather_picker(t, cx));
                 weather_rows.extend(self.render_weather_extra_cities(t, window, cx));
                 weather_rows.push(self.setting_row(
                     Some("WeatherCompactMode"),

@@ -8,6 +8,7 @@ mod paint;
 mod productivity;
 mod resources;
 mod text;
+pub(crate) mod weather;
 
 pub use self::geometry::*;
 pub use self::ghost::*;

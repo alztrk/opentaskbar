@@ -26,6 +26,7 @@ mod media_style;
 mod model;
 mod schema;
 mod validate;
+mod weather;
 
 pub use self::animation::*;
 pub use self::app_groups::*;
@@ -35,6 +36,7 @@ pub use self::media_style::*;
 pub use self::model::*;
 pub use self::schema::*;
 pub use self::validate::*;
+pub use self::weather::*;
 
 #[cfg(test)]
 #[path = "../tests/unit/settings_tests.rs"]

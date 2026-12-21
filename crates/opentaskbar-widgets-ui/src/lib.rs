@@ -48,6 +48,7 @@ pub mod screen_time;
 pub mod shutdown_timer;
 pub mod sticky_notes;
 mod system_info;
+pub mod weather_style;
 pub mod widget_icons;
 pub mod widget_screenshot;
 
