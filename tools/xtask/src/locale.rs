@@ -775,8 +775,8 @@ fn validate_schema(root: &Path, catalogs: &BTreeMap<&str, Catalog>, failures: &m
         .and_then(Value::as_u64)
         .unwrap_or_default() as usize;
 
-    let english_placeholders: HashMap<(&str, &str), Vec<usize>> = catalogs
-        .get("en-US")
+    let reference = catalogs.get("en-US");
+    let english_placeholders: HashMap<(&str, &str), Vec<usize>> = reference
         .into_iter()
         .flat_map(|catalog| catalog.iter())
         .flat_map(|(category, group)| {
@@ -788,7 +788,6 @@ fn validate_schema(root: &Path, catalogs: &BTreeMap<&str, Catalog>, failures: &m
             })
         })
         .collect();
-    let mut reference: Option<(&str, &Catalog)> = None;
     for (lang, catalog) in catalogs {
         if catalog.len() < min_categories {
             failures.push(format!(
@@ -831,7 +830,7 @@ fn validate_schema(root: &Path, catalogs: &BTreeMap<&str, Catalog>, failures: &m
                         continue;
                     }
                 };
-                if reference.is_some()
+                if *lang != "en-US"
                     && let Some(expected) =
                         english_placeholders.get(&(category.as_str(), key.as_str()))
                     && indices != *expected
@@ -843,9 +842,9 @@ fn validate_schema(root: &Path, catalogs: &BTreeMap<&str, Catalog>, failures: &m
             }
         }
         // Keep every catalog visually diffable: identical key order to en-US.
-        if *lang == "en-US" {
-            reference = Some((lang, catalog));
-        } else if let Some((_, english)) = reference {
+        if *lang != "en-US"
+            && let Some(english) = reference
+        {
             for ((category, key), (en_category, en_key)) in catalog
                 .iter()
                 .flat_map(|(c, g)| g.keys().map(move |k| (c, k)))
@@ -1090,7 +1089,11 @@ mod tests {
         let mut failures = Vec::new();
         validate_schema(
             &repo_root(),
-            &BTreeMap::from([("en-US", english.clone()), ("fr-FR", translated.clone())]),
+            &BTreeMap::from([
+                ("de-DE", translated.clone()),
+                ("en-US", english.clone()),
+                ("fr-FR", translated.clone()),
+            ]),
             &mut failures,
         );
         assert!(
@@ -1106,12 +1109,19 @@ mod tests {
         failures.clear();
         validate_schema(
             &repo_root(),
-            &BTreeMap::from([("en-US", english), ("fr-FR", translated)]),
+            &BTreeMap::from([
+                ("de-DE", translated.clone()),
+                ("en-US", english),
+                ("fr-FR", translated),
+            ]),
             &mut failures,
         );
-        assert!(failures.iter().any(|failure| {
-            failure == "fr-FR/common.Title: placeholder indices differ from en-US"
-        }));
+        for language in ["de-DE", "fr-FR"] {
+            assert!(failures.iter().any(|failure| {
+                failure
+                    == &format!("{language}/common.Title: placeholder indices differ from en-US")
+            }));
+        }
     }
 
     #[test]
