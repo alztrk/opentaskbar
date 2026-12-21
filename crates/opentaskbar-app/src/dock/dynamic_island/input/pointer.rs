@@ -700,6 +700,7 @@ impl DynamicIslandWindow {
         if self.settings.dynamic_island_auto_hide {
             self.refresh_visibility();
         }
+        self.retune_visibility_timer();
     }
 
     pub(crate) fn handle_lbutton_down(&mut self, mx_px: f32, my_px: f32) {

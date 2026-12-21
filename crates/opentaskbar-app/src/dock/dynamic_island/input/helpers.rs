@@ -363,6 +363,7 @@ impl DynamicIslandWindow {
         self.render_all();
         self.start_morph_animation(expanded);
         self.update_fast_tick();
+        self.retune_visibility_timer();
         self.start_entrance();
     }
 
@@ -557,7 +558,56 @@ impl DynamicIslandWindow {
         self.render_all();
         self.refresh_visibility();
     }
+    /// `TIMER_VISIBILITY` cadence for the island's current state.
+    pub(crate) fn desired_visibility_interval_ms(&self) -> u32 {
+        visibility_tick_interval_ms(
+            self.settings.dynamic_island_auto_hide
+                || self.settings.dynamic_island_follow_mouse()
+                || self.idle_mode == DynamicIslandIdleMode::Closed
+                || (self.idle_mode == DynamicIslandIdleMode::Minimal
+                    && self.closed_display == DynamicIslandClosedDisplay::Hidden),
+            self.pointer_inside
+                || self.pointer_down
+                || self.is_dragging
+                || self.island.expanded
+                || self.active_overlay.is_some()
+                || self.flyout_open
+                || self.modal_paused
+                || is_modal_flyout_active(),
+            self.hide_last_tick.is_some()
+                || self.slide_anim.is_some()
+                || self.morph_anim.is_some()
+                || self.entrance.is_some()
+                || self.detail_transition.is_some()
+                || self.maximize_motion.active,
+            self.settings.dynamic_island_visibility
+                == opentaskbar_core::settings::DynamicIslandVisibilityMode::DesktopOnly,
+        )
+    }
+
+    /// Re-arms `TIMER_VISIBILITY` when the cadence its state needs changed, so an
+    /// idle island drops to the slow cadence and a pointer, overlay or animation
+    /// wakes it back up without waiting for the next tick.
+    pub(crate) fn retune_visibility_timer(&mut self) {
+        let wanted = self.desired_visibility_interval_ms();
+        if wanted == self.visibility_interval_ms {
+            return;
+        }
+        self.visibility_interval_ms = wanted;
+        if self.suspended {
+            return;
+        }
+        unsafe {
+            SetTimer(self.hwnd as HWND, TIMER_VISIBILITY, wanted, None);
+        }
+    }
+
     pub(crate) fn refresh_visibility(&mut self) {
+        self.refresh_visibility_now();
+        self.retune_visibility_timer();
+    }
+
+    fn refresh_visibility_now(&mut self) {
         if self.settings.dynamic_island_follow_mouse()
             && self
                 .settings

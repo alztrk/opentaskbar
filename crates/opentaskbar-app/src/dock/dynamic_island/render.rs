@@ -429,16 +429,7 @@ impl DynamicIslandWindow {
         self.slide_offset_px = -(self.current_page as f32) * self.viewport_width_px();
         self.position_window();
         self.render_all();
-        self.visibility_interval_ms = if settings.dynamic_island_auto_hide
-            || settings.dynamic_island_follow_mouse()
-            || self.idle_mode == DynamicIslandIdleMode::Closed
-            || (self.idle_mode == DynamicIslandIdleMode::Minimal
-                && self.closed_display == DynamicIslandClosedDisplay::Hidden)
-        {
-            VISIBILITY_FAST_INTERVAL_MS
-        } else {
-            VISIBILITY_INTERVAL_MS
-        };
+        self.visibility_interval_ms = self.desired_visibility_interval_ms();
         if !self.suspended {
             unsafe {
                 SetTimer(

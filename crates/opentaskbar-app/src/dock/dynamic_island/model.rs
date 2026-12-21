@@ -428,7 +428,8 @@ pub struct DynamicIslandWindow {
     pub(crate) modal_paused: bool,
     /// Session locked or display off: no island timer runs until the dock resumes it.
     pub(crate) suspended: bool,
-    /// Cadence of `TIMER_VISIBILITY` for the applied settings.
+    /// Current cadence of `TIMER_VISIBILITY`; re-armed by `retune_visibility_timer`
+    /// whenever the island's pointer/activity state changes what the tick must notice.
     pub(crate) visibility_interval_ms: u32,
     pub(crate) overlay_deadline: Option<Instant>,
     pub(crate) paused_overlay_ms: Option<u32>,

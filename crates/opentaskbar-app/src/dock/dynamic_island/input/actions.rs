@@ -768,6 +768,7 @@ impl DynamicIslandWindow {
         self.chrome_key.clear();
         self.render_all();
         self.update_waveform_timer();
+        self.retune_visibility_timer();
     }
 
     pub(crate) fn on_hover_expand_timer(&mut self) {

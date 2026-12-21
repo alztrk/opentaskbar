@@ -3221,3 +3221,51 @@ mod suspension_state {
         }
     }
 }
+
+#[test]
+fn visibility_tick_rests_slow_when_hidden_or_idle() {
+    // Hidden with no pointer proximity need, or on screen with nothing pending:
+    // only the slow foreground / services / clock fallbacks remain.
+    assert_eq!(
+        visibility_tick_interval_ms(false, false, false, false),
+        VISIBILITY_IDLE_INTERVAL_MS
+    );
+    assert_eq!(VISIBILITY_IDLE_INTERVAL_MS, 1000);
+    const { assert!(VISIBILITY_IDLE_INTERVAL_MS > VISIBILITY_INTERVAL_MS) };
+    const { assert!(VISIBILITY_INTERVAL_MS > VISIBILITY_FAST_INTERVAL_MS) };
+}
+
+#[test]
+fn visibility_tick_stays_fast_while_pointer_or_activity_needs_it() {
+    // Pointer tracking (auto-hide / follow-mouse / edge reveal), an engaged
+    // pointer, expansion, overlay or a running animation keeps the fast cadence.
+    for (pointer_tracking, engaged, animating) in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        assert_eq!(
+            visibility_tick_interval_ms(pointer_tracking, engaged, animating, false),
+            VISIBILITY_FAST_INTERVAL_MS
+        );
+    }
+    assert_eq!(VISIBILITY_FAST_INTERVAL_MS, 120);
+}
+
+#[test]
+fn visibility_tick_keeps_the_normal_cadence_only_for_foreground_gated_visibility() {
+    // Desktop-only visibility follows the foreground app, so it keeps 400 ms.
+    assert_eq!(
+        visibility_tick_interval_ms(false, false, false, true),
+        VISIBILITY_INTERVAL_MS
+    );
+    // A pending pointer or animation need outranks that fallback.
+    assert_eq!(
+        visibility_tick_interval_ms(false, true, false, true),
+        VISIBILITY_FAST_INTERVAL_MS
+    );
+    assert_eq!(
+        visibility_tick_interval_ms(false, false, true, true),
+        VISIBILITY_FAST_INTERVAL_MS
+    );
+}

@@ -133,11 +133,40 @@ pub const WM_APP_ISLAND_WHEEL_ROUTE: u32 =
     windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 0x20;
 
 pub const TIMER_VISIBILITY: usize = 1;
-/// `TIMER_VISIBILITY` cadence of an island that only rests on screen.
+/// `TIMER_VISIBILITY` cadence while the island is on screen and resting: only the
+/// foreground / fullscreen / services fallbacks have to be noticed.
 pub const VISIBILITY_INTERVAL_MS: u32 = 400;
 /// `TIMER_VISIBILITY` cadence while the island has to notice the pointer (auto-hide,
-/// follow-mouse, resting hidden).
+/// follow-mouse, resting hidden, hover, drag), is animating or shows an overlay.
 pub const VISIBILITY_FAST_INTERVAL_MS: u32 = 120;
+/// `TIMER_VISIBILITY` cadence while the island is hidden or fully idle: only slow
+/// fallbacks (foreground / services / clock text) remain.
+pub const VISIBILITY_IDLE_INTERVAL_MS: u32 = 1000;
+
+/// Chooses the `TIMER_VISIBILITY` cadence from what the tick must still notice.
+///
+/// - `pointer_tracking`: auto-hide, follow-mouse or a resting hidden island, so the
+///   pointer can enter or leave without a message to the island (edge reveal).
+/// - `engaged`: pointer on the island, press/drag in flight, detail card expanded,
+///   overlay showing, or a flyout/modal owning the thread.
+/// - `animating`: the hide slide or a capsule animation is still running.
+/// - `foreground_gated`: `DesktopOnly` visibility, where the foreground app decides
+///   whether the island shows at all.
+#[must_use]
+pub fn visibility_tick_interval_ms(
+    pointer_tracking: bool,
+    engaged: bool,
+    animating: bool,
+    foreground_gated: bool,
+) -> u32 {
+    if pointer_tracking || engaged || animating {
+        VISIBILITY_FAST_INTERVAL_MS
+    } else if foreground_gated {
+        VISIBILITY_INTERVAL_MS
+    } else {
+        VISIBILITY_IDLE_INTERVAL_MS
+    }
+}
 /// 1 s tick, armed only while the visible page is time-sensitive (seconds clock,
 /// running stopwatch/countdown/focus) or the detail card is expanded. Everything
 /// else follows the dock's own 2 s widget tick through `DynamicIslandManager::tick`.
