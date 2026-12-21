@@ -1557,13 +1557,12 @@ impl WidgetRuntime {
         }
 
         // User widgets are polled on the Feeds deadline; each sidecar applies its
-        // own `pollSeconds` throttle and does its I/O on a worker thread.
-        for widget in registry::catalog_widgets() {
-            if due.contains(PollSource::Feeds)
-                && custom_widgets::is_custom(widget.id)
-                && settings.is_widget_enabled(widget.id)
-            {
-                custom_widgets::poll_widget(widget.id, settings);
+        // own `pollSeconds` throttle and does its I/O on a bounded request worker.
+        if due.contains(PollSource::Feeds) {
+            for widget in custom_widgets::descriptors_arc().iter() {
+                if settings.is_widget_enabled(widget.id) {
+                    custom_widgets::poll_widget(widget.id, settings);
+                }
             }
         }
 

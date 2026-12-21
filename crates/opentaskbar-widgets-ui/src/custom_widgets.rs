@@ -233,7 +233,6 @@ struct SidecarState {
 struct Sidecar {
     state: Mutex<SidecarState>,
     snapshot: RwLock<CustomSnapshot>,
-    in_flight: AtomicBool,
     seq: AtomicU64,
     /// Incremented whenever a request is invalidated (timeout, manifest change, removal).
     /// Replies from an older generation are discarded instead of overwriting a newer snapshot.
@@ -244,8 +243,11 @@ struct Sidecar {
     active_token: AtomicU64,
     /// Unix millis of the last completed attempt (for backoff).
     attempt_ms: AtomicU64,
-    /// Poll/click requests waiting for the shared single worker slot.
+    /// Poll/click requests waiting for the sidecar's single request worker.
     pending: Mutex<VecDeque<(String, CustomWidgetSpec, RequestKind)>>,
+    /// Whether the sidecar's request worker is running. One long-lived worker drains
+    /// `pending`, so a 5 s poll no longer spawns a fresh OS thread every time.
+    worker_running: AtomicBool,
 }
 
 impl Sidecar {
@@ -257,18 +259,17 @@ impl Sidecar {
                 pipes: None,
             }),
             snapshot: RwLock::new(CustomSnapshot::default()),
-            in_flight: AtomicBool::new(false),
             seq: AtomicU64::new(0),
             generation: AtomicU64::new(0),
             failures: AtomicU32::new(0),
             active_token: AtomicU64::new(0),
             attempt_ms: AtomicU64::new(0),
             pending: Mutex::new(VecDeque::new()),
+            worker_running: AtomicBool::new(false),
         }
     }
 
-    /// Kills the current child and discards every reply that belongs to it. `in_flight` is
-    /// deliberately left alone: only the request's RAII guard may clear it.
+    /// Kills the current child and discards every reply that belongs to it.
     fn invalidate(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
         self.active_token.store(0, Ordering::Release);
@@ -283,25 +284,6 @@ impl Sidecar {
         }
         self.failures.store(0, Ordering::Relaxed);
         self.attempt_ms.store(0, Ordering::Relaxed);
-    }
-}
-
-/// Clears `in_flight` when a request worker exits — the only writer of that flag.
-struct InFlightGuard(Arc<Sidecar>);
-
-impl Drop for InFlightGuard {
-    fn drop(&mut self) {
-        self.0.in_flight.store(false, Ordering::Release);
-        // Hand the worker slot to the next queued request (if any) without blocking.
-        let next = self
-            .0
-            .pending
-            .lock()
-            .ok()
-            .and_then(|mut pending| pending.pop_front());
-        if let Some((id, spec, kind)) = next {
-            dispatch(&self.0, id, spec, kind);
-        }
     }
 }
 
@@ -832,7 +814,7 @@ pub fn reload() -> usize {
     }
     let count = specs.len();
     // A changed hash means the user must approve new code. Kill the old child now so approval
-    // cannot silently keep running the previous exec (and clear its snapshot/backoff/in_flight).
+    // cannot silently keep running the previous exec (and clear its snapshot/backoff state).
     let restarted: Vec<String> = specs
         .iter()
         .filter(|(_, spec)| hash_changed(&old, spec))
@@ -1539,7 +1521,7 @@ pub fn shutdown_watchdog(timeout: Duration) -> bool {
 }
 
 /// Kills a request that is still active after `IO_TIMEOUT`, without relying on another poll.
-/// `in_flight` stays set: the worker's RAII guard clears it when the killed child unblocks it.
+/// The request worker unblocks when the killed child's pipes close and reports the failure.
 fn spawn_watchdog(sidecar: &Arc<Sidecar>, token: u64, generation: u64, kind: RequestKind) {
     let worker = WATCHDOG_TX.get_or_init(|| {
         let (tx, rx) = mpsc::sync_channel::<WatchdogCommand>(MAX_PENDING_REQUESTS);
@@ -1577,25 +1559,64 @@ fn spawn_watchdog(sidecar: &Arc<Sidecar>, token: u64, generation: u64, kind: Req
         });
 }
 
-/// Shared dispatcher for poll and click requests. Both kinds pass through the single
-/// `in_flight` gate, so a click can never steal the poll's pipes or write a "sidecar busy"
-/// error into the poll snapshot. Click replies never touch snapshot/backoff state.
+/// Shared dispatcher for poll and click requests. Both kinds go through the sidecar's
+/// single request queue, so a click can never steal the poll's pipes or write a "sidecar
+/// busy" error into the poll snapshot. Click replies never touch snapshot/backoff state.
 fn dispatch(sidecar: &Arc<Sidecar>, id: String, spec: CustomWidgetSpec, kind: RequestKind) {
-    if sidecar.in_flight.swap(true, Ordering::AcqRel) {
-        // Busy: queue the request instead of racing for the pipes or logging a bogus
-        // "sidecar busy" error into the poll snapshot.
-        if let Ok(mut pending) = sidecar.pending.lock() {
-            if pending.len() < MAX_PENDING_REQUESTS {
-                pending.push_back((id, spec, kind));
-            } else {
-                opentaskbar_core::log::warn(format!(
-                    "Custom widget '{id}' request queue full ({MAX_PENDING_REQUESTS}); rejecting request"
-                ));
-            }
-        }
+    let Ok(mut pending) = sidecar.pending.lock() else {
+        return;
+    };
+    if pending.len() >= MAX_PENDING_REQUESTS {
+        opentaskbar_core::log::warn(format!(
+            "Custom widget '{id}' request queue full ({MAX_PENDING_REQUESTS}); rejecting request"
+        ));
         return;
     }
-    let guard = InFlightGuard(Arc::clone(sidecar));
+    pending.push_back((id, spec, kind));
+    drop(pending);
+    ensure_request_worker(sidecar);
+}
+
+/// Starts the sidecar's request worker when it is not running. One worker drains the queue
+/// for the whole session instead of a fresh OS thread per poll/click.
+fn ensure_request_worker(sidecar: &Arc<Sidecar>) {
+    if sidecar.worker_running.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let worker = Arc::clone(sidecar);
+    let spawned = std::thread::Builder::new()
+        .name("otb-widget-worker".to_owned())
+        .spawn(move || {
+            loop {
+                // Stop under the queue lock: a dispatcher either sees the running
+                // worker or enqueues after this store and starts a new one.
+                let next = {
+                    let Ok(mut pending) = worker.pending.lock() else {
+                        worker.worker_running.store(false, Ordering::Release);
+                        return;
+                    };
+                    if let Some(next) = pending.pop_front() {
+                        Some(next)
+                    } else {
+                        worker.worker_running.store(false, Ordering::Release);
+                        None
+                    }
+                };
+                let Some((id, spec, kind)) = next else {
+                    return;
+                };
+                run_request(&worker, id, spec, kind);
+            }
+        })
+        .is_ok();
+    if !spawned {
+        sidecar.worker_running.store(false, Ordering::Release);
+    }
+}
+
+/// Executes one queued request: arms its watchdog, talks to the sidecar and applies the
+/// reply. Runs only on the sidecar's request worker, so requests never overlap.
+fn run_request(sidecar: &Arc<Sidecar>, id: String, spec: CustomWidgetSpec, kind: RequestKind) {
     let generation = sidecar.generation.load(Ordering::Acquire);
     let seq = sidecar.seq.fetch_add(1, Ordering::Relaxed) + 1;
     sidecar.active_token.store(seq, Ordering::Release);
@@ -1604,33 +1625,23 @@ fn dispatch(sidecar: &Arc<Sidecar>, id: String, spec: CustomWidgetSpec, kind: Re
         RequestKind::Poll => serde_json::json!({"cmd": "poll"}),
         RequestKind::Click(action_id) => serde_json::json!({"cmd": "click", "id": action_id}),
     };
-    let worker_sidecar = Arc::clone(sidecar);
-    let spawned = std::thread::Builder::new()
-        .name(format!("otb-widget-{id}-{seq}"))
-        .spawn(move || {
-            let _guard = guard;
-            let reply = request(&id, &spec, &worker_sidecar, &command, seq);
-            worker_sidecar.active_token.store(0, Ordering::Release);
-            match kind {
-                RequestKind::Poll => {
-                    apply_reply(&id, reply, &worker_sidecar, generation);
-                }
-                RequestKind::Click(_) => {
-                    // A late reply from a killed worker must not trigger an action either.
-                    if worker_sidecar.generation.load(Ordering::Acquire) == generation {
-                        match reply {
-                            Ok(value) => apply_action(&id, &value),
-                            Err(err) => opentaskbar_core::log::warn(format!(
-                                "Custom widget '{id}' click action failed: {err}"
-                            )),
-                        }
-                    }
+    let reply = request(&id, &spec, sidecar, &command, seq);
+    sidecar.active_token.store(0, Ordering::Release);
+    match kind {
+        RequestKind::Poll => {
+            apply_reply(&id, reply, sidecar, generation);
+        }
+        RequestKind::Click(_) => {
+            // A late reply from a killed worker must not trigger an action either.
+            if sidecar.generation.load(Ordering::Acquire) == generation {
+                match reply {
+                    Ok(value) => apply_action(&id, &value),
+                    Err(err) => opentaskbar_core::log::warn(format!(
+                        "Custom widget '{id}' click action failed: {err}"
+                    )),
                 }
             }
-        })
-        .is_ok();
-    if !spawned {
-        sidecar.active_token.store(0, Ordering::Release);
+        }
     }
 }
 
@@ -1917,7 +1928,7 @@ pub fn poll_widget(id: &str, settings: &DockSettings) {
     {
         return;
     }
-    // Timeouts are handled by the request watchdog; the worker alone clears `in_flight`.
+    // Timeouts are handled by the request watchdog; the request worker reports the reply.
     dispatch(&sidecar, id.to_owned(), spec, RequestKind::Poll);
 }
 

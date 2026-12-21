@@ -642,9 +642,11 @@ fn backoff_is_bounded() {
 }
 
 #[test]
-fn requests_are_queued_while_the_worker_slot_is_busy() {
+fn one_request_worker_serves_every_queued_request() {
     let handle = Arc::new(Sidecar::new());
-    handle.in_flight.store(true, Ordering::Release);
+    // Pretend the worker is busy executing a request: dispatch must only queue
+    // and must never start a second worker for the same sidecar.
+    handle.worker_running.store(true, Ordering::Release);
     let spec = CustomWidgetSpec {
         id: "custom:demo".to_owned(),
         slug: "demo".to_owned(),
@@ -657,16 +659,19 @@ fn requests_are_queued_while_the_worker_slot_is_busy() {
         root: PathBuf::from("C:\\demo"),
         manifest_hash: "h".to_owned(),
     };
-    dispatch(
-        &handle,
-        spec.id.clone(),
-        spec.clone(),
-        RequestKind::Click(7),
-    );
-    assert_eq!(handle.pending.lock().unwrap().len(), 1);
+    for action in 0..3 {
+        dispatch(
+            &handle,
+            spec.id.clone(),
+            spec.clone(),
+            RequestKind::Click(action),
+        );
+    }
+    assert_eq!(handle.pending.lock().unwrap().len(), 3);
+    assert!(handle.worker_running.load(Ordering::Acquire));
     assert!(matches!(
         handle.pending.lock().unwrap().front(),
-        Some((_, _, RequestKind::Click(7)))
+        Some((_, _, RequestKind::Click(0)))
     ));
     handle.invalidate();
     assert_eq!(handle.pending.lock().unwrap().len(), 0);
