@@ -58,6 +58,8 @@ const MIRRORED_GLYPHS: &[(&str, &str)] = &[
     ("\u{E72A}", "\u{E72B}"), // Forward -> Back
     ("\u{2039}", "\u{203A}"), // single guillemets
     ("\u{203A}", "\u{2039}"),
+    ("\u{2190}", "\u{2192}"), // Leftwards -> Rightwards arrow
+    ("\u{2192}", "\u{2190}"), // Rightwards -> Leftwards arrow
 ];
 
 /// Mirrors a horizontal span `[x0, x1]` inside container bounds `[left_edge, right_edge]`.
@@ -165,6 +167,8 @@ mod tests {
         assert_eq!(mirrored("\u{E76B}"), "\u{E76C}");
         assert_eq!(mirrored("\u{E76C}"), "\u{E76B}");
         assert_eq!(mirrored("\u{E72B}"), "\u{E72A}");
+        assert_eq!(mirrored("\u{2192}"), "\u{2190}");
+        assert_eq!(mirrored("\u{2190}"), "\u{2192}");
         // Vertical chevrons, media transport and app icons stay unchanged.
         assert_eq!(mirrored("\u{E70D}"), "\u{E70D}");
         assert_eq!(mirrored("\u{E768}"), "\u{E768}");

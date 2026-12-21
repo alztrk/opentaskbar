@@ -1648,7 +1648,7 @@ fn dispatch_tray_activation(generation: usize, action: impl FnOnce(usize, POINT)
         .spawn(move || action(generation, point))
     {
         opentaskbar_core::log::warn(format!("Tray activation worker failed to start: {error}"));
-        show_action_error(0, &loc::t("ErrorOpenBackgroundApp"));
+        show_action_error(0, loc::t_str("ErrorOpenBackgroundApp"));
     }
 }
 
@@ -1784,7 +1784,7 @@ fn activate_background_app(
     }
     if !verified_pid && !exact {
         if double_click.is_none() && activation_is_current(generation) {
-            show_action_error(0, &loc::t("ErrorOpenBackgroundApp"));
+            show_action_error(0, loc::t_str("ErrorOpenBackgroundApp"));
         }
         return;
     }
@@ -1907,7 +1907,7 @@ fn activate_background_app(
             return;
         }
         if gesture_is_current() {
-            show_action_error(0, &loc::t("ErrorOpenBackgroundApp"));
+            show_action_error(0, loc::t_str("ErrorOpenBackgroundApp"));
         }
         return;
     }
@@ -1919,7 +1919,7 @@ fn activate_background_app(
     // A verified running app may refuse or take time to restore. Starting a
     // second instance is not a valid recovery from that failure.
     if activation_is_current(generation) {
-        show_action_error(0, &loc::t("ErrorOpenBackgroundApp"));
+        show_action_error(0, loc::t_str("ErrorOpenBackgroundApp"));
     }
 }
 
@@ -1932,7 +1932,7 @@ fn open_pinned_app_for_generation(owner_hwnd: usize, pin_key: &str, generation: 
         return;
     }
     if pin_key.trim().is_empty() {
-        show_action_error(owner_hwnd, &loc::t("ErrorOpenBackgroundApp"));
+        show_action_error(owner_hwnd, loc::t_str("ErrorOpenBackgroundApp"));
         return;
     }
     let pin_key = pin_key.to_owned();
@@ -2403,13 +2403,13 @@ pub(super) fn show_pinned_app_menu(
         Some(1) => open_pinned_app(owner_hwnd, pin_key),
         Some(2) => return true,
         Some(3) if live_hwnd != 0 && !close_window_if_matching(live_hwnd, hwnd_pid, &exe_path) => {
-            show_action_error(owner_hwnd, &loc::t("ErrorAppGracefulClose"));
+            show_action_error(owner_hwnd, loc::t_str("ErrorAppGracefulClose"));
         }
         Some(4)
             if can_terminate
                 && !terminate_pid(pid, &exe_path, app.as_ref().map_or(0, |a| a.tray_hwnd)) =>
         {
-            show_action_error(owner_hwnd, &loc::t("ErrorAppTerminateFailed"));
+            show_action_error(owner_hwnd, loc::t_str("ErrorAppTerminateFailed"));
         }
         _ => {}
     }
@@ -3462,7 +3462,7 @@ pub(super) fn open_background_apps_flyout(
                 return false;
             }
             Some(3) if live_hwnd != 0 && !close_window_if_matching(live_hwnd, pid, exe_path) => {
-                show_action_error(owner_hwnd, &loc::t("ErrorAppGracefulClose"));
+                show_action_error(owner_hwnd, loc::t_str("ErrorAppGracefulClose"));
             }
             Some(4) if can_terminate => {
                 if let Some(app) = live_app {

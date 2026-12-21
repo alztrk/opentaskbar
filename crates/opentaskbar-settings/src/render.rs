@@ -205,7 +205,7 @@ fn settings_title_label(color: u32) -> impl IntoElement {
         .text_size(px(fonts::scaled_role_size(TypeRole::Compact)))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(rgba(color))
-        .child(loc::t("SettingsTitle"))
+        .child(loc::t_key(loc::Key::SettingsTitle))
 }
 
 /// Same guarded close as Alt+F4: unsaved edits are confirmed before being
@@ -248,7 +248,7 @@ fn settings_caption_buttons(
                 .hover(move |s| s.bg(rgba(hover_cap)))
                 .on_click(|_, window, _| window.minimize_window())
                 .child(caption_minimize_icon(t.text_primary)),
-            loc::t("Minimize"),
+            loc::t_key(loc::Key::Minimize),
             |window, _| window.minimize_window(),
         ))
         .child(crate::a11y::invoke_button(
@@ -270,7 +270,7 @@ fn settings_caption_buttons(
                 .hover(move |s| s.bg(rgba(close_hover)))
                 .on_click(cx.listener(|this, _, window, cx| close_from_caption(this, window, cx)))
                 .child(caption_close_icon(t.text_primary)),
-            loc::t("Close"),
+            loc::t_key(loc::Key::Close),
             move |window, app| {
                 let _ = entity.update(app, |this, cx| close_from_caption(this, window, cx));
             },
@@ -540,12 +540,12 @@ fn sidebar_back_item(
                         .line_height(px(fonts::scaled_role_line_height(TypeRole::Control)))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rgba(t.text_primary))
-                        .child(loc::t("Settings")),
+                        .child(loc::t_key(loc::Key::Settings)),
                 )
             });
         crate::components::action_button(
             id,
-            loc::t("Settings").into(),
+            loc::t_key(loc::Key::Settings).into(),
             t,
             0,
             t.surface_hover,
@@ -787,7 +787,7 @@ impl SettingsView {
                 if index == 2 && !icon_rail {
                     items.push(sidebar_section_heading(
                         &t,
-                        loc::t("WidgetCategories"),
+                        loc::t_key(loc::Key::WidgetCategories),
                         20.0,
                         6.0,
                     ));
@@ -912,7 +912,12 @@ impl SettingsView {
                 cx,
             ));
             if !icon_rail {
-                items.push(sidebar_section_heading(&t, loc::t("ThemePack"), 16.0, 4.0));
+                items.push(sidebar_section_heading(
+                    &t,
+                    loc::t_key(loc::Key::ThemePack),
+                    16.0,
+                    4.0,
+                ));
             }
             items.push(make_theme_nav(
                 "nav-theme-builtin",
@@ -931,7 +936,12 @@ impl SettingsView {
                 cx,
             ));
             if !icon_rail {
-                items.push(sidebar_section_heading(&t, loc::t("Settings"), 16.0, 4.0));
+                items.push(sidebar_section_heading(
+                    &t,
+                    loc::t_key(loc::Key::Settings),
+                    16.0,
+                    4.0,
+                ));
             }
             items.push(make_theme_nav(
                 "nav-theme-glass",
@@ -1346,10 +1356,10 @@ impl SettingsView {
                         .overflow_hidden()
                         .text_size(px(field_font_size))
                         .text_color(rgba(t.text_secondary))
-                        .child(loc::t(if gallery && !search_overlay_visible {
-                            "WidgetGallerySearch"
+                        .child(loc::t_key(if gallery && !search_overlay_visible {
+                            loc::Key::WidgetGallerySearch
                         } else {
-                            "SettingsSearchPlaceholder"
+                            loc::Key::SettingsSearchPlaceholder
                         })),
                 )
         } else {
@@ -1538,7 +1548,7 @@ impl SettingsView {
                         this.clear_search_from_button(window, cx);
                     }))
                     .child(icon_glyph("\u{E711}", 10.0, t.text_secondary)),
-                loc::t("ClearSearch"),
+                loc::t_key(loc::Key::ClearSearch),
                 move |window, app| {
                     let _ =
                         entity.update(app, |this, cx| this.clear_search_from_button(window, cx));
@@ -1549,10 +1559,10 @@ impl SettingsView {
         let search_input_element = self.accessible_text_field(
             TextInput::new(search_inner, self.search_focus.clone(), cx.entity()),
             ActiveTextField::Search,
-            loc::t(if gallery && !search_overlay_visible {
-                "WidgetGallerySearch"
+            loc::t_key(if gallery && !search_overlay_visible {
+                loc::Key::WidgetGallerySearch
             } else {
-                "SettingsSearchPlaceholder"
+                loc::Key::SettingsSearchPlaceholder
             }),
             self.search_focus.clone(),
             cx,
@@ -1807,11 +1817,11 @@ impl SettingsView {
                             // Starting clean backs up and replaces the
                             // rejected file in one click, so confirm
                             // first (No is the default button).
-                            let title = loc::t("SettingsStartCleanConfirmTitle");
-                            let message = loc::t("SettingsStartCleanConfirmMessage");
+                            let title = loc::t_key(loc::Key::SettingsStartCleanConfirmTitle);
+                            let message = loc::t_key(loc::Key::SettingsStartCleanConfirmMessage);
                             run_modal_then(
                                 cx,
-                                move || prompt::confirm_replace(&title, &message),
+                                move || prompt::confirm_replace(title, message),
                                 move |this, confirmed, cx| {
                                     if confirmed {
                                         this.overwrite_rejected_settings(cx);
@@ -1827,7 +1837,7 @@ impl SettingsView {
                     StatusBannerKind::Error,
                     loc::t_fmt(
                         "SettingsSaveErrorWithReason",
-                        &[&loc::t("SettingsSaveError"), &reason],
+                        &[loc::t_key(loc::Key::SettingsSaveError), &reason],
                     ),
                     action,
                 )))
@@ -1888,7 +1898,7 @@ impl SettingsView {
                                                 TypeRole::Caption,
                                             )))
                                             .text_color(rgba(t.text_secondary))
-                                            .child(loc::t("SettingsUnsavedChanges")),
+                                            .child(loc::t_key(loc::Key::SettingsUnsavedChanges)),
                                     ),
                             )
                         })
@@ -1897,7 +1907,7 @@ impl SettingsView {
                                 div()
                                     .text_size(px(fonts::scaled_role_size(TypeRole::Caption)))
                                     .text_color(rgba(t.text_secondary))
-                                    .child(loc::t("SettingsSaved")),
+                                    .child(loc::t_key(loc::Key::SettingsSaved)),
                             )
                         })
                         .when(settings_dirty || !want_bar, |bar| {

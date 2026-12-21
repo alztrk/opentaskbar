@@ -382,6 +382,7 @@ impl FlyoutState<'_> {
                 FlyoutBlock::HeaderAction { id, glyph, label } => Some((*id, *glyph, label)),
                 _ => None,
             });
+            let dir = crate::direction::direction();
             let header_right = if has_header_motif {
                 wf - sf(54.0)
             } else if header_action.is_some() {
@@ -389,6 +390,8 @@ impl FlyoutState<'_> {
             } else {
                 wf - pad_f - cell_width
             };
+            let (header_l, header_r) =
+                crate::direction::mirror_span(dir, 0.0, wf, pad_f, header_right);
             if let Some((id, glyph, _)) = header_action {
                 let rect = header_action_rect(w, pad, dpi);
                 let active = hovered_id.or(focused_id) == Some(id);
@@ -422,57 +425,58 @@ impl FlyoutState<'_> {
             if !spec.title.is_empty() {
                 d2d.draw_text(
                     &spec.title,
-                    d2d_rect(pad_f, pad_f, header_right, pad_f + sf(22.0)),
+                    d2d_rect(header_l, pad_f, header_r, pad_f + sf(22.0)),
                     sf(14.5),
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
                     TextAlign::Start,
                     header_title_fg.unwrap_or(text_fg),
                     false,
                 );
-                let action_label = spec.blocks.iter().find_map(|block| match block {
-                    FlyoutBlock::AppRow {
-                        identity,
-                        pin_id,
-                        stop_id,
-                        close_id,
-                        pinned,
-                        ..
-                    } => {
-                        let active = hovered_id.or(focused_id);
-                        let is_tray_row = identity.is_some() || stop_id.is_some();
-                        if active == Some(*pin_id) && is_tray_row {
-                            Some(loc::t(if *pinned {
-                                "UnpinTrayIcon"
+                let action_label: Option<std::borrow::Cow<'_, str>> =
+                    spec.blocks.iter().find_map(|block| match block {
+                        FlyoutBlock::AppRow {
+                            identity,
+                            pin_id,
+                            stop_id,
+                            close_id,
+                            pinned,
+                            ..
+                        } => {
+                            let active = hovered_id.or(focused_id);
+                            let is_tray_row = identity.is_some() || stop_id.is_some();
+                            if active == Some(*pin_id) && is_tray_row {
+                                Some(std::borrow::Cow::Borrowed(loc::t_str(if *pinned {
+                                    "UnpinTrayIcon"
+                                } else {
+                                    "PinTrayIcon"
+                                })))
+                            } else if active.is_some() && active == *stop_id {
+                                Some(std::borrow::Cow::Borrowed(loc::t_str("Terminate")))
+                            } else if is_tray_row && active.is_some() && active == *close_id {
+                                Some(std::borrow::Cow::Borrowed(loc::t_str("CloseWindow")))
                             } else {
-                                "PinTrayIcon"
-                            }))
-                        } else if active.is_some() && active == *stop_id {
-                            Some(loc::t("Terminate"))
-                        } else if is_tray_row && active.is_some() && active == *close_id {
-                            Some(loc::t("CloseWindow"))
-                        } else {
-                            None
+                                None
+                            }
                         }
-                    }
-                    FlyoutBlock::HeaderAction { id, label, .. } => {
-                        (hovered_id.or(focused_id) == Some(*id)).then(|| label.clone())
-                    }
-                    FlyoutBlock::QuoteRow { pin_id, pinned, .. } => {
-                        let active = hovered_id.or(focused_id);
-                        (active == Some(*pin_id)).then(|| {
-                            loc::t(if *pinned {
-                                "CryptoPinnedToDock"
-                            } else {
-                                "CryptoPinToDock"
+                        FlyoutBlock::HeaderAction { id, label, .. } => (hovered_id.or(focused_id)
+                            == Some(*id))
+                        .then_some(std::borrow::Cow::Borrowed(label.as_str())),
+                        FlyoutBlock::QuoteRow { pin_id, pinned, .. } => {
+                            let active = hovered_id.or(focused_id);
+                            (active == Some(*pin_id)).then(|| {
+                                std::borrow::Cow::Borrowed(loc::t_str(if *pinned {
+                                    "CryptoPinnedToDock"
+                                } else {
+                                    "CryptoPinToDock"
+                                }))
                             })
-                        })
-                    }
-                    _ => None,
-                });
+                        }
+                        _ => None,
+                    });
                 if let Some(sub) = action_label.as_deref().or(spec.subtitle.as_deref()) {
                     d2d.draw_text(
                         sub,
-                        d2d_rect(pad_f, pad_f + sf(23.0), header_right, pad_f + sf(41.0)),
+                        d2d_rect(header_l, pad_f + sf(23.0), header_r, pad_f + sf(41.0)),
                         sf(11.5),
                         DWRITE_FONT_WEIGHT_NORMAL,
                         TextAlign::Start,
@@ -710,12 +714,17 @@ impl FlyoutState<'_> {
                         let icon_rgb = system_ink
                             .or_else(|| brand_logo.map(|(_, rgb)| rgb))
                             .unwrap_or(*glyph_color);
+                        let dir = crate::direction::direction();
+                        let m_hero = |l: f32, r: f32| {
+                            crate::direction::mirror_span(dir, pad_f, pad_f + content_wf, l, r)
+                        };
+                        let (well_l, well_r) = m_hero(pad_f, pad_f + well);
                         let well_fill = d2d_rgba(icon_rgb, if is_dark { 0.16 } else { 0.13 });
                         let well_stroke = d2d_rgba(icon_rgb, if is_dark { 0.34 } else { 0.28 });
                         d2d.fill_rrect_bordered(
-                            pad_f,
+                            well_l,
                             yf,
-                            pad_f + well,
+                            well_r,
                             yf + well,
                             sf(12.0),
                             well_fill,
@@ -727,9 +736,9 @@ impl FlyoutState<'_> {
                             d2d.draw_brand_path(
                                 path,
                                 d2d_rect(
-                                    pad_f + inset,
+                                    well_l + inset,
                                     yf + inset,
-                                    pad_f + well - inset,
+                                    well_r - inset,
                                     yf + well - inset,
                                 ),
                                 icon_rgb,
@@ -746,7 +755,7 @@ impl FlyoutState<'_> {
                                 let mono = ch.to_uppercase().to_string();
                                 d2d.draw_text(
                                     &mono,
-                                    d2d_rect(pad_f, yf, pad_f + well, yf + well),
+                                    d2d_rect(well_l, yf, well_r, yf + well),
                                     sf(20.0),
                                     DWRITE_FONT_WEIGHT_BOLD,
                                     TextAlign::Center,
@@ -757,7 +766,7 @@ impl FlyoutState<'_> {
                                 let ch = char::from_u32(u32::from(*glyph)).unwrap_or('\u{E706}');
                                 d2d.draw_glyph(
                                     ch,
-                                    d2d_rect(pad_f, yf, pad_f + well, yf + well),
+                                    d2d_rect(well_l, yf, well_r, yf + well),
                                     sf(22.0),
                                     d2d_rgba(icon_rgb, 1.0),
                                 );
@@ -787,11 +796,13 @@ impl FlyoutState<'_> {
                                 }
                                 chosen
                             });
-                        let text_l = pad_f + well + sf(12.0);
-                        let text_r =
-                            (pad_f + content_wf - right_w - art_reserve).max(text_l + sf(40.0));
-                        let value_l = text_r;
-                        let text_r = text_r - hero_motif(d2d, text_r, yf + well * 0.5);
+                        let raw_text_l = pad_f + well + sf(12.0);
+                        let raw_text_r =
+                            (pad_f + content_wf - right_w - art_reserve).max(raw_text_l + sf(40.0));
+                        let raw_value_l = raw_text_r;
+                        let raw_text_r = raw_text_r - hero_motif(d2d, raw_text_r, yf + well * 0.5);
+                        let (text_l, text_r) = m_hero(raw_text_l, raw_text_r);
+                        let (val_l, val_r) = m_hero(raw_value_l, pad_f + content_wf);
                         if let Some(sub) = subtitle {
                             d2d.draw_text(
                                 title,
@@ -825,10 +836,10 @@ impl FlyoutState<'_> {
                         if let Some(rv) = right_value {
                             d2d.draw_text(
                                 rv,
-                                d2d_rect(value_l, yf, pad_f + content_wf, yf + well),
+                                d2d_rect(val_l, yf, val_r, yf + well),
                                 rv_size,
                                 DWRITE_FONT_WEIGHT_BOLD,
-                                TextAlign::Right,
+                                TextAlign::End,
                                 hero_fg,
                                 true,
                             );
@@ -4739,17 +4750,21 @@ impl FlyoutState<'_> {
                         } else {
                             value.clone()
                         };
-                        let text_left_pad = if inline_placeholder.is_some() {
+                        let dir = crate::direction::direction();
+                        let text_start_pad = if inline_placeholder.is_some() {
                             sf(12.0)
                         } else {
                             sf(10.0)
                         };
-                        let text_rect = d2d_rect(
-                            pad_f + text_left_pad,
-                            box_top,
-                            pad_f + content_wf - if *numeric { sf(28.0) } else { sf(10.0) },
-                            box_top + box_h,
+                        let text_end_pad = if *numeric { sf(28.0) } else { sf(10.0) };
+                        let (tl, tr) = crate::direction::mirror_span(
+                            dir,
+                            pad_f,
+                            pad_f + content_wf,
+                            pad_f + text_start_pad,
+                            pad_f + content_wf - text_end_pad,
                         );
+                        let text_rect = d2d_rect(tl, box_top, tr, box_top + box_h);
                         let input_fg = if editing { text_fg } else { muted_fg };
                         // While typing, a value wider than the box scrolls so its end
                         // (where the caret is) stays visible instead of being cut off.
@@ -4774,14 +4789,14 @@ impl FlyoutState<'_> {
                                     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                                 );
                             }
+                            let (shift_l, shift_r) = if dir.is_rtl() {
+                                (text_rect.left, text_rect.right + overflow + sf(1.0))
+                            } else {
+                                (text_rect.left - overflow - sf(1.0), text_rect.right)
+                            };
                             d2d.draw_text(
                                 &shown,
-                                d2d_rect(
-                                    text_rect.left - overflow - sf(1.0),
-                                    text_rect.top,
-                                    text_rect.right,
-                                    text_rect.bottom,
-                                ),
+                                d2d_rect(shift_l, text_rect.top, shift_r, text_rect.bottom),
                                 sf(if inline_placeholder.is_some() {
                                     14.0
                                 } else {
@@ -4811,14 +4826,16 @@ impl FlyoutState<'_> {
                             );
                         }
                         if *numeric {
+                            let (gl, gr) = crate::direction::mirror_span(
+                                dir,
+                                pad_f,
+                                pad_f + content_wf,
+                                pad_f + content_wf - sf(26.0),
+                                pad_f + content_wf - sf(6.0),
+                            );
                             d2d.draw_glyph(
                                 '\u{E916}',
-                                d2d_rect(
-                                    pad_f + content_wf - sf(26.0),
-                                    box_top,
-                                    pad_f + content_wf - sf(6.0),
-                                    box_top + box_h,
-                                ),
+                                d2d_rect(gl, box_top, gr, box_top + box_h),
                                 sf(12.0),
                                 muted_fg,
                             );

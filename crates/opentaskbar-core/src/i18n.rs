@@ -90,13 +90,15 @@ static CATALOG_BIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/catalogs.b
 
 #[inline]
 fn read_u16_le(bytes: &[u8], pos: usize) -> Option<u16> {
-    let slice = bytes.get(pos..pos + 2)?;
+    let end = pos.checked_add(2)?;
+    let slice = bytes.get(pos..end)?;
     Some(u16::from_le_bytes([slice[0], slice[1]]))
 }
 
 #[inline]
 fn read_u32_le(bytes: &[u8], pos: usize) -> Option<u32> {
-    let slice = bytes.get(pos..pos + 4)?;
+    let end = pos.checked_add(4)?;
+    let slice = bytes.get(pos..end)?;
     Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
 
@@ -117,6 +119,10 @@ struct TableHeader {
 #[inline]
 fn table_header() -> Option<TableHeader> {
     if CATALOG_BIN.get(0..4)? != b"OTL2" {
+        return None;
+    }
+    let default_lang_index = read_u32_le(CATALOG_BIN, 40)? as usize;
+    if default_lang_index != DEFAULT_LOCALE_INDEX {
         return None;
     }
     Some(TableHeader {
@@ -140,14 +146,18 @@ fn value_at(locale_idx: usize, key_id: usize) -> Option<&'static str> {
     if locale_idx >= hdr.num_langs || key_id >= hdr.num_keys {
         return None;
     }
-    let entry = locale_idx * hdr.num_keys + key_id;
-    let off = read_u32_le(CATALOG_BIN, hdr.offsets_pos + entry * 4)? as usize;
-    let len = usize::from(read_u16_le(CATALOG_BIN, hdr.lens_pos + entry * 2)?);
+    let entry = locale_idx.checked_mul(hdr.num_keys)?.checked_add(key_id)?;
+    let off_pos = hdr.offsets_pos.checked_add(entry.checked_mul(4)?)?;
+    let len_pos = hdr.lens_pos.checked_add(entry.checked_mul(2)?)?;
+    let off = read_u32_le(CATALOG_BIN, off_pos)? as usize;
+    let len = usize::from(read_u16_le(CATALOG_BIN, len_pos)?);
     let end = off.checked_add(len)?;
     if end > hdr.values_blob_len {
         return None;
     }
-    let slice = CATALOG_BIN.get(hdr.values_blob_pos + off..hdr.values_blob_pos + end)?;
+    let blob_start = hdr.values_blob_pos.checked_add(off)?;
+    let blob_end = hdr.values_blob_pos.checked_add(end)?;
+    let slice = CATALOG_BIN.get(blob_start..blob_end)?;
     std::str::from_utf8(slice).ok()
 }
 
@@ -243,22 +253,37 @@ impl Direction {
         }
     }
 
-    /// Paragraph direction of `text`, following the Unicode Bidirectional
-    /// Algorithm's P2/P3 rule: the first strong character decides, defaulting
-    /// to LTR when there is none. Explicit marks and isolates are honoured.
+    /// Paragraph direction of `text`, following Unicode Bidirectional Algorithm
+    /// P2/P3: skips isolate spans (`LRI`/`RLI`/`FSI` ... matching `PDI`), honors
+    /// explicit `LRM`/`RLM`/`ALM` marks, ignores non-spacing combining marks,
+    /// and selects the first strong character (defaulting to LTR).
     pub fn for_text(text: &str) -> Self {
+        let mut isolate_depth = 0usize;
         for ch in text.chars() {
             match ch {
-                '\u{200E}' | '\u{2066}' => return Self::Ltr,
-                '\u{200F}' | '\u{2067}' => return Self::Rtl,
-                '\u{2068}' => {} // First-Strong Isolate: defer to following content.
+                '\u{2066}' | '\u{2067}' | '\u{2068}' => {
+                    isolate_depth = isolate_depth.saturating_add(1);
+                }
+                '\u{2069}' => {
+                    isolate_depth = isolate_depth.saturating_sub(1);
+                }
+                _ if isolate_depth > 0 => {}
+                '\u{200E}' => return Self::Ltr,
+                '\u{200F}' | '\u{061C}' => return Self::Rtl,
                 _ if is_rtl_strong(ch) => return Self::Rtl,
-                _ if ch.is_alphabetic() => return Self::Ltr,
+                _ if is_ltr_strong(ch) => return Self::Ltr,
                 _ => {}
             }
         }
         Self::Ltr
     }
+}
+
+/// True if `text` contains any strong RTL character anywhere inside it
+/// (used to isolate mixed-direction arguments embedded inside LTR templates).
+pub fn contains_rtl_strong(text: &str) -> bool {
+    text.chars()
+        .any(|ch| ch == '\u{200F}' || ch == '\u{061C}' || is_rtl_strong(ch))
 }
 
 /// Languages whose default script is right-to-left (BCP 47 primary subtags).
@@ -272,10 +297,24 @@ const RTL_SCRIPTS: &[&str] = &[
     "adlm", "arab", "hebr", "mand", "nkoo", "rohg", "samr", "syrc", "thaa", "yezi",
 ];
 
-/// Strong right-to-left characters from the scripts Windows can shape.
+/// Strong LTR letter excluding combining non-spacing marks (`Other_Alphabetic` NSM).
+fn is_ltr_strong(ch: char) -> bool {
+    ch.is_alphabetic()
+        && !matches!(
+            ch as u32,
+            0x0345 | 0x0591..=0x05C7 | 0x0610..=0x061A | 0x064B..=0x065F | 0x0670
+        )
+}
+
+/// Strong right-to-left characters from scripts supported by DirectWrite/Unicode.
 fn is_rtl_strong(ch: char) -> bool {
     let code = ch as u32;
-    ch.is_alphabetic()
+    matches!(
+        code,
+        0x05BE | 0x05C0 | 0x05C3 | 0x05C6 | 0x05F3 | 0x05F4 // Hebrew strong punct
+            | 0x0860..=0x086F // Syriac Supplement
+            | 0x10A00..=0x10A5F // Kharoshthi
+    ) || (ch.is_alphabetic()
         && matches!(
             code,
             0x0590..=0x05FF // Hebrew
@@ -298,7 +337,7 @@ fn is_rtl_strong(ch: char) -> bool {
             | 0x10F70..=0x10FAF // Old Uyghur
             | 0x1E900..=0x1E95F // Adlam
             | 0x1EE00..=0x1EEFF // Arabic Mathematical Alphabetic Symbols
-        )
+        ))
 }
 
 /// Single atomic word packing `(locale_index: u8) | ((is_rtl: u8) << 8)` so
@@ -538,11 +577,11 @@ fn language_for_langid(id: u16) -> &'static str {
         // Chinese (PRC and Singapore) use Simplified Chinese.
         0x0804 | 0x1004 => return "zh-CN",
         // Serbian Cyrillic / Latin variants.
-        0x241a => return "sr-Latn-RS",
+        0x081a | 0x181a | 0x241a | 0x2c1a => return "sr-Latn-RS",
         0x281a => return "sr-Cyrl-RS",
         _ => {}
     }
-    let primary = match id & 0xff {
+    let primary = match id & 0x03ff {
         0x01 => "ar",
         0x02 => "bg",
         0x04 => "zh",
@@ -702,11 +741,37 @@ pub fn key_count(culture: &str) -> usize {
     table_header().map_or(0, |hdr| hdr.num_keys)
 }
 
+/// Writes an argument safely for interpolation.
+///
+/// When `isolate` is true, wraps in `FSI..PDI` and strips ALL embedding,
+/// override, and isolate format controls (`U+202A..=U+202E`, `U+2066..=U+2069`)
+/// so untrusted data cannot close or nest the outer isolate (UAX #9 BD9).
+/// When `isolate` is false, strips unsafe embedding/override controls
+/// (`U+202A..=U+202E`) while preserving legitimate directional marks.
+#[inline]
+fn push_interp_arg(out: &mut String, value: &str, isolate: bool) {
+    if isolate {
+        out.push('\u{2068}');
+        for ch in value.chars() {
+            if !crate::text::is_bidi_embedding_or_isolate(ch) {
+                out.push(ch);
+            }
+        }
+        out.push('\u{2069}');
+    } else {
+        for ch in value.chars() {
+            if !crate::text::is_bidi_embedding_or_override(ch) {
+                out.push(ch);
+            }
+        }
+    }
+}
+
 /// Single-pass `{0}`, `{1}`, ... substitution into `out`, with optional inline
 /// Unicode FSI/PDI isolation (zero intermediate `Vec`/`String` allocations).
 ///
-/// Embedded `U+2069` (PDI) characters inside an isolated argument are stripped
-/// so untrusted data cannot prematurely terminate its directional isolate.
+/// Handles consecutive/nested braces (`{{0}}`, `{foo {0}}`) cleanly, preserves
+/// out-of-range placeholders verbatim (`{5}`), and rejects signed prefixes (`{+0}`).
 pub fn substitute_placeholders_into(
     out: &mut String,
     template: &str,
@@ -731,22 +796,19 @@ pub fn substitute_placeholders_into(
             rest = after;
             continue;
         };
-        if let Ok(index) = after[..end].parse::<usize>() {
-            if let Some(value) = args.get(index) {
-                if isolate {
-                    out.push('\u{2068}');
-                    for ch in value.chars() {
-                        if ch != '\u{2069}' {
-                            out.push(ch);
-                        }
-                    }
-                    out.push('\u{2069}');
-                } else {
-                    out.push_str(value);
-                }
-            } else {
-                out.push_str(&after[..=end]);
-            }
+        let token = &after[..end];
+        if let Some(inner) = token.find('{') {
+            out.push('{');
+            out.push_str(&after[..inner]);
+            rest = &after[inner..];
+            continue;
+        }
+        let is_ascii_index = !token.is_empty() && token.bytes().all(|b| b.is_ascii_digit());
+        if is_ascii_index
+            && let Ok(index) = token.parse::<usize>()
+            && let Some(value) = args.get(index)
+        {
+            push_interp_arg(out, value, isolate);
         } else {
             out.push('{');
             out.push_str(&after[..=end]);
@@ -802,18 +864,14 @@ pub fn substitute_named_into(
             continue;
         };
         let token = &after[..end];
+        if let Some(inner) = token.find('{') {
+            out.push('{');
+            out.push_str(&after[..inner]);
+            rest = &after[inner..];
+            continue;
+        }
         if let Some((_, value)) = args.iter().find(|(name, _)| *name == token) {
-            if isolate {
-                out.push('\u{2068}');
-                for ch in value.chars() {
-                    if ch != '\u{2069}' {
-                        out.push(ch);
-                    }
-                }
-                out.push('\u{2069}');
-            } else {
-                out.push_str(value);
-            }
+            push_interp_arg(out, value, isolate);
         } else {
             out.push('{');
             out.push_str(&after[..=end]);
@@ -833,7 +891,7 @@ pub fn t_fmt_culture(culture: &str, key: &str, args: &[&str]) -> String {
     let mut out = String::new();
     let template = tr_str(culture, key);
     let isolate =
-        direction_for(culture).is_rtl() || args.iter().any(|arg| Direction::for_text(arg).is_rtl());
+        direction_for(culture).is_rtl() || args.iter().any(|arg| contains_rtl_strong(arg));
     substitute_placeholders_into(&mut out, template, args, isolate && !args.is_empty());
     out
 }
@@ -847,7 +905,7 @@ pub fn t_fmt_into(out: &mut String, key: &str, args: &[&str]) {
             value_at(locale_idx, key_id).or_else(|| value_at(DEFAULT_LOCALE_INDEX, key_id))
         })
         .unwrap_or(key);
-    let isolate = dir.is_rtl() || args.iter().any(|arg| Direction::for_text(arg).is_rtl());
+    let isolate = dir.is_rtl() || args.iter().any(|arg| contains_rtl_strong(arg));
     substitute_placeholders_into(out, template, args, isolate && !args.is_empty());
 }
 
@@ -862,7 +920,7 @@ pub fn t_fmt(key: &str, args: &[&str]) -> String {
 pub fn t_fmt_key(key: Key, args: &[&str]) -> String {
     let (locale_idx, dir) = current_state();
     let template = tr_key(LocaleId(locale_idx as u8), key);
-    let isolate = dir.is_rtl() || args.iter().any(|arg| Direction::for_text(arg).is_rtl());
+    let isolate = dir.is_rtl() || args.iter().any(|arg| contains_rtl_strong(arg));
     let mut out = String::new();
     substitute_placeholders_into(&mut out, template, args, isolate && !args.is_empty());
     out
@@ -871,8 +929,8 @@ pub fn t_fmt_key(key: Key, args: &[&str]) -> String {
 /// Translate `key` with named `{name}` placeholders using an explicit culture.
 pub fn t_fmt_named_culture(culture: &str, key: &str, args: &[(&str, &str)]) -> String {
     let template = tr_str(culture, key);
-    let isolate = direction_for(culture).is_rtl()
-        || args.iter().any(|(_, v)| Direction::for_text(v).is_rtl());
+    let isolate =
+        direction_for(culture).is_rtl() || args.iter().any(|(_, v)| contains_rtl_strong(v));
     let mut out = String::new();
     substitute_named_into(&mut out, template, args, isolate && !args.is_empty());
     out
@@ -886,7 +944,7 @@ pub fn t_fmt_named(key: &str, args: &[(&str, &str)]) -> String {
             value_at(locale_idx, key_id).or_else(|| value_at(DEFAULT_LOCALE_INDEX, key_id))
         })
         .unwrap_or(key);
-    let isolate = dir.is_rtl() || args.iter().any(|(_, v)| Direction::for_text(v).is_rtl());
+    let isolate = dir.is_rtl() || args.iter().any(|(_, v)| contains_rtl_strong(v));
     let mut out = String::new();
     substitute_named_into(&mut out, template, args, isolate && !args.is_empty());
     out

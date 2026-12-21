@@ -437,12 +437,42 @@ fn engine_v2_typed_borrowed_and_atomic_state_contracts() {
     // RTL isolate strips embedded PDI so arguments cannot break isolation
     let isolated = substitute_placeholders_isolated("{0}", &["abc\u{2069}def"]);
     assert_eq!(isolated, "\u{2068}abcdef\u{2069}");
+    // Nested isolate/override controls are stripped to prevent isolate breakout
+    let breakout = substitute_placeholders_isolated("{0}", &["\u{2067}\u{202E}xyz\u{2069}"]);
+    assert_eq!(breakout, "\u{2068}xyz\u{2069}");
+    // Out-of-range placeholder preserves `{` verbatim
+    assert_eq!(
+        substitute_placeholders("Hello {5}", &["world"]),
+        "Hello {5}"
+    );
+    // Signed prefix `{+0}` is rejected as an index
+    assert_eq!(substitute_placeholders("{+0}", &["world"]), "{+0}");
+    // Nested/consecutive braces substitute inner `{0}`
+    assert_eq!(substitute_placeholders("{{0}}", &["ok"]), "{ok}");
+    assert_eq!(substitute_placeholders("{foo {0}}", &["ok"]), "{foo ok}");
+    // Mixed-direction argument starting LTR is detected for isolation
+    assert!(contains_rtl_strong("foo مرحبا"));
+    assert!(!contains_rtl_strong("foo bar"));
+    // UBA P2/P3 skips isolate spans in `Direction::for_text`
+    assert_eq!(
+        Direction::for_text("\u{2067}مرحبا\u{2069}abc"),
+        Direction::Ltr
+    );
+    assert_eq!(
+        Direction::for_text("\u{2066}abc\u{2069}مرحبا"),
+        Direction::Rtl
+    );
+    assert_eq!(Direction::for_text("\u{061C}123"), Direction::Rtl);
+    // Extended RTL strong chars (RTL-012) and UAX #9 P2/P3 FSI skipping
+    assert_eq!(Direction::for_text("\u{0870}x"), Direction::Rtl);
+    assert_eq!(Direction::for_text("\u{2068}مرحبا\u{2069}"), Direction::Ltr);
+    assert_eq!(
+        Direction::for_text("\u{2068}abc\u{2069}مرحبا"),
+        Direction::Rtl
+    );
     // BCP 47 script position check (RTL-013)
     assert_eq!(direction_for("ar-EG-u-nu-latn"), Direction::Rtl);
     assert_eq!(direction_for("sr-Latn-RS"), Direction::Ltr);
-    // Extended RTL strong chars & FSI (RTL-012)
-    assert_eq!(Direction::for_text("\u{0870}x"), Direction::Rtl);
-    assert_eq!(Direction::for_text("\u{2068}مرحبا\u{2069}"), Direction::Rtl);
     // Alias targets all registered (VAL-014)
     for (alias, target) in locale_aliases() {
         assert!(
@@ -450,6 +480,10 @@ fn engine_v2_typed_borrowed_and_atomic_state_contracts() {
             "alias {alias} targets unknown catalog {target}"
         );
     }
+    // Serbian regional Latin variants resolve properly
+    assert_eq!(language_for_langid(0x081a), "sr-Latn-RS");
+    assert_eq!(language_for_langid(0x181a), "sr-Latn-RS");
+    assert_eq!(language_for_langid(0x2c1a), "sr-Latn-RS");
 }
 
 #[test]

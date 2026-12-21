@@ -1796,7 +1796,11 @@ impl DockState {
             } else {
                 sm.vp_left + SCROLL_EDGE_W_DIPS * 0.5
             };
-            Some((Cow::Owned(loc::t("ScrollDockHelp")), cx, pill_top - 8.0))
+            Some((
+                Cow::Borrowed(loc::t_str("ScrollDockHelp")),
+                cx,
+                pill_top - 8.0,
+            ))
         } else if self.hovered_bin {
             let bin_rc = self.settings.show_recycle_bin.then(|| {
                 let inset = layout::cell_inset_dips(pill_cross_end - pill_cross_start);
@@ -1811,14 +1815,14 @@ impl DockState {
                 let (l, r) = axis.main_span(rc);
                 (l + r) * 0.5
             });
-            Some((Cow::Owned(loc::t("RecycleBin")), cx, pill_top - 8.0))
+            Some((Cow::Borrowed(loc::t_str("RecycleBin")), cx, pill_top - 8.0))
         } else if self.hovered_tray {
             let tray_rc = self.tray_button_rect_in(content, pill_rect);
             let cx = tray_rc.map_or(axis.main_span(pill_rect).1 - 110.0, |rc| {
                 let (l, r) = axis.main_span(rc);
                 (l + r) * 0.5
             });
-            Some((Cow::Owned(loc::t("TrayApps")), cx, pill_top - 8.0))
+            Some((Cow::Borrowed(loc::t_str("TrayApps")), cx, pill_top - 8.0))
         } else if let Some(index) = self.hovered_tray_pin
             && self.active_tray_pins.get(index).is_some()
             && let Some(tray) = self.tray_button_rect_in(content, pill_rect)
@@ -2574,7 +2578,7 @@ impl DockState {
         if reordered || removed || renamed {
             if let Err(error) = self.save_settings_change(&settings::settings_path()) {
                 opentaskbar_core::log::error(format!("Could not save app group change: {error}"));
-                tray::show_action_error(self.hwnd, &loc::t("ErrorSaveAppGroup"));
+                tray::show_action_error(self.hwnd, loc::t_str("ErrorSaveAppGroup"));
             }
             self.reload_settings_live();
         }
@@ -3090,7 +3094,7 @@ impl DockState {
 
     /// Native folder picker; appends a unique folder to `stack_folders`.
     pub(crate) fn add_custom_folder_stack(&mut self) {
-        let Some(folder) = crate::ui::prompt::open_folder(&loc::t("AddStack")) else {
+        let Some(folder) = crate::ui::prompt::open_folder(loc::t_str("AddStack")) else {
             return;
         };
         let folder = folder.to_string_lossy().into_owned();

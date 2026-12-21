@@ -884,12 +884,12 @@ impl DynamicIslandWindow {
         let open_full = spec.has_full_flyout
             && has_real_widget_flyout(id)
             && !spec.actions.iter().any(|a| a.id == "open_flyout");
-        let open_full_label = open_full.then(|| opentaskbar_core::i18n::t("WidgetOpenDetails"));
+        let open_full_label = open_full.then(|| opentaskbar_core::i18n::t_str("WidgetOpenDetails"));
         let labels: Vec<&str> = spec
             .actions
             .iter()
             .map(|a| a.label.as_str())
-            .chain(open_full_label.as_deref())
+            .chain(open_full_label)
             .collect();
         Some(card_kit::empty_card_width(&spec.title, empty, &labels))
     }
@@ -2109,10 +2109,10 @@ impl DynamicIslandWindow {
             let mut dirty = false;
             if key != self.detail_key {
                 let shown = model.shown_spec();
-                let label = loc::t("WidgetOpenDetails");
+                let label = loc::t_str("WidgetOpenDetails");
                 let render = model.render(
                     &shown,
-                    &label,
+                    label,
                     dpi,
                     self.is_dark,
                     self.hovered_action,
@@ -2159,11 +2159,11 @@ impl DynamicIslandWindow {
             if key == self.detail_key {
                 return false;
             }
-            let label = loc::t("DynamicIslandEmpty");
+            let label = loc::t_str("DynamicIslandEmpty");
             let text_w = (self.width_dips - 28.0).max(80.0);
             let text_h = COMPACT_HEIGHT_DIPS - 10.0;
             if let Ok(text) = self.dcomp.create_widget_text_surface(
-                &label,
+                label,
                 None,
                 text_w,
                 text_h,

@@ -1167,7 +1167,7 @@ impl PreviewPopup {
 
                     if card.thumb == 0 {
                         d2d.draw_text(
-                            &opentaskbar_core::i18n::t("PreviewUnavailable"),
+                            opentaskbar_core::i18n::t_str("PreviewUnavailable"),
                             d2d_rect(
                                 card.card_rect.left as f32 + inner_pad,
                                 card.card_rect.top as f32 + header_h,
@@ -1367,12 +1367,12 @@ impl PreviewPopup {
             // Some windows expose a standard accessibility close action even
             // when posting WM_CLOSE fails. Keep provider calls off the UI thread.
             if target.is_current() {
-                let error_message = opentaskbar_core::i18n::t("ErrorAppGracefulClose");
+                let error_message = opentaskbar_core::i18n::t_str("ErrorAppGracefulClose");
                 if let Err(error) = std::thread::Builder::new()
                     .name("preview-window-close".into())
                     .spawn(move || {
                         if !close_window_via_uia(target.hwnd, target.pid) && target.is_current() {
-                            super::tray::show_action_error(0, &error_message);
+                            super::tray::show_action_error(0, error_message);
                         }
                     })
                 {
@@ -1381,7 +1381,7 @@ impl PreviewPopup {
                     ));
                     super::tray::show_action_error(
                         0,
-                        &opentaskbar_core::i18n::t("ErrorAppGracefulClose"),
+                        opentaskbar_core::i18n::t_str("ErrorAppGracefulClose"),
                     );
                 }
             }

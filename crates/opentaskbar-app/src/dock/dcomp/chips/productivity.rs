@@ -125,8 +125,8 @@ impl Painter<'_> {
     unsafe fn awake_status(&self, r: Rect, active: bool, ends: &str) -> Result<()> {
         let mut label = format!(
             "{}: {}",
-            loc::t("SleepComputer"),
-            loc::t(if active {
+            loc::t_str("SleepComputer"),
+            loc::t_str(if active {
                 "AwakeSleepBlocked"
             } else {
                 "AwakeSleepNormal"

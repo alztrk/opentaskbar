@@ -954,7 +954,15 @@ impl DynamicIslandWindow {
         let t = (now.saturating_duration_since(start).as_secs_f32() / SLIDE_DURATION_SECS)
             .clamp(0.0, 1.0);
         let ease = cubic_ease_out(t);
-        ((1.0 - ease) * direction as f32 * 28.0 * self.dpi(), ease)
+        let dir_sign = if opentaskbar_ui::direction::direction().is_rtl() {
+            -1.0
+        } else {
+            1.0
+        };
+        (
+            (1.0 - ease) * direction as f32 * dir_sign * 28.0 * self.dpi(),
+            ease,
+        )
     }
 
     /// Arms a slide-in/fade transition for the expanded detail card after a

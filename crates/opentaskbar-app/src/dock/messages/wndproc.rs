@@ -2331,15 +2331,15 @@ impl DockState {
                         && let Some(current) =
                             self.settings.app_groups.get(gidx).map(|g| g.name.clone())
                     {
-                        let title = loc::t("RenameGroup");
-                        let label = loc::t("GroupNamePrompt");
+                        let title = loc::t_str("RenameGroup");
+                        let label = loc::t_str("GroupNamePrompt");
                         // `ask_name` yields None for a blank entry, so an empty
                         // rename leaves the stored name untouched.
                         if let Some(name) = crate::ui::prompt::ask_name(
                             self.hwnd,
                             self.is_dark,
-                            &title,
-                            &label,
+                            title,
+                            label,
                             &current,
                         ) && let Some(group) = self.settings.app_groups.get_mut(gidx)
                         {
@@ -2350,7 +2350,7 @@ impl DockState {
                                 opentaskbar_core::log::error(format!(
                                     "Could not save app group name: {error}"
                                 ));
-                                tray::show_action_error(self.hwnd, &loc::t("ErrorSaveAppGroup"));
+                                tray::show_action_error(self.hwnd, loc::t_str("ErrorSaveAppGroup"));
                             }
                             self.reload_settings_live();
                         }
@@ -2366,7 +2366,7 @@ impl DockState {
                             opentaskbar_core::log::error(format!(
                                 "Could not save app group ungroup: {error}"
                             ));
-                            tray::show_action_error(self.hwnd, &loc::t("ErrorSaveAppGroup"));
+                            tray::show_action_error(self.hwnd, loc::t_str("ErrorSaveAppGroup"));
                         }
                         self.reload_settings_live();
                     }
@@ -2456,10 +2456,10 @@ impl DockState {
                 }
             }
             ContextAction::SaveNewProfile => {
-                let title = loc::t("Profiles");
-                let label = loc::t("ProfileNamePrompt");
+                let title = loc::t_str("Profiles");
+                let label = loc::t_str("ProfileNamePrompt");
                 if let Some(name) =
-                    crate::ui::prompt::ask_name(self.hwnd, self.is_dark, &title, &label, "")
+                    crate::ui::prompt::ask_name(self.hwnd, self.is_dark, title, label, "")
                 {
                     let snap = crate::ui::settings::snapshot_profile(&self.settings, name.clone());
                     self.settings
@@ -2476,9 +2476,9 @@ impl DockState {
                 }
             }
             ContextAction::DeleteProfile { index, name } => {
-                let title = loc::t("ProfileDeleteConfirmTitle");
+                let title = loc::t_str("ProfileDeleteConfirmTitle");
                 let message = loc::t_fmt("ProfileDeleteConfirmMessage", &[&name]);
-                let confirmed = crate::ui::prompt::confirm_replace(&title, &message);
+                let confirmed = crate::ui::prompt::confirm_replace(title, &message);
                 self.reassert_taskbar_hidden_after_modal();
                 if !confirmed {
                     return;
@@ -2511,7 +2511,7 @@ impl DockState {
                                 opentaskbar_core::log::error(format!(
                                     "Could not delete profile: {error}"
                                 ));
-                                let _ = crate::platform::toast::show_info_toast(&loc::t(
+                                let _ = crate::platform::toast::show_info_toast(loc::t_str(
                                     "ProfileDeleteFailed",
                                 ));
                                 // Reload even after a failed save so the menu and the dock

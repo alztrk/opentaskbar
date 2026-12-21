@@ -88,4 +88,22 @@ fn grapheme_segmentation_handles_indic_conjuncts_zwj_and_flags() {
     assert_eq!(normalize_decimal_digit('५'), Some('5'));
     assert_eq!(normalize_decimal_digit('５'), Some('5'));
     assert_eq!(normalize_decimal_digit('௫'), Some('5'));
+    // UAX #29 GB4/GB5: controls/CR/LF break around combining marks and ZWJ
+    assert_eq!(grapheme_count("\n\u{0301}"), 2);
+    assert_eq!(grapheme_count("\u{200D}\u{200B}"), 2);
+    // UAX #29 GB9b: Prepend attaches to following base char
+    assert_eq!(grapheme_count("\u{0600}1"), 1);
+    assert_eq!(grapheme_count("\u{0D4E}\u{0D15}"), 1);
+    // UAX #29 GB9 vs SpacingMark: AA (U+093E) breaks GB9c conjunct chain
+    assert_eq!(grapheme_count("\u{0915}\u{094D}\u{093E}\u{0915}"), 2);
+    // UAX #29 GB11: non-pictographic ZWJ does NOT merge; emoji ZWJ DOES merge
+    assert_eq!(grapheme_count("a\u{200D}b"), 2);
+    assert_eq!(grapheme_count("👩\u{200D}🚀"), 1);
+    // U+1F9B0 is GCB=Other (not Extend)
+    assert_eq!(grapheme_count("a\u{1F9B0}"), 2);
+    // Safe bidi stripping keeps LRM/RLM/ALM while removing overrides/embeddings
+    assert_eq!(
+        strip_unsafe_bidi_controls("a\u{202E}b\u{200E}c\u{200F}d\u{061C}"),
+        "ab\u{200E}c\u{200F}d\u{061C}"
+    );
 }

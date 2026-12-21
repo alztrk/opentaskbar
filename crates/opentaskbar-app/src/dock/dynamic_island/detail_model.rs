@@ -418,11 +418,14 @@ fn weather_detail(
 /// Drops status rows that only repeat the headline or subtitle. Without rows the text column
 /// takes the full card width, so the one message left is not cut off.
 fn drop_repeated_status_rows(spec: &mut IslandDetailSpec) {
-    let labels = [loc::t("WidgetDetailStatus"), loc::t("WidgetDetailState")];
+    let labels = [
+        loc::t_str("WidgetDetailStatus"),
+        loc::t_str("WidgetDetailState"),
+    ];
     let (headline, subtitle) = (&spec.headline, &spec.subtitle);
     spec.rows.retain(|row| {
         row.progress.is_some()
-            || !labels.contains(&row.label)
+            || !labels.contains(&row.label.as_str())
             || (row.value != *headline && row.value != *subtitle)
     });
 }
@@ -482,11 +485,11 @@ fn build_model(
         None
     };
     let measured = if let Some(empty) = &spec.empty {
-        let label = open_full.then(|| loc::t("WidgetOpenDetails"));
+        let label = open_full.then(|| loc::t_str("WidgetOpenDetails"));
         Some(card_kit::empty_state_layout(
             &spec,
             empty,
-            label.as_deref(),
+            label,
             width,
             bottom_inset,
         ))
@@ -520,15 +523,15 @@ fn build_model(
         let refresh_label = spec
             .actions
             .first()
-            .map_or_else(|| loc::t("AiUsageRefresh"), |a| a.label.clone());
-        let open_label = open_full.then(|| loc::t("WidgetOpenDetails"));
+            .map_or_else(|| loc::t_str("AiUsageRefresh"), |a| a.label.as_str());
+        let open_label = open_full.then(|| loc::t_str("WidgetOpenDetails"));
         Some(island_github_columns_layout(
             width,
             MEDIA_EXPANDED_HEADER_DIPS,
             bottom_inset,
             columns,
-            &refresh_label,
-            open_label.as_deref(),
+            refresh_label,
+            open_label,
         ))
     } else {
         None

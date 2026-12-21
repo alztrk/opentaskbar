@@ -353,8 +353,13 @@ pub(crate) fn draw_panel_slider(
     track: D2D1_COLOR_F,
 ) {
     let r = 4.0 * dpi;
+    let dir = crate::direction::direction();
     let thumb = thumb_geometry(ratio, width, PANEL_THUMB_RADIUS_DIPS * dpi);
-    let x = left + thumb.center;
+    let x = if dir.is_rtl() {
+        left + width - thumb.center
+    } else {
+        left + thumb.center
+    };
     d2d.fill_rrect_bordered(
         left,
         y - r,
@@ -365,7 +370,12 @@ pub(crate) fn draw_panel_slider(
         d2d_rgba((0x83, 0x83, 0x83), 1.0),
         dpi,
     );
-    d2d.fill_rrect(left, y - r, x, y + r, r, fill);
+    let (fl, fr) = if dir.is_rtl() {
+        (x, left + width)
+    } else {
+        (left, x)
+    };
+    d2d.fill_rrect(fl, y - r, fr, y + r, r, fill);
     d2d.fill_circle(x, y, thumb.radius, fill);
 }
 
@@ -389,6 +399,7 @@ pub fn draw_slider_track(
     thumb_core: D2D1_COLOR_F,
     thumb_halo: D2D1_COLOR_F,
 ) {
+    let dir = crate::direction::direction();
     let sf = |v: f32| v * dpi;
     let tr_h = sf(5.0).max(4.0);
     let tr_r = tr_h * 0.5;
@@ -402,14 +413,12 @@ pub fn draw_slider_track(
     );
     let fill_w = width * ratio.clamp(0.0, 1.0);
     if fill_w > sf(2.0) {
-        d2d.fill_rrect(
-            left,
-            mid_y - tr_r,
-            left + fill_w,
-            mid_y + tr_r,
-            tr_r,
-            fill_col,
-        );
+        let (fl, fr) = if dir.is_rtl() {
+            (left + width - fill_w, left + width)
+        } else {
+            (left, left + fill_w)
+        };
+        d2d.fill_rrect(fl, mid_y - tr_r, fr, mid_y + tr_r, tr_r, fill_col);
     }
     let hot_t = if hot_t.is_finite() {
         hot_t.clamp(0.0, 1.0)
@@ -418,22 +427,16 @@ pub fn draw_slider_track(
     };
     let thumb = thumb_geometry(ratio, width, thumb_radius_px(hot_t, dpi));
     let thumb_r = thumb.radius;
+    let thumb_x = if dir.is_rtl() {
+        left + width - thumb.center
+    } else {
+        left + thumb.center
+    };
     if hot_t > 0.0 {
-        d2d.fill_circle(
-            left + thumb.center,
-            mid_y,
-            thumb_r + sf(3.5) * hot_t,
-            thumb_halo,
-        );
+        d2d.fill_circle(thumb_x, mid_y, thumb_r + sf(3.5) * hot_t, thumb_halo);
     }
-    d2d.fill_circle(left + thumb.center, mid_y, thumb_r, thumb_core);
-    d2d.stroke_circle(
-        left + thumb.center,
-        mid_y,
-        thumb_r,
-        ring_col,
-        sf(1.6).max(1.2),
-    );
+    d2d.fill_circle(thumb_x, mid_y, thumb_r, thumb_core);
+    d2d.stroke_circle(thumb_x, mid_y, thumb_r, ring_col, sf(1.6).max(1.2));
 }
 
 /// Resting thumb radius (5.5 DIP) and hot thumb radius (6.5 DIP) blended by `hot_t`.
@@ -486,7 +489,12 @@ pub fn thumb_geometry(ratio: f32, width: f32, radius: f32) -> ThumbGeometry {
 /// same thumb inset the painter uses. Shared with the island timeline bar,
 /// whose DIP-space twin is the identical formula.
 pub fn slider_ratio_at(x: f32, width: f32, radius: f32) -> f32 {
-    opentaskbar_widgets::media_ext::island_slider_ratio_at(x, width, radius)
+    let raw = opentaskbar_widgets::media_ext::island_slider_ratio_at(x, width, radius);
+    if crate::direction::direction().is_rtl() {
+        1.0 - raw
+    } else {
+        raw
+    }
 }
 
 /// Physical resting thumb radius used for slider hit-testing (see [`thumb_geometry`]).
@@ -549,11 +557,15 @@ pub fn app_row_targets_for(
     let pin_l = (cursor - action_w).max(left);
     let pin = (pin_l, cursor);
     let main = (left, pin_l.max(left));
-    [main, pin, stop, close].map(|(l, r)| RECT {
-        left: l,
-        top,
-        right: r,
-        bottom,
+    let dir = crate::direction::direction();
+    [main, pin, stop, close].map(|(l, r)| {
+        let (ml, mr) = crate::direction::mirror_span_i32(dir, left, right, l, r);
+        RECT {
+            left: ml,
+            top,
+            right: mr,
+            bottom,
+        }
     })
 }
 
@@ -572,17 +584,20 @@ pub fn quote_row_targets(left: i32, right: i32, top: i32, dpi: f32) -> [RECT; 2]
     let pin_w = (30.0 * dpi).round() as i32;
     let bottom = top + (QUOTE_ROW_HEIGHT_DIPS * dpi).round() as i32;
     let pin_l = (right - pin_w).max(left);
+    let dir = crate::direction::direction();
+    let (bl, br) = crate::direction::mirror_span_i32(dir, left, right, left, pin_l);
+    let (pl, pr) = crate::direction::mirror_span_i32(dir, left, right, pin_l, right);
     [
         RECT {
-            left,
+            left: bl,
             top,
-            right: pin_l,
+            right: br,
             bottom,
         },
         RECT {
-            left: pin_l,
+            left: pl,
             top,
-            right,
+            right: pr,
             bottom,
         },
     ]
@@ -946,7 +961,14 @@ pub fn header_action_rect(width_px: i32, pad: i32, dpi: f32) -> RECT {
     let size = s(28.0);
     let right = width_px - pad + s(4.0);
     let top = pad - s(3.0);
-    rect_i32(right - size, top, right, top + size)
+    let (ml, mr) = crate::direction::mirror_span_i32(
+        crate::direction::direction(),
+        0,
+        width_px,
+        right - size,
+        right,
+    );
+    rect_i32(ml, top, mr, top + size)
 }
 
 /// Nominal tile width (DIP) for `AppTileGrid`; the grid drops columns on
@@ -1052,12 +1074,14 @@ pub fn image_strip_tile_rects(index: usize, pad: i32, top: i32, dpi: f32) -> (RE
     let inset = s(4.0);
     let left = pad + s(3.0) + index as i32 * (tile_w + gap);
     let tile = rect_i32(left, top, left + tile_w, top + tile_h);
-    let delete = rect_i32(
+    let (dl, dr) = crate::direction::mirror_span_i32(
+        crate::direction::direction(),
+        tile.left,
+        tile.right,
         tile.right - inset - del,
-        top + inset,
         tile.right - inset,
-        top + inset + del,
     );
+    let delete = rect_i32(dl, top + inset, dr, top + inset + del);
     (tile, delete)
 }
 

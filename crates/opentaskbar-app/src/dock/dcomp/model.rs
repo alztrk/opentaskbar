@@ -768,7 +768,12 @@ pub unsafe fn draw_bar(
                 &color_rgba(fill_rgb.0, fill_rgb.1, fill_rgb.2, fill_alpha),
                 None,
             )?;
-            dc.FillRoundedRectangle(&rrect(l, t, l + fw, t + h, rad), &fb);
+            let (fl, fr) = if opentaskbar_ui::direction::direction().is_rtl() {
+                (l + w - fw, l + w)
+            } else {
+                (l, l + fw)
+            };
+            dc.FillRoundedRectangle(&rrect(fl, t, fr, t + h, rad), &fb);
         }
     }
     Ok(())

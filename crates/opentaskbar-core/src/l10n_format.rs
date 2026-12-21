@@ -42,15 +42,22 @@ pub fn plural_category(locale: &str, count: i64) -> PluralCategory {
 }
 
 /// Cardinal plural category for a decimal number split into integer part,
-/// visible fraction digit count `v`, and fraction integer value `f`.
+/// visible fraction digit count `v`, and fraction integer value `f` (exponent `e = 0`).
 pub fn plural_category_decimal(locale: &str, i: u64, v: u32, f: u64) -> PluralCategory {
+    plural_category_full(locale, i, v, f, 0)
+}
+
+/// Cardinal plural category following CLDR v45/46 rules including compact
+/// decimal exponent operand `e` (used by Romance `many` forms).
+pub fn plural_category_full(locale: &str, i: u64, v: u32, f: u64, e: u32) -> PluralCategory {
+    let tag = locale.trim().to_ascii_lowercase();
     let lang = primary_lang(locale);
     let mod10 = i % 10;
     let mod100 = i % 100;
 
     if lang.eq_ignore_ascii_case("ar") {
-        // Arabic: zero, one, two, few (3..10), many (11..99), other.
-        if v == 0 {
+        // Arabic: CLDR uses numeric `n` (so `f == 0` includes `0.0`, `1.0`, `2.0`, `3.0`, ...).
+        if f == 0 {
             return match i {
                 0 => PluralCategory::Zero,
                 1 => PluralCategory::One,
@@ -103,39 +110,47 @@ pub fn plural_category_decimal(locale: &str, i: u64, v: u32, f: u64) -> PluralCa
         return PluralCategory::Other;
     }
     if lang.eq_ignore_ascii_case("fr") {
-        // French: one for i = 0,1; many for exact millions (v=0, n!=0, n%1_000_000==0).
         return if i == 0 || i == 1 {
             PluralCategory::One
-        } else if v == 0 && i != 0 && i.is_multiple_of(1_000_000) {
+        } else if (e == 0 && v == 0 && i != 0 && i.is_multiple_of(1_000_000)) || e == 6 {
             PluralCategory::Many
         } else {
             PluralCategory::Other
         };
     }
-    if lang.eq_ignore_ascii_case("es")
-        || lang.eq_ignore_ascii_case("it")
-        || lang.eq_ignore_ascii_case("pt")
-    {
-        // Spanish/Italian/Portuguese (pt-BR uses i=0..=1 as one).
-        if lang.eq_ignore_ascii_case("pt") {
-            return if i == 0 || i == 1 {
-                PluralCategory::One
-            } else if v == 0 && i != 0 && i.is_multiple_of(1_000_000) {
-                PluralCategory::Many
-            } else {
-                PluralCategory::Other
-            };
-        }
+    if lang.eq_ignore_ascii_case("pt") {
+        let is_one = if tag == "pt-pt" {
+            i == 1 && v == 0
+        } else {
+            i == 0 || i == 1
+        };
+        return if is_one {
+            PluralCategory::One
+        } else if (e == 0 && v == 0 && i != 0 && i.is_multiple_of(1_000_000)) || e == 6 {
+            PluralCategory::Many
+        } else {
+            PluralCategory::Other
+        };
+    }
+    if lang.eq_ignore_ascii_case("es") {
+        return if i == 1 && f == 0 {
+            PluralCategory::One
+        } else if (e == 0 && v == 0 && i != 0 && i.is_multiple_of(1_000_000)) || e == 6 {
+            PluralCategory::Many
+        } else {
+            PluralCategory::Other
+        };
+    }
+    if lang.eq_ignore_ascii_case("it") {
         return if i == 1 && v == 0 {
             PluralCategory::One
-        } else if v == 0 && i != 0 && i.is_multiple_of(1_000_000) {
+        } else if (e == 0 && v == 0 && i != 0 && i.is_multiple_of(1_000_000)) || e == 6 {
             PluralCategory::Many
         } else {
             PluralCategory::Other
         };
     }
     if lang.eq_ignore_ascii_case("hi") {
-        // Hindi: one for i = 0 or n = 1.
         return if i == 0 || (i == 1 && f == 0) {
             PluralCategory::One
         } else {
@@ -143,7 +158,6 @@ pub fn plural_category_decimal(locale: &str, i: u64, v: u32, f: u64) -> PluralCa
         };
     }
     if lang.eq_ignore_ascii_case("si") {
-        // Sinhala: one for n = 0, 1 or i = 0 and f = 1.
         return if (i == 0 && (f == 0 || f == 1)) || (i == 1 && f == 0) {
             PluralCategory::One
         } else {
@@ -156,10 +170,20 @@ pub fn plural_category_decimal(locale: &str, i: u64, v: u32, f: u64) -> PluralCa
         || lang.eq_ignore_ascii_case("zh")
         || lang.eq_ignore_ascii_case("yue")
     {
-        // CJK, Cantonese, Indonesian: single `other` cardinal category.
         return PluralCategory::Other;
     }
-    // Germanic/Turkic/Bulgarian/Tamil (en, de, nl, sv, tr, bg, ta): one (i=1,v=0), other.
+    if lang.eq_ignore_ascii_case("bg")
+        || lang.eq_ignore_ascii_case("ta")
+        || lang.eq_ignore_ascii_case("tr")
+    {
+        // Bulgarian, Tamil, Turkish: CLDR `one` uses `n = 1` (so `1.0` is `One`).
+        return if i == 1 && f == 0 {
+            PluralCategory::One
+        } else {
+            PluralCategory::Other
+        };
+    }
+    // Germanic (en, de, nl, sv): one (i=1, v=0), other.
     if i == 1 && v == 0 {
         PluralCategory::One
     } else {
@@ -167,12 +191,12 @@ pub fn plural_category_decimal(locale: &str, i: u64, v: u32, f: u64) -> PluralCa
     }
 }
 
-/// Resolves a pluralized key family (`<Base><Category>`) with deterministic
-/// fallback: exact category -> `Many` -> `Other` -> `One`, then formats `{0}`
+/// Resolves a pluralized key family (`<Base><Category>`) with CLDR-consistent
+/// fallback: exact category -> `Other` -> `Many` -> `One`, then formats `{0}`
 /// with the locale-aware integer representation.
 pub fn t_plural_culture(culture: &str, base_key: &str, count: i64) -> String {
     let category = plural_category(culture, count);
-    let candidates = [category.suffix(), "Many", "Other", "One"];
+    let candidates = [category.suffix(), "Other", "Many", "One"];
     let mut template: Option<&'static str> = None;
     for suffix in candidates {
         let full = format!("{base_key}{suffix}");
@@ -344,10 +368,14 @@ pub fn format_compact_number(locale: &str, value: f64) -> String {
     let sign = if value < 0.0 { "-" } else { "" };
     let primary = primary_lang(locale).to_ascii_lowercase();
     if matches!(primary.as_str(), "ja" | "ko" | "zh" | "yue") {
+        let is_zh_hans = primary == "zh" && {
+            let norm = locale.trim().to_ascii_lowercase().replace('_', "-");
+            norm == "zh-cn" || norm == "zh-sg" || norm.starts_with("zh-hans")
+        };
         if abs >= 100_000_000.0 {
             let suffix = if primary == "ko" {
                 "억"
-            } else if primary == "zh" && locale.eq_ignore_ascii_case("zh-CN") {
+            } else if is_zh_hans {
                 "亿"
             } else {
                 "億"
@@ -360,7 +388,7 @@ pub fn format_compact_number(locale: &str, value: f64) -> String {
         if abs >= 10_000.0 {
             let suffix = if primary == "ko" {
                 "만"
-            } else if primary == "zh" && locale.eq_ignore_ascii_case("zh-CN") {
+            } else if is_zh_hans {
                 "万"
             } else {
                 "萬"
@@ -483,6 +511,43 @@ mod tests {
         assert_eq!(
             plural_category_decimal("ru-RU", 1, 1, 5),
             PluralCategory::Other
+        );
+        // CLDR v45/46 `n = 1` decimals (`1.0` -> One) for ar, bg, ta, tr, es
+        assert_eq!(plural_category_decimal("ar", 0, 1, 0), PluralCategory::Zero);
+        assert_eq!(plural_category_decimal("ar", 1, 1, 0), PluralCategory::One);
+        assert_eq!(plural_category_decimal("ar", 2, 1, 0), PluralCategory::Two);
+        assert_eq!(plural_category_decimal("ar", 3, 1, 0), PluralCategory::Few);
+        assert_eq!(
+            plural_category_decimal("ar", 11, 1, 0),
+            PluralCategory::Many
+        );
+        assert_eq!(
+            plural_category_decimal("ar", 1, 1, 5),
+            PluralCategory::Other
+        );
+        assert_eq!(
+            plural_category_decimal("tr-TR", 1, 1, 0),
+            PluralCategory::One
+        );
+        assert_eq!(
+            plural_category_decimal("bg-BG", 1, 1, 0),
+            PluralCategory::One
+        );
+        assert_eq!(
+            plural_category_decimal("ta-LK", 1, 1, 0),
+            PluralCategory::One
+        );
+        assert_eq!(
+            plural_category_decimal("es-ES", 1, 1, 0),
+            PluralCategory::One
+        );
+        // pt-PT vs pt-BR distinction
+        assert_eq!(plural_category("pt-BR", 0), PluralCategory::One);
+        assert_eq!(plural_category("pt-PT", 0), PluralCategory::Other);
+        // Compact exponent e=6 for Romance `many`
+        assert_eq!(
+            plural_category_full("fr-FR", 2, 0, 0, 6),
+            PluralCategory::Many
         );
         // CJK / Indonesian
         assert_eq!(plural_category("ja-JP", 1), PluralCategory::Other);

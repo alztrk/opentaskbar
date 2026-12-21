@@ -1400,7 +1400,7 @@ impl Session {
             false
         });
         if close_unconfirmed {
-            super::tray::show_action_error(0, &i18n::t("WindowCloseStillOpen"));
+            super::tray::show_action_error(0, i18n::t_str("WindowCloseStillOpen"));
         }
         if removed.is_empty() {
             return Ok(false);

@@ -1094,9 +1094,13 @@ impl DynamicIslandWindow {
         let mx = ((point.x - window_x) as f32 / dpi) - origin_x;
         let header = self.header_layout();
         let rects = self.group_chip_rects(self.current_page, &header);
+        let rtl = opentaskbar_ui::direction::direction().is_rtl();
         rects
             .iter()
-            .find(|(_, rect)| mx < (rect.0 + rect.2) * 0.5)
+            .find(|(_, rect)| {
+                let mid = (rect.0 + rect.2) * 0.5;
+                if rtl { mx > mid } else { mx < mid }
+            })
             .map(|(index, _)| *index)
             .or_else(|| rects.last().map(|(index, _)| index + 1))
             .unwrap_or(self.page_ids.len())
@@ -1271,7 +1275,7 @@ impl DynamicIslandWindow {
                         self.hwnd,
                         self.is_dark,
                         title,
-                        &loc::t("StickyNoteNew"),
+                        loc::t_str("StickyNoteNew"),
                         "",
                     )
                 };

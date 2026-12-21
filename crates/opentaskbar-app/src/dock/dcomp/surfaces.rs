@@ -4106,11 +4106,11 @@ impl DcompEngine {
                         let badge_rc = opentaskbar_design::d2d::d2d_rect((hdr_r - badge_w).max(hdr_l + 24.0), hdr_t + 1.0, hdr_r, hdr_t + hdr_h - 1.0);
                         let (bg_rgb, fg_rgb) = if dev.meta_positive {
                             (pal.success, pal.success)
-                        } else if dev.meta == opentaskbar_core::i18n::t("GitHubActivityWorkflowFailed")
+                        } else if dev.meta == opentaskbar_core::i18n::t_str("GitHubActivityWorkflowFailed")
                         {
                             (pal.danger, pal.danger)
                         } else if dev.meta
-                            == opentaskbar_core::i18n::t("GitHubActivityWorkflowRunning")
+                            == opentaskbar_core::i18n::t_str("GitHubActivityWorkflowRunning")
                         {
                             (pal.warning, pal.warning)
                         } else {
@@ -4153,7 +4153,7 @@ impl DcompEngine {
                         ink.2,
                         if r.is_dark { 0.11 } else { 0.08 },
                     );
-                    let empty_label = opentaskbar_core::i18n::t("GitHubActivityColumnEmpty");
+                    let empty_label = opentaskbar_core::i18n::t_str("GitHubActivityColumnEmpty");
 
                     let mut btn_idx = 1usize;
                     for (col, col_geo) in columns.iter().zip(&geo.columns) {
@@ -4180,7 +4180,12 @@ impl DcompEngine {
                         draw_text(&count_text, &fmt_gh_count, count_rc, &p_brush);
 
                         if col.items.is_empty() {
-                            draw_text(&empty_label, &fmt_gh_row, local(col_geo.empty_rect), &s_brush);
+                            draw_text(
+                                empty_label,
+                                &fmt_gh_row,
+                                local(col_geo.empty_rect),
+                                &s_brush,
+                            );
                         } else {
                             for (item, &item_rect) in col.items.iter().zip(&col_geo.item_rects) {
                                 let row_rc = local(item_rect);

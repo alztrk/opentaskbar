@@ -126,14 +126,17 @@ pub fn show_flyout_impl<'a>(
             class_name.as_ptr(),
             wide(
                 &if let Some(FlyoutBlock::ScreenTimePanel(panel)) = spec.blocks.first() {
-                    format!("{} · {}", panel.header_title, panel.today_total_text)
+                    std::borrow::Cow::Owned(format!(
+                        "{} · {}",
+                        panel.header_title, panel.today_total_text
+                    ))
                 } else if !is_tray {
-                    String::new()
+                    std::borrow::Cow::Borrowed("")
                 } else if spec.title.is_empty() {
                     // The icon grid has no heading; the window keeps its name.
-                    loc::t("TrayApps")
+                    std::borrow::Cow::Borrowed(loc::t_str("TrayApps"))
                 } else {
-                    spec.title.clone()
+                    std::borrow::Cow::Borrowed(spec.title.as_str())
                 },
             )
             .as_ptr(),

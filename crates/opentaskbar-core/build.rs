@@ -146,6 +146,36 @@ fn main() {
         catalogs.push((tag.clone(), flat));
     }
 
+    // Reject `.` inside categories or leaf names so `resolve_key_id`'s
+    // dot-routing invariant (`category.leaf` vs `leaf`) can never be violated.
+    for (tag, flat) in &catalogs {
+        for full in flat.keys() {
+            assert_eq!(
+                full.matches('.').count(),
+                1,
+                "{tag}: key `{full}` must contain exactly one dot separating category and leaf"
+            );
+        }
+    }
+
+    // Verify `src/i18n.rs`'s `languages!` macro matches the sorted JSON catalog
+    // tags so `LocaleId` indices never silently drift from `catalogs.bin`.
+    let i18n_src = fs::read_to_string("src/i18n.rs").expect("read src/i18n.rs");
+    println!("cargo:rerun-if-changed=src/i18n.rs");
+    if let Some(list) = i18n_src.split("languages! {").nth(1)
+        && let Some(block) = list.split("\n}").next()
+    {
+        let declared_tags: Vec<&str> = block
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("(\"")?.split('"').next())
+            .collect();
+        let disk_tags: Vec<&str> = catalogs.iter().map(|(tag, _)| tag.as_str()).collect();
+        assert_eq!(
+            declared_tags, disk_tags,
+            "src/i18n.rs LANGUAGES order/set must match sorted locales/*.json files"
+        );
+    }
+
     let default_lang_index = catalogs
         .iter()
         .position(|(tag, _)| tag == "en-US")

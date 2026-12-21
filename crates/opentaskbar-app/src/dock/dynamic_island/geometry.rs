@@ -1173,8 +1173,11 @@ pub fn island_quote_layout(
     let x = left + 16.0;
     let end = right - 16.0;
     let mid = (x + end) * 0.5;
-    layout.title = (x, top + 8.0, mid, top + 32.0);
-    layout.subtitle = (mid, top + 8.0, end, top + 32.0);
+    let dir = opentaskbar_ui::direction::direction();
+    let (tl, tr) = opentaskbar_ui::direction::mirror_span(dir, x, end, x, mid);
+    let (sl, sr) = opentaskbar_ui::direction::mirror_span(dir, x, end, mid, end);
+    layout.title = (tl, top + 8.0, tr, top + 32.0);
+    layout.subtitle = (sl, top + 8.0, sr, top + 32.0);
     let top = top + 40.0;
     let bottom = layout
         .buttons
@@ -1197,10 +1200,15 @@ pub fn island_quote_layout(
 /// Where the converted amount is drawn: right of the last button on the amount row,
 /// `None` when the row has no space left.
 pub(crate) fn converter_result_rect(layout: &IslandDetailLayout) -> Option<DipRect> {
-    let ((_, _, end, _), _) = layout.quote_viewport?;
+    let ((start, _, end, _), _) = layout.quote_viewport?;
     let unit = layout.buttons.get(1)?;
-    let left = unit.2 + 8.0;
-    (end - left >= 24.0).then_some((left, unit.1, end, unit.3))
+    if opentaskbar_ui::direction::direction().is_rtl() {
+        let right = unit.0 - 8.0;
+        (right - start >= 24.0).then_some((start, unit.1, right, unit.3))
+    } else {
+        let left = unit.2 + 8.0;
+        (end - left >= 24.0).then_some((left, unit.1, end, unit.3))
+    }
 }
 
 /// Expanded productivity card: a header (title + meta) above the widget body.
@@ -1230,6 +1238,8 @@ pub fn island_productivity_layout(
         let y = body_top + index as f32 * height;
         (left - 2.0, y, right + 2.0, y + height)
     };
+    let dir = opentaskbar_ui::direction::direction();
+    let m = |l: f32, r: f32| opentaskbar_ui::direction::mirror_span(dir, left, right, l, r);
     let (rows, buttons) = match detail {
         ProductivityDetail::WorldClock { cities, .. } => {
             let count = cities.len().max(1);
@@ -1238,7 +1248,8 @@ pub fn island_productivity_layout(
             let columns = (0..cities.len())
                 .map(|index| {
                     let x = left + index as f32 * (column + gap);
-                    (x, body_top, x + column, inner_bottom)
+                    let (ml, mr) = m(x, x + column);
+                    (ml, body_top, mr, inner_bottom)
                 })
                 .collect();
             (columns, Vec::new())
@@ -1262,33 +1273,40 @@ pub fn island_productivity_layout(
         }
         ProductivityDetail::Awake { presets, .. } => {
             // The status chip takes the header's meta slot.
-            let status = (mid, header.0, right, header.1);
+            let (stl, str_) = m(mid, right);
+            let status = (stl, header.0, str_, header.1);
             let mut stack = CardStack {
                 l: left,
                 r: right,
                 y: header.1,
             };
             let row = stack.gap(4.0).row(40.0);
-            let time = (row.0, row.1, right - 52.0, row.3);
+            let (tl, tr) = m(row.0, right - 52.0);
+            let time = (tl, row.1, tr, row.3);
             let track = stack.gap(10.0).row(32.0);
             let option = stack.gap(20.0).row(28.0);
             let switch_y = (time.1 + time.3) * 0.5;
-            let mut buttons = vec![(right - 40.0, switch_y - 12.0, right, switch_y + 12.0)];
+            let (swl, swr) = m(right - 40.0, right);
+            let mut buttons = vec![(swl, switch_y - 12.0, swr, switch_y + 12.0)];
             let count = presets.len().max(1) as f32;
             let pill_w = (track.2 - track.0 - 4.0 - 2.0 * (count - 1.0)) / count;
             for index in 0..presets.len() {
                 let x = track.0 + 2.0 + index as f32 * (pill_w + 2.0);
-                buttons.push((x, track.1 + 2.0, x + pill_w, track.3 - 2.0));
+                let (pl, pr) =
+                    opentaskbar_ui::direction::mirror_span(dir, track.0, track.2, x, x + pill_w);
+                buttons.push((pl, track.1 + 2.0, pr, track.3 - 2.0));
             }
             buttons.push(option);
             (vec![time, status, track, option], buttons)
         }
     };
+    let (title_l, title_r) = m(left, mid);
+    let (sub_l, sub_r) = m(mid, right);
     IslandDetailLayout {
         panel,
-        title: (left, header.0, mid, header.1),
+        title: (title_l, header.0, title_r, header.1),
         headline: (left, body_top, right, body_top + 44.0),
-        subtitle: (mid, header.0, right, header.1),
+        subtitle: (sub_l, header.0, sub_r, header.1),
         rows,
         buttons,
         media: None,
@@ -2854,7 +2872,12 @@ pub(crate) fn island_slider_ratio(track: DipRect, x: f32) -> f32 {
     if !x.is_finite() || width <= 0.0 {
         return 0.0;
     }
-    ((x - track.0) / width).clamp(0.0, 1.0)
+    let raw = ((x - track.0) / width).clamp(0.0, 1.0);
+    if opentaskbar_ui::direction::direction().is_rtl() {
+        1.0 - raw
+    } else {
+        raw
+    }
 }
 
 /// Expanded layout of a System & Controls card, sized by
