@@ -908,6 +908,18 @@ pub static GPU_SAMPLE: std::sync::Mutex<GpuSample> = std::sync::Mutex::new((None
 pub static GPU_SAMPLE_IN_FLIGHT: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// Samples older than this are refreshed in the background.
+const GPU_SAMPLE_TTL: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Wake channel of the persistent GPU sampling worker.
+static GPU_WORKER: OnceLock<std::sync::mpsc::SyncSender<()>> = OnceLock::new();
+
+/// Whether a sample taken at `at` is due for a background refresh. A missing
+/// timestamp is stale; the boundary matches the previous whole-second check.
+fn gpu_sample_expired(at: Option<Instant>, now: Instant) -> bool {
+    at.is_none_or(|at| now.saturating_duration_since(at) >= GPU_SAMPLE_TTL)
+}
+
 /// Non-blocking sample of GPU utilisation (%) and temperature (°C) using native PDH + WDDM/NVML/ADL.
 ///
 /// Returns the most recent cached sample immediately so dock startup and UI ticks never stall on
@@ -933,38 +945,105 @@ fn sample_gpu_temp_inner(engine_out: Option<&mut String>) -> Option<(u32, Option
                     out.push_str(next);
                 }
             }
-            (g.0, g.1.is_none_or(|at| at.elapsed().as_secs() >= 2))
+            (g.0, gpu_sample_expired(g.1, Instant::now()))
         }
         Err(_) => (None, false),
     };
-    if is_stale && !GPU_SAMPLE_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
-        let spawned = std::thread::Builder::new()
-            .name("opentaskbar-gpu".to_owned())
-            .spawn(|| {
-                let pdh = sample_gpu_pdh();
-                let usage = pdh
-                    .as_ref()
-                    .map(|(r, _)| (r * 100.0).round().clamp(0.0, 100.0) as u32);
-                let engine = pdh.map(|(_, name)| name).filter(|name| !name.is_empty());
-                let temp = sample_gpu_temperature()
-                    .filter(|c| c.is_finite() && *c > 0.0 && *c < 150.0)
-                    .map(|c| c.round() as u32);
-                let result = if usage.is_some() || temp.is_some() {
-                    Some((usage.unwrap_or(0), temp))
-                } else {
-                    None
-                };
-                if let Ok(mut g) = GPU_SAMPLE.lock() {
-                    *g = (result, Some(Instant::now()), engine.or_else(|| g.2.clone()));
-                }
-                GPU_SAMPLE_IN_FLIGHT.store(false, std::sync::atomic::Ordering::Release);
-            })
-            .is_ok();
-        if !spawned {
-            GPU_SAMPLE_IN_FLIGHT.store(false, std::sync::atomic::Ordering::Release);
-        }
+    if is_stale {
+        request_gpu_sample();
     }
     cached
+}
+
+/// Claims the single sample slot and wakes the worker. A request already
+/// queued or running satisfies this one, so nothing is lost when the claim
+/// fails; the worker re-clears the slot after every wake-up.
+fn request_gpu_sample() {
+    if !GPU_SAMPLE_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        match gpu_worker_sender() {
+            Some(worker) => {
+                if matches!(
+                    worker.try_send(()),
+                    Err(std::sync::mpsc::TrySendError::Disconnected(()))
+                ) {
+                    // The worker is gone: let a later request try to wake it.
+                    GPU_SAMPLE_IN_FLIGHT.store(false, std::sync::atomic::Ordering::Release);
+                }
+            }
+            None => GPU_SAMPLE_IN_FLIGHT.store(false, std::sync::atomic::Ordering::Release),
+        }
+    }
+}
+
+/// The parked GPU worker, spawned on first use and kept for the process
+/// lifetime so sampling costs no thread create/teardown per refresh.
+fn gpu_worker_sender() -> Option<&'static std::sync::mpsc::SyncSender<()>> {
+    if let Some(sender) = GPU_WORKER.get() {
+        return Some(sender);
+    }
+    let (sender, requests) = std::sync::mpsc::sync_channel(1);
+    match std::thread::Builder::new()
+        .name("opentaskbar-gpu".to_owned())
+        .spawn(move || gpu_worker_loop(&requests))
+    {
+        Ok(_) => Some(GPU_WORKER.get_or_init(|| sender)),
+        Err(_) => None,
+    }
+}
+
+/// Clears the in-flight slot when the worker iteration ends, including on a
+/// panic, so sampling is never permanently wedged.
+struct SampleInFlightGuard;
+
+impl Drop for SampleInFlightGuard {
+    fn drop(&mut self) {
+        GPU_SAMPLE_IN_FLIGHT.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Takes every wake-up queued behind the current one: the sample that was just
+/// taken already satisfies them.
+fn drain_gpu_requests(requests: &std::sync::mpsc::Receiver<()>) {
+    while requests.try_recv().is_ok() {}
+}
+
+fn gpu_worker_loop(requests: &std::sync::mpsc::Receiver<()>) {
+    while requests.recv().is_ok() {
+        drain_gpu_requests(requests);
+        let _in_flight = SampleInFlightGuard;
+        // A wake-up can race the publish of a sample that is still fresh.
+        if !gpu_sample_is_stale() {
+            continue;
+        }
+        let (result, engine) = sample_gpu_once();
+        if let Ok(mut g) = GPU_SAMPLE.lock() {
+            let engine = engine.or_else(|| g.2.clone());
+            *g = (result, Some(Instant::now()), engine);
+        }
+    }
+}
+
+fn gpu_sample_is_stale() -> bool {
+    GPU_SAMPLE
+        .lock()
+        .is_ok_and(|g| gpu_sample_expired(g.1, Instant::now()))
+}
+
+fn sample_gpu_once() -> (Option<(u32, Option<u32>)>, Option<String>) {
+    let pdh = sample_gpu_pdh();
+    let usage = pdh
+        .as_ref()
+        .map(|(r, _)| (r * 100.0).round().clamp(0.0, 100.0) as u32);
+    let engine = pdh.map(|(_, name)| name).filter(|name| !name.is_empty());
+    let temp = sample_gpu_temperature()
+        .filter(|c| c.is_finite() && *c > 0.0 && *c < 150.0)
+        .map(|c| c.round() as u32);
+    let result = if usage.is_some() || temp.is_some() {
+        Some((usage.unwrap_or(0), temp))
+    } else {
+        None
+    };
+    (result, engine)
 }
 
 // ============================================================================================
@@ -1030,3 +1109,7 @@ mod engine_node_tests {
         assert_eq!(out, "A\u{FFFD}B");
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/gpu_tests.rs"]
+mod tests;
