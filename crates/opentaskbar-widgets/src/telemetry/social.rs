@@ -877,6 +877,18 @@ pub fn parse_instagram_metrics_response(
 fn fetch_social_twitch_followers(handle: &str) -> Result<SocialFollowerStats, SocialError> {
     let login = crate::telemetry::twitch::normalize_twitch_channel(handle)
         .ok_or(SocialError::NotConfigured)?;
+    // The Twitch widget polls the same login; reuse its last follower count when fresh.
+    if let Some((followers, display_name)) =
+        crate::telemetry::twitch::cached_twitch_followers(&login, Instant::now())
+    {
+        return Ok(SocialFollowerStats {
+            handle: format_social_handle(&login),
+            display_name,
+            followers,
+            following: None,
+            delta_24h: None,
+        });
+    }
     let body_req = crate::telemetry::twitch::build_twitch_gql_body(std::slice::from_ref(&login));
     let (status, body, retry_after) = winhttp_json(
         "POST",
@@ -897,6 +909,7 @@ fn fetch_social_twitch_followers(handle: &str) -> Result<SocialFollowerStats, So
             return Err(SocialError::NotFound);
         };
         let followers = ch.followers.ok_or(SocialError::InvalidResponse)?;
+        crate::telemetry::twitch::publish_twitch_followers(std::slice::from_ref(&ch));
         Ok(SocialFollowerStats {
             handle: format_social_handle(&ch.login),
             display_name: ch.display_name,
@@ -910,6 +923,18 @@ fn fetch_social_twitch_followers(handle: &str) -> Result<SocialFollowerStats, So
 fn fetch_social_kick_followers(handle: &str) -> Result<SocialFollowerStats, SocialError> {
     let slug =
         crate::telemetry::kick::normalize_kick_channel(handle).ok_or(SocialError::NotConfigured)?;
+    // The Kick widget polls the same slug; reuse its last follower count when fresh.
+    if let Some((followers, display_name)) =
+        crate::telemetry::kick::cached_kick_followers(&slug, Instant::now())
+    {
+        return Ok(SocialFollowerStats {
+            handle: format_social_handle(&slug),
+            display_name,
+            followers,
+            following: None,
+            delta_24h: None,
+        });
+    }
     let path = format!("/api/v2/channels/{}", percent_encode_query(&slug));
     let (status, body, retry_after) = winhttp_json(
         "GET",
@@ -924,6 +949,7 @@ fn fetch_social_kick_followers(handle: &str) -> Result<SocialFollowerStats, Soci
             return Err(SocialError::NotFound);
         };
         let followers = ch.followers.ok_or(SocialError::InvalidResponse)?;
+        crate::telemetry::kick::publish_kick_followers(std::slice::from_ref(&ch));
         Ok(SocialFollowerStats {
             handle: format_social_handle(&ch.slug),
             display_name: ch.display_name,

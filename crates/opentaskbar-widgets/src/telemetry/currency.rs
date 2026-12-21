@@ -727,6 +727,10 @@ fn save_disk_open_er(body: &str) {
 }
 
 fn fetch_open_er_snapshot() -> Result<OpenErSnapshot, String> {
+    let now = Instant::now();
+    if let Some(body) = cached_open_er_body(now) {
+        return parse_open_er_json(&body);
+    }
     let (status, body) = winhttp_get_catalog(
         FX_OPEN_HOST,
         FX_OPEN_PATH,
@@ -738,7 +742,38 @@ fn fetch_open_er_snapshot() -> Result<OpenErSnapshot, String> {
     }
     let parsed = parse_open_er_json(&body)?;
     save_disk_open_er(&body);
+    publish_open_er_body(now, &body);
     Ok(parsed)
+}
+
+/// One shared `open.er-api.com` USD response body for the currency and markets widgets.
+/// The provider updates its rates at most once a day, so a body fetched by either widget is
+/// reused by the other for one markets poll interval instead of opening a second request.
+type OpenErBodySlot = Mutex<Option<(Instant, std::sync::Arc<String>)>>;
+static OPEN_ER_BODY: OnceLock<OpenErBodySlot> = OnceLock::new();
+const OPEN_ER_SHARE_WINDOW: Duration = Duration::from_secs(300);
+
+fn open_er_body_slot() -> &'static OpenErBodySlot {
+    OPEN_ER_BODY.get_or_init(|| Mutex::new(None))
+}
+
+pub(super) fn cached_open_er_body(now: Instant) -> Option<std::sync::Arc<String>> {
+    let slot = open_er_body_slot().lock().ok()?;
+    let (fetched_at, body) = slot.as_ref()?;
+    if now.saturating_duration_since(*fetched_at) >= OPEN_ER_SHARE_WINDOW {
+        return None;
+    }
+    let body = std::sync::Arc::clone(body);
+    drop(slot);
+    Some(body)
+}
+
+pub(super) fn publish_open_er_body(now: Instant, body: &str) -> std::sync::Arc<String> {
+    let body = std::sync::Arc::new(body.to_owned());
+    if let Ok(mut slot) = open_er_body_slot().lock() {
+        *slot = Some((now, std::sync::Arc::clone(&body)));
+    }
+    body
 }
 
 fn ecb_disk_cache_path() -> std::path::PathBuf {
@@ -1147,5 +1182,19 @@ mod open_er_tests {
         assert_eq!(snap.history.len(), 3);
         assert!((snap.rate - (51.5 / 83.0)).abs() < 1e-9);
         assert!(snap.change_percent.is_some());
+    }
+
+    #[test]
+    fn fetched_open_er_bodies_are_shared_until_the_window_expires() {
+        use super::{OPEN_ER_SHARE_WINDOW, cached_open_er_body, publish_open_er_body};
+        use std::time::Instant;
+        let now = Instant::now();
+        assert!(cached_open_er_body(now).is_none());
+        let body = publish_open_er_body(now, r#"{"result":"success"}"#);
+        assert!(std::sync::Arc::ptr_eq(
+            &cached_open_er_body(now + OPEN_ER_SHARE_WINDOW / 2).unwrap(),
+            &body
+        ));
+        assert!(cached_open_er_body(now + OPEN_ER_SHARE_WINDOW).is_none());
     }
 }

@@ -767,18 +767,26 @@ where
                 .iter()
                 .any(|sym| market_fx_pair(sym).is_some());
             let fx = if needs_fx {
-                match winhttp_json("GET", ER_API_HOST, ER_API_USD_PATH, &headers, None) {
-                    Some((200, body, _)) => parse_er_api_fx(&body),
-                    Some((429, _, ra)) => {
-                        rate_limited = true;
-                        retry_after = retry_after.max(ra);
-                        None
+                if let Some(body) = crate::telemetry::currency::cached_open_er_body(Instant::now())
+                {
+                    parse_er_api_fx(&body)
+                } else {
+                    match winhttp_json("GET", ER_API_HOST, ER_API_USD_PATH, &headers, None) {
+                        Some((200, body, _)) => {
+                            crate::telemetry::currency::publish_open_er_body(Instant::now(), &body);
+                            parse_er_api_fx(&body)
+                        }
+                        Some((429, _, ra)) => {
+                            rate_limited = true;
+                            retry_after = retry_after.max(ra);
+                            None
+                        }
+                        Some((status, _, ra)) if is_retryable_status(status) => {
+                            retry_after = retry_after.max(ra);
+                            None
+                        }
+                        _ => None,
                     }
-                    Some((status, _, ra)) if is_retryable_status(status) => {
-                        retry_after = retry_after.max(ra);
-                        None
-                    }
-                    _ => None,
                 }
             } else {
                 None

@@ -249,6 +249,63 @@ fn kick_cache_key(channels: &[String]) -> String {
     channels.join(",")
 }
 
+/// Follower counts fetched within the last poll interval, shared with the Social chip so a
+/// slug configured in both widgets is not requested twice.
+static RECENT_FOLLOWERS: OnceLock<Mutex<HashMap<String, RecentKickFollowers>>> = OnceLock::new();
+
+struct RecentKickFollowers {
+    fetched_at: Instant,
+    followers: u64,
+    display_name: String,
+}
+
+fn recent_followers() -> &'static Mutex<HashMap<String, RecentKickFollowers>> {
+    RECENT_FOLLOWERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn follower_share_window() -> Duration {
+    Duration::from_secs(KICK_POLL_SECS)
+}
+
+/// Publishes the follower counts of a completed widget fetch for the Social chip.
+pub(crate) fn publish_kick_followers(channels: &[KickChannelStatus]) {
+    publish_kick_followers_at(channels, Instant::now());
+}
+
+fn publish_kick_followers_at(channels: &[KickChannelStatus], now: Instant) {
+    let Ok(mut cache) = recent_followers().lock() else {
+        return;
+    };
+    cache.retain(|_, entry| {
+        now.saturating_duration_since(entry.fetched_at) < follower_share_window()
+    });
+    for channel in channels {
+        if let Some(followers) = channel.followers {
+            cache.insert(
+                channel.slug.clone(),
+                RecentKickFollowers {
+                    fetched_at: now,
+                    followers,
+                    display_name: channel.display_name.clone(),
+                },
+            );
+        }
+    }
+}
+
+/// Follower count of `slug` when the Kick widget fetched it within the share window.
+pub(crate) fn cached_kick_followers(slug: &str, now: Instant) -> Option<(u64, String)> {
+    let mut cache = recent_followers().lock().ok()?;
+    let entry = cache.get(slug)?;
+    if now.saturating_duration_since(entry.fetched_at) >= follower_share_window() {
+        cache.remove(slug);
+        return None;
+    }
+    let followers = (entry.followers, entry.display_name.clone());
+    drop(cache);
+    Some(followers)
+}
+
 fn fetch_kick_channel_http(slug: &str) -> Option<(u32, String, Option<u32>)> {
     let path = format!("/api/v2/channels/{slug}");
     let headers = [("Accept", "application/json")];
@@ -423,6 +480,7 @@ pub(crate) fn refresh_kick_with_spawner_and_fetcher<S, F, N>(
             }
 
             let now = Instant::now();
+            let mut committed: Option<Vec<KickChannelStatus>> = None;
             if let Ok(mut guard) = worker_cache.lock() {
                 // A newer fetch or channel list superseded this worker: never publish stale
                 // results or clear the newer worker's `loading` flag.
@@ -436,6 +494,7 @@ pub(crate) fn refresh_kick_with_spawner_and_fetcher<S, F, N>(
                 guard.loading = false;
                 if !rate_limited && !had_error {
                     sort_kick_live_first(&mut fetched);
+                    committed = Some(fetched.clone());
                     guard.channels = fetched;
                     guard.last_fetch = Some(now);
                     guard.retry_at = None;
@@ -458,6 +517,10 @@ pub(crate) fn refresh_kick_with_spawner_and_fetcher<S, F, N>(
                         guard.error = false;
                     }
                 }
+            }
+
+            if let Some(channels) = committed {
+                publish_kick_followers_at(&channels, now);
             }
 
             if let Some(notify) = on_complete {
@@ -832,5 +895,27 @@ mod tests {
         assert_eq!(final_snap.channels[0].slug, "newchan");
         assert!(!final_snap.channels[0].is_live);
         assert_eq!(final_snap.channels[0].followers, Some(42_000));
+    }
+
+    #[test]
+    fn follower_counts_are_shared_for_one_poll_interval() {
+        let now = Instant::now();
+        let channel = KickChannelStatus {
+            slug: "share-test-slug".to_owned(),
+            display_name: "Share Test".to_owned(),
+            followers: Some(42),
+            ..KickChannelStatus::default()
+        };
+        publish_kick_followers_at(std::slice::from_ref(&channel), now);
+        assert_eq!(
+            cached_kick_followers("share-test-slug", now),
+            Some((42, "Share Test".to_owned()))
+        );
+        // Expired entries are dropped instead of served.
+        assert_eq!(
+            cached_kick_followers("share-test-slug", now + follower_share_window()),
+            None
+        );
+        assert_eq!(cached_kick_followers("share-test-slug", now), None);
     }
 }
