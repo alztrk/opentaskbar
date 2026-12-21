@@ -327,7 +327,7 @@ jobs:
           cargo test --locked -p opentaskbar-xtask release::
           cargo test --locked -p opentaskbar-xtask target_dir::
           # Build once so every direct invocation uses the current source and dependencies.
-          cargo build --locked -p opentaskbar-xtask
+          cargo build --locked --target-dir artifacts/cargo -p opentaskbar-xtask
           xtask=./artifacts/cargo/debug/opentaskbar-xtask
           "$xtask" release --help
           "$xtask" release all --dry-run
