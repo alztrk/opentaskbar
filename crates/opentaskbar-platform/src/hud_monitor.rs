@@ -13,8 +13,9 @@
 //!   drops all cached baselines, so a disabled feature keeps no state alive.
 //! - The first sample of each kind only seeds a baseline; nothing is emitted at startup or
 //!   right after a kind is switched on.
-//! - Expensive probes are throttled: brightness (DDC/CI) is requested every 2.5 s with a 60 s
-//!   back-off on monitors that do not answer, network interfaces every 2 s.
+//! - Expensive probes are throttled: brightness (DDC/CI) keeps a fast 2.5 s cadence only
+//!   for a short window after a change and backs off to 30 s otherwise (60 s back-off on
+//!   monitors that do not answer); network interfaces are polled every 2 s.
 //!
 //! The flags come from the typed `DockSettings::hud_*_enabled` accessors through
 //! [`HudFlags::from_settings`]; callers that already have flags use
@@ -33,8 +34,14 @@ use std::time::{Duration, Instant};
 
 use opentaskbar_core::settings::DockSettings;
 
-/// Brightness is read over DDC/CI, which is slow; never request it more often than this.
+/// Brightness is read over DDC/CI, which is slow; never request it more often than this
+/// while a change is recent.
 const BRIGHTNESS_POLL_INTERVAL: Duration = Duration::from_millis(2500);
+/// Idle cadence: a DDC/CI transaction keeps the monitor MCU busy and an external
+/// brightness change is not urgent, so probe rarely when nothing changed recently.
+const BRIGHTNESS_IDLE_INTERVAL: Duration = Duration::from_secs(30);
+/// How long the fast brightness cadence holds after a detected change.
+const BRIGHTNESS_ACTIVE_HOLD: Duration = Duration::from_secs(30);
 /// Back-off after a monitor fails to report brightness (internal panels, no DDC/CI).
 const BRIGHTNESS_FAILURE_BACKOFF: Duration = Duration::from_secs(60);
 /// `GetIfTable2` allocates a table per call; keep it off the hot path.
@@ -189,6 +196,8 @@ pub struct HudMonitor {
     bt_seeded: bool,
     last_brightness_poll: Option<Instant>,
     brightness_backoff_until: Option<Instant>,
+    /// Until when the DDC/CI probe keeps its fast cadence after a detected change.
+    brightness_fast_until: Option<Instant>,
     /// Generation of the last brightness probe result consumed by this monitor.
     brightness_seen_generation: u32,
     last_network_poll: Option<Instant>,
@@ -285,13 +294,23 @@ impl HudMonitor {
         if flags.brightness {
             // Consume a finished probe first: two atomic loads, never DDC/CI on this thread.
             match probe::take_brightness(&mut self.brightness_seen_generation) {
-                Some(Some(pct)) => sample.brightness = Some(pct),
+                Some(Some(pct)) => {
+                    sample.brightness = Some(pct);
+                    // Follow-up probes stay fast for a while after a real change.
+                    if self
+                        .last_brightness
+                        .is_some_and(|last| last != pct.min(100))
+                    {
+                        self.brightness_fast_until = Some(now + BRIGHTNESS_ACTIVE_HOLD);
+                    }
+                }
                 Some(None) => {
                     self.brightness_backoff_until = Some(now + BRIGHTNESS_FAILURE_BACKOFF);
                 }
                 None => {}
             }
-            if is_due(self.last_brightness_poll, BRIGHTNESS_POLL_INTERVAL, now)
+            let interval = brightness_probe_interval(now, self.brightness_fast_until);
+            if is_due(self.last_brightness_poll, interval, now)
                 && self
                     .brightness_backoff_until
                     .is_none_or(|until| now >= until)
@@ -357,6 +376,7 @@ impl HudMonitor {
             self.last_brightness = None;
             self.last_brightness_poll = None;
             self.brightness_backoff_until = None;
+            self.brightness_fast_until = None;
             self.brightness_seen_generation = probe::brightness_generation();
         }
 
@@ -736,6 +756,15 @@ fn delta<T: PartialEq + Copy>(slot: &mut Option<T>, value: T) -> bool {
 
 fn is_due(last: Option<Instant>, interval: Duration, now: Instant) -> bool {
     last.is_none_or(|last| now.saturating_duration_since(last) >= interval)
+}
+
+/// Fast DDC/CI cadence for a short window after a change, the idle cadence otherwise.
+fn brightness_probe_interval(now: Instant, fast_until: Option<Instant>) -> Duration {
+    if fast_until.is_some_and(|until| now < until) {
+        BRIGHTNESS_POLL_INTERVAL
+    } else {
+        BRIGHTNESS_IDLE_INTERVAL
+    }
 }
 
 fn truncate_chars(text: &str, max: usize) -> String {

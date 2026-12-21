@@ -16,6 +16,25 @@ fn network_probe_take_is_once_per_generation() {
     assert!(probe::take_network(&mut seen).is_none());
 }
 
+#[test]
+fn brightness_probe_uses_the_fast_cadence_only_after_a_change() {
+    let now = Instant::now();
+    assert_eq!(
+        brightness_probe_interval(now, None),
+        BRIGHTNESS_IDLE_INTERVAL
+    );
+    assert_eq!(
+        brightness_probe_interval(now, Some(now + BRIGHTNESS_ACTIVE_HOLD)),
+        BRIGHTNESS_POLL_INTERVAL
+    );
+    // An expired window is idle again.
+    assert_eq!(
+        brightness_probe_interval(now, Some(now)),
+        BRIGHTNESS_IDLE_INTERVAL
+    );
+    assert!(BRIGHTNESS_IDLE_INTERVAL >= BRIGHTNESS_POLL_INTERVAL * 10);
+}
+
 fn tick(monitor: &mut HudMonitor, flags: HudFlags, sample: HudSample<'_>) -> Option<HudEvent> {
     monitor.evaluate(flags, sample)
 }
