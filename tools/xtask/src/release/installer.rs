@@ -755,8 +755,10 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
                 args.extend(["-d", definition.as_str()]);
             }
             args.extend(["-culture", culture]);
-            // WiX's UI extension does not supply every culture used by the app.
-            // Keep product strings localized and use English for missing UI strings.
+            // The WiX UI extension 5.0.2 has no wizard localization for a few
+            // app cultures (for example id-ID, si-LK and ta-LK). Those WXL
+            // files carry the WixUI variables themselves, and en-US remains the
+            // fallback for extension strings a WXL does not override.
             if culture != "en-US" {
                 args.extend(["-culture", "en-US"]);
             }

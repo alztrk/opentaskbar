@@ -616,6 +616,30 @@ mod tests {
         assert!(!include_str!("msi.rs").contains("\"-sice\".to_owned()"));
     }
 
+    /// Product strings every WXL owns, independent of the WixUI wizard chrome.
+    const PRODUCT_STRING_IDS: &[&str] = &[
+        "DowngradeError",
+        "LaunchAfterInstall",
+        "PerUserOnlyError",
+        "ProductLanguage",
+        "ShortcutDescription",
+    ];
+
+    /// Cultures for which the WiX UI extension 5.0.2 ships no wizard localization,
+    /// so `<culture>.wxl` also carries the WixUI variables used by WixUI_InstallDir.
+    const CUSTOM_WIXUI_CULTURES: &[&str] = &["id-ID", "si-LK", "sr-Cyrl-RS", "sr-Latn-RS", "ta-LK"];
+
+    fn placeholders(value: &str) -> Vec<&str> {
+        value
+            .split('[')
+            .filter_map(|rest| rest.split_once(']'))
+            .map(|(name, _)| name)
+            .filter(|name| {
+                !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            })
+            .collect()
+    }
+
     #[test]
     fn every_localization_file_has_the_same_string_ids() {
         const EXPECTED_LCIDS: &[(&str, &str)] = &[
@@ -645,8 +669,37 @@ mod tests {
             ("zh-HK", "3076"),
             ("zh-TW", "1028"),
         ];
+        // Dialog families the WixUI_InstallDir flow (and its common UI) can show:
+        // install, browse/choose folder, disk space, errors, cancel/exit, repair,
+        // modify and remove.
+        const WIXUI_DIALOGS: &[&str] = &[
+            "BrowseDlg",
+            "CancelDlg",
+            "DiskCostDlg",
+            "ErrorDlg",
+            "ExitDialog",
+            "FatalError",
+            "FilesInUse",
+            "InstallDirDlg",
+            "InvalidDirDlg",
+            "LicenseAgreementDlg",
+            "MaintenanceTypeDlg",
+            "MaintenanceWelcomeDlg",
+            "MsiRMFilesInUse",
+            "OutOfDiskDlg",
+            "OutOfRbDiskDlg",
+            "PrepareDlg",
+            "ProgressDlg",
+            "ResumeDlg",
+            "UserExit",
+            "VerifyReadyDlg",
+            "WaitForCostingDlg",
+            "WelcomeDlg",
+            "WixUI",
+        ];
         let directory = crate::repo_root().join("packaging/msi/localization");
         let mut seen = Vec::new();
+        let mut wizard = std::collections::BTreeMap::new();
         for entry in std::fs::read_dir(&directory).expect("localization directory") {
             let path = entry.expect("localization entry").path();
             if path.extension().and_then(|value| value.to_str()) != Some("wxl") {
@@ -673,19 +726,27 @@ mod tests {
                 assert!(!value.trim().is_empty(), "{culture}/{id} is empty");
                 entries.insert(id.to_owned(), value.to_owned());
             }
-            let ids: Vec<&str> = entries.keys().map(String::as_str).collect();
-            assert_eq!(
-                ids,
-                [
-                    "DowngradeError",
-                    "LaunchAfterInstall",
-                    "PerUserOnlyError",
-                    "ProductLanguage",
-                    "ShortcutDescription",
-                ],
-                "{} has a different string set",
-                path.display()
-            );
+            for id in PRODUCT_STRING_IDS {
+                assert!(entries.contains_key(*id), "{culture} is missing {id}");
+            }
+            let custom: std::collections::BTreeMap<String, String> = entries
+                .iter()
+                .filter(|(id, _)| !PRODUCT_STRING_IDS.contains(&id.as_str()))
+                .map(|(id, value)| (id.clone(), value.clone()))
+                .collect();
+            if custom.is_empty() {
+                assert!(
+                    !CUSTOM_WIXUI_CULTURES.contains(&culture.as_str()),
+                    "{culture} must carry its own WixUI wizard strings"
+                );
+            } else {
+                assert!(
+                    CUSTOM_WIXUI_CULTURES.contains(&culture.as_str()),
+                    "{} has unexpected extra strings",
+                    path.display()
+                );
+                wizard.insert(culture.clone(), custom);
+            }
             let expected_lcid = EXPECTED_LCIDS
                 .iter()
                 .find(|(tag, _)| *tag == culture)
@@ -704,5 +765,59 @@ mod tests {
             seen, expected,
             "WXL culture set must match all 25 installer locales"
         );
+
+        let cultures: Vec<&str> = wizard.keys().map(String::as_str).collect();
+        assert_eq!(
+            cultures.as_slice(),
+            CUSTOM_WIXUI_CULTURES,
+            "every culture without WixUI extension strings must carry them in its WXL"
+        );
+        let reference = wizard.values().next().expect("custom WixUI strings");
+        assert_eq!(
+            reference.len(),
+            130,
+            "WixUI_InstallDir text variable count changed for the pinned WiX UI extension"
+        );
+        for dialog in WIXUI_DIALOGS {
+            assert!(
+                reference.keys().any(|id| id.starts_with(*dialog)),
+                "WixUI strings do not cover {dialog}"
+            );
+        }
+        for (culture, entries) in &wizard {
+            assert_eq!(
+                entries.keys().collect::<Vec<_>>(),
+                reference.keys().collect::<Vec<_>>(),
+                "{culture} has a different WixUI string set"
+            );
+            for (id, value) in entries {
+                assert!(
+                    !id.ends_with("Bitmap") && !id.ends_with("Icon") && !id.ends_with("VolumeList"),
+                    "{culture}/{id} must not override a WixUI asset or layout variable"
+                );
+                if id.ends_with("Title") && !id.ends_with("_Title") {
+                    assert!(
+                        value.starts_with("{\\WixUI_Font_"),
+                        "{culture}/{id} lost its WixUI font prefix"
+                    );
+                }
+                assert_eq!(
+                    placeholders(value),
+                    placeholders(&reference[id]),
+                    "{culture}/{id} changed the placeholders"
+                );
+            }
+            for id in [
+                "WelcomeDlgTitle",
+                "InstallDirDlgFolderLabel",
+                "ProgressDlgTextInstalling",
+                "VerifyReadyDlgRemoveTitle",
+            ] {
+                assert!(
+                    entries[id].contains("[ProductName]"),
+                    "{culture}/{id} lost [ProductName]"
+                );
+            }
+        }
     }
 }

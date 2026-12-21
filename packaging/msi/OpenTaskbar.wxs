@@ -15,9 +15,10 @@
     Readme    - full path to README.md
     License   - full path to LICENSE
     LicenseRtf - full path to the RTF rendering of LICENSE (WixUILicenseRtf)
-    Localization strings (DowngradeError / LaunchAfterInstall /
-    PerUserOnlyError) come from packaging/msi/localization/<culture>.wxl via
-    WiX -loc.
+    Localization strings come from packaging/msi/localization/<culture>.wxl via
+    WiX -loc. Cultures the UI extension does not ship (id-ID, si-LK,
+    sr-Cyrl-RS, sr-Latn-RS, ta-LK) also override its WixUI wizard variables
+    there, so the dialogs are not left in English.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
