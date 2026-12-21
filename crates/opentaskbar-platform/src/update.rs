@@ -21,6 +21,9 @@ use sha2::{Digest, Sha256};
 
 #[path = "update_transaction.rs"]
 mod transaction;
+#[cfg(not(feature = "store"))]
+#[path = "update_transport.rs"]
+mod transport;
 
 /// Inspect the native updater's durable record without modifying the installation.
 pub fn inspect_update_transaction() {
@@ -293,6 +296,8 @@ fn http_get<F: FnMut(&[u8])>(
 ) -> Option<u32> {
     let mut cfg = http::HttpCfg::new(format!("OpenTaskbar/{CURRENT_VERSION}"));
     cfg.timeouts = [5_000, 5_000, 300_000, 300_000];
+    // The API endpoint is fixed. A redirect must not change its origin.
+    cfg.follow_redirects = false;
     cfg.headers = headers
         .iter()
         .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
@@ -300,33 +305,24 @@ fn http_get<F: FnMut(&[u8])>(
     http::request(&cfg, host, path, "GET", sink)
 }
 
-fn select_asset<'a>(assets: &'a [Value], architecture: &str) -> Option<&'a Value> {
-    let suffix = format!("-{architecture}.exe");
-    let marker = format!("-win-{architecture}.");
-    let mut first_exe = None;
-    let mut legacy = None;
-    let mut matching = None;
-    for asset in assets {
+fn select_asset<'a>(assets: &'a [Value], architecture: &str, tag: &str) -> Option<&'a Value> {
+    let short = format!("OpenTaskbar-{architecture}.exe");
+    let versioned = format!("OpenTaskbar-{tag}-win-{architecture}.exe");
+    assets.iter().find(|asset| {
         let Some(name) = asset.get("name").and_then(Value::as_str) else {
-            continue;
+            return false;
         };
-        if name.eq_ignore_ascii_case("OpenTaskbar.exe") && legacy.is_none() {
-            legacy = Some(asset);
-        }
-        if !name.to_ascii_lowercase().ends_with(".exe") {
-            continue;
-        }
-        if first_exe.is_none() {
-            first_exe = Some(asset);
-        }
-        if matching.is_none()
-            && (name.to_ascii_lowercase().ends_with(&suffix)
-                || name.to_ascii_lowercase().contains(&marker))
-        {
-            matching = Some(asset);
-        }
+        name == short || name == versioned
+    })
+}
+
+fn release_page_for_tag(tag: &str) -> String {
+    #[cfg(not(feature = "store"))]
+    if transport::valid_tag(tag) {
+        return format!("https://github.com/{REPOSITORY}/releases/tag/{tag}");
     }
-    matching.or(legacy).or(first_exe)
+    let _ = tag;
+    releases_page()
 }
 
 fn parse_release_candidate(root: &Value) -> Option<(Version, Release)> {
@@ -339,11 +335,7 @@ fn parse_release_candidate(root: &Value) -> Option<(Version, Release)> {
         .unwrap_or("")
         .to_owned();
     let parsed = Version::parse(&tag)?;
-    let url = root
-        .get("html_url")
-        .and_then(Value::as_str)
-        .unwrap_or(RELEASES_PAGE)
-        .to_owned();
+    let url = release_page_for_tag(&tag);
     let architecture = if cfg!(target_arch = "x86_64") {
         "x64"
     } else {
@@ -352,7 +344,7 @@ fn parse_release_candidate(root: &Value) -> Option<(Version, Release)> {
     let asset = root
         .get("assets")
         .and_then(Value::as_array)
-        .and_then(|assets| select_asset(assets, architecture));
+        .and_then(|assets| select_asset(assets, architecture, &tag));
     Some((
         parsed,
         Release {
@@ -856,15 +848,11 @@ pub fn parse_release_detailed(
     {
         return None;
     }
-    let url = root
-        .get("html_url")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .unwrap_or_else(releases_page);
+    let url = release_page_for_tag(&tag);
     let (download_url, size, sha256) = root
         .get("assets")
         .and_then(Value::as_array)
-        .and_then(|assets| select_asset(assets, arch.unwrap_or(architecture())))
+        .and_then(|assets| select_asset(assets, arch.unwrap_or(architecture()), &tag))
         .map(|asset| {
             (
                 asset
@@ -1464,6 +1452,16 @@ fn apply_update(
         }
         return UpdateOutcome::failure("ErrorUpdateBinaryMissing", None);
     };
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "x86" => "x86",
+        _ => return UpdateOutcome::failure("ErrorUpdateExecutableInvalid", None),
+    };
+    let Some(asset_url) =
+        transport::initial_url(url, &release.tag, release.version, Version::current(), arch)
+    else {
+        return UpdateOutcome::failure("ErrorUpdateExecutableInvalid", None);
+    };
     if !is_valid_sha256_digest(release.sha256.as_deref()) {
         return UpdateOutcome::failure("ErrorUpdateExecutableInvalid", None);
     }
@@ -1552,7 +1550,7 @@ fn apply_update(
         return UpdateOutcome::failure("ErrorUpdateFailed", None);
     }
 
-    let (status, bytes) = match http_get_detailed(url, release.size) {
+    let (status, bytes) = match http_get_detailed(asset_url, release.size) {
         Ok(result) => result,
         Err(_) => return UpdateOutcome::failure("ErrorUpdateFailed", None),
     };
@@ -2042,12 +2040,9 @@ fn launch_updater(
 /// Minimal synchronous HTTPS GET via the shared WinHTTP core (status + body).
 #[cfg(not(feature = "store"))]
 fn http_get_detailed(
-    url: &str,
+    initial: transport::AssetUrl<'_>,
     expected_size: Option<i64>,
 ) -> Result<(u16, Vec<u8>), &'static str> {
-    let (host, port, true, path) = http::parse_url(url).ok_or("Invalid update URL")? else {
-        return Err("Update URL requires HTTPS");
-    };
     let limit = expected_size
         .filter(|&size| size > 0)
         .map_or(MAX_PAYLOAD_BYTES, |size| {
@@ -2055,21 +2050,37 @@ fn http_get_detailed(
         });
     let mut cfg = http::HttpCfg::new(format!("{USER_AGENT}/{}", Version::current()));
     cfg.proxy = Proxy::Default;
-    cfg.port = port;
-    let mut body = Vec::new();
-    let mut exceeded = false;
-    let (status, _) = http::request_with_meta(&cfg, &host, &path, "GET", false, |chunk| {
-        exceeded = chunk.len() > limit - body.len() || body.try_reserve(chunk.len()).is_err();
-        if !exceeded {
-            body.extend_from_slice(chunk);
+    cfg.follow_redirects = false;
+    let mut host = initial.host.to_owned();
+    let mut path = initial.path.to_owned();
+    for hop in 0..=transport::MAX_REDIRECTS {
+        let mut body = Vec::new();
+        let mut exceeded = false;
+        let (status, location) = http::request_with_location(&cfg, &host, &path, |chunk| {
+            exceeded = chunk.len() > limit.saturating_sub(body.len())
+                || body.try_reserve(chunk.len()).is_err();
+            if !exceeded {
+                body.extend_from_slice(chunk);
+            }
+            !exceeded
+        })
+        .ok_or("WinHTTP request failed")?;
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            if hop == transport::MAX_REDIRECTS {
+                return Err("Too many update redirects");
+            }
+            let location = location.as_deref().ok_or("Missing update redirect")?;
+            let next = transport::redirect_url(location).ok_or("Invalid update redirect")?;
+            host = next.host.to_owned();
+            path = next.path.to_owned();
+            continue;
         }
-        !exceeded
-    })
-    .ok_or("WinHTTP request failed")?;
-    if exceeded && (200..300).contains(&status) {
-        return Err("Update response exceeded the download limit");
+        if exceeded {
+            return Err("Update response exceeded the download limit");
+        }
+        return Ok((status as u16, body));
     }
-    Ok((status as u16, body))
+    Err("Too many update redirects")
 }
 
 /// SHA-256 of release bytes, used to verify GitHub asset digests.

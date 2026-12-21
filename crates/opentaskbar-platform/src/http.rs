@@ -23,10 +23,10 @@ use windows_sys::Win32::Networking::WinHttp::{
     WINHTTP_FLAG_SECURE, WINHTTP_OPTION_DECOMPRESSION, WINHTTP_OPTION_REDIRECT_POLICY,
     WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP, WINHTTP_OPTION_REDIRECT_POLICY_NEVER,
     WINHTTP_QUERY_ETAG, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_LAST_MODIFIED,
-    WINHTTP_QUERY_RETRY_AFTER, WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders,
-    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
-    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
-    WinHttpSetOption, WinHttpSetTimeouts,
+    WINHTTP_QUERY_LOCATION, WINHTTP_QUERY_RETRY_AFTER, WINHTTP_QUERY_STATUS_CODE,
+    WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
+    WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
+    WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
 };
 
 use super::win32_helpers::wide;
@@ -310,9 +310,41 @@ pub fn request_with_meta<F: FnMut(&[u8]) -> bool>(
     path: &str,
     method: &str,
     read_retry_after: bool,
-    mut sink: F,
+    sink: F,
 ) -> Option<(u32, Option<u32>)> {
-    let cache_key = conditional_key(cfg, host, path, method);
+    request_inner(cfg, host, path, method, read_retry_after, false, sink)
+        .map(|(status, retry, _)| (status, retry))
+}
+
+/// Read a redirect location without following it or caching its signed URL.
+#[cfg(not(feature = "store"))]
+pub(crate) fn request_with_location<F: FnMut(&[u8]) -> bool>(
+    cfg: &HttpCfg,
+    host: &str,
+    path: &str,
+    sink: F,
+) -> Option<(u32, Option<String>)> {
+    if cfg.follow_redirects {
+        return None;
+    }
+    request_inner(cfg, host, path, "GET", false, true, sink)
+        .map(|(status, _, location)| (status, location))
+}
+
+fn request_inner<F: FnMut(&[u8]) -> bool>(
+    cfg: &HttpCfg,
+    host: &str,
+    path: &str,
+    method: &str,
+    read_retry_after: bool,
+    read_location: bool,
+    mut sink: F,
+) -> Option<(u32, Option<u32>, Option<String>)> {
+    let cache_key = if read_location {
+        None
+    } else {
+        conditional_key(cfg, host, path, method)
+    };
     let conditional = cache_key
         .as_deref()
         .map(conditional_headers)
@@ -347,6 +379,9 @@ pub fn request_with_meta<F: FnMut(&[u8]) -> bool>(
                 &mut status_size,
                 std::ptr::null_mut(),
             );
+            if read_location && (300..400).contains(&status) {
+                return Some((status, None, response_location(&handles)));
+            }
             let retry_after = if read_retry_after {
                 let mut retry = 0u32;
                 let mut retry_sz = size_of::<u32>() as u32;
@@ -447,11 +482,37 @@ pub fn request_with_meta<F: FnMut(&[u8]) -> bool>(
                     None => conditional_cache().remove(&key),
                 }
             }
-            Some((status, retry_after))
+            Some((status, retry_after, None))
         } else {
             None
         }
     }
+}
+
+fn response_location(handles: &RequestHandles) -> Option<String> {
+    // Signed GitHub asset URLs can exceed the small cache-header buffer.
+    // Bound the header to 16 KiB and require valid UTF-16.
+    let mut text = vec![0u16; 8192];
+    let mut size = (text.len() * size_of::<u16>()) as u32;
+    // SAFETY: the request is live and the buffer covers the supplied byte count.
+    let found = unsafe {
+        WinHttpQueryHeaders(
+            handles.request,
+            WINHTTP_QUERY_LOCATION,
+            std::ptr::null(),
+            text.as_mut_ptr().cast(),
+            &mut size,
+            std::ptr::null_mut(),
+        )
+    };
+    if found == 0 || size as usize > text.len() * size_of::<u16>() || size % 2 != 0 {
+        return None;
+    }
+    let units = &text[..size as usize / size_of::<u16>()];
+    let units = units.strip_suffix(&[0]).unwrap_or(units);
+    String::from_utf16(units)
+        .ok()
+        .filter(|value| !value.is_empty())
 }
 
 /// How long an idle session/connection pair is kept for reuse. Long enough to
