@@ -703,11 +703,15 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
             for definition in &definitions {
                 args.extend(["-d", definition.as_str()]);
             }
+            args.extend(["-culture", culture]);
+            // WiX's UI extension does not supply every culture used by the app.
+            // Keep product strings localized and use English for missing UI strings.
+            if culture != "en-US" {
+                args.extend(["-culture", "en-US"]);
+            }
             args.extend([
                 "-pdbtype",
                 "none",
-                "-culture",
-                culture,
                 "-loc",
                 loc_file.to_str().ok_or("invalid WiX localization path")?,
                 "-out",

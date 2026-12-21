@@ -6,6 +6,14 @@ language transform per file in `localization/`, embeds them in `_Storages`, and
 updates the summary language template. `cargo xtask gate msi` re-validates the
 finished package.
 
+The package uses UTF-8 (code page 65001) for the base and all language
+transforms so localized strings remain representable in the same database.
+WiX UI strings use the requested culture when the WiX extension supplies it.
+For cultures without those strings, the installer uses the extension's English
+UI text. OpenTaskbar's own messages come from the corresponding localization
+file. Windows Installer has limited UTF-8 support, so verify the rendered
+installer UI on Windows when adding or changing a culture.
+
 ## Design invariants
 
 - **Per-user only.** The default folder is

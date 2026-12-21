@@ -516,6 +516,11 @@ mod tests {
     const WXS: &str = include_str!("../../../packaging/msi/OpenTaskbar.wxs");
 
     #[test]
+    fn package_uses_a_shared_unicode_database_codepage() {
+        assert!(WXS.contains("<Package Codepage=\"65001\""));
+    }
+
+    #[test]
     fn wxs_comments_are_well_formed_xml() {
         // `--` inside an XML comment makes the whole WiX source unparsable.
         let mut rest = WXS;

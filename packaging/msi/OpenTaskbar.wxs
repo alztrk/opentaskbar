@@ -39,7 +39,10 @@
     <?error Unsupported Platform: $(var.Platform). Expected x64 or x86. ?>
   <?endif?>
 
-  <Package Name="OpenTaskbar ($(var.Platform))"
+  <!-- All language transforms must share a database code page. UTF-8 also
+       preserves cultures without a Windows ANSI code page. -->
+  <Package Codepage="65001"
+           Name="OpenTaskbar ($(var.Platform))"
            Manufacturer="OpenTaskbar"
            Version="$(var.Version)"
            UpgradeCode="$(var.UpgradeCode)"
