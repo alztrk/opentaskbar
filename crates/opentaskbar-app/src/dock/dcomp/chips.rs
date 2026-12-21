@@ -7,6 +7,7 @@ mod net_speed;
 mod opencode;
 mod paint;
 mod productivity;
+mod screen_time;
 mod text;
 
 pub use self::geometry::*;

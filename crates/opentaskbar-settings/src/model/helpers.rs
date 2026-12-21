@@ -559,6 +559,8 @@ pub fn setting_description_key(id: &str) -> Option<&'static str> {
         "FocusSessions" => "SettingDescFocusSessions",
         "ScreenTimeTrackingEnabled" => "SettingDescScreenTimeTracking",
         "ScreenTimeClearHistory" => "SettingDescScreenTimeClearHistory",
+        "ScreenTimeDailyGoalSecs" => "SettingDescScreenTimeDailyGoal",
+        "ScreenTimeDurationFormat" => "SettingDescScreenTimeDurationFormat",
         "AwakeKeepDisplay" => "AwakeKeepDisplayDesc",
         "AwakeDefaultMinutes" => "AwakeDefaultDurationDesc",
         "CountdownDefaultMinutes" => "SettingDescCountdownDefaultMinutes",

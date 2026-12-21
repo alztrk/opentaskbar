@@ -3308,3 +3308,56 @@ fn opencode_settings_roundtrip_defaults_aliases_and_validation() {
             .contains(&"OpenCodeWarningThresholdInvalid")
     );
 }
+
+#[test]
+fn screen_time_widget_settings_preserve_defaults_clamp_and_round_trip() {
+    let mut settings = DockSettings::default();
+    assert_eq!(
+        settings.screen_time_chip_style(),
+        ScreenTimeChipStyle::AppStack
+    );
+    assert_eq!(
+        settings.screen_time_duration_format(),
+        ScreenTimeDurationFormat::Short
+    );
+    assert_eq!(
+        settings.screen_time_daily_goal_secs(),
+        DockSettings::SCREEN_TIME_DAILY_GOAL_DEFAULT_SECS
+    );
+    assert!(settings.screen_time_tracking_enabled());
+
+    for style in ScreenTimeChipStyle::ALL {
+        assert_eq!(ScreenTimeChipStyle::parse(style.as_str()), Some(style));
+    }
+    assert_eq!(
+        ScreenTimeChipStyle::from_str_sanitized("unknown-style"),
+        ScreenTimeChipStyle::AppStack
+    );
+    assert_eq!(
+        ScreenTimeDurationFormat::from_str_sanitized("bogus"),
+        ScreenTimeDurationFormat::Short
+    );
+
+    settings.set_screen_time_chip_style(ScreenTimeChipStyle::FocusCapsule);
+    settings.set_screen_time_duration_format(ScreenTimeDurationFormat::Decimal);
+    settings.set_screen_time_daily_goal_secs(120);
+    assert_eq!(
+        settings.screen_time_daily_goal_secs(),
+        DockSettings::SCREEN_TIME_DAILY_GOAL_MIN_SECS
+    );
+    settings.set_screen_time_daily_goal_secs(8 * 3600);
+    settings.set_screen_time_tracking_enabled(false);
+
+    let json = serde_json::to_string(&settings).expect("serialize settings");
+    let restored: DockSettings = serde_json::from_str(&json).expect("deserialize settings");
+    assert_eq!(
+        restored.screen_time_chip_style(),
+        ScreenTimeChipStyle::FocusCapsule
+    );
+    assert_eq!(
+        restored.screen_time_duration_format(),
+        ScreenTimeDurationFormat::Decimal
+    );
+    assert_eq!(restored.screen_time_daily_goal_secs(), 8 * 3600);
+    assert!(!restored.screen_time_tracking_enabled());
+}

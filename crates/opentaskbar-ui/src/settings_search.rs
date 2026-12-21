@@ -1213,6 +1213,20 @@ pub fn catalog(
         ),
         (
             "screentime",
+            "ScreenTimeDailyGoal",
+            "WidgetScreenTime",
+            "ScreenTimeDailyGoalSecs",
+            "screen time daily goal limit hours target ring remaining capsule",
+        ),
+        (
+            "screentime",
+            "ScreenTimeDurationFormat",
+            "WidgetScreenTime",
+            "ScreenTimeDurationFormat",
+            "screen time duration format short numeric colon decimal hours",
+        ),
+        (
+            "screentime",
             "ScreenTimeTrackingToggle",
             "WidgetScreenTime",
             "ScreenTimeTrackingEnabled",

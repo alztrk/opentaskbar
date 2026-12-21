@@ -296,11 +296,12 @@ pub fn chip_motif_fits(width: f32, content_end: f32, chrome: ChipChrome) -> bool
 }
 
 /// One app icon slot inside [`WidgetChipSpec::ScreenTime`]: executable key,
-/// localized/resolved display name, and optional cached BGRA32 icon bitmap.
+/// localized/resolved display name, tracked seconds today, and optional cached BGRA32 icon bitmap.
 #[derive(Clone)]
 pub struct ScreenTimeChipApp {
     pub exe_key: String,
     pub display_name: String,
+    pub seconds: u64,
     pub icon: Option<(u32, u32, Arc<[u8]>)>,
 }
 
@@ -309,6 +310,7 @@ impl std::fmt::Debug for ScreenTimeChipApp {
         f.debug_struct("ScreenTimeChipApp")
             .field("exe_key", &self.exe_key)
             .field("display_name", &self.display_name)
+            .field("seconds", &self.seconds)
             .field("icon_dims", &self.icon.as_ref().map(|i| (i.0, i.1)))
             .finish()
     }
@@ -338,9 +340,14 @@ impl PowerModeChipLevel {
 /// Exact reference 1-to-1 dock widget specs ported from `Widgets/*.xaml` and `Widgets/*.cs`.
 #[derive(Clone, Debug)]
 pub enum WidgetChipSpec {
-    /// Local Screen Time pill: up to 3 overlapping top-app icons + today's total ("4h 13m").
+    /// Local Screen Time pill with 6 selectable visual layouts (`AppStack` default).
     ScreenTime {
+        style: opentaskbar_core::settings::ScreenTimeChipStyle,
         total: Arc<str>,
+        secondary: Arc<str>,
+        /// Unclamped goal progress in thousandths (`1000` = 100%, `> 1000` = goal exceeded).
+        goal_ratio_permille: u32,
+        paused: bool,
         top_apps: Arc<[ScreenTimeChipApp]>,
         revision: u64,
     },
@@ -836,14 +843,29 @@ impl WidgetChipSpec {
     pub fn write_cache_key(&self, out: &mut String) {
         out.clear();
         if let Self::ScreenTime {
+            style,
             total,
+            secondary,
+            goal_ratio_permille,
+            paused,
             top_apps,
             revision,
         } = self
         {
-            let _ = write!(out, "ScreenTime|{total}|{revision}");
+            let _ = write!(
+                out,
+                "ScreenTime|{}|{total}|{secondary}|{goal_ratio_permille}|{}|{revision}",
+                style.as_str(),
+                u8::from(*paused),
+            );
             for app in top_apps.iter().take(3) {
-                let _ = write!(out, "|{}:{}", app.exe_key, u8::from(app.icon.is_some()));
+                let _ = write!(
+                    out,
+                    "|{}:{}:{}",
+                    app.exe_key,
+                    app.seconds,
+                    u8::from(app.icon.is_some())
+                );
             }
             return;
         }
@@ -1603,10 +1625,28 @@ impl WidgetChipSpec {
                 Some(stream_count_chip_width(count_w))
             }
             Self::ScreenTime {
-                total, top_apps, ..
+                style,
+                total,
+                secondary,
+                top_apps,
+                ..
             } => {
-                let text_w = measure(total, 12.5, true, false)?;
-                Some(screen_time_chip_width(top_apps.len(), text_w))
+                let primary_w = measure(total, 12.5, true, false)?;
+                let secondary_w = if secondary.is_empty() {
+                    0.0
+                } else {
+                    let (size, bold) = match style {
+                        opentaskbar_core::settings::ScreenTimeChipStyle::Remaining => (12.0, true),
+                        _ => (10.5, false),
+                    };
+                    measure(secondary, size, bold, false)?
+                };
+                Some(screen_time_chip_width_for_style(
+                    *style,
+                    top_apps.len(),
+                    primary_w,
+                    secondary_w,
+                ))
             }
             Self::Audio { volume, .. } => {
                 let txt = format_percent(*volume);
@@ -1955,6 +1995,10 @@ pub const SCREEN_TIME_PILL_ICON: f32 = 18.0;
 pub const SCREEN_TIME_PILL_STEP: f32 = 11.0;
 pub const SCREEN_TIME_PILL_EMPTY_ICON: f32 = 16.0;
 pub const SCREEN_TIME_PILL_GAP: f32 = 7.0;
+pub const SCREEN_TIME_RING_SIZE: f32 = 20.0;
+pub const SCREEN_TIME_SUB_GAP: f32 = 5.0;
+pub const SCREEN_TIME_SEG_MIN_WIDTH: f32 = 118.0;
+pub const SCREEN_TIME_CAP_MIN_WIDTH: f32 = 122.0;
 
 /// Width in DIPs of the overlapping top-app icon stack (up to 3 icons, or the
 /// fallback Screen Time glyph when no apps have been recorded yet).
@@ -1968,7 +2012,7 @@ pub fn screen_time_stack_width(icon_count: usize) -> f32 {
     }
 }
 
-/// Content-sized dock pill width in DIPs for [`WidgetChipSpec::ScreenTime`].
+/// Content-sized dock pill width in DIPs for [`WidgetChipSpec::ScreenTime`] (`AppStack` layout).
 #[must_use]
 pub fn screen_time_chip_width(icon_count: usize, text_w: f32) -> f32 {
     SCREEN_TIME_PILL_PAD
@@ -1976,6 +2020,57 @@ pub fn screen_time_chip_width(icon_count: usize, text_w: f32) -> f32 {
         + SCREEN_TIME_PILL_GAP
         + text_w.max(0.0)
         + SCREEN_TIME_PILL_PAD
+}
+
+/// Content-sized dock pill width in DIPs across all 6 [`ScreenTimeChipStyle`] layouts.
+#[must_use]
+pub fn screen_time_chip_width_for_style(
+    style: opentaskbar_core::settings::ScreenTimeChipStyle,
+    icon_count: usize,
+    primary_w: f32,
+    secondary_w: f32,
+) -> f32 {
+    use opentaskbar_core::settings::ScreenTimeChipStyle;
+    let primary_w = primary_w.max(0.0);
+    let secondary_w = secondary_w.max(0.0);
+    match style {
+        ScreenTimeChipStyle::AppStack => screen_time_chip_width(icon_count, primary_w),
+        ScreenTimeChipStyle::TimeOnly => {
+            SCREEN_TIME_PILL_PAD
+                + SCREEN_TIME_PILL_EMPTY_ICON
+                + SCREEN_TIME_PILL_GAP
+                + primary_w
+                + SCREEN_TIME_PILL_PAD
+        }
+        ScreenTimeChipStyle::GoalRing => {
+            SCREEN_TIME_PILL_PAD
+                + SCREEN_TIME_RING_SIZE
+                + SCREEN_TIME_PILL_GAP
+                + primary_w
+                + SCREEN_TIME_SUB_GAP
+                + secondary_w
+                + SCREEN_TIME_PILL_PAD
+        }
+        ScreenTimeChipStyle::SegmentedBar => {
+            (SCREEN_TIME_PILL_PAD + primary_w + 8.0 + secondary_w.min(68.0) + SCREEN_TIME_PILL_PAD)
+                .max(SCREEN_TIME_SEG_MIN_WIDTH)
+        }
+        ScreenTimeChipStyle::Remaining => {
+            SCREEN_TIME_PILL_PAD
+                + SCREEN_TIME_PILL_EMPTY_ICON
+                + SCREEN_TIME_PILL_GAP
+                + secondary_w
+                + SCREEN_TIME_PILL_PAD
+        }
+        ScreenTimeChipStyle::FocusCapsule => (SCREEN_TIME_PILL_PAD
+            + SCREEN_TIME_PILL_EMPTY_ICON
+            + 6.0
+            + primary_w
+            + 8.0
+            + secondary_w
+            + SCREEN_TIME_PILL_PAD)
+            .max(SCREEN_TIME_CAP_MIN_WIDTH),
+    }
 }
 
 pub const POWER_MODE_CHIP_PAD: f32 = 11.0;

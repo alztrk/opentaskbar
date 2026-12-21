@@ -1,6 +1,6 @@
 #![allow(clippy::unreadable_literal)]
 use crate::*;
-use opentaskbar_core::settings::{DockSettings, WidgetDensityMode};
+use opentaskbar_core::settings::{DockSettings, ScreenTimeChipStyle, WidgetDensityMode};
 use opentaskbar_ui::chip_spec::{ChipChrome, ChipPaintData};
 use std::{
     cell::{OnceCell, RefCell},
@@ -204,6 +204,7 @@ pub(crate) struct WidgetPreviews {
     scale: f32,
     fit: f32,
     chips: RefCell<HashMap<&'static str, Rc<PreviewChip>>>,
+    screen_time_styles: RefCell<HashMap<ScreenTimeChipStyle, Rc<PreviewChip>>>,
 }
 
 impl WidgetPreviews {
@@ -234,7 +235,12 @@ impl SettingsView {
             return;
         }
         if let Some(old) = self.widget_previews.take() {
-            for chip in old.chips.borrow().values() {
+            for chip in old
+                .chips
+                .borrow()
+                .values()
+                .chain(old.screen_time_styles.borrow().values())
+            {
                 if let Some(Some(image)) = chip.image.get()
                     && let Err(error) = window.drop_image(image.clone())
                 {
@@ -253,6 +259,7 @@ impl SettingsView {
                     opentaskbar_ui::layout::size_profile(&self.settings).shelf,
                 ),
                 chips: RefCell::new(HashMap::new()),
+                screen_time_styles: RefCell::new(HashMap::new()),
             }));
         }
     }
@@ -347,6 +354,54 @@ impl SettingsView {
         } else {
             previews.fit
         };
+        self.paint_preview_chip(previews, chip, fit)
+    }
+
+    pub(crate) fn render_screen_time_style_preview(
+        &self,
+        style: ScreenTimeChipStyle,
+    ) -> AnyElement {
+        let Some(previews) = self.widget_previews.clone() else {
+            return div().into_any_element();
+        };
+        let chip = previews
+            .screen_time_styles
+            .borrow_mut()
+            .entry(style)
+            .or_insert_with(|| {
+                let settings = &previews.expanded;
+                let profile = opentaskbar_ui::layout::size_profile(settings);
+                let mut spec =
+                    opentaskbar_widgets_ui::screen_time::sample_screen_time_chip_spec_with_style(
+                        settings, style,
+                    );
+                // Style cards are mini samples; the paused marker belongs to the live preview only.
+                if let WidgetChipSpec::ScreenTime { paused, .. } = &mut spec {
+                    *paused = false;
+                }
+                let base =
+                    self.widget_runtime
+                        .widget_width_dips_for_density("screentime", settings, 1.0);
+                let width = preview_width_for_spec(&spec, base, settings, 1.0);
+                Rc::new(PreviewChip {
+                    spec,
+                    data: ChipPaintData::Live,
+                    width,
+                    height: profile.cell / previews.fit,
+                    image: OnceCell::new(),
+                })
+            })
+            .clone();
+        let fit = previews.fit;
+        self.paint_preview_chip(previews, chip, fit)
+    }
+
+    fn paint_preview_chip(
+        &self,
+        previews: Rc<WidgetPreviews>,
+        chip: Rc<PreviewChip>,
+        fit: f32,
+    ) -> AnyElement {
         let width = chip.width * fit;
         let height = chip.height * fit;
         gpui::canvas(
@@ -387,7 +442,9 @@ impl SettingsView {
                     }
                 });
                 if let Some(image) = image {
-                    let scale = (f32::from(bounds.size.width) / chip.width).min(fit);
+                    let scale = (f32::from(bounds.size.width) / chip.width)
+                        .min(f32::from(bounds.size.height) / chip.height)
+                        .min(fit);
                     let size = gpui::size(px(chip.width * scale), px(chip.height * scale));
                     let rect = gpui::Bounds::centered_at(bounds.center(), size);
                     if let Err(error) = window.paint_image(
@@ -409,6 +466,7 @@ impl SettingsView {
         .max_w(gpui::relative(1.0))
         .min_w_0()
         .h(px(height))
+        .max_h(gpui::relative(1.0))
         .into_any_element()
     }
 }
@@ -467,7 +525,7 @@ fn preview_spec(
         _ => {}
     }
     let spec = if id == "screentime" {
-        opentaskbar_widgets_ui::screen_time::sample_screen_time_chip_spec()
+        opentaskbar_widgets_ui::screen_time::sample_screen_time_chip_spec_for(settings)
     } else {
         runtime.chip_spec(id, settings, is_dark)
     };

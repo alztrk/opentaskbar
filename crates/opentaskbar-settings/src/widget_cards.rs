@@ -14,6 +14,7 @@ mod helpers;
 mod net_speed;
 mod opencode_drawer;
 mod preview;
+mod screen_time;
 mod stock_market;
 
 pub use self::ai_drawer::*;
@@ -28,4 +29,5 @@ pub use self::helpers::*;
 pub use self::net_speed::*;
 pub use self::opencode_drawer::*;
 pub use self::preview::*;
+pub use self::screen_time::*;
 pub use self::stock_market::*;
