@@ -1,6 +1,6 @@
 //! Locale key-parity gate over the 25 embedded Rust catalogs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::Path;
 
@@ -775,6 +775,19 @@ fn validate_schema(root: &Path, catalogs: &BTreeMap<&str, Catalog>, failures: &m
         .and_then(Value::as_u64)
         .unwrap_or_default() as usize;
 
+    let english_placeholders: HashMap<(&str, &str), Vec<usize>> = catalogs
+        .get("en-US")
+        .into_iter()
+        .flat_map(|catalog| catalog.iter())
+        .flat_map(|(category, group)| {
+            group.iter().map(move |(key, value)| {
+                (
+                    (category.as_str(), key.as_str()),
+                    placeholder_indices(value).unwrap_or_default(),
+                )
+            })
+        })
+        .collect();
     let mut reference: Option<(&str, &Catalog)> = None;
     for (lang, catalog) in catalogs {
         if catalog.len() < min_categories {
@@ -811,24 +824,21 @@ fn validate_schema(root: &Path, catalogs: &BTreeMap<&str, Catalog>, failures: &m
                         "{lang}/{path}: forbidden control/mojibake character"
                     ));
                 }
-                let mut indices = match placeholder_indices(value) {
+                let indices = match placeholder_indices(value) {
                     Ok(indices) => indices,
                     Err(reason) => {
                         failures.push(format!("{lang}/{path}: {reason}"));
                         continue;
                     }
                 };
-                indices.sort_unstable();
-                if let Some((_, english)) = reference
-                    && let Some(expected) = catalog_get(english, &path)
+                if reference.is_some()
+                    && let Some(expected) =
+                        english_placeholders.get(&(category.as_str(), key.as_str()))
+                    && indices != *expected
                 {
-                    let mut expected_indices = placeholder_indices(expected).unwrap_or_default();
-                    expected_indices.sort_unstable();
-                    if indices != expected_indices {
-                        failures.push(format!(
-                            "{lang}/{path}: placeholder indices differ from en-US"
-                        ));
-                    }
+                    failures.push(format!(
+                        "{lang}/{path}: placeholder indices differ from en-US"
+                    ));
                 }
             }
         }
@@ -1065,6 +1075,43 @@ mod tests {
             fs::write(&fixture.0, invalid).expect("write invalid catalog");
             assert!(read_catalog(&fixture.0).is_err(), "{invalid}");
         }
+    }
+
+    #[test]
+    fn schema_compares_placeholder_indices_with_english() {
+        let english = Catalog::from([(
+            "common".to_owned(),
+            BTreeMap::from([("Title".to_owned(), "{0} {1}".to_owned())]),
+        )]);
+        let mut translated = Catalog::from([(
+            "common".to_owned(),
+            BTreeMap::from([("Title".to_owned(), "{1} {0}".to_owned())]),
+        )]);
+        let mut failures = Vec::new();
+        validate_schema(
+            &repo_root(),
+            &BTreeMap::from([("en-US", english.clone()), ("fr-FR", translated.clone())]),
+            &mut failures,
+        );
+        assert!(
+            !failures
+                .iter()
+                .any(|failure| failure.contains("placeholder indices differ"))
+        );
+
+        translated
+            .get_mut("common")
+            .expect("category")
+            .insert("Title".to_owned(), "{0} {0}".to_owned());
+        failures.clear();
+        validate_schema(
+            &repo_root(),
+            &BTreeMap::from([("en-US", english), ("fr-FR", translated)]),
+            &mut failures,
+        );
+        assert!(failures.iter().any(|failure| {
+            failure == "fr-FR/common.Title: placeholder indices differ from en-US"
+        }));
     }
 
     #[test]
