@@ -1726,13 +1726,18 @@ pub fn update_settings(
     // difference - including non-canonical spellings the writer would repair -
     // still takes the full write path.
     let unchanged = latest.as_ref().ok().cloned();
-    let next = edit(latest)?;
-    if let Some(settings) = &next
-        && unchanged.as_ref() != Some(settings)
-    {
-        write_settings_to_locked(path, settings)?;
+    let Some(mut next) = edit(latest)? else {
+        return Ok(None);
+    };
+    if unchanged.as_ref() == Some(&next) {
+        return Ok(Some(next));
     }
-    Ok(next)
+    // Canonicalize the owned snapshot in place instead of cloning it again in
+    // the writer; the caller gets back exactly what was persisted.
+    next.canonicalize_widget_keys();
+    next.normalize_app_groups();
+    write_canonical_settings_to_locked(path, &next)?;
+    Ok(Some(next))
 }
 
 fn write_settings_to_locked(path: &Path, settings: &DockSettings) -> io::Result<()> {
@@ -1742,6 +1747,10 @@ fn write_settings_to_locked(path: &Path, settings: &DockSettings) -> io::Result<
     let mut canonical = settings.clone();
     canonical.canonicalize_widget_keys();
     canonical.normalize_app_groups();
+    write_canonical_settings_to_locked(path, &canonical)
+}
+
+fn write_canonical_settings_to_locked(path: &Path, canonical: &DockSettings) -> io::Result<()> {
     let errors = canonical.validate();
     if !errors.is_empty() {
         return Err(io::Error::new(
@@ -1752,10 +1761,10 @@ fn write_settings_to_locked(path: &Path, settings: &DockSettings) -> io::Result<
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let mut value = serde_json::to_value(&canonical)
+    let mut value = serde_json::to_value(canonical)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     if let Value::Object(root) = &mut value {
-        write_settings_aliases(root, &canonical);
+        write_settings_aliases(root, canonical);
     }
     let json = serde_json::to_string_pretty(&value)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;

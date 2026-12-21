@@ -2446,7 +2446,7 @@ impl DockState {
                             apply_dock_profile(&mut self.settings, profile);
                         }
                         match self.save_settings_change(&settings::settings_path()) {
-                            Ok(_) => {
+                            Ok(()) => {
                                 self.reload_settings_live();
                                 if self.reload_msg != 0 {
                                     unsafe {

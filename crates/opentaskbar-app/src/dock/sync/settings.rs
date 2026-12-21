@@ -129,15 +129,14 @@ impl DockState {
     }
 
     /// Writes this dock's settings change after merging it onto the current file,
-    /// so a concurrent Settings edit is kept instead of overwritten. Returns the
-    /// merged snapshot that was persisted.
+    /// so a concurrent Settings edit is kept instead of overwritten.
     ///
     /// When the file changed since this dock last loaded or wrote it (typically a
     /// Settings edit), the local snapshot is first rebased onto the newer file so
     /// the follow-up reload keeps every field instead of reverting the other edit.
     /// A file that is absent is a clean first run and is written normally; a file
     /// that exists but cannot be read is protected from being overwritten.
-    pub(crate) fn save_settings_change(&mut self, path: &Path) -> std::io::Result<DockSettings> {
+    pub(crate) fn save_settings_change(&mut self, path: &Path) -> std::io::Result<()> {
         // Local edits (including widget removal and reorder) precede the save.
         self.effective.refresh_widget_list(&self.settings);
         // A file that is still unreadable must not be replaced by the defaults
@@ -294,8 +293,8 @@ impl DockState {
                     settings::merge_edited_settings(&self.settings_baseline, &edited, latest)
                         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?
                 }
-                Ok(_) => edited.clone(),
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => edited.clone(),
+                Ok(_) => edited,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => edited,
                 // The file became unreadable between load and save. Writing the in-memory
                 // snapshot would replace a recoverable file (and its `extra` keys) with
                 // defaults, so refuse until the user chooses to overwrite it.
@@ -315,11 +314,11 @@ impl DockState {
         self.effective.refresh_widget_list(&self.settings);
         // Only a successful write becomes the new baseline: on failure memory and
         // disk still agree on the old baseline, so the next attempt re-merges.
-        self.settings_baseline = merged.clone();
+        self.settings_baseline = merged;
         // The reload that follows a save can apply this snapshot instead of
         // reading the same bytes back, as long as no other writer touched the file.
         self.saved_settings_stamp = settings_file_stamp(path);
-        Ok(merged)
+        Ok(())
     }
 
     pub(crate) fn reload_settings_live(&mut self) {
