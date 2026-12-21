@@ -1077,11 +1077,17 @@ fn prune_disk_cache_dir(
 }
 
 static LAST_DISK_PRUNE: OnceLock<Mutex<Option<std::time::Instant>>> = OnceLock::new();
+/// At most one background prune runs at a time; the interval stamp alone would
+/// allow overlapping scans if a prune outlives it.
+static PRUNE_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Runs the disk-cache prune at most once per [`DISK_CACHE_PRUNE_INTERVAL`]
 /// per process, from the cache-write path (after the write lock is released,
-/// so a concurrent writer's temp file is never a victim). The first write
-/// in a process prunes immediately, which covers startup growth as well.
+/// so a concurrent writer's temp file is never a victim).
+///
+/// The scan is best-effort maintenance, so it runs on its own small-stack
+/// thread: the first icon write of a process otherwise scanned the whole cache
+/// directory on the UI thread.
 fn maybe_prune_disk_cache() {
     let last = LAST_DISK_PRUNE.get_or_init(|| Mutex::new(None));
     {
@@ -1095,13 +1101,27 @@ fn maybe_prune_disk_cache() {
         }
         *guard = Some(std::time::Instant::now());
     }
-    let _ = prune_disk_cache_dir(
-        &cache_dir(),
-        DISK_CACHE_MAX_FILES,
-        DISK_CACHE_MAX_BYTES,
-        DISK_CACHE_MAX_AGE,
-        SystemTime::now(),
-    );
+    if PRUNE_RUNNING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("otb-icon-prune".to_owned())
+        .stack_size(256 * 1024)
+        .spawn(|| {
+            let _ = prune_disk_cache_dir(
+                &cache_dir(),
+                DISK_CACHE_MAX_FILES,
+                DISK_CACHE_MAX_BYTES,
+                DISK_CACHE_MAX_AGE,
+                SystemTime::now(),
+            );
+            PRUNE_RUNNING.store(false, std::sync::atomic::Ordering::Release);
+        });
+    if spawned.is_err() {
+        // Best-effort: a process that cannot spawn threads retries at the
+        // next interval instead of blocking the caller.
+        PRUNE_RUNNING.store(false, std::sync::atomic::Ordering::Release);
+    }
 }
 
 // ============================================================================================
