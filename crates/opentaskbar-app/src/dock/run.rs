@@ -2483,7 +2483,10 @@ pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
         #[cfg(not(feature = "store"))]
         crate::platform::live_tray::start();
 
-        let initial_pins = load_effective_pins(&settings);
+        // One pin-directory load per startup: every monitor derives its own
+        // effective pins from this base instead of re-resolving all shortcuts.
+        let base_pins = load_base_pins();
+        let initial_pins = effective_pins(&base_pins, &settings);
         // Awaited here: everything before this point ran while the worker was
         // enumerating. A dead worker (sender dropped) falls back to the
         // synchronous pass so startup still sees the live window set.
@@ -2516,7 +2519,7 @@ pub fn run(mut settings: DockSettings, startup: settings::LoadedSettings) {
                     .monitor_dock_pins
                     .contains_key(monitor.settings_id())
             {
-                load_effective_pins(&settings)
+                effective_pins(&base_pins, &settings)
             } else {
                 initial_pins.clone()
             };

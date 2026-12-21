@@ -708,3 +708,26 @@ fn accessible_pool_tracks_visibility_for_invocation_and_focus() {
     assert!(accessible.item_for_focus_token("tray-pin:x").is_none());
     accessible.clear(owner.hwnd());
 }
+
+#[test]
+fn effective_pins_derives_from_the_loaded_base_without_reloading() {
+    // Not present on disk: a pin-directory reload would drop it, while a
+    // derivation from the shared base keeps it.
+    let base = vec![test_pin("Synthetic")];
+    let derived = effective_pins(&base, &DockSettings::default());
+    assert_eq!(derived.len(), 1);
+    assert_eq!(derived[0].launch_path, base[0].launch_path);
+}
+
+#[test]
+fn effective_pins_applies_monitor_overrides_to_the_shared_base() {
+    let base = vec![test_pin("a"), test_pin("b")];
+    let mut settings = DockSettings::default();
+    settings
+        .user_unpinned_apps
+        .push(r"C:\Apps\a.exe".to_owned());
+    settings.pin_order = Some(vec![r"C:\Apps\b.exe".to_owned()]);
+    let derived = effective_pins(&base, &settings);
+    assert_eq!(derived.len(), 1);
+    assert_eq!(derived[0].launch_path, r"C:\Apps\b.exe");
+}

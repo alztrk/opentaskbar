@@ -281,12 +281,20 @@ pub(super) fn scoped_dock_settings(
     settings
 }
 
-pub fn load_effective_pins(settings: &DockSettings) -> Vec<PinnedApp> {
-    // Settings or the pin set just changed: identities (shortcut targets,
-    // packaged apps) may have changed with them, so the memoized identity
-    // resolutions must not outlive the change.
+/// Loads the pin directory and packaged pins once for a startup or a
+/// settings/pin change. Identities (shortcut targets, packaged apps) may have
+/// changed with it, so the memoized identity resolutions are dropped first.
+pub fn load_base_pins() -> Vec<PinnedApp> {
     pins::invalidate_identity_memos();
-    let mut items = pins::load_pins();
+    pins::load_pins()
+}
+
+/// Derives one dock's effective pin list from an already loaded base set.
+/// Only settings-specific merging and ordering run: extra monitors never
+/// re-read the pin directory and never drop the identity memos warmed by the
+/// first load.
+pub fn effective_pins(base: &[PinnedApp], settings: &DockSettings) -> Vec<PinnedApp> {
+    let mut items = base.to_vec();
     merge_user_pins(&mut items, settings, pins::pin_from_path);
     if let Some(ref order) = settings.pin_order {
         items.sort_by_key(|p| {
@@ -309,6 +317,13 @@ pub fn load_effective_pins(settings: &DockSettings) -> Vec<PinnedApp> {
             .unwrap_or(usize::MAX)
     });
     items
+}
+
+/// Loads the pin set and derives the effective pins for one dock. Change
+/// paths (settings edit, pin update) use this; startup loads the base once
+/// with [`load_base_pins`] and derives every monitor with [`effective_pins`].
+pub fn load_effective_pins(settings: &DockSettings) -> Vec<PinnedApp> {
+    effective_pins(&load_base_pins(), settings)
 }
 
 /// Retain individual notification icon identities in the settings.
