@@ -943,3 +943,25 @@ fn attached_children_reconcile_only_the_delta() {
     assert_eq!(totals(&mut list, &[]), (true, 0, 1, 0));
     assert_eq!(totals(&mut list, &[]), (false, 0, 0, 0));
 }
+
+#[test]
+fn cached_text_formats_carry_ellipsis_trimming() {
+    use windows::Win32::Graphics::DirectWrite::{
+        DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+    };
+    let engine = DcompEngine::for_previews().expect("DcompEngine::for_previews");
+    for (size, bold, mono, align) in [
+        (11.0, true, false, 1u8),
+        (10.0, false, false, 0),
+        (12.0, true, true, 1),
+    ] {
+        let fmt = engine
+            .cached_text_format_with_mono(size, bold, mono, align)
+            .expect("cached text format");
+        let mut trimming = DWRITE_TRIMMING::default();
+        let mut sign = None;
+        unsafe { fmt.GetTrimming(&raw mut trimming, &raw mut sign) }.expect("GetTrimming");
+        assert_eq!(trimming.granularity, DWRITE_TRIMMING_GRANULARITY_CHARACTER);
+        assert!(sign.is_some(), "format must own the ellipsis sign");
+    }
+}

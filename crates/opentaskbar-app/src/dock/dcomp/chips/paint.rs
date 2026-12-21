@@ -1151,14 +1151,8 @@ impl DcompEngine {
                     (width_dips - 2.0).max(1.0),
                     line_height,
                 ) {
-                    let trimming = DWRITE_TRIMMING {
-                        granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                        delimiter: 0,
-                        delimiterCount: 0,
-                    };
-                    if let Ok(sign) = self.dwrite_factory.CreateEllipsisTrimmingSign(format) {
-                        let _ = layout.SetTrimming(&trimming, Some(&sign));
-                    }
+                    // The cached format already carries character trimming with an
+                    // ellipsis sign, which the layout inherits.
                     dc.DrawTextLayout(
                         Vector2 { X: 0.0, Y: top },
                         &layout,
@@ -1389,14 +1383,8 @@ impl DcompEngine {
                         .dwrite_factory
                         .CreateTextLayout(&wtxt, fmt, max_w, max_h)
                     {
-                        let trimming = DWRITE_TRIMMING {
-                            granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                            delimiter: 0,
-                            delimiterCount: 0,
-                        };
-                        if let Ok(sign) = self.dwrite_factory.CreateEllipsisTrimmingSign(fmt) {
-                            let _ = layout.SetTrimming(&trimming, Some(&sign));
-                        }
+                        // The cached format already carries character trimming with
+                        // an ellipsis sign, which the layout inherits.
                         let _ = layout.SetTypography(
                             &tnum_typo,
                             windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_RANGE {
