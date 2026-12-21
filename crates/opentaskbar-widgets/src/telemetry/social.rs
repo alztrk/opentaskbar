@@ -923,13 +923,16 @@ fn fetch_social_twitch_followers(handle: &str) -> Result<SocialFollowerStats, So
 fn fetch_social_kick_followers(handle: &str) -> Result<SocialFollowerStats, SocialError> {
     let slug =
         crate::telemetry::kick::normalize_kick_channel(handle).ok_or(SocialError::NotConfigured)?;
-    // The Kick widget polls the same slug; reuse its last follower count when fresh.
-    if let Some((followers, display_name)) =
-        crate::telemetry::kick::cached_kick_followers(&slug, Instant::now())
+    // The Kick widget polls the same slug; reuse its last channel state when fresh.
+    if let Some(channel) = crate::telemetry::kick::cached_kick_channel(
+        &slug,
+        Instant::now(),
+        Duration::from_secs(crate::telemetry::kick::KICK_POLL_SECS),
+    ) && let Some(followers) = channel.followers
     {
         return Ok(SocialFollowerStats {
-            handle: format_social_handle(&slug),
-            display_name,
+            handle: format_social_handle(&channel.slug),
+            display_name: channel.display_name,
             followers,
             following: None,
             delta_24h: None,
@@ -949,7 +952,7 @@ fn fetch_social_kick_followers(handle: &str) -> Result<SocialFollowerStats, Soci
             return Err(SocialError::NotFound);
         };
         let followers = ch.followers.ok_or(SocialError::InvalidResponse)?;
-        crate::telemetry::kick::publish_kick_followers(std::slice::from_ref(&ch));
+        crate::telemetry::kick::publish_kick_channels(std::slice::from_ref(&ch));
         Ok(SocialFollowerStats {
             handle: format_social_handle(&ch.slug),
             display_name: ch.display_name,
