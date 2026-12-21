@@ -6373,3 +6373,47 @@ fn theme_transition_frames_do_not_touch_topology() {
     assert!(settled.resets_bindings());
     assert!(settled.repaints_static_artwork());
 }
+
+#[test]
+fn icon_request_settled_matches_the_request_loop_skip_conditions() {
+    // Reference: the skip conditions inside the request processing loop,
+    // written out independently of the helper.
+    fn loop_skips(
+        loaded_px: Option<u32>,
+        upgrade_prefix_len: usize,
+        hwnd_keyed: bool,
+        size_px: u32,
+    ) -> bool {
+        match loaded_px {
+            Some(px) if px == size_px => {
+                if hwnd_keyed {
+                    // Window-keyed icons never take the upgrade path.
+                    true
+                } else {
+                    // Other keys retry while an upgrade prefix remains.
+                    upgrade_prefix_len == 0
+                }
+            }
+            _ => false,
+        }
+    }
+
+    for size_px in [16, 32] {
+        for loaded_px in [None, Some(16), Some(32)] {
+            for upgrade_prefix_len in [0, 1, 5] {
+                for hwnd_keyed in [false, true] {
+                    assert_eq!(
+                        DockState::icon_request_settled(
+                            loaded_px,
+                            upgrade_prefix_len,
+                            hwnd_keyed,
+                            size_px
+                        ),
+                        loop_skips(loaded_px, upgrade_prefix_len, hwnd_keyed, size_px),
+                        "loaded_px={loaded_px:?} upgrade={upgrade_prefix_len} hwnd={hwnd_keyed} size={size_px}"
+                    );
+                }
+            }
+        }
+    }
+}

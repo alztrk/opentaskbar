@@ -362,8 +362,8 @@ impl DockState {
                         };
                         retry.signature != expected_sig
                     });
-                if should_clear {
-                    self.icon_retries.remove(icon_key.as_ref());
+                if should_clear && self.icon_retries.remove(icon_key.as_ref()).is_some() {
+                    self.icon_cache_epoch = self.icon_cache_epoch.wrapping_add(1);
                 }
             }
         }
@@ -616,10 +616,55 @@ impl DockState {
         changed
     }
 
+    /// Identity of every input [`Self::prune_icon_surfaces`] keeps cache entries
+    /// for, plus the cache epoch. An equal revision means the same keep set over
+    /// the same cache contents, so pruning again could remove nothing. Keep the
+    /// hashed fields in sync with the keep sources below and with
+    /// `slot_icon_key`/`group_member_icon_key`.
+    fn icon_prune_revision(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.icon_cache_epoch.hash(&mut hasher);
+        for slot in &self.slots {
+            slot.key.hash(&mut hasher);
+            slot.pinned.hash(&mut hasher);
+            slot.aumid.hash(&mut hasher);
+            slot.icon_source.hash(&mut hasher);
+            slot.icon_candidates.hash(&mut hasher);
+            slot.rep_hwnd.hash(&mut hasher);
+            slot.group_index.hash(&mut hasher);
+            slot.secondary_icon_source.hash(&mut hasher);
+            for member in slot.group_members.iter().skip(1).take(3) {
+                member.aumid.hash(&mut hasher);
+                member.icon_source.hash(&mut hasher);
+                member.icon_candidates.hash(&mut hasher);
+                member.rep_hwnd.hash(&mut hasher);
+            }
+        }
+        self.settings.user_pinned_background_apps.hash(&mut hasher);
+        for stack in &self.stack_visuals {
+            stack.path.hash(&mut hasher);
+        }
+        // Order-independent fingerprint of the in-flight set.
+        let mut in_flight = 0u64;
+        for key in &self.in_flight_icons {
+            let mut item = std::collections::hash_map::DefaultHasher::new();
+            key.hash(&mut item);
+            in_flight ^= item.finish();
+        }
+        in_flight.hash(&mut hasher);
+        hasher.finish()
+    }
+
     /// Drops DComp surfaces and retry records for icons that are no longer active.
     /// Without this, the cache grows with every icon source ever seen (each surface is
     /// 64×64 BGRA ≈ 16 KiB of VRAM).
     pub(crate) fn prune_icon_surfaces(&mut self) {
+        let revision = self.icon_prune_revision();
+        if self.last_icon_prune == Some(revision) {
+            return;
+        }
+        self.last_icon_prune = Some(revision);
         let slot_icon_keys: Vec<String> = self
             .slots
             .iter()
@@ -661,10 +706,16 @@ impl DockState {
             .chain(self.stack_visuals.iter().map(|sv| sv.path.as_str()))
             .chain(self.in_flight_icons.iter().map(String::as_str))
             .collect();
+        let before = self.icon_surfaces.len() + self.icon_retries.len();
         self.icon_surfaces
             .retain(|source, _| keep.contains(source.as_str()));
         self.icon_retries
             .retain(|source, _| keep.contains(source.as_str()));
+        if self.icon_surfaces.len() + self.icon_retries.len() != before {
+            // The maps changed outside the hashed inputs; re-run once more
+            // before the gate can close again.
+            self.icon_cache_epoch = self.icon_cache_epoch.wrapping_add(1);
+        }
     }
 
     pub(crate) fn sync_window_bounds(&mut self) {

@@ -413,9 +413,9 @@ fn stable_preview_order_matches_map_reference() {
         RunningWindow {
             hwnd,
             pid: 1,
-            title: String::new(),
-            exe_path: r"C:\Apps\test.exe".to_owned(),
-            aumid: "testapp".to_owned(),
+            title: Arc::from(""),
+            exe_path: Arc::from(r"C:\Apps\test.exe"),
+            aumid: Arc::from("testapp"),
             is_foreground: false,
         }
     }

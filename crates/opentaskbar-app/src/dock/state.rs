@@ -1334,6 +1334,11 @@ pub struct DockState {
     pub(crate) dot_attention: OwnedSurface,
     pub(crate) badge_dot_surf: OwnedSurface,
     pub(crate) icon_surfaces: HashMap<String, LoadedIconSurface>,
+    /// Bumped whenever the icon caches' key sets change, so a prune may be
+    /// skipped only while the entire cache state is unchanged.
+    pub(crate) icon_cache_epoch: u64,
+    /// Revision of the inputs `prune_icon_surfaces` last ran with.
+    pub(crate) last_icon_prune: Option<u64>,
     pub(crate) next_icon_surface_gen: u64,
     pub(crate) icon_retries: HashMap<String, IconRetryState>,
     pub(crate) fallback_surfaces: HashMap<String, (u64, IDCompositionSurface)>,
@@ -2148,6 +2153,8 @@ impl DockState {
             dot_attention,
             badge_dot_surf,
             icon_surfaces: HashMap::new(),
+            icon_cache_epoch: 0,
+            last_icon_prune: None,
             next_icon_surface_gen: 1,
             icon_retries: HashMap::new(),
             fallback_surfaces: HashMap::new(),

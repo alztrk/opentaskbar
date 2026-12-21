@@ -115,6 +115,7 @@ impl DockState {
         raw: Option<RawIcon>,
         upgrade_prefix_len: usize,
     ) {
+        self.icon_cache_epoch = self.icon_cache_epoch.wrapping_add(1);
         if upgrade_prefix_len == 0 {
             self.icon_retries.remove(&key);
         }
@@ -343,6 +344,7 @@ impl DockState {
                     changed = true;
                 }
             } else if self.icon_surfaces.remove(&key).is_some() {
+                self.icon_cache_epoch = self.icon_cache_epoch.wrapping_add(1);
                 changed = true;
             }
         }
@@ -352,30 +354,56 @@ impl DockState {
         changed
     }
 
+    /// Whether a request for a key is already settled: a surface at the
+    /// requested size is loaded and no candidate upgrade is pending. Mirrors
+    /// the skip conditions of the request loop, so not queueing such a key is
+    /// equivalent to queueing and then skipping it.
+    pub(crate) fn icon_request_settled(
+        loaded_px: Option<u32>,
+        upgrade_prefix_len: usize,
+        hwnd_keyed: bool,
+        size_px: u32,
+    ) -> bool {
+        loaded_px == Some(size_px) && (upgrade_prefix_len == 0 || hwnd_keyed)
+    }
+
     pub(crate) fn request_missing_icons(&mut self) {
         crate::platform::live_tray::subscribe_updates(self.hwnd, WM_APP_ICONS);
         let now = Instant::now();
         let target_px = self.dock_icon_target_px();
-        let mut requested: Vec<(String, Vec<String>, Option<isize>, u32)> = Vec::with_capacity(
-            self.slots.len() + self.tray_pin_visuals.len() + self.stack_visuals.len(),
-        );
+        // Left empty on the steady path: tuples are only materialized for keys
+        // that are not settled yet.
+        let mut requested: Vec<(String, Vec<String>, Option<isize>, u32)> = Vec::new();
         for slot in &self.slots {
             let Some(key) = slot_icon_key(slot) else {
                 continue;
             };
-            let candidates = if !slot.icon_candidates.is_empty() {
-                slot.icon_candidates.clone()
-            } else if !slot.icon_source.trim().is_empty() && !is_frame_host_exe(&slot.icon_source) {
-                vec![slot.icon_source.clone()]
-            } else {
-                Vec::new()
-            };
-            let primary_key = key.into_owned();
-            requested.push((primary_key.clone(), candidates, slot.rep_hwnd, target_px));
+            let key = key.as_ref();
+            let loaded = self.icon_surfaces.get(key);
+            if !Self::icon_request_settled(
+                loaded.map(|loaded| loaded.requested_px),
+                loaded.map_or(0, |loaded| loaded.upgrade_prefix_len),
+                key.starts_with("hwnd:") && slot.rep_hwnd.is_some(),
+                target_px,
+            ) {
+                let candidates = if !slot.icon_candidates.is_empty() {
+                    slot.icon_candidates.clone()
+                } else if !slot.icon_source.trim().is_empty()
+                    && !is_frame_host_exe(&slot.icon_source)
+                {
+                    vec![slot.icon_source.clone()]
+                } else {
+                    Vec::new()
+                };
+                requested.push((key.to_owned(), candidates, slot.rep_hwnd, target_px));
+            }
+            if slot.group_members.len() <= 1 {
+                continue;
+            }
             // Mosaic members 2-4 load through the same cache/worker path;
             // member 1 is the slot's own icon above. Identical keys (two
             // members sharing an executable) collapse to one load.
-            let mut seen: Vec<String> = vec![primary_key];
+            let mut seen: Vec<String> = vec![key.to_owned()];
             for member in slot.group_members.iter().skip(1).take(3) {
                 let Some(member_key) = group_member_icon_key(member) else {
                     continue;
@@ -385,6 +413,15 @@ impl DockState {
                     continue;
                 }
                 seen.push(member_key.clone());
+                let loaded = self.icon_surfaces.get(&member_key);
+                if Self::icon_request_settled(
+                    loaded.map(|loaded| loaded.requested_px),
+                    loaded.map_or(0, |loaded| loaded.upgrade_prefix_len),
+                    member_key.starts_with("hwnd:") && member.rep_hwnd.is_some(),
+                    target_px,
+                ) {
+                    continue;
+                }
                 let member_candidates = if !member.icon_candidates.is_empty() {
                     member.icon_candidates.clone()
                 } else if !member.icon_source.trim().is_empty()
@@ -426,9 +463,19 @@ impl DockState {
             }
         }
         for sv in &self.stack_visuals {
-            if !sv.path.is_empty() {
-                requested.push((sv.path.clone(), vec![sv.path.clone()], None, target_px));
+            if sv.path.is_empty() {
+                continue;
             }
+            let loaded = self.icon_surfaces.get(&sv.path);
+            if Self::icon_request_settled(
+                loaded.map(|loaded| loaded.requested_px),
+                loaded.map_or(0, |loaded| loaded.upgrade_prefix_len),
+                false,
+                target_px,
+            ) {
+                continue;
+            }
+            requested.push((sv.path.clone(), vec![sv.path.clone()], None, target_px));
         }
 
         let mut missing: Vec<IconLoadRequest> = Vec::new();
@@ -679,6 +726,7 @@ impl DockState {
                         item.signature,
                         now,
                     );
+                    self.icon_cache_epoch = self.icon_cache_epoch.wrapping_add(1);
                     self.icon_retries.insert(item.key, next);
                 }
             }
