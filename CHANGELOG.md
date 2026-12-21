@@ -28,10 +28,9 @@ gated against it by `cargo xtask gate version`.
 
 ### Performance
 
-- Cut idle CPU use by about a third: mean idle CPU -37.7 % and p95 -50.2 % over a 15-minute idle window, by coalescing polls, parking workers and reusing handles across the dock, shell, widgets and platform layers.
-- Reduced idle disk I/O (read bytes -45 %, write bytes -97 %), page faults (-73 %) and peak thread/handle counts.
+- Fewer idle wakeups and less polled work by coalescing polls, parking workers and reusing handles across the dock, shell, widgets and platform layers: no idle CPU regression measured against master (p50 unchanged) and fewer worker threads.
 - Screen Time, widget flyouts and the Dynamic Island reuse cached layout, text and icon work instead of redoing it per frame.
-- The dock starts faster (ready -30 % in warm runs) and peaks with less private memory.
+- The dock starts faster in warm runs (ready 0.44-0.66 s vs 0.62-0.89 s in the balanced measurement).
 
 ## 0.3.6-stable
 
