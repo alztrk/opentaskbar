@@ -767,13 +767,18 @@ where
                 .iter()
                 .any(|sym| market_fx_pair(sym).is_some());
             let fx = if needs_fx {
-                if let Some(body) = crate::telemetry::currency::cached_open_er_body(Instant::now())
+                if let Some(body) =
+                    crate::telemetry::currency::cached_open_er_body("USD", Instant::now())
                 {
                     parse_er_api_fx(&body)
                 } else {
                     match winhttp_json("GET", ER_API_HOST, ER_API_USD_PATH, &headers, None) {
                         Some((200, body, _)) => {
-                            crate::telemetry::currency::publish_open_er_body(Instant::now(), &body);
+                            crate::telemetry::currency::publish_open_er_body(
+                                "USD",
+                                Instant::now(),
+                                &body,
+                            );
                             parse_er_api_fx(&body)
                         }
                         Some((429, _, ra)) => {

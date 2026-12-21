@@ -750,7 +750,7 @@ fn save_disk_open_er(body: &str) {
 
 fn fetch_open_er_snapshot() -> Result<OpenErSnapshot, String> {
     let now = Instant::now();
-    if let Some(body) = cached_open_er_body(now) {
+    if let Some(body) = cached_open_er_body("EUR", now) {
         return parse_open_er_json(&body);
     }
     let (status, body) = winhttp_get_catalog(
@@ -764,24 +764,26 @@ fn fetch_open_er_snapshot() -> Result<OpenErSnapshot, String> {
     }
     let parsed = parse_open_er_json(&body)?;
     save_disk_open_er(&body);
-    publish_open_er_body(now, &body);
+    publish_open_er_body("EUR", now, &body);
     Ok(parsed)
 }
 
-/// One shared `open.er-api.com` USD response body for the currency and markets widgets.
-/// The provider updates its rates at most once a day, so a body fetched by either widget is
-/// reused by the other for one markets poll interval instead of opening a second request.
-type OpenErBodySlot = Mutex<Option<(Instant, std::sync::Arc<String>)>>;
+/// One shared `open.er-api.com` response body per base currency for the currency and
+/// markets widgets. The provider updates its rates at most once a day, so a body fetched
+/// by either widget is reused by the other for one markets poll interval instead of
+/// opening a second request. Keyed by base currency: the currency widget reads the EUR
+/// base and markets the USD base, and their rate maps are not interchangeable.
+type OpenErBodySlot = Mutex<std::collections::HashMap<String, (Instant, std::sync::Arc<String>)>>;
 static OPEN_ER_BODY: OnceLock<OpenErBodySlot> = OnceLock::new();
 const OPEN_ER_SHARE_WINDOW: Duration = Duration::from_secs(300);
 
 fn open_er_body_slot() -> &'static OpenErBodySlot {
-    OPEN_ER_BODY.get_or_init(|| Mutex::new(None))
+    OPEN_ER_BODY.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
 }
 
-pub(super) fn cached_open_er_body(now: Instant) -> Option<std::sync::Arc<String>> {
+pub(super) fn cached_open_er_body(base: &str, now: Instant) -> Option<std::sync::Arc<String>> {
     let slot = open_er_body_slot().lock().ok()?;
-    let (fetched_at, body) = slot.as_ref()?;
+    let (fetched_at, body) = slot.get(base)?;
     if now.saturating_duration_since(*fetched_at) >= OPEN_ER_SHARE_WINDOW {
         return None;
     }
@@ -790,10 +792,10 @@ pub(super) fn cached_open_er_body(now: Instant) -> Option<std::sync::Arc<String>
     Some(body)
 }
 
-pub(super) fn publish_open_er_body(now: Instant, body: &str) -> std::sync::Arc<String> {
+pub(super) fn publish_open_er_body(base: &str, now: Instant, body: &str) -> std::sync::Arc<String> {
     let body = std::sync::Arc::new(body.to_owned());
     if let Ok(mut slot) = open_er_body_slot().lock() {
-        *slot = Some((now, std::sync::Arc::clone(&body)));
+        slot.insert(base.to_owned(), (now, std::sync::Arc::clone(&body)));
     }
     body
 }
@@ -1234,13 +1236,15 @@ mod open_er_tests {
         use super::{OPEN_ER_SHARE_WINDOW, cached_open_er_body, publish_open_er_body};
         use std::time::Instant;
         let now = Instant::now();
-        assert!(cached_open_er_body(now).is_none());
-        let body = publish_open_er_body(now, r#"{"result":"success"}"#);
+        assert!(cached_open_er_body("EUR", now).is_none());
+        let body = publish_open_er_body("EUR", now, r#"{"result":"success"}"#);
         assert!(std::sync::Arc::ptr_eq(
-            &cached_open_er_body(now + OPEN_ER_SHARE_WINDOW / 2).unwrap(),
+            &cached_open_er_body("EUR", now + OPEN_ER_SHARE_WINDOW / 2).unwrap(),
             &body
         ));
-        assert!(cached_open_er_body(now + OPEN_ER_SHARE_WINDOW).is_none());
+        assert!(cached_open_er_body("EUR", now + OPEN_ER_SHARE_WINDOW).is_none());
+        // A different base currency never reuses another base's rate map.
+        assert!(cached_open_er_body("USD", now).is_none());
     }
 
     #[test]
