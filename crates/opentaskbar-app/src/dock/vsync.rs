@@ -91,7 +91,11 @@ impl VsyncTarget {
         } else if now.saturating_duration_since(self.last_post) > STUCK_TICK_GRACE {
             // The pending tick never reached the window (a modal message loop
             // swallowed it, or the post was lost). Force a fresh one so the
-            // animation loop cannot freeze forever.
+            // animation loop cannot freeze forever. The old message may still
+            // sit in the queue: the consumer then sees two ticks, and each one
+            // just steps the time-based animation once, so the duplicate is
+            // harmless. `wndproc` additionally re-posts at most one VSync per
+            // modal visit and recovers dropped ones when the modal guard exits.
             self.tick_pending.store(false, Ordering::Release);
             if !self.tick_pending.swap(true, Ordering::AcqRel) {
                 if post(self.hwnd) {
@@ -149,7 +153,9 @@ fn plan_wait(targets: &[VsyncTarget], now: Instant) -> Option<FrameWait> {
     let mut vblank = false;
     let mut earliest: Option<Instant> = None;
     for target in targets {
-        if !target.is_active() {
+        // A shutdown target is not posted to (see `post_due`); it must not keep
+        // the producer awake either.
+        if target.shutdown.load(Ordering::Relaxed) || !target.is_active() {
             continue;
         }
         if target.target_fps.load(Ordering::Relaxed) == 0 {
@@ -481,6 +487,25 @@ mod tests {
         let now = Instant::now();
         let targets = [target(1, false, 0)];
         assert_eq!(plan_wait(&targets, now), None);
+    }
+
+    #[test]
+    fn plan_wait_ignores_shutdown_targets() {
+        let now = Instant::now();
+        // A shutdown target keeps its animation flag on until it is
+        // unregistered; it must not keep the producer waiting.
+        let uncapped = target(1, true, 0);
+        uncapped.shutdown.store(true, Ordering::Relaxed);
+        assert_eq!(plan_wait(&[uncapped], now), None);
+
+        let capped = target_at(2, true, 60, now);
+        let shutdown = target(1, true, 0);
+        shutdown.shutdown.store(true, Ordering::Relaxed);
+        assert_eq!(
+            plan_wait(&[shutdown, capped], now),
+            Some(FrameWait::Until(now)),
+            "the capped target still plans the wait"
+        );
     }
 
     #[test]
