@@ -6,10 +6,11 @@
 //! specs without depending on dock internals. The type re-exports in
 //! `dock::dcomp` keep every existing path resolving.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
 
 use opentaskbar_core::i18n as loc;
 use opentaskbar_core::settings::DockSettings;
@@ -226,10 +227,15 @@ pub struct MediaChipHint {
 pub static CHIP_FOCUS_IS_BREAK: AtomicBool = AtomicBool::new(false);
 pub static CHIP_FOCUS_RATIO_BITS: AtomicU32 = AtomicU32::new(0);
 pub static CHIP_COUNTDOWN_RATIO_BITS: AtomicU32 = AtomicU32::new(0);
-pub static CHIP_MEDIA_HINT: LazyLock<Mutex<MediaChipHint>> =
-    LazyLock::new(|| Mutex::new(MediaChipHint::default()));
-pub static CHIP_STORAGE_RATIOS: LazyLock<Mutex<HashMap<String, f32>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+// The media and storage hints are side channels from building a chip spec to
+// painting it, and both happen on the same dock UI thread. Per-thread state
+// keeps docks (and tests) from overwriting each other's hints and needs no
+// lock on the render path.
+thread_local! {
+    pub static CHIP_MEDIA_HINT: RefCell<MediaChipHint> = RefCell::new(MediaChipHint::default());
+    pub static CHIP_STORAGE_RATIOS: RefCell<HashMap<String, f32>> = RefCell::new(HashMap::new());
+}
 
 pub fn set_chip_focus_hint(is_break: bool, ratio: f32) {
     CHIP_FOCUS_IS_BREAK.store(is_break, Ordering::Relaxed);
@@ -251,30 +257,19 @@ pub fn chip_countdown_ratio() -> f32 {
 }
 
 pub fn set_chip_media_hint(hint: MediaChipHint) {
-    if let Ok(mut guard) = CHIP_MEDIA_HINT.lock() {
-        *guard = hint;
-    }
+    CHIP_MEDIA_HINT.with_borrow_mut(|guard| *guard = hint);
 }
 
 pub fn chip_media_hint() -> MediaChipHint {
-    CHIP_MEDIA_HINT
-        .lock()
-        .ok()
-        .map(|g| g.clone())
-        .unwrap_or_default()
+    CHIP_MEDIA_HINT.with_borrow(Clone::clone)
 }
 
 pub fn set_chip_storage_ratios<S: std::hash::BuildHasher>(ratios: HashMap<String, f32, S>) {
-    if let Ok(mut guard) = CHIP_STORAGE_RATIOS.lock() {
-        *guard = ratios.into_iter().collect();
-    }
+    CHIP_STORAGE_RATIOS.with_borrow_mut(|guard| *guard = ratios.into_iter().collect());
 }
 
 pub fn chip_storage_ratio(letter: &str) -> Option<f32> {
-    CHIP_STORAGE_RATIOS
-        .lock()
-        .ok()
-        .and_then(|g| g.get(letter).copied())
+    CHIP_STORAGE_RATIOS.with_borrow(|guard| guard.get(letter).copied())
 }
 
 /// Locale-aware percentage formatting (`"{0}%"` in English, `"%{0}"` in Turkish, etc.).

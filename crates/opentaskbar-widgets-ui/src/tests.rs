@@ -5595,3 +5595,27 @@ fn audio_mixer_spec_renders_the_passed_sessions_without_re_enumerating() {
     assert!(rows[1].2);
     assert_eq!(rows[1].3, "Beta");
 }
+
+#[test]
+fn chip_hints_belong_to_the_thread_that_set_them() {
+    set_chip_storage_ratios(std::collections::HashMap::from([("C".to_owned(), 0.5)]));
+    set_chip_media_hint(MediaChipHint {
+        has_media: true,
+        ..MediaChipHint::default()
+    });
+    assert_eq!(chip_storage_ratio("C"), Some(0.5));
+    assert!(chip_media_hint().has_media);
+    // Another dock has its own UI thread: it starts from defaults and cannot
+    // overwrite this thread's hints.
+    let (storage, media) = std::thread::spawn(|| {
+        set_chip_storage_ratios(std::collections::HashMap::from([("C".to_owned(), 0.9)]));
+        set_chip_media_hint(MediaChipHint::default());
+        (chip_storage_ratio("C"), chip_media_hint().has_media)
+    })
+    .join()
+    .unwrap();
+    assert_eq!(storage, Some(0.9));
+    assert!(!media);
+    assert_eq!(chip_storage_ratio("C"), Some(0.5));
+    assert!(chip_media_hint().has_media);
+}

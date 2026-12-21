@@ -615,10 +615,8 @@ impl WidgetRuntime {
                 self.media_timeline.update(sample, rate, now_secs, now_secs);
                 flipped_playing = Some(next_playing);
             }
-            if let Some(next_playing) = flipped_playing
-                && let Ok(mut hint) = CHIP_MEDIA_HINT.lock()
-            {
-                hint.playing = next_playing;
+            if let Some(next_playing) = flipped_playing {
+                CHIP_MEDIA_HINT.with_borrow_mut(|hint| hint.playing = next_playing);
             }
         }
         telemetry::schedule_fast_media_refresh(&self.media_session);
