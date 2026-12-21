@@ -14,6 +14,17 @@ execution does not perform Cargo's freshness check. Use the Cargo alias for
 normal development. The configured target directory can be overridden by Cargo
 configuration, so adjust the executable path if the target directory differs.
 
+`cargo xtask check changed` runs a focused host `cargo check --locked
+--all-targets` for working-tree Rust source changes and their workspace
+dependents. It compares tracked files with `HEAD`, includes untracked files,
+and also checks the xtask test targets that read application sources directly.
+Changes outside crate `src` directories, ignored files in `crates`, sparse or
+assume-unchanged index entries, an empty change list, or unavailable Git or Cargo
+metadata cause a full workspace check.
+Cargo determines compilation freshness on every run. This convenience command
+does not run tests, formatting, repository gates, other targets, or all feature
+combinations. Run the full checks in CI or locally before integration.
+
 `cargo xtask gate all --tag TAG --msi-path PATH` runs the source gates plus
 version, portable, manifests, MSI and readiness checks. It requires the release
 artifacts and WiX used by the individual gates. Use `--output-dir`,

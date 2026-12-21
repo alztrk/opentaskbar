@@ -16,6 +16,7 @@
 // majors. cargo-deny still reports multiple versions and checks advisories.
 #![allow(clippy::multiple_crate_versions)]
 
+mod check_changed;
 mod gate_batch;
 mod git;
 mod guards;
@@ -75,6 +76,7 @@ fn flag(args: &[String], name: &str) -> bool {
 }
 
 fn usage() {
+    eprintln!("Usage: cargo xtask check changed");
     eprintln!("Usage: cargo xtask release --help");
     eprintln!("Usage: cargo xtask target --help");
     eprintln!(
@@ -132,6 +134,19 @@ fn run_gate(args: &[String]) -> Result<String, Vec<String>> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("check") {
+        if args.len() != 2 || args[1] != "changed" {
+            usage();
+            return ExitCode::FAILURE;
+        }
+        return match check_changed::run() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("check: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if args.first().map(String::as_str) == Some("release") {
         return match release::run(&args[1..]) {
             Ok(()) => ExitCode::SUCCESS,

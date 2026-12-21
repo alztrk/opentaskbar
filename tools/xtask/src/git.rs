@@ -36,7 +36,7 @@ impl Git {
         format!("{} ({})", self.version, self.path.display())
     }
 
-    fn run(&self, root: &Path, args: &[&str]) -> Result<String, String> {
+    pub(crate) fn run_bytes(&self, root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
         let output = Command::new(&self.path)
             .args(args)
             .current_dir(root)
@@ -51,7 +51,13 @@ impl Git {
                 stderr.trim()
             ));
         }
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        Ok(output.stdout)
+    }
+
+    fn run(&self, root: &Path, args: &[&str]) -> Result<String, String> {
+        Ok(String::from_utf8_lossy(&self.run_bytes(root, args)?)
+            .trim()
+            .to_owned())
     }
 }
 
