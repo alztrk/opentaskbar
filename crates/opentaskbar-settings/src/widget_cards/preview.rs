@@ -48,11 +48,18 @@ fn preview_width_for_spec(
     let base = match spec {
         WidgetChipSpec::Clock {
             layout,
+            appearance,
             time,
             date,
             weekday,
             ..
         } => {
+            use opentaskbar_core::settings::ClockAppearance;
+            if appearance.resolved() != ClockAppearance::Original {
+                let mut temp = settings.clone();
+                temp.clock_appearance = appearance.resolved();
+                return widgets::clock_width_dips(&temp) * density;
+            }
             let time_width = measure(time, 14.0);
             let min_width = if date.is_empty() {
                 40.0 + time_width
@@ -185,23 +192,47 @@ struct PreviewChip {
     image: OnceCell<Option<Arc<gpui::RenderImage>>>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum PreviewKey {
+    Widget(&'static str),
+    ClockAppearance(opentaskbar_core::settings::ClockAppearance),
+    PowerModeAppearance(opentaskbar_core::settings::PowerModeAppearance),
+}
+
 pub(crate) struct WidgetPreviews {
     original: DockSettings,
     expanded: DockSettings,
     dark: bool,
+    theme_generation: u64,
     scale: f32,
     fit: f32,
-    chips: RefCell<HashMap<&'static str, Rc<PreviewChip>>>,
+    chips: RefCell<HashMap<PreviewKey, Rc<PreviewChip>>>,
+}
+
+impl WidgetPreviews {
+    fn matches(
+        &self,
+        settings: &DockSettings,
+        dark: bool,
+        theme_generation: u64,
+        scale: f32,
+    ) -> bool {
+        self.dark == dark
+            && self.theme_generation == theme_generation
+            && self.scale == scale
+            && &self.original == settings
+    }
 }
 
 impl SettingsView {
     pub(crate) fn sync_widget_previews(&mut self, gallery: bool, dark: bool, window: &mut Window) {
         let scale = window.scale_factor();
+        let theme_generation = opentaskbar_design::theme::ThemeManager::generation();
         if gallery
             && self
                 .widget_previews
                 .as_ref()
-                .is_some_and(|p| p.dark == dark && p.scale == scale && p.original == self.settings)
+                .is_some_and(|p| p.matches(&self.settings, dark, theme_generation, scale))
         {
             return;
         }
@@ -219,6 +250,7 @@ impl SettingsView {
                 original: self.settings.clone(),
                 expanded: expanded_settings(&self.settings),
                 dark,
+                theme_generation,
                 scale,
                 fit: opentaskbar_design::widget_fit_scale(
                     opentaskbar_ui::layout::size_profile(&self.settings).shelf,
@@ -229,15 +261,46 @@ impl SettingsView {
     }
 
     pub(crate) fn render_widget_preview(&self, id: &'static str) -> AnyElement {
+        self.render_preview_entry(PreviewKey::Widget(id), false)
+    }
+
+    pub(crate) fn render_clock_appearance_preview(
+        &self,
+        choice: opentaskbar_core::settings::ClockAppearance,
+    ) -> AnyElement {
+        self.render_preview_entry(PreviewKey::ClockAppearance(choice), true)
+    }
+
+    pub(crate) fn render_power_mode_appearance_preview(
+        &self,
+        choice: opentaskbar_core::settings::PowerModeAppearance,
+    ) -> AnyElement {
+        self.render_preview_entry(PreviewKey::PowerModeAppearance(choice), true)
+    }
+
+    fn render_preview_entry(&self, key: PreviewKey, miniature: bool) -> AnyElement {
         let Some(previews) = self.widget_previews.clone() else {
             return div().into_any_element();
         };
         let chip = previews
             .chips
             .borrow_mut()
-            .entry(id)
+            .entry(key)
             .or_insert_with(|| {
-                let settings = &previews.expanded;
+                let mut settings_override = None;
+                let (id, settings): (&'static str, &DockSettings) = match key {
+                    PreviewKey::Widget(id) => (id, &previews.expanded),
+                    PreviewKey::ClockAppearance(choice) => {
+                        let mut s = previews.expanded.clone();
+                        s.clock_appearance = choice;
+                        ("clock", &*settings_override.insert(s))
+                    }
+                    PreviewKey::PowerModeAppearance(choice) => {
+                        let mut s = previews.expanded.clone();
+                        s.power_mode_appearance = choice;
+                        ("powermode", &*settings_override.insert(s))
+                    }
+                };
                 let profile = opentaskbar_ui::layout::size_profile(settings);
                 let (spec, data) = preview_spec(&self.widget_runtime, id, settings, previews.dark);
                 let base = self
@@ -253,7 +316,7 @@ impl SettingsView {
                 })
             })
             .clone();
-        let fit = previews.fit;
+        let fit = if miniature { 0.78 } else { previews.fit };
         let width = chip.width * fit;
         let height = chip.height * fit;
         gpui::canvas(
@@ -788,10 +851,15 @@ fn with_preview_fixtures(
         WidgetChipSpec::PowerMode {
             mode,
             label,
+            source_label,
             available,
+            ..
         } if !*available => {
             *mode = opentaskbar_ui::chip_spec::PowerModeChipLevel::Balanced;
             *label = loc::t("PowerModeShortBalanced").into();
+            if source_label.is_empty() {
+                *source_label = loc::t("PowerModePluggedIn").into();
+            }
             *available = true;
         }
         _ => {}
@@ -1167,5 +1235,70 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn clock_and_power_mode_preview_cache_tracks_appearance_theme_and_scale() {
+        use opentaskbar_core::settings::{
+            ClockAppearance, PowerModeAppearance, PowerModeLabelMode,
+        };
+        let mut settings = DockSettings::default();
+        let cache = WidgetPreviews {
+            original: settings.clone(),
+            expanded: expanded_settings(&settings),
+            dark: true,
+            theme_generation: 7,
+            scale: 1.0,
+            fit: 1.0,
+            chips: RefCell::new(HashMap::new()),
+        };
+        assert!(cache.matches(&settings, true, 7, 1.0));
+        assert!(!cache.matches(&settings, false, 7, 1.0));
+        assert!(!cache.matches(&settings, true, 8, 1.0));
+        assert!(!cache.matches(&settings, true, 7, 1.5));
+
+        let runtime = preview_runtime(&settings);
+        for choice in ClockAppearance::ALL {
+            settings.clock_appearance = choice;
+            assert_eq!(
+                cache.matches(&settings, true, 7, 1.0),
+                choice == ClockAppearance::Original
+            );
+            for dark in [false, true] {
+                let (spec, _) =
+                    preview_spec(&runtime, "clock", &expanded_settings(&settings), dark);
+                assert!(matches!(
+                    spec,
+                    WidgetChipSpec::Clock { appearance, .. } if appearance == choice
+                ));
+            }
+        }
+        settings.clock_appearance = ClockAppearance::Original;
+
+        for choice in PowerModeAppearance::ALL {
+            settings.power_mode_appearance = choice;
+            assert_eq!(
+                cache.matches(&settings, true, 7, 1.0),
+                choice == PowerModeAppearance::GaugeLabel
+            );
+            for dark in [false, true] {
+                let (spec, _) =
+                    preview_spec(&runtime, "powermode", &expanded_settings(&settings), dark);
+                assert!(matches!(
+                    spec,
+                    WidgetChipSpec::PowerMode {
+                        appearance,
+                        available: true,
+                        ..
+                    } if appearance == choice
+                ));
+            }
+        }
+        settings.power_mode_appearance = PowerModeAppearance::GaugeLabel;
+        settings.power_mode_label_mode = PowerModeLabelMode::Full;
+        assert!(!cache.matches(&settings, true, 7, 1.0));
+        settings.power_mode_label_mode = PowerModeLabelMode::Short;
+        settings.power_mode_color_emphasis = true;
+        assert!(!cache.matches(&settings, true, 7, 1.0));
     }
 }

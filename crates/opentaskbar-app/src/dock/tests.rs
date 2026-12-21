@@ -5172,10 +5172,19 @@ fn dock_surface_key_tracks_quarter_hours_and_visible_clock_seconds_independently
     let key = |minutes, time: &str, layout| {
         let spec = dcomp::WidgetChipSpec::Clock {
             layout,
+            appearance: opentaskbar_core::settings::ClockAppearance::Original,
             sky_time: SkyTime::from_minutes(minutes),
             time: time.to_owned(),
             date: String::new(),
             weekday: String::new(),
+            hour: 10,
+            minute: 0,
+            day: 22,
+            month_short: "Dec".to_owned(),
+            weekday_full: "Tuesday".to_owned(),
+            year: 2026,
+            tz_label: "UTC+0".to_owned(),
+            numeric_date: false,
         };
         let mut key = String::new();
         spec.write_cache_key(&mut key);

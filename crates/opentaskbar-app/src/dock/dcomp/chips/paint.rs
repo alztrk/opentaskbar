@@ -534,6 +534,7 @@ fn vertical_widget_summary(
             mode,
             label,
             available,
+            ..
         } => (
             if *available {
                 label.to_string()
@@ -835,6 +836,9 @@ impl DcompEngine {
 
     /// Keep at least enough width for the fonts and columns used by the dock clock.
     pub(crate) fn dock_clock_min_width(&self, spec: &WidgetChipSpec) -> Option<f32> {
+        if let Some(styled_w) = super::clock_styles::dock_clock_style_min_width(self, spec) {
+            return Some(styled_w);
+        }
         let WidgetChipSpec::Clock {
             layout,
             time,
@@ -2444,9 +2448,37 @@ impl DcompEngine {
                 }
                 WidgetChipSpec::PowerMode {
                     mode,
+                    appearance,
+                    color_emphasis,
                     label,
+                    source_label,
                     available,
                 } => {
+                    use opentaskbar_core::settings::PowerModeAppearance;
+                    if appearance.resolved() != PowerModeAppearance::GaugeLabel || *color_emphasis {
+                        let style_args = super::power_mode_styles::PowerModeStylePaint {
+                            mode: *mode,
+                            appearance: *appearance,
+                            color_emphasis: *color_emphasis,
+                            label: label.as_ref(),
+                            source_label: source_label.as_ref(),
+                            available: *available,
+                            width_dips,
+                            height_dips,
+                            is_dark,
+                            pal: &pal,
+                            border_rgb,
+                            system_colors,
+                        };
+                        draw_card(super::power_mode_styles::power_mode_card_border(&style_args))?;
+                        super::power_mode_styles::paint_power_mode_style(
+                            self,
+                            dc,
+                            &p_brush,
+                            &s_brush,
+                            &style_args,
+                        )?;
+                    } else {
                     use opentaskbar_ui::chip_spec::{
                         POWER_MODE_CHIP_GAP, POWER_MODE_CHIP_GAUGE, POWER_MODE_CHIP_PAD,
                     };
@@ -2554,15 +2586,53 @@ impl DcompEngine {
                             if avail { &p_brush } else { &s_brush },
                         );
                     }
+                    }
                 }
                 WidgetChipSpec::Clock {
                     layout,
+                    appearance,
                     time,
                     date,
                     weekday,
+                    hour,
+                    minute,
+                    day,
+                    month_short,
+                    weekday_full,
+                    year,
+                    tz_label,
+                    numeric_date,
                     ..
                 } => {
-                    use opentaskbar_core::settings::ClockDateLayout;
+                    use opentaskbar_core::settings::{ClockAppearance, ClockDateLayout};
+                    if appearance.resolved() != ClockAppearance::Original {
+                        let style_args = super::clock_styles::ClockStylePaint {
+                            appearance: *appearance,
+                            time,
+                            date,
+                            weekday,
+                            hour: *hour,
+                            minute: *minute,
+                            day: *day,
+                            month_short,
+                            weekday_full,
+                            year: *year,
+                            tz_label,
+                            numeric_date: *numeric_date,
+                            width_dips,
+                            height_dips,
+                            is_dark,
+                            pal: &pal,
+                            system_colors,
+                        };
+                        super::clock_styles::paint_clock_style(
+                            self,
+                            dc,
+                            &p_brush,
+                            &s_brush,
+                            &style_args,
+                        )?;
+                    } else {
                     let date_first = *layout == ClockDateLayout::DateFirst;
                     let show_wd = !crate::widgets::clock_weekday_is_redundant(date, weekday);
                     // Layout is measured on the time with every digit as '0', so a
@@ -2728,6 +2798,7 @@ impl DcompEngine {
                                 &p_brush,
                             );
                         }
+                    }
                     }
                     }
                 }
@@ -6238,7 +6309,10 @@ fn power_mode_pill_renders_all_modes_and_themes_with_distinct_gauges() {
             "efficiency",
             WidgetChipSpec::PowerMode {
                 mode: PowerModeChipLevel::Efficiency,
+                appearance: opentaskbar_core::settings::PowerModeAppearance::GaugeLabel,
+                color_emphasis: false,
                 label: "Efficiency".into(),
+                source_label: "On battery".into(),
                 available: true,
             },
         ),
@@ -6246,7 +6320,10 @@ fn power_mode_pill_renders_all_modes_and_themes_with_distinct_gauges() {
             "balanced",
             WidgetChipSpec::PowerMode {
                 mode: PowerModeChipLevel::Balanced,
+                appearance: opentaskbar_core::settings::PowerModeAppearance::GaugeLabel,
+                color_emphasis: false,
                 label: "Balanced".into(),
+                source_label: "Plugged in".into(),
                 available: true,
             },
         ),
@@ -6254,7 +6331,10 @@ fn power_mode_pill_renders_all_modes_and_themes_with_distinct_gauges() {
             "performance",
             WidgetChipSpec::PowerMode {
                 mode: PowerModeChipLevel::Performance,
+                appearance: opentaskbar_core::settings::PowerModeAppearance::GaugeLabel,
+                color_emphasis: false,
                 label: "Performance".into(),
+                source_label: "Plugged in".into(),
                 available: true,
             },
         ),

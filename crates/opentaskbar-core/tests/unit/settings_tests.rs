@@ -3171,3 +3171,78 @@ fn overflow_targets_respect_explicit_modes_and_legacy_settings() {
         .insert("secondary_light_strip".into(), serde_json::json!(false));
     assert!(settings.monitor_accepts_widget_overflow("screen"));
 }
+
+#[test]
+fn clock_and_power_mode_appearances_default_on_legacy_json_and_round_trip() {
+    // Legacy JSON lacking the new keys must keep exact pre-existing defaults.
+    let legacy: DockSettings = serde_json::from_str(
+        r#"{"Clock24Hour": false, "ClockDateLayout": "Below", "DateStyle": "NumericDate"}"#,
+    )
+    .expect("legacy JSON should deserialize");
+    assert!(!legacy.clock_24_hour);
+    assert_eq!(legacy.clock_date_layout, ClockDateLayout::Below);
+    assert_eq!(legacy.date_style, ClockDateStyle::NumericDate);
+    assert_eq!(legacy.clock_appearance, ClockAppearance::Original);
+    assert_eq!(
+        legacy.power_mode_appearance,
+        PowerModeAppearance::GaugeLabel
+    );
+    assert_eq!(legacy.power_mode_label_mode, PowerModeLabelMode::Short);
+    assert!(!legacy.power_mode_color_emphasis);
+
+    // Unknown future enum variants deserialize safely and resolve to defaults.
+    let future: DockSettings = serde_json::from_str(
+        r#"{
+            "ClockAppearance": "FutureHoloClock",
+            "PowerModeAppearance": "FutureReactor",
+            "PowerModeLabelMode": "FutureVerbose"
+        }"#,
+    )
+    .expect("unknown enum variants should fall back cleanly");
+    assert_eq!(future.clock_appearance, ClockAppearance::Unknown);
+    assert_eq!(
+        future.clock_appearance.resolved(),
+        ClockAppearance::Original
+    );
+    assert_eq!(future.power_mode_appearance, PowerModeAppearance::Unknown);
+    assert_eq!(
+        future.power_mode_appearance.resolved(),
+        PowerModeAppearance::GaugeLabel
+    );
+    assert_eq!(future.power_mode_label_mode, PowerModeLabelMode::Unknown);
+    assert_eq!(
+        future.power_mode_label_mode.resolved(),
+        PowerModeLabelMode::Short
+    );
+
+    // Aliases and round-trip serialization preserve opt-in selections.
+    let aliased: DockSettings = serde_json::from_str(
+        r#"{
+            "ClockAppearance": "day-progress",
+            "PowerModeAppearance": "accent-capsule",
+            "PowerModeLabelMode": "plan",
+            "PowerModeColorEmphasis": true
+        }"#,
+    )
+    .expect("kebab-case aliases should deserialize");
+    assert_eq!(aliased.clock_appearance, ClockAppearance::DayProgress);
+    assert_eq!(
+        aliased.power_mode_appearance,
+        PowerModeAppearance::AccentCapsule
+    );
+    assert_eq!(aliased.power_mode_label_mode, PowerModeLabelMode::Plan);
+    assert!(aliased.power_mode_color_emphasis);
+
+    let encoded = serde_json::to_string(&aliased).expect("serialize");
+    let round_tripped: DockSettings = serde_json::from_str(&encoded).expect("round-trip");
+    assert_eq!(round_tripped.clock_appearance, ClockAppearance::DayProgress);
+    assert_eq!(
+        round_tripped.power_mode_appearance,
+        PowerModeAppearance::AccentCapsule
+    );
+    assert_eq!(
+        round_tripped.power_mode_label_mode,
+        PowerModeLabelMode::Plan
+    );
+    assert!(round_tripped.power_mode_color_emphasis);
+}
