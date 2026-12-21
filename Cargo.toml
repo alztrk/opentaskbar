@@ -41,6 +41,9 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # standalone builds of `opentaskbar-core` and `opentaskbar-shell` do not
 # compile app-only bindings. Radio toggles use raw WinRT activation in
 # `platform/radio.rs` (`Devices_Radios` is intentionally omitted).
+# `Devices_Display_Core` references `Foundation::Numerics::Rational` without
+# declaring that feature dependency, so crates enabling it also enable
+# `Foundation_Numerics`.
 # See `docs/development/windows-features.md` for the complete feature map.
 windows = "0.62"
 # Keep these versions aligned with the types and macros used by windows 0.62.
