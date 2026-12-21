@@ -27,15 +27,15 @@ pub enum DirectClickOutcome {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct IslandDetailRow {
-    pub label: String,
-    pub value: String,
+    pub label: std::borrow::Cow<'static, str>,
+    pub value: std::borrow::Cow<'static, str>,
     pub progress: Option<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct IslandDetailAction {
     pub id: String,
-    pub label: String,
+    pub label: std::borrow::Cow<'static, str>,
     pub primary: bool,
 }
 

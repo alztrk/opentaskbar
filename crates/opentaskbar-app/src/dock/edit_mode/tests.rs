@@ -316,8 +316,9 @@ fn removal_gap_of_the_last_widget_includes_the_lead() {
 #[test]
 fn edit_entry_is_localized_in_the_dock_menu() {
     let source = include_str!("../../../../opentaskbar-ui/src/context_menu.rs");
-    assert!(source.contains(r#"MENU_EDIT_DOCK, MenuIcon::Layers, loc::t("DockEditEnter")"#));
-    assert!(source.contains("MENU_EDIT_DOCK => ContextAction::EditDock"));
+    let compact: String = source.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(compact.contains("MENU_EDIT_DOCK, MenuIcon::Layers, loc::t(loc::Key::DockEditEnter)"));
+    assert!(compact.contains("MENU_EDIT_DOCK => ContextAction::EditDock"));
 }
 
 #[test]
@@ -603,15 +604,27 @@ fn done_button_is_never_removable_and_badge_name_is_localized() {
     );
 
     assert_eq!(
-        loc::t_fmt_culture("tr-TR", "DockEditRemoveItem", &["Başlat"]),
+        loc::t(
+            loc::Key::DockEditRemoveItem
+                .locale("tr-TR")
+                .args(&["Başlat"])
+        ),
         "Kaldır: Başlat"
     );
     assert_eq!(
-        loc::t_fmt_culture("en-US", "DockEditRemoveItem", &["Start"]),
+        loc::t(
+            loc::Key::DockEditRemoveItem
+                .locale("en-US")
+                .args(&["Start"])
+        ),
         "Remove: Start"
     );
     assert_eq!(
-        loc::t_fmt_culture("en-US", "DockEditUngroupItem", &["Tools"]),
+        loc::t(
+            loc::Key::DockEditUngroupItem
+                .locale("en-US")
+                .args(&["Tools"])
+        ),
         "Ungroup: Tools"
     );
     assert_ne!(widget_accessible_name("clock"), "");

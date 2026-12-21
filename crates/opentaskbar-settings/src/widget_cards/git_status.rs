@@ -8,20 +8,20 @@ impl SettingsView {
     ) -> Vec<AnyElement> {
         let repository_path = self.settings.git_status_repo_path();
         let repository_description = if repository_path.is_empty() {
-            loc::t("GitStatusRepositoryDescription")
+            loc::t(loc::Key::GitStatusRepositoryDescription).to_owned()
         } else {
-            loc::t_fmt("GitStatusRepositorySelected", &[&repository_path])
+            loc::t(loc::Key::GitStatusRepositorySelected.args(&[&repository_path]))
         };
         let repository_button = button(
             "gitstatus-repository-picker",
             t,
-            loc::t("GitStatusPickRepository"),
+            loc::t(loc::Key::GitStatusPickRepository),
             ButtonVariant::Secondary,
             cx.listener(|_, _, _, cx| {
-                let title = loc::t("GitStatusChooseRepository");
+                let title = loc::t(loc::Key::GitStatusChooseRepository);
                 run_modal_then(
                     cx,
-                    move || prompt::open_folder(&title),
+                    move || prompt::open_folder(title),
                     |this, selected, cx| {
                         let Some(path) = selected else {
                             return;
@@ -41,7 +41,7 @@ impl SettingsView {
             .into_iter()
             .map(|seconds| {
                 (
-                    loc::t_fmt("GitStatusRefreshSecondsOption", &[&seconds.to_string()]),
+                    loc::t(loc::Key::GitStatusRefreshSecondsOption.args(&[&seconds.to_string()])),
                     seconds,
                 )
             })
@@ -52,7 +52,7 @@ impl SettingsView {
                 None,
                 t,
                 Some("\u{E8B7}"),
-                loc::t("GitStatusRepository"),
+                loc::t(loc::Key::GitStatusRepository),
                 Some(repository_description.into()),
                 repository_button,
                 SettingRowLayout::Inline,
@@ -62,8 +62,8 @@ impl SettingsView {
                 None,
                 t,
                 Some("\u{E895}"),
-                loc::t("GitStatusRefresh"),
-                Some(loc::t("GitStatusRefreshDescription").into()),
+                loc::t(loc::Key::GitStatusRefresh),
+                Some(loc::t(loc::Key::GitStatusRefreshDescription).into()),
                 self.enum_dropdown(
                     "gitstatus-refresh",
                     t,
@@ -82,8 +82,8 @@ impl SettingsView {
                 Some("GitStatusShowBranch"),
                 t,
                 Some("\u{E8A5}"),
-                loc::t("GitStatusShowBranch"),
-                Some(loc::t("GitStatusShowBranchDescription").into()),
+                loc::t(loc::Key::GitStatusShowBranch),
+                Some(loc::t(loc::Key::GitStatusShowBranchDescription).into()),
                 self.bool_switch(
                     "gitstatus-show-branch",
                     t,
@@ -103,8 +103,8 @@ impl SettingsView {
                 Some("GitStatusShowChanges"),
                 t,
                 Some("\u{E8A5}"),
-                loc::t("GitStatusShowChanges"),
-                Some(loc::t("GitStatusShowChangesDescription").into()),
+                loc::t(loc::Key::GitStatusShowChanges),
+                Some(loc::t(loc::Key::GitStatusShowChangesDescription).into()),
                 self.bool_switch(
                     "gitstatus-show-changes",
                     t,
@@ -127,13 +127,13 @@ impl SettingsView {
         let add_button = button(
             "gitstatus-add-repository",
             t,
-            loc::t("GitStatusPickRepository"),
+            loc::t(loc::Key::GitStatusPickRepository),
             ButtonVariant::Secondary,
             cx.listener(|_, _, _, cx| {
-                let title = loc::t("GitStatusChooseRepository");
+                let title = loc::t(loc::Key::GitStatusChooseRepository);
                 run_modal_then(
                     cx,
-                    move || prompt::open_folder(&title),
+                    move || prompt::open_folder(title),
                     |this, selected, cx| {
                         let Some(path) = selected else {
                             return;
@@ -154,8 +154,8 @@ impl SettingsView {
                 None,
                 t,
                 Some("\u{E8B7}"),
-                loc::t("GitStatusRepository"),
-                Some(loc::t("GitStatusRepositoryDescription").into()),
+                loc::t(loc::Key::GitStatusRepository),
+                Some(loc::t(loc::Key::GitStatusRepositoryDescription).into()),
                 add_button,
                 SettingRowLayout::Inline,
             )
@@ -166,7 +166,7 @@ impl SettingsView {
             let remove_button = button(
                 SharedString::from(format!("gitstatus-remove-extra-{extra_path}")),
                 t,
-                loc::t("AiUsageApiKeyClear"),
+                loc::t(loc::Key::AiUsageApiKeyClear),
                 ButtonVariant::DangerSubtle,
                 cx.listener(move |this, _, _, cx| {
                     let mut extras = this.settings.git_status_extra_repo_paths();
@@ -180,8 +180,8 @@ impl SettingsView {
                     None,
                     t,
                     None,
-                    loc::t("GitStatusRepository"),
-                    Some(loc::t_fmt("GitStatusRepositorySelected", &[&extra_path]).into()),
+                    loc::t(loc::Key::GitStatusRepository),
+                    Some(loc::t(loc::Key::GitStatusRepositorySelected.args(&[&extra_path])).into()),
                     remove_button,
                     SettingRowLayout::Inline,
                 )

@@ -279,7 +279,7 @@ pub fn chip_storage_ratio(letter: &str) -> Option<f32> {
 
 /// Locale-aware percentage formatting (`"{0}%"` in English, `"%{0}"` in Turkish, etc.).
 pub fn format_percent(n: u32) -> String {
-    loc::t_fmt("Percent", &[&n.to_string()])
+    loc::t(loc::Key::Percent.args(&[&n.to_string()]))
 }
 
 /// Compact unread-count label for email chips (`—` when unknown).
@@ -867,7 +867,7 @@ impl WidgetChipSpec {
     pub fn details_lines(&self) -> Vec<(String, String)> {
         // All user-visible island detail labels/values go through `loc::t`.
         // New keys are listed in the localization handoff and added to all locale catalogs.
-        let line = |key: &str, value: String| (loc::t(key), value);
+        let line = |key: &str, value: String| (loc::t(key).to_owned(), value);
         match self {
             Self::ScreenTime {
                 total, top_apps, ..
@@ -912,7 +912,8 @@ impl WidgetChipSpec {
                             "AwakeSleepBlocked"
                         } else {
                             "AwakeSleepNormal"
-                        }),
+                        })
+                        .to_owned(),
                     ),
                     line(
                         "AwakeDisplay",
@@ -920,13 +921,14 @@ impl WidgetChipSpec {
                             "AwakeDisplayKeptOn"
                         } else {
                             "AwakeDisplayMayDim"
-                        }),
+                        })
+                        .to_owned(),
                     ),
                     line(
                         "AwakeRemaining",
                         remaining
                             .clone()
-                            .unwrap_or_else(|| loc::t("AwakeRemainingOff")),
+                            .unwrap_or_else(|| loc::t(loc::Key::AwakeRemainingOff).to_owned()),
                     ),
                 ]
             }
@@ -947,7 +949,10 @@ impl WidgetChipSpec {
                     out.push(line("WeatherToday", range.clone()));
                 }
                 if !available {
-                    out.push(line("WidgetDetailStatus", loc::t("SystemDataUnavailable")));
+                    out.push(line(
+                        "WidgetDetailStatus",
+                        loc::t(loc::Key::SystemDataUnavailable).to_owned(),
+                    ));
                 }
                 out
             }
@@ -1020,23 +1025,32 @@ impl WidgetChipSpec {
                 if let Some(period) = period {
                     let period_label = period.localized();
                     out.push((
-                        loc::t_fmt("PrayerA11yCurrent", &[&period_label, next_time]),
+                        loc::t(loc::Key::PrayerA11yCurrent.args(&[&period_label, next_time])),
                         period_label,
                     ));
                 }
                 if *available {
                     out.push((
-                        loc::t_fmt("PrayerA11yNext", &[next_name, next_time]),
+                        loc::t(loc::Key::PrayerA11yNext.args(&[next_name, next_time])),
                         format!("{next_name} · {next_time}"),
                     ));
                     if let Some(countdown) = countdown {
-                        out.push((loc::t("PrayerRemaining").clone(), countdown.clone()));
+                        out.push((
+                            loc::t(loc::Key::PrayerRemaining).to_owned().clone(),
+                            countdown.clone(),
+                        ));
                     }
                     if !city.is_empty() {
-                        out.push((loc::t("WidgetDetailPlace").clone(), city.clone()));
+                        out.push((
+                            loc::t(loc::Key::WidgetDetailPlace).to_owned().clone(),
+                            city.clone(),
+                        ));
                     }
                 } else if let Some(status) = status {
-                    out.push((loc::t("WidgetDetailStatus").clone(), status.clone()));
+                    out.push((
+                        loc::t(loc::Key::WidgetDetailStatus).to_owned().clone(),
+                        status.clone(),
+                    ));
                 }
                 out
             }
@@ -1049,9 +1063,9 @@ impl WidgetChipSpec {
                 line(
                     "WidgetDetailState",
                     if *running {
-                        loc::t("WidgetDetailRunning")
+                        loc::t(loc::Key::WidgetDetailRunning).to_owned()
                     } else {
-                        loc::t("WidgetDetailPaused")
+                        loc::t(loc::Key::WidgetDetailPaused).to_owned()
                     },
                 ),
             ],
@@ -1072,11 +1086,11 @@ impl WidgetChipSpec {
                 line("WidgetDetailCharge", format_percent(*percent)),
                 line("WidgetDetailState", {
                     if !*present {
-                        loc::t("WidgetDetailNoBattery")
+                        loc::t(loc::Key::WidgetDetailNoBattery).to_owned()
                     } else if *charging {
-                        loc::t("Charging")
+                        loc::t(loc::Key::Charging).to_owned()
                     } else {
-                        loc::t("WidgetDetailOnBattery")
+                        loc::t(loc::Key::WidgetDetailOnBattery).to_owned()
                     }
                 }),
             ],
@@ -1116,9 +1130,9 @@ impl WidgetChipSpec {
                 line(
                     "WidgetDetailState",
                     if *muted {
-                        loc::t("WidgetDetailMuted")
+                        loc::t(loc::Key::WidgetDetailMuted).to_owned()
                     } else {
-                        loc::t("WidgetDetailOn")
+                        loc::t(loc::Key::WidgetDetailOn).to_owned()
                     },
                 ),
             ],
@@ -1133,10 +1147,11 @@ impl WidgetChipSpec {
                     percent.map_or_else(|| "—".to_owned(), |p| format_percent(u32::from(p))),
                 )];
                 if *monitor_count > 1 {
-                    let count_str =
-                        loc::t_fmt("BrightnessDisplayCount", &[&monitor_count.to_string()]);
+                    let count_str = loc::t(
+                        loc::Key::BrightnessDisplayCount.args(&[&monitor_count.to_string()]),
+                    );
                     let value = if *linked {
-                        format!("{count_str} · {}", loc::t("BrightnessLinked"))
+                        format!("{count_str} · {}", loc::t(loc::Key::BrightnessLinked))
                     } else {
                         count_str
                     };
@@ -1153,9 +1168,9 @@ impl WidgetChipSpec {
                         line(
                             KEYS.get(i).copied().unwrap_or("WidgetQuickSettings"),
                             if *on {
-                                loc::t("WidgetDetailOn")
+                                loc::t(loc::Key::WidgetDetailOn).to_owned()
                             } else {
-                                loc::t("WidgetDetailOff")
+                                loc::t(loc::Key::WidgetDetailOff).to_owned()
                             },
                         )
                     })
@@ -1218,7 +1233,12 @@ impl WidgetChipSpec {
                 .iter()
                 .map(|(name, used, _, reset)| {
                     let pct = used.map_or_else(
-                        || opentaskbar_core::i18n::t("SystemDataUnavailable"),
+                        || {
+                            opentaskbar_core::i18n::t(
+                                opentaskbar_core::i18n::Key::SystemDataUnavailable,
+                            )
+                            .to_owned()
+                        },
                         |value| {
                             format_percent(
                                 (opentaskbar_design::remaining_quota_ratio(value) * 100.0).round()
@@ -1251,16 +1271,19 @@ impl WidgetChipSpec {
                 ..
             } => {
                 let status = if !*configured {
-                    loc::t("TwitchUnconfigured")
+                    loc::t(loc::Key::TwitchUnconfigured).to_owned()
                 } else if *live_count > 0 {
-                    loc::t_fmt("TwitchLiveNow", &[&live_count.to_string()])
+                    loc::t(loc::Key::TwitchLiveNow.args(&[&live_count.to_string()]))
                 } else {
-                    loc::t("TwitchAllOffline")
+                    loc::t(loc::Key::TwitchAllOffline).to_owned()
                 };
                 if *configured && !label.is_empty() && label != "0" && label != "—" {
-                    vec![(loc::t("WidgetTwitch"), format!("{status} · {label}"))]
+                    vec![(
+                        loc::t(loc::Key::WidgetTwitch).to_owned(),
+                        format!("{status} · {label}"),
+                    )]
                 } else {
-                    vec![(loc::t("WidgetTwitch"), status)]
+                    vec![(loc::t(loc::Key::WidgetTwitch).to_owned(), status)]
                 }
             }
             Self::Analytics {
@@ -1307,30 +1330,27 @@ impl WidgetChipSpec {
                 ..
             } => {
                 let status = if !*configured {
-                    loc::t("KickUnconfigured")
+                    loc::t(loc::Key::KickUnconfigured).to_owned()
                 } else if *live_count > 0 {
                     if *channel_count == 1 {
                         format!(
                             "{} · {}",
-                            loc::t_fmt("KickLiveNow", &["1"]),
+                            loc::t(loc::Key::KickLiveNow.args(&["1"])),
                             opentaskbar_widgets::telemetry::format_kick_count(*primary_viewers)
                         )
                     } else {
-                        loc::t_fmt("KickLiveNow", &[&live_count.to_string()])
+                        loc::t(loc::Key::KickLiveNow.args(&[&live_count.to_string()]))
                     }
                 } else if *channel_count == 1
                     && let Some(followers) = *primary_followers
                 {
-                    loc::t_fmt(
-                        "KickFollowers",
-                        &[&opentaskbar_widgets::telemetry::format_kick_count(
-                            followers,
-                        )],
-                    )
+                    loc::t(loc::Key::KickFollowers.args(&[
+                        &opentaskbar_widgets::telemetry::format_kick_count(followers),
+                    ]))
                 } else {
-                    loc::t("KickAllOffline")
+                    loc::t(loc::Key::KickAllOffline).to_owned()
                 };
-                vec![(loc::t("WidgetKick"), status)]
+                vec![(loc::t(loc::Key::WidgetKick).to_owned(), status)]
             }
             Self::Simple { top, bottom, .. } => vec![
                 line("WidgetDetailInfo", top.clone()),
@@ -1348,14 +1368,17 @@ impl WidgetChipSpec {
                 if *available {
                     vec![
                         (symbol.clone(), price.clone()),
-                        (loc::t("WidgetDetailStatus"), delta.clone()),
+                        (
+                            loc::t(loc::Key::WidgetDetailStatus).to_owned(),
+                            delta.clone(),
+                        ),
                     ]
                 } else {
                     vec![(
-                        loc::t("WidgetDetailStatus"),
+                        loc::t(loc::Key::WidgetDetailStatus).to_owned(),
                         status
                             .clone()
-                            .unwrap_or_else(|| loc::t("SystemDataUnavailable")),
+                            .unwrap_or_else(|| loc::t(loc::Key::SystemDataUnavailable).to_owned()),
                     )]
                 }
             }
@@ -2025,10 +2048,11 @@ impl ShellButton {
 
     pub fn label(self) -> String {
         match self {
-            Self::Start => loc::t("Start"),
-            Self::Search => loc::t("SearchApps"),
-            Self::TaskView => loc::t("DesktopTaskView"),
+            Self::Start => loc::t(loc::Key::Start),
+            Self::Search => loc::t(loc::Key::SearchApps),
+            Self::TaskView => loc::t(loc::Key::DesktopTaskView),
         }
+        .to_owned()
     }
 
     pub fn index(self) -> usize {

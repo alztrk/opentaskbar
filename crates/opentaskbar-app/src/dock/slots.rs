@@ -1997,7 +1997,7 @@ pub fn collapse_app_groups(
             key: group_key,
             pinned: true,
             label: if group.name.trim().is_empty() {
-                loc::t("AppGroups")
+                loc::t(loc::Key::AppGroups).to_owned()
             } else {
                 group.name.clone()
             },
@@ -2781,8 +2781,8 @@ impl DockAccessibleElements {
             entry.0 = language;
             entry.1 = match name_key {
                 LocaleNameKey::Widget(id) => crate::widgets::widget_name(id),
-                LocaleNameKey::TrayButton => loc::t("TrayApps"),
-                LocaleNameKey::RecycleBin => loc::t("RecycleBin"),
+                LocaleNameKey::TrayButton => loc::t(loc::Key::TrayApps).to_owned(),
+                LocaleNameKey::RecycleBin => loc::t(loc::Key::RecycleBin).to_owned(),
             };
         }
         Self::want_in(

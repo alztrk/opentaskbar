@@ -45,14 +45,15 @@ fn uptime_string_is_cached_per_minute() {
         assert_eq!(
             format_system_uptime(minutes),
             if d > 0 {
-                loc::t_fmt(
-                    "StatsUptimeDaysFormat",
-                    &[&d.to_string(), &h.to_string(), &m.to_string()],
-                )
+                loc::t(loc::Key::StatsUptimeDaysFormat.args(&[
+                    &d.to_string(),
+                    &h.to_string(),
+                    &m.to_string(),
+                ]))
             } else if h > 0 {
-                loc::t_fmt("StatsUptimeHoursFormat", &[&h.to_string(), &m.to_string()])
+                loc::t(loc::Key::StatsUptimeHoursFormat.args(&[&h.to_string(), &m.to_string()]))
             } else {
-                loc::t_fmt("StatsUptimeMinutesFormat", &[&m.to_string()])
+                loc::t(loc::Key::StatsUptimeMinutesFormat.args(&[&m.to_string()]))
             }
         );
     }

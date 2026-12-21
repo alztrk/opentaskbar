@@ -280,8 +280,11 @@ impl SettingsView {
         let same = |place: &WeatherPlace, latitude: f64, longitude: f64| {
             (place.latitude - latitude).abs() < 1e-4 && (place.longitude - longitude).abs() < 1e-4
         };
-        let mut entries: Vec<(String, bool, Option<WeatherPlace>)> =
-            vec![(loc::t("WeatherPlaceWholeCity"), current.is_none(), None)];
+        let mut entries: Vec<(String, bool, Option<WeatherPlace>)> = vec![(
+            loc::t(loc::Key::WeatherPlaceWholeCity).to_owned(),
+            current.is_none(),
+            None,
+        )];
         if let Some(place) = current
             && !self
                 .weather_place_results
@@ -535,8 +538,8 @@ impl SettingsView {
                 None,
                 t,
                 Some("\u{E774}"),
-                loc::t("WeatherCountry"),
-                Some(loc::t("SettingDescWeatherCountry").into()),
+                loc::t(loc::Key::WeatherCountry),
+                Some(loc::t(loc::Key::SettingDescWeatherCountry).into()),
                 self.make_searchable_dropdown(
                     "weather-country",
                     t,
@@ -551,8 +554,8 @@ impl SettingsView {
                 None,
                 t,
                 Some("\u{E707}"),
-                loc::t("WeatherCityProvince"),
-                Some(loc::t("SettingDescWeatherCity").into()),
+                loc::t(loc::Key::WeatherCityProvince),
+                Some(loc::t(loc::Key::SettingDescWeatherCity).into()),
                 self.make_searchable_dropdown(
                     "weather-city",
                     t,
@@ -567,8 +570,8 @@ impl SettingsView {
                 None,
                 t,
                 Some("\u{E819}"),
-                loc::t("WeatherPlace"),
-                Some(loc::t("SettingDescWeatherPlace").into()),
+                loc::t(loc::Key::WeatherPlace),
+                Some(loc::t(loc::Key::SettingDescWeatherPlace).into()),
                 self.make_searchable_dropdown(
                     "weather-place",
                     t,
@@ -583,12 +586,12 @@ impl SettingsView {
                 None,
                 t,
                 Some("\u{E896}"),
-                loc::t("WeatherRefreshCities"),
-                Some(loc::t("SettingDescWeatherRefreshCities").into()),
+                loc::t(loc::Key::WeatherRefreshCities),
+                Some(loc::t(loc::Key::SettingDescWeatherRefreshCities).into()),
                 button(
                     "btn-weather-fetch-cities",
                     t,
-                    loc::t("WeatherFetchFromApi"),
+                    loc::t(loc::Key::WeatherFetchFromApi),
                     ButtonVariant::Secondary,
                     cx.listener(|this, _, _, cx| {
                         this.refresh_weather_countries(cx);
@@ -602,15 +605,15 @@ impl SettingsView {
                 None,
                 t,
                 Some("\u{E81D}"),
-                loc::t("WeatherDetectLocation"),
-                Some(loc::t("SettingDescWeatherDetectLocation").into()),
+                loc::t(loc::Key::WeatherDetectLocation),
+                Some(loc::t(loc::Key::SettingDescWeatherDetectLocation).into()),
                 button_with_state(
                     "btn-weather-detect-location",
                     t,
                     if self.weather_location_detection == WeatherLocationDetection::Pending {
-                        loc::t("QuickLoading")
+                        loc::t(loc::Key::QuickLoading)
                     } else {
-                        loc::t("WeatherDetectLocation")
+                        loc::t(loc::Key::WeatherDetectLocation)
                     },
                     ButtonVariant::Secondary,
                     self.weather_location_detection != WeatherLocationDetection::Pending,
@@ -623,7 +626,7 @@ impl SettingsView {
                 Some("WeatherUnit"),
                 t,
                 Some("\u{E9CA}"),
-                loc::t("WeatherUnit"),
+                loc::t(loc::Key::WeatherUnit),
                 None,
                 self.make_dropdown("weather-unit", t, unit_opts, cx),
                 SettingRowLayout::Inline,

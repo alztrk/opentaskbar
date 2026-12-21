@@ -496,10 +496,10 @@ pub fn ask_name(
         )
     };
 
-    let save_text = loc::t("ThemeSaveChanges");
-    let cancel_text = loc::t("Cancel");
-    let save_w = prompt_button_width(measure_text_width(font, &save_text, font_px), dpi);
-    let cancel_w = prompt_button_width(measure_text_width(font, &cancel_text, font_px), dpi);
+    let save_text = loc::t(loc::Key::ThemeSaveChanges);
+    let cancel_text = loc::t(loc::Key::Cancel);
+    let save_w = prompt_button_width(measure_text_width(font, save_text, font_px), dpi);
+    let cancel_w = prompt_button_width(measure_text_width(font, cancel_text, font_px), dpi);
     let label_w = measure_text_width(font, label, font_px);
     let mut layout = PromptLayout::compute(dpi, font_px, label_w, save_w, cancel_w, 0);
 
@@ -676,7 +676,7 @@ pub fn ask_name(
         CreateWindowExW(
             0,
             wide("BUTTON").as_ptr(),
-            wide(&save_text).as_ptr(),
+            wide(save_text).as_ptr(),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW as u32,
             layout.save_x,
             layout.btn_y,
@@ -692,7 +692,7 @@ pub fn ask_name(
         CreateWindowExW(
             0,
             wide("BUTTON").as_ptr(),
-            wide(&cancel_text).as_ptr(),
+            wide(cancel_text).as_ptr(),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW as u32,
             layout.cancel_x,
             layout.btn_y,

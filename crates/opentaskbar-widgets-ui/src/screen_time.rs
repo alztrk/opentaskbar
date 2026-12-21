@@ -85,7 +85,7 @@ pub fn weekday_full_label(weekday: u8) -> String {
         5 => "WeekdayFriday",
         _ => "WeekdaySaturday",
     };
-    loc::t(key)
+    loc::t(key).to_owned()
 }
 
 /// Localized full month name (`"January"`..`"December"`) for `month` (`1..=12`).
@@ -105,7 +105,7 @@ pub fn month_full_label(month: u8) -> String {
         11 => "MonthNovember",
         _ => "MonthDecember",
     };
-    loc::t(key)
+    loc::t(key).to_owned()
 }
 
 /// Formats a calendar date like `"Thursday, November 26"` via the active locale.
@@ -114,7 +114,7 @@ pub fn format_day_date(date: CivilDate) -> String {
     let weekday = weekday_full_label(date.weekday());
     let month = month_full_label(date.month);
     let day = date.day.to_string();
-    loc::t_fmt("ScreenTimeDayDateFormat", &[&weekday, &month, &day])
+    loc::t(loc::Key::ScreenTimeDayDateFormat.args(&[&weekday, &month, &day]))
 }
 
 #[derive(Default)]
@@ -260,35 +260,35 @@ pub fn build_screen_time_flyout(
         .collect();
 
     let avg_text = format_screen_time_duration(avg_secs);
-    let footer = loc::t_fmt("ScreenTimeWeeklyFooter", &[&avg_text]);
+    let footer = loc::t(loc::Key::ScreenTimeWeeklyFooter.args(&[&avg_text]));
     let tracking_paused = !tracking_enabled;
     let header_badge = if tracking_paused {
-        loc::t("WidgetDetailPaused")
+        loc::t(loc::Key::WidgetDetailPaused)
     } else {
-        loc::t("ScreenTimeSevenDays")
+        loc::t(loc::Key::ScreenTimeSevenDays)
     };
     let empty_message = if tracking_paused {
-        loc::t("ScreenTimeTrackingPaused")
+        loc::t(loc::Key::ScreenTimeTrackingPaused)
     } else {
-        loc::t("ScreenTimeNoActivity")
+        loc::t(loc::Key::ScreenTimeNoActivity)
     };
 
     let panel = ScreenTimePanelSpec {
-        header_title: loc::t("WidgetScreenTime"),
-        header_badge,
+        header_title: loc::t(loc::Key::WidgetScreenTime).to_owned(),
+        header_badge: header_badge.to_owned(),
         today_total_secs,
         today_total_text: format_screen_time_duration(today_total_secs),
-        today_subtitle: loc::t("ScreenTimeAtPcToday"),
+        today_subtitle: loc::t(loc::Key::ScreenTimeAtPcToday).to_owned(),
         selected_day: selected_idx,
         selected_day_date: days[selected_idx].full_date.clone(),
         selected_day_total_secs,
         selected_day_total_text: days[selected_idx].duration_text.clone(),
-        today_tag: loc::t("Today"),
+        today_tag: loc::t(loc::Key::Today).to_owned(),
         apps,
         days,
         average_ratio,
         footer,
-        empty_message,
+        empty_message: empty_message.to_owned(),
         tracking_paused,
     };
 

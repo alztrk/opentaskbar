@@ -217,7 +217,10 @@ fn ensure_child_cleans_up_and_triggers_backoff_when_stderr_spawn_fails() {
     assert!(apply_reply(&id, Err(spawn_err), &handle, generation).is_none());
     assert_eq!(handle.failures.load(Ordering::Relaxed), 1);
     assert!(handle.attempt_ms.load(Ordering::Relaxed) > 0);
-    assert_eq!(error(&id), Some(loc::t("SystemDataUnavailable")));
+    assert_eq!(
+        error(&id),
+        Some(loc::t(loc::Key::SystemDataUnavailable).to_owned())
+    );
 }
 
 #[test]
@@ -371,11 +374,14 @@ fn failed_poll_hides_stale_data_and_recovers_on_success() {
         "42"
     );
     assert!(chip(&id).is_none());
-    assert_eq!(error(&id), Some(loc::t("SystemDataUnavailable")));
-    assert_eq!(details(&id)[0].1, loc::t("SystemDataUnavailable"));
+    assert_eq!(
+        error(&id),
+        Some(loc::t(loc::Key::SystemDataUnavailable).to_owned())
+    );
+    assert_eq!(details(&id)[0].1, loc::t(loc::Key::SystemDataUnavailable));
     let unavailable = flyout(&id).expect("unavailable flyout");
     assert!(
-        matches!(&unavailable.blocks[..], [FlyoutBlock::Note(text)] if *text == loc::t("SystemDataUnavailable"))
+        matches!(&unavailable.blocks[..], [FlyoutBlock::Note(text)] if *text == loc::t(loc::Key::SystemDataUnavailable))
     );
 
     let recovered = serde_json::json!({"chip": {"label": "Metric", "value": "43"}});
@@ -402,7 +408,10 @@ fn poll_timeout_marks_unavailable_without_accepting_late_reply() {
     handle.active_token.store(1, Ordering::Release);
     expire_request(&handle, 1, 0, RequestKind::Poll);
     assert!(chip(&id).is_none());
-    assert_eq!(error(&id), Some(loc::t("SystemDataUnavailable")));
+    assert_eq!(
+        error(&id),
+        Some(loc::t(loc::Key::SystemDataUnavailable).to_owned())
+    );
     let late = serde_json::json!({"chip": {"label": "Metric", "value": "99"}});
     assert!(apply_reply(&id, Ok(late), &handle, 0).is_none());
     assert!(chip(&id).is_none());

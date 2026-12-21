@@ -540,9 +540,16 @@ impl FlyoutState<'_> {
         }) else {
             return false;
         };
+        let dir = crate::direction::direction();
         let next_day = match key {
-            VK_LEFT => selected_day.saturating_sub(1),
-            VK_RIGHT => (selected_day + 1).min(6),
+            VK_LEFT => {
+                let delta = crate::direction::horizontal_step(dir, true);
+                (selected_day as i32 + delta).clamp(0, 6) as usize
+            }
+            VK_RIGHT => {
+                let delta = crate::direction::horizontal_step(dir, false);
+                (selected_day as i32 + delta).clamp(0, 6) as usize
+            }
             VK_HOME => 0,
             VK_END => 6,
             _ => return false,

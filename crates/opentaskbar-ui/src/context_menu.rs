@@ -205,9 +205,9 @@ fn widget_menu_entries(
             .as_ref()
             .is_some_and(|targets| targets.island == WidgetPlacementTarget::All);
         let all_label = if all_checked {
-            format!("✓ {}", loc::t("DynamicIslandAllDisplays"))
+            format!("✓ {}", loc::t(loc::Key::DynamicIslandAllDisplays))
         } else {
-            loc::t("DynamicIslandAllDisplays")
+            loc::t(loc::Key::DynamicIslandAllDisplays).to_owned()
         };
         placement_items.push(MenuEntry::item(
             MENU_ISLAND_ALL,
@@ -249,7 +249,7 @@ fn widget_menu_entries(
         placement_items.push(MenuEntry::item(
             MENU_ISLAND_TASKBAR,
             MenuIcon::Layers,
-            loc::t("DynamicIslandMoveToTaskbar"),
+            loc::t(loc::Key::DynamicIslandMoveToTaskbar),
         ));
     }
 
@@ -258,18 +258,18 @@ fn widget_menu_entries(
         entries.push(MenuEntry::item(
             MENU_SCREENSHOT_INSTANT,
             MenuIcon::Monitor,
-            loc::t("ScreenshotInstantTitle"),
+            loc::t(loc::Key::ScreenshotInstantTitle),
         ));
         entries.push(MenuEntry::with_shortcut(
             MENU_SCREENSHOT_RECORD,
             MenuIcon::Play,
-            loc::t("ScreenshotRecordTitle"),
+            loc::t(loc::Key::ScreenshotRecordTitle),
             "Win+Shift+R",
         ));
         entries.push(MenuEntry::with_shortcut(
             MENU_SCREENSHOT_SNIP,
             MenuIcon::Layers,
-            loc::t("ScreenshotSnipTitle"),
+            loc::t(loc::Key::ScreenshotSnipTitle),
             "Win+Shift+S",
         ));
         entries.push(MenuEntry::Separator);
@@ -289,21 +289,21 @@ fn widget_menu_entries(
                 "DynamicIslandExpand"
             }),
         ));
-        let pin_label = loc::t("DynamicIslandPin");
+        let pin_label = loc::t(loc::Key::DynamicIslandPin);
         entries.push(MenuEntry::item(
             MENU_ISLAND_TOGGLE_PIN,
             MenuIcon::Pin,
             if settings.dynamic_island_pinned() {
                 format!("✓ {pin_label}")
             } else {
-                pin_label
+                pin_label.to_owned()
             },
         ));
     }
     if !placement_items.is_empty() {
         entries.push(MenuEntry::submenu(
             MenuIcon::Monitor,
-            loc::t("DynamicIslandShowOn"),
+            loc::t(loc::Key::DynamicIslandShowOn),
             placement_items,
         ));
     }
@@ -312,14 +312,14 @@ fn widget_menu_entries(
             entries.push(MenuEntry::item(
                 MENU_ISLAND_MOVE_EARLIER,
                 MenuIcon::ChevronLeft,
-                loc::t("DynamicIslandMoveEarlier"),
+                loc::t(loc::Key::DynamicIslandMoveEarlier),
             ));
         }
         if can_move_later {
             entries.push(MenuEntry::item(
                 MENU_ISLAND_MOVE_LATER,
                 MenuIcon::ChevronRight,
-                loc::t("DynamicIslandMoveLater"),
+                loc::t(loc::Key::DynamicIslandMoveLater),
             ));
         }
     }
@@ -333,7 +333,7 @@ fn widget_menu_entries(
     entries.push(MenuEntry::destructive(
         MENU_WIDGET_REMOVE,
         MenuIcon::Trash,
-        loc::t("RemoveWidget"),
+        loc::t(loc::Key::RemoveWidget),
     ));
     if !in_island {
         // Widget menus keep only the dock-wide Quit action; the dock
@@ -343,7 +343,7 @@ fn widget_menu_entries(
         entries.push(MenuEntry::destructive(
             MENU_EXIT,
             MenuIcon::Power,
-            loc::t("Exit"),
+            loc::t(loc::Key::Exit),
         ));
     }
     entries
@@ -561,7 +561,7 @@ fn build_dock_menu_entries(settings: &DockSettings, extra: Vec<MenuEntry>) -> Ve
                     MENU_PROFILE_APPLY_BASE + i as u32,
                     MenuIcon::Layers,
                     p.name.clone(),
-                    loc::t("Active"),
+                    loc::t(loc::Key::Active),
                 )
             } else {
                 MenuEntry::item(
@@ -578,7 +578,7 @@ fn build_dock_menu_entries(settings: &DockSettings, extra: Vec<MenuEntry>) -> Ve
     profile_items.push(MenuEntry::item(
         MENU_PROFILE_SAVE_NEW,
         MenuIcon::Plus,
-        loc::t("ProfileNew"),
+        loc::t(loc::Key::ProfileNew),
     ));
     if !settings.profiles.is_empty() {
         let delete_items = settings
@@ -596,14 +596,14 @@ fn build_dock_menu_entries(settings: &DockSettings, extra: Vec<MenuEntry>) -> Ve
                     icon: MenuIcon::Trash,
                     image: None,
                     label: p.name.clone(),
-                    shortcut: active.then(|| loc::t("Active")),
+                    shortcut: active.then(|| loc::t(loc::Key::Active).to_owned()),
                     destructive: true,
                 }
             })
             .collect();
         profile_items.push(MenuEntry::submenu(
             MenuIcon::Trash,
-            loc::t("ProfileDelete"),
+            loc::t(loc::Key::ProfileDelete),
             delete_items,
         ));
     }
@@ -621,7 +621,7 @@ fn build_dock_menu_entries(settings: &DockSettings, extra: Vec<MenuEntry>) -> Ve
             MenuEntry::destructive(
                 MENU_STACK_REMOVE_BASE + i as u32,
                 MenuIcon::Trash,
-                format!("{} {name}", loc::t("WidgetRemove")),
+                format!("{} {name}", loc::t(loc::Key::WidgetRemove)),
             )
         })
         .collect();
@@ -631,23 +631,23 @@ fn build_dock_menu_entries(settings: &DockSettings, extra: Vec<MenuEntry>) -> Ve
     stack_items.push(MenuEntry::item(
         MENU_STACK_ADD_CUSTOM,
         MenuIcon::Plus,
-        loc::t("AddStack"),
+        loc::t(loc::Key::AddStack),
     ));
     stack_items.push(MenuEntry::Separator);
     stack_items.push(MenuEntry::item(
         MENU_STACK_ADD_DOWNLOADS,
         MenuIcon::Folder,
-        loc::t("Downloads"),
+        loc::t(loc::Key::Downloads),
     ));
     stack_items.push(MenuEntry::item(
         MENU_STACK_ADD_DESKTOP,
         MenuIcon::Folder,
-        loc::t("Desktop"),
+        loc::t(loc::Key::Desktop),
     ));
     stack_items.push(MenuEntry::item(
         MENU_STACK_ADD_DOCUMENTS,
         MenuIcon::Folder,
-        loc::t("Documents"),
+        loc::t(loc::Key::Documents),
     ));
 
     // Group 1: Dock & Workspace (extra contextual entries first, when present)
@@ -657,18 +657,26 @@ fn build_dock_menu_entries(settings: &DockSettings, extra: Vec<MenuEntry>) -> Ve
         entries.push(MenuEntry::Separator);
     }
     entries.extend([
-        MenuEntry::submenu(MenuIcon::Layers, loc::t("Profiles"), profile_items),
-        MenuEntry::submenu(MenuIcon::Folder, loc::t("FolderStacks"), stack_items),
+        MenuEntry::submenu(MenuIcon::Layers, loc::t(loc::Key::Profiles), profile_items),
+        MenuEntry::submenu(
+            MenuIcon::Folder,
+            loc::t(loc::Key::FolderStacks),
+            stack_items,
+        ),
         MenuEntry::item(
             MENU_FOCUS_MODE,
             MenuIcon::Focus,
             if settings.focus_mode {
-                format!("{} ({})", loc::t("FocusMode"), loc::t("QuickOn"))
+                format!(
+                    "{} ({})",
+                    loc::t(loc::Key::FocusMode),
+                    loc::t(loc::Key::QuickOn)
+                )
             } else {
-                loc::t("FocusMode")
+                loc::t(loc::Key::FocusMode).to_owned()
             },
         ),
-        MenuEntry::submenu(MenuIcon::Layers, loc::t("AppGroups"), {
+        MenuEntry::submenu(MenuIcon::Layers, loc::t(loc::Key::AppGroups), {
             let group_capacity = (MENU_GROUP_EDIT_MAX - MENU_GROUP_EDIT_BASE + 1) as usize;
             let mut items: Vec<_> = settings
                 .app_groups
@@ -689,31 +697,43 @@ fn build_dock_menu_entries(settings: &DockSettings, extra: Vec<MenuEntry>) -> Ve
             items.push(MenuEntry::item(
                 MENU_NEW_GROUP,
                 MenuIcon::Layers,
-                loc::t("NewGroup"),
+                loc::t(loc::Key::NewGroup),
             ));
             items
         }),
-        MenuEntry::item(MENU_EDIT_DOCK, MenuIcon::Layers, loc::t("DockEditEnter")),
-        MenuEntry::item(MENU_SETTINGS, MenuIcon::Settings, loc::t("Settings")),
+        MenuEntry::item(
+            MENU_EDIT_DOCK,
+            MenuIcon::Layers,
+            loc::t(loc::Key::DockEditEnter),
+        ),
+        MenuEntry::item(
+            MENU_SETTINGS,
+            MenuIcon::Settings,
+            loc::t(loc::Key::Settings),
+        ),
     ]);
 
     // Group 2: Quick System Access
     entries.extend([
         MenuEntry::Separator,
-        MenuEntry::item(MENU_SEARCH, MenuIcon::Search, loc::t("SearchApps")),
+        MenuEntry::item(MENU_SEARCH, MenuIcon::Search, loc::t(loc::Key::SearchApps)),
         MenuEntry::with_shortcut(
             MENU_CONTROL_CENTER,
             MenuIcon::Settings,
-            loc::t("QuickSettingsPanel"),
+            loc::t(loc::Key::QuickSettingsPanel),
             "Win+A",
         ),
         MenuEntry::with_shortcut(
             MENU_NOTIFICATION_CENTER,
             MenuIcon::Bell,
-            loc::t("NotificationCenter"),
+            loc::t(loc::Key::NotificationCenter),
             "Win+N",
         ),
-        MenuEntry::item(MENU_TRAY_OVERFLOW, MenuIcon::Layers, loc::t("WindowsTray")),
+        MenuEntry::item(
+            MENU_TRAY_OVERFLOW,
+            MenuIcon::Layers,
+            loc::t(loc::Key::WindowsTray),
+        ),
     ]);
 
     // Group 3: Windows Tools
@@ -722,26 +742,26 @@ fn build_dock_menu_entries(settings: &DockSettings, extra: Vec<MenuEntry>) -> Ve
         MenuEntry::with_shortcut(
             MENU_TASKMGR,
             MenuIcon::Activity,
-            loc::t("TaskManager"),
+            loc::t(loc::Key::TaskManager),
             "Ctrl+Shift+Esc",
         ),
         MenuEntry::with_shortcut(
             MENU_SHOW_DESKTOP,
             MenuIcon::Monitor,
-            loc::t("ShowDesktop"),
+            loc::t(loc::Key::ShowDesktop),
             "Win+D",
         ),
         MenuEntry::item(
             MENU_RESTORE,
             MenuIcon::Refresh,
-            loc::t("RestoreWindowsTaskbar"),
+            loc::t(loc::Key::RestoreWindowsTaskbar),
         ),
     ]);
 
     // Group 4: Exit (always last, isolated by a separator)
     entries.extend([
         MenuEntry::Separator,
-        MenuEntry::destructive(MENU_EXIT, MenuIcon::Power, loc::t("Exit")),
+        MenuEntry::destructive(MENU_EXIT, MenuIcon::Power, loc::t(loc::Key::Exit)),
     ]);
 
     entries
@@ -761,93 +781,110 @@ pub fn show_start_context_menu(
         MenuEntry::with_shortcut(
             MENU_TASKMGR,
             MenuIcon::Activity,
-            loc::t("TaskManager"),
+            loc::t(loc::Key::TaskManager),
             "Ctrl+Shift+Esc",
         ),
         MenuEntry::with_shortcut(
             MENU_EXPLORER,
             MenuIcon::Folder,
-            loc::t("OpenFileExplorer"),
+            loc::t(loc::Key::OpenFileExplorer),
             "Win+E",
         ),
-        MenuEntry::with_shortcut(MENU_RUN, MenuIcon::Play, loc::t("OpenRunDialog"), "Win+R"),
+        MenuEntry::with_shortcut(
+            MENU_RUN,
+            MenuIcon::Play,
+            loc::t(loc::Key::OpenRunDialog),
+            "Win+R",
+        ),
         MenuEntry::with_shortcut(
             MENU_CONTROL_CENTER,
             MenuIcon::Settings,
-            loc::t("QuickSettingsPanel"),
+            loc::t(loc::Key::QuickSettingsPanel),
             "Win+A",
         ),
         MenuEntry::with_shortcut(
             MENU_NOTIFICATION_CENTER,
             MenuIcon::Bell,
-            loc::t("NotificationCenter"),
+            loc::t(loc::Key::NotificationCenter),
             "Win+N",
         ),
-        MenuEntry::item(MENU_TERMINAL, MenuIcon::Terminal, loc::t("OpenTerminal")),
+        MenuEntry::item(
+            MENU_TERMINAL,
+            MenuIcon::Terminal,
+            loc::t(loc::Key::OpenTerminal),
+        ),
         MenuEntry::item(
             MENU_TERMINAL_ADMIN,
             MenuIcon::Shield,
-            loc::t("OpenTerminalAdmin"),
+            loc::t(loc::Key::OpenTerminalAdmin),
         ),
         MenuEntry::Separator,
         MenuEntry::item(
             MENU_DEV_MGMT,
             MenuIcon::Settings,
-            loc::t("OpenDeviceManager"),
+            loc::t(loc::Key::OpenDeviceManager),
         ),
         MenuEntry::item(
             MENU_DISK_MGMT,
             MenuIcon::Layers,
-            loc::t("OpenDiskManagement"),
+            loc::t(loc::Key::OpenDiskManagement),
         ),
         MenuEntry::item(
             MENU_COMP_MGMT,
             MenuIcon::Monitor,
-            loc::t("OpenComputerManagement"),
+            loc::t(loc::Key::OpenComputerManagement),
         ),
         MenuEntry::item(
             MENU_EVENT_VWR,
             MenuIcon::Activity,
-            loc::t("OpenEventViewer"),
+            loc::t(loc::Key::OpenEventViewer),
         ),
         MenuEntry::item(
             MENU_NET_CONN,
             MenuIcon::Refresh,
-            loc::t("OpenNetworkConnections"),
+            loc::t(loc::Key::OpenNetworkConnections),
         ),
         MenuEntry::Separator,
         MenuEntry::with_shortcut(
             MENU_SHOW_DESKTOP,
             MenuIcon::Monitor,
-            loc::t("ShowDesktop"),
+            loc::t(loc::Key::ShowDesktop),
             "Win+D",
         ),
         MenuEntry::Separator,
         MenuEntry::with_shortcut(
             MENU_LOCK_PC,
             MenuIcon::Shield,
-            loc::t("LockWorkstation"),
+            loc::t(loc::Key::LockWorkstation),
             "Win+L",
         ),
-        MenuEntry::item(MENU_SIGN_OUT, MenuIcon::ChevronRight, loc::t("SignOut")),
-        MenuEntry::item(MENU_SLEEP_PC, MenuIcon::Power, loc::t("SleepComputer")),
+        MenuEntry::item(
+            MENU_SIGN_OUT,
+            MenuIcon::ChevronRight,
+            loc::t(loc::Key::SignOut),
+        ),
+        MenuEntry::item(
+            MENU_SLEEP_PC,
+            MenuIcon::Power,
+            loc::t(loc::Key::SleepComputer),
+        ),
         MenuEntry::item(
             MENU_RESTART_PC,
             MenuIcon::Refresh,
-            loc::t("RestartComputer"),
+            loc::t(loc::Key::RestartComputer),
         ),
     ];
     if settings.quick_power_actions_enabled() {
         entries.push(MenuEntry::item(
             MENU_SCHEDULE_SHUTDOWN_PC,
             MenuIcon::Power,
-            scheduled_shutdown.unwrap_or_else(|| loc::t("ScheduleShutdown")),
+            scheduled_shutdown.unwrap_or_else(|| loc::t(loc::Key::ScheduleShutdown).to_owned()),
         ));
     }
     entries.push(MenuEntry::destructive(
         MENU_SHUTDOWN_PC,
         MenuIcon::Power,
-        loc::t("ShutDownComputer"),
+        loc::t(loc::Key::ShutDownComputer),
     ));
     map_context_action(
         menu::show_popup_menu_with_anchor(
@@ -1023,15 +1060,15 @@ pub fn show_app_jump_list_menu_at(
     // SAFETY: separator has no text payload.
     unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null()) };
     let pin_label = if pinned {
-        loc::t("Unpin")
+        loc::t(loc::Key::Unpin)
     } else {
-        loc::t("PinApplication")
+        loc::t(loc::Key::PinApplication)
     };
     let pin_label: Vec<u16> = pin_label.encode_utf16().chain(Some(0)).collect();
     // SAFETY: `pin_label` is NUL-terminated and outlives the call.
     unsafe { AppendMenuW(menu, MF_STRING, JUMP_MENU_PIN as usize, pin_label.as_ptr()) };
     if app_window.is_some() {
-        let close_label: Vec<u16> = loc::t("CloseWindow")
+        let close_label: Vec<u16> = loc::t(loc::Key::CloseWindow)
             .encode_utf16()
             .chain(Some(0))
             .collect();
@@ -1170,22 +1207,22 @@ pub(crate) fn build_app_context_menu_sections(
     let group_menu = if is_group {
         MenuEntry::submenu(
             MenuIcon::Layers,
-            loc::t("AppGroups"),
+            loc::t(loc::Key::AppGroups),
             vec![
                 MenuEntry::item(
                     APP_MENU_EDIT_GROUP,
                     MenuIcon::Settings,
-                    loc::t("AppGroupEditGroup"),
+                    loc::t(loc::Key::AppGroupEditGroup),
                 ),
                 MenuEntry::item(
                     APP_MENU_RENAME_GROUP,
                     MenuIcon::Layers,
-                    loc::t("RenameGroup"),
+                    loc::t(loc::Key::RenameGroup),
                 ),
                 MenuEntry::destructive(
                     APP_MENU_UNGROUP,
                     MenuIcon::Close,
-                    loc::t("AppGroupUngroup"),
+                    loc::t(loc::Key::AppGroupUngroup),
                 ),
             ],
         )
@@ -1209,31 +1246,31 @@ pub(crate) fn build_app_context_menu_sections(
         group_items.push(MenuEntry::item(
             APP_MENU_CREATE_GROUP,
             MenuIcon::Layers,
-            loc::t("NewGroup"),
+            loc::t(loc::Key::NewGroup),
         ));
-        MenuEntry::submenu(MenuIcon::Layers, loc::t("AppGroups"), group_items)
+        MenuEntry::submenu(MenuIcon::Layers, loc::t(loc::Key::AppGroups), group_items)
     };
     let mut bottom = vec![
         group_menu,
         MenuEntry::with_shortcut(
             APP_MENU_NEW_WINDOW,
             MenuIcon::Plus,
-            loc::t("NewInstance"),
+            loc::t(loc::Key::NewInstance),
             "Shift+Click",
         ),
         MenuEntry::with_shortcut(
             APP_MENU_ADMIN,
             MenuIcon::Shield,
-            loc::t("RunAsAdmin"),
+            loc::t(loc::Key::RunAsAdmin),
             "Ctrl+Shift",
         ),
         MenuEntry::item(
             APP_MENU_TOGGLE_PIN,
             MenuIcon::Pin,
             if pinned {
-                loc::t("Unpin")
+                loc::t(loc::Key::Unpin)
             } else {
-                loc::t("PinApplication")
+                loc::t(loc::Key::PinApplication)
             },
         ),
     ];
@@ -1242,24 +1279,24 @@ pub(crate) fn build_app_context_menu_sections(
             bottom.push(MenuEntry::item(
                 APP_MENU_RESTORE,
                 MenuIcon::Play,
-                loc::t("Restore"),
+                loc::t(loc::Key::Restore),
             ));
         } else {
             bottom.push(MenuEntry::item(
                 APP_MENU_MINIMIZE,
                 MenuIcon::ChevronLeft,
-                loc::t("Minimize"),
+                loc::t(loc::Key::Minimize),
             ));
         }
         bottom.push(MenuEntry::item(
             APP_MENU_CLOSE,
             MenuIcon::Close,
-            loc::t("CloseWindow"),
+            loc::t(loc::Key::CloseWindow),
         ));
         bottom.push(MenuEntry::destructive(
             APP_MENU_TERMINATE,
             MenuIcon::Close,
-            loc::t("Terminate"),
+            loc::t(loc::Key::Terminate),
         ));
     }
 
@@ -1499,7 +1536,7 @@ fn group_member_menu_entries() -> Vec<MenuEntry> {
     vec![MenuEntry::destructive(
         GROUP_MEMBER_MENU_REMOVE,
         MenuIcon::Close,
-        loc::t("AppGroupRemoveMember"),
+        loc::t(loc::Key::AppGroupRemoveMember),
     )]
 }
 
@@ -1531,12 +1568,20 @@ pub fn show_taskview_context_menu(
         MenuEntry::item(
             TV_MENU_PREV,
             MenuIcon::ChevronLeft,
-            loc::t("DesktopPrevious"),
+            loc::t(loc::Key::DesktopPrevious),
         ),
-        MenuEntry::item(TV_MENU_NEXT, MenuIcon::ChevronRight, loc::t("DesktopNext")),
-        MenuEntry::item(TV_MENU_NEW, MenuIcon::Plus, loc::t("DesktopNew")),
+        MenuEntry::item(
+            TV_MENU_NEXT,
+            MenuIcon::ChevronRight,
+            loc::t(loc::Key::DesktopNext),
+        ),
+        MenuEntry::item(TV_MENU_NEW, MenuIcon::Plus, loc::t(loc::Key::DesktopNew)),
         MenuEntry::Separator,
-        MenuEntry::item(TV_MENU_VIEW, MenuIcon::Layers, loc::t("DesktopTaskView")),
+        MenuEntry::item(
+            TV_MENU_VIEW,
+            MenuIcon::Layers,
+            loc::t(loc::Key::DesktopTaskView),
+        ),
     ];
     match menu::show_popup_menu_with_anchor(
         hwnd,
@@ -1562,9 +1607,17 @@ pub fn show_recycle_bin_context_menu(
     anchor: Option<crate::menu::MenuAnchor>,
 ) -> RecycleBinAction {
     let entries = vec![
-        MenuEntry::item(BIN_MENU_OPEN, MenuIcon::Folder, loc::t("OpenRecycleBin")),
+        MenuEntry::item(
+            BIN_MENU_OPEN,
+            MenuIcon::Folder,
+            loc::t(loc::Key::OpenRecycleBin),
+        ),
         MenuEntry::Separator,
-        MenuEntry::destructive(BIN_MENU_EMPTY, MenuIcon::Trash, loc::t("EmptyRecycleBin")),
+        MenuEntry::destructive(
+            BIN_MENU_EMPTY,
+            MenuIcon::Trash,
+            loc::t(loc::Key::EmptyRecycleBin),
+        ),
     ];
     match menu::show_popup_menu_with_anchor(
         hwnd,
@@ -1584,22 +1637,30 @@ pub fn show_recycle_bin_context_menu(
 fn folder_stack_menu_entries(folder_name: &str) -> Vec<MenuEntry> {
     let trimmed = folder_name.trim();
     let open_label = if trimmed.is_empty() {
-        loc::t("OpenFolderInExplorer")
+        loc::t(loc::Key::OpenFolderInExplorer).to_owned()
     } else {
-        format!("{} ({trimmed})", loc::t("OpenFolderInExplorer"))
+        format!("{} ({trimmed})", loc::t(loc::Key::OpenFolderInExplorer))
     };
     vec![
         MenuEntry::item(STACK_MENU_OPEN, MenuIcon::Folder, open_label),
         MenuEntry::item(
             STACK_MENU_CONTENTS,
             MenuIcon::Layers,
-            loc::t("StackShowContents"),
+            loc::t(loc::Key::StackShowContents),
         ),
         MenuEntry::Separator,
-        MenuEntry::item(STACK_MENU_ADD, MenuIcon::Plus, loc::t("AddStack")),
-        MenuEntry::item(STACK_MENU_MANAGE, MenuIcon::Settings, loc::t("Settings")),
+        MenuEntry::item(STACK_MENU_ADD, MenuIcon::Plus, loc::t(loc::Key::AddStack)),
+        MenuEntry::item(
+            STACK_MENU_MANAGE,
+            MenuIcon::Settings,
+            loc::t(loc::Key::Settings),
+        ),
         MenuEntry::Separator,
-        MenuEntry::destructive(STACK_MENU_REMOVE, MenuIcon::Trash, loc::t("RemoveStack")),
+        MenuEntry::destructive(
+            STACK_MENU_REMOVE,
+            MenuIcon::Trash,
+            loc::t(loc::Key::RemoveStack),
+        ),
     ]
 }
 

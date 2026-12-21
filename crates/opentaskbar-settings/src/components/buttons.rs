@@ -608,7 +608,7 @@ pub fn hold_stepper(
             theme,
             enabled,
             "-",
-            loc::t("StepperDecrease").into(),
+            loc::t(loc::Key::StepperDecrease).into(),
             {
                 let step = on_minus.clone();
                 move |kind, window, app| step(kind, window, app)
@@ -620,7 +620,7 @@ pub fn hold_stepper(
             theme,
             enabled,
             "+",
-            loc::t("StepperIncrease").into(),
+            loc::t(loc::Key::StepperIncrease).into(),
             move |kind, window, app| on_plus(kind, window, app),
             on_release,
         ),

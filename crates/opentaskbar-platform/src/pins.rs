@@ -1007,7 +1007,7 @@ pub(super) fn package_install_roots(family: &str) -> impl Iterator<Item = PathBu
 fn fallback_packaged_name(family: &str, app: &str) -> String {
     let package = family.rsplit_once('_').map_or(family, |(name, _)| name);
     if package.eq_ignore_ascii_case("windows.immersivecontrolpanel") {
-        return loc::t("Settings");
+        return loc::t(loc::Key::Settings).to_owned();
     }
     if !app.is_empty() && !app.eq_ignore_ascii_case("app") && !app.contains('.') {
         return app.to_owned();
@@ -1032,7 +1032,7 @@ fn resolve_packaged_app_uncached(aumid: &str) -> Option<PinnedApp> {
     let launch_path = format!("{APPS_FOLDER_PREFIX}{aumid}");
     if aumid.eq_ignore_ascii_case(EXPLORER_AUMID) {
         return Some(PinnedApp {
-            name: loc::t("OpenFileExplorer"),
+            name: loc::t(loc::Key::OpenFileExplorer).to_owned(),
             launch_path: launch_path.clone(),
             target_exe: std::env::var_os("SystemRoot").map(|root| {
                 PathBuf::from(root)

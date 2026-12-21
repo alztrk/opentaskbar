@@ -292,7 +292,7 @@ fn vertical_widget_summary(
     } else {
         icon
     };
-    let unavailable = || loc::t("SystemDataUnavailable");
+    let unavailable = || loc::t(loc::Key::SystemDataUnavailable).to_owned();
     let (primary, secondary, ratio) = match spec {
         WidgetChipSpec::Clock { time, date, .. } => (time.clone(), date.clone(), None),
         WidgetChipSpec::Weather {
@@ -374,9 +374,9 @@ fn vertical_widget_summary(
         } => (
             text.clone(),
             if *running {
-                loc::t("WidgetDetailRunning")
+                loc::t(loc::Key::WidgetDetailRunning).to_owned()
             } else if *is_focus {
-                loc::t("WidgetDetailPaused")
+                loc::t(loc::Key::WidgetDetailPaused).to_owned()
             } else {
                 String::new()
             },
@@ -402,10 +402,10 @@ fn vertical_widget_summary(
             if *present {
                 crate::widgets::format_percent(*percent)
             } else {
-                loc::t("WidgetDetailNoBattery")
+                loc::t(loc::Key::WidgetDetailNoBattery).to_owned()
             },
             if *charging {
-                loc::t("Charging")
+                loc::t(loc::Key::Charging).to_owned()
             } else {
                 String::new()
             },
@@ -442,13 +442,15 @@ fn vertical_widget_summary(
             },
             Some(*progress),
         ),
-        WidgetChipSpec::ScreenTime { total, .. } => {
-            (total.to_string(), loc::t("WidgetScreenTime"), None)
-        }
+        WidgetChipSpec::ScreenTime { total, .. } => (
+            total.to_string(),
+            loc::t(loc::Key::WidgetScreenTime).to_owned(),
+            None,
+        ),
         WidgetChipSpec::Audio { volume, muted } => (
             crate::widgets::format_percent(*volume),
             if *muted {
-                loc::t("WidgetDetailMuted")
+                loc::t(loc::Key::WidgetDetailMuted).to_owned()
             } else {
                 String::new()
             },
@@ -458,7 +460,11 @@ fn vertical_widget_summary(
             || (unavailable(), String::new(), None),
             |(label, value)| (value.clone(), label.clone(), None),
         ),
-        WidgetChipSpec::Screenshot { .. } => (loc::t("WidgetScreenshot"), String::new(), None),
+        WidgetChipSpec::Screenshot { .. } => (
+            loc::t(loc::Key::WidgetScreenshot).to_owned(),
+            String::new(),
+            None,
+        ),
         WidgetChipSpec::AiDual { .. }
         | WidgetChipSpec::AiOpenCode { .. }
         | WidgetChipSpec::AiCopilot { .. }
@@ -519,7 +525,7 @@ fn vertical_widget_summary(
                 crate::widgets::format_percent(u32::from(p))
             });
             let ratio = percent.map(|p| f32::from(p) / 100.0);
-            (text, loc::t("WidgetBrightness"), ratio)
+            (text, loc::t(loc::Key::WidgetBrightness).to_owned(), ratio)
         }
         WidgetChipSpec::WorldClock { code, time, .. } => (time.clone(), code.clone(), None),
         WidgetChipSpec::Social {
@@ -607,10 +613,14 @@ fn vertical_widget_summary(
                 *primary_viewers,
                 *primary_followers,
             ),
-            loc::t("WidgetKick"),
+            loc::t(loc::Key::WidgetKick).to_owned(),
             None,
         ),
-        WidgetChipSpec::Twitch { label, .. } => (label.clone(), loc::t("WidgetTwitch"), None),
+        WidgetChipSpec::Twitch { label, .. } => (
+            label.clone(),
+            loc::t(loc::Key::WidgetTwitch).to_owned(),
+            None,
+        ),
     };
     (icon, color, primary, secondary, ratio)
 }
@@ -626,7 +636,11 @@ fn island_clock_date_label(date: &str, weekday: &str) -> String {
     {
         date.to_owned()
     } else {
-        loc::t_fmt_culture(loc::language(), "CalendarFullDateFormat", &[weekday, date])
+        loc::t(
+            loc::Key::CalendarFullDateFormat
+                .locale(loc::language())
+                .args(&[weekday, date]),
+        )
     }
 }
 
@@ -3106,7 +3120,7 @@ impl DcompEngine {
                             width_dips - 6.0,
                         );
                         draw_glyph("\u{E83E}", rect(gl, cy - 8.0, gr, cy + 8.0), 14.0, pal.text_secondary, 0.90)?;
-                        draw_text(loc::t_str("BatteryAc"), &fmt_12_b_l, rect(tl, 0.0, tr, height_dips), &s_brush);
+                        draw_text(loc::t(loc::Key::BatteryAc), &fmt_12_b_l, rect(tl, 0.0, tr, height_dips), &s_brush);
                     } else {
                         let effective_border = if border_rgb.is_none() && *percent <= 25 {
                             Some(pal.danger)

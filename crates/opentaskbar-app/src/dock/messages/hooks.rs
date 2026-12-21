@@ -520,7 +520,7 @@ impl DockState {
 
     pub(crate) fn set_dock_pin(&mut self, slot_index: usize, path: &str, pinned: bool) {
         if pinned && pins::pin_from_path(path).is_none() {
-            tray::show_action_error(self.hwnd, loc::t_str("ErrorPinAppUnavailable"));
+            tray::show_action_error(self.hwnd, loc::t(loc::Key::ErrorPinAppUnavailable));
             return;
         }
         let settings_path = settings::settings_path();
@@ -530,7 +530,7 @@ impl DockState {
             Ok(next) => scoped_dock_settings(next, &self.monitor, self.is_secondary),
             Err(err) => {
                 opentaskbar_core::log::error(format!("Could not read settings for pin: {err}"));
-                tray::show_action_error(self.hwnd, loc::t_str("ErrorSaveDockPin"));
+                tray::show_action_error(self.hwnd, loc::t(loc::Key::ErrorSaveDockPin));
                 return;
             }
         };
@@ -595,7 +595,7 @@ impl DockState {
     pub(crate) fn set_background_pin(&mut self, path: &str, pinned: bool) {
         // Pin keys can be `guid:` / `path:` / AppsFolder specs, not just existing files.
         if path.trim().is_empty() {
-            tray::show_action_error(self.hwnd, loc::t_str("ErrorPinBackgroundTargetEmpty"));
+            tray::show_action_error(self.hwnd, loc::t(loc::Key::ErrorPinBackgroundTargetEmpty));
             return;
         }
         let mut next = match settings::try_load_from(&settings::settings_path()) {
@@ -604,7 +604,7 @@ impl DockState {
                 opentaskbar_core::log::error(format!(
                     "Could not read settings for background pin: {err}"
                 ));
-                tray::show_action_error(self.hwnd, loc::t_str("ErrorSaveDockPin"));
+                tray::show_action_error(self.hwnd, loc::t(loc::Key::ErrorSaveDockPin));
                 return;
             }
         };
@@ -622,7 +622,7 @@ impl DockState {
                 opentaskbar_core::log::error(format!(
                     "Could not read settings for tray reorder: {error}"
                 ));
-                tray::show_action_error(self.hwnd, loc::t_str("ErrorSaveDockPin"));
+                tray::show_action_error(self.hwnd, loc::t(loc::Key::ErrorSaveDockPin));
                 return;
             }
         };
@@ -644,7 +644,7 @@ impl DockState {
         self.settings.clone_from(next);
         if let Err(error) = self.save_settings_change(&settings::settings_path()) {
             opentaskbar_core::log::error(format!("Could not save dock pin change: {error}"));
-            tray::show_action_error(self.hwnd, loc::t_str("ErrorSaveDockPin"));
+            tray::show_action_error(self.hwnd, loc::t(loc::Key::ErrorSaveDockPin));
             return;
         }
 
@@ -693,13 +693,13 @@ impl DockState {
                 });
             match result {
                 Ok(summary) if summary.limit_reached => {
-                    tray::show_action_error(self.hwnd, loc::t_str("FileDropLimitReached"));
+                    tray::show_action_error(self.hwnd, loc::t(loc::Key::FileDropLimitReached));
                 }
                 Ok(_) => {}
                 Err(error) => {
-                    let message = loc::t_str(
-                        crate::widgets::local_widgets::file_drop_data_error_key(&error),
-                    );
+                    let message = loc::t(crate::widgets::local_widgets::file_drop_data_error_key(
+                        &error,
+                    ));
                     tray::show_action_error(self.hwnd, message);
                 }
             }

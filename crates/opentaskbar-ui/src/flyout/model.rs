@@ -543,7 +543,7 @@ fn spec_shows_centiseconds(spec: &FlyoutSpec) -> bool {
 /// i.e. the centisecond timer behind it is running.
 #[must_use]
 fn spec_timer_is_running(spec: &FlyoutSpec) -> bool {
-    let pause_label = loc::t("TimedWidgetPause");
+    let pause_label = loc::t(loc::Key::TimedWidgetPause);
     spec.blocks.iter().any(|block| {
         matches!(block, FlyoutBlock::ButtonBar(buttons)
             if buttons.iter().any(|FlyoutButton { label, .. }| *label == pause_label))
@@ -1288,7 +1288,7 @@ pub enum CalendarView {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FlyoutButton {
     pub id: u32,
-    pub label: String,
+    pub label: std::borrow::Cow<'static, str>,
     /// Drawn in the filled, selected style.
     pub primary: bool,
     /// Segoe Fluent Icons code point drawn before the label.
@@ -1307,7 +1307,7 @@ pub struct FlyoutButton {
 
 impl FlyoutButton {
     #[must_use]
-    pub fn new(id: u32, label: impl Into<String>, primary: bool) -> Self {
+    pub fn new(id: u32, label: impl Into<std::borrow::Cow<'static, str>>, primary: bool) -> Self {
         Self {
             id,
             label: label.into(),
@@ -2213,9 +2213,9 @@ mod live_tick_tests {
 
     fn stopwatch_spec(running: bool) -> FlyoutSpec {
         let action = if running {
-            loc::t("TimedWidgetPause")
+            loc::t(loc::Key::TimedWidgetPause)
         } else {
-            loc::t("TimedWidgetStart")
+            loc::t(loc::Key::TimedWidgetStart)
         };
         FlyoutSpec {
             atmosphere: None,
@@ -2317,7 +2317,8 @@ mod live_tick_tests {
                     right_meta: None,
                 },
                 FlyoutBlock::ButtonBar(vec![
-                    FlyoutButton::new(1, loc::t("TimedWidgetPause"), true).with_glyph(0xE769),
+                    FlyoutButton::new(1, loc::t(loc::Key::TimedWidgetPause), true)
+                        .with_glyph(0xE769),
                     FlyoutButton::new(2, "Reset".to_owned(), false),
                 ]),
             ],

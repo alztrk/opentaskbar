@@ -1672,9 +1672,8 @@ impl DockState {
             }
             if notify {
                 let name = ai_provider_meta(provider).map_or(provider, |meta| meta.name);
-                let _ = crate::platform::toast::show_info_toast(&loc::t_fmt(
-                    "AiUsageResetToast",
-                    &[name],
+                let _ = crate::platform::toast::show_info_toast(&loc::t(
+                    loc::Key::AiUsageResetToast.args(&[name]),
                 ));
             }
             if blink && !self.ai_reset_alerts.contains(&provider) {

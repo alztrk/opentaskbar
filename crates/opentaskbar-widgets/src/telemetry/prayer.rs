@@ -52,7 +52,7 @@ impl PrayerPeriod {
     }
 
     pub fn localized(self) -> String {
-        loc::t(self.locale_key()).clone()
+        loc::t(self.locale_key()).to_owned()
     }
 
     /// Aladhan `timings` JSON field of this boundary.
@@ -263,9 +263,9 @@ pub fn format_prayer_time(utc_min: i64, offset_min: i16, use_24_hour: bool) -> S
         format!("{h:02}:{m:02}")
     } else {
         let am_pm = if h < 12 {
-            loc::t("ClockAm")
+            loc::t(loc::Key::ClockAm)
         } else {
-            loc::t("ClockPm")
+            loc::t(loc::Key::ClockPm)
         };
         let h12 = match h % 12 {
             0 => 12,
@@ -548,16 +548,13 @@ pub fn prayer_remaining_text(settings: &DockSettings, remaining_min: u16) -> Str
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
     if !show_hours {
-        return loc::t_fmt("PrayerRemaining", &[&remaining_min.to_string()]);
+        return loc::t(loc::Key::PrayerRemaining.args(&[&remaining_min.to_string()]));
     }
     let (hours, minutes) = (remaining_min / 60, remaining_min % 60);
     if hours == 0 {
-        loc::t_fmt("PrayerRemainingMinutesLeft", &[&minutes.to_string()])
+        loc::t(loc::Key::PrayerRemainingMinutesLeft.args(&[&minutes.to_string()]))
     } else {
-        loc::t_fmt(
-            "PrayerRemainingHoursLeft",
-            &[&hours.to_string(), &minutes.to_string()],
-        )
+        loc::t(loc::Key::PrayerRemainingHoursLeft.args(&[&hours.to_string(), &minutes.to_string()]))
     }
 }
 

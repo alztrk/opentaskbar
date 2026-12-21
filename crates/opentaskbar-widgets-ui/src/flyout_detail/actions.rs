@@ -226,14 +226,14 @@ fn load_mixer_icons(update: flyout::LiveUpdateHandle) {
 fn wifi_network_detail_label(network: &quick_network::WifiNetwork) -> String {
     let mut parts: Vec<String> = Vec::with_capacity(3);
     if network.connected {
-        parts.push(loc::t("QuickConnected"));
+        parts.push(loc::t(loc::Key::QuickConnected).to_owned());
     }
     if let Some(band) = network.band {
         parts.push(band.label().to_owned());
     }
     match network.security.short_label() {
         Some(sec) => parts.push(sec.to_owned()),
-        None => parts.push(loc::t("QuickWifiOpen")),
+        None => parts.push(loc::t(loc::Key::QuickWifiOpen).to_owned()),
     }
     parts.join(" · ")
 }
@@ -438,7 +438,7 @@ fn start_quick_network_scan(
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.loading = false;
             if !wifi_silent {
-                state.message = Some(loc::t("QuickUnavailable"));
+                state.message = Some(loc::t(loc::Key::QuickUnavailable).to_owned());
             }
         }
     }
@@ -575,11 +575,14 @@ fn start_quick_wifi_connect(
                         state.wifi_hidden_ssid_value = retry_ssid;
                     }
                 }
-                state.message = Some(loc::t(if had_password {
-                    "QuickWiFiConnectFailed"
-                } else {
-                    "QuickChangeFailed"
-                }));
+                state.message = Some(
+                    loc::t(if had_password {
+                        "QuickWiFiConnectFailed"
+                    } else {
+                        "QuickChangeFailed"
+                    })
+                    .to_owned(),
+                );
                 state.update.take()
             };
             if let Some(update) = update {
@@ -618,7 +621,7 @@ fn start_quick_wifi_disconnect(
                 state.refreshed = Some(Instant::now());
                 state.radios = (wifi_on, bluetooth_on);
                 if !disconnected {
-                    state.message = Some(loc::t("QuickChangeFailed"));
+                    state.message = Some(loc::t(loc::Key::QuickChangeFailed).to_owned());
                 }
                 state.update.take()
             };
@@ -653,7 +656,7 @@ impl WidgetRuntime {
             back_id: show_back.then_some(10),
             glyph: if wifi_focus { 0xE701 } else { 0xE702 },
             glyph_color: tone_rgb,
-            title: loc::t(if wifi_focus { "WiFi" } else { "Bluetooth" }),
+            title: loc::t(if wifi_focus { "WiFi" } else { "Bluetooth" }).to_owned(),
             toggle_id: if wifi_focus { 1 } else { 2 },
             enabled: if wifi_focus {
                 self.wifi_on
@@ -667,19 +670,21 @@ impl WidgetRuntime {
             if !self.wifi_on {
                 blocks.push(FlyoutBlock::EmptyState {
                     glyph: 0xE701,
-                    label: loc::t("QuickWifiOff"),
+                    label: loc::t(loc::Key::QuickWifiOff).to_owned(),
                     detail: None,
                 });
             } else if state.loading && state.wifi.is_empty() {
-                blocks.push(FlyoutBlock::Note(loc::t("QuickLoading")));
+                blocks.push(FlyoutBlock::Note(loc::t(loc::Key::QuickLoading).to_owned()));
             } else if state.wifi.is_empty() {
                 if state.wifi_access_denied {
-                    blocks.push(FlyoutBlock::Note(loc::t("QuickWifiLocationRequired")));
+                    blocks.push(FlyoutBlock::Note(
+                        loc::t(loc::Key::QuickWifiLocationRequired).to_owned(),
+                    ));
                     location_button = true;
                 } else {
                     blocks.push(FlyoutBlock::EmptyState {
                         glyph: 0xE701,
-                        label: loc::t("QuickNoNetworks"),
+                        label: loc::t(loc::Key::QuickNoNetworks).to_owned(),
                         detail: None,
                     });
                 }
@@ -712,15 +717,17 @@ impl WidgetRuntime {
                     if is_expanded {
                         blocks.push(FlyoutBlock::Spacer(8.0));
                         blocks.push(FlyoutBlock::ButtonBar(vec![
-                            FlyoutButton::new(304, loc::t("QuickCancel"), false),
-                            FlyoutButton::new(305, loc::t("QuickDisconnect"), true)
+                            FlyoutButton::new(304, loc::t(loc::Key::QuickCancel), false),
+                            FlyoutButton::new(305, loc::t(loc::Key::QuickDisconnect), true)
                                 .with_tone(super::team_a_panels::gallery_tones(is_dark).blue),
                         ]));
                     }
                 }
                 if !other_indices.is_empty() {
                     blocks.push(FlyoutBlock::Spacer(12.0));
-                    blocks.push(FlyoutBlock::Note(loc::t("QuickAvailableNetworks")));
+                    blocks.push(FlyoutBlock::Note(
+                        loc::t(loc::Key::QuickAvailableNetworks).to_owned(),
+                    ));
                     blocks.push(FlyoutBlock::Spacer(6.0));
                     let mut prompt_shown = false;
                     for index in other_indices {
@@ -731,7 +738,7 @@ impl WidgetRuntime {
                         blocks.push(FlyoutBlock::WifiNetworkRow {
                             id: 100 + index as u32,
                             ssid: if network.hidden {
-                                loc::t("QuickHiddenNetwork")
+                                loc::t(loc::Key::QuickHiddenNetwork).to_owned()
                             } else {
                                 network.ssid.clone()
                             },
@@ -746,7 +753,7 @@ impl WidgetRuntime {
                             if network.hidden {
                                 blocks.push(FlyoutBlock::TextInput {
                                     id: 401,
-                                    label: loc::t("QuickWiFiSsidLabel"),
+                                    label: loc::t(loc::Key::QuickWiFiSsidLabel).to_owned(),
                                     value: state.wifi_hidden_ssid_value.clone(),
                                     numeric: false,
                                     password: false,
@@ -767,8 +774,8 @@ impl WidgetRuntime {
                             }
                             blocks.push(FlyoutBlock::Spacer(8.0));
                             blocks.push(FlyoutBlock::ButtonBar(vec![
-                                FlyoutButton::new(304, loc::t("QuickCancel"), false),
-                                FlyoutButton::new(303, loc::t("QuickWiFiConnect"), true)
+                                FlyoutButton::new(304, loc::t(loc::Key::QuickCancel), false),
+                                FlyoutButton::new(303, loc::t(loc::Key::QuickWiFiConnect), true)
                                     .with_tone(super::team_a_panels::gallery_tones(is_dark).blue),
                             ]));
                         }
@@ -778,15 +785,15 @@ impl WidgetRuntime {
         } else if !self.bluetooth_on {
             blocks.push(FlyoutBlock::EmptyState {
                 glyph: 0xE702,
-                label: loc::t("QuickBluetoothOff"),
+                label: loc::t(loc::Key::QuickBluetoothOff).to_owned(),
                 detail: None,
             });
         } else if state.bluetooth_loading && state.bluetooth.is_empty() {
-            blocks.push(FlyoutBlock::Note(loc::t("QuickLoading")));
+            blocks.push(FlyoutBlock::Note(loc::t(loc::Key::QuickLoading).to_owned()));
         } else if state.bluetooth.is_empty() {
             blocks.push(FlyoutBlock::EmptyState {
                 glyph: 0xE702,
-                label: loc::t("BluetoothNoDevices"),
+                label: loc::t(loc::Key::BluetoothNoDevices).to_owned(),
                 detail: None,
             });
         } else {
@@ -803,7 +810,9 @@ impl WidgetRuntime {
                 .filter(|(_, p)| !p.connected)
                 .collect();
             if !connected.is_empty() {
-                blocks.push(FlyoutBlock::Note(loc::t("QuickBluetoothConnectedDevices")));
+                blocks.push(FlyoutBlock::Note(
+                    loc::t(loc::Key::QuickBluetoothConnectedDevices).to_owned(),
+                ));
                 blocks.push(FlyoutBlock::Spacer(7.0));
                 for (index, peer) in connected {
                     let is_expanded = expanded_bt.as_deref() == Some(peer.name.as_str());
@@ -812,15 +821,15 @@ impl WidgetRuntime {
                         name: peer.name.clone(),
                         battery: peer.battery,
                         glyph: peer.glyph,
-                        device_type: Some(loc::t(peer.device_type_key)),
+                        device_type: Some(loc::t(peer.device_type_key).to_owned()),
                         connected: true,
                         expanded: is_expanded,
                     });
                     if is_expanded {
                         blocks.push(FlyoutBlock::Spacer(8.0));
                         blocks.push(FlyoutBlock::ButtonBar(vec![
-                            FlyoutButton::new(304, loc::t("QuickCancel"), false),
-                            FlyoutButton::new(302, loc::t("QuickBluetoothSettings"), true)
+                            FlyoutButton::new(304, loc::t(loc::Key::QuickCancel), false),
+                            FlyoutButton::new(302, loc::t(loc::Key::QuickBluetoothSettings), true)
                                 .with_tone(super::team_a_panels::gallery_tones(is_dark).blue),
                         ]));
                     }
@@ -830,7 +839,9 @@ impl WidgetRuntime {
                 if !blocks.is_empty() {
                     blocks.push(FlyoutBlock::Spacer(9.0));
                 }
-                blocks.push(FlyoutBlock::Note(loc::t("BluetoothDevices")));
+                blocks.push(FlyoutBlock::Note(
+                    loc::t(loc::Key::BluetoothDevices).to_owned(),
+                ));
                 blocks.push(FlyoutBlock::Spacer(7.0));
                 for (index, peer) in paired {
                     let is_expanded = expanded_bt.as_deref() == Some(peer.name.as_str());
@@ -839,15 +850,15 @@ impl WidgetRuntime {
                         name: peer.name.clone(),
                         battery: None,
                         glyph: peer.glyph,
-                        device_type: Some(loc::t(peer.device_type_key)),
+                        device_type: Some(loc::t(peer.device_type_key).to_owned()),
                         connected: false,
                         expanded: is_expanded,
                     });
                     if is_expanded {
                         blocks.push(FlyoutBlock::Spacer(8.0));
                         blocks.push(FlyoutBlock::ButtonBar(vec![
-                            FlyoutButton::new(304, loc::t("QuickCancel"), false),
-                            FlyoutButton::new(302, loc::t("QuickBluetoothSettings"), true)
+                            FlyoutButton::new(304, loc::t(loc::Key::QuickCancel), false),
+                            FlyoutButton::new(302, loc::t(loc::Key::QuickBluetoothSettings), true)
                                 .with_tone(super::team_a_panels::gallery_tones(is_dark).blue),
                         ]));
                     }
@@ -862,14 +873,14 @@ impl WidgetRuntime {
             blocks.push(FlyoutBlock::Spacer(12.0));
             blocks.push(FlyoutBlock::FullWidthButton {
                 id: 301,
-                label: loc::t("QuickOpenLocationSettings"),
+                label: loc::t(loc::Key::QuickOpenLocationSettings).to_owned(),
                 primary: true,
             });
         } else if !wifi_focus && self.bluetooth_on {
             blocks.push(FlyoutBlock::Spacer(12.0));
             blocks.push(FlyoutBlock::FullWidthButton {
                 id: 302,
-                label: loc::t("QuickBluetoothAddDevice"),
+                label: loc::t(loc::Key::QuickBluetoothAddDevice).to_owned(),
                 primary: false,
             });
         }
@@ -895,7 +906,7 @@ impl WidgetRuntime {
             GalleryItem::Head {
                 glyph: 0xe765,
                 tone: tones.blue,
-                title: loc::t("WidgetKeyboardLayout"),
+                title: loc::t(loc::Key::WidgetKeyboardLayout).to_owned(),
                 right: None,
                 select: None,
             },
@@ -904,7 +915,7 @@ impl WidgetRuntime {
         if layouts.is_empty() {
             spec.blocks.push(FlyoutBlock::StateBanner {
                 kind: flyout::FlyoutStateKind::Empty,
-                title: loc::t("KeyboardNoLayouts"),
+                title: loc::t(loc::Key::KeyboardNoLayouts).to_owned(),
                 detail: None,
                 action_id: None,
                 action_label: None,
@@ -1129,7 +1140,9 @@ impl WidgetRuntime {
                 title: widget_name(id),
                 subtitle: None,
                 width_dips: 280.0,
-                blocks: vec![FlyoutBlock::Note(loc::t("AiUsageStatusLoading"))],
+                blocks: vec![FlyoutBlock::Note(
+                    loc::t(loc::Key::AiUsageStatusLoading).to_owned(),
+                )],
             });
             show_live!(id, init.clone(), |ev| match ev {
                 LiveEvent::Click(action_id) => {
@@ -1212,10 +1225,12 @@ impl WidgetRuntime {
                 } else {
                     FlyoutSpec {
                         atmosphere: None,
-                        title: loc::t("WidgetQuickNotes"),
+                        title: loc::t(loc::Key::WidgetQuickNotes).to_owned(),
                         subtitle: None,
                         width_dips: 320.0,
-                        blocks: vec![FlyoutBlock::Note(loc::t("LocalWidgetDataError"))],
+                        blocks: vec![FlyoutBlock::Note(
+                            loc::t(loc::Key::LocalWidgetDataError).to_owned(),
+                        )],
                     }
                 };
                 show_live!("quicknotes", init.clone(), |ev| match ev {
@@ -1626,10 +1641,12 @@ impl WidgetRuntime {
                 } else {
                     FlyoutSpec {
                         atmosphere: None,
-                        title: loc::t("WidgetTodo"),
+                        title: loc::t(loc::Key::WidgetTodo).to_owned(),
                         subtitle: None,
                         width_dips: 320.0,
-                        blocks: vec![FlyoutBlock::Note(loc::t("LocalWidgetDataError"))],
+                        blocks: vec![FlyoutBlock::Note(
+                            loc::t(loc::Key::LocalWidgetDataError).to_owned(),
+                        )],
                     }
                 };
                 show_live!("todo", init.clone(), |ev| match ev {
@@ -1879,10 +1896,12 @@ impl WidgetRuntime {
                 let mut view = local_widgets::ClipboardHistoryView::default();
                 let unavailable = || FlyoutSpec {
                     atmosphere: None,
-                    title: loc::t("WidgetClipboard"),
+                    title: loc::t(loc::Key::WidgetClipboard).to_owned(),
                     subtitle: None,
                     width_dips: 440.0,
-                    blocks: vec![FlyoutBlock::Note(loc::t("LocalWidgetDataError"))],
+                    blocks: vec![FlyoutBlock::Note(
+                        loc::t(loc::Key::LocalWidgetDataError).to_owned(),
+                    )],
                 };
                 let init = if let Ok(mut store) = self.local_widget_store.lock() {
                     local_widgets::open_clipboard_history_spec(
@@ -2309,10 +2328,12 @@ impl WidgetRuntime {
                 } else {
                     FlyoutSpec {
                         atmosphere: None,
-                        title: loc::t("WidgetFileDrop"),
+                        title: loc::t(loc::Key::WidgetFileDrop).to_owned(),
                         subtitle: None,
                         width_dips: 320.0,
-                        blocks: vec![FlyoutBlock::Note(loc::t("LocalWidgetDataError"))],
+                        blocks: vec![FlyoutBlock::Note(
+                            loc::t(loc::Key::LocalWidgetDataError).to_owned(),
+                        )],
                     }
                 };
                 show_live!("filedrop", init.clone(), |ev| match ev {
@@ -2334,16 +2355,17 @@ impl WidgetRuntime {
                                 });
                             view.message = match result {
                                 Ok(summary) if summary.limit_reached => {
-                                    Some(loc::t("FileDropLimitReached"))
+                                    Some(loc::t(loc::Key::FileDropLimitReached).to_owned())
                                 }
                                 Ok(summary) if summary.added > 0 => None,
                                 Ok(summary) if summary.duplicates > 0 => {
-                                    Some(loc::t("FileDropAlreadyPresent"))
+                                    Some(loc::t(loc::Key::FileDropAlreadyPresent).to_owned())
                                 }
-                                Ok(_) => Some(loc::t("FileDropNothingToAdd")),
-                                Err(error) => {
-                                    Some(loc::t(local_widgets::file_drop_data_error_key(&error)))
-                                }
+                                Ok(_) => Some(loc::t(loc::Key::FileDropNothingToAdd).to_owned()),
+                                Err(error) => Some(
+                                    loc::t(local_widgets::file_drop_data_error_key(&error))
+                                        .to_owned(),
+                                ),
                             };
                         }
                         LiveOutcome::Update(if let Ok(store) = self.local_widget_store.lock() {
@@ -2369,16 +2391,16 @@ impl WidgetRuntime {
                             });
                         view.message = match result {
                             Ok(summary) if summary.limit_reached => {
-                                Some(loc::t("FileDropLimitReached"))
+                                Some(loc::t(loc::Key::FileDropLimitReached).to_owned())
                             }
                             Ok(summary) if summary.added > 0 => None,
                             Ok(summary) if summary.duplicates > 0 => {
-                                Some(loc::t("FileDropAlreadyPresent"))
+                                Some(loc::t(loc::Key::FileDropAlreadyPresent).to_owned())
                             }
-                            Ok(_) => Some(loc::t("FileDropNothingToAdd")),
-                            Err(error) => {
-                                Some(loc::t(local_widgets::file_drop_data_error_key(&error)))
-                            }
+                            Ok(_) => Some(loc::t(loc::Key::FileDropNothingToAdd).to_owned()),
+                            Err(error) => Some(
+                                loc::t(local_widgets::file_drop_data_error_key(&error)).to_owned(),
+                            ),
                         };
                         LiveOutcome::Update(if let Ok(store) = self.local_widget_store.lock() {
                             local_widgets::file_drop_spec(&store, &view, is_dark)
@@ -2404,8 +2426,8 @@ impl WidgetRuntime {
                                     })
                                 });
                             view.message = result.map_or_else(
-                                |error| Some(loc::t(local_widgets::error_key(&error))),
-                                |()| Some(loc::t("FileDropCleared")),
+                                |error| Some(loc::t(local_widgets::error_key(&error)).to_owned()),
+                                |()| Some(loc::t(loc::Key::FileDropCleared).to_owned()),
                             );
                         }
                         LiveOutcome::Update(if let Ok(store) = self.local_widget_store.lock() {
@@ -2427,8 +2449,8 @@ impl WidgetRuntime {
                             });
                         view.confirm_clear = false;
                         view.message = result.map_or_else(
-                            |error| Some(loc::t(local_widgets::error_key(&error))),
-                            |()| Some(loc::t("FileDropCleared")),
+                            |error| Some(loc::t(local_widgets::error_key(&error)).to_owned()),
+                            |()| Some(loc::t(loc::Key::FileDropCleared).to_owned()),
                         );
                         LiveOutcome::Update(if let Ok(store) = self.local_widget_store.lock() {
                             local_widgets::file_drop_spec(&store, &view, is_dark)
@@ -2490,8 +2512,10 @@ impl WidgetRuntime {
                                 LiveOutcome::Close
                             }
                             Err(error) => {
-                                view.message =
-                                    Some(loc::t(local_widgets::file_drop_path_error_key(&error)));
+                                view.message = Some(
+                                    loc::t(local_widgets::file_drop_path_error_key(&error))
+                                        .to_owned(),
+                                );
                                 LiveOutcome::Update(
                                     if let Ok(store) = self.local_widget_store.lock() {
                                         local_widgets::file_drop_spec(&store, &view, is_dark)
@@ -2529,7 +2553,7 @@ impl WidgetRuntime {
                                 store.transact(|data| data.delete_file_reference(file_id))
                             });
                         view.message = result.map_or_else(
-                            |error| Some(loc::t(local_widgets::error_key(&error))),
+                            |error| Some(loc::t(local_widgets::error_key(&error)).to_owned()),
                             |()| None,
                         );
                         LiveOutcome::Update(if let Ok(store) = self.local_widget_store.lock() {
@@ -2555,8 +2579,10 @@ impl WidgetRuntime {
                                 LiveOutcome::Close
                             }
                             Err(error) => {
-                                view.message =
-                                    Some(loc::t(local_widgets::file_drop_path_error_key(&error)));
+                                view.message = Some(
+                                    loc::t(local_widgets::file_drop_path_error_key(&error))
+                                        .to_owned(),
+                                );
                                 LiveOutcome::Update(
                                     if let Ok(store) = self.local_widget_store.lock() {
                                         local_widgets::file_drop_spec(&store, &view, is_dark)
@@ -4249,7 +4275,7 @@ impl WidgetRuntime {
                         FlyoutBlock::PanelHeader {
                             glyph: 0xE713,
                             glyph_color: blue,
-                            title: loc::t("WidgetQuickSettings"),
+                            title: loc::t(loc::Key::WidgetQuickSettings).to_owned(),
                             subtitle: None,
                             action_id: None,
                             action_glyph: None,
@@ -4260,63 +4286,63 @@ impl WidgetRuntime {
                                 id: 100,
                                 more_id: Some(150),
                                 glyph: 0xE701,
-                                label: loc::t("WiFi"),
+                                label: loc::t(loc::Key::WiFi).to_owned(),
                                 active: runtime.wifi_on,
                             },
                             QuickTile {
                                 id: 101,
                                 more_id: Some(151),
                                 glyph: 0xE702,
-                                label: loc::t("Bluetooth"),
+                                label: loc::t(loc::Key::Bluetooth).to_owned(),
                                 active: runtime.bluetooth_on,
                             },
                             QuickTile {
                                 id: 102,
                                 more_id: None,
                                 glyph: 0xE708,
-                                label: loc::t("NightLight"),
+                                label: loc::t(loc::Key::NightLight).to_owned(),
                                 active: runtime.night_light_on,
                             },
                             QuickTile {
                                 id: 103,
                                 more_id: None,
                                 glyph: 0xE709,
-                                label: loc::t("QuickAirplaneMode"),
+                                label: loc::t(loc::Key::QuickAirplaneMode).to_owned(),
                                 active: false,
                             },
                             QuickTile {
                                 id: 110,
                                 more_id: None,
                                 glyph: 0xE7ED,
-                                label: loc::t("Focus"),
+                                label: loc::t(loc::Key::Focus).to_owned(),
                                 active: qs_settings.focus_mode,
                             },
                             QuickTile {
                                 id: 114,
                                 more_id: None,
                                 glyph: 0xEC58,
-                                label: loc::t("QuickMobileHotspot"),
+                                label: loc::t(loc::Key::QuickMobileHotspot).to_owned(),
                                 active: false,
                             },
                             QuickTile {
                                 id: 113,
                                 more_id: None,
                                 glyph: 0xE7F4,
-                                label: loc::t("QuickProject"),
+                                label: loc::t(loc::Key::QuickProject).to_owned(),
                                 active: false,
                             },
                             QuickTile {
                                 id: 115,
                                 more_id: None,
                                 glyph: 0xE776,
-                                label: loc::t("QuickAccessibility"),
+                                label: loc::t(loc::Key::QuickAccessibility).to_owned(),
                                 active: false,
                             },
                             QuickTile {
                                 id: 120,
                                 more_id: None,
                                 glyph: 0xE720,
-                                label: loc::t("Microphone"),
+                                label: loc::t(loc::Key::Microphone).to_owned(),
                                 active: mic_muted,
                             },
                         ]),
@@ -4324,7 +4350,7 @@ impl WidgetRuntime {
                         FlyoutBlock::InlineSlider {
                             id: 10,
                             glyph: 0xE706,
-                            label: loc::t("QuickBrightness"),
+                            label: loc::t(loc::Key::QuickBrightness).to_owned(),
                             value_text: if br_enabled {
                                 format_percent(u32::from(br_level))
                             } else {
@@ -4336,7 +4362,7 @@ impl WidgetRuntime {
                         FlyoutBlock::Spacer(10.0),
                         FlyoutBlock::FullWidthButton {
                             id: 30,
-                            label: loc::t("QuickOpenAudioMixer"),
+                            label: loc::t(loc::Key::QuickOpenAudioMixer).to_owned(),
                             primary: false,
                         },
                     ];

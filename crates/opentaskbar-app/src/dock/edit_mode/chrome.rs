@@ -422,7 +422,7 @@ impl DockState {
                     extra_base + ShellButton::ALL.len(),
                     RemovableItem::RecycleBin,
                     rect,
-                    loc::t("RecycleBin"),
+                    loc::t(loc::Key::RecycleBin).to_owned(),
                 ));
             }
             extra
@@ -564,7 +564,7 @@ impl DockState {
                 }
                 ContentItem::Tray => (
                     self.slots.len() + self.stack_visuals.len() + self.widget_visuals.len(),
-                    Some((RemovableItem::Tray, loc::t("TrayApps"))),
+                    Some((RemovableItem::Tray, loc::t(loc::Key::TrayApps).to_owned())),
                     self.edit.tray_slide,
                 ),
                 _ => continue,

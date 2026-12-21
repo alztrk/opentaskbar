@@ -317,7 +317,12 @@ fn dropdown_scroll_shell(
                 .absolute()
                 .top(px(4.0))
                 .bottom(px(4.0))
-                .right(px(2.0))
+                .when(!opentaskbar_ui::direction::direction().is_rtl(), |d| {
+                    d.right(px(2.0))
+                })
+                .when(opentaskbar_ui::direction::direction().is_rtl(), |d| {
+                    d.left(px(2.0))
+                })
                 .child(
                     plainui::components::Scrollbar::vertical(
                         SharedString::from(format!("scroll-bar-{id}")),

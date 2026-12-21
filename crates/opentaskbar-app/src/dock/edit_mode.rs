@@ -414,14 +414,16 @@ impl EditMode {
                     .filter_map(|item| item.badge_hit.as_ref())
                     .find(|(badge_target, _, _)| badge_target == target)?;
                 let text = match target {
-                    RemovableItem::Group { name, .. } => loc::t_fmt("DockEditUngroupItem", &[name]),
+                    RemovableItem::Group { name, .. } => {
+                        loc::t(loc::Key::DockEditUngroupItem.args(&[name]))
+                    }
                     _ => remove_badge_accessible_name(label),
                 };
                 Some((text, axis.main_coordinate(badge.x, badge.y)))
             }
             Control::Done if self.layout.compact => {
                 let (l, r) = axis.main_span(visuals.done_rect);
-                Some((loc::t("DockEditDone"), (l + r) * 0.5))
+                Some((loc::t(loc::Key::DockEditDone).to_owned(), (l + r) * 0.5))
             }
             Control::Done | Control::Empty => None,
         }
@@ -429,7 +431,7 @@ impl EditMode {
 }
 
 pub(super) fn remove_badge_accessible_name(item_name: &str) -> String {
-    loc::t_fmt("DockEditRemoveItem", &[item_name])
+    loc::t(loc::Key::DockEditRemoveItem.args(&[item_name]))
 }
 
 pub(super) fn widget_accessible_name(id: &str) -> String {
@@ -437,7 +439,7 @@ pub(super) fn widget_accessible_name(id: &str) -> String {
     let canonical = crate::widgets::registry::canonical_widget_id(base);
     widgets::registry::widget_descriptor(canonical)
         .or_else(|| widgets::registry::widget_descriptor(base))
-        .map(|wd| loc::t(wd.name_key))
+        .map(|wd| loc::t(wd.name_key).to_owned())
         .unwrap_or_else(|| id.to_owned())
 }
 

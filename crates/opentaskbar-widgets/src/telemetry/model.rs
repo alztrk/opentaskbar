@@ -3,6 +3,7 @@
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
 #![allow(clippy::map_unwrap_or)]
 use crate::telemetry::*;
+use opentaskbar_core::i18n::StrTranslationExt as _;
 use opentaskbar_platform::connectivity::SpawnInherited as _;
 
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -171,7 +172,7 @@ pub fn timezone_display_name() -> String {
     let len = name.iter().position(|c| *c == 0).unwrap_or(name.len());
     let value = String::from_utf16_lossy(&name[..len]).trim().to_owned();
     if value.is_empty() {
-        loc::t("TimeZoneLocal")
+        loc::t(loc::Key::TimeZoneLocal).to_owned()
     } else {
         value
     }
@@ -479,7 +480,7 @@ pub fn identify_traffic_process(pid: u32) -> AppIdentity {
             exe_path: Some(path),
         },
         None => AppIdentity {
-            name: loc::t("NetworkSystemTraffic"),
+            name: loc::t(loc::Key::NetworkSystemTraffic).to_owned(),
             exe_path: None,
         },
     }
@@ -626,73 +627,80 @@ pub fn month_key(month: u32) -> &'static str {
 
 /// Localized full month name (1-based).
 pub fn month_name(month: u32) -> String {
-    loc::t(month_key(month))
+    loc::t(month_key(month)).to_owned()
 }
 
 /// Localized month and day, optionally using an abbreviated month name.
 pub fn format_month_day(culture: &str, month: u32, day: u32, short_month: bool) -> String {
-    let month = loc::tr(culture, month_key(month));
+    let month = loc::t(month_key(month).locale(culture));
+    let month_owned;
     let month = if short_month {
-        short_name(month)
+        month_owned = short_name(month.to_owned());
+        month_owned.as_str()
     } else {
         month
     };
-    loc::t_fmt_culture(
-        culture,
-        "CalendarMonthDayFormat",
-        &[&day.to_string(), &month],
+    loc::t(
+        loc::Key::CalendarMonthDayFormat
+            .locale(culture)
+            .args(&[&day.to_string(), month]),
     )
 }
 
 pub fn format_month_year(culture: &str, year: i32, month: u32) -> String {
-    loc::t_fmt_culture(
-        culture,
-        "CalendarMonthYearFormat",
-        &[&loc::tr(culture, month_key(month)), &year.to_string()],
+    loc::t(
+        loc::Key::CalendarMonthYearFormat
+            .locale(culture)
+            .args(&[loc::t(month_key(month).locale(culture)), &year.to_string()]),
     )
 }
 
 pub fn format_long_date(culture: &str, year: i32, month: u32, day: u32) -> String {
-    loc::t_fmt_culture(
-        culture,
-        "CalendarLongDateFormat",
-        &[
-            &day.to_string(),
-            &loc::tr(culture, month_key(month)),
-            &year.to_string(),
-        ],
-    )
+    loc::t(loc::Key::CalendarLongDateFormat.locale(culture).args(&[
+        &day.to_string(),
+        loc::t(month_key(month).locale(culture)),
+        &year.to_string(),
+    ]))
 }
 
 pub fn format_full_date(culture: &str, year: i32, month: u32, day: u32, weekday: &str) -> String {
     let date = format_long_date(culture, year, month, day);
-    loc::t_fmt_culture(culture, "CalendarFullDateFormat", &[weekday, &date])
+    loc::t(
+        loc::Key::CalendarFullDateFormat
+            .locale(culture)
+            .args(&[weekday, &date]),
+    )
 }
 
 pub fn format_short_date_with_weekday(culture: &str, date: &str, weekday: &str) -> String {
-    loc::t_fmt_culture(culture, "ClockDayAndShortDateFormat", &[weekday, date])
+    loc::t(
+        loc::Key::ClockDayAndShortDateFormat
+            .locale(culture)
+            .args(&[weekday, date]),
+    )
 }
 
 /// Localized month/day and short weekday. Chinese adds the word 星期 to the short form.
 pub fn format_month_day_weekday(culture: &str, month: u32, day: u32, weekday: &str) -> String {
-    loc::t_fmt_culture(
-        culture,
-        "ClockMonthDayWeekdayFormat",
-        &[&month.to_string(), &day.to_string(), weekday],
-    )
+    loc::t(loc::Key::ClockMonthDayWeekdayFormat.locale(culture).args(&[
+        &month.to_string(),
+        &day.to_string(),
+        weekday,
+    ]))
 }
 
 /// Localized weekday name. `index` is 0 = Sunday .. 6 = Saturday (Win32 convention).
 pub fn weekday_name(index: u32) -> String {
     match index {
-        0 => loc::t("WeekdaySunday"),
-        1 => loc::t("WeekdayMonday"),
-        2 => loc::t("WeekdayTuesday"),
-        3 => loc::t("WeekdayWednesday"),
-        4 => loc::t("WeekdayThursday"),
-        5 => loc::t("WeekdayFriday"),
-        _ => loc::t("WeekdaySaturday"),
+        0 => loc::t(loc::Key::WeekdaySunday),
+        1 => loc::t(loc::Key::WeekdayMonday),
+        2 => loc::t(loc::Key::WeekdayTuesday),
+        3 => loc::t(loc::Key::WeekdayWednesday),
+        4 => loc::t(loc::Key::WeekdayThursday),
+        5 => loc::t(loc::Key::WeekdayFriday),
+        _ => loc::t(loc::Key::WeekdaySaturday),
     }
+    .to_owned()
 }
 
 pub fn short_name(full: String) -> String {
@@ -876,9 +884,9 @@ pub fn format_clock(info: &LocalClockInfo, settings: &DockSettings) -> (String, 
             value => value,
         };
         let suffix = if info.hour < 12 {
-            loc::t("ClockAm")
+            loc::t(loc::Key::ClockAm)
         } else {
-            loc::t("ClockPm")
+            loc::t(loc::Key::ClockPm)
         };
         if settings.clock_show_seconds {
             format!("{hour_12}:{:02}:{:02} {suffix}", info.minute, info.second)
@@ -961,14 +969,15 @@ pub(crate) fn format_system_uptime(uptime_minutes: u64) -> String {
         uptime_minutes % 60,
     );
     if d > 0 {
-        loc::t_fmt(
-            "StatsUptimeDaysFormat",
-            &[&d.to_string(), &h.to_string(), &m.to_string()],
-        )
+        loc::t(loc::Key::StatsUptimeDaysFormat.args(&[
+            &d.to_string(),
+            &h.to_string(),
+            &m.to_string(),
+        ]))
     } else if h > 0 {
-        loc::t_fmt("StatsUptimeHoursFormat", &[&h.to_string(), &m.to_string()])
+        loc::t(loc::Key::StatsUptimeHoursFormat.args(&[&h.to_string(), &m.to_string()]))
     } else {
-        loc::t_fmt("StatsUptimeMinutesFormat", &[&m.to_string()])
+        loc::t(loc::Key::StatsUptimeMinutesFormat.args(&[&m.to_string()]))
     }
 }
 

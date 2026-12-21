@@ -445,15 +445,15 @@ impl FlyoutState<'_> {
                             let active = hovered_id.or(focused_id);
                             let is_tray_row = identity.is_some() || stop_id.is_some();
                             if active == Some(*pin_id) && is_tray_row {
-                                Some(std::borrow::Cow::Borrowed(loc::t_str(if *pinned {
+                                Some(std::borrow::Cow::Borrowed(loc::t(if *pinned {
                                     "UnpinTrayIcon"
                                 } else {
                                     "PinTrayIcon"
                                 })))
                             } else if active.is_some() && active == *stop_id {
-                                Some(std::borrow::Cow::Borrowed(loc::t_str("Terminate")))
+                                Some(std::borrow::Cow::Borrowed(loc::t(loc::Key::Terminate)))
                             } else if is_tray_row && active.is_some() && active == *close_id {
-                                Some(std::borrow::Cow::Borrowed(loc::t_str("CloseWindow")))
+                                Some(std::borrow::Cow::Borrowed(loc::t(loc::Key::CloseWindow)))
                             } else {
                                 None
                             }
@@ -464,7 +464,7 @@ impl FlyoutState<'_> {
                         FlyoutBlock::QuoteRow { pin_id, pinned, .. } => {
                             let active = hovered_id.or(focused_id);
                             (active == Some(*pin_id)).then(|| {
-                                std::borrow::Cow::Borrowed(loc::t_str(if *pinned {
+                                std::borrow::Cow::Borrowed(loc::t(if *pinned {
                                     "CryptoPinnedToDock"
                                 } else {
                                     "CryptoPinToDock"
@@ -2347,19 +2347,25 @@ impl FlyoutState<'_> {
                                 1.0,
                             );
                         }
-                        // Drag handle (`GripperBarHorizontal`) on the left.
+                        let row_l = pad_f;
+                        let row_r = pad_f + content_wf;
+                        let mspan =
+                            |l: f32, r: f32| crate::direction::mirror_span(dir, row_l, row_r, l, r);
+                        // Drag handle (`GripperBarHorizontal`) at inline-start.
                         let handle_w = sf(26.0);
+                        let (hl, hr) = mspan(pad_f + sf(4.0), pad_f + handle_w);
                         d2d.draw_glyph(
                             '\u{E76F}',
-                            d2d_rect(pad_f + sf(4.0), yf, pad_f + handle_w, yf + hf),
+                            d2d_rect(hl, yf, hr, yf + hf),
                             sf(12.0),
                             if hovered { text_fg } else { muted_fg },
                         );
-                        // Tick box on the right: an empty rounded square, or a green
+                        // Tick box at inline-end: an empty rounded square, or a green
                         // one with a tick.
                         let box_sz = sf(18.0);
-                        let box_l = pad_f + content_wf - sf(CHECK_BOX_HIT_DIPS);
-                        let bx = box_l + (sf(CHECK_BOX_HIT_DIPS) - box_sz) * 0.5;
+                        let box_l = row_r - sf(CHECK_BOX_HIT_DIPS);
+                        let (c_box_l, _) = mspan(box_l, row_r);
+                        let bx = c_box_l + (sf(CHECK_BOX_HIT_DIPS) - box_sz) * 0.5;
                         let by = yf + (hf - box_sz) * 0.5;
                         if *done {
                             d2d.fill_rrect(bx, by, bx + box_sz, by + box_sz, sf(5.0), success);
@@ -2383,12 +2389,13 @@ impl FlyoutState<'_> {
                         // Delete button (`Cancel`), shown while the row is hovered,
                         // edited or focused.
                         let delete_l = box_l - sf(CHECK_DELETE_HIT_DIPS);
+                        let (dl, dr) = mspan(delete_l, box_l);
                         if row_hot || *active || focused_id == Some(*delete_id) {
                             if delete_hot {
                                 d2d.fill_rrect(
-                                    delete_l + sf(3.0),
+                                    dl + sf(3.0),
                                     yf + sf(6.0),
-                                    box_l - sf(3.0),
+                                    dr - sf(3.0),
                                     yf + hf - sf(6.0),
                                     sf(6.0),
                                     danger_bg,
@@ -2396,7 +2403,7 @@ impl FlyoutState<'_> {
                             }
                             d2d.draw_glyph(
                                 '\u{E711}',
-                                d2d_rect(delete_l, yf, box_l, yf + hf),
+                                d2d_rect(dl, yf, dr, yf + hf),
                                 sf(11.0),
                                 if delete_hot { danger_fg } else { muted_fg },
                             );
@@ -2405,11 +2412,12 @@ impl FlyoutState<'_> {
                         // centered in the row.
                         let line_h = sf(CHECK_LINE_DIPS);
                         let text_l = pad_f + sf(CHECK_HANDLE_DIPS);
+                        let (tl, tr) = mspan(text_l, delete_l);
                         let lines = check_row_wrapped_lines(text, dpi, content_w);
                         let text_top = yf + ((hf - lines as f32 * line_h) * 0.5).max(0.0);
                         d2d.draw_wrapped_text(
                             text,
-                            d2d_rect(text_l, text_top, delete_l, yf + hf),
+                            d2d_rect(tl, text_top, tr, yf + hf),
                             sf(CHECK_TEXT_DIPS),
                             if *active {
                                 DWRITE_FONT_WEIGHT_SEMI_BOLD
@@ -3309,7 +3317,7 @@ impl FlyoutState<'_> {
                             let bat_r = pad_f + content_wf - sf(28.0);
                             let bat_l = bat_r - sf(46.0);
                             d2d.draw_text(
-                                &loc::t_fmt("Percent", &[&percent.to_string()]),
+                                &loc::t(loc::Key::Percent.args(&[&percent.to_string()])),
                                 d2d_rect(bat_l, yf + sf(18.0), bat_r, yf + sf(36.0)),
                                 sf(12.6),
                                 DWRITE_FONT_WEIGHT_MEDIUM,

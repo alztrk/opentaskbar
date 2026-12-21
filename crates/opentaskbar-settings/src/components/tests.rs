@@ -170,7 +170,10 @@ fn search_debounce_settles_before_reusing_the_filter() {
 #[test]
 fn no_results_uses_the_shared_search_no_results_key() {
     let message = no_results_message();
-    assert_eq!(&message[..], super::loc::t("SearchNoResults"));
+    assert_eq!(
+        &message[..],
+        super::loc::t(super::loc::Key::SearchNoResults)
+    );
     assert_ne!(message.len(), 0);
 }
 

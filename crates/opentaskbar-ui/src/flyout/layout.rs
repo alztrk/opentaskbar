@@ -851,7 +851,7 @@ pub fn is_single_pua_glyph(s: &str) -> Option<char> {
 }
 
 pub fn is_audio_input_label(label: &str) -> bool {
-    label == loc::t("AudioInput") || label.eq_ignore_ascii_case("input")
+    label == loc::t(loc::Key::AudioInput) || label.eq_ignore_ascii_case("input")
 }
 
 /// Column count and per-tile width for `ToggleGrid`/`IconToggleGrid`.
@@ -2278,18 +2278,16 @@ pub fn layout_flyout(spec: &FlyoutSpec, width_px: i32, dpi: f32) -> (i32, i32, V
                 let right = pad + content_w;
                 let box_l = right - s(CHECK_BOX_HIT_DIPS);
                 let delete_l = box_l - s(CHECK_DELETE_HIT_DIPS);
-                targets.push(HitTarget::click(
-                    *check_id,
-                    rect_i32(box_l, y, right, y + h),
-                ));
-                targets.push(HitTarget::click(
-                    *delete_id,
-                    rect_i32(delete_l, y, box_l, y + h),
-                ));
+                let dir = crate::direction::direction();
+                let (cl, cr) = crate::direction::mirror_span_i32(dir, pad, right, box_l, right);
+                let (dl, dr) = crate::direction::mirror_span_i32(dir, pad, right, delete_l, box_l);
+                let (rl, rr) = crate::direction::mirror_span_i32(dir, pad, right, pad, delete_l);
+                targets.push(HitTarget::click(*check_id, rect_i32(cl, y, cr, y + h)));
+                targets.push(HitTarget::click(*delete_id, rect_i32(dl, y, dr, y + h)));
                 targets.push(HitTarget::reorderable(
                     *id,
                     *group,
-                    rect_i32(pad, y, delete_l, y + h),
+                    rect_i32(rl, y, rr, y + h),
                 ));
                 y += h + s(4.0);
             }

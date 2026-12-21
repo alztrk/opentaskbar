@@ -192,13 +192,8 @@ pub fn plural_category_full(locale: &str, i: u64, v: u32, f: u64, e: u32) -> Plu
     }
 }
 
-/// Resolves a pluralized key family (`<Base><Category>`) with CLDR-consistent
-/// fallback: exact category -> `Other` -> `Many` -> `One`, then formats `{0}`
-/// with the locale-aware integer representation.
-///
-/// Uses a stack buffer for candidate keys up to 160 bytes so common lookups avoid
-/// intermediate heap allocations.
-pub fn t_plural_culture(culture: &str, base_key: &str, count: i64) -> String {
+/// Internal pluralized lookup helper used by `t(key.count(n))`.
+pub(crate) fn t_plural_culture_internal(culture: &str, base_key: &str, count: i64) -> String {
     let category = plural_category(culture, count);
     let candidates = [category.suffix(), "Other", "Many", "One"];
     let mut template: Option<&'static str> = None;
@@ -230,11 +225,6 @@ pub fn t_plural_culture(culture: &str, base_key: &str, count: i64) -> String {
     let isolate = i18n::direction_for(culture).is_rtl();
     i18n::substitute_placeholders_into(&mut out, tpl, &[count_str.as_str()], isolate);
     out
-}
-
-/// Pluralized lookup using the active UI language.
-pub fn t_plural(base_key: &str, count: i64) -> String {
-    t_plural_culture(i18n::language(), base_key, count)
 }
 
 /// Number formatting separators for a locale.
@@ -487,6 +477,182 @@ pub fn format_duration_short(locale: &str, total_seconds: u64) -> String {
 /// Locale-aware battery readout (`85%` / `%85` / `85 %`).
 pub fn format_battery_percent(locale: &str, percent: u8) -> String {
     format_percent(locale, f64::from(percent.min(100)), 0)
+}
+
+// ---------------------------------------------------------------------------
+// Native Windows NLS formatting (`Win32_Globalization`, explicit app locale)
+// ---------------------------------------------------------------------------
+
+#[cfg(windows)]
+fn locale_to_utf16_stack(locale: &str, buf: &mut [u16; 86]) -> Option<*const u16> {
+    let trimmed = locale.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut len = 0usize;
+    for unit in trimmed.encode_utf16() {
+        if len + 1 >= buf.len() {
+            return None;
+        }
+        buf[len] = unit;
+        len += 1;
+    }
+    buf[len] = 0;
+    Some(buf.as_ptr())
+}
+
+/// Queries a Windows NLS string property for the explicit app `locale` via
+/// `GetLocaleInfoEx` (never conflating it with the OS user locale).
+#[cfg(windows)]
+pub fn locale_info_native(locale: &str, lctype: u32) -> Option<String> {
+    use windows_sys::Win32::Globalization::GetLocaleInfoEx;
+    let mut name_buf = [0u16; 86];
+    let locale_ptr = locale_to_utf16_stack(locale, &mut name_buf)?;
+    let mut out_buf = [0u16; 128];
+    // SAFETY: `locale_ptr` is NUL-terminated and lives for this call; `out_buf`
+    // has length `out_buf.len()` UTF-16 code units.
+    let written = unsafe {
+        GetLocaleInfoEx(
+            locale_ptr,
+            lctype,
+            out_buf.as_mut_ptr(),
+            out_buf.len() as i32,
+        )
+    };
+    if written > 1 {
+        Some(String::from_utf16_lossy(&out_buf[..(written as usize - 1)]))
+    } else {
+        None
+    }
+}
+
+/// Formats a calendar date using Windows `GetDateFormatEx` for the explicit app
+/// `locale` (returns `None` on non-Windows or invalid locale/date).
+#[cfg(windows)]
+pub fn format_date_native(
+    locale: &str,
+    year: u16,
+    month: u16,
+    day: u16,
+    long_format: bool,
+) -> Option<String> {
+    use windows_sys::Win32::Foundation::SYSTEMTIME;
+    use windows_sys::Win32::Globalization::{DATE_LONGDATE, DATE_SHORTDATE, GetDateFormatEx};
+    let mut name_buf = [0u16; 86];
+    let locale_ptr = locale_to_utf16_stack(locale, &mut name_buf)?;
+    let st = SYSTEMTIME {
+        wYear: year,
+        wMonth: month,
+        wDayOfWeek: 0,
+        wDay: day,
+        wHour: 0,
+        wMinute: 0,
+        wSecond: 0,
+        wMilliseconds: 0,
+    };
+    let flags = if long_format {
+        DATE_LONGDATE
+    } else {
+        DATE_SHORTDATE
+    };
+    let mut out_buf = [0u16; 128];
+    // SAFETY: all pointers are valid and NUL-terminated/bounded for this call.
+    let written = unsafe {
+        GetDateFormatEx(
+            locale_ptr,
+            flags,
+            &raw const st,
+            std::ptr::null(),
+            out_buf.as_mut_ptr(),
+            out_buf.len() as i32,
+            std::ptr::null(),
+        )
+    };
+    if written > 1 {
+        Some(String::from_utf16_lossy(&out_buf[..(written as usize - 1)]))
+    } else {
+        None
+    }
+}
+
+/// Formats a wall-clock time using Windows `GetTimeFormatEx` for the explicit
+/// app `locale`.
+#[cfg(windows)]
+pub fn format_time_native(
+    locale: &str,
+    hour: u16,
+    minute: u16,
+    second: u16,
+    include_seconds: bool,
+) -> Option<String> {
+    use windows_sys::Win32::Foundation::SYSTEMTIME;
+    use windows_sys::Win32::Globalization::{GetTimeFormatEx, TIME_NOSECONDS};
+    let mut name_buf = [0u16; 86];
+    let locale_ptr = locale_to_utf16_stack(locale, &mut name_buf)?;
+    let st = SYSTEMTIME {
+        wYear: 2026,
+        wMonth: 1,
+        wDayOfWeek: 0,
+        wDay: 1,
+        wHour: hour,
+        wMinute: minute,
+        wSecond: second,
+        wMilliseconds: 0,
+    };
+    let flags = if include_seconds { 0 } else { TIME_NOSECONDS };
+    let mut out_buf = [0u16; 128];
+    // SAFETY: all pointers are valid and bounded for the duration of the call.
+    let written = unsafe {
+        GetTimeFormatEx(
+            locale_ptr,
+            flags,
+            &raw const st,
+            std::ptr::null(),
+            out_buf.as_mut_ptr(),
+            out_buf.len() as i32,
+        )
+    };
+    if written > 1 {
+        Some(String::from_utf16_lossy(&out_buf[..(written as usize - 1)]))
+    } else {
+        None
+    }
+}
+
+/// Formats an ASCII decimal number string (e.g. `"1234567.89"`) using Windows
+/// `GetNumberFormatEx` for the explicit app `locale`.
+#[cfg(windows)]
+pub fn format_number_native(locale: &str, raw_ascii_number: &str) -> Option<String> {
+    use windows_sys::Win32::Globalization::GetNumberFormatEx;
+    let mut name_buf = [0u16; 86];
+    let locale_ptr = locale_to_utf16_stack(locale, &mut name_buf)?;
+    let mut num_buf = [0u16; 64];
+    let mut len = 0usize;
+    for b in raw_ascii_number.bytes() {
+        if !matches!(b, b'0'..=b'9' | b'.' | b'-') || len + 1 >= num_buf.len() {
+            return None;
+        }
+        num_buf[len] = u16::from(b);
+        len += 1;
+    }
+    num_buf[len] = 0;
+    let mut out_buf = [0u16; 128];
+    // SAFETY: both input pointers are NUL-terminated and out_buf has explicit capacity.
+    let written = unsafe {
+        GetNumberFormatEx(
+            locale_ptr,
+            0,
+            num_buf.as_ptr(),
+            std::ptr::null(),
+            out_buf.as_mut_ptr(),
+            out_buf.len() as i32,
+        )
+    };
+    if written > 1 {
+        Some(String::from_utf16_lossy(&out_buf[..(written as usize - 1)]))
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]

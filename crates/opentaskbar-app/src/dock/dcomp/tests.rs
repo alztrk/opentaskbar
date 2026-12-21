@@ -85,7 +85,9 @@ fn details_lines_scale_ai_dual_percentages_and_localize_quicksettings() {
     assert!(
         missing.details_lines()[0]
             .1
-            .contains(&opentaskbar_core::i18n::t("SystemDataUnavailable"))
+            .contains(opentaskbar_core::i18n::t(
+                opentaskbar_core::i18n::Key::SystemDataUnavailable
+            ))
     );
 
     let qs = WidgetChipSpec::QuickSettings {

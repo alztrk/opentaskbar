@@ -459,7 +459,7 @@ fn stats_flyout_top_processes_show_cpu_share_next_to_memory() {
         .expect("worker row present");
     assert_eq!(
         busy.cpu.as_deref(),
-        Some(loc::t_fmt("Percent", &[&telemetry::culture_number(12.4, 1)]).as_str()),
+        Some(loc::t(loc::Key::Percent.args(&[&telemetry::culture_number(12.4, 1)])).as_str()),
         "CPU share shown in its column: {busy:?}"
     );
     let idle = rows
@@ -468,7 +468,9 @@ fn stats_flyout_top_processes_show_cpu_share_next_to_memory() {
         .expect("idle row present");
     assert_eq!(
         idle.cpu,
-        Some(loc::t_fmt("Percent", &[&telemetry::culture_number(0.2, 1)]))
+        Some(loc::t(
+            loc::Key::Percent.args(&[&telemetry::culture_number(0.2, 1)])
+        ))
     );
     let fresh = rows
         .iter()
@@ -518,17 +520,14 @@ fn stats_flyout_top_processes_show_cpu_share_next_to_memory() {
             _ => None,
         })
         .expect("process table present");
-    assert_eq!(
-        gpu_header.as_deref(),
-        Some(loc::t("StatsGpuShort").as_str())
-    );
+    assert_eq!(gpu_header.as_deref(), Some(loc::t(loc::Key::StatsGpuShort)));
     let busy = rows
         .iter()
         .find(|row| row.label == "worker")
         .expect("worker row present");
     assert_eq!(
         busy.gpu.as_deref(),
-        Some(loc::t_fmt("Percent", &[&telemetry::culture_number(31.5, 1)]).as_str())
+        Some(loc::t(loc::Key::Percent.args(&[&telemetry::culture_number(31.5, 1)])).as_str())
     );
     assert_eq!(rows.first().map(|row| row.label.as_str()), Some("worker"));
 }
@@ -549,25 +548,25 @@ fn stats_tooltip_lists_metrics_vertically() {
     assert_eq!(lines.len(), 4, "{tooltip}");
     assert_eq!(
         lines[0],
-        format!("{} {}", loc::t("StatsUptime"), runtime.stats_uptime)
+        format!("{} {}", loc::t(loc::Key::StatsUptime), runtime.stats_uptime)
     );
     assert_eq!(
         lines[1],
         format!(
             "{} {}",
-            loc::t("StatsCpuShort"),
-            loc::t_fmt("Percent", &["12"])
+            loc::t(loc::Key::StatsCpuShort),
+            loc::t(loc::Key::Percent.args(&["12"]))
         )
     );
     assert_eq!(
         lines[2],
         format!(
             "{} {}",
-            loc::t("StatsRamShort"),
-            loc::t_fmt("Percent", &["34"])
+            loc::t(loc::Key::StatsRamShort),
+            loc::t(loc::Key::Percent.args(&["34"]))
         )
     );
-    assert_eq!(lines[3], loc::t_fmt("StatsGpuTooltip", &["56"]));
+    assert_eq!(lines[3], loc::t(loc::Key::StatsGpuTooltip.args(&["56"])));
 
     // Without a validated GPU meter the GPU line disappears entirely.
     runtime.gpu_samples = 0;
@@ -728,12 +727,12 @@ fn wireless_pnp_fallback_respects_disabled_vendors_and_ignores() {
 #[test]
 fn wireless_stale_label_formats_percent_and_name_without_double_percent() {
     let pct = format_percent(75);
-    let stale_pct = loc::t_fmt("WirelessBatteryStale", &[&pct]);
+    let stale_pct = loc::t(loc::Key::WirelessBatteryStale.args(&[&pct]));
     assert!(stale_pct.contains("75"));
     assert!(stale_pct.contains('%'));
     assert!(!stale_pct.contains("%%"));
 
-    let stale_name = loc::t_fmt("WirelessBatteryStale", &["AirPods Pro"]);
+    let stale_name = loc::t(loc::Key::WirelessBatteryStale.args(&["AirPods Pro"]));
     assert!(stale_name.contains("AirPods Pro"));
     assert!(!stale_name.contains('%'));
 }
@@ -820,12 +819,12 @@ fn live_spec_rebuilds_clock_and_stats_from_current_state() {
             .iter()
             .any(|b| matches!(b, FlyoutBlock::InteractiveAreaPlot { .. }))
     );
-    let availability_note = loc::t("StatsAvailabilityNote");
+    let availability_note = loc::t(loc::Key::StatsAvailabilityNote);
     assert!(
         !stats
             .blocks
             .iter()
-            .any(|b| matches!(b, FlyoutBlock::Note(note) if note == &availability_note))
+            .any(|b| matches!(b, FlyoutBlock::Note(note) if note == availability_note))
     );
     let stopwatch = runtime.live_spec("stopwatch", &settings, true);
     assert_ne!(stopwatch.blocks, [] as [FlyoutBlock; 0]);
@@ -999,14 +998,14 @@ fn stopped_stopwatch_centiseconds_do_not_drift() {
 fn stopwatch_flyout_spec_tracks_state_buttons_and_laps() {
     use opentaskbar_ui::flyout::live_tick_ms_for_spec;
 
-    fn buttons(spec: &FlyoutSpec) -> Vec<(u32, String, bool)> {
+    fn buttons(spec: &FlyoutSpec) -> Vec<(u32, &str, bool)> {
         spec.blocks
             .iter()
             .find_map(|block| match block {
                 FlyoutBlock::ButtonBar(buttons) => Some(
                     buttons
                         .iter()
-                        .map(|button| (button.id, button.label.clone(), button.primary))
+                        .map(|button| (button.id, button.label.as_ref(), button.primary))
                         .collect(),
                 ),
                 _ => None,
@@ -1026,9 +1025,9 @@ fn stopwatch_flyout_spec_tracks_state_buttons_and_laps() {
     assert_eq!(
         buttons(&idle),
         vec![
-            (1, loc::t("TimedWidgetStart"), true),
-            (3, loc::t("StopwatchLap"), false),
-            (2, loc::t("Reset"), false),
+            (1, loc::t(loc::Key::TimedWidgetStart), true),
+            (3, loc::t(loc::Key::StopwatchLap), false),
+            (2, loc::t(loc::Key::Reset), false),
         ]
     );
     assert!(
@@ -1050,7 +1049,10 @@ fn stopwatch_flyout_spec_tracks_state_buttons_and_laps() {
         block,
         FlyoutBlock::StopwatchHero { whole, elapsed_cs: 7509, .. } if whole == "01:15"
     )));
-    assert_eq!(buttons(&running)[0], (1, loc::t("TimedWidgetPause"), true));
+    assert_eq!(
+        buttons(&running)[0],
+        (1, loc::t(loc::Key::TimedWidgetPause), true)
+    );
     let lap_rows = running
         .blocks
         .iter()
@@ -1076,7 +1078,10 @@ fn stopwatch_flyout_spec_tracks_state_buttons_and_laps() {
     runtime.stopwatch_running = false;
     let paused = runtime.build_stopwatch_spec(true);
     assert_eq!(paused.atmosphere, None);
-    assert_eq!(buttons(&paused)[0], (1, loc::t("TimedWidgetResume"), true));
+    assert_eq!(
+        buttons(&paused)[0],
+        (1, loc::t(loc::Key::TimedWidgetResume), true)
+    );
     assert_eq!(live_tick_ms_for_spec(&paused), None);
 }
 
@@ -1193,12 +1198,12 @@ fn quick_settings_tooltips_follow_the_six_chip_zones() {
     };
     let settings = DockSettings::default();
     let tip = |zone: u8| runtime.build_hover_tooltip("quicksettings", Some(zone), &settings);
-    assert!(tip(0).starts_with(&loc::t_fmt("RadioWifiStatus", &[""])));
-    assert_eq!(tip(1), loc::t("QuickAvailableNetworks"));
-    assert!(tip(2).starts_with(&loc::t_fmt("RadioBluetoothStatus", &[""])));
-    assert_eq!(tip(3), loc::t("BluetoothDevices"));
-    assert!(tip(4).starts_with(&loc::t_fmt("NightLightStatus", &[""])));
-    assert_eq!(tip(5), loc::t("QuickSettingsPanel"));
+    assert!(tip(0).starts_with(&loc::t(loc::Key::RadioWifiStatus.args(&[""]))));
+    assert_eq!(tip(1), loc::t(loc::Key::QuickAvailableNetworks));
+    assert!(tip(2).starts_with(&loc::t(loc::Key::RadioBluetoothStatus.args(&[""]))));
+    assert_eq!(tip(3), loc::t(loc::Key::BluetoothDevices));
+    assert!(tip(4).starts_with(&loc::t(loc::Key::NightLightStatus.args(&[""]))));
+    assert_eq!(tip(5), loc::t(loc::Key::QuickSettingsPanel));
 }
 
 #[test]
@@ -1508,7 +1513,10 @@ fn network_chip_uses_shared_scale_and_preserves_zero() {
     };
     assert_eq!(down_history, vec![0.0, 1.0]);
     assert_eq!(up_history, vec![0.5, 0.0]);
-    assert_eq!(network_speed_text(None), loc::t("SystemDataUnavailable"));
+    assert_eq!(
+        network_speed_text(None),
+        loc::t(loc::Key::SystemDataUnavailable)
+    );
     assert_eq!(network_speed_text(Some(0)), telemetry::format_speed(0));
 }
 
@@ -1642,7 +1650,7 @@ fn screenshot_chip_tooltips_match_dispatched_capture_modes() {
     }
     assert_eq!(
         runtime.hover_tooltip("screenshot", None, &settings),
-        loc::t("WidgetScreenshot")
+        loc::t(loc::Key::WidgetScreenshot)
     );
 }
 
@@ -3060,7 +3068,7 @@ fn twitch_island_detail_shows_live_and_follower_stats_and_actions() {
     let actions: Vec<(&str, &str)> = spec
         .actions
         .iter()
-        .map(|a| (a.id.as_str(), a.label.as_str()))
+        .map(|a| (a.id.as_str(), a.label.as_ref()))
         .collect();
     assert_eq!(actions, vec![("open", "twitch.tv/elraenn")]);
     let live = spec.live.as_ref().expect("twitch live card");
@@ -3388,10 +3396,10 @@ fn brightness_chip_widths_tooltips_flyout_and_wheel_work_deterministically() {
     // Hover tooltip reflects display count and linked suffix
     let tip_unlinked = runtime.build_hover_tooltip("brightness", None, &settings);
     assert!(tip_unlinked.contains("60%"));
-    assert!(!tip_unlinked.contains(&loc::t("BrightnessLinked")));
+    assert!(!tip_unlinked.contains(loc::t(loc::Key::BrightnessLinked)));
     settings.set_brightness_unison(true);
     let tip_linked = runtime.build_hover_tooltip("brightness", None, &settings);
-    assert!(tip_linked.contains(&loc::t("BrightnessLinked")));
+    assert!(tip_linked.contains(loc::t(loc::Key::BrightnessLinked)));
 
     // Wheel step on Monitor 2 in unison moves both supported monitors together (+5%)
     let pct = runtime.adjust_brightness_wheel(120, Some(r"\\.\DISPLAY2"), &settings);
@@ -3943,7 +3951,7 @@ fn kick_chip_and_single_channel_hero_show_viewers_or_followers() {
     assert_eq!(island.actions[0].label, "kick.com/elraenn");
     let live = island.live.as_ref().expect("kick live card");
     assert!(!live.active);
-    assert_eq!(live.meta, loc::t("KickOfflineSection"));
+    assert_eq!(live.meta, loc::t(loc::Key::KickOfflineSection));
 }
 
 #[test]
@@ -4289,7 +4297,7 @@ fn period_progress_display_modes_reach_dock_chips_and_island_pills() {
             );
             let tooltip = runtime.build_hover_tooltip(id, None, &settings);
             assert!(
-                tooltip.contains(&loc::t(unit_key)),
+                tooltip.contains(loc::t(unit_key)),
                 "{id} tooltip should preserve {unit_key}: {tooltip}"
             );
         }
@@ -4389,7 +4397,10 @@ fn storage_flyout_includes_explorer_and_disk_cleanup_button_bars() {
     assert_eq!(button_bars.len(), 1);
     assert_eq!(button_bars[0].len(), 1);
     assert_eq!(button_bars[0][0].id, STORAGE_TOGGLE_CLEANUP);
-    assert_eq!(button_bars[0][0].label, loc::t("StorageDiskCleanup"));
+    assert_eq!(
+        button_bars[0][0].label,
+        loc::t(loc::Key::StorageDiskCleanup)
+    );
     assert!(!button_bars[0][0].primary);
     assert!(button_bars[0][0].full_width);
     assert_eq!(button_bars[0][0].glyph, Some(0xEA99));
@@ -4402,8 +4413,8 @@ fn storage_island_card_includes_explorer_and_disk_cleanup_actions() {
     let spec = runtime.island_detail_spec("storage", &settings);
     let action_ids: Vec<&str> = spec.actions.iter().map(|a| a.id.as_str()).collect();
     assert_eq!(action_ids, vec!["explorer", "disk_cleanup"]);
-    assert_eq!(spec.actions[0].label, loc::t("OpenFileExplorer"));
-    assert_eq!(spec.actions[1].label, loc::t("StorageDiskCleanup"));
+    assert_eq!(spec.actions[0].label, loc::t(loc::Key::OpenFileExplorer));
+    assert_eq!(spec.actions[1].label, loc::t(loc::Key::StorageDiskCleanup));
 }
 
 #[test]
@@ -4974,7 +4985,7 @@ fn dump_lead_d_flyout_pngs_when_requested() {
             FlyoutBlock::GalleryHeader {
                 glyph: 0xE765,
                 glyph_color: (96, 165, 250),
-                title: loc::t("WidgetKeyboardLayout"),
+                title: loc::t(loc::Key::WidgetKeyboardLayout).to_owned(),
                 right_caption: None,
             },
             FlyoutBlock::ActionRow {
@@ -5191,7 +5202,7 @@ fn stock_flyout_follows_the_design_without_a_day_range_row() {
         ));
         assert!(!spec.blocks.iter().any(|block| matches!(
             block,
-            FlyoutBlock::StatRow { label, .. } if label == &loc::t("StockDayRange")
+            FlyoutBlock::StatRow { label, .. } if label == loc::t(loc::Key::StockDayRange)
         )));
     }
 }
@@ -5256,11 +5267,11 @@ fn github_repo_header_omits_sentence_status_and_wraps_it_in_note() {
             title,
             right_caption: None,
             ..
-        } if title == &loc::t("WidgetGitHubActivity")
+        } if title == loc::t(loc::Key::WidgetGitHubActivity)
     )));
     assert!(spec.blocks.iter().any(|block| matches!(
         block,
-        FlyoutBlock::Note(text) if text == &loc::t("GitHubActivityAvailable")
+        FlyoutBlock::Note(text) if text == loc::t(loc::Key::GitHubActivityAvailable)
     )));
 }
 

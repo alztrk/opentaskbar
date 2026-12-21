@@ -1257,12 +1257,16 @@ pub fn start_background_watcher() {
                         ));
                     }
                     if last_notified_tag.as_deref() != Some(release.tag.as_str()) {
-                        let title = opentaskbar_core::i18n::t("UpdateAvailableTitle");
-                        let body =
-                            opentaskbar_core::i18n::t_fmt("UpdateToastBody", &[&release.version]);
-                        let action =
-                            opentaskbar_core::i18n::t_fmt("UpdateDownload", &[&release.version]);
-                        crate::toast::show_update_toast(&title, &body, &action, &release.url);
+                        let title = opentaskbar_core::i18n::t(
+                            opentaskbar_core::i18n::Key::UpdateAvailableTitle,
+                        );
+                        let body = opentaskbar_core::i18n::t(
+                            opentaskbar_core::i18n::Key::UpdateToastBody.args(&[&release.version]),
+                        );
+                        let action = opentaskbar_core::i18n::t(
+                            opentaskbar_core::i18n::Key::UpdateDownload.args(&[&release.version]),
+                        );
+                        crate::toast::show_update_toast(title, &body, &action, &release.url);
                         last_notified_tag = Some(release.tag);
                     }
                 }

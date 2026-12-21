@@ -33,9 +33,9 @@ impl CustomWidgetAction {
 
     fn label(self) -> String {
         match self {
-            Self::OpenFolder => loc::t("OpenFolder"),
-            Self::Edit => loc::t("Edit"),
-            Self::Remove => loc::t("WidgetRemove"),
+            Self::OpenFolder => loc::t(loc::Key::OpenFolder).to_owned(),
+            Self::Edit => loc::t(loc::Key::Edit).to_owned(),
+            Self::Remove => loc::t(loc::Key::WidgetRemove).to_owned(),
         }
     }
 
@@ -48,9 +48,9 @@ impl CustomWidgetAction {
 
     fn error_message(self) -> String {
         match self {
-            Self::OpenFolder => loc::t("ErrorWidgetOpenFolder"),
-            Self::Edit => loc::t("ErrorWidgetOpenEditor"),
-            Self::Remove => loc::t("ErrorWidgetRemove"),
+            Self::OpenFolder => loc::t(loc::Key::ErrorWidgetOpenFolder).to_owned(),
+            Self::Edit => loc::t(loc::Key::ErrorWidgetOpenEditor).to_owned(),
+            Self::Remove => loc::t(loc::Key::ErrorWidgetRemove).to_owned(),
         }
     }
 
@@ -241,7 +241,7 @@ impl SettingsView {
                 row = row.child(compact_card_button(
                     SharedString::from(format!("wapprove-{wid}")),
                     t,
-                    loc::t("WidgetApprove"),
+                    loc::t(loc::Key::WidgetApprove),
                     ButtonVariant::Primary,
                     cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -308,7 +308,7 @@ impl SettingsView {
                 SharedString::from(format!("wicon-{wid}")),
                 t,
                 Some("\u{E91B}"),
-                loc::t("ThemeSectionIcons"),
+                loc::t(loc::Key::ThemeSectionIcons),
                 false,
                 cx.listener(move |_this, _, _, cx| {
                     cx.stop_propagation();
@@ -318,8 +318,8 @@ impl SettingsView {
                         cx,
                         move || {
                             opentaskbar_ui::prompt::open_file(
-                                &loc::t("ChooseWidgetIcon"),
-                                &loc::t("WidgetIconFilterName"),
+                                loc::t(loc::Key::ChooseWidgetIcon),
+                                loc::t(loc::Key::WidgetIconFilterName),
                                 "*.png",
                             )
                         },
@@ -354,9 +354,9 @@ impl SettingsView {
         let is_action_error = action_error.is_some();
         let status = action_error.or_else(|| {
             if widgets::custom_widgets::is_custom(wid) && !widgets_trusted {
-                Some(loc::t("SystemDataUnavailable"))
+                Some(loc::t(loc::Key::SystemDataUnavailable).to_owned())
             } else if !widgets::custom_widgets::is_approved(wid, &self.settings) {
-                Some(loc::t("ApprovalRequired"))
+                Some(loc::t(loc::Key::ApprovalRequired).to_owned())
             } else {
                 widgets::custom_widgets::error(wid)
             }
@@ -504,7 +504,7 @@ impl SettingsView {
                     div()
                         .text_color(rgba(t.text_secondary))
                         .text_size(px(fonts::scaled_size(11.0)))
-                        .child(loc::t("WidgetUnavailable")),
+                        .child(loc::t(loc::Key::WidgetUnavailable)),
                 )
             })
             .when(available || enabled, |row| {
@@ -677,7 +677,7 @@ mod custom_widget_action_tests {
         assert!(!ok);
         assert_eq!(
             errors.get("custom_demo").map(|(_, msg)| msg.as_str()),
-            Some(loc::t("ErrorWidgetOpenFolder").as_str())
+            Some(loc::t(loc::Key::ErrorWidgetOpenFolder))
         );
     }
 
@@ -703,7 +703,7 @@ mod custom_widget_action_tests {
         assert!(!ok);
         assert_eq!(
             errors.get("custom_demo").map(|(_, msg)| msg.as_str()),
-            Some(loc::t("ErrorWidgetOpenFolder").as_str())
+            Some(loc::t(loc::Key::ErrorWidgetOpenFolder))
         );
     }
 
@@ -754,7 +754,7 @@ mod custom_widget_action_tests {
         assert!(!ok);
         assert_eq!(
             errors.get("custom_demo").map(|(_, msg)| msg.as_str()),
-            Some(loc::t("ErrorWidgetOpenEditor").as_str())
+            Some(loc::t(loc::Key::ErrorWidgetOpenEditor))
         );
     }
 
@@ -782,7 +782,7 @@ mod custom_widget_action_tests {
         assert!(!ok);
         assert_eq!(
             errors.get("custom_demo").map(|(_, msg)| msg.as_str()),
-            Some(loc::t("ErrorWidgetOpenEditor").as_str())
+            Some(loc::t(loc::Key::ErrorWidgetOpenEditor))
         );
     }
 
@@ -843,7 +843,7 @@ mod custom_widget_action_tests {
         assert_eq!(reloads.load(Ordering::Relaxed), 0);
         assert_eq!(
             errors.get("custom_demo").map(|(_, msg)| msg.as_str()),
-            Some(loc::t("ErrorWidgetRemove").as_str())
+            Some(loc::t(loc::Key::ErrorWidgetRemove))
         );
     }
 
@@ -929,13 +929,16 @@ mod custom_widget_action_tests {
         let mut errors = HashMap::from([
             (
                 "custom_removed",
-                (Some("hash-v1".to_owned()), loc::t("ErrorWidgetRemove")),
+                (
+                    Some("hash-v1".to_owned()),
+                    loc::t(loc::Key::ErrorWidgetRemove).to_owned(),
+                ),
             ),
             (
                 "custom_kept",
                 (
                     Some("hash-keep".to_owned()),
-                    loc::t("ErrorWidgetOpenFolder"),
+                    loc::t(loc::Key::ErrorWidgetOpenFolder).to_owned(),
                 ),
             ),
         ]);
@@ -951,7 +954,10 @@ mod custom_widget_action_tests {
     fn prune_removes_error_when_widget_id_is_recreated_with_new_manifest_hash() {
         let mut errors = HashMap::from([(
             "custom_demo",
-            (Some("hash-v1".to_owned()), loc::t("ErrorWidgetRemove")),
+            (
+                Some("hash-v1".to_owned()),
+                loc::t(loc::Key::ErrorWidgetRemove).to_owned(),
+            ),
         )]);
         prune_stale_custom_widget_errors(&mut errors, |_| Some("hash-v2".to_owned()));
         assert!(!errors.contains_key("custom_demo"));
@@ -961,12 +967,15 @@ mod custom_widget_action_tests {
     fn prune_retains_error_while_same_widget_instance_is_present() {
         let mut errors = HashMap::from([(
             "custom_demo",
-            (Some("hash-v1".to_owned()), loc::t("ErrorWidgetOpenEditor")),
+            (
+                Some("hash-v1".to_owned()),
+                loc::t(loc::Key::ErrorWidgetOpenEditor).to_owned(),
+            ),
         )]);
         prune_stale_custom_widget_errors(&mut errors, |_| Some("hash-v1".to_owned()));
         assert_eq!(
             errors.get("custom_demo").map(|(_, msg)| msg.as_str()),
-            Some(loc::t("ErrorWidgetOpenEditor").as_str())
+            Some(loc::t(loc::Key::ErrorWidgetOpenEditor))
         );
     }
 }

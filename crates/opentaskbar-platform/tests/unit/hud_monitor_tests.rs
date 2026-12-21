@@ -78,7 +78,7 @@ fn volume_delta_emits_exact_event() {
         HudEvent {
             kind: HudKind::Volume,
             icon: ICON_VOLUME_MID,
-            title: opentaskbar_core::i18n::t("Volume"),
+            title: opentaskbar_core::i18n::t(opentaskbar_core::i18n::Key::Volume).to_owned(),
             subtitle: "60%".to_owned(),
             progress: Some(0.6),
             accent_rgb: None,
@@ -116,7 +116,7 @@ fn capslock_delta_emits_exact_event() {
         Some(HudEvent {
             kind: HudKind::CapsLock,
             icon: ICON_KEYBOARD,
-            title: opentaskbar_core::i18n::t("HudCapsLockOn"),
+            title: opentaskbar_core::i18n::t(opentaskbar_core::i18n::Key::HudCapsLockOn).to_owned(),
             subtitle: String::new(),
             progress: None,
             accent_rgb: Some(ACCENT_GREEN),
@@ -124,7 +124,10 @@ fn capslock_delta_emits_exact_event() {
         })
     );
     let off = tick(&mut monitor, flags, sample(false)).expect("caps off HUD");
-    assert_eq!(off.title, opentaskbar_core::i18n::t("HudCapsLockOff"));
+    assert_eq!(
+        off.title,
+        opentaskbar_core::i18n::t(opentaskbar_core::i18n::Key::HudCapsLockOff)
+    );
     assert_eq!(off.accent_rgb, None);
 }
 

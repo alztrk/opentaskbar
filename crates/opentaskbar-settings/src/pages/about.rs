@@ -13,13 +13,13 @@ impl SettingsView {
         let log_file = paths::rust_log_path().to_string_lossy().into_owned();
         vec![
             setting_section(
-                loc::t("Application"),
+                loc::t(loc::Key::Application),
                 vec![
                     self.setting_row(
                         Some("Version"),
                         t,
                         Some("\u{E946}"),
-                        loc::t("Version"),
+                        loc::t(loc::Key::Version),
                         None,
                         Badge::new(update::DISPLAY_VERSION)
                             .variant(BadgeVariant::Soft)
@@ -37,9 +37,9 @@ impl SettingsView {
                         Some("GitHubRepository"),
                         t,
                         Some("\u{E1D2}"),
-                        loc::t("GitHubRepository"),
-                        Some(loc::t("SettingDescGitHubRepository").into()),
-                        Button::with_id("btn-github", loc::t("OpenRepository"))
+                        loc::t(loc::Key::GitHubRepository),
+                        Some(loc::t(loc::Key::SettingDescGitHubRepository).into()),
+                        Button::with_id("btn-github", loc::t(loc::Key::OpenRepository))
                             .variant(PlainButtonVariant::Secondary)
                             .size(ButtonSize::Md)
                             .style_override(crate::plainui_theme::secondary_button_override(t))
@@ -52,9 +52,9 @@ impl SettingsView {
                         Some("PrivacyPolicy"),
                         t,
                         Some("\u{E72E}"),
-                        loc::t("PrivacyPolicy"),
+                        loc::t(loc::Key::PrivacyPolicy),
                         None,
-                        Button::with_id("btn-privacy-policy", loc::t("Open"))
+                        Button::with_id("btn-privacy-policy", loc::t(loc::Key::Open))
                             .variant(PlainButtonVariant::Secondary)
                             .size(ButtonSize::Md)
                             .style_override(crate::plainui_theme::secondary_button_override(t))
@@ -69,15 +69,15 @@ impl SettingsView {
                 ],
             ),
             setting_section(
-                loc::t("Diagnostics"),
+                loc::t(loc::Key::Diagnostics),
                 vec![
                     self.setting_row(
                         Some("DataFolder"),
                         t,
                         Some("\u{E8B7}"),
-                        loc::t("DataFolder"),
+                        loc::t(loc::Key::DataFolder),
                         None,
-                        Button::with_id("btn-open-data", loc::t("Open"))
+                        Button::with_id("btn-open-data", loc::t(loc::Key::Open))
                             .variant(PlainButtonVariant::Secondary)
                             .size(ButtonSize::Md)
                             .style_override(crate::plainui_theme::secondary_button_override(t))
@@ -88,9 +88,9 @@ impl SettingsView {
                         Some("OpenLogFile"),
                         t,
                         Some("\u{E9F5}"),
-                        loc::t("OpenLogFile"),
+                        loc::t(loc::Key::OpenLogFile),
                         None,
-                        Button::with_id("btn-open-log", loc::t("Open"))
+                        Button::with_id("btn-open-log", loc::t(loc::Key::Open))
                             .variant(PlainButtonVariant::Secondary)
                             .size(ButtonSize::Md)
                             .style_override(crate::plainui_theme::secondary_button_override(t))
@@ -101,12 +101,12 @@ impl SettingsView {
                         Some("WindowsTaskbar"),
                         t,
                         Some("\u{E777}"),
-                        loc::t("WindowsTaskbar"),
+                        loc::t(loc::Key::WindowsTaskbar),
                         None,
                         button(
                             "btn-restore-tb",
                             t,
-                            loc::t("RestoreWindowsTaskbar"),
+                            loc::t(loc::Key::RestoreWindowsTaskbar),
                             ButtonVariant::Warning,
                             |_, _, _| opentaskbar_shell::taskbar::restore_from_journal(),
                         ),

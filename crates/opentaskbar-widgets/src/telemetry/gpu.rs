@@ -233,7 +233,8 @@ impl PdhGpu {
                 // `>=` keeps an engine label even for an idle (0%) GPU, as the old flyout did.
                 if *value >= best {
                     best = *value;
-                    best_engine = engine.map_or_else(|| loc::t("GpuEngine"), str::to_owned);
+                    best_engine = engine
+                        .map_or_else(|| loc::t(loc::Key::GpuEngine).to_owned(), str::to_owned);
                 }
                 if let (Some(key), Some(engine)) = (gpu_engine_key(name), engine) {
                     let entry = by_engine.entry(key).or_insert((0.0, engine.to_owned()));
@@ -270,7 +271,7 @@ impl PdhGpu {
                 return None;
             }
             best = formatted.value.max(0.0);
-            best_engine = loc::t("GpuEngine");
+            loc::t(loc::Key::GpuEngine).clone_into(&mut best_engine);
         }
         Some((best, best_engine))
     }

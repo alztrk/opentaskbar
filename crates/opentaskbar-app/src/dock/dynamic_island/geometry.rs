@@ -3117,16 +3117,26 @@ pub fn quick_pill_layout(width: f32, height: f32) -> QuickPillLayout {
         (opacity_value.0 - 6.0).max(x + 24.0),
         cy + 12.0,
     );
+    let dir = opentaskbar_ui::direction::direction();
+    let mirror = |rect: DipRect| -> DipRect {
+        let (l, r) = opentaskbar_ui::direction::mirror_span(dir, 0.0, width, rect.0, rect.2);
+        (l, rect.1, r, rect.3)
+    };
+    let separator_x = if dir.is_rtl() {
+        width - separator_x
+    } else {
+        separator_x
+    };
     QuickPillLayout {
-        wifi,
-        wifi_more,
-        bluetooth,
-        bluetooth_more,
-        night_light,
-        do_not_disturb,
+        wifi: mirror(wifi),
+        wifi_more: mirror(wifi_more),
+        bluetooth: mirror(bluetooth),
+        bluetooth_more: mirror(bluetooth_more),
+        night_light: mirror(night_light),
+        do_not_disturb: mirror(do_not_disturb),
         separator_x,
-        opacity_icon,
-        opacity_track,
-        opacity_value,
+        opacity_icon: mirror(opacity_icon),
+        opacity_track: mirror(opacity_track),
+        opacity_value: mirror(opacity_value),
     }
 }

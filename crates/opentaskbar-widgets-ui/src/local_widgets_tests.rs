@@ -26,12 +26,12 @@ fn quick_notes_and_todo_specs_show_empty_state_without_sample_records() {
         quick_notes
             .blocks
             .iter()
-            .any(|block| matches!(block, FlyoutBlock::Note(text) if text == &opentaskbar_core::i18n::t("QuickNotesEmpty")))
+            .any(|block| matches!(block, FlyoutBlock::Note(text) if text == opentaskbar_core::i18n::t(opentaskbar_core::i18n::Key::QuickNotesEmpty)))
     );
     assert!(
         todo.blocks
             .iter()
-            .any(|block| matches!(block, FlyoutBlock::Note(text) if text == &opentaskbar_core::i18n::t("TodoEmpty")))
+            .any(|block| matches!(block, FlyoutBlock::Note(text) if text == opentaskbar_core::i18n::t(opentaskbar_core::i18n::Key::TodoEmpty)))
     );
     assert!(
         !quick_notes
@@ -201,7 +201,7 @@ fn file_drop_specs_use_only_saved_references_and_enforce_configured_limits() {
     let empty = file_drop_spec(&store, &FileDropView::default(), true);
     assert!(empty.blocks.iter().any(|block| matches!(
         block,
-        FlyoutBlock::DropZone { label, .. } if label == &opentaskbar_core::i18n::t("FileDropDropOrChoose")
+        FlyoutBlock::DropZone { label, .. } if label == opentaskbar_core::i18n::t(opentaskbar_core::i18n::Key::FileDropDropOrChoose)
     )));
     assert!(
         !empty
@@ -255,7 +255,7 @@ fn clipboard_history_requires_consent_and_filters_saved_entries() {
     assert!(paused.blocks.iter().any(|block| matches!(
         block,
         FlyoutBlock::Paragraph(text)
-            if text == &opentaskbar_core::i18n::t("ClipboardConsentQuestion")
+            if text == opentaskbar_core::i18n::t(opentaskbar_core::i18n::Key::ClipboardConsentQuestion)
     )));
     assert!(paused.blocks.iter().any(|block| matches!(
         block,
@@ -306,7 +306,7 @@ fn clipboard_history_requires_consent_and_filters_saved_entries() {
     assert!(confirm.blocks.iter().any(|block| matches!(
         block,
         FlyoutBlock::Note(text)
-            if text == &opentaskbar_core::i18n::t("ClipboardClearConfirm")
+            if text == opentaskbar_core::i18n::t(opentaskbar_core::i18n::Key::ClipboardClearConfirm)
     )));
     assert!(confirm.blocks.iter().any(|block| matches!(
         block,

@@ -120,6 +120,98 @@ fn english_catalog_covers_more_than_a_thousand_keys() {
 }
 
 #[test]
+fn unified_t_supports_typed_dynamic_batch_bundle_locale_and_cache() {
+    let _guard = LanguageGuard::new();
+    assert!(set_language("en-US"));
+
+    // Typed key -> &'static str (O(1), zero heap allocation).
+    let save: &'static str = t(Key::Save);
+    assert_eq!(save, "Save");
+
+    // Dynamic string key preserves borrowed lifetime on miss.
+    let missing = String::from("no.SuchKey");
+    assert_eq!(t(missing.as_str()), "no.SuchKey");
+
+    // Fixed-size batch resolves from one LocaleSnapshot.
+    let [b_save, b_cancel] = t([Key::Save, Key::Cancel]);
+    assert_eq!((b_save, b_cancel), ("Save", "Cancel"));
+
+    // Explicit locale override without mutating active locale.
+    assert_eq!(t(Key::Save.locale("tr-TR")), "Kaydet");
+    assert_eq!(language(), "en-US");
+
+    // Component translation bundle via macro.
+    crate::translation_bundle! {
+        struct DialogButtons {
+            save: Key::Save,
+            cancel: Key::Cancel,
+        }
+    }
+    let bundle = t(DialogButtons::BUNDLE);
+    assert_eq!((bundle.save, bundle.cancel), ("Save", "Cancel"));
+
+    // Component-local LocaleCache refreshes only on locale generation bump.
+    let mut cache: LocaleCache<DialogButtons> = LocaleCache::new();
+    let mut builds = 0usize;
+    let first = *cache.get_or_update(|_| {
+        builds += 1;
+        t(DialogButtons::BUNDLE)
+    });
+    assert_eq!(first.save, "Save");
+    assert_eq!(builds, 1);
+    let _ = cache.get_or_update(|_| {
+        builds += 1;
+        t(DialogButtons::BUNDLE)
+    });
+    assert_eq!(builds, 1);
+    assert!(set_language("tr-TR"));
+    let second = *cache.get_or_update(|_| {
+        builds += 1;
+        t(DialogButtons::BUNDLE)
+    });
+    assert_eq!(second.save, "Kaydet");
+    assert_eq!(builds, 2);
+}
+
+#[test]
+fn otl3_compiled_format_matches_runtime_parser_and_writes_into_buffer() {
+    let _guard = LanguageGuard::new();
+    assert!(set_language("en-US"));
+
+    let mut buf = String::new();
+    Key::WindowPickerPage.args(&["2", "5"]).write_into(&mut buf);
+    let expected = substitute_placeholders(t(Key::WindowPickerPage), &["2", "5"]);
+    assert_eq!(buf, expected);
+    assert_eq!(t(Key::WindowPickerPage.args(&["2", "5"])), expected);
+
+    // Check RTL isolation path on compiled bytecode.
+    assert!(set_language("ar"));
+    let ar_out = t(Key::WindowPickerPage.args(&["2", "5"]));
+    assert!(ar_out.contains('\u{2068}') && ar_out.contains('\u{2069}'));
+
+    // Check compiled format agrees across all 25 languages for WindowPickerPage.
+    for (tag, _) in LANGUAGES {
+        let compiled = t(Key::WindowPickerPage.locale(tag).args(&["3", "9"]));
+        let tpl = t(Key::WindowPickerPage.locale(tag));
+        let isolate = direction_for(tag).is_rtl();
+        let mut manual = String::new();
+        substitute_placeholders_into(&mut manual, tpl, &["3", "9"], isolate);
+        assert_eq!(compiled, manual, "mismatch for {tag}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn native_windows_nls_formatting_uses_explicit_locale() {
+    let d_us = crate::l10n_format::format_date_native("en-US", 2026, 12, 21, false);
+    let d_de = crate::l10n_format::format_date_native("de-DE", 2026, 12, 21, false);
+    assert!(d_us.is_some());
+    assert!(d_de.is_some());
+    let n_us = crate::l10n_format::format_number_native("en-US", "1234.5");
+    assert!(n_us.is_some());
+}
+
+#[test]
 fn fallback_goes_to_english_for_a_missing_key() {
     assert_eq!(
         tr("tr-TR", "DefinitelyMissingKey_12345"),

@@ -303,10 +303,7 @@ fn literal_keys(text: &str) -> Vec<String> {
     let mut keys = Vec::new();
     for prefix in [
         "loc::t(\"",
-        "loc::t_str(\"",
-        "loc::t_fmt(\"",
         "opentaskbar_core::i18n::t(\"",
-        "opentaskbar_core::i18n::t_str(\"",
         "t_or(\"",
         "localized_or(\"",
         "localized(\"",
@@ -324,6 +321,21 @@ fn literal_keys(text: &str) -> Vec<String> {
             } else {
                 break;
             }
+        }
+    }
+    // Also validate typed `Key::Variant` usages (unified V3 API).
+    for prefix in ["loc::Key::", "i18n::Key::", "opentaskbar_core::i18n::Key::"] {
+        let mut search = 0;
+        while let Some(index) = text[search..].find(prefix) {
+            let start = search + index + prefix.len();
+            let rest = &text[start..];
+            let end = rest
+                .find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+                .unwrap_or(rest.len());
+            if end > 0 {
+                keys.push(rest[..end].to_owned());
+            }
+            search = start + end;
         }
     }
     keys

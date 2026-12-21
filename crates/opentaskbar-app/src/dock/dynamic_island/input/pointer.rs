@@ -1275,7 +1275,7 @@ impl DynamicIslandWindow {
                         self.hwnd,
                         self.is_dark,
                         title,
-                        loc::t_str("StickyNoteNew"),
+                        loc::t(loc::Key::StickyNoteNew),
                         "",
                     )
                 };
@@ -1340,15 +1340,15 @@ impl DynamicIslandWindow {
             settings_ui::spawn_settings_window();
             return;
         };
-        let reset_label = loc::t("Reset");
-        let sound_label = loc::t_fmt("RadioSettings", &[&loc::t("LauncherSound")]);
-        let display_label = loc::t("DisplayOpenSettings");
-        let focus_label = loc::t("FocusMode");
+        let reset_label = loc::t(loc::Key::Reset);
+        let sound_label = loc::t(loc::Key::RadioSettings.args(&[loc::t(loc::Key::LauncherSound)]));
+        let display_label = loc::t(loc::Key::DisplayOpenSettings);
+        let focus_label = loc::t(loc::Key::FocusMode);
         let secondary_label = match registry::canonical_widget_id(&wid) {
-            "stopwatch" | "countdown" | "focus" => Some(reset_label.as_str()),
+            "stopwatch" | "countdown" | "focus" => Some(reset_label),
             "audio" => Some(sound_label.as_str()),
-            "brightness" => Some(display_label.as_str()),
-            "quicksettings" => Some(focus_label.as_str()),
+            "brightness" => Some(display_label),
+            "quicksettings" => Some(focus_label),
             _ => None,
         };
         let position = self

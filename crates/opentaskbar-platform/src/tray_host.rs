@@ -659,7 +659,7 @@ fn clean_title(raw: Option<&str>, path: &str) -> String {
         .and_then(|stem| stem.to_str())
         .filter(|stem| !stem.is_empty())
         .map(str::to_owned)
-        .unwrap_or_else(|| loc::t("TrayFallbackAppName"))
+        .unwrap_or_else(|| loc::t(loc::Key::TrayFallbackAppName).to_owned())
 }
 
 /// `NotifyIconSettings` kayıtlarından çalışan/çalışmayan tüm arka plan ikonlarını okur.

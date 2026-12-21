@@ -134,7 +134,7 @@ pub fn show_flyout_impl<'a>(
                     std::borrow::Cow::Borrowed("")
                 } else if spec.title.is_empty() {
                     // The icon grid has no heading; the window keeps its name.
-                    std::borrow::Cow::Borrowed(loc::t_str("TrayApps"))
+                    std::borrow::Cow::Borrowed(loc::t(loc::Key::TrayApps))
                 } else {
                     std::borrow::Cow::Borrowed(spec.title.as_str())
                 },

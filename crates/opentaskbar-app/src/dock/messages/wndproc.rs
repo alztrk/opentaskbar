@@ -1216,21 +1216,25 @@ unsafe extern "system" fn dock_wnd_proc(
                         if !state.close_window_with_genie(hwnd, pid, None)
                             && !tracker::close_window_verified(hwnd, pid)
                         {
-                            let error_message = opentaskbar_core::i18n::t("ErrorAppGracefulClose");
+                            let error_message = opentaskbar_core::i18n::t(
+                                opentaskbar_core::i18n::Key::ErrorAppGracefulClose,
+                            );
                             if std::thread::Builder::new()
                                 .name("genie-window-close".into())
                                 .spawn(move || {
                                     if !crate::platform::win32_helpers::close_window_via_uia(
                                         hwnd, pid,
                                     ) {
-                                        tray::show_action_error(0, &error_message);
+                                        tray::show_action_error(0, error_message);
                                     }
                                 })
                                 .is_err()
                             {
                                 tray::show_action_error(
                                     0,
-                                    &opentaskbar_core::i18n::t("ErrorAppGracefulClose"),
+                                    opentaskbar_core::i18n::t(
+                                        opentaskbar_core::i18n::Key::ErrorAppGracefulClose,
+                                    ),
                                 );
                             }
                         }
@@ -2025,15 +2029,16 @@ impl DockState {
                 "stockmarket" => "stockmarket",
                 _ => wid,
             };
-            let reset_label = loc::t("Reset");
-            let sound_label = loc::t_fmt("RadioSettings", &[&loc::t("LauncherSound")]);
-            let display_label = loc::t("DisplayOpenSettings");
-            let focus_label = loc::t("FocusMode");
+            let reset_label = loc::t(loc::Key::Reset);
+            let sound_label =
+                loc::t(loc::Key::RadioSettings.args(&[loc::t(loc::Key::LauncherSound)]));
+            let display_label = loc::t(loc::Key::DisplayOpenSettings);
+            let focus_label = loc::t(loc::Key::FocusMode);
             let secondary_label = match *wid {
-                "stopwatch" | "countdown" | "focus" => Some(reset_label.as_str()),
+                "stopwatch" | "countdown" | "focus" => Some(reset_label),
                 "audio" => Some(sound_label.as_str()),
-                "brightness" => Some(display_label.as_str()),
-                "quicksettings" => Some(focus_label.as_str()),
+                "brightness" => Some(display_label),
+                "quicksettings" => Some(focus_label),
                 _ => None,
             };
             let visible: Vec<String> = self
@@ -2331,8 +2336,8 @@ impl DockState {
                         && let Some(current) =
                             self.settings.app_groups.get(gidx).map(|g| g.name.clone())
                     {
-                        let title = loc::t_str("RenameGroup");
-                        let label = loc::t_str("GroupNamePrompt");
+                        let title = loc::t(loc::Key::RenameGroup);
+                        let label = loc::t(loc::Key::GroupNamePrompt);
                         // `ask_name` yields None for a blank entry, so an empty
                         // rename leaves the stored name untouched.
                         if let Some(name) = crate::ui::prompt::ask_name(
@@ -2350,7 +2355,10 @@ impl DockState {
                                 opentaskbar_core::log::error(format!(
                                     "Could not save app group name: {error}"
                                 ));
-                                tray::show_action_error(self.hwnd, loc::t_str("ErrorSaveAppGroup"));
+                                tray::show_action_error(
+                                    self.hwnd,
+                                    loc::t(loc::Key::ErrorSaveAppGroup),
+                                );
                             }
                             self.reload_settings_live();
                         }
@@ -2366,7 +2374,7 @@ impl DockState {
                             opentaskbar_core::log::error(format!(
                                 "Could not save app group ungroup: {error}"
                             ));
-                            tray::show_action_error(self.hwnd, loc::t_str("ErrorSaveAppGroup"));
+                            tray::show_action_error(self.hwnd, loc::t(loc::Key::ErrorSaveAppGroup));
                         }
                         self.reload_settings_live();
                     }
@@ -2456,8 +2464,8 @@ impl DockState {
                 }
             }
             ContextAction::SaveNewProfile => {
-                let title = loc::t_str("Profiles");
-                let label = loc::t_str("ProfileNamePrompt");
+                let title = loc::t(loc::Key::Profiles);
+                let label = loc::t(loc::Key::ProfileNamePrompt);
                 if let Some(name) =
                     crate::ui::prompt::ask_name(self.hwnd, self.is_dark, title, label, "")
                 {
@@ -2476,8 +2484,8 @@ impl DockState {
                 }
             }
             ContextAction::DeleteProfile { index, name } => {
-                let title = loc::t_str("ProfileDeleteConfirmTitle");
-                let message = loc::t_fmt("ProfileDeleteConfirmMessage", &[&name]);
+                let title = loc::t(loc::Key::ProfileDeleteConfirmTitle);
+                let message = loc::t(loc::Key::ProfileDeleteConfirmMessage.args(&[&name]));
                 let confirmed = crate::ui::prompt::confirm_replace(title, &message);
                 self.reassert_taskbar_hidden_after_modal();
                 if !confirmed {
@@ -2511,7 +2519,7 @@ impl DockState {
                                 opentaskbar_core::log::error(format!(
                                     "Could not delete profile: {error}"
                                 ));
-                                let _ = crate::platform::toast::show_info_toast(loc::t_str(
+                                let _ = crate::platform::toast::show_info_toast(loc::t(
                                     "ProfileDeleteFailed",
                                 ));
                                 // Reload even after a failed save so the menu and the dock

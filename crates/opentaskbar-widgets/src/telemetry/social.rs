@@ -739,10 +739,13 @@ pub fn test_social_connection(widget_id: &str, target_id: &str) -> (bool, String
     match widget_id {
         SOCIAL_YOUTUBE_ID => {
             if normalize_social_handle(target_id).is_none() {
-                return (false, loc::t("SocialStatusConfigure"));
+                return (false, loc::t(loc::Key::SocialStatusConfigure).to_owned());
             }
             let Some(key) = read_dpapi_secret(SOCIAL_YOUTUBE_SECRET_KEY) else {
-                return (false, loc::t("SocialStatusApiKeyRequired"));
+                return (
+                    false,
+                    loc::t(loc::Key::SocialStatusApiKeyRequired).to_owned(),
+                );
             };
             match fetch_youtube_stats(target_id, &key) {
                 Ok(stats) => {
@@ -753,15 +756,18 @@ pub fn test_social_connection(widget_id: &str, target_id: &str) -> (bool, String
                     };
                     (true, format!("{} · {count}", stats.title))
                 }
-                Err(err) => (false, loc::t(err.status_key())),
+                Err(err) => (false, loc::t(err.status_key()).to_owned()),
             }
         }
         SOCIAL_X_ID => {
             if normalize_social_handle(target_id).is_none() {
-                return (false, loc::t("SocialStatusConfigure"));
+                return (false, loc::t(loc::Key::SocialStatusConfigure).to_owned());
             }
             let Some(token) = read_dpapi_secret(SOCIAL_X_SECRET_KEY) else {
-                return (false, loc::t("SocialStatusApiKeyRequired"));
+                return (
+                    false,
+                    loc::t(loc::Key::SocialStatusApiKeyRequired).to_owned(),
+                );
             };
             match fetch_social_x_followers(target_id, &token) {
                 Ok(stats) => {
@@ -769,15 +775,18 @@ pub fn test_social_connection(widget_id: &str, target_id: &str) -> (bool, String
                         format_social_compact_count_for_locale(stats.followers, loc::language());
                     (true, format!("{} · {count}", stats.handle))
                 }
-                Err(err) => (false, loc::t(err.status_key())),
+                Err(err) => (false, loc::t(err.status_key()).to_owned()),
             }
         }
         SOCIAL_INSTAGRAM_ID => {
             if normalize_social_handle(target_id).is_none() {
-                return (false, loc::t("SocialStatusConfigure"));
+                return (false, loc::t(loc::Key::SocialStatusConfigure).to_owned());
             }
             let Some(token) = read_dpapi_secret(SOCIAL_INSTAGRAM_SECRET_KEY) else {
-                return (false, loc::t("SocialStatusApiKeyRequired"));
+                return (
+                    false,
+                    loc::t(loc::Key::SocialStatusApiKeyRequired).to_owned(),
+                );
             };
             match fetch_social_instagram_followers(target_id, &token) {
                 Ok(stats) => {
@@ -785,10 +794,10 @@ pub fn test_social_connection(widget_id: &str, target_id: &str) -> (bool, String
                         format_social_compact_count_for_locale(stats.followers, loc::language());
                     (true, format!("{} · {count}", stats.handle))
                 }
-                Err(err) => (false, loc::t(err.status_key())),
+                Err(err) => (false, loc::t(err.status_key()).to_owned()),
             }
         }
-        _ => (false, loc::t("SocialStatusUnavailable")),
+        _ => (false, loc::t(loc::Key::SocialStatusUnavailable).to_owned()),
     }
 }
 

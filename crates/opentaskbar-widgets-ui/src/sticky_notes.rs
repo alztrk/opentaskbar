@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use opentaskbar_core::i18n as loc;
+use opentaskbar_core::i18n::{self as loc, StrTranslationExt as _};
 use serde_json::{Value, json};
 
 use super::local_store::{self, JsonDocument, JsonFile};
@@ -553,12 +553,14 @@ impl NotesPanel {
                 blocks.push(FlyoutBlock::HeroHeader {
                     glyph: NOTE_GLYPH,
                     glyph_color: pal.warning,
-                    title: loc::t("WidgetStickyNotes"),
+                    title: loc::t(loc::Key::WidgetStickyNotes).to_owned(),
                     subtitle: Some(count_text(book.notes().len())),
                     right_value: None,
                 });
                 if book.notes().is_empty() {
-                    blocks.push(FlyoutBlock::Note(loc::t("StickyNotesEmpty")));
+                    blocks.push(FlyoutBlock::Note(
+                        loc::t(loc::Key::StickyNotesEmpty).to_owned(),
+                    ));
                 }
                 for (index, note) in book.notes().iter().rev().enumerate() {
                     let open: Vec<&str> = note
@@ -580,7 +582,7 @@ impl NotesPanel {
                 blocks.push(FlyoutBlock::Separator);
                 blocks.push(FlyoutBlock::ButtonBar(vec![FlyoutButton::new(
                     NEW_ID,
-                    loc::t("StickyNoteNew"),
+                    loc::t(loc::Key::StickyNoteNew),
                     true,
                 )]));
             }
@@ -590,11 +592,14 @@ impl NotesPanel {
                 blocks.push(FlyoutBlock::HeroHeader {
                     glyph: NOTE_GLYPH,
                     glyph_color: pal.warning,
-                    title: note.map_or_else(|| loc::t("StickyNoteNew"), |n| n.title.clone()),
+                    title: note.map_or_else(
+                        || loc::t(loc::Key::StickyNoteNew).to_owned(),
+                        |n| n.title.clone(),
+                    ),
                     subtitle: note.filter(|n| !n.items.is_empty()).map(|n| {
-                        loc::t_fmt(
-                            "StickyNoteProgress",
-                            &[&n.done_count().to_string(), &n.items.len().to_string()],
+                        loc::t(
+                            loc::Key::StickyNoteProgress
+                                .args(&[&n.done_count().to_string(), &n.items.len().to_string()]),
                         )
                     }),
                     right_value: None,
@@ -612,32 +617,39 @@ impl NotesPanel {
                     });
                 }
                 let (label, value) = match (note, field) {
-                    (None, _) => (loc::t("StickyNoteTitle"), String::new()),
-                    (Some(note), Field::Title) => (loc::t("StickyNoteTitle"), note.title.clone()),
-                    (Some(note), Field::Item(index)) if index < note.items.len() => {
-                        (loc::t("StickyNoteEditLine"), note.items[index].text.clone())
+                    (None, _) => (loc::t(loc::Key::StickyNoteTitle), String::new()),
+                    (Some(note), Field::Title) => {
+                        (loc::t(loc::Key::StickyNoteTitle), note.title.clone())
                     }
-                    (Some(_), _) => (loc::t("StickyNoteAddLine"), String::new()),
+                    (Some(note), Field::Item(index)) if index < note.items.len() => (
+                        loc::t(loc::Key::StickyNoteEditLine),
+                        note.items[index].text.clone(),
+                    ),
+                    (Some(_), _) => (loc::t(loc::Key::StickyNoteAddLine), String::new()),
                 };
                 blocks.push(FlyoutBlock::TextInput {
                     id: INPUT_ID,
-                    label,
+                    label: label.to_owned(),
                     value,
                     numeric: false,
                     password: false,
                     min: 0.0,
                     max: 0.0,
                 });
-                let mut buttons = vec![FlyoutButton::new(DONE_ID, loc::t("StickyNoteDone"), true)];
+                let mut buttons = vec![FlyoutButton::new(
+                    DONE_ID,
+                    loc::t(loc::Key::StickyNoteDone),
+                    true,
+                )];
                 if note.is_some() {
                     buttons.push(FlyoutButton::new(
                         RENAME_ID,
-                        loc::t("StickyNoteRename"),
+                        loc::t(loc::Key::StickyNoteRename),
                         false,
                     ));
                     buttons.push(FlyoutButton::new(
                         DELETE_ID,
-                        loc::t("StickyNoteDelete"),
+                        loc::t(loc::Key::StickyNoteDelete),
                         false,
                     ));
                 }
@@ -645,11 +657,13 @@ impl NotesPanel {
             }
         }
         let notice = self.notice.map(|notice| match notice {
-            PanelNotice::TooManyNotes => loc::t_fmt("StickyNotesFull", &[&MAX_NOTES.to_string()]),
-            PanelNotice::TooManyItems => {
-                loc::t_fmt("StickyNoteLinesFull", &[&MAX_ITEMS.to_string()])
+            PanelNotice::TooManyNotes => {
+                loc::t(loc::Key::StickyNotesFull.args(&[&MAX_NOTES.to_string()]))
             }
-            PanelNotice::SaveFailed => loc::t("StickyNotesSaveFailed"),
+            PanelNotice::TooManyItems => {
+                loc::t(loc::Key::StickyNoteLinesFull.args(&[&MAX_ITEMS.to_string()]))
+            }
+            PanelNotice::SaveFailed => loc::t(loc::Key::StickyNotesSaveFailed).to_owned(),
         });
         blocks.extend(notice.map(FlyoutBlock::Note));
         FlyoutSpec {
@@ -665,25 +679,31 @@ impl NotesPanel {
 /// "No notes", "1 note" or "{n} notes".
 pub fn count_text(count: usize) -> String {
     if count == 0 {
-        return loc::t("StickyNotesNone");
+        return loc::t(loc::Key::StickyNotesNone).to_owned();
     }
     let culture = loc::language();
     let category = opentaskbar_core::l10n_format::plural_category(culture, count as i64);
     if category == opentaskbar_core::l10n_format::PluralCategory::One {
-        return loc::t("StickyNoteCountOne");
+        return loc::t(loc::Key::StickyNoteCountOne).to_owned();
     }
     let count_str = opentaskbar_core::l10n_format::format_integer(culture, count as i64);
     let candidate = format!("StickyNoteCount{}", category.suffix());
-    if loc::lookup_static(culture, &candidate).is_some() {
-        return loc::t_fmt_culture(culture, &candidate, &[&count_str]);
+    let resolved = loc::t(candidate.as_str().locale(culture).args(&[&count_str]));
+    if resolved != candidate {
+        resolved
+    } else {
+        loc::t(
+            loc::Key::StickyNoteCount
+                .locale(culture)
+                .args(&[&count_str]),
+        )
     }
-    loc::t_fmt_culture(culture, "StickyNoteCount", &[&count_str])
 }
 
 /// The chip's first line: the latest note's title, shortened.
 pub fn chip_text(book: Option<&NoteBook>) -> String {
     let Some(title) = book.and_then(NoteBook::latest).map(|note| &note.title) else {
-        return loc::t("WidgetStickyNotes");
+        return loc::t(loc::Key::WidgetStickyNotes).to_owned();
     };
     if opentaskbar_core::text::grapheme_count(title) <= CHIP_TEXT_CHARS {
         return title.clone();

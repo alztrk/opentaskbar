@@ -288,6 +288,12 @@ impl From<String> for DisabledReasons {
     }
 }
 
+impl From<&'static str> for DisabledReasons {
+    fn from(reason: &'static str) -> Self {
+        Self::from(SharedString::new_static(reason))
+    }
+}
+
 /// Dimmed dependent setting with a focusable `?` affordance to its right.
 ///
 /// `reason` must come from the actual controlling state (for example "Turn on
@@ -423,13 +429,21 @@ fn disabled_hint_shell(
             18.0,
         ));
     }
+    let rtl = opentaskbar_ui::direction::direction().is_rtl();
     div()
         .w_full()
         .min_w_0()
         .flex()
+        .when(rtl, gpui::Styled::flex_row_reverse)
         .items_center()
         .child(dimmed)
-        .child(div().flex_shrink_0().pr(px(ROW_INSET)).child(badge))
+        .child(
+            div()
+                .flex_shrink_0()
+                .when(!rtl, |d| d.pr(px(ROW_INSET)))
+                .when(rtl, |d| d.pl(px(ROW_INSET)))
+                .child(badge),
+        )
 }
 
 /// Compact badge pill. Accent badges keep the theme's `accent_soft` fill (not the
@@ -666,7 +680,7 @@ where
                     .child("\u{00D7}"),
                 size,
             )
-            .label(format!("{}: {label}", loc::t("ColorRemove")))
+            .label(format!("{}: {label}", loc::t(loc::Key::ColorRemove)))
             .disabled(!enabled)
             .style(
                 Style::new()

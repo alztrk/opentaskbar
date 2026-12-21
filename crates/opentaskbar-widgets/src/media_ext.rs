@@ -1187,7 +1187,7 @@ fn normalized_source_stem(lower: &str) -> &str {
 pub fn friendly_source_app_name(source_app_id: &str) -> String {
     let trimmed = source_app_id.trim();
     if trimmed.is_empty() {
-        return loc::t("DynamicIslandShortMedia");
+        return loc::t(loc::Key::DynamicIslandShortMedia).to_owned();
     }
     let lower = trimmed.to_ascii_lowercase();
     // Dedicated players and PWAs must be matched before generic browsers so Chromium/Edge

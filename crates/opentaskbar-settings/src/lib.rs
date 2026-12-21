@@ -237,7 +237,7 @@ fn settings_window_options(
     settings_window_options_for(
         window_bounds,
         size(px(WIN_W), px(WIN_H)),
-        loc::t("SettingsTitle"),
+        loc::t(loc::Key::SettingsTitle).to_owned(),
         transparent,
     )
 }
@@ -437,7 +437,7 @@ mod close_tests {
         // Check the close wiring without creating a native Settings window:
         // a dirty close must ask first (and never write), a clean close must
         // not prompt, and the footer Cancel revert stays confirmation-free.
-        let source = include_str!("lib.rs");
+        let source = include_str!("lib.rs").replace("\r\n", "\n");
         // Search only the production part: the full source contains this
         // test's own needle literals, which would seal the assertions.
         let production = source.split("#[cfg(test)]\nmod tests;").next().unwrap();
@@ -455,7 +455,7 @@ mod close_tests {
         // The shared close guard lives in the model and must consult the
         // safe-default native confirmation before discarding.
         let state = include_str!("model/state.rs");
-        assert!(state.contains("prompt::confirm_replace(&title, &message)"));
+        assert!(state.contains("prompt::confirm_replace(title, message)"));
         assert!(state.contains("if self.settings == self.saved_settings"));
         assert!(state.contains("view.discard_pending_changes(cx)"));
     }

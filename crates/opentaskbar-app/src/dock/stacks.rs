@@ -310,13 +310,15 @@ pub fn build_stack_flyout_spec(
     });
     match state {
         StackEntriesState::Loading => {
-            blocks.push(FlyoutBlock::Note(loc::t("QuickLoading")));
+            blocks.push(FlyoutBlock::Note(loc::t(loc::Key::QuickLoading).to_owned()));
         }
         StackEntriesState::Unreadable => {
-            blocks.push(FlyoutBlock::Note(loc::t("SystemDataUnavailable")));
+            blocks.push(FlyoutBlock::Note(
+                loc::t(loc::Key::SystemDataUnavailable).to_owned(),
+            ));
         }
         StackEntriesState::Ready([]) => {
-            blocks.push(FlyoutBlock::Note(loc::t("StackEmpty")));
+            blocks.push(FlyoutBlock::Note(loc::t(loc::Key::StackEmpty).to_owned()));
         }
         StackEntriesState::Ready(shown) => {
             for entry in shown {
@@ -339,7 +341,9 @@ pub fn build_stack_flyout_spec(
                     // `T3 Code (Beta).lnk` reads as `T3 Code (Beta)`; launching
                     // still uses `entry.path` (the full shortcut path).
                     title: stack_entry_display_name(&entry.name),
-                    subtitle: entry.is_dir.then(|| loc::t("FolderLabel")),
+                    subtitle: entry
+                        .is_dir
+                        .then(|| loc::t(loc::Key::FolderLabel).to_owned()),
                     badge: None,
                     icon,
                     destructive: false,
@@ -350,7 +354,7 @@ pub fn build_stack_flyout_spec(
     blocks.push(FlyoutBlock::Separator);
     blocks.push(FlyoutBlock::ButtonBar(vec![FlyoutButton::new(
         STACK_FLYOUT_OPEN_FOLDER_ID,
-        loc::t("OpenFolderInExplorer"),
+        loc::t(loc::Key::OpenFolderInExplorer),
         false,
     )]));
     FlyoutSpec {

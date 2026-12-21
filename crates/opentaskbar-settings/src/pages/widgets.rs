@@ -266,14 +266,14 @@ impl SettingsView {
         let scope = segmented_item(
             t,
             self.resolve_is_dark(),
-            loc::t("WidgetDensity"),
+            loc::t(loc::Key::WidgetDensity),
             self.switch_focus_handle(&"widget-density-scope".into(), cx),
             usize::from(per_widget),
             [
-                ("widget-density-scope-general", loc::t("General")),
+                ("widget-density-scope-general", loc::t(loc::Key::General)),
                 (
                     "widget-density-scope-per-widget",
-                    loc::t("WidgetDensityPerWidget"),
+                    loc::t(loc::Key::WidgetDensityPerWidget),
                 ),
             ],
             move |index, win, app| select(&index, win, app),
@@ -283,8 +283,8 @@ impl SettingsView {
                 None,
                 t,
                 Some("\u{E8B0}"),
-                loc::t("WidgetDensity"),
-                Some(loc::t("SettingDescWidgetDensityScope").into()),
+                loc::t(loc::Key::WidgetDensity),
+                Some(loc::t(loc::Key::SettingDescWidgetDensityScope).into()),
                 scope,
                 SettingRowLayout::Inline,
             )
@@ -292,9 +292,12 @@ impl SettingsView {
         ];
         if !per_widget {
             let density_opts: Vec<DropdownOption> = [
-                (WidgetDensityMode::Auto, loc::t("WidgetDensityAuto")),
-                (WidgetDensityMode::Compact, loc::t("WidgetDensityCompact")),
-                (WidgetDensityMode::Full, loc::t("WidgetDensityFull")),
+                (WidgetDensityMode::Auto, loc::t(loc::Key::WidgetDensityAuto)),
+                (
+                    WidgetDensityMode::Compact,
+                    loc::t(loc::Key::WidgetDensityCompact),
+                ),
+                (WidgetDensityMode::Full, loc::t(loc::Key::WidgetDensityFull)),
             ]
             .into_iter()
             .map(|(mode, label)| {
@@ -318,7 +321,7 @@ impl SettingsView {
                 Some("WidgetDensityCompact"),
                 t,
                 Some("\u{E80A}"),
-                loc::t("General"),
+                loc::t(loc::Key::General),
                 None,
                 self.make_dropdown("widget-density", t, density_opts, cx),
                 SettingRowLayout::Inline,
@@ -328,11 +331,11 @@ impl SettingsView {
         let trigger_opts: Vec<DropdownOption> = [
             (
                 opentaskbar_core::settings::WidgetFlyoutTrigger::Click,
-                loc::t("WidgetFlyoutTriggerClick"),
+                loc::t(loc::Key::WidgetFlyoutTriggerClick),
             ),
             (
                 opentaskbar_core::settings::WidgetFlyoutTrigger::Hover,
-                loc::t("WidgetFlyoutTriggerHover"),
+                loc::t(loc::Key::WidgetFlyoutTriggerHover),
             ),
         ]
         .into_iter()
@@ -357,8 +360,8 @@ impl SettingsView {
             Some("WidgetFlyoutTrigger"),
             t,
             Some("\u{E8B0}"),
-            loc::t("WidgetFlyoutTrigger"),
-            Some(loc::t("SettingDescWidgetFlyoutTrigger").into()),
+            loc::t(loc::Key::WidgetFlyoutTrigger),
+            Some(loc::t(loc::Key::SettingDescWidgetFlyoutTrigger).into()),
             self.make_dropdown("widget-flyout-trigger", t, trigger_opts, cx),
             SettingRowLayout::Inline,
         ));
@@ -376,8 +379,8 @@ impl SettingsView {
             Some("ShrinkPriority"),
             t,
             Some("\u{E80A}"),
-            loc::t("ShrinkPriority"),
-            Some(loc::t("ShrinkPriorityDesc").into()),
+            loc::t(loc::Key::ShrinkPriority),
+            Some(loc::t(loc::Key::ShrinkPriorityDesc).into()),
             shrink_priority,
             SettingRowLayout::Inline,
         ));
@@ -429,7 +432,7 @@ impl SettingsView {
                         div().w_full().opacity(opacity).child(
                             Button::with_id(
                                 "widget-general-result",
-                                loc::t("WidgetGeneralSettings"),
+                                loc::t(loc::Key::WidgetGeneralSettings),
                             )
                             .variant(PlainButtonVariant::Secondary)
                             .size(PlainButtonSize::Md)
@@ -518,7 +521,7 @@ impl SettingsView {
         }
         if out.is_empty() {
             out.push(
-                Typography::new(loc::t("SettingsSearchEmpty"))
+                Typography::new(loc::t(loc::Key::SettingsSearchEmpty))
                     .color(SemanticColor::MutedForeground)
                     .style(
                         Style::new()
@@ -587,8 +590,9 @@ impl SettingsView {
         let mut rows = Vec::new();
         match panel.editor {
             WidgetEditor::General => {
-                heading =
-                    heading.child(widget_editor_heading_title(loc::t("WidgetGeneralSettings")));
+                heading = heading.child(widget_editor_heading_title(loc::t(
+                    loc::Key::WidgetGeneralSettings,
+                )));
                 rows = self.render_general_widget_rows(t, cx);
             }
             WidgetEditor::Widget(id) => {
@@ -605,7 +609,7 @@ impl SettingsView {
                         None,
                         t,
                         Some("\u{E8A1}"),
-                        loc::t("DynamicIslandWidgetLocation"),
+                        loc::t(loc::Key::DynamicIslandWidgetLocation),
                         None,
                         self.render_widget_placement_dropdown(
                             format!("widget-placement-{id}"),
@@ -632,7 +636,7 @@ impl SettingsView {
                 ..ButtonStyleOverride::default()
             })
             .style(Style::new().rounded(6.0))
-            .accessible_label(loc::t("Cancel"))
+            .accessible_label(loc::t(loc::Key::Cancel))
             .on_click(
                 cx.listener(|this, _, window, cx| this.finish_widget_editor(false, window, cx)),
             ),
@@ -648,7 +652,7 @@ impl SettingsView {
             .border_t_1()
             .border_color(rgba(t.border))
             .child(
-                Button::with_id("widget-editor-reset", loc::t("ThemeEditorReset"))
+                Button::with_id("widget-editor-reset", loc::t(loc::Key::ThemeEditorReset))
                     .variant(PlainButtonVariant::Secondary)
                     .size(PlainButtonSize::Md)
                     .style_override(crate::plainui_theme::secondary_button_override(t))
@@ -656,7 +660,7 @@ impl SettingsView {
             )
             .child(div().flex_1())
             .child(
-                Button::with_id("widget-editor-cancel", loc::t("Cancel"))
+                Button::with_id("widget-editor-cancel", loc::t(loc::Key::Cancel))
                     .variant(PlainButtonVariant::Secondary)
                     .size(PlainButtonSize::Md)
                     .style_override(crate::plainui_theme::secondary_button_override(t))
@@ -665,7 +669,7 @@ impl SettingsView {
                     })),
             )
             .child(
-                Button::with_id("widget-editor-apply", loc::t("Ok"))
+                Button::with_id("widget-editor-apply", loc::t(loc::Key::Ok))
                     .variant(PlainButtonVariant::Solid)
                     .size(PlainButtonSize::Md)
                     .on_click(cx.listener(|this, _, window, cx| {

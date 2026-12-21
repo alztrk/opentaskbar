@@ -1,21 +1,28 @@
 //! Compiles canonical translator-facing JSON catalogs into a compact,
-//! zero-parse, zero-allocation binary table (`catalogs.bin`) plus typed key
-//! identifiers (`catalogs.rs`).
+//! zero-parse, zero-allocation binary table (`catalogs.bin`, magic `OTL3`) plus
+//! typed key identifiers (`catalogs.rs`).
 //!
 //! Layout of `catalogs.bin` (little-endian, immutable `.rdata`):
-//! - Header (44 bytes):
-//!   - `[0..4]`   magic `b"OTL2"`
+//! - Header (52 bytes):
+//!   - `[0..4]`   magic `b"OTL3"`
 //!   - `[4..6]`   `num_langs: u16`
 //!   - `[6..8]`   `num_keys: u16`
-//!   - `[8..12]`  `offsets_pos: u32` (`num_langs * num_keys` x `u32` byte offsets into `values_blob`)
-//!   - `[12..16]` `lens_pos: u32`    (`num_langs * num_keys` x `u16` byte lengths in `values_blob`)
-//!   - `[16..20]` `values_blob_pos: u32`
-//!   - `[20..24]` `values_blob_len: u32`
-//!   - `[24..28]` `full_keys_pos: u32` (`num_keys` sorted records: `offset: u32, len: u16, id: u16`)
-//!   - `[28..32]` `leaf_keys_pos: u32` (`num_keys` sorted records: `offset: u32, len: u16, id: u16`)
-//!   - `[32..36]` `keys_blob_pos: u32`
-//!   - `[36..40]` `keys_blob_len: u32`
-//!   - `[40..44]` `default_lang_index: u32`
+//!   - `[8..12]`  `entries_pos: u32` (`num_langs * num_keys` x packed `u32`: `(off << 11) | len`)
+//!   - `[12..16]` `values_blob_pos: u32`
+//!   - `[16..20]` `values_blob_len: u32` (exact + suffix deduplicated UTF-8 blob)
+//!   - `[20..24]` `full_keys_pos: u32` (`num_keys` sorted records: `offset: u32, len: u16, id: u16`)
+//!   - `[24..28]` `leaf_keys_pos: u32` (`num_keys` sorted records: `offset: u32, len: u16, id: u16`)
+//!   - `[28..32]` `keys_blob_pos: u32`
+//!   - `[32..36]` `keys_blob_len: u32`
+//!   - `[36..38]` `num_fmt_keys: u16`
+//!   - `[38..40]` `default_lang_index: u16`
+//!   - `[40..44]` `fmt_key_map_pos: u32` (`num_fmt_keys` sorted `key_id: u16`)
+//!   - `[44..48]` `fmt_entries_pos: u32` (`num_fmt_keys * num_langs` x packed `u32`: `(op_start << 8) | op_len`)
+//!   - `[48..52]` `fmt_ops_pos: u32`     (deduplicated `u32` bytecode instructions)
+//!
+//! Each `fmt_op: u32` instruction encodes either:
+//! - `0x8000_0000 | arg_index` (positional argument `{arg_index}`, `0..=65535`)
+//! - `(rel_off << 16) | len`   (literal slice within the entry's value bytes)
 //!
 //! The raw JSON files remain the checked-in source of truth for translators and
 //! `cargo xtask gate locale`.
@@ -25,10 +32,15 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::{self, Write as _};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+const VALUE_LEN_BITS: u32 = 11;
+const VALUE_LEN_MASK: u32 = (1 << VALUE_LEN_BITS) - 1;
+const VALUE_OFF_MAX: usize = 1 << (32 - VALUE_LEN_BITS);
+const FMT_ARG_TAG: u32 = 0x8000_0000;
 
 /// Nested map that rejects duplicate JSON keys at both category and leaf levels.
 struct StrictCatalog(BTreeMap<String, BTreeMap<String, String>>);
@@ -82,6 +94,67 @@ impl<'de> Deserialize<'de> for StrictInner {
             }
         }
         Ok(Self(deserializer.deserialize_map(InnerVisitor)?))
+    }
+}
+
+/// Parses a positional template matching `substitute_placeholders_into` rules.
+/// Returns `None` if the template has no `{N}` placeholders or cannot be encoded.
+fn compile_positional_template(template: &str) -> Option<Vec<u32>> {
+    if !template.contains('{') || template.len() > 0x7FFF {
+        return None;
+    }
+    let mut ops: Vec<u32> = Vec::new();
+    let mut saw_arg = false;
+    let push_lit = |ops: &mut Vec<u32>, start: usize, end: usize| {
+        if end <= start {
+            return;
+        }
+        let len = end - start;
+        if let Some(last) = ops.last_mut()
+            && (*last & FMT_ARG_TAG) == 0
+        {
+            let prev_off = (*last >> 16) as usize;
+            let prev_len = (*last & 0xFFFF) as usize;
+            if prev_off + prev_len == start {
+                *last = ((prev_off as u32) << 16) | ((prev_len + len) as u32);
+                return;
+            }
+        }
+        ops.push(((start as u32) << 16) | (len as u32));
+    };
+
+    let mut pos = 0usize;
+    let bytes = template.as_bytes();
+    while let Some(rel_start) = template[pos..].find('{') {
+        let start = pos + rel_start;
+        push_lit(&mut ops, pos, start);
+        let after = start + 1;
+        let Some(rel_end) = template[after..].find('}') else {
+            push_lit(&mut ops, start, bytes.len());
+            pos = bytes.len();
+            break;
+        };
+        let end = after + rel_end;
+        let token = &template[after..end];
+        if let Some(inner) = token.find('{') {
+            push_lit(&mut ops, start, after + inner);
+            pos = after + inner;
+            continue;
+        }
+        let is_ascii_index = !token.is_empty() && token.bytes().all(|b| b.is_ascii_digit());
+        if is_ascii_index && let Ok(index) = token.parse::<u16>() {
+            ops.push(FMT_ARG_TAG | u32::from(index));
+            saw_arg = true;
+        } else {
+            push_lit(&mut ops, start, end + 1);
+        }
+        pos = end + 1;
+    }
+    push_lit(&mut ops, pos, bytes.len());
+    if saw_arg && ops.len() <= 255 {
+        Some(ops)
+    } else {
+        None
     }
 }
 
@@ -198,13 +271,9 @@ fn main() {
         "LocaleId encodes index in u8 (max 255 catalogs)"
     );
 
-    // Build deduplicated UTF-8 values blob and per-(lang, key) offset/len tables.
-    let total_entries = catalogs.len() * canonical_keys.len();
-    let mut values_blob: Vec<u8> = Vec::with_capacity(1_800_000);
-    let mut dedup: HashMap<String, (u32, u16)> = HashMap::with_capacity(total_entries);
-    let mut offsets: Vec<u32> = Vec::with_capacity(total_entries);
-    let mut lens: Vec<u16> = Vec::with_capacity(total_entries);
-
+    // Exact + suffix deduplication across all catalogs (zero runtime decompression).
+    let mut unique_set: HashSet<&str> =
+        HashSet::with_capacity(catalogs.len() * canonical_keys.len());
     for (tag, flat) in &catalogs {
         assert_eq!(
             flat.len(),
@@ -217,22 +286,88 @@ fn main() {
             let value = flat
                 .get(full)
                 .unwrap_or_else(|| panic!("{tag}: missing key {full}"));
-            let span = if let Some(&existing) = dedup.get(value) {
-                existing
+            unique_set.insert(value.as_str());
+        }
+    }
+    let mut unique_sorted: Vec<&str> = unique_set.into_iter().collect();
+    unique_sorted.sort_by(|a, b| a.as_bytes().iter().rev().cmp(b.as_bytes().iter().rev()));
+
+    let mut values_blob: Vec<u8> = Vec::with_capacity(1_700_000);
+    let mut span_map: HashMap<&str, u32> = HashMap::with_capacity(unique_sorted.len());
+    let mut current_host: Option<(&str, usize)> = None;
+    // Walk backward from rightmost reversed-byte entry so every suffix immediately
+    // follows its host and absorbs into the tail of `current_host`.
+    for &s in unique_sorted.iter().rev() {
+        let s_len = s.len();
+        assert!(
+            s_len <= VALUE_LEN_MASK as usize,
+            "value length {s_len} exceeds 11-bit packed limit ({VALUE_LEN_MASK})"
+        );
+        let off = if let Some((host, host_off)) = current_host
+            && host.ends_with(s)
+        {
+            host_off + (host.len() - s_len)
+        } else {
+            let start = values_blob.len();
+            values_blob.extend_from_slice(s.as_bytes());
+            current_host = Some((s, start));
+            start
+        };
+        assert!(
+            off < VALUE_OFF_MAX,
+            "values_blob offset {off} exceeds 21-bit packed limit ({VALUE_OFF_MAX})"
+        );
+        let packed = ((off as u32) << VALUE_LEN_BITS) | (s_len as u32);
+        span_map.insert(s, packed);
+    }
+
+    let total_entries = catalogs.len() * canonical_keys.len();
+    let mut packed_entries: Vec<u32> = Vec::with_capacity(total_entries);
+    for (_, flat) in &catalogs {
+        for (full, _) in &canonical_keys {
+            let value = flat.get(full).expect("checked above").as_str();
+            let packed = *span_map.get(value).expect("value interned");
+            let off = (packed >> VALUE_LEN_BITS) as usize;
+            let len = (packed & VALUE_LEN_MASK) as usize;
+            debug_assert_eq!(&values_blob[off..off + len], value.as_bytes());
+            packed_entries.push(packed);
+        }
+    }
+
+    // Compile positional format templates into deduplicated bytecode instructions.
+    let mut fmt_key_ids: Vec<u16> = Vec::new();
+    for (key_id, (full, _)) in canonical_keys.iter().enumerate() {
+        let has_compiled = catalogs.iter().any(|(_, flat)| {
+            flat.get(full)
+                .is_some_and(|v| compile_positional_template(v).is_some())
+        });
+        if has_compiled {
+            fmt_key_ids.push(u16::try_from(key_id).expect("key_id fits u16"));
+        }
+    }
+    let num_fmt_keys = u16::try_from(fmt_key_ids.len()).expect("fmt key count fits u16");
+    let mut fmt_ops: Vec<u32> = Vec::new();
+    let mut fmt_dedup: HashMap<Vec<u32>, u32> = HashMap::new();
+    let mut fmt_entries: Vec<u32> = Vec::with_capacity(fmt_key_ids.len() * catalogs.len());
+    for &key_id in &fmt_key_ids {
+        let full = &canonical_keys[usize::from(key_id)].0;
+        for (_, flat) in &catalogs {
+            let val = flat.get(full).expect("checked above");
+            if let Some(ops) = compile_positional_template(val) {
+                let op_len = ops.len();
+                let op_start = if let Some(&existing) = fmt_dedup.get(&ops) {
+                    existing
+                } else {
+                    let start = u32::try_from(fmt_ops.len()).expect("fmt_ops fits u32");
+                    assert!(start < (1 << 24), "fmt_ops exceeds 24-bit start index");
+                    fmt_ops.extend_from_slice(&ops);
+                    fmt_dedup.insert(ops, start);
+                    start
+                };
+                fmt_entries.push((op_start << 8) | (op_len as u32));
             } else {
-                let off = u32::try_from(values_blob.len()).expect("values blob fits u32");
-                let len = u16::try_from(value.len()).unwrap_or_else(|_| {
-                    panic!(
-                        "{tag}/{full}: value length {} exceeds u16::MAX",
-                        value.len()
-                    )
-                });
-                values_blob.extend_from_slice(value.as_bytes());
-                dedup.insert(value.clone(), (off, len));
-                (off, len)
-            };
-            offsets.push(span.0);
-            lens.push(span.1);
+                fmt_entries.push(0);
+            }
         }
     }
 
@@ -261,13 +396,11 @@ fn main() {
         sa.cmp(sb)
     });
 
-    // Pack binary file with 4-byte aligned sections where helpful.
-    let header_len: usize = 44;
-    let offsets_pos = header_len;
-    let offsets_bytes = offsets.len() * 4;
-    let lens_pos = offsets_pos + offsets_bytes;
-    let lens_bytes = lens.len() * 2;
-    let values_blob_pos = (lens_pos + lens_bytes + 3) & !3;
+    // Pack binary file with 4-byte aligned sections.
+    let header_len: usize = 52;
+    let entries_pos = header_len;
+    let entries_bytes = packed_entries.len() * 4;
+    let values_blob_pos = entries_pos + entries_bytes;
     let values_blob_len = values_blob.len();
     let full_keys_pos = (values_blob_pos + values_blob_len + 3) & !3;
     let full_keys_bytes = full_records.len() * 8;
@@ -275,22 +408,26 @@ fn main() {
     let leaf_keys_bytes = leaf_records.len() * 8;
     let keys_blob_pos = leaf_keys_pos + leaf_keys_bytes;
     let keys_blob_len = keys_blob.len();
-    let total_size = keys_blob_pos + keys_blob_len;
+    let fmt_key_map_pos = (keys_blob_pos + keys_blob_len + 3) & !3;
+    let fmt_key_map_bytes = fmt_key_ids.len() * 2;
+    let fmt_entries_pos = (fmt_key_map_pos + fmt_key_map_bytes + 3) & !3;
+    let fmt_entries_bytes = fmt_entries.len() * 4;
+    let fmt_ops_pos = fmt_entries_pos + fmt_entries_bytes;
+    let fmt_ops_bytes = fmt_ops.len() * 4;
+    let total_size = fmt_ops_pos + fmt_ops_bytes;
 
     let mut bin = Vec::with_capacity(total_size);
-    bin.extend_from_slice(b"OTL2");
+    bin.extend_from_slice(b"OTL3");
     bin.extend_from_slice(&num_langs.to_le_bytes());
     bin.extend_from_slice(&num_keys.to_le_bytes());
     for field in [
-        offsets_pos,
-        lens_pos,
+        entries_pos,
         values_blob_pos,
         values_blob_len,
         full_keys_pos,
         leaf_keys_pos,
         keys_blob_pos,
         keys_blob_len,
-        default_lang_index,
     ] {
         bin.extend_from_slice(
             &u32::try_from(field)
@@ -298,15 +435,24 @@ fn main() {
                 .to_le_bytes(),
         );
     }
-    debug_assert_eq!(bin.len(), offsets_pos);
-    for off in offsets {
-        bin.extend_from_slice(&off.to_le_bytes());
+    bin.extend_from_slice(&num_fmt_keys.to_le_bytes());
+    bin.extend_from_slice(
+        &u16::try_from(default_lang_index)
+            .expect("default lang fits u16")
+            .to_le_bytes(),
+    );
+    for field in [fmt_key_map_pos, fmt_entries_pos, fmt_ops_pos] {
+        bin.extend_from_slice(
+            &u32::try_from(field)
+                .expect("section fits u32")
+                .to_le_bytes(),
+        );
     }
-    debug_assert_eq!(bin.len(), lens_pos);
-    for len in lens {
-        bin.extend_from_slice(&len.to_le_bytes());
+    debug_assert_eq!(bin.len(), entries_pos);
+    for entry in packed_entries {
+        bin.extend_from_slice(&entry.to_le_bytes());
     }
-    bin.resize(values_blob_pos, 0);
+    debug_assert_eq!(bin.len(), values_blob_pos);
     bin.extend_from_slice(&values_blob);
     bin.resize(full_keys_pos, 0);
     for (off, len, id) in full_records {
@@ -322,6 +468,18 @@ fn main() {
     }
     debug_assert_eq!(bin.len(), keys_blob_pos);
     bin.extend_from_slice(&keys_blob);
+    bin.resize(fmt_key_map_pos, 0);
+    for key_id in fmt_key_ids {
+        bin.extend_from_slice(&key_id.to_le_bytes());
+    }
+    bin.resize(fmt_entries_pos, 0);
+    for entry in fmt_entries {
+        bin.extend_from_slice(&entry.to_le_bytes());
+    }
+    debug_assert_eq!(bin.len(), fmt_ops_pos);
+    for op in fmt_ops {
+        bin.extend_from_slice(&op.to_le_bytes());
+    }
     debug_assert_eq!(bin.len(), total_size);
 
     write_if_changed(&out_dir.join("catalogs.bin"), &bin);

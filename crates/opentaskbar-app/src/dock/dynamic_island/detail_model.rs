@@ -167,11 +167,12 @@ fn prayer_detail(
     if let Some(moment) = runtime.prayer_moment_for(id, settings)
         && let Some(_cache) = runtime.prayer_cache_for(id, settings)
     {
-        detail.day = loc::t(if moment.next_day_index == 0 {
+        loc::t(if moment.next_day_index == 0 {
             "Today"
         } else {
             "PrayerTomorrow"
-        });
+        })
+        .clone_into(&mut detail.day);
         detail.next_row = Some(moment.next.index());
         detail.current_row = moment.current_row_index;
         detail.progress = moment.progress;
@@ -183,9 +184,9 @@ fn prayer_detail(
                 format!(
                     "{} · {}",
                     moment.period.localized(),
-                    loc::t_fmt(
-                        "Percent",
-                        &[&widgets::telemetry::culture_number(f64::from(v) * 100.0, 0)],
+                    loc::t(
+                        loc::Key::Percent
+                            .args(&[&widgets::telemetry::culture_number(f64::from(v) * 100.0, 0)])
                     )
                 )
             },
@@ -217,7 +218,7 @@ fn clock_detail(
     let day_progress_text = format!(
         "{} · {}",
         widgets::day_progress_percent_text(day_ratio),
-        loc::t_fmt("DayProgressRemaining", &[&left_hrs.to_string()]),
+        loc::t(loc::Key::DayProgressRemaining.args(&[&left_hrs.to_string()])),
     );
     let first_day = info.first_day_of_week % 7;
     let weekday_headers =
@@ -282,9 +283,9 @@ fn clock_detail(
         selected_day_notes,
         note_draft: clock.note_draft.to_owned(),
         note_input_focused: clock.note_input_focused,
-        note_placeholder: loc::t("CalendarAddNote"),
-        note_empty_label: loc::t("StickyNotesNone"),
-        note_add_label: loc::t("ReminderSave"),
+        note_placeholder: loc::t(loc::Key::CalendarAddNote).to_owned(),
+        note_empty_label: loc::t(loc::Key::StickyNotesNone).to_owned(),
+        note_add_label: loc::t(loc::Key::ReminderSave).to_owned(),
         hovered_day: clock.hovered_day,
         hovered_close: clock.hovered_drawer_target == Some(ClockDrawerTarget::Close),
         hovered_input: clock.hovered_drawer_target == Some(ClockDrawerTarget::Input),
@@ -311,7 +312,7 @@ fn weather_detail(
         snap.city.clone()
     };
     let condition_text = if snap.condition.is_empty() {
-        loc::t("WeatherUnavailable")
+        loc::t(loc::Key::WeatherUnavailable).to_owned()
     } else {
         snap.condition.clone()
     };
@@ -330,12 +331,12 @@ fn weather_detail(
     let feels_like_pill = if !available || feels_text.is_empty() {
         String::new()
     } else {
-        loc::t_fmt("WeatherFeelsLike", &[&feels_text])
+        loc::t(loc::Key::WeatherFeelsLike.args(&[&feels_text]))
     };
     let humidity_pill = if snap.humidity.is_empty() {
         String::new()
     } else {
-        format!("{} {}", loc::t("WeatherHumidity"), snap.humidity)
+        format!("{} {}", loc::t(loc::Key::WeatherHumidity), snap.humidity)
     };
     let wind_pill = snap.formatted_wind(unit);
 
@@ -410,7 +411,7 @@ fn weather_detail(
         feels_like_pill,
         humidity_pill,
         wind_pill,
-        forecast_title: loc::t("WeatherForecast3Days"),
+        forecast_title: loc::t(loc::Key::WeatherForecast3Days).to_owned(),
         forecast,
     }
 }
@@ -419,13 +420,13 @@ fn weather_detail(
 /// takes the full card width, so the one message left is not cut off.
 fn drop_repeated_status_rows(spec: &mut IslandDetailSpec) {
     let labels = [
-        loc::t_str("WidgetDetailStatus"),
-        loc::t_str("WidgetDetailState"),
+        loc::t(loc::Key::WidgetDetailStatus),
+        loc::t(loc::Key::WidgetDetailState),
     ];
     let (headline, subtitle) = (&spec.headline, &spec.subtitle);
     spec.rows.retain(|row| {
         row.progress.is_some()
-            || !labels.contains(&row.label.as_str())
+            || !labels.contains(&row.label.as_ref())
             || (row.value != *headline && row.value != *subtitle)
     });
 }
@@ -485,7 +486,7 @@ fn build_model(
         None
     };
     let measured = if let Some(empty) = &spec.empty {
-        let label = open_full.then(|| loc::t_str("WidgetOpenDetails"));
+        let label = open_full.then(|| loc::t(loc::Key::WidgetOpenDetails));
         Some(card_kit::empty_state_layout(
             &spec,
             empty,
@@ -499,7 +500,7 @@ fn build_model(
     {
         let converter = match spec.actions.as_slice() {
             [amount, unit] if amount.id == "amount" && unit.id == "unit" => {
-                Some((amount.label.as_str(), unit.label.as_str()))
+                Some((amount.label.as_ref(), unit.label.as_ref()))
             }
             _ => None,
         };
@@ -523,8 +524,8 @@ fn build_model(
         let refresh_label = spec
             .actions
             .first()
-            .map_or_else(|| loc::t_str("AiUsageRefresh"), |a| a.label.as_str());
-        let open_label = open_full.then(|| loc::t_str("WidgetOpenDetails"));
+            .map_or_else(|| loc::t(loc::Key::AiUsageRefresh), |a| a.label.as_ref());
+        let open_label = open_full.then(|| loc::t(loc::Key::WidgetOpenDetails));
         Some(island_github_columns_layout(
             width,
             MEDIA_EXPANDED_HEADER_DIPS,

@@ -14,7 +14,7 @@ impl SettingsView {
         let action = button(
             SharedString::from(format!("account-link-{provider}")),
             t,
-            loc::t("AiAccountsHeading"),
+            loc::t(loc::Key::AiAccountsHeading),
             ButtonVariant::Secondary,
             cx.listener(move |this, _, _, cx| {
                 this.open_account_provider(provider, cx);
@@ -45,9 +45,14 @@ impl SettingsView {
         let password = spec.password;
         let theme = spec.theme.clone();
         cx.new(|cx| {
+            let paragraph_dir =
+                plainui::text::text_engine::ParagraphDirection::from_style_direction(
+                    crate::render::style_direction(),
+                );
             let mut input = plainui::components::TextInputState::new(cx)
                 .placeholder(placeholder.clone())
                 .accessible_label(placeholder)
+                .paragraph_direction(paragraph_dir)
                 .password(password)
                 .style(
                     plainui::style::Style::new()
@@ -238,7 +243,7 @@ impl DeveloperField {
     fn placeholder(self, settings: &DockSettings) -> String {
         match self {
             Self::Secret { key, .. } if telemetry::has_dpapi_secret(key) => {
-                loc::t("AiUsageApiKeySaved")
+                loc::t(loc::Key::AiUsageApiKeySaved).to_owned()
             }
             Self::ProjectRef if !settings.supabase_project_ref.is_empty() => {
                 settings.supabase_project_ref.clone()
@@ -246,7 +251,7 @@ impl DeveloperField {
             Self::Username if !settings.leetcode_username.is_empty() => {
                 settings.leetcode_username.clone()
             }
-            _ => loc::t(self.label()),
+            _ => loc::t(self.label()).to_owned(),
         }
     }
 
@@ -354,7 +359,7 @@ impl SettingsView {
             .child(button_with_state(
                 SharedString::from(format!("developer-save-{key}")),
                 t,
-                loc::t("AiUsageApiKeySave"),
+                loc::t(loc::Key::AiUsageApiKeySave),
                 ButtonVariant::Primary,
                 has_draft && valid,
                 cx.listener(move |this, _, _, cx| {
@@ -368,7 +373,7 @@ impl SettingsView {
             .child(button_with_state(
                 SharedString::from(format!("developer-clear-{key}")),
                 t,
-                loc::t("AiUsageApiKeyClear"),
+                loc::t(loc::Key::AiUsageApiKeyClear),
                 ButtonVariant::DangerSubtle,
                 can_clear,
                 cx.listener(move |this, _, _, cx| {
@@ -401,7 +406,7 @@ impl SettingsView {
                     telemetry::save_dpapi_secret(key, &value)
                 };
                 if !saved {
-                    self.save_error = Some(loc::t("ErrorAiUsageApiKey"));
+                    self.save_error = Some(loc::t(loc::Key::ErrorAiUsageApiKey).to_owned());
                     cx.notify();
                     return;
                 }

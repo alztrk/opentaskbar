@@ -231,10 +231,11 @@ impl RelativeDay {
     #[must_use]
     pub fn localized(self) -> String {
         match self {
-            Self::Yesterday => loc::t("WorldClockYesterday"),
-            Self::Today => loc::t("Today"),
-            Self::Tomorrow => loc::t("WorldClockTomorrow"),
+            Self::Yesterday => loc::t(loc::Key::WorldClockYesterday),
+            Self::Today => loc::t(loc::Key::Today),
+            Self::Tomorrow => loc::t(loc::Key::WorldClockTomorrow),
         }
+        .to_owned()
     }
 }
 
@@ -348,9 +349,9 @@ pub fn format_world_time(hour: u8, minute: u8, clock_24_hour: bool) -> String {
             v => v,
         };
         let suffix = if h < 12 {
-            loc::t("ClockAm")
+            loc::t(loc::Key::ClockAm)
         } else {
-            loc::t("ClockPm")
+            loc::t(loc::Key::ClockPm)
         };
         format!("{h12}:{m:02} {suffix}")
     }

@@ -1,21 +1,24 @@
-//! Embedded UI localization catalogs — Engine V2 (25 languages, zero-alloc lookup).
+//! Embedded UI localization catalogs — Engine V3 (`OTL3`, unified `t()` API).
 //!
 //! Canonical JSON files live in `crates/opentaskbar-core/locales` and are
-//! compiled at build time (`build.rs`) into one deduplicated, immutable binary
-//! table (`catalogs.bin`) embedded in read-only executable memory (`.rdata`),
-//! plus a typed [`Key`] enum.
+//! compiled at build time (`build.rs`) into one exact- and suffix-deduplicated,
+//! immutable binary table (`catalogs.bin`, magic `OTL3`) embedded in read-only
+//! executable memory (`.rdata`), including packed `u32` entry descriptors,
+//! deduplicated compile-time positional format bytecode, and a typed [`Key`] enum.
 //!
-//! Runtime lookup (`t_key`, `t_str`, `t_cow`, and compatible `t`) performs zero
-//! JSON parsing, zero decompression, zero locking, and zero heap allocation on
-//! every hit. The active locale tag index and its writing direction are packed
-//! into a single `AtomicU16`, eliminating torn reads across concurrent threads.
+//! Public translation lookup and formatting converge on a single entry point:
+//! [`t`]. It accepts typed [`Key`] values, borrowed string keys (`&str`),
+//! fixed-size batches (`[Key; N]`, `[&str; N]`), component bundles
+//! ([`translation_bundle!`]), explicit locale overrides, positional/named
+//! formatting descriptors, and CLDR plural queries.
 //!
-//! This module is also the single source of truth for the UI writing direction:
-//! [`Direction`] derives from the active locale (or from the first strong
-//! character for user-provided text) so no renderer hard-codes a language check.
+//! Simple static lookups perform zero JSON parsing, zero decompression, zero
+//! locking, and zero heap allocation. Active locale index and writing direction
+//! are packed in a single `AtomicU16`, and [`LOCALE_GENERATION`] tracks runtime
+//! switches for component-local [`LocaleCache`] invalidation.
 
 use std::borrow::Cow;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU32, Ordering};
 
 mod generated {
     include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));
@@ -25,7 +28,8 @@ pub use generated::{DEFAULT_LOCALE_INDEX, Key, LANG_TAGS, NUM_KEYS, NUM_LANGS};
 
 /// BCP 47 tag and native display name, in the order shown by the language picker.
 ///
-/// The `languages!` macro invocation syntax is parsed by `cargo xtask gate i18n`.
+/// The `languages!` macro invocation syntax is parsed by `cargo xtask gate i18n`
+/// and `build.rs`.
 macro_rules! languages {
     ($(($tag:literal, $name:literal)),+ $(,)?) => {
         /// BCP 47 tag and native display name, in the order shown by the language picker.
@@ -63,6 +67,10 @@ languages! {
 
 pub const DEFAULT_LANGUAGE: &str = "en-US";
 
+const VALUE_LEN_BITS: u32 = 11;
+const VALUE_LEN_MASK: u32 = (1 << VALUE_LEN_BITS) - 1;
+const FMT_ARG_TAG: u32 = 0x8000_0000;
+
 /// Compact immutable handle for one embedded catalog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LocaleId(u8);
@@ -85,7 +93,106 @@ impl LocaleId {
     }
 }
 
-/// Embedded immutable catalog table (`catalogs.bin`, magic `OTL2`).
+/// Consistent snapshot of active locale, direction, and invalidation generation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocaleSnapshot {
+    locale: LocaleId,
+    direction: Direction,
+    generation: u32,
+}
+
+impl LocaleSnapshot {
+    /// Captures the active locale and direction in one atomic load plus generation.
+    #[inline]
+    pub fn current() -> Self {
+        let (idx, direction) = current_state();
+        let generation = LOCALE_GENERATION.load(Ordering::Acquire);
+        Self {
+            locale: LocaleId(idx as u8),
+            direction,
+            generation,
+        }
+    }
+
+    /// Creates a snapshot targeting an explicit locale tag (falling back to `en-US`).
+    #[inline]
+    pub fn for_culture(culture: &str) -> Self {
+        let idx = resolve_index(culture).unwrap_or(DEFAULT_LOCALE_INDEX);
+        Self {
+            locale: LocaleId(idx as u8),
+            direction: Direction::from_locale(culture),
+            generation: 0,
+        }
+    }
+
+    #[inline]
+    pub const fn locale(self) -> LocaleId {
+        self.locale
+    }
+
+    #[inline]
+    pub const fn direction(self) -> Direction {
+        self.direction
+    }
+
+    #[inline]
+    pub const fn generation(self) -> u32 {
+        self.generation
+    }
+}
+
+/// Component-local cache that recomputes `T` only when the active locale changes.
+///
+/// No global cache or lock is maintained: each component owns its resolved state.
+#[derive(Clone, Debug)]
+pub struct LocaleCache<T> {
+    generation: u32,
+    value: Option<T>,
+}
+
+impl<T> Default for LocaleCache<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T> LocaleCache<T> {
+    pub const fn new() -> Self {
+        Self {
+            generation: 0,
+            value: None,
+        }
+    }
+
+    /// Returns the cached value for the active locale, invoking `build` only on
+    /// first access or after a runtime language switch.
+    pub fn get_or_update(&mut self, build: impl FnOnce(LocaleSnapshot) -> T) -> &T {
+        let snap = LocaleSnapshot::current();
+        if self.value.is_none() || self.generation != snap.generation {
+            self.value = Some(build(snap));
+            self.generation = snap.generation;
+        }
+        // SAFETY: `self.value` is always `Some` after the branch above.
+        self.value.as_ref().unwrap_or_else(|| unreachable!())
+    }
+
+    /// Marks the cached entry stale so the next lookup refreshes it.
+    pub fn invalidate(&mut self) {
+        self.value = None;
+        self.generation = 0;
+    }
+}
+
+/// Monotonic counter incremented whenever the effective UI language changes.
+static LOCALE_GENERATION: AtomicU32 = AtomicU32::new(1);
+
+/// Current locale change generation for UI invalidation checks.
+#[inline]
+pub fn locale_generation() -> u32 {
+    LOCALE_GENERATION.load(Ordering::Acquire)
+}
+
+/// Embedded immutable catalog table (`catalogs.bin`, magic `OTL3`).
 static CATALOG_BIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/catalogs.bin"));
 
 #[inline]
@@ -106,51 +213,58 @@ fn read_u32_le(bytes: &[u8], pos: usize) -> Option<u32> {
 struct TableHeader {
     num_langs: usize,
     num_keys: usize,
-    offsets_pos: usize,
-    lens_pos: usize,
+    entries_pos: usize,
     values_blob_pos: usize,
     values_blob_len: usize,
     full_keys_pos: usize,
     leaf_keys_pos: usize,
     keys_blob_pos: usize,
     keys_blob_len: usize,
+    num_fmt_keys: usize,
+    fmt_key_map_pos: usize,
+    fmt_entries_pos: usize,
+    fmt_ops_pos: usize,
 }
 
 #[inline]
 fn table_header() -> Option<TableHeader> {
-    if CATALOG_BIN.get(0..4)? != b"OTL2" {
+    if CATALOG_BIN.get(0..4)? != b"OTL3" {
         return None;
     }
-    let default_lang_index = read_u32_le(CATALOG_BIN, 40)? as usize;
+    let default_lang_index = usize::from(read_u16_le(CATALOG_BIN, 38)?);
     if default_lang_index != DEFAULT_LOCALE_INDEX {
         return None;
     }
     Some(TableHeader {
         num_langs: usize::from(read_u16_le(CATALOG_BIN, 4)?),
         num_keys: usize::from(read_u16_le(CATALOG_BIN, 6)?),
-        offsets_pos: read_u32_le(CATALOG_BIN, 8)? as usize,
-        lens_pos: read_u32_le(CATALOG_BIN, 12)? as usize,
-        values_blob_pos: read_u32_le(CATALOG_BIN, 16)? as usize,
-        values_blob_len: read_u32_le(CATALOG_BIN, 20)? as usize,
-        full_keys_pos: read_u32_le(CATALOG_BIN, 24)? as usize,
-        leaf_keys_pos: read_u32_le(CATALOG_BIN, 28)? as usize,
-        keys_blob_pos: read_u32_le(CATALOG_BIN, 32)? as usize,
-        keys_blob_len: read_u32_le(CATALOG_BIN, 36)? as usize,
+        entries_pos: read_u32_le(CATALOG_BIN, 8)? as usize,
+        values_blob_pos: read_u32_le(CATALOG_BIN, 12)? as usize,
+        values_blob_len: read_u32_le(CATALOG_BIN, 16)? as usize,
+        full_keys_pos: read_u32_le(CATALOG_BIN, 20)? as usize,
+        leaf_keys_pos: read_u32_le(CATALOG_BIN, 24)? as usize,
+        keys_blob_pos: read_u32_le(CATALOG_BIN, 28)? as usize,
+        keys_blob_len: read_u32_le(CATALOG_BIN, 32)? as usize,
+        num_fmt_keys: usize::from(read_u16_le(CATALOG_BIN, 36)?),
+        fmt_key_map_pos: read_u32_le(CATALOG_BIN, 40)? as usize,
+        fmt_entries_pos: read_u32_le(CATALOG_BIN, 44)? as usize,
+        fmt_ops_pos: read_u32_le(CATALOG_BIN, 48)? as usize,
     })
 }
 
-/// Returns the borrowed UTF-8 value for `(locale_idx, key_id)` directly from `.rdata`.
+/// Returns the borrowed UTF-8 value for `(locale_idx, key_id)` directly from `.rdata`
+/// via one packed `u32` entry read.
 #[inline]
 fn value_at(locale_idx: usize, key_id: usize) -> Option<&'static str> {
     let hdr = table_header()?;
     if locale_idx >= hdr.num_langs || key_id >= hdr.num_keys {
         return None;
     }
-    let entry = locale_idx.checked_mul(hdr.num_keys)?.checked_add(key_id)?;
-    let off_pos = hdr.offsets_pos.checked_add(entry.checked_mul(4)?)?;
-    let len_pos = hdr.lens_pos.checked_add(entry.checked_mul(2)?)?;
-    let off = read_u32_le(CATALOG_BIN, off_pos)? as usize;
-    let len = usize::from(read_u16_le(CATALOG_BIN, len_pos)?);
+    let entry_idx = locale_idx.checked_mul(hdr.num_keys)?.checked_add(key_id)?;
+    let entry_pos = hdr.entries_pos.checked_add(entry_idx.checked_mul(4)?)?;
+    let packed = read_u32_le(CATALOG_BIN, entry_pos)?;
+    let off = (packed >> VALUE_LEN_BITS) as usize;
+    let len = (packed & VALUE_LEN_MASK) as usize;
     let end = off.checked_add(len)?;
     if end > hdr.values_blob_len {
         return None;
@@ -159,6 +273,103 @@ fn value_at(locale_idx: usize, key_id: usize) -> Option<&'static str> {
     let blob_end = hdr.values_blob_pos.checked_add(end)?;
     let slice = CATALOG_BIN.get(blob_start..blob_end)?;
     std::str::from_utf8(slice).ok()
+}
+
+/// Finds the compiled positional format bytecode slice `(op_start, op_len)`
+/// for `(locale_idx, key_id)`, if present in `OTL3`.
+#[inline]
+fn compiled_fmt_range(locale_idx: usize, key_id: usize) -> Option<(usize, usize, usize)> {
+    let hdr = table_header()?;
+    if hdr.num_fmt_keys == 0 || locale_idx >= hdr.num_langs || key_id > u16::MAX as usize {
+        return None;
+    }
+    let target = key_id as u16;
+    let mut lo = 0usize;
+    let mut hi = hdr.num_fmt_keys;
+    let mut fmt_slot = None;
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let k = read_u16_le(CATALOG_BIN, hdr.fmt_key_map_pos + mid * 2)?;
+        match k.cmp(&target) {
+            std::cmp::Ordering::Equal => {
+                fmt_slot = Some(mid);
+                break;
+            }
+            std::cmp::Ordering::Less => lo = mid + 1,
+            std::cmp::Ordering::Greater => hi = mid,
+        }
+    }
+    let slot = fmt_slot?;
+    let idx = slot.checked_mul(hdr.num_langs)?.checked_add(locale_idx)?;
+    let entry = read_u32_le(CATALOG_BIN, hdr.fmt_entries_pos + idx.checked_mul(4)?)?;
+    if entry == 0 {
+        return None;
+    }
+    let op_start = (entry >> 8) as usize;
+    let op_len = (entry & 0xFF) as usize;
+    if op_len == 0 {
+        None
+    } else {
+        Some((hdr.fmt_ops_pos, op_start, op_len))
+    }
+}
+
+/// Executes compiled `OTL3` positional bytecode directly into `out` (zero parsing).
+fn execute_compiled_fmt(
+    out: &mut String,
+    template: &str,
+    fmt_ops_pos: usize,
+    op_start: usize,
+    op_len: usize,
+    args: &[&str],
+    isolate: bool,
+) -> bool {
+    let extra: usize = args
+        .iter()
+        .map(|a| a.len() + if isolate { 6 } else { 0 })
+        .sum();
+    out.reserve(template.len() + extra);
+    let tpl_bytes = template.as_bytes();
+    for i in 0..op_len {
+        let Some(op) = read_u32_le(CATALOG_BIN, fmt_ops_pos + (op_start + i) * 4) else {
+            return false;
+        };
+        if (op & FMT_ARG_TAG) != 0 {
+            let arg_idx = (op & 0xFFFF) as usize;
+            if let Some(value) = args.get(arg_idx) {
+                push_interp_arg(out, value, isolate);
+            } else {
+                // Preserve out-of-range placeholder verbatim (`{5}`).
+                let mut n = arg_idx;
+                let mut buf = [0u8; 20];
+                let mut pos = buf.len();
+                loop {
+                    pos -= 1;
+                    buf[pos] = b'0' + (n % 10) as u8;
+                    n /= 10;
+                    if n == 0 {
+                        break;
+                    }
+                }
+                out.push('{');
+                if let Ok(digits) = std::str::from_utf8(&buf[pos..]) {
+                    out.push_str(digits);
+                }
+                out.push('}');
+            }
+        } else {
+            let rel_off = (op >> 16) as usize;
+            let len = (op & 0xFFFF) as usize;
+            let Some(slice) = tpl_bytes
+                .get(rel_off..rel_off.saturating_add(len))
+                .and_then(|b| std::str::from_utf8(b).ok())
+            else {
+                return false;
+            };
+            out.push_str(slice);
+        }
+    }
+    true
 }
 
 /// Binary-searches a sorted key-record table (`offset: u32, len: u16, id: u16`).
@@ -199,10 +410,6 @@ fn resolve_key_id(key: &str) -> Option<usize> {
 }
 
 /// Writing direction of a locale or of a run of text.
-///
-/// Layout code must branch on this value (or on [`direction`]) instead of
-/// checking language tags directly, so adding Hebrew, Persian or Urdu later
-/// needs no renderer changes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Direction {
     #[default]
@@ -219,20 +426,14 @@ impl Direction {
         matches!(self, Self::Ltr)
     }
 
-    /// True when the inline start edge is the left edge (LTR only).
     pub const fn start_is_left(self) -> bool {
         self.is_ltr()
     }
 
-    /// Allocation-free direction derived from a BCP 47 locale's language or
-    /// script subtag (strictly position 2 per RFC 5646, so Unicode extension
-    /// tokens like `-u-nu-latn` are never mistaken for a script subtag).
     pub fn from_locale(culture: &str) -> Self {
         let trimmed = culture.trim();
         let mut parts = trimmed.split(['-', '_']);
         let language = parts.next().unwrap_or_default();
-        // Per BCP 47, the script subtag (4 alpha letters) only occupies the
-        // position immediately after the primary language subtag.
         if let Some(second) = parts.next()
             && second.len() == 4
             && second.bytes().all(|b| b.is_ascii_alphabetic())
@@ -253,10 +454,7 @@ impl Direction {
         }
     }
 
-    /// Paragraph direction of `text`, following Unicode Bidirectional Algorithm
-    /// P2/P3: skips isolate spans (`LRI`/`RLI`/`FSI` ... matching `PDI`), honors
-    /// explicit `LRM`/`RLM`/`ALM` marks, ignores non-spacing combining marks,
-    /// and selects the first strong character (defaulting to LTR).
+    /// Paragraph direction following UAX #9 P2/P3.
     pub fn for_text(text: &str) -> Self {
         let mut isolate_depth = 0usize;
         for ch in text.chars() {
@@ -279,31 +477,26 @@ impl Direction {
     }
 }
 
-/// True if `text` contains any strong RTL character anywhere inside it
-/// (used to isolate mixed-direction arguments embedded inside LTR templates).
+/// True if `text` contains any strong RTL character anywhere inside it.
 pub fn contains_rtl_strong(text: &str) -> bool {
     text.chars()
         .any(|ch| ch == '\u{200F}' || ch == '\u{061C}' || is_rtl_strong(ch))
 }
 
-/// Languages whose default script is right-to-left (BCP 47 primary subtags).
 const RTL_LANGUAGES: &[&str] = &[
     "ar", "arc", "ckb", "dv", "fa", "he", "iw", "khw", "ks", "lrc", "mzn", "nqo", "prs", "ps",
     "sd", "syr", "ug", "ur", "yi",
 ];
 
-/// ISO 15924 script subtags written right-to-left.
 const RTL_SCRIPTS: &[&str] = &[
     "adlm", "arab", "hebr", "mand", "nkoo", "rohg", "samr", "syrc", "thaa", "yezi",
 ];
 
-/// Strong LTR character per Unicode `Bidi_Class == L` (`unicode-bidi`, Unicode 16.0.0).
 #[inline]
 fn is_ltr_strong(ch: char) -> bool {
     matches!(unicode_bidi::bidi_class(ch), unicode_bidi::BidiClass::L)
 }
 
-/// Strong RTL character per Unicode `Bidi_Class == R | AL` (`unicode-bidi`, Unicode 16.0.0).
 #[inline]
 fn is_rtl_strong(ch: char) -> bool {
     matches!(
@@ -312,8 +505,7 @@ fn is_rtl_strong(ch: char) -> bool {
     )
 }
 
-/// Single atomic word packing `(locale_index: u8) | ((is_rtl: u8) << 8)` so
-/// concurrent readers never observe a new language paired with an old direction.
+/// Single atomic word packing `(locale_index: u8) | ((is_rtl: u8) << 8)`.
 static CURRENT_STATE: AtomicU16 = AtomicU16::new(DEFAULT_LOCALE_INDEX as u16);
 
 #[inline]
@@ -338,25 +530,20 @@ fn current_state() -> (usize, Direction) {
     (safe_idx, dir)
 }
 
-/// Active compact locale handle (one atomic load, zero locks).
 #[inline]
 pub fn current_locale() -> LocaleId {
     LocaleId(current_state().0 as u8)
 }
 
-/// Direction of the active UI language, read atomically with the active locale.
 #[inline]
 pub fn direction() -> Direction {
     current_state().1
 }
 
-/// Direction implied by `culture`, including regional and script variants.
 pub fn direction_for(culture: &str) -> Direction {
     Direction::from_locale(culture)
 }
 
-/// Case-insensitive BCP 47 comparison treating `_` and `-` identically, with
-/// zero heap allocation.
 #[inline]
 fn tag_eq_norm(a: &str, b: &str) -> bool {
     let ab = a.as_bytes();
@@ -383,13 +570,6 @@ fn two_letter(culture: &str) -> &str {
     culture.split(['-', '_']).next().unwrap_or(culture)
 }
 
-/// Explicit aliases for tags whose language subtag alone is ambiguous.
-///
-/// Everything else is resolved by primary language: `ar-EG`, `en-GB`,
-/// `es-MX`, `pt-PT` or `de-AT` reuse the one catalog of their language, so
-/// regional variants never need a duplicated catalog. Chinese and Serbian are
-/// script-sensitive and are listed here instead; Hong Kong Chinese resolves to
-/// the Cantonese catalog while `zh-TW` keeps the Traditional Mandarin one.
 const LOCALE_ALIASES: &[(&str, &str)] = &[
     ("sr-rs", "sr-Cyrl-RS"),
     ("sr-cyrl", "sr-Cyrl-RS"),
@@ -404,7 +584,6 @@ const LOCALE_ALIASES: &[(&str, &str)] = &[
     ("ta-in", "ta-LK"),
 ];
 
-/// Read-only view of alias mappings for validation gates and contract tests.
 pub const fn locale_aliases() -> &'static [(&'static str, &'static str)] {
     LOCALE_ALIASES
 }
@@ -415,7 +594,6 @@ fn find_locale_index(tag: &str) -> Option<usize> {
         .position(|(candidate, _)| *candidate == tag)
 }
 
-/// Allocation-free resolver returning the index into [`LANGUAGES`].
 fn resolve_index(culture: &str) -> Option<usize> {
     let trimmed = culture.trim();
     if trimmed.is_empty() {
@@ -446,50 +624,42 @@ fn resolve_index(culture: &str) -> Option<usize> {
         .position(|(tag, _)| two_letter(tag).eq_ignore_ascii_case(primary))
 }
 
-/// Resolves a BCP 47 tag (or a legacy Windows locale name) to an embedded catalog.
-///
-/// Exact tags win, then aliases by progressively shorter prefixes, then the
-/// first catalog of the same primary language. Case and `_` separators are
-/// normalized without allocating.
 pub fn resolve(culture: &str) -> Option<&'static str> {
     resolve_index(culture).map(|idx| LANGUAGES[idx].0)
 }
 
-/// Resolves `culture` to a compact [`LocaleId`].
 pub fn resolve_locale(culture: &str) -> Option<LocaleId> {
     resolve_index(culture).map(|idx| LocaleId(idx as u8))
 }
 
-/// True when a catalog (or a locale alias served by one) exists for this BCP 47 tag.
 pub fn is_supported(culture: &str) -> bool {
     resolve_index(culture).is_some()
 }
 
-/// The currently active BCP 47 tag, e.g. `"tr-TR"`.
 #[inline]
 pub fn language() -> &'static str {
     LANGUAGES[current_state().0].0
 }
 
-/// Switch the UI language atomically with its writing direction. Returns false
-/// for unsupported tags.
-///
-/// Aliases are stored in their resolved form (`ar-EG` becomes `ar`) so the
-/// persisted choice always names an embedded catalog.
 pub fn set_language(culture: &str) -> bool {
     let Some(idx) = resolve_index(culture) else {
         return false;
     };
     let rtl = Direction::from_locale(LANGUAGES[idx].0).is_rtl();
-    CURRENT_STATE.store(pack_state(idx, rtl), Ordering::Relaxed);
+    let next = pack_state(idx, rtl);
+    if CURRENT_STATE.swap(next, Ordering::Relaxed) != next {
+        LOCALE_GENERATION.fetch_add(1, Ordering::Release);
+    }
     true
 }
 
-/// Initialize from a persisted settings value, falling back to the Windows UI language.
 pub fn init(culture: Option<&str>) {
     if let Some(idx) = culture.and_then(resolve_index) {
         let rtl = Direction::from_locale(LANGUAGES[idx].0).is_rtl();
-        CURRENT_STATE.store(pack_state(idx, rtl), Ordering::Relaxed);
+        let next = pack_state(idx, rtl);
+        if CURRENT_STATE.swap(next, Ordering::Relaxed) != next {
+            LOCALE_GENERATION.fetch_add(1, Ordering::Release);
+        }
         return;
     }
     let system = system_language();
@@ -502,12 +672,6 @@ pub fn display_name(culture: &str) -> String {
         .map_or_else(|| culture.to_owned(), str::to_owned)
 }
 
-/// Windows UI language mapped to the closest bundled catalog.
-///
-/// Prefers `GetUserDefaultUILanguage` so a user whose regional format differs
-/// from their display language still gets the OS UI language on first run.
-/// When `GetUserDefaultLocaleName` shares the same primary language, it is used
-/// to preserve script/region distinctions (`sr-Latn-RS`, `zh-HK`, `zh-TW`).
 pub fn system_language() -> String {
     #[cfg(windows)]
     {
@@ -519,9 +683,8 @@ pub fn system_language() -> String {
         let ui_tag = language_for_langid(ui_langid);
         let ui_primary = two_letter(ui_tag);
 
-        let mut buffer = [0u16; 85]; // LOCALE_NAME_MAX_LENGTH
-        // SAFETY: `buffer` holds `buffer.len()` UTF-16 code units; the API writes
-        // a null-terminated locale name within that capacity.
+        let mut buffer = [0u16; 85];
+        // SAFETY: `buffer` holds `buffer.len()` UTF-16 code units.
         let length = unsafe { GetUserDefaultLocaleName(buffer.as_mut_ptr(), buffer.len() as i32) };
         if length > 1 {
             let name = String::from_utf16_lossy(&buffer[..length as usize - 1]);
@@ -540,15 +703,10 @@ pub fn system_language() -> String {
 }
 
 fn language_for_langid(id: u16) -> &'static str {
-    // Script-sensitive Chinese and Serbian variants from the full LANGID.
     match id {
-        // Chinese (Taiwan) keeps Traditional Mandarin; Hong Kong and Macau
-        // Chinese select the Cantonese catalog.
         0x0404 => return "zh-TW",
         0x0c04 | 0x1404 => return "yue-Hant-HK",
-        // Chinese (PRC and Singapore) use Simplified Chinese.
         0x0804 | 0x1004 => return "zh-CN",
-        // Serbian Cyrillic / Latin variants.
         0x081a | 0x181a | 0x241a | 0x2c1a => return "sr-Latn-RS",
         0x281a => return "sr-Cyrl-RS",
         _ => {}
@@ -584,95 +742,725 @@ fn language_for_langid(id: u16) -> &'static str {
         .map_or(DEFAULT_LANGUAGE, |(tag, _)| tag)
 }
 
-/// Zero-allocation, lock-free O(1) lookup by compile-time [`Key`] for `locale`.
+// ---------------------------------------------------------------------------
+// Internal lookup helpers (non-public outside `opentaskbar-core` in V3 final)
+// ---------------------------------------------------------------------------
+
 #[inline]
-pub fn tr_key(locale: LocaleId, key: Key) -> &'static str {
-    let key_id = key.id();
+pub(crate) fn lookup_by_id(locale: LocaleId, key_id: usize) -> &'static str {
     value_at(locale.index(), key_id)
         .or_else(|| value_at(DEFAULT_LOCALE_INDEX, key_id))
         .unwrap_or("")
 }
 
-/// Zero-allocation, lock-free O(1) lookup by compile-time [`Key`] for the active locale.
 #[inline]
-pub fn t_key(key: Key) -> &'static str {
-    tr_key(current_locale(), key)
-}
-
-/// Zero-allocation borrowed lookup for an explicit locale and string key.
-///
-/// Returns a `'static` slice from `.rdata` on hit, or `key` itself on miss.
-pub fn tr_str<'a>(culture: &str, key: &'a str) -> &'a str {
-    let Some(key_id) = resolve_key_id(key) else {
-        return key;
-    };
-    let locale_idx = resolve_index(culture).unwrap_or(DEFAULT_LOCALE_INDEX);
-    value_at(locale_idx, key_id)
-        .or_else(|| value_at(DEFAULT_LOCALE_INDEX, key_id))
-        .unwrap_or(key)
-}
-
-/// Zero-allocation borrowed lookup for the active locale and string key.
-#[inline]
-pub fn t_str(key: &str) -> &str {
-    let Some(key_id) = resolve_key_id(key) else {
-        return key;
-    };
-    let (locale_idx, _) = current_state();
-    value_at(locale_idx, key_id)
-        .or_else(|| value_at(DEFAULT_LOCALE_INDEX, key_id))
-        .unwrap_or(key)
-}
-
-/// Borrowed-first lookup returning `Cow::Borrowed` on hit and `Cow::Owned` only on miss.
-pub fn t_cow(key: &str) -> Cow<'static, str> {
-    let Some(key_id) = resolve_key_id(key) else {
-        return Cow::Owned(key.to_owned());
-    };
-    let (locale_idx, _) = current_state();
-    value_at(locale_idx, key_id)
-        .or_else(|| value_at(DEFAULT_LOCALE_INDEX, key_id))
-        .map_or_else(|| Cow::Owned(key.to_owned()), Cow::Borrowed)
+pub(crate) fn lookup_static_id(locale: LocaleId, key: &str) -> Option<&'static str> {
+    let key_id = resolve_key_id(key)?;
+    value_at(locale.index(), key_id).or_else(|| value_at(DEFAULT_LOCALE_INDEX, key_id))
 }
 
 /// Returns `Some(&'static str)` when `key` exists in `culture` (with fallback to `en-US`).
-pub fn lookup_static(culture: &str, key: &str) -> Option<&'static str> {
+pub(crate) fn lookup_static(culture: &str, key: &str) -> Option<&'static str> {
     let key_id = resolve_key_id(key)?;
     let locale_idx = resolve_index(culture).unwrap_or(DEFAULT_LOCALE_INDEX);
     value_at(locale_idx, key_id).or_else(|| value_at(DEFAULT_LOCALE_INDEX, key_id))
 }
 
-/// Translate `key` using the active language (owned `String` wrapper for existing callers).
-pub fn t(key: &str) -> String {
-    t_str(key).to_owned()
+#[inline]
+fn lookup_str_snap(snap: LocaleSnapshot, key: &str) -> &str {
+    let Some(key_id) = resolve_key_id(key) else {
+        return key;
+    };
+    value_at(snap.locale.index(), key_id)
+        .or_else(|| value_at(DEFAULT_LOCALE_INDEX, key_id))
+        .unwrap_or(key)
 }
 
-/// Translate `key` using an explicit culture (useful for previews/list boxes).
-pub fn tr(culture: &str, key: &str) -> String {
-    tr_str(culture, key).to_owned()
+#[inline]
+fn format_id_into(out: &mut String, snap: LocaleSnapshot, key_id: usize, args: &[&str]) {
+    let template = lookup_by_id(snap.locale, key_id);
+    if args.is_empty() {
+        out.push_str(template);
+        return;
+    }
+    let isolate = snap.direction.is_rtl() || args.iter().any(|a| contains_rtl_strong(a));
+    if let Some((ops_pos, op_start, op_len)) = compiled_fmt_range(snap.locale.index(), key_id) {
+        if execute_compiled_fmt(out, template, ops_pos, op_start, op_len, args, isolate) {
+            return;
+        }
+        out.clear();
+    } else if let Some((ops_pos, op_start, op_len)) =
+        compiled_fmt_range(DEFAULT_LOCALE_INDEX, key_id)
+        && value_at(snap.locale.index(), key_id).is_none()
+        && execute_compiled_fmt(out, template, ops_pos, op_start, op_len, args, isolate)
+    {
+        return;
+    }
+    substitute_placeholders_into(out, template, args, isolate);
+}
+
+#[inline]
+fn format_str_into(out: &mut String, snap: LocaleSnapshot, key: &str, args: &[&str]) {
+    if let Some(key_id) = resolve_key_id(key) {
+        format_id_into(out, snap, key_id, args);
+    } else {
+        let isolate = snap.direction.is_rtl() || args.iter().any(|a| contains_rtl_strong(a));
+        substitute_placeholders_into(out, key, args, isolate && !args.is_empty());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Unified V3 public API: single entry point `t(...)`
+// ---------------------------------------------------------------------------
+
+mod private {
+    pub trait Sealed {}
+}
+
+/// Sealed query trait powering the unified [`t`] entry point.
+pub trait TranslationQuery: private::Sealed {
+    type Output;
+    fn resolve(self, snap: LocaleSnapshot) -> Self::Output;
+}
+
+/// Single public translation lookup, batch, bundle, formatting, and plural entry point.
+///
+/// Examples:
+/// - `t(Key::Save)` -> `&'static str` (O(1), zero allocation)
+/// - `t("Save")` / `t(dyn_key.as_str())` -> `&str` (zero allocation)
+/// - `t([Key::SettingsTitle, Key::Save, Key::Cancel])` -> `[&'static str; 3]` (one snapshot)
+/// - `t(Key::Save.locale("ar"))` -> `&'static str` (explicit locale, zero allocation)
+/// - `t(Key::Welcome.arg("Ali"))` -> `String` (compiled `OTL3` bytecode)
+/// - `t(Key::Apps.count(5))` -> `String` (CLDR plural + locale-aware integer)
+/// - `t(MyBundle)` -> component bundle resolved from a single snapshot
+#[inline]
+pub fn t<Q: TranslationQuery>(query: Q) -> Q::Output {
+    query.resolve(LocaleSnapshot::current())
+}
+
+// 1. Typed `Key` -> `&'static str` (O(1), zero-alloc).
+impl private::Sealed for Key {}
+impl TranslationQuery for Key {
+    type Output = &'static str;
+    #[inline]
+    fn resolve(self, snap: LocaleSnapshot) -> &'static str {
+        lookup_by_id(snap.locale, self.id())
+    }
+}
+
+// 2. Dynamic / literal `&'a str` -> `&'a str` (zero-alloc, exact lifetime on miss).
+impl private::Sealed for &str {}
+impl<'a> TranslationQuery for &'a str {
+    type Output = &'a str;
+    #[inline]
+    fn resolve(self, snap: LocaleSnapshot) -> &'a str {
+        lookup_str_snap(snap, self)
+    }
+}
+
+impl private::Sealed for &&str {}
+impl<'a> TranslationQuery for &'a &'a str {
+    type Output = &'a str;
+    #[inline]
+    fn resolve(self, snap: LocaleSnapshot) -> &'a str {
+        lookup_str_snap(snap, self)
+    }
+}
+
+impl private::Sealed for &String {}
+impl<'a> TranslationQuery for &'a String {
+    type Output = &'a str;
+    #[inline]
+    fn resolve(self, snap: LocaleSnapshot) -> &'a str {
+        lookup_str_snap(snap, self.as_str())
+    }
+}
+
+// 3. Fixed-size batch of typed keys `[Key; N]` -> `[&'static str; N]` (single snapshot).
+impl<const N: usize> private::Sealed for [Key; N] {}
+impl<const N: usize> TranslationQuery for [Key; N] {
+    type Output = [&'static str; N];
+    #[inline]
+    fn resolve(self, snap: LocaleSnapshot) -> [&'static str; N] {
+        self.map(|key| lookup_by_id(snap.locale, key.id()))
+    }
+}
+
+// 4. Fixed-size batch of string keys `[&'a str; N]` -> `[&'a str; N]` (single snapshot).
+impl<const N: usize> private::Sealed for [&str; N] {}
+impl<'a, const N: usize> TranslationQuery for [&'a str; N] {
+    type Output = [&'a str; N];
+    #[inline]
+    fn resolve(self, snap: LocaleSnapshot) -> [&'a str; N] {
+        self.map(|key| lookup_str_snap(snap, key))
+    }
+}
+
+/// Borrowed-first query (`Cow::Borrowed(&'static str)` on hit, `Cow::Owned` on miss).
+#[derive(Clone, Copy, Debug)]
+pub struct CowQuery<'a>(&'a str);
+impl private::Sealed for CowQuery<'_> {}
+impl TranslationQuery for CowQuery<'_> {
+    type Output = Cow<'static, str>;
+    #[inline]
+    fn resolve(self, snap: LocaleSnapshot) -> Cow<'static, str> {
+        lookup_static_id(snap.locale, self.0)
+            .map_or_else(|| Cow::Owned(self.0.to_owned()), Cow::Borrowed)
+    }
+}
+
+/// Typed key with explicit locale override (`&'static str`, zero-alloc).
+#[derive(Clone, Copy, Debug)]
+pub struct LocaleKey<'l> {
+    key: Key,
+    locale: &'l str,
+}
+
+impl<'l> LocaleKey<'l> {
+    #[inline]
+    pub const fn arg<'a>(self, value: &'a str) -> SingleArgQuery<'a, 'l> {
+        SingleArgQuery {
+            key: QueryKey::Typed(self.key),
+            locale: Some(self.locale),
+            arg: value,
+        }
+    }
+
+    #[inline]
+    pub const fn args<'a>(self, args: &'a [&'a str]) -> ArgsQuery<'a, 'l> {
+        ArgsQuery {
+            key: QueryKey::Typed(self.key),
+            locale: Some(self.locale),
+            args,
+        }
+    }
+
+    #[inline]
+    pub const fn arg_named<'a>(self, name: &'a str, value: &'a str) -> NamedQuery<'a, 'l> {
+        NamedQuery {
+            key: QueryKey::Typed(self.key),
+            locale: Some(self.locale),
+            pair: (name, value),
+        }
+    }
+
+    #[inline]
+    pub const fn count(self, count: i64) -> PluralQuery<'l> {
+        PluralQuery {
+            key: QueryKey::Typed(self.key),
+            locale: Some(self.locale),
+            count,
+        }
+    }
+}
+
+impl private::Sealed for LocaleKey<'_> {}
+impl TranslationQuery for LocaleKey<'_> {
+    type Output = &'static str;
+    #[inline]
+    fn resolve(self, _snap: LocaleSnapshot) -> &'static str {
+        lookup_by_id(
+            LocaleSnapshot::for_culture(self.locale).locale,
+            self.key.id(),
+        )
+    }
+}
+
+/// String key with explicit locale override (`&'a str`, zero-alloc).
+#[derive(Clone, Copy, Debug)]
+pub struct LocaleStr<'a, 'l> {
+    key: &'a str,
+    locale: &'l str,
+}
+
+impl<'a, 'l> LocaleStr<'a, 'l> {
+    #[inline]
+    pub const fn arg<'v>(self, value: &'v str) -> SingleArgQuery<'v, 'l>
+    where
+        'a: 'v,
+    {
+        SingleArgQuery {
+            key: QueryKey::Dynamic(self.key),
+            locale: Some(self.locale),
+            arg: value,
+        }
+    }
+
+    #[inline]
+    pub const fn args<'v>(self, args: &'v [&'v str]) -> ArgsQuery<'v, 'l>
+    where
+        'a: 'v,
+    {
+        ArgsQuery {
+            key: QueryKey::Dynamic(self.key),
+            locale: Some(self.locale),
+            args,
+        }
+    }
+
+    #[inline]
+    pub const fn count(self, count: i64) -> PluralQuery<'l>
+    where
+        'a: 'l,
+    {
+        PluralQuery {
+            key: QueryKey::Dynamic(self.key),
+            locale: Some(self.locale),
+            count,
+        }
+    }
+}
+
+impl private::Sealed for LocaleStr<'_, '_> {}
+impl<'a> TranslationQuery for LocaleStr<'a, '_> {
+    type Output = &'a str;
+    #[inline]
+    fn resolve(self, _snap: LocaleSnapshot) -> &'a str {
+        lookup_str_snap(LocaleSnapshot::for_culture(self.locale), self.key)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum QueryKey<'a> {
+    Typed(Key),
+    Dynamic(&'a str),
+}
+
+/// Single-argument positional format descriptor (stack-only, zero `Vec`).
+#[derive(Clone, Copy, Debug)]
+pub struct SingleArgQuery<'a, 'l> {
+    key: QueryKey<'a>,
+    locale: Option<&'l str>,
+    arg: &'a str,
+}
+
+impl<'a> SingleArgQuery<'a, '_> {
+    #[inline]
+    pub const fn locale<'l2>(self, locale: &'l2 str) -> SingleArgQuery<'a, 'l2> {
+        SingleArgQuery {
+            key: self.key,
+            locale: Some(locale),
+            arg: self.arg,
+        }
+    }
+
+    /// Formats directly into `out` using compiled `OTL3` bytecode when available.
+    #[inline]
+    pub fn write_into(self, out: &mut String) {
+        let snap = self
+            .locale
+            .map_or_else(LocaleSnapshot::current, LocaleSnapshot::for_culture);
+        let args = [self.arg];
+        match self.key {
+            QueryKey::Typed(key) => format_id_into(out, snap, key.id(), &args),
+            QueryKey::Dynamic(key) => format_str_into(out, snap, key, &args),
+        }
+    }
+}
+
+impl private::Sealed for SingleArgQuery<'_, '_> {}
+impl TranslationQuery for SingleArgQuery<'_, '_> {
+    type Output = String;
+    #[inline]
+    fn resolve(self, snap: LocaleSnapshot) -> String {
+        let snap = self.locale.map_or(snap, LocaleSnapshot::for_culture);
+        let mut out = String::new();
+        let args = [self.arg];
+        match self.key {
+            QueryKey::Typed(key) => format_id_into(&mut out, snap, key.id(), &args),
+            QueryKey::Dynamic(key) => format_str_into(&mut out, snap, key, &args),
+        }
+        out
+    }
+}
+
+/// Multi-argument positional format descriptor (zero intermediate allocation).
+#[derive(Clone, Copy, Debug)]
+pub struct ArgsQuery<'a, 'l> {
+    key: QueryKey<'a>,
+    locale: Option<&'l str>,
+    args: &'a [&'a str],
+}
+
+impl<'a> ArgsQuery<'a, '_> {
+    #[inline]
+    pub const fn locale<'l2>(self, locale: &'l2 str) -> ArgsQuery<'a, 'l2> {
+        ArgsQuery {
+            key: self.key,
+            locale: Some(locale),
+            args: self.args,
+        }
+    }
+
+    /// Formats directly into `out` using compiled `OTL3` bytecode when available.
+    #[inline]
+    pub fn write_into(self, out: &mut String) {
+        let snap = self
+            .locale
+            .map_or_else(LocaleSnapshot::current, LocaleSnapshot::for_culture);
+        match self.key {
+            QueryKey::Typed(key) => format_id_into(out, snap, key.id(), self.args),
+            QueryKey::Dynamic(key) => format_str_into(out, snap, key, self.args),
+        }
+    }
+}
+
+impl private::Sealed for ArgsQuery<'_, '_> {}
+impl TranslationQuery for ArgsQuery<'_, '_> {
+    type Output = String;
+    #[inline]
+    fn resolve(self, snap: LocaleSnapshot) -> String {
+        let snap = self.locale.map_or(snap, LocaleSnapshot::for_culture);
+        let mut out = String::new();
+        match self.key {
+            QueryKey::Typed(key) => format_id_into(&mut out, snap, key.id(), self.args),
+            QueryKey::Dynamic(key) => format_str_into(&mut out, snap, key, self.args),
+        }
+        out
+    }
+}
+
+/// Single named-placeholder format descriptor (`{name}`).
+#[derive(Clone, Copy, Debug)]
+pub struct NamedQuery<'a, 'l> {
+    key: QueryKey<'a>,
+    locale: Option<&'l str>,
+    pair: (&'a str, &'a str),
+}
+
+impl<'a> NamedQuery<'a, '_> {
+    #[inline]
+    pub const fn locale<'l2>(self, locale: &'l2 str) -> NamedQuery<'a, 'l2> {
+        NamedQuery {
+            key: self.key,
+            locale: Some(locale),
+            pair: self.pair,
+        }
+    }
+
+    #[inline]
+    pub fn write_into(self, out: &mut String) {
+        let snap = self
+            .locale
+            .map_or_else(LocaleSnapshot::current, LocaleSnapshot::for_culture);
+        let template = match self.key {
+            QueryKey::Typed(key) => lookup_by_id(snap.locale, key.id()),
+            QueryKey::Dynamic(key) => lookup_str_snap(snap, key),
+        };
+        let isolate = snap.direction.is_rtl() || contains_rtl_strong(self.pair.1);
+        substitute_named_into(out, template, &[self.pair], isolate);
+    }
+}
+
+impl private::Sealed for NamedQuery<'_, '_> {}
+impl TranslationQuery for NamedQuery<'_, '_> {
+    type Output = String;
+    #[inline]
+    fn resolve(self, snap: LocaleSnapshot) -> String {
+        let snap = self.locale.map_or(snap, LocaleSnapshot::for_culture);
+        let template = match self.key {
+            QueryKey::Typed(key) => lookup_by_id(snap.locale, key.id()),
+            QueryKey::Dynamic(key) => lookup_str_snap(snap, key),
+        };
+        let isolate = snap.direction.is_rtl() || contains_rtl_strong(self.pair.1);
+        let mut out = String::new();
+        substitute_named_into(&mut out, template, &[self.pair], isolate);
+        out
+    }
+}
+
+/// CLDR plural query descriptor (`<Base><Category>`).
+#[derive(Clone, Copy, Debug)]
+pub struct PluralQuery<'a> {
+    key: QueryKey<'a>,
+    locale: Option<&'a str>,
+    count: i64,
+}
+
+impl<'a> PluralQuery<'a> {
+    #[inline]
+    pub const fn locale(self, locale: &'a str) -> Self {
+        Self {
+            locale: Some(locale),
+            ..self
+        }
+    }
+}
+
+impl private::Sealed for PluralQuery<'_> {}
+impl TranslationQuery for PluralQuery<'_> {
+    type Output = String;
+    #[inline]
+    fn resolve(self, snap: LocaleSnapshot) -> String {
+        let culture = self.locale.unwrap_or_else(|| snap.locale.tag());
+        let base_name = match self.key {
+            QueryKey::Typed(key) => {
+                // Reverse-lookup is only needed for typed plural base keys; callers
+                // typically use dynamic base strings (`"TrayAppsRunning".count(n)`).
+                key_name(key.id()).unwrap_or("")
+            }
+            QueryKey::Dynamic(name) => name,
+        };
+        crate::l10n_format::t_plural_culture_internal(culture, base_name, self.count)
+    }
+}
+
+/// Returns the `leaf` key name for `key_id` (used only by typed plural base keys).
+fn key_name(key_id: usize) -> Option<&'static str> {
+    let hdr = table_header()?;
+    let keys_blob = CATALOG_BIN.get(hdr.keys_blob_pos..hdr.keys_blob_pos + hdr.keys_blob_len)?;
+    for i in 0..hdr.num_keys {
+        let rec = hdr.leaf_keys_pos + i * 8;
+        if usize::from(read_u16_le(CATALOG_BIN, rec + 6)?) == key_id {
+            let off = read_u32_le(CATALOG_BIN, rec)? as usize;
+            let len = usize::from(read_u16_le(CATALOG_BIN, rec + 4)?);
+            return keys_blob
+                .get(off..off.checked_add(len)?)
+                .and_then(|b| std::str::from_utf8(b).ok());
+        }
+    }
+    None
+}
+
+impl Key {
+    #[inline]
+    pub const fn locale(self, locale: &str) -> LocaleKey<'_> {
+        LocaleKey { key: self, locale }
+    }
+
+    #[inline]
+    pub const fn arg(self, value: &str) -> SingleArgQuery<'_, 'static> {
+        SingleArgQuery {
+            key: QueryKey::Typed(self),
+            locale: None,
+            arg: value,
+        }
+    }
+
+    #[inline]
+    pub const fn args<'a>(self, args: &'a [&'a str]) -> ArgsQuery<'a, 'static> {
+        ArgsQuery {
+            key: QueryKey::Typed(self),
+            locale: None,
+            args,
+        }
+    }
+
+    #[inline]
+    pub const fn arg_named<'a>(self, name: &'a str, value: &'a str) -> NamedQuery<'a, 'static> {
+        NamedQuery {
+            key: QueryKey::Typed(self),
+            locale: None,
+            pair: (name, value),
+        }
+    }
+
+    #[inline]
+    pub const fn count(self, count: i64) -> PluralQuery<'static> {
+        PluralQuery {
+            key: QueryKey::Typed(self),
+            locale: None,
+            count,
+        }
+    }
+}
+
+/// Extension trait adding fluent locale/formatting/plural builders to `&str` keys.
+pub trait StrTranslationExt<'a>: private::Sealed {
+    fn locale<'l>(self, locale: &'l str) -> LocaleStr<'a, 'l>;
+    fn cow(self) -> CowQuery<'a>;
+    fn arg(self, value: &'a str) -> SingleArgQuery<'a, 'static>;
+    fn args(self, args: &'a [&'a str]) -> ArgsQuery<'a, 'static>;
+    fn arg_named(self, name: &'a str, value: &'a str) -> NamedQuery<'a, 'static>;
+    fn count(self, count: i64) -> PluralQuery<'a>;
+}
+
+impl<'a> StrTranslationExt<'a> for &'a str {
+    #[inline]
+    fn locale<'l>(self, locale: &'l str) -> LocaleStr<'a, 'l> {
+        LocaleStr { key: self, locale }
+    }
+
+    #[inline]
+    fn cow(self) -> CowQuery<'a> {
+        CowQuery(self)
+    }
+
+    #[inline]
+    fn arg(self, value: &'a str) -> SingleArgQuery<'a, 'static> {
+        SingleArgQuery {
+            key: QueryKey::Dynamic(self),
+            locale: None,
+            arg: value,
+        }
+    }
+
+    #[inline]
+    fn args(self, args: &'a [&'a str]) -> ArgsQuery<'a, 'static> {
+        ArgsQuery {
+            key: QueryKey::Dynamic(self),
+            locale: None,
+            args,
+        }
+    }
+
+    #[inline]
+    fn arg_named(self, name: &'a str, value: &'a str) -> NamedQuery<'a, 'static> {
+        NamedQuery {
+            key: QueryKey::Dynamic(self),
+            locale: None,
+            pair: (name, value),
+        }
+    }
+
+    #[inline]
+    fn count(self, count: i64) -> PluralQuery<'a> {
+        PluralQuery {
+            key: QueryKey::Dynamic(self),
+            locale: None,
+            count,
+        }
+    }
+}
+
+/// Marker trait for component-level translation bundles generated via
+/// [`translation_bundle!`]. Resolved from a single [`LocaleSnapshot`].
+pub trait TranslationBundle: private::Sealed {
+    type Output;
+    fn resolve_bundle(snap: LocaleSnapshot) -> Self::Output;
+}
+
+/// Wrapper passing a [`TranslationBundle`] through the unified [`t`] entry point.
+#[derive(Clone, Copy, Debug)]
+pub struct BundleQuery<B>(std::marker::PhantomData<B>);
+
+impl<B: TranslationBundle> BundleQuery<B> {
+    pub const fn new() -> Self {
+        Self(std::marker::PhantomData)
+    }
+}
+
+impl<B: TranslationBundle> Default for BundleQuery<B> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<B: TranslationBundle> private::Sealed for BundleQuery<B> {}
+impl<B: TranslationBundle> TranslationQuery for BundleQuery<B> {
+    type Output = B::Output;
+    #[inline]
+    fn resolve(self, snap: LocaleSnapshot) -> B::Output {
+        B::resolve_bundle(snap)
+    }
+}
+
+/// Declares a zero-allocation, single-snapshot component translation bundle.
+///
+/// Example:
+/// ```ignore
+/// opentaskbar_core::translation_bundle! {
+///     pub struct SaveBarStrings {
+///         save: Key::Save,
+///         cancel: Key::Cancel,
+///     }
+/// }
+/// let strings = loc::t(SaveBarStrings::BUNDLE);
+/// ```
+#[macro_export]
+macro_rules! translation_bundle {
+    (
+        $(#[$meta:meta])*
+        $vis:vis struct $name:ident {
+            $($field:ident : $key:expr),+ $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug)]
+        $vis struct $name {
+            $($vis $field: &'static str,)+
+        }
+
+        impl $name {
+            $vis const BUNDLE: $crate::i18n::BundleQuery<Self> =
+                $crate::i18n::BundleQuery::new();
+        }
+
+        impl $crate::i18n::TranslationBundleSealed for $name {}
+        impl $crate::i18n::TranslationBundle for $name {
+            type Output = Self;
+            #[inline]
+            fn resolve_bundle(snap: $crate::i18n::LocaleSnapshot) -> Self {
+                Self {
+                    $($field: $crate::i18n::resolve_key_in_snapshot(snap, $key),)+
+                }
+            }
+        }
+    };
+}
+
+/// Re-exported sealing helper for `translation_bundle!` invocations in downstream crates.
+#[doc(hidden)]
+pub use private::Sealed as TranslationBundleSealed;
+
+/// Resolves a typed [`Key`] within an already-captured [`LocaleSnapshot`] (used by
+/// `translation_bundle!`).
+#[doc(hidden)]
+#[inline]
+pub fn resolve_key_in_snapshot(snap: LocaleSnapshot, key: Key) -> &'static str {
+    lookup_by_id(snap.locale, key.id())
+}
+
+// ---------------------------------------------------------------------------
+// Compatibility wrappers kept `pub(crate)` during migration / removed as public
+// entry points in V3.
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+pub(crate) fn tr(culture: &str, key: &str) -> String {
+    t(key.locale(culture)).to_owned()
+}
+
+#[cfg(test)]
+pub(crate) fn t_key(key: Key) -> &'static str {
+    t(key)
+}
+
+#[cfg(test)]
+pub(crate) fn t_str(key: &str) -> &str {
+    t(key)
+}
+
+#[cfg(test)]
+pub(crate) fn t_cow(key: &str) -> Cow<'static, str> {
+    t(key.cow())
+}
+
+#[cfg(test)]
+pub(crate) fn t_fmt_culture(culture: &str, key: &str, args: &[&str]) -> String {
+    t(key.locale(culture).args(args))
+}
+
+#[cfg(test)]
+pub(crate) fn t_fmt_into(out: &mut String, key: &str, args: &[&str]) {
+    key.args(args).write_into(out);
 }
 
 /// Abbreviated weekday in the requested culture (Sunday = 0).
 pub fn weekday_short(culture: &str, day_of_week: u32) -> String {
-    tr_str(
-        culture,
-        match day_of_week % 7 {
-            0 => "WidgetWeekdayShortSun",
-            1 => "WidgetWeekdayShortMon",
-            2 => "WidgetWeekdayShortTue",
-            3 => "WidgetWeekdayShortWed",
-            4 => "WidgetWeekdayShortThu",
-            5 => "WidgetWeekdayShortFri",
-            _ => "WidgetWeekdayShortSat",
-        },
-    )
-    .to_owned()
+    let key = match day_of_week % 7 {
+        0 => Key::WidgetWeekdayShortSun,
+        1 => Key::WidgetWeekdayShortMon,
+        2 => Key::WidgetWeekdayShortTue,
+        3 => Key::WidgetWeekdayShortWed,
+        4 => Key::WidgetWeekdayShortThu,
+        5 => Key::WidgetWeekdayShortFri,
+        _ => Key::WidgetWeekdayShortSat,
+    };
+    t(key.locale(culture)).to_owned()
 }
 
 /// Sorted catalog keys for `culture`; empty when the tag is unsupported.
-///
-/// Exposed so integration key-parity tests can assert that all embedded
-/// catalogs share one identical key set.
 pub fn keys(culture: &str) -> Vec<String> {
     if resolve_index(culture).is_none() {
         return Vec::new();
@@ -705,7 +1493,6 @@ pub fn keys(culture: &str) -> Vec<String> {
     out
 }
 
-/// Number of entries in a catalog (0 for an unsupported culture).
 pub fn key_count(culture: &str) -> usize {
     if resolve_index(culture).is_none() {
         return 0;
@@ -713,13 +1500,6 @@ pub fn key_count(culture: &str) -> usize {
     table_header().map_or(0, |hdr| hdr.num_keys)
 }
 
-/// Writes an argument safely for interpolation.
-///
-/// When `isolate` is true, wraps in `FSI..PDI` and strips ALL embedding,
-/// override, and isolate format controls (`U+202A..=U+202E`, `U+2066..=U+2069`)
-/// so untrusted data cannot close or nest the outer isolate (UAX #9 BD9).
-/// When `isolate` is false, strips unsafe embedding/override controls
-/// (`U+202A..=U+202E`) while preserving legitimate directional marks.
 #[inline]
 fn push_interp_arg(out: &mut String, value: &str, isolate: bool) {
     if isolate {
@@ -739,11 +1519,7 @@ fn push_interp_arg(out: &mut String, value: &str, isolate: bool) {
     }
 }
 
-/// Single-pass `{0}`, `{1}`, ... substitution into `out`, with optional inline
-/// Unicode FSI/PDI isolation (zero intermediate `Vec`/`String` allocations).
-///
-/// Handles consecutive/nested braces (`{{0}}`, `{foo {0}}`) cleanly, preserves
-/// out-of-range placeholders verbatim (`{5}`), and rejects signed prefixes (`{+0}`).
+/// Single-pass `{0}`, `{1}`, ... substitution into `out`.
 pub fn substitute_placeholders_into(
     out: &mut String,
     template: &str,
@@ -790,10 +1566,6 @@ pub fn substitute_placeholders_into(
     out.push_str(rest);
 }
 
-/// Single-pass `{0}`, `{1}`, ... substitution shared with `log::resolve_message`.
-///
-/// Inserted argument text is never rescanned, so an argument containing `"{1}"`
-/// keeps its literal value.
 pub fn substitute_placeholders(template: &str, args: &[&str]) -> String {
     if args.is_empty() {
         return template.to_owned();
@@ -803,7 +1575,6 @@ pub fn substitute_placeholders(template: &str, args: &[&str]) -> String {
     result
 }
 
-/// Single-pass `{0}`, `{1}`, ... substitution with inline FSI/PDI isolation.
 pub fn substitute_placeholders_isolated(template: &str, args: &[&str]) -> String {
     if args.is_empty() {
         return template.to_owned();
@@ -813,8 +1584,6 @@ pub fn substitute_placeholders_isolated(template: &str, args: &[&str]) -> String
     result
 }
 
-/// Named placeholder substitution (`{name}`) into `out`, supporting arbitrary
-/// translator reordering and optional RTL FSI/PDI isolation.
 pub fn substitute_named_into(
     out: &mut String,
     template: &str,
@@ -851,75 +1620,6 @@ pub fn substitute_named_into(
         rest = &after[end + 1..];
     }
     out.push_str(rest);
-}
-
-/// Translate `key` with an explicit culture and fill its `{N}` placeholders.
-///
-/// In right-to-left locales each substituted argument is wrapped in Unicode
-/// isolates (FSI ... PDI) inline without intermediate `Vec`/`String` allocations.
-/// In LTR locales, any argument that itself contains strong RTL characters is
-/// also isolated so mixed-direction names do not reorder surrounding punctuation.
-pub fn t_fmt_culture(culture: &str, key: &str, args: &[&str]) -> String {
-    let mut out = String::new();
-    let template = tr_str(culture, key);
-    let isolate =
-        direction_for(culture).is_rtl() || args.iter().any(|arg| contains_rtl_strong(arg));
-    substitute_placeholders_into(&mut out, template, args, isolate && !args.is_empty());
-    out
-}
-
-/// Translate and format into a caller-owned buffer using the active language
-/// (reads cached packed state directly with no locale resolution).
-pub fn t_fmt_into(out: &mut String, key: &str, args: &[&str]) {
-    let (locale_idx, dir) = current_state();
-    let template = resolve_key_id(key)
-        .and_then(|key_id| {
-            value_at(locale_idx, key_id).or_else(|| value_at(DEFAULT_LOCALE_INDEX, key_id))
-        })
-        .unwrap_or(key);
-    let isolate = dir.is_rtl() || args.iter().any(|arg| contains_rtl_strong(arg));
-    substitute_placeholders_into(out, template, args, isolate && !args.is_empty());
-}
-
-/// Translate and replace `{0}`, `{1}`, ... placeholders with `args` using the active language.
-pub fn t_fmt(key: &str, args: &[&str]) -> String {
-    let mut out = String::new();
-    t_fmt_into(&mut out, key, args);
-    out
-}
-
-/// Translate and replace `{0}`, `{1}`, ... placeholders using a typed [`Key`].
-pub fn t_fmt_key(key: Key, args: &[&str]) -> String {
-    let (locale_idx, dir) = current_state();
-    let template = tr_key(LocaleId(locale_idx as u8), key);
-    let isolate = dir.is_rtl() || args.iter().any(|arg| contains_rtl_strong(arg));
-    let mut out = String::new();
-    substitute_placeholders_into(&mut out, template, args, isolate && !args.is_empty());
-    out
-}
-
-/// Translate `key` with named `{name}` placeholders using an explicit culture.
-pub fn t_fmt_named_culture(culture: &str, key: &str, args: &[(&str, &str)]) -> String {
-    let template = tr_str(culture, key);
-    let isolate =
-        direction_for(culture).is_rtl() || args.iter().any(|(_, v)| contains_rtl_strong(v));
-    let mut out = String::new();
-    substitute_named_into(&mut out, template, args, isolate && !args.is_empty());
-    out
-}
-
-/// Translate `key` with named `{name}` placeholders using the active language.
-pub fn t_fmt_named(key: &str, args: &[(&str, &str)]) -> String {
-    let (locale_idx, dir) = current_state();
-    let template = resolve_key_id(key)
-        .and_then(|key_id| {
-            value_at(locale_idx, key_id).or_else(|| value_at(DEFAULT_LOCALE_INDEX, key_id))
-        })
-        .unwrap_or(key);
-    let isolate = dir.is_rtl() || args.iter().any(|(_, v)| contains_rtl_strong(v));
-    let mut out = String::new();
-    substitute_named_into(&mut out, template, args, isolate && !args.is_empty());
-    out
 }
 
 #[cfg(test)]
