@@ -548,8 +548,15 @@ fn typed_authority_value(key: &str, value: &Value) -> Option<Value> {
 /// Applies `DockSettingsStore` legacy rewrites to raw JSON before deserialization.
 /// Unknown future keys are left untouched.
 pub fn normalize_legacy_json(raw: &str) -> String {
+    normalize_legacy_value(raw).map_or_else(|| raw.to_owned(), |value| value.to_string())
+}
+
+/// The `Value` form of [`normalize_legacy_json`]: `None` when the input is not a
+/// JSON object, in which case callers keep the original text so the
+/// deserializer reports the real error.
+fn normalize_legacy_value(raw: &str) -> Option<Value> {
     let Ok(Value::Object(mut root)) = serde_json::from_str::<Value>(raw) else {
-        return raw.to_owned();
+        return None;
     };
 
     // Files saved by this port carry both the Rust key and the reference alias for the same value.
@@ -705,7 +712,7 @@ pub fn normalize_legacy_json(raw: &str) -> String {
 
     migrate_pinned_tray_icons(&mut root);
 
-    serde_json::Value::Object(root).to_string()
+    Some(serde_json::Value::Object(root))
 }
 
 pub fn replace_ai_usage_in(list: &mut Vec<String>, replacement: &[String]) {
@@ -1385,8 +1392,15 @@ pub fn parse_settings_json(raw: &[u8]) -> io::Result<DockSettings> {
         )
     })?;
     let clean = raw.trim_start_matches('\u{feff}');
-    let normalized = normalize_legacy_json(clean);
-    let mut settings = serde_json::from_str::<DockSettings>(&normalized).map_err(|error| {
+    // Deserialize straight from the normalized tree: the previous round trip
+    // through a String re-serialized the whole document and parsed it again.
+    let mut settings = match normalize_legacy_value(clean) {
+        Some(value) => serde_json::from_value::<DockSettings>(value),
+        // Not a JSON object: parse the original text so the error names the
+        // real syntax problem at its original position.
+        None => serde_json::from_str::<DockSettings>(clean),
+    }
+    .map_err(|error| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             format!("unreadable settings ({error})"),
