@@ -6,6 +6,22 @@ use super::frame::{FrameGeometry, FrameLayout, strip_widths};
 use crate::dock::*;
 use std::sync::Arc;
 
+/// Reusable slot-width buffer borrowed from [`DockState::width_scratch`].
+/// Drop returns it to the cell (keeping the larger of the two buffers).
+pub(crate) struct WidthScratch<'a> {
+    cell: &'a std::cell::RefCell<Vec<f32>>,
+    widths: Vec<f32>,
+}
+
+impl Drop for WidthScratch<'_> {
+    fn drop(&mut self) {
+        let mut cell = self.cell.borrow_mut();
+        if cell.capacity() <= self.widths.capacity() {
+            *cell = std::mem::take(&mut self.widths);
+        }
+    }
+}
+
 /// Project the shared inventory onto a Dock without changing the inventory itself.
 pub(crate) fn dock_windows_for_monitor(
     windows: &[RunningWindow],
@@ -958,12 +974,32 @@ impl DockState {
         )
     }
 
-    fn app_strip_width_at(&self, now: Instant, resting: bool) -> f32 {
-        let mut widths = Vec::new();
-        if !resting {
-            self.live_widths(now, &mut widths);
+    /// Borrow the reusable slot-width buffer. The buffer is taken out of the
+    /// cell for the guard's lifetime, so a nested live measurement gets its own
+    /// fresh buffer instead of a double borrow; drop returns the larger one.
+    /// The taken buffer is always empty, so stale widths can never leak in.
+    fn width_scratch(&self) -> WidthScratch<'_> {
+        let mut widths = std::mem::take(&mut *self.width_scratch.borrow_mut());
+        widths.clear();
+        WidthScratch {
+            cell: &self.width_scratch,
+            widths,
         }
-        (self.strip_widths_at(now, &widths).1 - self.app_or_stack_removal_gap()).max(0.0)
+    }
+
+    /// [`Self::width_scratch`] filled with per-slot live widths (empty at rest
+    /// or when nothing is magnified).
+    fn live_widths_scratch(&self, now: Instant, resting: bool) -> WidthScratch<'_> {
+        let mut scratch = self.width_scratch();
+        if !resting {
+            self.live_widths(now, &mut scratch.widths);
+        }
+        scratch
+    }
+
+    fn app_strip_width_at(&self, now: Instant, resting: bool) -> f32 {
+        let widths = self.live_widths_scratch(now, resting);
+        (self.strip_widths_at(now, &widths.widths).1 - self.app_or_stack_removal_gap()).max(0.0)
     }
 
     fn fisheye_growth_available(&self, now: Instant) -> f32 {
@@ -1036,7 +1072,8 @@ impl DockState {
     }
 
     pub(crate) fn live_scroll_metrics(&self) -> ScrollMetrics {
-        self.measure_frame(Instant::now(), &mut Vec::new(), None)
+        let mut widths = self.width_scratch();
+        self.measure_frame(Instant::now(), &mut widths.widths, None)
             .scroll
     }
 
@@ -1084,17 +1121,14 @@ impl DockState {
         let base = self.size_profile().cell;
         let gap = self.slot_gap();
         let widget_gap = self.widget_gap();
-        let mut widths = Vec::new();
-        if !resting {
-            self.live_widths(now, &mut widths);
-        }
-        let (apps_only, apps_w) = self.strip_widths_at(now, &widths);
+        let widths = self.live_widths_scratch(now, resting);
+        let (apps_only, apps_w) = self.strip_widths_at(now, &widths.widths);
         let mut cells = Vec::with_capacity(
             self.slots.len() + self.stack_visuals.len() + self.widget_visuals.len() + 2,
         );
         let mut cursor = sm.apps_start_x;
         for (index, slot) in self.slots.iter().enumerate() {
-            let width = widths.get(index).copied().unwrap_or(base);
+            let width = widths.widths.get(index).copied().unwrap_or(base);
             let fraction = slot.layout_fraction(now);
             cells.push(ContentCell {
                 item: ContentItem::App(index),
@@ -1111,6 +1145,7 @@ impl DockState {
         let inset = layout::cell_inset_dips(cross_end - cross_start);
         for (index, stack) in self.stack_visuals.iter().enumerate() {
             let width = widths
+                .widths
                 .get(self.slots.len() + index)
                 .copied()
                 .unwrap_or(base);
@@ -1211,11 +1246,8 @@ impl DockState {
         now: Instant,
         resting: bool,
     ) {
-        let mut widths = Vec::new();
-        if !resting {
-            self.live_widths(now, &mut widths);
-        }
-        let (apps_only, apps_w) = self.strip_widths_at(now, &widths);
+        let widths = self.live_widths_scratch(now, resting);
+        let (apps_only, apps_w) = self.strip_widths_at(now, &widths.widths);
         let layout = self.frame_layout(apps_w);
         let natural = layout.pill(layout.content(apps_w));
         let (left, _, w, _) = if resting {
@@ -1232,7 +1264,7 @@ impl DockState {
             apps_only,
             apps_w,
         };
-        self.place_frame_cells(&frame, &widths, out);
+        self.place_frame_cells(&frame, &widths.widths, out);
     }
 
     pub(crate) fn place_frame_cells(

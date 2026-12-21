@@ -2737,3 +2737,20 @@ fn placed_order_cache_matches_baseline_across_widget_counts() {
         }
     }
 }
+
+#[test]
+fn expanded_widths_reused_buffer_matches_fresh_and_clears_on_early_exit() {
+    let scales = [1.0, 1.5, 2.0];
+    let mut fresh = Vec::new();
+    expanded_widths(&mut fresh, scales.iter().copied(), 40.0, || 10.0);
+    assert_eq!(fresh.len(), scales.len());
+    // Stale, longer content in a reused buffer must not survive.
+    let mut reused = vec![99.0; 8];
+    expanded_widths(&mut reused, scales.iter().copied(), 40.0, || 10.0);
+    assert_eq!(reused, fresh);
+    // The no-magnification and no-budget early exits leave it empty.
+    expanded_widths(&mut reused, [1.0, 1.0].into_iter(), 40.0, || 10.0);
+    assert_eq!(reused, [] as [f32; 0]);
+    expanded_widths(&mut reused, scales.iter().copied(), 40.0, || 0.0);
+    assert_eq!(reused, [] as [f32; 0]);
+}

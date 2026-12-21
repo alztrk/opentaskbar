@@ -1134,6 +1134,9 @@ pub struct DockState {
     pub(crate) content_order_cache: RefCell<layout::ContentOrderCache>,
     pub(crate) tray_order_cache: RefCell<Option<(Vec<String>, bool)>>,
     pub(crate) frame_scratch: FrameScratch,
+    /// Slot-width buffer reused by read-only live geometry helpers, so pointer
+    /// hit tests and cell placement do not allocate a fresh `Vec` per event.
+    pub(crate) width_scratch: RefCell<Vec<f32>>,
     /// Reusable scratch and last frame for read-only hit tests.
     pub(crate) hit_test: RefCell<HitTestCache>,
     /// Bounded child BUTTON windows exposing the visible dock content and
@@ -2106,6 +2109,7 @@ impl DockState {
             widget_visuals: Vec::new(),
             widget_key_scratch: String::new(),
             frame_scratch: FrameScratch::default(),
+            width_scratch: RefCell::default(),
             hit_test: RefCell::default(),
             accessible: RefCell::default(),
             invalidation: Invalidation::default(),
