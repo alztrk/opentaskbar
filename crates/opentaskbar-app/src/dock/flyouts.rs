@@ -553,20 +553,10 @@ impl DockState {
             let events = self.slot_event_pose(idx, &animations, now);
             let lift = self.slot_lift(self.slots[idx].scale, pill_top, pill_h);
             let slide_x = self.slots[idx].slide_x;
-            // `ApplicationIconProvider.UseHoverIcon`: only swap when a hover
-            // variant actually exists and the icon is magnified by the pointer.
-            let base_source = slot_icon_key(&self.slots[idx]).unwrap_or(Cow::Borrowed(""));
-            let source_key = if self.hovered_idx == Some(idx) && self.slots[idx].scale > 1.05 {
-                let hover_key = icon_cache::hover_variant_key(&base_source, true);
-                let has_hover_variant = self.icon_surfaces.contains_key(&hover_key);
-                if use_hover_icon(true, true, has_hover_variant) {
-                    Cow::Owned(hover_key)
-                } else {
-                    base_source
-                }
-            } else {
-                base_source
-            };
+            // No hover icon variant is ever loaded (`insert_loaded_icon_surface`
+            // has no `#hover` producer), so the frame path must not format and
+            // probe a hover key on every magnification frame.
+            let source_key = slot_icon_key(&self.slots[idx]).unwrap_or(Cow::Borrowed(""));
             let source_ref = source_key.as_ref();
             let close = close_progress(
                 self.slots[idx].close_started,

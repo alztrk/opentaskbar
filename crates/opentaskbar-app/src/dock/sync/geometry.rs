@@ -670,10 +670,6 @@ impl DockState {
             .iter()
             .filter_map(|slot| slot_icon_key(slot).map(Cow::into_owned))
             .collect();
-        let hover_keys: Vec<String> = slot_icon_keys
-            .iter()
-            .map(|key| icon_cache::hover_variant_key(key, true))
-            .collect();
         let member_keys: Vec<String> = self
             .slots
             .iter()
@@ -694,7 +690,6 @@ impl DockState {
                     .iter()
                     .filter_map(|slot| slot.secondary_icon_source.as_deref()),
             )
-            .chain(hover_keys.iter().map(String::as_str))
             .chain(member_keys.iter().map(String::as_str))
             .chain(live_tray_keys.iter().map(String::as_str))
             .chain(

@@ -116,7 +116,7 @@ use self::layout::{
     keyboard_next_index, launch_bounce_dips, magnification_expands_dock, restore_hop_dips,
     revealed_guard_should_hide, section_width, shell_gap, show_search_button,
     show_task_view_button, slot_gap, start_menu_hide_fallback, step_scalar_spring,
-    step_shell_spring, theme_frame_wanted, use_hover_icon, vsync_tick_allowed, wheel_scroll_step,
+    step_shell_spring, theme_frame_wanted, vsync_tick_allowed, wheel_scroll_step,
     wheel_to_axis_delta, widget_gap, win_key_modifier_pressed, win_key_reveal_allowed,
     win_key_reveal_enabled, win_tap_decide,
 };
