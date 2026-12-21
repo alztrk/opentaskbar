@@ -829,3 +829,46 @@ fn bounded_manifest_read_rejects_invalid_utf8_and_missing_files() {
     let missing_path = dir.path().join("missing.json");
     assert!(read_bounded_utf8_file(&missing_path, MAX_MANIFEST_BYTES).is_none());
 }
+
+#[test]
+fn one_registry_snapshot_sees_reloads_and_approval_changes() {
+    if !initialize_isolated_sidecar_state("one_registry_snapshot_sees_reloads_and_approval_changes")
+    {
+        return;
+    }
+    let id = "custom:snapshot";
+    let installed = CustomWidgetSpec {
+        id: id.to_owned(),
+        slug: "snapshot".to_owned(),
+        name: "Snapshot".to_owned(),
+        names: HashMap::new(),
+        category: "Productivity",
+        width: 120.0,
+        poll_seconds: 5,
+        exec: vec!["python".to_owned(), "widget.py".to_owned()],
+        root: PathBuf::from("C:\\widgets"),
+        manifest_hash: "hash-a".to_owned(),
+    };
+    REGISTRY
+        .write()
+        .expect("registry lock")
+        .specs
+        .insert(id.to_owned(), installed);
+    let mut settings = DockSettings::default();
+    assert_eq!(spec(id).map(|s| s.manifest_hash), Some("hash-a".to_owned()));
+    assert!(!is_approved(id, &settings));
+    assert!(approve(&mut settings, id));
+    assert!(is_approved(id, &settings));
+
+    // A reload replaces the manifest; the next snapshot must observe it and
+    // the old approval must no longer match.
+    REGISTRY
+        .write()
+        .expect("registry lock")
+        .specs
+        .get_mut(id)
+        .expect("installed spec")
+        .manifest_hash = "hash-b".to_owned();
+    assert_eq!(spec(id).map(|s| s.manifest_hash), Some("hash-b".to_owned()));
+    assert!(!is_approved(id, &settings));
+}

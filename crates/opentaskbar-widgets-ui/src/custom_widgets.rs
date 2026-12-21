@@ -716,9 +716,14 @@ pub fn approved_hash(settings: &DockSettings, id: &str) -> Option<String> {
 
 /// Whether the currently loaded manifest is still the one the user approved.
 pub fn is_approved(id: &str, settings: &DockSettings) -> bool {
-    spec(id).is_some_and(|s| {
-        approved_hash(settings, id).is_some_and(|approved| approved == s.manifest_hash)
-    })
+    registry_read()
+        .and_then(|registry| {
+            registry
+                .specs
+                .get(id)
+                .map(|spec| spec.manifest_hash.clone())
+        })
+        .is_some_and(|hash| approved_hash(settings, id).is_some_and(|approved| approved == hash))
 }
 
 /// Records approval for the widget's current manifest hash.
@@ -906,12 +911,26 @@ fn ensure_loaded() {
     }
 }
 
+/// One read snapshot of the registry, scanning the widget folder first when it
+/// has never been loaded.
+///
+/// Callers derive every field they need from this single guard instead of
+/// taking the `RwLock` again per accessor; nothing is cached across calls, so a
+/// reload is observed by the next snapshot.
+fn registry_read() -> Option<std::sync::RwLockReadGuard<'static, CustomRegistry>> {
+    let guard = REGISTRY.read().ok()?;
+    if guard.loaded {
+        return Some(guard);
+    }
+    drop(guard);
+    ensure_loaded();
+    REGISTRY.read().ok()
+}
+
 /// Arc snapshot of descriptors, for callers that keep the list alive.
 pub fn descriptors_arc() -> Arc<Vec<&'static WidgetDescriptor>> {
-    ensure_loaded();
-    REGISTRY
-        .read()
-        .map(|r| Arc::clone(&r.descriptors))
+    registry_read()
+        .map(|registry| Arc::clone(&registry.descriptors))
         .unwrap_or_default()
 }
 
@@ -921,8 +940,7 @@ pub fn descriptors() -> Vec<&'static WidgetDescriptor> {
 }
 
 pub fn spec(id: &str) -> Option<CustomWidgetSpec> {
-    ensure_loaded();
-    REGISTRY.read().ok().and_then(|r| r.specs.get(id).cloned())
+    registry_read().and_then(|registry| registry.specs.get(id).cloned())
 }
 
 pub fn is_custom(id: &str) -> bool {
