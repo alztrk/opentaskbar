@@ -129,6 +129,18 @@ impl PollDeadlines {
         self.entries.insert(index, (at, source));
     }
 
+    /// Re-arms one source only when `at` is earlier than its current deadline.
+    /// A state-dependent re-arm must never push a deadline out: it is computed
+    /// before the due check, so moving it past `now` would starve the source.
+    pub(crate) fn note_min(&mut self, source: PollSource, at: Instant) {
+        if let Some(&(current, _)) = self.entries.iter().find(|&&(_, entry)| entry == source)
+            && current <= at
+        {
+            return;
+        }
+        self.note(source, at);
+    }
+
     /// Number of scheduled sources.
     #[cfg(test)]
     pub(crate) fn scheduled(&self) -> usize {
@@ -219,6 +231,21 @@ mod tests {
                 .due(at(now, 30_000))
                 .contains(PollSource::Brightness)
         );
+    }
+
+    #[test]
+    fn note_min_never_starves_a_source_by_pushing_its_deadline_out() {
+        let now = Instant::now();
+        let mut deadlines = PollDeadlines::all_due(now);
+        // The source ran and armed its next deadline.
+        deadlines.note(PollSource::Weather, at(now, 2000));
+        // A state-dependent re-arm before the due check must not push it out.
+        deadlines.note_min(PollSource::Weather, at(now, 4000));
+        assert!(deadlines.due(at(now, 2000)).contains(PollSource::Weather));
+        // A retry instant that appeared still pulls the deadline in.
+        deadlines.note_min(PollSource::Weather, at(now, 500));
+        assert!(deadlines.due(at(now, 500)).contains(PollSource::Weather));
+        assert_eq!(deadlines.scheduled(), PollSource::ALL.len());
     }
 
     #[test]

@@ -1443,6 +1443,13 @@ impl WidgetRuntime {
     }
 
     /// Re-arms the state-dependent sources before deciding what is due.
+    ///
+    /// Only ever moves a deadline *earlier*: a retry instant that was cleared or
+    /// set (settings reload, connectivity recovery, a failed fetch) must not be
+    /// delayed by a stale deadline, but a source without a pending retry keeps
+    /// the deadline [`Self::advance_poll_deadlines`] set after its last run -
+    /// re-arming it here would push it past `now` before [`PollDeadlines::due`]
+    /// is asked, so the source would never run at all.
     fn sync_poll_deadlines(&mut self, now: Instant) {
         for source in [
             PollSource::Weather,
@@ -1450,7 +1457,7 @@ impl WidgetRuntime {
             PollSource::Bluetooth,
         ] {
             let at = self.next_poll_deadline(source, now);
-            self.poll_deadlines.note(source, at);
+            self.poll_deadlines.note_min(source, at);
         }
     }
 
@@ -3569,6 +3576,7 @@ fn startup_phase_open(source: &str, elapsed: Duration) -> bool {
 #[cfg(test)]
 mod release_tests {
     use super::*;
+    use crate::poll_deadlines::{PollDeadlines, PollSource};
 
     #[test]
     fn startup_phases_are_deterministic_and_spread_sources() {
@@ -3656,6 +3664,35 @@ mod release_tests {
         // First pass only records the enable mask; releasing starts with the next change.
         runtime.release_disabled_widget_state(&settings);
         (runtime, settings)
+    }
+
+    #[test]
+    fn deadline_sync_never_pushes_a_source_past_the_due_check() {
+        let mut runtime = WidgetRuntime::default();
+        let now = Instant::now();
+        runtime.poll_deadlines = PollDeadlines::all_due(now);
+        // A previous tick ran every source and armed its TTL deadline.
+        for source in PollSource::ALL {
+            let at = runtime.next_poll_deadline(source, now);
+            runtime.poll_deadlines.note(source, at);
+        }
+        // The widget timer fires at that deadline; the state-dependent sync
+        // runs before the due check and must not push the deadline out.
+        let fire = now + Duration::from_secs(2);
+        runtime.sync_poll_deadlines(fire);
+        let due = runtime.poll_deadlines.due(fire);
+        assert!(
+            due.contains(PollSource::Weather),
+            "weather polled at its deadline"
+        );
+        assert!(
+            due.contains(PollSource::Bluetooth),
+            "bluetooth polled at its deadline"
+        );
+        assert!(
+            due.contains(PollSource::Sensors),
+            "sensors polled at their deadline"
+        );
     }
 
     #[test]
