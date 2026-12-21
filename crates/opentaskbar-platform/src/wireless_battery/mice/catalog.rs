@@ -7,14 +7,10 @@ use super::{
     Transport::{self, Cable, Rx, Unknown},
 };
 pub(super) const DEVICES: &[(u32, Profile, Transport)] = &[
-    (0x046A_01D3, A0, Rx),
-    (0x046A_0330, C17, Rx),
     (0x04A5_8005, Ec, Cable),
     (0x04A5_8006, Ec, Rx),
     (0x04A5_8008, Dw, Rx),
     (0x04A5_800A, Dw, Rx),
-    (0x1B1C_2B2A, C17, Rx),
-    (0x1B1C_2B34, C17, Rx),
     (0x2023_F013, A5, Rx),
     (0x2023_F015, A5, Rx),
     (0x2023_F017, A5, Cable),
@@ -39,7 +35,6 @@ pub(super) const DEVICES: &[(u32, Profile, Transport)] = &[
     (0x260D_1175, C17, Rx),
     (0x260D_1196, JM, Cable),
     (0x260D_1261, C17, Rx),
-    (0x3299_00A7, C17, Rx),
     (0x3367_1960, We60, Rx),
     (0x3367_1961, We61, Rx),
     (0x3367_1970, EG4, Rx),

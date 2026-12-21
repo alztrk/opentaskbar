@@ -9,9 +9,9 @@ pub const ASUS_CLAYMORE_II_DEFERRED_PID: u16 = 0x1A05;
 pub const ASUS_CLAYMORE_II_DONGLE_PID: u16 = 0x196B;
 pub const ASUS_AZOTH_EXTREME_SE_CABLE_PID: u16 = 0x1CEF;
 
-/// Excluded ASUS headset PIDs (out of scope; handled separately).
+/// Excluded ASUS headset PIDs (out of scope; handled separately by `audio_asus.rs`).
 pub const ASUS_HEADSET_PIDS: &[u16] = &[
-    0x18D6, 0x194F, 0x1963, 0x1A31, 0x1AFA, 0x1B82, 0x1B84, 0x1CAC, 0x1E6B,
+    0x18D6, 0x18D7, 0x194F, 0x1963, 0x1A31, 0x1AFA, 0x1B82, 0x1B84, 0x1CAC, 0x1E6B,
 ];
 
 /// Scale-1 (0..=100%) ASUS ROG direct/cabled wireless mice.

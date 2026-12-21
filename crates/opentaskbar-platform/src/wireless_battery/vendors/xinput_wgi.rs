@@ -104,8 +104,10 @@ pub fn parse_wgi_battery_sample(
     sample: &WgiBatterySample,
     xinput_slots: &[XInputSlotInfo],
 ) -> Option<WirelessReading> {
-    let allowed =
-        (sample.vid == MICROSOFT_VID && !is_xbox_360_pid(sample.pid)) || sample.vid == GAMESIR_VID;
+    let allowed = (sample.vid == MICROSOFT_VID
+        && !is_xbox_360_pid(sample.pid)
+        && sample.pid != XBOX_WIRELESS_HEADSET_PID)
+        || sample.vid == GAMESIR_VID;
     if !allowed {
         return None;
     }
@@ -212,8 +214,10 @@ pub fn resolve_xinput_readings(
             continue;
         }
         if let Some((vid, pid)) = slot.vid_pid {
-            // Skip generic wired / emulated Xbox 360 and third-party vendor-claimed pads.
-            if (vid == MICROSOFT_VID && pid == XBOX_360_WIRED_PID)
+            // Skip generic wired / emulated Xbox 360, Xbox Wireless Headset, and third-party
+            // vendor-claimed pads.
+            if (vid == MICROSOFT_VID
+                && matches!(pid, XBOX_360_WIRED_PID | XBOX_WIRELESS_HEADSET_PID))
                 || is_third_party_xinput_claimed(vid, pid)
             {
                 continue;

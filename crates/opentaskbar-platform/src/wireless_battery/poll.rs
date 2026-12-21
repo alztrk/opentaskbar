@@ -848,18 +848,21 @@ pub fn run_probe(
     match source {
         BatterySource::XInput => probe_xinput(cancel),
         BatterySource::StandardHid => {
-            for reading in probe_standard_hid(devices, cancel, BatterySource::StandardHid, |_| true)
-            {
+            for reading in probe_standard_hid(devices, cancel, BatterySource::StandardHid, |d| {
+                usb_audio_diagnostic_match(d).is_none()
+                    && !(d.vid == XBOX_AUDIO_VID && d.pid == XBOX_WIRELESS_HEADSET_PID)
+            }) {
                 emit(reading);
             }
             probe_usb_audio_headsets_with_emit(devices, cancel, policy, emit);
             Vec::new()
         }
         BatterySource::LogitechHidPlusPlus => {
-            for reading in probe_logitech(devices, cancel) {
+            let budget = Budget::new(1000);
+            for reading in probe_logitech_with_budget(devices, &budget, cancel) {
                 emit(reading);
             }
-            probe_logitech_headsets_with_emit(devices, cancel, emit);
+            probe_logitech_extended_headsets_with_budget(devices, &budget, cancel, emit);
             Vec::new()
         }
         BatterySource::RazerHid => {

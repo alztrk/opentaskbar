@@ -297,9 +297,6 @@ fn format_collection(d: &HidDevice) -> String {
     if let Some((label, outcome)) = usb_audio_diagnostic_match(d) {
         probe(label, outcome);
     }
-    if let Some((label, outcome)) = usb_audio_diagnostic_match(d) {
-        probe(label, outcome);
-    }
     row
 }
 

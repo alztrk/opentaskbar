@@ -43,7 +43,8 @@ const CORSAIR_COMPX_PIDS: &[u16] = &[0x2B2A, 0x2B28, 0x2B34, 0x2B29, 0x2B35, 0x2
 
 /// Headset PID ranges explicitly excluded from mouse/keyboard Bragi probing.
 pub fn is_corsair_excluded_headset_pid(pid: u16) -> bool {
-    (0x0A3D..=0x0A97).contains(&pid)
+    corsair_headset_profile(pid).is_some()
+        || (0x0A3D..=0x0A97).contains(&pid)
         || (0x2A02..=0x2A1A).contains(&pid)
         || (0x1B23..=0x1B2A).contains(&pid)
 }
@@ -189,6 +190,9 @@ pub fn corsair_model_info(pid: u16) -> Option<(&'static str, WirelessDeviceKind)
 /// 3. Legacy `00 C9 ...` / `00 64 00 ...`
 /// 4. Bare `[slot_or_route, 0x02, ...]`
 pub fn corsair_framing_v2(reply: &[u8]) -> &[u8] {
+    if reply.len() >= 6 && reply[0] == 0x00 && reply[1] == 0x64 {
+        return &reply[1..];
+    }
     if reply.len() >= 8
         && reply[0] == 0x00
         && reply[1] == 0x01
@@ -203,8 +207,7 @@ pub fn corsair_framing_v2(reply: &[u8]) -> &[u8] {
             && matches!(reply[1], 0x00..=0x0F)
             && reply[2] == 0x02
             && (reply[1] != 0x02 || reply[3] == 0x00);
-        let legacy =
-            reply[0] == 0x00 && (reply[1] == 0xC9 || (reply[1] == 0x64 && reply[2] == 0x00));
+        let legacy = reply[0] == 0x00 && reply[1] == 0xC9;
         if routed || legacy {
             return &reply[1..];
         }

@@ -231,7 +231,7 @@ pub(crate) fn probe_akko_rongyuan(
         if budget.expired(cancel) {
             break;
         }
-        if seen.contains(&device.id("hid")) {
+        if seen.contains(&device.id("hid")) || is_rongyuan_phase1_pid(device.vid, device.pid) {
             continue;
         }
         let Some(proto) = match_akko_rongyuan_collection(device) else {

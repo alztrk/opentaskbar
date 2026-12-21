@@ -361,7 +361,7 @@ pub(crate) fn probe_sonix(
         if budget.expired(cancel) {
             break;
         }
-        if seen.contains(&device.id("hid")) {
+        if seen.contains(&device.id("hid")) || is_nuphy_sonix_collection(device) {
             continue;
         }
         let Some(variant) = match_sonix_collection(device, Some(devices)) else {
@@ -503,7 +503,7 @@ pub(crate) fn probe_sonix(
 }
 
 pub fn format_diagnostics(device: &HidDevice, probe: &mut dyn FnMut(&str, Result<&str, &str>)) {
-    if !is_sonix_pid(device.vid, device.pid) {
+    if !is_sonix_pid(device.vid, device.pid) || is_nuphy_sonix_collection(device) {
         return;
     }
     let res = match match_sonix_collection(device, None) {

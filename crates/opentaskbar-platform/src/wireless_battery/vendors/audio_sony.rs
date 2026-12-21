@@ -13,7 +13,6 @@
 
 use crate::wireless_battery::vendors::*;
 
-pub const SONY_VID: u16 = 0x054C;
 pub const SONY_PLAYSTATION_VID: u16 = 0x12BA;
 
 pub const SONY_PULSE_3D_PID: u16 = 0x0D5E;

@@ -77,6 +77,15 @@ fn has_ff04_sibling(devices: &[HidDevice], target: &HidDevice) -> bool {
     })
 }
 
+fn has_lofree_lite84_sibling(devices: &[HidDevice], target: &HidDevice) -> bool {
+    let key = usb_device_group_key(target);
+    devices.iter().any(|d| {
+        usb_device_group_key(d) == key
+            && super::lofree::match_lofree_collection(d, None)
+                == Some(super::lofree::LofreeProtocol::FlowLite84)
+    })
+}
+
 pub fn match_aula_collection(
     device: &HidDevice,
     all_devices: Option<&[HidDevice]>,
@@ -93,7 +102,9 @@ pub fn match_aula_collection(
                 if lower == "f108pro dongle" && path_matches_interface(&device.path, 3) {
                     return Some(AulaProtocol::F108ProSonix);
                 }
-                if lower != "f108pro dongle" {
+                if lower != "f108pro dongle"
+                    && !all_devices.is_some_and(|all| has_lofree_lite84_sibling(all, device))
+                {
                     return Some(AulaProtocol::AppleSharedSonixFallback);
                 }
             }

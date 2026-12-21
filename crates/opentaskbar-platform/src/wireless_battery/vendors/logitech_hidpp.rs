@@ -115,9 +115,14 @@ pub enum HidppCollectionRole {
 }
 
 /// Classifies a Logitech HID collection as either 7-byte short or 20-byte long HID++.
-/// Excludes webcams (`0800..=09FF`) and restricts `0xFF43:0301/0302` to PRO X2/X3 Superstrike.
+/// Excludes webcams (`0800..=09FF`), classic HID++ gaming headsets, extended Logitech/ASTRO
+/// headsets, and restricts `0xFF43:0301/0302` to PRO X2/X3 Superstrike.
 pub fn logitech_hidpp_role(device: &HidDevice) -> Option<HidppCollectionRole> {
-    if device.vid != LOGITECH_VID || is_logitech_webcam(device.pid) {
+    if device.vid != LOGITECH_VID
+        || is_logitech_webcam(device.pid)
+        || hidpp_is_headset_pid(device.pid)
+        || is_logitech_extended_headset_pid(device.vid, device.pid)
+    {
         return None;
     }
     let short_len =
@@ -1231,10 +1236,21 @@ struct HidppGroupPair<'a> {
 
 pub fn probe_logitech_hidpp(devices: &[HidDevice], cancel: &AtomicBool) -> Vec<WirelessReading> {
     let budget = Budget::new(950);
+    probe_logitech_hidpp_with_budget(devices, &budget, cancel)
+}
+
+pub(crate) fn probe_logitech_hidpp_with_budget(
+    devices: &[HidDevice],
+    budget: &Budget,
+    cancel: &AtomicBool,
+) -> Vec<WirelessReading> {
     let mut groups: HashMap<(u16, String), HidppGroupPair<'_>> = HashMap::new();
     let mut group_order: Vec<(u16, String)> = Vec::new();
 
     for device in devices {
+        if hidpp_is_headset_pid(device.pid) {
+            continue;
+        }
         let Some(role) = logitech_hidpp_role(device) else {
             continue;
         };
@@ -1281,7 +1297,7 @@ pub fn probe_logitech_hidpp(devices: &[HidDevice], cancel: &AtomicBool) -> Vec<W
             continue;
         };
         let group_readings =
-            probe_logitech_group_with_io(primary, &mut channel, &budget, cancel, &mut seen);
+            probe_logitech_group_with_io(primary, &mut channel, budget, cancel, &mut seen);
         result.extend(group_readings);
     }
     dedup_logitech_readings(result)

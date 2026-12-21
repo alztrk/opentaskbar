@@ -5,8 +5,23 @@
 
 use crate::wireless_battery::vendors::*;
 
-pub const LOGITECH_VID: u16 = 0x046D;
 pub const LOGITECH_G735_PID: u16 = 0x0AD8;
+
+/// Returns `true` for every Logitech (`046D`) / ASTRO (`9886`) wireless headset PID handled
+/// by the non-classic-HID++ headset readers (`G735`, `G930`, `Centurion`, `G325`/`G321`,
+/// `ASTRO`, `G435` Holtek) so `logitech_hidpp_role` never claims them.
+pub fn is_logitech_extended_headset_pid(vid: u16, pid: u16) -> bool {
+    (vid == LOGITECH_VID
+        && (matches!(
+            pid,
+            LOGITECH_G735_PID
+                | LOGITECH_G930_PID
+                | LOGITECH_G325_PID
+                | LOGITECH_G321_PID
+                | LOGITECH_G435_HOLTEK_PID
+        ) || centurion_profile(pid).is_some()))
+        || astro_profile(vid, pid).is_some()
+}
 
 const G735_USAGE_PAGE: u16 = 0xFF03;
 const G735_USAGE: u16 = 0x0001;
@@ -218,10 +233,11 @@ pub fn logitech_headset_diagnostic_match(
     None
 }
 
-/// Probes all non-classic-HID++ Logitech headset families connected in `devices`.
-/// Performs zero I/O when no listed headset PID is present.
-pub fn probe_logitech_headsets_with_emit(
+/// Probes all non-classic-HID++ Logitech headset families connected in `devices` using a
+/// caller-supplied shared budget. Performs zero I/O when no listed headset PID is present.
+pub(crate) fn probe_logitech_extended_headsets_with_budget(
     devices: &[HidDevice],
+    budget: &Budget,
     cancel: &AtomicBool,
     emit: &dyn Fn(WirelessReading),
 ) {
@@ -246,25 +262,35 @@ pub fn probe_logitech_headsets_with_emit(
     if !has_g735 && !has_g930 && !has_centurion && !has_g32x && !has_astro && !has_g435 {
         return;
     }
+    if has_g735 && !budget.expired(cancel) {
+        probe_g735(devices, budget, cancel, emit);
+    }
+    if has_g930 && !budget.expired(cancel) {
+        probe_g930(devices, budget, cancel, emit);
+    }
+    if has_centurion && !budget.expired(cancel) {
+        probe_centurion(devices, budget, cancel, emit);
+    }
+    if has_g32x && !budget.expired(cancel) {
+        probe_g325_g321(devices, budget, cancel, emit);
+    }
+    if has_astro && !budget.expired(cancel) {
+        probe_astro(devices, budget, cancel, emit);
+    }
+    if has_g435 && !budget.expired(cancel) {
+        probe_g435(devices, budget, cancel, emit);
+    }
+}
+
+/// Probes all non-classic-HID++ Logitech headset families connected in `devices`.
+/// Performs zero I/O when no listed headset PID is present.
+pub fn probe_logitech_headsets_with_emit(
+    devices: &[HidDevice],
+    cancel: &AtomicBool,
+    emit: &dyn Fn(WirelessReading),
+) {
     let budget = Budget::new(1000);
-    if has_g735 {
-        probe_g735(devices, &budget, cancel, emit);
-    }
-    if has_g930 {
-        probe_g930(devices, &budget, cancel, emit);
-    }
-    if has_centurion {
-        probe_centurion(devices, &budget, cancel, emit);
-    }
-    if has_g32x {
-        probe_g325_g321(devices, &budget, cancel, emit);
-    }
-    if has_astro {
-        probe_astro(devices, &budget, cancel, emit);
-    }
-    if has_g435 {
-        probe_g435(devices, &budget, cancel, emit);
-    }
+    probe_logitech_extended_headsets_with_budget(devices, &budget, cancel, emit);
 }
 
 #[cfg(test)]
