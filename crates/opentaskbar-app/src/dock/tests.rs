@@ -2337,7 +2337,7 @@ fn auto_width_grows_with_live_widgets_up_to_the_monitor() {
 fn settings_reload_syncs_widget_and_stack_visuals_before_sizing() {
     let code = dock_production_sources();
     let reload = code
-        .find("fn reload_settings_live(")
+        .find("fn apply_settings_snapshot(")
         .expect("reload handler");
     let body = &code[reload..];
     let body = &body[..body.find("\n    fn ").unwrap_or(body.len())];

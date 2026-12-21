@@ -8,6 +8,15 @@ use crate::dock::*;
 /// Explorer's native taskbar is still enabled.
 pub(crate) const STANDALONE_APPBAR_REASON: &str = "main-standalone-dock";
 
+/// Identity of the settings file as last written by this dock: length plus
+/// modification time. A reload compares it before reusing the saved snapshot;
+/// any other writer changes at least one of the two.
+fn settings_file_stamp(path: &Path) -> Option<(u64, Option<std::time::SystemTime>)> {
+    std::fs::metadata(path)
+        .ok()
+        .map(|metadata| (metadata.len(), metadata.modified().ok()))
+}
+
 /// Find a visible maximized application on this monitor, even when another
 /// monitor owns the foreground. Used only for explicit geometry diagnostics.
 fn maximized_monitor_frame(monitor: usize) -> Option<(usize, RECT)> {
@@ -307,6 +316,9 @@ impl DockState {
         // Only a successful write becomes the new baseline: on failure memory and
         // disk still agree on the old baseline, so the next attempt re-merges.
         self.settings_baseline = merged.clone();
+        // The reload that follows a save can apply this snapshot instead of
+        // reading the same bytes back, as long as no other writer touched the file.
+        self.saved_settings_stamp = settings_file_stamp(path);
         Ok(merged)
     }
 
@@ -314,6 +326,22 @@ impl DockState {
         // Display/DPI changes rebuild the docks with a fresh monitor snapshot.
         // Ordinary live edits can arrive every 33 ms; reuse that snapshot here.
         let path = settings::settings_path();
+        // A save by this dock already put the merged snapshot into the baseline.
+        // Applying it directly avoids a second read and two JSON parses; the
+        // stamp check keeps a concurrent writer's newer file authoritative.
+        if let Some(stamp) = self.saved_settings_stamp.take()
+            && settings_file_stamp(&path) == Some(stamp)
+            && !crate::dock::monitors::migrate_reloaded_monitor_bindings(
+                &path,
+                &mut self.settings_baseline,
+                &self.all_monitors,
+            )
+        {
+            self.settings_unreadable = None;
+            let saved = self.settings_baseline.clone();
+            self.apply_settings_snapshot(saved);
+            return;
+        }
         let mut loaded = settings::load_with_recovery(&path);
         if self.settings_unreadable.is_none()
             && loaded.unreadable.is_none()
@@ -334,7 +362,14 @@ impl DockState {
         // defaults it is running on.
         self.settings_unreadable = loaded.unreadable;
         self.settings_baseline = loaded.settings.clone();
-        let next = scoped_dock_settings(loaded.settings, &self.monitor, self.is_secondary);
+        self.apply_settings_snapshot(loaded.settings);
+    }
+
+    /// Applies one settings snapshot to the dock: rebuilds every surface that
+    /// depends on it and refreshes the derived state. The caller owns
+    /// [`Self::settings_baseline`].
+    fn apply_settings_snapshot(&mut self, settings: DockSettings) {
+        let next = scoped_dock_settings(settings, &self.monitor, self.is_secondary);
         crate::widgets::developer::poll(&next, true);
         if self.settings != next {
             let _ = self.cancel_widget_or_stack_drag();
@@ -942,5 +977,30 @@ mod monitor_appbar_tests {
             layout::appbar_position_flags(DockEdge::Left),
             rc
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::settings_file_stamp;
+
+    #[test]
+    fn settings_file_stamp_tracks_file_changes() {
+        let dir = std::env::temp_dir().join(format!(
+            "otb-settings-stamp-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, b"{}").unwrap();
+        let first = settings_file_stamp(&path).expect("stamp after write");
+        assert_eq!(first.0, 2);
+        // A different length is always detected.
+        std::fs::write(&path, b"{\"a\":1}").unwrap();
+        let changed = settings_file_stamp(&path).expect("stamp after change");
+        assert_ne!(first.0, changed.0);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(settings_file_stamp(&path).is_none());
     }
 }

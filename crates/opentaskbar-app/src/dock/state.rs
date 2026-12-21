@@ -1165,6 +1165,9 @@ pub struct DockState {
     /// Set when the settings file was rejected at load time. The dock then runs on
     /// defaults for the session and refuses to write them over the recoverable file.
     pub(crate) settings_unreadable: Option<opentaskbar_core::settings::UnreadableSettings>,
+    /// Stamp of the settings file as this dock last wrote it. A reload that finds
+    /// the same stamp applies `settings_baseline` instead of reading the bytes back.
+    pub(crate) saved_settings_stamp: Option<(u64, Option<std::time::SystemTime>)>,
     /// Sanitized once per settings snapshot; animation frames only read this copy.
     pub(crate) icon_animations: opentaskbar_core::settings::IconAnimationSettings,
     pub(super) genie: Option<super::genie::Transition>,
@@ -2044,6 +2047,7 @@ impl DockState {
             settings,
             settings_baseline,
             settings_unreadable: None,
+            saved_settings_stamp: None,
             icon_animations,
             genie: None,
             genie_overlay: None,
