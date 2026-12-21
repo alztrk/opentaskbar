@@ -276,20 +276,9 @@ impl SettingsView {
                 .collect(),
             active_focus,
             |this, period, cx| {
-                this.settings.opencode_focus_period = period;
-                // Clear any legacy per-provider ring override so the typed OpenCode
-                // focus period stays the single source of truth.
-                if let Some(rings) = this
-                    .settings
-                    .extra
-                    .get_mut("AiUsageRingOverrides")
-                    .and_then(serde_json::Value::as_object_mut)
-                {
-                    rings.retain(|k, _| !dynamic_island::same_widget_id(k, "aiusage_opencode"));
-                    if rings.is_empty() {
-                        this.settings.extra.remove("AiUsageRingOverrides");
-                    }
-                }
+                // Drops legacy OpenCode ring overrides and keeps "closest to limit"
+                // selectable even when the global AI ring pins Session/Weekly.
+                widgets::opencode::apply_opencode_focus_period(&mut this.settings, period);
                 this.auto_save(cx);
             },
             cx,

@@ -59,6 +59,46 @@ pub fn opencode_effective_focus_period(settings: &DockSettings) -> OpenCodeFocus
     }
 }
 
+/// Stores the user's OpenCode priority period from the widget drawer.
+///
+/// Legacy per-provider ring overrides for OpenCode are dropped so the typed field is the
+/// single source of truth. Picking `Highest` while the global `ai_usage_ring` pins
+/// Session/Weekly writes an explicit `Highest` override; otherwise the legacy fallback
+/// in [`opencode_effective_focus_period`] would silently keep the global pin and the
+/// "closest to limit" option could never be selected.
+pub fn apply_opencode_focus_period(settings: &mut DockSettings, period: OpenCodeFocusPeriod) {
+    let period = period.resolved();
+    settings.opencode_focus_period = period;
+    if let Some(rings) = settings
+        .extra
+        .get_mut("AiUsageRingOverrides")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        rings.retain(|k, _| {
+            !opentaskbar_core::dynamic_island::same_widget_id(k, "aiusage_opencode")
+        });
+        if rings.is_empty() {
+            settings.extra.remove("AiUsageRingOverrides");
+        }
+    }
+    let global_pinned = matches!(
+        settings.ai_usage_ring,
+        AiUsageRing::Session | AiUsageRing::Weekly
+    );
+    if period == OpenCodeFocusPeriod::Highest && global_pinned {
+        let entry = settings
+            .extra
+            .entry("AiUsageRingOverrides".to_owned())
+            .or_insert_with(|| serde_json::json!({}));
+        if !entry.is_object() {
+            *entry = serde_json::json!({});
+        }
+        if let Some(map) = entry.as_object_mut() {
+            map.insert("aiusage_opencode".to_owned(), serde_json::json!("Highest"));
+        }
+    }
+}
+
 /// Computes the dock chip width in DIPs for the OpenCode appearance and mode.
 ///
 /// The default `Bars` + non-compact configuration returns `216.0` DIPs, matching the
@@ -148,6 +188,21 @@ pub fn build_opencode_chip_spec(
     settings: &DockSettings,
     pal: &Palette,
 ) -> WidgetChipSpec {
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    build_opencode_chip_spec_at(snap, settings, pal, now_secs)
+}
+
+/// [`build_opencode_chip_spec`] with an explicit clock: reset countdowns are re-derived
+/// from `reset_unix_ms` (like the Claude/Codex chips) instead of freezing at fetch time.
+#[must_use]
+pub fn build_opencode_chip_spec_at(
+    snap: &telemetry::AiUsageSnapshot,
+    settings: &DockSettings,
+    pal: &Palette,
+    now_secs: u64,
+) -> WidgetChipSpec {
     let focus = opencode_effective_focus_period(settings);
     let threshold = opencode_warning_threshold(settings);
     let appearance = settings.opencode_appearance.resolved();
@@ -165,7 +220,7 @@ pub fn build_opencode_chip_spec(
                     format_percent(pct),
                     Some(used),
                     col,
-                    w.reset_text.clone(),
+                    w.live_reset_text(now_secs),
                 )
             } else {
                 (
@@ -309,6 +364,94 @@ mod tests {
         assert_eq!(opencode_quota_color(&pal, 0.82, 90), pal.success);
         assert_eq!(opencode_quota_color(&pal, 0.90, 90), pal.warning);
         assert_eq!(opencode_quota_color(&pal, 0.92, 90), pal.danger);
+    }
+
+    #[test]
+    fn reset_countdown_follows_clock_instead_of_fetch_time_text() {
+        let pal = opentaskbar_design::active_palette(true);
+        let now_secs = 1_800_000_000_u64;
+        let mut snap = sample_snapshot();
+        snap.windows[0].reset_text = "stale".to_owned();
+        snap.windows[0].reset_unix_ms = Some(((now_secs + 2 * 3600 + 5 * 60) * 1000) as i64);
+        let WidgetChipSpec::AiOpenCode { columns, .. } =
+            build_opencode_chip_spec_at(&snap, &DockSettings::default(), &pal, now_secs)
+        else {
+            panic!("expected AiOpenCode");
+        };
+        let session = columns.iter().find(|c| c.0 == "5h").expect("5h column");
+        assert_eq!(session.4, snap.windows[0].live_reset_text(now_secs));
+        assert_ne!(session.4, "stale");
+        let weekly = columns.iter().find(|c| c.0 == "7d").expect("7d column");
+        assert_eq!(weekly.4, "4d 11h");
+    }
+
+    #[test]
+    fn missing_period_stays_unknown_and_never_leads_highest_focus() {
+        let pal = opentaskbar_design::active_palette(true);
+        let mut snap = sample_snapshot();
+        snap.windows.retain(|w| w.label != "5h");
+        let WidgetChipSpec::AiOpenCode { columns, .. } =
+            build_opencode_chip_spec(&snap, &DockSettings::default(), &pal)
+        else {
+            panic!("expected AiOpenCode");
+        };
+        assert_eq!(columns.len(), 3);
+        assert_eq!(columns[0].0, "7d");
+        let missing = columns.last().expect("missing column");
+        assert_eq!(missing.0, "5h");
+        assert!(missing.2.is_none());
+        assert_eq!(missing.1, "—");
+        assert_eq!(missing.4, "—");
+
+        let empty = telemetry::AiUsageSnapshot::default();
+        let WidgetChipSpec::AiOpenCode { columns, .. } =
+            build_opencode_chip_spec(&empty, &DockSettings::default(), &pal)
+        else {
+            panic!("expected AiOpenCode");
+        };
+        assert!(columns.iter().all(|c| c.2.is_none() && c.1 == "—"));
+    }
+
+    #[test]
+    fn drawer_focus_choice_wins_over_legacy_and_global_rings() {
+        let mut settings = DockSettings::default();
+        settings.ai_usage_ring = AiUsageRing::Session;
+        settings.extra.insert(
+            "AiUsageRingOverrides".into(),
+            serde_json::json!({ "aiusage_claude": "Weekly", "aiusage_opencode": "Weekly" }),
+        );
+        assert_eq!(
+            opencode_effective_focus_period(&settings),
+            OpenCodeFocusPeriod::Weekly
+        );
+
+        apply_opencode_focus_period(&mut settings, OpenCodeFocusPeriod::Highest);
+        assert_eq!(
+            opencode_effective_focus_period(&settings),
+            OpenCodeFocusPeriod::Highest
+        );
+        assert_eq!(
+            resolved_ai_usage_ring(&settings, "aiusage_claude"),
+            AiUsageRing::Weekly
+        );
+
+        apply_opencode_focus_period(&mut settings, OpenCodeFocusPeriod::Monthly);
+        assert_eq!(
+            opencode_effective_focus_period(&settings),
+            OpenCodeFocusPeriod::Monthly
+        );
+        assert_eq!(
+            settings.extra.get("AiUsageRingOverrides"),
+            Some(&serde_json::json!({ "aiusage_claude": "Weekly" }))
+        );
+
+        let mut plain = DockSettings::default();
+        apply_opencode_focus_period(&mut plain, OpenCodeFocusPeriod::Highest);
+        assert!(!plain.extra.contains_key("AiUsageRingOverrides"));
+        assert_eq!(
+            opencode_effective_focus_period(&plain),
+            OpenCodeFocusPeriod::Highest
+        );
     }
 
     #[test]

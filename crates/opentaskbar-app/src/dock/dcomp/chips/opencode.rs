@@ -29,6 +29,16 @@ pub(crate) fn opencode_slot_width(
     ((width_dips - start_x - right_pad - total_gap) / n).max(1.0)
 }
 
+/// Number of non-primary periods that actually carry a reading (Focus `+N` badge).
+#[must_use]
+pub(crate) fn opencode_extra_period_count(columns: &[OpenCodeChipColumn]) -> usize {
+    columns
+        .iter()
+        .skip(1)
+        .filter(|(_, _, used, _, _)| used.is_some())
+        .count()
+}
+
 /// Returns whether a usage ratio (`0.0..=1.0`) should tint its percentage readout.
 #[must_use]
 pub(crate) fn opencode_should_tint_percent(used: Option<f32>, warning_threshold: u8) -> bool {
@@ -59,14 +69,17 @@ impl DcompEngine {
     ) -> Result<()> {
         let cy = height_dips * 0.5;
         let brand_col = crate::widgets::ai_provider_color_for_theme("aiusage_opencode", is_dark);
-        design::brand_paths::draw_brand_logo(
-            &self.d2d_factory,
-            dc,
-            "aiusage_opencode",
-            rect(10.0, cy - 8.0, 26.0, cy + 8.0),
-            brand_col,
-            0.98,
-        )?;
+        // `unsafe_op_in_unsafe_fn` is denied workspace-wide: unsafe calls need a block.
+        unsafe {
+            design::brand_paths::draw_brand_logo(
+                &self.d2d_factory,
+                dc,
+                "aiusage_opencode",
+                rect(10.0, cy - 8.0, 26.0, cy + 8.0),
+                brand_col,
+                0.98,
+            )?;
+        }
         let div_top = cy - 9.0;
         unsafe {
             dc.FillRectangle(&rect(32.0, div_top, 33.0, div_top + 18.0), div_brush);
@@ -223,7 +236,8 @@ impl DcompEngine {
                 let Some((lbl, pct_txt, used, bar_col, reset_txt)) = columns.first() else {
                     return Ok(());
                 };
-                let extra_count = columns.len().saturating_sub(1);
+                // Only periods with a reading count toward the `+N` badge.
+                let extra_count = opencode_extra_period_count(columns);
                 let show_badge = !compact && extra_count > 0;
                 let badge_w = if show_badge { 26.0_f32 } else { 0.0 };
                 let badge_gap = if show_badge { 7.0_f32 } else { 0.0 };
@@ -765,6 +779,26 @@ mod tests {
         let expected = ai_opencode_column_width(width);
         let actual = opencode_slot_width(width, 39.0, 8.0, 3, 7.0);
         assert!((actual - expected).abs() < 0.001);
+    }
+
+    #[test]
+    fn opencode_badge_counts_only_periods_with_readings() {
+        let col = |used: Option<f32>| -> OpenCodeChipColumn {
+            ("5h".into(), "%1".into(), used, (0, 0, 0), "1h".into())
+        };
+        assert_eq!(opencode_extra_period_count(&[]), 0);
+        assert_eq!(
+            opencode_extra_period_count(&[col(Some(0.8)), col(Some(0.5)), col(Some(0.1))]),
+            2
+        );
+        assert_eq!(
+            opencode_extra_period_count(&[col(Some(0.8)), col(Some(0.5)), col(None)]),
+            1
+        );
+        assert_eq!(
+            opencode_extra_period_count(&[col(None), col(None), col(None)]),
+            0
+        );
     }
 
     #[test]
