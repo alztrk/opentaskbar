@@ -120,6 +120,11 @@ impl DcompEngine {
             fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
             fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
             fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            fmt.SetReadingDirection(if opentaskbar_core::i18n::direction().is_rtl() {
+                windows::Win32::Graphics::DirectWrite::DWRITE_READING_DIRECTION_RIGHT_TO_LEFT
+            } else {
+                windows::Win32::Graphics::DirectWrite::DWRITE_READING_DIRECTION_LEFT_TO_RIGHT
+            })?;
             let trim = DWRITE_TRIMMING {
                 granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
                 delimiter: 0,
@@ -142,6 +147,11 @@ impl DcompEngine {
             )?;
             fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
             fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            fmt.SetReadingDirection(if opentaskbar_core::i18n::direction().is_rtl() {
+                windows::Win32::Graphics::DirectWrite::DWRITE_READING_DIRECTION_RIGHT_TO_LEFT
+            } else {
+                windows::Win32::Graphics::DirectWrite::DWRITE_READING_DIRECTION_LEFT_TO_RIGHT
+            })?;
             fmt
         };
 
@@ -641,6 +651,20 @@ impl DcompEngine {
         self.glyph_formats.borrow_mut().clear();
         self.chip_text_widths.borrow_mut().clear();
         self.text_formats.borrow_mut().clear();
+        // The tooltip and fallback formats are created once per engine, so a
+        // runtime language switch must refresh their base direction here
+        // instead of leaving them shaped for the previous language.
+        let reading = if opentaskbar_core::i18n::direction().is_rtl() {
+            windows::Win32::Graphics::DirectWrite::DWRITE_READING_DIRECTION_RIGHT_TO_LEFT
+        } else {
+            windows::Win32::Graphics::DirectWrite::DWRITE_READING_DIRECTION_LEFT_TO_RIGHT
+        };
+        // SAFETY: both formats are owned by this engine and only mutated on the
+        // UI thread between draws.
+        unsafe {
+            let _ = self.tooltip_format.SetReadingDirection(reading);
+            let _ = self.fallback_format.SetReadingDirection(reading);
+        }
     }
 
     /// Fades the whole DComp tree to `to`. A DirectComposition animation runs on the
@@ -951,7 +975,8 @@ impl DcompEngine {
         mono: bool,
         align: u8,
     ) -> Result<IDWriteTextFormat> {
-        let key = ((size * 2.0) as u16, bold, mono, align);
+        let locale = opentaskbar_core::i18n::language();
+        let key = ((size * 2.0) as u16, bold, mono, align, locale);
         if let Some(cached) = self.text_formats.borrow_mut().get_mut(&key) {
             return Ok(cached.clone());
         }
@@ -976,7 +1001,7 @@ impl DcompEngine {
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
                 size,
-                &HSTRING::from(design::fonts::ui_locale().as_str()),
+                &HSTRING::from(locale),
             )?;
             let al = match align {
                 1 => windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -984,6 +1009,11 @@ impl DcompEngine {
                 _ => DWRITE_TEXT_ALIGNMENT_CENTER,
             };
             fmt.SetTextAlignment(al)?;
+            fmt.SetReadingDirection(if opentaskbar_core::i18n::direction_for(locale).is_rtl() {
+                windows::Win32::Graphics::DirectWrite::DWRITE_READING_DIRECTION_RIGHT_TO_LEFT
+            } else {
+                windows::Win32::Graphics::DirectWrite::DWRITE_READING_DIRECTION_LEFT_TO_RIGHT
+            })?;
             fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
             fmt.SetWordWrapping(
                 windows::Win32::Graphics::DirectWrite::DWRITE_WORD_WRAPPING_NO_WRAP,

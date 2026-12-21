@@ -815,6 +815,10 @@ pub(crate) fn sidebar_nav_item(
                 div()
                     .flex()
                     .items_center()
+                    .when(
+                        opentaskbar_core::i18n::direction().is_rtl(),
+                        gpui::Styled::flex_row_reverse,
+                    )
                     .gap(px(if icon_only { 0.0 } else { 9.0 }))
                     .when(!icon_only, gpui::Styled::flex_1)
                     .min_w_0()

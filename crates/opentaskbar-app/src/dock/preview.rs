@@ -1185,7 +1185,7 @@ impl PreviewPopup {
                             ),
                             12.0 * dpi,
                             DWRITE_FONT_WEIGHT_MEDIUM,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             d2d_rgba(pal.text_primary, 1.0),
                             false,
                         );

@@ -53,10 +53,12 @@ pub(super) fn trigger_content(
     glyph: Option<&'static str>,
     label: impl IntoElement,
 ) -> Div {
+    let rtl = opentaskbar_core::i18n::direction().is_rtl();
     let mut left = div()
         .flex()
         .flex_1()
         .items_center()
+        .when(rtl, gpui::Styled::flex_row_reverse)
         .gap(px(8.0))
         .min_w_0()
         .overflow_hidden();
@@ -75,6 +77,7 @@ pub(super) fn trigger_content(
         .min_w(px(trigger_content_min_width(theme.border_width)))
         .flex()
         .items_center()
+        .when(rtl, gpui::Styled::flex_row_reverse)
         .justify_between()
         .gap(px(10.0))
         .overflow_hidden()
@@ -360,10 +363,12 @@ pub fn dropdown_option_row(
         theme.surface_hover
     };
     let cb = opt.on_select.clone();
+    let rtl = opentaskbar_core::i18n::direction().is_rtl();
     let mut left = div()
         .flex()
         .flex_1()
         .items_center()
+        .when(rtl, gpui::Styled::flex_row_reverse)
         .gap(px(8.0))
         .min_w_0()
         .overflow_hidden();
@@ -397,6 +402,7 @@ pub fn dropdown_option_row(
         .w_full()
         .flex()
         .items_center()
+        .when(rtl, gpui::Styled::flex_row_reverse)
         .justify_between()
         .gap(px(gap))
         .child(left)

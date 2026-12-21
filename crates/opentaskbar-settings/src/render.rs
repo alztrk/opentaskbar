@@ -600,6 +600,21 @@ fn gallery_navigation_uses_the_standard_page_motion() {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        plainui::style::with_direction(style_direction(), || self.render_directed(window, cx))
+    }
+}
+
+/// Direction plainui components resolve logical edges against.
+pub(crate) fn style_direction() -> plainui::style::StyleDirection {
+    if opentaskbar_core::i18n::direction().is_rtl() {
+        plainui::style::StyleDirection::Rtl
+    } else {
+        plainui::style::StyleDirection::Ltr
+    }
+}
+
+impl SettingsView {
+    fn render_directed(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let is_dark = self.resolve_is_dark();
         // Every navigation path (sidebar, search result, deep link) reaches the same render
         // pass; detecting the change here keeps one transition source of truth.
@@ -2309,6 +2324,7 @@ impl Render for SettingsView {
                     .min_h_0()
                     .w_full()
                     .flex()
+                    .when(loc::direction().is_rtl(), gpui::Styled::flex_row_reverse)
                     .overflow_hidden()
                     .child(sidebar)
                     .child(main),

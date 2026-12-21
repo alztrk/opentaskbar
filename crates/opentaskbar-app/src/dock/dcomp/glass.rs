@@ -1019,6 +1019,13 @@ impl DcompEngine {
             layout.SetTextAlignment(
                 windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_LEADING,
             )?;
+            // The format is created once at startup; set the base direction per
+            // layout so a runtime language switch still shapes the tooltip.
+            layout.SetReadingDirection(if opentaskbar_core::i18n::direction().is_rtl() {
+                windows::Win32::Graphics::DirectWrite::DWRITE_READING_DIRECTION_RIGHT_TO_LEFT
+            } else {
+                windows::Win32::Graphics::DirectWrite::DWRITE_READING_DIRECTION_LEFT_TO_RIGHT
+            })?;
         }
         let mut metrics = DWRITE_TEXT_METRICS::default();
         unsafe {

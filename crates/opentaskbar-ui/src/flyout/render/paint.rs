@@ -425,7 +425,7 @@ impl FlyoutState<'_> {
                     d2d_rect(pad_f, pad_f, header_right, pad_f + sf(22.0)),
                     sf(14.5),
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    TextAlign::Left,
+                    TextAlign::Start,
                     header_title_fg.unwrap_or(text_fg),
                     false,
                 );
@@ -475,7 +475,7 @@ impl FlyoutState<'_> {
                         d2d_rect(pad_f, pad_f + sf(23.0), header_right, pad_f + sf(41.0)),
                         sf(11.5),
                         DWRITE_FONT_WEIGHT_NORMAL,
-                        TextAlign::Left,
+                        TextAlign::Start,
                         header_subtitle_fg.unwrap_or(muted_fg),
                         false,
                     );
@@ -564,7 +564,7 @@ impl FlyoutState<'_> {
                             d2d_rect(pad_f, top, right_limit, bottom),
                             main_px,
                             DWRITE_FONT_WEIGHT_BOLD,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             hero_fg,
                             true,
                         );
@@ -577,7 +577,7 @@ impl FlyoutState<'_> {
                             d2d_rect(pad_f + clock_w, top + drop, right_limit, bottom + drop),
                             centis_px,
                             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             hero_muted,
                             true,
                         );
@@ -604,7 +604,7 @@ impl FlyoutState<'_> {
                                 ),
                                 sf(12.0),
                                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 hero_sub,
                                 false,
                             );
@@ -631,7 +631,7 @@ impl FlyoutState<'_> {
                         let align = if *centered {
                             TextAlign::Center
                         } else {
-                            TextAlign::Left
+                            TextAlign::Start
                         };
                         let right_limit = if right_meta.is_some() {
                             pad_f + content_wf - sf(68.0)
@@ -798,7 +798,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(text_l, yf + sf(2.0), text_r, yf + sf(24.0)),
                                 sf(15.0),
                                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 hero_fg,
                                 false,
                             );
@@ -807,7 +807,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(text_l, yf + sf(24.0), text_r, yf + sf(42.0)),
                                 sf(12.0),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 hero_sub,
                                 false,
                             );
@@ -817,7 +817,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(text_l, yf, text_r, yf + well),
                                 sf(15.0),
                                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 hero_fg,
                                 false,
                             );
@@ -889,24 +889,45 @@ impl FlyoutState<'_> {
                         let btn_w = s(28.0);
                         let gap = s(2.0);
                         let right = pad + content_w;
-                        let nav_btns = [
-                            (*prev_year_id, '\u{E76B}', true, pad, pad + btn_w),
-                            (
-                                *prev_month_id,
-                                '\u{E76B}',
-                                false,
-                                pad + btn_w + gap,
-                                pad + btn_w * 2 + gap,
-                            ),
-                            (
-                                *next_month_id,
-                                '\u{E76C}',
-                                false,
-                                right - btn_w * 2 - gap,
-                                right - btn_w - gap,
-                            ),
-                            (*next_year_id, '\u{E76C}', true, right - btn_w, right),
-                        ];
+                        let nav_btns = if crate::direction::direction().is_rtl() {
+                            [
+                                (*prev_year_id, '\u{E76C}', true, right - btn_w, right),
+                                (
+                                    *prev_month_id,
+                                    '\u{E76C}',
+                                    false,
+                                    right - btn_w * 2 - gap,
+                                    right - btn_w - gap,
+                                ),
+                                (
+                                    *next_month_id,
+                                    '\u{E76B}',
+                                    false,
+                                    pad + btn_w + gap,
+                                    pad + btn_w * 2 + gap,
+                                ),
+                                (*next_year_id, '\u{E76B}', true, pad, pad + btn_w),
+                            ]
+                        } else {
+                            [
+                                (*prev_year_id, '\u{E76B}', true, pad, pad + btn_w),
+                                (
+                                    *prev_month_id,
+                                    '\u{E76B}',
+                                    false,
+                                    pad + btn_w + gap,
+                                    pad + btn_w * 2 + gap,
+                                ),
+                                (
+                                    *next_month_id,
+                                    '\u{E76C}',
+                                    false,
+                                    right - btn_w * 2 - gap,
+                                    right - btn_w - gap,
+                                ),
+                                (*next_year_id, '\u{E76C}', true, right - btn_w, right),
+                            ]
+                        };
                         for (id, glyph, double, l, r) in nav_btns {
                             let lf = l as f32;
                             let rf = r as f32;
@@ -916,7 +937,11 @@ impl FlyoutState<'_> {
                             }
                             let fg = if hov { text_fg } else { muted_fg };
                             if double {
-                                let shift = sf(2.6);
+                                let shift = if crate::direction::direction().is_rtl() {
+                                    -sf(2.6)
+                                } else {
+                                    sf(2.6)
+                                };
                                 d2d.draw_glyph(
                                     glyph,
                                     d2d_rect(lf - shift, yf, rf - shift, yf + nav_hf),
@@ -1274,7 +1299,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(app_l_px as f32, yf, app_r_px as f32, yf + row_hf),
                                 sf(14.0),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 text_fg,
                                 false,
                             );
@@ -1307,7 +1332,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(pad_f, yf, pad_f + content_wf, yf + sf(16.0)),
                                 sf(12.6),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 muted_fg,
                                 false,
                             );
@@ -1341,7 +1366,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(pad_f + sf(11.0), well_t, text_r, well_t + well_h),
                                 sf(14.0),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 text_fg,
                                 false,
                             );
@@ -1532,7 +1557,7 @@ impl FlyoutState<'_> {
                             d2d_rect(title_l, yf + sf(7.0), title_r.max(title_l), yf + sf(27.0)),
                             sf(12.0),
                             DWRITE_FONT_WEIGHT_MEDIUM,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             if *supported { text_fg } else { muted_fg },
                             false,
                         );
@@ -1590,7 +1615,7 @@ impl FlyoutState<'_> {
                                 ),
                                 sf(11.0),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 muted_fg,
                                 false,
                             );
@@ -1713,7 +1738,7 @@ impl FlyoutState<'_> {
                                 ),
                                 sf(10.5),
                                 DWRITE_FONT_WEIGHT_MEDIUM,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 muted_fg,
                                 false,
                             );
@@ -1729,7 +1754,7 @@ impl FlyoutState<'_> {
                                     opentaskbar_design::tokens::TypeRole::ChipPrimary,
                                 )),
                                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 text_fg,
                                 true,
                             );
@@ -1757,7 +1782,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(inset_l, yf, right, yf + sf(18.0)),
                                 sf(12.0),
                                 DWRITE_FONT_WEIGHT_MEDIUM,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 muted_fg,
                                 false,
                             );
@@ -1780,7 +1805,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(inset_l, yf + sf(22.0), right, yf + sf(61.0)),
                                 sf(val_size),
                                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 text_fg,
                                 true,
                             );
@@ -1837,7 +1862,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(text_l, t + sf(7.0), text_r, t + sf(22.0)),
                                 sf(10.5),
                                 DWRITE_FONT_WEIGHT_MEDIUM,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 muted_fg,
                                 false,
                             );
@@ -1846,7 +1871,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(text_l, t + sf(22.0), text_r, t + tile_hf - sf(6.0)),
                                 sf(13.5),
                                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 text_fg,
                                 true,
                             );
@@ -1890,7 +1915,7 @@ impl FlyoutState<'_> {
                                     d2d_rect(inner_l, t + sf(9.0), inner_r, t + sf(24.0)),
                                     sf(11.0),
                                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                    TextAlign::Left,
+                                    TextAlign::Start,
                                     muted_fg,
                                     false,
                                 );
@@ -1899,7 +1924,7 @@ impl FlyoutState<'_> {
                                     d2d_rect(inner_l, t + sf(32.0), inner_r, t + sf(62.0)),
                                     sf(19.0),
                                     DWRITE_FONT_WEIGHT_BOLD,
-                                    TextAlign::Left,
+                                    TextAlign::Start,
                                     text_fg,
                                     true,
                                 );
@@ -1914,7 +1939,7 @@ impl FlyoutState<'_> {
                                         ),
                                         sf(10.5),
                                         DWRITE_FONT_WEIGHT_NORMAL,
-                                        TextAlign::Left,
+                                        TextAlign::Start,
                                         muted_fg,
                                         false,
                                     );
@@ -1967,7 +1992,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(inner_l, t + sf(8.0), title_r, t + sf(25.0)),
                                 sf(11.5),
                                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 text_fg,
                                 false,
                             );
@@ -1988,7 +2013,7 @@ impl FlyoutState<'_> {
                                     d2d_rect(inner_l, t + sf(26.0), inner_r, t + sf(41.0)),
                                     sf(10.0),
                                     DWRITE_FONT_WEIGHT_NORMAL,
-                                    TextAlign::Left,
+                                    TextAlign::Start,
                                     muted_fg,
                                     false,
                                 );
@@ -2075,7 +2100,7 @@ impl FlyoutState<'_> {
                             d2d_rect(pad_f, yf, pad_f + content_wf, yf + sf(18.0)),
                             sf(12.0),
                             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                             false,
                         );
@@ -2158,7 +2183,7 @@ impl FlyoutState<'_> {
                             d2d_rect(more_l, legend_y, right_edge, legend_y + legend_h),
                             sf(9.5),
                             DWRITE_FONT_WEIGHT_NORMAL,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             muted_fg,
                             false,
                         );
@@ -2237,7 +2262,7 @@ impl FlyoutState<'_> {
                             } else {
                                 DWRITE_FONT_WEIGHT_NORMAL
                             },
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                             false,
                         );
@@ -2376,7 +2401,7 @@ impl FlyoutState<'_> {
                             } else {
                                 DWRITE_FONT_WEIGHT_NORMAL
                             },
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                         );
                         y += h + s(4.0);
@@ -2395,7 +2420,7 @@ impl FlyoutState<'_> {
                             d2d_rect(pad_f, yf, pad_f + content_wf - sf(90.0), yf + hf),
                             sf(12.5),
                             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                             false,
                         );
@@ -2489,7 +2514,7 @@ impl FlyoutState<'_> {
                                 ),
                                 sf(12.5),
                                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 if *active { sel_fg } else { text_fg },
                                 false,
                             );
@@ -2503,7 +2528,7 @@ impl FlyoutState<'_> {
                                 ),
                                 sf(11.0),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 muted_fg,
                                 false,
                             );
@@ -2563,7 +2588,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(tl, top + sf(9.0), tr, top + sf(27.0)),
                                 sf(12.0),
                                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 if *active { sel_fg } else { text_fg },
                                 false,
                             );
@@ -2572,7 +2597,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(tl, top + sf(28.0), tr, top + tile_hf - sf(8.0)),
                                 sf(11.0),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 muted_fg,
                                 false,
                             );
@@ -2631,7 +2656,7 @@ impl FlyoutState<'_> {
                             d2d_rect(text_l, yf, mid_r, yf + hf),
                             sf(12.0),
                             DWRITE_FONT_WEIGHT_MEDIUM,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                             false,
                         );
@@ -2710,7 +2735,7 @@ impl FlyoutState<'_> {
                                     )
                                     .min((rect.right - rect.left - chev_w - gap).max(0.0));
                                 match align {
-                                    TextAlign::Left => {
+                                    TextAlign::Left | TextAlign::Start => {
                                         let txt_r = rect.left + txt_w;
                                         d2d.draw_text(
                                             label,
@@ -2738,7 +2763,7 @@ impl FlyoutState<'_> {
                                             col,
                                         );
                                     }
-                                    TextAlign::Right | TextAlign::Center => {
+                                    TextAlign::Right | TextAlign::Center | TextAlign::End => {
                                         let chev_l = rect.right - chev_w;
                                         d2d.draw_text(
                                             label,
@@ -2858,7 +2883,7 @@ impl FlyoutState<'_> {
                                 ),
                                 sf(13.16),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 text_fg,
                                 false,
                             );
@@ -2971,7 +2996,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(text_l, yf + sf(4.0), text_r, yf + sf(22.0)),
                                 sf(12.5),
                                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 text_fg,
                                 false,
                             );
@@ -2980,7 +3005,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(text_l, yf + sf(22.0), text_r, yf + hf - sf(4.0)),
                                 sf(11.0),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 muted_fg,
                                 false,
                             );
@@ -2990,7 +3015,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(text_l, yf, text_r, yf + hf),
                                 sf(12.5),
                                 DWRITE_FONT_WEIGHT_MEDIUM,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 text_fg,
                                 false,
                             );
@@ -3097,7 +3122,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(text_l, yf + inset, text_r, yf + inset + sf(20.0)),
                                 sf(14.0),
                                 DWRITE_FONT_WEIGHT_MEDIUM,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 text_fg,
                                 false,
                             );
@@ -3111,7 +3136,7 @@ impl FlyoutState<'_> {
                                 ),
                                 sf(12.6),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 muted_fg,
                                 false,
                             );
@@ -3121,7 +3146,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(text_l, yf, text_r, yf + hf),
                                 sf(14.0),
                                 DWRITE_FONT_WEIGHT_MEDIUM,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 text_fg,
                                 false,
                             );
@@ -3229,7 +3254,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(text_l, yf + inset, text_r, yf + inset + sf(20.0)),
                                 sf(14.0),
                                 DWRITE_FONT_WEIGHT_MEDIUM,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 text_fg,
                                 false,
                             );
@@ -3243,7 +3268,7 @@ impl FlyoutState<'_> {
                                 ),
                                 sf(12.6),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 muted_fg,
                                 false,
                             );
@@ -3253,7 +3278,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(text_l, yf, text_r, yf + hf),
                                 sf(14.0),
                                 DWRITE_FONT_WEIGHT_MEDIUM,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 text_fg,
                                 false,
                             );
@@ -3472,7 +3497,7 @@ impl FlyoutState<'_> {
                             d2d_rect(pad_f, yf, pad_f + content_wf - sf(56.0), yf + sf(20.0)),
                             sf(14.0),
                             DWRITE_FONT_WEIGHT_NORMAL,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                             false,
                         );
@@ -3561,7 +3586,7 @@ impl FlyoutState<'_> {
                             ),
                             sf(15.82),
                             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                             false,
                         );
@@ -3657,7 +3682,7 @@ impl FlyoutState<'_> {
                             d2d_rect(pad_f + sf(11.0), yf, pad_f + content_wf - sf(11.0), bottom),
                             sf(14.0),
                             DWRITE_FONT_WEIGHT_MEDIUM,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                             false,
                         );
@@ -3705,7 +3730,7 @@ impl FlyoutState<'_> {
                             } else {
                                 DWRITE_FONT_WEIGHT_NORMAL
                             },
-                            TextAlign::Left,
+                            TextAlign::Start,
                             if is_team_b && is_section_heading {
                                 team_b_ctx.text_fg
                             } else if is_gallery_panel(spec) && is_section_heading {
@@ -3756,7 +3781,7 @@ impl FlyoutState<'_> {
                                 ),
                                 sf(11.5),
                                 DWRITE_FONT_WEIGHT_MEDIUM,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 muted_fg,
                                 false,
                             );
@@ -3834,7 +3859,7 @@ impl FlyoutState<'_> {
                             d2d_rect(pad_f, yf, pad_f + label_w, yf + row_hf),
                             sf(10.5),
                             DWRITE_FONT_WEIGHT_MEDIUM,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             muted_fg,
                             false,
                         );
@@ -3937,7 +3962,7 @@ impl FlyoutState<'_> {
                             ),
                             sf(12.5),
                             DWRITE_FONT_WEIGHT_MEDIUM,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             if *destructive { danger_fg } else { text_fg },
                             false,
                         );
@@ -3947,7 +3972,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(text_left, yf + sf(21.0), right_limit, yf + hf - sf(3.0)),
                                 sf(11.0),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 muted_fg,
                                 false,
                             );
@@ -4044,7 +4069,7 @@ impl FlyoutState<'_> {
                             // glyphs on Windows 10 (issue #424); 400 is the
                             // face that renders correctly there.
                             DWRITE_FONT_WEIGHT_NORMAL,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                             false,
                         );
@@ -4221,7 +4246,7 @@ impl FlyoutState<'_> {
                             } else {
                                 DWRITE_FONT_WEIGHT_NORMAL
                             },
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                             false,
                         );
@@ -4230,7 +4255,7 @@ impl FlyoutState<'_> {
                             d2d_rect(text_left, yf + sf(22.0), name_right, yf + sf(39.0)),
                             sf(10.5),
                             DWRITE_FONT_WEIGHT_NORMAL,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             muted_fg,
                             false,
                         );
@@ -4458,7 +4483,7 @@ impl FlyoutState<'_> {
                                         12.0
                                     }),
                                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                    TextAlign::Left,
+                                    TextAlign::Start,
                                     fg,
                                     false,
                                 );
@@ -4594,7 +4619,7 @@ impl FlyoutState<'_> {
                             d2d_rect(pad_f, yf, pad_f + content_wf * 0.5, yf + sf(18.0)),
                             sf(12.0),
                             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                             false,
                         );
@@ -4648,7 +4673,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(pad_f, yf, pad_f + content_wf, yf + sf(16.0)),
                                 sf(11.0),
                                 DWRITE_FONT_WEIGHT_MEDIUM,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 muted_fg,
                                 false,
                             );
@@ -4750,7 +4775,7 @@ impl FlyoutState<'_> {
                                     12.5
                                 }),
                                 DWRITE_FONT_WEIGHT_MEDIUM,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 input_fg,
                                 *numeric,
                             );
@@ -4767,7 +4792,7 @@ impl FlyoutState<'_> {
                                     12.5
                                 }),
                                 DWRITE_FONT_WEIGHT_MEDIUM,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 input_fg,
                                 *numeric,
                             );
@@ -4804,7 +4829,7 @@ impl FlyoutState<'_> {
                             d2d_rect(pad_f, yf, pad_f + content_wf, yf + sf(16.0)),
                             sf(11.0),
                             DWRITE_FONT_WEIGHT_MEDIUM,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             muted_fg,
                             false,
                         );
@@ -4841,7 +4866,7 @@ impl FlyoutState<'_> {
                             ),
                             sf(12.0),
                             DWRITE_FONT_WEIGHT_NORMAL,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             if editing { text_fg } else { muted_fg },
                             false,
                         );
@@ -4927,7 +4952,7 @@ impl FlyoutState<'_> {
                             d2d_rect(pad_f, yf, left - sf(10.0), yf + h),
                             sf(14.0),
                             DWRITE_FONT_WEIGHT_NORMAL,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                             false,
                         );
@@ -4962,7 +4987,7 @@ impl FlyoutState<'_> {
                             d2d_rect(pad_f, yf, pad_f + content_wf, yf + sf(16.0)),
                             sf(12.0),
                             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                             false,
                         );
@@ -5094,7 +5119,7 @@ impl FlyoutState<'_> {
                                 ),
                                 sf(10.5),
                                 DWRITE_FONT_WEIGHT_MEDIUM,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 muted_fg,
                                 false,
                             );
@@ -5185,7 +5210,7 @@ impl FlyoutState<'_> {
                             d2d_rect(pad_f, yf, label_right, yf + sf(16.0)),
                             sf(12.0),
                             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                             false,
                         );
@@ -5327,7 +5352,7 @@ impl FlyoutState<'_> {
                             d2d_rect(pad_f, yf, label_right, yf + sf(16.0)),
                             sf(12.0),
                             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                             false,
                         );
@@ -5611,7 +5636,7 @@ impl FlyoutState<'_> {
                             d2d_rect(pad_f, yf, button_left - sf(8.0), yf + h),
                             sf(14.5),
                             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                             false,
                         );
@@ -5680,7 +5705,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(text_l, yf, text_r, yf + sf(22.0)),
                                 sf(15.82),
                                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 text_fg,
                                 false,
                             );
@@ -5689,7 +5714,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(text_l, yf + sf(22.0), text_r, yf + row_h),
                                 sf(11.5),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 muted_fg,
                                 false,
                             );
@@ -5699,7 +5724,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(text_l, yf, text_r, yf + row_h),
                                 sf(15.82),
                                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 text_fg,
                                 false,
                             );
@@ -5795,7 +5820,7 @@ impl FlyoutState<'_> {
                                     ),
                                     sf(12.6),
                                     DWRITE_FONT_WEIGHT_NORMAL,
-                                    TextAlign::Left,
+                                    TextAlign::Start,
                                     muted_fg,
                                     false,
                                 );
@@ -5809,7 +5834,7 @@ impl FlyoutState<'_> {
                                     ),
                                     sf(20.3),
                                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                    TextAlign::Left,
+                                    TextAlign::Start,
                                     d2d_rgba(accent_rgb, 1.0),
                                     true,
                                 );
@@ -5919,7 +5944,7 @@ impl FlyoutState<'_> {
                             d2d_rect(pad_f, axis_t, pad_f + content_wf * 0.4, axis_b),
                             sf(11.76),
                             DWRITE_FONT_WEIGHT_NORMAL,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             muted_fg,
                             true,
                         );
@@ -5965,7 +5990,7 @@ impl FlyoutState<'_> {
                             d2d_rect(cx, info_t, cx + avg_lbl_w + sf(4.0), info_b),
                             sf(12.88),
                             DWRITE_FONT_WEIGHT_NORMAL,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                             false,
                         );
@@ -5981,7 +6006,7 @@ impl FlyoutState<'_> {
                             d2d_rect(cx, info_t, cx + avg_val_w + sf(4.0), info_b),
                             sf(12.88),
                             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             accent_col,
                             true,
                         );
@@ -6018,7 +6043,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(peak_x, info_t, peak_x + peak_lbl_w + sf(4.0), info_b),
                                 sf(12.88),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 text_fg,
                                 false,
                             );
@@ -6032,7 +6057,7 @@ impl FlyoutState<'_> {
                                 ),
                                 sf(12.88),
                                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 accent_col,
                                 true,
                             );
@@ -6066,7 +6091,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(cx, yf, cx + col_w, yf + sf(18.0)),
                                 sf(12.6),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 muted_fg,
                                 false,
                             );
@@ -6075,7 +6100,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(cx, yf + sf(24.0), cx + col_w, yf + sf(49.0)),
                                 sf(17.08),
                                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 d2d_rgba(accent_rgb, 1.0),
                                 true,
                             );
@@ -6128,7 +6153,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(cx, yf + sf(111.0), cx + col_w, yf + sf(129.0)),
                                 sf(12.6),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 muted_fg,
                                 true,
                             );
@@ -6170,7 +6195,7 @@ impl FlyoutState<'_> {
                             d2d_rect(letter_l, yf, letter_l + letter_w + sf(4.0), row1_b),
                             sf(18.2),
                             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                             false,
                         );
@@ -6187,7 +6212,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(pad_f, row1_b, free_l, row1_b + media_h),
                                 sf(12.32),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 muted_fg,
                                 false,
                             );
@@ -6237,7 +6262,7 @@ impl FlyoutState<'_> {
                             ),
                             sf(12.32),
                             DWRITE_FONT_WEIGHT_NORMAL,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             muted_fg,
                             true,
                         );
@@ -6322,7 +6347,7 @@ impl FlyoutState<'_> {
                             d2d_rect(text_l, yf, text_r, yf + row_h),
                             sf(14.0),
                             DWRITE_FONT_WEIGHT_NORMAL,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                             false,
                         );
@@ -6353,7 +6378,7 @@ impl FlyoutState<'_> {
                             d2d_rect(pad_f, yf, pill_l - sf(8.0), yf + row_h),
                             sf(13.5),
                             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                             false,
                         );
@@ -6388,7 +6413,7 @@ impl FlyoutState<'_> {
                                 ),
                                 sf(12.5),
                                 DWRITE_FONT_WEIGHT_MEDIUM,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 text_fg,
                                 false,
                             );
@@ -6428,7 +6453,7 @@ impl FlyoutState<'_> {
                             d2d_rect(pad_f, yf + sf(1.0), pad_f + content_wf, yf + h as f32),
                             sf(13.5),
                             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                         );
                         y += h;
@@ -6457,7 +6482,7 @@ impl FlyoutState<'_> {
                             d2d_rect(pad_f, yf + sf(2.0), pad_f + content_wf, yf + h as f32),
                             sf(if is_gallery_panel(spec) { 12.6 } else { 11.5 }),
                             DWRITE_FONT_WEIGHT_NORMAL,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             muted_fg,
                         );
                         y += h;
@@ -6469,7 +6494,7 @@ impl FlyoutState<'_> {
                             d2d_rect(pad_f, yf, pad_f + content_wf, yf + paragraph_h as f32),
                             sf(11.5),
                             DWRITE_FONT_WEIGHT_NORMAL,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             muted_fg,
                         );
                         y += paragraph_h;
@@ -6564,7 +6589,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(text_l, yf + sf(7.0), text_r, yf + sf(25.0)),
                                 sf(12.0),
                                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 text_fg,
                                 true,
                             );
@@ -6573,7 +6598,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(text_l, yf + sf(25.0), text_r, yf + box_hf - sf(6.0)),
                                 sf(10.5),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 muted_fg,
                                 true,
                             );
@@ -6583,7 +6608,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(text_l, yf, text_r, yf + box_hf),
                                 sf(12.0),
                                 DWRITE_FONT_WEIGHT_MEDIUM,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 text_fg,
                                 true,
                             );
@@ -6708,7 +6733,7 @@ impl FlyoutState<'_> {
                             d2d_rect(title_l, yf, title_r, yf + row_h),
                             sf(16.0),
                             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                             false,
                         );
@@ -6790,7 +6815,7 @@ impl FlyoutState<'_> {
                             d2d_rect(title_l, hdr_y, title_r, hdr_y + hdr_h),
                             sf(15.8),
                             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             weather_fg,
                             false,
                         );
@@ -6834,7 +6859,7 @@ impl FlyoutState<'_> {
                             d2d_rect(temp_l, cond_y, temp_l + temp_w, cond_y + cond_h),
                             sf(50.0),
                             DWRITE_FONT_WEIGHT_NORMAL,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             weather_fg,
                             true,
                         );
@@ -6846,7 +6871,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(stack_l, cond_y + sf(11.0), stack_r, cond_y + sf(31.0)),
                                 sf(14.0),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 weather_fg,
                                 false,
                             );
@@ -6855,7 +6880,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(stack_l, cond_y + sf(32.0), stack_r, cond_y + sf(51.0)),
                                 sf(12.6),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 weather_sub,
                                 true,
                             );
@@ -6865,7 +6890,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(stack_l, cond_y, stack_r, cond_y + cond_h),
                                 sf(14.0),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 weather_fg,
                                 false,
                             );
@@ -6885,7 +6910,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(cl, band_y + sf(11.0), cl + col_w, band_y + sf(29.0)),
                                 sf(12.2),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 weather_sub,
                                 false,
                             );
@@ -6894,7 +6919,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(cl, band_y + sf(30.0), cl + col_w, band_y + sf(52.0)),
                                 sf(13.2),
                                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 weather_fg,
                                 true,
                             );
@@ -6946,7 +6971,7 @@ impl FlyoutState<'_> {
                             d2d_rect(day_l, yf, day_r, yf + hf),
                             sf(14.0),
                             DWRITE_FONT_WEIGHT_NORMAL,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             weather_fg,
                             false,
                         );
@@ -6986,7 +7011,7 @@ impl FlyoutState<'_> {
                             d2d_rect(pad_f, yf, icon_l - sf(4.0), yf + hf),
                             sf(12.0),
                             DWRITE_FONT_WEIGHT_MEDIUM,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                             false,
                         );
@@ -7056,7 +7081,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(pad_f, yf, pad_f + content_wf, yf + sf(16.0)),
                                 sf(12.0),
                                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 text_fg,
                                 false,
                             );
@@ -7166,7 +7191,7 @@ impl FlyoutState<'_> {
                                     d2d_rect(pad_f, axis_top, pad_f + content_wf * 0.5, axis_bot),
                                     sf(10.5),
                                     DWRITE_FONT_WEIGHT_MEDIUM,
-                                    TextAlign::Left,
+                                    TextAlign::Start,
                                     muted_fg,
                                     true,
                                 );
@@ -7190,7 +7215,7 @@ impl FlyoutState<'_> {
                                     d2d_rect(pad_f, axis_top, pad_f + content_wf * 0.5, axis_bot),
                                     sf(10.0),
                                     DWRITE_FONT_WEIGHT_NORMAL,
-                                    TextAlign::Left,
+                                    TextAlign::Start,
                                     muted_fg,
                                     true,
                                 );
@@ -7246,7 +7271,7 @@ impl FlyoutState<'_> {
                             d2d_rect(pad_f + sf(8.0), yf, val_l - sf(6.0), yf + hf),
                             sf(12.0),
                             DWRITE_FONT_WEIGHT_NORMAL,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                             true,
                         );
@@ -7283,7 +7308,7 @@ impl FlyoutState<'_> {
                             d2d_rect(text_l, yf, pad_f + content_wf, yf + sf(18.0)),
                             sf(12.5),
                             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             d2d_rgba(system_ink.unwrap_or(*callout_accent), 1.0),
                             true,
                         );
@@ -7293,7 +7318,7 @@ impl FlyoutState<'_> {
                                 d2d_rect(text_l, yf + sf(20.0), pad_f + content_wf, yf + inner_h),
                                 sf(11.5),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 muted_fg,
                             );
                         }
@@ -7381,7 +7406,7 @@ impl FlyoutState<'_> {
                             ),
                             sf(12.5),
                             DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             text_fg,
                             false,
                         );
@@ -7390,7 +7415,7 @@ impl FlyoutState<'_> {
                             d2d_rect(text_l, yf + sf(23.0), chev_l - sf(4.0), yf + sf(41.0)),
                             sf(11.0),
                             DWRITE_FONT_WEIGHT_NORMAL,
-                            TextAlign::Left,
+                            TextAlign::Start,
                             muted_fg,
                             true,
                         );
@@ -7427,7 +7452,7 @@ impl FlyoutState<'_> {
                                 ),
                                 sf(11.5),
                                 DWRITE_FONT_WEIGHT_NORMAL,
-                                TextAlign::Left,
+                                TextAlign::Start,
                                 muted_fg,
                             );
                         }

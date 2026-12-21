@@ -375,9 +375,32 @@ pub fn load_bundled_fonts(cx: &mut App) -> gpui::Result<()> {
     cx.text_system().add_fonts(fonts)
 }
 
-pub const FLAG_LOCALES: [&str; 15] = [
-    "de-DE", "en-US", "es-ES", "fr-FR", "it-IT", "ja-JP", "ko-KR", "nl-NL", "pl-PL", "pt-BR",
-    "ru-RU", "tr-TR", "uk-UA", "zh-CN", "zh-TW",
+pub const FLAG_LOCALES: [&str; 25] = [
+    "ar",
+    "bg-BG",
+    "de-DE",
+    "en-US",
+    "es-ES",
+    "fr-FR",
+    "hi-IN",
+    "id-ID",
+    "it-IT",
+    "ja-JP",
+    "ko-KR",
+    "nl-NL",
+    "pl-PL",
+    "pt-BR",
+    "ru-RU",
+    "si-LK",
+    "sr-Cyrl-RS",
+    "sr-Latn-RS",
+    "sv-SE",
+    "ta-LK",
+    "tr-TR",
+    "uk-UA",
+    "yue-Hant-HK",
+    "zh-CN",
+    "zh-TW",
 ];
 
 /// Looks up an embedded flag by locale name (e.g. `tr-TR`). Case-insensitive.
@@ -439,6 +462,18 @@ pub static EMBEDDED_ASSETS: &[(&str, &[u8])] = embedded_assets![
     ("flags/vi-VN.png", "assets/flags/vi-VN.png"),
     ("flags/zh-CN.png", "assets/flags/zh-CN.png"),
     ("flags/zh-TW.png", "assets/flags/TW.png"),
+    // Language entries added after the original catalog set reuse the country
+    // artwork already embedded for the city/country pickers.
+    ("flags/ar.png", "assets/flags/SA.png"),
+    ("flags/bg-BG.png", "assets/flags/BG.png"),
+    ("flags/hi-IN.png", "assets/flags/IN.png"),
+    ("flags/id-ID.png", "assets/flags/ID.png"),
+    ("flags/si-LK.png", "assets/flags/LK.png"),
+    ("flags/sr-Cyrl-RS.png", "assets/flags/RS.png"),
+    ("flags/sr-Latn-RS.png", "assets/flags/RS.png"),
+    ("flags/sv-SE.png", "assets/flags/SE.png"),
+    ("flags/ta-LK.png", "assets/flags/LK.png"),
+    ("flags/yue-Hant-HK.png", "assets/flags/HK.png"),
     ("flags/TR.png", "assets/flags/TR.png"),
     ("flags/AF.png", "assets/flags/AF.png"),
     ("flags/AX.png", "assets/flags/AX.png"),

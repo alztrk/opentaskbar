@@ -521,6 +521,11 @@ impl PillNodes {
 pub(crate) type ChipTextWidthCache =
     TextCache<(u16, bool, bool, u16), TextCache<String, f32, 256>, 32>;
 
+/// Chip text-format cache key: `(size_half_pt, bold, mono, align, locale)`.
+/// The locale is part of the key so switching language never reuses a format
+/// created with another language's reading direction or font shaping.
+pub(crate) type TextFormatKey = (u16, bool, bool, u8, &'static str);
+
 pub struct DcompEngine {
     pub(crate) dirty: Rc<Cell<bool>>,
     pub(crate) root_alpha: Cell<Option<f32>>,
@@ -535,7 +540,7 @@ pub struct DcompEngine {
     pub(crate) fallback_format: IDWriteTextFormat,
     /// Chip typography is a fixed set; creating 21 formats on every chip redraw cost ~300+
     /// COM object constructions/sec during the 15 Hz battery animation.
-    pub(crate) text_formats: RefCell<TextCache<(u16, bool, bool, u8), IDWriteTextFormat, 128>>,
+    pub(crate) text_formats: RefCell<TextCache<TextFormatKey, IDWriteTextFormat, 128>>,
     /// Cached DirectWrite chip text widths keyed by `(size_half_pt, bold, mono, height_px)` then text.
     /// Cleared whenever UI font settings change (`clear_text_format_cache`).
     pub(crate) chip_text_widths: RefCell<ChipTextWidthCache>,

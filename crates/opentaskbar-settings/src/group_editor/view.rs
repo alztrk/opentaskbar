@@ -313,11 +313,15 @@ impl EditorView {
         let search_input = {
             let on_change = view.clone();
             let on_submit = view;
+            let rtl = opentaskbar_core::i18n::direction().is_rtl();
             cx.new(|cx| {
+                let style = input_style(&palette, 42.0, 10.0);
                 TextInputState::new(cx)
                     .placeholder(loc::t("AppGroupEditorSearchLabel"))
                     .accessible_label(loc::t("AppGroupEditorSearchLabel"))
-                    .style(input_style(&palette, 42.0, 10.0).pl(40.0))
+                    // The leading search glyph is pinned to the inline start
+                    // edge, so the text needs its inset on that same side.
+                    .style(if rtl { style.pr(40.0) } else { style.pl(40.0) })
                     .on_change(move |value, _, app| {
                         let _ = on_change.update(app, |this, cx| {
                             if let Some(model) = this.model.as_mut() {
@@ -912,6 +916,7 @@ impl EditorView {
     ) -> Div {
         let palette = self.config.palette;
         let focused = input.focus_handle(cx).contains_focused(window, cx);
+        let rtl = opentaskbar_core::i18n::direction().is_rtl();
         div()
             .relative()
             .w_full()
@@ -920,7 +925,8 @@ impl EditorView {
                 field.child(
                     div()
                         .absolute()
-                        .left(px(14.0))
+                        .when(rtl, |el| el.right(px(14.0)))
+                        .when(!rtl, |el| el.left(px(14.0)))
                         .top_0()
                         .bottom_0()
                         .flex()
@@ -1698,6 +1704,14 @@ impl EditorView {
 
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        plainui::style::with_direction(crate::render::style_direction(), || {
+            self.render_directed(window, cx)
+        })
+    }
+}
+
+impl EditorView {
+    fn render_directed(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.config.palette;
         let viewport = window.viewport_size();
         let area_width = f32::from(viewport.width);
