@@ -682,8 +682,7 @@ pub fn count_text(count: usize) -> String {
     if count == 0 {
         return loc::t(loc::Key::StickyNotesNone).to_owned();
     }
-    let culture = loc::language();
-    loc::t("StickyNoteCount".locale(culture).count(count as i64))
+    loc::t("StickyNoteCount".count(count as i64))
 }
 
 /// The chip's first line: the latest note's title, shortened.

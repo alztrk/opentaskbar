@@ -396,7 +396,7 @@ fn vertical_widget_summary(
             |column| {
                 (
                     column.value_text.clone(),
-                    column.label.clone(),
+                    column.label.to_owned(),
                     Some(column.ratio),
                 )
             },
@@ -493,7 +493,7 @@ fn vertical_widget_summary(
             ..
         } => {
             if *signed_out {
-                (sign_in_label.clone(), String::new(), None)
+                ((*sign_in_label).to_owned(), String::new(), None)
             } else {
                 (address.clone(), email_count_label(*unread_count), None)
             }
@@ -582,8 +582,8 @@ fn vertical_widget_summary(
         WidgetChipSpec::Awake {
             label, remaining, ..
         } => match remaining {
-            Some(rem) => (rem.clone(), label.clone(), None),
-            None => (label.clone(), String::new(), None),
+            Some(rem) => (rem.clone(), (*label).to_owned(), None),
+            None => ((*label).to_owned(), String::new(), None),
         },
         WidgetChipSpec::GitHubPrIssues { prs, issues, .. } => (prs.clone(), issues.clone(), None),
         WidgetChipSpec::GitHubStars { stars, delta, .. } => {
@@ -658,11 +658,7 @@ fn island_clock_date_label(date: &str, weekday: &str) -> String {
     {
         date.to_owned()
     } else {
-        loc::t(
-            loc::Key::CalendarFullDateFormat
-                .locale(loc::language())
-                .args(&[weekday, date]),
-        )
+        loc::t(loc::Key::CalendarFullDateFormat.args(&[weekday, date]))
     }
 }
 
@@ -1027,9 +1023,9 @@ impl DcompEngine {
             return base_width;
         };
         let text = if mood.is_active() {
-            remaining.as_deref().unwrap_or(label.as_str())
+            remaining.as_deref().unwrap_or(*label)
         } else {
-            label.as_str()
+            *label
         };
         self.dock_awake_width_for_text(*mood, text, height, base_width)
     }
@@ -2381,9 +2377,9 @@ impl DcompEngine {
                     };
                     let chip = crate::widgets::island_productivity::ProductivityChip::Awake {
                         countdown: if mood.is_active() {
-                            remaining.clone().unwrap_or_else(|| label.clone())
+                            remaining.clone().unwrap_or_else(|| (*label).to_owned())
                         } else {
-                            label.clone()
+                            (*label).to_owned()
                         },
                         mood: *mood,
                     };
@@ -3066,7 +3062,7 @@ impl DcompEngine {
                                 draw_vdiv(cx_l - (layout.gap + 1.0) * 0.5, row.divider_h);
                             }
                             draw_text(
-                                &col.label,
+                                col.label,
                                 &label_fmt,
                                 rect(
                                     cx_l,
@@ -4306,11 +4302,7 @@ impl DcompEngine {
                         };
                         let rest_b = dc.CreateSolidColorBrush(&rest_bg, None)?;
                         let hover_b = dc.CreateSolidColorBrush(&hover_bg, None)?;
-                        let labels = [
-                            region_label.as_str(),
-                            window_label.as_str(),
-                            fullscreen_label.as_str(),
-                        ];
+                        let labels = [*region_label, *window_label, *fullscreen_label];
                         for (i, label) in labels.iter().enumerate() {
                             let x0 = tools_l + i as f32 * (btn_w + gap);
                             let x1 = x0 + btn_w;
@@ -6002,19 +5994,19 @@ fn dock_awake_width_has_no_trailing_slack_across_off_timed_and_unlimited() {
 
     let off_spec = WidgetChipSpec::Awake {
         mood: CaffeineMood::Off,
-        label: "Uyanık".to_owned(),
+        label: "Uyanık",
         remaining: None,
         keep_display: true,
     };
     let timed_spec = WidgetChipSpec::Awake {
         mood: CaffeineMood::ActiveTimed,
-        label: "Uyanık".to_owned(),
+        label: "Uyanık",
         remaining: Some("1h".to_owned()),
         keep_display: true,
     };
     let unlimited_spec = WidgetChipSpec::Awake {
         mood: CaffeineMood::ActiveIndefinite,
-        label: "Uyanık".to_owned(),
+        label: "Uyanık",
         remaining: Some("\u{221E}".to_owned()),
         keep_display: true,
     };

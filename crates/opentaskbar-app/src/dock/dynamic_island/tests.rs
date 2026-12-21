@@ -970,9 +970,9 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
     assert_eq!(audio_sys.sliders.len(), 1);
     assert_eq!(audio_sys.sliders[0].kind, SystemSlider::Volume);
 
-    let tile = |label: &str, on: bool| QuickTile {
+    let tile = |label: &'static str, on: bool| QuickTile {
         glyph: "",
-        label: label.into(),
+        label,
         on,
     };
     let quick_card = SystemCard::Quick(QuickCard {
@@ -980,9 +980,9 @@ fn system_detail_layout_places_stats_net_audio_and_quick_controls_in_panel() {
         bluetooth: tile("Bluetooth", true),
         night_light: tile("Night light", false),
         do_not_disturb: tile("Do not disturb", false),
-        brightness_label: "Brightness".into(),
+        brightness_label: "Brightness",
         brightness: Some(72),
-        opacity_label: "Opacity".into(),
+        opacity_label: "Opacity",
         opacity: 96,
     });
     let quick_layout = island_system_detail_layout(

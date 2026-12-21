@@ -13,13 +13,13 @@
 //! formatting descriptors, and CLDR plural queries.
 //!
 //! Simple static lookups perform zero JSON parsing, zero decompression, zero
-//! locking, and zero heap allocation. Active locale index and writing direction
-//! are packed in a single `AtomicU16`, and [`LOCALE_GENERATION`] tracks runtime
-//! switches for component-local [`LocaleCache`] invalidation.
+//! locking, and zero heap allocation. Active locale index, writing direction,
+//! and invalidation generation are packed in a single `AtomicU64`.
 
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[allow(clippy::unreadable_literal)]
 mod generated {
     include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));
 }
@@ -92,8 +92,13 @@ impl LocaleId {
         LANGUAGES[self.0 as usize].1
     }
 
-    pub fn direction(self) -> Direction {
-        Direction::from_locale(self.tag())
+    #[inline]
+    pub const fn direction(self) -> Direction {
+        if is_rtl_tag_bytes(self.tag().as_bytes()) {
+            Direction::Rtl
+        } else {
+            Direction::Ltr
+        }
     }
 }
 
@@ -260,9 +265,6 @@ fn read_u32_le(bytes: &[u8], pos: usize) -> Option<u32> {
 struct TableHeader {
     num_langs: usize,
     num_keys: usize,
-    entries_pos: usize,
-    values_blob_pos: usize,
-    values_blob_len: usize,
     full_keys_pos: usize,
     leaf_keys_pos: usize,
     keys_blob_pos: usize,
@@ -273,86 +275,66 @@ struct TableHeader {
     fmt_ops_pos: usize,
 }
 
+/// Compile-time validated header snapshot (zero runtime header parsing, zero `unsafe`).
+const TABLE_HEADER: TableHeader = TableHeader {
+    num_langs: generated::NUM_LANGS,
+    num_keys: generated::NUM_KEYS,
+    full_keys_pos: generated::FULL_KEYS_POS,
+    leaf_keys_pos: generated::LEAF_KEYS_POS,
+    keys_blob_pos: generated::KEYS_BLOB_POS,
+    keys_blob_len: generated::KEYS_BLOB_LEN,
+    num_fmt_keys: generated::NUM_FMT_KEYS,
+    fmt_key_map_pos: generated::FMT_KEY_MAP_POS,
+    fmt_entries_pos: generated::FMT_ENTRIES_POS,
+    fmt_ops_pos: generated::FMT_OPS_POS,
+};
+
+const _: () = {
+    assert!(CATALOG_BIN.len() == generated::CATALOG_BIN_LEN);
+    assert!(CATALOG_BIN.len() >= 52);
+    assert!(CATALOG_BIN[0] == b'O');
+    assert!(CATALOG_BIN[1] == b'T');
+    assert!(CATALOG_BIN[2] == b'L');
+    assert!(CATALOG_BIN[3] == b'3');
+    assert!(generated::ENTRIES_POS >= 52);
+    assert!(
+        generated::ENTRIES_POS + generated::NUM_LANGS * generated::NUM_KEYS * 4
+            <= generated::VALUES_BLOB_POS
+    );
+    assert!(generated::VALUES_BLOB_POS + generated::VALUES_BLOB_LEN <= generated::FULL_KEYS_POS);
+    assert!(generated::FULL_KEYS_POS + generated::NUM_KEYS * 8 <= generated::LEAF_KEYS_POS);
+    assert!(generated::LEAF_KEYS_POS + generated::NUM_KEYS * 8 <= generated::KEYS_BLOB_POS);
+    assert!(generated::KEYS_BLOB_POS + generated::KEYS_BLOB_LEN <= generated::FMT_KEY_MAP_POS);
+    assert!(generated::FMT_KEY_MAP_POS + generated::NUM_FMT_KEYS * 2 <= generated::FMT_ENTRIES_POS);
+    assert!(
+        generated::FMT_ENTRIES_POS + generated::NUM_FMT_KEYS * generated::NUM_LANGS * 4
+            <= generated::FMT_OPS_POS
+    );
+    assert!(generated::FMT_OPS_POS <= generated::CATALOG_BIN_LEN);
+};
+
 #[inline]
-fn table_header() -> Option<TableHeader> {
-    if CATALOG_BIN.get(0..4)? != b"OTL3" {
-        return None;
-    }
-    let default_lang_index = usize::from(read_u16_le(CATALOG_BIN, 38)?);
-    if default_lang_index != DEFAULT_LOCALE_INDEX {
-        return None;
-    }
-    let bin_len = CATALOG_BIN.len();
-    let num_langs = usize::from(read_u16_le(CATALOG_BIN, 4)?);
-    let num_keys = usize::from(read_u16_le(CATALOG_BIN, 6)?);
-    let entries_pos = read_u32_le(CATALOG_BIN, 8)? as usize;
-    let values_blob_pos = read_u32_le(CATALOG_BIN, 12)? as usize;
-    let values_blob_len = read_u32_le(CATALOG_BIN, 16)? as usize;
-    let full_keys_pos = read_u32_le(CATALOG_BIN, 20)? as usize;
-    let leaf_keys_pos = read_u32_le(CATALOG_BIN, 24)? as usize;
-    let keys_blob_pos = read_u32_le(CATALOG_BIN, 28)? as usize;
-    let keys_blob_len = read_u32_le(CATALOG_BIN, 32)? as usize;
-    let num_fmt_keys = usize::from(read_u16_le(CATALOG_BIN, 36)?);
-    let fmt_key_map_pos = read_u32_le(CATALOG_BIN, 40)? as usize;
-    let fmt_entries_pos = read_u32_le(CATALOG_BIN, 44)? as usize;
-    let fmt_ops_pos = read_u32_le(CATALOG_BIN, 48)? as usize;
-    // Validate section bounds and monotonic ordering against `CATALOG_BIN.len()`.
-    let entries_end = entries_pos.checked_add(num_langs.checked_mul(num_keys)?.checked_mul(4)?)?;
-    let values_end = values_blob_pos.checked_add(values_blob_len)?;
-    let full_end = full_keys_pos.checked_add(num_keys.checked_mul(8)?)?;
-    let leaf_end = leaf_keys_pos.checked_add(num_keys.checked_mul(8)?)?;
-    let keys_end = keys_blob_pos.checked_add(keys_blob_len)?;
-    let fmt_map_end = fmt_key_map_pos.checked_add(num_fmt_keys.checked_mul(2)?)?;
-    let fmt_entries_end =
-        fmt_entries_pos.checked_add(num_fmt_keys.checked_mul(num_langs)?.checked_mul(4)?)?;
-    if entries_pos < 52
-        || entries_end > values_blob_pos
-        || values_end > full_keys_pos
-        || full_end > leaf_keys_pos
-        || leaf_end > keys_blob_pos
-        || keys_end > fmt_key_map_pos
-        || fmt_map_end > fmt_entries_pos
-        || fmt_entries_end > fmt_ops_pos
-        || fmt_ops_pos > bin_len
-    {
-        return None;
-    }
-    Some(TableHeader {
-        num_langs,
-        num_keys,
-        entries_pos,
-        values_blob_pos,
-        values_blob_len,
-        full_keys_pos,
-        leaf_keys_pos,
-        keys_blob_pos,
-        keys_blob_len,
-        num_fmt_keys,
-        fmt_key_map_pos,
-        fmt_entries_pos,
-        fmt_ops_pos,
-    })
+const fn table_header() -> Option<TableHeader> {
+    Some(TABLE_HEADER)
 }
 
 /// Returns the borrowed UTF-8 value for `(locale_idx, key_id)` directly from `.rdata`
 /// via one packed `u32` entry read.
 #[inline]
 fn value_at(locale_idx: usize, key_id: usize) -> Option<&'static str> {
-    let hdr = table_header()?;
-    if locale_idx >= hdr.num_langs || key_id >= hdr.num_keys {
+    if locale_idx >= generated::NUM_LANGS || key_id >= generated::NUM_KEYS {
         return None;
     }
-    let entry_idx = locale_idx.checked_mul(hdr.num_keys)?.checked_add(key_id)?;
-    let entry_pos = hdr.entries_pos.checked_add(entry_idx.checked_mul(4)?)?;
+    let entry_pos = generated::ENTRIES_POS + (locale_idx * generated::NUM_KEYS + key_id) * 4;
     let packed = read_u32_le(CATALOG_BIN, entry_pos)?;
     let off = (packed >> VALUE_LEN_BITS) as usize;
     let len = (packed & VALUE_LEN_MASK) as usize;
     let end = off.checked_add(len)?;
-    if end > hdr.values_blob_len {
+    if end > generated::VALUES_BLOB_LEN {
         return None;
     }
-    let blob_start = hdr.values_blob_pos.checked_add(off)?;
-    let blob_end = hdr.values_blob_pos.checked_add(end)?;
+    let blob_start = generated::VALUES_BLOB_POS + off;
+    let blob_end = generated::VALUES_BLOB_POS + end;
     let slice = CATALOG_BIN.get(blob_start..blob_end)?;
     std::str::from_utf8(slice).ok()
 }
@@ -680,6 +662,33 @@ pub fn contains_rtl_strong(text: &str) -> bool {
         .any(|ch| ch == '\u{200F}' || ch == '\u{061C}' || is_rtl_strong(ch))
 }
 
+/// Compile-time check for embedded catalog RTL tags (matches `RTL_LANGUAGES`).
+#[inline]
+const fn is_rtl_tag_bytes(tag: &[u8]) -> bool {
+    matches!(
+        tag,
+        b"ar"
+            | b"arc"
+            | b"ckb"
+            | b"dv"
+            | b"fa"
+            | b"he"
+            | b"iw"
+            | b"khw"
+            | b"ks"
+            | b"lrc"
+            | b"mzn"
+            | b"nqo"
+            | b"prs"
+            | b"ps"
+            | b"sd"
+            | b"syr"
+            | b"ug"
+            | b"ur"
+            | b"yi"
+    )
+}
+
 const RTL_LANGUAGES: &[&str] = &[
     "ar", "arc", "ckb", "dv", "fa", "he", "iw", "khw", "ks", "lrc", "mzn", "nqo", "prs", "ps",
     "sd", "syr", "ug", "ur", "yi",
@@ -942,16 +951,52 @@ pub(crate) fn lookup_by_id(locale: LocaleId, key_id: usize) -> &'static str {
 }
 
 #[inline]
+pub(crate) fn lookup_static_id_in_snapshot(
+    snap: LocaleSnapshot,
+    key: &str,
+) -> Option<(usize, &'static str)> {
+    let key_id = resolve_key_id(key)?;
+    let text =
+        value_at(snap.locale.index(), key_id).or_else(|| value_at(DEFAULT_LOCALE_INDEX, key_id))?;
+    Some((key_id, text))
+}
+
+#[inline]
+pub(crate) fn format_id_with_template_into(
+    out: &mut String,
+    snap: LocaleSnapshot,
+    key_id: usize,
+    template: &str,
+    args: &[&str],
+    isolate: bool,
+) {
+    if args.is_empty() {
+        out.push_str(template);
+        return;
+    }
+    if let Some((ops_pos, op_start, op_len)) = compiled_fmt_range(snap.locale.index(), key_id) {
+        let start_len = out.len();
+        if execute_compiled_fmt(out, template, ops_pos, op_start, op_len, args, isolate) {
+            return;
+        }
+        out.truncate(start_len);
+    } else if let Some((ops_pos, op_start, op_len)) =
+        compiled_fmt_range(DEFAULT_LOCALE_INDEX, key_id)
+        && value_at(snap.locale.index(), key_id).is_none()
+    {
+        let start_len = out.len();
+        if execute_compiled_fmt(out, template, ops_pos, op_start, op_len, args, isolate) {
+            return;
+        }
+        out.truncate(start_len);
+    }
+    substitute_placeholders_into(out, template, args, isolate);
+}
+
+#[inline]
 pub(crate) fn lookup_static_id(locale: LocaleId, key: &str) -> Option<&'static str> {
     let key_id = resolve_key_id(key)?;
     value_at(locale.index(), key_id).or_else(|| value_at(DEFAULT_LOCALE_INDEX, key_id))
-}
-
-/// Returns `Some(&'static str)` when `key` exists in `culture` (with fallback to `en-US`).
-pub(crate) fn lookup_static(culture: &str, key: &str) -> Option<&'static str> {
-    let key_id = resolve_key_id(key)?;
-    let locale_idx = resolve_index(culture).unwrap_or(DEFAULT_LOCALE_INDEX);
-    value_at(locale_idx, key_id).or_else(|| value_at(DEFAULT_LOCALE_INDEX, key_id))
 }
 
 #[inline]
@@ -1097,14 +1142,60 @@ impl TranslationQuery for CowQuery<'_> {
     }
 }
 
-/// Typed key with explicit locale override (`&'static str`, zero-alloc).
-#[derive(Clone, Copy, Debug)]
-pub struct LocaleKey<'l> {
-    key: Key,
-    locale: &'l str,
+/// Sealed trait accepted by `.locale(...)` overrides (`&str`, `LocaleId`, `LocaleSnapshot`).
+///
+/// Passing a pre-resolved [`LocaleId`] or [`LocaleSnapshot`] skips culture-string
+/// resolution completely while keeping explicit overrides marked `generation == 0`
+/// so they never poison [`LocaleCache`].
+pub trait LocaleOverride: private::Sealed + Copy {
+    fn resolve_override(self) -> LocaleSnapshot;
 }
 
-impl<'l> LocaleKey<'l> {
+impl LocaleOverride for &str {
+    #[inline]
+    fn resolve_override(self) -> LocaleSnapshot {
+        LocaleSnapshot::for_culture(self)
+    }
+}
+
+impl LocaleOverride for &&str {
+    #[inline]
+    fn resolve_override(self) -> LocaleSnapshot {
+        LocaleSnapshot::for_culture(self)
+    }
+}
+
+impl private::Sealed for LocaleId {}
+impl LocaleOverride for LocaleId {
+    #[inline]
+    fn resolve_override(self) -> LocaleSnapshot {
+        LocaleSnapshot {
+            locale: self,
+            direction: self.direction(),
+            generation: 0,
+        }
+    }
+}
+
+impl private::Sealed for LocaleSnapshot {}
+impl LocaleOverride for LocaleSnapshot {
+    #[inline]
+    fn resolve_override(self) -> LocaleSnapshot {
+        LocaleSnapshot {
+            generation: 0,
+            ..self
+        }
+    }
+}
+
+/// Typed key with explicit locale override (`&'static str`, zero-alloc).
+#[derive(Clone, Copy, Debug)]
+pub struct LocaleKey<L = &'static str> {
+    key: Key,
+    locale: L,
+}
+
+impl<'l> LocaleKey<&'l str> {
     #[inline]
     pub const fn arg<'a>(self, value: &'a str) -> SingleArgQuery<'a, 'l> {
         SingleArgQuery {
@@ -1142,26 +1233,23 @@ impl<'l> LocaleKey<'l> {
     }
 }
 
-impl private::Sealed for LocaleKey<'_> {}
-impl TranslationQuery for LocaleKey<'_> {
+impl<L: LocaleOverride> private::Sealed for LocaleKey<L> {}
+impl<L: LocaleOverride> TranslationQuery for LocaleKey<L> {
     type Output = &'static str;
     #[inline]
     fn resolve(self, _snap: LocaleSnapshot) -> &'static str {
-        lookup_by_id(
-            LocaleSnapshot::for_culture(self.locale).locale,
-            self.key.id(),
-        )
+        lookup_by_id(self.locale.resolve_override().locale, self.key.id())
     }
 }
 
 /// String key with explicit locale override (`&'a str`, zero-alloc).
 #[derive(Clone, Copy, Debug)]
-pub struct LocaleStr<'a, 'l> {
+pub struct LocaleStr<'a, L = &'static str> {
     key: &'a str,
-    locale: &'l str,
+    locale: L,
 }
 
-impl<'a, 'l> LocaleStr<'a, 'l> {
+impl<'a, 'l> LocaleStr<'a, &'l str> {
     #[inline]
     pub const fn arg<'v>(self, value: &'v str) -> SingleArgQuery<'v, 'l>
     where
@@ -1199,12 +1287,12 @@ impl<'a, 'l> LocaleStr<'a, 'l> {
     }
 }
 
-impl private::Sealed for LocaleStr<'_, '_> {}
-impl<'a> TranslationQuery for LocaleStr<'a, '_> {
+impl<L: LocaleOverride> private::Sealed for LocaleStr<'_, L> {}
+impl<'a, L: LocaleOverride> TranslationQuery for LocaleStr<'a, L> {
     type Output = &'a str;
     #[inline]
     fn resolve(self, _snap: LocaleSnapshot) -> &'a str {
-        lookup_str_snap(LocaleSnapshot::for_culture(self.locale), self.key)
+        lookup_str_snap(self.locale.resolve_override(), self.key)
     }
 }
 
@@ -1401,6 +1489,20 @@ impl<'a> PluralQuery<'a> {
             ..self
         }
     }
+
+    /// Formats the pluralized translation directly into `out` (zero allocation when
+    /// `out` already has sufficient capacity).
+    #[inline]
+    pub fn write_into(self, out: &mut String) {
+        let snap = self
+            .locale
+            .map_or_else(LocaleSnapshot::current, LocaleSnapshot::for_culture);
+        let base_name = match self.key {
+            QueryKey::Typed(key) => key_name(key.id()).unwrap_or(""),
+            QueryKey::Dynamic(name) => name,
+        };
+        crate::l10n_format::t_plural_culture_in_snapshot_into(out, snap, base_name, self.count);
+    }
 }
 
 impl private::Sealed for PluralQuery<'_> {}
@@ -1408,7 +1510,7 @@ impl TranslationQuery for PluralQuery<'_> {
     type Output = String;
     #[inline]
     fn resolve(self, snap: LocaleSnapshot) -> String {
-        let culture = self.locale.unwrap_or_else(|| snap.locale.tag());
+        let snap = self.locale.map_or(snap, LocaleSnapshot::for_culture);
         let base_name = match self.key {
             QueryKey::Typed(key) => {
                 // Reverse-lookup is only needed for typed plural base keys; callers
@@ -1417,7 +1519,11 @@ impl TranslationQuery for PluralQuery<'_> {
             }
             QueryKey::Dynamic(name) => name,
         };
-        crate::l10n_format::t_plural_culture_internal(culture, base_name, self.count)
+        let mut out = String::new();
+        crate::l10n_format::t_plural_culture_in_snapshot_into(
+            &mut out, snap, base_name, self.count,
+        );
+        out
     }
 }
 
@@ -1441,7 +1547,7 @@ fn key_name(key_id: usize) -> Option<&'static str> {
 
 impl Key {
     #[inline]
-    pub const fn locale(self, locale: &str) -> LocaleKey<'_> {
+    pub fn locale<L: LocaleOverride>(self, locale: L) -> LocaleKey<L> {
         LocaleKey { key: self, locale }
     }
 
@@ -1484,7 +1590,7 @@ impl Key {
 
 /// Extension trait adding fluent locale/formatting/plural builders to `&str` keys.
 pub trait StrTranslationExt<'a>: private::Sealed {
-    fn locale<'l>(self, locale: &'l str) -> LocaleStr<'a, 'l>;
+    fn locale<L: LocaleOverride>(self, locale: L) -> LocaleStr<'a, L>;
     fn cow(self) -> CowQuery<'a>;
     fn arg(self, value: &'a str) -> SingleArgQuery<'a, 'static>;
     fn args(self, args: &'a [&'a str]) -> ArgsQuery<'a, 'static>;
@@ -1494,7 +1600,7 @@ pub trait StrTranslationExt<'a>: private::Sealed {
 
 impl<'a> StrTranslationExt<'a> for &'a str {
     #[inline]
-    fn locale<'l>(self, locale: &'l str) -> LocaleStr<'a, 'l> {
+    fn locale<L: LocaleOverride>(self, locale: L) -> LocaleStr<'a, L> {
         LocaleStr { key: self, locale }
     }
 
@@ -1733,18 +1839,24 @@ pub fn key_count(culture: &str) -> usize {
 fn push_interp_arg(out: &mut String, value: &str, isolate: bool) {
     if isolate {
         out.push('\u{2068}');
+    }
+    if value.is_ascii() {
+        out.push_str(value);
+    } else if isolate {
         for ch in value.chars() {
             if !crate::text::is_bidi_embedding_or_isolate(ch) {
                 out.push(ch);
             }
         }
-        out.push('\u{2069}');
     } else {
         for ch in value.chars() {
             if !crate::text::is_bidi_embedding_or_override(ch) {
                 out.push(ch);
             }
         }
+    }
+    if isolate {
+        out.push('\u{2069}');
     }
 }
 

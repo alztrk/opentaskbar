@@ -1480,11 +1480,11 @@ pub struct IslandFileTile {
 /// FileDrop-specific expanded Dynamic Island card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IslandFileDropDetail {
-    pub title: String,
+    pub title: &'static str,
     pub count_label: String,
-    pub clear_label: String,
-    pub drop_hint: String,
-    pub empty_label: String,
+    pub clear_label: &'static str,
+    pub drop_hint: &'static str,
+    pub empty_label: &'static str,
     pub files: Vec<IslandFileTile>,
 }
 
@@ -1507,11 +1507,11 @@ pub struct IslandKeyboardDetail {
 /// Screenshot-specific expanded Dynamic Island card (3 clean modes + compact last-capture row).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IslandScreenshotDetail {
-    pub title: String,
-    pub modes: [String; 3],
+    pub title: &'static str,
+    pub modes: [&'static str; 3],
     pub last_filename: Option<String>,
-    pub copy_label: String,
-    pub folder_label: String,
+    pub copy_label: &'static str,
+    pub folder_label: &'static str,
 }
 
 /// Expanded Dynamic Island detail data for Pack 7 widgets.
