@@ -1384,12 +1384,7 @@ impl DockState {
 
     /// Visible pill thickness for this monitor.
     pub(crate) fn effective_pill_height(&self) -> f32 {
-        if layout::is_vertical(effective_edge(&self.settings)) {
-            return self.size_profile().shelf;
-        }
-        self.effective
-            .height_dips
-            .unwrap_or_else(|| pill_height_dips(&self.settings))
+        effective_pill_height_for(&self.settings, &self.effective)
     }
 
     /// See [`design::widget_fit_scale`].
@@ -2271,24 +2266,126 @@ impl ThemeSyncMode {
     }
 }
 
+/// Final Clear Crystal configuration for a resolved dock background.
+///
+/// The constructor and the live rebuild share it so the theme tint is applied
+/// exactly once with the same OLED-aware background: a `TrueBlack` dock keeps
+/// the plain material (no tint), every other background gets the theme/preset
+/// tint.
+pub(crate) fn glass_config(
+    settings: &DockSettings,
+    dock_background: SurfaceBackground,
+    is_dark: bool,
+) -> design::spatial_glass::SpatialGlassConfig {
+    let mut config = design::spatial_glass::SpatialGlassConfig::from_settings(
+        settings,
+        dock_background,
+        settings.dock_opacity,
+        is_dark,
+        false,
+    );
+    if dock_background != SurfaceBackground::TrueBlack {
+        let (tint, rim) = design::theme::theme_surface_tint("DockMaterial", "DockBorderMaterial");
+        let frosty = settings.active_shell_preset.as_deref() == Some("frosty_glass");
+        let icy_tint = if is_dark {
+            (65, 93, 124)
+        } else {
+            (222, 240, 255)
+        };
+        config = config.with_theme_tint(
+            tint.or(frosty.then_some(icy_tint)),
+            rim.or(frosty.then_some((230, 246, 255))),
+        );
+    }
+    config
+}
+
+/// What the frame loop must do for the theme this tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ThemeFrameAction {
+    /// The painted surfaces already show the current generation.
+    None,
+    /// A transition is running: refresh surface content without topology.
+    Repaint,
+    /// The transition settled and this dock has not painted that generation.
+    Rebuild,
+}
+
+/// Pure generation guard for the theme repaint/rebuild decision: an unchanged
+/// generation never rebuilds, a running transition only repaints while the
+/// dock can show frames, and a settled transition rebuilds exactly once.
+pub(crate) fn theme_frame_action(
+    transition_active: bool,
+    gate_open: bool,
+    painted_generation: Option<u64>,
+    current_generation: u64,
+) -> ThemeFrameAction {
+    if !gate_open {
+        return ThemeFrameAction::None;
+    }
+    if transition_active {
+        ThemeFrameAction::Repaint
+    } else if painted_generation != Some(current_generation) {
+        ThemeFrameAction::Rebuild
+    } else {
+        ThemeFrameAction::None
+    }
+}
+
+/// Low-battery OLED trigger: disabled by the setting or a zero threshold, and
+/// only fires on battery power at or below the threshold.
+pub(crate) fn oled_low_battery_trigger(
+    enabled: bool,
+    threshold: u32,
+    has_battery: bool,
+    on_ac: bool,
+    percent: u32,
+) -> bool {
+    enabled && threshold > 0 && has_battery && !on_ac && percent <= threshold
+}
+
+/// Night-light OLED trigger: an unknown Night Light state never fires it.
+pub(crate) fn oled_night_light_trigger(enabled: bool, night_light: Option<bool>) -> bool {
+    enabled && night_light.unwrap_or(false)
+}
+
+/// Samples the OLED auto-trigger inputs once. Shared by the constructor, which
+/// must resolve them before the first surface is created, and the periodic
+/// display-care tick. Only enabled triggers touch the system (one
+/// `GetSystemPowerStatus` / one registry read).
+pub(crate) fn sample_oled_state(settings: &DockSettings) -> (bool, bool) {
+    let low_battery = if settings.oled_auto_trigger_enabled {
+        let threshold = u32::try_from(settings.oled_low_battery_threshold).unwrap_or(0);
+        let battery = widgets::telemetry::sample_battery();
+        oled_low_battery_trigger(
+            true,
+            threshold,
+            battery.has_battery,
+            battery.on_ac,
+            battery.percent,
+        )
+    } else {
+        false
+    };
+    let night_light = if settings.oled_auto_on_night_light {
+        oled_night_light_trigger(true, widgets::telemetry::read_night_light())
+    } else {
+        false
+    };
+    (low_battery, night_light)
+}
+
 impl DockState {
     /// Dock background after OLED care triggers (see `effective_dock_background`).
     pub(crate) fn effective_background(&self) -> SurfaceBackground {
         effective_dock_background(&self.settings, self.oled_low_battery, self.oled_night_light)
     }
 
-    /// Samples the OLED auto-trigger inputs. Only the enabled triggers touch the
-    /// system (one `GetSystemPowerStatus` / one registry read). Returns `true` when the
+    /// Re-samples the OLED auto-trigger inputs. Returns `true` when the
     /// effective dock background changed.
     pub(crate) fn sample_oled_inputs(&mut self) -> bool {
         let before = self.effective_background();
-        self.oled_low_battery = self.settings.oled_auto_trigger_enabled && {
-            let threshold = u32::try_from(self.settings.oled_low_battery_threshold).unwrap_or(0);
-            let battery = widgets::telemetry::sample_battery();
-            threshold > 0 && battery.has_battery && !battery.on_ac && battery.percent <= threshold
-        };
-        self.oled_night_light = self.settings.oled_auto_on_night_light
-            && widgets::telemetry::read_night_light().unwrap_or(false);
+        (self.oled_low_battery, self.oled_night_light) = sample_oled_state(&self.settings);
         self.effective_background() != before
     }
 
@@ -2393,27 +2490,7 @@ impl DockState {
         );
         let accent = snapshot.accent;
 
-        let mut glass_cfg = design::spatial_glass::SpatialGlassConfig::from_settings(
-            &self.settings,
-            dock_background,
-            self.settings.dock_opacity,
-            is_dark,
-            false,
-        );
-        if dock_background != SurfaceBackground::TrueBlack {
-            let (tint, rim) =
-                design::theme::theme_surface_tint("DockMaterial", "DockBorderMaterial");
-            let frosty = self.settings.active_shell_preset.as_deref() == Some("frosty_glass");
-            let icy_tint = if is_dark {
-                (65, 93, 124)
-            } else {
-                (222, 240, 255)
-            };
-            glass_cfg = glass_cfg.with_theme_tint(
-                tint.or(frosty.then_some(icy_tint)),
-                rim.or(frosty.then_some((230, 246, 255))),
-            );
-        }
+        let glass_cfg = glass_config(&self.settings, dock_background, is_dark);
         if glass_cfg.enabled {
             if let Some(ref mut glass) = self.spatial_glass {
                 glass.apply_config(glass_cfg);
@@ -2501,17 +2578,7 @@ impl DockState {
         }
         self.pill_tray = tray;
         let bubble_px = (icon_container_size_dips_with(self.size_profile()) * dpi).ceil() as u32;
-        let bubble_radius = match self.settings.dock_corner_style {
-            DockCornerStyle::Capsule
-                if self.settings.active_shell_preset.as_deref() == Some("os26_liquid_glass") =>
-            {
-                15.0 * dpi
-            }
-            DockCornerStyle::Capsule => bubble_px as f32 * 0.5,
-            DockCornerStyle::Squircle => 15.0 * dpi,
-            DockCornerStyle::Subtle => 7.0 * dpi,
-            DockCornerStyle::Theme | DockCornerStyle::Unknown => 10.0 * dpi,
-        };
+        let bubble_radius = icon_bubble_radius(&self.settings, bubble_px, dpi);
         match self.settings.icon_container_style {
             IconContainerStyle::None => self.icon_bubble = None,
             style => {

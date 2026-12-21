@@ -340,6 +340,22 @@ pub fn compute_target_fps(settings: &DockSettings, device_name: &str) -> u32 {
     DockState::compute_target_fps(settings, device_name)
 }
 
+/// Visible pill thickness for a monitor: the effective height override for a
+/// horizontal dock, the size profile's shelf for a vertical one. Shared by the
+/// constructor (before the first surface) and the live path so the initial
+/// surfaces already use the final height.
+pub(crate) fn effective_pill_height_for(
+    settings: &DockSettings,
+    effective: &EffectiveMetrics,
+) -> f32 {
+    if layout::is_vertical(effective_edge(settings)) {
+        return effective.size_profile(settings).shelf;
+    }
+    effective
+        .height_dips
+        .unwrap_or_else(|| pill_height_dips(settings))
+}
+
 /// OLED display care: the dock switches to `TrueBlack` while the low-battery trigger or
 /// the Night Light trigger is active; otherwise the configured background applies.
 pub fn effective_dock_background(

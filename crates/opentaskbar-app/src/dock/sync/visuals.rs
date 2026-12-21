@@ -1,6 +1,7 @@
 #![allow(clippy::undocumented_unsafe_blocks)]
 // Best-effort filesystem/registration cleanup; failures are intentionally ignored.
 #![allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
+use crate::dock::visual::{ThemeFrameAction, theme_frame_action};
 use crate::dock::*;
 use windows_sys::Win32::Foundation::POINT;
 
@@ -700,7 +701,7 @@ impl DockState {
             self.theme_painted_generation,
             theme.generation,
         ) {
-            ThemeFrameAction::Paint => {
+            ThemeFrameAction::Repaint => {
                 self.repaint_theme_surfaces();
                 moving = true;
             }
@@ -708,7 +709,7 @@ impl DockState {
                 self.rebuild_theme_surfaces();
                 self.theme_painted_generation = Some(theme.generation);
             }
-            ThemeFrameAction::Deferred | ThemeFrameAction::Settled => {}
+            ThemeFrameAction::None => {}
         }
         self.frame_scratch.hover = hover;
         // Scale and scroll can change the live cells, but the growth limit
@@ -1360,45 +1361,5 @@ impl DockState {
         self.fallback_surfaces
             .insert(ch, (generation, created.clone()));
         Some(created)
-    }
-}
-
-/// Theme work for one dock frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ThemeFrameAction {
-    /// The dock cannot present frames right now; leave the transition for later.
-    Deferred,
-    /// A transition is running: repaint the existing surfaces with the
-    /// interpolated snapshot. Topology is never rebuilt here.
-    Paint,
-    /// The transition settled and this generation was not painted yet: the one
-    /// full rebuild that snaps every surface to the final snapshot.
-    Rebuild,
-    /// The settled snapshot is already on screen.
-    Settled,
-}
-
-/// Decides the theme work for one frame.
-///
-/// While a transition runs every frame only repaints. The full rebuild happens
-/// exactly once, on the first presented frame after progress reaches 1.0, and
-/// the painted generation makes it idempotent: a hidden dock defers it, and a
-/// later theme change (new generation) rebuilds once more.
-pub(crate) fn theme_frame_action(
-    transition_active: bool,
-    gate_open: bool,
-    painted_generation: Option<u64>,
-    generation: u64,
-) -> ThemeFrameAction {
-    if !gate_open {
-        return ThemeFrameAction::Deferred;
-    }
-    if transition_active {
-        return ThemeFrameAction::Paint;
-    }
-    if painted_generation == Some(generation) {
-        ThemeFrameAction::Settled
-    } else {
-        ThemeFrameAction::Rebuild
     }
 }

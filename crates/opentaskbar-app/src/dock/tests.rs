@@ -2506,6 +2506,99 @@ fn oled_auto_triggers_switch_the_dock_to_true_black() {
 }
 
 #[test]
+fn oled_low_battery_trigger_requires_enabled_threshold_and_battery() {
+    use crate::dock::visual::oled_low_battery_trigger;
+
+    assert!(!oled_low_battery_trigger(false, 20, true, false, 10));
+    assert!(!oled_low_battery_trigger(true, 0, true, false, 10));
+    assert!(!oled_low_battery_trigger(true, 20, false, false, 10));
+    assert!(!oled_low_battery_trigger(true, 20, true, true, 10));
+    assert!(!oled_low_battery_trigger(true, 20, true, false, 21));
+    assert!(oled_low_battery_trigger(true, 20, true, false, 20));
+    assert!(oled_low_battery_trigger(true, 20, true, false, 0));
+}
+
+#[test]
+fn oled_night_light_trigger_needs_enabled_and_known_on() {
+    use crate::dock::visual::oled_night_light_trigger;
+
+    assert!(!oled_night_light_trigger(false, Some(true)));
+    assert!(!oled_night_light_trigger(true, None));
+    assert!(!oled_night_light_trigger(true, Some(false)));
+    assert!(oled_night_light_trigger(true, Some(true)));
+}
+
+#[test]
+fn theme_frame_action_only_rebuilds_a_new_settled_generation() {
+    use crate::dock::visual::{ThemeFrameAction, theme_frame_action};
+
+    assert_eq!(
+        theme_frame_action(false, true, Some(7), 7),
+        ThemeFrameAction::None,
+        "an unchanged generation must not rebuild"
+    );
+    assert_eq!(
+        theme_frame_action(false, true, None, 7),
+        ThemeFrameAction::Rebuild,
+        "a dock that never painted the generation rebuilds once"
+    );
+    assert_eq!(
+        theme_frame_action(false, true, Some(6), 7),
+        ThemeFrameAction::Rebuild,
+        "a palette change (new generation) rebuilds"
+    );
+    assert_eq!(
+        theme_frame_action(true, true, Some(7), 7),
+        ThemeFrameAction::Repaint,
+        "a running transition repaints even on the same generation"
+    );
+    assert_eq!(
+        theme_frame_action(true, true, None, 7),
+        ThemeFrameAction::Repaint
+    );
+    assert_eq!(
+        theme_frame_action(false, false, None, 7),
+        ThemeFrameAction::None,
+        "a hidden dock defers its final rebuild"
+    );
+    assert_eq!(
+        theme_frame_action(true, false, None, 7),
+        ThemeFrameAction::None
+    );
+}
+
+#[test]
+fn effective_pill_height_matches_the_live_decision() {
+    let settings = DockSettings::default();
+    assert_eq!(
+        effective_pill_height_for(&settings, &EffectiveMetrics::default()),
+        pill_height_dips(&settings),
+        "without a height override the constructor and live path agree"
+    );
+    let effective = EffectiveMetrics {
+        height_dips: Some(72.0),
+        ..EffectiveMetrics::default()
+    };
+    assert_eq!(effective_pill_height_for(&settings, &effective), 72.0);
+}
+
+#[test]
+fn icon_bubble_radius_follows_corner_style() {
+    use opentaskbar_core::settings::DockCornerStyle;
+
+    let mut settings = DockSettings {
+        dock_corner_style: DockCornerStyle::Capsule,
+        ..DockSettings::default()
+    };
+    assert_eq!(icon_bubble_radius(&settings, 40, 1.0), 20.0);
+    settings.active_shell_preset = Some("os26_liquid_glass".to_owned());
+    assert_eq!(icon_bubble_radius(&settings, 40, 1.0), 15.0);
+    settings.active_shell_preset = None;
+    settings.dock_corner_style = DockCornerStyle::Subtle;
+    assert_eq!(icon_bubble_radius(&settings, 40, 2.0), 14.0);
+}
+
+#[test]
 fn compute_target_fps_respects_animation_fps_cap() {
     let mut settings = DockSettings {
         animations_enabled: true,
@@ -6146,14 +6239,14 @@ fn hidden_dock_polls_slower_and_reveal_reschedules_immediately() {
 /// reaches 1.0, guarded by the painted generation.
 #[test]
 fn theme_transition_paints_every_frame_and_rebuilds_once() {
-    use crate::dock::sync::{ThemeFrameAction, theme_frame_action};
+    use crate::dock::visual::{ThemeFrameAction, theme_frame_action};
 
     let generation = 7;
     for painted in [None, Some(generation - 1)] {
         for _ in 0..30 {
             assert_eq!(
                 theme_frame_action(true, true, painted, generation),
-                ThemeFrameAction::Paint,
+                ThemeFrameAction::Repaint,
                 "an animated frame must paint existing surfaces, never rebuild"
             );
         }
@@ -6165,7 +6258,7 @@ fn theme_transition_paints_every_frame_and_rebuilds_once() {
     );
     assert_eq!(
         theme_frame_action(false, true, Some(generation), generation),
-        ThemeFrameAction::Settled,
+        ThemeFrameAction::None,
         "the painted generation suppresses a second rebuild"
     );
     assert_eq!(
@@ -6176,7 +6269,7 @@ fn theme_transition_paints_every_frame_and_rebuilds_once() {
     for active in [true, false] {
         assert_eq!(
             theme_frame_action(active, false, None, generation),
-            ThemeFrameAction::Deferred,
+            ThemeFrameAction::None,
             "a hidden dock defers paint and rebuild alike"
         );
     }

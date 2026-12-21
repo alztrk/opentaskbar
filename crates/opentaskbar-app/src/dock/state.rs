@@ -5,7 +5,9 @@
 use crate::dock::sync::TrayValidationState;
 use crate::dock::vsync::VsyncRegistration;
 use crate::dock::*;
-use opentaskbar_core::settings::{DockShellStyle, GlassRimStyle};
+use opentaskbar_core::settings::{
+    ActiveIndicatorStyle, DockCornerStyle, DockShellStyle, GlassRimStyle, IconContainerStyle,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -1601,6 +1603,11 @@ impl DockState {
         let dpi = monitor.dpi_scale;
         let settings_baseline = settings.clone();
         let icon_animations = settings.icon_animations.sanitized();
+        // OLED care can force `TrueBlack`, which changes the pill, glass, scroll
+        // scrim and every theme-dependent colour. Sample it before the first
+        // surface so the constructor creates the final materials once instead
+        // of letting the first rebuild replace what it just drew.
+        let (oled_low_battery, oled_night_light) = super::visual::sample_oled_state(&settings);
         // Theme pack, Windows accent and editor overrides must be live before the
         // first surface is drawn so startup matches a later live reload.
         crate::design::theme::sync_from_settings(&settings);
@@ -1614,14 +1621,14 @@ impl DockState {
         super::genie::update_renderer(&settings);
         let profile = effective.size_profile(&settings);
         let base = profile.cell;
-        let pill_h = profile.shelf;
+        let pill_h = effective_pill_height_for(&settings, &effective);
         // The dock corner radius resolves through the same snapshot as a live
         // rebuild: explicit user style/radius first, theme-pack `DockRadius`
         // only for `Theme` without an explicit radius, then the size profile.
         let dock_background = if settings.dock_shell_style == DockShellStyle::Bare {
             SurfaceBackground::None
         } else {
-            effective_dock_background(&settings, false, false)
+            effective_dock_background(&settings, oled_low_battery, oled_night_light)
         };
         let materials = design::theme::ThemeManager::materials(design::theme::SurfaceKind::Dock);
         let snapshot = super::visual::DockRenderSnapshot::resolve(
@@ -1640,13 +1647,7 @@ impl DockState {
             snapshot.dot_act_rgba,
         );
 
-        let glass_cfg = design::spatial_glass::SpatialGlassConfig::from_settings(
-            &settings,
-            dock_background,
-            settings.dock_opacity,
-            is_dark,
-            false,
-        );
+        let glass_cfg = super::visual::glass_config(&settings, dock_background, is_dark);
         let spatial_glass =
             if glass_cfg.enabled && settings.dock_shell_style != DockShellStyle::Bare {
                 design::spatial_glass::SpatialGlassHost::attach(hwnd, false, glass_cfg)
@@ -1664,17 +1665,38 @@ impl DockState {
         let bd_alpha = paint.bd_alpha;
         let user_bd = paint.user_bd;
         let pill_bg = paint.pill_bg;
-        let pill = dcomp.create_pill_nodes(
-            radius * dpi,
-            pill_h * dpi,
-            (pill_bg.0, pill_bg.1, pill_bg.2, bg_alpha),
-            (user_bd.0, user_bd.1, user_bd.2, bd_alpha),
-            dpi,
-            settings.dock_border_thickness.clamp(0.0, 8.0) as f32,
-            true_black
-                || snapshot.effective_background == SurfaceBackground::Solid
-                || settings.glass_rim_style == GlassRimStyle::None,
-        )?;
+        let split = settings.dock_shell_style == DockShellStyle::SplitIslands;
+        let create_pill = || {
+            dcomp.create_pill_nodes(
+                radius * dpi,
+                pill_h * dpi,
+                (pill_bg.0, pill_bg.1, pill_bg.2, bg_alpha),
+                (user_bd.0, user_bd.1, user_bd.2, bd_alpha),
+                dpi,
+                settings.dock_border_thickness.clamp(0.0, 8.0) as f32,
+                true_black
+                    || snapshot.effective_background == SurfaceBackground::Solid
+                    || settings.glass_rim_style == GlassRimStyle::None,
+            )
+        };
+        let pill = create_pill()?;
+        let pill_tray = if split { Some(create_pill()?) } else { None };
+
+        let bubble_px = (icon_container_size_dips_with(profile) * dpi).ceil() as u32;
+        let bubble_radius = icon_bubble_radius(&settings, bubble_px, dpi);
+        let icon_bubble = match settings.icon_container_style {
+            IconContainerStyle::None => None,
+            style => dcomp
+                .create_icon_bubble_surface(
+                    bubble_px,
+                    bubble_radius,
+                    snapshot.pill_rgb,
+                    settings.icon_container_opacity as f32,
+                    style == IconContainerStyle::FrostedBubble,
+                )
+                .ok()
+                .map(|surface| OwnedSurface::new(surface, bubble_px, bubble_px)),
+        };
 
         let shell_px = (base * dpi).ceil() as u32;
         let shell_accent = design::active_palette(is_dark).accent;
@@ -1707,7 +1729,7 @@ impl DockState {
             dcomp.create_node()?,
             dcomp.create_node()?,
         ];
-        let glyph_px = shell_glyph_surface_px(base, pill_h, dpi, false);
+        let glyph_px = shell_glyph_surface_px(base, pill_h, dpi, icon_bubble.is_some());
         let shell_icon = |glyph: ShellGlyph,
                           kind: ShellButton|
          -> windows::core::Result<(VisualNode, OwnedSurface)> {
@@ -1897,10 +1919,12 @@ impl DockState {
             settings.show_desktop_button,
         );
 
-        let dot_h_px = (3.5 * dpi).ceil() as u32;
-        let dot_w_px = (16.0 * dpi).ceil() as u32;
+        let (_, dot_max, dot_height, dot_radius) =
+            indicator_dimensions(settings.active_indicator_style);
+        let dot_h_px = (dot_height * dpi).ceil() as u32;
+        let dot_w_px = (dot_max * dpi).ceil() as u32;
         let dot_active = OwnedSurface::new(
-            dcomp.create_rounded_rect_surface(dot_w_px, dot_h_px, 1.75 * dpi, dot_act_rgb)?,
+            dcomp.create_rounded_rect_surface(dot_w_px, dot_h_px, dot_radius * dpi, dot_act_rgb)?,
             dot_w_px,
             dot_h_px,
         );
@@ -1908,7 +1932,7 @@ impl DockState {
             dcomp.create_rounded_rect_surface(
                 dot_w_px,
                 dot_h_px,
-                1.75 * dpi,
+                dot_radius * dpi,
                 (ATTENTION_AMBER.0, ATTENTION_AMBER.1, ATTENTION_AMBER.2, 1.0),
             )?,
             dot_w_px,
@@ -1925,6 +1949,38 @@ impl DockState {
             badge_dot_px,
             badge_dot_px,
         );
+        let active_tile = if settings.active_indicator_style == ActiveIndicatorStyle::Tile {
+            dcomp
+                .create_rounded_rect_surface(
+                    bubble_px,
+                    bubble_px,
+                    bubble_radius,
+                    (
+                        snapshot.accent.0,
+                        snapshot.accent.1,
+                        snapshot.accent.2,
+                        0.25,
+                    ),
+                )
+                .ok()
+                .map(|surface| OwnedSurface::new(surface, bubble_px, bubble_px))
+        } else {
+            None
+        };
+        let attention_tile = dcomp
+            .create_rounded_rect_surface(
+                bubble_px,
+                bubble_px,
+                bubble_radius,
+                (
+                    ATTENTION_AMBER.0,
+                    ATTENTION_AMBER.1,
+                    ATTENTION_AMBER.2,
+                    ATTENTION_TILE_ALPHA,
+                ),
+            )
+            .ok()
+            .map(|surface| OwnedSurface::new(surface, bubble_px, bubble_px));
 
         let drag_ghost = dcomp.create_node()?;
         drag_ghost.hide();
@@ -2004,10 +2060,10 @@ impl DockState {
             dcomp,
             spatial_glass,
             pill,
-            pill_tray: None,
-            icon_bubble: None,
-            active_tile: None,
-            attention_tile: None,
+            pill_tray,
+            icon_bubble,
+            active_tile,
+            attention_tile,
             shell_bgs,
             shell_icons,
             shell_icon_surfs,
@@ -2070,8 +2126,8 @@ impl DockState {
             overflow_last_check: None,
             widget_shrink: HashMap::new(),
             ambient_opacity: 1.0,
-            oled_low_battery: false,
-            oled_night_light: false,
+            oled_low_battery,
+            oled_night_light,
             burn_in_epoch: Instant::now(),
             burn_in_applied: (0, 0),
             pill_radius_dips: radius,
@@ -2241,10 +2297,11 @@ impl DockState {
             target_fps,
             vsync_registration: None,
         };
-        // Startup takes the same themed path as a live reload (OLED inputs, theme-pack
-        // pill/indicator/radius tokens); it ends with `rebuild_visual_tree`.
-        state.sample_oled_inputs();
-        state.rebuild_theme_surfaces();
+        // Every theme-dependent surface above was created from the final
+        // snapshot (OLED inputs sampled first), so startup only builds the
+        // visual tree; the first frame must not repaint the same surfaces.
+        state.refresh_icon_backdrops();
+        state.rebuild_visual_tree();
         // Startup painted the current snapshot: record it so the VSync loop
         // does not schedule a redundant final theme rebuild. A transition from
         // another dock's sync may still be running, in which case the frame
@@ -2405,6 +2462,22 @@ pub(crate) fn shell_glyph_surface_px(cell: f32, pill_h: f32, dpi: f32, in_bubble
 
 pub(crate) fn icon_container_size_dips_with(profile: layout::SizeProfile) -> f32 {
     (profile.icon + 8.0).min(profile.cell)
+}
+
+/// Corner radius of the icon-container bubble surface. Shared by the initial
+/// setup and the live theme rebuild so both allocate the same texture.
+pub(crate) fn icon_bubble_radius(settings: &DockSettings, bubble_px: u32, dpi: f32) -> f32 {
+    match settings.dock_corner_style {
+        DockCornerStyle::Capsule
+            if settings.active_shell_preset.as_deref() == Some("os26_liquid_glass") =>
+        {
+            15.0 * dpi
+        }
+        DockCornerStyle::Capsule => bubble_px as f32 * 0.5,
+        DockCornerStyle::Squircle => 15.0 * dpi,
+        DockCornerStyle::Subtle => 7.0 * dpi,
+        DockCornerStyle::Theme | DockCornerStyle::Unknown => 10.0 * dpi,
+    }
 }
 
 pub(crate) fn indicator_dimensions(
