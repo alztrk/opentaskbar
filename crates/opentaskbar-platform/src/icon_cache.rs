@@ -2974,6 +2974,65 @@ impl Drop for Worker {
     }
 }
 
+/// Idle extractor processes kept for reuse. Resolving a batch of icons used to
+/// pay one process create + image-load + COM preamble per `resolve_first_valid`
+/// call; a worker is single-request-at-a-time, so at most this many idle ones
+/// are enough to cover the dock, flyout and editor threads without retaining an
+/// unbounded set of child processes.
+const WORKER_POOL_CAPACITY: usize = 2;
+
+#[derive(Default)]
+struct WorkerPool {
+    idle: Vec<Worker>,
+}
+
+static WORKER_POOL: Mutex<WorkerPool> = Mutex::new(WorkerPool { idle: Vec::new() });
+
+/// A worker borrowed from [`WORKER_POOL`] for the duration of one resolve call.
+/// The process is spawned lazily on the first cache miss and recycled on drop;
+/// a timed-out or disconnected worker is discarded (killed and reaped) so the
+/// next request always starts on a fresh request/response stream.
+struct WorkerLease {
+    worker: Option<Worker>,
+}
+
+impl WorkerLease {
+    fn new() -> Self {
+        Self { worker: None }
+    }
+
+    fn get_or_spawn(&mut self) -> Option<&mut Worker> {
+        if self.worker.is_none() {
+            let idle = WORKER_POOL
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .idle
+                .pop();
+            self.worker = idle.or_else(Worker::spawn);
+        }
+        self.worker.as_mut()
+    }
+
+    /// Drops the current process; its `Drop` terminates and reaps the child.
+    fn discard(&mut self) {
+        self.worker = None;
+    }
+}
+
+impl Drop for WorkerLease {
+    fn drop(&mut self) {
+        let Some(worker) = self.worker.take() else {
+            return;
+        };
+        let mut pool = WORKER_POOL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if pool.idle.len() < WORKER_POOL_CAPACITY {
+            pool.idle.push(worker);
+        }
+    }
+}
+
 /// Decodes an image file (PNG/ICO/JPG/BMP) into straight BGRA32, validates visible pixels,
 /// and normalizes it onto a square `size x size` canvas.
 fn decode_image_file(path: &Path, size: u32) -> Option<RawIcon> {
@@ -3043,30 +3102,25 @@ fn decode_image_file(path: &Path, size: u32) -> Option<RawIcon> {
     )
 }
 
-fn fetch_from_worker_sized(worker: &mut Option<Worker>, spec: &str, size: u32) -> Option<RawIcon> {
+fn fetch_from_worker_sized(worker: &mut WorkerLease, spec: &str, size: u32) -> Option<RawIcon> {
     for _ in 0..2 {
-        if worker.is_none() {
-            *worker = Worker::spawn();
-        }
-        let active = worker.as_mut()?;
-        match active.request_sized(spec, size, WORKER_REQUEST_DEADLINE) {
+        let outcome = worker
+            .get_or_spawn()?
+            .request_sized(spec, size, WORKER_REQUEST_DEADLINE);
+        match outcome {
             Ok(icon) => return icon.and_then(|raw| normalize_to_square(raw, size)),
             Err(WorkerError::Timeout) => {
                 // Kill the stalled worker and do not waste another deadline on the same item.
-                *worker = None;
+                worker.discard();
                 return None;
             }
-            Err(WorkerError::Disconnected) => *worker = None,
+            Err(WorkerError::Disconnected) => worker.discard(),
         }
     }
     None
 }
 
-fn resolve_single_with_worker(
-    worker: &mut Option<Worker>,
-    spec: &str,
-    size: u32,
-) -> Option<RawIcon> {
+fn resolve_single_with_worker(worker: &mut WorkerLease, spec: &str, size: u32) -> Option<RawIcon> {
     let trimmed = spec.trim();
     if trimmed.is_empty() || size == 0 || size > MAX_DIM {
         return None;
@@ -3089,7 +3143,7 @@ pub fn resolve_first_valid(specs: &[String], size: u32) -> Option<(u32, u32, Vec
     if specs.is_empty() || size == 0 || size > MAX_DIM {
         return None;
     }
-    let mut worker: Option<Worker> = None;
+    let mut worker = WorkerLease::new();
     for spec in specs {
         if let Some(icon) = resolve_single_with_worker(&mut worker, spec, size) {
             return Some(raw_to_tuple(icon));
@@ -3100,7 +3154,7 @@ pub fn resolve_first_valid(specs: &[String], size: u32) -> Option<(u32, u32, Vec
 
 pub fn resolve_batch_raw(specs: &[String]) -> HashMap<String, Option<RawIcon>> {
     let mut result = HashMap::with_capacity(specs.len());
-    let mut worker: Option<Worker> = None;
+    let mut worker = WorkerLease::new();
 
     for spec in specs {
         if result.contains_key(spec) {
@@ -3122,7 +3176,7 @@ pub fn resolve_batch_with_fallback(
     if size == 0 || size > MAX_DIM {
         return result;
     }
-    let mut worker: Option<Worker> = None;
+    let mut worker = WorkerLease::new();
 
     for spec in specs {
         if result.contains_key(spec) {

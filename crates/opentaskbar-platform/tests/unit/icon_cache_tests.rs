@@ -913,3 +913,59 @@ fn default_folder_icon_is_extracted_once_and_cached() {
         "the second call must hit the bounded icon cache"
     );
 }
+
+fn dummy_worker_child() -> Option<Worker> {
+    // A cheap long-lived child with both pipes: `more` copies stdin to stdout
+    // and blocks until the parent closes stdin, exactly like the real worker.
+    let child = Command::new("cmd.exe")
+        .args(["/C", "more"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .ok()?;
+    Worker::from_child(child)
+}
+
+#[test]
+fn worker_leases_are_recycled_and_the_idle_pool_is_bounded() {
+    let pool = || {
+        WORKER_POOL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    pool().idle.clear();
+
+    let mut first = WorkerLease::new();
+    let Some(worker) = dummy_worker_child() else {
+        return; // process creation is environment-dependent; nothing to assert
+    };
+    let pid = worker.child.id();
+    first.worker = Some(worker);
+    drop(first);
+
+    let mut second = WorkerLease::new();
+    let reused = second.get_or_spawn().map(|worker| worker.child.id());
+    assert_eq!(
+        reused,
+        Some(pid),
+        "a finished lease must hand its process to the next resolve call"
+    );
+    second.discard();
+
+    for _ in 0..=WORKER_POOL_CAPACITY {
+        let Some(worker) = dummy_worker_child() else {
+            return;
+        };
+        let mut lease = WorkerLease::new();
+        lease.worker = Some(worker);
+        drop(lease);
+    }
+    assert_eq!(
+        pool().idle.len(),
+        WORKER_POOL_CAPACITY,
+        "idle extractor processes must stay bounded"
+    );
+    pool().idle.clear();
+}
