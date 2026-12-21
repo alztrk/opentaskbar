@@ -74,7 +74,10 @@
     <MediaTemplate EmbedCab="yes" />
     <UIRef Id="WixUI_ErrorProgressText" />
 
-    <Icon Id="OpenTaskbarIcon" SourceFile="$(var.Payload)" />
+    <!-- The icon stream must be the small .ico, never the payload exe: WiX
+         embeds the whole SourceFile, so using the exe here duplicated the
+         10 MB binary inside the MSI (icon stream + cab) for no benefit. -->
+    <Icon Id="OpenTaskbarIcon" SourceFile="$(var.IconFile)" />
     <!-- afterInstallExecute installs the new files on top of the old product
          before RemoveExistingProducts runs. Windows Installer's default file
          versioning would skip a file whose version is not newer, which can

@@ -716,6 +716,11 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
             format!("Platform={arch}"),
             format!("Version={version}.{field}"),
             format!("Payload={}", payload.display()),
+            format!(
+                "IconFile={}",
+                root.join("crates/opentaskbar-app/resources/OpenTaskBar.ico")
+                    .display()
+            ),
             format!("Readme={}", root.join("README.md").display()),
             format!("License={}", license.display()),
             format!("LicenseRtf={}", rtf.display()),
