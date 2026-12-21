@@ -267,7 +267,7 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
             "folderSelection": "WixUI_InstallDir Destination Folder with Browse",
             "defaultDirectory": "%LOCALAPPDATA%\\Programs\\OpenTaskbar",
             "startMenu": "Start Menu and desktop shortcuts; removable from Settings > Apps",
-            "localization": "en-US MSI with 13 embedded language transforms (_Storages)",
+            "localization": format!("en-US MSI with {} embedded language transforms (_Storages)", super::installer::cultures(&crate::repo_root())?.len().saturating_sub(1)),
             "upgrade": "AllowSameVersionUpgrades with afterInstallExecute removal and forced file replacement; custom install folder preserved"
         });
         manifest["verification"]["msi"] =

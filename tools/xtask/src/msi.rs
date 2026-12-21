@@ -499,7 +499,7 @@ pub fn run(
     }
 
     let mut message = format!(
-        "MSI check passed for {}: ICE validation, 13 embedded language transforms, Destination Folder dialog, per-user scope and {} payload present.",
+        "MSI check passed for {}: ICE validation, embedded language transforms, Destination Folder dialog, per-user scope and {} payload present.",
         msi.file_name().unwrap_or_default().to_string_lossy(),
         architecture
     );
