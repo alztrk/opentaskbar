@@ -427,11 +427,6 @@ pub fn run() {
     // same path are silent no-ops.
     opentaskbar_core::log::init(opentaskbar_core::paths::rust_log_path());
 
-    // Remove zero-byte release/updater leftovers beside the exe on every
-    // entry path (issue #405), not just the main dock launch below.
-    platform::update::cleanup_stray_empty_release_artifacts();
-    platform::update::inspect_update_transaction();
-
     #[cfg(windows)]
     if let Some(code) = run_net_monitor_mode(&args) {
         std::process::exit(code);
@@ -587,7 +582,13 @@ pub fn run() {
     }
 
     opentaskbar_core::log::init(opentaskbar_core::paths::rust_log_path());
+    // The dock is the long-lived owner of the installation: short-lived helper
+    // processes must not pay this directory scan and transaction read. Remove
+    // zero-byte release/updater leftovers beside the exe (issue #405) and
+    // report an in-flight update transaction once here; the shutdown sweep
+    // below covers what the background watcher leaves behind.
     platform::update::cleanup_stray_empty_release_artifacts();
+    platform::update::inspect_update_transaction();
 
     // Never restore Explorer from the hook: it can run on worker threads (no COM apartment) while the
     // dock is still alive, which unregisters a live AppBar and clears the recovery journal. The main
