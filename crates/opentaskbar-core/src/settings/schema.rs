@@ -1705,8 +1705,17 @@ pub fn update_settings(
     edit: impl FnOnce(io::Result<DockSettings>) -> io::Result<Option<DockSettings>>,
 ) -> io::Result<Option<DockSettings>> {
     let _lock = lock_settings_write(path)?;
-    let next = edit(try_load_from(path))?;
-    if let Some(settings) = &next {
+    let latest = try_load_from(path);
+    // No-op edits (a removal that matched nothing, an action that already was
+    // in that state) return the snapshot they just read. Remember it so such a
+    // save does not rewrite, fsync and replace the whole file for nothing. Any
+    // difference - including non-canonical spellings the writer would repair -
+    // still takes the full write path.
+    let unchanged = latest.as_ref().ok().cloned();
+    let next = edit(latest)?;
+    if let Some(settings) = &next
+        && unchanged.as_ref() != Some(settings)
+    {
         write_settings_to_locked(path, settings)?;
     }
     Ok(next)
