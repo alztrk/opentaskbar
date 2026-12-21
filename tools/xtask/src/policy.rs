@@ -680,12 +680,14 @@ pub fn run() -> Result<String, Vec<String>> {
     check_store_tray_isolation(&root, &mut errors)?;
     let (lifecycle_gates, pending_approval_gates) = check_feature_parity(&root, &mut errors);
     check_store_compliance(&root, &mut errors);
+    crate::notice::check(&root, &mut errors);
     if errors.is_empty() {
         Ok(format!(
             "Policy gate OK: flag assets, logging, path contract and Store tray isolation; \
              feature parity gate OK ({lifecycle_gates} lifecycle-differentiated gates, \
              {pending_approval_gates} PENDING_APPROVAL blockers tracked, none approved); \
-             store compliance gate OK (manifest, licenses, privacy, inventories)"
+             store compliance gate OK (manifest, licenses, privacy, inventories); \
+             NOTICE matches Cargo.lock"
         ))
     } else {
         Err(errors)

@@ -25,6 +25,7 @@ mod locale_groups;
 mod manifests;
 mod msi;
 mod msi_ice;
+mod notice;
 mod policy;
 mod portable;
 mod release;
@@ -75,6 +76,8 @@ fn flag(args: &[String], name: &str) -> bool {
 }
 
 fn usage() {
+    eprintln!("Usage: cargo xtask check changed");
+    eprintln!("Usage: cargo xtask notice");
     eprintln!("Usage: cargo xtask release --help");
     eprintln!("Usage: cargo xtask target --help");
     eprintln!(
@@ -146,6 +149,18 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("target: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if args.first().map(String::as_str) == Some("notice") {
+        return match notice::run() {
+            Ok(message) => {
+                println!("{message}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("notice: {error}");
                 ExitCode::FAILURE
             }
         };
