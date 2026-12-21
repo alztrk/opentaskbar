@@ -171,6 +171,9 @@ impl DockState {
                 let label = self.stack_visuals[index].label.clone();
                 // Only a real extracted icon may carry a halo; the native
                 // folder fallback is pictorial and always binds bare.
+                if !self.icon_surfaces.contains_key(&path) {
+                    let _ = self.folder_fallback_surface();
+                }
                 let (mut surface, backdrop) = match self.icon_surfaces.get(&path) {
                     Some(entry) => (Some(entry.surface.clone()), entry.backdrop.clone()),
                     None => (self.folder_fallback_surf.clone(), None),

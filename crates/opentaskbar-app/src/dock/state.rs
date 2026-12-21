@@ -1226,8 +1226,8 @@ pub struct DockState {
     pub(crate) bin_bounce_started: Option<Instant>,
     /// The last frame drew the Recycle Bin translucent.
     pub(crate) bin_fading: bool,
-    pub(crate) bin_empty_surf: IDCompositionSurface,
-    pub(crate) bin_full_surf: IDCompositionSurface,
+    pub(crate) bin_empty_surf: Option<IDCompositionSurface>,
+    pub(crate) bin_full_surf: Option<IDCompositionSurface>,
     /// Inputs of the current Recycle Bin surfaces; icon extraction and paint
     /// are skipped while this matches.
     pub(crate) bin_paint_key: Option<(u32, u32, bool)>,
@@ -1805,19 +1805,34 @@ impl DockState {
         // native `imageres.dll` empty (-55) and full (-54) bitmaps have different
         // non-transparent alpha bounding boxes.
         let bin_target_px = recycle_bin_surface_px(profile.icon, dpi);
-        let (bin_empty_surf, bin_empty_surf_px) =
-            create_recycle_bin_surface(&dcomp, false, bin_target_px, glyph_px, is_dark)?;
-        let (bin_full_surf, bin_full_surf_px) =
-            create_recycle_bin_surface(&dcomp, true, bin_target_px, glyph_px, is_dark)?;
         let bin_is_full = widgets::is_recycle_bin_non_empty();
-        bin_node.set_content(Some(if bin_is_full {
-            &bin_full_surf
+        // Only the variant the Recycle Bin currently shows is built at startup;
+        // the other one is created on the first state flip
+        // (`sync_recycle_bin_state`), each one costs ~12 ms.
+        let (bin_empty_surf, bin_empty_surf_px) = if bin_is_full {
+            (None, glyph_px as f32)
         } else {
-            &bin_empty_surf
-        }));
-        let folder_fallback_surf = icon_cache::extract_default_folder_icon()
-            .and_then(|raw| dcomp.create_app_icon_surface(&raw).ok());
-
+            let (surf, px) =
+                create_recycle_bin_surface(&dcomp, false, bin_target_px, glyph_px, is_dark)?;
+            (Some(surf), px)
+        };
+        let (bin_full_surf, bin_full_surf_px) = if bin_is_full {
+            let (surf, px) =
+                create_recycle_bin_surface(&dcomp, true, bin_target_px, glyph_px, is_dark)?;
+            (Some(surf), px)
+        } else {
+            (None, glyph_px as f32)
+        };
+        if let Some(surf) = if bin_is_full {
+            bin_full_surf.as_ref()
+        } else {
+            bin_empty_surf.as_ref()
+        } {
+            bin_node.set_content(Some(surf));
+        }
+        // The native folder fallback is extracted on first use
+        // (`folder_fallback_surface`): no stack folder is visible yet.
+        let folder_fallback_surf = None;
         let corner_h = effective.corner_height_dips(&settings);
         let mut widget_runtime = Box::new(WidgetRuntime::with_shared_telemetry(&settings));
         widget_runtime.install_host_callbacks(
@@ -2024,7 +2039,7 @@ impl DockState {
             folder_snapshots: FolderSnapshotCache::default(),
             pending_folder_snapshots: Arc::new(Mutex::new(Vec::new())),
             folder_fallback_surf,
-            folder_fallback_key: Some((dpi.to_bits(), profile.icon.to_bits())),
+            folder_fallback_key: None,
             hovered_stack: None,
             pressed_stack: None,
             stack_hover_x: None,
@@ -2276,13 +2291,62 @@ impl DockState {
         if full == self.bin_is_full {
             return false;
         }
-        self.bin_is_full = full;
-        self.bin_node.set_content(Some(if full {
-            &self.bin_full_surf
+        let Some((target_px, glyph_px, is_dark)) = self.bin_paint_key else {
+            self.bin_is_full = full;
+            return true;
+        };
+        // The variant that was hidden at startup is built on first use.
+        let created = if full && self.bin_full_surf.is_none() {
+            match create_recycle_bin_surface(&self.dcomp, true, target_px, glyph_px, is_dark) {
+                Ok((surf, px)) => {
+                    self.bin_full_surf_px = px;
+                    Some(surf)
+                }
+                Err(_) => return false,
+            }
+        } else if !full && self.bin_empty_surf.is_none() {
+            match create_recycle_bin_surface(&self.dcomp, false, target_px, glyph_px, is_dark) {
+                Ok((surf, px)) => {
+                    self.bin_empty_surf_px = px;
+                    Some(surf)
+                }
+                Err(_) => return false,
+            }
         } else {
-            &self.bin_empty_surf
-        }));
+            None
+        };
+        if let Some(surf) = created {
+            if full {
+                self.bin_full_surf = Some(surf);
+            } else {
+                self.bin_empty_surf = Some(surf);
+            }
+        }
+        self.bin_is_full = full;
+        if let Some(surface) = if full {
+            self.bin_full_surf.as_ref()
+        } else {
+            self.bin_empty_surf.as_ref()
+        } {
+            self.bin_node.set_content(Some(surface));
+        }
         true
+    }
+
+    /// The native folder fallback icon, extracted and cached on first use.
+    pub(crate) fn folder_fallback_surface(&mut self) -> Option<IDCompositionSurface> {
+        let folder_key = (self.dpi.to_bits(), self.size_profile().icon.to_bits());
+        if self.folder_fallback_surf.is_none() || self.folder_fallback_key != Some(folder_key) {
+            // The fallback folder icon is pure artwork: it does not depend on
+            // the theme, so a fade must not re-extract it from imageres.dll.
+            if let Some(surf) = icon_cache::extract_default_folder_icon()
+                .and_then(|raw| self.dcomp.create_app_icon_surface(&raw).ok())
+            {
+                self.folder_fallback_surf = Some(surf);
+                self.folder_fallback_key = Some(folder_key);
+            }
+        }
+        self.folder_fallback_surf.clone()
     }
 }
 

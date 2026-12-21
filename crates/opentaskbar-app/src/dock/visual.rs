@@ -2629,7 +2629,7 @@ impl DockState {
                 glyph_px,
                 is_dark,
             ) {
-                self.bin_empty_surf = empty;
+                self.bin_empty_surf = Some(empty);
                 self.bin_empty_surf_px = empty_px;
                 if let Ok((full, full_px)) = super::state::create_recycle_bin_surface(
                     &self.dcomp,
@@ -2638,17 +2638,19 @@ impl DockState {
                     glyph_px,
                     is_dark,
                 ) {
-                    self.bin_full_surf = full;
+                    self.bin_full_surf = Some(full);
                     self.bin_full_surf_px = full_px;
                     self.bin_paint_key = Some(bin_key);
                 }
             }
         }
-        self.bin_node.set_content(Some(if self.bin_is_full {
-            &self.bin_full_surf
+        if let Some(surface) = if self.bin_is_full {
+            self.bin_full_surf.as_ref()
         } else {
-            &self.bin_empty_surf
-        }));
+            self.bin_empty_surf.as_ref()
+        } {
+            self.bin_node.set_content(Some(surface));
+        }
         let (_, dot_max, dot_height, dot_radius) =
             indicator_dimensions(self.settings.active_indicator_style);
         let dot_h_px = (dot_height * dpi).ceil() as u32;
@@ -2706,16 +2708,10 @@ impl DockState {
                 }
             }
         }
-        let folder_key = (dpi.to_bits(), self.size_profile().icon.to_bits());
-        if self.folder_fallback_surf.is_none() || self.folder_fallback_key != Some(folder_key) {
-            // The fallback folder icon is pure artwork: it does not depend on
-            // the theme, so a fade must not re-extract it from imageres.dll.
-            if let Some(surf) = icon_cache::extract_default_folder_icon()
-                .and_then(|raw| self.dcomp.create_app_icon_surface(&raw).ok())
-            {
-                self.folder_fallback_surf = Some(surf);
-                self.folder_fallback_key = Some(folder_key);
-            }
+        // The fallback folder icon is only needed once a stack is visible; the
+        // first real use extracts and caches it (`folder_fallback_surface`).
+        if !self.stack_visuals.is_empty() {
+            let _ = self.folder_fallback_surface();
         }
         if !paint_only {
             for sv in &mut self.stack_visuals {
