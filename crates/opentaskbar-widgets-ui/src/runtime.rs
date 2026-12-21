@@ -1656,6 +1656,7 @@ impl WidgetRuntime {
                     .retain(|key, _| wanted.contains(key));
                 self.weather_extra_fails
                     .retain(|key, _| wanted.contains(key));
+                let mut batch: Vec<(String, Arc<Mutex<telemetry::WeatherCache>>)> = Vec::new();
                 for city in extras {
                     let key = city.to_lowercase();
                     let due = self
@@ -1665,14 +1666,18 @@ impl WidgetRuntime {
                     if due && allow_remote_fetch() {
                         let cache = self.weather_cache_for_city(settings, &city);
                         let had_data = cache.lock().is_ok_and(|g| !g.temp_c.is_empty());
-                        telemetry::refresh_weather(&cache, &city, None, false);
                         let mut fails = self.weather_extra_fails.remove(&key).unwrap_or(0);
                         let delay = weather_retry_delay(had_data, &mut fails);
                         if fails > 0 {
                             self.weather_extra_fails.insert(key.clone(), fails);
                         }
                         self.weather_extra_retry.insert(key, now + delay);
+                        batch.push((city, cache));
                     }
+                }
+                // One worker and one forecast request serve every extra city.
+                if !batch.is_empty() {
+                    telemetry::refresh_weather_extra_batch(&batch);
                 }
             }
         }
