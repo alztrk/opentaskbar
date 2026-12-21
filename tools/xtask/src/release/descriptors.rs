@@ -36,7 +36,10 @@ fn render(output: &Path, tag: &str) -> Result<[(&'static str, String); 4], Strin
     };
     let base = "https://github.com/alztrk/opentaskbar/releases/download";
     let common = format!("PackageIdentifier: OpenTaskbar.OpenTaskbar\nPackageVersion: {version}\n");
-    let mut installer = format!("{common}InstallerType: wix\nScope: user\nInstallers:\n");
+    let mut installer = format!(
+        "{}\n{common}InstallerType: wix\nScope: user\nInstallers:\n",
+        crate::manifests::winget_schema_header("installer")
+    );
     for arch in ["x64", "x86"] {
         let name = super::msi_name(arch);
         let hash = lookup(&name)?;
@@ -46,13 +49,23 @@ fn render(output: &Path, tag: &str) -> Result<[(&'static str, String); 4], Strin
         )
         .map_err(|error| error.to_string())?;
     }
-    installer.push_str("ManifestType: installer\nManifestVersion: 1.10.0\n");
+    writeln!(
+        installer,
+        "ManifestType: installer\nManifestVersion: {}",
+        crate::manifests::WINGET_SCHEMA_VERSION
+    )
+    .map_err(|error| error.to_string())?;
     let locale = format!(
-        "{common}PackageLocale: en-US\nPublisher: alztrk\nPackageName: OpenTaskbar\nLicense: MIT\nShortDescription: A customizable Windows desktop dock.\nManifestVersion: 1.10.0\n"
+        "{}\n{common}PackageLocale: en-US\nPublisher: alztrk\nPackageName: OpenTaskbar\nLicense: MIT\nShortDescription: A customizable Windows desktop dock.\nManifestVersion: {}\n",
+        crate::manifests::winget_schema_header("defaultLocale"),
+        crate::manifests::WINGET_SCHEMA_VERSION
     );
     let default = format!("{locale}ManifestType: defaultLocale\n");
-    let version_manifest =
-        format!("{common}DefaultLocale: en-US\nManifestType: version\nManifestVersion: 1.10.0\n");
+    let version_manifest = format!(
+        "{}\n{common}DefaultLocale: en-US\nManifestType: version\nManifestVersion: {}\n",
+        crate::manifests::winget_schema_header("version"),
+        crate::manifests::WINGET_SCHEMA_VERSION
+    );
     let mut architectures = serde_json::Map::new();
     for (key, arch) in [("64bit", "x64"), ("32bit", "x86")] {
         let name = super::zip_name(arch);
@@ -194,6 +207,19 @@ mod tests {
         );
         let path = output.join(super::super::WINGET_VERSION_FILE);
         let content = fs::read_to_string(&path).expect("version manifest");
+        assert!(content.starts_with(&crate::manifests::winget_schema_header("version")));
+        fs::write(
+            &path,
+            content.lines().skip(1).collect::<Vec<_>>().join("\n"),
+        )
+        .expect("remove schema header");
+        assert!(
+            crate::manifests::run(
+                Some(tag.to_owned()),
+                Some(output.to_string_lossy().into_owned())
+            )
+            .is_err()
+        );
         assert!(content.contains("ManifestType: version"));
         assert!(content.contains("DefaultLocale: en-US"));
         fs::write(
