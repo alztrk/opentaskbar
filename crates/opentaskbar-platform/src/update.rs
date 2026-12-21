@@ -1248,6 +1248,14 @@ pub fn stop_background_watcher(_timeout: std::time::Duration) -> bool {
     true
 }
 
+/// Whether the background update watcher should attempt a network check now. While the
+/// system has confirmed it is offline the attempt is skipped instead of waiting for
+/// resolve/connect timeouts that cannot succeed.
+#[cfg(not(feature = "store"))]
+fn should_check_for_update(check_updates: bool, offline: bool) -> bool {
+    check_updates && !offline
+}
+
 /// Starts the lightweight background update watcher thread (0% idle CPU).
 ///
 /// Checks shortly after startup and every 4 hours thereafter while `CheckUpdates` is enabled.
@@ -1266,6 +1274,9 @@ pub fn start_background_watcher() {
         .spawn(|| {
             use std::time::Duration;
             let stop = update_watch_stop();
+            // The watcher is background polling: while the machine is confirmed offline the
+            // shared HTTP client holds its requests back instead of resolving and connecting.
+            let _background = crate::connectivity::background_scope(true);
             // Reclaim staging directories an aborted updater hand-off left in
             // the temp folder before this process starts a new attempt.
             cleanup_stale_update_dirs();
@@ -1280,7 +1291,8 @@ pub fn start_background_watcher() {
                 )
                 .ok();
                 let check_updates = settings.as_ref().is_none_or(|s| s.check_updates);
-                if check_updates && let Ok(Some(release)) = find_newer() {
+                let due = should_check_for_update(check_updates, crate::connectivity::is_offline());
+                if due && let Ok(Some(release)) = find_newer() {
                     if settings.is_some_and(|settings| settings.auto_update) {
                         opentaskbar_core::log::info(format!(
                             "Auto-update found {}, downloading and verifying...",
@@ -1344,7 +1356,15 @@ fn startup_failed_for_digest(target: &Path, digest: &str) -> bool {
 
 #[cfg(all(test, not(feature = "store")))]
 mod startup_failure_tests {
-    use super::{acquire_update_lock, startup_failed_for_digest};
+    use super::{acquire_update_lock, should_check_for_update, startup_failed_for_digest};
+
+    #[test]
+    fn update_checks_skip_while_offline() {
+        assert!(should_check_for_update(true, false));
+        assert!(!should_check_for_update(true, true));
+        assert!(!should_check_for_update(false, false));
+        assert!(!should_check_for_update(false, true));
+    }
 
     #[cfg(windows)]
     #[test]
