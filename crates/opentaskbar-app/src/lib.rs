@@ -232,10 +232,25 @@ pub mod testing {
 #[cfg(windows)]
 fn enable_dpi_awareness() {
     use windows_sys::Win32::UI::HiDpi::{
-        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+        AreDpiAwarenessContextsEqual, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        GetThreadDpiAwarenessContext, SetProcessDpiAwarenessContext,
     };
-    unsafe {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
+    // SAFETY: This process-wide setting is requested before creating any UI.
+    if unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) } != 0 {
+        return;
+    }
+    let error = std::io::Error::last_os_error();
+    // SAFETY: The current thread context can be compared with the requested context.
+    let matches = unsafe {
+        AreDpiAwarenessContextsEqual(
+            GetThreadDpiAwarenessContext(),
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        )
+    } != 0;
+    // A manifest may already have established the requested context.
+    if !matches {
+        opentaskbar_core::log::warn(format!("Could not set per-monitor DPI awareness: {error}"));
     }
 }
 
