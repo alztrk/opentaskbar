@@ -99,7 +99,7 @@ fn dock_menu_places_extra_entries_in_quick_access_and_keeps_exit_last() {
     let restore_label = entries
         .iter()
         .find_map(|e| match e {
-            MenuEntry::Item { id, label, .. } if *id == MENU_RESTORE => Some(label.as_str()),
+            MenuEntry::Item { id, label, .. } if *id == MENU_RESTORE => Some(label.as_ref()),
             _ => None,
         })
         .expect("restore taskbar entry");

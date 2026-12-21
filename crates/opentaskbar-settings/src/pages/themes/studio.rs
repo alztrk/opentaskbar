@@ -174,7 +174,7 @@ impl SettingsView {
         self.open_dropdown = None;
         self.begin_theme_studio_session(Some(source_id), false);
         self.settings.theme_pack = source_id.to_owned();
-        self.custom_theme_name = loc::t(loc::Key::ThemeNewEditableName.args(&[source_title]));
+        self.custom_theme_name = loc::t(loc::Key::ThemeNewEditableName.arg(source_title));
         let len = self.custom_theme_name.encode_utf16().count();
         self.custom_theme_name_selection = len..len;
         self.apply_theme_change(Some(window), cx);
@@ -291,7 +291,7 @@ impl SettingsView {
             }
             Err(err) => {
                 self.theme_status =
-                    loc::t(loc::Key::ThemeSaveFailed.args(&[&localize_theme_error(&err)]));
+                    loc::t(loc::Key::ThemeSaveFailed.arg(&localize_theme_error(&err)));
                 cx.notify();
             }
         }

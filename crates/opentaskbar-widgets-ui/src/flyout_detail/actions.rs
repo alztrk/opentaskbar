@@ -8,6 +8,7 @@ use super::spec::AnalyticsFlyoutView;
 use crate::*;
 use opentaskbar_platform::quick_network;
 use opentaskbar_ui::flyout::{FlyoutButton, QuickTile};
+use std::borrow::Cow;
 use std::ops::{Range, RangeInclusive};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -670,21 +671,23 @@ impl WidgetRuntime {
             if !self.wifi_on {
                 blocks.push(FlyoutBlock::EmptyState {
                     glyph: 0xE701,
-                    label: loc::t(loc::Key::QuickWifiOff).to_owned(),
+                    label: Cow::Borrowed(loc::t(loc::Key::QuickWifiOff)),
                     detail: None,
                 });
             } else if state.loading && state.wifi.is_empty() {
-                blocks.push(FlyoutBlock::Note(loc::t(loc::Key::QuickLoading).to_owned()));
+                blocks.push(FlyoutBlock::Note(Cow::Borrowed(loc::t(
+                    loc::Key::QuickLoading,
+                ))));
             } else if state.wifi.is_empty() {
                 if state.wifi_access_denied {
-                    blocks.push(FlyoutBlock::Note(
-                        loc::t(loc::Key::QuickWifiLocationRequired).to_owned(),
-                    ));
+                    blocks.push(FlyoutBlock::Note(Cow::Borrowed(loc::t(
+                        loc::Key::QuickWifiLocationRequired,
+                    ))));
                     location_button = true;
                 } else {
                     blocks.push(FlyoutBlock::EmptyState {
                         glyph: 0xE701,
-                        label: loc::t(loc::Key::QuickNoNetworks).to_owned(),
+                        label: Cow::Borrowed(loc::t(loc::Key::QuickNoNetworks)),
                         detail: None,
                     });
                 }
@@ -725,9 +728,9 @@ impl WidgetRuntime {
                 }
                 if !other_indices.is_empty() {
                     blocks.push(FlyoutBlock::Spacer(12.0));
-                    blocks.push(FlyoutBlock::Note(
-                        loc::t(loc::Key::QuickAvailableNetworks).to_owned(),
-                    ));
+                    blocks.push(FlyoutBlock::Note(Cow::Borrowed(loc::t(
+                        loc::Key::QuickAvailableNetworks,
+                    ))));
                     blocks.push(FlyoutBlock::Spacer(6.0));
                     let mut prompt_shown = false;
                     for index in other_indices {
@@ -753,7 +756,7 @@ impl WidgetRuntime {
                             if network.hidden {
                                 blocks.push(FlyoutBlock::TextInput {
                                     id: 401,
-                                    label: loc::t(loc::Key::QuickWiFiSsidLabel).to_owned(),
+                                    label: Cow::Borrowed(loc::t(loc::Key::QuickWiFiSsidLabel)),
                                     value: state.wifi_hidden_ssid_value.clone(),
                                     numeric: false,
                                     password: false,
@@ -764,7 +767,7 @@ impl WidgetRuntime {
                             if network.hidden || network.secured {
                                 blocks.push(FlyoutBlock::TextInput {
                                     id: 400,
-                                    label: String::new(),
+                                    label: Cow::Borrowed(""),
                                     value: state.wifi_password_value.clone(),
                                     numeric: false,
                                     password: true,
@@ -785,15 +788,17 @@ impl WidgetRuntime {
         } else if !self.bluetooth_on {
             blocks.push(FlyoutBlock::EmptyState {
                 glyph: 0xE702,
-                label: loc::t(loc::Key::QuickBluetoothOff).to_owned(),
+                label: Cow::Borrowed(loc::t(loc::Key::QuickBluetoothOff)),
                 detail: None,
             });
         } else if state.bluetooth_loading && state.bluetooth.is_empty() {
-            blocks.push(FlyoutBlock::Note(loc::t(loc::Key::QuickLoading).to_owned()));
+            blocks.push(FlyoutBlock::Note(Cow::Borrowed(loc::t(
+                loc::Key::QuickLoading,
+            ))));
         } else if state.bluetooth.is_empty() {
             blocks.push(FlyoutBlock::EmptyState {
                 glyph: 0xE702,
-                label: loc::t(loc::Key::BluetoothNoDevices).to_owned(),
+                label: Cow::Borrowed(loc::t(loc::Key::BluetoothNoDevices)),
                 detail: None,
             });
         } else {
@@ -810,9 +815,9 @@ impl WidgetRuntime {
                 .filter(|(_, p)| !p.connected)
                 .collect();
             if !connected.is_empty() {
-                blocks.push(FlyoutBlock::Note(
-                    loc::t(loc::Key::QuickBluetoothConnectedDevices).to_owned(),
-                ));
+                blocks.push(FlyoutBlock::Note(Cow::Borrowed(loc::t(
+                    loc::Key::QuickBluetoothConnectedDevices,
+                ))));
                 blocks.push(FlyoutBlock::Spacer(7.0));
                 for (index, peer) in connected {
                     let is_expanded = expanded_bt.as_deref() == Some(peer.name.as_str());
@@ -839,9 +844,9 @@ impl WidgetRuntime {
                 if !blocks.is_empty() {
                     blocks.push(FlyoutBlock::Spacer(9.0));
                 }
-                blocks.push(FlyoutBlock::Note(
-                    loc::t(loc::Key::BluetoothDevices).to_owned(),
-                ));
+                blocks.push(FlyoutBlock::Note(Cow::Borrowed(loc::t(
+                    loc::Key::BluetoothDevices,
+                ))));
                 blocks.push(FlyoutBlock::Spacer(7.0));
                 for (index, peer) in paired {
                     let is_expanded = expanded_bt.as_deref() == Some(peer.name.as_str());
@@ -866,27 +871,27 @@ impl WidgetRuntime {
             }
         }
         if let Some(message) = &state.message {
-            blocks.push(FlyoutBlock::Note(message.clone()));
+            blocks.push(FlyoutBlock::Note(Cow::Owned(message.clone())));
         }
         drop(state);
         if location_button {
             blocks.push(FlyoutBlock::Spacer(12.0));
             blocks.push(FlyoutBlock::FullWidthButton {
                 id: 301,
-                label: loc::t(loc::Key::QuickOpenLocationSettings).to_owned(),
+                label: Cow::Borrowed(loc::t(loc::Key::QuickOpenLocationSettings)),
                 primary: true,
             });
         } else if !wifi_focus && self.bluetooth_on {
             blocks.push(FlyoutBlock::Spacer(12.0));
             blocks.push(FlyoutBlock::FullWidthButton {
                 id: 302,
-                label: loc::t(loc::Key::QuickBluetoothAddDevice).to_owned(),
+                label: Cow::Borrowed(loc::t(loc::Key::QuickBluetoothAddDevice)),
                 primary: false,
             });
         }
         FlyoutSpec {
             atmosphere: None,
-            title: String::new(),
+            title: Cow::Borrowed(""),
             subtitle: None,
             width_dips: 380.0,
             blocks,
@@ -915,7 +920,7 @@ impl WidgetRuntime {
         if layouts.is_empty() {
             spec.blocks.push(FlyoutBlock::StateBanner {
                 kind: flyout::FlyoutStateKind::Empty,
-                title: loc::t(loc::Key::KeyboardNoLayouts).to_owned(),
+                title: Cow::Borrowed(loc::t(loc::Key::KeyboardNoLayouts)),
                 detail: None,
                 action_id: None,
                 action_label: None,
@@ -1137,12 +1142,12 @@ impl WidgetRuntime {
         if custom_widgets::is_custom(id) {
             let init = custom_widgets::flyout(id).unwrap_or_else(|| FlyoutSpec {
                 atmosphere: None,
-                title: widget_name(id),
+                title: Cow::Owned(widget_name(id)),
                 subtitle: None,
                 width_dips: 280.0,
-                blocks: vec![FlyoutBlock::Note(
-                    loc::t(loc::Key::AiUsageStatusLoading).to_owned(),
-                )],
+                blocks: vec![FlyoutBlock::Note(Cow::Borrowed(loc::t(
+                    loc::Key::AiUsageStatusLoading,
+                )))],
             });
             show_live!(id, init.clone(), |ev| match ev {
                 LiveEvent::Click(action_id) => {
@@ -1225,12 +1230,12 @@ impl WidgetRuntime {
                 } else {
                     FlyoutSpec {
                         atmosphere: None,
-                        title: loc::t(loc::Key::WidgetQuickNotes).to_owned(),
+                        title: Cow::Borrowed(loc::t(loc::Key::WidgetQuickNotes)),
                         subtitle: None,
                         width_dips: 320.0,
-                        blocks: vec![FlyoutBlock::Note(
-                            loc::t(loc::Key::LocalWidgetDataError).to_owned(),
-                        )],
+                        blocks: vec![FlyoutBlock::Note(Cow::Borrowed(loc::t(
+                            loc::Key::LocalWidgetDataError,
+                        )))],
                     }
                 };
                 show_live!("quicknotes", init.clone(), |ev| match ev {
@@ -1641,12 +1646,12 @@ impl WidgetRuntime {
                 } else {
                     FlyoutSpec {
                         atmosphere: None,
-                        title: loc::t(loc::Key::WidgetTodo).to_owned(),
+                        title: Cow::Borrowed(loc::t(loc::Key::WidgetTodo)),
                         subtitle: None,
                         width_dips: 320.0,
-                        blocks: vec![FlyoutBlock::Note(
-                            loc::t(loc::Key::LocalWidgetDataError).to_owned(),
-                        )],
+                        blocks: vec![FlyoutBlock::Note(Cow::Borrowed(loc::t(
+                            loc::Key::LocalWidgetDataError,
+                        )))],
                     }
                 };
                 show_live!("todo", init.clone(), |ev| match ev {
@@ -1896,12 +1901,12 @@ impl WidgetRuntime {
                 let mut view = local_widgets::ClipboardHistoryView::default();
                 let unavailable = || FlyoutSpec {
                     atmosphere: None,
-                    title: loc::t(loc::Key::WidgetClipboard).to_owned(),
+                    title: Cow::Borrowed(loc::t(loc::Key::WidgetClipboard)),
                     subtitle: None,
                     width_dips: 440.0,
-                    blocks: vec![FlyoutBlock::Note(
-                        loc::t(loc::Key::LocalWidgetDataError).to_owned(),
-                    )],
+                    blocks: vec![FlyoutBlock::Note(Cow::Borrowed(loc::t(
+                        loc::Key::LocalWidgetDataError,
+                    )))],
                 };
                 let init = if let Ok(mut store) = self.local_widget_store.lock() {
                     local_widgets::open_clipboard_history_spec(
@@ -2328,12 +2333,12 @@ impl WidgetRuntime {
                 } else {
                     FlyoutSpec {
                         atmosphere: None,
-                        title: loc::t(loc::Key::WidgetFileDrop).to_owned(),
+                        title: Cow::Borrowed(loc::t(loc::Key::WidgetFileDrop)),
                         subtitle: None,
                         width_dips: 320.0,
-                        blocks: vec![FlyoutBlock::Note(
-                            loc::t(loc::Key::LocalWidgetDataError).to_owned(),
-                        )],
+                        blocks: vec![FlyoutBlock::Note(Cow::Borrowed(loc::t(
+                            loc::Key::LocalWidgetDataError,
+                        )))],
                     }
                 };
                 show_live!("filedrop", init.clone(), |ev| match ev {
@@ -4275,7 +4280,7 @@ impl WidgetRuntime {
                         FlyoutBlock::PanelHeader {
                             glyph: 0xE713,
                             glyph_color: blue,
-                            title: loc::t(loc::Key::WidgetQuickSettings).to_owned(),
+                            title: Cow::Borrowed(loc::t(loc::Key::WidgetQuickSettings)),
                             subtitle: None,
                             action_id: None,
                             action_glyph: None,
@@ -4286,63 +4291,63 @@ impl WidgetRuntime {
                                 id: 100,
                                 more_id: Some(150),
                                 glyph: 0xE701,
-                                label: loc::t(loc::Key::WiFi).to_owned(),
+                                label: Cow::Borrowed(loc::t(loc::Key::WiFi)),
                                 active: runtime.wifi_on,
                             },
                             QuickTile {
                                 id: 101,
                                 more_id: Some(151),
                                 glyph: 0xE702,
-                                label: loc::t(loc::Key::Bluetooth).to_owned(),
+                                label: Cow::Borrowed(loc::t(loc::Key::Bluetooth)),
                                 active: runtime.bluetooth_on,
                             },
                             QuickTile {
                                 id: 102,
                                 more_id: None,
                                 glyph: 0xE708,
-                                label: loc::t(loc::Key::NightLight).to_owned(),
+                                label: Cow::Borrowed(loc::t(loc::Key::NightLight)),
                                 active: runtime.night_light_on,
                             },
                             QuickTile {
                                 id: 103,
                                 more_id: None,
                                 glyph: 0xE709,
-                                label: loc::t(loc::Key::QuickAirplaneMode).to_owned(),
+                                label: Cow::Borrowed(loc::t(loc::Key::QuickAirplaneMode)),
                                 active: false,
                             },
                             QuickTile {
                                 id: 110,
                                 more_id: None,
                                 glyph: 0xE7ED,
-                                label: loc::t(loc::Key::Focus).to_owned(),
+                                label: Cow::Borrowed(loc::t(loc::Key::Focus)),
                                 active: qs_settings.focus_mode,
                             },
                             QuickTile {
                                 id: 114,
                                 more_id: None,
                                 glyph: 0xEC58,
-                                label: loc::t(loc::Key::QuickMobileHotspot).to_owned(),
+                                label: Cow::Borrowed(loc::t(loc::Key::QuickMobileHotspot)),
                                 active: false,
                             },
                             QuickTile {
                                 id: 113,
                                 more_id: None,
                                 glyph: 0xE7F4,
-                                label: loc::t(loc::Key::QuickProject).to_owned(),
+                                label: Cow::Borrowed(loc::t(loc::Key::QuickProject)),
                                 active: false,
                             },
                             QuickTile {
                                 id: 115,
                                 more_id: None,
                                 glyph: 0xE776,
-                                label: loc::t(loc::Key::QuickAccessibility).to_owned(),
+                                label: Cow::Borrowed(loc::t(loc::Key::QuickAccessibility)),
                                 active: false,
                             },
                             QuickTile {
                                 id: 120,
                                 more_id: None,
                                 glyph: 0xE720,
-                                label: loc::t(loc::Key::Microphone).to_owned(),
+                                label: Cow::Borrowed(loc::t(loc::Key::Microphone)),
                                 active: mic_muted,
                             },
                         ]),
@@ -4362,7 +4367,7 @@ impl WidgetRuntime {
                         FlyoutBlock::Spacer(10.0),
                         FlyoutBlock::FullWidthButton {
                             id: 30,
-                            label: loc::t(loc::Key::QuickOpenAudioMixer).to_owned(),
+                            label: Cow::Borrowed(loc::t(loc::Key::QuickOpenAudioMixer)),
                             primary: false,
                         },
                     ];
@@ -4381,7 +4386,7 @@ impl WidgetRuntime {
                     }
                     FlyoutSpec {
                         atmosphere: None,
-                        title: String::new(),
+                        title: Cow::Borrowed(""),
                         subtitle: None,
                         width_dips: 380.0,
                         blocks,

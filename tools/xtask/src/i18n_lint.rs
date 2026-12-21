@@ -302,28 +302,92 @@ fn stat_row_bare_labels(text: &str) -> Vec<usize> {
 fn literal_keys(text: &str) -> Vec<String> {
     let mut keys = Vec::new();
     for prefix in [
-        "loc::t(\"",
-        "opentaskbar_core::i18n::t(\"",
-        "t_or(\"",
-        "localized_or(\"",
-        "localized(\"",
+        "loc::t(",
+        "i18n::t(",
+        "opentaskbar_core::i18n::t(",
+        "t_or(",
+        "localized_or(",
+        "localized(",
     ] {
         let mut search = 0;
         while let Some(index) = text[search..].find(prefix) {
-            let start = search + index + prefix.len();
-            if let Some(end) = text[start..].find('"') {
-                let candidate = &text[start..start + end];
-                // Skip unit-test placeholder keys that intentionally verify missing-key fallbacks.
-                if candidate != "MissingSettingsLabelForTest" {
-                    keys.push(candidate.to_owned());
+            let mut pos = search + index + prefix.len();
+            // Tolerate whitespace/newlines between `(` and opening quote.
+            while let Some(ch) = text[pos..].chars().next() {
+                if ch.is_whitespace() {
+                    pos += ch.len_utf8();
+                } else {
+                    break;
                 }
-                search = start + end + 1;
-            } else {
+            }
+            if text[pos..].starts_with('"') {
+                let start = pos + 1;
+                if let Some(end) = text[start..].find('"') {
+                    let candidate = &text[start..start + end];
+                    let after_quote = text[start + end + 1..].trim_start();
+                    // Skip unit-test placeholder keys that intentionally verify missing-key fallbacks.
+                    if candidate != "MissingSettingsLabelForTest" {
+                        // Plural base keys (`"Base".count(n)`) expand to `<Base><Category>`.
+                        if after_quote.starts_with(".count(")
+                            || (after_quote.starts_with(".locale(")
+                                && after_quote
+                                    .split(')')
+                                    .nth(1)
+                                    .is_some_and(|rest| rest.trim_start().starts_with(".count(")))
+                        {
+                            keys.push(format!("{candidate}One"));
+                        } else {
+                            keys.push(candidate.to_owned());
+                        }
+                    }
+                    search = start + end + 1;
+                    continue;
+                }
                 break;
             }
+            search = pos;
         }
     }
-    // Also validate typed `Key::Variant` usages (unified V3 API).
+    // Validate string-key builder calls: `"KeyName".locale(`, `.arg(`, `.args(`, `.arg_named(`, `.count(`, `.cow(`.
+    for method in [
+        ".locale(",
+        ".arg(",
+        ".args(",
+        ".arg_named(",
+        ".count(",
+        ".cow(",
+    ] {
+        let mut search = 0;
+        while let Some(index) = text[search..].find(method) {
+            let before = &text[..search + index];
+            let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+            if before[line_start..].trim_start().starts_with("//") {
+                search += index + method.len();
+                continue;
+            }
+            if let Some(trimmed) = before.strip_suffix('"')
+                && let Some(open) = trimmed.rfind('"')
+            {
+                let candidate = &trimmed[open + 1..];
+                if !candidate.is_empty()
+                    && candidate
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
+                    && candidate.as_bytes()[0].is_ascii_alphabetic()
+                    && candidate != "MissingSettingsLabelForTest"
+                    && method != ".locale("
+                {
+                    if method == ".count(" {
+                        keys.push(format!("{candidate}One"));
+                    } else {
+                        keys.push(candidate.to_owned());
+                    }
+                }
+            }
+            search += index + method.len();
+        }
+    }
+    // Also validate typed `Key::Variant` usages (unified V3 API, including batches and bundles).
     for prefix in ["loc::Key::", "i18n::Key::", "opentaskbar_core::i18n::Key::"] {
         let mut search = 0;
         while let Some(index) = text[search..].find(prefix) {

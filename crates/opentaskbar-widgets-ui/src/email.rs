@@ -132,7 +132,7 @@ pub fn email_account_for_page<'a>(
 /// Unread line of the Email card: a confirmed count (`0` included), otherwise why it is unknown.
 pub fn email_unread_text(account: &telemetry::EmailAccountSnapshot) -> String {
     match account.unread_count.filter(|_| !account.stale) {
-        Some(count) => loc::t(loc::Key::EmailUnreadCount.args(&[&count.to_string()])),
+        Some(count) => loc::t(loc::Key::EmailUnreadCount.arg(&count.to_string())),
         None if account.state == telemetry::EmailAccountState::Available => {
             loc::t(loc::Key::EmailFailed).to_owned()
         }
@@ -201,7 +201,7 @@ pub fn email_avatar_color(seed: &str) -> (u8, u8, u8) {
 pub fn email_chip_text(display: &EmailActivityDisplay) -> (String, String) {
     let top = display.total_unread.map_or_else(
         || loc::t(loc::Key::WidgetEmail).to_owned(),
-        |count| loc::t(loc::Key::EmailUnreadCount.args(&[&count.to_string()])),
+        |count| loc::t(loc::Key::EmailUnreadCount.arg(&count.to_string())),
     );
     let connected = display
         .accounts
@@ -211,7 +211,7 @@ pub fn email_chip_text(display: &EmailActivityDisplay) -> (String, String) {
     let bottom = if display.stale || connected == 0 {
         loc::t(display.state_key).to_owned()
     } else {
-        loc::t(loc::Key::EmailConnectedAccounts.args(&[&display.accounts.len().to_string()]))
+        loc::t(loc::Key::EmailConnectedAccounts.arg(&display.accounts.len().to_string()))
     };
     (top, bottom)
 }
@@ -298,7 +298,7 @@ impl WidgetRuntime {
             };
             blocks.push(FlyoutBlock::StateBanner {
                 kind,
-                title: loc::t(display.state_key).to_owned(),
+                title: std::borrow::Cow::Borrowed(loc::t(display.state_key)),
                 detail: None,
                 action_id,
                 action_label,
@@ -306,7 +306,7 @@ impl WidgetRuntime {
         } else if display.stale {
             blocks.push(FlyoutBlock::StateBanner {
                 kind: flyout::FlyoutStateKind::Stale,
-                title: loc::t(loc::Key::FlyoutDelayedData).to_owned(),
+                title: std::borrow::Cow::Borrowed(loc::t(loc::Key::FlyoutDelayedData)),
                 detail: Some(loc::t(display.state_key).to_owned()),
                 action_id: Some(2),
                 action_label: Some(loc::t(loc::Key::FlyoutRetry).to_owned()),
@@ -336,11 +336,8 @@ mod tests {
             stale: false,
         };
         let (top, bottom) = email_chip_text(&available);
-        assert_eq!(top, loc::t(loc::Key::EmailUnreadCount.args(&["0"])));
-        assert_eq!(
-            bottom,
-            loc::t(loc::Key::EmailConnectedAccounts.args(&["1"]))
-        );
+        assert_eq!(top, loc::t(loc::Key::EmailUnreadCount.arg("0")));
+        assert_eq!(bottom, loc::t(loc::Key::EmailConnectedAccounts.arg("1")));
     }
 
     #[test]
@@ -377,7 +374,7 @@ mod tests {
             state,
             stale,
         };
-        let zero = loc::t(loc::Key::EmailUnreadCount.args(&["0"]));
+        let zero = loc::t(loc::Key::EmailUnreadCount.arg("0"));
         let available = telemetry::EmailAccountState::Available;
         assert_eq!(email_unread_text(&account(Some(0), available, false)), zero);
         for unknown in [

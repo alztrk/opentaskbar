@@ -489,9 +489,8 @@ impl SettingsView {
             // Surface a rejected settings file from the first frame: saving is
             // blocked for the session, so the banner (with "Start clean")
             // must not wait for a failed Save attempt to appear.
-            save_error: settings_unreadable.map(|reason| {
-                loc::t(loc::Key::SettingsFileUnreadableReason.args(&[reason.kind()]))
-            }),
+            save_error: settings_unreadable
+                .map(|reason| loc::t(loc::Key::SettingsFileUnreadableReason.arg(reason.kind()))),
             saved_confirmation: false,
             saved_confirmation_generation: 0,
             saved_confirmation_task: None,
@@ -1960,7 +1959,7 @@ impl SettingsView {
             // The session runs on defaults; writing them would erase the recoverable
             // file. Surface the reason and keep blocking until "Start clean".
             self.save_error = Some(loc::t(
-                loc::Key::SettingsFileUnreadableReason.args(&[reason.kind()]),
+                loc::Key::SettingsFileUnreadableReason.arg(reason.kind()),
             ));
             cx.notify();
             return;
@@ -2128,7 +2127,7 @@ impl SettingsView {
     ) -> bool {
         if let Some(reason) = self.settings_unreadable {
             self.save_error = Some(loc::t(
-                loc::Key::SettingsFileUnreadableReason.args(&[reason.kind()]),
+                loc::Key::SettingsFileUnreadableReason.arg(reason.kind()),
             ));
             cx.notify();
             return false;

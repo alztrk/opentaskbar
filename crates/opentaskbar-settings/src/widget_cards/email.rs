@@ -377,7 +377,7 @@ impl SettingsView {
         let account_description = if let Some(status) = &self.email_status {
             status.clone()
         } else if !self.email_accounts.is_empty() {
-            loc::t(loc::Key::EmailConnectedAccounts.args(&[&self.email_accounts.len().to_string()]))
+            loc::t(loc::Key::EmailConnectedAccounts.arg(&self.email_accounts.len().to_string()))
         } else {
             loc::t(loc::Key::EmailNotConnected).to_owned()
         };
@@ -499,7 +499,7 @@ impl SettingsView {
                 .into_iter()
                 .map(|minutes| {
                     (
-                        loc::t(loc::Key::MinutesShort.args(&[&minutes.to_string()])),
+                        loc::t(loc::Key::MinutesShort.arg(&minutes.to_string())),
                         minutes,
                     )
                 })

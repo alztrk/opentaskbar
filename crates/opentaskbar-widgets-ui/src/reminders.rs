@@ -170,7 +170,7 @@ impl DueReminder {
                     .args(&[&moment_text(self.at, use_24_hour), &self.text]),
             )
         } else {
-            loc::t(loc::Key::ReminderToast.args(&[&self.text]))
+            loc::t(loc::Key::ReminderToast.arg(&self.text))
         }
     }
 }
@@ -707,7 +707,9 @@ impl ReminderPanel {
         let mut blocks = vec![
             FlyoutBlock::Spacer(6.0),
             FlyoutBlock::StatRow {
-                label: loc::t(loc::Key::CalendarNotesHeading.args(&[&day_text(day)])),
+                label: std::borrow::Cow::Owned(loc::t(
+                    loc::Key::CalendarNotesHeading.arg(&day_text(day)),
+                )),
                 value: String::new(),
             },
             FlyoutBlock::Spacer(12.0),
@@ -735,7 +737,7 @@ impl ReminderPanel {
             Mode::CreatingNote { text } => {
                 blocks.push(FlyoutBlock::TextInput {
                     id: TEXT_ID,
-                    label: loc::t(loc::Key::CalendarNotePlaceholder).to_owned(),
+                    label: std::borrow::Cow::Borrowed(loc::t(loc::Key::CalendarNotePlaceholder)),
                     value: text.clone(),
                     numeric: false,
                     password: false,
@@ -751,7 +753,7 @@ impl ReminderPanel {
             Mode::Creating { text, minute } => {
                 blocks.push(FlyoutBlock::TextInput {
                     id: TEXT_ID,
-                    label: loc::t(loc::Key::ReminderText).to_owned(),
+                    label: std::borrow::Cow::Borrowed(loc::t(loc::Key::ReminderText)),
                     value: text.clone(),
                     numeric: false,
                     password: false,
@@ -760,7 +762,7 @@ impl ReminderPanel {
                 });
                 blocks.push(FlyoutBlock::TextInput {
                     id: TIME_ID,
-                    label: loc::t(loc::Key::ReminderTime).to_owned(),
+                    label: std::borrow::Cow::Borrowed(loc::t(loc::Key::ReminderTime)),
                     value: time_of_day_text(*minute, use_24_hour),
                     numeric: false,
                     password: false,
@@ -785,7 +787,7 @@ impl ReminderPanel {
             Notice::InThePast => Some("ReminderInThePast"),
             Notice::SaveFailed => Some("ReminderSaveFailed"),
         };
-        blocks.extend(notice.map(|key| FlyoutBlock::Note(loc::t(key).to_owned())));
+        blocks.extend(notice.map(|key| FlyoutBlock::Note(std::borrow::Cow::Borrowed(loc::t(key)))));
         blocks
     }
 }

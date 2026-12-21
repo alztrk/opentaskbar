@@ -3652,6 +3652,56 @@ impl DcompEngine {
                     let bh = 26.0_f32.min(height_dips - 8.0).max(20.0);
                     let by = cy - bh * 0.5;
                     let accent_rgb = pal.widget_accent;
+                    // Media artwork, live dot, transport buttons, and seek timeline stay
+                    // physically LTR per Fluent/Material RTL rules. Override layout reading
+                    // direction and alignment so text never jumps to the opposite edge in RTL.
+                    let draw_media_text =
+                        |text: &str,
+                         fmt: &IDWriteTextFormat,
+                         r: D2D_RECT_F,
+                         brush: &windows::Win32::Graphics::Direct2D::ID2D1SolidColorBrush,
+                         align_right: bool| {
+                            if text.is_empty() {
+                                return;
+                            }
+                            let wtxt: Vec<u16> = text.encode_utf16().collect();
+                            let max_w = (r.right - r.left).max(1.0);
+                            let max_h = (r.bottom - r.top).max(1.0);
+                            if let Ok(layout) = self
+                                .dwrite_factory
+                                .CreateTextLayout(&wtxt, fmt, max_w, max_h)
+                            {
+                                let _ = layout.SetReadingDirection(
+                                    windows::Win32::Graphics::DirectWrite::DWRITE_READING_DIRECTION_LEFT_TO_RIGHT,
+                                );
+                                let _ = layout.SetTextAlignment(if align_right {
+                                    windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING
+                                } else {
+                                    windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_LEADING
+                                });
+                                let trimming = DWRITE_TRIMMING {
+                                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                                    delimiter: 0,
+                                    delimiterCount: 0,
+                                };
+                                if let Ok(sign) = self.dwrite_factory.CreateEllipsisTrimmingSign(fmt) {
+                                    let _ = layout.SetTrimming(&trimming, Some(&sign));
+                                }
+                                let _ = layout.SetTypography(
+                                    &tnum_typo,
+                                    windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_RANGE {
+                                        startPosition: 0,
+                                        length: wtxt.len() as u32,
+                                    },
+                                );
+                                dc.DrawTextLayout(
+                                    Vector2 { X: r.left, Y: r.top },
+                                    &layout,
+                                    brush,
+                                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                                );
+                            }
+                        };
                     if !hint.has_media {
                         let play_w = 26.0_f32;
                         let play_x = (width_dips - play_w - 7.0).max(info_l + 24.0);
@@ -3663,7 +3713,13 @@ impl DcompEngine {
                         } else {
                             &fmt_9_l
                         };
-                        draw_text(title, idle_fmt, rect(info_l, 0.0, play_x - 6.0, height_dips), &s_brush);
+                        draw_media_text(
+                            title,
+                            idle_fmt,
+                            rect(info_l, 0.0, play_x - 6.0, height_dips),
+                            &s_brush,
+                            false,
+                        );
                         let play_rect = rect(play_x, by, play_x + play_w, by + bh);
                         let play_rr = D2D1_ROUNDED_RECT { rect: play_rect, radiusX: 7.0, radiusY: 7.0 };
                         let play_hov = matches!(active_sub, Some(2 | 3));
@@ -3690,18 +3746,20 @@ impl DcompEngine {
                         let show_artist = top_band_h >= 28.0 && !artist.is_empty();
                         let title_bottom = if show_artist { mid + 2.0 } else { top_band_h };
                         let title_top = if show_artist { 3.0 } else { 0.0 };
-                        draw_text(
+                        draw_media_text(
                             title,
                             &fmt_11_b_l,
                             rect(info_l, title_top, text_r, title_bottom),
                             &p_brush,
+                            false,
                         );
                         if show_artist {
-                            draw_text(
+                            draw_media_text(
                                 artist,
                                 &fmt_10_l,
                                 rect(info_l, mid + 1.0, text_r, top_band_h),
                                 &s_brush,
+                                false,
                             );
                         }
                         if has_timeline_row && hint.timeline_status.is_ready() {
@@ -3713,17 +3771,19 @@ impl DcompEngine {
                                 raw_elapsed,
                                 raw_duration,
                             );
-                            draw_text(
+                            draw_media_text(
                                 position_text,
                                 &fmt_9_l,
                                 rect(row.elapsed_left, row.text_top, row.elapsed_right, row.text_bottom),
                                 &s_brush,
+                                false,
                             );
-                            draw_text(
+                            draw_media_text(
                                 duration_text,
                                 &fmt_9_l,
                                 rect(row.duration_left, row.text_top, row.duration_right, row.text_bottom),
                                 &s_brush,
+                                true,
                             );
                             if row.bar_width > 4.0 {
                                 // Media timeline stays left-to-right per Fluent/Material RTL rules.
@@ -3757,11 +3817,12 @@ impl DcompEngine {
                                 },
                                 &live_b,
                             );
-                            draw_text(
+                            draw_media_text(
                                 position_text,
                                 &fmt_9_l,
                                 rect(17.0, time_top, width_dips - 8.0, time_bottom),
                                 &s_brush,
+                                false,
                             );
                         }
 

@@ -1,4 +1,6 @@
 use crate::*;
+use opentaskbar_core::i18n::StrTranslationExt as _;
+use std::borrow::Cow;
 
 fn review_request_increased(previous: Option<u32>, current: u32) -> bool {
     previous.is_some_and(|previous| current > previous)
@@ -262,8 +264,7 @@ impl WidgetRuntime {
         self.github_activity_alert_review_count = Some(snapshot.reviews_requested);
         if should_notify {
             let message = loc::t(
-                loc::Key::GitHubActivityReviewAlert
-                    .args(&[&snapshot.reviews_requested.to_string()]),
+                loc::Key::GitHubActivityReviewAlert.arg(&snapshot.reviews_requested.to_string()),
             );
             if !opentaskbar_platform::toast::show_info_toast(&message) {
                 opentaskbar_core::log::warn(
@@ -289,7 +290,7 @@ impl WidgetRuntime {
                 .map(|workflow| loc::t(workflow.status_key).to_owned()),
         }];
         if let Some(repo) = &display.repository {
-            blocks.push(FlyoutBlock::Note(repo.clone()));
+            blocks.push(FlyoutBlock::Note(Cow::Owned(repo.clone())));
         }
         if let (Some(pull_requests), Some(issues), Some(reviews)) = (
             display.open_pull_requests,
@@ -320,7 +321,7 @@ impl WidgetRuntime {
                 if items.is_empty() {
                     continue;
                 }
-                blocks.push(FlyoutBlock::Note(loc::t(title_key).to_owned()));
+                blocks.push(FlyoutBlock::Note(loc::t(title_key.cow())));
                 for (idx, item) in items
                     .iter()
                     .take(telemetry::GITHUB_MAX_ITEMS_PER_COLUMN)
@@ -341,20 +342,20 @@ impl WidgetRuntime {
         }
         if let Some(workflow) = &display.latest_workflow {
             blocks.push(FlyoutBlock::StatRow {
-                label: workflow.title.clone(),
+                label: Cow::Owned(workflow.title.clone()),
                 value: loc::t(workflow.status_key).to_owned(),
             });
         } else if display.open_pull_requests.is_some() {
             if !display.stale {
-                blocks.push(FlyoutBlock::Note(loc::t(display.state_key).to_owned()));
+                blocks.push(FlyoutBlock::Note(loc::t(display.state_key.cow())));
             }
-            blocks.push(FlyoutBlock::Note(
-                loc::t(loc::Key::GitHubActivityNoWorkflow).to_owned(),
-            ));
+            blocks.push(FlyoutBlock::Note(Cow::Borrowed(loc::t(
+                loc::Key::GitHubActivityNoWorkflow,
+            ))));
         }
         if let Some(login) = &display.account_login {
             blocks.push(FlyoutBlock::StatRow {
-                label: loc::t(loc::Key::GitHubActivityAccount).to_owned(),
+                label: Cow::Borrowed(loc::t(loc::Key::GitHubActivityAccount)),
                 value: format!("@{login}"),
             });
         }
@@ -366,7 +367,7 @@ impl WidgetRuntime {
             };
             blocks.push(FlyoutBlock::StateBanner {
                 kind,
-                title: loc::t(display.state_key).to_owned(),
+                title: loc::t(display.state_key.cow()),
                 detail: None,
                 action_id: (kind == flyout::FlyoutStateKind::Error).then_some(2),
                 action_label: (kind == flyout::FlyoutStateKind::Error)
@@ -375,7 +376,7 @@ impl WidgetRuntime {
         } else if display.stale {
             blocks.push(FlyoutBlock::StateBanner {
                 kind: flyout::FlyoutStateKind::Stale,
-                title: loc::t(loc::Key::FlyoutDelayedData).to_owned(),
+                title: Cow::Borrowed(loc::t(loc::Key::FlyoutDelayedData)),
                 detail: Some(loc::t(display.state_key).to_owned()),
                 action_id: Some(2),
                 action_label: Some(loc::t(loc::Key::FlyoutRetry).to_owned()),
@@ -384,7 +385,7 @@ impl WidgetRuntime {
         let _ = settings;
         FlyoutSpec {
             atmosphere: None,
-            title: String::new(),
+            title: Cow::Borrowed(""),
             subtitle: None,
             width_dips: 364.0,
             blocks,

@@ -78,10 +78,10 @@ impl WidgetRuntime {
             }
             _ => FlyoutSpec {
                 atmosphere: None,
-                title: String::new(),
+                title: std::borrow::Cow::Borrowed(""),
                 subtitle: None,
                 width_dips: 280.0,
-                blocks: vec![FlyoutBlock::Note(String::new())],
+                blocks: vec![FlyoutBlock::Note(std::borrow::Cow::Borrowed(""))],
             },
         }
     }

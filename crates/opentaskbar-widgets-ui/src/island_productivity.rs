@@ -183,7 +183,7 @@ pub fn relative_offset_label(city_offset_minutes: i32, local_offset_minutes: i32
     } else {
         format!("{sign}{hours}:{minutes:02}")
     };
-    loc::t(loc::Key::WorldClockRelativeHours.args(&[&amount]))
+    loc::t(loc::Key::WorldClockRelativeHours.arg(&amount))
 }
 
 /// Two-digit hour and minute tiles; 12-hour clocks drop the meridiem the tiles cannot show.
@@ -453,7 +453,7 @@ impl WidgetRuntime {
                         let end = now + u32::try_from(secs.div_ceil(60)).unwrap_or(u32::MAX / 2);
                         loc::t(
                             loc::Key::AwakeEndsAt
-                                .args(&[&format::time_of_day_text(end, settings.clock_24_hour)]),
+                                .arg(&format::time_of_day_text(end, settings.clock_24_hour)),
                         )
                     }
                     _ => String::new(),

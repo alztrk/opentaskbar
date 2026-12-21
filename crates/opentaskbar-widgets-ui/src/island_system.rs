@@ -639,7 +639,7 @@ impl WidgetRuntime {
                 actions.extend(COUNTDOWN_PRESETS.iter().enumerate().map(|(i, minutes)| {
                     Self::island_detail_action(
                         format!("preset:{minutes}"),
-                        loc::t(loc::Key::CountdownMinutesShort.args(&[&minutes.to_string()])),
+                        loc::t(loc::Key::CountdownMinutesShort.arg(&minutes.to_string())),
                         card.selected == Some(i),
                     )
                 }));
@@ -665,7 +665,7 @@ impl WidgetRuntime {
                         end_label: "7/7".to_owned(),
                         remaining: loc::t(
                             loc::Key::PeriodProgressRemainingDays
-                                .args(&[&detail.week_remaining_days().to_string()]),
+                                .arg(&detail.week_remaining_days().to_string()),
                         ),
                         metrics: [
                             metric(detail.day_ratio, "DayProgressDay"),
@@ -680,7 +680,7 @@ impl WidgetRuntime {
                         end_label: detail.days_in_month.to_string(),
                         remaining: loc::t(
                             loc::Key::PeriodProgressRemainingDays
-                                .args(&[&detail.month_remaining_days().to_string()]),
+                                .arg(&detail.month_remaining_days().to_string()),
                         ),
                         metrics: [
                             metric(detail.week_ratio, "DayProgressWeek"),
@@ -695,7 +695,7 @@ impl WidgetRuntime {
                         end_label: telemetry::month_name(12),
                         remaining: loc::t(
                             loc::Key::PeriodProgressRemainingDays
-                                .args(&[&detail.year_remaining_days().to_string()]),
+                                .arg(&detail.year_remaining_days().to_string()),
                         ),
                         metrics: [
                             metric(detail.day_ratio, "DayProgressDay"),
@@ -709,8 +709,7 @@ impl WidgetRuntime {
                         start_label: "00:00".to_owned(),
                         end_label: "24:00".to_owned(),
                         remaining: loc::t(
-                            loc::Key::DayProgressRemaining
-                                .args(&[&detail.remaining_hours.to_string()]),
+                            loc::Key::DayProgressRemaining.arg(&detail.remaining_hours.to_string()),
                         ),
                         metrics: [
                             metric(detail.week_ratio, "DayProgressWeek"),

@@ -20,7 +20,7 @@ impl SettingsView {
         let auto_close_label = if auto_close_secs == 0 {
             loc::t(loc::Key::QuickOff).to_owned()
         } else {
-            loc::t(loc::Key::SecondsValue.args(&[&auto_close_secs.to_string()]))
+            loc::t(loc::Key::SecondsValue.arg(&auto_close_secs.to_string()))
         };
         let auto_close_read: std::rc::Rc<StepperRead> =
             std::rc::Rc::new(|settings| settings.dynamic_island_auto_close_secs() as i32);
@@ -38,8 +38,7 @@ impl SettingsView {
                 t,
                 di_disabled,
                 loc::t(
-                    loc::Key::DisabledReasonEnableAbove
-                        .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                    loc::Key::DisabledReasonEnableAbove.arg(loc::t(loc::Key::DynamicIslandEnable)),
                 ),
                 |enabled, cx| {
                     self.surface_row(
@@ -66,7 +65,7 @@ impl SettingsView {
                         di_disabled.then(|| {
                             loc::t(
                                 loc::Key::DisabledReasonEnableAbove
-                                    .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                    .arg(loc::t(loc::Key::DynamicIslandEnable)),
                             )
                         }),
                         (self.settings.dynamic_island_background == SurfaceBackground::None).then(
@@ -92,7 +91,7 @@ impl SettingsView {
                             {
                                 let pct =
                                     (self.settings.dynamic_island_opacity * 100.0).round() as i32;
-                                loc::t(loc::Key::OpacityPercent.args(&[&pct.to_string()]))
+                                loc::t(loc::Key::OpacityPercent.arg(&pct.to_string()))
                             },
                             |this, i, _, cx| {
                                 let next = (0.10 + (i as f64) * 0.05).clamp(0.10, 1.0);
@@ -115,8 +114,7 @@ impl SettingsView {
                 t,
                 di_disabled,
                 loc::t(
-                    loc::Key::DisabledReasonEnableAbove
-                        .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                    loc::Key::DisabledReasonEnableAbove.arg(loc::t(loc::Key::DynamicIslandEnable)),
                 ),
                 |enabled, cx| {
                     self.setting_row(
@@ -147,8 +145,7 @@ impl SettingsView {
                 t,
                 di_disabled,
                 loc::t(
-                    loc::Key::DisabledReasonEnableAbove
-                        .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                    loc::Key::DisabledReasonEnableAbove.arg(loc::t(loc::Key::DynamicIslandEnable)),
                 ),
                 |enabled, cx| {
                     let island_color = self
@@ -215,7 +212,7 @@ impl SettingsView {
                         di_disabled,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                .arg(loc::t(loc::Key::DynamicIslandEnable)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -265,7 +262,7 @@ impl SettingsView {
                                 di_disabled.then(|| {
                                     loc::t(
                                         loc::Key::DisabledReasonEnableAbove
-                                            .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                            .arg(loc::t(loc::Key::DynamicIslandEnable)),
                                     )
                                 }),
                                 closed_display_dim.then(|| {
@@ -328,7 +325,7 @@ impl SettingsView {
                         di_disabled,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                .arg(loc::t(loc::Key::DynamicIslandEnable)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -364,7 +361,7 @@ impl SettingsView {
                         di_disabled,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                .arg(loc::t(loc::Key::DynamicIslandEnable)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -399,7 +396,7 @@ impl SettingsView {
                         di_disabled,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                .arg(loc::t(loc::Key::DynamicIslandEnable)),
                         ),
                         |enabled, _cx| {
                             self.setting_row(
@@ -442,7 +439,7 @@ impl SettingsView {
                         di_disabled,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                .arg(loc::t(loc::Key::DynamicIslandEnable)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -457,7 +454,7 @@ impl SettingsView {
                                     enabled,
                                     ((di_scale - 0.80) / 0.55).clamp(0.0, 1.0),
                                     12,
-                                    loc::t(loc::Key::Percent.args(&[&di_scale_pct.to_string()])),
+                                    loc::t(loc::Key::Percent.arg(&di_scale_pct.to_string())),
                                     move |this, i, _, cx| {
                                         let next = (0.80 + (i as f32) * 0.05).clamp(0.80, 1.35);
                                         if (this.settings.dynamic_island_scale() - next).abs()
@@ -482,7 +479,7 @@ impl SettingsView {
                         di_disabled,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                .arg(loc::t(loc::Key::DynamicIslandEnable)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -518,7 +515,7 @@ impl SettingsView {
                         di_disabled,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                .arg(loc::t(loc::Key::DynamicIslandEnable)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -561,7 +558,7 @@ impl SettingsView {
                         di_disabled,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                .arg(loc::t(loc::Key::DynamicIslandEnable)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -604,7 +601,7 @@ impl SettingsView {
                         di_disabled,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                .arg(loc::t(loc::Key::DynamicIslandEnable)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -642,7 +639,7 @@ impl SettingsView {
                         di_disabled,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                .arg(loc::t(loc::Key::DynamicIslandEnable)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -685,7 +682,7 @@ impl SettingsView {
                         di_disabled,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                .arg(loc::t(loc::Key::DynamicIslandEnable)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -719,7 +716,7 @@ impl SettingsView {
                         di_disabled,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                .arg(loc::t(loc::Key::DynamicIslandEnable)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -751,7 +748,7 @@ impl SettingsView {
                         di_disabled,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                .arg(loc::t(loc::Key::DynamicIslandEnable)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -789,7 +786,7 @@ impl SettingsView {
                         di_disabled,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                .arg(loc::t(loc::Key::DynamicIslandEnable)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -830,13 +827,13 @@ impl SettingsView {
                                 di_disabled.then(|| {
                                     loc::t(
                                         loc::Key::DisabledReasonEnableAbove
-                                            .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                            .arg(loc::t(loc::Key::DynamicIslandEnable)),
                                     )
                                 }),
                                 (!self.settings.hud_volume_enabled()).then(|| {
                                     loc::t(
                                         loc::Key::DisabledReasonEnableAbove
-                                            .args(&[loc::t(loc::Key::HudVolumeEnabled)]),
+                                            .arg(loc::t(loc::Key::HudVolumeEnabled)),
                                     )
                                 }),
                             ]
@@ -876,7 +873,7 @@ impl SettingsView {
                         di_disabled,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                .arg(loc::t(loc::Key::DynamicIslandEnable)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -912,7 +909,7 @@ impl SettingsView {
                         di_disabled,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                .arg(loc::t(loc::Key::DynamicIslandEnable)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -948,7 +945,7 @@ impl SettingsView {
                         di_disabled,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                .arg(loc::t(loc::Key::DynamicIslandEnable)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -984,7 +981,7 @@ impl SettingsView {
                         di_disabled,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                .arg(loc::t(loc::Key::DynamicIslandEnable)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -1020,7 +1017,7 @@ impl SettingsView {
                         di_disabled,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                .arg(loc::t(loc::Key::DynamicIslandEnable)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -1056,7 +1053,7 @@ impl SettingsView {
                         di_disabled,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                .arg(loc::t(loc::Key::DynamicIslandEnable)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -1092,7 +1089,7 @@ impl SettingsView {
                         di_disabled,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                .arg(loc::t(loc::Key::DynamicIslandEnable)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -1127,7 +1124,7 @@ impl SettingsView {
                         di_disabled,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                .arg(loc::t(loc::Key::DynamicIslandEnable)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -1167,13 +1164,13 @@ impl SettingsView {
                                 di_disabled.then(|| {
                                     loc::t(
                                         loc::Key::DisabledReasonEnableAbove
-                                            .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                            .arg(loc::t(loc::Key::DynamicIslandEnable)),
                                     )
                                 }),
                                 (!self.settings.island_notifications_enabled()).then(|| {
                                     loc::t(
                                         loc::Key::DisabledReasonEnableAbove
-                                            .args(&[loc::t(loc::Key::IslandNotificationsEnabled)]),
+                                            .arg(loc::t(loc::Key::IslandNotificationsEnabled)),
                                     )
                                 }),
                             ]
@@ -1220,13 +1217,13 @@ impl SettingsView {
                                 di_disabled.then(|| {
                                     loc::t(
                                         loc::Key::DisabledReasonEnableAbove
-                                            .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                            .arg(loc::t(loc::Key::DynamicIslandEnable)),
                                     )
                                 }),
                                 (!self.settings.island_notifications_enabled()).then(|| {
                                     loc::t(
                                         loc::Key::DisabledReasonEnableAbove
-                                            .args(&[loc::t(loc::Key::IslandNotificationsEnabled)]),
+                                            .arg(loc::t(loc::Key::IslandNotificationsEnabled)),
                                     )
                                 }),
                             ]

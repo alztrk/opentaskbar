@@ -266,6 +266,7 @@ pub(crate) struct EditorView {
     shared: Arc<WorkerShared>,
     name_input: Entity<TextInputState>,
     search_input: Entity<TextInputState>,
+    input_direction: plainui::text::text_engine::ParagraphDirection,
     handles: Handles,
     grid_scroll: ScrollHandle,
     columns: usize,
@@ -315,36 +316,16 @@ impl EditorView {
                 input
             })
         };
-        let search_input = {
-            let on_change = view.clone();
-            let on_submit = view;
-            let style_dir = crate::render::style_direction();
-            let rtl = opentaskbar_core::i18n::direction().is_rtl();
-            let paragraph_dir =
-                plainui::text::text_engine::ParagraphDirection::from_style_direction(style_dir);
-            cx.new(|cx| {
-                let style = input_style(&palette, 42.0, 10.0);
-                TextInputState::new(cx)
-                    .placeholder(loc::t(loc::Key::AppGroupEditorSearchLabel))
-                    .accessible_label(loc::t(loc::Key::AppGroupEditorSearchLabel))
-                    .paragraph_direction(paragraph_dir)
-                    // The leading search glyph is pinned to the inline start
-                    // edge, so the text needs its inset on that same side.
-                    .style(if rtl { style.pr(40.0) } else { style.pl(40.0) })
-                    .on_change(move |value, _, app| {
-                        let _ = on_change.update(app, |this, cx| {
-                            if let Some(model) = this.model.as_mut() {
-                                model.set_query(value);
-                            }
-                            this.scroll_grid_to_top();
-                            cx.notify();
-                        });
-                    })
-                    .on_submit(move |_, window, app| {
-                        let _ = on_submit.update(app, |this, cx| this.submit(window, cx));
-                    })
-            })
-        };
+        let style_dir = crate::render::style_direction();
+        let paragraph_dir =
+            plainui::text::text_engine::ParagraphDirection::from_style_direction(style_dir);
+        let search_input = Self::build_search_input(
+            &palette,
+            style_dir,
+            loc::t(loc::Key::AppGroupEditorSearchLabel).to_owned(),
+            String::new(),
+            cx,
+        );
         let _ = window;
         Self {
             config,
@@ -353,6 +334,7 @@ impl EditorView {
             shared: Arc::new(WorkerShared::default()),
             name_input,
             search_input,
+            input_direction: paragraph_dir,
             handles: Handles {
                 close: cx.focus_handle(),
                 sort: cx.focus_handle(),
@@ -490,7 +472,7 @@ impl EditorView {
         let count = model.search_placeholder_count().to_string();
         self.search_input.update(cx, |input, cx| {
             if input.set_placeholder(loc::t(
-                loc::Key::AppGroupEditorSearchPlaceholder.args(&[&count]),
+                loc::Key::AppGroupEditorSearchPlaceholder.arg(&count),
             )) {
                 cx.notify();
             }
@@ -1146,7 +1128,7 @@ impl EditorView {
                     .line_height(px(14.0))
                     .line_clamp(1)
                     .text_color(rgba(palette.muted))
-                    .child(loc::t(loc::Key::AppGroupEditorInOtherGroup.args(&[owner]))),
+                    .child(loc::t(loc::Key::AppGroupEditorInOtherGroup.arg(owner))),
             );
         }
         if selectable {
@@ -1245,7 +1227,7 @@ impl EditorView {
                 } else if member_count == 1 {
                     loc::t(loc::Key::AppGroupEditorOneSelected).to_owned()
                 } else {
-                    loc::t(loc::Key::AppGroupEditorSelectedCount.args(&[&member_count.to_string()]))
+                    loc::t(loc::Key::AppGroupEditorSelectedCount.arg(&member_count.to_string()))
                 };
                 let member_tiles = self.render_tile_rows(
                     member_entries
@@ -1487,7 +1469,7 @@ impl EditorView {
         let summary_text = match self.model.as_ref().map(EditorModel::selection_summary) {
             Some(SelectionSummary::One) => loc::t(loc::Key::AppGroupEditorOneSelected).to_owned(),
             Some(SelectionSummary::Many(count)) => {
-                loc::t(loc::Key::AppGroupEditorSelectedCount.args(&[&count.to_string()]))
+                loc::t(loc::Key::AppGroupEditorSelectedCount.arg(&count.to_string()))
             }
             Some(SelectionSummary::None) | None => {
                 loc::t(loc::Key::AppGroupEditorNoneSelected).to_owned()
@@ -1710,9 +1692,11 @@ impl EditorView {
                             .items_start()
                             .gap(px(12.0))
                             .child(glyph(GLYPH_DELETE, 20.0, palette.danger))
-                            .child(div().flex_1().min_w_0().child(loc::t(
-                                loc::Key::AppGroupEditorDeleteConfirm.args(&[&name]),
-                            ))),
+                            .child(
+                                div().flex_1().min_w_0().child(loc::t(
+                                    loc::Key::AppGroupEditorDeleteConfirm.arg(&name),
+                                )),
+                            ),
                     )
                     .child(
                         div()
@@ -1736,7 +1720,81 @@ impl Render for EditorView {
 }
 
 impl EditorView {
+    fn build_search_input(
+        palette: &Palette,
+        style_dir: plainui::style::StyleDirection,
+        placeholder: String,
+        value: String,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextInputState> {
+        let on_change = cx.entity().downgrade();
+        let on_submit = on_change.clone();
+        let rtl = matches!(style_dir, plainui::style::StyleDirection::Rtl);
+        let paragraph_dir =
+            plainui::text::text_engine::ParagraphDirection::from_style_direction(style_dir);
+        let style = input_style(palette, 42.0, 10.0);
+        cx.new(|cx| {
+            let mut input = TextInputState::new(cx)
+                .placeholder(placeholder)
+                .accessible_label(loc::t(loc::Key::AppGroupEditorSearchLabel))
+                .paragraph_direction(paragraph_dir)
+                // The leading search glyph is pinned to the inline start
+                // edge, so the text needs its inset on that same side.
+                .style(if rtl { style.pr(40.0) } else { style.pl(40.0) })
+                .on_change(move |value, _, app| {
+                    let _ = on_change.update(app, |this, cx| {
+                        if let Some(model) = this.model.as_mut() {
+                            model.set_query(value);
+                        }
+                        this.scroll_grid_to_top();
+                        cx.notify();
+                    });
+                })
+                .on_submit(move |_, window, app| {
+                    let _ = on_submit.update(app, |this, cx| this.submit(window, cx));
+                });
+            if !value.is_empty() {
+                let _ = input.set_value(value);
+            }
+            input
+        })
+    }
+
+    fn sync_input_direction(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let style_dir = crate::render::style_direction();
+        let paragraph_dir =
+            plainui::text::text_engine::ParagraphDirection::from_style_direction(style_dir);
+        if self.input_direction == paragraph_dir {
+            return;
+        }
+        self.input_direction = paragraph_dir;
+        self.name_input.update(cx, |input, cx| {
+            input.set_paragraph_direction(paragraph_dir);
+            cx.notify();
+        });
+        // `TextInputState` has no in-place style setter, so rebuild the search
+        // input when direction flips so its start-edge icon inset moves sides.
+        let was_focused = self
+            .search_input
+            .focus_handle(cx)
+            .contains_focused(window, cx);
+        let value = self.search_input.read(cx).value().to_owned();
+        let placeholder = match self.model.as_ref() {
+            Some(model) => {
+                let count = model.search_placeholder_count().to_string();
+                loc::t(loc::Key::AppGroupEditorSearchPlaceholder.arg(&count))
+            }
+            None => loc::t(loc::Key::AppGroupEditorSearchLabel).to_owned(),
+        };
+        let palette = self.config.palette;
+        self.search_input = Self::build_search_input(&palette, style_dir, placeholder, value, cx);
+        if was_focused {
+            self.search_input.focus_handle(cx).focus(window, cx);
+        }
+    }
+
     fn render_directed(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_input_direction(window, cx);
         let palette = self.config.palette;
         let viewport = window.viewport_size();
         let area_width = f32::from(viewport.width);

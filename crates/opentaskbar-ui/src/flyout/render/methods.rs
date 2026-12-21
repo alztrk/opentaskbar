@@ -136,7 +136,7 @@ pub fn show_flyout_impl<'a>(
                     // The icon grid has no heading; the window keeps its name.
                     std::borrow::Cow::Borrowed(loc::t(loc::Key::TrayApps))
                 } else {
-                    std::borrow::Cow::Borrowed(spec.title.as_str())
+                    std::borrow::Cow::Borrowed(spec.title.as_ref())
                 },
             )
             .as_ptr(),

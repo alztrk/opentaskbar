@@ -310,15 +310,19 @@ pub fn build_stack_flyout_spec(
     });
     match state {
         StackEntriesState::Loading => {
-            blocks.push(FlyoutBlock::Note(loc::t(loc::Key::QuickLoading).to_owned()));
+            blocks.push(FlyoutBlock::Note(std::borrow::Cow::Borrowed(loc::t(
+                loc::Key::QuickLoading,
+            ))));
         }
         StackEntriesState::Unreadable => {
-            blocks.push(FlyoutBlock::Note(
-                loc::t(loc::Key::SystemDataUnavailable).to_owned(),
-            ));
+            blocks.push(FlyoutBlock::Note(std::borrow::Cow::Borrowed(loc::t(
+                loc::Key::SystemDataUnavailable,
+            ))));
         }
         StackEntriesState::Ready([]) => {
-            blocks.push(FlyoutBlock::Note(loc::t(loc::Key::StackEmpty).to_owned()));
+            blocks.push(FlyoutBlock::Note(std::borrow::Cow::Borrowed(loc::t(
+                loc::Key::StackEmpty,
+            ))));
         }
         StackEntriesState::Ready(shown) => {
             for entry in shown {
@@ -359,7 +363,7 @@ pub fn build_stack_flyout_spec(
     )]));
     FlyoutSpec {
         atmosphere: None,
-        title: label.to_owned(),
+        title: std::borrow::Cow::Owned(label.to_owned()),
         subtitle: Some(path.to_owned()),
         width_dips: 320.0,
         blocks,

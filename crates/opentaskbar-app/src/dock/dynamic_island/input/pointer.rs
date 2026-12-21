@@ -1340,10 +1340,13 @@ impl DynamicIslandWindow {
             settings_ui::spawn_settings_window();
             return;
         };
-        let reset_label = loc::t(loc::Key::Reset);
-        let sound_label = loc::t(loc::Key::RadioSettings.args(&[loc::t(loc::Key::LauncherSound)]));
-        let display_label = loc::t(loc::Key::DisplayOpenSettings);
-        let focus_label = loc::t(loc::Key::FocusMode);
+        let [reset_label, launcher_sound, display_label, focus_label] = loc::t([
+            loc::Key::Reset,
+            loc::Key::LauncherSound,
+            loc::Key::DisplayOpenSettings,
+            loc::Key::FocusMode,
+        ]);
+        let sound_label = loc::t(loc::Key::RadioSettings.arg(launcher_sound));
         let secondary_label = match registry::canonical_widget_id(&wid) {
             "stopwatch" | "countdown" | "focus" => Some(reset_label),
             "audio" => Some(sound_label.as_str()),

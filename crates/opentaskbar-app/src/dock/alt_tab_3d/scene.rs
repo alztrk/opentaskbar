@@ -17,6 +17,7 @@ use windows::Win32::Graphics::DirectComposition::{
     IDCompositionMatrixTransform3D, IDCompositionSurface, IDCompositionVisual,
 };
 use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_READING_DIRECTION_LEFT_TO_RIGHT, DWRITE_READING_DIRECTION_RIGHT_TO_LEFT,
     DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_METRICS,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
@@ -345,12 +346,18 @@ fn draw_text_surface(
     let font = engine.cached_text_format(font_size, bold, 0)?;
     let max_width = max_width.max(16.0);
     let height = height.max(12.0);
+    let reading = if opentaskbar_core::i18n::direction().is_rtl() {
+        DWRITE_READING_DIRECTION_RIGHT_TO_LEFT
+    } else {
+        DWRITE_READING_DIRECTION_LEFT_TO_RIGHT
+    };
     let mut metrics = DWRITE_TEXT_METRICS::default();
     // SAFETY: text and font outlive the synchronous DirectWrite measurement.
     unsafe {
         let layout = engine
             .dwrite_factory
             .CreateTextLayout(&text, &font, max_width, height)?;
+        let _ = layout.SetReadingDirection(reading);
         let _ = layout.SetTextAlignment(if centered {
             DWRITE_TEXT_ALIGNMENT_CENTER
         } else {
@@ -371,6 +378,7 @@ fn draw_text_surface(
                 None,
             )?;
             let layout = engine.dwrite_factory.CreateTextLayout(&text, &font, w, h)?;
+            let _ = layout.SetReadingDirection(reading);
             let _ = layout.SetTextAlignment(if centered {
                 DWRITE_TEXT_ALIGNMENT_CENTER
             } else {

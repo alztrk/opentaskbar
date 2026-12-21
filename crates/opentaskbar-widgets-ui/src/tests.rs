@@ -459,7 +459,7 @@ fn stats_flyout_top_processes_show_cpu_share_next_to_memory() {
         .expect("worker row present");
     assert_eq!(
         busy.cpu.as_deref(),
-        Some(loc::t(loc::Key::Percent.args(&[&telemetry::culture_number(12.4, 1)])).as_str()),
+        Some(loc::t(loc::Key::Percent.arg(&telemetry::culture_number(12.4, 1))).as_str()),
         "CPU share shown in its column: {busy:?}"
     );
     let idle = rows
@@ -469,7 +469,7 @@ fn stats_flyout_top_processes_show_cpu_share_next_to_memory() {
     assert_eq!(
         idle.cpu,
         Some(loc::t(
-            loc::Key::Percent.args(&[&telemetry::culture_number(0.2, 1)])
+            loc::Key::Percent.arg(&telemetry::culture_number(0.2, 1))
         ))
     );
     let fresh = rows
@@ -527,7 +527,7 @@ fn stats_flyout_top_processes_show_cpu_share_next_to_memory() {
         .expect("worker row present");
     assert_eq!(
         busy.gpu.as_deref(),
-        Some(loc::t(loc::Key::Percent.args(&[&telemetry::culture_number(31.5, 1)])).as_str())
+        Some(loc::t(loc::Key::Percent.arg(&telemetry::culture_number(31.5, 1))).as_str())
     );
     assert_eq!(rows.first().map(|row| row.label.as_str()), Some("worker"));
 }
@@ -555,7 +555,7 @@ fn stats_tooltip_lists_metrics_vertically() {
         format!(
             "{} {}",
             loc::t(loc::Key::StatsCpuShort),
-            loc::t(loc::Key::Percent.args(&["12"]))
+            loc::t(loc::Key::Percent.arg("12"))
         )
     );
     assert_eq!(
@@ -563,10 +563,10 @@ fn stats_tooltip_lists_metrics_vertically() {
         format!(
             "{} {}",
             loc::t(loc::Key::StatsRamShort),
-            loc::t(loc::Key::Percent.args(&["34"]))
+            loc::t(loc::Key::Percent.arg("34"))
         )
     );
-    assert_eq!(lines[3], loc::t(loc::Key::StatsGpuTooltip.args(&["56"])));
+    assert_eq!(lines[3], loc::t(loc::Key::StatsGpuTooltip.arg("56")));
 
     // Without a validated GPU meter the GPU line disappears entirely.
     runtime.gpu_samples = 0;
@@ -727,12 +727,12 @@ fn wireless_pnp_fallback_respects_disabled_vendors_and_ignores() {
 #[test]
 fn wireless_stale_label_formats_percent_and_name_without_double_percent() {
     let pct = format_percent(75);
-    let stale_pct = loc::t(loc::Key::WirelessBatteryStale.args(&[&pct]));
+    let stale_pct = loc::t(loc::Key::WirelessBatteryStale.arg(&pct));
     assert!(stale_pct.contains("75"));
     assert!(stale_pct.contains('%'));
     assert!(!stale_pct.contains("%%"));
 
-    let stale_name = loc::t(loc::Key::WirelessBatteryStale.args(&["AirPods Pro"]));
+    let stale_name = loc::t(loc::Key::WirelessBatteryStale.arg("AirPods Pro"));
     assert!(stale_name.contains("AirPods Pro"));
     assert!(!stale_name.contains('%'));
 }
@@ -1198,11 +1198,11 @@ fn quick_settings_tooltips_follow_the_six_chip_zones() {
     };
     let settings = DockSettings::default();
     let tip = |zone: u8| runtime.build_hover_tooltip("quicksettings", Some(zone), &settings);
-    assert!(tip(0).starts_with(&loc::t(loc::Key::RadioWifiStatus.args(&[""]))));
+    assert!(tip(0).starts_with(&loc::t(loc::Key::RadioWifiStatus.arg(""))));
     assert_eq!(tip(1), loc::t(loc::Key::QuickAvailableNetworks));
-    assert!(tip(2).starts_with(&loc::t(loc::Key::RadioBluetoothStatus.args(&[""]))));
+    assert!(tip(2).starts_with(&loc::t(loc::Key::RadioBluetoothStatus.arg(""))));
     assert_eq!(tip(3), loc::t(loc::Key::BluetoothDevices));
-    assert!(tip(4).starts_with(&loc::t(loc::Key::NightLightStatus.args(&[""]))));
+    assert!(tip(4).starts_with(&loc::t(loc::Key::NightLightStatus.arg(""))));
     assert_eq!(tip(5), loc::t(loc::Key::QuickSettingsPanel));
 }
 
@@ -4978,7 +4978,7 @@ fn dump_lead_d_flyout_pngs_when_requested() {
     // 6. Keyboard
     let kb_spec = opentaskbar_ui::flyout::FlyoutSpec {
         atmosphere: None,
-        title: String::new(),
+        title: std::borrow::Cow::Borrowed(""),
         subtitle: None,
         width_dips: 296.0,
         blocks: vec![
@@ -5050,7 +5050,7 @@ fn dump_lead_d_flyout_pngs_when_requested() {
     );
     let gh_heatmap_spec = opentaskbar_ui::flyout::FlyoutSpec {
         atmosphere: None,
-        title: String::new(),
+        title: std::borrow::Cow::Borrowed(""),
         subtitle: None,
         width_dips: 364.0,
         blocks: gh_blocks,

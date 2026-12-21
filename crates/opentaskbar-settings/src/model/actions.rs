@@ -67,7 +67,7 @@ impl SettingsView {
                 {
                     Ok(id) => {
                         this.theme_packs_cache = None;
-                        loc::t(loc::Key::ThemePackImported.args(&[&id]))
+                        loc::t(loc::Key::ThemePackImported.arg(&id))
                     }
                     Err(error) => localize_theme_error(&error),
                 };
@@ -265,7 +265,7 @@ impl SettingsView {
                                     rec.slot,
                                     loc::t(
                                         loc::Key::HotkeyConflict
-                                            .args(&[loc::t(conflict_slot.title_key())]),
+                                            .arg(loc::t(conflict_slot.title_key())),
                                     ),
                                 ));
                                 rec.modifiers = modifiers;
@@ -760,7 +760,7 @@ impl SettingsView {
                 17,
                 {
                     let pct = (current * 100.0).round() as i32;
-                    loc::t(loc::Key::OpacityPercent.args(&[&pct.to_string()]))
+                    loc::t(loc::Key::OpacityPercent.arg(&pct.to_string()))
                 },
                 move |this, i, win, cx| {
                     let next = (0.20 + (i as f64) * 0.05).clamp(0.20, 1.0);
@@ -821,12 +821,12 @@ impl SettingsView {
                 match result {
                     Ok(Some(release)) => {
                         view.update_status =
-                            loc::t(loc::Key::UpdateAvailable.args(&[&release.version]));
+                            loc::t(loc::Key::UpdateAvailable.arg(&release.version));
                         view.update_release = Some(release);
                     }
                     Ok(None) => {
                         view.update_status =
-                            loc::t(loc::Key::UpdateCurrent.args(&[update::DISPLAY_VERSION]));
+                            loc::t(loc::Key::UpdateCurrent.arg(update::DISPLAY_VERSION));
                     }
                     Err(()) => {
                         loc::t(loc::Key::ErrorUpdateCheck).clone_into(&mut view.update_status);
@@ -842,7 +842,7 @@ impl SettingsView {
         let Some(release) = self.update_release.clone() else {
             return;
         };
-        self.update_status = loc::t(loc::Key::UpdateDownloading.args(&[&release.version]));
+        self.update_status = loc::t(loc::Key::UpdateDownloading.arg(&release.version));
         cx.notify();
         let task_release = release.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -855,8 +855,8 @@ impl SettingsView {
             let _ = this.update(cx, |view, cx| {
                 if result.handoff_started {
                     let title = loc::t(loc::Key::UpdateAvailableTitle);
-                    let body = loc::t(loc::Key::UpdateToastBody.args(&[&release.version]));
-                    let action = loc::t(loc::Key::UpdateDownload.args(&[&release.version]));
+                    let body = loc::t(loc::Key::UpdateToastBody.arg(&release.version));
+                    let action = loc::t(loc::Key::UpdateDownload.arg(&release.version));
                     toast::show_update_toast(title, &body, &action, &release.url);
                     // Release this process's COM/WinRT/D2D resources before exiting so
                     // `LdrShutdownProcess` never drops them under the loader lock.

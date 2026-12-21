@@ -429,7 +429,7 @@ fn stream_card(
     let name = channel.display_name.to_owned();
     let followers_text = channel
         .followers
-        .map(|followers| loc::t(followers_key.args(&[&telemetry::format_twitch_count(followers)])));
+        .map(|followers| loc::t(followers_key.arg(&telemetry::format_twitch_count(followers))));
     if !channel.is_live {
         return IslandLiveDetail {
             meta: loc::t(offline_key).to_owned(),
@@ -559,17 +559,21 @@ pub fn youtube_live_detail(
     } else {
         telemetry::format_social_compact_count(stats.subscriber_count)
     };
+    let [subscribers_label, videos_label, nothing_playing] = loc::t([
+        loc::Key::SocialSubscribers,
+        loc::Key::SocialVideos,
+        loc::Key::MediaNothingPlaying,
+    ]);
     let base = IslandLiveDetail {
-        meta: format!("{subscribers} {}", loc::t(loc::Key::SocialSubscribers)),
+        meta: format!("{subscribers} {subscribers_label}"),
         eyebrow: format!(
-            "{} {}",
+            "{} {videos_label}",
             telemetry::format_grouped_count(stats.video_count),
-            loc::t(loc::Key::SocialVideos)
         ),
         ..status_card(
             LivePlatform::YouTube,
             stats.title.clone(),
-            loc::t(loc::Key::MediaNothingPlaying).to_owned(),
+            nothing_playing.to_owned(),
             link,
         )
     };

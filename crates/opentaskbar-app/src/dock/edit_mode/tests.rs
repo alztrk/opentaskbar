@@ -317,7 +317,10 @@ fn removal_gap_of_the_last_widget_includes_the_lead() {
 fn edit_entry_is_localized_in_the_dock_menu() {
     let source = include_str!("../../../../opentaskbar-ui/src/context_menu.rs");
     let compact: String = source.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(compact.contains("MENU_EDIT_DOCK, MenuIcon::Layers, loc::t(loc::Key::DockEditEnter)"));
+    assert!(
+        compact.contains("dock_edit_enter: loc::Key::DockEditEnter")
+            && compact.contains("MENU_EDIT_DOCK, MenuIcon::Layers, s.dock_edit_enter")
+    );
     assert!(compact.contains("MENU_EDIT_DOCK => ContextAction::EditDock"));
 }
 

@@ -3060,7 +3060,7 @@ mod height_parity_tests {
                 );
                 let spec = FlyoutSpec {
                     atmosphere: None,
-                    title: String::new(),
+                    title: std::borrow::Cow::Borrowed(""),
                     subtitle: None,
                     width_dips: 314.0,
                     blocks: vec![block],
@@ -3089,7 +3089,7 @@ mod height_parity_tests {
             FlyoutBlock::HeroHeader {
                 glyph: 0xE7F5,
                 glyph_color: (10, 10, 10),
-                title: "header".to_owned(),
+                title: std::borrow::Cow::Borrowed("header"),
                 subtitle: Some("sub".to_owned()),
                 right_value: Some("42".to_owned()),
             },
@@ -3105,7 +3105,7 @@ mod height_parity_tests {
                 active: true,
             },
             FlyoutBlock::StatusHeader {
-                title: "status".to_owned(),
+                title: std::borrow::Cow::Borrowed("status"),
                 status_label: "ok".to_owned(),
                 status_color: (1, 2, 3),
                 action_id: Some(2),
@@ -3137,7 +3137,7 @@ mod height_parity_tests {
                 badge: Some("badge".to_owned()),
             },
             FlyoutBlock::StatRow {
-                label: "label".to_owned(),
+                label: std::borrow::Cow::Borrowed("label"),
                 value: "value".to_owned(),
             },
             FlyoutBlock::ProgressBar {
@@ -3194,7 +3194,7 @@ mod height_parity_tests {
             },
             FlyoutBlock::TextInput {
                 id: 16,
-                label: "input".to_owned(),
+                label: std::borrow::Cow::Borrowed("input"),
                 value: "42".to_owned(),
                 numeric: true,
                 password: false,
@@ -3248,7 +3248,7 @@ mod height_parity_tests {
                 columns: 4,
             },
             FlyoutBlock::Separator,
-            FlyoutBlock::Note("note".to_owned()),
+            FlyoutBlock::Note(std::borrow::Cow::Borrowed("note")),
             audio_block(30, true),
             audio_block(32, false),
             FlyoutBlock::QuickSettingsGrid(vec![
@@ -3256,28 +3256,28 @@ mod height_parity_tests {
                     id: 40,
                     more_id: Some(41),
                     glyph: 0xE701,
-                    label: "Wi-Fi".to_owned(),
+                    label: std::borrow::Cow::Borrowed("Wi-Fi"),
                     active: true,
                 },
                 QuickTile {
                     id: 42,
                     more_id: None,
                     glyph: 0xE708,
-                    label: "Night".to_owned(),
+                    label: std::borrow::Cow::Borrowed("Night"),
                     active: false,
                 },
                 QuickTile {
                     id: 43,
                     more_id: None,
                     glyph: 0xE709,
-                    label: "Flight".to_owned(),
+                    label: std::borrow::Cow::Borrowed("Flight"),
                     active: false,
                 },
                 QuickTile {
                     id: 44,
                     more_id: Some(45),
                     glyph: 0xE702,
-                    label: "Bluetooth".to_owned(),
+                    label: std::borrow::Cow::Borrowed("Bluetooth"),
                     active: false,
                 },
             ]),
@@ -3292,7 +3292,7 @@ mod height_parity_tests {
             },
             FlyoutBlock::EmptyState {
                 glyph: 0xE702,
-                label: "Bluetooth off".to_owned(),
+                label: std::borrow::Cow::Borrowed("Bluetooth off"),
                 detail: Some("Turn it on to connect".to_owned()),
             },
             FlyoutBlock::WifiNetworkRow {
@@ -3353,13 +3353,13 @@ mod height_parity_tests {
             },
             FlyoutBlock::FullWidthButton {
                 id: 60,
-                label: "Open mixer".to_owned(),
+                label: std::borrow::Cow::Borrowed("Open mixer"),
                 primary: false,
             },
         ];
         let spec = FlyoutSpec {
             atmosphere: None,
-            title: "Title".to_owned(),
+            title: std::borrow::Cow::Borrowed("Title"),
             subtitle: None,
             width_dips: 314.0,
             blocks,
@@ -3381,7 +3381,7 @@ mod height_parity_tests {
         let pad = s(FLYOUT_PAD_DIPS);
         let content_w = (width_px - pad - pad).max(s(120.0));
         let header = FlyoutBlock::StatusHeader {
-            title: "Mixer".to_owned(),
+            title: std::borrow::Cow::Borrowed("Mixer"),
             status_label: "ok".to_owned(),
             status_color: (1, 2, 3),
             action_id: None,
@@ -3402,7 +3402,7 @@ mod height_parity_tests {
         ];
         let spec = FlyoutSpec {
             atmosphere: None,
-            title: String::new(),
+            title: std::borrow::Cow::Borrowed(""),
             subtitle: None,
             width_dips: 314.0,
             blocks: blocks.clone(),
@@ -3448,7 +3448,7 @@ mod height_parity_tests {
             .collect();
         let spec = FlyoutSpec {
             atmosphere: None,
-            title: String::new(),
+            title: std::borrow::Cow::Borrowed(""),
             subtitle: None,
             width_dips: 400.0,
             blocks: vec![FlyoutBlock::AppTileGrid(tiles)],
@@ -3481,7 +3481,7 @@ mod height_parity_tests {
     fn editable_title_separates_name_click_from_the_edit_button() {
         let spec = FlyoutSpec {
             atmosphere: None,
-            title: String::new(),
+            title: std::borrow::Cow::Borrowed(""),
             subtitle: None,
             width_dips: 264.0,
             blocks: vec![FlyoutBlock::EditableTitle {

@@ -114,11 +114,22 @@ pub fn range_slider_position(value: i32, (min, max): (i32, i32), step: i32) -> (
 }
 
 fn percent_label(value: i32) -> String {
-    loc::t(loc::Key::Percent.args(&[&value.to_string()]))
+    loc::t(loc::Key::Percent.arg(&value.to_string()))
 }
 
 fn millis_label(value: i32) -> String {
     format!("{value}{}", loc::t(loc::Key::MillisecondsSuffix))
+}
+
+opentaskbar_core::translation_bundle! {
+    struct AltTabAnimStrings {
+        enable_3d_alt_tab: loc::Key::Settings3dAltTab,
+        enable_3d_alt_tab_desc: loc::Key::SettingDescEnable3dAltTab,
+        alt_tab_style: loc::Key::SettingsAltTabStyle,
+        alt_tab_style_desc: loc::Key::SettingDescAltTabStyle,
+        alt_tab_scope: loc::Key::SettingsAltTabScope,
+        alt_tab_scope_desc: loc::Key::SettingDescAltTabScope,
+    }
 }
 
 impl SettingsView {
@@ -225,7 +236,7 @@ impl SettingsView {
                 animations.magnify_lift,
                 limits::MAGNIFY_LIFT,
                 1,
-                loc::t(loc::Key::PixelsValue.args(&[&animations.magnify_lift.to_string()])),
+                loc::t(loc::Key::PixelsValue.arg(&animations.magnify_lift.to_string())),
                 |a, v| a.magnify_lift = v,
                 cx,
             ),
@@ -255,9 +266,7 @@ impl SettingsView {
                 SharedString::from("hint-animations-mag-expands"),
                 t,
                 off,
-                loc::t(
-                    loc::Key::DisabledReasonEnableAbove.args(&[loc::t(loc::Key::Magnification)]),
-                ),
+                loc::t(loc::Key::DisabledReasonEnableAbove.arg(loc::t(loc::Key::Magnification))),
                 |enabled, cx| {
                     self.setting_row(
                         Some("MagnificationExpandsDock"),
@@ -288,9 +297,7 @@ impl SettingsView {
                 SharedString::from("hint-animations-mag-fisheye"),
                 t,
                 off,
-                loc::t(
-                    loc::Key::DisabledReasonEnableAbove.args(&[loc::t(loc::Key::Magnification)]),
-                ),
+                loc::t(loc::Key::DisabledReasonEnableAbove.arg(loc::t(loc::Key::Magnification))),
                 |enabled, cx| {
                     self.setting_row(
                         Some("FisheyeIntensity"),
@@ -328,9 +335,7 @@ impl SettingsView {
                 SharedString::from(format!("hint-animations-mag-{index}")),
                 t,
                 off,
-                loc::t(
-                    loc::Key::DisabledReasonEnableAbove.args(&[loc::t(loc::Key::Magnification)]),
-                ),
+                loc::t(loc::Key::DisabledReasonEnableAbove.arg(loc::t(loc::Key::Magnification))),
                 |_enabled, _cx| row,
                 self.disabled_hint_state(),
                 cx,
@@ -622,6 +627,7 @@ impl SettingsView {
 
     /// The Alt+Tab switcher rows: the opt-in toggle, style picker, and window scope.
     fn alt_tab_rows(&self, t: &UiTheme, cx: &mut Context<Self>) -> [AnyElement; 3] {
+        let s = loc::t(AltTabAnimStrings::BUNDLE);
         let active = self.settings.alt_tab_style;
         let options: Vec<DropdownOption> = AltTabStyle::ALL
             .into_iter()
@@ -667,8 +673,8 @@ impl SettingsView {
                 Some("Settings3dAltTab"),
                 t,
                 Some("\u{E7C4}"),
-                loc::t(loc::Key::Settings3dAltTab),
-                Some(loc::t(loc::Key::SettingDescEnable3dAltTab).into()),
+                s.enable_3d_alt_tab,
+                Some(s.enable_3d_alt_tab_desc.into()),
                 self.bool_switch(
                     "sw-3d-alt-tab",
                     t,
@@ -684,8 +690,8 @@ impl SettingsView {
                 Some("SettingsAltTabStyle"),
                 t,
                 Some("\u{E8A9}"),
-                loc::t(loc::Key::SettingsAltTabStyle),
-                Some(loc::t(loc::Key::SettingDescAltTabStyle).into()),
+                s.alt_tab_style,
+                Some(s.alt_tab_style_desc.into()),
                 self.make_dropdown("prefs-alt-tab-style", t, options, cx),
                 SettingRowLayout::Inline,
             ),
@@ -693,8 +699,8 @@ impl SettingsView {
                 Some("SettingsAltTabScope"),
                 t,
                 Some("\u{E8A9}"),
-                loc::t(loc::Key::SettingsAltTabScope),
-                Some(loc::t(loc::Key::SettingDescAltTabScope).into()),
+                s.alt_tab_scope,
+                Some(s.alt_tab_scope_desc.into()),
                 self.make_dropdown("prefs-alt-tab-scope", t, scope_options, cx),
                 SettingRowLayout::Inline,
             ),
@@ -729,8 +735,7 @@ impl SettingsView {
                     let genie_disabled = !enabled || !os_animations;
                     let genie_reason = if !enabled {
                         loc::t(
-                            loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::Animations)]),
+                            loc::Key::DisabledReasonEnableAbove.arg(loc::t(loc::Key::Animations)),
                         )
                     } else {
                         loc::t(loc::Key::DisabledReasonWindowsAnimationsOff).to_owned()
@@ -785,7 +790,7 @@ impl SettingsView {
                     };
                     let fps_label = match effective_fps {
                         Some(fps) => loc::t(
-                            loc::Key::AnimationFpsValue.args(&[&fps.clamp(15, max_hz).to_string()]),
+                            loc::Key::AnimationFpsValue.arg(&fps.clamp(15, max_hz).to_string()),
                         ),
                         None => loc::t(
                             loc::Key::AnimationFpsAutoWithCap
@@ -797,8 +802,7 @@ impl SettingsView {
                         t,
                         !enabled,
                         loc::t(
-                            loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::Animations)]),
+                            loc::Key::DisabledReasonEnableAbove.arg(loc::t(loc::Key::Animations)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -879,9 +883,7 @@ impl SettingsView {
                     SharedString::from(format!("hint-animations-card-{index}")),
                     t,
                     !enabled,
-                    loc::t(
-                        loc::Key::DisabledReasonEnableAbove.args(&[loc::t(loc::Key::Animations)]),
-                    ),
+                    loc::t(loc::Key::DisabledReasonEnableAbove.arg(loc::t(loc::Key::Animations))),
                     |_enabled, _cx| card,
                     self.disabled_hint_state(),
                     cx,

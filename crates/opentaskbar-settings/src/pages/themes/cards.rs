@@ -259,7 +259,7 @@ impl SettingsView {
                             this.open_dropdown = None;
                             let title_text = loc::t(loc::Key::ThemePackDeleteConfirmTitle);
                             let message =
-                                loc::t(loc::Key::ThemePackDeleteConfirmMessage.args(&[&del_title]));
+                                loc::t(loc::Key::ThemePackDeleteConfirmMessage.arg(&del_title));
                             let pid = del_id.clone();
                             run_modal_then(
                                 cx,

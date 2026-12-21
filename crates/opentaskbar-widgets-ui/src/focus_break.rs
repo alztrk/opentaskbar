@@ -16,6 +16,7 @@ use opentaskbar_core::settings::DockSettings;
 
 use opentaskbar_ui::flyout::FlyoutButton;
 use opentaskbar_ui::flyout::{FlyoutBlock, FlyoutSpec};
+use std::borrow::Cow;
 
 pub const FOCUS_TAB_FOCUS_ID: u32 = 10;
 pub const FOCUS_TAB_SHORT_BREAK_ID: u32 = 11;
@@ -476,7 +477,7 @@ pub fn build_focus_flyout(session: &FocusSession, is_dark: bool) -> FlyoutSpec {
         FlyoutBlock::HeaderBar {
             glyph: 0xE823,
             glyph_color: tones.amber,
-            title: loc::t(loc::Key::WidgetFocus).to_owned(),
+            title: Cow::Borrowed(loc::t(loc::Key::WidgetFocus)),
             right_text: None,
             right_text_color: None,
             action_id: None,
@@ -529,14 +530,14 @@ pub fn build_focus_flyout(session: &FocusSession, is_dark: bool) -> FlyoutSpec {
         ]),
     ];
     if session.duration_invalid {
-        blocks.push(FlyoutBlock::Note(
-            loc::t(loc::Key::TimerDurationInvalid).to_owned(),
-        ));
+        blocks.push(FlyoutBlock::Note(Cow::Borrowed(loc::t(
+            loc::Key::TimerDurationInvalid,
+        ))));
     }
 
     FlyoutSpec {
         atmosphere: None,
-        title: String::new(),
+        title: Cow::Borrowed(""),
         subtitle: None,
         width_dips: 360.0,
         blocks,

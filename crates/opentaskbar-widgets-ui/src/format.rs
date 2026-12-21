@@ -22,7 +22,7 @@ pub(super) fn compact_count(value: u64) -> String {
             } else {
                 loc::t(loc::Key::DeveloperDecimal.args(&[&whole.to_string(), &digit.to_string()]))
             };
-            return loc::t((key).args(&[&number]));
+            return loc::t(key.arg(&number));
         }
     }
     value.to_string()

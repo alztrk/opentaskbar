@@ -2472,7 +2472,7 @@ impl DockState {
             let title_block = if editing_title {
                 FlyoutBlock::TextInput {
                     id: GROUP_FLYOUT_TITLE_ID,
-                    label: loc::t(loc::Key::AppGroupEditorNameLabel).to_owned(),
+                    label: std::borrow::Cow::Borrowed(loc::t(loc::Key::AppGroupEditorNameLabel)),
                     value: title.to_owned(),
                     numeric: false,
                     password: false,
@@ -2489,7 +2489,7 @@ impl DockState {
             };
             FlyoutSpec {
                 atmosphere: None,
-                title: String::new(),
+                title: std::borrow::Cow::Borrowed(""),
                 subtitle: None,
                 width_dips,
                 blocks: vec![

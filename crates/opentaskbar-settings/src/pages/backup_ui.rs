@@ -43,7 +43,7 @@ impl SettingsView {
                             };
                             this.backup_status = match std::fs::write(&path, data) {
                                 Ok(()) => {
-                                    loc::t(loc::Key::BackupExported.args(&[path.to_string_lossy().as_ref()]))
+                                    loc::t(loc::Key::BackupExported.arg(path.to_string_lossy().as_ref()))
                                 }
                                 Err(err) => loc::t(loc::Key::BackupErrorWithPath.args(&[path.to_string_lossy().as_ref(), &err.to_string()])),
                             };
@@ -72,7 +72,7 @@ impl SettingsView {
                                 Ok(data) => {
                                     let preview = inspect_backup(&data);
                                     this.backup_status = if preview.valid {
-                                        loc::t(loc::Key::BackupValid.args(&[path.to_string_lossy().as_ref()]))
+                                        loc::t(loc::Key::BackupValid.arg(path.to_string_lossy().as_ref()))
                                     } else {
                                         loc::t(loc::Key::BackupErrorWithPath.args(&[
                                                 path.to_string_lossy().as_ref(),
@@ -82,7 +82,7 @@ impl SettingsView {
                                     this.backup_preview = Some(preview);
                                 }
                                 Err(err) => {
-                                    this.backup_status = loc::t(loc::Key::BackupReadFailed.args(&[&err]));
+                                    this.backup_status = loc::t(loc::Key::BackupReadFailed.arg(&err));
                                 }
                             }
                             cx.notify();
@@ -137,7 +137,7 @@ impl SettingsView {
                                                 Ok(guard) => {
                                                     if this.replace_settings(settings, cx) {
                                                         guard.finalize();
-                                                        this.backup_status = loc::t(loc::Key::BackupImported.args(&[path.to_string_lossy().as_ref()]));
+                                                        this.backup_status = loc::t(loc::Key::BackupImported.arg(path.to_string_lossy().as_ref()));
                                                     } else {
                                                         let save_error =
                                                             this.save_error.clone();
@@ -152,7 +152,7 @@ impl SettingsView {
                                                                             .to_owned()
                                                                         },
                                                                         |err| {
-                                                                            loc::t(loc::Key::BackupImportFailed.args(&[&err]))
+                                                                            loc::t(loc::Key::BackupImportFailed.arg(&err))
                                                                         },
                                                                     );
                                                             }
@@ -168,12 +168,12 @@ impl SettingsView {
                                                 }
                                                 Err(err) => {
                                                     this.backup_status =
-                                                        loc::t(loc::Key::BackupImportFailed.args(&[&err]));
+                                                        loc::t(loc::Key::BackupImportFailed.arg(&err));
                                                 }
                                             }
                                         }
                                         Err(err) => {
-                                            this.backup_status = loc::t(loc::Key::BackupImportFailed.args(&[&err.to_string()]));
+                                            this.backup_status = loc::t(loc::Key::BackupImportFailed.arg(&err.to_string()));
                                         }
                                     }
                                     cx.notify();

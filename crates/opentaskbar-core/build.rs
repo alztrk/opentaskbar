@@ -40,7 +40,11 @@ use std::path::{Path, PathBuf};
 const VALUE_LEN_BITS: u32 = 11;
 const VALUE_LEN_MASK: u32 = (1 << VALUE_LEN_BITS) - 1;
 const VALUE_OFF_MAX: usize = 1 << (32 - VALUE_LEN_BITS);
-const FMT_ARG_TAG: u32 = 0x8000_0000;
+const FMT_TAG_MASK: u32 = 0xC000_0000;
+const FMT_POS_ARG_TAG: u32 = 0x8000_0000;
+const FMT_NAMED_ARG_TAG: u32 = 0xC000_0000;
+const FMT_NAMED_LEN_BITS: u32 = 11;
+const FMT_NAMED_OFF_MAX: usize = 1 << (30 - FMT_NAMED_LEN_BITS);
 
 /// Nested map that rejects duplicate JSON keys at both category and leaf levels.
 struct StrictCatalog(BTreeMap<String, BTreeMap<String, String>>);
@@ -97,10 +101,16 @@ impl<'de> Deserialize<'de> for StrictInner {
     }
 }
 
-/// Parses a positional template matching `substitute_placeholders_into` rules.
-/// Returns `None` if the template has no `{N}` placeholders or cannot be encoded.
-fn compile_positional_template(template: &str) -> Option<Vec<u32>> {
-    if !template.contains('{') || template.len() > 0x7FFF {
+/// Parses a positional (`{N}`) or named (`{name}`) template into compact `u32` ops.
+///
+/// Top 2 bits select the opcode:
+/// - `00`: literal `(rel_off << 16) | len`
+/// - `10`: positional arg `0x8000_0000 | arg_idx`
+/// - `11`: named arg `0xC000_0000 | (name_off << 11) | name_len`
+///
+/// Returns `None` if the template has no encodable placeholders or exceeds limits.
+fn compile_template(template: &str) -> Option<Vec<u32>> {
+    if !template.contains('{') || template.len() > 0x3FFF {
         return None;
     }
     let mut ops: Vec<u32> = Vec::new();
@@ -111,7 +121,7 @@ fn compile_positional_template(template: &str) -> Option<Vec<u32>> {
         }
         let len = end - start;
         if let Some(last) = ops.last_mut()
-            && (*last & FMT_ARG_TAG) == 0
+            && (*last & FMT_TAG_MASK) == 0
         {
             let prev_off = (*last >> 16) as usize;
             let prev_len = (*last & 0xFFFF) as usize;
@@ -142,8 +152,21 @@ fn compile_positional_template(template: &str) -> Option<Vec<u32>> {
             continue;
         }
         let is_ascii_index = !token.is_empty() && token.bytes().all(|b| b.is_ascii_digit());
+        let is_ascii_ident = !token.is_empty()
+            && (token.as_bytes()[0].is_ascii_alphabetic() || token.as_bytes()[0] == b'_')
+            && token
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_');
         if is_ascii_index && let Ok(index) = token.parse::<u16>() {
-            ops.push(FMT_ARG_TAG | u32::from(index));
+            ops.push(FMT_POS_ARG_TAG | u32::from(index));
+            saw_arg = true;
+        } else if is_ascii_ident
+            && after < FMT_NAMED_OFF_MAX
+            && token.len() <= ((1 << FMT_NAMED_LEN_BITS) - 1)
+        {
+            ops.push(
+                FMT_NAMED_ARG_TAG | ((after as u32) << FMT_NAMED_LEN_BITS) | token.len() as u32,
+            );
             saw_arg = true;
         } else {
             push_lit(&mut ops, start, end + 1);
@@ -235,19 +258,23 @@ fn main() {
     // tags so `LocaleId` indices never silently drift from `catalogs.bin`.
     let i18n_src = fs::read_to_string("src/i18n.rs").expect("read src/i18n.rs");
     println!("cargo:rerun-if-changed=src/i18n.rs");
-    if let Some(list) = i18n_src.split("languages! {").nth(1)
-        && let Some(block) = list.split("\n}").next()
-    {
-        let declared_tags: Vec<&str> = block
-            .lines()
-            .filter_map(|line| line.trim().strip_prefix("(\"")?.split('"').next())
-            .collect();
-        let disk_tags: Vec<&str> = catalogs.iter().map(|(tag, _)| tag.as_str()).collect();
-        assert_eq!(
-            declared_tags, disk_tags,
-            "src/i18n.rs LANGUAGES order/set must match sorted locales/*.json files"
-        );
-    }
+    let list = i18n_src
+        .split("languages! {")
+        .nth(1)
+        .expect("src/i18n.rs must contain `languages! {` macro invocation");
+    let block = list
+        .split("\n}")
+        .next()
+        .expect("src/i18n.rs `languages! {` block must terminate with `\\n}`");
+    let declared_tags: Vec<&str> = block
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("(\"")?.split('"').next())
+        .collect();
+    let disk_tags: Vec<&str> = catalogs.iter().map(|(tag, _)| tag.as_str()).collect();
+    assert_eq!(
+        declared_tags, disk_tags,
+        "src/i18n.rs LANGUAGES order/set must match sorted locales/*.json files"
+    );
 
     let default_lang_index = catalogs
         .iter()
@@ -334,12 +361,12 @@ fn main() {
         }
     }
 
-    // Compile positional format templates into deduplicated bytecode instructions.
+    // Compile positional and named format templates into deduplicated bytecode.
     let mut fmt_key_ids: Vec<u16> = Vec::new();
     for (key_id, (full, _)) in canonical_keys.iter().enumerate() {
         let has_compiled = catalogs.iter().any(|(_, flat)| {
             flat.get(full)
-                .is_some_and(|v| compile_positional_template(v).is_some())
+                .is_some_and(|v| compile_template(v).is_some())
         });
         if has_compiled {
             fmt_key_ids.push(u16::try_from(key_id).expect("key_id fits u16"));
@@ -353,7 +380,7 @@ fn main() {
         let full = &canonical_keys[usize::from(key_id)].0;
         for (_, flat) in &catalogs {
             let val = flat.get(full).expect("checked above");
-            if let Some(ops) = compile_positional_template(val) {
+            if let Some(ops) = compile_template(val) {
                 let op_len = ops.len();
                 let op_start = if let Some(&existing) = fmt_dedup.get(&ops) {
                     existing
@@ -396,25 +423,62 @@ fn main() {
         sa.cmp(sb)
     });
 
-    // Pack binary file with 4-byte aligned sections.
+    // Pack binary file with 4-byte aligned sections using checked arithmetic.
     let header_len: usize = 52;
     let entries_pos = header_len;
-    let entries_bytes = packed_entries.len() * 4;
-    let values_blob_pos = entries_pos + entries_bytes;
+    let entries_bytes = packed_entries
+        .len()
+        .checked_mul(4)
+        .expect("entries size overflow");
+    let values_blob_pos = entries_pos
+        .checked_add(entries_bytes)
+        .expect("values_blob_pos overflow");
     let values_blob_len = values_blob.len();
-    let full_keys_pos = (values_blob_pos + values_blob_len + 3) & !3;
-    let full_keys_bytes = full_records.len() * 8;
-    let leaf_keys_pos = full_keys_pos + full_keys_bytes;
-    let leaf_keys_bytes = leaf_records.len() * 8;
-    let keys_blob_pos = leaf_keys_pos + leaf_keys_bytes;
+    let full_keys_pos = values_blob_pos
+        .checked_add(values_blob_len)
+        .and_then(|v| v.checked_add(3))
+        .expect("full_keys_pos overflow")
+        & !3;
+    let full_keys_bytes = full_records
+        .len()
+        .checked_mul(8)
+        .expect("full_keys size overflow");
+    let leaf_keys_pos = full_keys_pos
+        .checked_add(full_keys_bytes)
+        .expect("leaf_keys_pos overflow");
+    let leaf_keys_bytes = leaf_records
+        .len()
+        .checked_mul(8)
+        .expect("leaf_keys size overflow");
+    let keys_blob_pos = leaf_keys_pos
+        .checked_add(leaf_keys_bytes)
+        .expect("keys_blob_pos overflow");
     let keys_blob_len = keys_blob.len();
-    let fmt_key_map_pos = (keys_blob_pos + keys_blob_len + 3) & !3;
-    let fmt_key_map_bytes = fmt_key_ids.len() * 2;
-    let fmt_entries_pos = (fmt_key_map_pos + fmt_key_map_bytes + 3) & !3;
-    let fmt_entries_bytes = fmt_entries.len() * 4;
-    let fmt_ops_pos = fmt_entries_pos + fmt_entries_bytes;
-    let fmt_ops_bytes = fmt_ops.len() * 4;
-    let total_size = fmt_ops_pos + fmt_ops_bytes;
+    let fmt_key_map_pos = keys_blob_pos
+        .checked_add(keys_blob_len)
+        .and_then(|v| v.checked_add(3))
+        .expect("fmt_key_map_pos overflow")
+        & !3;
+    let fmt_key_map_bytes = fmt_key_ids
+        .len()
+        .checked_mul(2)
+        .expect("fmt_key_map size overflow");
+    let fmt_entries_pos = fmt_key_map_pos
+        .checked_add(fmt_key_map_bytes)
+        .and_then(|v| v.checked_add(3))
+        .expect("fmt_entries_pos overflow")
+        & !3;
+    let fmt_entries_bytes = fmt_entries
+        .len()
+        .checked_mul(4)
+        .expect("fmt_entries size overflow");
+    let fmt_ops_pos = fmt_entries_pos
+        .checked_add(fmt_entries_bytes)
+        .expect("fmt_ops_pos overflow");
+    let fmt_ops_bytes = fmt_ops.len().checked_mul(4).expect("fmt_ops size overflow");
+    let total_size = fmt_ops_pos
+        .checked_add(fmt_ops_bytes)
+        .expect("total_size overflow");
 
     let mut bin = Vec::with_capacity(total_size);
     bin.extend_from_slice(b"OTL3");

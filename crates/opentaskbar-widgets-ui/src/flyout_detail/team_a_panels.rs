@@ -2,6 +2,7 @@
 //! and Storage / Disk Cleanup (`storage`), built for 1:1 visual and interactive
 //! parity with the reference HTML gallery using native Direct2D flyout blocks.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -99,10 +100,10 @@ impl StatsFlyoutSession {
 
 /// One process-table percentage cell (`12,4%` / `%12,4` per locale).
 fn format_percent_cell(percent: f32) -> String {
-    loc::t(loc::Key::Percent.args(&[&format_trimmed_decimal(
+    loc::t(loc::Key::Percent.arg(&format_trimmed_decimal(
         f64::from(percent.clamp(0.0, 100.0)),
         1,
-    )]))
+    )))
 }
 
 /// Formats a decimal number with up to `max_decimals` fractional digits,
@@ -310,7 +311,7 @@ impl WidgetRuntime {
         let (series_accent, detail) = match active_tab {
             StatsMetricTab::Cpu => (
                 tones.blue,
-                loc::t(loc::Key::StatsLogicalCores.args(&[&cores.to_string()])),
+                loc::t(loc::Key::StatsLogicalCores.arg(&cores.to_string())),
             ),
             StatsMetricTab::Gpu => (
                 tones.mint,
@@ -335,7 +336,7 @@ impl WidgetRuntime {
             FlyoutBlock::PanelHeader {
                 glyph: 0xE9D9,
                 glyph_color: tones.mint,
-                title: loc::t(loc::Key::WidgetSystemStats).to_owned(),
+                title: Cow::Borrowed(loc::t(loc::Key::WidgetSystemStats)),
                 subtitle: None,
                 action_id: Some(STATS_ACTION_PAUSE),
                 action_glyph: Some(if session.paused { 0xE768 } else { 0xE769 }),
@@ -346,8 +347,8 @@ impl WidgetRuntime {
                 samples,
                 sample_step_secs: 1,
                 accent: series_accent,
-                axis_left: loc::t(loc::Key::StatsAxisSecondsAgo.args(&["60"])),
-                axis_mid: loc::t(loc::Key::StatsAxisSecondsShort.args(&["30"])),
+                axis_left: loc::t(loc::Key::StatsAxisSecondsAgo.arg("60")),
+                axis_mid: loc::t(loc::Key::StatsAxisSecondsShort.arg("30")),
                 axis_right: loc::t(loc::Key::StatsAxisNow).to_owned(),
                 latest_label: loc::t(loc::Key::StatsAxisLatest).to_owned(),
                 ago_fmt: loc::t(loc::Key::StatsAxisSecondsAgo).to_owned(),
@@ -365,14 +366,11 @@ impl WidgetRuntime {
                 || self
                     .last_stats_top
                     .is_some_and(|t| t.elapsed() < Duration::from_secs(10));
-            blocks.push(FlyoutBlock::Note(
-                loc::t(if sampling {
-                    "StatsSamplingProcesses"
-                } else {
-                    "StatsTopProcessesEmpty"
-                })
-                .to_owned(),
-            ));
+            blocks.push(FlyoutBlock::Note(Cow::Borrowed(loc::t(if sampling {
+                "StatsSamplingProcesses"
+            } else {
+                "StatsTopProcessesEmpty"
+            }))));
         } else {
             let mut sorted_top = top;
             let ascending = session.sort_ascending;
@@ -439,7 +437,7 @@ impl WidgetRuntime {
 
         FlyoutSpec {
             atmosphere: None,
-            title: String::new(),
+            title: Cow::Borrowed(""),
             subtitle: None,
             width_dips: TEAM_A_FLYOUT_WIDTH_DIPS,
             blocks,
@@ -467,7 +465,7 @@ impl WidgetRuntime {
             if let Some(amount) = speed.strip_suffix("/s") {
                 format!(
                     "{amount}/{}",
-                    loc::t(loc::Key::StatsAxisSecondsShort.args(&[""])).trim()
+                    loc::t(loc::Key::StatsAxisSecondsShort.arg("")).trim()
                 )
             } else {
                 speed
@@ -480,16 +478,22 @@ impl WidgetRuntime {
         } else {
             net.adapter_name.clone()
         };
+        let [title, download_label, upload_label, connection_label] = loc::t([
+            loc::Key::NetworkUsageTitle,
+            loc::Key::NetworkDownload,
+            loc::Key::NetworkUpload,
+            loc::Key::NetworkConnection,
+        ]);
         FlyoutSpec {
             atmosphere: None,
-            title: String::new(),
+            title: Cow::Borrowed(""),
             subtitle: None,
             width_dips: TEAM_A_FLYOUT_WIDTH_DIPS,
             blocks: vec![
                 FlyoutBlock::PanelHeader {
                     glyph: 0xE968,
                     glyph_color: tones.mint,
-                    title: loc::t(loc::Key::NetworkUsageTitle).to_owned(),
+                    title: Cow::Borrowed(title),
                     subtitle: None,
                     action_id: None,
                     action_glyph: None,
@@ -497,23 +501,23 @@ impl WidgetRuntime {
                 },
                 FlyoutBlock::TrafficSplit {
                     left: TrafficColumn {
-                        label: loc::t(loc::Key::NetworkDownload).to_owned(),
+                        label: download_label.to_owned(),
                         speed: traffic_rate(net.rx_bps),
-                        total: loc::t(loc::Key::NetworkReceivedTotal.args(&[&received_total])),
+                        total: loc::t(loc::Key::NetworkReceivedTotal.arg(&received_total)),
                         samples: down_series,
                         accent: tones.blue,
                     },
                     right: TrafficColumn {
-                        label: loc::t(loc::Key::NetworkUpload).to_owned(),
+                        label: upload_label.to_owned(),
                         speed: traffic_rate(net.tx_bps),
-                        total: loc::t(loc::Key::NetworkSentTotal.args(&[&sent_total])),
+                        total: loc::t(loc::Key::NetworkSentTotal.arg(&sent_total)),
                         samples: up_series,
                         accent: tones.mint,
                     },
                 },
                 FlyoutBlock::Spacer(12.0),
                 FlyoutBlock::StatRow {
-                    label: loc::t(loc::Key::NetworkConnection).to_owned(),
+                    label: Cow::Borrowed(connection_label),
                     value: connection,
                 },
             ],
@@ -749,7 +753,7 @@ pub fn build_storage_gallery_spec(state: &StorageFlyoutState, is_dark: bool) -> 
     let mut blocks = vec![FlyoutBlock::PanelHeader {
         glyph: 0xE7B8,
         glyph_color: tones.mint,
-        title: loc::t(loc::Key::StoragePanelTitle).to_owned(),
+        title: Cow::Borrowed(loc::t(loc::Key::StoragePanelTitle)),
         subtitle: None,
         action_id: None,
         action_glyph: None,
@@ -757,9 +761,9 @@ pub fn build_storage_gallery_spec(state: &StorageFlyoutState, is_dark: bool) -> 
     }];
 
     if state.drives.is_empty() {
-        blocks.push(FlyoutBlock::Note(
-            loc::t(loc::Key::StorageNoFixedDrives).to_owned(),
-        ));
+        blocks.push(FlyoutBlock::Note(Cow::Borrowed(loc::t(
+            loc::Key::StorageNoFixedDrives,
+        ))));
     } else {
         for (idx, d) in state.drives.iter().take(6).enumerate() {
             let letter = d.letter.to_ascii_uppercase();
@@ -779,7 +783,7 @@ pub fn build_storage_gallery_spec(state: &StorageFlyoutState, is_dark: bool) -> 
                 id: Some(STORAGE_DRIVE_BASE + idx as u32),
                 letter: format!("{letter}:"),
                 media_type: state.media_types.get(&letter).cloned(),
-                free_text: loc::t(loc::Key::StorageFreeSpace.args(&[&format_storage_gb(free_gb)])),
+                free_text: loc::t(loc::Key::StorageFreeSpace.arg(&format_storage_gb(free_gb))),
                 used_ratio,
                 reclaimable_ratio,
                 used_tone: storage_used_tone(&pal, utilization),
@@ -791,14 +795,16 @@ pub fn build_storage_gallery_spec(state: &StorageFlyoutState, is_dark: bool) -> 
                 ),
                 reclaimable_text: (reclaim_bytes > 0).then(|| {
                     loc::t(
-                        loc::Key::StorageCleanableSpace
-                            .args(&[&format_cleanup_bytes(reclaim_bytes)]),
+                        loc::Key::StorageCleanableSpace.arg(&format_cleanup_bytes(reclaim_bytes)),
                     )
                 }),
             });
         }
         if state.drives.len() > 6 {
-            blocks.push(FlyoutBlock::Note(format!("+{}", state.drives.len() - 6)));
+            blocks.push(FlyoutBlock::Note(Cow::Owned(format!(
+                "+{}",
+                state.drives.len() - 6
+            ))));
         }
     }
 
@@ -832,9 +838,9 @@ pub fn build_storage_gallery_spec(state: &StorageFlyoutState, is_dark: bool) -> 
                     drive_label,
                     multiple: state.drives.len() > 1,
                 });
-                blocks.push(FlyoutBlock::Note(
-                    loc::t(loc::Key::StorageScanning).to_owned(),
-                ));
+                blocks.push(FlyoutBlock::Note(Cow::Borrowed(loc::t(
+                    loc::Key::StorageScanning,
+                ))));
             }
             StorageCleanupPhase::Checklist => {
                 blocks.push(FlyoutBlock::DriveSelectorRow {
@@ -845,9 +851,9 @@ pub fn build_storage_gallery_spec(state: &StorageFlyoutState, is_dark: bool) -> 
                 });
                 let categories = state.active_categories();
                 if categories.is_empty() {
-                    blocks.push(FlyoutBlock::Note(
-                        loc::t(loc::Key::StorageCleanupEmpty).to_owned(),
-                    ));
+                    blocks.push(FlyoutBlock::Note(Cow::Borrowed(loc::t(
+                        loc::Key::StorageCleanupEmpty,
+                    ))));
                 } else {
                     for (idx, cat) in categories.iter().enumerate() {
                         blocks.push(FlyoutBlock::CleanupCheckbox {
@@ -861,8 +867,7 @@ pub fn build_storage_gallery_spec(state: &StorageFlyoutState, is_dark: bool) -> 
                     let selected_bytes = state.selected_bytes();
                     let label = if selected_bytes > 0 {
                         loc::t(
-                            loc::Key::StorageCleanAmount
-                                .args(&[&format_cleanup_bytes(selected_bytes)]),
+                            loc::Key::StorageCleanAmount.arg(&format_cleanup_bytes(selected_bytes)),
                         )
                     } else {
                         loc::t(loc::Key::StorageCleanSelected).to_owned()
@@ -884,10 +889,10 @@ pub fn build_storage_gallery_spec(state: &StorageFlyoutState, is_dark: bool) -> 
                     .filter(|cat| state.checked.contains(&cat.kind))
                     .map(|cat| loc::t(cat.kind.label_key()))
                     .collect();
-                blocks.push(FlyoutBlock::SectionHeading(loc::t(
+                blocks.push(FlyoutBlock::SectionHeading(Cow::Owned(loc::t(
                     loc::Key::StorageConfirmTitle.args(&[&amount, &drive_label]),
-                )));
-                blocks.push(FlyoutBlock::Note(names.join(", ")));
+                ))));
+                blocks.push(FlyoutBlock::Note(Cow::Owned(names.join(", "))));
                 blocks.push(FlyoutBlock::Spacer(4.0));
                 blocks.push(FlyoutBlock::ButtonBar(vec![
                     FlyoutButton::new(STORAGE_CANCEL_CONFIRM, loc::t(loc::Key::Cancel), false),
@@ -900,9 +905,9 @@ pub fn build_storage_gallery_spec(state: &StorageFlyoutState, is_dark: bool) -> 
                 ]));
             }
             StorageCleanupPhase::Cleaning => {
-                blocks.push(FlyoutBlock::Note(
-                    loc::t(loc::Key::StorageCleaning).to_owned(),
-                ));
+                blocks.push(FlyoutBlock::Note(Cow::Borrowed(loc::t(
+                    loc::Key::StorageCleaning,
+                ))));
             }
             StorageCleanupPhase::Done {
                 drive,
@@ -911,13 +916,13 @@ pub fn build_storage_gallery_spec(state: &StorageFlyoutState, is_dark: bool) -> 
             } => {
                 let drive_str = format!("{drive}:");
                 let freed_str = format_cleanup_bytes(*freed_bytes);
-                blocks.push(FlyoutBlock::SectionHeading(loc::t(
+                blocks.push(FlyoutBlock::SectionHeading(Cow::Owned(loc::t(
                     loc::Key::StorageFreedStatus.args(&[&drive_str, &freed_str]),
-                )));
+                ))));
                 if *skipped_files > 0 {
-                    blocks.push(FlyoutBlock::Note(loc::t(
-                        loc::Key::StorageSkippedFilesNote.args(&[&skipped_files.to_string()]),
-                    )));
+                    blocks.push(FlyoutBlock::Note(Cow::Owned(loc::t(
+                        loc::Key::StorageSkippedFilesNote.arg(&skipped_files.to_string()),
+                    ))));
                 }
                 blocks.push(FlyoutBlock::Spacer(4.0));
                 blocks.push(FlyoutBlock::ButtonBar(vec![
@@ -931,7 +936,7 @@ pub fn build_storage_gallery_spec(state: &StorageFlyoutState, is_dark: bool) -> 
 
     FlyoutSpec {
         atmosphere: None,
-        title: String::new(),
+        title: Cow::Borrowed(""),
         subtitle: None,
         width_dips: TEAM_A_FLYOUT_WIDTH_DIPS,
         blocks,

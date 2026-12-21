@@ -296,7 +296,7 @@ impl SettingsView {
             .into_iter()
             .map(|minutes| {
                 (
-                    loc::t(loc::Key::MinutesShort.args(&[&minutes.to_string()])),
+                    loc::t(loc::Key::MinutesShort.arg(&minutes.to_string())),
                     minutes,
                 )
             })

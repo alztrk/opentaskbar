@@ -1064,7 +1064,7 @@ fn grid_keeps_the_actions_while_loading_unavailable_or_empty() {
         let spec = build_tray_flyout_spec(TrayView::Grid, snapshot, &state, &[]);
         assert_eq!(
             spec.blocks.first(),
-            Some(&FlyoutBlock::Note(loc::t(key).to_owned()))
+            Some(&FlyoutBlock::Note(Cow::Borrowed(loc::t(key))))
         );
         assert_eq!(button_ids(&spec), [MANAGE_APPS_ID, WINDOWS_TRAY_ID]);
     }

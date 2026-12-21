@@ -976,6 +976,7 @@ pub(crate) struct PlainInputSpec {
     pub(crate) placeholder: String,
     pub(crate) password: bool,
     pub(crate) theme: plainui::theme::Theme,
+    pub(crate) paragraph_direction: plainui::text::text_engine::ParagraphDirection,
 }
 
 impl PlainInputSpec {
@@ -983,11 +984,13 @@ impl PlainInputSpec {
         placeholder: &str,
         password: bool,
         theme: plainui::theme::Theme,
+        paragraph_direction: plainui::text::text_engine::ParagraphDirection,
     ) -> PlainInputSpec {
         PlainInputSpec {
             placeholder: placeholder.to_owned(),
             password,
             theme,
+            paragraph_direction,
         }
     }
 }
@@ -1823,7 +1826,7 @@ impl SettingsView {
         let provider_name = widgets::telemetry::ai_provider_meta(wid)
             .map_or(wid, |meta| meta.name)
             .to_owned();
-        let title = loc::t(loc::Key::AiUsageLocalConsentTitle.args(&[&provider_name]));
+        let title = loc::t(loc::Key::AiUsageLocalConsentTitle.arg(&provider_name));
         let message = loc::t(loc::Key::AiUsageLocalConsentMessage.args(&[
             &provider_name,
             widgets::telemetry::ai_local_credential_source_hint(wid),

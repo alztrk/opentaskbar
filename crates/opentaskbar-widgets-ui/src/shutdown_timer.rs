@@ -109,7 +109,7 @@ impl ShutdownTimer {
     pub fn pending_label(&self, now: Instant, use_24_hour: bool) -> Option<String> {
         match self.current(now) {
             Schedule::At { minute, .. } => Some(loc::t(
-                loc::Key::ShutdownAt.args(&[&time_of_day_text(minute, use_24_hour)]),
+                loc::Key::ShutdownAt.arg(&time_of_day_text(minute, use_24_hour)),
             )),
             Schedule::Elsewhere => Some(loc::t(loc::Key::ShutdownElsewhere).to_owned()),
             Schedule::None => None,
@@ -187,7 +187,7 @@ impl ShutdownTimer {
         let subtitle = match schedule {
             Schedule::None => loc::t(loc::Key::QuickOff).to_owned(),
             Schedule::At { minute, .. } => {
-                loc::t(loc::Key::ShutdownAt.args(&[&time_of_day_text(minute, use_24_hour)]))
+                loc::t(loc::Key::ShutdownAt.arg(&time_of_day_text(minute, use_24_hour)))
             }
             Schedule::Elsewhere => loc::t(loc::Key::ShutdownElsewhere).to_owned(),
         };
@@ -213,16 +213,16 @@ impl ShutdownTimer {
             let minute = self.target(now_seconds / 60);
             blocks.push(FlyoutBlock::TextInput {
                 id: SHUTDOWN_TIME_ID,
-                label: loc::t(loc::Key::ShutdownTime).to_owned(),
+                label: std::borrow::Cow::Borrowed(loc::t(loc::Key::ShutdownTime)),
                 value: time_of_day_text(minute, use_24_hour),
                 numeric: false,
                 password: false,
                 min: 0.0,
                 max: 0.0,
             });
-            blocks.push(FlyoutBlock::Note(loc::t(
-                loc::Key::ShutdownIn.args(&[&duration_text(seconds_until(now_seconds, minute))]),
-            )));
+            blocks.push(FlyoutBlock::Note(std::borrow::Cow::Owned(loc::t(
+                loc::Key::ShutdownIn.arg(&duration_text(seconds_until(now_seconds, minute))),
+            ))));
             blocks.push(FlyoutBlock::ButtonBar(vec![FlyoutButton::new(
                 SCHEDULE_ID,
                 loc::t(loc::Key::ShutdownStart),
@@ -231,12 +231,12 @@ impl ShutdownTimer {
         }
         match self.notice {
             Notice::None => {}
-            Notice::Failed => blocks.push(FlyoutBlock::Note(
-                loc::t(loc::Key::ShutdownFailed).to_owned(),
-            )),
-            Notice::InvalidTime => blocks.push(FlyoutBlock::Note(
-                loc::t(loc::Key::ShutdownTimeInvalid).to_owned(),
-            )),
+            Notice::Failed => blocks.push(FlyoutBlock::Note(std::borrow::Cow::Borrowed(loc::t(
+                loc::Key::ShutdownFailed,
+            )))),
+            Notice::InvalidTime => blocks.push(FlyoutBlock::Note(std::borrow::Cow::Borrowed(
+                loc::t(loc::Key::ShutdownTimeInvalid),
+            ))),
         }
         blocks
     }
@@ -334,7 +334,7 @@ fn seconds_until(now_seconds: u32, minute: u32) -> u32 {
 fn duration_text(seconds: u32) -> String {
     let minutes = seconds.div_ceil(60);
     if minutes < 60 {
-        loc::t(loc::Key::MinutesFormat.args(&[&minutes.to_string()]))
+        loc::t(loc::Key::MinutesFormat.arg(&minutes.to_string()))
     } else {
         loc::t(
             loc::Key::HoursMinutesFormat

@@ -195,7 +195,9 @@ pub fn plural_category_full(locale: &str, i: u64, v: u32, f: u64, e: u32) -> Plu
 /// Internal pluralized lookup helper used by `t(key.count(n))`.
 pub(crate) fn t_plural_culture_internal(culture: &str, base_key: &str, count: i64) -> String {
     let category = plural_category(culture, count);
-    let candidates = [category.suffix(), "Other", "Many", "One"];
+    // Probe bare `base_key` before `"One"` so partial families such as
+    // `StickyNoteCount` (base + One/Two/Few) fall back cleanly for >= 5.
+    let candidates = [category.suffix(), "Other", "Many", "", "One"];
     let mut template: Option<&'static str> = None;
     let mut key_buf = [0u8; 160];
     for suffix in candidates {

@@ -1386,7 +1386,7 @@ pub struct QuickTile {
     pub id: u32,
     pub more_id: Option<u32>,
     pub glyph: u16,
-    pub label: String,
+    pub label: std::borrow::Cow<'static, str>,
     pub active: bool,
 }
 
@@ -1513,7 +1513,7 @@ pub enum FlyoutBlock {
     HeroHeader {
         glyph: u16,
         glyph_color: Rgb,
-        title: String,
+        title: std::borrow::Cow<'static, str>,
         subtitle: Option<String>,
         right_value: Option<String>,
     },
@@ -1609,7 +1609,7 @@ pub enum FlyoutBlock {
     },
     /// `AiUsageWidget.SectionHeader`: title + status dot + right dashboard button.
     StatusHeader {
-        title: String,
+        title: std::borrow::Cow<'static, str>,
         status_label: String,
         status_color: Rgb,
         action_id: Option<u32>,
@@ -1708,7 +1708,7 @@ pub enum FlyoutBlock {
     /// Centered glyph + label (+ optional detail line) empty-state panel.
     EmptyState {
         glyph: u16,
-        label: String,
+        label: std::borrow::Cow<'static, str>,
         detail: Option<String>,
     },
     /// One clipboard-history entry with a kind-specific leading visual and
@@ -1725,7 +1725,7 @@ pub enum FlyoutBlock {
         copied_feedback: bool,
     },
     StatRow {
-        label: String,
+        label: std::borrow::Cow<'static, str>,
         value: String,
     },
     ProgressBar {
@@ -1796,7 +1796,7 @@ pub enum FlyoutBlock {
     /// Full-width action button spanning the entire flyout content width (36 DIP).
     FullWidthButton {
         id: u32,
-        label: String,
+        label: std::borrow::Cow<'static, str>,
         primary: bool,
     },
     /// Centered round icon buttons, like a music player's transport row:
@@ -1818,7 +1818,7 @@ pub enum FlyoutBlock {
     /// Password fields mask their contents while rendering.
     TextInput {
         id: u32,
-        label: String,
+        label: std::borrow::Cow<'static, str>,
         value: String,
         numeric: bool,
         password: bool,
@@ -1890,7 +1890,7 @@ pub enum FlyoutBlock {
     PanelHeader {
         glyph: u16,
         glyph_color: Rgb,
-        title: String,
+        title: std::borrow::Cow<'static, str>,
         subtitle: Option<String>,
         action_id: Option<u32>,
         action_glyph: Option<u16>,
@@ -1951,12 +1951,12 @@ pub enum FlyoutBlock {
         multiple: bool,
     },
     /// Bold section/status heading rendered in primary ink (wraps cleanly across lines).
-    SectionHeading(String),
+    SectionHeading(std::borrow::Cow<'static, str>),
     Separator,
     /// Pure vertical breathing room, in DIP.
     Spacer(f32),
-    Note(String),
-    Paragraph(String),
+    Note(std::borrow::Cow<'static, str>),
+    Paragraph(std::borrow::Cow<'static, str>),
     /// Empty space as tall as this many `GlyphStatRow`s, so a list whose
     /// row count changes keeps the blocks below it in place.
     BlankRows(usize),
@@ -1964,7 +1964,7 @@ pub enum FlyoutBlock {
     /// with an optional inline Retry/Settings action pill.
     StateBanner {
         kind: FlyoutStateKind,
-        title: String,
+        title: std::borrow::Cow<'static, str>,
         detail: Option<String>,
         action_id: Option<u32>,
         action_label: Option<String>,
@@ -2060,7 +2060,7 @@ pub enum FlyoutBlock {
     HeaderBar {
         glyph: u16,
         glyph_color: Rgb,
-        title: String,
+        title: std::borrow::Cow<'static, str>,
         right_text: Option<String>,
         right_text_color: Option<Rgb>,
         action_id: Option<u32>,
@@ -2188,9 +2188,9 @@ pub enum FlyoutBlock {
     PeriodVisual(PeriodVisual),
     /// Two-pair footer strip (left label/value, right label/value).
     PeriodFooter {
-        left_label: String,
+        left_label: std::borrow::Cow<'static, str>,
         left_value: String,
-        right_label: String,
+        right_label: std::borrow::Cow<'static, str>,
         right_value: String,
     },
     /// Local Screen Time dashboard panel with hero total, 7-day mini chart,
@@ -2201,7 +2201,7 @@ pub enum FlyoutBlock {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FlyoutSpec {
     pub atmosphere: Option<crate::atmosphere::SurfaceAtmosphere>,
-    pub title: String,
+    pub title: std::borrow::Cow<'static, str>,
     pub subtitle: Option<String>,
     pub width_dips: f32,
     pub blocks: Vec<FlyoutBlock>,
@@ -2219,7 +2219,7 @@ mod live_tick_tests {
         };
         FlyoutSpec {
             atmosphere: None,
-            title: "Stopwatch".to_owned(),
+            title: std::borrow::Cow::Borrowed("Stopwatch"),
             subtitle: None,
             width_dips: 300.0,
             blocks: vec![
@@ -2290,7 +2290,7 @@ mod live_tick_tests {
     fn clock_and_countdown_keep_the_one_second_cadence() {
         let clock = FlyoutSpec {
             atmosphere: None,
-            title: "Clock".to_owned(),
+            title: std::borrow::Cow::Borrowed("Clock"),
             subtitle: None,
             width_dips: 300.0,
             blocks: vec![FlyoutBlock::Hero {
@@ -2305,7 +2305,7 @@ mod live_tick_tests {
         // A countdown hero shows `mm:ss` (no centiseconds), so it stays slow.
         let countdown = FlyoutSpec {
             atmosphere: None,
-            title: "Countdown".to_owned(),
+            title: std::borrow::Cow::Borrowed("Countdown"),
             subtitle: None,
             width_dips: 300.0,
             blocks: vec![
@@ -2338,12 +2338,34 @@ mod live_tick_tests {
             atmosphere: Some(crate::atmosphere::SurfaceAtmosphere::DayProgress(
                 crate::atmosphere::DayArcPhase::Midday,
             )),
-            title: "Day progress".to_owned(),
+            title: std::borrow::Cow::Borrowed("Day progress"),
             subtitle: None,
             width_dips: 264.0,
             blocks: Vec::new(),
         };
         assert_eq!(live_tick_ms_for_spec(&spec), Some(LIVE_MINUTE_TICK_MS));
         assert_ne!(live_tick_ms_for_spec(&spec), Some(LIVE_TICK_MS));
+    }
+
+    #[test]
+    fn flyout_block_and_option_cow_sizes_stay_bounded() {
+        use std::borrow::Cow;
+        use std::mem::size_of;
+
+        let cow = size_of::<Cow<'static, str>>();
+        let opt_cow = size_of::<Option<Cow<'static, str>>>();
+        let block = size_of::<FlyoutBlock>();
+        assert!(
+            cow <= size_of::<String>(),
+            "Cow<'static, str> grew to {cow} bytes"
+        );
+        assert!(
+            opt_cow <= cow + size_of::<usize>(),
+            "Option<Cow<'static, str>> grew to {opt_cow} bytes (Cow={cow})"
+        );
+        assert!(
+            block <= 320,
+            "FlyoutBlock grew to {block} bytes (Option<Cow>={opt_cow})"
+        );
     }
 }

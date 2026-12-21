@@ -1,5 +1,6 @@
 //! Developer widget polling and presentation shared by all dock monitors.
 use opentaskbar_platform::connectivity::SpawnInherited as _;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -304,10 +305,7 @@ pub fn sample_value(id: &str) -> String {
             } else {
                 412
             };
-            format!(
-                "{count} · {}",
-                loc::t(loc::Key::DeveloperDays.args(&["14"]))
-            )
+            format!("{count} · {}", loc::t(loc::Key::DeveloperDays.arg("14")))
         }
         None => String::new(),
     }
@@ -458,7 +456,7 @@ fn summary(data: &Data) -> String {
         format!(
             "{} · {}",
             count(n),
-            loc::t(loc::Key::DeveloperDays.args(&[&streak.to_string()]))
+            loc::t(loc::Key::DeveloperDays.arg(&streak.to_string()))
         )
     };
     match data {
@@ -559,7 +557,7 @@ fn metrics(data: &Data) -> Vec<(String, String)> {
             metric("DeveloperYear", *year),
             (
                 loc::t(loc::Key::DeveloperStreak).to_owned(),
-                loc::t(loc::Key::DeveloperDays.args(&[&streak.to_string()])),
+                loc::t(loc::Key::DeveloperDays.arg(&streak.to_string())),
             ),
         ],
         Data::GitHubOverview {
@@ -600,7 +598,7 @@ fn metrics(data: &Data) -> Vec<(String, String)> {
             metric("DeveloperSolved", *solved),
             (
                 loc::t(loc::Key::DeveloperStreak).to_owned(),
-                loc::t(loc::Key::DeveloperDays.args(&[&streak.to_string()])),
+                loc::t(loc::Key::DeveloperDays.arg(&streak.to_string())),
             ),
             (
                 loc::t(loc::Key::DeveloperRank).to_owned(),
@@ -689,7 +687,7 @@ pub(crate) fn flyout_with_state(
         };
         blocks.push(FlyoutBlock::StateBanner {
             kind,
-            title: status(error, data.is_some()),
+            title: Cow::Owned(status(error, data.is_some())),
             detail: None,
             action_id: None,
             action_label: None,
@@ -698,7 +696,7 @@ pub(crate) fn flyout_with_state(
     if gallery_panel {
         return FlyoutSpec {
             atmosphere: None,
-            title: String::new(),
+            title: Cow::Borrowed(""),
             subtitle: None,
             width_dips: 360.0,
             blocks,
@@ -706,7 +704,7 @@ pub(crate) fn flyout_with_state(
     }
     FlyoutSpec {
         atmosphere: None,
-        title: widget_name(widget.id()),
+        title: Cow::Owned(widget_name(widget.id())),
         subtitle: data.as_deref().and_then(subtitle),
         width_dips: 360.0,
         blocks,
@@ -742,16 +740,16 @@ pub(crate) fn build_flyout_blocks(
                 ),
             ]));
             blocks.push(FlyoutBlock::StatusHeader {
-                title: loc::t(loc::Key::DeveloperOpenPulls).to_owned(),
+                title: Cow::Borrowed(loc::t(loc::Key::DeveloperOpenPulls)),
                 status_label: open_prs.to_string(),
                 status_color: PR_GREEN,
                 action_id: None,
                 action_label: None,
             });
             if prs.is_empty() {
-                blocks.push(FlyoutBlock::Note(
-                    loc::t(loc::Key::DeveloperNoOpenPrs).to_owned(),
-                ));
+                blocks.push(FlyoutBlock::Note(Cow::Borrowed(loc::t(
+                    loc::Key::DeveloperNoOpenPrs,
+                ))));
             } else {
                 for (i, item) in prs.iter().enumerate() {
                     blocks.push(FlyoutBlock::GlyphActionRow {
@@ -766,16 +764,16 @@ pub(crate) fn build_flyout_blocks(
             }
             blocks.push(FlyoutBlock::Separator);
             blocks.push(FlyoutBlock::StatusHeader {
-                title: loc::t(loc::Key::DeveloperOpenIssues).to_owned(),
+                title: Cow::Borrowed(loc::t(loc::Key::DeveloperOpenIssues)),
                 status_label: open_issues.to_string(),
                 status_color: ISSUE_BLUE,
                 action_id: None,
                 action_label: None,
             });
             if issues.is_empty() {
-                blocks.push(FlyoutBlock::Note(
-                    loc::t(loc::Key::DeveloperNoOpenIssues).to_owned(),
-                ));
+                blocks.push(FlyoutBlock::Note(Cow::Borrowed(loc::t(
+                    loc::Key::DeveloperNoOpenIssues,
+                ))));
             } else {
                 for (i, item) in issues.iter().enumerate() {
                     blocks.push(FlyoutBlock::GlyphActionRow {
@@ -811,7 +809,7 @@ pub(crate) fn build_flyout_blocks(
             blocks.push(FlyoutBlock::HeroHeader {
                 glyph: 0xE735,
                 glyph_color: STAR_GOLD,
-                title: stars.to_string(),
+                title: Cow::Owned(stars.to_string()),
                 subtitle: Some(loc::t(loc::Key::DeveloperTotalStars).to_owned()),
                 right_value: Some(format_delta(selected_growth)),
             });
@@ -840,7 +838,7 @@ pub(crate) fn build_flyout_blocks(
             let period_label = loc::t(state.star_period.label_key());
             let chart_points: Vec<f32> = raw_series.iter().map(|&v| v as f32).collect();
             blocks.push(FlyoutBlock::Chart {
-                label: loc::t(loc::Key::DeveloperStarGrowthPeriod.args(&[period_label])),
+                label: loc::t(loc::Key::DeveloperStarGrowthPeriod.arg(period_label)),
                 series: vec![(loc::t(loc::Key::DeveloperStars).to_owned(), chart_points)],
                 accent: STAR_GOLD,
             });
@@ -873,7 +871,7 @@ pub(crate) fn build_flyout_blocks(
             if !top_repos.is_empty() {
                 blocks.push(FlyoutBlock::Separator);
                 blocks.push(FlyoutBlock::StatusHeader {
-                    title: loc::t(loc::Key::DeveloperTopRepos).to_owned(),
+                    title: Cow::Borrowed(loc::t(loc::Key::DeveloperTopRepos)),
                     status_label: top_repos.len().to_string(),
                     status_color: STAR_GOLD,
                     action_id: None,
@@ -882,8 +880,7 @@ pub(crate) fn build_flyout_blocks(
                 for (i, repo) in top_repos.iter().enumerate() {
                     let sub = (repo.recent_growth > 0).then(|| {
                         loc::t(
-                            loc::Key::DeveloperStarsRecent
-                                .args(&[&format_delta(repo.recent_growth)]),
+                            loc::Key::DeveloperStarsRecent.arg(&format_delta(repo.recent_growth)),
                         )
                     });
                     blocks.push(FlyoutBlock::GlyphActionRow {
@@ -925,15 +922,14 @@ pub(crate) fn build_flyout_blocks(
             blocks.push(gallery(
                 GalleryItem::Spread {
                     left: GalleryText::new(
-                        loc::t(loc::Key::DeveloperLastWeeksCount.args(&[&weeks])),
+                        loc::t(loc::Key::DeveloperLastWeeksCount.arg(&weeks)),
                         14.0,
                         false,
                         GalleryInk::Sub,
                     ),
                     right: Some(GalleryText::new(
                         loc::t(
-                            loc::Key::DeveloperContributionsTotal
-                                .args(&[&flyout_total.to_string()]),
+                            loc::Key::DeveloperContributionsTotal.arg(&flyout_total.to_string()),
                         ),
                         14.0,
                         true,
@@ -966,7 +962,7 @@ pub(crate) fn build_flyout_blocks(
                     0xE945,
                     (0xf5, 0x9e, 0x0b),
                     loc::t(loc::Key::DeveloperStreak).to_owned(),
-                    loc::t(loc::Key::DeveloperDays.args(&[&streak.to_string()])),
+                    loc::t(loc::Key::DeveloperDays.arg(&streak.to_string())),
                 ),
                 (
                     0xE735,
@@ -1021,7 +1017,7 @@ pub(crate) fn build_flyout_blocks(
             blocks.push(FlyoutBlock::HeroHeader {
                 glyph: 0xE9D9,
                 glyph_color: LINEAR_INDIGO,
-                title: format::compact_count(*assigned),
+                title: Cow::Owned(format::compact_count(*assigned)),
                 subtitle: Some(name.clone()),
                 right_value: Some(format!("{started}/{assigned}")),
             });
@@ -1054,7 +1050,7 @@ pub(crate) fn build_flyout_blocks(
             if !issues.is_empty() {
                 blocks.push(FlyoutBlock::Separator);
                 blocks.push(FlyoutBlock::StatusHeader {
-                    title: loc::t(loc::Key::DeveloperAssigned).to_owned(),
+                    title: Cow::Borrowed(loc::t(loc::Key::DeveloperAssigned)),
                     status_label: issues.len().to_string(),
                     status_color: LINEAR_INDIGO,
                     action_id: None,
@@ -1101,7 +1097,7 @@ pub(crate) fn build_flyout_blocks(
             blocks.push(FlyoutBlock::HeroHeader {
                 glyph: 0xE715,
                 glyph_color: RESEND_TEAL,
-                title: format::compact_count(*sent),
+                title: Cow::Owned(format::compact_count(*sent)),
                 subtitle: Some(loc::t(loc::Key::DeveloperSentWeek).to_owned()),
                 right_value: Some(rate.clone()),
             });
@@ -1134,7 +1130,7 @@ pub(crate) fn build_flyout_blocks(
             if !statuses.is_empty() {
                 blocks.push(FlyoutBlock::Separator);
                 blocks.push(FlyoutBlock::StatusHeader {
-                    title: loc::t(loc::Key::DeveloperDeliveryRate).to_owned(),
+                    title: Cow::Borrowed(loc::t(loc::Key::DeveloperDeliveryRate)),
                     status_label: rate,
                     status_color: PUSH_GREEN,
                     action_id: None,
@@ -1174,7 +1170,7 @@ pub(crate) fn build_flyout_blocks(
             blocks.push(FlyoutBlock::HeroHeader {
                 glyph: 0xE81E,
                 glyph_color: SUPABASE_GREEN,
-                title: project_status(project_state),
+                title: Cow::Owned(project_status(project_state)),
                 subtitle: Some(name.clone()),
                 right_value: Some(requests_text.clone()),
             });
@@ -1329,7 +1325,7 @@ pub fn island_chip_from_data(
                     dock_cells, streak, ..
                 }) => (
                     *dock_cells,
-                    loc::t(loc::Key::DeveloperDays.args(&[&streak.to_string()])),
+                    loc::t(loc::Key::DeveloperDays.arg(&streak.to_string())),
                 ),
                 _ => ([0u8; HEATMAP_DOCK_DAYS], placeholder()),
             };
@@ -1574,13 +1570,13 @@ pub fn island_dev_detail_from_data(
             meta: format!(
                 "{} · {}",
                 format::compact_count(*year),
-                loc::t(loc::Key::DeveloperCurrentStreak.args(&[&streak.to_string()]))
+                loc::t(loc::Key::DeveloperCurrentStreak.arg(&streak.to_string()))
             ),
             meta_positive: false,
             body: IslandDevBody::Heatmap {
                 cells: island_cells.clone(),
                 first_day: *island_start_day,
-                summary: loc::t(loc::Key::DeveloperHeatmapRange.args(&["6"])),
+                summary: loc::t(loc::Key::DeveloperHeatmapRange.arg("6")),
                 less_label: loc::t(loc::Key::DeveloperHeatmapLess).to_owned(),
                 more_label: loc::t(loc::Key::DeveloperHeatmapMore).to_owned(),
             },
@@ -1756,7 +1752,7 @@ pub fn island_dev_detail_from_data(
         } => IslandDevDetail {
             icon: IslandDevIcon::LeetCode,
             title: "LeetCode".to_owned(),
-            meta: loc::t(loc::Key::DeveloperDays.args(&[&streak.to_string()])),
+            meta: loc::t(loc::Key::DeveloperDays.arg(&streak.to_string())),
             meta_positive: false,
             body: IslandDevBody::StatGrid {
                 columns: 4,
@@ -1820,7 +1816,7 @@ pub(super) fn island(widget: Widget, settings: &DockSettings) -> super::IslandDe
                 ),
                 (
                     loc::t(loc::Key::DeveloperStreak).to_owned(),
-                    loc::t(loc::Key::DeveloperDays.args(&[&streak.to_string()])),
+                    loc::t(loc::Key::DeveloperDays.arg(&streak.to_string())),
                 ),
                 (
                     loc::t(loc::Key::DeveloperRank).to_owned(),
@@ -2297,7 +2293,7 @@ mod tests {
             act_detail.meta,
             format!(
                 "912 · {}",
-                loc::t(loc::Key::DeveloperCurrentStreak.args(&["14"]))
+                loc::t(loc::Key::DeveloperCurrentStreak.arg("14"))
             )
         );
         assert!(matches!(

@@ -1035,7 +1035,7 @@ impl SettingsView {
                             .unwrap_or_default();
                         map.insert(name.clone(), value);
                         persist_theme_tokens(&mut self.settings, map);
-                        self.token_apply_status = loc::t(loc::Key::BrushTokenSaved.args(&[&name]));
+                        self.token_apply_status = loc::t(loc::Key::BrushTokenSaved.arg(&name));
                         self.sync_settings_glass(window);
                         self.auto_save(cx);
                     }

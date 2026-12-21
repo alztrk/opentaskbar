@@ -659,7 +659,7 @@ impl SettingsView {
                         Some("\u{E916}"),
                         loc::t(
                             loc::Key::WirelessBatteryPollInterval
-                                .args(&[&self.settings.wireless_battery_poll_seconds.to_string()]),
+                                .arg(&self.settings.wireless_battery_poll_seconds.to_string()),
                         ),
                         None,
                         self.enum_dropdown(
@@ -668,10 +668,7 @@ impl SettingsView {
                             [15, 30, 60, 120, 300]
                                 .into_iter()
                                 .map(|secs| {
-                                    (
-                                        loc::t(loc::Key::SecondsValue.args(&[&secs.to_string()])),
-                                        secs,
-                                    )
+                                    (loc::t(loc::Key::SecondsValue.arg(&secs.to_string())), secs)
                                 })
                                 .collect(),
                             self.settings.wireless_battery_poll_seconds,
@@ -687,13 +684,13 @@ impl SettingsView {
                         Some("WirelessBatteryListenOnly"),
                         t,
                         Some("\u{E702}"),
-                        loc::t(loc::Key::WirelessBatteryListenOnly.args(&[loc::t(
+                        loc::t(loc::Key::WirelessBatteryListenOnly.arg(loc::t(
                             if self.settings.wireless_battery_listen_only {
                                 "WirelessBatteryListenOnlyOn"
                             } else {
                                 "WirelessBatteryListenOnlyOff"
                             },
-                        )])),
+                        ))),
                         None,
                         self.bool_switch(
                             "sw-bt-listen-only",
@@ -857,7 +854,7 @@ impl SettingsView {
                         !adaptive_on,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::MediaAdaptiveBackground)]),
+                                .arg(loc::t(loc::Key::MediaAdaptiveBackground)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -900,13 +897,13 @@ impl SettingsView {
                                 (!adaptive_on).then(|| {
                                     loc::t(
                                         loc::Key::DisabledReasonEnableAbove
-                                            .args(&[loc::t(loc::Key::MediaAdaptiveBackground)]),
+                                            .arg(loc::t(loc::Key::MediaAdaptiveBackground)),
                                     )
                                 }),
                                 (!animated_on).then(|| {
                                     loc::t(
                                         loc::Key::DisabledReasonEnableAbove
-                                            .args(&[loc::t(loc::Key::MediaAnimatedGradient)]),
+                                            .arg(loc::t(loc::Key::MediaAnimatedGradient)),
                                     )
                                 }),
                             ]
@@ -957,7 +954,7 @@ impl SettingsView {
                         !adaptive_on,
                         loc::t(
                             loc::Key::DisabledReasonEnableAbove
-                                .args(&[loc::t(loc::Key::MediaAdaptiveBackground)]),
+                                .arg(loc::t(loc::Key::MediaAdaptiveBackground)),
                         ),
                         |enabled, cx| {
                             self.setting_row(
@@ -972,7 +969,7 @@ impl SettingsView {
                                     enabled,
                                     intensity_ratio,
                                     21,
-                                    loc::t(loc::Key::Percent.args(&[&intensity.to_string()])),
+                                    loc::t(loc::Key::Percent.arg(&intensity.to_string())),
                                     |this, i, _, cx| {
                                         if !this.settings.media_adaptive_background_enabled() {
                                             return;
@@ -1002,13 +999,13 @@ impl SettingsView {
                                 (!adaptive_on).then(|| {
                                     loc::t(
                                         loc::Key::DisabledReasonEnableAbove
-                                            .args(&[loc::t(loc::Key::MediaAdaptiveBackground)]),
+                                            .arg(loc::t(loc::Key::MediaAdaptiveBackground)),
                                     )
                                 }),
                                 (!animated_on).then(|| {
                                     loc::t(
                                         loc::Key::DisabledReasonEnableAbove
-                                            .args(&[loc::t(loc::Key::MediaAnimatedGradient)]),
+                                            .arg(loc::t(loc::Key::MediaAnimatedGradient)),
                                     )
                                 }),
                             ]
@@ -1713,7 +1710,7 @@ impl SettingsView {
                                     (
                                         loc::t(
                                             loc::Key::CurrencyRefreshEvery
-                                                .args(&[&minutes.to_string()]),
+                                                .arg(&minutes.to_string()),
                                         ),
                                         minutes,
                                     )
@@ -1766,7 +1763,7 @@ impl SettingsView {
                     }
                 }
                 let watchlist_summary = if watchlist.len() > 2 {
-                    loc::t(loc::Key::CryptoWatchlistSelected.args(&[&watchlist.len().to_string()]))
+                    loc::t(loc::Key::CryptoWatchlistSelected.arg(&watchlist.len().to_string()))
                 } else {
                     watchlist.join(", ")
                 };
@@ -1902,9 +1899,7 @@ impl SettingsView {
                                 .into_iter()
                                 .map(|minutes| {
                                     (
-                                        loc::t(
-                                            loc::Key::MinutesShort.args(&[&minutes.to_string()]),
-                                        ),
+                                        loc::t(loc::Key::MinutesShort.arg(&minutes.to_string())),
                                         minutes,
                                     )
                                 })
@@ -2261,14 +2256,13 @@ impl SettingsView {
             Some("\u{E8C7}"),
             |_, row| {
                 (
-                    loc::t(loc::Key::CurrencyPairNumber.args(&[&(row + 2).to_string()])),
+                    loc::t(loc::Key::CurrencyPairNumber.arg(&(row + 2).to_string())),
                     None,
                 )
             },
             |cx, pair, row| {
                 let (base, quote) = pair;
-                let pair_label =
-                    loc::t(loc::Key::CurrencyPairNumber.args(&[&(row + 2).to_string()]));
+                let pair_label = loc::t(loc::Key::CurrencyPairNumber.arg(&(row + 2).to_string()));
                 let remove_context = format!("{pair_label} ({base}/{quote})");
                 let options_for = |except: &str| {
                     currencies
@@ -2433,7 +2427,7 @@ impl SettingsView {
         let tracked = widgets::telemetry::tracked_world_cities(&self.settings);
         let tracked_ids: Vec<&'static str> = tracked.iter().map(|c| c.id).collect();
         let summary = if tracked.len() > 2 {
-            loc::t(loc::Key::CryptoWatchlistSelected.args(&[&tracked.len().to_string()]))
+            loc::t(loc::Key::CryptoWatchlistSelected.arg(&tracked.len().to_string()))
         } else {
             tracked
                 .iter()

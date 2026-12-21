@@ -59,7 +59,7 @@ impl SettingsView {
                     return None;
                 };
                 Some(loc::t(
-                    loc::Key::HotkeyConflict.args(&[loc::t(other.title_key())]),
+                    loc::Key::HotkeyConflict.arg(loc::t(other.title_key())),
                 ))
             })
         };
@@ -539,7 +539,7 @@ impl SettingsView {
                                 controls = controls.child(
                                     Button::with_id(
                                         "btn-download-update",
-                                        loc::t(loc::Key::UpdateDownload.args(&[&release.version])),
+                                        loc::t(loc::Key::UpdateDownload.arg(&release.version)),
                                     )
                                     .variant(PlainButtonVariant::Secondary)
                                     .size(ButtonSize::Md)
@@ -789,10 +789,10 @@ impl SettingsView {
                                                                 match settings::save_to(
                                                                     &path, &exported,
                                                                 ) {
-                                                                    Ok(()) => loc::t(loc::Key::BackupExported.args(&[path
+                                                                    Ok(()) => loc::t(loc::Key::BackupExported.arg(path
                                                                             .to_string_lossy()
-                                                                            .as_ref()])),
-                                                                    Err(err) => loc::t(loc::Key::BackupExportFailed.args(&[&err.to_string()])),
+                                                                            .as_ref())),
+                                                                    Err(err) => loc::t(loc::Key::BackupExportFailed.arg(&err.to_string())),
                                                                 };
                                                             cx.notify();
                                                         },
@@ -860,22 +860,22 @@ impl SettingsView {
                                                                                 )
                                                                             {
                                                                                 this.backup_status =
-                                                                                    loc::t(loc::Key::BackupImported.args(&[path
+                                                                                    loc::t(loc::Key::BackupImported.arg(path
                                                                                             .to_string_lossy()
-                                                                                            .as_ref()]));
+                                                                                            .as_ref()));
                                                                             } else if let Some(
                                                                                 err,
                                                                             ) = &this.save_error
                                                                             {
                                                                                 this.backup_status =
-                                                                                    loc::t(loc::Key::BackupImportFailed.args(&[err]));
+                                                                                    loc::t(loc::Key::BackupImportFailed.arg(err));
                                                                             }
                                                                             cx.notify();
                                                                         },
                                                                     );
                                                                 }
                                                                 Err(err) => {
-                                                                    this.backup_status = loc::t(loc::Key::BackupImportFailed.args(&[&err.to_string()]));
+                                                                    this.backup_status = loc::t(loc::Key::BackupImportFailed.arg(&err.to_string()));
                                                                 }
                                                             }
                                                             cx.notify();

@@ -44,11 +44,8 @@ impl SettingsView {
         let placeholder = spec.placeholder.clone();
         let password = spec.password;
         let theme = spec.theme.clone();
+        let paragraph_dir = spec.paragraph_direction;
         cx.new(|cx| {
-            let paragraph_dir =
-                plainui::text::text_engine::ParagraphDirection::from_style_direction(
-                    crate::render::style_direction(),
-                );
             let mut input = plainui::components::TextInputState::new(cx)
                 .placeholder(placeholder.clone())
                 .accessible_label(placeholder)
@@ -82,8 +79,9 @@ impl SettingsView {
     /// Shared PlainUI `TextInputState` builder cached on `SettingsView` by `key`.
     /// Syncs programmatic buffer changes (e.g., Clear/Save) into the entity,
     /// mirrors user edits back into `SettingsView`'s `ActiveTextField` buffer,
-    /// and re-applies masking/theme (or rebuilds the entity when the placeholder
-    /// changes) so a reused key or a theme switch never keeps stale presentation.
+    /// and re-applies masking/direction/theme (or rebuilds the entity when the
+    /// placeholder changes) so a reused key or a theme/locale switch never keeps
+    /// stale presentation.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn plain_text_input(
         &self,
@@ -101,7 +99,10 @@ impl SettingsView {
         let key = key.into();
         let mut theme = crate::plainui_theme::from_ui_theme(t, self.resolve_is_dark());
         theme.colors.input = crate::plainui_theme::rgba_u32_to_hsla(t.surface);
-        let spec = PlainInputSpec::new(&placeholder, password, theme);
+        let paragraph_dir = plainui::text::text_engine::ParagraphDirection::from_style_direction(
+            crate::render::style_direction(),
+        );
+        let spec = PlainInputSpec::new(&placeholder, password, theme, paragraph_dir);
         let entity = {
             let mut map = self.plain_inputs.borrow_mut();
             match map.entry(key) {
@@ -122,8 +123,15 @@ impl SettingsView {
                         entity
                     } else {
                         let theme = spec.theme.clone();
+                        let dir_changed =
+                            cached.spec.paragraph_direction != spec.paragraph_direction;
+                        let direction = spec.paragraph_direction;
                         cached.entity.update(cx, |state, cx| {
                             state.set_password(spec.password);
+                            if dir_changed {
+                                state.set_paragraph_direction(direction);
+                                cx.notify();
+                            }
                             state.set_theme(theme, cx);
                         });
                         cached.spec = spec;

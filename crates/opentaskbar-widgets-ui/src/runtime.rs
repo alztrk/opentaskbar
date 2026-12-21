@@ -1095,7 +1095,7 @@ impl WidgetRuntime {
                         let name = if dev.is_live() {
                             dev.name.clone()
                         } else {
-                            loc::t(loc::Key::WirelessBatteryStale.args(&[&dev.name]))
+                            loc::t(loc::Key::WirelessBatteryStale.arg(&dev.name))
                         };
                         (name, dev.percent.min(100) as u8)
                     })

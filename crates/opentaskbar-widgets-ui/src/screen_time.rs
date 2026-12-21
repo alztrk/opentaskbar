@@ -260,7 +260,7 @@ pub fn build_screen_time_flyout(
         .collect();
 
     let avg_text = format_screen_time_duration(avg_secs);
-    let footer = loc::t(loc::Key::ScreenTimeWeeklyFooter.args(&[&avg_text]));
+    let footer = loc::t(loc::Key::ScreenTimeWeeklyFooter.arg(&avg_text));
     let tracking_paused = !tracking_enabled;
     let header_badge = if tracking_paused {
         loc::t(loc::Key::WidgetDetailPaused)
@@ -294,7 +294,7 @@ pub fn build_screen_time_flyout(
 
     FlyoutSpec {
         atmosphere: None,
-        title: String::new(),
+        title: std::borrow::Cow::Borrowed(""),
         subtitle: None,
         width_dips: SCREEN_TIME_FLYOUT_WIDTH_DIPS,
         blocks: vec![FlyoutBlock::ScreenTimePanel(Box::new(panel))],

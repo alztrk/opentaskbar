@@ -179,25 +179,27 @@ pub fn timezone_display_name() -> String {
 }
 
 /// Culture's first day of week, `0 = Sunday .. 6 = Saturday` (`FirstDayOfWeek`).
+///
+/// Queries Windows NLS for the **active OpenTaskbar locale** via `locale_info_native`
+/// (never `LOCALE_USER_DEFAULT`) and caches the result per `locale_generation()` in a
+/// single `AtomicU64` (`(gen << 8) | day`).
 pub fn first_day_of_week() -> u32 {
-    let mut buf = [0u16; 4];
-    let len = unsafe {
-        GetLocaleInfoW(
-            LOCALE_USER_DEFAULT,
-            LOCALE_IFIRSTDAYOFWEEK,
-            buf.as_mut_ptr(),
-            buf.len() as i32,
-        )
-    };
-    if len <= 1 {
-        return 0;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static CACHE: AtomicU64 = AtomicU64::new(0);
+    let locale_gen = u64::from(loc::locale_generation());
+    let cached = CACHE.load(Ordering::Acquire);
+    if cached != 0 && (cached >> 8) == locale_gen {
+        return (cached & 0xFF) as u32;
     }
-    let raw = String::from_utf16_lossy(&buf[..(len - 1) as usize])
-        .trim()
-        .parse::<u32>()
-        .unwrap_or(0);
-    // Win32 reports Monday = 0; .NET DayOfWeek reports Sunday = 0.
-    (raw + 1) % 7
+    let day =
+        opentaskbar_core::l10n_format::locale_info_native(loc::language(), LOCALE_IFIRSTDAYOFWEEK)
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .map_or(0, |raw| {
+                // Win32 reports Monday = 0; .NET DayOfWeek reports Sunday = 0.
+                (raw + 1) % 7
+            });
+    CACHE.store((locale_gen << 8) | u64::from(day), Ordering::Release);
+    day
 }
 
 // PKEY_Device_FriendlyName = {a45c254e-df1c-4efd-8020-67d146a850e0}, pid 14
@@ -918,7 +920,22 @@ pub fn format_date_parts(year: i32, month: u32, day: u32, format: ClockDateForma
         ClockDateFormat::YyyyMmDd => format!("{year:04}-{month:02}-{day:02}"),
         ClockDateFormat::DdMmYyyyDots => format!("{day:02}.{month:02}.{year:04}"),
         ClockDateFormat::System | ClockDateFormat::Unknown => {
-            opentaskbar_core::l10n_format::format_date_numeric(loc::language(), year, month, day)
+            let lang = loc::language();
+            let native = (1..=i32::from(u16::MAX))
+                .contains(&year)
+                .then(|| {
+                    opentaskbar_core::l10n_format::format_date_native(
+                        lang,
+                        year as u16,
+                        month as u16,
+                        day as u16,
+                        false,
+                    )
+                })
+                .flatten();
+            native.unwrap_or_else(|| {
+                opentaskbar_core::l10n_format::format_date_numeric(lang, year, month, day)
+            })
         }
     }
 }
@@ -1141,15 +1158,45 @@ pub struct DriveSpace {
     pub total_gb: f64,
 }
 
-/// Culture-aware fixed-point rendering (comma decimal separator for tr/de/fr/ru/... locales).
+/// Culture-aware fixed-point rendering using the active locale's Windows NLS
+/// decimal separator (`LOCALE_SDECIMAL`), cached per `locale_generation()`.
 pub fn culture_number(value: f64, decimals: usize) -> String {
     let text = format!("{value:.decimals$}");
-    let language = loc::language().to_ascii_lowercase();
-    if language == "en-us" || language == "en-gb" {
+    let sep = cached_decimal_separator();
+    if sep == '.' {
         text
     } else {
-        text.replace('.', ",")
+        text.replace('.', &sep.to_string())
     }
+}
+
+fn cached_decimal_separator() -> char {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    // Packs `(gen << 32) | (scalar as u32)`.
+    static CACHE: AtomicU64 = AtomicU64::new(0);
+    let locale_gen = u64::from(loc::locale_generation());
+    let cached = CACHE.load(Ordering::Acquire);
+    if cached != 0
+        && (cached >> 32) == locale_gen
+        && let Some(ch) = char::from_u32(cached as u32)
+    {
+        return ch;
+    }
+    let ch = opentaskbar_core::l10n_format::locale_info_native(
+        loc::language(),
+        windows::Win32::Globalization::LOCALE_SDECIMAL,
+    )
+    .and_then(|s| s.chars().next())
+    .unwrap_or_else(|| {
+        let language = loc::language();
+        if language.eq_ignore_ascii_case("en-US") || language.eq_ignore_ascii_case("en-GB") {
+            '.'
+        } else {
+            ','
+        }
+    });
+    CACHE.store((locale_gen << 32) | u64::from(ch as u32), Ordering::Release);
+    ch
 }
 
 impl DriveSpace {

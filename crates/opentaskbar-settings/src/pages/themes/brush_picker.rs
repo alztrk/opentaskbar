@@ -898,7 +898,7 @@ impl SettingsView {
                         .justify_center()
                         .text_size(px(12.0))
                         .text_color(rgba(t.text_secondary))
-                        .child(loc::t(loc::Key::Percent.args(&[&alpha_pct.to_string()]))),
+                        .child(loc::t(loc::Key::Percent.arg(&alpha_pct.to_string()))),
                 ),
         );
 

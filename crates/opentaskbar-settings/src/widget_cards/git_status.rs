@@ -1,27 +1,43 @@
 use crate::*;
 
+opentaskbar_core::translation_bundle! {
+    struct GitStatusDrawerStrings {
+        pick_repository: loc::Key::GitStatusPickRepository,
+        choose_repository: loc::Key::GitStatusChooseRepository,
+        repository: loc::Key::GitStatusRepository,
+        repository_desc: loc::Key::GitStatusRepositoryDescription,
+        refresh: loc::Key::GitStatusRefresh,
+        refresh_desc: loc::Key::GitStatusRefreshDescription,
+        show_branch: loc::Key::GitStatusShowBranch,
+        show_branch_desc: loc::Key::GitStatusShowBranchDescription,
+        show_changes: loc::Key::GitStatusShowChanges,
+        show_changes_desc: loc::Key::GitStatusShowChangesDescription,
+    }
+}
+
 impl SettingsView {
     pub(crate) fn render_git_status_drawer(
         &self,
         t: &UiTheme,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let s = loc::t(GitStatusDrawerStrings::BUNDLE);
+        let choose_repository = s.choose_repository;
         let repository_path = self.settings.git_status_repo_path();
         let repository_description = if repository_path.is_empty() {
-            loc::t(loc::Key::GitStatusRepositoryDescription).to_owned()
+            s.repository_desc.to_owned()
         } else {
-            loc::t(loc::Key::GitStatusRepositorySelected.args(&[&repository_path]))
+            loc::t(loc::Key::GitStatusRepositorySelected.arg(&repository_path))
         };
         let repository_button = button(
             "gitstatus-repository-picker",
             t,
-            loc::t(loc::Key::GitStatusPickRepository),
+            s.pick_repository,
             ButtonVariant::Secondary,
-            cx.listener(|_, _, _, cx| {
-                let title = loc::t(loc::Key::GitStatusChooseRepository);
+            cx.listener(move |_, _, _, cx| {
                 run_modal_then(
                     cx,
-                    move || prompt::open_folder(title),
+                    move || prompt::open_folder(choose_repository),
                     |this, selected, cx| {
                         let Some(path) = selected else {
                             return;
@@ -41,7 +57,7 @@ impl SettingsView {
             .into_iter()
             .map(|seconds| {
                 (
-                    loc::t(loc::Key::GitStatusRefreshSecondsOption.args(&[&seconds.to_string()])),
+                    loc::t(loc::Key::GitStatusRefreshSecondsOption.arg(&seconds.to_string())),
                     seconds,
                 )
             })
@@ -52,7 +68,7 @@ impl SettingsView {
                 None,
                 t,
                 Some("\u{E8B7}"),
-                loc::t(loc::Key::GitStatusRepository),
+                s.repository,
                 Some(repository_description.into()),
                 repository_button,
                 SettingRowLayout::Inline,
@@ -62,8 +78,8 @@ impl SettingsView {
                 None,
                 t,
                 Some("\u{E895}"),
-                loc::t(loc::Key::GitStatusRefresh),
-                Some(loc::t(loc::Key::GitStatusRefreshDescription).into()),
+                s.refresh,
+                Some(s.refresh_desc.into()),
                 self.enum_dropdown(
                     "gitstatus-refresh",
                     t,
@@ -82,8 +98,8 @@ impl SettingsView {
                 Some("GitStatusShowBranch"),
                 t,
                 Some("\u{E8A5}"),
-                loc::t(loc::Key::GitStatusShowBranch),
-                Some(loc::t(loc::Key::GitStatusShowBranchDescription).into()),
+                s.show_branch,
+                Some(s.show_branch_desc.into()),
                 self.bool_switch(
                     "gitstatus-show-branch",
                     t,
@@ -103,8 +119,8 @@ impl SettingsView {
                 Some("GitStatusShowChanges"),
                 t,
                 Some("\u{E8A5}"),
-                loc::t(loc::Key::GitStatusShowChanges),
-                Some(loc::t(loc::Key::GitStatusShowChangesDescription).into()),
+                s.show_changes,
+                Some(s.show_changes_desc.into()),
                 self.bool_switch(
                     "gitstatus-show-changes",
                     t,
@@ -127,13 +143,12 @@ impl SettingsView {
         let add_button = button(
             "gitstatus-add-repository",
             t,
-            loc::t(loc::Key::GitStatusPickRepository),
+            s.pick_repository,
             ButtonVariant::Secondary,
-            cx.listener(|_, _, _, cx| {
-                let title = loc::t(loc::Key::GitStatusChooseRepository);
+            cx.listener(move |_, _, _, cx| {
                 run_modal_then(
                     cx,
-                    move || prompt::open_folder(title),
+                    move || prompt::open_folder(choose_repository),
                     |this, selected, cx| {
                         let Some(path) = selected else {
                             return;
@@ -154,8 +169,8 @@ impl SettingsView {
                 None,
                 t,
                 Some("\u{E8B7}"),
-                loc::t(loc::Key::GitStatusRepository),
-                Some(loc::t(loc::Key::GitStatusRepositoryDescription).into()),
+                s.repository,
+                Some(s.repository_desc.into()),
                 add_button,
                 SettingRowLayout::Inline,
             )
@@ -180,8 +195,8 @@ impl SettingsView {
                     None,
                     t,
                     None,
-                    loc::t(loc::Key::GitStatusRepository),
-                    Some(loc::t(loc::Key::GitStatusRepositorySelected.args(&[&extra_path])).into()),
+                    s.repository,
+                    Some(loc::t(loc::Key::GitStatusRepositorySelected.arg(&extra_path)).into()),
                     remove_button,
                     SettingRowLayout::Inline,
                 )

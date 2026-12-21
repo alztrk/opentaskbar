@@ -275,9 +275,9 @@ impl SettingsView {
             DockGapUnit::Pixels | DockGapUnit::Unknown => self.settings.dock_top_gap_pixels,
         };
         let top_gap_label = if self.settings.dock_top_gap_unit == DockGapUnit::Percent {
-            loc::t(loc::Key::Percent.args(&[&top_gap_current.to_string()]))
+            loc::t(loc::Key::Percent.arg(&top_gap_current.to_string()))
         } else {
-            loc::t(loc::Key::PixelsValue.args(&[&top_gap_current.to_string()]))
+            loc::t(loc::Key::PixelsValue.arg(&top_gap_current.to_string()))
         };
         let top_gap_value = self.setting_slider(
             "dock-top-gap-value",
@@ -416,7 +416,7 @@ impl SettingsView {
                     t,
                     (scale_pct - scale_min) as f32 / (scale_steps - 1) as f32,
                     scale_steps,
-                    loc::t(loc::Key::Percent.args(&[&scale_pct.to_string()])),
+                    loc::t(loc::Key::Percent.arg(&scale_pct.to_string())),
                     move |this, i, _, cx| {
                         let next = f64::from(scale_min + i as i32) / 100.0;
                         if (this.settings.dock_scale - next).abs() > 0.001 {
@@ -440,7 +440,7 @@ impl SettingsView {
                     t,
                     (icon_scale_pct - icon_min) as f32 / (icon_steps - 1) as f32,
                     icon_steps,
-                    loc::t(loc::Key::Percent.args(&[&icon_scale_pct.to_string()])),
+                    loc::t(loc::Key::Percent.arg(&icon_scale_pct.to_string())),
                     move |this, i, _, cx| {
                         let next = f64::from(icon_min + i as i32) / 100.0;
                         if (this.settings.dock_icon_scale - next).abs() > 0.001 {
@@ -467,7 +467,7 @@ impl SettingsView {
                     17,
                     loc::t(
                         loc::Key::PixelsValue
-                            .args(&[&self.settings.dock_bottom_gap_pixels.to_string()]),
+                            .arg(&self.settings.dock_bottom_gap_pixels.to_string()),
                     ),
                     |this, i, _, cx| {
                         let next = ((i as i32) * 2).clamp(0, 32);
@@ -493,8 +493,7 @@ impl SettingsView {
                         / layout::CONTENT_EDGE_PAD_MAX_DIPS as f32,
                     (layout::CONTENT_EDGE_PAD_MAX_DIPS / 2 + 1) as usize,
                     loc::t(
-                        loc::Key::PixelsValue
-                            .args(&[&configured_edge_pad(&self.settings).to_string()]),
+                        loc::Key::PixelsValue.arg(&configured_edge_pad(&self.settings).to_string()),
                     ),
                     |this, i, _, cx| {
                         let next = (i as i64 * 2).clamp(0, layout::CONTENT_EDGE_PAD_MAX_DIPS);
@@ -523,9 +522,7 @@ impl SettingsView {
                     (self.settings.dock_icon_padding - MIN_ICON_PADDING) as f32
                         / (MAX_ICON_PADDING - MIN_ICON_PADDING) as f32,
                     (MAX_ICON_PADDING - MIN_ICON_PADDING) as usize + 1,
-                    loc::t(
-                        loc::Key::PixelsValue.args(&[&self.settings.dock_icon_padding.to_string()]),
-                    ),
+                    loc::t(loc::Key::PixelsValue.arg(&self.settings.dock_icon_padding.to_string())),
                     |this, i, _, cx| {
                         let next =
                             (MIN_ICON_PADDING + i as i32).clamp(MIN_ICON_PADDING, MAX_ICON_PADDING);

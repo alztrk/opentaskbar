@@ -18,7 +18,7 @@
 //! switches for component-local [`LocaleCache`] invalidation.
 
 use std::borrow::Cow;
-use std::sync::atomic::{AtomicU16, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 mod generated {
     include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));
@@ -69,7 +69,11 @@ pub const DEFAULT_LANGUAGE: &str = "en-US";
 
 const VALUE_LEN_BITS: u32 = 11;
 const VALUE_LEN_MASK: u32 = (1 << VALUE_LEN_BITS) - 1;
-const FMT_ARG_TAG: u32 = 0x8000_0000;
+const FMT_TAG_MASK: u32 = 0xC000_0000;
+const FMT_POS_ARG_TAG: u32 = 0x8000_0000;
+const FMT_NAMED_ARG_TAG: u32 = 0xC000_0000;
+const FMT_NAMED_LEN_BITS: u32 = 11;
+const FMT_NAMED_LEN_MASK: u32 = (1 << FMT_NAMED_LEN_BITS) - 1;
 
 /// Compact immutable handle for one embedded catalog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -98,15 +102,14 @@ impl LocaleId {
 pub struct LocaleSnapshot {
     locale: LocaleId,
     direction: Direction,
-    generation: u32,
+    generation: u64,
 }
 
 impl LocaleSnapshot {
-    /// Captures the active locale and direction in one atomic load plus generation.
+    /// Captures active locale, direction, and generation in one atomic `Acquire` load.
     #[inline]
     pub fn current() -> Self {
-        let (idx, direction) = current_state();
-        let generation = LOCALE_GENERATION.load(Ordering::Acquire);
+        let (idx, direction, generation) = current_state_full();
         Self {
             locale: LocaleId(idx as u8),
             direction,
@@ -115,6 +118,7 @@ impl LocaleSnapshot {
     }
 
     /// Creates a snapshot targeting an explicit locale tag (falling back to `en-US`).
+    /// `generation == 0` marks an explicit override that must not poison `LocaleCache`.
     #[inline]
     pub fn for_culture(culture: &str) -> Self {
         let idx = resolve_index(culture).unwrap_or(DEFAULT_LOCALE_INDEX);
@@ -136,8 +140,13 @@ impl LocaleSnapshot {
     }
 
     #[inline]
-    pub const fn generation(self) -> u32 {
+    pub const fn generation(self) -> u64 {
         self.generation
+    }
+
+    #[inline]
+    pub const fn is_override(self) -> bool {
+        self.generation == 0
     }
 }
 
@@ -146,7 +155,7 @@ impl LocaleSnapshot {
 /// No global cache or lock is maintained: each component owns its resolved state.
 #[derive(Clone, Debug)]
 pub struct LocaleCache<T> {
-    generation: u32,
+    generation: u64,
     value: Option<T>,
 }
 
@@ -168,7 +177,7 @@ impl<T> LocaleCache<T> {
     /// first access or after a runtime language switch.
     pub fn get_or_update(&mut self, build: impl FnOnce(LocaleSnapshot) -> T) -> &T {
         let snap = LocaleSnapshot::current();
-        if self.value.is_none() || self.generation != snap.generation {
+        if self.value.is_none() || self.generation == 0 || self.generation != snap.generation {
             self.value = Some(build(snap));
             self.generation = snap.generation;
         }
@@ -183,13 +192,51 @@ impl<T> LocaleCache<T> {
     }
 }
 
-/// Monotonic counter incremented whenever the effective UI language changes.
-static LOCALE_GENERATION: AtomicU32 = AtomicU32::new(1);
+/// Unified atomic state packing:
+/// - `[0..8]`   `locale_index: u8`
+/// - `[8..16]`  `is_rtl: u8`
+/// - `[16..64]` `generation: u48` (monotonic, starts at `1`, wraps past `0` -> `1`)
+///
+/// Packing locale, direction, and generation into one `AtomicU64` makes
+/// `LocaleSnapshot::current()` tear-free on all architectures (including ARM64)
+/// and prevents stale `LocaleCache<T>` poisoning across concurrent switches.
+static LOCALE_STATE: AtomicU64 = AtomicU64::new((DEFAULT_LOCALE_INDEX as u64) | (1u64 << 16));
+
+const GEN_MASK: u64 = (1u64 << 48) - 1;
+
+#[inline]
+fn next_generation(prev_gen: u64) -> u64 {
+    let next = (prev_gen.wrapping_add(1)) & GEN_MASK;
+    if next == 0 { 1 } else { next }
+}
+
+#[inline]
+fn pack_state(locale_idx: usize, rtl: bool, generation: u64) -> u64 {
+    (locale_idx as u64 & 0xFF) | (u64::from(rtl) << 8) | ((generation & GEN_MASK) << 16)
+}
+
+#[inline]
+fn current_state_full() -> (usize, Direction, u64) {
+    let raw = LOCALE_STATE.load(Ordering::Acquire);
+    let idx = (raw & 0xFF) as usize;
+    let safe_idx = if idx < LANGUAGES.len() {
+        idx
+    } else {
+        DEFAULT_LOCALE_INDEX
+    };
+    let dir = if ((raw >> 8) & 0xFF) != 0 {
+        Direction::Rtl
+    } else {
+        Direction::Ltr
+    };
+    let generation = (raw >> 16) & GEN_MASK;
+    (safe_idx, dir, generation)
+}
 
 /// Current locale change generation for UI invalidation checks.
 #[inline]
 pub fn locale_generation() -> u32 {
-    LOCALE_GENERATION.load(Ordering::Acquire)
+    ((LOCALE_STATE.load(Ordering::Acquire) >> 16) & GEN_MASK) as u32
 }
 
 /// Embedded immutable catalog table (`catalogs.bin`, magic `OTL3`).
@@ -235,20 +282,55 @@ fn table_header() -> Option<TableHeader> {
     if default_lang_index != DEFAULT_LOCALE_INDEX {
         return None;
     }
+    let bin_len = CATALOG_BIN.len();
+    let num_langs = usize::from(read_u16_le(CATALOG_BIN, 4)?);
+    let num_keys = usize::from(read_u16_le(CATALOG_BIN, 6)?);
+    let entries_pos = read_u32_le(CATALOG_BIN, 8)? as usize;
+    let values_blob_pos = read_u32_le(CATALOG_BIN, 12)? as usize;
+    let values_blob_len = read_u32_le(CATALOG_BIN, 16)? as usize;
+    let full_keys_pos = read_u32_le(CATALOG_BIN, 20)? as usize;
+    let leaf_keys_pos = read_u32_le(CATALOG_BIN, 24)? as usize;
+    let keys_blob_pos = read_u32_le(CATALOG_BIN, 28)? as usize;
+    let keys_blob_len = read_u32_le(CATALOG_BIN, 32)? as usize;
+    let num_fmt_keys = usize::from(read_u16_le(CATALOG_BIN, 36)?);
+    let fmt_key_map_pos = read_u32_le(CATALOG_BIN, 40)? as usize;
+    let fmt_entries_pos = read_u32_le(CATALOG_BIN, 44)? as usize;
+    let fmt_ops_pos = read_u32_le(CATALOG_BIN, 48)? as usize;
+    // Validate section bounds and monotonic ordering against `CATALOG_BIN.len()`.
+    let entries_end = entries_pos.checked_add(num_langs.checked_mul(num_keys)?.checked_mul(4)?)?;
+    let values_end = values_blob_pos.checked_add(values_blob_len)?;
+    let full_end = full_keys_pos.checked_add(num_keys.checked_mul(8)?)?;
+    let leaf_end = leaf_keys_pos.checked_add(num_keys.checked_mul(8)?)?;
+    let keys_end = keys_blob_pos.checked_add(keys_blob_len)?;
+    let fmt_map_end = fmt_key_map_pos.checked_add(num_fmt_keys.checked_mul(2)?)?;
+    let fmt_entries_end =
+        fmt_entries_pos.checked_add(num_fmt_keys.checked_mul(num_langs)?.checked_mul(4)?)?;
+    if entries_pos < 52
+        || entries_end > values_blob_pos
+        || values_end > full_keys_pos
+        || full_end > leaf_keys_pos
+        || leaf_end > keys_blob_pos
+        || keys_end > fmt_key_map_pos
+        || fmt_map_end > fmt_entries_pos
+        || fmt_entries_end > fmt_ops_pos
+        || fmt_ops_pos > bin_len
+    {
+        return None;
+    }
     Some(TableHeader {
-        num_langs: usize::from(read_u16_le(CATALOG_BIN, 4)?),
-        num_keys: usize::from(read_u16_le(CATALOG_BIN, 6)?),
-        entries_pos: read_u32_le(CATALOG_BIN, 8)? as usize,
-        values_blob_pos: read_u32_le(CATALOG_BIN, 12)? as usize,
-        values_blob_len: read_u32_le(CATALOG_BIN, 16)? as usize,
-        full_keys_pos: read_u32_le(CATALOG_BIN, 20)? as usize,
-        leaf_keys_pos: read_u32_le(CATALOG_BIN, 24)? as usize,
-        keys_blob_pos: read_u32_le(CATALOG_BIN, 28)? as usize,
-        keys_blob_len: read_u32_le(CATALOG_BIN, 32)? as usize,
-        num_fmt_keys: usize::from(read_u16_le(CATALOG_BIN, 36)?),
-        fmt_key_map_pos: read_u32_le(CATALOG_BIN, 40)? as usize,
-        fmt_entries_pos: read_u32_le(CATALOG_BIN, 44)? as usize,
-        fmt_ops_pos: read_u32_le(CATALOG_BIN, 48)? as usize,
+        num_langs,
+        num_keys,
+        entries_pos,
+        values_blob_pos,
+        values_blob_len,
+        full_keys_pos,
+        leaf_keys_pos,
+        keys_blob_pos,
+        keys_blob_len,
+        num_fmt_keys,
+        fmt_key_map_pos,
+        fmt_entries_pos,
+        fmt_ops_pos,
     })
 }
 
@@ -289,7 +371,8 @@ fn compiled_fmt_range(locale_idx: usize, key_id: usize) -> Option<(usize, usize,
     let mut fmt_slot = None;
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
-        let k = read_u16_le(CATALOG_BIN, hdr.fmt_key_map_pos + mid * 2)?;
+        let k_pos = hdr.fmt_key_map_pos.checked_add(mid.checked_mul(2)?)?;
+        let k = read_u16_le(CATALOG_BIN, k_pos)?;
         match k.cmp(&target) {
             std::cmp::Ordering::Equal => {
                 fmt_slot = Some(mid);
@@ -301,7 +384,8 @@ fn compiled_fmt_range(locale_idx: usize, key_id: usize) -> Option<(usize, usize,
     }
     let slot = fmt_slot?;
     let idx = slot.checked_mul(hdr.num_langs)?.checked_add(locale_idx)?;
-    let entry = read_u32_le(CATALOG_BIN, hdr.fmt_entries_pos + idx.checked_mul(4)?)?;
+    let entry_pos = hdr.fmt_entries_pos.checked_add(idx.checked_mul(4)?)?;
+    let entry = read_u32_le(CATALOG_BIN, entry_pos)?;
     if entry == 0 {
         return None;
     }
@@ -331,10 +415,20 @@ fn execute_compiled_fmt(
     out.reserve(template.len() + extra);
     let tpl_bytes = template.as_bytes();
     for i in 0..op_len {
-        let Some(op) = read_u32_le(CATALOG_BIN, fmt_ops_pos + (op_start + i) * 4) else {
+        let Some(op_idx) = op_start.checked_add(i) else {
             return false;
         };
-        if (op & FMT_ARG_TAG) != 0 {
+        let Some(op_off) = op_idx.checked_mul(4) else {
+            return false;
+        };
+        let Some(op_pos) = fmt_ops_pos.checked_add(op_off) else {
+            return false;
+        };
+        let Some(op) = read_u32_le(CATALOG_BIN, op_pos) else {
+            return false;
+        };
+        let tag = op & FMT_TAG_MASK;
+        if tag == FMT_POS_ARG_TAG {
             let arg_idx = (op & 0xFFFF) as usize;
             if let Some(value) = args.get(arg_idx) {
                 push_interp_arg(out, value, isolate);
@@ -357,11 +451,113 @@ fn execute_compiled_fmt(
                 }
                 out.push('}');
             }
+        } else if tag == FMT_NAMED_ARG_TAG {
+            let name_off = ((op & !FMT_TAG_MASK) >> FMT_NAMED_LEN_BITS) as usize;
+            let name_len = (op & FMT_NAMED_LEN_MASK) as usize;
+            let Some(name_end) = name_off.checked_add(name_len) else {
+                return false;
+            };
+            let Some(name_slice) = tpl_bytes
+                .get(name_off..name_end)
+                .and_then(|b| std::str::from_utf8(b).ok())
+            else {
+                return false;
+            };
+            out.push('{');
+            out.push_str(name_slice);
+            out.push('}');
         } else {
             let rel_off = (op >> 16) as usize;
             let len = (op & 0xFFFF) as usize;
+            let Some(end) = rel_off.checked_add(len) else {
+                return false;
+            };
             let Some(slice) = tpl_bytes
-                .get(rel_off..rel_off.saturating_add(len))
+                .get(rel_off..end)
+                .and_then(|b| std::str::from_utf8(b).ok())
+            else {
+                return false;
+            };
+            out.push_str(slice);
+        }
+    }
+    true
+}
+
+/// Executes compiled `OTL3` named bytecode directly into `out` (zero parsing, zero HashMap).
+fn execute_compiled_named_fmt(
+    out: &mut String,
+    template: &str,
+    fmt_ops_pos: usize,
+    op_start: usize,
+    op_len: usize,
+    args: &[(&str, &str)],
+    isolate: bool,
+) -> bool {
+    let extra: usize = args
+        .iter()
+        .map(|(_, v)| v.len() + if isolate { 6 } else { 0 })
+        .sum();
+    out.reserve(template.len() + extra);
+    let tpl_bytes = template.as_bytes();
+    for i in 0..op_len {
+        let Some(op_idx) = op_start.checked_add(i) else {
+            return false;
+        };
+        let Some(op_off) = op_idx.checked_mul(4) else {
+            return false;
+        };
+        let Some(op_pos) = fmt_ops_pos.checked_add(op_off) else {
+            return false;
+        };
+        let Some(op) = read_u32_le(CATALOG_BIN, op_pos) else {
+            return false;
+        };
+        let tag = op & FMT_TAG_MASK;
+        if tag == FMT_NAMED_ARG_TAG {
+            let name_off = ((op & !FMT_TAG_MASK) >> FMT_NAMED_LEN_BITS) as usize;
+            let name_len = (op & FMT_NAMED_LEN_MASK) as usize;
+            let Some(name_end) = name_off.checked_add(name_len) else {
+                return false;
+            };
+            let Some(name_bytes) = tpl_bytes.get(name_off..name_end) else {
+                return false;
+            };
+            if let Some((_, value)) = args.iter().find(|(k, _)| k.as_bytes() == name_bytes) {
+                push_interp_arg(out, value, isolate);
+            } else if let Ok(name_str) = std::str::from_utf8(name_bytes) {
+                out.push('{');
+                out.push_str(name_str);
+                out.push('}');
+            } else {
+                return false;
+            }
+        } else if tag == FMT_POS_ARG_TAG {
+            let arg_idx = (op & 0xFFFF) as usize;
+            let mut n = arg_idx;
+            let mut buf = [0u8; 20];
+            let mut pos = buf.len();
+            loop {
+                pos -= 1;
+                buf[pos] = b'0' + (n % 10) as u8;
+                n /= 10;
+                if n == 0 {
+                    break;
+                }
+            }
+            out.push('{');
+            if let Ok(digits) = std::str::from_utf8(&buf[pos..]) {
+                out.push_str(digits);
+            }
+            out.push('}');
+        } else {
+            let rel_off = (op >> 16) as usize;
+            let len = (op & 0xFFFF) as usize;
+            let Some(end) = rel_off.checked_add(len) else {
+                return false;
+            };
+            let Some(slice) = tpl_bytes
+                .get(rel_off..end)
                 .and_then(|b| std::str::from_utf8(b).ok())
             else {
                 return false;
@@ -383,10 +579,10 @@ fn find_key_in_table(
     let mut hi = count;
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
-        let rec = table_pos + mid * 8;
+        let rec = table_pos.checked_add(mid.checked_mul(8)?)?;
         let off = read_u32_le(CATALOG_BIN, rec)? as usize;
-        let len = usize::from(read_u16_le(CATALOG_BIN, rec + 4)?);
-        let id = usize::from(read_u16_le(CATALOG_BIN, rec + 6)?);
+        let len = usize::from(read_u16_le(CATALOG_BIN, rec.checked_add(4)?)?);
+        let id = usize::from(read_u16_le(CATALOG_BIN, rec.checked_add(6)?)?);
         let name = keys_blob.get(off..off.checked_add(len)?)?;
         match name.cmp(query) {
             std::cmp::Ordering::Equal => return Some(id),
@@ -400,7 +596,8 @@ fn find_key_in_table(
 /// Zero-allocation lookup of either `"category.Key"` or legacy flat `"Key"`.
 fn resolve_key_id(key: &str) -> Option<usize> {
     let hdr = table_header()?;
-    let keys_blob = CATALOG_BIN.get(hdr.keys_blob_pos..hdr.keys_blob_pos + hdr.keys_blob_len)?;
+    let keys_end = hdr.keys_blob_pos.checked_add(hdr.keys_blob_len)?;
+    let keys_blob = CATALOG_BIN.get(hdr.keys_blob_pos..keys_end)?;
     let query = key.as_bytes();
     if key.contains('.') {
         find_key_in_table(hdr.full_keys_pos, hdr.num_keys, keys_blob, query)
@@ -505,29 +702,10 @@ fn is_rtl_strong(ch: char) -> bool {
     )
 }
 
-/// Single atomic word packing `(locale_index: u8) | ((is_rtl: u8) << 8)`.
-static CURRENT_STATE: AtomicU16 = AtomicU16::new(DEFAULT_LOCALE_INDEX as u16);
-
-#[inline]
-fn pack_state(locale_idx: usize, rtl: bool) -> u16 {
-    (locale_idx as u16 & 0x00FF) | (u16::from(rtl) << 8)
-}
-
 #[inline]
 fn current_state() -> (usize, Direction) {
-    let raw = CURRENT_STATE.load(Ordering::Relaxed);
-    let idx = (raw & 0x00FF) as usize;
-    let safe_idx = if idx < LANGUAGES.len() {
-        idx
-    } else {
-        DEFAULT_LOCALE_INDEX
-    };
-    let dir = if (raw >> 8) != 0 {
-        Direction::Rtl
-    } else {
-        Direction::Ltr
-    };
-    (safe_idx, dir)
+    let (idx, dir, _) = current_state_full();
+    (idx, dir)
 }
 
 #[inline]
@@ -645,21 +823,31 @@ pub fn set_language(culture: &str) -> bool {
     let Some(idx) = resolve_index(culture) else {
         return false;
     };
-    let rtl = Direction::from_locale(LANGUAGES[idx].0).is_rtl();
-    let next = pack_state(idx, rtl);
-    if CURRENT_STATE.swap(next, Ordering::Relaxed) != next {
-        LOCALE_GENERATION.fetch_add(1, Ordering::Release);
-    }
+    set_language_index(idx);
     true
+}
+
+fn set_language_index(idx: usize) {
+    let rtl = Direction::from_locale(LANGUAGES[idx].0).is_rtl();
+    let target_low = pack_state(idx, rtl, 0) & 0xFFFF;
+    let mut current = LOCALE_STATE.load(Ordering::Acquire);
+    loop {
+        if (current & 0xFFFF) == target_low {
+            return;
+        }
+        let next_gen = next_generation((current >> 16) & GEN_MASK);
+        let next = pack_state(idx, rtl, next_gen);
+        match LOCALE_STATE.compare_exchange_weak(current, next, Ordering::AcqRel, Ordering::Acquire)
+        {
+            Ok(_) => return,
+            Err(observed) => current = observed,
+        }
+    }
 }
 
 pub fn init(culture: Option<&str>) {
     if let Some(idx) = culture.and_then(resolve_index) {
-        let rtl = Direction::from_locale(LANGUAGES[idx].0).is_rtl();
-        let next = pack_state(idx, rtl);
-        if CURRENT_STATE.swap(next, Ordering::Relaxed) != next {
-            LOCALE_GENERATION.fetch_add(1, Ordering::Release);
-        }
+        set_language_index(idx);
         return;
     }
     let system = system_language();
@@ -1143,11 +1331,25 @@ impl<'a> NamedQuery<'a, '_> {
         let snap = self
             .locale
             .map_or_else(LocaleSnapshot::current, LocaleSnapshot::for_culture);
-        let template = match self.key {
-            QueryKey::Typed(key) => lookup_by_id(snap.locale, key.id()),
-            QueryKey::Dynamic(key) => lookup_str_snap(snap, key),
+        let (key_id, template) = match self.key {
+            QueryKey::Typed(key) => (Some(key.id()), lookup_by_id(snap.locale, key.id())),
+            QueryKey::Dynamic(key) => (resolve_key_id(key), lookup_str_snap(snap, key)),
         };
         let isolate = snap.direction.is_rtl() || contains_rtl_strong(self.pair.1);
+        if let Some(id) = key_id
+            && let Some((ops_pos, op_start, op_len)) = compiled_fmt_range(snap.locale.index(), id)
+            && execute_compiled_named_fmt(
+                out,
+                template,
+                ops_pos,
+                op_start,
+                op_len,
+                &[self.pair],
+                isolate,
+            )
+        {
+            return;
+        }
         substitute_named_into(out, template, &[self.pair], isolate);
     }
 }
@@ -1158,12 +1360,26 @@ impl TranslationQuery for NamedQuery<'_, '_> {
     #[inline]
     fn resolve(self, snap: LocaleSnapshot) -> String {
         let snap = self.locale.map_or(snap, LocaleSnapshot::for_culture);
-        let template = match self.key {
-            QueryKey::Typed(key) => lookup_by_id(snap.locale, key.id()),
-            QueryKey::Dynamic(key) => lookup_str_snap(snap, key),
+        let (key_id, template) = match self.key {
+            QueryKey::Typed(key) => (Some(key.id()), lookup_by_id(snap.locale, key.id())),
+            QueryKey::Dynamic(key) => (resolve_key_id(key), lookup_str_snap(snap, key)),
         };
         let isolate = snap.direction.is_rtl() || contains_rtl_strong(self.pair.1);
         let mut out = String::new();
+        if let Some(id) = key_id
+            && let Some((ops_pos, op_start, op_len)) = compiled_fmt_range(snap.locale.index(), id)
+            && execute_compiled_named_fmt(
+                &mut out,
+                template,
+                ops_pos,
+                op_start,
+                op_len,
+                &[self.pair],
+                isolate,
+            )
+        {
+            return out;
+        }
         substitute_named_into(&mut out, template, &[self.pair], isolate);
         out
     }
@@ -1208,12 +1424,13 @@ impl TranslationQuery for PluralQuery<'_> {
 /// Returns the `leaf` key name for `key_id` (used only by typed plural base keys).
 fn key_name(key_id: usize) -> Option<&'static str> {
     let hdr = table_header()?;
-    let keys_blob = CATALOG_BIN.get(hdr.keys_blob_pos..hdr.keys_blob_pos + hdr.keys_blob_len)?;
+    let keys_end = hdr.keys_blob_pos.checked_add(hdr.keys_blob_len)?;
+    let keys_blob = CATALOG_BIN.get(hdr.keys_blob_pos..keys_end)?;
     for i in 0..hdr.num_keys {
-        let rec = hdr.leaf_keys_pos + i * 8;
-        if usize::from(read_u16_le(CATALOG_BIN, rec + 6)?) == key_id {
+        let rec = hdr.leaf_keys_pos.checked_add(i.checked_mul(8)?)?;
+        if usize::from(read_u16_le(CATALOG_BIN, rec.checked_add(6)?)?) == key_id {
             let off = read_u32_le(CATALOG_BIN, rec)? as usize;
-            let len = usize::from(read_u16_le(CATALOG_BIN, rec + 4)?);
+            let len = usize::from(read_u16_le(CATALOG_BIN, rec.checked_add(4)?)?);
             return keys_blob
                 .get(off..off.checked_add(len)?)
                 .and_then(|b| std::str::from_utf8(b).ok());
@@ -1468,21 +1685,33 @@ pub fn keys(culture: &str) -> Vec<String> {
     let Some(hdr) = table_header() else {
         return Vec::new();
     };
-    let Some(keys_blob) = CATALOG_BIN.get(hdr.keys_blob_pos..hdr.keys_blob_pos + hdr.keys_blob_len)
-    else {
+    let Some(keys_end) = hdr.keys_blob_pos.checked_add(hdr.keys_blob_len) else {
+        return Vec::new();
+    };
+    let Some(keys_blob) = CATALOG_BIN.get(hdr.keys_blob_pos..keys_end) else {
         return Vec::new();
     };
     let mut out = Vec::with_capacity(hdr.num_keys);
     for i in 0..hdr.num_keys {
-        let rec = hdr.full_keys_pos + i * 8;
+        let Some(rec) = i
+            .checked_mul(8)
+            .and_then(|o| hdr.full_keys_pos.checked_add(o))
+        else {
+            break;
+        };
+        let Some(len_pos) = rec.checked_add(4) else {
+            break;
+        };
         let (Some(off), Some(len)) = (
             read_u32_le(CATALOG_BIN, rec),
-            read_u16_le(CATALOG_BIN, rec + 4),
+            read_u16_le(CATALOG_BIN, len_pos),
         ) else {
             break;
         };
         let start = off as usize;
-        let end = start.saturating_add(usize::from(len));
+        let Some(end) = start.checked_add(usize::from(len)) else {
+            continue;
+        };
         if let Some(name) = keys_blob
             .get(start..end)
             .and_then(|b| std::str::from_utf8(b).ok())

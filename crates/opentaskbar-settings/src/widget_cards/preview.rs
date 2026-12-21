@@ -431,7 +431,7 @@ fn with_preview_fixtures(
                     }
                     "gitstatus" => {
                         "main".clone_into(primary);
-                        *secondary = Some(loc::t(loc::Key::GitStatusChangedFiles.args(&["3"])));
+                        *secondary = Some(loc::t(loc::Key::GitStatusChangedFiles.arg("3")));
                     }
                     _ => {
                         let _ = icon;
@@ -774,7 +774,7 @@ fn with_preview_fixtures(
             *period = Some(opentaskbar_widgets::telemetry::PrayerPeriod::Asr);
             loc::t(loc::Key::PrayerMaghrib).clone_into(next_name);
             "17:41".clone_into(next_time);
-            *countdown = Some(loc::t(loc::Key::PrayerRemaining.args(&["42"])));
+            *countdown = Some(loc::t(loc::Key::PrayerRemaining.arg("42")));
             "Ankara".clone_into(city);
             *status = None;
         }

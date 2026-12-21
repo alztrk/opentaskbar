@@ -486,7 +486,7 @@ impl SettingsView {
                             t,
                             (self.settings.glass_blur_sigma.clamp(0.0, 36.0) as f32) / 36.0,
                             37,
-                            loc::t(loc::Key::PixelsValue.args(&[&blur_px.to_string()])),
+                            loc::t(loc::Key::PixelsValue.arg(&blur_px.to_string())),
                             |this, i, win, cx| {
                                 let next = (i as f64).clamp(0.0, 36.0);
                                 if (this.settings.glass_blur_sigma - next).abs() > 0.01 {
@@ -510,7 +510,7 @@ impl SettingsView {
                             t,
                             ((self.settings.glass_saturation.clamp(0.8, 2.0) as f32) - 0.8) / 1.2,
                             31,
-                            loc::t(loc::Key::Percent.args(&[&sat_pct.to_string()])),
+                            loc::t(loc::Key::Percent.arg(&sat_pct.to_string())),
                             |this, i, win, cx| {
                                 let next = (0.80 + (i as f64) * 0.04).clamp(0.80, 2.0);
                                 if (this.settings.glass_saturation - next).abs() > 0.001 {
@@ -535,7 +535,7 @@ impl SettingsView {
                             t,
                             self.settings.glass_edge_glow.clamp(0.0, 1.0) as f32,
                             26,
-                            loc::t(loc::Key::Percent.args(&[&edge_pct.to_string()])),
+                            loc::t(loc::Key::Percent.arg(&edge_pct.to_string())),
                             |this, i, win, cx| {
                                 let next = ((i as f64) * 0.04).clamp(0.0, 1.0);
                                 if (this.settings.glass_edge_glow - next).abs() > 0.001 {
@@ -559,7 +559,7 @@ impl SettingsView {
                             t,
                             self.settings.glass_readability.clamp(0.0, 1.0) as f32,
                             21,
-                            loc::t(loc::Key::Percent.args(&[&readability_pct.to_string()])),
+                            loc::t(loc::Key::Percent.arg(&readability_pct.to_string())),
                             |this, i, win, cx| {
                                 let next = ((i as f64) * 0.05).clamp(0.0, 1.0);
                                 if (this.settings.glass_readability - next).abs() > 0.001 {
@@ -605,7 +605,7 @@ impl SettingsView {
                             t,
                             self.settings.glass_noise.clamp(0.0, 1.0) as f32,
                             21,
-                            loc::t(loc::Key::Percent.args(&[&noise_pct.to_string()])),
+                            loc::t(loc::Key::Percent.arg(&noise_pct.to_string())),
                             |this, i, win, cx| {
                                 let next = (i as f64 * 0.05).clamp(0.0, 1.0);
                                 if (this.settings.glass_noise - next).abs() > 0.001 {
@@ -946,7 +946,7 @@ impl SettingsView {
             );
             let radius_label = self.settings.dock_corner_radius.map_or_else(
                 || loc::t(loc::Key::Automatic).to_owned(),
-                |r| loc::t(loc::Key::PixelsValue.args(&[&r.to_string()])),
+                |r| loc::t(loc::Key::PixelsValue.arg(&r.to_string())),
             );
             let icon_container_dd = self.enum_dropdown_win(
                 "themes-icon-container",
@@ -1037,7 +1037,7 @@ impl SettingsView {
                                 enabled,
                                 island_gap as f32 / 64.0,
                                 65,
-                                loc::t(loc::Key::PixelsValue.args(&[&island_gap.to_string()])),
+                                loc::t(loc::Key::PixelsValue.arg(&island_gap.to_string())),
                                 |this, i, win, cx| {
                                     let next = (i as i32).clamp(0, 64);
                                     if this.settings.island_gap_dips != next {
@@ -1130,9 +1130,7 @@ impl SettingsView {
                                 enabled,
                                 self.settings.icon_container_opacity.clamp(0.0, 1.0) as f32,
                                 21,
-                                loc::t(
-                                    loc::Key::OpacityPercent.args(&[&container_pct.to_string()]),
-                                ),
+                                loc::t(loc::Key::OpacityPercent.arg(&container_pct.to_string())),
                                 |this, i, win, cx| {
                                     let next = (i as f64 * 0.05).clamp(0.0, 1.0);
                                     if (this.settings.icon_container_opacity - next).abs() > 0.001 {
@@ -1312,10 +1310,10 @@ impl SettingsView {
                         format!(
                             "{} · {}",
                             loc::t(loc::Key::WirelessBatteryAlertOff),
-                            loc::t(loc::Key::Percent.args(&["0"]))
+                            loc::t(loc::Key::Percent.arg("0"))
                         )
                     } else {
-                        loc::t(loc::Key::Percent.args(&[&value.to_string()]))
+                        loc::t(loc::Key::Percent.arg(&value.to_string()))
                     };
                     (label, value)
                 })
@@ -1352,9 +1350,8 @@ impl SettingsView {
                             (self.settings.ui_font_size - 9.0) / 15.0,
                             16,
                             loc::t(
-                                loc::Key::PixelsValue.args(&[&(self.settings.ui_font_size.round()
-                                    as i32)
-                                    .to_string()]),
+                                loc::Key::PixelsValue
+                                    .arg(&(self.settings.ui_font_size.round() as i32).to_string()),
                             ),
                             |this, i, _, cx| {
                                 let next = (9.0 + i as f32).clamp(9.0, 24.0);
@@ -1423,7 +1420,7 @@ impl SettingsView {
                                 !self.settings.burn_in_shift_enabled,
                                 loc::t(
                                     loc::Key::DisabledReasonEnableAbove
-                                        .args(&[loc::t(loc::Key::BurnInShift)]),
+                                        .arg(loc::t(loc::Key::BurnInShift)),
                                 ),
                                 |enabled, cx| {
                                     self.setting_row(
@@ -1440,7 +1437,7 @@ impl SettingsView {
                                             116,
                                             loc::t(
                                                 loc::Key::MinutesShort
-                                                    .args(&[&shift_minutes.to_string()]),
+                                                    .arg(&shift_minutes.to_string()),
                                             ),
                                             |this, i, _, cx| {
                                                 let next = (5 + i as i32).clamp(5, 120);
@@ -1481,7 +1478,7 @@ impl SettingsView {
                                 !self.settings.oled_auto_trigger_enabled,
                                 loc::t(
                                     loc::Key::DisabledReasonEnableAbove
-                                        .args(&[loc::t(loc::Key::OledAutoTrigger)]),
+                                        .arg(loc::t(loc::Key::OledAutoTrigger)),
                                 ),
                                 |enabled, cx| {
                                     self.setting_row(

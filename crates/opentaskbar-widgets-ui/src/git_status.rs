@@ -81,7 +81,7 @@ pub fn git_status_chip_text(
         details.push(if changed_files == 0 {
             loc::t(loc::Key::GitStatusClean).to_owned()
         } else {
-            loc::t(loc::Key::GitStatusChangedFiles.args(&[&changed_files.to_string()]))
+            loc::t(loc::Key::GitStatusChangedFiles.arg(&changed_files.to_string()))
         });
     }
     if display.stale {
@@ -193,7 +193,7 @@ impl WidgetRuntime {
         let tones = crate::flyout_detail::gallery_tones(is_dark);
         let status_summary = match display.changed_files {
             Some(0) => loc::t(loc::Key::GitStatusClean).to_owned(),
-            Some(count) => loc::t(loc::Key::GitStatusChangedFiles.args(&[&count.to_string()])),
+            Some(count) => loc::t(loc::Key::GitStatusChangedFiles.arg(&count.to_string())),
             None => loc::t(display.state_key).to_owned(),
         };
         let status_ink = match display.changed_files {
@@ -265,7 +265,7 @@ impl WidgetRuntime {
             };
             blocks.push(FlyoutBlock::StateBanner {
                 kind,
-                title: loc::t(display.state_key).to_owned(),
+                title: std::borrow::Cow::Borrowed(loc::t(display.state_key)),
                 detail: None,
                 action_id: (kind == flyout::FlyoutStateKind::Error).then_some(2),
                 action_label: (kind == flyout::FlyoutStateKind::Error)
@@ -274,7 +274,7 @@ impl WidgetRuntime {
         } else if display.stale {
             blocks.push(FlyoutBlock::StateBanner {
                 kind: flyout::FlyoutStateKind::Stale,
-                title: loc::t(loc::Key::FlyoutDelayedData).to_owned(),
+                title: std::borrow::Cow::Borrowed(loc::t(loc::Key::FlyoutDelayedData)),
                 detail: Some(loc::t(display.state_key).to_owned()),
                 action_id: Some(2),
                 action_label: Some(loc::t(loc::Key::FlyoutRetry).to_owned()),

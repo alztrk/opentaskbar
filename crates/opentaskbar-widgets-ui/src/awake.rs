@@ -347,8 +347,8 @@ pub fn duration_label(minutes: u64) -> String {
     }
     let (hours, mins) = (minutes / 60, minutes % 60);
     match (hours, mins) {
-        (0, m) => loc::t(loc::Key::AwakeMinutesShort.args(&[&m.to_string()])),
-        (h, 0) => loc::t(loc::Key::AwakeHoursShort.args(&[&h.to_string()])),
+        (0, m) => loc::t(loc::Key::AwakeMinutesShort.arg(&m.to_string())),
+        (h, 0) => loc::t(loc::Key::AwakeHoursShort.arg(&h.to_string())),
         (h, m) => loc::t(loc::Key::AwakeHoursMinutesShort.args(&[&h.to_string(), &m.to_string()])),
     }
 }
@@ -382,8 +382,7 @@ pub fn status_badge(snapshot: &AwakeSnapshot) -> String {
         CaffeineMood::Off => loc::t(loc::Key::AwakeStatusSleeping).to_owned(),
         CaffeineMood::ActiveIndefinite => loc::t(loc::Key::AwakeStatusIndefinite).to_owned(),
         CaffeineMood::ActiveTimed => loc::t(
-            loc::Key::AwakeStatusActive
-                .args(&[&countdown_clock(snapshot.remaining_secs.unwrap_or(0))]),
+            loc::Key::AwakeStatusActive.arg(&countdown_clock(snapshot.remaining_secs.unwrap_or(0))),
         ),
     }
 }
@@ -494,8 +493,8 @@ pub fn build_awake_flyout(snapshot: &AwakeSnapshot, menu_open: bool, is_dark: bo
 fn option_label(minutes: u32) -> String {
     match (minutes / 60, minutes % 60) {
         (0, 0) => loc::t(loc::Key::AwakeIndefiniteShort).to_owned(),
-        (0, m) => loc::t(loc::Key::AwakeOptionMinutes.args(&[&m.to_string()])),
-        (h, 0) => loc::t(loc::Key::AwakeOptionHours.args(&[&h.to_string()])),
+        (0, m) => loc::t(loc::Key::AwakeOptionMinutes.arg(&m.to_string())),
+        (h, 0) => loc::t(loc::Key::AwakeOptionHours.arg(&h.to_string())),
         _ => duration_label(u64::from(minutes)),
     }
 }

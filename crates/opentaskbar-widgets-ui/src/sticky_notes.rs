@@ -3,6 +3,7 @@
 //! recently changed note; its flyout lists, adds, edits and deletes notes, ticks
 //! items off and reorders them by dragging.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 
 use opentaskbar_core::i18n::{self as loc, StrTranslationExt as _};
@@ -553,14 +554,14 @@ impl NotesPanel {
                 blocks.push(FlyoutBlock::HeroHeader {
                     glyph: NOTE_GLYPH,
                     glyph_color: pal.warning,
-                    title: loc::t(loc::Key::WidgetStickyNotes).to_owned(),
+                    title: Cow::Borrowed(loc::t(loc::Key::WidgetStickyNotes)),
                     subtitle: Some(count_text(book.notes().len())),
                     right_value: None,
                 });
                 if book.notes().is_empty() {
-                    blocks.push(FlyoutBlock::Note(
-                        loc::t(loc::Key::StickyNotesEmpty).to_owned(),
-                    ));
+                    blocks.push(FlyoutBlock::Note(Cow::Borrowed(loc::t(
+                        loc::Key::StickyNotesEmpty,
+                    ))));
                 }
                 for (index, note) in book.notes().iter().rev().enumerate() {
                     let open: Vec<&str> = note
@@ -593,8 +594,8 @@ impl NotesPanel {
                     glyph: NOTE_GLYPH,
                     glyph_color: pal.warning,
                     title: note.map_or_else(
-                        || loc::t(loc::Key::StickyNoteNew).to_owned(),
-                        |n| n.title.clone(),
+                        || Cow::Borrowed(loc::t(loc::Key::StickyNoteNew)),
+                        |n| Cow::Owned(n.title.clone()),
                     ),
                     subtitle: note.filter(|n| !n.items.is_empty()).map(|n| {
                         loc::t(
@@ -629,7 +630,7 @@ impl NotesPanel {
                 };
                 blocks.push(FlyoutBlock::TextInput {
                     id: INPUT_ID,
-                    label: label.to_owned(),
+                    label: Cow::Borrowed(label),
                     value,
                     numeric: false,
                     password: false,
@@ -657,18 +658,18 @@ impl NotesPanel {
             }
         }
         let notice = self.notice.map(|notice| match notice {
-            PanelNotice::TooManyNotes => {
-                loc::t(loc::Key::StickyNotesFull.args(&[&MAX_NOTES.to_string()]))
-            }
-            PanelNotice::TooManyItems => {
-                loc::t(loc::Key::StickyNoteLinesFull.args(&[&MAX_ITEMS.to_string()]))
-            }
-            PanelNotice::SaveFailed => loc::t(loc::Key::StickyNotesSaveFailed).to_owned(),
+            PanelNotice::TooManyNotes => Cow::Owned(loc::t(
+                loc::Key::StickyNotesFull.arg(&MAX_NOTES.to_string()),
+            )),
+            PanelNotice::TooManyItems => Cow::Owned(loc::t(
+                loc::Key::StickyNoteLinesFull.arg(&MAX_ITEMS.to_string()),
+            )),
+            PanelNotice::SaveFailed => Cow::Borrowed(loc::t(loc::Key::StickyNotesSaveFailed)),
         });
         blocks.extend(notice.map(FlyoutBlock::Note));
         FlyoutSpec {
             atmosphere: None,
-            title: String::new(),
+            title: Cow::Borrowed(""),
             subtitle: None,
             width_dips: 300.0,
             blocks,
@@ -682,22 +683,7 @@ pub fn count_text(count: usize) -> String {
         return loc::t(loc::Key::StickyNotesNone).to_owned();
     }
     let culture = loc::language();
-    let category = opentaskbar_core::l10n_format::plural_category(culture, count as i64);
-    if category == opentaskbar_core::l10n_format::PluralCategory::One {
-        return loc::t(loc::Key::StickyNoteCountOne).to_owned();
-    }
-    let count_str = opentaskbar_core::l10n_format::format_integer(culture, count as i64);
-    let candidate = format!("StickyNoteCount{}", category.suffix());
-    let resolved = loc::t(candidate.as_str().locale(culture).args(&[&count_str]));
-    if resolved != candidate {
-        resolved
-    } else {
-        loc::t(
-            loc::Key::StickyNoteCount
-                .locale(culture)
-                .args(&[&count_str]),
-        )
-    }
+    loc::t("StickyNoteCount".locale(culture).count(count as i64))
 }
 
 /// The chip's first line: the latest note's title, shortened.

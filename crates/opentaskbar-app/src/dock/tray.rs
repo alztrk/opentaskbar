@@ -8,9 +8,10 @@
 #![allow(clippy::let_underscore_untyped)]
 #![allow(clippy::map_unwrap_or)]
 
-use opentaskbar_core::i18n as loc;
+use opentaskbar_core::i18n::{self as loc, StrTranslationExt as _};
 use opentaskbar_core::settings::DockSettings;
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
@@ -2274,7 +2275,13 @@ fn build_row_fallback_entries(
     can_terminate: bool,
     pinned: bool,
 ) -> Vec<MenuEntry> {
-    let mut entries = vec![MenuEntry::item(1, MenuIcon::Play, loc::t(loc::Key::Open))];
+    let pin_key = if pinned {
+        loc::Key::UnpinTrayIcon
+    } else {
+        loc::Key::PinApplication
+    };
+    let [open_label, pin_label] = loc::t([loc::Key::Open, pin_key]);
+    let mut entries = vec![MenuEntry::item(1, MenuIcon::Play, open_label)];
     if has_window {
         entries.push(MenuEntry::item(
             3,
@@ -2290,11 +2297,6 @@ fn build_row_fallback_entries(
         ));
     }
     entries.push(MenuEntry::Separator);
-    let pin_label = if pinned {
-        loc::t(loc::Key::UnpinTrayIcon)
-    } else {
-        loc::t(loc::Key::PinApplication)
-    };
     entries.push(MenuEntry::item(2, MenuIcon::Pin, pin_label));
     entries
 }
@@ -2995,10 +2997,10 @@ fn begin_stop(
 
 fn stop_status_note(status: &StopStatus) -> Option<String> {
     if let Some(name) = status.running.as_deref() {
-        return Some(loc::t(loc::Key::TrayStopping.args(&[name])));
+        return Some(loc::t(loc::Key::TrayStopping.arg(name)));
     }
     status.last.as_ref().map(|(name, outcome)| match outcome {
-        StopOutcome::Stopped => loc::t(loc::Key::TrayStopSucceeded.args(&[name])),
+        StopOutcome::Stopped => loc::t(loc::Key::TrayStopSucceeded.arg(name)),
         StopOutcome::Restarted(pid) => {
             loc::t(loc::Key::TrayStopRestarted.args(&[name, &pid.to_string()]))
         }
@@ -3034,7 +3036,8 @@ fn build_live_tray_spec(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(note) = stop_status_note(&status) {
         let index = usize::from(!spec.blocks.is_empty());
-        spec.blocks.insert(index, FlyoutBlock::Note(note));
+        spec.blocks
+            .insert(index, FlyoutBlock::Note(Cow::Owned(note)));
     }
     spec
 }
@@ -3128,15 +3131,12 @@ fn tray_grid_cells(
 }
 
 fn tray_note(snapshot: Option<&TrayFlyoutSnapshot>, state: &TrayDiscoveryState) -> FlyoutBlock {
-    FlyoutBlock::Note(
-        loc::t(match state {
-            _ if snapshot.is_some() => "TrayEmpty",
-            TrayDiscoveryState::Loading => "QuickLoading",
-            TrayDiscoveryState::Failed => "SystemDataUnavailable",
-            TrayDiscoveryState::Ready(_) => "TrayEmpty",
-        })
-        .to_owned(),
-    )
+    FlyoutBlock::Note(Cow::Borrowed(loc::t(match state {
+        _ if snapshot.is_some() => loc::Key::TrayEmpty,
+        TrayDiscoveryState::Loading => loc::Key::QuickLoading,
+        TrayDiscoveryState::Failed => loc::Key::SystemDataUnavailable,
+        TrayDiscoveryState::Ready(_) => loc::Key::TrayEmpty,
+    })))
 }
 
 fn build_tray_flyout_spec(
@@ -3168,7 +3168,7 @@ fn build_tray_grid_spec(
     ));
     FlyoutSpec {
         atmosphere: None,
-        title: String::new(),
+        title: Cow::Borrowed(""),
         subtitle: None,
         width_dips: 336.0,
         blocks,
@@ -3199,10 +3199,21 @@ fn build_tray_list_spec(
     state: &TrayDiscoveryState,
     pinned_paths: &[String],
 ) -> FlyoutSpec {
+    let [
+        show_grid_label,
+        task_manager_label,
+        windows_tray_label,
+        tray_apps_label,
+    ] = loc::t([
+        loc::Key::TrayShowIconGrid,
+        loc::Key::TaskManager,
+        loc::Key::WindowsTray,
+        loc::Key::TrayApps,
+    ]);
     let mut blocks = vec![FlyoutBlock::HeaderAction {
         id: SHOW_GRID_ID,
         glyph: 0xF0E2,
-        label: loc::t(loc::Key::TrayShowIconGrid).to_owned(),
+        label: show_grid_label.to_owned(),
     }];
     let live_icons = live_tray::cached_snapshot();
     let apps = snapshot.map_or(&[][..], |snapshot| snapshot.apps.as_slice());
@@ -3236,23 +3247,19 @@ fn build_tray_list_spec(
         blocks.push(tray_note(None, state));
     }
     if snapshot.is_some_and(|snapshot| snapshot.rows.is_empty()) {
-        blocks.push(FlyoutBlock::Note(loc::t(loc::Key::TrayEmpty).to_owned()));
+        blocks.push(FlyoutBlock::Note(Cow::Borrowed(loc::t(
+            loc::Key::TrayEmpty,
+        ))));
     }
     blocks.push(FlyoutBlock::Separator);
     blocks.push(FlyoutBlock::ButtonBar(vec![
-        FlyoutButton::new(TASK_MANAGER_ID, loc::t(loc::Key::TaskManager), false).with_glyph(0xE9D9),
-        FlyoutButton::new(WINDOWS_TRAY_ID, loc::t(loc::Key::WindowsTray), false).with_glyph(0xE712),
+        FlyoutButton::new(TASK_MANAGER_ID, task_manager_label, false).with_glyph(0xE9D9),
+        FlyoutButton::new(WINDOWS_TRAY_ID, windows_tray_label, false).with_glyph(0xE712),
     ]));
-    let subtitle = snapshot.map(|_| {
-        if apps.len() == 1 {
-            loc::t(loc::Key::TrayAppsRunningOne).to_owned()
-        } else {
-            loc::t(loc::Key::TrayAppsRunningMany.args(&[&apps.len().to_string()]))
-        }
-    });
+    let subtitle = snapshot.map(|_| loc::t("TrayAppsRunning".count(apps.len() as i64)));
     FlyoutSpec {
         atmosphere: None,
-        title: loc::t(loc::Key::TrayApps).to_owned(),
+        title: Cow::Borrowed(tray_apps_label),
         subtitle,
         width_dips: 336.0,
         blocks,

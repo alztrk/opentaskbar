@@ -7,6 +7,7 @@
     clippy::single_match_else
 )]
 use crate::*;
+use opentaskbar_core::i18n::StrTranslationExt as _;
 use opentaskbar_ui::atmosphere::SkyTime;
 
 pub const STOPWATCH_MIN_WIDTH_DIPS: f32 = 110.0;
@@ -235,7 +236,7 @@ pub fn twitch_single_channel<'a>(
 
 /// Formats a localized compact follower readout (e.g. `4.8M followers`).
 pub fn format_twitch_followers(followers: u64) -> String {
-    loc::t(loc::Key::TwitchFollowers.args(&[&telemetry::format_twitch_count(followers)]))
+    loc::t(loc::Key::TwitchFollowers.arg(&telemetry::format_twitch_count(followers)))
 }
 
 /// Primary compact label shown on the Twitch dock chip and Dynamic Island headline:
@@ -312,7 +313,7 @@ impl WidgetRuntime {
             if changed == 0 {
                 loc::t(loc::Key::GitStatusClean).to_owned()
             } else {
-                loc::t(loc::Key::GitStatusChangedFiles.args(&[&changed.to_string()]))
+                loc::t(loc::Key::GitStatusChangedFiles.arg(&changed.to_string()))
             }
         });
         WidgetChipSpec::IslandDevPill {
@@ -805,7 +806,7 @@ impl WidgetRuntime {
             }
             "dayprogress" => {
                 let (day, _, _, left) = day_progress_metrics();
-                let left_suffix = loc::t(loc::Key::WidgetDurationHour.args(&[&left.to_string()]));
+                let left_suffix = loc::t(loc::Key::WidgetDurationHour.arg(&left.to_string()));
                 WidgetChipSpec::DayProgress {
                     ratio: day,
                     percent: day_progress_percent_text(day),
@@ -832,8 +833,7 @@ impl WidgetRuntime {
                         detail.year_remaining_days(),
                     ),
                 };
-                let left_suffix =
-                    loc::t(loc::Key::WidgetDurationDay.args(&[&left_days.to_string()]));
+                let left_suffix = loc::t(loc::Key::WidgetDurationDay.arg(&left_days.to_string()));
                 WidgetChipSpec::DayProgress {
                     ratio,
                     percent: day_progress_percent_text(ratio),
@@ -1234,7 +1234,7 @@ impl WidgetRuntime {
                 let remaining_label = if remaining_count == 0 {
                     loc::t(loc::Key::TodoAllClear).to_owned()
                 } else {
-                    loc::t(loc::Key::TodoRemainingCount.args(&[&remaining_count.to_string()]))
+                    loc::t(loc::Key::TodoRemainingCount.arg(&remaining_count.to_string()))
                 };
                 WidgetChipSpec::Todo {
                     active_task,
@@ -1258,10 +1258,8 @@ impl WidgetRuntime {
                         let count = entries.len();
                         let count_label = if count == 0 {
                             loc::t(loc::Key::FileDropEmpty).to_owned()
-                        } else if count == 1 {
-                            loc::t(loc::Key::FileDropCountOne.args(&[&count.to_string()]))
                         } else {
-                            loc::t(loc::Key::FileDropCountMany.args(&[&count.to_string()]))
+                            loc::t("FileDropCount".count(count as i64))
                         };
                         let mut exts: Vec<String> = Vec::new();
                         for entry in &entries {
@@ -1671,7 +1669,7 @@ impl WidgetRuntime {
                     let cache = self.weather_cache_for_widget(id, settings);
                     return weather_tooltip(&cache, settings).unwrap_or_else(|| {
                         let city = settings.weather_city_for_widget(id).unwrap_or_default();
-                        loc::t(loc::Key::WeatherTooltip.args(&[&city]))
+                        loc::t(loc::Key::WeatherTooltip.arg(&city))
                     });
                 }
                 "prayer" => {
@@ -1734,20 +1732,19 @@ impl WidgetRuntime {
             // picker chevron, then Night light and the full-flyout chevron.
             "quicksettings" => match sub {
                 Some(0) => loc::t(
-                    loc::Key::RadioWifiStatus
-                        .args(&[&radio_label(self.wifi_on, self.radio_loading)]),
+                    loc::Key::RadioWifiStatus.arg(&radio_label(self.wifi_on, self.radio_loading)),
                 ),
                 Some(1) => loc::t(loc::Key::QuickAvailableNetworks).to_owned(),
                 Some(2) => loc::t(
                     loc::Key::RadioBluetoothStatus
-                        .args(&[&radio_label(self.bluetooth_on, self.radio_loading)]),
+                        .arg(&radio_label(self.bluetooth_on, self.radio_loading)),
                 ),
                 Some(3) => loc::t(loc::Key::BluetoothDevices).to_owned(),
-                Some(4) => loc::t(loc::Key::NightLightStatus.args(&[if self.night_light_on {
+                Some(4) => loc::t(loc::Key::NightLightStatus.arg(if self.night_light_on {
                     loc::t(loc::Key::QuickOn)
                 } else {
                     loc::t(loc::Key::QuickOff)
-                }])),
+                })),
                 Some(5) => loc::t(loc::Key::QuickSettingsPanel).to_owned(),
                 _ => loc::t(loc::Key::WidgetQuickSettings).to_owned(),
             },
@@ -1783,7 +1780,7 @@ impl WidgetRuntime {
                 let dev = telemetry::default_audio_device_name(false)
                     .unwrap_or_else(|| loc::t(loc::Key::AudioOutput).to_owned());
                 if self.audio_muted {
-                    loc::t(loc::Key::AudioDeviceMuted.args(&[&dev]))
+                    loc::t(loc::Key::AudioDeviceMuted.arg(&dev))
                 } else {
                     loc::t(loc::Key::AudioDeviceVolume.args(&[&dev, &self.audio_vol.to_string()]))
                 }
@@ -1801,7 +1798,7 @@ impl WidgetRuntime {
                             "{} · {}",
                             loc::t(
                                 loc::Key::BrightnessDisplayCount
-                                    .args(&[&snap.monitors.len().to_string()])
+                                    .arg(&snap.monitors.len().to_string())
                             ),
                             format_percent(u32::from(primary_pct))
                         );
@@ -1813,9 +1810,8 @@ impl WidgetRuntime {
                     }
                 }
             }
-            "weather" => weather_tooltip(&self.weather, settings).unwrap_or_else(|| {
-                loc::t(loc::Key::WeatherTooltip.args(&[&settings.weather_city]))
-            }),
+            "weather" => weather_tooltip(&self.weather, settings)
+                .unwrap_or_else(|| loc::t(loc::Key::WeatherTooltip.arg(&settings.weather_city))),
             "currency" => self.currency_tooltip("currency", settings),
             "crypto" => {
                 let display = crypto_display_from_shared(&self.crypto, settings);
@@ -1861,7 +1857,7 @@ impl WidgetRuntime {
                 // One metric per line: the dock tooltip surface is a multi-line
                 // DirectWrite layout, and a vertical list scans faster than the
                 // single horizontal line (issue #668).
-                let percent = |value: u32| loc::t(loc::Key::Percent.args(&[&value.to_string()]));
+                let percent = |value: u32| loc::t(loc::Key::Percent.arg(&value.to_string()));
                 let mut lines = vec![format!(
                     "{} {}",
                     loc::t(loc::Key::StatsUptime),
@@ -1883,9 +1879,7 @@ impl WidgetRuntime {
                             loc::Key::StatsGpuTooltipWithTemp
                                 .args(&[&self.gpu_pct.to_string(), &t.to_string()]),
                         ),
-                        None => {
-                            loc::t(loc::Key::StatsGpuTooltip.args(&[&self.gpu_pct.to_string()]))
-                        }
+                        None => loc::t(loc::Key::StatsGpuTooltip.arg(&self.gpu_pct.to_string())),
                     });
                 }
                 lines.join("\n")
@@ -1968,7 +1962,7 @@ impl WidgetRuntime {
                 }
             }
             "keyboard" => {
-                loc::t(loc::Key::KeyboardLayoutTooltip.args(&[&self.current_keyboard_code()]))
+                loc::t(loc::Key::KeyboardLayoutTooltip.arg(&self.current_keyboard_code()))
             }
             "storage" => self
                 .poll_snapshot
@@ -1988,9 +1982,9 @@ impl WidgetRuntime {
                 if !b.has_battery {
                     loc::t(loc::Key::BatteryUnavailable).to_owned()
                 } else if b.charging {
-                    loc::t(loc::Key::BatteryChargingPercent.args(&[&b.percent.to_string()]))
+                    loc::t(loc::Key::BatteryChargingPercent.arg(&b.percent.to_string()))
                 } else if b.on_ac {
-                    loc::t(loc::Key::BatteryPluggedIn.args(&[&b.percent.to_string()]))
+                    loc::t(loc::Key::BatteryPluggedIn.arg(&b.percent.to_string()))
                 } else if let Some(secs) = b.life_secs.filter(|&s| s >= 60) {
                     let h = secs / 3600;
                     let m = (secs % 3600) / 60;
@@ -2007,7 +2001,7 @@ impl WidgetRuntime {
                         )
                     }
                 } else {
-                    loc::t(loc::Key::BatteryPercent.args(&[&b.percent.to_string()]))
+                    loc::t(loc::Key::BatteryPercent.arg(&b.percent.to_string()))
                 }
             }
             // Each tile names its own device; the chip edge falls back to the widget name.
@@ -2237,7 +2231,7 @@ impl WidgetRuntime {
                         .collect();
                     format!(
                         "{} · {}",
-                        loc::t(loc::Key::TwitchLiveNow.args(&[&live_count.to_string()])),
+                        loc::t(loc::Key::TwitchLiveNow.arg(&live_count.to_string())),
                         live_summary.join(", ")
                     )
                 } else {
@@ -2311,8 +2305,7 @@ impl WidgetRuntime {
                     }
                     if let Some(followers) = channel.followers {
                         parts.push(loc::t(
-                            loc::Key::KickFollowers
-                                .args(&[&telemetry::format_kick_count(followers)]),
+                            loc::Key::KickFollowers.arg(&telemetry::format_kick_count(followers)),
                         ));
                     }
                     return parts.join(" · ");
@@ -2330,7 +2323,7 @@ impl WidgetRuntime {
                                     channel.display_name,
                                     loc::t(
                                         loc::Key::KickFollowers
-                                            .args(&[&telemetry::format_kick_count(followers)])
+                                            .arg(&telemetry::format_kick_count(followers))
                                     )
                                 )
                             } else {
@@ -2340,7 +2333,7 @@ impl WidgetRuntime {
                         .collect();
                     format!(
                         "{} · {}",
-                        loc::t(loc::Key::KickLiveNow.args(&[&live_count.to_string()])),
+                        loc::t(loc::Key::KickLiveNow.arg(&live_count.to_string())),
                         live_summary.join(", ")
                     )
                 } else {
@@ -2354,7 +2347,7 @@ impl WidgetRuntime {
                                     channel.display_name,
                                     loc::t(
                                         loc::Key::KickFollowers
-                                            .args(&[&telemetry::format_kick_count(followers)])
+                                            .arg(&telemetry::format_kick_count(followers))
                                     )
                                 )
                             })

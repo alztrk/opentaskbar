@@ -5,6 +5,7 @@
     clippy::redundant_closure_for_method_calls
 )]
 use crate::*;
+use opentaskbar_core::i18n::StrTranslationExt as _;
 
 pub const GROUPS_FLYOUT_ACTION_BASE: u32 = 100;
 
@@ -121,9 +122,9 @@ pub fn build_app_groups_flyout_spec(
             group.name.clone()
         };
         blocks.push(FlyoutBlock::StatusHeader {
-            title: group_title,
+            title: std::borrow::Cow::Owned(group_title),
             status_label: loc::t(
-                loc::Key::AppGroupAppsCount.args(&[&group.executable_paths.len().to_string()]),
+                loc::Key::AppGroupAppsCount.arg(&group.executable_paths.len().to_string()),
             ),
             status_color: pal.widget_accent,
             action_id: launch_all_id,
@@ -147,15 +148,15 @@ pub fn build_app_groups_flyout_spec(
     }
 
     if blocks.is_empty() {
-        blocks.push(FlyoutBlock::Note(
-            loc::t(loc::Key::WidgetGroupsHint).to_owned(),
-        ));
+        blocks.push(FlyoutBlock::Note(std::borrow::Cow::Borrowed(loc::t(
+            loc::Key::WidgetGroupsHint,
+        ))));
     }
 
     (
         FlyoutSpec {
             atmosphere: None,
-            title: loc::t(loc::Key::AppGroups).to_owned(),
+            title: std::borrow::Cow::Borrowed(loc::t(loc::Key::AppGroups)),
             subtitle: None,
             width_dips: 316.0,
             blocks,
@@ -937,7 +938,7 @@ impl WidgetRuntime {
                 let remaining_label = if remaining == 0 {
                     loc::t(loc::Key::TodoAllClear).to_owned()
                 } else {
-                    loc::t(loc::Key::TodoRemainingCount.args(&[&remaining.to_string()]))
+                    loc::t(loc::Key::TodoRemainingCount.arg(&remaining.to_string()))
                 };
                 Some(IslandPack7Detail::Todo(IslandTodoDetail {
                     title: loc::t(loc::Key::WidgetTodo).to_owned(),
@@ -1006,10 +1007,8 @@ impl WidgetRuntime {
                 );
                 let count_label = if total == 0 {
                     loc::t(loc::Key::FileDropEmpty).to_owned()
-                } else if total == 1 {
-                    loc::t(loc::Key::FileDropCountOne.args(&[&total.to_string()]))
                 } else {
-                    loc::t(loc::Key::FileDropCountMany.args(&[&total.to_string()]))
+                    loc::t("FileDropCount".count(total as i64))
                 };
                 Some(IslandPack7Detail::FileDrop(IslandFileDropDetail {
                     title: loc::t(loc::Key::WidgetFileDrop).to_owned(),
@@ -1262,7 +1261,7 @@ impl WidgetRuntime {
                         format!(
                             "{} · {}",
                             day_progress_percent_text(day),
-                            loc::t(loc::Key::DayProgressRemaining.args(&[&left.to_string()]))
+                            loc::t(loc::Key::DayProgressRemaining.arg(&left.to_string()))
                         ),
                         Some(day),
                     ),
@@ -1409,9 +1408,7 @@ impl WidgetRuntime {
                         if changed_files == 0 {
                             loc::t(loc::Key::GitStatusClean).to_owned()
                         } else {
-                            loc::t(
-                                loc::Key::GitStatusChangedFiles.args(&[&changed_files.to_string()]),
-                            )
+                            loc::t(loc::Key::GitStatusChangedFiles.arg(&changed_files.to_string()))
                         },
                         None,
                     ));
@@ -1452,9 +1449,7 @@ impl WidgetRuntime {
                         value: if changed_files == 0 {
                             loc::t(loc::Key::GitStatusClean).to_owned()
                         } else {
-                            loc::t(
-                                loc::Key::GitStatusChangedFiles.args(&[&changed_files.to_string()]),
-                            )
+                            loc::t(loc::Key::GitStatusChangedFiles.arg(&changed_files.to_string()))
                         },
                         label: loc::t(loc::Key::GitStatusChanges).to_owned(),
                         accent_positive: changed_files == 0,
@@ -1675,28 +1670,27 @@ impl WidgetRuntime {
                         day_progress_percent_text(detail.week_ratio),
                         loc::t(
                             loc::Key::PeriodProgressRemainingDays
-                                .args(&[&detail.week_remaining_days().to_string()]),
+                                .arg(&detail.week_remaining_days().to_string()),
                         ),
                     ),
                     "monthprogress" => (
                         day_progress_percent_text(detail.month_ratio),
                         loc::t(
                             loc::Key::PeriodProgressRemainingDays
-                                .args(&[&detail.month_remaining_days().to_string()]),
+                                .arg(&detail.month_remaining_days().to_string()),
                         ),
                     ),
                     "yearprogress" => (
                         day_progress_percent_text(detail.year_ratio),
                         loc::t(
                             loc::Key::PeriodProgressRemainingDays
-                                .args(&[&detail.year_remaining_days().to_string()]),
+                                .arg(&detail.year_remaining_days().to_string()),
                         ),
                     ),
                     _ => (
                         day_progress_percent_text(detail.day_ratio),
                         loc::t(
-                            loc::Key::DayProgressRemaining
-                                .args(&[&detail.remaining_hours.to_string()]),
+                            loc::Key::DayProgressRemaining.arg(&detail.remaining_hours.to_string()),
                         ),
                     ),
                 };
@@ -1805,7 +1799,7 @@ impl WidgetRuntime {
                         ),
                         act(
                             "add_1m",
-                            format!("+{}", loc::t(loc::Key::CountdownMinutesShort.args(&["1"]))),
+                            format!("+{}", loc::t(loc::Key::CountdownMinutesShort.arg("1"))),
                             false,
                         ),
                         act("reset", loc::t(loc::Key::Reset), false),
@@ -1860,9 +1854,7 @@ impl WidgetRuntime {
                 if snap.mood == CaffeineMood::ActiveTimed {
                     actions.push(act(
                         "extend",
-                        loc::t(
-                            loc::Key::AwakeExtend.args(&[&awake::AWAKE_EXTEND_MINUTES.to_string()]),
-                        ),
+                        loc::t(loc::Key::AwakeExtend.arg(&awake::AWAKE_EXTEND_MINUTES.to_string())),
                         false,
                     ));
                 }
@@ -2008,7 +2000,7 @@ impl WidgetRuntime {
                 let remaining_label = if remaining == 0 {
                     loc::t(loc::Key::TodoAllClear).to_owned()
                 } else {
-                    loc::t(loc::Key::TodoRemainingCount.args(&[&remaining.to_string()]))
+                    loc::t(loc::Key::TodoRemainingCount.arg(&remaining.to_string()))
                 };
                 let mut actions: Vec<IslandDetailAction> = tasks
                     .iter()
@@ -2060,10 +2052,8 @@ impl WidgetRuntime {
                 }
                 let count_label = if entries.is_empty() {
                     loc::t(loc::Key::FileDropEmpty).to_owned()
-                } else if entries.len() == 1 {
-                    loc::t(loc::Key::FileDropCountOne.args(&["1"]))
                 } else {
-                    loc::t(loc::Key::FileDropCountMany.args(&[&entries.len().to_string()]))
+                    loc::t("FileDropCount".count(entries.len() as i64))
                 };
                 make_spec(
                     loc::t(loc::Key::WidgetFileDrop).to_owned(),
@@ -2193,7 +2183,7 @@ impl WidgetRuntime {
                 } else if b.charging {
                     loc::t(loc::Key::Charging).to_owned()
                 } else if b.on_ac {
-                    loc::t(loc::Key::BatteryPluggedIn.args(&[&b.percent.to_string()]))
+                    loc::t(loc::Key::BatteryPluggedIn.arg(&b.percent.to_string()))
                 } else {
                     loc::t(loc::Key::WidgetDetailOnBattery).to_owned()
                 };
@@ -2276,7 +2266,7 @@ impl WidgetRuntime {
                     if d.is_live() {
                         format_percent(d.percent)
                     } else {
-                        loc::t(loc::Key::WirelessBatteryStale.args(&[&format_percent(d.percent)]))
+                        loc::t(loc::Key::WirelessBatteryStale.arg(&format_percent(d.percent)))
                     }
                 };
                 let headline = devices.first().map_or_else(
@@ -2431,7 +2421,7 @@ impl WidgetRuntime {
                     snap.monitors[0].name.clone()
                 } else {
                     let count_str = loc::t(
-                        loc::Key::BrightnessDisplayCount.args(&[&snap.monitors.len().to_string()]),
+                        loc::Key::BrightnessDisplayCount.arg(&snap.monitors.len().to_string()),
                     );
                     if unison {
                         format!("{count_str} · {}", loc::t(loc::Key::BrightnessLinked))
@@ -2604,7 +2594,7 @@ impl WidgetRuntime {
                 let subtitle = if !configured {
                     loc::t(loc::Key::TwitchUnconfigured).to_owned()
                 } else if live_count > 0 {
-                    loc::t(loc::Key::TwitchLiveNow.args(&[&live_count.to_string()]))
+                    loc::t(loc::Key::TwitchLiveNow.arg(&live_count.to_string()))
                 } else {
                     loc::t(loc::Key::TwitchAllOffline).to_owned()
                 };
@@ -2684,7 +2674,7 @@ impl WidgetRuntime {
                 let subtitle = if !configured {
                     loc::t(loc::Key::KickUnconfigured).to_owned()
                 } else if live_count > 0 {
-                    loc::t(loc::Key::KickLiveNow.args(&[&live_count.to_string()]))
+                    loc::t(loc::Key::KickLiveNow.arg(&live_count.to_string()))
                 } else {
                     loc::t(loc::Key::KickAllOffline).to_owned()
                 };
@@ -2715,7 +2705,7 @@ impl WidgetRuntime {
                             } else if let Some(followers) = ch.followers {
                                 loc::t(
                                     loc::Key::KickFollowers
-                                        .args(&[&telemetry::format_kick_count(followers)]),
+                                        .arg(&telemetry::format_kick_count(followers)),
                                 )
                             } else {
                                 loc::t(loc::Key::KickOfflineSection).to_owned()

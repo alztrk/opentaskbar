@@ -377,6 +377,23 @@ impl SettingsView {
     }
 }
 
+opentaskbar_core::translation_bundle! {
+    struct WeatherPickerStrings {
+        country: loc::Key::WeatherCountry,
+        country_desc: loc::Key::SettingDescWeatherCountry,
+        city_province: loc::Key::WeatherCityProvince,
+        city_desc: loc::Key::SettingDescWeatherCity,
+        place: loc::Key::WeatherPlace,
+        place_desc: loc::Key::SettingDescWeatherPlace,
+        refresh_cities: loc::Key::WeatherRefreshCities,
+        refresh_cities_desc: loc::Key::SettingDescWeatherRefreshCities,
+        fetch_from_api: loc::Key::WeatherFetchFromApi,
+        detect_location: loc::Key::WeatherDetectLocation,
+        detect_location_desc: loc::Key::SettingDescWeatherDetectLocation,
+        unit: loc::Key::WeatherUnit,
+    }
+}
+
 impl SettingsView {
     /// Loads the full country list from `country_city::fetch_countries` off the UI thread.
     /// The complete offline ISO catalogue is shown immediately; the API list replaces it.
@@ -433,6 +450,7 @@ impl SettingsView {
         t: &UiTheme,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let s = loc::t(WeatherPickerStrings::BUNDLE);
         let countries = country_city::countries();
         let effective_country = effective_weather_country(&self.weather_country, &countries);
         let fallback_cities = if self.weather_cities.is_empty() && !effective_country.is_empty() {
@@ -538,8 +556,8 @@ impl SettingsView {
                 None,
                 t,
                 Some("\u{E774}"),
-                loc::t(loc::Key::WeatherCountry),
-                Some(loc::t(loc::Key::SettingDescWeatherCountry).into()),
+                s.country,
+                Some(s.country_desc.into()),
                 self.make_searchable_dropdown(
                     "weather-country",
                     t,
@@ -554,8 +572,8 @@ impl SettingsView {
                 None,
                 t,
                 Some("\u{E707}"),
-                loc::t(loc::Key::WeatherCityProvince),
-                Some(loc::t(loc::Key::SettingDescWeatherCity).into()),
+                s.city_province,
+                Some(s.city_desc.into()),
                 self.make_searchable_dropdown(
                     "weather-city",
                     t,
@@ -570,8 +588,8 @@ impl SettingsView {
                 None,
                 t,
                 Some("\u{E819}"),
-                loc::t(loc::Key::WeatherPlace),
-                Some(loc::t(loc::Key::SettingDescWeatherPlace).into()),
+                s.place,
+                Some(s.place_desc.into()),
                 self.make_searchable_dropdown(
                     "weather-place",
                     t,
@@ -586,12 +604,12 @@ impl SettingsView {
                 None,
                 t,
                 Some("\u{E896}"),
-                loc::t(loc::Key::WeatherRefreshCities),
-                Some(loc::t(loc::Key::SettingDescWeatherRefreshCities).into()),
+                s.refresh_cities,
+                Some(s.refresh_cities_desc.into()),
                 button(
                     "btn-weather-fetch-cities",
                     t,
-                    loc::t(loc::Key::WeatherFetchFromApi),
+                    s.fetch_from_api,
                     ButtonVariant::Secondary,
                     cx.listener(|this, _, _, cx| {
                         this.refresh_weather_countries(cx);
@@ -605,15 +623,15 @@ impl SettingsView {
                 None,
                 t,
                 Some("\u{E81D}"),
-                loc::t(loc::Key::WeatherDetectLocation),
-                Some(loc::t(loc::Key::SettingDescWeatherDetectLocation).into()),
+                s.detect_location,
+                Some(s.detect_location_desc.into()),
                 button_with_state(
                     "btn-weather-detect-location",
                     t,
                     if self.weather_location_detection == WeatherLocationDetection::Pending {
                         loc::t(loc::Key::QuickLoading)
                     } else {
-                        loc::t(loc::Key::WeatherDetectLocation)
+                        s.detect_location
                     },
                     ButtonVariant::Secondary,
                     self.weather_location_detection != WeatherLocationDetection::Pending,
@@ -626,7 +644,7 @@ impl SettingsView {
                 Some("WeatherUnit"),
                 t,
                 Some("\u{E9CA}"),
-                loc::t(loc::Key::WeatherUnit),
+                s.unit,
                 None,
                 self.make_dropdown("weather-unit", t, unit_opts, cx),
                 SettingRowLayout::Inline,

@@ -88,8 +88,8 @@ pub fn format_screen_time_duration(secs: u64) -> String {
     }
     let minutes = secs / 60;
     match (minutes / 60, minutes % 60) {
-        (0, m) => loc::t(loc::Key::AwakeMinutesShort.args(&[&m.to_string()])),
-        (h, 0) => loc::t(loc::Key::AwakeHoursShort.args(&[&h.to_string()])),
+        (0, m) => loc::t(loc::Key::AwakeMinutesShort.arg(&m.to_string())),
+        (h, 0) => loc::t(loc::Key::AwakeHoursShort.arg(&h.to_string())),
         (h, m) => loc::t(loc::Key::AwakeHoursMinutesShort.args(&[&h.to_string(), &m.to_string()])),
     }
 }
@@ -614,7 +614,7 @@ mod tests {
         panel.apps[0].accessible_name = "Editor · 2h 10m".into();
         let mut spec = FlyoutSpec {
             width_dips: 356.0,
-            title: String::new(),
+            title: std::borrow::Cow::Borrowed(""),
             subtitle: None,
             atmosphere: None,
             blocks: vec![FlyoutBlock::ScreenTimePanel(Box::new(panel))],

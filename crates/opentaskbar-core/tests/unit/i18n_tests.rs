@@ -580,7 +580,7 @@ fn engine_v2_typed_borrowed_and_atomic_state_contracts() {
 
 #[test]
 fn l10n_engine_v2_rejects_broken_c1_controls_after_catalog_remediation() {
-    let hdr = table_header().expect("valid OTL2 header");
+    let hdr = table_header().expect("valid OTL3 header");
     let mut offenders = Vec::new();
     for (idx, (tag, _)) in LANGUAGES.iter().enumerate() {
         for key_id in 0..hdr.num_keys {
@@ -597,4 +597,71 @@ fn l10n_engine_v2_rejects_broken_c1_controls_after_catalog_remediation() {
         offenders.is_empty(),
         "C1 control/mojibake detected: {offenders:?}"
     );
+}
+
+#[test]
+fn unified_atomic_locale_snapshot_and_override_isolation() {
+    let _guard = LanguageGuard::new();
+    let _ = set_language("en-US");
+    let snap1 = LocaleSnapshot::current();
+    assert!(!snap1.is_override());
+    assert!(snap1.generation() > 0);
+    // Re-selecting the same locale must not increment generation.
+    assert!(set_language("en-US"));
+    let snap2 = LocaleSnapshot::current();
+    assert_eq!(snap1.generation(), snap2.generation());
+    assert_eq!(snap1.locale(), snap2.locale());
+
+    // Explicit override snapshot carries generation 0 and never matches live state.
+    let ov = LocaleSnapshot::for_culture("ar");
+    assert!(ov.is_override());
+    assert_eq!(ov.generation(), 0);
+    assert_eq!(ov.direction(), Direction::Rtl);
+
+    // Switching locale advances generation strictly.
+    assert!(set_language("ar"));
+    let snap3 = LocaleSnapshot::current();
+    assert_ne!(snap3.generation(), snap1.generation());
+    assert_eq!(snap3.direction(), Direction::Rtl);
+
+    let mut cache: LocaleCache<&'static str> = LocaleCache::new();
+    let v1 = *cache.get_or_update(|s| s.locale().tag());
+    assert_eq!(v1, "ar");
+    assert!(set_language("en-US"));
+    let v2 = *cache.get_or_update(|s| s.locale().tag());
+    assert_eq!(v2, "en-US");
+}
+
+#[test]
+fn arabic_period_days_and_sticky_note_base_fallback() {
+    let _guard = LanguageGuard::new();
+    assert_eq!(
+        t("PeriodDaysValue".locale("ar").count(0)),
+        "\u{2068}0\u{2069} يوم"
+    );
+    assert_eq!(t("PeriodDaysValue".locale("ar").count(1)), "يوم واحد");
+    assert_eq!(
+        t("PeriodDaysValue".locale("ar").count(2)),
+        "يومان (\u{2068}2\u{2069})"
+    );
+    assert_eq!(
+        t("PeriodDaysValue".locale("ar").count(3)),
+        "\u{2068}3\u{2069} أيام"
+    );
+    assert_eq!(
+        t("PeriodDaysValue".locale("ar").count(11)),
+        "\u{2068}11\u{2069} يومًا"
+    );
+    assert_eq!(
+        t("PeriodDaysValue".locale("ar").count(100)),
+        "\u{2068}100\u{2069} يوم"
+    );
+
+    assert_eq!(t("PeriodDaysValue".locale("en-US").count(1)), "1 day");
+    assert_eq!(t("PeriodDaysValue".locale("en-US").count(5)), "5 days");
+
+    // Partial plural family `StickyNoteCount` must fall back to base key for >= 5,
+    // never to `StickyNoteCountOne` ("1 note").
+    assert_eq!(t("StickyNoteCount".locale("en-US").count(1)), "1 note");
+    assert_eq!(t("StickyNoteCount".locale("en-US").count(5)), "5 notes");
 }

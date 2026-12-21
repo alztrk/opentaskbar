@@ -608,6 +608,28 @@ fn preview_capsule_width(tile_w: f32) -> f32 {
         .min((tile_w - ISLAND_TRACK_INSET * 2.0).max(14.0))
 }
 
+opentaskbar_core::translation_bundle! {
+    struct DisplayLayoutStrings {
+        inherit: loc::Key::DisplayDockInherit,
+        floating_pill: loc::Key::ShellStyleFloatingPill,
+        split_islands: loc::Key::ShellStyleSplitIslands,
+        full_width_bar: loc::Key::ShellStyleFullWidthBar,
+        bare: loc::Key::ShellStyleBare,
+        shell_style_label: loc::Key::ShellStyleLabel,
+        hotkey_disabled: loc::Key::HotkeyDisabled,
+        auto_hide_smart: loc::Key::AutoHideSmart,
+        auto_hide_always: loc::Key::AutoHideAlways,
+        auto_hide: loc::Key::AutoHide,
+        unit_auto: loc::Key::UnitAuto,
+        unit_pixels: loc::Key::UnitPixels,
+        unit_percent: loc::Key::UnitPercent,
+        dock_width_fill: loc::Key::DockWidthFill,
+        dock_width_mode: loc::Key::DockWidthMode,
+        dock_height_fill: loc::Key::DockHeightFill,
+        dock_height_mode: loc::Key::DockHeightMode,
+    }
+}
+
 impl SettingsView {
     fn display_layout_controls(
         &self,
@@ -615,6 +637,7 @@ impl SettingsView {
         t: &UiTheme,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let s = loc::t(DisplayLayoutStrings::BUNDLE);
         let profile = self
             .settings
             .monitor_dock_profile(device)
@@ -627,20 +650,11 @@ impl SettingsView {
             t,
             true,
             vec![
-                (loc::t(loc::Key::DisplayDockInherit), None),
-                (
-                    loc::t(loc::Key::ShellStyleFloatingPill),
-                    Some(DockShellStyle::FloatingPill),
-                ),
-                (
-                    loc::t(loc::Key::ShellStyleSplitIslands),
-                    Some(DockShellStyle::SplitIslands),
-                ),
-                (
-                    loc::t(loc::Key::ShellStyleFullWidthBar),
-                    Some(DockShellStyle::FullWidthBar),
-                ),
-                (loc::t(loc::Key::ShellStyleBare), Some(DockShellStyle::Bare)),
+                (s.inherit, None),
+                (s.floating_pill, Some(DockShellStyle::FloatingPill)),
+                (s.split_islands, Some(DockShellStyle::SplitIslands)),
+                (s.full_width_bar, Some(DockShellStyle::FullWidthBar)),
+                (s.bare, Some(DockShellStyle::Bare)),
             ],
             profile.shell_style,
             move |this, value, cx| {
@@ -655,7 +669,7 @@ impl SettingsView {
             None,
             t,
             None,
-            loc::t(loc::Key::ShellStyleLabel),
+            s.shell_style_label,
             None,
             style,
             SettingRowLayout::Inline,
@@ -666,13 +680,10 @@ impl SettingsView {
             t,
             true,
             vec![
-                (loc::t(loc::Key::DisplayDockInherit), None),
-                (
-                    loc::t(loc::Key::HotkeyDisabled),
-                    Some(AutoHideMode::Disabled),
-                ),
-                (loc::t(loc::Key::AutoHideSmart), Some(AutoHideMode::Smart)),
-                (loc::t(loc::Key::AutoHideAlways), Some(AutoHideMode::Always)),
+                (s.inherit, None),
+                (s.hotkey_disabled, Some(AutoHideMode::Disabled)),
+                (s.auto_hide_smart, Some(AutoHideMode::Smart)),
+                (s.auto_hide_always, Some(AutoHideMode::Always)),
             ],
             profile.auto_hide,
             move |this, value, cx| {
@@ -687,7 +698,7 @@ impl SettingsView {
             None,
             t,
             None,
-            loc::t(loc::Key::AutoHide),
+            s.auto_hide,
             None,
             hide,
             SettingRowLayout::Inline,
@@ -698,11 +709,11 @@ impl SettingsView {
             t,
             true,
             vec![
-                (loc::t(loc::Key::DisplayDockInherit), None),
-                (loc::t(loc::Key::UnitAuto), Some(DockWidthMode::Auto)),
-                (loc::t(loc::Key::UnitPixels), Some(DockWidthMode::Pixels)),
-                (loc::t(loc::Key::UnitPercent), Some(DockWidthMode::Percent)),
-                (loc::t(loc::Key::DockWidthFill), Some(DockWidthMode::Fill)),
+                (s.inherit, None),
+                (s.unit_auto, Some(DockWidthMode::Auto)),
+                (s.unit_pixels, Some(DockWidthMode::Pixels)),
+                (s.unit_percent, Some(DockWidthMode::Percent)),
+                (s.dock_width_fill, Some(DockWidthMode::Fill)),
             ],
             profile.width_mode,
             move |this, value, cx| {
@@ -717,7 +728,7 @@ impl SettingsView {
             None,
             t,
             None,
-            loc::t(loc::Key::DockWidthMode),
+            s.dock_width_mode,
             None,
             width,
             SettingRowLayout::Inline,
@@ -779,11 +790,11 @@ impl SettingsView {
             t,
             true,
             vec![
-                (loc::t(loc::Key::DisplayDockInherit), None),
-                (loc::t(loc::Key::UnitAuto), Some(DockHeightMode::Auto)),
-                (loc::t(loc::Key::UnitPixels), Some(DockHeightMode::Pixels)),
-                (loc::t(loc::Key::UnitPercent), Some(DockHeightMode::Percent)),
-                (loc::t(loc::Key::DockHeightFill), Some(DockHeightMode::Fill)),
+                (s.inherit, None),
+                (s.unit_auto, Some(DockHeightMode::Auto)),
+                (s.unit_pixels, Some(DockHeightMode::Pixels)),
+                (s.unit_percent, Some(DockHeightMode::Percent)),
+                (s.dock_height_fill, Some(DockHeightMode::Fill)),
             ],
             profile.height_mode,
             move |this, value, cx| {
@@ -798,7 +809,7 @@ impl SettingsView {
             None,
             t,
             None,
-            loc::t(loc::Key::DockHeightMode),
+            s.dock_height_mode,
             None,
             height,
             SettingRowLayout::Inline,
@@ -1142,7 +1153,7 @@ impl SettingsView {
                     "{}×{} · {}",
                     mon.width(),
                     mon.height(),
-                    loc::t(loc::Key::Percent.args(&[&dpi_pct.to_string()]))
+                    loc::t(loc::Key::Percent.arg(&dpi_pct.to_string()))
                 )
             } else {
                 format!("{}×{}", mon.width(), mon.height())
@@ -1647,7 +1658,7 @@ impl SettingsView {
                 sel_friendly,
                 sel.width(),
                 sel.height(),
-                loc::t(loc::Key::Percent.args(&[&sel_dpi.to_string()]))
+                loc::t(loc::Key::Percent.arg(&sel_dpi.to_string()))
             );
 
             let explicit_target = self
@@ -1759,7 +1770,7 @@ impl SettingsView {
                         .text_size(px(fonts::scaled_size(12.0)))
                         .text_color(rgba(t.text_secondary))
                         .child(loc::t(
-                            loc::Key::DisplayDisconnectedNote.args(&[&disconnected_name]),
+                            loc::Key::DisplayDisconnectedNote.arg(&disconnected_name),
                         ))
                         .into_any_element(),
                 );
@@ -1983,7 +1994,7 @@ impl SettingsView {
                         101,
                         loc::t(
                             loc::Key::OpacityPercent
-                                .args(&[&((opacity * 100.0).round() as i32).to_string()]),
+                                .arg(&((opacity * 100.0).round() as i32).to_string()),
                         ),
                         move |this, index, _, cx| {
                             this.settings
@@ -2039,7 +2050,7 @@ impl SettingsView {
                     has_dock,
                     (scale_pct - scale_min) as f32 / (scale_steps - 1) as f32,
                     scale_steps,
-                    loc::t(loc::Key::Percent.args(&[&scale_pct.to_string()])),
+                    loc::t(loc::Key::Percent.arg(&scale_pct.to_string())),
                     move |this, i, _, cx| {
                         let next = f64::from(scale_min + i as i32) / 100.0;
                         if (this.settings.display_dock_scale(&slider_device) - next).abs() > 0.001 {
@@ -2170,7 +2181,7 @@ impl SettingsView {
                 .gap(px(8.0))
                 .child(badge(
                     t,
-                    loc::t(loc::Key::Percent.args(&[&format!("{:.0}", sel_dock_ratio * 100.0)])),
+                    loc::t(loc::Key::Percent.arg(&format!("{:.0}", sel_dock_ratio * 100.0))),
                     false,
                 ))
                 .child(dock_segmented)
@@ -2236,7 +2247,7 @@ impl SettingsView {
                             di_disabled.then(|| {
                                 loc::t(
                                     loc::Key::DisabledReasonEnableAbove
-                                        .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                        .arg(loc::t(loc::Key::DynamicIslandEnable)),
                                 )
                             }),
                             single_monitor
@@ -2336,13 +2347,13 @@ impl SettingsView {
                             di_disabled.then(|| {
                                 loc::t(
                                     loc::Key::DisabledReasonEnableAbove
-                                        .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                        .arg(loc::t(loc::Key::DynamicIslandEnable)),
                                 )
                             }),
                             follow_mouse.then(|| {
                                 loc::t(
                                     loc::Key::DisabledReasonTurnOffAbove
-                                        .args(&[loc::t(loc::Key::DynamicIslandFollowMouse)]),
+                                        .arg(loc::t(loc::Key::DynamicIslandFollowMouse)),
                                 )
                             }),
                         ]
@@ -2397,7 +2408,7 @@ impl SettingsView {
                 .gap(px(8.0))
                 .child(badge(
                     t,
-                    loc::t(loc::Key::Percent.args(&[&format!("{:.0}", sel_ratio * 100.0)])),
+                    loc::t(loc::Key::Percent.arg(&format!("{:.0}", sel_ratio * 100.0))),
                     false,
                 ))
                 .child(segmented)
@@ -2426,7 +2437,7 @@ impl SettingsView {
                             follow_mouse.then(|| {
                                 loc::t(
                                     loc::Key::DisabledReasonTurnOffAbove
-                                        .args(&[loc::t(loc::Key::DynamicIslandFollowMouse)]),
+                                        .arg(loc::t(loc::Key::DynamicIslandFollowMouse)),
                                 )
                             }),
                             (!sel_island_active).then(|| {
@@ -2435,7 +2446,7 @@ impl SettingsView {
                             di_disabled.then(|| {
                                 loc::t(
                                     loc::Key::DisabledReasonEnableAbove
-                                        .args(&[loc::t(loc::Key::DynamicIslandEnable)]),
+                                        .arg(loc::t(loc::Key::DynamicIslandEnable)),
                                 )
                             }),
                         ]
@@ -2543,9 +2554,7 @@ impl SettingsView {
                     SharedString::from("hint-displays-5"),
                     t,
                     !multi_dock_enabled,
-                    loc::t(
-                        loc::Key::DisabledReasonEnableAbove.args(&[loc::t(loc::Key::AllMonitors)]),
-                    ),
+                    loc::t(loc::Key::DisabledReasonEnableAbove.arg(loc::t(loc::Key::AllMonitors))),
                     |enabled, cx| {
                         self.setting_row(
                             Some("MirrorMainDock"),
@@ -2586,13 +2595,13 @@ impl SettingsView {
                             (!multi_dock_enabled).then(|| {
                                 loc::t(
                                     loc::Key::DisabledReasonEnableAbove
-                                        .args(&[loc::t(loc::Key::AllMonitors)]),
+                                        .arg(loc::t(loc::Key::AllMonitors)),
                                 )
                             }),
                             self.settings.mirror_main_dock.then(|| {
                                 loc::t(
                                     loc::Key::DisabledReasonTurnOffAbove
-                                        .args(&[loc::t(loc::Key::MirrorMainDock)]),
+                                        .arg(loc::t(loc::Key::MirrorMainDock)),
                                 )
                             }),
                         ]
@@ -2623,13 +2632,13 @@ impl SettingsView {
                             (!multi_dock_enabled).then(|| {
                                 loc::t(
                                     loc::Key::DisabledReasonEnableAbove
-                                        .args(&[loc::t(loc::Key::AllMonitors)]),
+                                        .arg(loc::t(loc::Key::AllMonitors)),
                                 )
                             }),
                             self.settings.mirror_main_dock.then(|| {
                                 loc::t(
                                     loc::Key::DisabledReasonTurnOffAbove
-                                        .args(&[loc::t(loc::Key::MirrorMainDock)]),
+                                        .arg(loc::t(loc::Key::MirrorMainDock)),
                                 )
                             }),
                         ]
