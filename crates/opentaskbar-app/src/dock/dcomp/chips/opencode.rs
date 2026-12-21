@@ -4,7 +4,7 @@
 //! All layouts render onto static cached DComp surfaces with zero continuous animations
 //! and zero extra telemetry queries.
 
-#![allow(clippy::undocumented_unsafe_blocks)]
+#![allow(clippy::borrow_as_ptr, clippy::undocumented_unsafe_blocks)]
 
 use opentaskbar_core::settings::OpenCodeAppearance;
 use windows::Win32::Graphics::Direct2D::{D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, ID2D1SolidColorBrush};
@@ -37,6 +37,31 @@ pub(crate) fn opencode_extra_period_count(columns: &[OpenCodeChipColumn]) -> usi
         .skip(1)
         .filter(|(_, _, used, _, _)| used.is_some())
         .count()
+}
+
+/// Non-primary periods that carry a reading (up to 2) for the `Reset` summary rows.
+#[must_use]
+pub(crate) fn opencode_reset_extra_columns(
+    columns: &[OpenCodeChipColumn],
+) -> Vec<&OpenCodeChipColumn> {
+    columns
+        .iter()
+        .skip(1)
+        .filter(|(_, _, used, _, _)| used.is_some())
+        .take(2)
+        .collect()
+}
+
+/// Compact ring center text when a 4-character percentage like `"100%"` / `"%100"`
+/// does not fit inside the ring stroke even at the smaller font size.
+#[must_use]
+pub(crate) fn opencode_ring_inner_text(text: &str, fits_full: bool) -> &str {
+    if fits_full {
+        text
+    } else {
+        let trimmed = text.trim_matches('%').trim();
+        if trimmed.is_empty() { text } else { trimmed }
+    }
 }
 
 /// Returns whether a usage ratio (`0.0..=1.0`) should tint its percentage readout.
@@ -94,6 +119,7 @@ impl DcompEngine {
         let fmt_9_b_c = self.cached_text_format(design::fonts::scaled_size(9.0), true, 0)?;
         let fmt_9_l = self.cached_text_format(design::fonts::scaled_size(9.0), false, 1)?;
         let fmt_8_b_c = self.cached_text_format(design::fonts::scaled_size(8.0), true, 0)?;
+        let fmt_7_b_c = self.cached_text_format(design::fonts::scaled_size(7.0), true, 0)?;
 
         let draw_text = |text: &str,
                          fmt: &IDWriteTextFormat,
@@ -420,15 +446,27 @@ impl DcompEngine {
                             }
                         }
                     }
-                    let inner_txt = if slot_w < ring_d + 16.0 { lbl } else { pct_txt };
+                    let raw_inner: &str = if slot_w < ring_d + 16.0 { lbl } else { pct_txt };
+                    let inner_d = (ring_d - stroke_w * 2.0 - 1.0).max(10.0);
+                    let (inner_txt, inner_fmt) =
+                        if self.measure_chip_text(raw_inner, &fmt_8_b_c, height_dips) <= inner_d {
+                            (raw_inner, &fmt_8_b_c)
+                        } else if self.measure_chip_text(raw_inner, &fmt_7_b_c, height_dips)
+                            <= inner_d
+                        {
+                            (raw_inner, &fmt_7_b_c)
+                        } else {
+                            (opencode_ring_inner_text(raw_inner, false), &fmt_7_b_c)
+                        };
+                    let inner_half = (ring_d - stroke_w).max(10.0) * 0.5;
                     draw_text(
                         inner_txt,
-                        &fmt_8_b_c,
+                        inner_fmt,
                         rect(
-                            rcx - ring_d * 0.5,
-                            rcy - ring_d * 0.5,
-                            rcx + ring_d * 0.5,
-                            rcy + ring_d * 0.5,
+                            rcx - inner_half,
+                            rcy - inner_half,
+                            rcx + inner_half,
+                            rcy + inner_half,
                         ),
                         p_brush,
                         true,
@@ -593,9 +631,9 @@ impl DcompEngine {
                         pct_txt.clone()
                     };
                     let pct_w = self.measure_chip_text(&right_text, &fmt_10_b_r, height_dips) + 2.0;
-                    let inner_l = cl + 6.0;
-                    let inner_r = cr - 6.0;
-                    let pct_l = (inner_r - pct_w).max(inner_l + 14.0).min(inner_r);
+                    let inner_l = cl + 4.5;
+                    let inner_r = cr - 4.5;
+                    let pct_l = (inner_r - pct_w).max(inner_l + 12.0).min(inner_r);
                     draw_text(
                         lbl,
                         &fmt_10_l,
@@ -642,8 +680,23 @@ impl DcompEngine {
                 );
 
                 let pill_l = start_x + pct_w + 8.0;
-                let has_others = !compact && columns.len() > 1;
-                let others_w = if has_others { 58.0_f32 } else { 0.0 };
+                let others = if compact {
+                    Vec::new()
+                } else {
+                    opencode_reset_extra_columns(columns)
+                };
+                let has_others = !others.is_empty();
+                let others_text_w = others
+                    .iter()
+                    .map(|(o_lbl, o_pct, _, _, _)| {
+                        self.measure_chip_text(&format!("{o_lbl} {o_pct}"), &fmt_9_l, height_dips)
+                    })
+                    .fold(0.0_f32, f32::max);
+                let others_w = if has_others {
+                    (others_text_w + 18.0).clamp(54.0, 74.0)
+                } else {
+                    0.0
+                };
                 let pill_r = (width_dips - right_pad - others_w).max(pill_l + 44.0);
                 let pill_h = 20.0_f32;
                 let pill_t = cy - pill_h * 0.5;
@@ -724,16 +777,21 @@ impl DcompEngine {
                 );
 
                 if has_others {
-                    let sep_x = pill_r + 6.0;
+                    let sep_x = pill_r + 4.5;
                     unsafe {
                         dc.FillRectangle(&rect(sep_x, cy - 9.0, sep_x + 1.0, cy + 9.0), div_brush);
                     }
-                    let dots_l = sep_x + 6.0;
+                    let dots_l = sep_x + 4.5;
                     let dots_r = (width_dips - right_pad).max(dots_l + 20.0);
-                    for (idx, (o_lbl, o_pct, _, o_col, _)) in
-                        columns.iter().skip(1).take(2).enumerate()
-                    {
-                        let row_cy = if idx == 0 { cy - 5.5 } else { cy + 5.5 };
+                    let single_other = others.len() == 1;
+                    for (idx, (o_lbl, o_pct, _, o_col, _)) in others.into_iter().enumerate() {
+                        let row_cy = if single_other {
+                            cy
+                        } else if idx == 0 {
+                            cy - 5.5
+                        } else {
+                            cy + 5.5
+                        };
                         let dot_brush = unsafe {
                             dc.CreateSolidColorBrush(
                                 &color_rgba(o_col.0, o_col.1, o_col.2, 0.98),
@@ -757,7 +815,7 @@ impl DcompEngine {
                         draw_text(
                             &row_txt,
                             &fmt_9_l,
-                            rect(dots_l + 8.0, row_cy - 5.5, dots_r, row_cy + 5.5),
+                            rect(dots_l + 7.5, row_cy - 5.5, dots_r, row_cy + 5.5),
                             s_brush,
                             true,
                         );
@@ -808,5 +866,27 @@ mod tests {
         assert!(opencode_should_tint_percent(Some(0.75), 75));
         assert!(!opencode_should_tint_percent(Some(0.82), 90));
         assert!(opencode_should_tint_percent(Some(0.90), 90));
+    }
+
+    #[test]
+    fn opencode_reset_skips_missing_periods_and_ring_trims_100_percent() {
+        let col = |lbl: &str, used: Option<f32>| -> OpenCodeChipColumn {
+            (lbl.into(), "100%".into(), used, (0, 0, 0), "1h".into())
+        };
+        let cols = [
+            col("5h", Some(1.0)),
+            col("7d", None),
+            col("30d", Some(0.31)),
+        ];
+        let extras = opencode_reset_extra_columns(&cols);
+        assert_eq!(extras.len(), 1);
+        assert_eq!(extras[0].0, "30d");
+
+        let all_missing = [col("5h", Some(0.5)), col("7d", None), col("30d", None)];
+        assert_eq!(opencode_reset_extra_columns(&all_missing).len(), 0);
+
+        assert_eq!(opencode_ring_inner_text("100%", true), "100%");
+        assert_eq!(opencode_ring_inner_text("100%", false), "100");
+        assert_eq!(opencode_ring_inner_text("%100", false), "100");
     }
 }

@@ -174,7 +174,35 @@ impl SettingsView {
         t: &UiTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        use plainui::accessibility::{
+            AccessibilityInfo, SemanticRole, wrap_accessible, wrap_accessible_with_actions,
+        };
+        use plainui::semantic_actions::{ActionError, SemanticAction};
+        use std::rc::Rc;
+
+        let options = ScreenTimeChipStyle::ALL.map(|style| {
+            let (title_key, desc_key) = style_title_and_desc(style);
+            (style, title_key, loc::t(title_key), loc::t(desc_key))
+        });
+        let handles = options.each_ref().map(|(style, key, _, _)| {
+            self.switch_focus_handle(&(*key).into(), cx)
+                .tab_index(0)
+                .tab_stop(current == *style)
+        });
+        let targets = options.each_ref().map(|(style, _, _, _)| *style);
+        let focus_targets = handles.clone();
+        let select = Rc::new(cx.listener(move |this, index: &usize, window, cx| {
+            focus_targets[*index].focus(window, cx);
+            let next = targets[*index];
+            if this.settings.screen_time_chip_style() != next {
+                this.settings.set_screen_time_chip_style(next);
+                this.auto_save(cx);
+                cx.notify();
+            }
+        }));
+
         let icon_badge_bg = (t.accent & 0xffff_ff00) | 0x26;
+        let title = loc::t("ScreenTimeAppearance");
         let header = div()
             .flex()
             .items_center()
@@ -198,17 +226,74 @@ impl SettingsView {
                     )))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgba(t.text_primary))
-                    .child(loc::t("ScreenTimeAppearance")),
+                    .child(title.clone()),
             );
 
         let mut grid_rows = div().w_full().flex().flex_col().gap(px(10.0));
-        for pair in ScreenTimeChipStyle::ALL.chunks(2) {
+        for (row_index, pair) in options.as_chunks::<2>().0.iter().enumerate() {
             let mut row = div().w_full().flex().gap(px(10.0));
-            for &style in pair {
-                row = row.child(self.render_screen_time_style_card(style, style == current, t, cx));
+            for (column, (style, _key, card_title, card_desc)) in pair.iter().enumerate() {
+                let index = row_index * 2 + column;
+                let selected = *style == current;
+                let focus = handles[index].clone();
+                let click = select.clone();
+                let key_select = select.clone();
+                let invoke = select.clone();
+                let card = self.render_screen_time_style_card(
+                    *style, card_title, card_desc, selected, &focus, t,
+                );
+                let interactive = card
+                    .on_click(move |_, win, app| click(&index, win, app))
+                    .on_key_down(move |event: &gpui::KeyDownEvent, win, app| {
+                        let modifiers = &event.keystroke.modifiers;
+                        if modifiers.control
+                            || modifiers.alt
+                            || modifiers.platform
+                            || modifiers.function
+                            || modifiers.shift
+                        {
+                            return;
+                        }
+                        let next = match event.keystroke.key.as_str() {
+                            "space" | "enter" => index,
+                            "left" => (index + 5) % 6,
+                            "right" => (index + 1) % 6,
+                            "up" => (index + 4) % 6,
+                            "down" => (index + 2) % 6,
+                            "home" => 0,
+                            "end" => 5,
+                            _ => return,
+                        };
+                        key_select(&next, win, app);
+                        app.stop_propagation();
+                    });
+                let mut info = AccessibilityInfo::for_role(SemanticRole::RadioButton);
+                info.name = Some(card_title.clone().into());
+                info.description = Some(card_desc.clone().into());
+                info.checked = Some(selected);
+                info.selected = Some(selected);
+                row = row.child(wrap_accessible_with_actions(
+                    interactive.into_any_element(),
+                    info,
+                    Some(focus),
+                    Rc::new(move |action, _, win, app| match action {
+                        SemanticAction::Select
+                        | SemanticAction::AddToSelection
+                        | SemanticAction::Invoke => {
+                            invoke(&index, win, app);
+                            Ok(())
+                        }
+                        _ => Err(ActionError::Unsupported),
+                    }),
+                ));
             }
             grid_rows = grid_rows.child(row);
         }
+
+        let mut group_info = AccessibilityInfo::for_role(SemanticRole::RadioGroup);
+        group_info.name = Some(title.into());
+        group_info.selection_required = true;
+        let group = wrap_accessible(grid_rows.into_any_element(), group_info, None);
 
         div()
             .w_full()
@@ -219,18 +304,19 @@ impl SettingsView {
             .flex_col()
             .gap(px(10.0))
             .child(header)
-            .child(grid_rows)
+            .child(group)
             .into_any_element()
     }
 
     fn render_screen_time_style_card(
         &self,
         style: ScreenTimeChipStyle,
+        title: &str,
+        desc: &str,
         selected: bool,
+        focus: &gpui::FocusHandle,
         t: &UiTheme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let (title_key, desc_key) = style_title_and_desc(style);
+    ) -> gpui::Stateful<gpui::Div> {
         let selected_bg = (t.accent & 0xffff_ff00) | 0x24;
         let card_bg = if selected {
             selected_bg
@@ -267,77 +353,75 @@ impl SettingsView {
                 .flex_shrink_0()
         };
 
-        div()
-            .id(SharedString::from(format!(
-                "screen-time-style-{}",
-                style.as_str()
-            )))
-            .flex_1()
-            .min_w_0()
-            .p(px(9.0))
-            .rounded(px(10.0))
-            .bg(rgba(card_bg))
-            .border_1()
-            .border_color(rgba(card_border))
-            .cursor_pointer()
-            .hover(move |s| s.bg(rgba(hover_bg)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if this.settings.screen_time_chip_style() != style {
-                    this.settings.set_screen_time_chip_style(style);
-                    this.auto_save(cx);
-                }
-            }))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .w_full()
-                    .h(px(46.0))
-                    .px(px(6.0))
-                    .rounded(px(7.0))
-                    .bg(rgba(t.popover_bg))
-                    .border_1()
-                    .border_color(rgba(t.border))
-                    .overflow_hidden()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(self.render_screen_time_style_preview(style)),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.0))
-                    .min_w_0()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(1.0))
-                            .child(
-                                div()
-                                    .text_size(px(fonts::scaled_size(12.5)))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgba(t.text_primary))
-                                    .truncate()
-                                    .child(loc::t(title_key)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(fonts::scaled_size(11.0)))
-                                    .text_color(rgba(t.text_secondary))
-                                    .truncate()
-                                    .child(loc::t(desc_key)),
-                            ),
-                    )
-                    .child(radio),
-            )
-            .into_any_element()
+        apply_focus_ring(
+            div()
+                .id(SharedString::from(format!(
+                    "screen-time-style-{}",
+                    style.as_str()
+                )))
+                .track_focus(focus)
+                .flex_1()
+                .min_w_0()
+                .p(px(9.0))
+                .rounded(px(10.0))
+                .bg(rgba(card_bg))
+                .border_1()
+                .border_color(rgba(card_border))
+                .cursor_pointer()
+                .hover(move |s| s.bg(rgba(hover_bg))),
+            t,
+            FocusPolicy::FocusVisible,
+        )
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(
+            div()
+                .w_full()
+                .h(px(46.0))
+                .px(px(6.0))
+                .rounded(px(7.0))
+                .bg(rgba(t.popover_bg))
+                .border_1()
+                .border_color(rgba(t.border))
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(self.render_screen_time_style_preview(style)),
+        )
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .min_w_0()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.0))
+                        .child(
+                            div()
+                                .text_size(px(fonts::scaled_size(12.5)))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgba(t.text_primary))
+                                .truncate()
+                                .child(title.to_owned()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(fonts::scaled_size(11.0)))
+                                .text_color(rgba(t.text_secondary))
+                                .truncate()
+                                .child(desc.to_owned()),
+                        ),
+                )
+                .child(radio),
+        )
     }
 }

@@ -343,8 +343,10 @@ mod tests {
             (OpenCodeFocusPeriod::Weekly, "7d"),
             (OpenCodeFocusPeriod::Monthly, "30d"),
         ] {
-            let mut settings = DockSettings::default();
-            settings.opencode_focus_period = focus;
+            let settings = DockSettings {
+                opencode_focus_period: focus,
+                ..Default::default()
+            };
             let WidgetChipSpec::AiOpenCode { columns, .. } =
                 build_opencode_chip_spec(&snap, &settings, &pal)
             else {
@@ -414,8 +416,10 @@ mod tests {
 
     #[test]
     fn drawer_focus_choice_wins_over_legacy_and_global_rings() {
-        let mut settings = DockSettings::default();
-        settings.ai_usage_ring = AiUsageRing::Session;
+        let mut settings = DockSettings {
+            ai_usage_ring: AiUsageRing::Session,
+            ..Default::default()
+        };
         settings.extra.insert(
             "AiUsageRingOverrides".into(),
             serde_json::json!({ "aiusage_claude": "Weekly", "aiusage_opencode": "Weekly" }),

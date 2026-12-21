@@ -828,6 +828,7 @@ impl WidgetChipSpec {
                 | Self::Kick { .. }
                 | Self::Twitch { .. }
                 | Self::Social { .. }
+                | Self::ScreenTime { .. }
         ) && let Some(colors) = opentaskbar_platform::win32_helpers::forced_window_colors()
         {
             let _ = write!(out, "|hc={colors:?}");
@@ -849,23 +850,144 @@ impl WidgetChipSpec {
             goal_ratio_permille,
             paused,
             top_apps,
-            revision,
+            ..
         } = self
         {
+            use opentaskbar_core::settings::ScreenTimeChipStyle;
             let _ = write!(
                 out,
-                "ScreenTime|{}|{total}|{secondary}|{goal_ratio_permille}|{}|{revision}",
+                "ScreenTime|{}|{total}|{}",
                 style.as_str(),
                 u8::from(*paused),
             );
-            for app in top_apps.iter().take(3) {
+            match style {
+                ScreenTimeChipStyle::AppStack => {
+                    for app in top_apps.iter().take(3) {
+                        let initial = if app.icon.is_none() {
+                            app.display_name
+                                .chars()
+                                .find(|c| c.is_alphanumeric())
+                                .and_then(|c| c.to_uppercase().next())
+                                .unwrap_or('A')
+                        } else {
+                            '_'
+                        };
+                        let _ = write!(
+                            out,
+                            "|{}:{}:{initial}",
+                            app.exe_key,
+                            u8::from(app.icon.is_some())
+                        );
+                    }
+                }
+                ScreenTimeChipStyle::TimeOnly => {}
+                ScreenTimeChipStyle::GoalRing
+                | ScreenTimeChipStyle::Remaining
+                | ScreenTimeChipStyle::FocusCapsule => {
+                    let _ = write!(out, "|{secondary}|{}", (*goal_ratio_permille).min(1001));
+                }
+                ScreenTimeChipStyle::SegmentedBar => {
+                    let _ = write!(out, "|{secondary}");
+                    let sum: u64 = top_apps.iter().take(3).map(|a| a.seconds).sum();
+                    for app in top_apps.iter().take(3).filter(|a| a.seconds > 0) {
+                        if let Some(share) = app.seconds.saturating_mul(200).checked_div(sum) {
+                            let _ = write!(out, "|{share}");
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        if let Self::NetSpeed {
+            down,
+            up,
+            compact,
+            appearance,
+            show_icon,
+            down_ratio,
+            up_ratio,
+            down_dominant,
+            ..
+        } = self
+        {
+            use opentaskbar_core::settings::NetSpeedAppearance as Look;
+            let resolved = appearance.resolved();
+            let _ = write!(
+                out,
+                "NetSpeed|{resolved:?}|{}|{}|{down}|{up}",
+                u8::from(*compact),
+                u8::from(*show_icon),
+            );
+            if matches!(
+                resolved,
+                Look::DirectionBars
+                    | Look::CompactColumns
+                    | Look::FilledCapsule
+                    | Look::SingleFocus
+            ) {
                 let _ = write!(
                     out,
-                    "|{}:{}:{}",
-                    app.exe_key,
-                    app.seconds,
-                    u8::from(app.icon.is_some())
+                    "|r={}:{}",
+                    (down_ratio.clamp(0.0, 1.0) * 100.0).round() as u32,
+                    (up_ratio.clamp(0.0, 1.0) * 100.0).round() as u32,
                 );
+            }
+            if resolved == Look::SingleFocus {
+                let _ = write!(out, "|dom={}", u8::from(*down_dominant));
+            }
+            return;
+        }
+        if let Self::AiOpenCode {
+            columns,
+            appearance,
+            warning_threshold,
+            show_reset,
+            compact,
+        } = self
+        {
+            use opentaskbar_core::settings::OpenCodeAppearance;
+            let resolved = appearance.resolved();
+            let _ = write!(
+                out,
+                "AiOpenCode|{resolved:?}|{warning_threshold}|{}|{}",
+                u8::from(*show_reset),
+                u8::from(*compact),
+            );
+            let limit = match resolved {
+                OpenCodeAppearance::Focus | OpenCodeAppearance::Reset => 1,
+                _ if *compact => 1,
+                _ => 3,
+            };
+            for (lbl, pct, used, col, reset) in columns.iter().take(limit) {
+                let permille =
+                    used.map_or(u32::MAX, |u| (u.clamp(0.0, 1.0) * 1000.0).round() as u32);
+                let _ = write!(out, "|{lbl}:{pct}:{permille}:{col:?}");
+                if *show_reset {
+                    let _ = write!(out, ":{reset}");
+                }
+            }
+            if !*compact {
+                match resolved {
+                    OpenCodeAppearance::Focus => {
+                        let extra = columns
+                            .iter()
+                            .skip(1)
+                            .filter(|(_, _, used, _, _)| used.is_some())
+                            .count();
+                        let _ = write!(out, "|+{extra}");
+                    }
+                    OpenCodeAppearance::Reset => {
+                        for (lbl, pct, _, col, _) in columns
+                            .iter()
+                            .skip(1)
+                            .filter(|(_, _, used, _, _)| used.is_some())
+                            .take(2)
+                        {
+                            let _ = write!(out, "|o={lbl}:{pct}:{col:?}");
+                        }
+                    }
+                    _ => {}
+                }
             }
             return;
         }
@@ -2476,5 +2598,130 @@ mod count_chip_layout_tests {
         .count_chip_width_with(synthetic_measure)
         .unwrap();
         assert!(w_0 < w_50 && w_50 < w_100);
+    }
+
+    #[test]
+    fn cache_keys_ignore_unpainted_fields_for_netspeed_screen_time_and_opencode() {
+        use opentaskbar_core::settings::{
+            NetSpeedAppearance, OpenCodeAppearance, ScreenTimeChipStyle,
+        };
+
+        // NetSpeed Stacked ignores history vectors and ratios when text is unchanged.
+        let mut net_a = WidgetChipSpec::NetSpeed {
+            down: "12.4 MB/s".into(),
+            up: "3.2 MB/s".into(),
+            down_history: vec![0.1, 0.2],
+            up_history: vec![0.3, 0.4],
+            compact: false,
+            appearance: NetSpeedAppearance::Stacked,
+            show_icon: true,
+            down_ratio: 0.25,
+            up_ratio: 0.10,
+            down_dominant: true,
+        };
+        let mut net_b = net_a.clone();
+        if let WidgetChipSpec::NetSpeed {
+            down_history,
+            down_ratio,
+            down_dominant,
+            ..
+        } = &mut net_b
+        {
+            *down_history = vec![0.9, 0.8, 0.7];
+            *down_ratio = 0.99;
+            *down_dominant = false;
+        }
+        let (mut ka, mut kb) = (String::new(), String::new());
+        net_a.write_cache_key(&mut ka);
+        net_b.write_cache_key(&mut kb);
+        assert_eq!(ka, kb);
+
+        // NetSpeed DirectionBars invalidates when ratio changes materially, not on history alone.
+        if let WidgetChipSpec::NetSpeed { appearance, .. } = &mut net_a {
+            *appearance = NetSpeedAppearance::DirectionBars;
+        }
+        if let WidgetChipSpec::NetSpeed { appearance, .. } = &mut net_b {
+            *appearance = NetSpeedAppearance::DirectionBars;
+        }
+        net_a.write_cache_key(&mut ka);
+        net_b.write_cache_key(&mut kb);
+        assert_ne!(ka, kb);
+
+        // ScreenTime TimeOnly ignores top_apps, revision, and goal_ratio_permille.
+        let st_a = WidgetChipSpec::ScreenTime {
+            style: ScreenTimeChipStyle::TimeOnly,
+            total: "2h 15m".into(),
+            secondary: "".into(),
+            goal_ratio_permille: 300,
+            paused: false,
+            top_apps: Arc::default(),
+            revision: 1,
+        };
+        let st_b = WidgetChipSpec::ScreenTime {
+            style: ScreenTimeChipStyle::TimeOnly,
+            total: "2h 15m".into(),
+            secondary: "".into(),
+            goal_ratio_permille: 800,
+            paused: false,
+            top_apps: Arc::from([ScreenTimeChipApp {
+                exe_key: "code.exe".into(),
+                display_name: "VS Code".into(),
+                icon: None,
+                seconds: 1200,
+            }]),
+            revision: 99,
+        };
+        st_a.write_cache_key(&mut ka);
+        st_b.write_cache_key(&mut kb);
+        assert_eq!(ka, kb);
+
+        // AiOpenCode with show_reset=false ignores ticking reset_txt.
+        let oc_a = WidgetChipSpec::AiOpenCode {
+            columns: vec![
+                (
+                    "5h".into(),
+                    "82%".into(),
+                    Some(0.82),
+                    (1, 2, 3),
+                    "1h 42m".into(),
+                ),
+                (
+                    "7d".into(),
+                    "54%".into(),
+                    Some(0.54),
+                    (4, 5, 6),
+                    "4d 11h".into(),
+                ),
+            ],
+            appearance: OpenCodeAppearance::Bars,
+            warning_threshold: 75,
+            show_reset: false,
+            compact: false,
+        };
+        let oc_b = WidgetChipSpec::AiOpenCode {
+            columns: vec![
+                (
+                    "5h".into(),
+                    "82%".into(),
+                    Some(0.82),
+                    (1, 2, 3),
+                    "1h 41m".into(),
+                ),
+                (
+                    "7d".into(),
+                    "54%".into(),
+                    Some(0.54),
+                    (4, 5, 6),
+                    "4d 10h".into(),
+                ),
+            ],
+            appearance: OpenCodeAppearance::Bars,
+            warning_threshold: 75,
+            show_reset: false,
+            compact: false,
+        };
+        oc_a.write_cache_key(&mut ka);
+        oc_b.write_cache_key(&mut kb);
+        assert_eq!(ka, kb);
     }
 }

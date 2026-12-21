@@ -2,7 +2,7 @@
 //!
 //! Pure lightweight Direct2D primitives (rounded rects, hairlines, glyphs, text)
 //! with zero continuous animations and zero extra OS queries.
-#![allow(clippy::undocumented_unsafe_blocks)]
+#![allow(clippy::borrow_as_ptr, clippy::undocumented_unsafe_blocks)]
 
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::{ID2D1RenderTarget, ID2D1SolidColorBrush};
@@ -51,7 +51,7 @@ fn short_unit(unit: &str) -> &str {
 }
 
 /// Renders one of the 6 Network Speed appearances into `dc`.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
 pub(crate) unsafe fn paint_net_speed_chip<FG, FV, FM, FT>(
     dc: &ID2D1RenderTarget,
     appearance: NetSpeedAppearance,

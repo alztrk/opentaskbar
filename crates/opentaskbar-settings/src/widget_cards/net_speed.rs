@@ -131,6 +131,7 @@ impl SettingsView {
                     .child(
                         div()
                             .max_w_full()
+                            .max_h_full()
                             .min_w_0()
                             .rounded(px(7.))
                             .bg(rgba(t.surface_muted))

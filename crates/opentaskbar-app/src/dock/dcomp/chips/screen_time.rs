@@ -1,5 +1,6 @@
 //! Direct2D rendering for all 6 Screen Time dock chip layouts:
 //! `AppStack` (default), `TimeOnly`, `GoalRing`, `SegmentedBar`, `Remaining`, and `FocusCapsule`.
+#![allow(clippy::borrow_as_ptr)]
 
 use opentaskbar_core::settings::ScreenTimeChipStyle;
 use opentaskbar_ui::chip_spec::{
@@ -116,6 +117,14 @@ impl DcompEngine {
                         .dwrite_factory
                         .CreateTextLayout(&wtxt, fmt, max_w, max_h)
                     {
+                        let trimming = DWRITE_TRIMMING {
+                            granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                            delimiter: 0,
+                            delimiterCount: 0,
+                        };
+                        if let Ok(sign) = self.dwrite_factory.CreateEllipsisTrimmingSign(fmt) {
+                            let _ = layout.SetTrimming(&trimming, Some(&sign));
+                        }
                         let _ = layout.SetTypography(
                             &self.tnum_typo,
                             windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_RANGE {
