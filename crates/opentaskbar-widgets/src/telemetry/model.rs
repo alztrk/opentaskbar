@@ -309,13 +309,19 @@ impl MetricHistory {
         samples.push_back(value.clamp(0.0, 1.0));
     }
 
-    pub fn as_vec(&self) -> Vec<f32> {
-        self.samples
+    /// Runs `f` on the samples under one short lock, without copying them:
+    /// the ring is made contiguous in place (a no-op unless it wrapped).
+    pub fn with_samples<R>(&self, f: impl FnOnce(&[f32]) -> R) -> R {
+        let mut samples = self
+            .samples
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .copied()
-            .collect()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        samples.make_contiguous();
+        f(samples.as_slices().0)
+    }
+
+    pub fn as_vec(&self) -> Vec<f32> {
+        self.with_samples(<[f32]>::to_vec)
     }
 
     pub fn clear(&mut self) {
@@ -338,32 +344,38 @@ struct StatsSampleCore {
     last_gpu: Option<(Instant, f32)>,
 }
 
+/// Raw CPU counters of one read, taken before the shared lock is acquired.
+#[derive(Clone, Copy, Default)]
+struct CpuTimes {
+    idle: u64,
+    kernel: u64,
+    user: u64,
+}
+
+/// `GetSystemTimes` without touching the sampler state.
+fn read_cpu_times() -> Option<CpuTimes> {
+    let zero = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let (mut idle, mut kernel, mut user) = (zero, zero, zero);
+    (unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) } != 0).then(|| CpuTimes {
+        idle: ft_to_u64(idle),
+        kernel: ft_to_u64(kernel),
+        user: ft_to_u64(user),
+    })
+}
+
 impl StatsSampleCore {
-    fn sample_cpu(&mut self) -> u32 {
-        let (mut idle, mut kernel, mut user) = (
-            FILETIME {
-                dwLowDateTime: 0,
-                dwHighDateTime: 0,
-            },
-            FILETIME {
-                dwLowDateTime: 0,
-                dwHighDateTime: 0,
-            },
-            FILETIME {
-                dwLowDateTime: 0,
-                dwHighDateTime: 0,
-            },
-        );
-        if unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) } == 0 {
-            return 0;
-        }
-        let (iv, kv, uv) = (ft_to_u64(idle), ft_to_u64(kernel), ft_to_u64(user));
+    /// Busy percentage since the previous reading, updating the baseline.
+    fn cpu_percent(&mut self, times: CpuTimes) -> u32 {
         let pct = if self.prev_kernel != 0 || self.prev_user != 0 {
-            let total = kv
+            let total = times
+                .kernel
                 .saturating_sub(self.prev_kernel)
-                .saturating_add(uv.saturating_sub(self.prev_user));
+                .saturating_add(times.user.saturating_sub(self.prev_user));
             if total > 0 {
-                let busy = total.saturating_sub(iv.saturating_sub(self.prev_idle));
+                let busy = total.saturating_sub(times.idle.saturating_sub(self.prev_idle));
                 ((busy.saturating_mul(100)) / total).min(100) as u32
             } else {
                 0
@@ -371,7 +383,7 @@ impl StatsSampleCore {
         } else {
             0
         };
-        (self.prev_idle, self.prev_kernel, self.prev_user) = (iv, kv, uv);
+        (self.prev_idle, self.prev_kernel, self.prev_user) = (times.idle, times.kernel, times.user);
         pct
     }
 }
@@ -402,19 +414,36 @@ impl Clone for SystemStatsSampler {
 }
 
 impl SystemStatsSampler {
+    /// The last published reading, under one short lock.
+    fn last_reading(&self) -> Option<(Instant, u32, u32)> {
+        self.core
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .last
+    }
+
     pub fn sample(&mut self) -> (u32, u32) {
+        let now = Instant::now();
+        // A clone that ticked within the interval reuses the reading.
+        if let Some((at, cpu, ram)) = self.last_reading()
+            && now.duration_since(at) < STATS_SAMPLE_MIN_INTERVAL
+        {
+            return (cpu, ram);
+        }
+        // Read the Win32 counters before taking the lock the clones share.
+        let cpu_times = read_cpu_times();
+        let ram = sample_ram_info().0;
         let mut core = self
             .core
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let now = Instant::now();
+        // Another dock may have sampled while the counters were read.
         if let Some((at, cpu, ram)) = core.last
             && now.duration_since(at) < STATS_SAMPLE_MIN_INTERVAL
         {
             return (cpu, ram);
         }
-        let cpu = core.sample_cpu();
-        let ram = sample_ram_info().0;
+        let cpu = cpu_times.map_or(0, |times| core.cpu_percent(times));
         core.last = Some((now, cpu, ram));
         drop(core);
         self.cpu_history.push(cpu as f32 / 100.0);

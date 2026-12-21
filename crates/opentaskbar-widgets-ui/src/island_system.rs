@@ -385,14 +385,14 @@ impl WidgetRuntime {
             label: loc::t("StatsCpuShort"),
             value: format_percent(self.cpu_pct),
             temperature: None,
-            history: history(&self.stats.cpu_history.as_vec()),
+            history: self.stats.cpu_history.with_samples(history),
         }];
         if settings.stats_meters & 2 != 0 {
             metrics.push(StatsMetric {
                 label: loc::t("StatsRamShort"),
                 value: format_percent(self.ram_pct),
                 temperature: None,
-                history: history(&self.stats.ram_history.as_vec()),
+                history: self.stats.ram_history.with_samples(history),
             });
         }
         if settings.stats_meters & (16 | 32) != 0
@@ -405,7 +405,7 @@ impl WidgetRuntime {
                     .gpu_temp_c
                     .filter(|_| settings.stats_meters & 32 != 0)
                     .map(|c| telemetry::format_temperature(f64::from(c), weather_unit(settings))),
-                history: history(&self.stats.gpu_history.as_vec()),
+                history: self.stats.gpu_history.with_samples(history),
             });
         }
         metrics

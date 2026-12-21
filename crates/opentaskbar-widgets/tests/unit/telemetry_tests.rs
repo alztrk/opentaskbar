@@ -1066,3 +1066,45 @@ fn ai_refresh_records_roundtrip_filters_invalid_entries() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn metric_history_clones_share_one_bounded_recording() {
+    let mut sampler = MetricHistory::default();
+    let mut reader = sampler.clone();
+    for value in 0..(SPARKLINE_CAPACITY + 5) {
+        sampler.push(value as f32 / 100.0);
+    }
+    let seen = reader.with_samples(<[f32]>::to_vec);
+    // Oldest samples are dropped at capacity, and every clone sees the same ring.
+    assert_eq!(seen.len(), SPARKLINE_CAPACITY);
+    assert_eq!(seen.first(), Some(&0.05));
+    assert_eq!(
+        seen.last().copied(),
+        Some((SPARKLINE_CAPACITY + 4) as f32 / 100.0)
+    );
+    assert_eq!(reader.as_vec(), seen);
+    reader.clear();
+    assert_eq!(sampler.as_vec(), [] as [f32; 0]);
+}
+
+#[test]
+fn a_second_stats_sample_within_a_second_reuses_the_reading() {
+    let mut sampler = SystemStatsSampler::default();
+    let first = sampler.sample();
+    let second = sampler.sample();
+    assert_eq!(first, second);
+    // Only the first call recorded a history point.
+    assert_eq!(sampler.cpu_history.with_samples(<[f32]>::len), 1);
+    assert_eq!(sampler.ram_history.with_samples(<[f32]>::len), 1);
+}
+
+#[test]
+fn a_duplicate_gpu_reading_within_a_second_is_recorded_once() {
+    let mut sampler = SystemStatsSampler::default();
+    sampler.push_gpu_history(0.5);
+    sampler.push_gpu_history(0.5);
+    assert_eq!(sampler.gpu_history.with_samples(<[f32]>::len), 1);
+    // A changed reading is recorded even within the second.
+    sampler.push_gpu_history(0.75);
+    assert_eq!(sampler.gpu_history.as_vec(), [0.5, 0.75]);
+}
