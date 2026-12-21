@@ -1350,6 +1350,7 @@ mod tests {
             scale: 1.0,
             fit: 1.0,
             chips: RefCell::new(HashMap::new()),
+            screen_time_styles: RefCell::new(HashMap::new()),
         };
         assert!(cache.matches(&settings, true, 3, 1.0));
         assert!(!cache.matches(&settings, false, 3, 1.0));
@@ -1404,6 +1405,7 @@ mod tests {
             scale: 1.0,
             fit: 1.0,
             chips: RefCell::new(HashMap::new()),
+            screen_time_styles: RefCell::new(HashMap::new()),
         };
         assert!(cache.matches(&settings, true, 7, 1.0));
         assert!(!cache.matches(&settings, false, 7, 1.0));
