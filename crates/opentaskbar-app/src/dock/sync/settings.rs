@@ -674,6 +674,11 @@ impl DockState {
     /// Matches the show-desktop corner and reserved work area to the dock.
     fn sync_shell_reservation(&mut self) {
         let corner_visible = self.desired_show_desktop_visible();
+        if self.show_desktop_corner.is_none() {
+            // No corner yet (deferred, disabled or failed): let the next
+            // visibility sync try again with the current settings.
+            self.startup_corner_attempted = false;
+        }
         if let Some(ref corner) = self.show_desktop_corner {
             let corner_h = self.effective.corner_height_dips(&self.settings);
             if corner.update_for_edge(

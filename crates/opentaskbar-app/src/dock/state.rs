@@ -1315,6 +1315,12 @@ pub struct DockState {
     /// shared by the pill surfaces, the glass host and the scroll clip.
     pub(crate) pill_radius_dips: f32,
     pub(crate) show_desktop_corner: Option<ShowDesktopCorner>,
+    /// The dock's first DirectComposition frame has been committed. Auxiliary
+    /// windows are created only after this so they cannot delay it.
+    pub(crate) startup_frame_painted: bool,
+    /// Corner creation was already tried after the first frame; a failed
+    /// `CreateWindowEx` must not be retried on every frame.
+    pub(crate) startup_corner_attempted: bool,
     /// Windows hidden by the last Show Desktop action on this dock. HWND/PID
     /// pairs are retained so a recycled handle cannot be restored accidentally.
     pub(crate) show_desktop_hidden: Vec<(usize, u32)>,
@@ -1897,7 +1903,6 @@ impl DockState {
         let folder_fallback_surf = icon_cache::extract_default_folder_icon()
             .and_then(|raw| dcomp.create_app_icon_surface(&raw).ok());
 
-        let corner_h = effective.corner_height_dips(&settings);
         let mut widget_runtime = Box::new(WidgetRuntime::with_shared_telemetry(&settings));
         widget_runtime.install_host_callbacks(
             std::sync::Arc::new(crate::dock::spawn_settings_for_widget),
@@ -1924,13 +1929,6 @@ impl DockState {
         } else {
             None
         };
-        let show_desktop_corner = ShowDesktopCorner::new_for_edge(
-            effective_edge(&settings),
-            monitor.clone(),
-            corner_h,
-            is_dark,
-            settings.show_desktop_button,
-        );
 
         let (_, dot_max, dot_height, dot_radius) =
             indicator_dimensions(settings.active_indicator_style);
@@ -2000,10 +1998,6 @@ impl DockState {
         let tooltip_node = dcomp.create_node()?;
         tooltip_node.hide();
 
-        let preview = PreviewPopup::new(hwnd, move || unsafe {
-            let _ = PostMessageW(hwnd as HWND, WM_APP_PREVIEW_LEAVE, 0, 0);
-        });
-
         let anim_signal = Arc::new(AnimSignal::new());
         let tick_pending = Arc::new(AtomicBool::new(false));
         let shutdown = Arc::new(AtomicBool::new(false));
@@ -2014,7 +2008,6 @@ impl DockState {
             initial_fps,
         );
         let target_fps = Arc::new(AtomicU32::new(initial_fps));
-        let initial_corner_visible = show_desktop_corner.is_some() && settings.show_desktop_button;
         let monitor_key = monitor.settings_id().to_owned();
         let restored_show_desktop =
             super::genie::take_show_desktop_restore_state(&monitor_key, !is_secondary, true);
@@ -2145,7 +2138,9 @@ impl DockState {
             burn_in_epoch: Instant::now(),
             burn_in_applied: (0, 0),
             pill_radius_dips: radius,
-            show_desktop_corner,
+            show_desktop_corner: None,
+            startup_frame_painted: false,
+            startup_corner_attempted: false,
             show_desktop_hidden,
             show_desktop_pending: Vec::new(),
             show_desktop_current: None,
@@ -2170,7 +2165,7 @@ impl DockState {
             drag_ghost_source: None,
             tooltip_node,
             tooltip_cache: None,
-            preview,
+            preview: None,
             preview_pending_idx: None,
             drag_hover: None,
             hover_mouse_x: None,
@@ -2295,12 +2290,11 @@ impl DockState {
             hidden_refresh_at: None,
             widgets_timer_slow: false,
             manual_hidden_override: None,
-            // Startup (`run.rs`) creates the HWND without `WS_EX_TRANSPARENT`,
-            // shows it with `SW_SHOWNOACTIVATE`, and creates the corner with
-            // `initial_corner_visible`.
-            native_window: crate::dock::autohide::NativeWindowCache::new_visible(
-                initial_corner_visible,
-            ),
+            // Startup (`run.rs`) creates the HWND without `WS_EX_TRANSPARENT`
+            // and reveals it after the first committed frame. The show-desktop
+            // corner does not exist yet: it is created lazily once the dock has
+            // painted, so its window/DComp work cannot delay the first frame.
+            native_window: crate::dock::autohide::NativeWindowCache::new_visible(false),
             win_key_reveal_until: None,
             dock_frame_due: false,
             last_frame: None,
@@ -2331,6 +2325,10 @@ impl DockState {
         state.request_missing_icons();
         state.update_visuals();
         state.register_vsync_target();
+        // The first frame is committed: auxiliary windows (show-desktop corner)
+        // may now be created without delaying it.
+        state.startup_frame_painted = true;
+        state.sync_window_input_and_visibility();
         Ok(state)
     }
 

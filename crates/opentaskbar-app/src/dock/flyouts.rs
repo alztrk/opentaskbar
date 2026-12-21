@@ -2201,6 +2201,20 @@ impl DockState {
         self.show_preview_for_slot_with_policy(idx, false);
     }
 
+    /// Creates the preview popup on first real use. It owns a hidden HWND,
+    /// its own DirectComposition foreground target and an OLE drop-target
+    /// registration, so a session that never hovers a running app (or drags a
+    /// group) should not pay for it at startup.
+    fn ensure_preview_popup(&mut self) {
+        if self.preview.is_some() {
+            return;
+        }
+        let hwnd = self.hwnd;
+        self.preview = preview::PreviewPopup::new(hwnd, move || unsafe {
+            let _ = PostMessageW(hwnd as HWND, WM_APP_PREVIEW_LEAVE, 0, 0);
+        });
+    }
+
     pub(crate) fn show_preview_for_slot_with_policy(&mut self, idx: usize, drag: bool) {
         if !drag && !self.settings.previews_enabled {
             return;
@@ -2217,6 +2231,7 @@ impl DockState {
             return;
         };
         let profile = self.size_profile();
+        self.ensure_preview_popup();
 
         if let Some(mut preview) = self
             .preview

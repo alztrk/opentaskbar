@@ -991,12 +991,13 @@ impl DockState {
 
     pub(crate) fn desired_show_desktop_visible(&self) -> bool {
         let desired = self.desired_native_visibility();
-        self.show_desktop_corner.is_some()
-            && show_desktop_corner_should_be_visible(
-                self.settings.show_desktop_button,
-                self.fullscreen_on_own_monitor,
-                desired,
-            )
+        // The corner HWND is created lazily after the first frame, so the
+        // setting (not its current existence) decides the desired state.
+        show_desktop_corner_should_be_visible(
+            self.settings.show_desktop_button,
+            self.fullscreen_on_own_monitor,
+            desired,
+        )
     }
 
     fn clear_transient_input_for_hide(&mut self, hwnd: HWND) {
@@ -1039,12 +1040,30 @@ impl DockState {
         }
         let hwnd = self.hwnd as HWND;
         let desired = self.desired_native_visibility();
-        let corner_visible = self.show_desktop_corner.is_some()
-            && show_desktop_corner_should_be_visible(
-                self.settings.show_desktop_button,
-                self.fullscreen_on_own_monitor,
-                desired,
-            );
+        let corner_visible = show_desktop_corner_should_be_visible(
+            self.settings.show_desktop_button,
+            self.fullscreen_on_own_monitor,
+            desired,
+        );
+        // The corner owns a layered HWND, an accessible child and a first
+        // render; create it only after the dock has painted and only when the
+        // setting can use it. One attempt per settings generation: a failed
+        // CreateWindowEx is not retried every frame.
+        if self.startup_frame_painted
+            && self.settings.show_desktop_button
+            && !self.startup_corner_attempted
+        {
+            self.startup_corner_attempted = true;
+            if self.show_desktop_corner.is_none() {
+                self.show_desktop_corner = ShowDesktopCorner::new_for_edge(
+                    effective_edge(&self.settings),
+                    self.monitor.clone(),
+                    self.effective.corner_height_dips(&self.settings),
+                    self.is_dark,
+                    corner_visible,
+                );
+            }
+        }
 
         let want_hidden = desired == NativeDockVisibility::Hidden;
         let was_hidden = self.native_window.visibility == NativeDockVisibility::Hidden;
