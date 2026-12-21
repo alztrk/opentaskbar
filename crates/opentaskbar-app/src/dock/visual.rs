@@ -2811,10 +2811,11 @@ impl DockState {
         }
         let bin_target_px = super::state::recycle_bin_surface_px(self.size_profile().icon, dpi);
         let bin_key = (bin_target_px, glyph_px, is_dark);
-        if self.bin_paint_key != Some(bin_key) {
+        if self.settings.show_recycle_bin && self.bin_paint_key != Some(bin_key) {
             // Extraction + downscale + paint are skipped entirely while the
             // inputs match; a theme fade only changes colours when the pill
-            // tone flips, which is part of the key.
+            // tone flips, which is part of the key. A hidden Recycle Bin
+            // creates no surfaces at all; enabling it invalidates the key.
             if let Ok((empty, empty_px)) = super::state::create_recycle_bin_surface(
                 &self.dcomp,
                 false,
@@ -2822,7 +2823,7 @@ impl DockState {
                 glyph_px,
                 is_dark,
             ) {
-                self.bin_empty_surf = empty;
+                self.bin_empty_surf = Some(empty);
                 self.bin_empty_surf_px = empty_px;
                 if let Ok((full, full_px)) = super::state::create_recycle_bin_surface(
                     &self.dcomp,
@@ -2831,17 +2832,17 @@ impl DockState {
                     glyph_px,
                     is_dark,
                 ) {
-                    self.bin_full_surf = full;
+                    self.bin_full_surf = Some(full);
                     self.bin_full_surf_px = full_px;
                     self.bin_paint_key = Some(bin_key);
                 }
             }
         }
-        self.bin_node.set_content(Some(if self.bin_is_full {
-            &self.bin_full_surf
+        self.bin_node.set_content(if self.bin_is_full {
+            self.bin_full_surf.as_ref()
         } else {
-            &self.bin_empty_surf
-        }));
+            self.bin_empty_surf.as_ref()
+        });
         let (_, dot_max, dot_height, dot_radius) =
             indicator_dimensions(self.settings.active_indicator_style);
         let dot_h_px = (dot_height * dpi).ceil() as u32;

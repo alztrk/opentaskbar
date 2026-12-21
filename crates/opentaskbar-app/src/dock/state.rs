@@ -1267,8 +1267,8 @@ pub struct DockState {
     pub(crate) bin_bounce_started: Option<Instant>,
     /// The last frame drew the Recycle Bin translucent.
     pub(crate) bin_fading: bool,
-    pub(crate) bin_empty_surf: IDCompositionSurface,
-    pub(crate) bin_full_surf: IDCompositionSurface,
+    pub(crate) bin_empty_surf: Option<IDCompositionSurface>,
+    pub(crate) bin_full_surf: Option<IDCompositionSurface>,
     /// Inputs of the current Recycle Bin surfaces; icon extraction and paint
     /// are skipped while this matches.
     pub(crate) bin_paint_key: Option<(u32, u32, bool)>,
@@ -1888,21 +1888,28 @@ impl DockState {
         let bin_node = dcomp.create_node()?;
         // Empty and Full icons are extracted and sized independently because Windows's
         // native `imageres.dll` empty (-55) and full (-54) bitmaps have different
-        // non-transparent alpha bounding boxes.
+        // non-transparent alpha bounding boxes. Both surfaces (and their extraction)
+        // are skipped while the Recycle Bin is not shown; enabling it recreates them
+        // through the regular theme-surface rebuild.
         let bin_target_px = recycle_bin_surface_px(profile.icon, dpi);
-        let (bin_empty_surf, bin_empty_surf_px) =
-            create_recycle_bin_surface(&dcomp, false, bin_target_px, glyph_px, is_dark)?;
-        let (bin_full_surf, bin_full_surf_px) =
-            create_recycle_bin_surface(&dcomp, true, bin_target_px, glyph_px, is_dark)?;
         let bin_is_full = widgets::is_recycle_bin_non_empty();
-        bin_node.set_content(Some(if bin_is_full {
-            &bin_full_surf
-        } else {
-            &bin_empty_surf
-        }));
-        let folder_fallback_surf = icon_cache::extract_default_folder_icon()
-            .and_then(|raw| dcomp.create_app_icon_surface(&raw).ok());
-
+        let (bin_empty_surf, bin_full_surf, bin_empty_surf_px, bin_full_surf_px, bin_paint_key) =
+            if settings.show_recycle_bin {
+                let (empty, empty_px) =
+                    create_recycle_bin_surface(&dcomp, false, bin_target_px, glyph_px, is_dark)?;
+                let (full, full_px) =
+                    create_recycle_bin_surface(&dcomp, true, bin_target_px, glyph_px, is_dark)?;
+                bin_node.set_content(Some(if bin_is_full { &full } else { &empty }));
+                (
+                    Some(empty),
+                    Some(full),
+                    empty_px,
+                    full_px,
+                    Some((bin_target_px, glyph_px, is_dark)),
+                )
+            } else {
+                (None, None, 1.0, 1.0, None)
+            };
         let mut widget_runtime = Box::new(WidgetRuntime::with_shared_telemetry(&settings));
         widget_runtime.install_host_callbacks(
             std::sync::Arc::new(crate::dock::spawn_settings_for_widget),
@@ -2105,7 +2112,7 @@ impl DockState {
             bin_fading: false,
             bin_empty_surf,
             bin_full_surf,
-            bin_paint_key: Some((bin_target_px, glyph_px, is_dark)),
+            bin_paint_key,
             bin_empty_surf_px,
             bin_full_surf_px,
             bin_is_full,
@@ -2122,8 +2129,8 @@ impl DockState {
             stack_visuals: Vec::new(),
             folder_snapshots: FolderSnapshotCache::default(),
             pending_folder_snapshots: Arc::new(Mutex::new(Vec::new())),
-            folder_fallback_surf,
-            folder_fallback_key: Some((dpi.to_bits(), profile.icon.to_bits())),
+            folder_fallback_surf: None,
+            folder_fallback_key: None,
             hovered_stack: None,
             pressed_stack: None,
             stack_hover_x: None,
@@ -2359,20 +2366,70 @@ impl DockState {
         } else {
             self.bin_empty_surf_px
         }
+        .max(1.0)
+    }
+
+    /// Creates the missing Recycle Bin surfaces (empty/full) for the current
+    /// profile, DPI and theme. Returns whether both exist afterwards.
+    pub(crate) fn ensure_bin_surfaces(&mut self) -> bool {
+        if self.bin_empty_surf.is_some() && self.bin_full_surf.is_some() {
+            return true;
+        }
+        let target_px = recycle_bin_surface_px(self.size_profile().icon, self.dpi);
+        let glyph_px = self.shell_glyph_surf_px;
+        if self.bin_empty_surf.is_none()
+            && let Ok((surf, px)) =
+                create_recycle_bin_surface(&self.dcomp, false, target_px, glyph_px, self.is_dark)
+        {
+            self.bin_empty_surf = Some(surf);
+            self.bin_empty_surf_px = px;
+        }
+        if self.bin_full_surf.is_none()
+            && let Ok((surf, px)) =
+                create_recycle_bin_surface(&self.dcomp, true, target_px, glyph_px, self.is_dark)
+        {
+            self.bin_full_surf = Some(surf);
+            self.bin_full_surf_px = px;
+        }
+        let ready = self.bin_empty_surf.is_some() && self.bin_full_surf.is_some();
+        if ready {
+            self.bin_paint_key = Some((target_px, glyph_px, self.is_dark));
+        }
+        ready
+    }
+
+    /// Creates the native folder fallback icon on first need (a folder stack is
+    /// actually drawn). The raw `imageres.dll` icon is process-cached; only the
+    /// DirectComposition surface is per dock.
+    pub(crate) fn ensure_folder_fallback_surface(&mut self) {
+        let folder_key = (self.dpi.to_bits(), self.size_profile().icon.to_bits());
+        if self.folder_fallback_surf.is_some() && self.folder_fallback_key == Some(folder_key) {
+            return;
+        }
+        // The fallback folder icon is pure artwork: it does not depend on the
+        // theme, so a fade must not re-extract it from imageres.dll.
+        if let Some(surf) = icon_cache::extract_default_folder_icon()
+            .and_then(|raw| self.dcomp.create_app_icon_surface(&raw).ok())
+        {
+            self.folder_fallback_surf = Some(surf);
+            self.folder_fallback_key = Some(folder_key);
+        }
     }
 
     /// Re-queries the Windows Recycle Bin state and swaps the visual surface if it changed.
     pub(crate) fn sync_recycle_bin_state(&mut self) -> bool {
         let full = widgets::is_recycle_bin_non_empty();
-        if full == self.bin_is_full {
+        if full == self.bin_is_full && self.bin_empty_surf.is_some() && self.bin_full_surf.is_some()
+        {
             return false;
         }
         self.bin_is_full = full;
-        self.bin_node.set_content(Some(if full {
-            &self.bin_full_surf
+        self.ensure_bin_surfaces();
+        self.bin_node.set_content(if full {
+            self.bin_full_surf.as_ref()
         } else {
-            &self.bin_empty_surf
-        }));
+            self.bin_empty_surf.as_ref()
+        });
         true
     }
 }

@@ -1616,6 +1616,11 @@ impl DockState {
         // lowers onto its slot's sliding cell after a drop or a cancel; the
         // lift spring grows it from the resting icon to the raised size.
         let mut ghost_rect = None;
+        // A dragged folder stack needs the native folder fallback; it is
+        // created on first need instead of at every startup.
+        if stack_ghost.is_some() {
+            self.ensure_folder_fallback_surface();
+        }
         let app_ghost = if let Some(drag) = active_drag {
             (!drag.ghost_external).then(|| {
                 (

@@ -152,6 +152,9 @@ impl DockState {
         icon_size: f32,
     ) {
         let dpi = self.dpi;
+        if !self.stack_visuals.is_empty() {
+            self.ensure_folder_fallback_surface();
+        }
         let edge = effective_edge(&self.settings);
         let axis = layout::axis_for_edge(edge);
         let (cross_start, cross_end) = axis.cross_span(pill);
