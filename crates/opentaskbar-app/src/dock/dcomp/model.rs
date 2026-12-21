@@ -521,6 +521,21 @@ impl PillNodes {
 pub(crate) type ChipTextWidthCache =
     TextCache<(u16, bool, bool, u16), TextCache<String, f32, 256>, 32>;
 
+/// Layouts cached for one text format. The format is kept alive so its address
+/// stays a unique cache key for as long as any of its layouts are cached.
+pub(crate) struct FormatLayouts {
+    pub(crate) _format: IDWriteTextFormat,
+    pub(crate) layouts: TextCache<String, IDWriteTextLayout, 8>,
+}
+
+/// Cached DirectWrite layouts keyed by format address, then text.
+///
+/// Chip surfaces repaint on every animation tick (the charging battery runs at
+/// 15 Hz) while their labels rarely change; reusing the shaped layout removes a
+/// full shaping pass per unchanged line. Every user re-applies max width/height
+/// before measuring or drawing, so one layout serves both and survives repaints.
+pub(crate) type ChipTextLayoutCache = TextCache<usize, FormatLayouts, 32>;
+
 pub struct DcompEngine {
     pub(crate) dirty: Rc<Cell<bool>>,
     pub(crate) root_alpha: Cell<Option<f32>>,
@@ -539,6 +554,9 @@ pub struct DcompEngine {
     /// Cached DirectWrite chip text widths keyed by `(size_half_pt, bold, mono, height_px)` then text.
     /// Cleared whenever UI font settings change (`clear_text_format_cache`).
     pub(crate) chip_text_widths: RefCell<ChipTextWidthCache>,
+    /// Cached DirectWrite layouts keyed by format identity then text. Cleared with the
+    /// formats so a font/size/locale change can never reuse a stale layout.
+    pub(crate) chip_text_layouts: RefCell<ChipTextLayoutCache>,
     /// Cached OpenType `tnum` (tabular lining figures) typography, immutable for factory lifetime.
     pub(crate) tnum_typo: windows::Win32::Graphics::DirectWrite::IDWriteTypography,
     /// Cached round-cap/round-join stroke style, immutable for D2D factory lifetime.

@@ -198,6 +198,7 @@ impl DcompEngine {
             fallback_format,
             text_formats: RefCell::default(),
             chip_text_widths: RefCell::default(),
+            chip_text_layouts: RefCell::default(),
             tnum_typo,
             round_stroke,
             dcomp_device,
@@ -641,6 +642,21 @@ impl DcompEngine {
         self.glyph_formats.borrow_mut().clear();
         self.chip_text_widths.borrow_mut().clear();
         self.text_formats.borrow_mut().clear();
+        self.chip_text_layouts.borrow_mut().clear();
+        // The tooltip and fallback formats are created once per engine, so a
+        // runtime language switch must refresh their base direction here
+        // instead of leaving them shaped for the previous language.
+        let reading = if opentaskbar_core::i18n::direction().is_rtl() {
+            windows::Win32::Graphics::DirectWrite::DWRITE_READING_DIRECTION_RIGHT_TO_LEFT
+        } else {
+            windows::Win32::Graphics::DirectWrite::DWRITE_READING_DIRECTION_LEFT_TO_RIGHT
+        };
+        // SAFETY: both formats are owned by this engine and only mutated on the
+        // UI thread between draws.
+        unsafe {
+            let _ = self.tooltip_format.SetReadingDirection(reading);
+            let _ = self.fallback_format.SetReadingDirection(reading);
+        }
     }
 
     /// Fades the whole DComp tree to `to`. A DirectComposition animation runs on the

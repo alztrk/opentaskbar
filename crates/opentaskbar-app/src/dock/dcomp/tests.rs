@@ -965,3 +965,26 @@ fn cached_text_formats_carry_ellipsis_trimming() {
         assert!(sign.is_some(), "format must own the ellipsis sign");
     }
 }
+
+#[test]
+fn chip_layout_cache_reuses_layouts_per_text_and_format() {
+    let engine = DcompEngine::for_previews().expect("DcompEngine::for_previews");
+    let fmt = engine.cached_text_format(11.0, true, 1).expect("format");
+    let first = engine.cached_chip_layout("100%", &fmt).expect("layout");
+    let second = engine.cached_chip_layout("100%", &fmt).expect("layout");
+    assert_eq!(first.as_raw(), second.as_raw(), "same text+format must hit");
+
+    let other_text = engine.cached_chip_layout("99%", &fmt).expect("layout");
+    assert_ne!(first.as_raw(), other_text.as_raw());
+
+    let other_fmt = engine.cached_text_format(12.0, true, 1).expect("format");
+    let other_format = engine
+        .cached_chip_layout("100%", &other_fmt)
+        .expect("layout");
+    assert_ne!(first.as_raw(), other_format.as_raw());
+
+    // A font-settings change clears formats; layouts must be dropped with them.
+    engine.clear_text_format_cache();
+    let after_clear = engine.cached_chip_layout("100%", &fmt).expect("layout");
+    assert_ne!(first.as_raw(), after_clear.as_raw());
+}

@@ -705,6 +705,43 @@ impl DcompEngine {
         target(self, width, height, &mut paint)
     }
 
+    /// Returns a cached DirectWrite layout for `text` shaped with `fmt`.
+    ///
+    /// Entries keep their own format reference, so the address used as the key
+    /// cannot be recycled while any layout is cached. Callers re-apply max
+    /// width, height and other layout properties before measuring or drawing,
+    /// so one shaped layout serves both and survives repaints.
+    pub(crate) fn cached_chip_layout(
+        &self,
+        text: &str,
+        fmt: &IDWriteTextFormat,
+    ) -> Option<IDWriteTextLayout> {
+        let key = fmt.as_raw() as usize;
+        let mut cache = self.chip_text_layouts.borrow_mut();
+        if cache.get_mut(&key).is_none() {
+            cache.insert(
+                key,
+                FormatLayouts {
+                    _format: fmt.clone(),
+                    layouts: opentaskbar_design::fonts::TextCache::default(),
+                },
+            );
+        }
+        let bucket = cache.get_mut(&key)?;
+        if let Some(layout) = bucket.layouts.get_mut(text) {
+            return Some(layout.clone());
+        }
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        // SAFETY: the factory and format are live COM objects owned by this engine.
+        let layout = unsafe {
+            self.dwrite_factory
+                .CreateTextLayout(&wide, fmt, 4096.0, 64.0)
+                .ok()?
+        };
+        bucket.layouts.insert(text.to_owned(), layout.clone());
+        Some(layout)
+    }
+
     /// The same tabular DirectWrite metrics are used for chip sizing and drawing.
     pub(crate) fn measure_chip_text(
         &self,
@@ -1143,14 +1180,10 @@ impl DcompEngine {
                 if text.is_empty() {
                     return;
                 }
-                let utf16: Vec<u16> = text.encode_utf16().collect();
                 let line_height = (bottom - top).max(1.0);
-                if let Ok(layout) = self.dwrite_factory.CreateTextLayout(
-                    &utf16,
-                    format,
-                    (width_dips - 2.0).max(1.0),
-                    line_height,
-                ) {
+                if let Some(layout) = self.cached_chip_layout(text, format) {
+                    let _ = layout.SetMaxWidth((width_dips - 2.0).max(1.0));
+                    let _ = layout.SetMaxHeight(line_height);
                     // The cached format already carries character trimming with an
                     // ellipsis sign, which the layout inherits.
                     dc.DrawTextLayout(
@@ -1376,20 +1409,18 @@ impl DcompEngine {
                     if text.is_empty() {
                         return;
                     }
-                    let wtxt: Vec<u16> = text.encode_utf16().collect();
                     let max_w = (rect.right - rect.left).max(1.0);
                     let max_h = (rect.bottom - rect.top).max(1.0);
-                    if let Ok(layout) = self
-                        .dwrite_factory
-                        .CreateTextLayout(&wtxt, fmt, max_w, max_h)
-                    {
+                    if let Some(layout) = self.cached_chip_layout(text, fmt) {
+                        let _ = layout.SetMaxWidth(max_w);
+                        let _ = layout.SetMaxHeight(max_h);
                         // The cached format already carries character trimming with
                         // an ellipsis sign, which the layout inherits.
                         let _ = layout.SetTypography(
                             &tnum_typo,
                             windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_RANGE {
                                 startPosition: 0,
-                                length: wtxt.len() as u32,
+                                length: text.encode_utf16().count() as u32,
                             },
                         );
                         let y = if center_ink {

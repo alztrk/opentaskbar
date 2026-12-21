@@ -163,6 +163,53 @@ pub fn set_language(culture: &str) -> bool {
     true
 }
 
+/// Writing direction of a locale.
+///
+/// Bridge until the branch is rebased onto the master commit that added the full
+/// [`Direction`] API (with text-run detection); layout code must branch on this
+/// instead of checking language tags directly.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Direction {
+    #[default]
+    Ltr,
+    Rtl,
+}
+
+impl Direction {
+    pub const fn is_rtl(self) -> bool {
+        matches!(self, Self::Rtl)
+    }
+
+    /// Direction implied by a locale's language or script subtag.
+    pub fn from_locale(culture: &str) -> Self {
+        let lowered = culture.trim().to_ascii_lowercase().replace('_', "-");
+        let mut parts = lowered.split('-');
+        let language = parts.next().unwrap_or_default();
+        let script =
+            parts.find(|part| part.len() == 4 && part.chars().all(|ch| ch.is_ascii_alphabetic()));
+        if let Some(script) = script {
+            return if matches!(script, "arab" | "hebr" | "syrc" | "thaa" | "nkoo") {
+                Self::Rtl
+            } else {
+                Self::Ltr
+            };
+        }
+        if matches!(
+            language,
+            "ar" | "ckb" | "dv" | "fa" | "he" | "iw" | "ks" | "ps" | "sd" | "ug" | "ur" | "yi"
+        ) {
+            Self::Rtl
+        } else {
+            Self::Ltr
+        }
+    }
+}
+
+/// Direction of the active UI language.
+pub fn direction() -> Direction {
+    Direction::from_locale(language())
+}
+
 /// Initialize from a persisted settings value, falling back to the Windows UI language.
 pub fn init(culture: Option<&str>) {
     if let Some(tag) = culture.and_then(canonical) {
