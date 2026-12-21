@@ -101,6 +101,18 @@ impl LocalWidgetStore {
         }
     }
 
+    /// Whether [`Self::ensure_loaded`] would read the file, so a caller
+    /// holding the mutex can decide and then drop it before the read.
+    pub fn needs_load(&self) -> bool {
+        matches!(self.state, StoreState::NotLoaded)
+    }
+
+    /// The file this store loads from; pair with [`Self::needs_load`] and
+    /// [`Self::publish_load`] to read outside the mutex.
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
     /// Reads the store from disk when it has not been loaded yet.
     ///
     /// The dock keeps this store behind one mutex; returning the parsed

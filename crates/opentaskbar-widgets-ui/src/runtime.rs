@@ -997,6 +997,8 @@ impl WidgetRuntime {
             self.brightness_width = brightness_width_dips(true);
         }
         if released & REL_SCREEN_TIME != 0 {
+            // Invalidate pending icon work on every dock, including secondary displays.
+            self.screen_time_icons = Arc::default();
             // Only the hook owner can release the shared tracker.
             if let Ok(mut slot) = self.screen_time_live_update.lock() {
                 *slot = None;
@@ -2174,7 +2176,9 @@ impl WidgetRuntime {
     /// started. The reveal path polls right away instead.
     pub fn tick_while_hidden(&mut self, settings: &DockSettings) {
         self.defer_remote_fetch = true;
-        self.tick(settings);
+        // Same hidden flag as [`Self::tick_hidden`], so probes that only feed
+        // invisible chips are skipped on the production hidden path too.
+        self.tick_inner(settings, true, true);
         self.defer_remote_fetch = false;
     }
 
@@ -2792,14 +2796,16 @@ impl WidgetRuntime {
     /// Loads the local widget store without holding its mutex across the disk
     /// read: the file is parsed first, then published under a short lock.
     pub(crate) fn load_local_widget_store(&self) {
-        let pending = self
-            .local_widget_store
-            .lock()
-            .ok()
-            .and_then(|store| store.prepare_load());
-        if let Some(outcome) = pending
-            && let Ok(mut store) = self.local_widget_store.lock()
-        {
+        let Ok(store) = self.local_widget_store.lock() else {
+            return;
+        };
+        if !store.needs_load() {
+            return;
+        }
+        let path = store.path().to_path_buf();
+        drop(store);
+        let outcome = opentaskbar_core::local_widget_data::load_with_stamp(&path);
+        if let Ok(mut store) = self.local_widget_store.lock() {
             store.publish_load(outcome);
         }
     }
@@ -3023,7 +3029,7 @@ impl WidgetRuntime {
             tracker.store(),
             date,
             limit,
-            &self.screen_time_icon_in_flight,
+            &self.screen_time_icons,
             &self.screen_time_icon_rev,
             &self.screen_time_live_update,
             self.notify_data_ready_cb.clone(),

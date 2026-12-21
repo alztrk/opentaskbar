@@ -1956,7 +1956,7 @@ fn hidden_widget_ticks_defer_the_wireless_probe() {
         .checked_sub(std::time::Duration::from_secs(3600))
         .unwrap();
     *runtime.last_wb_poll.lock().unwrap() = Some(stale);
-    runtime.tick_hidden(&settings);
+    runtime.tick_while_hidden(&settings);
     assert_eq!(
         *runtime.last_wb_poll.lock().unwrap(),
         Some(stale),
