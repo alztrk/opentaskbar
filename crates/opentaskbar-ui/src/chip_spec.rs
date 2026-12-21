@@ -101,7 +101,7 @@ impl ChipChrome {
 /// One telemetry column rendered inside `WidgetChipSpec::SystemStats` (CPU, RAM, GPU, GPU °C).
 #[derive(Clone, Debug)]
 pub struct SystemStatColumn {
-    pub label: String,
+    pub label: &'static str,
     pub value_text: String,
     pub ratio: f32,
     pub bar_color: Rgb,
@@ -364,7 +364,7 @@ pub enum WidgetChipSpec {
     /// so the cached surface only changes when the visible minute or mood changes.
     Awake {
         mood: crate::atmosphere::CaffeineMood,
-        label: String,
+        label: &'static str,
         remaining: Option<String>,
         keep_display: bool,
     },
@@ -516,9 +516,9 @@ pub enum WidgetChipSpec {
     QuickSettings { pills: [(String, bool); 3] },
     /// Screenshot widget: left-aligned crop icon + 3 compact mode triggers (`Region`, `Window`, `Full screen`).
     Screenshot {
-        region_label: String,
-        window_label: String,
-        fullscreen_label: String,
+        region_label: &'static str,
+        window_label: &'static str,
+        fullscreen_label: &'static str,
     },
     /// Keyboard layout pill: left-aligned keyboard icon + code chip (`TR-Q`) + layout name (`Türkçe Q`).
     Keyboard { code: String, display_name: String },
@@ -528,8 +528,8 @@ pub enum WidgetChipSpec {
         address: String,
         unread_count: Option<u32>,
         signed_out: bool,
-        sign_in_label: String,
-        settings_label: String,
+        sign_in_label: &'static str,
+        settings_label: &'static str,
     },
     /// Todo compact pill: checkbox icon + active task title + remaining count chip (`3 kalan`).
     Todo {
@@ -1068,19 +1068,16 @@ impl WidgetChipSpec {
                     ));
                     if let Some(countdown) = countdown {
                         out.push((
-                            loc::t(loc::Key::PrayerRemaining).to_owned().clone(),
+                            loc::t(loc::Key::PrayerRemaining).to_owned(),
                             countdown.clone(),
                         ));
                     }
                     if !city.is_empty() {
-                        out.push((
-                            loc::t(loc::Key::WidgetDetailPlace).to_owned().clone(),
-                            city.clone(),
-                        ));
+                        out.push((loc::t(loc::Key::WidgetDetailPlace).to_owned(), city.clone()));
                     }
                 } else if let Some(status) = status {
                     out.push((
-                        loc::t(loc::Key::WidgetDetailStatus).to_owned().clone(),
+                        loc::t(loc::Key::WidgetDetailStatus).to_owned(),
                         status.clone(),
                     ));
                 }
@@ -1103,7 +1100,7 @@ impl WidgetChipSpec {
             ],
             Self::SystemStats { columns } => columns
                 .iter()
-                .map(|c| line(&c.label, c.value_text.clone()))
+                .map(|c| line(c.label, c.value_text.clone()))
                 .collect(),
             Self::NetSpeed { down, up, .. } => vec![
                 line("NetworkDownload", down.clone()),
@@ -1230,7 +1227,7 @@ impl WidgetChipSpec {
                 ..
             } => {
                 if *signed_out {
-                    vec![line("WidgetEmail", sign_in_label.clone())]
+                    vec![line("WidgetEmail", (*sign_in_label).to_owned())]
                 } else {
                     vec![line(
                         "WidgetEmail",
@@ -2153,9 +2150,9 @@ impl AwakeVisualState {
             return None;
         };
         let text = if mood.is_active() {
-            remaining.clone().unwrap_or_else(|| label.clone())
+            remaining.clone().unwrap_or_else(|| (*label).to_owned())
         } else {
-            label.clone()
+            (*label).to_owned()
         };
         Some(Self { mood: *mood, text })
     }

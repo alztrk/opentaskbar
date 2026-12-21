@@ -120,7 +120,7 @@ pub struct AudioCard {
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuickTile {
     pub glyph: &'static str,
-    pub label: String,
+    pub label: &'static str,
     pub on: bool,
 }
 
@@ -130,10 +130,10 @@ pub struct QuickCard {
     pub bluetooth: QuickTile,
     pub night_light: QuickTile,
     pub do_not_disturb: QuickTile,
-    pub brightness_label: String,
+    pub brightness_label: &'static str,
     /// `None` when no monitor accepts brightness changes.
     pub brightness: Option<u8>,
-    pub opacity_label: String,
+    pub opacity_label: &'static str,
     pub opacity: u8,
 }
 
@@ -430,24 +430,46 @@ impl WidgetRuntime {
     }
 
     fn quick_card(&self, settings: &DockSettings) -> QuickCard {
-        let tile = |glyph, key: &str, on| QuickTile {
-            glyph,
-            label: loc::t(key).to_owned(),
-            on,
-        };
+        let [
+            wifi_label,
+            bt_label,
+            night_label,
+            dnd_label,
+            brightness_label,
+            opacity_label,
+        ] = loc::t([
+            loc::Key::WiFi,
+            loc::Key::Bluetooth,
+            loc::Key::NightLight,
+            loc::Key::IslandDoNotDisturb,
+            loc::Key::QuickBrightness,
+            loc::Key::SurfaceOpacityLabel,
+        ]);
         let snap = self.brightness.snapshot();
         QuickCard {
-            wifi: tile(glyph::WIFI, "WiFi", self.wifi_on && !self.radio_loading),
-            bluetooth: tile(
-                glyph::BLUETOOTH,
-                "Bluetooth",
-                self.bluetooth_on && !self.radio_loading,
-            ),
-            night_light: tile(glyph::NIGHT_LIGHT, "NightLight", self.night_light_on),
-            do_not_disturb: tile(glyph::DO_NOT_DISTURB, "IslandDoNotDisturb", false),
-            brightness_label: loc::t(loc::Key::QuickBrightness).to_owned(),
+            wifi: QuickTile {
+                glyph: glyph::WIFI,
+                label: wifi_label,
+                on: self.wifi_on && !self.radio_loading,
+            },
+            bluetooth: QuickTile {
+                glyph: glyph::BLUETOOTH,
+                label: bt_label,
+                on: self.bluetooth_on && !self.radio_loading,
+            },
+            night_light: QuickTile {
+                glyph: glyph::NIGHT_LIGHT,
+                label: night_label,
+                on: self.night_light_on,
+            },
+            do_not_disturb: QuickTile {
+                glyph: glyph::DO_NOT_DISTURB,
+                label: dnd_label,
+                on: false,
+            },
+            brightness_label,
             brightness: Self::brightness_primary_percent(&snap),
-            opacity_label: loc::t(loc::Key::SurfaceOpacityLabel).to_owned(),
+            opacity_label,
             opacity: opacity_percent(settings.dynamic_island_opacity),
         }
     }
@@ -602,16 +624,12 @@ impl WidgetRuntime {
             "quicksettings" => {
                 let card = self.quick_card(settings);
                 let actions = vec![
-                    act("wifi", card.wifi.label.clone(), card.wifi.on),
+                    act("wifi", card.wifi.label, card.wifi.on),
                     act("wifi_more", loc::t(loc::Key::WiFi), false),
-                    act("bluetooth", card.bluetooth.label.clone(), card.bluetooth.on),
+                    act("bluetooth", card.bluetooth.label, card.bluetooth.on),
                     act("bluetooth_more", loc::t(loc::Key::Bluetooth), false),
-                    act(
-                        "nightlight",
-                        card.night_light.label.clone(),
-                        card.night_light.on,
-                    ),
-                    act("dnd", card.do_not_disturb.label.clone(), false),
+                    act("nightlight", card.night_light.label, card.night_light.on),
+                    act("dnd", card.do_not_disturb.label, false),
                 ];
                 (SystemCard::Quick(card), actions)
             }

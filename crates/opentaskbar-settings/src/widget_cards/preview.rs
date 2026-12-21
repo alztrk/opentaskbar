@@ -531,13 +531,13 @@ fn with_preview_fixtures(
                 if show_cpu || show_ram || show_gpu || show_gpu_temp {
                     columns.clear();
                     for (show, key, pct, color) in [
-                        (show_cpu, "StatsCpuShort", 24, pal.widget_blue),
-                        (show_ram, "StatsRamShort", 50, pal.widget_accent),
-                        (show_gpu, "StatsGpuShort", 37, pal.success),
+                        (show_cpu, loc::Key::StatsCpuShort, 24, pal.widget_blue),
+                        (show_ram, loc::Key::StatsRamShort, 50, pal.widget_accent),
+                        (show_gpu, loc::Key::StatsGpuShort, 37, pal.success),
                     ] {
                         if show {
                             columns.push(SystemStatColumn {
-                                label: loc::t(key).to_owned(),
+                                label: loc::t(key),
                                 value_text: widgets::format_percent(pct),
                                 ratio: pct as f32 / 100.0,
                                 bar_color: color,
@@ -551,13 +551,12 @@ fn with_preview_fixtures(
                             label: loc::t(match unit {
                                 opentaskbar_core::settings::TemperatureUnit::Celsius
                                 | opentaskbar_core::settings::TemperatureUnit::Unknown => {
-                                    "GpuCelsius"
+                                    loc::Key::GpuCelsius
                                 }
                                 opentaskbar_core::settings::TemperatureUnit::Fahrenheit => {
-                                    "GpuFahrenheit"
+                                    loc::Key::GpuFahrenheit
                                 }
-                            })
-                            .to_owned(),
+                            }),
                             value_text: widgets::telemetry::format_temperature(68.0, unit),
                             ratio: 0.68,
                             bar_color: pal.success,
@@ -910,7 +909,7 @@ mod tests {
     #[test]
     fn preview_fixture_does_not_replace_valid_zero_telemetry() {
         let zero_stat = opentaskbar_ui::chip_spec::SystemStatColumn {
-            label: "CPU".to_owned(),
+            label: "CPU",
             value_text: "0%".to_owned(),
             ratio: 0.0,
             bar_color: (0, 0, 0),
@@ -937,7 +936,7 @@ mod tests {
         let columns = ["CPU", "RAM", "GPU", "GPU °C"]
             .into_iter()
             .map(|label| SystemStatColumn {
-                label: label.to_owned(),
+                label,
                 value_text: "100%".to_owned(),
                 ratio: 1.0,
                 bar_color: (0, 0, 0),

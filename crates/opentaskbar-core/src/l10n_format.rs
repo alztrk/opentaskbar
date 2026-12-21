@@ -50,8 +50,8 @@ pub fn plural_category_decimal(locale: &str, i: u64, v: u32, f: u64) -> PluralCa
 /// Cardinal plural category following CLDR v45/46 rules including compact
 /// decimal exponent operand `e` (used by Romance `many` forms).
 pub fn plural_category_full(locale: &str, i: u64, v: u32, f: u64, e: u32) -> PluralCategory {
-    let tag = locale.trim().to_ascii_lowercase();
-    let lang = primary_lang(locale);
+    let trimmed = locale.trim();
+    let lang = primary_lang(trimmed);
     let mod10 = i % 10;
     let mod100 = i % 100;
 
@@ -119,7 +119,9 @@ pub fn plural_category_full(locale: &str, i: u64, v: u32, f: u64, e: u32) -> Plu
         };
     }
     if lang.eq_ignore_ascii_case("pt") {
-        let is_pt_pt = tag.replace('_', "-") == "pt-pt";
+        let is_pt_pt = trimmed
+            .split_once(['-', '_'])
+            .is_some_and(|(_, region)| region.eq_ignore_ascii_case("pt"));
         let is_one = if is_pt_pt {
             i == 1 && v == 0
         } else {
@@ -193,12 +195,18 @@ pub fn plural_category_full(locale: &str, i: u64, v: u32, f: u64, e: u32) -> Plu
 }
 
 /// Internal pluralized lookup helper used by `t(key.count(n))`.
-pub(crate) fn t_plural_culture_internal(culture: &str, base_key: &str, count: i64) -> String {
-    let category = plural_category(culture, count);
+pub(crate) fn t_plural_culture_in_snapshot_into(
+    out: &mut String,
+    snap: i18n::LocaleSnapshot,
+    base_key: &str,
+    count: i64,
+) {
+    let locale_tag = snap.locale().tag();
+    let category = plural_category(locale_tag, count);
     // Probe bare `base_key` before `"One"` so partial families such as
     // `StickyNoteCount` (base + One/Two/Few) fall back cleanly for >= 5.
     let candidates = [category.suffix(), "Other", "Many", "", "One"];
-    let mut template: Option<&'static str> = None;
+    let mut resolved: Option<(usize, &'static str)> = None;
     let mut key_buf = [0u8; 160];
     for suffix in candidates {
         let needed = base_key.len() + suffix.len();
@@ -206,27 +214,27 @@ pub(crate) fn t_plural_culture_internal(culture: &str, base_key: &str, count: i6
             key_buf[..base_key.len()].copy_from_slice(base_key.as_bytes());
             key_buf[base_key.len()..needed].copy_from_slice(suffix.as_bytes());
             if let Ok(full) = std::str::from_utf8(&key_buf[..needed])
-                && let Some(found) = i18n::lookup_static(culture, full)
+                && let Some(found) = i18n::lookup_static_id_in_snapshot(snap, full)
             {
-                template = Some(found);
+                resolved = Some(found);
                 break;
             }
         } else {
             let full = format!("{base_key}{suffix}");
-            if let Some(found) = i18n::lookup_static(culture, &full) {
-                template = Some(found);
+            if let Some(found) = i18n::lookup_static_id_in_snapshot(snap, &full) {
+                resolved = Some(found);
                 break;
             }
         }
     }
-    let count_str = format_integer(culture, count);
-    let Some(tpl) = template else {
-        return count_str;
+    let mut num_buf = [0u8; 48];
+    let count_str = format_integer_stack(locale_tag, count, &mut num_buf);
+    let Some((key_id, tpl)) = resolved else {
+        out.push_str(count_str);
+        return;
     };
-    let mut out = String::new();
-    let isolate = i18n::direction_for(culture).is_rtl();
-    i18n::substitute_placeholders_into(&mut out, tpl, &[count_str.as_str()], isolate);
-    out
+    let isolate = snap.direction().is_rtl();
+    i18n::format_id_with_template_into(out, snap, key_id, tpl, &[count_str], isolate);
 }
 
 /// Number formatting separators for a locale.
@@ -240,9 +248,12 @@ pub struct NumberSymbols {
 
 /// Returns decimal and thousands-grouping separators for `locale`.
 pub fn number_symbols(locale: &str) -> NumberSymbols {
-    let tag = locale.trim().to_ascii_lowercase();
-    let primary = primary_lang(locale);
-    let indian = matches!(tag.as_str(), "hi" | "hi-in" | "en-in" | "ta-in");
+    let trimmed = locale.trim();
+    let primary = primary_lang(trimmed);
+    let indian = trimmed.eq_ignore_ascii_case("hi")
+        || trimmed.eq_ignore_ascii_case("hi-in")
+        || trimmed.eq_ignore_ascii_case("en-in")
+        || trimmed.eq_ignore_ascii_case("ta-in");
     if primary.eq_ignore_ascii_case("de")
         || primary.eq_ignore_ascii_case("tr")
         || primary.eq_ignore_ascii_case("it")
@@ -317,16 +328,81 @@ fn format_grouped_digits(digits: &str, group: char, indian: bool) -> String {
     out
 }
 
+/// Formats a signed integer into a caller-provided stack buffer with zero heap allocation.
+///
+/// Buffer capacity (48 bytes) covers `-i64::MIN` (20 bytes) plus up to 9 Indian/Western
+/// grouping separators (at most 18 bytes when using 2-byte NBSP `\u{00A0}`).
+fn format_integer_stack<'a>(locale: &str, value: i64, out_buf: &'a mut [u8; 48]) -> &'a str {
+    let symbols = number_symbols(locale);
+    let mut sep_buf = [0u8; 4];
+    let sep_bytes = symbols.group.encode_utf8(&mut sep_buf).as_bytes();
+
+    let mut raw = [0u8; 20];
+    let mut n = value.unsigned_abs();
+    let mut raw_pos = raw.len();
+    loop {
+        raw_pos -= 1;
+        raw[raw_pos] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    let digits = &raw[raw_pos..];
+    let mut out_pos = 0usize;
+    if value < 0 {
+        out_buf[out_pos] = b'-';
+        out_pos += 1;
+    }
+    let len = digits.len();
+    if len <= 3 {
+        out_buf[out_pos..out_pos + len].copy_from_slice(digits);
+        out_pos += len;
+    } else if symbols.indian_grouping {
+        let prefix_len = len - 3;
+        let rem = prefix_len % 2;
+        if rem > 0 {
+            out_buf[out_pos..out_pos + rem].copy_from_slice(&digits[..rem]);
+            out_pos += rem;
+            out_buf[out_pos..out_pos + sep_bytes.len()].copy_from_slice(sep_bytes);
+            out_pos += sep_bytes.len();
+        }
+        let mut idx = rem;
+        while idx < prefix_len {
+            out_buf[out_pos..out_pos + 2].copy_from_slice(&digits[idx..idx + 2]);
+            out_pos += 2;
+            out_buf[out_pos..out_pos + sep_bytes.len()].copy_from_slice(sep_bytes);
+            out_pos += sep_bytes.len();
+            idx += 2;
+        }
+        out_buf[out_pos..out_pos + 3].copy_from_slice(&digits[prefix_len..]);
+        out_pos += 3;
+    } else {
+        let rem = len % 3;
+        if rem > 0 {
+            out_buf[out_pos..out_pos + rem].copy_from_slice(&digits[..rem]);
+            out_pos += rem;
+            out_buf[out_pos..out_pos + sep_bytes.len()].copy_from_slice(sep_bytes);
+            out_pos += sep_bytes.len();
+        }
+        let mut idx = rem;
+        while idx < len {
+            out_buf[out_pos..out_pos + 3].copy_from_slice(&digits[idx..idx + 3]);
+            out_pos += 3;
+            if idx + 3 < len {
+                out_buf[out_pos..out_pos + sep_bytes.len()].copy_from_slice(sep_bytes);
+                out_pos += sep_bytes.len();
+            }
+            idx += 3;
+        }
+    }
+    std::str::from_utf8(&out_buf[..out_pos]).unwrap_or("0")
+}
+
 /// Formats a signed integer using locale-appropriate grouping separators.
 pub fn format_integer(locale: &str, value: i64) -> String {
-    let symbols = number_symbols(locale);
-    let abs = value.unsigned_abs().to_string();
-    let grouped = format_grouped_digits(&abs, symbols.group, symbols.indian_grouping);
-    if value < 0 {
-        format!("-{grouped}")
-    } else {
-        grouped
-    }
+    let mut buf = [0u8; 48];
+    format_integer_stack(locale, value, &mut buf).to_owned()
 }
 
 /// Formats a floating-point number with `decimals` fractional digits and

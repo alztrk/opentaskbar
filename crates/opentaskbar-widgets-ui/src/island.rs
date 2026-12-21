@@ -1009,17 +1009,23 @@ impl WidgetRuntime {
                         (tiles, total)
                     },
                 );
+                let [title, clear_label, drop_hint, empty_label] = loc::t([
+                    loc::Key::WidgetFileDrop,
+                    loc::Key::FileDropClear,
+                    loc::Key::FileDropDropHere,
+                    loc::Key::FileDropEmpty,
+                ]);
                 let count_label = if total == 0 {
-                    loc::t(loc::Key::FileDropEmpty).to_owned()
+                    empty_label.to_owned()
                 } else {
                     loc::t("FileDropCount".count(total as i64))
                 };
                 Some(IslandPack7Detail::FileDrop(IslandFileDropDetail {
-                    title: loc::t(loc::Key::WidgetFileDrop).to_owned(),
+                    title,
                     count_label,
-                    clear_label: loc::t(loc::Key::FileDropClear).to_owned(),
-                    drop_hint: loc::t(loc::Key::FileDropDropHere).to_owned(),
-                    empty_label: loc::t(loc::Key::FileDropEmpty).to_owned(),
+                    clear_label,
+                    drop_hint,
+                    empty_label,
                     files,
                 }))
             }
@@ -1052,16 +1058,20 @@ impl WidgetRuntime {
             }
             "screenshot" => {
                 let _ = settings;
+                let [title, region, window, fullscreen, copy_label, folder_label] = loc::t([
+                    loc::Key::WidgetScreenshot,
+                    loc::Key::ScreenshotModeRegion,
+                    loc::Key::ScreenshotModeWindow,
+                    loc::Key::ScreenshotModeFullscreen,
+                    loc::Key::ScreenshotCopy,
+                    loc::Key::ScreenshotFolder,
+                ]);
                 Some(IslandPack7Detail::Screenshot(IslandScreenshotDetail {
-                    title: loc::t(loc::Key::WidgetScreenshot).to_owned(),
-                    modes: [
-                        loc::t(loc::Key::ScreenshotModeRegion).to_owned(),
-                        loc::t(loc::Key::ScreenshotModeWindow).to_owned(),
-                        loc::t(loc::Key::ScreenshotModeFullscreen).to_owned(),
-                    ],
+                    title,
+                    modes: [region, window, fullscreen],
                     last_filename: widget_screenshot::last_screenshot_filename(),
-                    copy_label: loc::t(loc::Key::ScreenshotCopy).to_owned(),
-                    folder_label: loc::t(loc::Key::ScreenshotFolder).to_owned(),
+                    copy_label,
+                    folder_label,
                 }))
             }
             _ => None,
