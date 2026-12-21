@@ -839,7 +839,6 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
             None
         };
         let property_resolved = property_id.is_some();
->>>>>>> 060318e5 (perf(shell): cut tracker per-window allocations and property-store reads)
         let info = if is_frame {
             hosted_process_info(
                 hwnd,
