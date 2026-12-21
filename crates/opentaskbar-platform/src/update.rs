@@ -1284,6 +1284,10 @@ pub fn start_background_watcher() {
             if stop.wait_timeout(Duration::from_secs(15)) {
                 return;
             }
+            const CHECK_INTERVAL: Duration = Duration::from_secs(4 * 60 * 60);
+            // While locked or display-off, retry cheaply so the deferred check runs
+            // soon after resume instead of a whole interval later.
+            const SUSPENDED_RETRY_INTERVAL: Duration = Duration::from_secs(60);
             let mut last_notified_tag: Option<String> = None;
             loop {
                 let settings = opentaskbar_core::settings::try_load_from(
@@ -1291,7 +1295,9 @@ pub fn start_background_watcher() {
                 )
                 .ok();
                 let check_updates = settings.as_ref().is_none_or(|s| s.check_updates);
-                let due = should_check_for_update(check_updates, crate::connectivity::is_offline());
+                let suspended = crate::session_state::is_suspended();
+                let due = should_check_for_update(check_updates, crate::connectivity::is_offline())
+                    && !suspended;
                 if due && let Ok(Some(release)) = find_newer() {
                     if settings.is_some_and(|settings| settings.auto_update) {
                         opentaskbar_core::log::info(format!(
@@ -1324,7 +1330,11 @@ pub fn start_background_watcher() {
                         last_notified_tag = Some(release.tag);
                     }
                 }
-                if stop.wait_timeout(Duration::from_secs(4 * 60 * 60)) {
+                if stop.wait_timeout(if suspended {
+                    SUSPENDED_RETRY_INTERVAL
+                } else {
+                    CHECK_INTERVAL
+                }) {
                     return;
                 }
             }
