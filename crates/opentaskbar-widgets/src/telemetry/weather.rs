@@ -114,6 +114,24 @@ pub fn parse_weather_hourly(root: &serde_json::Value) -> Vec<WeatherHourlyPoint>
     points
 }
 
+/// Coordinates resolved from a city name, kept across refreshes of the same request so a
+/// repeated poll does not geocode the same city again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GeocodedPlace {
+    request_key: String,
+    language: String,
+    place_name: String,
+    latitude: f64,
+    longitude: f64,
+}
+
+impl GeocodedPlace {
+    /// Whether this entry still answers the given request key in the given language.
+    fn matches(&self, request_key: &str, language: &str) -> bool {
+        self.request_key.eq_ignore_ascii_case(request_key) && self.language == language
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct WeatherCache {
     /// Display name resolved by the API; kept separate from the user's requested city so a
@@ -147,6 +165,9 @@ pub struct WeatherCache {
     pub wmo_code: Option<i64>,
     pub last_fetch: Option<Instant>,
     pub loading: bool,
+    /// Coordinates resolved for `requested_city` in the current language, reused by later
+    /// refreshes instead of geocoding the same name again.
+    pub geocoded_place: Option<GeocodedPlace>,
 }
 
 pub fn format_temperature(
@@ -478,7 +499,21 @@ pub(super) fn set_requested_city(cache: &mut WeatherCache, city: &str) -> bool {
     cache.kind = WeatherKind::default();
     cache.is_rain = false;
     cache.last_fetch = None;
+    cache.geocoded_place = None;
     true
+}
+
+/// Coordinates cached for this exact request key and language, if any.
+fn reusable_geocode(
+    cache: &WeatherCache,
+    request_key: &str,
+    language: &str,
+) -> Option<(String, f64, f64)> {
+    cache
+        .geocoded_place
+        .as_ref()
+        .filter(|geo| geo.matches(request_key, language))
+        .map(|geo| (geo.place_name.clone(), geo.latitude, geo.longitude))
 }
 
 /// Whether a finished request still answers the current location. A newer
@@ -1003,19 +1038,28 @@ pub(crate) fn refresh_weather_with_spawner<S>(
     // The worker checks its answer against this same key, so a reply for the
     // city centre never lands on a district request (or the other way round).
     let request_key = weather_request_key(city, place);
-    let should = if let Ok(mut g) = cache.lock() {
+    let lang_prefix = loc::language()
+        .split(['-', '_'])
+        .next()
+        .filter(|s| s.len() == 2)
+        .unwrap_or("en")
+        .to_ascii_lowercase();
+    let (should, cached_geo) = if let Ok(mut g) = cache.lock() {
         let changed = set_requested_city(&mut g, &request_key);
         let stale = cache_refresh_due(g.last_fetch, Instant::now(), WEATHER_REFRESH_INTERVAL);
+        // Coordinates resolved for this exact city and language are reused instead of
+        // geocoding the same name on every refresh.
+        let cached_geo = reusable_geocode(&g, &request_key, &lang_prefix);
         // A new location always fetches, even while an older request is in
         // flight: that reply no longer matches the key and is dropped.
         if changed || (!g.loading && (force || stale)) {
             g.loading = true;
-            true
+            (true, cached_geo)
         } else {
-            false
+            (false, cached_geo)
         }
     } else {
-        false
+        return;
     };
     if !should {
         return;
@@ -1030,18 +1074,12 @@ pub(crate) fn refresh_weather_with_spawner<S>(
             place.longitude,
         )
     });
-    let lang_prefix = loc::language()
-        .split(['-', '_'])
-        .next()
-        .filter(|s| s.len() == 2)
-        .unwrap_or("en")
-        .to_ascii_lowercase();
     let spawned = spawn(
         "opentaskbar-weather".into(),
         Box::new(move || {
             let _loading_guard =
                 WeatherLoadingGuard::new(Arc::clone(&worker_cache), request_key.clone());
-            let geo = place.or_else(|| {
+            let geo = place.or(cached_geo).or_else(|| {
                 let (geo_path, country_hint) =
                     build_weather_geocode_path(&city_owned, &lang_prefix);
                 winhttp_get("geocoding-api.open-meteo.com", &geo_path, &[])
@@ -1050,6 +1088,19 @@ pub(crate) fn refresh_weather_with_spawner<S>(
                         select_geocode_result(&body, &city_owned, country_hint.as_deref())
                     })
             });
+            // Remember resolved coordinates so the next refresh of this city skips geocoding.
+            if let Some((place_name, lat, lon)) = geo.as_ref()
+                && let Ok(mut g) = worker_cache.lock()
+                && is_current_weather_request(&mut g, &request_key)
+            {
+                g.geocoded_place = Some(GeocodedPlace {
+                    request_key: request_key.clone(),
+                    language: lang_prefix.clone(),
+                    place_name: place_name.clone(),
+                    latitude: *lat,
+                    longitude: *lon,
+                });
+            }
 
             let parsed = geo.and_then(|(place_name, lat, lon)| {
                 let (st, body) = winhttp_get(
@@ -1475,6 +1526,30 @@ mod shared_cache_tests {
         }
         tick();
         assert_eq!(fetches.get(), 1);
+    }
+
+    #[test]
+    fn resolved_geocode_is_reused_only_for_the_same_city_and_language() {
+        let mut cache = WeatherCache {
+            geocoded_place: Some(GeocodedPlace {
+                request_key: "Ankara".to_owned(),
+                language: "tr".to_owned(),
+                place_name: "Ankara".to_owned(),
+                latitude: 39.93,
+                longitude: 32.86,
+            }),
+            ..WeatherCache::default()
+        };
+        assert_eq!(
+            reusable_geocode(&cache, "ankara", "tr"),
+            Some(("Ankara".to_owned(), 39.93, 32.86))
+        );
+        // Another language or city never reuses the coordinates.
+        assert_eq!(reusable_geocode(&cache, "Ankara", "en"), None);
+        assert_eq!(reusable_geocode(&cache, "Izmir", "tr"), None);
+        // Changing the requested city drops the cached coordinates.
+        assert!(set_requested_city(&mut cache, "Izmir"));
+        assert_eq!(reusable_geocode(&cache, "Ankara", "tr"), None);
     }
 }
 
