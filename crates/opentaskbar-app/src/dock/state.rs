@@ -2021,23 +2021,34 @@ impl DockState {
         // through the regular theme-surface rebuild.
         let bin_target_px = recycle_bin_surface_px(profile.icon, dpi);
         let bin_is_full = widgets::is_recycle_bin_non_empty();
-        let (bin_empty_surf, bin_full_surf, bin_empty_surf_px, bin_full_surf_px, bin_paint_key) =
-            if settings.show_recycle_bin {
-                let (empty, empty_px) =
-                    create_recycle_bin_surface(&dcomp, false, bin_target_px, glyph_px, is_dark)?;
-                let (full, full_px) =
-                    create_recycle_bin_surface(&dcomp, true, bin_target_px, glyph_px, is_dark)?;
-                bin_node.set_content(Some(if bin_is_full { &full } else { &empty }));
-                (
-                    Some(empty),
-                    Some(full),
-                    empty_px,
-                    full_px,
-                    Some((bin_target_px, glyph_px, is_dark)),
-                )
-            } else {
-                (None, None, 1.0, 1.0, None)
-            };
+        // Only the variant the Recycle Bin currently shows is built at startup;
+        // the other one is created on the first state flip
+        // (`sync_recycle_bin_state`), each one costs ~12 ms.
+        let (bin_empty_surf, bin_empty_surf_px) = if bin_is_full {
+            (None, glyph_px as f32)
+        } else {
+            let (surf, px) =
+                create_recycle_bin_surface(&dcomp, false, bin_target_px, glyph_px, is_dark)?;
+            (Some(surf), px)
+        };
+        let (bin_full_surf, bin_full_surf_px) = if bin_is_full {
+            let (surf, px) =
+                create_recycle_bin_surface(&dcomp, true, bin_target_px, glyph_px, is_dark)?;
+            (Some(surf), px)
+        } else {
+            (None, glyph_px as f32)
+        };
+        let bin_paint_key = Some((bin_target_px, glyph_px, is_dark));
+        if let Some(surf) = if bin_is_full {
+            bin_full_surf.as_ref()
+        } else {
+            bin_empty_surf.as_ref()
+        } {
+            bin_node.set_content(Some(surf));
+        }
+        // The native folder fallback is extracted on first use
+        // (`folder_fallback_surface`): no stack folder is visible yet.
+        let folder_fallback_surf = None;
         let mut widget_runtime = Box::new(WidgetRuntime::with_shared_telemetry(&settings));
         widget_runtime.install_host_callbacks(
             std::sync::Arc::new(crate::dock::spawn_settings_for_widget),
@@ -2055,9 +2066,9 @@ impl DockState {
             // live on this UI thread.
             let shared = unsafe { dynamic_island::SharedRuntime::new(&mut widget_runtime) };
             let mgr = dynamic_island::DynamicIslandManager::new(shared);
-            // Island windows (HWND + DComp engine + surfaces) are created from the
-            // first message-loop turn (`WM_APP_STARTUP_DEFERRED`) so they never
-            // delay the dock's first paint; the geometry read there is final.
+            // The island is a separate window that the dock's first frame does
+            // not need: `apply_deferred_startup` applies it once the dock has
+            // committed and the message loop runs.
             sync_island_alert_forwarding(&settings);
             sync_radio_state_monitor(&settings);
             Some(mgr)
@@ -2258,7 +2269,7 @@ impl DockState {
             stack_visuals: Vec::new(),
             folder_snapshots: FolderSnapshotCache::default(),
             pending_folder_snapshots: Arc::new(Mutex::new(Vec::new())),
-            folder_fallback_surf: None,
+            folder_fallback_surf,
             folder_fallback_key: None,
             hovered_stack: None,
             pressed_stack: None,
@@ -2470,6 +2481,21 @@ impl DockState {
         Ok(state)
     }
 
+    /// Builds the optional windows that are not needed for the dock's first
+    /// frame: the Dynamic Island window(s) and the hidden preview popup.
+    /// Runs once from the posted `WM_APP_STARTUP_DEFERRED` message.
+    pub(crate) fn apply_deferred_startup(&mut self) {
+        if let Some(island) = self.dynamic_island.as_mut() {
+            island.apply(&self.settings, &self.all_monitors, self.is_dark);
+        }
+        if self.preview.is_none() {
+            let hwnd = self.hwnd;
+            self.preview = PreviewPopup::new(hwnd, move || unsafe {
+                let _ = PostMessageW(hwnd as HWND, WM_APP_PREVIEW_LEAVE, 0, 0);
+            });
+        }
+    }
+
     /// Invalidates any cached hit-test frame. Call after changing state that
     /// can move the pill, its cells or the scroll viewport.
     pub(crate) fn invalidate_layout(&self) {
@@ -2500,35 +2526,6 @@ impl DockState {
         .max(1.0)
     }
 
-    /// Creates the missing Recycle Bin surfaces (empty/full) for the current
-    /// profile, DPI and theme. Returns whether both exist afterwards.
-    pub(crate) fn ensure_bin_surfaces(&mut self) -> bool {
-        if self.bin_empty_surf.is_some() && self.bin_full_surf.is_some() {
-            return true;
-        }
-        let target_px = recycle_bin_surface_px(self.size_profile().icon, self.dpi);
-        let glyph_px = self.shell_glyph_surf_px;
-        if self.bin_empty_surf.is_none()
-            && let Ok((surf, px)) =
-                create_recycle_bin_surface(&self.dcomp, false, target_px, glyph_px, self.is_dark)
-        {
-            self.bin_empty_surf = Some(surf);
-            self.bin_empty_surf_px = px;
-        }
-        if self.bin_full_surf.is_none()
-            && let Ok((surf, px)) =
-                create_recycle_bin_surface(&self.dcomp, true, target_px, glyph_px, self.is_dark)
-        {
-            self.bin_full_surf = Some(surf);
-            self.bin_full_surf_px = px;
-        }
-        let ready = self.bin_empty_surf.is_some() && self.bin_full_surf.is_some();
-        if ready {
-            self.bin_paint_key = Some((target_px, glyph_px, self.is_dark));
-        }
-        ready
-    }
-
     /// Creates the native folder fallback icon on first need (a folder stack is
     /// actually drawn). The raw `imageres.dll` icon is process-cached; only the
     /// DirectComposition surface is per dock.
@@ -2554,14 +2551,62 @@ impl DockState {
         {
             return false;
         }
+        let Some((target_px, glyph_px, is_dark)) = self.bin_paint_key else {
+            self.bin_is_full = full;
+            return true;
+        };
+        // The variant that was hidden at startup is built on first use.
+        let created = if full && self.bin_full_surf.is_none() {
+            match create_recycle_bin_surface(&self.dcomp, true, target_px, glyph_px, is_dark) {
+                Ok((surf, px)) => {
+                    self.bin_full_surf_px = px;
+                    Some(surf)
+                }
+                Err(_) => return false,
+            }
+        } else if !full && self.bin_empty_surf.is_none() {
+            match create_recycle_bin_surface(&self.dcomp, false, target_px, glyph_px, is_dark) {
+                Ok((surf, px)) => {
+                    self.bin_empty_surf_px = px;
+                    Some(surf)
+                }
+                Err(_) => return false,
+            }
+        } else {
+            None
+        };
+        if let Some(surf) = created {
+            if full {
+                self.bin_full_surf = Some(surf);
+            } else {
+                self.bin_empty_surf = Some(surf);
+            }
+        }
         self.bin_is_full = full;
-        self.ensure_bin_surfaces();
-        self.bin_node.set_content(if full {
+        if let Some(surface) = if full {
             self.bin_full_surf.as_ref()
         } else {
             self.bin_empty_surf.as_ref()
-        });
+        } {
+            self.bin_node.set_content(Some(surface));
+        }
         true
+    }
+
+    /// The native folder fallback icon, extracted and cached on first use.
+    pub(crate) fn folder_fallback_surface(&mut self) -> Option<IDCompositionSurface> {
+        let folder_key = (self.dpi.to_bits(), self.size_profile().icon.to_bits());
+        if self.folder_fallback_surf.is_none() || self.folder_fallback_key != Some(folder_key) {
+            // The fallback folder icon is pure artwork: it does not depend on
+            // the theme, so a fade must not re-extract it from imageres.dll.
+            if let Some(surf) = icon_cache::extract_default_folder_icon()
+                .and_then(|raw| self.dcomp.create_app_icon_surface(&raw).ok())
+            {
+                self.folder_fallback_surf = Some(surf);
+                self.folder_fallback_key = Some(folder_key);
+            }
+        }
+        self.folder_fallback_surf.clone()
     }
 }
 

@@ -64,7 +64,9 @@ windows = "0.62"
 windows-core = "0.62"
 windows-numerics = "0.3"
 windows-sys = "0.61"
+unicode-bidi = "0.3.18"
 unicode-normalization = "0.1.25"
+unicode-segmentation = "1.14.0"
 
 [patch.crates-io]
 gpui = { git = "https://github.com/alztrk/plainui", rev = "e800a248a17769e70108564282b63c3f35890bc1" }
@@ -138,6 +140,10 @@ debug = false
 # executable in development without changing application build profiles.
 [profile.dev.package.opentaskbar-xtask]
 opt-level = 2
+
+# Release validation hashes SDK and package files in development builds.
+[profile.dev.package.sha2]
+opt-level = 3
 
 [profile.debugging]
 inherits = "dev"

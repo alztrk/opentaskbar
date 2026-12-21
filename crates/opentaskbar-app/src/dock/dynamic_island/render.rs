@@ -876,12 +876,13 @@ impl DynamicIslandWindow {
         let open_full = spec.has_full_flyout
             && has_real_widget_flyout(id)
             && !spec.actions.iter().any(|a| a.id == "open_flyout");
-        let open_full_label = open_full.then(|| opentaskbar_core::i18n::t("WidgetOpenDetails"));
+        let open_full_label = open_full
+            .then(|| opentaskbar_core::i18n::t(opentaskbar_core::i18n::Key::WidgetOpenDetails));
         let labels: Vec<&str> = spec
             .actions
             .iter()
-            .map(|a| a.label.as_str())
-            .chain(open_full_label.as_deref())
+            .map(|a| a.label.as_ref())
+            .chain(open_full_label)
             .collect();
         Some(card_kit::empty_card_width(&spec.title, empty, &labels))
     }
@@ -1648,18 +1649,33 @@ impl DynamicIslandWindow {
         let controls_visible = self.controls_visible();
         let show_pin = self.pin_visible();
         let waveform_active = self.waveform_timer && self.waveform_slot_visible();
+        let dir = opentaskbar_ui::direction::direction();
         self.wave_rect = if !waveform_active {
             None
         } else if presentation == Presentation::Minimal {
             let right = self.capsule_width() - (self.corner_radius_dips() * 0.55).clamp(10.0, 16.0);
             let h = self.height_dips();
-            Some((right - 22.0, h * 0.24, right, h * 0.76))
+            let (wl, wr) = opentaskbar_ui::direction::mirror_span(
+                dir,
+                0.0,
+                self.capsule_width(),
+                right - 22.0,
+                right,
+            );
+            Some((wl, h * 0.24, wr, h * 0.76))
         } else {
             let right = header.content_left - 2.0;
-            Some((
+            let (wl, wr) = opentaskbar_ui::direction::mirror_span(
+                dir,
+                0.0,
+                self.capsule_width(),
                 right - 22.0,
-                COMPACT_HEIGHT_DIPS * 0.28,
                 right,
+            );
+            Some((
+                wl,
+                COMPACT_HEIGHT_DIPS * 0.28,
+                wr,
                 COMPACT_HEIGHT_DIPS * 0.72,
             ))
         };
@@ -2114,10 +2130,10 @@ impl DynamicIslandWindow {
             let mut dirty = false;
             if key != self.detail_key {
                 let shown = model.shown_spec();
-                let label = loc::t("WidgetOpenDetails");
+                let label = loc::t(loc::Key::WidgetOpenDetails);
                 let render = model.render(
                     &shown,
-                    &label,
+                    label,
                     dpi,
                     self.is_dark,
                     self.hovered_action,
@@ -2169,11 +2185,11 @@ impl DynamicIslandWindow {
                 self.render_scratch.detail_key = key;
                 return false;
             }
-            let label = loc::t("DynamicIslandEmpty");
+            let label = loc::t(loc::Key::DynamicIslandEmpty);
             let text_w = (self.width_dips - 28.0).max(80.0);
             let text_h = COMPACT_HEIGHT_DIPS - 10.0;
             if let Ok(text) = self.dcomp.create_widget_text_surface(
-                &label,
+                label,
                 None,
                 text_w,
                 text_h,

@@ -1,4 +1,5 @@
 use crate::*;
+use opentaskbar_core::i18n::StrTranslationExt as _;
 
 /// Locale-aware percentage formatting (`"{0}%"` in English, `"%{0}"` in Turkish, etc.).
 /// Canonical definition lives in `opentaskbar-ui`'s chip specs (shared with
@@ -19,12 +20,9 @@ pub(super) fn compact_count(value: u64) -> String {
             let number = if digit == 0 {
                 whole.to_string()
             } else {
-                loc::t_fmt(
-                    "DeveloperDecimal",
-                    &[&whole.to_string(), &digit.to_string()],
-                )
+                loc::t(loc::Key::DeveloperDecimal.args(&[&whole.to_string(), &digit.to_string()]))
             };
-            return loc::t_fmt(key, &[&number]);
+            return loc::t(key.arg(&number));
         }
     }
     value.to_string()
@@ -57,14 +55,20 @@ pub fn day_progress_percent_text(ratio: f32) -> String {
 }
 
 pub fn network_speed_text(value: Option<u64>) -> String {
-    value.map_or_else(|| loc::t("SystemDataUnavailable"), telemetry::format_speed)
+    value.map_or_else(
+        || loc::t(loc::Key::SystemDataUnavailable).to_owned(),
+        telemetry::format_speed,
+    )
 }
 
 pub fn network_total_text(value: Option<u64>, current_sample: bool) -> String {
     if current_sample {
-        value.map_or_else(|| loc::t("SystemDataUnavailable"), telemetry::format_bytes)
+        value.map_or_else(
+            || loc::t(loc::Key::SystemDataUnavailable).to_owned(),
+            telemetry::format_bytes,
+        )
     } else {
-        loc::t("SystemDataUnavailable")
+        loc::t(loc::Key::SystemDataUnavailable).to_owned()
     }
 }
 
@@ -227,9 +231,9 @@ pub fn time_of_day_text(minutes: u32, clock_24_hour: bool) -> String {
             h => h,
         };
         let period = if hour < 12 {
-            loc::t("ClockAm")
+            loc::t(loc::Key::ClockAm)
         } else {
-            loc::t("ClockPm")
+            loc::t(loc::Key::ClockPm)
         };
         format!("{h12}:{minute:02} {period}")
     }

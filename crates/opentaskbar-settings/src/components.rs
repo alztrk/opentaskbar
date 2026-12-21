@@ -625,8 +625,13 @@ impl gpui::Element for ViewportPopover {
             position: gpui::Position::Absolute,
             ..Default::default()
         };
+        let rtl = opentaskbar_ui::direction::direction().is_rtl();
         style.inset.top = px(0.0).into();
-        style.inset.right = px(0.0).into();
+        if rtl {
+            style.inset.left = px(0.0).into();
+        } else {
+            style.inset.right = px(0.0).into();
+        }
         style.max_size.width = px(avail_w).into();
         style.max_size.height = px(avail_h).into();
         let layout_id = window.request_layout(style, [child_layout_id], cx);
@@ -644,7 +649,8 @@ impl gpui::Element for ViewportPopover {
     ) {
         let child_bounds = window.layout_bounds(*child_layout_id);
         let vp = window.viewport_size();
-        let (x, y, _flipped_up) = compute_popover_placement(
+        let rtl = opentaskbar_ui::direction::direction().is_rtl();
+        let (ltr_x, y, _flipped_up) = compute_popover_placement(
             f32::from(bounds.origin.y),
             f32::from(bounds.right()),
             self.trigger_h,
@@ -656,6 +662,13 @@ impl gpui::Element for ViewportPopover {
             self.margin,
             self.top_clearance,
         );
+        let x = if rtl {
+            let max_x = (f32::from(vp.width) - f32::from(child_bounds.size.width) - self.margin)
+                .max(self.margin);
+            f32::from(bounds.left()).min(max_x).max(self.margin)
+        } else {
+            ltr_x
+        };
         let target = gpui::point(px(x.round()), px(y.round()));
         let child = &mut self.child;
         window.with_element_offset(target - child_bounds.origin, |window| {

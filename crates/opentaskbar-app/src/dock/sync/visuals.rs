@@ -1202,9 +1202,9 @@ impl DockState {
             }
         } else {
             let name = match (target.label.trim(), dragged.label.trim()) {
-                ("", "") => loc::t_fmt(
-                    "AppGroupDefaultName",
-                    &[&(self.settings.app_groups.len() + 1).to_string()],
+                ("", "") => loc::t(
+                    loc::Key::AppGroupDefaultName
+                        .args(&[&(self.settings.app_groups.len() + 1).to_string()]),
                 ),
                 (a, "") => a.to_owned(),
                 ("", b) => b.to_owned(),

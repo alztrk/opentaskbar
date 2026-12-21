@@ -16,6 +16,7 @@
 // majors. cargo-deny still reports multiple versions and checks advisories.
 #![allow(clippy::multiple_crate_versions)]
 
+mod check_changed;
 mod gate_batch;
 mod git;
 mod guards;
@@ -39,7 +40,7 @@ use std::process::ExitCode;
 /// Anchored to the crate manifest so gates work from any working directory.
 fn repo_root() -> PathBuf {
     // std::fs::canonicalize returns a Windows verbatim path (\\\\?\\).
-    // Legacy tools such as UPX and Windows Installer need ordinary DOS paths.
+    // Legacy tools such as Windows Installer need ordinary DOS paths.
     dunce::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .expect("repository root must exist")
 }
@@ -83,7 +84,7 @@ fn usage() {
     eprintln!(
         "Usage: cargo xtask gate <source|all|locale|i18n|version|portable|manifests|msi|policy|readiness> [options]"
     );
-    eprintln!("  locale     parity of the 15 Rust locale catalogs");
+    eprintln!("  locale     parity of the 25 Rust locale catalogs");
     eprintln!("  i18n       literal key validity and localized UI text arguments");
     eprintln!("  version    tag <-> Cargo workspace version <-> MSIX identity");
     eprintln!("  portable   PE architecture, sidecar DLLs and icon-worker smoke test");
@@ -135,6 +136,19 @@ fn run_gate(args: &[String]) -> Result<String, Vec<String>> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("check") {
+        if args.len() != 2 || args[1] != "changed" {
+            usage();
+            return ExitCode::FAILURE;
+        }
+        return match check_changed::run() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("check: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if args.first().map(String::as_str) == Some("release") {
         return match release::run(&args[1..]) {
             Ok(()) => ExitCode::SUCCESS,

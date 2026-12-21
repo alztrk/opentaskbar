@@ -923,6 +923,72 @@ pub unsafe fn draw_bar(
     fill_alpha: f32,
 ) -> Result<()> {
     unsafe {
+        draw_bar_with_policy(
+            dc,
+            l,
+            t,
+            w,
+            h,
+            rad,
+            ratio,
+            min_fill,
+            track,
+            fill_rgb,
+            fill_alpha,
+            opentaskbar_ui::direction::SliderDirectionPolicy::LocaleInline,
+        )
+    }
+}
+
+/// Always-LTR bar painter for universal timelines (media playback seek/progress).
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn draw_bar_ltr(
+    dc: &ID2D1RenderTarget,
+    l: f32,
+    t: f32,
+    w: f32,
+    h: f32,
+    rad: f32,
+    ratio: f32,
+    min_fill: f32,
+    track: &windows::Win32::Graphics::Direct2D::ID2D1SolidColorBrush,
+    fill_rgb: Rgb,
+    fill_alpha: f32,
+) -> Result<()> {
+    unsafe {
+        draw_bar_with_policy(
+            dc,
+            l,
+            t,
+            w,
+            h,
+            rad,
+            ratio,
+            min_fill,
+            track,
+            fill_rgb,
+            fill_alpha,
+            opentaskbar_ui::direction::SliderDirectionPolicy::AlwaysLtr,
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn draw_bar_with_policy(
+    dc: &ID2D1RenderTarget,
+    l: f32,
+    t: f32,
+    w: f32,
+    h: f32,
+    rad: f32,
+    ratio: f32,
+    min_fill: f32,
+    track: &windows::Win32::Graphics::Direct2D::ID2D1SolidColorBrush,
+    fill_rgb: Rgb,
+    fill_alpha: f32,
+    policy: opentaskbar_ui::direction::SliderDirectionPolicy,
+) -> Result<()> {
+    unsafe {
         dc.FillRoundedRectangle(&rrect(l, t, l + w, t + h, rad), track);
         let fw = (w * ratio.clamp(0.0, 1.0)).min(w);
         if fw >= min_fill {
@@ -930,7 +996,12 @@ pub unsafe fn draw_bar(
                 &color_rgba(fill_rgb.0, fill_rgb.1, fill_rgb.2, fill_alpha),
                 None,
             )?;
-            dc.FillRoundedRectangle(&rrect(l, t, l + fw, t + h, rad), &fb);
+            let (fl, fr) = if policy.should_mirror() {
+                (l + w - fw, l + w)
+            } else {
+                (l, l + fw)
+            };
+            dc.FillRoundedRectangle(&rrect(fl, t, fr, t + h, rad), &fb);
         }
     }
     Ok(())

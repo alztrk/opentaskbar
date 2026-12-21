@@ -1590,12 +1590,36 @@ impl DockState {
         self.hover_rest_sm = None;
     }
 
+    /// Current horizontal/vertical main-axis span `(start, end)` of the live pill.
+    #[inline]
+    pub(crate) fn live_pill_main_span(&self) -> (f32, f32) {
+        let (pill_left, pill_top, pill_w, pill_h) = self.live_pill_geometry();
+        let axis = layout::axis_for_edge(effective_edge(&self.settings));
+        axis.main_span((pill_left, pill_top, pill_left + pill_w, pill_top + pill_h))
+    }
+
+    /// Converts a physical client pointer `(mx, my)` to its logical main-axis
+    /// coordinate (involution across the live pill span for horizontal RTL docks).
+    #[inline]
+    pub(crate) fn logical_main_coordinate(&self, axis: layout::DockAxis, mx: f32, my: f32) -> f32 {
+        let raw = axis.main_coordinate(mx, my);
+        if layout::rtl_horizontal(axis) {
+            let (pill_left, _, pill_w, _) = self.live_pill_geometry();
+            axis.phys_main_x((pill_left, pill_left + pill_w), raw)
+        } else {
+            raw
+        }
+    }
+
     pub(crate) fn hit_scroll_button(&self, mx: f32, my: f32) -> Option<bool> {
         let (pill_left, pill_top, pill_w, pill_h) = self.live_pill_geometry();
         let axis = layout::axis_for_edge(effective_edge(&self.settings));
         let (cross_start, cross_end) =
             axis.cross_span((pill_left, pill_top, pill_left + pill_w, pill_top + pill_h));
-        let main = axis.main_coordinate(mx, my);
+        let main = axis.phys_main_x(
+            (pill_left, pill_left + pill_w),
+            axis.main_coordinate(mx, my),
+        );
         let cross = if axis == layout::DockAxis::Vertical {
             mx
         } else {
@@ -1928,7 +1952,10 @@ impl DockState {
         let (pill_left, pill_top, pill_w, pill_h) = self.live_pill_geometry();
         let sm = self.live_scroll_metrics();
         let axis = layout::axis_for_edge(effective_edge(&self.settings));
-        let main = axis.main_coordinate(mx, my);
+        let main = axis.phys_main_x(
+            (pill_left, pill_left + pill_w),
+            axis.main_coordinate(mx, my),
+        );
         let cross = if axis == layout::DockAxis::Vertical {
             mx
         } else {
@@ -2021,7 +2048,12 @@ impl DockState {
             GetWindowRect(self.hwnd as HWND, &mut win_rc);
         }
         let window = (win_rc.left, win_rc.top, win_rc.right, win_rc.bottom);
-        shell_button_screen_anchor_in(window, self.shell_button_anchor_dips(kind), self.dpi)
+        let axis = layout::axis_for_edge(effective_edge(&self.settings));
+        let (pill_left, _, pill_w, _) = self.live_pill_geometry();
+        let cell = self
+            .shell_button_anchor_dips(kind)
+            .map(|rc| axis.phys_rect((pill_left, pill_left + pill_w), rc));
+        shell_button_screen_anchor_in(window, cell, self.dpi)
     }
 
     /// Publishes the screen rects of the dock's Start, Search and tray/notification
@@ -2035,6 +2067,9 @@ impl DockState {
             GetWindowRect(self.hwnd as HWND, &mut win_rc);
         }
         let window = (win_rc.left, win_rc.top, win_rc.right, win_rc.bottom);
+        let axis = layout::axis_for_edge(effective_edge(&self.settings));
+        let (pill_left, _, pill_w, _) = self.live_pill_geometry();
+        let pill_span = (pill_left, pill_left + pill_w);
 
         for (shell, kind) in [
             (ShellButton::Start, FlyoutKind::Start),
@@ -2042,7 +2077,8 @@ impl DockState {
         ] {
             let anchor = shell_button_screen_anchor_in(
                 window,
-                self.shell_button_anchor_dips(shell),
+                self.shell_button_anchor_dips(shell)
+                    .map(|rc| axis.phys_rect(pill_span, rc)),
                 self.dpi,
             );
             publish_shell_button_anchor(self.hwnd, kind, anchor);
@@ -2052,7 +2088,7 @@ impl DockState {
         // edge of the pill (the same rect used for tray hit testing).
         let (tray, _, _) = self.right_widget_rects_dips();
         let anchor = tray
-            .map(|rc| anchor_from_window_rect(window, rc, self.dpi))
+            .map(|rc| anchor_from_window_rect(window, axis.phys_rect(pill_span, rc), self.dpi))
             .unwrap_or((0, 0, 0, 0));
         publish_shell_button_anchor(self.hwnd, FlyoutKind::ControlCenter, anchor);
     }
@@ -2183,6 +2219,8 @@ impl DockState {
         let gap = (8.0 * self.dpi).round() as i32;
         let edge = self.dock_flyout_edge();
         let (pill_left, pill_top, pill_w, pill_h) = self.live_pill_geometry();
+        let axis = layout::axis_for_edge(effective_edge(&self.settings));
+        let rect = axis.phys_rect((pill_left, pill_left + pill_w), rect);
         let Some(pill) = self.visible_pill_screen_rect() else {
             let (win_x, win_y, _, _) = self.dock_screen_rect();
             return match edge {
@@ -2264,19 +2302,28 @@ impl DockState {
         mx: f32,
         my: f32,
     ) -> bool {
-        Self::hit_rect_in_viewport(
-            sm,
-            layout::axis_for_edge(effective_edge(&self.settings)),
-            rc,
-            mx,
-            my,
-        )
+        let axis = layout::axis_for_edge(effective_edge(&self.settings));
+        let (mx, my) = if layout::rtl_horizontal(axis) {
+            (self.logical_main_coordinate(axis, mx, my), my)
+        } else {
+            (mx, my)
+        };
+        Self::hit_rect_in_viewport(sm, axis, rc, mx, my)
     }
 
     pub(crate) fn hit_tray_pin(&self, tray: Option<DipRect>, mx: f32, my: f32) -> Option<usize> {
         let sm = self.live_scroll_metrics();
         let axis = layout::axis_for_edge(effective_edge(&self.settings));
-        let main = axis.main_coordinate(mx, my);
+        let (pill_left, _, pill_w, _) = self.live_pill_geometry();
+        let main = axis.phys_main_x(
+            (pill_left, pill_left + pill_w),
+            axis.main_coordinate(mx, my),
+        );
+        let (mx, my) = if layout::rtl_horizontal(axis) {
+            (main, my)
+        } else {
+            (mx, my)
+        };
         if main < sm.vp_left || main > sm.vp_right {
             return None;
         }
@@ -2368,7 +2415,13 @@ impl DockState {
         let pill = frame.rect();
         let cells = &cache.scratch.placed_cells;
         let axis = layout::axis_for_edge(effective_edge(&self.settings));
-        let main = axis.main_coordinate(mx, my);
+        let pill_span = axis.main_span(pill);
+        let main = axis.phys_main_x(pill_span, axis.main_coordinate(mx, my));
+        let (hit_mx, hit_my) = if layout::rtl_horizontal(axis) {
+            (main, my)
+        } else {
+            (mx, my)
+        };
         let cross = if axis == layout::DockAxis::Vertical {
             mx
         } else {
@@ -2379,7 +2432,7 @@ impl DockState {
         if tray.is_some_and(|tray| main > apps.1 && main < tray.0) {
             return false;
         }
-        if Self::hit_rect(Some(pill), mx, my) {
+        if Self::hit_rect(Some(pill), hit_mx, hit_my) {
             return true;
         }
         if main < sm.vp_left || main > sm.vp_right {
@@ -2459,7 +2512,10 @@ impl DockState {
         let (pill_left, pill_top, pill_w, pill_h) = self.live_pill_geometry();
         let sm = self.live_scroll_metrics();
         let axis = layout::axis_for_edge(effective_edge(&self.settings));
-        let main = axis.main_coordinate(mx, my);
+        let main = axis.phys_main_x(
+            (pill_left, pill_left + pill_w),
+            axis.main_coordinate(mx, my),
+        );
         let cross = if axis == layout::DockAxis::Vertical {
             mx
         } else {
@@ -2509,7 +2565,10 @@ impl DockState {
             return over_artwork;
         }
         let sm = self.live_scroll_metrics();
-        let over_app_strip = mx >= sm.vp_left && mx <= sm.vp_right && self.hit_test_dips(mx, my);
+        let axis = layout::axis_for_edge(effective_edge(&self.settings));
+        let main = self.logical_main_coordinate(axis, mx, my);
+        let over_app_strip =
+            main >= sm.vp_left && main <= sm.vp_right && self.hit_test_dips(mx, my);
         layout::hover_session_continues(true, over_artwork, over_app_strip)
     }
 
@@ -2518,7 +2577,10 @@ impl DockState {
         let (pill_left, pill_top, pill_w, pill_h) = self.live_pill_geometry();
         let sm = self.live_scroll_metrics();
         let axis = layout::axis_for_edge(effective_edge(&self.settings));
-        let main = axis.main_coordinate(mx, my);
+        let main = axis.phys_main_x(
+            (pill_left, pill_left + pill_w),
+            axis.main_coordinate(mx, my),
+        );
         let cross = if axis == layout::DockAxis::Vertical {
             mx
         } else {

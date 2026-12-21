@@ -17,14 +17,14 @@ fn tray_flyout_distinguishes_loading_unavailable_and_empty_results() {
         build_tray_flyout_spec(TrayView::Manage, None, &TrayDiscoveryState::Loading, &pins);
     assert!(loading.blocks.iter().any(|block| matches!(
         block,
-        FlyoutBlock::Note(text) if text == &loc::t("QuickLoading")
+        FlyoutBlock::Note(text) if text == loc::t(loc::Key::QuickLoading)
     )));
 
     let unavailable =
         build_tray_flyout_spec(TrayView::Manage, None, &TrayDiscoveryState::Failed, &pins);
     assert!(unavailable.blocks.iter().any(|block| matches!(
         block,
-        FlyoutBlock::Note(text) if text == &loc::t("SystemDataUnavailable")
+        FlyoutBlock::Note(text) if text == loc::t(loc::Key::SystemDataUnavailable)
     )));
 
     let empty = TrayFlyoutSnapshot {
@@ -40,7 +40,7 @@ fn tray_flyout_distinguishes_loading_unavailable_and_empty_results() {
     );
     assert!(ready.blocks.iter().any(|block| matches!(
         block,
-        FlyoutBlock::Note(text) if text == &loc::t("TrayEmpty")
+        FlyoutBlock::Note(text) if text == loc::t(loc::Key::TrayEmpty)
     )));
 }
 
@@ -1079,7 +1079,10 @@ fn grid_keeps_the_actions_while_loading_unavailable_or_empty() {
         (Some(&empty), TrayDiscoveryState::Loading, "TrayEmpty"),
     ] {
         let spec = build_tray_flyout_spec(TrayView::Grid, snapshot, &state, &[]);
-        assert_eq!(spec.blocks.first(), Some(&FlyoutBlock::Note(loc::t(key))));
+        assert_eq!(
+            spec.blocks.first(),
+            Some(&FlyoutBlock::Note(Cow::Borrowed(loc::t(key))))
+        );
         assert_eq!(button_ids(&spec), [MANAGE_APPS_ID, WINDOWS_TRAY_ID]);
     }
 }
@@ -1111,8 +1114,11 @@ fn manage_view_is_the_list_with_a_way_back_to_the_grid() {
         &TrayDiscoveryState::Loading,
         &[],
     );
-    assert_eq!(spec.title, loc::t("TrayApps"));
-    assert_eq!(spec.subtitle, Some(loc::t("TrayAppsRunningOne")));
+    assert_eq!(spec.title, loc::t(loc::Key::TrayApps));
+    assert_eq!(
+        spec.subtitle,
+        Some(loc::t(loc::Key::TrayAppsRunningOne).to_owned())
+    );
     assert!(matches!(
         spec.blocks.as_slice(),
         [
@@ -1187,7 +1193,7 @@ fn icons_sharing_an_app_name_are_named_by_their_own_tooltip() {
 
 #[test]
 fn grid_actions_stack_only_when_a_translation_is_too_long() {
-    let side_by_side = tray_grid_actions("Manage apps".to_owned(), "Windows tray".to_owned());
+    let side_by_side = tray_grid_actions("Manage apps", "Windows tray");
     assert!(matches!(
         side_by_side.as_slice(),
         [FlyoutBlock::ButtonBar(buttons)] if buttons.len() == 2
@@ -1198,7 +1204,7 @@ fn grid_actions_stack_only_when_a_translation_is_too_long() {
         ("Gérer les apps", "Zone de notification Windows"),
         ("Gerenciar apps", "Área de notificação do Windows"),
     ] {
-        let stacked = tray_grid_actions(manage.to_owned(), system_tray.to_owned());
+        let stacked = tray_grid_actions(manage, system_tray);
         let [
             FlyoutBlock::ButtonBar(first),
             FlyoutBlock::ButtonBar(second),

@@ -1258,8 +1258,15 @@ impl DockState {
         let dock_scale =
             (self.settings.display_dock_scale(self.monitor.settings_id()) as f32).max(0.1);
         let grab = self.widget_drag.map_or(0.0, |drag| drag.grab_offset_x);
+        let grab_offset_dips = if vertical {
+            (0.0, grab)
+        } else if layout::rtl_horizontal(layout::DockAxis::Horizontal) {
+            (-grab, 0.0)
+        } else {
+            (grab, 0.0)
+        };
         Some(WidgetGhostFrame {
-            grab_offset_dips: if vertical { (0.0, grab) } else { (grab, 0.0) },
+            grab_offset_dips,
             widget_id: crate::widgets::registry::canonical_widget_id(widget.id).to_owned(),
             content: WidgetGhostContent::Chip {
                 spec: self
@@ -1310,6 +1317,8 @@ impl DockState {
             raw_dpi: (self.monitor.dpi_scale / dock_scale).max(0.1),
             grab_offset_dips: if vertical {
                 (0.0, grab_offset_x)
+            } else if layout::rtl_horizontal(layout::DockAxis::Horizontal) {
+                (-grab_offset_x, 0.0)
             } else {
                 (grab_offset_x, 0.0)
             },
@@ -1687,9 +1696,8 @@ impl DockState {
             }
             if notify {
                 let name = ai_provider_meta(provider).map_or(provider, |meta| meta.name);
-                let _ = crate::platform::toast::show_info_toast(&loc::t_fmt(
-                    "AiUsageResetToast",
-                    &[name],
+                let _ = crate::platform::toast::show_info_toast(&loc::t(
+                    loc::Key::AiUsageResetToast.args(&[name]),
                 ));
             }
             if blink && !self.ai_reset_alerts.contains(&provider) {
@@ -2976,11 +2984,13 @@ impl DockState {
                 }
             }
         }
-        self.bin_node.set_content(if self.bin_is_full {
+        if let Some(surface) = if self.bin_is_full {
             self.bin_full_surf.as_ref()
         } else {
             self.bin_empty_surf.as_ref()
-        });
+        } {
+            self.bin_node.set_content(Some(surface));
+        }
         let (_, dot_max, dot_height, dot_radius) =
             indicator_dimensions(self.settings.active_indicator_style);
         let dot_h_px = (dot_height * dpi).ceil() as u32;
@@ -3042,16 +3052,10 @@ impl DockState {
                 }
             }
         }
-        let folder_key = (dpi.to_bits(), self.size_profile().icon.to_bits());
-        if self.folder_fallback_surf.is_none() || self.folder_fallback_key != Some(folder_key) {
-            // The fallback folder icon is pure artwork: it does not depend on
-            // the theme, so a fade must not re-extract it from imageres.dll.
-            if let Some(surf) = icon_cache::extract_default_folder_icon()
-                .and_then(|raw| self.dcomp.create_app_icon_surface(&raw).ok())
-            {
-                self.folder_fallback_surf = Some(surf);
-                self.folder_fallback_key = Some(folder_key);
-            }
+        // The fallback folder icon is only needed once a stack is visible; the
+        // first real use extracts and caches it (`folder_fallback_surface`).
+        if !self.stack_visuals.is_empty() {
+            let _ = self.folder_fallback_surface();
         }
         if mode.resets_bindings() {
             for sv in &mut self.stack_visuals {

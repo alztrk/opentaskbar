@@ -323,10 +323,21 @@ impl FlyoutState<'_> {
         }
     }
 
-    /// Pointer x → slider ratio using the same thumb inset as the painter.
+    /// Pointer x → slider ratio using the same thumb inset and direction policy as the painter.
     fn slider_ratio(&self, x: i32, rect: RECT) -> f32 {
+        let is_seek = self.dragging_slider.is_some_and(|(_, _, seek)| seek);
+        let policy = if is_seek {
+            crate::direction::SliderDirectionPolicy::AlwaysLtr
+        } else {
+            crate::direction::SliderDirectionPolicy::LocaleInline
+        };
         let width = (rect.right - rect.left).max(1) as f32;
-        slider_ratio_at((x - rect.left) as f32, width, self.slider_hit_radius_px())
+        slider_ratio_at_with_policy(
+            (x - rect.left) as f32,
+            width,
+            self.slider_hit_radius_px(),
+            policy,
+        )
     }
 
     fn step_hover_animation(&mut self, now: Instant, snap: bool) {
@@ -529,9 +540,16 @@ impl FlyoutState<'_> {
         }) else {
             return false;
         };
+        let dir = crate::direction::direction();
         let next_day = match key {
-            VK_LEFT => selected_day.saturating_sub(1),
-            VK_RIGHT => (selected_day + 1).min(6),
+            VK_LEFT => {
+                let delta = crate::direction::horizontal_step(dir, true);
+                (selected_day as i32 + delta).clamp(0, 6) as usize
+            }
+            VK_RIGHT => {
+                let delta = crate::direction::horizontal_step(dir, false);
+                (selected_day as i32 + delta).clamp(0, 6) as usize
+            }
             VK_HOME => 0,
             VK_END => 6,
             _ => return false,
@@ -960,8 +978,10 @@ impl FlyoutState<'_> {
         };
         let changed = self.editing.as_mut().is_some_and(|(_, buf)| {
             if is_number {
-                if ch.is_ascii_digit() && buf.chars().count() < 6 {
-                    buf.push(ch);
+                if let Some(digit) = crate::text_input::normalize_decimal_digit(ch)
+                    && crate::text_input::grapheme_count(buf) < 6
+                {
+                    buf.push(digit);
                     true
                 } else {
                     false
@@ -1036,11 +1056,13 @@ impl FlyoutState<'_> {
         })
     }
 
-    /// Backspace in the active C2 `TextInput` editor.
+    /// Backspace in the active C2 `TextInput` editor (grapheme-aware, UF-017).
     pub(crate) fn editing_backspace(&mut self) {
         if let Some((_, buf)) = self.editing.as_mut()
-            && buf.pop().is_some()
+            && !buf.is_empty()
         {
+            let cut = crate::text_input::prev_grapheme_boundary(buf, buf.len());
+            buf.truncate(cut);
             unsafe { InvalidateRect(self.hwnd, std::ptr::null(), 0) };
             self.notify_editable_change();
         }
@@ -1680,7 +1702,12 @@ impl FlyoutState<'_> {
             return;
         }
         if let Some(panel) = power_mode_panel(&self.spec) {
-            if let Some((id, label)) = hit.and_then(|t| panel.pin_action(t.id)) {
+            // Own the label: it borrows `self.spec`, which must be released
+            // before dispatching the click mutably below.
+            let action = hit
+                .and_then(|t| panel.pin_action(t.id))
+                .map(|(id, label)| (id, label.to_owned()));
+            if let Some((id, label)) = action {
                 use crate::menu::{MenuEntry, MenuIcon, show_popup_menu_at_point};
                 let mut point = POINT { x, y };
                 // SAFETY: the point belongs to this live flyout.
@@ -2376,7 +2403,10 @@ pub unsafe extern "system" fn flyout_wnd_proc(
             0
         }
         WM_CHAR if state.editing.is_some() && !state.closing => {
-            if let Some(ch) = char::from_u32(wparam as u32) {
+            if let Some(ch) = opentaskbar_platform::win32_helpers::decode_wm_char(
+                &mut state.pending_surrogate,
+                wparam as u32,
+            ) {
                 state.editing_char(ch);
             }
             0

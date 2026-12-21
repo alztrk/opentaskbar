@@ -17,6 +17,7 @@ use windows::Win32::Graphics::DirectComposition::{
     IDCompositionMatrixTransform3D, IDCompositionSurface, IDCompositionVisual,
 };
 use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_READING_DIRECTION_LEFT_TO_RIGHT, DWRITE_READING_DIRECTION_RIGHT_TO_LEFT,
     DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_METRICS,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
@@ -345,12 +346,18 @@ fn draw_text_surface(
     let font = engine.cached_text_format(font_size, bold, 0)?;
     let max_width = max_width.max(16.0);
     let height = height.max(12.0);
+    let reading = if opentaskbar_core::i18n::direction().is_rtl() {
+        DWRITE_READING_DIRECTION_RIGHT_TO_LEFT
+    } else {
+        DWRITE_READING_DIRECTION_LEFT_TO_RIGHT
+    };
     let mut metrics = DWRITE_TEXT_METRICS::default();
     // SAFETY: text and font outlive the synchronous DirectWrite measurement.
     let layout = unsafe {
         let layout = engine
             .dwrite_factory
             .CreateTextLayout(&text, &font, max_width, height)?;
+        let _ = layout.SetReadingDirection(reading);
         let _ = layout.SetTextAlignment(if centered {
             DWRITE_TEXT_ALIGNMENT_CENTER
         } else {
@@ -372,9 +379,16 @@ fn draw_text_surface(
                 None,
             )?;
             // Reuse the measured layout: constraints are re-applied to the
-            // actual surface size instead of shaping the same string twice.
+            // actual surface size instead of shaping the same string twice,
+            // and the RTL reading direction/alignment are applied here.
             let _ = layout.SetMaxWidth(w);
             let _ = layout.SetMaxHeight(h);
+            let _ = layout.SetReadingDirection(reading);
+            let _ = layout.SetTextAlignment(if centered {
+                DWRITE_TEXT_ALIGNMENT_CENTER
+            } else {
+                DWRITE_TEXT_ALIGNMENT_LEADING
+            });
             dc.DrawTextLayout(
                 Vector2 { X: 0.0, Y: 0.0 },
                 &layout,
@@ -993,11 +1007,14 @@ impl Scene {
                 },
             )?;
             highlight = Some(child(&engine, &engine.root, Some(&active))?);
+            let dir = opentaskbar_ui::direction::direction();
+            let count = icons.len();
             for (i, surface) in icons.iter().enumerate() {
+                let vis_i = opentaskbar_ui::direction::grid_col(dir, i, count);
                 let node = child(&engine, &engine.root, Some(surface))?;
                 place_icon(
                     &node,
-                    l.strip_left + (i as f32 + 0.5) * l.slot,
+                    l.strip_left + (vis_i as f32 + 0.5) * l.slot,
                     l.strip_y,
                     l.slot * 0.68,
                 );
@@ -1325,10 +1342,15 @@ impl Scene {
         if l.shows_bottom_strip()
             && let Some(highlight) = &self.highlight
         {
+            let vis_i = opentaskbar_ui::direction::grid_col(
+                opentaskbar_ui::direction::direction(),
+                i,
+                self.cards.len(),
+            );
             highlight.set_transform(
                 1.0,
                 1.0,
-                l.strip_left + i as f32 * l.slot,
+                l.strip_left + vis_i as f32 * l.slot,
                 l.strip_y - l.slot * 0.5,
             );
         }

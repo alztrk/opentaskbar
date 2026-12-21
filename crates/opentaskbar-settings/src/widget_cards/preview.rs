@@ -15,8 +15,8 @@ fn stats_preview_needs_fixture(columns: &[opentaskbar_ui::chip_spec::SystemStatC
 
 fn net_preview_needs_fixture(down: &str, up: &str, history_missing: bool) -> bool {
     history_missing
-        && down == loc::t("SystemDataUnavailable")
-        && up == loc::t("SystemDataUnavailable")
+        && down == loc::t(loc::Key::SystemDataUnavailable)
+        && up == loc::t(loc::Key::SystemDataUnavailable)
 }
 
 /// Preview chips use the same width helpers as the dock, evaluated against the
@@ -356,7 +356,7 @@ fn preview_spec(
             return (
                 WidgetChipSpec::Media {
                     title: "Midnight Drive".into(),
-                    artist: loc::t("WidgetPreviewSampleData"),
+                    artist: loc::t(loc::Key::WidgetPreviewSampleData).to_owned(),
                     position_text: "1:24".into(),
                     duration_text: "3:42".into(),
                     progress,
@@ -431,7 +431,7 @@ fn with_preview_fixtures(
                     }
                     "gitstatus" => {
                         "main".clone_into(primary);
-                        *secondary = Some(loc::t_fmt("GitStatusChangedFiles", &["3"]));
+                        *secondary = Some(loc::t(loc::Key::GitStatusChangedFiles.arg("3")));
                     }
                     _ => {
                         let _ = icon;
@@ -491,7 +491,7 @@ fn with_preview_fixtures(
             *kind = opentaskbar_widgets_ui::WeatherKind::Clear;
             "22°".clone_into(temp);
             "Ankara".clone_into(place);
-            *condition = loc::t("WeatherClear");
+            loc::t(loc::Key::WeatherClear).clone_into(condition);
             *today_range = Some("18° / 24°".to_owned());
         }
         WidgetChipSpec::BatteryLiquid {
@@ -537,7 +537,7 @@ fn with_preview_fixtures(
                     ] {
                         if show {
                             columns.push(SystemStatColumn {
-                                label: loc::t(key),
+                                label: loc::t(key).to_owned(),
                                 value_text: widgets::format_percent(pct),
                                 ratio: pct as f32 / 100.0,
                                 bar_color: color,
@@ -556,7 +556,8 @@ fn with_preview_fixtures(
                                 opentaskbar_core::settings::TemperatureUnit::Fahrenheit => {
                                     "GpuFahrenheit"
                                 }
-                            }),
+                            })
+                            .to_owned(),
                             value_text: widgets::telemetry::format_temperature(68.0, unit),
                             ratio: 0.68,
                             bar_color: pal.success,
@@ -739,7 +740,7 @@ fn with_preview_fixtures(
         WidgetChipSpec::IslandProductivity(
             widgets::island_productivity::ProductivityChip::Notes { latest, count },
         ) => {
-            *latest = loc::t("CalendarSampleMeeting");
+            loc::t(loc::Key::CalendarSampleMeeting).clone_into(latest);
             *count = 3;
         }
         WidgetChipSpec::IslandProductivity(
@@ -771,9 +772,9 @@ fn with_preview_fixtures(
         } if !*available => {
             *available = true;
             *period = Some(opentaskbar_widgets::telemetry::PrayerPeriod::Asr);
-            *next_name = loc::t("PrayerMaghrib");
+            loc::t(loc::Key::PrayerMaghrib).clone_into(next_name);
             "17:41".clone_into(next_time);
-            *countdown = Some(loc::t_fmt("PrayerRemaining", &["42"]));
+            *countdown = Some(loc::t(loc::Key::PrayerRemaining.arg("42")));
             "Ankara".clone_into(city);
             *status = None;
         }
@@ -922,13 +923,9 @@ mod tests {
     #[test]
     fn preview_fixture_fills_missing_stats_and_network_data() {
         assert!(stats_preview_needs_fixture(&[]));
-        let unavailable = loc::t("SystemDataUnavailable");
-        assert!(net_preview_needs_fixture(&unavailable, &unavailable, true));
-        assert!(!net_preview_needs_fixture(
-            &unavailable,
-            &unavailable,
-            false
-        ));
+        let unavailable = loc::t(loc::Key::SystemDataUnavailable);
+        assert!(net_preview_needs_fixture(unavailable, unavailable, true));
+        assert!(!net_preview_needs_fixture(unavailable, unavailable, false));
     }
 
     #[test]

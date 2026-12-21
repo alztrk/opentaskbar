@@ -200,10 +200,83 @@ unsafe fn family_name(
     }
 }
 
-#[cfg(test)]
+/// Explicit Windows script fallback family list ordered for the active UI
+/// language so Arabic, Indic, Sinhala, Tamil, CJK, and Korean text never rely
+/// solely on implicit system fallback (UF-001).
+pub fn script_fallback_families() -> &'static [&'static str] {
+    let tag = opentaskbar_core::i18n::language();
+    if tag.eq_ignore_ascii_case("ja-JP") {
+        &[
+            "Segoe UI",
+            "Yu Gothic UI",
+            "Microsoft YaHei UI",
+            "Microsoft JhengHei UI",
+            "Malgun Gothic",
+            "Nirmala UI",
+            "Segoe UI Emoji",
+            "Segoe UI Symbol",
+        ]
+    } else if tag.eq_ignore_ascii_case("zh-TW") || tag.eq_ignore_ascii_case("yue-Hant-HK") {
+        &[
+            "Segoe UI",
+            "Microsoft JhengHei UI",
+            "Microsoft YaHei UI",
+            "Yu Gothic UI",
+            "Malgun Gothic",
+            "Nirmala UI",
+            "Segoe UI Emoji",
+            "Segoe UI Symbol",
+        ]
+    } else if tag.eq_ignore_ascii_case("zh-CN") {
+        &[
+            "Segoe UI",
+            "Microsoft YaHei UI",
+            "Microsoft JhengHei UI",
+            "Yu Gothic UI",
+            "Malgun Gothic",
+            "Nirmala UI",
+            "Segoe UI Emoji",
+            "Segoe UI Symbol",
+        ]
+    } else if tag.eq_ignore_ascii_case("ko-KR") {
+        &[
+            "Segoe UI",
+            "Malgun Gothic",
+            "Yu Gothic UI",
+            "Microsoft YaHei UI",
+            "Microsoft JhengHei UI",
+            "Nirmala UI",
+            "Segoe UI Emoji",
+            "Segoe UI Symbol",
+        ]
+    } else {
+        &[
+            "Segoe UI",
+            "Nirmala UI",
+            "Yu Gothic UI",
+            "Microsoft YaHei UI",
+            "Microsoft JhengHei UI",
+            "Malgun Gothic",
+            "Segoe UI Emoji",
+            "Segoe UI Symbol",
+        ]
+    }
+}
+
 /// Comma-separated family list for CSS/GPUI style fallback chains.
 pub fn ui_family_list() -> String {
     family_list_with(&selected_family().unwrap_or_else(|| native_ui_face().to_owned()))
+}
+
+/// Explicit GPUI fallback list for the active UI language (UF-001).
+#[cfg(feature = "gpui")]
+pub fn gpui_font_fallbacks() -> gpui::FontFallbacks {
+    gpui::FontFallbacks::from_fonts(
+        script_fallback_families()
+            .iter()
+            .map(|&name| name.to_owned())
+            .collect(),
+    )
 }
 
 /// Single verified installed font family name for DirectWrite `CreateTextFormat`.
@@ -261,15 +334,12 @@ pub(crate) fn resolved_family(weight: u16) -> Cow<'static, str> {
     }
 }
 
-#[cfg(test)]
 fn family_list_with(primary: &str) -> String {
     let mut families = vec![primary.to_owned()];
-    for fallback in [
-        system_menu_face(),
-        "Segoe UI",
-        "Microsoft Sans Serif",
-        "Arial",
-    ] {
+    for fallback in [system_menu_face()]
+        .into_iter()
+        .chain(script_fallback_families().iter().copied())
+    {
         if !families
             .iter()
             .any(|family| family.eq_ignore_ascii_case(fallback))
@@ -425,9 +495,32 @@ pub fn load_bundled_fonts(cx: &mut App) -> gpui::Result<()> {
     cx.text_system().add_fonts(fonts)
 }
 
-pub const FLAG_LOCALES: [&str; 15] = [
-    "de-DE", "en-US", "es-ES", "fr-FR", "it-IT", "ja-JP", "ko-KR", "nl-NL", "pl-PL", "pt-BR",
-    "ru-RU", "tr-TR", "uk-UA", "zh-CN", "zh-TW",
+pub const FLAG_LOCALES: [&str; 25] = [
+    "ar",
+    "bg-BG",
+    "de-DE",
+    "en-US",
+    "es-ES",
+    "fr-FR",
+    "hi-IN",
+    "id-ID",
+    "it-IT",
+    "ja-JP",
+    "ko-KR",
+    "nl-NL",
+    "pl-PL",
+    "pt-BR",
+    "ru-RU",
+    "si-LK",
+    "sr-Cyrl-RS",
+    "sr-Latn-RS",
+    "sv-SE",
+    "ta-LK",
+    "tr-TR",
+    "uk-UA",
+    "yue-Hant-HK",
+    "zh-CN",
+    "zh-TW",
 ];
 
 /// Looks up an embedded flag by locale name (e.g. `tr-TR`). Case-insensitive.
@@ -489,6 +582,18 @@ pub static EMBEDDED_ASSETS: &[(&str, &[u8])] = embedded_assets![
     ("flags/vi-VN.png", "assets/flags/vi-VN.png"),
     ("flags/zh-CN.png", "assets/flags/zh-CN.png"),
     ("flags/zh-TW.png", "assets/flags/TW.png"),
+    // Language entries added after the original catalog set reuse the country
+    // artwork already embedded for the city/country pickers.
+    ("flags/ar.png", "assets/flags/SA.png"),
+    ("flags/bg-BG.png", "assets/flags/BG.png"),
+    ("flags/hi-IN.png", "assets/flags/IN.png"),
+    ("flags/id-ID.png", "assets/flags/ID.png"),
+    ("flags/si-LK.png", "assets/flags/LK.png"),
+    ("flags/sr-Cyrl-RS.png", "assets/flags/RS.png"),
+    ("flags/sr-Latn-RS.png", "assets/flags/RS.png"),
+    ("flags/sv-SE.png", "assets/flags/SE.png"),
+    ("flags/ta-LK.png", "assets/flags/LK.png"),
+    ("flags/yue-Hant-HK.png", "assets/flags/HK.png"),
     ("flags/TR.png", "assets/flags/TR.png"),
     ("flags/AF.png", "assets/flags/AF.png"),
     ("flags/AX.png", "assets/flags/AX.png"),

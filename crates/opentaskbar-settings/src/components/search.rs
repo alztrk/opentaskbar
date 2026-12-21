@@ -113,7 +113,7 @@ pub fn scroll_top_for_active(active: usize, scroll_top: usize, viewport: usize) 
 /// ships all 14 translations). The legacy per-caller message is retained in the
 /// signature for API compatibility but is deliberately not used.
 pub fn no_results_message() -> SharedString {
-    SharedString::from(loc::t("SearchNoResults"))
+    SharedString::from(loc::t(loc::Key::SearchNoResults))
 }
 
 /// Single row builder, reused for every virtualized row (recycling): the element
@@ -549,7 +549,12 @@ pub fn searchable_dropdown_with_state(
             menu_list = menu_list.child(
                 div()
                     .absolute()
-                    .right(px(3.0))
+                    .when(!opentaskbar_ui::direction::direction().is_rtl(), |d| {
+                        d.right(px(3.0))
+                    })
+                    .when(opentaskbar_ui::direction::direction().is_rtl(), |d| {
+                        d.left(px(3.0))
+                    })
                     .top(px(39.0 + fraction * (track - thumb)))
                     .w(px(3.0))
                     .h(px(thumb))

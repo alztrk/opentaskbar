@@ -14,6 +14,17 @@ execution does not perform Cargo's freshness check. Use the Cargo alias for
 normal development. The configured target directory can be overridden by Cargo
 configuration, so adjust the executable path if the target directory differs.
 
+`cargo xtask check changed` runs a focused host `cargo check --locked
+--all-targets` for working-tree Rust source changes and their workspace
+dependents. It compares tracked files with `HEAD`, includes untracked files,
+and also checks the xtask test targets that read application sources directly.
+Changes outside crate `src` directories, ignored files in `crates`, sparse or
+assume-unchanged index entries, an empty change list, or unavailable Git or Cargo
+metadata cause a full workspace check.
+Cargo determines compilation freshness on every run. This convenience command
+does not run tests, formatting, repository gates, other targets, or all feature
+combinations. Run the full checks in CI or locally before integration.
+
 `cargo xtask gate all --tag TAG --msi-path PATH` runs the source gates plus
 version, portable, manifests, MSI and readiness checks. It requires the release
 artifacts and WiX used by the individual gates. Use `--output-dir`,
@@ -23,11 +34,11 @@ runs the executable's icon-worker smoke test. The batch never installs an MSI.
 Readiness reports tracked approval blockers and can fail independently of
 packaging checks. Run the individual gates when only a subset applies.
 
-Portable release builds still run Cargo's freshness check. The UPX step reuses
-an existing executable only when the source executable, UPX executable and
-packed output match the hashes in `artifacts/portable-cache/<arch>.stamp`.
-Changed or missing inputs and corrupt outputs cause a new compression and
-validation. The stamp is local build output and can be regenerated.
+Portable release builds still run Cargo's freshness check. The portable
+executable is reused only when the source executable matches the hashes in
+`artifacts/portable-cache/<arch>.stamp`. Changed or missing inputs and corrupt
+outputs cause a new copy and validation. The stamp is local build output and
+can be regenerated.
 
 MSI packaging can reuse an unsigned, previously validated installer from
 `artifacts/msi-rust`. The local stamp in `artifacts/msi-cache` covers the clean

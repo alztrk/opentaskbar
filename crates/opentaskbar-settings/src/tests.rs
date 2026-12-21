@@ -679,7 +679,7 @@ fn dock_hide_toggle_setting_rows_match_search_row_ids() {
         assert_eq!(hits.len(), 1, "expected one search entry for {row_id}");
         assert!(matches!(hits[0].page, SettingsPage::Dock));
         assert_eq!(hits[0].title, loc::t(row_id));
-        assert_eq!(hits[0].section, loc::t("SectionInteractions"));
+        assert_eq!(hits[0].section, loc::t(loc::Key::SectionInteractions));
     }
     for row_id in ["LauncherHotkey", "DockHotkey", "HotkeyIslandToggle"] {
         assert!(
@@ -693,7 +693,7 @@ fn dock_hide_toggle_setting_rows_match_search_row_ids() {
         assert_eq!(hits.len(), 1, "expected one search entry for {row_id}");
         assert!(matches!(hits[0].page, SettingsPage::Preferences));
         assert_eq!(hits[0].title, loc::t(row_id));
-        assert_eq!(hits[0].section, loc::t("SectionHotkeys"));
+        assert_eq!(hits[0].section, loc::t(loc::Key::SectionHotkeys));
     }
 }
 
@@ -1389,7 +1389,7 @@ fn widget_placement_targets_persist_with_canonical_widget_ids() {
 
     let unavailable = super::unavailable_widget_placement_label("both:\\\\.\\DISPLAY2");
     assert!(unavailable.contains("DISPLAY2"));
-    assert!(unavailable.contains(&loc::t("DynamicIslandDisplayDisconnected")));
+    assert!(unavailable.contains(loc::t(loc::Key::DynamicIslandDisplayDisconnected)));
     let uppercase_prefix = super::unavailable_widget_placement_label("BOTH:\\\\.\\DISPLAY2");
     assert_eq!(uppercase_prefix, unavailable);
     assert!(super::widget_placement_matches("all", "*"));
@@ -1410,7 +1410,7 @@ fn widget_placement_targets_persist_with_canonical_widget_ids() {
     super::preserve_unavailable_widget_placement(&mut choices, Some("all"));
     assert!(!choices.iter().any(|(value, label)| {
         value.as_deref() == Some("all")
-            && label.contains(&loc::t("DynamicIslandDisplayDisconnected"))
+            && label.contains(loc::t(loc::Key::DynamicIslandDisplayDisconnected))
     }));
     super::preserve_unavailable_widget_placement(&mut choices, Some(r"both:\\.\DISPLAY2"));
     assert!(choices.iter().any(|(value, label)| {

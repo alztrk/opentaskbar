@@ -245,7 +245,7 @@ pub fn describe_wmo(code: i64) -> (String, bool) {
         _ => "WeatherCloudy",
     };
     let rain = matches!(code, 51..=99);
-    (loc::t(key), rain)
+    (loc::t(key).to_owned(), rain)
 }
 
 pub fn urlencode_query(s: &str) -> String {
@@ -1226,7 +1226,7 @@ fn parse_weather_reading(root: &serde_json::Value, place_name: String) -> Option
         for i in 1..n.min(6) {
             let date_str = ts[i].as_str().unwrap_or("");
             let day_lbl = if i == 1 {
-                loc::t("WeatherTomorrow")
+                loc::t("WeatherTomorrow").to_owned()
             } else if let Some((y, rest)) = date_str.split_once('-')
                 && let Some((m, d)) = rest.split_once('-')
                 && let (Ok(yi), Ok(mi), Ok(di)) =
@@ -1435,7 +1435,7 @@ pub fn parse_weather_forecast(root: &serde_json::Value) -> Vec<WeatherDay> {
         for i in 1..n.min(4) {
             let date_str = ts[i].as_str().unwrap_or("");
             let label = if i == 1 {
-                loc::t("WeatherTomorrow")
+                loc::t(loc::Key::WeatherTomorrow).to_owned()
             } else if let Some((y, rest)) = date_str.split_once('-')
                 && let Some((m, d)) = rest.split_once('-')
                 && let (Ok(yi), Ok(mi), Ok(di)) =
@@ -1453,7 +1453,7 @@ pub fn parse_weather_forecast(root: &serde_json::Value) -> Vec<WeatherDay> {
                 let wd = weekday_of(yi, mi, di) as usize;
                 SHORT_DAY_KEYS
                     .get(wd)
-                    .map_or_else(|| date_str.to_owned(), |key| loc::t(key))
+                    .map_or_else(|| date_str.to_owned(), |key| loc::t(*key).to_owned())
             } else {
                 date_str.to_owned()
             };

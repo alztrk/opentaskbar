@@ -394,19 +394,24 @@ pub fn island_header_layout_for_height(
     let btn_h = 32.0_f32.min(header_h - 8.0);
     let btn_top = (header_h - btn_h) * 0.5;
     let prev = None;
-    let pin = show_detail_controls.then_some((
+    let dir = opentaskbar_ui::direction::direction();
+    let flip = |r: (f32, f32, f32, f32)| -> (f32, f32, f32, f32) {
+        let (l, right) = opentaskbar_ui::direction::mirror_span(dir, 0.0, width, r.0, r.2);
+        (l, r.1, right, r.3)
+    };
+    let pin = show_detail_controls.then_some(flip((
         HEADER_PAD_X_DIPS,
         btn_top,
         HEADER_PAD_X_DIPS + EXPAND_BUTTON_DIPS,
         btn_top + btn_h,
-    ));
+    )));
     let right_x = width - HEADER_PAD_X_DIPS;
-    let expand = show_detail_controls.then_some((
+    let expand = show_detail_controls.then_some(flip((
         right_x - EXPAND_BUTTON_DIPS,
         btn_top,
         right_x,
         btn_top + btn_h,
-    ));
+    )));
     let next = None;
 
     let dots_at_bottom = total_h > header_h + 1.0;
@@ -442,13 +447,21 @@ pub fn island_header_layout_for_height(
         } else {
             header_h - 7.0
         };
+        let dot_bounds = if dots_at_bottom {
+            (0.0, width)
+        } else {
+            (content_left, content_right)
+        };
+        let dir = opentaskbar_ui::direction::direction();
         for page in first..first + visible {
             let w = if page == current {
                 ACTIVE_DOT_W_DIPS
             } else {
                 DOT_DIPS
             };
-            dots.push((page, (x, cy - DOT_DIPS * 0.5, x + w, cy + DOT_DIPS * 0.5)));
+            let (dl, dr) =
+                opentaskbar_ui::direction::mirror_span(dir, dot_bounds.0, dot_bounds.1, x, x + w);
+            dots.push((page, (dl, cy - DOT_DIPS * 0.5, dr, cy + DOT_DIPS * 0.5)));
             x += w + DOT_GAP_DIPS;
         }
     }
