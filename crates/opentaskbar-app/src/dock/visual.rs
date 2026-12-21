@@ -239,6 +239,11 @@ impl DockState {
                 .on_screen_time_suspension(session_locked, display_off);
         }
         let now_suspended = self.is_suspended();
+        // Process-wide signal for background workers (radio monitor, update watcher);
+        // the watchdog heartbeat ignores it by design.
+        if opentaskbar_platform::session_state::set_suspended(now_suspended) {
+            opentaskbar_platform::radio::wake_state_monitor();
+        }
         if was_suspended == now_suspended {
             return;
         }

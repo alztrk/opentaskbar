@@ -234,18 +234,30 @@ impl Drop for RefreshInFlightGuard {
     }
 }
 
+/// Long wait while the session is suspended; a resume wakes the monitor early.
+const SUSPENDED_INTERVAL: Duration = Duration::from_secs(300);
+
 /// Waits one refresh interval; returns `true` when the monitor was asked to stop.
 /// The predicate makes an already-requested stop return immediately and closes
 /// the lost-wake race between a stop request and the worker parking.
 fn monitor_wait_interval() -> bool {
+    let interval = if super::session_state::is_suspended() {
+        SUSPENDED_INTERVAL
+    } else {
+        REFRESH_INTERVAL
+    };
     let Ok(stop) = MONITOR_STOP.lock() else {
         return false;
     };
-    let Ok((stop, _)) = MONITOR_WAKE.wait_timeout_while(stop, REFRESH_INTERVAL, |stop| !*stop)
-    else {
+    let Ok((stop, _)) = MONITOR_WAKE.wait_timeout_while(stop, interval, |stop| !*stop) else {
         return false;
     };
     *stop
+}
+
+/// Wakes the state monitor after a suspension change so a resume refreshes at once.
+pub fn wake_state_monitor() {
+    MONITOR_WAKE.notify_all();
 }
 
 fn vtbl<T>(object: *mut c_void) -> Option<*const T> {
@@ -692,8 +704,10 @@ pub fn set(kind: &str, on: bool) -> bool {
 
 /// Starts a background state-refresh loop. Polling at 30 s keeps the cache
 /// fresh without a typed `StateChanged` delegate; instant refreshes still come
-/// from `refresh_async()` on flyout open and after `set()`. The apartment is
-/// initialized once; `stop_state_monitor()` cancels the loop without joining it.
+/// from `refresh_async()` on flyout open and after `set()`. While the session is
+/// locked or the display is off the loop parks on a long wait and skips the
+/// WinRT walk (a resume notification wakes it). The apartment is initialized
+/// once; `stop_state_monitor()` cancels the loop without joining it.
 /// Idempotent: a second call while the loop is running does nothing.
 pub fn install_state_monitor() {
     if MONITOR_STARTED.swap(true, Ordering::SeqCst) {
@@ -705,9 +719,13 @@ pub fn install_state_monitor() {
         .spawn(|| {
             let _apartment = RoApartmentGuard::init_mta();
             loop {
-                refresh_cache_in_apartment();
-                if let Ok(mut last) = LAST_REFRESH.lock() {
-                    *last = Some(std::time::Instant::now());
+                // Locked or display-off: nothing can be seen, so skip the WinRT
+                // walk; a resume notification (`wake_state_monitor`) wakes us.
+                if !super::session_state::is_suspended() {
+                    refresh_cache_in_apartment();
+                    if let Ok(mut last) = LAST_REFRESH.lock() {
+                        *last = Some(std::time::Instant::now());
+                    }
                 }
                 if monitor_wait_interval() {
                     break;
