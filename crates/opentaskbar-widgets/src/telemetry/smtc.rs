@@ -1749,7 +1749,6 @@ struct SmtcWorkerState {
     manager_reset_epoch: u64,
     has_cached_manager: bool,
     busy: bool,
-    #[cfg(test)]
     shutdown: bool,
 }
 
@@ -1883,14 +1882,12 @@ enum WorkerAction {
     RunJob(Box<PendingRefreshJob>),
     FireTimelineRetry(ScheduledTimelineRetry),
     FireFastRefresh(Arc<Mutex<MediaSessionSnapshot>>),
-    #[cfg(test)]
     Shutdown,
 }
 
 fn next_worker_action(shared: &SmtcWorkerShared, observed_reset_epoch: &mut u64) -> WorkerAction {
     let mut state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
     loop {
-        #[cfg(test)]
         if state.shutdown {
             return WorkerAction::Shutdown;
         }
@@ -1950,7 +1947,6 @@ fn run_smtc_worker_loop<E: SmtcWorkerExecutor>(shared: Arc<SmtcWorkerShared>, mu
     let mut observed_reset_epoch = 0u64;
     loop {
         match next_worker_action(&shared, &mut observed_reset_epoch) {
-            #[cfg(test)]
             WorkerAction::Shutdown => {
                 executor.reset_manager();
                 break;
@@ -2032,7 +2028,6 @@ fn run_smtc_worker_loop<E: SmtcWorkerExecutor>(shared: Arc<SmtcWorkerShared>, mu
 
 struct SmtcWorkerHandle {
     shared: Arc<SmtcWorkerShared>,
-    #[cfg(test)]
     join: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -2049,26 +2044,25 @@ impl SmtcWorkerHandle {
             .name(thread_name.to_owned())
             .spawn(move || run_smtc_worker_loop(worker_shared, executor))
             .ok()?;
-        #[cfg(not(test))]
-        let _ = join;
         Some(Self {
             shared,
-            #[cfg(test)]
             join: Some(join),
         })
     }
 
-    #[cfg(test)]
-    fn shutdown(mut self) {
+    /// Stops the worker and joins it within `timeout`. Returns whether the
+    /// thread exited before the deadline; a wedged worker is detached.
+    fn shutdown(mut self, timeout: Duration) -> bool {
         self.shared
             .state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .shutdown = true;
-        self.shared.cvar.notify_one();
-        if let Some(handle) = self.join.take() {
-            let _ = handle.join();
-        }
+        self.shared.cvar.notify_all();
+        let Some(handle) = self.join.take() else {
+            return true;
+        };
+        opentaskbar_core::threads::join_with_deadline(handle, timeout)
     }
 }
 
@@ -2259,6 +2253,19 @@ impl SmtcWorkerExecutor for WinRtSmtcExecutor {
 
 static SMTC_WORKER_STARTED: AtomicBool = AtomicBool::new(false);
 static SMTC_WORKER: Mutex<Option<SmtcWorkerHandle>> = Mutex::new(None);
+
+/// Stops the process-wide SMTC worker, if one started, and joins it within
+/// `timeout`. A later media refresh starts a fresh worker, so this is meant for
+/// process teardown: it releases the worker's COM apartment deterministically
+/// instead of abandoning the thread at process exit. Returns whether the
+/// worker exited before the deadline.
+pub fn shutdown_media_worker(timeout: Duration) -> bool {
+    let handle = SMTC_WORKER.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let Some(handle) = handle else {
+        return true;
+    };
+    handle.shutdown(timeout)
+}
 
 fn smtc_worker_or_start() -> Option<Arc<SmtcWorkerShared>> {
     let mut slot = SMTC_WORKER.lock().unwrap_or_else(|e| e.into_inner());
@@ -3806,7 +3813,7 @@ mod smtc_policy_tests {
         assert_eq!(ids.len(), 5);
         assert!(ids.iter().all(|&id| id == ids[0]));
 
-        worker.shutdown();
+        assert!(worker.shutdown(Duration::from_secs(2)));
     }
 
     #[test]

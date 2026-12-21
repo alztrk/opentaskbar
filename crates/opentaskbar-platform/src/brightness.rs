@@ -77,6 +77,11 @@ const REFRESH_COOLDOWN: Duration = Duration::from_secs(30);
 /// Pause before retrying a transient DDC/CI `SetMonitorBrightness` I2C NACK.
 const DDC_RETRY_DELAY: Duration = Duration::from_millis(20);
 
+/// Upper bound for confirming the brightness worker exited during teardown.
+/// The generation bump makes it leave at its next checkpoint; the deadline
+/// only covers an in-flight DDC/CI call, after which it is detached.
+const BRIGHTNESS_JOIN_TIMEOUT: Duration = Duration::from_millis(250);
+
 /// Upper bound on physical monitors per `HMONITOR` (matches `hud_monitor.rs`).
 const MAX_PHYSICAL_MONITORS: usize = 8;
 
@@ -1864,9 +1869,21 @@ impl Drop for BrightnessController {
             state.on_complete.clear();
         }
         self.inner.wake.notify_all();
-        // Detach the join handle on Drop so UI teardown is never blocked by an in-flight I2C call.
-        let mut worker_guard = self.worker.lock().unwrap_or_else(PoisonError::into_inner);
-        let _ = worker_guard.take();
+        // The generation bump makes the worker leave at its next checkpoint, but
+        // an in-flight DDC/CI call can take seconds: confirm the exit within a
+        // short deadline, then detach so UI teardown is never blocked by I2C.
+        let handle = self
+            .worker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(handle) = handle
+            && !opentaskbar_core::threads::join_with_deadline(handle, BRIGHTNESS_JOIN_TIMEOUT)
+        {
+            log::warn(
+                "otb-brightness worker did not stop within the teardown deadline; detaching.",
+            );
+        }
     }
 }
 

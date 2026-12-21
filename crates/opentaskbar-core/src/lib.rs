@@ -26,6 +26,7 @@ pub mod settings;
 #[cfg(windows)]
 pub mod single_instance;
 pub mod text;
+pub mod threads;
 
 pub use settings::{
     AppTheme, AutoHideMode, ClockDateFormat, ClockDateLayout, ClockDateStyle, DockEdge,

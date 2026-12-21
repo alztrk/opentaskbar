@@ -712,6 +712,11 @@ pub fn run() {
         }
         platform::start_menu_state::uninstall_hook();
         platform::taskbar_pin_monitor::stop_watch();
+        // Stop the process-wide media worker so its COM apartment is released
+        // deterministically instead of being abandoned at process exit.
+        opentaskbar_widgets::telemetry::shutdown_media_worker(std::time::Duration::from_millis(
+            500,
+        ));
         drop(_lock);
         std::process::exit(if panicked { 1 } else { 0 });
     }
