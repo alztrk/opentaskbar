@@ -1453,6 +1453,8 @@ impl WidgetRuntime {
         let _background = opentaskbar_platform::connectivity::background_scope(true);
         self.tick_timers(settings);
         let now = self.last_tick;
+        let startup_elapsed = now.saturating_duration_since(self.startup_at);
+
         let media_enabled = settings.is_widget_enabled("media");
         let need_media = media_enabled
             || (settings.is_widget_enabled(telemetry::SOCIAL_YOUTUBE_ID)
@@ -1729,6 +1731,7 @@ impl WidgetRuntime {
         if due.contains(PollSource::Feeds)
             && settings.is_widget_enabled("currency")
             && allow_decorative_fetch()
+            && startup_phase_open("currency", startup_elapsed)
         {
             self.refresh_currency_pairs(settings, false);
         }
@@ -1753,6 +1756,7 @@ impl WidgetRuntime {
             && (settings.is_widget_enabled("stockmarket")
                 || super::stock_market::island_stock_list_enabled(settings))
             && allow_decorative_fetch()
+            && startup_phase_open("stockmarket", startup_elapsed)
         {
             self.refresh_stock_market_symbols(settings, false);
         }
@@ -1762,6 +1766,7 @@ impl WidgetRuntime {
         if due.contains(PollSource::Feeds)
             && settings.is_widget_enabled("githubactivity")
             && allow_remote_fetch()
+            && startup_phase_open("githubactivity", startup_elapsed)
         {
             self.poll_github_activity(settings, false);
             self.poll_github_activity_review_alerts(settings);
@@ -1769,6 +1774,7 @@ impl WidgetRuntime {
         if due.contains(PollSource::Feeds)
             && settings.is_widget_enabled("email")
             && allow_remote_fetch()
+            && startup_phase_open("email", startup_elapsed)
         {
             telemetry::refresh_email_activity(
                 &self.email_activity,
@@ -2084,6 +2090,7 @@ impl WidgetRuntime {
             if due.contains(PollSource::Feeds)
                 && settings.is_widget_enabled(ai.id)
                 && allow_remote_fetch()
+                && startup_phase_open(ai.id, startup_elapsed)
             {
                 telemetry::refresh_ai_provider(&self.ai_usage, ai.id, false);
                 // Full detail is expensive and only consumed by the expanded island card:
@@ -3462,9 +3469,59 @@ fn process_row_indices(
     rows
 }
 
+/// Window over which the first automatic poll of each network source is spread.
+const STARTUP_PHASE_WINDOW_MS: u64 = 30_000;
+
+/// Deterministic offset of `source` inside the startup window (FNV-1a of its id), so
+/// sources start in a stable but distinct order on every launch.
+#[must_use]
+fn startup_phase_offset_ms(source: &str) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in source.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash % STARTUP_PHASE_WINDOW_MS
+}
+
+/// Whether `source`'s startup phase has elapsed; afterwards its normal interval applies.
+#[must_use]
+fn startup_phase_open(source: &str, elapsed: Duration) -> bool {
+    elapsed.as_millis() >= u128::from(startup_phase_offset_ms(source))
+}
+
 #[cfg(test)]
 mod release_tests {
     use super::*;
+
+    #[test]
+    fn startup_phases_are_deterministic_and_spread_sources() {
+        // Same id, same offset; distinct sources differ.
+        assert_eq!(
+            startup_phase_offset_ms("email"),
+            startup_phase_offset_ms("email")
+        );
+        assert_ne!(
+            startup_phase_offset_ms("email"),
+            startup_phase_offset_ms("githubactivity")
+        );
+        for source in [
+            "email",
+            "currency",
+            "stockmarket",
+            "githubactivity",
+            "claude",
+        ] {
+            let offset = startup_phase_offset_ms(source);
+            assert!(offset < STARTUP_PHASE_WINDOW_MS);
+            // The phase opens exactly when its offset has elapsed.
+            assert!(
+                !startup_phase_open(source, Duration::from_millis(offset.saturating_sub(1)))
+                    || offset == 0
+            );
+            assert!(startup_phase_open(source, Duration::from_millis(offset)));
+        }
+    }
 
     #[test]
     fn process_rows_include_every_ranking_without_duplicates() {

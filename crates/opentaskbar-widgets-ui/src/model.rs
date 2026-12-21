@@ -560,6 +560,9 @@ pub struct WidgetRuntime {
     /// events, but the layout change must still go to the app the user was typing in.
     pub keyboard_target_hwnd: Option<usize>,
     pub last_tick: Instant,
+    /// Fixed instant of runtime construction: spreads the first automatic poll of each
+    /// network source over a few seconds instead of firing all of them at once.
+    pub(crate) startup_at: Instant,
     /// Fractional seconds carried between ticks: a 16 ms animation tick must not consume
     /// the 1 s delta that the 2 s widget timer is about to deliver.
     pub tick_debt_secs: f64,
@@ -1303,6 +1306,7 @@ impl WidgetRuntime {
             keyboard_override: None,
             keyboard_target_hwnd: None,
             last_tick: Instant::now(),
+            startup_at: Instant::now(),
             tick_debt_secs: 0.0,
             defer_remote_fetch: false,
             poll_deadlines: crate::poll_deadlines::PollDeadlines::default(),
