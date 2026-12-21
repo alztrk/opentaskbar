@@ -21,3 +21,6 @@ zip.workspace = true
 [target.'cfg(windows)'.dependencies]
 cc.workspace = true
 winreg = "0.56"
+
+[build-dependencies]
+sha2.workspace = true

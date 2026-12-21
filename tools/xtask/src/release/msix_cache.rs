@@ -20,11 +20,15 @@ impl Inputs {
         makeappx: &Path,
     ) -> Result<Option<Self>, String> {
         let mut hash = Sha256::default();
-        for value in ["msix-v1", arch, version] {
+        for value in [
+            "msix-v2",
+            env!("OPENTASKBAR_MSIX_GENERATOR_HASH"),
+            arch,
+            version,
+        ] {
             add_field(&mut hash, value.as_bytes());
         }
-        let generator = std::env::current_exe().map_err(|error| error.to_string())?;
-        for path in [generator.as_path(), app, watchdog] {
+        for path in [app, watchdog] {
             add_field(&mut hash, file_hash(path)?.as_bytes());
         }
         for source in [
@@ -47,11 +51,11 @@ impl Inputs {
     }
 
     pub(super) fn current(&self, stamp: &Path, output: &Path) -> Result<bool, String> {
-        artifact_cache::current("msix-v1", &self.0, stamp, output)
+        artifact_cache::current("msix-v2", &self.0, stamp, output)
     }
 
     pub(super) fn save(&self, stamp: &Path, output: &Path) -> Result<(), String> {
-        artifact_cache::save("msix-v1", &self.0, stamp, output)
+        artifact_cache::save("msix-v2", &self.0, stamp, output)
     }
 }
 

@@ -8,6 +8,11 @@ use sha2::{Digest, Sha256};
 use super::archive::file_hash;
 use super::artifact_cache::{self, add_directory, add_field};
 
+// Exercise the same input selection used by the Cargo build script.
+#[cfg(test)]
+#[path = "../../build.rs"]
+mod package_generator;
+
 #[cfg(test)]
 use std::fs;
 
@@ -56,11 +61,15 @@ impl Inputs {
             }
         };
         let mut hash = Sha256::new();
-        for value in ["msi-v1", tag, arch, wix_version] {
+        for value in [
+            "msi-v2",
+            env!("OPENTASKBAR_MSI_GENERATOR_HASH"),
+            tag,
+            arch,
+            wix_version,
+        ] {
             add_field(&mut hash, value.as_bytes());
         }
-        let generator = std::env::current_exe().map_err(|error| error.to_string())?;
-        add_field(&mut hash, file_hash(&generator)?.as_bytes());
         let mut sources = vec![
             PathBuf::from("packaging/msi/OpenTaskbar.wxs"),
             PathBuf::from("README.md"),
@@ -83,11 +92,11 @@ impl Inputs {
     }
 
     pub(super) fn current(&self, stamp: &Path, output: &Path) -> Result<bool, String> {
-        artifact_cache::current("msi-v1", &self.key, stamp, output)
+        artifact_cache::current("msi-v2", &self.key, stamp, output)
     }
 
     pub(super) fn save(&self, stamp: &Path, output: &Path) -> Result<(), String> {
-        artifact_cache::save("msi-v1", &self.key, stamp, output)
+        artifact_cache::save("msi-v2", &self.key, stamp, output)
     }
 }
 
