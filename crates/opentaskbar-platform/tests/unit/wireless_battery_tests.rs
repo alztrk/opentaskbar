@@ -136,6 +136,49 @@ fn reads_reference_bom_and_pascalcase_cache_fields() {
 }
 
 #[test]
+fn unchanged_cache_is_not_rewritten() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "ot-wb-unchanged-cache-{}-{unique}",
+        std::process::id()
+    ));
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("wireless-battery-cache.json");
+    let mut aggregator =
+        WirelessBatteryAggregator::new(AggregatorSettings::default()).with_cache_path(path.clone());
+    let now = Instant::now();
+    let wall = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let id = "hid:0040:0001";
+    aggregator.cache.insert(
+        physical_key(id),
+        BatteryReading::new(id, "Mouse", 55, false, BatterySource::Bluetooth),
+    );
+    aggregator.save_at(now, wall);
+    let first_modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    aggregator.save_at(now, wall);
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().modified().unwrap(),
+        first_modified,
+        "an unchanged document must not be rewritten"
+    );
+
+    // A changed reading still persists.
+    aggregator.cache.get_mut(&physical_key(id)).unwrap().level = 42;
+    aggregator.save_at(now, wall);
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("\"BatteryLevel\":42"), "{saved}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn reference_timestamp_parser_handles_offsets() {
     assert_eq!(
         reference_timestamp_secs("2026-11-27T12:34:56+00:00"),
