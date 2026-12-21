@@ -12,8 +12,8 @@ fn mib_rows_span_bounds() {
 
 #[test]
 fn network_probe_take_is_once_per_generation() {
-    let mut seen = network_probe::generation();
-    assert!(network_probe::take(&mut seen).is_none());
+    let mut seen = probe::network_generation();
+    assert!(probe::take_network(&mut seen).is_none());
 }
 
 fn tick(monitor: &mut HudMonitor, flags: HudFlags, sample: HudSample<'_>) -> Option<HudEvent> {
