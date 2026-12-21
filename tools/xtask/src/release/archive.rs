@@ -46,15 +46,57 @@ fn archive(path: &Path, entries: &[(&str, &Path)]) -> Result<(), String> {
         io::copy(&mut file, &mut writer).map_err(|e| e.to_string())?;
     }
     writer.finish().map_err(|e| e.to_string())?;
+    verify_archive(path, entries)
+}
+
+fn verify_archive(path: &Path, entries: &[(&str, &Path)]) -> Result<(), String> {
     let mut zip = zip::ZipArchive::new(File::open(path).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
-    for (name, source) in entries {
-        let entry = zip.by_name(name).map_err(|e| e.to_string())?;
+    if zip.len() != entries.len() {
+        return Err("ZIP entry count differs from the expected inventory".to_owned());
+    }
+    for (index, (name, source)) in entries.iter().enumerate() {
+        let entry = zip.by_index(index).map_err(|e| e.to_string())?;
+        if entry.name().map_err(|error| error.to_string())? != *name
+            || entry.compression() != zip::CompressionMethod::Deflated
+        {
+            return Err(format!(
+                "ZIP entry differs from the expected inventory: {name}"
+            ));
+        }
         if hash(entry)? != file_hash(source)? {
             return Err(format!("ZIP integrity failure: {name}"));
         }
     }
     Ok(())
+}
+
+fn cached_archive(
+    path: &Path,
+    previous: &Path,
+    stamp: &Path,
+    entries: &[(&str, &Path)],
+) -> Result<bool, String> {
+    let mut hash = Sha256::new();
+    super::artifact_cache::add_field(
+        &mut hash,
+        env!("OPENTASKBAR_ARCHIVE_GENERATOR_HASH").as_bytes(),
+    );
+    for (name, source) in entries {
+        super::artifact_cache::add_field(&mut hash, name.as_bytes());
+        super::artifact_cache::add_field(&mut hash, file_hash(source)?.as_bytes());
+    }
+    let key = super::artifact_cache::key(hash)?;
+    if super::artifact_cache::current("zip-v1", &key, stamp, previous)? {
+        fs::copy(previous, path).map_err(|error| error.to_string())?;
+        verify_archive(path, entries)?;
+        return Ok(true);
+    }
+    archive(path, entries)?;
+    // A failed bundle promotion leaves the old archive in place. Its hash must
+    // still match this stamp before it can be reused.
+    super::artifact_cache::save("zip-v1", &key, stamp, path)?;
+    Ok(false)
 }
 
 fn asset(path: &Path, arch: &str, kind: &str) -> Result<Value, String> {
@@ -179,14 +221,22 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
         // The staging EXE already carries its fixed public name.
         let exe = output.join(super::exe_name(arch));
         let zip = output.join(super::zip_name(arch));
-        archive(
+        let zip_name = super::zip_name(arch);
+        let cached = cached_archive(
             &zip,
+            &live.join(&zip_name),
+            &root
+                .join("artifacts/zip-cache")
+                .join(format!("{arch}.stamp")),
             &[
                 ("OpenTaskBar.exe", &exe),
                 ("README.md", &root.join("README.md")),
                 ("LICENSE", &root.join("LICENSE")),
             ],
         )?;
+        if cached {
+            println!("ZIP is current: {zip_name}");
+        }
         assets.push(asset(&exe, arch, "rust-executable")?);
         assets.push(asset(&zip, arch, "rust-archive")?);
         let msi = root.join("artifacts/msi-rust").join(super::msi_name(arch));
@@ -503,6 +553,31 @@ mod tests {
         archive(&first, &[("payload.txt", &input)]).expect("first archive");
         archive(&second, &[("payload.txt", &input)]).expect("second archive");
         assert_eq!(file_hash(&first), file_hash(&second));
+    }
+
+    #[test]
+    fn archive_cache_checks_inputs_and_output() {
+        let stage = super::super::workspace::Stage::new(&std::env::temp_dir(), "zip-cache-test")
+            .expect("temporary test directory");
+        let root = stage.path();
+        let source = root.join("input");
+        let previous = root.join("previous.zip");
+        let output = root.join("output.zip");
+        let stamp = root.join("cache/arch.stamp");
+        fs::write(&source, b"first payload").expect("source");
+        let entries = [("payload", source.as_path())];
+        assert!(!cached_archive(&output, &previous, &stamp, &entries).expect("initial archive"));
+        fs::copy(&output, &previous).expect("previous archive");
+        assert!(cached_archive(&output, &previous, &stamp, &entries).expect("cached archive"));
+        fs::write(&previous, b"corrupted archive").expect("corrupt archive");
+        assert!(!cached_archive(&output, &previous, &stamp, &entries).expect("repair archive"));
+        fs::copy(&output, &previous).expect("repaired archive");
+        fs::write(&source, b"changed payload").expect("change source");
+        assert!(verify_archive(&previous, &entries).is_err());
+        assert!(!cached_archive(&output, &previous, &stamp, &entries).expect("changed input"));
+        fs::copy(&output, &previous).expect("changed archive");
+        let renamed = [("renamed", source.as_path())];
+        assert!(!cached_archive(&output, &previous, &stamp, &renamed).expect("changed entry name"));
     }
 
     #[test]

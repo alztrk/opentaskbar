@@ -142,8 +142,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     // source module that can change package generation or validation.
     let msi = fingerprint(&directory, &context, &sources, MSI)?;
     let msix = fingerprint(&directory, &context, &sources, MSIX)?;
+    let archive = fingerprint(&directory, &context, &[], &["src/release/archive.rs"])?;
     println!("cargo:rustc-env=OPENTASKBAR_MSI_GENERATOR_HASH={msi}");
     println!("cargo:rustc-env=OPENTASKBAR_MSIX_GENERATOR_HASH={msix}");
+    println!("cargo:rustc-env=OPENTASKBAR_ARCHIVE_GENERATOR_HASH={archive}");
     Ok(())
 }
 
