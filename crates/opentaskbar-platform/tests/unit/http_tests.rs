@@ -148,7 +148,7 @@ fn cfg_keeps_each_caller_policy_explicit() {
 
 #[test]
 fn request_headers_ask_for_gzip_exactly_once() {
-    let default = request_header_text(&HttpCfg::new("OpenTaskbar/1.0"));
+    let default = request_header_text(&HttpCfg::new("OpenTaskbar/1.0"), &[]);
     assert_eq!(default.matches("Accept-Encoding").count(), 1);
     assert!(default.contains("Accept-Encoding: gzip"));
 
@@ -157,8 +157,213 @@ fn request_headers_ask_for_gzip_exactly_once() {
         .headers
         .push(("Accept-Encoding".to_owned(), "identity".to_owned()));
     custom.headers.push(("X-Test".to_owned(), "1".to_owned()));
-    let text = request_header_text(&custom);
+    let text = request_header_text(&custom, &[]);
     assert_eq!(text.matches("Accept-Encoding").count(), 1);
     assert!(text.contains("Accept-Encoding: identity"));
     assert!(text.contains("X-Test: 1"));
+    // Conditional headers ride in through the same builder, once each.
+    let extra = [
+        ("If-None-Match".to_owned(), "\"x\"".to_owned()),
+        ("If-Modified-Since".to_owned(), "y".to_owned()),
+    ];
+    let conditional = request_header_text(&custom, &extra);
+    assert!(conditional.contains("If-None-Match: \"x\""));
+    assert!(conditional.contains("If-Modified-Since: y"));
+    assert_eq!(conditional.matches("Accept-Encoding").count(), 1);
+}
+
+// --- Conditional request tests against a loopback HTTP server ---------------
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+
+/// One scripted loopback response.
+struct ScriptedResponse {
+    status: &'static str,
+    headers: Vec<(&'static str, String)>,
+    body: &'static str,
+}
+
+impl ScriptedResponse {
+    fn ok_with_etag(etag: &str, body: &'static str) -> Self {
+        Self {
+            status: "200 OK",
+            headers: vec![("ETag", etag.to_owned())],
+            body,
+        }
+    }
+
+    fn ok_with_last_modified(last_modified: &str, body: &'static str) -> Self {
+        Self {
+            status: "200 OK",
+            headers: vec![("Last-Modified", last_modified.to_owned())],
+            body,
+        }
+    }
+
+    fn not_modified() -> Self {
+        Self {
+            status: "304 Not Modified",
+            headers: Vec::new(),
+            body: "",
+        }
+    }
+}
+
+/// Loopback HTTP/1.1 server that answers exactly the scripted responses, in
+/// order, and records the head of every request it receives.
+struct LoopbackServer {
+    port: u16,
+    requests: Arc<Mutex<Vec<String>>>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl LoopbackServer {
+    fn spawn(responses: Vec<ScriptedResponse>) -> Self {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind loopback server");
+        let port = listener.local_addr().expect("loopback address").port();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&requests);
+        let worker = thread::spawn(move || {
+            for response in responses {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                recorded
+                    .lock()
+                    .unwrap()
+                    .push(read_request_head(&mut stream));
+                write_response(&mut stream, response);
+            }
+        });
+        Self {
+            port,
+            requests,
+            worker: Some(worker),
+        }
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("http://127.0.0.1:{}{path}", self.port)
+    }
+
+    /// Waits for the scripted exchanges to finish and returns every request head.
+    fn finish(mut self) -> Vec<String> {
+        if let Some(worker) = self.worker.take() {
+            worker.join().expect("loopback server thread");
+        }
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+fn read_request_head(stream: &mut TcpStream) -> String {
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        match stream.read(&mut byte) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => head.push(byte[0]),
+        }
+    }
+    String::from_utf8_lossy(&head).into_owned()
+}
+
+fn write_response(stream: &mut TcpStream, response: ScriptedResponse) {
+    use std::fmt::Write as _;
+    let mut head = format!("HTTP/1.1 {}\r\nConnection: close\r\n", response.status);
+    if !response.status.starts_with("304") {
+        let _ = write!(head, "Content-Length: {}\r\n", response.body.len());
+    }
+    for (name, value) in response.headers {
+        let _ = write!(head, "{name}: {value}\r\n");
+    }
+    head.push_str("\r\n");
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(response.body.as_bytes());
+    let _ = stream.flush();
+}
+
+fn loopback_cfg() -> HttpCfg {
+    let mut cfg = HttpCfg::new("OpenTaskbar/tests");
+    cfg.proxy = Proxy::Default;
+    cfg.timeouts = [2_000, 2_000, 2_000, 2_000];
+    cfg
+}
+
+#[test]
+fn etag_is_stored_and_replayed_on_not_modified() {
+    let server = LoopbackServer::spawn(vec![
+        ScriptedResponse::ok_with_etag("\"v1\"", "first body"),
+        ScriptedResponse::not_modified(),
+        ScriptedResponse::not_modified(),
+    ]);
+    let cfg = loopback_cfg();
+    let url = server.url("/release");
+    assert_eq!(get_body(&cfg, &url), Some((200, b"first body".to_vec())));
+    assert_eq!(get_body(&cfg, &url), Some((200, b"first body".to_vec())));
+    // A 304 keeps the entry, so the next poll revalidates with the same validator.
+    assert_eq!(get_body(&cfg, &url), Some((200, b"first body".to_vec())));
+    let requests = server.finish();
+    assert_eq!(requests.len(), 3);
+    assert!(!requests[0].to_ascii_lowercase().contains("if-none-match"));
+    assert!(
+        requests[1]
+            .to_ascii_lowercase()
+            .contains("if-none-match: \"v1\"")
+    );
+    assert!(
+        requests[2]
+            .to_ascii_lowercase()
+            .contains("if-none-match: \"v1\"")
+    );
+}
+
+#[test]
+fn changed_etag_replaces_the_stored_validator() {
+    let server = LoopbackServer::spawn(vec![
+        ScriptedResponse::ok_with_etag("\"v1\"", "one"),
+        ScriptedResponse::ok_with_etag("\"v2\"", "two"),
+        ScriptedResponse::not_modified(),
+    ]);
+    let cfg = loopback_cfg();
+    let url = server.url("/changed");
+    assert_eq!(get_body(&cfg, &url), Some((200, b"one".to_vec())));
+    assert_eq!(get_body(&cfg, &url), Some((200, b"two".to_vec())));
+    assert_eq!(get_body(&cfg, &url), Some((200, b"two".to_vec())));
+    let requests = server.finish();
+    assert!(requests[1].contains("If-None-Match: \"v1\""));
+    assert!(requests[2].contains("If-None-Match: \"v2\""));
+}
+
+#[test]
+fn last_modified_is_revalidated_and_replayed_on_not_modified() {
+    let stamp = "Wed, 21 Oct 2015 07:28:00 GMT";
+    let server = LoopbackServer::spawn(vec![
+        ScriptedResponse::ok_with_last_modified(stamp, "kept"),
+        ScriptedResponse::not_modified(),
+    ]);
+    let cfg = loopback_cfg();
+    let url = server.url("/stamp");
+    assert_eq!(get_body(&cfg, &url), Some((200, b"kept".to_vec())));
+    assert_eq!(get_body(&cfg, &url), Some((200, b"kept".to_vec())));
+    let requests = server.finish();
+    assert!(requests[1].contains(&format!("If-Modified-Since: {stamp}")));
+}
+
+#[test]
+fn different_authorization_headers_do_not_share_cached_bodies() {
+    let server = LoopbackServer::spawn(vec![
+        ScriptedResponse::ok_with_etag("\"a\"", "account a"),
+        ScriptedResponse::ok_with_etag("\"b\"", "account b"),
+    ]);
+    let mut cfg = loopback_cfg();
+    let url = server.url("/user");
+    cfg.headers = vec![("Authorization".to_owned(), "Bearer a".to_owned())];
+    assert_eq!(get_body(&cfg, &url), Some((200, b"account a".to_vec())));
+    cfg.headers = vec![("Authorization".to_owned(), "Bearer b".to_owned())];
+    assert_eq!(get_body(&cfg, &url), Some((200, b"account b".to_vec())));
+    let requests = server.finish();
+    assert!(!requests[1].to_ascii_lowercase().contains("if-none-match"));
 }

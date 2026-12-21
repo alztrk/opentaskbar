@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::mem::size_of;
 use std::net::{TcpStream, ToSocketAddrs};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Networking::WinHttp::{
@@ -22,11 +22,11 @@ use windows_sys::Win32::Networking::WinHttp::{
     WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_ADDREQ_FLAG_REPLACE, WINHTTP_DECOMPRESSION_FLAG_GZIP,
     WINHTTP_FLAG_SECURE, WINHTTP_OPTION_DECOMPRESSION, WINHTTP_OPTION_REDIRECT_POLICY,
     WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP, WINHTTP_OPTION_REDIRECT_POLICY_NEVER,
-    WINHTTP_QUERY_ETAG, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_RETRY_AFTER,
-    WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect,
-    WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable, WinHttpQueryHeaders,
-    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption,
-    WinHttpSetTimeouts,
+    WINHTTP_QUERY_ETAG, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_LAST_MODIFIED,
+    WINHTTP_QUERY_RETRY_AFTER, WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders,
+    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
+    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+    WinHttpSetOption, WinHttpSetTimeouts,
 };
 
 use super::win32_helpers::wide;
@@ -77,6 +77,175 @@ impl HttpCfg {
     pub fn download() -> Self {
         Self::new(concat!("OpenTaskbar/", env!("CARGO_PKG_VERSION")))
     }
+}
+
+// --- Conditional requests -------------------------------------------------
+
+/// The revalidation store is bounded: at most this many entries, this many
+/// bytes per body and this many bytes in total.
+const CONDITIONAL_MAX_ENTRIES: usize = 32;
+const CONDITIONAL_MAX_BODY_BYTES: usize = 1024 * 1024;
+const CONDITIONAL_MAX_TOTAL_BYTES: usize = 4 * 1024 * 1024;
+
+/// Validators and full body remembered for one request key.
+struct ConditionalEntry {
+    etag: Option<String>,
+    last_modified: Option<String>,
+    body: Vec<u8>,
+    /// Recency stamp used to evict the least recently used entry.
+    used: u64,
+}
+
+/// Process-wide `(request key -> last full response)` store, shared by every
+/// caller so repeated polls of the same resource can be answered with
+/// `304 Not Modified` instead of a fresh body.
+#[derive(Default)]
+struct ConditionalCache {
+    entries: HashMap<String, ConditionalEntry>,
+    total_bytes: usize,
+    tick: u64,
+}
+
+static CONDITIONAL_CACHE: LazyLock<Mutex<ConditionalCache>> =
+    LazyLock::new(|| Mutex::new(ConditionalCache::default()));
+
+fn conditional_cache() -> MutexGuard<'static, ConditionalCache> {
+    CONDITIONAL_CACHE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+impl ConditionalCache {
+    /// Validators stored for `key`, refreshing its recency.
+    fn validators(&mut self, key: &str) -> Option<(Option<String>, Option<String>)> {
+        self.tick += 1;
+        let tick = self.tick;
+        let entry = self.entries.get_mut(key)?;
+        entry.used = tick;
+        Some((entry.etag.clone(), entry.last_modified.clone()))
+    }
+
+    /// Body stored for `key`, refreshing its recency.
+    fn body(&mut self, key: &str) -> Option<Vec<u8>> {
+        self.tick += 1;
+        let tick = self.tick;
+        let entry = self.entries.get_mut(key)?;
+        entry.used = tick;
+        Some(entry.body.clone())
+    }
+
+    /// Replaces the entry for `key` with a fresh 200 response. A response
+    /// without a validator or larger than the body limit only drops the old
+    /// entry: stale validators must never revalidate a body we no longer keep.
+    fn store(
+        &mut self,
+        key: String,
+        etag: Option<String>,
+        last_modified: Option<String>,
+        body: Vec<u8>,
+    ) {
+        self.remove(&key);
+        if (etag.is_none() && last_modified.is_none()) || body.len() > CONDITIONAL_MAX_BODY_BYTES {
+            return;
+        }
+        self.tick += 1;
+        self.total_bytes += body.len();
+        self.entries.insert(
+            key,
+            ConditionalEntry {
+                etag,
+                last_modified,
+                body,
+                used: self.tick,
+            },
+        );
+        while self.entries.len() > CONDITIONAL_MAX_ENTRIES
+            || self.total_bytes > CONDITIONAL_MAX_TOTAL_BYTES
+        {
+            let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(key, _)| key.clone())
+            else {
+                break;
+            };
+            self.remove(&oldest);
+        }
+    }
+
+    fn remove(&mut self, key: &str) {
+        if let Some(entry) = self.entries.remove(key) {
+            self.total_bytes = self.total_bytes.saturating_sub(entry.body.len());
+        }
+    }
+}
+
+fn fnv1a(mut hash: u64, bytes: &[u8]) -> u64 {
+    for &byte in bytes {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Cache key of a request that may be conditionally revalidated: only
+/// body-less GETs qualify. The URL is combined with a fingerprint of the
+/// agent and caller headers, so requests carrying different credentials never
+/// share a cached body.
+fn conditional_key(cfg: &HttpCfg, host: &str, path: &str, method: &str) -> Option<String> {
+    if !method.eq_ignore_ascii_case("GET") || !cfg.body.is_empty() {
+        return None;
+    }
+    let mut fingerprint = fnv1a(0xcbf2_9ce4_8422_2325, cfg.agent.as_bytes());
+    for (name, value) in &cfg.headers {
+        fingerprint = fnv1a(fingerprint, name.as_bytes());
+        fingerprint = fnv1a(fingerprint, b": ");
+        fingerprint = fnv1a(fingerprint, value.as_bytes());
+        fingerprint = fnv1a(fingerprint, b"\n");
+    }
+    let scheme = if cfg.secure { "https" } else { "http" };
+    Some(format!(
+        "{scheme}://{host}:{}{path} {fingerprint:016x}",
+        cfg.port
+    ))
+}
+
+/// `If-None-Match` / `If-Modified-Since` headers for a cached request key.
+fn conditional_headers(key: &str) -> Vec<(String, String)> {
+    let Some((etag, last_modified)) = conditional_cache().validators(key) else {
+        return Vec::new();
+    };
+    let mut headers = Vec::new();
+    if let Some(etag) = etag {
+        headers.push(("If-None-Match".to_owned(), etag));
+    }
+    if let Some(last_modified) = last_modified {
+        headers.push(("If-Modified-Since".to_owned(), last_modified));
+    }
+    headers
+}
+
+/// Streams the cached body for `key` into `sink`, honouring the caller's byte
+/// cap. Returns `false` when no body is cached, so the caller can keep the
+/// original `304` status.
+fn replay_cached_body<F: FnMut(&[u8]) -> bool>(
+    key: &str,
+    limit: Option<usize>,
+    sink: &mut F,
+) -> bool {
+    let Some(body) = conditional_cache().body(key) else {
+        return false;
+    };
+    let body = match limit {
+        Some(limit) if body.len() > limit => &body[..limit],
+        _ => &body[..],
+    };
+    for chunk in body.chunks(64 * 1024) {
+        if !sink(chunk) {
+            break;
+        }
+    }
+    true
 }
 
 /// Splits an absolute URL into `(host, port, secure, resource)`.
@@ -130,39 +299,25 @@ pub fn parse_retry_after(value: &str) -> Option<u32> {
 
 /// Synchronous WinHTTP request with optional `Retry-After` reading and early-stop streaming
 /// (returning `false` from `sink` stops reading immediately).
+///
+/// Body-less GETs are revalidated against a bounded process-wide cache: the last
+/// `ETag`/`Last-Modified` is sent back as `If-None-Match`/`If-Modified-Since`, and a
+/// `304 Not Modified` replays the cached body and is reported as `200 OK`, so callers
+/// keep their data instead of treating the poll as a failure.
 pub fn request_with_meta<F: FnMut(&[u8]) -> bool>(
     cfg: &HttpCfg,
     host: &str,
     path: &str,
     method: &str,
     read_retry_after: bool,
-    sink: F,
-) -> Option<(u32, Option<u32>)> {
-    request_with_headers(cfg, host, path, method, read_retry_after, false, sink)
-        .map(|(status, retry_after, _)| (status, retry_after))
-}
-
-/// Synchronous WinHTTP request returning `(status, retry_after, etag)` with early-stop streaming.
-pub fn request_with_etag<F: FnMut(&[u8]) -> bool>(
-    cfg: &HttpCfg,
-    host: &str,
-    path: &str,
-    method: &str,
-    sink: F,
-) -> Option<(u32, Option<u32>, Option<String>)> {
-    request_with_headers(cfg, host, path, method, true, true, sink)
-}
-
-fn request_with_headers<F: FnMut(&[u8]) -> bool>(
-    cfg: &HttpCfg,
-    host: &str,
-    path: &str,
-    method: &str,
-    read_retry_after: bool,
-    read_etag: bool,
     mut sink: F,
-) -> Option<(u32, Option<u32>, Option<String>)> {
-    let handles = open_request(cfg, host, path, method)?;
+) -> Option<(u32, Option<u32>)> {
+    let cache_key = conditional_key(cfg, host, path, method);
+    let conditional = cache_key
+        .as_deref()
+        .map(conditional_headers)
+        .unwrap_or_default();
+    let handles = open_request(cfg, host, path, method, &conditional)?;
     let request = handles.request;
     unsafe {
         let body_ptr = if cfg.body.is_empty() {
@@ -226,27 +381,18 @@ fn request_with_headers<F: FnMut(&[u8]) -> bool>(
             } else {
                 None
             };
-            let etag = if read_etag {
-                let mut text = [0u16; 128];
-                let mut text_sz = (text.len() * size_of::<u16>()) as u32;
-                (WinHttpQueryHeaders(
-                    request,
-                    WINHTTP_QUERY_ETAG,
-                    std::ptr::null(),
-                    text.as_mut_ptr().cast(),
-                    &mut text_sz,
-                    std::ptr::null_mut(),
-                ) != 0)
-                    .then(|| {
-                        let len = ((text_sz as usize) / size_of::<u16>()).min(text.len());
-                        String::from_utf16_lossy(&text[..len]).trim().to_owned()
-                    })
-                    .filter(|value| !value.is_empty() && !value.contains(['\r', '\n']))
+            let received_status = status;
+            let (etag, last_modified) = if cache_key.is_some() {
+                (
+                    response_header_text(&handles, WINHTTP_QUERY_ETAG),
+                    response_header_text(&handles, WINHTTP_QUERY_LAST_MODIFIED),
+                )
             } else {
-                None
+                (None, None)
             };
             let mut total = 0usize;
             let mut buffer = Vec::new();
+            let mut captured = cache_key.as_ref().map(|_| Vec::new());
             'read: loop {
                 let mut available = 0u32;
                 if WinHttpQueryDataAvailable(request, &mut available) == 0 || available == 0 {
@@ -256,6 +402,7 @@ fn request_with_headers<F: FnMut(&[u8]) -> bool>(
                 if let Some(limit) = cfg.max_response_bytes
                     && total.saturating_add(to_read) > limit
                 {
+                    captured = None;
                     break 'read;
                 }
                 buffer.resize(to_read, 0);
@@ -266,16 +413,41 @@ fn request_with_headers<F: FnMut(&[u8]) -> bool>(
                     to_read as u32,
                     &mut read,
                 ) == 0
-                    || read == 0
                 {
+                    captured = None;
+                    break;
+                }
+                if read == 0 {
                     break;
                 }
                 total = total.saturating_add(read as usize);
+                if let Some(body) = &mut captured {
+                    if body.len().saturating_add(read as usize) > CONDITIONAL_MAX_BODY_BYTES {
+                        captured = None;
+                    } else {
+                        body.extend_from_slice(&buffer[..read as usize]);
+                    }
+                }
                 if !sink(&buffer[..read as usize]) {
+                    captured = None;
                     break 'read;
                 }
             }
-            Some((status, retry_after, etag))
+            if received_status == 304
+                && let Some(key) = cache_key.as_deref()
+                && replay_cached_body(key, cfg.max_response_bytes, &mut sink)
+            {
+                status = 200;
+            }
+            if received_status == 200
+                && let Some(key) = cache_key
+            {
+                match captured {
+                    Some(body) => conditional_cache().store(key, etag, last_modified, body),
+                    None => conditional_cache().remove(&key),
+                }
+            }
+            Some((status, retry_after))
         } else {
             None
         }
@@ -503,7 +675,13 @@ impl Drop for RequestHandles {
 
 /// Opens (or reuses) a session and connection and opens a request for `method`
 /// on `host`/`path` with `cfg`'s proxy, timeouts and headers.
-fn open_request(cfg: &HttpCfg, host: &str, path: &str, method: &str) -> Option<RequestHandles> {
+fn open_request(
+    cfg: &HttpCfg,
+    host: &str,
+    path: &str,
+    method: &str,
+    extra_headers: &[(String, String)],
+) -> Option<RequestHandles> {
     if super::connectivity::blocks(host) {
         return None;
     }
@@ -563,7 +741,7 @@ fn open_request(cfg: &HttpCfg, host: &str, path: &str, method: &str) -> Option<R
         // Ask for compressed responses (JSON/CSV bodies compress several-fold)
         // and let WinHTTP decompress them transparently. A caller that already
         // set the header keeps its choice; the option is harmless for identity.
-        let header_text = request_header_text(cfg);
+        let header_text = request_header_text(cfg, extra_headers);
         let header_wide: Vec<u16> = header_text.encode_utf16().collect();
         WinHttpAddRequestHeaders(
             handles.request,
@@ -589,10 +767,35 @@ fn open_request(cfg: &HttpCfg, host: &str, path: &str, method: &str) -> Option<R
 /// Header block for one request: the caller's headers plus `Accept-Encoding:
 /// gzip` when the caller did not choose one. Kept separate from the WinHTTP
 /// plumbing so the policy is testable without a network.
-fn request_header_text(cfg: &HttpCfg) -> String {
+/// Reads a textual response header such as `ETag` or `Last-Modified`.
+fn response_header_text(handles: &RequestHandles, query: u32) -> Option<String> {
+    let request = handles.request;
+    let mut text = [0u16; 128];
+    let mut text_size = std::mem::size_of_val(&text) as u32;
+    // SAFETY: `handles` owns a live request handle and `text` is valid for `text_size` bytes.
+    let found = unsafe {
+        WinHttpQueryHeaders(
+            request,
+            query,
+            std::ptr::null(),
+            text.as_mut_ptr().cast(),
+            &mut text_size,
+            std::ptr::null_mut(),
+        )
+    } != 0;
+    found
+        .then(|| {
+            let len = ((text_size as usize) / size_of::<u16>()).min(text.len());
+            String::from_utf16_lossy(&text[..len]).trim().to_owned()
+        })
+        .filter(|value| !value.is_empty() && !value.contains(['\r', '\n']))
+}
+
+fn request_header_text(cfg: &HttpCfg, extra_headers: &[(String, String)]) -> String {
     let mut text = cfg
         .headers
         .iter()
+        .chain(extra_headers)
         .map(|(key, value)| {
             format!(
                 "{key}: {value}
@@ -603,6 +806,7 @@ fn request_header_text(cfg: &HttpCfg) -> String {
     if !cfg
         .headers
         .iter()
+        .chain(extra_headers)
         .any(|(key, _)| key.eq_ignore_ascii_case("accept-encoding"))
     {
         text.push_str("Accept-Encoding: gzip\n");
