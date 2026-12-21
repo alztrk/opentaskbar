@@ -70,7 +70,7 @@ pub fn format_feels_short(feels: &str) -> String {
 /// Formats precipitation probability using the locale's percent pattern.
 #[must_use]
 pub fn format_precip_percent(precip: u8) -> String {
-    format_percent(u32::from(precip))
+    format_percent(u32::from(precip.min(100)))
 }
 
 /// Formats `"Rain 80%"` / `"Yağış %80"` using the localized short label.
@@ -424,10 +424,10 @@ pub fn weather_styled_width_dips(
                 let now_col_w = temp_w.max(extra_w);
                 let max_slots = if mini { 2 } else { 3 };
                 let slot_count = style.hourly.len().min(max_slots);
-                let slot_w = if mini { 24.0 } else { 32.0 };
+                let slot_w = if mini { 27.0 } else { 32.0 };
                 let slot_gap = if mini { 3.0 } else { 5.0 };
                 let strip_w = if slot_count == 0 {
-                    if mini { 24.0 } else { 34.0 }
+                    if mini { 27.0 } else { 34.0 }
                 } else {
                     slot_count as f32 * slot_w + (slot_count.saturating_sub(1)) as f32 * slot_gap
                 };
@@ -585,5 +585,123 @@ mod tests {
         let w =
             weather_styled_width_dips(&unavailable, 120.0, &measure).expect("unavailable width");
         assert!(w >= 120.0);
+    }
+
+    #[test]
+    fn precip_zero_differs_from_unknown_across_all_label_helpers() {
+        let mut zero = sample_style(
+            WeatherAppearance::Pill,
+            WeatherDetailMode::PrecipWind,
+            false,
+        );
+        zero.precip_prob = Some(0);
+        let mut unknown = zero.clone();
+        unknown.precip_prob = None;
+
+        let zero_pct = format_precip_percent(0);
+        assert!(secondary_text("Istanbul", "Clear", &zero, false).contains(&zero_pct));
+        assert!(!secondary_text("Istanbul", "Clear", &unknown, false).contains(&zero_pct));
+
+        assert!(
+            classic_lines("Istanbul", "Clear", &zero)
+                .1
+                .contains(&zero_pct)
+        );
+        assert!(
+            !classic_lines("Istanbul", "Clear", &unknown)
+                .1
+                .contains(&zero_pct)
+        );
+
+        assert_eq!(pill_parts("Istanbul", "Clear", &zero).0, zero_pct);
+        assert_eq!(pill_parts("Istanbul", "Clear", &unknown).0, "Clear");
+
+        assert!(metrics_sub_label("Istanbul", &zero).contains(&zero_pct));
+        assert_eq!(metrics_sub_label("Istanbul", &unknown), "Istanbul");
+
+        assert_eq!(compact_sub_label("Istanbul", &zero), zero_pct);
+        assert_eq!(compact_sub_label("Istanbul", &unknown), "");
+    }
+
+    #[test]
+    fn long_city_name_and_short_hourly_stay_bounded() {
+        let measure = |text: &str, size: f32, _: bool| text.chars().count() as f32 * size * 0.55;
+        let long_place = "Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch";
+        for appearance in [
+            WeatherAppearance::Classic,
+            WeatherAppearance::Range,
+            WeatherAppearance::Pill,
+            WeatherAppearance::Metrics,
+            WeatherAppearance::Hourly,
+            WeatherAppearance::Compact,
+        ] {
+            let mut style = sample_style(appearance, WeatherDetailMode::City, false);
+            style.hourly.truncate(1);
+            let mut spec = weather_spec(true, Some(style));
+            if let WidgetChipSpec::Weather { place, .. } = &mut spec {
+                *place = long_place.to_owned();
+            }
+            let w = weather_styled_width_dips(&spec, 96.0, &measure).expect("bounded width");
+            assert!(w.is_finite() && w <= 320.0, "{appearance:?} width={w}");
+        }
+    }
+
+    #[test]
+    fn dock_surface_key_invalidates_on_style_changes_and_precip_zero_vs_none() {
+        use crate::chip_spec::{ChipChrome, WidgetInteraction};
+
+        let key_for = |style: Option<WeatherChipStyleData>| {
+            let spec = weather_spec(true, style);
+            let mut out = String::new();
+            spec.write_dock_surface_key(
+                &mut out,
+                (160.0, 38.0),
+                true,
+                (None, 0.0),
+                WidgetInteraction::Idle,
+                ChipChrome::Glass,
+            );
+            out
+        };
+
+        let original = key_for(None);
+        let classic = key_for(Some(sample_style(
+            WeatherAppearance::Classic,
+            WeatherDetailMode::City,
+            false,
+        )));
+        let classic_same = key_for(Some(sample_style(
+            WeatherAppearance::Classic,
+            WeatherDetailMode::City,
+            false,
+        )));
+        let range = key_for(Some(sample_style(
+            WeatherAppearance::Range,
+            WeatherDetailMode::City,
+            false,
+        )));
+        let mut precip_zero = sample_style(
+            WeatherAppearance::Pill,
+            WeatherDetailMode::PrecipWind,
+            false,
+        );
+        precip_zero.precip_prob = Some(0);
+        let mut precip_none = precip_zero.clone();
+        precip_none.precip_prob = None;
+        let mut mini = precip_zero.clone();
+        mini.mini = true;
+
+        assert_eq!(classic, classic_same);
+        assert_ne!(original, classic);
+        assert_ne!(classic, range);
+        assert_ne!(key_for(Some(precip_zero)), key_for(Some(precip_none)));
+        assert_ne!(
+            key_for(Some(mini)),
+            key_for(Some(sample_style(
+                WeatherAppearance::Pill,
+                WeatherDetailMode::PrecipWind,
+                false,
+            )))
+        );
     }
 }

@@ -416,11 +416,18 @@ pub(crate) unsafe fn paint_weather_styled_chip(
 
             let (cond, tag) = pill_parts(place, condition, style);
             let tag_pad_x = 6.0;
+            let max_tag_w = (if mini { 54.0 } else { 84.0 }) + tag_pad_x * 2.0;
             let tag_w = if tag.is_empty() {
                 0.0
             } else {
+                let avail_for_tag = if cond.is_empty() {
+                    (pill_r - x - 8.0).max(0.0)
+                } else {
+                    (pill_r - x - inner_gap - 30.0).max(0.0)
+                };
                 (measure_text_w(&tag, fmt_10_b_c) + tag_pad_x * 2.0)
-                    .min((pill_r - x - 8.0).max(0.0))
+                    .min(max_tag_w)
+                    .min(avail_for_tag)
             };
             let cond_r = if tag_w > 12.0 {
                 (pill_r - tag_w - inner_gap - 6.0).max(x)
@@ -459,10 +466,16 @@ pub(crate) unsafe fn paint_weather_styled_chip(
                         &tag_bg,
                     );
                 }
+                let text_inset = tag_pad_x * 0.5;
                 draw_text(
                     &tag,
                     fmt_10_b_c,
-                    rect(tag_l, tag_t, tag_r, tag_t + tag_h),
+                    rect(
+                        tag_l + text_inset,
+                        tag_t,
+                        (tag_r - text_inset).max(tag_l + text_inset + 4.0),
+                        tag_t + tag_h,
+                    ),
                     p_brush,
                 );
             }
@@ -578,7 +591,7 @@ pub(crate) unsafe fn paint_weather_styled_chip(
             let now_l = pad_x + icon_sz + gap * 0.65;
             let max_slots = if mini { 2 } else { 3 };
             let slot_count = style.hourly.len().min(max_slots).max(1);
-            let slot_w = if mini { 23.0 } else { 31.0 };
+            let slot_w = if mini { 26.0 } else { 31.0 };
             let slot_gap = if mini { 3.0 } else { 5.0 };
             let strip_w = slot_count as f32 * slot_w + (slot_count - 1) as f32 * slot_gap;
             let strip_l = (width_dips - pad_x - strip_w).max(now_l + 22.0);
