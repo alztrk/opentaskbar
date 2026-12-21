@@ -160,7 +160,12 @@ fn reset_widget_settings(s: &mut DockSettings, editor: WidgetEditor) {
             s.markets_primary_symbol = defaults.markets_primary_symbol;
             &["MarketsExtraSymbols"]
         }
-        "screentime" => &[opentaskbar_core::settings::DockSettings::SCREEN_TIME_TRACKING_SETTING],
+        "screentime" => &[
+            opentaskbar_core::settings::DockSettings::SCREEN_TIME_TRACKING_SETTING,
+            opentaskbar_core::settings::DockSettings::SCREEN_TIME_STYLE_SETTING,
+            opentaskbar_core::settings::DockSettings::SCREEN_TIME_DAILY_GOAL_SECS_SETTING,
+            opentaskbar_core::settings::DockSettings::SCREEN_TIME_DURATION_FORMAT_SETTING,
+        ],
         "storage" => &["StorageCompactMode"],
         "netspeed" => &["NetSpeedCompactMode", "NetSpeedPerAppUsage"],
         "audio" => &[
@@ -773,5 +778,34 @@ mod tests {
     fn backdrop_click_yields_to_open_dropdown_before_dismissing_editor() {
         assert!(!should_dismiss_widget_panel_on_backdrop_click(true));
         assert!(should_dismiss_widget_panel_on_backdrop_click(false));
+    }
+
+    #[test]
+    fn resetting_screen_time_restores_style_goal_format_and_tracking() {
+        use opentaskbar_core::settings::{ScreenTimeChipStyle, ScreenTimeDurationFormat};
+
+        let mut settings = DockSettings::default();
+        settings.set_widget_enabled("screentime", true);
+        settings.set_screen_time_chip_style(ScreenTimeChipStyle::FocusCapsule);
+        settings.set_screen_time_daily_goal_secs(10 * 3600);
+        settings.set_screen_time_duration_format(ScreenTimeDurationFormat::Decimal);
+        settings.set_screen_time_tracking_enabled(false);
+
+        reset_widget_settings(&mut settings, WidgetEditor::Widget("screentime"));
+
+        assert!(settings.is_widget_enabled("screentime"));
+        assert_eq!(
+            settings.screen_time_chip_style(),
+            ScreenTimeChipStyle::AppStack
+        );
+        assert_eq!(
+            settings.screen_time_daily_goal_secs(),
+            DockSettings::SCREEN_TIME_DAILY_GOAL_DEFAULT_SECS
+        );
+        assert_eq!(
+            settings.screen_time_duration_format(),
+            ScreenTimeDurationFormat::Short
+        );
+        assert!(settings.screen_time_tracking_enabled());
     }
 }

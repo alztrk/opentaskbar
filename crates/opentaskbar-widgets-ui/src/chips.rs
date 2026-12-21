@@ -1341,7 +1341,7 @@ impl WidgetRuntime {
                 self.screen_time_chip
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .get(guard.as_ref(), today, icon_rev)
+                    .get(guard.as_ref(), today, icon_rev, settings)
             }
             "twitch" => {
                 let configured_channels = twitch_channels(settings);
@@ -1963,7 +1963,10 @@ impl WidgetRuntime {
                     format!(
                         "{} · {}",
                         loc::t("WidgetScreenTime"),
-                        flyout::format_screen_time_duration(total_secs)
+                        flyout::format_screen_time_duration_with(
+                            total_secs,
+                            settings.screen_time_duration_format(),
+                        )
                     )
                 }
             }

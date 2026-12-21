@@ -5,6 +5,7 @@ mod ghost;
 mod helpers;
 mod paint;
 mod productivity;
+mod screen_time;
 mod text;
 
 pub use self::geometry::*;

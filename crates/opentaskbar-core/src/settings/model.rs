@@ -292,6 +292,108 @@ pub fn default_period_progress_chip_mode() -> String {
     PeriodProgressChipMode::Both.as_str().to_owned()
 }
 
+/// Dock chip and preview layout style for the Screen Time widget (`screentime`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScreenTimeChipStyle {
+    /// Up to 3 overlapping top-app icons + total duration (default, preserves existing view).
+    #[default]
+    AppStack,
+    /// Clock icon + total duration only.
+    TimeOnly,
+    /// Circular daily goal progress ring + total duration + goal percentage.
+    GoalRing,
+    /// Total duration + top app label above a 3-segment proportional usage bar.
+    SegmentedBar,
+    /// Target icon + remaining or over-goal duration + thin bottom progress bar.
+    Remaining,
+    /// Fill-to-level capsule background proportional to daily goal + total + goal percentage.
+    FocusCapsule,
+}
+
+impl ScreenTimeChipStyle {
+    /// All 6 Screen Time appearance variants in canonical 2x3 card order.
+    pub const ALL: [Self; 6] = [
+        Self::AppStack,
+        Self::TimeOnly,
+        Self::GoalRing,
+        Self::SegmentedBar,
+        Self::Remaining,
+        Self::FocusCapsule,
+    ];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::AppStack => "app-stack",
+            Self::TimeOnly => "time-only",
+            Self::GoalRing => "goal-ring",
+            Self::SegmentedBar => "segmented-bar",
+            Self::Remaining => "remaining",
+            Self::FocusCapsule => "focus-capsule",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "app-stack" | "app_stack" | "appstack" => Some(Self::AppStack),
+            "time-only" | "time_only" | "timeonly" => Some(Self::TimeOnly),
+            "goal-ring" | "goal_ring" | "goalring" => Some(Self::GoalRing),
+            "segmented-bar" | "segmented_bar" | "segmentedbar" => Some(Self::SegmentedBar),
+            "remaining" => Some(Self::Remaining),
+            "focus-capsule" | "focus_capsule" | "focuscapsule" => Some(Self::FocusCapsule),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn from_str_sanitized(raw: &str) -> Self {
+        Self::parse(raw).unwrap_or_default()
+    }
+}
+
+/// Duration formatting style for the Screen Time taskbar widget.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScreenTimeDurationFormat {
+    /// Localized short form (`4h 28m` / `4 sa 28 dk`, default).
+    #[default]
+    Short,
+    /// Fixed `HH:MM` tabular colon form (`04:28`).
+    Colon,
+    /// Decimal hours with locale decimal separator (`4.5h` / `4,5 sa`).
+    Decimal,
+}
+
+impl ScreenTimeDurationFormat {
+    pub const ALL: [Self; 3] = [Self::Short, Self::Colon, Self::Decimal];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Short => "short",
+            Self::Colon => "colon",
+            Self::Decimal => "decimal",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "short" => Some(Self::Short),
+            "colon" => Some(Self::Colon),
+            "decimal" => Some(Self::Decimal),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn from_str_sanitized(raw: &str) -> Self {
+        Self::parse(raw).unwrap_or_default()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MiddleClickAction {
     #[default]

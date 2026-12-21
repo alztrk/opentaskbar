@@ -12,6 +12,7 @@ mod git_status;
 mod github_activity;
 mod helpers;
 mod preview;
+mod screen_time;
 mod stock_market;
 
 pub use self::ai_drawer::*;
@@ -24,4 +25,5 @@ pub use self::git_status::*;
 pub use self::github_activity::*;
 pub use self::helpers::*;
 pub use self::preview::*;
+pub use self::screen_time::*;
 pub use self::stock_market::*;
