@@ -165,7 +165,11 @@ fn drain_worker_pending_is_non_blocking_and_respects_filters() {
         ])),
     });
     let mut mirror = NotificationMirror::with_mode(NotificationMirrorMode::MsixNative);
-    mirror.worker = Some(MsixWorker { tx, shared });
+    mirror.worker = Some(MsixWorker {
+        tx: Some(tx),
+        shared,
+        join: None,
+    });
 
     let drained = mirror
         .drain_worker_pending(&settings, Instant::now())
@@ -289,8 +293,9 @@ fn suspend_keeps_the_worker_and_its_baseline() {
     });
     let mut mirror = NotificationMirror::with_mode(NotificationMirrorMode::MsixNative);
     mirror.worker = Some(MsixWorker {
-        tx,
+        tx: Some(tx),
         shared: Arc::clone(&shared),
+        join: None,
     });
     mirror.last_msix_poll = Some(Instant::now());
     mirror.recent.push_back(IslandNotification {
@@ -324,8 +329,9 @@ fn after_resume_only_recent_toasts_get_a_pill() {
     });
     let mut mirror = NotificationMirror::with_mode(NotificationMirrorMode::MsixNative);
     mirror.worker = Some(MsixWorker {
-        tx,
+        tx: Some(tx),
         shared: Arc::clone(&shared),
+        join: None,
     });
     let queue = |title: &str, timestamp_unix: u64| {
         shared

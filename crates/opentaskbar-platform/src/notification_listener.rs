@@ -114,9 +114,15 @@ struct MsixWorkerShared {
 }
 
 struct MsixWorker {
-    tx: SyncSender<()>,
+    tx: Option<SyncSender<()>>,
     shared: Arc<MsixWorkerShared>,
+    join: Option<std::thread::JoinHandle<()>>,
 }
+
+/// Upper bound for confirming the MSIX worker exited when the mirror drops.
+/// The worker leaves as soon as its request sender closes; the deadline only
+/// covers an in-flight WinRT call.
+const MSIX_WORKER_JOIN_TIMEOUT: Duration = Duration::from_millis(500);
 
 impl MsixWorker {
     fn spawn() -> Option<Self> {
@@ -127,11 +133,15 @@ impl MsixWorker {
             pending: Mutex::new(VecDeque::new()),
         });
         let worker_shared = Arc::clone(&shared);
-        std::thread::Builder::new()
+        let join = std::thread::Builder::new()
             .name("island-notif-msix".to_owned())
             .spawn(move || msix_worker_loop(rx, worker_shared))
             .ok()?;
-        Some(Self { tx, shared })
+        Some(Self {
+            tx: Some(tx),
+            shared,
+            join: Some(join),
+        })
     }
 
     /// Dispatches one non-blocking MSIX poll if none is already in flight.
@@ -144,8 +154,22 @@ impl MsixWorker {
         {
             return;
         }
-        if self.tx.try_send(()).is_err() {
+        if self.tx.as_ref().is_none_or(|tx| tx.try_send(()).is_err()) {
             self.shared.in_flight.store(false, Ordering::Release);
+        }
+    }
+}
+
+impl Drop for MsixWorker {
+    fn drop(&mut self) {
+        // Closing the request sender makes the worker leave its loop.
+        drop(self.tx.take());
+        if let Some(join) = self.join.take()
+            && !opentaskbar_core::threads::join_with_deadline(join, MSIX_WORKER_JOIN_TIMEOUT)
+        {
+            opentaskbar_core::log::warn(
+                "MSIX notification worker did not stop within the teardown deadline; detaching.",
+            );
         }
     }
 }

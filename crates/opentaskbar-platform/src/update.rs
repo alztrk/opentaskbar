@@ -1219,6 +1219,35 @@ fn update_watch_stop() -> &'static opentaskbar_core::threads::StopSignal {
     UPDATE_WATCH_STOP.get_or_init(opentaskbar_core::threads::StopSignal::new)
 }
 
+/// Join handle of the background update watcher, taken by
+/// [`stop_background_watcher`].
+#[cfg(not(feature = "store"))]
+static UPDATE_WATCH_JOIN: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> =
+    std::sync::Mutex::new(None);
+
+/// Stops the background update watcher, if it started, and joins it within
+/// `timeout`. Idempotent. The watcher's waits are [`StopSignal`] waits, so a
+/// parked thread exits immediately instead of sleeping out its interval.
+///
+/// [`StopSignal`]: opentaskbar_core::threads::StopSignal
+#[cfg(not(feature = "store"))]
+pub fn stop_background_watcher(timeout: std::time::Duration) -> bool {
+    if let Some(stop) = UPDATE_WATCH_STOP.get() {
+        stop.request();
+    }
+    let handle = UPDATE_WATCH_JOIN
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take());
+    handle.is_none_or(|handle| opentaskbar_core::threads::join_with_deadline(handle, timeout))
+}
+
+/// Store builds receive updates through Microsoft Store; there is no watcher.
+#[cfg(feature = "store")]
+pub fn stop_background_watcher(_timeout: std::time::Duration) -> bool {
+    true
+}
+
 /// Starts the lightweight background update watcher thread (0% idle CPU).
 ///
 /// Checks shortly after startup and every 4 hours thereafter while `CheckUpdates` is enabled.
@@ -1232,7 +1261,7 @@ pub fn start_background_watcher() {
     if !supports_in_app_updates() {
         return;
     }
-    let _ = std::thread::Builder::new()
+    let spawned = std::thread::Builder::new()
         .name("opentaskbar-updater".into())
         .spawn(|| {
             use std::time::Duration;
@@ -1288,6 +1317,11 @@ pub fn start_background_watcher() {
                 }
             }
         });
+    if let Ok(handle) = spawned
+        && let Ok(mut slot) = UPDATE_WATCH_JOIN.lock()
+    {
+        *slot = Some(handle);
+    }
 }
 
 #[cfg(not(feature = "store"))]

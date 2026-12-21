@@ -71,6 +71,8 @@ static JUMPLIST_READ_PENDING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new()
 static JUMPLIST_READY: OnceLock<Condvar> = OnceLock::new();
 static JUMPLIST_READ_BROKER: OnceLock<Mutex<Option<SyncSender<JumpListReadRequest>>>> =
     OnceLock::new();
+/// Join handle of the lazily started broker, taken by [`stop_read_broker`].
+static JUMPLIST_BROKER_JOIN: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
 
 fn jump_list_cache() -> &'static Mutex<HashMap<String, JumpListCacheEntry>> {
     JUMPLIST_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
@@ -208,7 +210,7 @@ fn cache_jump_list(
 
 fn spawn_jump_list_broker() -> Option<SyncSender<JumpListReadRequest>> {
     let (tx, rx) = mpsc::sync_channel::<JumpListReadRequest>(1);
-    std::thread::Builder::new()
+    let join = std::thread::Builder::new()
         .name("opentaskbar-jumplist-broker".into())
         .spawn(move || {
             while let Ok(request) = rx.recv() {
@@ -244,8 +246,11 @@ fn spawn_jump_list_broker() -> Option<SyncSender<JumpListReadRequest>> {
                 }
             }
         })
-        .ok()
-        .map(|_| tx)
+        .ok()?;
+    if let Ok(mut slot) = JUMPLIST_BROKER_JOIN.lock() {
+        *slot = Some(join);
+    }
+    Some(tx)
 }
 
 fn submit_jump_list_request(request: JumpListReadRequest) -> bool {
@@ -271,6 +276,21 @@ fn submit_jump_list_request(request: JumpListReadRequest) -> bool {
         }
     }
     false
+}
+
+/// Drops the broker's request sender and joins it within `timeout`. The broker
+/// finishes its current request and exits on the closed queue. Idempotent; a
+/// later request starts a fresh broker.
+pub fn stop_read_broker(timeout: std::time::Duration) -> bool {
+    let sender = JUMPLIST_READ_BROKER
+        .get()
+        .and_then(|state| state.lock().ok().and_then(|mut slot| slot.take()));
+    drop(sender);
+    let handle = JUMPLIST_BROKER_JOIN
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take());
+    handle.is_none_or(|handle| opentaskbar_core::threads::join_with_deadline(handle, timeout))
 }
 
 struct JumpListPendingGuard(String);

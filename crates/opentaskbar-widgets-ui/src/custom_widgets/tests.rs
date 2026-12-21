@@ -258,18 +258,18 @@ fn shared_watchdog_worker_fires_due_entries() {
     let token = sidecar.seq.fetch_add(1, Ordering::Relaxed) + 1;
     let generation = sidecar.generation.load(Ordering::Acquire);
     sidecar.active_token.store(token, Ordering::Release);
-    let (tx, rx) = mpsc::sync_channel::<WatchdogEntry>(4);
+    let (tx, rx) = mpsc::sync_channel::<WatchdogCommand>(4);
     std::thread::Builder::new()
         .name("otb-test-watchdog".to_owned())
         .spawn(move || watchdog_worker(rx))
         .expect("test watchdog worker");
-    tx.send(WatchdogEntry {
+    tx.send(WatchdogCommand::Entry(WatchdogEntry {
         deadline: Instant::now(),
         sidecar: Arc::clone(&sidecar),
         token,
         generation,
         kind: RequestKind::Poll,
-    })
+    }))
     .expect("enqueue watchdog entry");
     let wait_until = Instant::now() + Duration::from_secs(10);
     while sidecar.failures.load(Ordering::Relaxed) == 0 && Instant::now() < wait_until {

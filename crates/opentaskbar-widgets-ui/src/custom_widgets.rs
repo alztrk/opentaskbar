@@ -66,6 +66,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use opentaskbar_core::i18n as loc;
 use opentaskbar_core::paths;
 use opentaskbar_core::settings::{DockSettings, save_to, settings_path, try_load_from};
+use opentaskbar_core::threads::WorkerSlot;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
@@ -1467,15 +1468,21 @@ impl PartialOrd for WatchdogEntry {
     }
 }
 
+/// Commands accepted by the shared watchdog worker.
+enum WatchdogCommand {
+    Entry(WatchdogEntry),
+    Shutdown,
+}
+
 /// Sender into the shared watchdog worker; `None` only when its thread failed to spawn.
-static WATCHDOG_TX: OnceLock<Option<mpsc::SyncSender<WatchdogEntry>>> = OnceLock::new();
+static WATCHDOG_TX: OnceLock<Option<WorkerSlot<WatchdogCommand>>> = OnceLock::new();
 
 /// The single persistent deadline worker. Every dispatched request used to spawn its own
 /// 10 s sleeping OS thread; with three custom widgets polling every 5 s that churned two
 /// fresh threads per widget continuously. This worker owns a deadline heap instead and
 /// fires [`expire_request`] exactly when entries come due, reusing one thread for all
 /// widgets for the whole session.
-fn watchdog_worker(rx: mpsc::Receiver<WatchdogEntry>) {
+fn watchdog_worker(rx: mpsc::Receiver<WatchdogCommand>) {
     let mut due: BinaryHeap<Reverse<WatchdogEntry>> = BinaryHeap::new();
     loop {
         let now = Instant::now();
@@ -1487,14 +1494,15 @@ fn watchdog_worker(rx: mpsc::Receiver<WatchdogEntry>) {
             expire_request(&entry.sidecar, entry.token, entry.generation, entry.kind);
         }
         // Sleep until the next deadline (or forever when nothing is armed), waking early
-        // whenever a new request is enqueued.
+        // whenever a new request is enqueued or teardown asks the worker to stop.
         match due.peek().map(|Reverse(entry)| entry.deadline) {
             None => match rx.recv() {
-                Ok(entry) => due.push(Reverse(entry)),
-                Err(_) => break,
+                Ok(WatchdogCommand::Entry(entry)) => due.push(Reverse(entry)),
+                Ok(WatchdogCommand::Shutdown) | Err(_) => break,
             },
             Some(deadline) => match rx.recv_timeout(deadline.saturating_duration_since(now)) {
-                Ok(entry) => due.push(Reverse(entry)),
+                Ok(WatchdogCommand::Entry(entry)) => due.push(Reverse(entry)),
+                Ok(WatchdogCommand::Shutdown) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             },
@@ -1502,27 +1510,38 @@ fn watchdog_worker(rx: mpsc::Receiver<WatchdogEntry>) {
     }
 }
 
+/// Stops and joins the shared watchdog worker within `timeout`. Idempotent
+/// and a no-op when it never started; a worker that does not exit in time is
+/// detached instead of delaying shutdown.
+pub fn shutdown_watchdog(timeout: Duration) -> bool {
+    WATCHDOG_TX
+        .get()
+        .and_then(Option::as_ref)
+        .is_none_or(|worker| worker.shutdown(WatchdogCommand::Shutdown, timeout))
+}
+
 /// Kills a request that is still active after `IO_TIMEOUT`, without relying on another poll.
 /// `in_flight` stays set: the worker's RAII guard clears it when the killed child unblocks it.
 fn spawn_watchdog(sidecar: &Arc<Sidecar>, token: u64, generation: u64, kind: RequestKind) {
-    let tx = WATCHDOG_TX.get_or_init(|| {
-        let (tx, rx) = mpsc::sync_channel::<WatchdogEntry>(MAX_PENDING_REQUESTS);
+    let worker = WATCHDOG_TX.get_or_init(|| {
+        let (tx, rx) = mpsc::sync_channel::<WatchdogCommand>(MAX_PENDING_REQUESTS);
         std::thread::Builder::new()
             .name("otb-widget-watchdog".to_owned())
             .stack_size(WATCHDOG_STACK_BYTES)
             .spawn(move || watchdog_worker(rx))
-            .is_ok()
-            .then_some(tx)
+            .ok()
+            .map(|join| WorkerSlot::new(tx, join))
     });
-    if let Some(tx) = tx
-        && tx
-            .try_send(WatchdogEntry {
+    if let Some(worker) = worker
+        && worker
+            .sender()
+            .try_send(WatchdogCommand::Entry(WatchdogEntry {
                 deadline: Instant::now() + IO_TIMEOUT,
                 sidecar: Arc::clone(sidecar),
                 token,
                 generation,
                 kind,
-            })
+            }))
             .is_ok()
     {
         return;

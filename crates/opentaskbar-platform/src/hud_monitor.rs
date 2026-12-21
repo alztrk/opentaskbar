@@ -458,7 +458,10 @@ impl HudMonitor {
 mod brightness_probe {
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
-    use std::sync::mpsc::{SyncSender, sync_channel};
+    use std::sync::mpsc::sync_channel;
+    use std::time::Duration;
+
+    use opentaskbar_core::threads::WorkerSlot;
 
     /// `0..=100` = last reading, `-1` = the last probe failed (no DDC/CI).
     static LAST_BRIGHTNESS: AtomicI32 = AtomicI32::new(-1);
@@ -466,23 +469,37 @@ mod brightness_probe {
     static GENERATION: AtomicU32 = AtomicU32::new(0);
     static IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
-    fn worker() -> Option<&'static SyncSender<()>> {
-        static WORKER: OnceLock<Option<SyncSender<()>>> = OnceLock::new();
+    enum Job {
+        Probe,
+        Shutdown,
+    }
+
+    /// Lazily started probe worker; the slot keeps its join handle so teardown
+    /// can stop and join it instead of leaving it parked for the process.
+    static WORKER: OnceLock<Option<WorkerSlot<Job>>> = OnceLock::new();
+
+    fn worker() -> Option<&'static WorkerSlot<Job>> {
         WORKER
             .get_or_init(|| {
-                let (tx, rx) = sync_channel::<()>(1);
-                std::thread::Builder::new()
+                let (tx, rx) = sync_channel::<Job>(1);
+                let join = std::thread::Builder::new()
                     .name("hud-brightness".to_owned())
                     .spawn(move || {
-                        while rx.recv().is_ok() {
-                            let value = super::win::brightness_percent().map_or(-1, i32::from);
-                            LAST_BRIGHTNESS.store(value, Ordering::Release);
-                            GENERATION.fetch_add(1, Ordering::AcqRel);
-                            IN_FLIGHT.store(false, Ordering::Release);
+                        while let Ok(job) = rx.recv() {
+                            match job {
+                                Job::Probe => {
+                                    let value =
+                                        super::win::brightness_percent().map_or(-1, i32::from);
+                                    LAST_BRIGHTNESS.store(value, Ordering::Release);
+                                    GENERATION.fetch_add(1, Ordering::AcqRel);
+                                    IN_FLIGHT.store(false, Ordering::Release);
+                                }
+                                Job::Shutdown => break,
+                            }
                         }
                     })
-                    .ok()
-                    .map(|_| tx)
+                    .ok()?;
+                Some(WorkerSlot::new(tx, join))
             })
             .as_ref()
     }
@@ -495,10 +512,19 @@ mod brightness_probe {
         {
             return;
         }
-        let queued = worker().is_some_and(|tx| tx.try_send(()).is_ok());
+        let queued = worker().is_some_and(|worker| worker.sender().try_send(Job::Probe).is_ok());
         if !queued {
             IN_FLIGHT.store(false, Ordering::Release);
         }
+    }
+
+    /// Stops and joins the probe worker within `timeout`. Idempotent and a
+    /// no-op when the worker never started.
+    pub(super) fn shutdown(timeout: Duration) -> bool {
+        WORKER
+            .get()
+            .and_then(Option::as_ref)
+            .is_none_or(|worker| worker.shutdown(Job::Shutdown, timeout))
     }
 
     /// Generation of the newest finished probe.
@@ -525,8 +551,11 @@ mod brightness_probe {
 /// non-blocking `try_send` and a short mutex-guarded clone of the latest result.
 mod network_probe {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-    use std::sync::mpsc::{SyncSender, sync_channel};
+    use std::sync::mpsc::sync_channel;
     use std::sync::{Mutex, MutexGuard, OnceLock};
+    use std::time::Duration;
+
+    use opentaskbar_core::threads::WorkerSlot;
 
     use super::NetworkSample;
 
@@ -537,6 +566,15 @@ mod network_probe {
     /// The worker only calls `GetIfTable2` and stores the result: a 256 KiB stack is plenty and
     /// saves the three quarters of a MiB that Windows reserves per default-stack thread.
     const WORKER_STACK_BYTES: usize = 256 * 1024;
+
+    enum Job {
+        Probe,
+        Shutdown,
+    }
+
+    /// Lazily started probe worker; the slot keeps its join handle so teardown
+    /// can stop and join it instead of leaving it parked for the process.
+    static WORKER: OnceLock<Option<WorkerSlot<Job>>> = OnceLock::new();
 
     /// Clears the in-flight flag on every exit path, including a panic in the probe.
     struct InFlightGuard;
@@ -554,27 +592,32 @@ mod network_probe {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn worker() -> Option<&'static SyncSender<()>> {
-        static WORKER: OnceLock<Option<SyncSender<()>>> = OnceLock::new();
+    fn worker() -> Option<&'static WorkerSlot<Job>> {
         WORKER
             .get_or_init(|| {
-                let (tx, rx) = sync_channel::<()>(1);
-                std::thread::Builder::new()
+                let (tx, rx) = sync_channel::<Job>(1);
+                let join = std::thread::Builder::new()
                     .name("hud-network".to_owned())
                     .stack_size(WORKER_STACK_BYTES)
                     .spawn(move || {
-                        while rx.recv().is_ok() {
-                            let guard = InFlightGuard;
-                            let result = std::panic::catch_unwind(super::win::network_sample)
-                                .ok()
-                                .flatten();
-                            *latest() = result;
-                            GENERATION.fetch_add(1, Ordering::AcqRel);
-                            drop(guard);
+                        while let Ok(job) = rx.recv() {
+                            match job {
+                                Job::Probe => {
+                                    let guard = InFlightGuard;
+                                    let result =
+                                        std::panic::catch_unwind(super::win::network_sample)
+                                            .ok()
+                                            .flatten();
+                                    *latest() = result;
+                                    GENERATION.fetch_add(1, Ordering::AcqRel);
+                                    drop(guard);
+                                }
+                                Job::Shutdown => break,
+                            }
                         }
                     })
-                    .ok()
-                    .map(|_| tx)
+                    .ok()?;
+                Some(WorkerSlot::new(tx, join))
             })
             .as_ref()
     }
@@ -587,10 +630,19 @@ mod network_probe {
         {
             return;
         }
-        let queued = worker().is_some_and(|tx| tx.try_send(()).is_ok());
+        let queued = worker().is_some_and(|worker| worker.sender().try_send(Job::Probe).is_ok());
         if !queued {
             IN_FLIGHT.store(false, Ordering::Release);
         }
+    }
+
+    /// Stops and joins the probe worker within `timeout`. Idempotent and a
+    /// no-op when the worker never started.
+    pub(super) fn shutdown(timeout: Duration) -> bool {
+        WORKER
+            .get()
+            .and_then(Option::as_ref)
+            .is_none_or(|worker| worker.shutdown(Job::Shutdown, timeout))
     }
 
     pub(super) fn generation() -> u32 {
@@ -606,6 +658,15 @@ mod network_probe {
         *seen = generation;
         Some(latest().clone())
     }
+}
+
+/// Stops and joins the lazily started HUD probe workers (brightness and
+/// network) within `timeout`. Idempotent; a worker that does not exit in time
+/// is detached instead of delaying shutdown.
+pub fn shutdown_hud_workers(timeout: std::time::Duration) -> bool {
+    let brightness = brightness_probe::shutdown(timeout);
+    let network = network_probe::shutdown(timeout);
+    brightness && network
 }
 
 /// Plain toast-style HUD for Smart OCR, screenshots, reminders and similar one-shot messages.

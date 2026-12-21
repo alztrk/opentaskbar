@@ -700,6 +700,15 @@ pub fn run() {
         // `end_replacement` restores the native taskbar first and only then
         // publishes the verified clean-exit signal to the watchdog.
         dock::end_replacement_for_shutdown();
+        // Stop the process-wide singleton workers. Every join is bounded, so a
+        // wedged worker is detached instead of delaying shutdown.
+        let worker_stop = std::time::Duration::from_millis(250);
+        platform::update::stop_background_watcher(worker_stop);
+        platform::hud_monitor::shutdown_hud_workers(worker_stop);
+        platform::privacy_dots::shutdown_privacy_worker(worker_stop);
+        platform::jumplist::broker::stop_read_broker(worker_stop);
+        opentaskbar_shell::tracker::stop_snapshot_worker(worker_stop);
+        widgets::custom_widgets::shutdown_watchdog(worker_stop);
         // Sweep again at shutdown: the background watcher may have applied
         // (or attempted) an update after the startup scan (issue #405).
         platform::update::cleanup_stray_empty_release_artifacts();

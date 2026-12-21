@@ -5,9 +5,10 @@
 //! detach the handle when the deadline expires. [`StopSignal`] is the matching
 //! wake source for parking workers.
 
+use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Waits up to `timeout` for `handle` to finish and joins it when it did.
 ///
@@ -88,6 +89,62 @@ impl StopSignal {
             .wait_timeout_while(stopped, timeout, |stopped| !*stopped)
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         *stopped
+    }
+}
+
+/// Hands `job` to `tx`, retrying while the bounded queue is full until
+/// `deadline`. Returns whether the job was queued; on timeout it is dropped.
+pub fn send_until_deadline<J>(tx: &SyncSender<J>, mut job: J, deadline: Instant) -> bool {
+    loop {
+        match tx.try_send(job) {
+            Ok(()) => return true,
+            Err(TrySendError::Full(returned)) => {
+                if Instant::now() >= deadline {
+                    return false;
+                }
+                job = returned;
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(TrySendError::Disconnected(_)) => return false,
+        }
+    }
+}
+
+/// A lazily started singleton worker: its request sender plus the join handle
+/// that teardown uses to stop it.
+///
+/// `J` is the worker's command type; a shutdown command must make the worker
+/// loop exit. [`Self::shutdown`] hands that command over and joins the thread
+/// within the timeout, detaching a wedged worker instead of blocking.
+pub struct WorkerSlot<J> {
+    tx: SyncSender<J>,
+    join: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl<J> WorkerSlot<J> {
+    #[must_use]
+    pub fn new(tx: SyncSender<J>, join: JoinHandle<()>) -> Self {
+        Self {
+            tx,
+            join: Mutex::new(Some(join)),
+        }
+    }
+
+    #[must_use]
+    pub fn sender(&self) -> &SyncSender<J> {
+        &self.tx
+    }
+
+    /// Queues `shutdown` (waiting for queue space up to `timeout`) and joins
+    /// the worker with whatever time remains. Idempotent: a slot already
+    /// stopped returns `true` without blocking.
+    pub fn shutdown(&self, shutdown: J, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let _queued = send_until_deadline(&self.tx, shutdown, deadline);
+        let handle = self.join.lock().ok().and_then(|mut slot| slot.take());
+        handle.is_none_or(|handle| {
+            join_with_deadline(handle, deadline.saturating_duration_since(Instant::now()))
+        })
     }
 }
 

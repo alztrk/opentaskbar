@@ -6,9 +6,9 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::mem::size_of;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND as WinHwnd, PROPERTYKEY, RPC_E_CHANGED_MODE};
@@ -933,7 +933,8 @@ pub fn enumerate_windows() -> Vec<RunningWindow> {
 }
 
 /// A snapshot request: the worker replies with the enumeration result and then
-/// parks again.
+/// parks again. `shutdown` is the teardown sentinel: the worker finishes the
+/// batch it belongs to and exits instead of parking.
 struct SnapshotRequest {
     reply: mpsc::Sender<WindowSnapshot>,
     wake: Option<(usize, u32)>,
@@ -941,6 +942,7 @@ struct SnapshotRequest {
     /// pass (window creation/activation follow-ups); `Some` lets a periodic scan
     /// reuse a pass another monitor's dock just triggered.
     max_age: Option<Duration>,
+    shutdown: bool,
 }
 
 /// Takes every request already queued behind `first`, so docks on several
@@ -973,9 +975,17 @@ const SNAPSHOT_QUEUE_DEPTH: usize = 8;
 /// Request channel of the single parked enumeration thread, created on the first
 /// snapshot and kept for the process lifetime.
 static SNAPSHOT_WORKER: OnceLock<SyncSender<SnapshotRequest>> = OnceLock::new();
+/// Join handle of the parked enumeration worker, taken by [`stop_snapshot_worker`].
+static SNAPSHOT_WORKER_JOIN: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
+/// Set once teardown stopped the worker; later requests fall back to the retry
+/// or synchronous path instead of parking a new thread.
+static SNAPSHOT_WORKER_STOPPED: AtomicBool = AtomicBool::new(false);
 static SNAPSHOT_QUEUE_FULL_LOGGED: OnceLock<()> = OnceLock::new();
 
 fn snapshot_worker() -> Option<&'static SyncSender<SnapshotRequest>> {
+    if SNAPSHOT_WORKER_STOPPED.load(Ordering::Acquire) {
+        return None;
+    }
     if let Some(worker) = SNAPSHOT_WORKER.get() {
         return Some(worker);
     }
@@ -991,7 +1001,12 @@ fn spawn_snapshot_worker() -> Option<SyncSender<SnapshotRequest>> {
         .name("opentaskbar-window-enum".into())
         .spawn(move || snapshot_worker_main(queue))
     {
-        Ok(_) => Some(requests),
+        Ok(handle) => {
+            if let Ok(mut slot) = SNAPSHOT_WORKER_JOIN.lock() {
+                *slot = Some(handle);
+            }
+            Some(requests)
+        }
         Err(err) => {
             opentaskbar_core::log::warn(format!("Window enumeration worker failed: {err}"));
             None
@@ -1017,6 +1032,39 @@ fn pass_for_batch(
     last_pass.as_ref().map(|(_, snapshot)| Arc::clone(snapshot))
 }
 
+/// Stops the parked enumeration worker and joins it within `timeout`.
+/// Idempotent; afterwards snapshot requests are dropped and callers use their
+/// retry or synchronous path. Returns whether the worker exited in time.
+pub fn stop_snapshot_worker(timeout: Duration) -> bool {
+    SNAPSHOT_WORKER_STOPPED.store(true, Ordering::Release);
+    let deadline = Instant::now() + timeout;
+    if let Some(worker) = SNAPSHOT_WORKER.get() {
+        // The reply receiver is dropped: the sentinel's only effect is to make
+        // the worker leave its park after the batch.
+        let (reply, _) = mpsc::channel();
+        let _queued = opentaskbar_core::threads::send_until_deadline(
+            worker,
+            SnapshotRequest {
+                reply,
+                wake: None,
+                max_age: None,
+                shutdown: true,
+            },
+            deadline,
+        );
+    }
+    let handle = SNAPSHOT_WORKER_JOIN
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take());
+    handle.is_none_or(|handle| {
+        opentaskbar_core::threads::join_with_deadline(
+            handle,
+            deadline.saturating_duration_since(Instant::now()),
+        )
+    })
+}
+
 fn snapshot_worker_main(queue: mpsc::Receiver<SnapshotRequest>) {
     // One thread and one COM apartment for every snapshot this process takes;
     // the previous design paid a thread create/destroy plus
@@ -1035,6 +1083,7 @@ fn snapshot_worker_main(queue: mpsc::Receiver<SnapshotRequest>) {
     // Parked on `recv()` between requests: no CPU, no stack churn.
     while let Ok(first) = queue.recv() {
         let batch = drain_snapshot_batch(first, &queue);
+        let shutdown = batch.iter().any(|request| request.shutdown);
         let pass = pass_for_batch(
             &mut last_pass,
             Instant::now(),
@@ -1042,6 +1091,9 @@ fn snapshot_worker_main(queue: mpsc::Receiver<SnapshotRequest>) {
             || run_enumeration_pass(&mut session),
         );
         let Some(snapshot) = pass else {
+            if shutdown {
+                break;
+            }
             continue;
         };
         for request in batch {
@@ -1052,6 +1104,9 @@ fn snapshot_worker_main(queue: mpsc::Receiver<SnapshotRequest>) {
                 // dock was destroyed, posting fails harmlessly; polling is the fallback.
                 let _ = unsafe { PostMessageW(hwnd as HWND, message, 0, 0) };
             }
+        }
+        if shutdown {
+            break;
         }
     }
 }
@@ -1066,6 +1121,7 @@ pub fn enumerate_windows_async(tx: mpsc::Sender<WindowSnapshot>) {
         reply: tx,
         wake: None,
         max_age: None,
+        shutdown: false,
     });
 }
 
@@ -1084,6 +1140,7 @@ pub fn enumerate_windows_async_and_notify(
         reply: tx,
         wake: Some((hwnd, message)),
         max_age,
+        shutdown: false,
     })
 }
 

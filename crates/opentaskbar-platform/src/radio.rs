@@ -193,6 +193,12 @@ static LAST_SET_FAILURE: Mutex<Option<&'static str>> = Mutex::new(None);
 /// Cancellation flag for the background monitor loop.
 static MONITOR_STOP: Mutex<bool> = Mutex::new(false);
 static MONITOR_WAKE: Condvar = Condvar::new();
+/// Join handle of the running monitor loop, taken by `stop_state_monitor`.
+static MONITOR_JOIN: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
+/// Upper bound for confirming the monitor exited during teardown. It is parked
+/// on the condvar, so a stop request normally joins it immediately; the
+/// deadline only covers an in-flight WinRT refresh.
+const MONITOR_JOIN_TIMEOUT: Duration = Duration::from_millis(500);
 
 #[cfg(test)]
 static REFRESH_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -229,11 +235,14 @@ impl Drop for RefreshInFlightGuard {
 }
 
 /// Waits one refresh interval; returns `true` when the monitor was asked to stop.
+/// The predicate makes an already-requested stop return immediately and closes
+/// the lost-wake race between a stop request and the worker parking.
 fn monitor_wait_interval() -> bool {
     let Ok(stop) = MONITOR_STOP.lock() else {
         return false;
     };
-    let Ok((stop, _)) = MONITOR_WAKE.wait_timeout(stop, REFRESH_INTERVAL) else {
+    let Ok((stop, _)) = MONITOR_WAKE.wait_timeout_while(stop, REFRESH_INTERVAL, |stop| !*stop)
+    else {
         return false;
     };
     *stop
@@ -706,9 +715,12 @@ pub fn install_state_monitor() {
             }
             MONITOR_STARTED.store(false, Ordering::SeqCst);
         });
-    if spawned.is_err() {
+    let Ok(handle) = spawned else {
         MONITOR_STARTED.store(false, Ordering::SeqCst);
         return;
+    };
+    if let Ok(mut slot) = MONITOR_JOIN.lock() {
+        *slot = Some(handle);
     }
     log::info("Radio state monitor started.");
 }
@@ -719,13 +731,20 @@ fn reset_monitor_stop() {
     }
 }
 
-/// Asks the background monitor to exit after its current refresh. Safe to call
-/// more than once; a later `install_state_monitor()` restarts the loop.
+/// Asks the background monitor to exit after its current refresh and joins it
+/// (bounded). Safe to call more than once; a later `install_state_monitor()`
+/// restarts the loop.
 pub fn stop_state_monitor() {
     if let Ok(mut stop) = MONITOR_STOP.lock() {
         *stop = true;
     }
     MONITOR_WAKE.notify_all();
+    let handle = MONITOR_JOIN.lock().ok().and_then(|mut slot| slot.take());
+    if let Some(handle) = handle
+        && !opentaskbar_core::threads::join_with_deadline(handle, MONITOR_JOIN_TIMEOUT)
+    {
+        log::warn("Radio state monitor did not stop within the teardown deadline; detaching.");
+    }
 }
 
 /// Idempotent toggle for dock settings reload: keeps the monitor running only while
