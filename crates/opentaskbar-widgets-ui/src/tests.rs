@@ -5391,8 +5391,17 @@ fn legacy_json_preserves_original_widths_and_specs_for_all_nine_widgets() {
         }
     ));
 
-    // 2. Weather: 120 DIPs normal, style == None (uses original paint.rs path).
-    assert!((runtime.widget_width_dips_with_settings("weather", &settings) - 120.0).abs() < 0.001);
+    // 2. Weather: 196 DIPs normal, 120 DIPs compact, style == None (uses original paint.rs path).
+    assert!((runtime.widget_width_dips_with_settings("weather", &settings) - 196.0).abs() < 0.001);
+    assert!(
+        (runtime.widget_width_dips_for_density(
+            "weather",
+            &compact_net,
+            opentaskbar_core::settings::widget_density_for(&compact_net, "weather"),
+        ) - 120.0)
+            .abs()
+            < 0.001
+    );
     assert!(matches!(
         runtime.chip_spec("weather", &settings, true),
         WidgetChipSpec::Weather { style: None, .. }
