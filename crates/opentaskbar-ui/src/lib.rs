@@ -32,6 +32,7 @@ pub mod host;
 pub mod hotkey_capture;
 pub mod launcher_compat;
 pub mod layout;
+pub mod media_style;
 pub mod menu;
 pub mod motion;
 pub mod prompt;

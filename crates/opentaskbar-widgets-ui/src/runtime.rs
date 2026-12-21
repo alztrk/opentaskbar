@@ -2057,6 +2057,11 @@ impl WidgetRuntime {
             }
             "netspeed" => netspeed_width_dips(netspeed_compact(settings)),
             "brightness" => brightness_width_dips(settings.brightness_show_percent()),
+            "media" => opentaskbar_ui::media_style::media_chip_width_dips(
+                settings.media_chip_style(),
+                settings.media_title_width(),
+                !self.media_snapshot().title.is_empty(),
+            ),
             "dayprogress" | "weekprogress" | "monthprogress" | "yearprogress" => {
                 period_progress_width_dips(settings.period_progress_chip_mode(canonical))
             }

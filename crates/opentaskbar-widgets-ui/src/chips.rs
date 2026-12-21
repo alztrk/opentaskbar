@@ -1221,6 +1221,10 @@ impl WidgetRuntime {
                     } else {
                         None
                     },
+                    style: settings.media_chip_style(),
+                    title_width: settings.media_title_width(),
+                    adaptive_bg_enabled: settings.media_adaptive_background_enabled(),
+                    color_intensity: settings.media_color_intensity(),
                 });
                 let title = if has_media {
                     snap.title
@@ -2495,6 +2499,34 @@ impl WidgetRuntime {
         })
     }
 
+    /// Handles a direct horizontal click on the Media chip using its actual rendered
+    /// `(width_dips, height_dips)` so button hit-testing matches painting and hover exactly.
+    pub fn handle_media_click(
+        &mut self,
+        rel_x_dips: f32,
+        width_dips: f32,
+        height_dips: f32,
+        settings: &DockSettings,
+    ) -> DirectClickOutcome {
+        let has_media = !self.media_snapshot().title.is_empty();
+        let command = opentaskbar_ui::media_style::media_hit_button(
+            settings.media_chip_style(),
+            width_dips,
+            height_dips,
+            has_media,
+            rel_x_dips,
+        )
+        .map(|(_, action)| match action {
+            opentaskbar_ui::media_style::MediaButtonAction::Prev => VK_MEDIA_PREV_TRACK,
+            opentaskbar_ui::media_style::MediaButtonAction::PlayPause => VK_MEDIA_PLAY_PAUSE,
+            opentaskbar_ui::media_style::MediaButtonAction::Next => VK_MEDIA_NEXT_TRACK,
+        });
+        if let Some(vk) = command {
+            self.dispatch_media_command(vk);
+        }
+        DirectClickOutcome::Handled
+    }
+
     pub fn handle_direct_click_with_launcher(
         &mut self,
         id: &str,
@@ -2517,30 +2549,7 @@ impl WidgetRuntime {
             return DirectClickOutcome::OpenFlyout;
         }
         match canonical_widget_id(id) {
-            "media" => {
-                let has_media = !self.media_snapshot().title.is_empty();
-                let command = if !has_media {
-                    (rel_x_dips >= (width_dips - 38.0).max(0.0)).then_some(VK_MEDIA_PLAY_PAUSE)
-                } else {
-                    let controls_l = (width_dips - 88.0).max(0.0);
-                    if rel_x_dips >= controls_l && rel_x_dips < controls_l + 26.0 {
-                        Some(VK_MEDIA_PREV_TRACK)
-                    } else if rel_x_dips >= controls_l + 27.0 && rel_x_dips < controls_l + 55.0 {
-                        Some(VK_MEDIA_PLAY_PAUSE)
-                    } else if rel_x_dips >= controls_l + 56.0 && rel_x_dips < controls_l + 82.0 {
-                        Some(VK_MEDIA_NEXT_TRACK)
-                    } else {
-                        None
-                    }
-                };
-                match command {
-                    Some(vk) => {
-                        self.dispatch_media_command(vk);
-                        DirectClickOutcome::Handled
-                    }
-                    None => DirectClickOutcome::Handled,
-                }
-            }
+            "media" => self.handle_media_click(rel_x_dips, width_dips, 40.0, settings),
             "quicksettings" => {
                 // Six independent zones: Wi-Fi toggle/picker, Bluetooth toggle/picker,
                 // Night light, and the full-flyout chevron.

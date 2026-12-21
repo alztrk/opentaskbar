@@ -13,11 +13,12 @@
 use crate::dock::dcomp::*;
 use opentaskbar_core::settings::{StorageAppearance, SystemStatsAppearance};
 use opentaskbar_ui::chip_spec::{StorageChipEntry, SystemStatColumn};
+use windows::Win32::Graphics::Direct2D::{D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, ID2D1SolidColorBrush};
 
 /// Draws a circular progress ring centered at `(cx, cy)` with radius `r`.
 unsafe fn draw_ring_gauge(
     factory: &ID2D1Factory1,
-    dc: &ID2D1DeviceContext,
+    dc: &ID2D1RenderTarget,
     round_stroke: &ID2D1StrokeStyle,
     cx: f32,
     cy: f32,
@@ -100,7 +101,7 @@ unsafe fn draw_ring_gauge(
 /// Draws a miniature sparkline polyline + translucent area fill inside `bounds`.
 unsafe fn draw_mini_sparkline(
     factory: &ID2D1Factory1,
-    dc: &ID2D1DeviceContext,
+    dc: &ID2D1RenderTarget,
     round_stroke: &ID2D1StrokeStyle,
     x: f32,
     y: f32,
@@ -171,7 +172,7 @@ unsafe fn draw_mini_sparkline(
 
 /// Draws a subtle rounded temperature chip pill at `(x, cy)`.
 unsafe fn draw_temp_chip(
-    dc: &ID2D1DeviceContext,
+    dc: &ID2D1RenderTarget,
     text: &str,
     fmt: &IDWriteTextFormat,
     x: f32,
@@ -220,7 +221,7 @@ unsafe fn draw_temp_chip(
 }
 
 /// Draws a small centered dot separator between inline items.
-unsafe fn draw_inline_dot(dc: &ID2D1DeviceContext, cx: f32, cy: f32, is_dark: bool) -> Result<()> {
+unsafe fn draw_inline_dot(dc: &ID2D1RenderTarget, cx: f32, cy: f32, is_dark: bool) -> Result<()> {
     let dot_col = if is_dark {
         color_rgba(0xff, 0xff, 0xff, 0.24)
     } else {
@@ -240,7 +241,7 @@ unsafe fn draw_inline_dot(dc: &ID2D1DeviceContext, cx: f32, cy: f32, is_dark: bo
 
 /// Draws a translucent fill-from-left capsule wash clipped to the card rounded rect.
 unsafe fn draw_capsule_fill(
-    dc: &ID2D1DeviceContext,
+    dc: &ID2D1RenderTarget,
     width_dips: f32,
     height_dips: f32,
     radius: f32,
@@ -266,8 +267,8 @@ unsafe fn draw_capsule_fill(
 
 /// Renders one of the six opt-in System Resources appearances.
 pub(super) unsafe fn paint_system_stats_style(
-    engine: &mut DcompEngine,
-    dc: &ID2D1DeviceContext,
+    engine: &DcompEngine,
+    dc: &ID2D1RenderTarget,
     appearance: SystemStatsAppearance,
     columns: &[SystemStatColumn],
     alert_colors: bool,
@@ -320,10 +321,10 @@ pub(super) unsafe fn paint_system_stats_style(
         return Ok(());
     }
 
-    let tag_fmt = engine.cached_text_format(8.5, true, 0)?;
+    let tag_fmt = engine.cached_text_format(8.5, true, 1)?;
     let val_r_fmt = engine.cached_text_format(10.5, true, 2)?;
-    let val_l_fmt = engine.cached_text_format(10.5, true, 0)?;
-    let temp_fmt = engine.cached_text_format(9.5, true, 1)?;
+    let val_l_fmt = engine.cached_text_format(10.5, true, 1)?;
+    let temp_fmt = engine.cached_text_format(9.5, true, 0)?;
     let shown = columns.len().min(3);
     let pad_x = 8.0_f32;
     let temp_chip_w = temp_text
@@ -568,7 +569,7 @@ pub(super) unsafe fn paint_system_stats_style(
             let num_w = 28.0_f32;
             let bar_l = pad_x + lbl_w + 4.0;
             let bar_r = (width_dips - pad_x - num_w - 4.0).max(bar_l + 16.0);
-            let row_lbl_fmt = engine.cached_text_format(8.0, true, 0)?;
+            let row_lbl_fmt = engine.cached_text_format(8.0, true, 1)?;
             let row_num_fmt = engine.cached_text_format(8.5, true, 2)?;
             for (i, col) in columns.iter().take(rows).enumerate() {
                 let ry = pad_y + i as f32 * row_h;
@@ -670,8 +671,8 @@ pub(super) unsafe fn paint_system_stats_style(
 
 /// Renders one of the six opt-in Storage appearances.
 pub(super) unsafe fn paint_storage_style(
-    engine: &mut DcompEngine,
-    dc: &ID2D1DeviceContext,
+    engine: &DcompEngine,
+    dc: &ID2D1RenderTarget,
     appearance: StorageAppearance,
     entries: &[StorageChipEntry],
     all_entries: &[StorageChipEntry],
@@ -709,10 +710,10 @@ pub(super) unsafe fn paint_storage_style(
     }
 
     let pad_x = 8.0_f32;
-    let badge_fmt = engine.cached_text_format(9.0, true, 1)?;
-    let tag_fmt = engine.cached_text_format(8.5, true, 0)?;
+    let badge_fmt = engine.cached_text_format(9.0, true, 0)?;
+    let tag_fmt = engine.cached_text_format(8.5, true, 1)?;
     let val_r_fmt = engine.cached_text_format(10.5, true, 2)?;
-    let val_l_fmt = engine.cached_text_format(10.5, true, 0)?;
+    let val_l_fmt = engine.cached_text_format(10.5, true, 1)?;
     let tone_for = |ratio: f32| crate::widgets::storage_opt_in_tone(pal, ratio, alert_colors);
     let mini = width_dips < 126.0;
 
@@ -864,7 +865,7 @@ pub(super) unsafe fn paint_storage_style(
             let slot_w =
                 ((avail_w - gap * (shown.saturating_sub(1) as f32)) / shown as f32).max(58.0);
             let bar_h = (height_dips - 14.0).clamp(14.0, 20.0);
-            let sub_fmt = engine.cached_text_format(9.5, false, 0)?;
+            let sub_fmt = engine.cached_text_format(9.5, false, 1)?;
             for (i, entry) in source.iter().take(shown).enumerate() {
                 let x = pad_x + i as f32 * (slot_w + gap);
                 let tone = tone_for(entry.used_ratio);

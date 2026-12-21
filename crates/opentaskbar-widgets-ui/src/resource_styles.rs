@@ -223,14 +223,26 @@ pub fn build_storage_entries(
         }
     };
 
+    let matched_filter = filter_letter.filter(|letter| {
+        fixed_drives
+            .iter()
+            .any(|d| d.letter.eq_ignore_ascii_case(letter))
+    });
+
     let all_entries: Vec<StorageChipEntry> = fixed_drives
         .iter()
         .take(3)
         .enumerate()
         .map(|(index, drive)| {
-            let focused = match filter_letter {
+            let focused = match matched_filter {
                 Some(letter) => drive.letter.eq_ignore_ascii_case(&letter),
-                None => !primary_only || index == 0,
+                None => {
+                    if filter_letter.is_some() || primary_only {
+                        index == 0
+                    } else {
+                        true
+                    }
+                }
             };
             to_entry(drive, fixed_drives.len() > 1, focused)
         })
@@ -382,5 +394,37 @@ mod tests {
         assert_eq!(storage_opt_in_tone(&pal, 0.75, true), pal.warning);
         assert_eq!(storage_opt_in_tone(&pal, 0.90, true), pal.danger);
         assert_eq!(storage_opt_in_tone(&pal, 0.95, false), pal.accent);
+    }
+
+    #[test]
+    fn ejected_filtered_drive_falls_back_focus_to_first_available_drive() {
+        let drives = sample_drives();
+        let settings = DockSettings {
+            storage_drive_filter: "Z".to_owned(),
+            ..DockSettings::default()
+        };
+        let (selected, all, show_all) = build_storage_entries(&drives, &settings);
+        assert!(!show_all);
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].letter, "C:");
+        assert!(all[0].focused);
+        assert!(!all[1].focused);
+        assert!(!all[2].focused);
+    }
+
+    #[test]
+    fn empty_drives_list_produces_empty_entries_and_safe_fallback_width() {
+        let settings = DockSettings {
+            storage_appearance: StorageAppearance::MultiStrip,
+            ..DockSettings::default()
+        };
+        let (selected, all, show_all) = build_storage_entries(&[], &settings);
+        assert!(selected.is_empty());
+        assert!(all.is_empty());
+        assert!(!show_all);
+        assert_eq!(
+            storage_width_dips_for_appearance(StorageAppearance::MultiStrip, 0, 0, false, false),
+            76.0
+        );
     }
 }

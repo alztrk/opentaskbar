@@ -129,11 +129,11 @@ impl SettingsView {
         t: &UiTheme,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let mut drive_options: Vec<(String, String)> =
-            vec![(loc::t("StorageDriveAll"), String::new())];
+        let mut drive_options: Vec<(String, Option<char>)> =
+            vec![(loc::t("StorageDriveAll"), None)];
         let detected = self.widget_runtime.poll_snapshot.fixed_drives();
         if detected.is_empty() {
-            drive_options.push(("C:".to_owned(), "C".to_owned()));
+            drive_options.push(("C:".to_owned(), Some('C')));
         } else {
             for drive in detected {
                 let letter = drive.letter.to_ascii_uppercase();
@@ -145,16 +145,14 @@ impl SettingsView {
                         StorageCapacityUnit::Auto
                     )
                 );
-                drive_options.push((label, letter.to_string()));
+                drive_options.push((label, Some(letter)));
             }
         }
-        let active_drive = self
-            .settings
-            .normalized_storage_drive_filter()
-            .map(|c| c.to_string())
-            .unwrap_or_default();
-        if !active_drive.is_empty() && !drive_options.iter().any(|(_, v)| v == &active_drive) {
-            drive_options.push((format!("{active_drive}:"), active_drive.clone()));
+        let active_drive = self.settings.normalized_storage_drive_filter();
+        if let Some(letter) = active_drive
+            && !drive_options.iter().any(|(_, v)| *v == Some(letter))
+        {
+            drive_options.push((format!("{letter}:"), Some(letter)));
         }
 
         let metric_options = StorageMetric::ALL
@@ -197,7 +195,8 @@ impl SettingsView {
                     drive_options,
                     active_drive,
                     |this, next, cx| {
-                        this.settings.storage_drive_filter = next;
+                        this.settings.storage_drive_filter =
+                            next.map_or_else(String::new, |c| c.to_string());
                         this.auto_save(cx);
                     },
                     cx,

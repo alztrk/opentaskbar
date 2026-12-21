@@ -122,7 +122,13 @@ fn preview_width_for_spec(
             return if *show_percent { w } else { w.max(48.0) };
         }
         WidgetChipSpec::DayProgress { mode, .. } => widgets::period_progress_width_dips(*mode),
-        WidgetChipSpec::Media { .. } => return default_width,
+        WidgetChipSpec::Media { .. } => {
+            return opentaskbar_ui::media_style::media_chip_width_dips(
+                settings.media_chip_style(),
+                settings.media_title_width(),
+                true,
+            );
+        }
         WidgetChipSpec::WorldClock { .. } | WidgetChipSpec::Analytics { .. } => default_width,
         WidgetChipSpec::Social {
             label, value_text, ..
@@ -232,6 +238,8 @@ pub(crate) struct WidgetPreviews {
     scale: f32,
     fit: f32,
     chips: RefCell<HashMap<&'static str, Rc<PreviewChip>>>,
+    media_style_chips:
+        RefCell<HashMap<opentaskbar_core::settings::MediaChipStyle, Rc<PreviewChip>>>,
 }
 
 impl WidgetPreviews {
@@ -262,7 +270,12 @@ impl SettingsView {
             return;
         }
         if let Some(old) = self.widget_previews.take() {
-            for chip in old.chips.borrow().values() {
+            for chip in old
+                .chips
+                .borrow()
+                .values()
+                .chain(old.media_style_chips.borrow().values())
+            {
                 if let Some(Some(image)) = chip.image.get()
                     && let Err(error) = window.drop_image(image.clone())
                 {
@@ -281,6 +294,7 @@ impl SettingsView {
                     opentaskbar_ui::layout::size_profile(&self.settings).shelf,
                 ),
                 chips: RefCell::new(HashMap::new()),
+                media_style_chips: RefCell::new(HashMap::new()),
             }));
         }
     }
@@ -411,6 +425,141 @@ impl SettingsView {
         .h(px(height))
         .into_any_element()
     }
+
+    /// Renders a real Direct2D offscreen preview of a specific `MediaChipStyle`
+    /// for the selectable Appearance cards in the Media settings modal.
+    pub(crate) fn render_media_style_preview(
+        &self,
+        style: opentaskbar_core::settings::MediaChipStyle,
+    ) -> AnyElement {
+        let Some(previews) = self.widget_previews.clone() else {
+            return div().into_any_element();
+        };
+        let chip = previews
+            .media_style_chips
+            .borrow_mut()
+            .entry(style)
+            .or_insert_with(|| {
+                let settings = &previews.expanded;
+                let profile = opentaskbar_ui::layout::size_profile(settings);
+                let (spec, data) = media_preview_spec_for_style(settings, style);
+                let width = opentaskbar_ui::media_style::media_chip_width_dips(
+                    style,
+                    settings.media_title_width(),
+                    true,
+                );
+                Rc::new(PreviewChip {
+                    spec,
+                    data,
+                    width,
+                    height: profile.cell / previews.fit,
+                    image: OnceCell::new(),
+                })
+            })
+            .clone();
+        let fit = previews.fit;
+        gpui::canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                if bounds.intersect(&window.content_mask().bounds).is_empty() {
+                    return;
+                }
+                let image = chip.image.get_or_init(|| {
+                    let settings = &previews.expanded;
+                    let result = match crate::chip_preview_renderer() {
+                        Some(renderer) => renderer.paint_widget_chip(
+                            &chip.spec,
+                            &chip.data,
+                            chip.width,
+                            chip.height,
+                            previews.scale * fit,
+                            previews.dark,
+                            settings
+                                .widget_border_color
+                                .as_deref()
+                                .and_then(opentaskbar_design::parse_hex_rgb),
+                            settings.widget_border_thickness.clamp(0.0, 8.0) as f32,
+                            ChipChrome::for_dock(settings),
+                        ),
+                        None => Err(windows::Win32::Foundation::E_FAIL.into()),
+                    };
+                    match result {
+                        Ok(pixels) => {
+                            Some(Arc::new(gpui::RenderImage::new(vec![image::Frame::new(
+                                pixels,
+                            )])))
+                        }
+                        Err(error) => {
+                            opentaskbar_core::log::error(format!(
+                                "Media style preview failed: {error}"
+                            ));
+                            None
+                        }
+                    }
+                });
+                if let Some(image) = image {
+                    let max_w = f32::from(bounds.size.width).max(1.0);
+                    let max_h = f32::from(bounds.size.height).max(1.0);
+                    let scale = (max_w / chip.width).min(max_h / chip.height).min(fit);
+                    let size = gpui::size(px(chip.width * scale), px(chip.height * scale));
+                    let rect = gpui::Bounds::centered_at(bounds.center(), size);
+                    if let Err(error) = window.paint_image(
+                        rect,
+                        rect,
+                        gpui::Corners::default(),
+                        image.clone(),
+                        0,
+                        false,
+                    ) {
+                        opentaskbar_core::log::error(format!(
+                            "Media style preview paint failed: {error}"
+                        ));
+                    }
+                }
+            },
+        )
+        .w_full()
+        .h_full()
+        .into_any_element()
+    }
+}
+
+pub(crate) fn media_preview_spec_for_style(
+    settings: &DockSettings,
+    style: opentaskbar_core::settings::MediaChipStyle,
+) -> (WidgetChipSpec, ChipPaintData) {
+    let progress = 84.0 / 222.0;
+    let artwork = widgets::media_ambient::sample_preview_artwork();
+    let adaptive_bg_enabled = settings.media_adaptive_background_enabled();
+    let color_intensity = settings.media_color_intensity();
+    let ambient_accent = (adaptive_bg_enabled && color_intensity > 0)
+        .then(|| {
+            widgets::media_ambient::extract_ambient_palette(artwork.0, artwork.1, &artwork.2)
+                .map(|palette| palette.accent)
+        })
+        .flatten();
+    (
+        WidgetChipSpec::Media {
+            title: "Midnight Drive".into(),
+            artist: loc::t("WidgetPreviewSampleData"),
+            position_text: "1:24".into(),
+            duration_text: "3:42".into(),
+            progress,
+        },
+        ChipPaintData::Media(widgets::MediaChipHint {
+            has_media: true,
+            playing: true,
+            progress,
+            cover_pixels: Some(artwork),
+            timeline_status: widgets::telemetry::TimelineStatus::Ready,
+            style,
+            title_width: settings.media_title_width(),
+            adaptive_bg_enabled,
+            color_intensity,
+            ambient_accent,
+            ..Default::default()
+        }),
+    )
 }
 
 fn preview_spec(
@@ -475,24 +624,7 @@ fn preview_spec(
             );
         }
         "media" => {
-            let progress = 84.0 / 222.0;
-            return (
-                WidgetChipSpec::Media {
-                    title: "Midnight Drive".into(),
-                    artist: loc::t("WidgetPreviewSampleData"),
-                    position_text: "1:24".into(),
-                    duration_text: "3:42".into(),
-                    progress,
-                },
-                ChipPaintData::Media(widgets::MediaChipHint {
-                    has_media: true,
-                    playing: true,
-                    progress,
-                    cover_pixels: Some(widgets::media_ambient::sample_preview_artwork()),
-                    timeline_status: widgets::telemetry::TimelineStatus::Ready,
-                    ..Default::default()
-                }),
-            );
+            return media_preview_spec_for_style(settings, settings.media_chip_style());
         }
         _ => {}
     }
@@ -1042,6 +1174,29 @@ mod tests {
         };
         assert!(hint.has_media && hint.cover_pixels.is_some() && hint.timeline_status.is_ready());
         assert_eq!(hint.progress, progress);
+        assert_eq!(
+            hint.style,
+            opentaskbar_core::settings::MediaChipStyle::Original
+        );
+    }
+
+    #[test]
+    fn media_style_previews_propagate_style_title_width_and_adaptive_accent() {
+        use opentaskbar_core::settings::{MediaChipStyle, MediaTitleWidth};
+        let mut settings = DockSettings::default();
+        settings.set_media_title_width(MediaTitleWidth::Wide);
+        settings.set_media_color_intensity(65);
+        for style in MediaChipStyle::ALL {
+            let (spec, ChipPaintData::Media(hint)) = media_preview_spec_for_style(&settings, style)
+            else {
+                panic!("missing media preview for {style:?}");
+            };
+            assert_eq!(hint.style, style);
+            assert_eq!(hint.title_width, MediaTitleWidth::Wide);
+            assert_eq!(hint.color_intensity, 65);
+            assert!(hint.ambient_accent.is_some());
+            assert!(matches!(spec, WidgetChipSpec::Media { .. }));
+        }
     }
 
     #[test]
@@ -1326,6 +1481,7 @@ mod tests {
             scale: 1.0,
             fit: 1.0,
             chips: RefCell::new(HashMap::new()),
+            media_style_chips: RefCell::new(HashMap::new()),
         };
         assert!(cache.matches(&settings, true, 3, 1.0));
         assert!(!cache.matches(&settings, false, 3, 1.0));

@@ -3,6 +3,7 @@ use crate::dock::dcomp::*;
 mod geometry;
 mod ghost;
 mod helpers;
+mod media_styles;
 mod paint;
 mod productivity;
 mod resources;
