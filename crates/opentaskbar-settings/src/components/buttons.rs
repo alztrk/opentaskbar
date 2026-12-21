@@ -463,7 +463,7 @@ pub fn segmented_item(
     label: impl Into<SharedString>,
     focus: gpui::FocusHandle,
     selected: usize,
-    options: impl IntoIterator<Item = (impl Into<gpui::ElementId>, String)>,
+    options: impl IntoIterator<Item = (impl Into<gpui::ElementId>, impl Into<SharedString>)>,
     on_change: impl Fn(usize, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> SegmentedControl {
     let mut palette = crate::plainui_theme::from_ui_theme(theme, is_dark);

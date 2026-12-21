@@ -811,9 +811,9 @@ impl SettingsView {
                         &rail,
                         glyph,
                         if category == "All" {
-                            loc::t("WidgetGalleryAll")
+                            SharedString::new_static(loc::t_key(loc::Key::WidgetGalleryAll))
                         } else {
-                            category_label(category)
+                            SharedString::from(category_label(category))
                         },
                         SidebarNavState {
                             count_badge: None,
@@ -835,7 +835,7 @@ impl SettingsView {
                 "gallery-general",
                 &t,
                 "\u{E9E9}",
-                loc::t("WidgetGeneralSettings"),
+                SharedString::new_static(loc::t_key(loc::Key::WidgetGeneralSettings)),
                 SidebarNavState {
                     count_badge: None,
                     active: false,
@@ -878,7 +878,7 @@ impl SettingsView {
             ));
             let make_theme_nav = |id: &'static str,
                                   glyph: &'static str,
-                                  label: String,
+                                  label: &'static str,
                                   filter: ThemeNavFilter,
                                   count: Option<usize>,
                                   cx: &mut Context<Self>|
@@ -887,7 +887,7 @@ impl SettingsView {
                     id,
                     &rail,
                     glyph,
-                    label,
+                    SharedString::new_static(label),
                     SidebarNavState {
                         count_badge: count.map(|n| n.to_string()),
                         active: self.theme_nav_filter == filter,
@@ -906,7 +906,7 @@ impl SettingsView {
             items.push(make_theme_nav(
                 "nav-theme-all",
                 "\u{E80A}",
-                loc::t("WidgetCategoryAll"),
+                loc::t_key(loc::Key::WidgetCategoryAll),
                 ThemeNavFilter::All,
                 None,
                 cx,
@@ -922,7 +922,7 @@ impl SettingsView {
             items.push(make_theme_nav(
                 "nav-theme-builtin",
                 "\u{E81E}",
-                loc::t("ThemeBuiltInBadge"),
+                loc::t_key(loc::Key::ThemeBuiltInBadge),
                 ThemeNavFilter::BuiltIn,
                 Some(built_in_count),
                 cx,
@@ -930,7 +930,7 @@ impl SettingsView {
             items.push(make_theme_nav(
                 "nav-theme-custom",
                 "\u{E70F}",
-                loc::t("ThemeCustomBadge"),
+                loc::t_key(loc::Key::ThemeCustomBadge),
                 ThemeNavFilter::Custom,
                 Some(custom_count),
                 cx,
@@ -946,7 +946,7 @@ impl SettingsView {
             items.push(make_theme_nav(
                 "nav-theme-glass",
                 "\u{EB42}",
-                loc::t("SectionTheme"),
+                loc::t_key(loc::Key::SectionTheme),
                 ThemeNavFilter::Glass,
                 None,
                 cx,
@@ -954,7 +954,7 @@ impl SettingsView {
             items.push(make_theme_nav(
                 "nav-theme-surfaces",
                 "\u{E7F4}",
-                loc::t("SectionSurfaces"),
+                loc::t_key(loc::Key::SectionSurfaces),
                 ThemeNavFilter::Surfaces,
                 None,
                 cx,
@@ -962,7 +962,7 @@ impl SettingsView {
             items.push(make_theme_nav(
                 "nav-theme-type",
                 "\u{E8D3}",
-                loc::t("SectionDisplayCare"),
+                loc::t_key(loc::Key::SectionDisplayCare),
                 ThemeNavFilter::TypographyOled,
                 None,
                 cx,
@@ -970,7 +970,7 @@ impl SettingsView {
             items.push(make_theme_nav(
                 "nav-theme-animations",
                 "\u{E945}",
-                loc::t("Animations"),
+                loc::t_key(loc::Key::Animations),
                 ThemeNavFilter::Animations,
                 None,
                 cx,
@@ -980,7 +980,7 @@ impl SettingsView {
                     "theme-rail-new",
                     &t,
                     "\u{E710}",
-                    loc::t("ThemePackNew"),
+                    SharedString::new_static(loc::t_key(loc::Key::ThemePackNew)),
                     SidebarNavState {
                         count_badge: None,
                         active: self.theme_studio_open,
@@ -996,7 +996,7 @@ impl SettingsView {
                     "theme-rail-import",
                     &t,
                     "\u{E896}",
-                    loc::t("ThemePackImport"),
+                    SharedString::new_static(loc::t_key(loc::Key::ThemePackImport)),
                     SidebarNavState {
                         count_badge: None,
                         active: false,
@@ -1010,7 +1010,7 @@ impl SettingsView {
                     "theme-rail-folder",
                     &t,
                     "\u{E8B7}",
-                    loc::t("ThemePackOpenFolder"),
+                    SharedString::new_static(loc::t_key(loc::Key::ThemePackOpenFolder)),
                     SidebarNavState {
                         count_badge: None,
                         active: false,
@@ -1714,13 +1714,22 @@ impl SettingsView {
                 let mode_items = segmented_item(
                     &t,
                     is_dark,
-                    loc::t("SectionTheme"),
+                    SharedString::new_static(loc::t_key(loc::Key::SectionTheme)),
                     self.switch_focus_handle(&"theme-mode".into(), cx),
                     selected,
                     [
-                        ("theme-mode-system", loc::t("ThemeSystem")),
-                        ("theme-mode-light", loc::t("Light")),
-                        ("theme-mode-dark", loc::t("Dark")),
+                        (
+                            "theme-mode-system",
+                            SharedString::new_static(loc::t_key(loc::Key::ThemeSystem)),
+                        ),
+                        (
+                            "theme-mode-light",
+                            SharedString::new_static(loc::t_key(loc::Key::Light)),
+                        ),
+                        (
+                            "theme-mode-dark",
+                            SharedString::new_static(loc::t_key(loc::Key::Dark)),
+                        ),
                     ],
                     move |index, win, app| select(&index, win, app),
                 );
@@ -1759,7 +1768,7 @@ impl SettingsView {
                                 .child(button(
                                     "btn-theme-header-new",
                                     &t,
-                                    loc::t("ThemePackNew"),
+                                    SharedString::new_static(loc::t_key(loc::Key::ThemePackNew)),
                                     ButtonVariant::Primary,
                                     cx.listener(|this, _, win, cx| {
                                         this.open_theme_studio(true, win, cx);
@@ -1811,7 +1820,7 @@ impl SettingsView {
                     button(
                         "btn-settings-start-clean",
                         &t,
-                        loc::t("SettingsStartClean"),
+                        SharedString::new_static(loc::t_key(loc::Key::SettingsStartClean)),
                         ButtonVariant::Secondary,
                         cx.listener(|_this, _, _, cx| {
                             // Starting clean backs up and replaces the
@@ -1914,7 +1923,7 @@ impl SettingsView {
                             bar.child(button_with_state(
                                 "btn-settings-cancel",
                                 &t,
-                                loc::t("Cancel"),
+                                SharedString::new_static(loc::t_key(loc::Key::Cancel)),
                                 ButtonVariant::Secondary,
                                 settings_dirty && want_bar,
                                 cx.listener(|this, _, window, cx| {
@@ -1929,7 +1938,7 @@ impl SettingsView {
                             .child(button_with_state(
                                 "btn-settings-save",
                                 &t,
-                                loc::t("Save"),
+                                SharedString::new_static(loc::t_key(loc::Key::Save)),
                                 ButtonVariant::Primary,
                                 settings_dirty && want_bar,
                                 cx.listener(|this, _, _window, cx| {

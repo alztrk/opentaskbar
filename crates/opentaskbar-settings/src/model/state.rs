@@ -1576,7 +1576,10 @@ impl SettingsView {
             Some(description) => Some(description),
             None => id
                 .and_then(setting_description_key)
-                .map(|key| SharedString::from(loc::t(key))),
+                .map(|key| match loc::t_cow(key) {
+                    std::borrow::Cow::Borrowed(s) => SharedString::new_static(s),
+                    std::borrow::Cow::Owned(s) => SharedString::from(s),
+                }),
         };
         let highlighted = id.is_some_and(|id| self.highlight_row.as_deref() == Some(id));
         let anchor = if highlighted {

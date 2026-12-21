@@ -538,7 +538,7 @@ fn text_segments_follow_arrow_keys(cx: &mut gpui::TestAppContext) {
                 "Scope",
                 self.focus.clone(),
                 self.selected,
-                [("first", "One".into()), ("second", "Two".into())],
+                [("first", "One"), ("second", "Two")],
                 move |index, win, app| select(&index, win, app),
             )
         }

@@ -62,19 +62,20 @@ pub(crate) enum AccessibleName {
 }
 
 impl AccessibleName {
-    fn text(self) -> String {
+    fn text(self) -> std::borrow::Cow<'static, str> {
+        use std::borrow::Cow;
         match self {
-            Self::Expand => loc::t("DynamicIslandExpand"),
-            Self::Collapse => loc::t("DynamicIslandCollapse"),
-            Self::Pin => loc::t("DynamicIslandPin"),
-            Self::Previous => loc::t("MediaPrevious"),
-            Self::Next => loc::t("MediaNext"),
+            Self::Expand => Cow::Borrowed(loc::t_key(loc::Key::DynamicIslandExpand)),
+            Self::Collapse => Cow::Borrowed(loc::t_key(loc::Key::DynamicIslandCollapse)),
+            Self::Pin => Cow::Borrowed(loc::t_key(loc::Key::DynamicIslandPin)),
+            Self::Previous => Cow::Borrowed(loc::t_key(loc::Key::MediaPrevious)),
+            Self::Next => Cow::Borrowed(loc::t_key(loc::Key::MediaNext)),
             Self::Page { index, count } => {
                 let page = (index + 1).to_string();
                 let pages = count.to_string();
-                loc::t_fmt("WindowPickerPage", &[&page, &pages])
+                Cow::Owned(loc::t_fmt("WindowPickerPage", &[&page, &pages]))
             }
-            Self::Dismiss => loc::t("Close"),
+            Self::Dismiss => Cow::Borrowed(loc::t_key(loc::Key::Close)),
         }
     }
 }
