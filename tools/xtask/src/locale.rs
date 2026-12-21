@@ -859,29 +859,8 @@ fn validate_schema(root: &Path, catalogs: &BTreeMap<&str, Catalog>, failures: &m
 fn read_catalog(path: &Path) -> Result<Catalog, String> {
     let text = fs::read_to_string(path)
         .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
-    let json: Value = serde_json::from_str(&text)
-        .map_err(|error| format!("Invalid JSON in {}: {error}", path.display()))?;
-    let object = json
-        .as_object()
-        .ok_or_else(|| format!("Catalog {} is not a JSON object", path.display()))?;
-    let mut catalog = Catalog::new();
-    for (category, group) in object {
-        let group = group
-            .as_object()
-            .ok_or_else(|| format!("{}: category {category} is not an object", path.display()))?;
-        let mut entries = BTreeMap::new();
-        for (key, value) in group {
-            let text = value.as_str().ok_or_else(|| {
-                format!(
-                    "{}: value of {category}.{key} is not a string",
-                    path.display()
-                )
-            })?;
-            entries.insert(key.clone(), text.to_owned());
-        }
-        catalog.insert(category.clone(), entries);
-    }
-    Ok(catalog)
+    serde_json::from_str(&text)
+        .map_err(|error| format!("Invalid catalog {}: {error}", path.display()))
 }
 
 fn validate_msix_languages(root: &Path) -> Result<(), String> {
@@ -1052,6 +1031,41 @@ pub fn run() -> Result<String, Vec<String>> {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
+
+    #[test]
+    fn catalog_requires_nested_string_values() {
+        struct CatalogFile(std::path::PathBuf);
+        impl Drop for CatalogFile {
+            fn drop(&mut self) {
+                if let Err(error) = fs::remove_file(&self.0) {
+                    eprintln!("cannot remove catalog fixture: {error}");
+                }
+            }
+        }
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock after Unix epoch")
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "opentaskbar-catalog-{}-{nonce}.json",
+            std::process::id()
+        ));
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .expect("create catalog fixture");
+        let fixture = CatalogFile(path);
+        fs::write(&fixture.0, r#"{"common":{"Title":"Title"}}"#).expect("write valid catalog");
+        assert_eq!(
+            read_catalog(&fixture.0).expect("valid catalog")["common"]["Title"],
+            "Title"
+        );
+        for invalid in ["[]", r#"{"common":[]}"#, r#"{"common":{"Title":7}}"#, "{"] {
+            fs::write(&fixture.0, invalid).expect("write invalid catalog");
+            assert!(read_catalog(&fixture.0).is_err(), "{invalid}");
+        }
+    }
 
     #[test]
     fn schema_shape_is_checked() {
