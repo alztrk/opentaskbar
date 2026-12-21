@@ -489,9 +489,12 @@ mod imp {
         unsafe {
             let band = find_band(lease)?;
             let current = GetPropW(tray, prop.as_ptr());
-            if !lease.is_valid_primary()
-                || (!current.is_null() && current != band && current != tap)
-            {
+            // A property left behind by a crashed dock names a destroyed tap
+            // window; only a *live* foreign owner may block installation (the
+            // watchdog's restore makes the same dead-vs-live distinction).
+            let foreign_live =
+                !current.is_null() && current != band && current != tap && IsWindow(current) != 0;
+            if !lease.is_valid_primary() || foreign_live {
                 return None;
             }
             (SetPropW(tray, prop.as_ptr(), tap) != 0).then_some(Installation { tray: lease, band })
