@@ -125,43 +125,102 @@ fn find_calls(text: &str, name: &str) -> Vec<(usize, Vec<String>)> {
             search = start + name.len();
             continue;
         }
-        let mut depth = 0usize;
-        let mut in_string = false;
-        let mut escaped = false;
-        let mut arg_start = start + name.len() + 1;
-        let mut args = Vec::new();
-        let mut pos = arg_start;
-        while pos < text.len() {
-            let byte = text.as_bytes()[pos];
-            if in_string {
-                if escaped {
-                    escaped = false;
-                } else if byte == b'\\' {
-                    escaped = true;
-                } else if byte == b'"' {
-                    in_string = false;
-                }
-            } else {
-                match byte {
-                    b'"' => in_string = true,
-                    b'(' | b'[' | b'{' => depth += 1,
-                    b')' if depth == 0 => {
-                        args.push(text[arg_start..pos].trim().to_owned());
-                        break;
-                    }
-                    b')' | b']' | b'}' => depth = depth.saturating_sub(1),
-                    b',' if depth == 0 => {
-                        args.push(text[arg_start..pos].trim().to_owned());
-                        arg_start = pos + 1;
-                    }
-                    _ => {}
-                }
-            }
-            pos += 1;
-        }
+        let (args, end) = call_arguments(text, start + name.len() + 1);
         calls.push((start, args));
-        search = pos.max(start + name.len());
+        search = end.max(start + name.len());
     }
+    calls
+}
+
+fn call_arguments(text: &str, start: usize) -> (Vec<String>, usize) {
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut arg_start = start;
+    let mut args = Vec::new();
+    let mut pos = arg_start;
+    while pos < text.len() {
+        let byte = text.as_bytes()[pos];
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                in_string = false;
+            }
+        } else {
+            match byte {
+                b'"' => in_string = true,
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' if depth == 0 => {
+                    args.push(text[arg_start..pos].trim().to_owned());
+                    break;
+                }
+                b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+                b',' if depth == 0 => {
+                    args.push(text[arg_start..pos].trim().to_owned());
+                    arg_start = pos + 1;
+                }
+                _ => {}
+            }
+        }
+        pos += 1;
+    }
+    (args, pos)
+}
+
+fn index_text_calls() -> HashMap<&'static str, Vec<usize>> {
+    let mut index: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (position, (name, _)) in TEXT_ARGS.iter().enumerate() {
+        let identifier = name.rsplit("::").next().unwrap_or(name);
+        index.entry(identifier).or_default().push(position);
+    }
+    index
+}
+
+fn find_text_calls(
+    text: &str,
+    index: &HashMap<&str, Vec<usize>>,
+) -> Vec<(usize, usize, Vec<String>)> {
+    let mut calls = Vec::new();
+    let mut search_after = [0; TEXT_ARGS.len()];
+    for (open, _) in text.match_indices('(') {
+        let bytes = text.as_bytes();
+        let mut identifier_start = open;
+        while identifier_start > 0
+            && (bytes[identifier_start - 1].is_ascii_alphanumeric()
+                || bytes[identifier_start - 1] == b'_')
+        {
+            identifier_start -= 1;
+        }
+        if identifier_start == open {
+            continue;
+        }
+        let Some(names) = index.get(&text[identifier_start..open]) else {
+            continue;
+        };
+        for &position in names {
+            let name = TEXT_ARGS[position].0;
+            let Some(start) = open.checked_sub(name.len()) else {
+                continue;
+            };
+            if start < search_after[position]
+                || !text[..open].ends_with(name)
+                || text[..start]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+            {
+                continue;
+            }
+            let (args, end) = call_arguments(text, open + 1);
+            search_after[position] = end.max(start + name.len());
+            calls.push((position, start, args));
+        }
+    }
+    // Keep diagnostics in the same name order as the individual searches.
+    calls.sort_unstable_by_key(|(position, start, _)| (*position, *start));
     calls
 }
 
@@ -746,6 +805,7 @@ pub(crate) fn run_with_policy_sources(
 
     let mut checked_keys = 0usize;
     let mut checked_calls = 0usize;
+    let text_call_index = index_text_calls();
     for (file, shared_text) in files {
         let text = match shared_text {
             Some(text) => Cow::Borrowed(text),
@@ -791,20 +851,19 @@ pub(crate) fn run_with_policy_sources(
             }
         }
 
-        for (name, indices) in TEXT_ARGS {
-            for (offset, args) in find_calls(&text, name) {
-                for index in indices.iter().copied() {
-                    if let Some(arg) = args.get(index)
-                        && is_bare_literal(arg)
-                        && !is_symbol(arg)
-                    {
-                        errors.push(format!(
-                            "{display}:{}: hardcoded text passed to `{name}` argument #{index}: {arg}",
-                            line_of(&text, offset)
-                        ));
-                    }
-                    checked_calls += 1;
+        for (position, offset, args) in find_text_calls(&text, &text_call_index) {
+            let (name, indices) = TEXT_ARGS[position];
+            for index in indices.iter().copied() {
+                if let Some(arg) = args.get(index)
+                    && is_bare_literal(arg)
+                    && !is_symbol(arg)
+                {
+                    errors.push(format!(
+                        "{display}:{}: hardcoded text passed to `{name}` argument #{index}: {arg}",
+                        line_of(&text, offset)
+                    ));
                 }
+                checked_calls += 1;
             }
         }
 
@@ -896,6 +955,29 @@ mod tests {
             [("tr-TR", 3), ("other", 1)]
         );
         assert_eq!(marker_counts("unmatched", &markers, &index), []);
+    }
+
+    #[test]
+    fn combined_text_call_search_matches_individual_searches() {
+        let index = index_text_calls();
+        for text in [
+            r#"button(a, b, "text"); badge(a, "label"); button(a, b, nested("x, y"))"#,
+            r#"Button::with_id(id, "label"); MenuEntry::item(id, "name"); other::button(a, b, "x")"#,
+            r#"button(button(a, b, "inner"), b, "outer"); my_button(a); button_with_state(a)"#,
+            r#"ébutton(a, b, "unicode"); xButton::with_id(a); button (a); button("unterminated"#,
+            r#"button(a, b, "escaped \" quote"); button(a, b, "next")"#,
+        ] {
+            let expected: Vec<_> = TEXT_ARGS
+                .iter()
+                .enumerate()
+                .flat_map(|(position, (name, _))| {
+                    find_calls(text, name)
+                        .into_iter()
+                        .map(move |(offset, args)| (position, offset, args))
+                })
+                .collect();
+            assert_eq!(find_text_calls(text, &index), expected, "{text}");
+        }
     }
 
     #[test]
