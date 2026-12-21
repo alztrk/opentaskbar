@@ -1665,18 +1665,22 @@ unsafe extern "system" fn dock_wnd_proc(
             if state.is_suspended() {
                 return 0;
             }
-            let due = state.wakes.take_due(Instant::now());
-            if due.contains(WakeSource::Poll) {
-                state.tick_poll();
-            }
-            if due.contains(WakeSource::Widgets) {
-                state.tick_widgets();
-            }
-            if due.contains(WakeSource::WindowClose) {
-                state.tick_window_close();
-            }
-            if due.contains(WakeSource::ClockSecond) {
-                state.tick_clock_second();
+            // Only a timer whose earliest deadline has actually passed may
+            // consume it; a stale or duplicate WM_TIMER must not run the next
+            // source up to one interval early.
+            if let Some(due) = state.wakes.take_due_if_ready(Instant::now()) {
+                if due.contains(WakeSource::Poll) {
+                    state.tick_poll();
+                }
+                if due.contains(WakeSource::Widgets) {
+                    state.tick_widgets();
+                }
+                if due.contains(WakeSource::WindowClose) {
+                    state.tick_window_close();
+                }
+                if due.contains(WakeSource::ClockSecond) {
+                    state.tick_clock_second();
+                }
             }
             state.arm_wake_timer();
             0

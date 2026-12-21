@@ -168,6 +168,15 @@ impl WakeScheduler {
         batch
     }
 
+    /// Takes due sources only when the earliest deadline has actually passed.
+    /// A stale or duplicate `WM_TIMER` (queued before a suspend disarmed the
+    /// timer) must not consume the next deadline up to one interval early.
+    pub(crate) fn take_due_if_ready(&mut self, now: Instant) -> Option<WakeBatch> {
+        self.next_deadline(WakeBatch::all())
+            .is_some_and(|deadline| deadline <= now)
+            .then(|| self.take_due(now))
+    }
+
     /// Earliest deadline among `allowed` sources.
     pub(crate) fn next_deadline(&self, allowed: WakeBatch) -> Option<Instant> {
         self.entries
@@ -247,6 +256,24 @@ mod tests {
         assert!(!batch.contains(WakeSource::ClockSecond));
         assert!(wakes.contains(WakeSource::ClockSecond));
         assert!(!wakes.contains(WakeSource::Widgets));
+    }
+
+    #[test]
+    fn a_stale_timer_does_not_consume_the_next_deadline() {
+        let now = Instant::now();
+        let mut wakes = WakeScheduler::default();
+        wakes.set_at(WakeSource::Poll, now + Duration::from_millis(400));
+
+        // A duplicate WM_TIMER from a previous arm arrives before the deadline.
+        assert!(wakes.take_due_if_ready(now).is_none());
+        assert!(wakes.contains(WakeSource::Poll));
+
+        // The real timer fires at the deadline and is served.
+        let batch = wakes
+            .take_due_if_ready(now + Duration::from_millis(400))
+            .unwrap();
+        assert!(batch.contains(WakeSource::Poll));
+        assert!(!wakes.contains(WakeSource::Poll));
     }
 
     #[test]
