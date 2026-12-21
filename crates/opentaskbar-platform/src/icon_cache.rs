@@ -3152,13 +3152,21 @@ fn decode_image_file(path: &Path, size: u32) -> Option<RawIcon> {
     )
 }
 
+/// The worker's extraction tiers already normalize to a square `size x size`
+/// canvas, so a frame honouring that contract is returned as-is instead of
+/// being normalized (alpha scan, premultiply, resample) a second time in the
+/// parent. A misbehaving worker frame is still rejected.
+fn accept_worker_icon(icon: Option<RawIcon>, size: u32) -> Option<RawIcon> {
+    icon.filter(|raw| raw.width == size && raw.height == size)
+}
+
 fn fetch_from_worker_sized(worker: &mut WorkerLease, spec: &str, size: u32) -> Option<RawIcon> {
     for _ in 0..2 {
         let outcome = worker
             .get_or_spawn()?
             .request_sized(spec, size, WORKER_REQUEST_DEADLINE);
         match outcome {
-            Ok(icon) => return icon.and_then(|raw| normalize_to_square(raw, size)),
+            Ok(icon) => return accept_worker_icon(icon, size),
             Err(WorkerError::Timeout) => {
                 // Kill the stalled worker and do not waste another deadline on the same item.
                 worker.discard();

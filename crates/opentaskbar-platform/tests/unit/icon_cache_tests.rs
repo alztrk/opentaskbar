@@ -914,6 +914,31 @@ fn default_folder_icon_is_extracted_once_and_cached() {
     );
 }
 
+#[test]
+fn worker_frames_are_accepted_only_when_already_normalized() {
+    let pixels: Arc<[u8]> = Arc::from(vec![255u8; 4 * 4 * 4]);
+    let square = RawIcon {
+        width: 4,
+        height: 4,
+        pixels: Arc::clone(&pixels),
+    };
+    let accepted = accept_worker_icon(Some(square), 4).expect("square worker frame is accepted");
+    assert!(
+        Arc::ptr_eq(&accepted.pixels, &pixels),
+        "an already-normalized frame must pass through without another normalize/copy"
+    );
+    let wide = RawIcon {
+        width: 4,
+        height: 2,
+        pixels: Arc::from(vec![255u8; 4 * 2 * 4]),
+    };
+    assert!(
+        accept_worker_icon(Some(wide), 4).is_none(),
+        "a mis-sized worker frame is still rejected"
+    );
+    assert!(accept_worker_icon(None, 4).is_none());
+}
+
 fn dummy_worker_child() -> Option<Worker> {
     // A cheap long-lived child with both pipes: `more` copies stdin to stdout
     // and blocks until the parent closes stdin, exactly like the real worker.
